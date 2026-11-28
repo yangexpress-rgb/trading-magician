@@ -119,6 +119,8 @@ export function MachineView({
     [],
   );
   const editable = status !== 'actively_executing';
+  // The builder's unsaved changes (N401): back tests and Start use the saved document only.
+  const [builderDirty, setBuilderDirty] = useState(false);
   const serverIssues = useMemo(() => {
     const m = new Map<string, string>();
     if (validation.kind === 'ready')
@@ -161,6 +163,7 @@ export function MachineView({
             rowVersion={rowVersion}
             editable={editable}
             serverIssues={serverIssues}
+            onDirtyChange={setBuilderDirty}
             onSaved={(detail: StrategyDetailDto) => {
               setRowVersion(detail.rowVersion);
               router.refresh();
@@ -178,7 +181,7 @@ export function MachineView({
         >
           <BackTestSection
             backtests={backtests}
-            dirty={false}
+            dirty={builderDirty}
             validation={validation}
             latestText={latestText}
             draftTested={draftTested}
@@ -211,7 +214,7 @@ export function MachineView({
             run={run}
             runs={runs}
             rowVersion={rowVersion}
-            dirty={false}
+            dirty={builderDirty}
             definition={carrier}
             machine={machine}
             validation={validation}
