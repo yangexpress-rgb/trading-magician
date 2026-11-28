@@ -11,7 +11,7 @@ import {
   type MachineState,
 } from '@tm/domain';
 import { Alert, Button, Card, cx } from '@tm/ui';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ConditionTreeEditor, type MachineRuleScope } from './condition-editor';
 import { EditorContext, useEditor } from './editor-context';
 import { MiniInput, MiniSelect, RowButton } from './fields';
@@ -100,6 +100,7 @@ export function MachineBuilder({
   editable,
   serverIssues,
   onSaved,
+  onDirtyChange,
 }: {
   strategyId: string;
   machine: MachineDefinition;
@@ -108,6 +109,8 @@ export function MachineBuilder({
   /** The saved draft's validation problems and warnings, by path. */
   serverIssues: Issues;
   onSaved: (detail: StrategyDetailDto) => void;
+  /** Unsaved changes or none (N401): Run back test and Start wait for a save, as on the rules form. */
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
 }) {
   const outer = useEditor();
   const { instruments } = outer;
@@ -125,6 +128,14 @@ export function MachineBuilder({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(base), [draft, base]);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  // Leaving the page with unsaved changes asks first (N401).
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
   const issues = useMemo(() => {
     const local = structural(draft);
     const merged = new Map(dirty ? [] : serverIssues);
