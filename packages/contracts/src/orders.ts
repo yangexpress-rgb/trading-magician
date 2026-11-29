@@ -1,4 +1,10 @@
-import type { OrderState, PlannedOrder, StrategyDefinition } from '@tm/domain';
+import {
+  STRATEGY_CATEGORIES,
+  type OrderState,
+  type PlannedOrder,
+  type StrategyCategory,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -22,6 +28,8 @@ export const listOrdersQuery = z.object({
   phase: z.enum(ORDER_PHASES).optional(),
   instrumentId: z.uuid().optional(),
   accountId: z.uuid().optional(),
+  /** Orders of strategies of one type, Options or Stock-ETF (N413). */
+  type: z.enum(STRATEGY_CATEGORIES).optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
   tz: z
@@ -217,6 +225,8 @@ export interface RuntimeSummaryDto {
   strategyName: string;
   /** The strategy's own S number (ADR 0066), shown with its name; null if none. */
   strategyNumber: string | null;
+  /** The type of the version the run trades (N413). */
+  category: StrategyCategory;
   status: 'running' | 'paused' | 'stopped';
   pauseReason: string | null;
   /** The account the run trades on (N308), with its label and PAPER or LIVE. */

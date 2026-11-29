@@ -5,6 +5,7 @@ import {
   collectInstrumentUses,
   createDefinition,
   optionsTrailingStopDefault,
+  strategyCategory,
   groupMemberCount,
   machineCarrier,
   machineInstrumentUses,
@@ -21,6 +22,7 @@ import {
   type MachineDefinition,
   type AccountInfo,
   type InstrumentInfo,
+  type StrategyCategory,
   type StrategyDefinition,
   type StrategyStatus,
   type ValidationContext,
@@ -29,6 +31,7 @@ import {
   optionsTradingEnabled,
 } from '@tm/domain';
 import { optionsAccountView, optionsUses } from './options-trading';
+import { runHoldings, type RunHoldings } from './run-positions';
 import {
   and,
   asc,
@@ -173,6 +176,8 @@ export interface StrategyListQuery {
   archived?: 'exclude' | 'include' | 'only' | undefined;
   /** Only copies received by sharing (ADR 0056). */
   shared?: boolean | undefined;
+  /** Only strategies of this type (N413): Options or Stock-ETF. */
+  category?: StrategyCategory | undefined;
   sort?: StrategySort | undefined;
   direction?: 'asc' | 'desc' | undefined;
   limit?: number | undefined;
@@ -189,6 +194,8 @@ export interface StrategySummary {
   description: string;
   tags: string[];
   status: StrategyStatus;
+  /** Options or Stock-ETF, derived from the draft (N412). */
+  category: StrategyCategory;
   hasBeenActive: boolean;
   currentVersionNo: number | null;
   accountMode: 'paper' | 'live' | null;
@@ -234,6 +241,8 @@ export interface StrategyRunState {
   versionNo: number | null;
   /** The capital chosen at Start, in dollars (N400). */
   startingCapital: string;
+  /** What the run holds and its cash (N410); filled in by the Lab list only. */
+  holdings?: RunHoldings | undefined;
 }
 
 /**
@@ -325,6 +334,7 @@ export async function listStrategies(
   }
   if (query.statuses?.length) where.push(inArray(strategies.status, [...query.statuses]));
   if (query.shared) where.push(isNotNull(strategies.receivedShareId));
+  if (query.category) where.push(eq(strategies.category, query.category));
   if (query.updatedFrom) where.push(gte(strategies.updatedAt, query.updatedFrom));
   if (query.updatedTo) where.push(lt(strategies.updatedAt, query.updatedTo));
   if (query.instrumentId) {
@@ -406,6 +416,12 @@ export async function listStrategies(
     : [];
   const latestByStrategy = new Map(latestRuns.map(({ strategyId, ...run }) => [strategyId, run]));
   const runs = await activeRuns(tx, ids);
+  // Each run's holdings line (N410), from its own fills.
+  const held = await runHoldings(
+    tx,
+    [...runs.values()].flatMap((list) => list.map((r) => r.runtimeId)),
+  );
+  for (const list of runs.values()) for (const r of list) r.holdings = held.get(r.runtimeId);
   const numbers = await libraryNumbers(
     tx,
     rows.flatMap((r) => (r.s.libraryEntryId ? [r.s.libraryEntryId] : [])),
@@ -421,6 +437,7 @@ export async function listStrategies(
       description: s.description,
       tags: s.tags,
       status: s.status,
+      category: (s.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
       hasBeenActive: s.hasBeenActive,
       currentVersionNo,
       accountMode,
@@ -476,6 +493,8 @@ export interface StrategyDetail {
   description: string;
   tags: string[];
   status: StrategyStatus;
+  /** Options or Stock-ETF, derived from the draft (N412). */
+  category: StrategyCategory;
   /** Its paper run while it has one: running, or paused with the reason (N286). */
   run: StrategyRunState | null;
   /** Every run that is not stopped, one per account (N308). */
@@ -563,6 +582,7 @@ export async function getStrategy(tx: Transaction, id: string): Promise<Strategy
       const runs = (await activeRuns(tx, [row.id])).get(row.id) ?? [];
       return { run: runs[0] ?? null, runs };
     })()),
+    category: strategyCategory(parseStoredOrThrow(row.draftDefinition)),
     hasBeenActive: row.hasBeenActive,
     ...split(parseStoredOrThrow(row.draftDefinition)),
     definitionHash: row.draftHash,
@@ -846,6 +866,7 @@ async function insertVersion(
       schemaVersion: schemaVersionOf(def),
       definition: def,
       definitionHash: hash,
+      category: strategyCategory(def),
       createdBy: userId,
     })
     .returning();
@@ -942,6 +963,7 @@ export async function createStrategy(
       draftDefinition: def,
       draftSchemaVersion: schemaVersionOf(def),
       draftHash: hash,
+      category: strategyCategory(def),
       baseCurrency: profile?.baseCurrency ?? 'USD',
       timezone: profile?.timezone ?? 'America/New_York',
       defaultAccountId: accountId,
@@ -1025,6 +1047,8 @@ export async function updateStrategy(
       values.draftDefinition = def;
       values.draftSchemaVersion = schemaVersionOf(def);
       values.draftHash = hash;
+      // Recomputed from the draft on every change (N412).
+      values.category = strategyCategory(def);
       changed.push('definition');
     }
   }

@@ -13,6 +13,7 @@ export function readPerformanceFilter(request: Request): PerformanceFilter {
     versionIds: q.versionId,
     instrumentIds: q.instrumentId,
     assetClasses: q.assetClass,
+    categories: q.type,
     mode: q.mode,
   };
 }

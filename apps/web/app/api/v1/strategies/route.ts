@@ -20,6 +20,7 @@ export const GET = api(async (request, { tx }) => {
         : undefined,
       archived: q.archived,
       shared: q.shared,
+      category: q.type,
       sort: q.sort,
       direction: q.direction,
       limit: q.limit,

@@ -9,7 +9,12 @@ import {
   type PositionDto,
   type MachineStaysDto,
 } from '@tm/contracts';
-import { formatDateTime, type DisplayPreferences } from '@tm/domain';
+import {
+  formatDateTime,
+  STRATEGY_CATEGORIES,
+  STRATEGY_CATEGORY_LABELS,
+  type DisplayPreferences,
+} from '@tm/domain';
 import {
   Alert,
   Badge,
@@ -41,6 +46,7 @@ import {
 } from '@/lib/performance-text';
 import { AccountLabel, accountText } from '@/components/accounts/account-label';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
+import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 
 /**
  * The Performance tab (Design v1.0 §10, §15.3; ADR 0021): filters, headline
@@ -64,6 +70,7 @@ function toQuery(f: PerformanceFilters): PerformanceQuery {
     strategyId: f.strategyId,
     versionId: f.versionId,
     assetClass: f.assetClass as PerformanceQuery['assetClass'],
+    type: f.type as PerformanceQuery['type'],
     mode: f.mode,
   };
 }
@@ -395,6 +402,19 @@ export function PerformanceView({
           ))}
         </SelectField>
         <SelectField
+          label="Type"
+          name="type"
+          value={filters.type ?? ''}
+          onChange={(e) => set({ type: e.target.value || undefined })}
+        >
+          <option value="">All</option>
+          {STRATEGY_CATEGORIES.map((c) => (
+            <option key={c} value={c}>
+              {STRATEGY_CATEGORY_LABELS[c]}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
           label="Asset class"
           name="class"
           value={filters.assetClass ?? ''}
@@ -450,6 +470,7 @@ export function PerformanceView({
                     <tr>
                       <Th>Number</Th>
                       <Th>Strategy</Th>
+                      <Th>Type</Th>
                       <Th>Account</Th>
                       <Th numeric>Closed trades</Th>
                       <Th numeric>Today</Th>
@@ -486,6 +507,9 @@ export function PerformanceView({
                       >
                         <StrategyNumberCell number={s.strategyNumber} />
                         <Td className="font-medium">{s.strategyName}</Td>
+                        <Td sortValue={s.category}>
+                          <StrategyTypeTag category={s.category} />
+                        </Td>
                         <Td sortValue={s.accountName} className="text-xs">
                           <AccountLabel name={s.accountName} mode={s.accountMode} />
                         </Td>
@@ -517,6 +541,35 @@ export function PerformanceView({
                   Double-click a strategy to see its own performance. Today is the NYSE session of{' '}
                   {formatDay(summary.today.sessionDate)}.
                 </p>
+              )}
+            </Section>
+            {/* Grouped by strategy type (N413); with a filter, only the set in view. */}
+            <Section title="Contribution by type">
+              {summary.byType.length === 0 ? (
+                <p className="text-sm text-ink-muted">No strategy results in this view.</p>
+              ) : (
+                <Table label="Contribution by type">
+                  <thead>
+                    <tr>
+                      <Th>Type</Th>
+                      <Th numeric>Strategies</Th>
+                      <Th numeric>Net P/L</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.byType.map((g) => (
+                      <tr key={g.category}>
+                        <Td sortValue={g.category}>
+                          <StrategyTypeTag category={g.category} />
+                        </Td>
+                        <Td numeric>{g.strategies}</Td>
+                        <Td numeric>
+                          <Signed value={g.net}>{formatSignedMoney(g.net)}</Signed>
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
               )}
             </Section>
             <Section title="Contribution by asset">

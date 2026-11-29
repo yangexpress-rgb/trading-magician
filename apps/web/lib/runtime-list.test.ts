@@ -19,6 +19,7 @@ function run(over: Partial<RuntimeSummaryDto> = {}): RuntimeSummaryDto {
     strategyId: 's1',
     strategyName: 'VIX fear-buy SPY',
     strategyNumber: 'S00041-ED',
+    category: 'stock_etf',
     status: 'running',
     pauseReason: null,
     accountId: 'a1',

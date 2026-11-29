@@ -23,6 +23,8 @@ export interface PerformanceFilters {
   strategyId?: string | undefined;
   versionId?: string | undefined;
   assetClass?: string | undefined;
+  /** Strategy type (N413): options or stock_etf. */
+  type?: string | undefined;
   mode: 'paper' | 'live';
 }
 
@@ -34,6 +36,7 @@ export const PERFORMANCE_PARAMS = {
   strategyId: 'strategy',
   versionId: 'version',
   assetClass: 'class',
+  type: 'type',
   mode: 'mode',
 } as const satisfies Record<keyof PerformanceFilters, string>;
 

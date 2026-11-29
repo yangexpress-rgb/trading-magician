@@ -1,0 +1,470 @@
+import { readFileSync } from 'node:fs';
+import {
+  checkPreTradeRisk,
+  createDefinition,
+  newCycleState,
+  strategyCategory,
+  type PlannedOrder,
+  type StrategyDefinition,
+} from '@tm/domain';
+import Decimal from 'decimal.js';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Transaction } from '../src/client';
+import { registerInstrument } from '../src/instruments';
+import { ensureOptionInstrument } from '../src/options-trading';
+import {
+  applyBrokerUpdates,
+  idempotencyKey,
+  markOrderSubmitted,
+  recordOrderIntent,
+} from '../src/orders';
+import { loadLedger } from '../src/performance';
+import { performanceSummary } from '../src/performance-views';
+import { provisionWorkspace } from '../src/provision';
+import { runHoldings, runPositions } from '../src/run-positions';
+import {
+  instruments,
+  strategies,
+  strategyCycles,
+  strategyRuntimes,
+  strategyVersions,
+  tradingAccounts,
+  users,
+} from '../src/schema';
+import {
+  createStrategy,
+  getStrategy,
+  listStrategies,
+  pinDraftVersion,
+  updateStrategy,
+} from '../src/strategies';
+import { withTenant } from '../src/tenant';
+import { loadAccountToValue, recordValuation } from '../src/valuations';
+import { createTestDatabase, type TestDatabase } from './harness';
+
+/**
+ * Wheel brief v0.5 W1 (ADR 0126): every strategy's type (N412, N413; T2, T3, T5)
+ * and every run's holdings and Positions (N409 to N411; P1 to P5).
+ *
+ * The covered-call run R1 starts with $75,000, buys 100 ZWHL at 100 (fee 1) and sells
+ * 1 ZWHL 110 call at 2.50 (fee 0.65). Cash: 75,000 − 10,000 − 1 + 250 − 0.65 = 65,248.35.
+ * Marked at 104 and 3.00: 10,400 − 300 = 10,100 held, equity 75,348.35, P/L 348.35.
+ */
+
+let t: TestDatabase;
+let userA: string;
+let accountA: string;
+let demoA: string;
+let demoB: string;
+let call110: string;
+
+const asA = <T>(fn: (tx: Transaction) => Promise<T>) => withTenant(t.app.db, { userId: userA }, fn);
+const asWorker = <T>(fn: (tx: Transaction) => Promise<T>) =>
+  withTenant(t.worker.db, { userId: userA }, fn);
+
+async function createUser(email: string): Promise<string> {
+  const [row] = await t.auth.db
+    .insert(users)
+    .values({ name: email.split('@')[0] ?? email, email })
+    .returning({ id: users.id });
+  return row!.id;
+}
+
+const leg = (id: string, partial: Partial<PlannedOrder> = {}): PlannedOrder => ({
+  id,
+  legLabel: `Leg ${id}`,
+  instrumentId: demoA,
+  accountId: accountA,
+  side: 'buy',
+  quantity: { type: 'units', value: '100', rounding: 'down' },
+  orderType: 'market',
+  timeInForce: 'day',
+  timing: { mode: 'immediate' },
+  ...partial,
+});
+const callLeg = (id: string) =>
+  leg(id, {
+    side: 'sell_short',
+    quantity: { type: 'units', value: '1', rounding: 'down' },
+    orderType: 'limit',
+    option: {
+      right: 'call',
+      strikeRule: { type: 'moneynessPct', pct: 2 },
+      expiryRule: { targetDte: 30, minDte: 28 },
+    },
+  });
+
+function definition(orders: PlannedOrder[]): StrategyDefinition {
+  const def = createDefinition();
+  def.entry.orders = orders;
+  return def;
+}
+
+interface Run {
+  strategyId: string;
+  versionId: string;
+  runtimeId: string;
+  cycleId: string;
+}
+
+async function startRun(name: string, def: StrategyDefinition, capital: string): Promise<Run> {
+  return asA(async (tx) => {
+    const s = await createStrategy(tx, userA, { name, definition: def });
+    const { versionId } = await pinDraftVersion(tx, userA, s.id);
+    const [runtime] = await tx
+      .insert(strategyRuntimes)
+      .values({
+        userId: userA,
+        strategyId: s.id,
+        versionId,
+        accountId: accountA,
+        startedBy: userA,
+        startingCapital: capital,
+      })
+      .returning();
+    const [cycle] = await tx
+      .insert(strategyCycles)
+      .values({
+        userId: userA,
+        runtimeId: runtime!.id,
+        seq: 1,
+        entryTriggeredAt: new Date(),
+        state: newCycleState(Date.now()),
+      })
+      .returning();
+    return { strategyId: s.id, versionId, runtimeId: runtime!.id, cycleId: cycle!.id };
+  });
+}
+
+let n = 0;
+async function filled(
+  r: Run,
+  input: {
+    instrumentId: string;
+    side: 'buy' | 'sell' | 'sell_short' | 'buy_to_cover';
+    quantity: string;
+    price: string;
+    fee: string;
+  },
+) {
+  n += 1;
+  const direction = input.side === 'buy' || input.side === 'buy_to_cover' ? 'buy' : 'sell';
+  await asA(async (tx) => {
+    const { intentId } = await recordOrderIntent(tx, userA, {
+      runtimeId: r.runtimeId,
+      strategyId: r.strategyId,
+      versionId: r.versionId,
+      cycleId: r.cycleId,
+      phase: 'entry',
+      plannedOrderId: `leg${n}`,
+      attempt: n,
+      legLabel: `Leg ${n}`,
+      triggerEventId: undefined,
+      scheduledActionId: undefined,
+      eligibleAt: new Date().toISOString(),
+      accountId: accountA,
+      instrumentId: input.instrumentId,
+      side: input.side,
+      direction,
+      quantity: input.quantity,
+      orderType: 'market',
+      limitPrice: undefined,
+      stopPrice: undefined,
+      timeInForce: 'day',
+      extendedHours: false,
+      referencePrice: input.price,
+      risk: checkPreTradeRisk({
+        risk: {},
+        closing: false,
+        quantity: new Decimal(input.quantity),
+        referencePrice: new Decimal(input.price),
+        activeOrders: 0,
+        grossExposure: new Decimal(0),
+        equity: new Decimal(100_000),
+        dailyLossHit: false,
+        drawdownHit: false,
+        openPositions: 0,
+        instrumentHeld: false,
+      }),
+      idempotencyKey: idempotencyKey({
+        runtimeId: r.runtimeId,
+        cycleId: r.cycleId,
+        phase: 'entry',
+        legId: `leg${n}`,
+        attempt: n,
+      }),
+      source: 'strategy',
+    });
+    await markOrderSubmitted(tx, intentId, `paper-${intentId}`);
+    const at = new Date().toISOString();
+    await applyBrokerUpdates(tx, intentId, [
+      { eventId: `ack-${intentId}`, kind: 'accepted', rawStatus: 'accepted', at },
+      {
+        eventId: `fill-${intentId}`,
+        kind: 'fill',
+        rawStatus: 'filled',
+        at,
+        fill: { quantity: input.quantity, price: input.price, fee: input.fee },
+      },
+    ]);
+  });
+}
+
+/** Values the account as the worker does, at these marks (instrumentId → price). */
+async function value(marks: Record<string, string>) {
+  const date = '2026-11-27';
+  await asA(async (tx) => {
+    const { ledger } = await loadLedger(tx, { accountIds: [accountA] });
+    await recordValuation(tx, {
+      userId: userA,
+      account: (await loadAccountToValue(tx, accountA, date))!,
+      session: { date, final: false },
+      now: new Date(`${date}T18:00:00Z`),
+      ledger,
+      marks: new Map(
+        Object.entries(marks).map(([id, p]) => [
+          id,
+          { price: new Decimal(p), at: new Date(`${date}T17:59:00Z`), stale: false },
+        ]),
+      ),
+      broker: undefined,
+    });
+  });
+}
+
+let r1: Run;
+let r2: Run;
+let flat: Run;
+
+beforeAll(async () => {
+  t = await createTestDatabase();
+  userA = await createUser('positions-a@example.test');
+  await provisionWorkspace(t.app.db, { userId: userA, displayName: 'A' });
+  const rows = await t.owner.db.select().from(instruments);
+  demoB = rows.find((r) => r.symbol === 'DEMO-B')!.id;
+  accountA = (await asA((tx) => tx.select().from(tradingAccounts)))[0]!.id;
+  // Demo instruments cannot carry options: a stock of its own for the covered call.
+  demoA = await asWorker((tx) =>
+    registerInstrument(tx, {
+      assetClass: 'stock',
+      symbol: 'ZWHL',
+      venue: 'NASDAQ',
+      displayName: 'Wheel Test Company',
+      provider: 'alpaca',
+      providerId: 'asset-zwhl',
+    }),
+  );
+  call110 = await asWorker((tx) =>
+    ensureOptionInstrument(tx, {
+      underlyingId: demoA,
+      symbol: 'ZWHL261218C00110000',
+      expiry: '2026-12-18',
+      strike: '110',
+      right: 'call',
+      multiplier: '100',
+      provider: 'alpaca',
+      providerId: 'ZWHL261218C00110000',
+    }),
+  );
+
+  r1 = await startRun('Covered call', definition([leg('s'), callLeg('c')]), '75000');
+  await filled(r1, { instrumentId: demoA, side: 'buy', quantity: '100', price: '100', fee: '1' });
+  await filled(r1, {
+    instrumentId: call110,
+    side: 'sell_short',
+    quantity: '1',
+    price: '2.50',
+    fee: '0.65',
+  });
+  // R2 also holds DEMO-B, which the valuation has no price for.
+  r2 = await startRun(
+    'Two stocks',
+    definition([leg('a'), leg('b', { instrumentId: demoB })]),
+    '10000',
+  );
+  await filled(r2, { instrumentId: demoA, side: 'buy', quantity: '10', price: '100', fee: '0' });
+  await filled(r2, { instrumentId: demoB, side: 'buy', quantity: '5', price: '50', fee: '0' });
+  flat = await startRun('Nothing yet', definition([leg('x')]), '25000');
+  await value({ [demoA]: '104', [call110]: '3.00' });
+}, 90_000);
+
+afterAll(async () => {
+  await t?.drop();
+});
+
+describe('the holdings line (N410, P1, P3)', () => {
+  it('names each holding in words, shorts negative, with the run’s cash', async () => {
+    const h = (await asA((tx) => runHoldings(tx, [r1.runtimeId]))).get(r1.runtimeId)!;
+    expect(h.cash).toBe('65248.35');
+    expect(h.holdings.map((x) => [x.short, x.quantity])).toEqual([
+      ['ZWHL', '100'],
+      ['ZWHL 110 call', '-1'],
+    ]);
+    expect(h.holdings[1]!.words).toBe('ZWHL 110 call, expiring Fri Dec 18');
+  });
+  it('a run that holds nothing is all cash, at its starting capital', async () => {
+    const h = (await asA((tx) => runHoldings(tx, [flat.runtimeId]))).get(flat.runtimeId)!;
+    expect(h).toEqual({ runtimeId: flat.runtimeId, holdings: [], cash: '25000.00' });
+  });
+  it('the Lab list carries each run’s holdings', async () => {
+    const { items } = await asA((tx) => listStrategies(tx, { limit: 50 }));
+    const row = items.find((s) => s.id === r1.strategyId)!;
+    expect(row.runs[0]?.holdings?.cash).toBe('65248.35');
+    expect(row.runs[0]?.holdings?.holdings).toHaveLength(2);
+  });
+});
+
+describe('the Positions section (N409, P2 to P4)', () => {
+  it('values each holding at the stored marks and foots to Performance to the cent (P2)', async () => {
+    const p = await asA((tx) => runPositions(tx, r1.runtimeId));
+    expect(
+      p.lines.map((l) => [l.short, l.quantity, l.averageCost, l.mark, l.marketValue, l.unrealized]),
+    ).toEqual([
+      ['ZWHL', '100', '100', '104', '10400.00', '400.00'],
+      ['ZWHL 110 call', '-1', '2.5', '3', '-300.00', '-50.00'],
+    ]);
+    expect(p.cash).toBe('65248.35');
+    expect(p.equity).toBe('75348.35');
+    expect(p.pnl).toBe('348.35');
+    expect(p.asOf).toBe('2026-11-27T18:00:00.000Z');
+    const perf = await asA((tx) => performanceSummary(tx, { strategyIds: [r1.strategyId] }));
+    expect(perf.pnl.net).toBe(p.pnl);
+    // Each holding's share of equity.
+    expect(p.lines[0]!.pctOfEquity).toBe('13.80');
+    expect(p.lines[1]!.unrealizedPct).toBe('-20.00');
+  });
+  it('a short call shows its liability as a negative value (P3)', async () => {
+    const p = await asA((tx) => runPositions(tx, r1.runtimeId));
+    expect(p.lines[1]!.option).toEqual({
+      underlying: 'ZWHL',
+      strike: '110',
+      right: 'call',
+      expiry: '2026-12-18',
+    });
+    expect(new Decimal(p.lines[1]!.marketValue!).isNegative()).toBe(true);
+  });
+  it('a holding with no price is flagged and left out of the total (P4)', async () => {
+    const p = await asA((tx) => runPositions(tx, r2.runtimeId));
+    const b = p.lines.find((l) => l.short === 'DEMO-B')!;
+    expect(b).toMatchObject({ unmarked: true, mark: null, marketValue: null, pctOfEquity: null });
+    expect(p.unmarked).toBe(1);
+    // 10,000 − 1,000 − 250 = 8,750 cash, + 1,040 of ZWHL; DEMO-B is not counted.
+    expect(p.cash).toBe('8750.00');
+    expect(p.equity).toBe('9790.00');
+  });
+});
+
+describe('Covering (N411, P5)', () => {
+  it('shares covering a short call carry the badge, and lose it when the call is bought back', async () => {
+    let h = (await asA((tx) => runHoldings(tx, [r1.runtimeId]))).get(r1.runtimeId)!;
+    expect(h.holdings.find((x) => x.short === 'ZWHL')!.coveringCalls).toBe(1);
+    expect(h.holdings.find((x) => x.option)!.coveringCalls).toBe(0);
+    await filled(r1, {
+      instrumentId: call110,
+      side: 'buy_to_cover',
+      quantity: '1',
+      price: '1.00',
+      fee: '0.65',
+    });
+    h = (await asA((tx) => runHoldings(tx, [r1.runtimeId]))).get(r1.runtimeId)!;
+    expect(h.holdings.map((x) => [x.short, x.coveringCalls])).toEqual([['ZWHL', 0]]);
+  });
+  it('shares without a short call on them never carry it', async () => {
+    const h = (await asA((tx) => runHoldings(tx, [r2.runtimeId]))).get(r2.runtimeId)!;
+    expect(h.holdings.every((x) => x.coveringCalls === 0)).toBe(true);
+  });
+});
+
+describe('strategy type (N412, N413)', () => {
+  it('is stored on the strategy and its versions, and flips on save (T2)', async () => {
+    const s = await asA((tx) =>
+      createStrategy(tx, userA, { name: 'Shares', definition: definition([leg('a')]) }),
+    );
+    expect(s.category).toBe('stock_etf');
+    const withCall = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: s.rowVersion,
+        definition: definition([leg('a'), callLeg('c')]),
+      }),
+    );
+    expect(withCall.category).toBe('options');
+    const [row] = await t.owner.db.select().from(strategies).where(eq(strategies.id, s.id));
+    expect(row!.category).toBe('options');
+    const back = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: withCall.rowVersion,
+        definition: definition([leg('a')]),
+      }),
+    );
+    expect(back.category).toBe('stock_etf');
+    expect((await asA((tx) => getStrategy(tx, s.id))).category).toBe('stock_etf');
+  });
+  it('the list filter returns exactly the strategies of that type (T3)', async () => {
+    const all = (await asA((tx) => listStrategies(tx, { limit: 200 }))).items;
+    for (const category of ['options', 'stock_etf'] as const) {
+      const { items, total } = await asA((tx) => listStrategies(tx, { category, limit: 200 }));
+      expect(items.every((s) => s.category === category)).toBe(true);
+      expect(total).toBe(all.filter((s) => s.category === category).length);
+    }
+  });
+  it('Performance filtered by type totals the filtered set only (T4)', async () => {
+    const all = await asA((tx) => performanceSummary(tx, {}));
+    const options = await asA((tx) => performanceSummary(tx, { categories: ['options'] }));
+    const shares = await asA((tx) => performanceSummary(tx, { categories: ['stock_etf'] }));
+    expect([all.pnl.net, options.pnl.net, shares.pnl.net]).toEqual(['388.35', '348.35', '40.00']);
+    expect(options.filtered).toBe(true);
+    expect(options.byStrategy.map((s) => [s.strategyId, s.category])).toEqual([
+      [r1.strategyId, 'options'],
+    ]);
+    expect(all.byType).toEqual([
+      { category: 'options', net: '348.35', strategies: 1 },
+      { category: 'stock_etf', net: '40.00', strategies: 1 },
+    ]);
+  });
+  it('every stored type matches the derivation, for every draft and version (T5)', async () => {
+    const drafts = await t.owner.db
+      .select({ def: strategies.draftDefinition, category: strategies.category })
+      .from(strategies);
+    const versions = await t.owner.db
+      .select({ def: strategyVersions.definition, category: strategyVersions.category })
+      .from(strategyVersions);
+    expect(drafts.length).toBeGreaterThan(3);
+    expect(versions.length).toBeGreaterThan(2);
+    const mismatches = [...drafts, ...versions].filter(
+      (r) => strategyCategory(r.def as StrategyDefinition) !== r.category,
+    );
+    expect(mismatches).toEqual([]);
+  });
+  it('migration 0124’s backfill derives the same type as the app (T5)', async () => {
+    const file = readFileSync(
+      new URL('../migrations/0124_strategy_category.sql', import.meta.url),
+      'utf8',
+    );
+    const fn = /CREATE FUNCTION strategy_category_of[\s\S]*?\$\$;/
+      .exec(file)![0]
+      .replace('strategy_category_of', 'pg_temp.category_check');
+    const shapes: unknown[] = [
+      definition([]),
+      definition([leg('a')]),
+      definition([callLeg('c')]),
+      definition([leg('a'), callLeg('c')]),
+      { ...definition([]), exit: { ...definition([]).exit, orders: [callLeg('x')] } },
+      {
+        ...definition([]),
+        exit: { ...definition([]).exit, rules: [{ kind: 'optionRoll', id: 'r', days: 1 }] },
+      },
+      { ...definition([]), groups: [{ entry: { orders: [callLeg('g')] }, exit: { orders: [] } }] },
+      { form: 'state_machine', entry: { orders: [callLeg('m')] } },
+    ];
+    await t.owner.db.transaction(async (tx) => {
+      await tx.execute(sql.raw(fn));
+      for (const def of shapes) {
+        const [row] = await tx.execute<{ c: string }>(
+          sql`select pg_temp.category_check(${JSON.stringify(def)}::jsonb) as c`,
+        );
+        expect(row!.c, JSON.stringify(def)).toBe(strategyCategory(def as StrategyDefinition));
+      }
+    });
+  });
+});
