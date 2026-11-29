@@ -30,6 +30,8 @@ import {
 
 export interface LedgerScope {
   strategyIds?: readonly string[] | undefined;
+  /** One run's books only (N409). */
+  runtimeIds?: readonly string[] | undefined;
   accountIds?: readonly string[] | undefined;
   instrumentIds?: readonly string[] | undefined;
   mode?: 'paper' | 'live' | undefined;
@@ -53,11 +55,13 @@ export async function loadLedger(
 ): Promise<{ ledger: Ledger; context: Map<string, FillContext> }> {
   const where: SQL[] = [];
   if (scope.strategyIds) where.push(inArray(orderIntents.strategyId, [...scope.strategyIds]));
+  if (scope.runtimeIds) where.push(inArray(orderIntents.runtimeId, [...scope.runtimeIds]));
   if (scope.accountIds) where.push(inArray(orderIntents.accountId, [...scope.accountIds]));
   if (scope.instrumentIds) where.push(inArray(orderIntents.instrumentId, [...scope.instrumentIds]));
   if (scope.mode) where.push(eq(orderIntents.mode, scope.mode));
   const empty =
     scope.strategyIds?.length === 0 ||
+    scope.runtimeIds?.length === 0 ||
     scope.accountIds?.length === 0 ||
     scope.instrumentIds?.length === 0;
   const rows = empty

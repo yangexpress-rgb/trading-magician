@@ -45,6 +45,7 @@ const summary = (over: Partial<PerformanceSummaryDto> = {}): PerformanceSummaryD
   },
   byStrategy: [],
   byAsset: [],
+  byType: [],
   today: { sessionDate: '2026-10-07', pnl: '200.00', pct: '0.20' },
   assetClasses: ['stock'],
   dataQuality: { lastValuedAt: null, staleMarks: 0, differences: [] },

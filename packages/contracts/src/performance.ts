@@ -1,3 +1,4 @@
+import { STRATEGY_CATEGORIES, type StrategyCategory } from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -31,6 +32,8 @@ export const performanceQuery = z
     versionId: many(z.uuid()),
     instrumentId: many(z.uuid()),
     assetClass: many(z.enum(PERFORMANCE_ASSET_CLASSES)),
+    /** Strategy type, Options or Stock-ETF (N413). */
+    type: many(z.enum(STRATEGY_CATEGORIES)),
     mode: z.enum(['paper', 'live']).default('paper'),
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to, {
@@ -116,8 +119,12 @@ export interface PerformanceSummaryDto {
     /** P/L over today's NYSE session, and its % of the capital at work then (N296). */
     todayPnl: string;
     todayPct: string | null;
+    /** The type of the version the run trades (N413). */
+    category: StrategyCategory;
   }[];
   byAsset: { instrumentId: string; symbol: string; assetClass: string; net: string }[];
+  /** Net P/L by strategy type, for the rows in view (N413). */
+  byType: { category: StrategyCategory; net: string; strategies: number }[];
   /**
    * Today's results (N296): the current NYSE session, or the last one before
    * the open, whatever From and To say; the other filters apply. The % is the

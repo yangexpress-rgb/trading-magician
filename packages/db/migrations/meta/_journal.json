@@ -869,6 +869,13 @@
       "when": 1795919372944,
       "tag": "0123_run_starting_capital_fixed",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1795969849971,
+      "tag": "0124_strategy_category",
+      "breakpoints": true
     }
   ]
 }

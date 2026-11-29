@@ -23,6 +23,8 @@ export interface OrderFilters {
   instrumentId?: string | undefined;
   /** One account's orders, runs and positions (N309). */
   accountId?: string | undefined;
+  /** Strategies of one type, Options or Stock-ETF (N413): orders, runs and positions. */
+  type?: 'options' | 'stock_etf' | undefined;
   from?: string | undefined;
   to?: string | undefined;
   /** The page of orders, from 1, 50 to a page (N399). */
@@ -38,6 +40,7 @@ export const FILTER_PARAMS = {
   phase: 'phase',
   instrumentId: 'asset',
   accountId: 'account',
+  type: 'type',
   from: 'from',
   to: 'to',
   page: 'page',

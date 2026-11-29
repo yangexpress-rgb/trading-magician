@@ -9,6 +9,7 @@ import {
   optionUnderlyingOptions,
   pilotOf,
   preferredLegAccountId,
+  runPositions,
   schema,
   StrategyError,
   strategyIdByLabNumber,
@@ -41,6 +42,8 @@ import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { MachineView, type MachineRunView } from '@/components/strategy/machine-view';
+import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
+import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { StrategyEditor } from './strategy-editor';
 
 export const metadata: Metadata = { title: 'Strategy' };
@@ -65,6 +68,16 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
     return {
       strategy,
       machineRuns: await machineRunsOf(tx, strategy),
+      // What each started run holds (N409), for every strategy type.
+      positions: await Promise.all(
+        strategy.runs.map(async (r): Promise<PositionsRun> => ({
+          runtimeId: r.runtimeId,
+          accountName: r.accountName,
+          accountMode: r.accountMode,
+          status: r.status,
+          positions: await runPositions(tx, r.runtimeId),
+        })),
+      ),
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
       mlModels: await listMlModels(tx),
@@ -185,6 +198,8 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
             {strategy.currentVersion && <Badge>Version {strategy.currentVersion.versionNo}</Badge>}
             <StrategyStatusBadge status={strategy.status} />
             <RunStateBadge run={strategy.run} />
+            {/* Its type, from its rules (N413). */}
+            <StrategyTypeTag category={strategy.category} />
             <ModeBadge mode="paper" />
             <Link
               href={`/strategy-lab?copy=${strategy.id}`}
@@ -209,6 +224,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           <SharedBy sharedBy={strategy.sharedBy} prefs={prefs} />
         </div>
       )}
+      <PositionsSection runs={loaded.positions} prefs={prefs} />
       {strategy.form === 'state_machine' && strategy.machine ? (
         <MachineView
           strategyId={strategy.id}

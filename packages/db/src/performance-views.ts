@@ -9,7 +9,9 @@ import {
   tradeStats,
   valuationSession,
   MIN_SHARPE_DAYS,
+  STRATEGY_CATEGORIES,
   type Series,
+  type StrategyCategory,
 } from '@tm/domain';
 import { and, eq, inArray, lte, type SQL } from 'drizzle-orm';
 import Decimal from 'decimal.js';
@@ -23,6 +25,7 @@ import {
   orderIntents,
   strategies,
   strategyRuntimes,
+  strategyVersions,
   tradingAccounts,
 } from './schema';
 import type { PositionDifference } from './valuations';
@@ -42,6 +45,8 @@ export interface PerformanceFilter {
   versionIds?: readonly string[] | undefined;
   instrumentIds?: readonly string[] | undefined;
   assetClasses?: readonly string[] | undefined;
+  /** Strategies of these types only (N413), by the version each run trades. */
+  categories?: readonly StrategyCategory[] | undefined;
   mode?: 'paper' | 'live' | undefined;
   /**
    * The NYSE session "today" means (N296): the session under way, or the last
@@ -78,21 +83,26 @@ async function resolveScope(tx: Transaction, f: PerformanceFilter): Promise<Scop
     instrumentIds = instrumentIds ? instrumentIds.filter((i) => ofClass.has(i)) : [...ofClass];
   }
   let runtimeIds: string[] | undefined;
-  if (f.strategyIds || f.versionIds) {
+  if (f.strategyIds || f.versionIds || f.categories) {
     const where: SQL[] = [];
     if (f.strategyIds) where.push(inArray(strategyRuntimes.strategyId, [...f.strategyIds]));
     if (f.versionIds) where.push(inArray(strategyRuntimes.versionId, [...f.versionIds]));
+    // A run is of the type of the version it trades (O279).
+    if (f.categories) where.push(inArray(strategyVersions.category, [...f.categories]));
     runtimeIds = (
       await tx
         .select({ id: strategyRuntimes.id })
         .from(strategyRuntimes)
+        .innerJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
         .where(and(...where))
     ).map((r) => r.id);
   }
   const accountIds = f.accountIds ? [...f.accountIds] : undefined;
   return {
     empty: instrumentIds?.length === 0 || runtimeIds?.length === 0 || accountIds?.length === 0,
-    filtered: Boolean(f.strategyIds || f.versionIds || f.instrumentIds || f.assetClasses),
+    filtered: Boolean(
+      f.strategyIds || f.versionIds || f.instrumentIds || f.assetClasses || f.categories,
+    ),
     accountIds,
     runtimeIds,
     instrumentIds,
@@ -107,6 +117,8 @@ interface BookRow {
   strategyName: string;
   /** The strategy's own S number (ADR 0066); null if it has none. */
   strategyNumber: string | null;
+  /** The type of the version the run trades (N413). */
+  category: StrategyCategory;
   symbol: string;
   assetClass: string;
   sessionDate: string;
@@ -134,6 +146,7 @@ async function loadBooks(tx: Transaction, scope: Scope, to: string | undefined) 
       strategyId: strategyRuntimes.strategyId,
       strategyName: strategies.name,
       strategyNumber: strategies.labNumber,
+      category: strategyVersions.category,
       symbol: instruments.symbol,
       assetClass: instruments.assetClass,
       sessionDate: bookValuations.sessionDate,
@@ -149,10 +162,12 @@ async function loadBooks(tx: Transaction, scope: Scope, to: string | undefined) 
     .from(bookValuations)
     .innerJoin(strategyRuntimes, eq(strategyRuntimes.id, bookValuations.runtimeId))
     .innerJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+    .innerJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
     .innerJoin(instruments, eq(instruments.id, bookValuations.instrumentId))
     .where(where.length > 0 ? and(...where) : undefined);
   return rows.map((r): BookRow => ({
     ...r,
+    category: r.category === 'options' ? 'options' : 'stock_etf',
     realized: new Decimal(r.realized),
     // Fees already paid on open lots come off what they are worth now.
     unrealized: new Decimal(r.unrealized).minus(r.openFees),
@@ -340,6 +355,8 @@ async function tradesFor(tx: Transaction, f: PerformanceFilter, scope: Scope) {
     instrumentIds: scope.instrumentIds,
     strategyIds: f.strategyIds,
     versionIds: f.versionIds,
+    // The type filter narrows to the runs of that type (N413).
+    runtimeIds: f.categories ? scope.runtimeIds : undefined,
     mode: f.mode,
   });
   // A trade belongs to the session it closed in, or, while open, the one it opened in.
@@ -396,8 +413,12 @@ export interface PerformanceSummary {
     /** P/L over today's session and its % (N296). */
     todayPnl: string;
     todayPct: string | null;
+    /** The type of the version the run trades (N413). */
+    category: StrategyCategory;
   }[];
   byAsset: { instrumentId: string; symbol: string; assetClass: string; net: string }[];
+  /** Net P/L by strategy type, for the rows in view (N413). */
+  byType: { category: StrategyCategory; net: string; strategies: number }[];
   /**
    * Today's results (N296): P/L over the current NYSE session (or the last
    * one before the open), whatever From and To say; the other filters apply.
@@ -620,6 +641,7 @@ export async function performanceSummary(
       strategyId: id,
       strategyName: first?.strategyName ?? '',
       strategyNumber: first?.strategyNumber ?? null,
+      category: first?.category ?? 'stock_etf',
       accountId,
       accountName: accountInfo.get(accountId)?.name ?? 'Removed account',
       accountMode: accountInfo.get(accountId)?.mode ?? 'paper',
@@ -639,6 +661,18 @@ export async function performanceSummary(
   )
     .map((r) => r.assetClass as string)
     .sort();
+  // Grouped by type (N413): totals of the rows in view, so they follow every filter.
+  const byType = STRATEGY_CATEGORIES.flatMap((category) => {
+    const rows = books.filter((b) => b.category === category);
+    if (rows.length === 0) return [];
+    return [
+      {
+        category,
+        net: money(bookTotals(rows, f).net),
+        strategies: new Set(rows.map((b) => b.strategyId)).size,
+      },
+    ];
+  });
   const byAsset = [...groupBy(books, (b) => b.instrumentId).entries()].map(([id, g]) => ({
     instrumentId: id,
     symbol: g.rows[0]?.symbol ?? '?',
@@ -709,6 +743,7 @@ export async function performanceSummary(
     },
     byStrategy: byStrategy.sort((a, b) => new Decimal(b.net).cmp(a.net)),
     byAsset: byAsset.sort((a, b) => new Decimal(b.net).cmp(a.net)),
+    byType,
     today: { sessionDate: today, pnl: money(todayAll.change), pct: todayPct },
     assetClasses,
     dataQuality: {

@@ -3,6 +3,7 @@ import {
   type OrderState,
   type PhaseName,
   type PlannedOrder,
+  type StrategyCategory,
   type StrategyDefinition,
   liveTradingEnabled,
   valuationSession,
@@ -72,6 +73,8 @@ export interface OrderFilters {
   phase?: 'entry' | 'exit' | 'flatten' | undefined;
   instrumentId?: string | undefined;
   accountId?: string | undefined;
+  /** Orders of strategies of this type only (N413), by the version that placed each. */
+  category?: StrategyCategory | undefined;
   /** Calendar dates (YYYY-MM-DD) in `timeZone`, inclusive. */
   from?: string | undefined;
   to?: string | undefined;
@@ -171,6 +174,10 @@ function intentConditions(f: OrderFilters): SQL[] {
   if (f.phase) out.push(eq(orderIntents.phase, f.phase));
   if (f.instrumentId) out.push(eq(orderIntents.instrumentId, f.instrumentId));
   if (f.accountId) out.push(eq(orderIntents.accountId, f.accountId));
+  if (f.category)
+    out.push(
+      sql`exists (select 1 from ${strategyVersions} where ${strategyVersions.id} = ${orderIntents.versionId} and ${strategyVersions.category} = ${f.category})`,
+    );
   out.push(...rangeConditions(f, orderIntents.createdAt));
   return out;
 }
@@ -283,6 +290,7 @@ async function listScheduled(tx: Transaction, f: OrderFilters): Promise<Schedule
   if (f.phase) where.push(eq(scheduledActions.phase, f.phase));
   // Every leg of a run goes to the run's account (N308).
   if (f.accountId) where.push(eq(strategyRuntimes.accountId, f.accountId));
+  if (f.category) where.push(eq(strategyVersions.category, f.category));
   // The instrument is filtered below, once the leg is known.
   where.push(...rangeConditions(f, scheduledActions.createdAt));
   const rows = await tx
@@ -953,6 +961,8 @@ export interface RuntimeSummary {
   strategyName: string;
   /** The strategy's own S number (ADR 0066); null if it has none or was deleted. */
   strategyNumber: string | null;
+  /** The type of the version the run trades (N413). */
+  category: StrategyCategory;
   status: 'running' | 'paused' | 'stopped';
   pauseReason: string | null;
   /** The account the run trades on (N308), with its label and PAPER or LIVE. */
@@ -1054,6 +1064,7 @@ export async function getExecutionStatus(
       strategyId: strategyRuntimes.strategyId,
       strategyName: strategies.name,
       strategyNumber: strategies.labNumber,
+      category: strategyVersions.category,
       status: strategyRuntimes.status,
       pauseReason: strategyRuntimes.pauseReason,
       accountId: strategyRuntimes.accountId,
@@ -1074,6 +1085,7 @@ export async function getExecutionStatus(
     })
     .from(strategyRuntimes)
     .leftJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+    .leftJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
     .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
     .leftJoin(working, eq(working.runtimeId, strategyRuntimes.id))
     .leftJoin(cycleCounts, eq(cycleCounts.runtimeId, strategyRuntimes.id))
@@ -1101,6 +1113,7 @@ export async function getExecutionStatus(
       strategyId: r.strategyId,
       strategyName: r.strategyName ?? 'Deleted strategy',
       strategyNumber: r.strategyNumber ?? null,
+      category: (r.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
       status: r.status,
       pauseReason: r.pauseReason,
       accountId: r.accountId,

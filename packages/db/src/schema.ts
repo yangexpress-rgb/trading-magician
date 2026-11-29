@@ -1074,6 +1074,8 @@ export const strategies = pgTable(
     draftSchemaVersion: integer('draft_schema_version').notNull(),
     /** sha256 of the canonical draft JSON; compared with versions and back tests. */
     draftHash: text('draft_hash').notNull(),
+    /** Options or Stock-ETF (N412, ADR 0126), derived from the draft at every save. */
+    category: text('category').notNull().default('stock_etf'),
     /** Latest immutable version. FK added in 0005_strategy_security (circular). */
     currentVersionId: uuid('current_version_id'),
     hasBeenActive: boolean('has_been_active').notNull().default(false),
@@ -1143,6 +1145,7 @@ export const strategies = pgTable(
     check('strategy_name_length', sql`char_length(${t.name}) between 1 and 120`),
     check('strategy_description_length', sql`char_length(${t.description}) <= 2000`),
     check('strategy_tags_count', sql`coalesce(array_length(${t.tags}, 1), 0) <= 20`),
+    check('strategy_category', sql`${t.category} in ('options', 'stock_etf')`),
   ],
 );
 
@@ -1156,6 +1159,11 @@ export const strategyVersions = pgTable(
     schemaVersion: integer('schema_version').notNull(),
     definition: jsonb('definition').notNull(),
     definitionHash: text('definition_hash').notNull(),
+    /**
+     * Options or Stock-ETF (N412, ADR 0126), derived from the definition when
+     * the version is written; versions never change, so neither does this.
+     */
+    category: text('category').notNull().default('stock_etf'),
     createdBy: uuid('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1167,6 +1175,7 @@ export const strategyVersions = pgTable(
     unique('strategy_version_id_user_uq').on(t.id, t.userId),
     unique('strategy_version_no_uq').on(t.strategyId, t.versionNo),
     check('strategy_version_no_positive', sql`${t.versionNo} > 0`),
+    check('strategy_version_category', sql`${t.category} in ('options', 'stock_etf')`),
   ],
 );
 

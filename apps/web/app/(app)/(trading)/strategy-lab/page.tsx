@@ -4,6 +4,8 @@ import {
   type DisplayPreferences,
   formatDateTime,
   STATUS_LABELS,
+  STRATEGY_CATEGORIES,
+  STRATEGY_CATEGORY_LABELS,
   STRATEGY_STATUSES,
 } from '@tm/domain';
 import { Badge, EmptyState, LabIcon, ModeBadge, PageHeader, Table, Td, Th } from '@tm/ui';
@@ -20,6 +22,8 @@ import { GuideVideoCard } from '@/components/guide/guide-video-card';
 import { UrlFilterBar } from '@/components/filters/url-filter-bar';
 import { PAGE_SIZE, Pager, pageFrom } from '@/components/list/pager';
 import { StrategyNameLink } from '@/components/strategy/strategy-name';
+import { HoldingsLine } from '@/components/strategy/holdings-line';
+import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PausedNote, RunStateBadge } from '@/components/strategy/run-state';
 import { formatPct } from '@/lib/backtest-text';
@@ -68,6 +72,7 @@ export default async function StrategyLabPage({
     instrumentId: one('asset'),
     archived: one('archived'),
     shared: one('shared'),
+    type: one('type'),
     sort: one('sort'),
     // Strategy number ascending by default (N188); name and numbers sort A to Z first.
     direction:
@@ -81,7 +86,17 @@ export default async function StrategyLabPage({
   const page = pageFrom(one('page'));
   const pageHref = (n: number) => {
     const params = new URLSearchParams();
-    for (const k of ['q', 'status', 'asset', 'updated', 'archived', 'shared', 'sort', 'dir']) {
+    for (const k of [
+      'q',
+      'status',
+      'asset',
+      'type',
+      'updated',
+      'archived',
+      'shared',
+      'sort',
+      'dir',
+    ]) {
       const v = one(k);
       if (v) params.set(k, v);
     }
@@ -100,6 +115,7 @@ export default async function StrategyLabPage({
         instrumentId: q.instrumentId,
         archived: q.archived,
         shared: q.shared,
+        category: q.type,
         sort: q.sort,
         direction: q.direction,
         updatedFrom: days ? new Date(Date.now() - days * 86_400_000) : undefined,
@@ -130,7 +146,7 @@ export default async function StrategyLabPage({
   // A page past the end (the list shrank, or an old link) goes back to the first.
   if (items.length === 0 && page > 1) redirect(pageHref(1));
   const filtered = Boolean(
-    q.q || q.status || q.instrumentId || days || q.archived !== 'exclude' || q.shared,
+    q.q || q.status || q.instrumentId || q.type || days || q.archived !== 'exclude' || q.shared,
   );
   const admin = await isAdmin();
   // Any numbered strategy can be shared, with or without a theory (ADR 0072).
@@ -147,7 +163,7 @@ export default async function StrategyLabPage({
   // next descending. Filters stay as they are.
   const sortHref = (key: SortKey) => {
     const params = new URLSearchParams();
-    for (const k of ['q', 'status', 'asset', 'updated', 'archived', 'shared']) {
+    for (const k of ['q', 'status', 'asset', 'type', 'updated', 'archived', 'shared']) {
       const v = one(k);
       if (v) params.set(k, v);
     }
@@ -217,6 +233,18 @@ export default async function StrategyLabPage({
               pinned: true,
               value: q.instrumentId ?? '',
               options: instrumentOptions.map((i) => ({ value: i.id, label: i.symbol })),
+            },
+            {
+              // The strategy's type, from its rules (N413); All by default.
+              kind: 'choice',
+              key: 'type',
+              label: 'Type',
+              pinned: true,
+              value: q.type ?? '',
+              options: STRATEGY_CATEGORIES.map((c) => ({
+                value: c,
+                label: STRATEGY_CATEGORY_LABELS[c],
+              })),
             },
             {
               kind: 'choice',
@@ -348,8 +376,24 @@ export default async function StrategyLabPage({
                           Shared
                         </Badge>
                       )}
+                      <StrategyTypeTag category={s.category} className="ml-2" />
                       {s.tags.length > 0 && (
                         <p className="mt-0.5 text-xs text-ink-muted">{s.tags.join(' · ')}</p>
+                      )}
+                      {/* What each running or paused run holds (N410). */}
+                      {s.runs.map(
+                        (r) =>
+                          r.holdings && (
+                            <HoldingsLine
+                              key={r.runtimeId}
+                              holdings={r.holdings}
+                              account={
+                                s.runs.length > 1
+                                  ? { name: r.accountName, mode: r.accountMode }
+                                  : undefined
+                              }
+                            />
+                          ),
                       )}
                     </Td>
                     <Td>

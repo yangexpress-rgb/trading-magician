@@ -1,4 +1,5 @@
 import {
+  STRATEGY_CATEGORIES,
   STRATEGY_STATUSES,
   type MachineDefinition,
   type StrategyDefinition,
@@ -77,6 +78,8 @@ export const listStrategiesQuery = z.object({
     .enum(['1', 'true'])
     .transform(() => true)
     .optional(),
+  /** Only strategies of one type, Options or Stock-ETF (N413). */
+  type: z.enum(STRATEGY_CATEGORIES).optional(),
   /** By strategy number, ascending, unless asked otherwise (N188). */
   sort: z.enum(STRATEGY_SORTS).default('number'),
   direction: z.enum(['asc', 'desc']).default('asc'),

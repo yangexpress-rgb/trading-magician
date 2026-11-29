@@ -97,6 +97,7 @@ export * from './brokers';
 export * from './performance';
 export * from './valuations';
 export * from './performance-views';
+export * from './run-positions';
 export * from './entitlements';
 export * from './billing';
 export * from './ops';

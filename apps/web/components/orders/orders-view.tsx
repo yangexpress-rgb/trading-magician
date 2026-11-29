@@ -906,11 +906,18 @@ export function OrdersView({
   // One account at a time, or all with each row naming its account (N309).
   const inAccount = (accountId: string | null) =>
     !filters.accountId || accountId === filters.accountId;
+  // The type filter (N413) narrows runs and their positions too, by the version each run trades.
+  const ofType = (r: { category: string }) => !filters.type || r.category === filters.type;
   const status = data.status && {
     ...data.status,
-    runtimes: data.status.runtimes.filter((r) => inAccount(r.accountId)),
+    runtimes: data.status.runtimes.filter((r) => inAccount(r.accountId) && ofType(r)),
   };
-  const positions = data.positions?.filter((p) => inAccount(p.accountId)) ?? null;
+  const typeOfRun = new Map(data.status?.runtimes.map((r) => [r.id, r.category]) ?? []);
+  const positions =
+    data.positions?.filter(
+      (p) =>
+        inAccount(p.accountId) && (!filters.type || typeOfRun.get(p.runtimeId) === filters.type),
+    ) ?? null;
   const grouped = groupAccounts(accounts);
 
   return (
@@ -992,6 +999,16 @@ export function OrdersView({
               {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
             </option>
           ))}
+        </SelectField>
+        <SelectField
+          label="Type"
+          name="type"
+          value={filters.type ?? ''}
+          onChange={(e) => set({ type: (e.target.value || undefined) as OrderFilters['type'] })}
+        >
+          <option value="">All</option>
+          <option value="options">Options</option>
+          <option value="stock_etf">Stock-ETF</option>
         </SelectField>
         <SelectField
           label="Phase"
