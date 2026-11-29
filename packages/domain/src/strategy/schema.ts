@@ -262,12 +262,34 @@ export const COMPARISON_OPERATORS = [
   'is_stale',
   // A yes/no metric such as Earnings window needs nothing to compare with (N216).
   'is_true',
+  // Standings (N437, ADR 0130): the pattern miner's four atom forms, on a metric.
+  'top_quintile',
+  'bottom_quintile',
+  'own_high',
+  'own_low',
 ] as const;
 export type ComparisonOperator = (typeof COMPARISON_OPERATORS)[number];
+
+/** A metric's standing on the day (N437, ADR 0130): across the group, or in its own past year. */
+export const STANDING_OPERATORS = [
+  'top_quintile',
+  'bottom_quintile',
+  'own_high',
+  'own_low',
+] as const;
+export type StandingOperator = (typeof STANDING_OPERATORS)[number];
+/** Ranked across the group's members that day: groups only (N441 in Phase 2). */
+export const CROSS_STANDINGS: readonly ComparisonOperator[] = ['top_quintile', 'bottom_quintile'];
+/** Ranked in the instrument's own previous known values: any strategy. */
+export const OWN_STANDINGS: readonly ComparisonOperator[] = ['own_high', 'own_low'];
+export const isStanding = (op: ComparisonOperator): op is StandingOperator =>
+  (STANDING_OPERATORS as readonly string[]).includes(op);
+
 export const UNARY_OPERATORS: readonly ComparisonOperator[] = [
   'is_available',
   'is_stale',
   'is_true',
+  ...STANDING_OPERATORS,
 ];
 export const RANGE_OPERATORS: readonly ComparisonOperator[] = ['between', 'outside'];
 

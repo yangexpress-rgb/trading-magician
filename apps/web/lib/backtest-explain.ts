@@ -108,6 +108,14 @@ export function describeValues(c: Comparison, check: ConditionCheck | undefined)
   return notes.length > 0 ? `${values} (${notes.join('; ')})` : values;
 }
 
+/** "(percentile 93.1 among 252 earlier values)" for an own standing's check (N440). */
+function standingText(check: ConditionCheck): string {
+  const s = check.standing;
+  if (!s || s.percentile === null) return '(too few earlier values to rank)';
+  const pct = Math.round(s.percentile * 1000) / 10;
+  return `(percentile ${pct} among ${s.window} earlier values)`;
+}
+
 function comparedValues(c: Comparison, check: ConditionCheck): string {
   const v = formatValue;
   switch (c.operator) {
@@ -115,6 +123,10 @@ function comparedValues(c: Comparison, check: ConditionCheck): string {
       return check.left === null ? 'no data' : v(check.left);
     case 'is_true':
       return check.left == null ? 'no data' : Number(check.left) === 0 ? 'no' : 'yes';
+    // Own standings (N440): the value and its percentile of the earlier values.
+    case 'own_high':
+    case 'own_low':
+      return check.left == null ? 'no data' : `${v(check.left)} ${standingText(check)}`;
     case 'is_stale':
       return check.truth ? 'stale' : 'up to date';
     case 'between':
@@ -249,6 +261,8 @@ export function comparisonEvidence(
 function reasonOf(c: Comparison, check: ConditionCheck): string | null {
   const v = formatValue;
   const op = OPERATOR_SYMBOLS[c.operator];
+  if (check.truth === null && check.standing && check.left != null)
+    return `Not decided: only ${check.standing.window} earlier values, and a standing needs 120`;
   if (check.truth === null) {
     const missing = [check.left, check.right, check.upper].some((x) => x === null);
     return missing ? 'Not decided: a value had no data on this bar' : 'Not decided';
@@ -260,6 +274,14 @@ function reasonOf(c: Comparison, check: ConditionCheck): string | null {
       return check.truth ? 'The data was stale' : 'The data was up to date';
     case 'is_true':
       return check.truth ? 'It held (yes)' : 'It did not hold (no)';
+    case 'own_high':
+      return check.truth
+        ? `${v(check.left)} was at or above the 90th percentile of its own past year ${standingText(check)}`
+        : `${v(check.left)} was below the 90th percentile of its own past year ${standingText(check)}`;
+    case 'own_low':
+      return check.truth
+        ? `${v(check.left)} was at or below the 10th percentile of its own past year ${standingText(check)}`
+        : `${v(check.left)} was above the 10th percentile of its own past year ${standingText(check)}`;
     case 'between':
     case 'outside':
       return `${v(check.left)} is ${

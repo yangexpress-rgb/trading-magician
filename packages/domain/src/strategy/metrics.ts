@@ -735,6 +735,14 @@ const FUNDAMENTAL_METRICS: readonly MetricSpec[] = [
     'usd',
     plain('net_income_ttm'),
   ),
+  // N438: the filing field EV/EBITDA and the pattern factor already read.
+  fundamentalMetric(
+    'ebitda_ttm',
+    'EBITDA (TTM)',
+    'EBITDA over the last twelve months (operating income + depreciation and amortization), as filed. Unknown when not filed, never 0.',
+    'usd',
+    plain('ebitda_ttm'),
+  ),
   fundamentalMetric(
     'eps_ttm',
     'EPS (TTM)',

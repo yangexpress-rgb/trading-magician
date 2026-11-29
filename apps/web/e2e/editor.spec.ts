@@ -266,3 +266,36 @@ test('Earnings window needs no comparison: "Not needed" is its default (N216)', 
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.locator('#save-state')).toHaveText('All changes saved');
 });
+
+test('A standing in its own past year saves and reloads unchanged (N440, A2)', async ({
+  page,
+  baseURL,
+}) => {
+  await signUpAndVerify(page, uniqueEmail('standing'));
+  await newStrategy(page, baseURL!, 'Own standing');
+  const entry = page.getByRole('region', { name: 'Enter when' });
+  await entry.getByRole('button', { name: 'Add condition to Enter when' }).click();
+  const c1 = entry.getByRole('group', { name: 'Condition 1', exact: true });
+  // Market data has no Standing choice; a metric with a number does.
+  await expect(c1.getByLabel('Standing')).toHaveCount(0);
+  const left = side(c1, 'Left side');
+  await left
+    .getByLabel('Type', { exact: true })
+    .selectOption({ label: 'Earnings, deals, rates and short interest (EDGAR, FRED, FINRA)' });
+  await left.getByLabel('Event metric').selectOption({ label: '10-year Treasury yield' });
+  await c1
+    .getByLabel('Standing')
+    .selectOption({ label: 'Top of its own past year (90th percentile)' });
+  await expect(c1.getByLabel('Comparison')).toHaveCount(0);
+  await expect(c1.getByRole('group', { name: 'Right side', exact: true })).toHaveCount(0);
+  await expect(entry.locator('p').filter({ hasText: /^Reads as:/ })).toContainText(
+    'is at or above the 90th percentile of its own past year',
+  );
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.locator('#save-state')).toHaveText('All changes saved');
+  await page.reload();
+  const again = page
+    .getByRole('region', { name: 'Enter when' })
+    .getByRole('group', { name: 'Condition 1', exact: true });
+  await expect(again.getByLabel('Standing')).toHaveValue('own_high');
+});
