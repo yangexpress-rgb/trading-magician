@@ -223,6 +223,7 @@ test.describe('strategy library', () => {
     // By default the list is sorted by strategy number, ascending (N188); Number comes last
     // here so its first click starts from another column.
     for (const label of [
+      'Type',
       'Status',
       'Version',
       'Account',
