@@ -299,7 +299,12 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('a long call on paper (O1)', () => {
+// Lifecycle tests play many worker passes over several simulated days; under CI
+// load (db, worker and web suites at once) they take 2 to 5 s, so the 5 s default
+// is no budget for them (CI run 46298984112). Their assertions are unchanged.
+const LIFECYCLE = { timeout: 30_000 };
+
+describe('a long call on paper (O1)', LIFECYCLE, () => {
   it('records the options level the account reports', async () => {
     const [a] = await as((tx) =>
       tx
