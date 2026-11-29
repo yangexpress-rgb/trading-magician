@@ -20,6 +20,7 @@ import {
 } from '@tm/db';
 import {
   assetSide,
+  isSoldSet,
   blockAction,
   blockLegIds,
   blockOfLeg,
@@ -557,6 +558,12 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const firstLeg = blocks[0]?.leg;
   if (!proc || !firstLeg || !octx) return;
   if (state.process?.endedReason) return;
+  // SS1 (N431): a sold set saves but doesn't start until its runtime (SS2);
+  // validation refuses Start, and a run that somehow has one opens nothing.
+  if (blocks.some((b) => isSoldSet(b))) {
+    input.logger.warn({ runtimeId: work.id }, 'process has a sold set: not run until SS2');
+    return;
+  }
   const c = await wheelCycle(input);
   if (!c) return;
   // The sales and their attribution follow the fills, every pass (N407, N408).
