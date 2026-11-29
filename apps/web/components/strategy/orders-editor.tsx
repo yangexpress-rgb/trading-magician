@@ -669,52 +669,59 @@ function LegEditor({
  * The contract is picked when the order is placed: the right, a strike rule
  * and a target days to expiry, never a fixed contract.
  */
-function OptionLegFields({
+export function OptionLegFields({
   order,
   idOf,
   error,
   onChange,
+  fixedRight = false,
 }: {
   order: PlannedOrder;
   idOf: (f: string) => string;
   error: string | undefined;
   onChange: (option: PlannedOrder['option']) => void;
+  /** A Wheel's put or call spec (ADR 0126): always an option, of one right. */
+  fixedRight?: boolean;
 }) {
   const o = order.option;
   const strikePct = o?.strikeRule.type === 'moneynessPct' ? o.strikeRule.pct : 0;
   return (
     <div className="mt-2 space-y-2 rounded border border-line p-2">
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          id={idOf('options')}
-          type="checkbox"
-          checked={!!o}
-          onChange={(e) =>
-            onChange(
-              e.target.checked
-                ? {
-                    right: 'call',
-                    strikeRule: { type: 'atm' },
-                    expiryRule: { targetDte: 30, minDte: 7 },
-                  }
-                : undefined,
-            )
-          }
-        />
-        Trade options on this instrument (paper only)
-      </label>
+      {!fixedRight && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            id={idOf('options')}
+            type="checkbox"
+            checked={!!o}
+            onChange={(e) =>
+              onChange(
+                e.target.checked
+                  ? {
+                      right: 'call',
+                      strikeRule: { type: 'atm' },
+                      expiryRule: { targetDte: 30, minDte: 7 },
+                    }
+                  : undefined,
+              )
+            }
+          />
+          Trade options on this instrument (paper only)
+        </label>
+      )}
       {error && <p className="text-xs text-danger">{error}</p>}
       {o && (
         <div className="grid-fields-wide gap-2">
-          <MiniSelect
-            id={idOf('option-right')}
-            label="Option"
-            value={o.right}
-            onChange={(e) => onChange({ ...o, right: e.target.value as 'call' | 'put' })}
-          >
-            <option value="call">Call</option>
-            <option value="put">Put</option>
-          </MiniSelect>
+          {!fixedRight && (
+            <MiniSelect
+              id={idOf('option-right')}
+              label="Option"
+              value={o.right}
+              onChange={(e) => onChange({ ...o, right: e.target.value as 'call' | 'put' })}
+            >
+              <option value="call">Call</option>
+              <option value="put">Put</option>
+            </MiniSelect>
+          )}
           <MiniSelect
             id={idOf('option-strike-by')}
             label="Strike by"
@@ -807,7 +814,7 @@ function OptionLegFields({
           />
         </div>
       )}
-      {o && (
+      {o && !fixedRight && (
         <p className="text-xs text-ink-muted">
           The contract is picked when the order goes: the nearest expiry at least the minimum days
           out, then the strike nearest the target (or the delta nearest it, from the broker&apos;s

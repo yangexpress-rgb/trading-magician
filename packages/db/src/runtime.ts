@@ -120,6 +120,8 @@ export interface RuntimeState {
   rejectRetries?: number | undefined;
   /** State-machine runs only (brief v1.4 §2, §2.9; ADR 0124 P3a). */
   machine?: MachineRunState | undefined;
+  /** Wheel runs only (Wheel brief v0.5 §5, N404, ADR 0126). */
+  wheel?: WheelRunState | undefined;
   /** The calendar period last evaluated on a non-daily schedule, e.g. "2026-03" (v1.2 item 4). */
   lastSchedulePeriod?: string | undefined;
   /** The period Check Exit last evaluated (ADR 0073), as `lastSchedulePeriod` is for Entry. */
@@ -186,6 +188,26 @@ export interface RuntimeState {
               }
             >
           | undefined;
+      }
+    | undefined;
+}
+
+/**
+ * A Wheel run's state between passes (N404, ADR 0126): the New York day it
+ * last decided, how many sales it has placed (each sale's attempt number), and
+ * the last decision's facts and Why lines for the run view.
+ */
+export interface WheelRunState {
+  decidedOn?: string | undefined;
+  sales?: number | undefined;
+  last?:
+    | {
+        day: string;
+        at: string;
+        facts: string;
+        calls: number;
+        puts: number;
+        why: string[];
       }
     | undefined;
 }
@@ -632,7 +654,16 @@ export interface RuntimeWork {
   /** The capital chosen at Start (N400); equity is this plus the book. */
   startingCapital: string;
   /** Every fill of the runtime, for equity and exposure. */
-  book: { cash: Decimal; positions: Map<string, Decimal> };
+  book: {
+    cash: Decimal;
+    positions: Map<string, Decimal>;
+    /**
+     * The cost of each position held, by average cost (Wheel N404, ADR 0126):
+     * what was paid for what is still held, before fees, without the
+     * multiplier. Shares an assignment delivered carry the strike.
+     */
+    costs?: Map<string, Decimal> | undefined;
+  };
   /** Orders of the runtime that are working or about to be. */
   working: WorkingOrder[];
 }
@@ -765,7 +796,11 @@ export async function loadRuntimeWork(
   );
 
   const intentById = new Map(orders.map((o) => [o.intent.id, o]));
-  const book = { cash: ZERO, positions: new Map<string, Decimal>() };
+  const book = {
+    cash: ZERO,
+    positions: new Map<string, Decimal>(),
+    costs: new Map<string, Decimal>(),
+  };
   const firstFill = new Map<string, number>();
   const cycleCash = new Map<string, Decimal>();
   const cyclePositions = new Map<string, Map<string, Decimal>>();
@@ -784,7 +819,19 @@ export async function loadRuntimeWork(
       .minus(f.fee);
     book.cash = book.cash.plus(flow);
     const id = o.intent.instrumentId;
-    book.positions.set(id, (book.positions.get(id) ?? ZERO).plus(q.times(sign)));
+    const held = book.positions.get(id) ?? ZERO;
+    const signed = q.times(sign);
+    const cost = book.costs.get(id) ?? ZERO;
+    if (held.isZero() || held.isPositive() === signed.isPositive()) {
+      book.costs.set(id, cost.plus(q.times(f.price)));
+    } else if (signed.abs().lte(held.abs())) {
+      // Closing part or all of it: what is left keeps its average cost.
+      book.costs.set(id, cost.minus(cost.div(held.abs()).times(q)));
+    } else {
+      // Through zero: the new side's cost starts at this fill.
+      book.costs.set(id, signed.abs().minus(held.abs()).times(f.price));
+    }
+    book.positions.set(id, held.plus(signed));
     const cid = o.intent.cycleId;
     cycleCash.set(cid, (cycleCash.get(cid) ?? ZERO).plus(flow));
     const cp = cyclePositions.get(cid) ?? new Map<string, Decimal>();

@@ -107,6 +107,11 @@ export interface OptionLegInput {
   account?: (() => Promise<RiskCheckInput['account']>) | undefined;
   onOpeningRecorded?: ((notional: Decimal) => void) | undefined;
   triggerEventId: string | undefined;
+  /**
+   * The Wheel (N404, ADR 0126): the contract its planner already picked for
+   * this sale, so the leg sells the strike the planner sized on.
+   */
+  resolved?: Awaited<ReturnType<typeof resolveSpec>> | undefined;
 }
 
 const skip = (plan: CyclePlan, leg: PlannedLeg): undefined => {
@@ -288,7 +293,7 @@ export async function placeOptionLeg(
       const needed = new Decimal(order.quantity.value).times(OPTIONS_DEFAULTS.standardMultiplier);
       if ((c.positions.get(order.instrumentId) ?? ZERO).lt(needed)) return false;
     }
-    const pick = await resolveFor(ctx, input, underlyingRef.symbol);
+    const pick = input.resolved ?? (await resolveFor(ctx, input, underlyingRef.symbol));
     if (!pick.ok) {
       return refuse(
         ctx,
@@ -522,6 +527,8 @@ export async function resolveSpec(
   underlying: { id: string; symbol: string },
   price: Decimal,
   expiry?: string,
+  /** The Wheel's cost floor (N404): the call's strike is never below it. */
+  strikeFloor?: Decimal,
 ) {
   const today = nyDate(ctx.now);
   const list = await contractListFor(ctx, underlying, listWindow(spec, price, today));
@@ -538,6 +545,7 @@ export async function resolveSpec(
     list: contracts,
     expiry,
     deltaOf: greeks ? (c) => greeks.get(c.symbol)?.delta : undefined,
+    strikeFloor,
   });
   if (!r.ok || !list)
     return r.ok
@@ -978,7 +986,9 @@ export async function settleExpiredOptions(
   for (const c of work.cycles)
     for (const [id, q] of c.positions) {
       const ref = work.instruments.get(id);
-      if (q.gt(0) && ref?.option && expiryStage(ref.option.expiry, now) === 'expired')
+      // A Wheel holds its short legs to expiry (N405), so they can expire too.
+      const held = q.gt(0) || (q.lt(0) && work.definition.wheel !== undefined);
+      if (held && ref?.option && expiryStage(ref.option.expiry, now) === 'expired')
         due.push({ c, id, quantity: q });
     }
   if (due.length === 0) return 0;
@@ -1032,9 +1042,9 @@ export async function settleExpiredOptions(
       eligibleAt: now.toISOString(),
       accountId: work.accountId,
       instrumentId: id,
-      side: 'sell',
-      direction: 'sell',
-      quantity: quantity.toString(),
+      side: quantity.gt(0) ? 'sell' : 'buy_to_cover',
+      direction: quantity.gt(0) ? 'sell' : 'buy',
+      quantity: quantity.abs().toString(),
       orderType: 'market',
       limitPrice: undefined,
       stopPrice: undefined,
@@ -1072,11 +1082,14 @@ export async function settleExpiredOptions(
           kind: 'fill',
           rawStatus: 'expired',
           at,
-          fill: { quantity: quantity.toString(), price: '0', fee: '0', kind: 'expiry' },
+          fill: { quantity: quantity.abs().toString(), price: '0', fee: '0', kind: 'expiry' },
         },
       ],
       'reconciliation',
     );
+    settled += 1;
+    // A Wheel's one cycle lasts the life of the run (G1): the sale ends, not the cycle.
+    if (work.definition.wheel) continue;
     await saveCycle(tx, c.id, {
       ...c.cycle,
       status: c.cycle.status === 'open' ? 'exit_working' : c.cycle.status,
@@ -1084,7 +1097,6 @@ export async function settleExpiredOptions(
       exitReason: 'expired_worthless',
       flattened: true,
     });
-    settled += 1;
   }
   return settled;
 }

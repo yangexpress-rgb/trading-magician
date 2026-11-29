@@ -36,6 +36,19 @@ const base: RiskCheckInput = {
 const code = (extra: Partial<RiskCheckInput>) => checkPreTradeRisk({ ...base, ...extra }).code;
 
 describe('checkPreTradeRisk', () => {
+  it('an order that adds no exposure passes a limit the strategy is already at (N406)', () => {
+    // A Wheel's covered call on shares that have risen past the exposure limit.
+    const call = {
+      quantity: d(1),
+      referencePrice: d(1.6),
+      grossExposure: d(37_150),
+      risk: { ...PAPER, maxOrderNotional: '37000', maxStrategyExposure: '37000' },
+      combo: { atRisk: d(0), buyingPower: d(0) },
+    };
+    expect(code(call)).toBeUndefined();
+    // Anything that adds exposure is still refused there.
+    expect(code({ ...call, combo: { atRisk: d(1), buyingPower: d(0) } })).toBe('risk_exposure');
+  });
   it('passes an order within every limit and records each check', () => {
     const r = checkPreTradeRisk(base);
     expect(r.ok).toBe(true);

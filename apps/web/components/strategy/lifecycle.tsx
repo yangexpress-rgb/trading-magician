@@ -16,6 +16,8 @@ import {
   type StrategyDefinition,
   type StrategyStatus,
   type ValidationIssue,
+  wheelCapitalWarning,
+  wheelUnderlying,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, Dialog } from '@tm/ui';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
@@ -213,7 +215,7 @@ function StartDialog({
   error: string | null;
   onConfirm: (acknowledged: string[], account: AccountOption, startingCapital: string) => void;
 }) {
-  const { instruments, baseCurrency } = useEditor();
+  const { instruments, baseCurrency, optionUnderlyings = [] } = useEditor();
   // The run's own capital (N400): sizing and the strategy's limits read it, not the account.
   const [capital, setCapital] = useState(DEFAULT_STARTING_CAPITAL);
   const capitalFieldId = useId();
@@ -259,6 +261,20 @@ function StartDialog({
     chosen.brokerEquity != null &&
     Number(chosen.brokerEquity) < PDT_EQUITY &&
     (finestBarMinutes(definition) < 1440 || definition.execution.flattenAtSessionEnd === true);
+
+  // A Wheel whose capital can't cover one assignment sells puts only as far as it goes (§8).
+  const wheelUnderlyingRow = definition.wheel
+    ? optionUnderlyings.find((u) => u.id === wheelUnderlying(definition))
+    : undefined;
+  const wheelWarning =
+    definition.wheel && wheelUnderlyingRow?.latestClose && !capitalProblem
+      ? wheelCapitalWarning({
+          units: definition.wheel.units,
+          strikeEstimate: wheelUnderlyingRow.latestClose,
+          startingCapital: capital.trim().replace(/,/g, ''),
+          symbol: wheelUnderlyingRow.symbol,
+        })
+      : undefined;
 
   const legs = [...definition.entry.orders, ...definition.exit.orders];
   const symbolOf = (id: string) => instruments.find((i) => i.id === id)?.symbol ?? '?';
@@ -396,6 +412,11 @@ function StartDialog({
               </>
             )}
           </p>
+          {wheelWarning && (
+            <p className="mt-2 rounded-md border border-warn/40 bg-warn-soft p-2 text-sm">
+              {wheelWarning}
+            </p>
+          )}
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           {rows.map(([term, value]) => (

@@ -261,6 +261,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
             id: u.id,
             symbol: u.symbol,
             latestAsOf: u.latestAsOf,
+            latestClose: u.latestClose ?? null,
           }))}
           mlModels={mlModels}
           accounts={accounts}

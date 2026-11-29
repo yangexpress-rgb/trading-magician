@@ -41,6 +41,7 @@ import {
 import { PageSection, SectionNav } from '@/components/strategy/page-sections';
 import { useRowVersion } from '@/components/strategy/row-version';
 import { OrdersEditor } from '@/components/strategy/orders-editor';
+import { WheelEditor } from '@/components/strategy/wheel-editor';
 import {
   ExitRulesEditor,
   ExitScheduleField,
@@ -329,58 +330,64 @@ export function StrategyEditor({
           description="What it trades, when it enters and exits, how orders are sent and the limits they must stay inside."
         >
           {/* Its theory is changed from the line under its name (N191, N192). */}
-          <PhaseCards
-            definition={definition}
-            onChange={edit}
-            slotMode={slotMode}
-            groupTitle={hasGroups(definition) ? 'Group 1' : undefined}
-          />
-          {(definition.groups ?? []).map((g, i) => (
-            <section
-              key={g.id}
-              aria-label={`Entry group ${i + 2}: ${g.label}`}
-              className="rounded-lg border border-line p-3"
-            >
-              {/* One summary row per group, so two groups don't read as two strategies (ADR 0049). */}
-              <details>
-                <summary className="cursor-pointer text-sm">
-                  <span className="font-semibold">
-                    Entry group {i + 2}: {g.label}
-                  </span>{' '}
-                  <span className="text-ink-muted">
-                    · {DIRECTION_LABELS[directionOf(g.entry)].split(':')[0]} ·{' '}
-                    {g.entry.orders.length} Entry {g.entry.orders.length === 1 ? 'leg' : 'legs'},{' '}
-                    {g.exit.orders.length} Exit {g.exit.orders.length === 1 ? 'leg' : 'legs'}
-                  </span>
-                </summary>
-                <div className="mt-3 space-y-4">
-                  <GroupHeader definition={definition} index={i} onChange={edit} />
-                  <GroupScope definition={definition} index={i} onChange={edit}>
-                    {(own, set) => (
-                      <PhaseCards
-                        definition={own}
-                        onChange={set}
-                        slotMode="none"
-                        groupTitle={g.label}
-                        idPrefix={`group-${g.id}-`}
-                      />
-                    )}
-                  </GroupScope>
+          {definition.wheel ? (
+            <WheelEditor definition={definition} onChange={edit} />
+          ) : (
+            <>
+              <PhaseCards
+                definition={definition}
+                onChange={edit}
+                slotMode={slotMode}
+                groupTitle={hasGroups(definition) ? 'Group 1' : undefined}
+              />
+              {(definition.groups ?? []).map((g, i) => (
+                <section
+                  key={g.id}
+                  aria-label={`Entry group ${i + 2}: ${g.label}`}
+                  className="rounded-lg border border-line p-3"
+                >
+                  {/* One summary row per group, so two groups don't read as two strategies (ADR 0049). */}
+                  <details>
+                    <summary className="cursor-pointer text-sm">
+                      <span className="font-semibold">
+                        Entry group {i + 2}: {g.label}
+                      </span>{' '}
+                      <span className="text-ink-muted">
+                        · {DIRECTION_LABELS[directionOf(g.entry)].split(':')[0]} ·{' '}
+                        {g.entry.orders.length} Entry {g.entry.orders.length === 1 ? 'leg' : 'legs'}
+                        , {g.exit.orders.length} Exit {g.exit.orders.length === 1 ? 'leg' : 'legs'}
+                      </span>
+                    </summary>
+                    <div className="mt-3 space-y-4">
+                      <GroupHeader definition={definition} index={i} onChange={edit} />
+                      <GroupScope definition={definition} index={i} onChange={edit}>
+                        {(own, set) => (
+                          <PhaseCards
+                            definition={own}
+                            onChange={set}
+                            slotMode="none"
+                            groupTitle={g.label}
+                            idPrefix={`group-${g.id}-`}
+                          />
+                        )}
+                      </GroupScope>
+                    </div>
+                  </details>
+                </section>
+              ))}
+              {editable && slotMode === 'none' && (definition.groups?.length ?? 0) < MAX_GROUPS && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="secondary" size="sm" onClick={() => edit((d) => addGroup(d))}>
+                    Add an entry group
+                  </Button>
+                  <p className="text-sm text-ink-muted">
+                    For example a short breakdown beside a long breakout. The strategy holds one
+                    position at a time: a group enters only while no position is open, and never
+                    flips one.
+                  </p>
                 </div>
-              </details>
-            </section>
-          ))}
-          {editable && slotMode === 'none' && (definition.groups?.length ?? 0) < MAX_GROUPS && (
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" size="sm" onClick={() => edit((d) => addGroup(d))}>
-                Add an entry group
-              </Button>
-              <p className="text-sm text-ink-muted">
-                For example a short breakdown beside a long breakout. The strategy holds one
-                position at a time: a group enters only while no position is open, and never flips
-                one.
-              </p>
-            </div>
+              )}
+            </>
           )}
           <ExecutionAndRisk definition={definition} onChange={edit} />
           <ValidationPanel

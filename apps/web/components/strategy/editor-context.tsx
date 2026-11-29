@@ -18,6 +18,8 @@ export interface OptionUnderlying {
   id: string;
   symbol: string;
   latestAsOf: string | null;
+  /** Its latest recorded close, a Wheel's strike estimate (G7); null or absent when unknown. */
+  latestClose?: string | null | undefined;
 }
 
 /** A model series the `ml.score` picker offers (ML brief v1 §8). */

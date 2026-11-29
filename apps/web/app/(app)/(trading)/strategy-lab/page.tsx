@@ -1,8 +1,18 @@
 import { listStrategiesQuery } from '@tm/contracts';
-import { listStrategies, schema, type StrategySummary, withTenant } from '@tm/db';
+import {
+  eq,
+  listStrategies,
+  optionUnderlyingOptions,
+  preferredLegAccountId,
+  schema,
+  type StrategySummary,
+  type Transaction,
+  withTenant,
+} from '@tm/db';
 import {
   type DisplayPreferences,
   formatDateTime,
+  optionsTradingEnabled,
   STATUS_LABELS,
   STRATEGY_CATEGORIES,
   STRATEGY_CATEGORY_LABELS,
@@ -31,7 +41,7 @@ import { isAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
-import { type CopySource, NewStrategyButton } from './new-strategy';
+import { type CopySource, NewStrategyButton, type WheelChoices } from './new-strategy';
 import { RowActions } from './row-actions';
 import { TradingStrategyNav } from '@/components/trading/trading-strategy-nav';
 import { Signed } from '@/components/signed';
@@ -105,7 +115,7 @@ export default async function StrategyLabPage({
     return qs ? `/strategy-lab?${qs}` : '/strategy-lab';
   };
 
-  const { items, total, instrumentOptions, copySources } = await withTenant(
+  const { items, total, instrumentOptions, copySources, wheel } = await withTenant(
     appDb(),
     tenant,
     async (tx) => ({
@@ -141,6 +151,8 @@ export default async function StrategyLabPage({
         description: s.description,
         archived: s.archivedAt !== null,
       })),
+      // A Wheel (ADR 0126) needs an underlying in the options recording and an account.
+      wheel: optionsTradingEnabled() ? await wheelChoices(tx) : undefined,
     }),
   );
   // A page past the end (the list shrank, or an old link) goes back to the first.
@@ -200,7 +212,9 @@ export default async function StrategyLabPage({
       <PageHeader
         title="Trading Strategy"
         description="Define entry and exit rules across any mix of assets, test them, then run them on paper."
-        actions={<NewStrategyButton sources={copySources} initialCopyFrom={one('copy')} />}
+        actions={
+          <NewStrategyButton sources={copySources} initialCopyFrom={one('copy')} wheel={wheel} />
+        }
       />
       <TradingStrategyNav />
 
@@ -475,4 +489,18 @@ function LatestBacktest({
       )}
     </>
   );
+}
+
+/** What "A Wheel" in the New strategy dialog can start on; absent when none can. */
+async function wheelChoices(tx: Transaction): Promise<WheelChoices | undefined> {
+  const underlyings = (await optionUnderlyingOptions(tx))
+    .filter((u) => u.kind === 'tradable')
+    .map((u) => ({ id: u.id, symbol: u.symbol, latestClose: u.latestClose ?? null }));
+  const accounts = await tx
+    .select({ id: schema.tradingAccounts.id, nickname: schema.tradingAccounts.nickname })
+    .from(schema.tradingAccounts)
+    .where(eq(schema.tradingAccounts.isActive, true))
+    .orderBy(schema.tradingAccounts.nickname);
+  if (underlyings.length === 0 || accounts.length === 0) return undefined;
+  return { underlyings, accounts, preferredAccountId: await preferredLegAccountId(tx) };
 }
