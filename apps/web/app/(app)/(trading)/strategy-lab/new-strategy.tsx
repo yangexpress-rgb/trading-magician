@@ -130,7 +130,7 @@ export function NewStrategyButton({
           copying
             ? 'The copy starts as a new draft. You can change everything before you test or run it.'
             : startFrom === 'wheel'
-              ? 'A Wheel sells cash-secured puts on one underlying, takes assignment, sells covered calls against the shares and starts again once they are called away. It decides once a trading day.'
+              ? 'An options process trades one underlying in blocks you set up, moving from block to block as each option expires, is assigned or closes early. It starts as the Wheel: sell cash-secured puts, take assignment, sell covered calls against the shares and start again once they are called away. It decides once a trading day.'
               : startFrom === 'machine'
                 ? 'A state machine holds one set of holdings per state, and rows that decide the state at each daily close. It starts with two states and a row going to Cash.'
                 : 'It starts as a draft with the default paper risk limits. You can change everything later.'
@@ -145,7 +145,7 @@ export function NewStrategyButton({
                 [
                   ['blank', 'A blank strategy'],
                   ['machine', 'A blank state machine'],
-                  ...(wheel ? [['wheel', 'A Wheel (options)'] as const] : []),
+                  ...(wheel ? [['wheel', 'An options process (Wheel preset)'] as const] : []),
                   ...(sources.length > 0
                     ? [['copy', 'A copy of an existing strategy'] as const]
                     : []),

@@ -987,7 +987,7 @@ export async function settleExpiredOptions(
     for (const [id, q] of c.positions) {
       const ref = work.instruments.get(id);
       // A Wheel holds its short legs to expiry (N405), so they can expire too.
-      const held = q.gt(0) || (q.lt(0) && work.definition.wheel !== undefined);
+      const held = q.gt(0) || (q.lt(0) && work.definition.process !== undefined);
       if (held && ref?.option && expiryStage(ref.option.expiry, now) === 'expired')
         due.push({ c, id, quantity: q });
     }
@@ -1089,7 +1089,7 @@ export async function settleExpiredOptions(
     );
     settled += 1;
     // A Wheel's one cycle lasts the life of the run (G1): the sale ends, not the cycle.
-    if (work.definition.wheel) continue;
+    if (work.definition.process) continue;
     await saveCycle(tx, c.id, {
       ...c.cycle,
       status: c.cycle.status === 'open' ? 'exit_working' : c.cycle.status,

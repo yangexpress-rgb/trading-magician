@@ -41,7 +41,7 @@ import {
 import { PageSection, SectionNav } from '@/components/strategy/page-sections';
 import { useRowVersion } from '@/components/strategy/row-version';
 import { OrdersEditor } from '@/components/strategy/orders-editor';
-import { WheelEditor } from '@/components/strategy/wheel-editor';
+import { ProcessEditor } from '@/components/strategy/process-editor';
 import {
   ExitRulesEditor,
   ExitScheduleField,
@@ -330,8 +330,8 @@ export function StrategyEditor({
           description="What it trades, when it enters and exits, how orders are sent and the limits they must stay inside."
         >
           {/* Its theory is changed from the line under its name (N191, N192). */}
-          {definition.wheel ? (
-            <WheelEditor definition={definition} onChange={edit} />
+          {definition.process ? (
+            <ProcessEditor definition={definition} onChange={edit} />
           ) : (
             <>
               <PhaseCards

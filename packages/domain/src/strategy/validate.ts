@@ -19,6 +19,7 @@ import { extendedHoursEligible } from './extended-hours';
 import { groupDefinition } from './groups';
 import { checkTiming } from './timing';
 import { checkOptionLegs, hasOptionLegs, hasOptionRules } from './validate-options';
+import { checkProcess } from './process';
 import { checkWheel, wheelSkips } from './wheel';
 import { finestBarMinutes, isCalendarSchedule, rulesReadIntraday } from './schedule';
 import {
@@ -210,14 +211,15 @@ export function validateStrategy(
   checkTrailingStops(def, add);
   checkBacktest(ctx, add);
 
-  // A Wheel (N403, ADR 0126): the rules-form checks that don't apply are set
+  // An options process, the Wheel among them (N403, ADR 0126, ADR 0127): the rules-form checks that don't apply are set
   // aside (its call is covered by the run's book, never by an Entry share leg),
   // and its own are added.
-  if (def.wheel) {
+  if (def.process) {
     const kept = issues.filter((i) => !wheelSkips(i));
     issues.length = 0;
     issues.push(...kept);
     checkWheel(def, add);
+    checkProcess(def, add);
   }
 
   return {

@@ -12,7 +12,7 @@ import { BAR_INTERVALS, MARKET_FIELDS, PRICE_ADJUSTMENTS, SESSIONS } from './cat
  * rules that need outside context (instruments, accounts, feeds) live in
  * validate.ts. Older documents are migrated on read (migrate-v1.ts, migrate-v2.ts).
  */
-export const STRATEGY_SCHEMA_VERSION = 6 as const;
+export const STRATEGY_SCHEMA_VERSION = 7 as const;
 
 /** Decimal values travel as strings so no precision is lost (§17.1). */
 export const decimalString = z
@@ -878,20 +878,75 @@ export const REQUIRED_RISK_LIMITS = [
 ] as const satisfies readonly (keyof RiskProfile)[];
 
 /**
- * The Wheel (Wheel brief v0.5, N402, ADR 0126): one underlying, sold as cash-
- * secured puts while the run holds cash and as covered calls once a put is
- * assigned, all on one run with one book. The put spec and the call spec are
- * the Entry's two options legs (the put "When you hold cash", the call "When
- * you hold shares"); how many of each to sell is the planner's, from the run's
- * book, never the legs' quantities. Absent on every other strategy.
+ * An options process (process brief v0.1, ADR 0127; N417): the Wheel
+ * generalized. A list of blocks, each one options leg of the Entry (keyed by
+ * the block's id: its side says Sell or Buy, its option says Put or Call, and
+ * its strike and expiry rules are the leg's), with what to do when the
+ * block's position ends: go to another block, repeat this one, or end. Each
+ * unit walks the blocks on its own track (C1, Yong 2026-11-29); how many
+ * contracts to open is the planner's, from the run's book, never the legs'
+ * quantities. The Wheel is its preset (`WHEEL_DEFAULTS`). Absent on every
+ * other strategy.
  */
-export const wheelSchema = z.object({
-  /** U: the wheel's lot count, 1 unit = 1 put ↔ 100 shares ↔ 1 call; fixed once started. */
-  units: z.number().int().min(1, 'Wheel at least 1 unit').max(100),
-  /** §9.1 (decided ON): a call's strike is never below the held shares' average cost. */
-  costFloor: z.boolean(),
+export const PROCESS_MAX_BLOCKS = 6;
+
+/** Where a block's outcome leads. */
+export const processTargetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('repeat') }),
+  z.object({ kind: z.literal('end') }),
+  z.object({ kind: z.literal('block'), blockId: z.string().min(1) }),
+]);
+export type ProcessTarget = z.infer<typeof processTargetSchema>;
+
+/** The exits a block may set on its own position (brief §2): the options exit rules. */
+export const processExitSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('optionTarget'),
+    id,
+    pct: positiveDecimalString.refine((v) => Number(v) <= 1000, 'Use 1000% or less'),
+  }),
+  z.object({
+    kind: z.literal('optionDte'),
+    id,
+    days: z.number().int().min(1, 'Close at least 1 day before expiry').max(365),
+  }),
+  z.object({
+    kind: z.literal('optionRoll'),
+    id,
+    days: z.number().int().min(1, 'Roll at least 1 day before expiry').max(365),
+  }),
+]);
+export type ProcessExit = z.infer<typeof processExitSchema>;
+
+export const processBlockSchema = z.object({
+  /** The block's id, also the id of its leg in the Entry. */
+  id: z.string().min(1),
+  /** Optional; shown as its action in words when empty. */
+  name: z.string().trim().max(60).optional(),
+  /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */
+  costFloor: z.boolean().optional(),
+  exits: z.array(processExitSchema).max(3).optional(),
+  /**
+   * Where each outcome leads (§3). `assigned` is a sold put assigned or a sold
+   * call called away, so it is set on Sell blocks only.
+   */
+  on: z.object({
+    expired: processTargetSchema,
+    assigned: processTargetSchema.optional(),
+    closedEarly: processTargetSchema,
+  }),
 });
-export type WheelSettings = z.infer<typeof wheelSchema>;
+export type ProcessBlock = z.infer<typeof processBlockSchema>;
+
+export const processSchema = z.object({
+  /** U: units, 1 unit = 1 contract ↔ 100 shares; fixed once started (O280). */
+  units: z.number().int().min(1, 'Use at least 1 unit').max(100),
+  blocks: z
+    .array(processBlockSchema)
+    .min(1, 'A process needs at least one block')
+    .max(PROCESS_MAX_BLOCKS, `A process has at most ${PROCESS_MAX_BLOCKS} blocks`),
+});
+export type ProcessSettings = z.infer<typeof processSchema>;
 
 export const strategyDefinitionSchema = z.object({
   schemaVersion: z.literal(STRATEGY_SCHEMA_VERSION),
@@ -903,8 +958,8 @@ export const strategyDefinitionSchema = z.object({
   risk: riskProfileSchema,
   /** More entry groups after the strategy's own Entry and Exit (v1.2 item 8). */
   groups: z.array(entryGroupSchema).max(3).optional(),
-  /** A Wheel strategy (N402, ADR 0126); absent on every other strategy. */
-  wheel: wheelSchema.optional(),
+  /** An options process, the Wheel among them (N417, ADR 0127); absent on every other strategy. */
+  process: processSchema.optional(),
 });
 export type StrategyDefinition = z.infer<typeof strategyDefinitionSchema>;
 export type PhaseName = 'entry' | 'exit';

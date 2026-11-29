@@ -266,7 +266,7 @@ describe('the Wheel form (N403, A2, A6)', () => {
     expect([...r.errors, ...r.warnings]).toEqual([]);
   });
   it('the same two legs without the Wheel are refused as an uncovered call', () => {
-    const { wheel: _w, ...plain } = draft();
+    const { process: _w, ...plain } = draft();
     void _w;
     const r = validateStrategy(plain, ctx);
     expect(r.errors.map((e) => e.code)).toContain('options_naked_call');
@@ -283,7 +283,7 @@ describe('the Wheel form (N403, A2, A6)', () => {
   it('checks both specs, one underlying, no Exit legs, no trailing stop', () => {
     const def = draft();
     const noCall = { ...def, entry: { ...def.entry, orders: def.entry.orders.slice(0, 1) } };
-    expect(validateStrategy(noCall, ctx).errors.map((e) => e.code)).toContain('wheel_call_missing');
+    expect(validateStrategy(noCall, ctx).errors.map((e) => e.code)).toContain('process_block_leg');
     const trail = { ...def, risk: { ...def.risk, trailingStopPct: '5' } };
     expect(validateStrategy(trail, ctx).errors.map((e) => e.code)).toContain('wheel_trailing_stop');
     const daily = {

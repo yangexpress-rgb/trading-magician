@@ -62,8 +62,15 @@ export async function ensureOptionInstrument(
 export function optionsUses(def: StrategyDefinition): OptionsUse[] {
   const legs = [...def.entry.orders, ...def.exit.orders].filter(isOptionLeg);
   if (legs.length === 0) return [];
-  // A Wheel sells cash-secured puts and covered calls only (N403, ADR 0126).
-  if (def.wheel) return ['covered'];
+  // A process sells cash-secured puts and covered calls (N403, ADR 0126) and
+  // may buy to open (N417, ADR 0127).
+  if (def.process) {
+    const sides = new Set(def.entry.orders.filter(isOptionLeg).map((o) => o.side));
+    return [
+      ...(sides.has('sell_short') ? (['covered'] as const) : []),
+      ...(sides.has('buy') ? (['long'] as const) : []),
+    ];
+  }
   const uses = new Set<OptionsUse>();
   // Buying to open is a long option (level 2); an Entry with no options leg reads as one too.
   if (
@@ -283,10 +290,10 @@ export async function wheelAccountProblem(
     const theirs = symbolsOf(def);
     const shared = [...mine].some((id) => theirs.has(id));
     if (!shared) continue;
-    if (input.definition.wheel)
-      return `"${o.name}" already trades this stock on this account, and a Wheel must be the only run there that does: stop it or choose another account`;
-    if (def.wheel)
-      return `The Wheel "${o.name}" trades this stock on this account, and must be the only run there that does: stop it or choose another account`;
+    if (input.definition.process)
+      return `"${o.name}" already trades this stock on this account, and an options process (a Wheel) must be the only run there that does: stop it or choose another account`;
+    if (def.process)
+      return `The options process "${o.name}" trades this stock on this account, and must be the only run there that does: stop it or choose another account`;
   }
   return undefined;
 }

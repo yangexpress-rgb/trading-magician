@@ -1,0 +1,634 @@
+'use client';
+
+import {
+  actionWords,
+  blockAction,
+  blockOutcomes,
+  blockTitle,
+  checkProcess,
+  isWheelShaped,
+  moveProcessBlock,
+  newProcessBlock,
+  PROCESS_MAX_BLOCKS,
+  processBlocks,
+  processOutcomeWords,
+  removeProcessBlock,
+  WHEEL_DEFAULTS,
+  wheelRiskLimits,
+  wheelUnderlying,
+  type BlockWithLeg,
+  type PlannedOrder,
+  type ProcessBlock,
+  type ProcessExit,
+  type ProcessOutcome,
+  type ProcessTarget,
+  type StrategyDefinition,
+} from '@tm/domain';
+import { Button, Card } from '@tm/ui';
+import { useMemo } from 'react';
+import { useEditor } from './editor-context';
+import { MiniInput, MiniSelect } from './fields';
+import { OptionLegFields } from './orders-editor';
+import { ScheduleField } from './slots-editor';
+
+/**
+ * An options process's form (process brief v0.1 §6, ADR 0127; N417 to N419):
+ * one underlying and account, U units, then the blocks as a list of cards.
+ * Each card has its action in words (Sell or Buy, Put or Call), its strike
+ * and expiry, its exits in a collapsed layer, and, always visible, where each
+ * outcome leads. The Wheel is the preset. It replaces the Entry and Exit
+ * cards: a process has no conditions and no exit legs.
+ */
+export function ProcessEditor({
+  definition,
+  onChange,
+}: {
+  definition: StrategyDefinition;
+  onChange: (def: StrategyDefinition) => void;
+}) {
+  const { accounts, optionUnderlyings = [], editable, issueAt, baseCurrency } = useEditor();
+  const process = definition.process ?? { units: 1, blocks: [] };
+  const blocks = processBlocks(definition);
+  const underlyingId =
+    wheelUnderlying(definition) ?? definition.entry.orders[0]?.instrumentId ?? '';
+  const underlying = optionUnderlyings.find((u) => u.id === underlyingId);
+  const accountId = definition.entry.orders[0]?.accountId ?? '';
+  const wheelShaped = isWheelShaped(definition);
+
+  // The process's own checks, on the field they concern (§6).
+  const notes = useMemo(() => {
+    const map = new Map<string, { severity: 'error' | 'warning'; message: string }[]>();
+    checkProcess(definition, (severity, _code, message, path, nodeId) => {
+      const key = nodeId ?? path.join('.');
+      map.set(key, [...(map.get(key) ?? []), { severity, message }]);
+    });
+    return map;
+  }, [definition]);
+
+  const setLegs = (patch: (o: PlannedOrder) => PlannedOrder) =>
+    onChange({
+      ...definition,
+      entry: { ...definition.entry, orders: definition.entry.orders.map(patch) },
+    });
+  const setProcess = (next: Partial<typeof process>) =>
+    onChange({ ...definition, process: { ...process, ...next } });
+  const setBlock = (id: string, patch: (b: ProcessBlock) => ProcessBlock, def = definition) =>
+    onChange({
+      ...def,
+      process: {
+        ...process,
+        blocks: process.blocks.map((b) => (b.id === id ? patch(b) : b)),
+      },
+    });
+  const setLeg = (id: string, patch: (o: PlannedOrder) => PlannedOrder) =>
+    setLegs((o) => (o.id === id ? patch(o) : o));
+
+  const addBlock = () => {
+    const { block, leg } = newProcessBlock(definition, WHEEL_DEFAULTS.put);
+    onChange({
+      ...definition,
+      entry: { ...definition.entry, orders: [...definition.entry.orders, leg] },
+      process: { ...process, blocks: [...process.blocks, block] },
+    });
+  };
+
+  // G7: maximum order size and strategy exposure = U × strike estimate × 100, plus 10% (O281).
+  const estimate = underlying?.latestClose ? Number(underlying.latestClose) : undefined;
+  const suggested = estimate && estimate > 0 ? wheelRiskLimits(process.units, estimate) : undefined;
+  const risk = definition.risk;
+  const limitsMatch =
+    suggested !== undefined &&
+    risk.maxOrderNotional === suggested &&
+    risk.maxStrategyExposure === suggested;
+  const money = (v: string | number) =>
+    new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: baseCurrency,
+      maximumFractionDigits: 0,
+    }).format(Number(v));
+  const general = notes.get('process') ?? [];
+
+  return (
+    <Card className="border-l-4 border-l-entry bg-entry-soft!" aria-labelledby="process-heading">
+      <h2 id="process-heading" className="text-lg font-semibold text-entry">
+        {wheelShaped ? 'The Wheel' : 'Options process'}
+      </h2>
+      <p className="mb-3 text-sm text-ink-muted">
+        {wheelShaped
+          ? 'Sells cash-secured puts while it holds no shares. Once assigned, it sells covered calls against the shares, and starts again with puts once they are called away. '
+          : ''}
+        Each unit starts at Block 1 and moves from block to block as its option expires, is assigned
+        or closes early, as set below. Options are held to expiry unless a block sets an exit.
+      </p>
+      <fieldset disabled={!editable} className="space-y-4">
+        <div className="grid-fields-wide gap-2">
+          <MiniSelect
+            id="wheel-underlying"
+            label="Underlying"
+            value={underlyingId}
+            error={issueAt(['entry', 'orders', 0, 'instrumentId'])}
+            onChange={(e) => setLegs((o) => ({ ...o, instrumentId: e.target.value }))}
+          >
+            {!underlying && <option value={underlyingId}>Choose an underlying</option>}
+            {optionUnderlyings.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.symbol}
+              </option>
+            ))}
+          </MiniSelect>
+          <MiniSelect
+            id="wheel-account"
+            label="Account"
+            value={accountId}
+            onChange={(e) => setLegs((o) => ({ ...o, accountId: e.target.value }))}
+          >
+            {!accounts.some((a) => a.id === accountId) && (
+              <option value={accountId}>Choose an account</option>
+            )}
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.nickname}
+              </option>
+            ))}
+          </MiniSelect>
+          <MiniInput
+            id="wheel-units"
+            label="Units (contracts per sale; 100 shares each)"
+            type="number"
+            min={1}
+            max={100}
+            value={String(process.units)}
+            error={issueAt(['process', 'units'])}
+            onChange={(e) =>
+              setProcess({
+                units: Math.max(1, Math.min(100, Math.round(Number(e.target.value) || 1))),
+              })
+            }
+          />
+        </div>
+        {/* O280: U is fixed per run, like its starting capital. */}
+        <p id="wheel-units-note" className="text-xs text-ink-muted">
+          Units are fixed for a run, like its starting capital. To change them, stop the process,
+          edit and start it again. The new run starts with an empty book, and the stopped run keeps
+          its shares and options, so change units while it is flat: no shares and no open options.
+        </p>
+        {general.map((n) => (
+          <p
+            key={n.message}
+            className={n.severity === 'error' ? 'text-sm text-danger' : 'text-sm text-warn'}
+          >
+            {n.message}
+          </p>
+        ))}
+
+        <ol aria-label="Blocks" className="space-y-3">
+          {blocks.map((b) => (
+            <BlockCard
+              key={b.block.id}
+              b={b}
+              count={blocks.length}
+              definition={definition}
+              notes={notes.get(b.block.id) ?? []}
+              onBlock={(patch) => setBlock(b.block.id, patch)}
+              onLeg={(patch) => setLeg(b.block.id, patch)}
+              onBoth={(legPatch, blockPatch) => {
+                const legged = {
+                  ...definition,
+                  entry: {
+                    ...definition.entry,
+                    orders: definition.entry.orders.map((o) =>
+                      o.id === b.block.id ? legPatch(o) : o,
+                    ),
+                  },
+                };
+                setBlock(b.block.id, blockPatch, legged);
+              }}
+              onMove={(by) => onChange(moveProcessBlock(definition, b.block.id, by))}
+              onRemove={() => onChange(removeProcessBlock(definition, b.block.id))}
+            />
+          ))}
+        </ol>
+        {blocks.length < PROCESS_MAX_BLOCKS ? (
+          <Button size="sm" variant="secondary" onClick={addBlock}>
+            Add a block
+          </Button>
+        ) : (
+          <p className="text-xs text-ink-muted">
+            A process has at most {PROCESS_MAX_BLOCKS} blocks.
+          </p>
+        )}
+
+        <section aria-labelledby="wheel-timing-heading">
+          <h3 id="wheel-timing-heading" className="text-base font-semibold">
+            When it decides
+          </h3>
+          <p className="mb-2 text-xs text-ink-muted">
+            Once each trading day, at the Entry check time.
+          </p>
+          <ScheduleField definition={definition} onChange={onChange} />
+        </section>
+
+        <section aria-labelledby="wheel-limits-heading">
+          <h3 id="wheel-limits-heading" className="text-base font-semibold">
+            Suggested limits
+          </h3>
+          {suggested ? (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <p>
+                {money(suggested)} for the largest order and the strategy&rsquo;s exposure:{' '}
+                {process.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, plus 10%
+                for the price to move, rounded up. There is no daily loss limit and no strategy
+                trailing stop.
+              </p>
+              {!limitsMatch && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    onChange({
+                      ...definition,
+                      risk: {
+                        ...risk,
+                        maxOrderNotional: suggested,
+                        maxStrategyExposure: suggested,
+                      },
+                    })
+                  }
+                >
+                  Use these limits
+                </Button>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-ink-muted">
+              No recent price for this underlying yet: set the limits below by hand.
+            </p>
+          )}
+        </section>
+      </fieldset>
+    </Card>
+  );
+}
+
+/** How the planner sizes each kind of block (§2), in words. */
+function quantityWords(b: BlockWithLeg): string {
+  const a = blockAction(b.leg);
+  if (!a) return '';
+  if (a.side === 'buy')
+    return 'Up to the units, as many as the cash covers at the premium for each contract.';
+  return a.right === 'put'
+    ? 'Up to the units, less each unit holding shares and each put already open, and as many as the cash covers at strike × 100 for each contract.'
+    : 'One call for each 100 shares held and not already covered by a call.';
+}
+
+function BlockCard({
+  b,
+  count,
+  definition,
+  notes,
+  onBlock,
+  onLeg,
+  onBoth,
+  onMove,
+  onRemove,
+}: {
+  b: BlockWithLeg;
+  count: number;
+  definition: StrategyDefinition;
+  notes: { severity: 'error' | 'warning'; message: string }[];
+  onBlock: (patch: (b: ProcessBlock) => ProcessBlock) => void;
+  onLeg: (patch: (o: PlannedOrder) => PlannedOrder) => void;
+  onBoth: (
+    leg: (o: PlannedOrder) => PlannedOrder,
+    block: (b: ProcessBlock) => ProcessBlock,
+  ) => void;
+  onMove: (by: -1 | 1) => void;
+  onRemove: () => void;
+}) {
+  const { block, index, leg } = b;
+  const action = blockAction(leg);
+  const n = index + 1;
+  const idOf = (f: string) => `process-${n}-${f}`;
+  const exits = block.exits ?? [];
+  const exitOf = <K extends ProcessExit['kind']>(kind: K) =>
+    exits.find((e) => e.kind === kind) as Extract<ProcessExit, { kind: K }> | undefined;
+  const setExit = (kind: ProcessExit['kind'], value: ProcessExit | undefined) =>
+    onBlock((x) => {
+      const rest = (x.exits ?? []).filter((e) => e.kind !== kind);
+      const next = value ? [...rest, value] : rest;
+      const { exits: _e, ...without } = x;
+      void _e;
+      return next.length > 0 ? { ...without, exits: next } : without;
+    });
+
+  const setAction = (side: 'sell' | 'buy', right: 'put' | 'call') =>
+    onBoth(
+      (o) => ({
+        ...o,
+        side: side === 'sell' ? 'sell_short' : 'buy',
+        legLabel: actionWords({ side, right }),
+        ...(o.option ? { option: { ...o.option, right } } : {}),
+      }),
+      (x) => {
+        const { costFloor, ...rest } = x;
+        const keepFloor = side === 'sell' && right === 'call';
+        const on = { ...x.on };
+        // Only a sold option is assigned (§3).
+        if (side === 'buy') delete on.assigned;
+        else on.assigned ??= { kind: 'repeat' };
+        return { ...rest, ...(keepFloor && costFloor !== undefined ? { costFloor } : {}), on };
+      },
+    );
+
+  const targets = processBlocks(definition).map((x) => ({
+    value: `block:${x.block.id}`,
+    label: `Go to Block ${x.index + 1} (${blockTitle(x)})`,
+    self: x.block.id === block.id,
+  }));
+  const targetValue = (t: ProcessTarget | undefined) =>
+    !t
+      ? ''
+      : t.kind === 'block'
+        ? t.blockId === block.id
+          ? 'repeat'
+          : `block:${t.blockId}`
+        : t.kind;
+  const parseTarget = (v: string): ProcessTarget =>
+    v === 'end'
+      ? { kind: 'end' }
+      : v.startsWith('block:')
+        ? { kind: 'block', blockId: v.slice(6) }
+        : { kind: 'repeat' };
+  const known = new Set(targets.map((t) => t.value));
+
+  return (
+    <li className="rounded-md border border-line bg-surface p-3" aria-labelledby={idOf('heading')}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 id={idOf('heading')} className="text-base font-semibold">
+          Block {n}: {blockTitle(b)}
+        </h3>
+        <div className="flex gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={index === 0}
+            aria-label={`Move Block ${n} up`}
+            onClick={() => onMove(-1)}
+          >
+            ↑
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={index === count - 1}
+            aria-label={`Move Block ${n} down`}
+            onClick={() => onMove(1)}
+          >
+            ↓
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={count <= 1}
+            aria-label={`Remove Block ${n}`}
+            onClick={onRemove}
+          >
+            Remove
+          </Button>
+        </div>
+      </div>
+      <div className="grid-fields gap-2">
+        <MiniInput
+          id={idOf('name')}
+          label="Name (optional)"
+          maxLength={60}
+          placeholder={actionWords(action)}
+          value={block.name ?? ''}
+          onChange={(e) =>
+            onBlock((x) => {
+              const { name: _n, ...rest } = x;
+              void _n;
+              return e.target.value ? { ...rest, name: e.target.value } : rest;
+            })
+          }
+        />
+        <MiniSelect
+          id={idOf('side')}
+          label="Action"
+          value={action?.side ?? 'sell'}
+          onChange={(e) => setAction(e.target.value as 'sell' | 'buy', action?.right ?? 'put')}
+        >
+          <option value="sell">Sell</option>
+          <option value="buy">Buy</option>
+        </MiniSelect>
+        <MiniSelect
+          id={idOf('right')}
+          label="Kind"
+          value={action?.right ?? 'put'}
+          onChange={(e) => setAction(action?.side ?? 'sell', e.target.value as 'put' | 'call')}
+        >
+          <option value="put">Put</option>
+          <option value="call">Call</option>
+        </MiniSelect>
+      </div>
+      {leg ? (
+        <OptionLegFields
+          order={leg}
+          idOf={idOf}
+          error={undefined}
+          fixedRight
+          onChange={(option) =>
+            option &&
+            onLeg((o) => ({ ...o, option: { ...option, right: o.option?.right ?? option.right } }))
+          }
+        />
+      ) : (
+        <p className="text-sm text-danger">This block has no option to trade.</p>
+      )}
+
+      {action?.side === 'sell' && action.right === 'call' && (
+        <label className="mt-2 flex items-start gap-2 text-sm">
+          <input
+            id={idOf('cost-floor')}
+            type="checkbox"
+            className="mt-1"
+            checked={block.costFloor === true}
+            onChange={(e) => onBlock((x) => ({ ...x, costFloor: e.target.checked }))}
+          />
+          <span>
+            Never sell a call below what the shares cost
+            <span className="block text-xs text-ink-muted">
+              The strike is raised to the lowest listed strike at or above the shares&rsquo; average
+              cost. When none is listed, no call is sold that day.
+            </span>
+          </span>
+        </label>
+      )}
+
+      <fieldset className="mt-3 space-y-1" aria-label={`Block ${n}: where each outcome leads`}>
+        {blockOutcomes(action).map((outcome: ProcessOutcome) => {
+          const t = block.on[outcome];
+          const value = targetValue(t);
+          return (
+            <div key={outcome} className="flex flex-wrap items-center gap-2 text-sm">
+              <label htmlFor={idOf(`on-${outcome}`)} className="min-w-56">
+                {processOutcomeWords(action, outcome)}
+              </label>
+              <span aria-hidden>→</span>
+              <select
+                id={idOf(`on-${outcome}`)}
+                className="rounded border border-line bg-surface px-2 py-1 text-sm"
+                value={value}
+                onChange={(e) =>
+                  onBlock((x) => ({
+                    ...x,
+                    on: { ...x.on, [outcome]: parseTarget(e.target.value) },
+                  }))
+                }
+              >
+                {(value === '' || (value.startsWith('block:') && !known.has(value))) && (
+                  <option value={value}>Choose where to go</option>
+                )}
+                <option value="repeat">Repeat this block</option>
+                {targets
+                  .filter((x) => !x.self)
+                  .map((x) => (
+                    <option key={x.value} value={x.value}>
+                      {x.label}
+                    </option>
+                  ))}
+                <option value="end">End the process</option>
+              </select>
+            </div>
+          );
+        })}
+      </fieldset>
+
+      {notes.map((x) => (
+        <p
+          key={x.message}
+          className={x.severity === 'error' ? 'mt-1 text-sm text-danger' : 'mt-1 text-sm text-warn'}
+        >
+          {x.message}
+        </p>
+      ))}
+
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium">Quantity and exits</summary>
+        <div className="mt-2 space-y-2">
+          <p className="text-xs text-ink-muted">{quantityWords(b)}</p>
+          <ExitField
+            id={idOf('target')}
+            label="Close at a profit of, % of the premium"
+            checkbox="Take a profit target"
+            min={1}
+            max={1000}
+            value={(() => {
+              const t = exitOf('optionTarget');
+              return t ? Number(t.pct) : undefined;
+            })()}
+            fallback={50}
+            onChange={(v) =>
+              setExit(
+                'optionTarget',
+                v === undefined
+                  ? undefined
+                  : { kind: 'optionTarget', id: `${block.id}-target`, pct: String(v) },
+              )
+            }
+          />
+          <ExitField
+            id={idOf('dte')}
+            label="Days before expiry"
+            checkbox="Close before it expires"
+            min={1}
+            max={365}
+            value={exitOf('optionDte')?.days}
+            fallback={1}
+            onChange={(v) =>
+              setExit(
+                'optionDte',
+                v === undefined ? undefined : { kind: 'optionDte', id: `${block.id}-dte`, days: v },
+              )
+            }
+          />
+          <ExitField
+            id={idOf('roll')}
+            label="Days before expiry"
+            checkbox={
+              action?.side === 'sell'
+                ? 'Roll it before it expires, only when out of the money'
+                : 'Roll it before it expires'
+            }
+            min={1}
+            max={365}
+            value={exitOf('optionRoll')?.days}
+            fallback={1}
+            onChange={(v) =>
+              setExit(
+                'optionRoll',
+                v === undefined
+                  ? undefined
+                  : { kind: 'optionRoll', id: `${block.id}-roll`, days: v },
+              )
+            }
+          />
+          <p className="text-xs text-ink-muted">
+            A profit target or a close before expiry ends the block as closed early. A roll keeps
+            the block going: the new contract replaces the old one.
+          </p>
+        </div>
+      </details>
+    </li>
+  );
+}
+
+/** A checkbox that turns an exit on, with its number when on. */
+function ExitField({
+  id,
+  label,
+  checkbox,
+  min,
+  max,
+  value,
+  fallback,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  checkbox: string;
+  min: number;
+  max: number;
+  value: number | undefined;
+  fallback: number;
+  onChange: (v: number | undefined) => void;
+}) {
+  return (
+    <div>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          id={`${id}-on`}
+          type="checkbox"
+          checked={value !== undefined}
+          onChange={(e) => onChange(e.target.checked ? fallback : undefined)}
+        />
+        {checkbox}
+      </label>
+      {value !== undefined && (
+        <div className="mt-1 max-w-xs">
+          <MiniInput
+            id={id}
+            label={label}
+            type="number"
+            min={min}
+            max={max}
+            value={String(value)}
+            onChange={(e) =>
+              onChange(Math.max(min, Math.min(max, Math.round(Number(e.target.value) || min))))
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}

@@ -263,13 +263,13 @@ function StartDialog({
     (finestBarMinutes(definition) < 1440 || definition.execution.flattenAtSessionEnd === true);
 
   // A Wheel whose capital can't cover one assignment sells puts only as far as it goes (§8).
-  const wheelUnderlyingRow = definition.wheel
+  const wheelUnderlyingRow = definition.process
     ? optionUnderlyings.find((u) => u.id === wheelUnderlying(definition))
     : undefined;
   const wheelWarning =
-    definition.wheel && wheelUnderlyingRow?.latestClose && !capitalProblem
+    definition.process && wheelUnderlyingRow?.latestClose && !capitalProblem
       ? wheelCapitalWarning({
-          units: definition.wheel.units,
+          units: definition.process.units,
           strikeEstimate: wheelUnderlyingRow.latestClose,
           startingCapital: capital.trim().replace(/,/g, ''),
           symbol: wheelUnderlyingRow.symbol,
@@ -1205,7 +1205,7 @@ export function ExecutionSection({
           busy={busy === 'stop'}
           error={error}
           accountName={runs.length > 1 ? stopRun?.accountName : undefined}
-          wheel={definition.wheel !== undefined}
+          wheel={definition.process !== undefined}
           onConfirm={({ reason, ...stopChoices }) =>
             act('stop', () =>
               apiClient.strategies.stop(strategyId, {

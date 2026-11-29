@@ -55,8 +55,6 @@ export const WHEEL_DEFAULTS = {
 export const WHEEL_PUT_LEG_ID = 'wheel-put';
 export const WHEEL_CALL_LEG_ID = 'wheel-call';
 
-export const isWheel = (def: Pick<StrategyDefinition, 'wheel'>): boolean => def.wheel !== undefined;
-
 /** The put spec and the call spec: the Entry's sold put and sold call. */
 export function wheelLegs(def: StrategyDefinition): {
   put?: PlannedOrder | undefined;
@@ -137,7 +135,28 @@ export function newWheelDefinition(input: {
       ...risk,
       ...(limit ? { maxOrderNotional: limit, maxStrategyExposure: limit } : {}),
     },
-    wheel: { units, costFloor: WHEEL_DEFAULTS.costFloor },
+    process: {
+      units,
+      blocks: [
+        {
+          id: WHEEL_PUT_LEG_ID,
+          on: {
+            expired: { kind: 'repeat' },
+            assigned: { kind: 'block', blockId: WHEEL_CALL_LEG_ID },
+            closedEarly: { kind: 'repeat' },
+          },
+        },
+        {
+          id: WHEEL_CALL_LEG_ID,
+          costFloor: WHEEL_DEFAULTS.costFloor,
+          on: {
+            expired: { kind: 'repeat' },
+            assigned: { kind: 'block', blockId: WHEEL_PUT_LEG_ID },
+            closedEarly: { kind: 'repeat' },
+          },
+        },
+      ],
+    },
   };
 }
 
@@ -365,70 +384,44 @@ export function wheelSkips(issue: { code: string; path: readonly (string | numbe
   return WHEEL_SKIPPED_CODES.has(issue.code);
 }
 
-/** The Wheel's own checks (N403, brief §4, A2). */
+/**
+ * The checks every options process keeps from the Wheel (N403, ADR 0127): no
+ * Exit legs or strategy-wide exit rules (each block sets its own), one named
+ * stock or ETF, no strategy trailing stop, no flatten at session end, and a
+ * decision in the regular session. The blocks' own checks are `checkProcess`.
+ */
 export function checkWheel(def: StrategyDefinition, add: ValidationAdd): void {
-  const w = def.wheel;
-  if (!w) return;
-  const { put, call } = wheelLegs(def);
-  if (!put)
-    add('error', 'wheel_put_missing', 'Set the put to sell when the run holds cash', [
-      'entry',
-      'orders',
-    ]);
-  if (!call)
-    add('error', 'wheel_call_missing', 'Set the call to sell when the run holds shares', [
-      'entry',
-      'orders',
-    ]);
-  const others = def.entry.orders.filter((o) => o !== put && o !== call);
-  if (others.length > 0)
-    add(
-      'error',
-      'wheel_extra_legs',
-      'A Wheel sells one put and one call on one stock or ETF: remove the other legs',
-      ['entry', 'orders'],
-    );
-  if (put && call && put.instrumentId !== call.instrumentId)
-    add('error', 'wheel_two_underlyings', 'The put and the call must be on the same stock or ETF', [
-      'entry',
-      'orders',
-    ]);
-  if (put && call && put.accountId !== call.accountId)
-    add('error', 'wheel_two_accounts', 'The put and the call must trade on the same account', [
-      'entry',
-      'orders',
-    ]);
+  if (!def.process) return;
   if (def.exit.orders.length > 0)
     add(
       'error',
       'wheel_exit_legs',
-      'A Wheel has no Exit legs: its calls and puts expire, are assigned or called away',
+      'A process has no Exit legs: its options expire, are assigned, or close by their block’s exits',
       ['exit', 'orders'],
     );
   (def.exit.rules ?? []).forEach((r, i) => {
-    if (r.kind !== 'optionRoll')
-      add(
-        'error',
-        'wheel_exit_rule',
-        'A Wheel keeps its options to expiry: only a roll can be set',
-        ['exit', 'rules', i],
-        r.id,
-      );
+    add(
+      'error',
+      'wheel_exit_rule',
+      'Set exits on each block instead: a process has no strategy-wide exit rules',
+      ['exit', 'rules', i],
+      r.id,
+    );
   });
   if ((def.groups?.length ?? 0) > 0 || def.trade.kind !== 'assets')
-    add('error', 'wheel_trade', 'A Wheel trades one named stock or ETF', ['trade']);
+    add('error', 'wheel_trade', 'A process trades one named stock or ETF', ['trade']);
   if (def.risk.trailingStopPct !== undefined)
     add(
       'error',
       'wheel_trailing_stop',
-      'A Wheel can’t use the strategy trailing stop: it would sell the shares the calls are covering. Turn it off',
+      'A process can’t use the strategy trailing stop: it would sell the shares the calls are covering. Turn it off',
       ['risk', 'trailingStopPct'],
     );
   if (def.execution.flattenAtSessionEnd)
     add(
       'error',
       'wheel_session_end',
-      'A Wheel holds its options and shares overnight: turn off Flatten at session end',
+      'A process holds its options and shares overnight: turn off Flatten at session end',
       ['execution', 'flattenAtSessionEnd'],
     );
   const s = def.entry.schedule;
@@ -436,7 +429,7 @@ export function checkWheel(def: StrategyDefinition, add: ValidationAdd): void {
     add(
       'error',
       'wheel_schedule',
-      'A Wheel decides in the regular session: choose an Entry check time on 1-minute to 1-hour bars',
+      'A process decides in the regular session: choose an Entry check time on 1-minute to 1-hour bars',
       ['entry', 'schedule'],
     );
 }
