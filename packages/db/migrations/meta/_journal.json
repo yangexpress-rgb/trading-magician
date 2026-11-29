@@ -862,6 +862,13 @@
       "when": 1795886490412,
       "tag": "0122_run_starting_capital",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1795919372944,
+      "tag": "0123_run_starting_capital_fixed",
+      "breakpoints": true
     }
   ]
 }

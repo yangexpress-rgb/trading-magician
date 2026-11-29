@@ -14,6 +14,7 @@ import {
   getStrategy,
   listNotifications,
   listTransitions,
+  machineRunState,
   pauseRuntime,
   provisionWorkspace,
   resumeRuntime,
@@ -384,7 +385,7 @@ describe('state machine on paper (ADR 0124 P3a)', () => {
     await stopAll();
   }, 120_000);
 
-  it("sizes the Start rebalance from the run's own starting capital (N400)", async () => {
+  it("sizes the Start proposal and rebalance from the run's own starting capital (N400)", async () => {
     const startBuys = async (capital?: string) => {
       clock = afterClose('2026-10-06');
       const { runtimeId } = await startMachine(
@@ -393,6 +394,14 @@ describe('state machine on paper (ADR 0124 P3a)', () => {
         capital,
       );
       await pass();
+      // Before confirmation: the proposal the run view shows is sized on this run's
+      // capital, and nothing is placed yet.
+      const proposal = (await asUser((tx) => machineRunState(tx, runtimeId)))?.proposal;
+      expect(proposal).toBeDefined();
+      expect(await orders(runtimeId)).toEqual([]);
+      const proposed = proposal!.legs
+        .filter((l) => l.side === 'buy')
+        .reduce((sum, l) => sum + Number(l.quantity), 0);
       await asUser((tx) => confirmMachineStart(tx, runtimeId, new Date(clock)));
       await pass();
       const [row] = await asUser((tx) =>
@@ -405,7 +414,7 @@ describe('state machine on paper (ADR 0124 P3a)', () => {
         .filter((o) => o.direction === 'buy')
         .reduce((sum, o) => sum + Number(o.quantity), 0);
       await stopAll();
-      return { stored: row!.startingCapital, quantity };
+      return { stored: row!.startingCapital, quantity, equity: proposal!.equity, proposed };
     };
     const small = await startBuys();
     const large = await startBuys('50000');
@@ -413,6 +422,14 @@ describe('state machine on paper (ADR 0124 P3a)', () => {
     expect(small.stored).toBe('10000');
     expect(large.stored).toBe('50000');
     expect(small.quantity).toBeGreaterThan(0);
+    // The proposal shown before confirmation: "Sized on equity of" the chosen amount, an
+    // empty book at Start, and the same buys the confirmed Start then places.
+    expect(small.equity).toBe('10000');
+    expect(large.equity).toBe('50000');
+    expect(small.proposed).toBe(small.quantity);
+    expect(large.proposed).toBe(large.quantity);
+    expect(large.proposed / small.proposed).toBeGreaterThan(4.8);
+    expect(large.proposed / small.proposed).toBeLessThan(5.2);
     // Same state, same prices: five times the capital buys about five times the shares.
     expect(large.quantity / small.quantity).toBeGreaterThan(4.8);
     expect(large.quantity / small.quantity).toBeLessThan(5.2);

@@ -449,6 +449,34 @@ describe('lifecycle', () => {
     await chosen.start();
     expect(await capitalOf(chosen.s.id)).toEqual(['25000.5']);
 
+    // Once started, the amount is fixed: not by the app's login, not even by the owner's
+    // (migration 0123). Other changes to the run still go through.
+    const rejectsAsFixed = async (attempt: Promise<unknown>) => {
+      const error = await attempt.then(
+        () => null,
+        (e: unknown) => e as { code?: string; cause?: { code?: string } },
+      );
+      expect(error?.code ?? error?.cause?.code).toBe('23514');
+    };
+    await rejectsAsFixed(
+      asA((tx) =>
+        tx
+          .update(strategyRuntimes)
+          .set({ startingCapital: '100000' })
+          .where(eq(strategyRuntimes.strategyId, chosen.s.id)),
+      ),
+    );
+    await rejectsAsFixed(
+      t.ownerSql`update strategy_runtime set starting_capital = 1 where strategy_id = ${chosen.s.id}`,
+    );
+    await asA((tx) =>
+      tx
+        .update(strategyRuntimes)
+        .set({ lastEvaluatedAt: new Date() })
+        .where(eq(strategyRuntimes.strategyId, chosen.s.id)),
+    );
+    expect(await capitalOf(chosen.s.id)).toEqual(['25000.5']);
+
     for (const bad of ['0', '50', '-1', 'abc', '200000000']) {
       const refused = await started(`Bad capital ${bad}`, bad);
       const error = await expectStrategyError(refused.start(), 'transition_blocked');
