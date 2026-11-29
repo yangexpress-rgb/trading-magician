@@ -20,7 +20,8 @@ export type TransitionOutcome =
   // An options process's unit (ADR 0127, N422): what its position ended in.
   | 'expired'
   | 'assigned'
-  | 'closed_early';
+  | 'closed_early'
+  | 'filled';
 
 export interface TransitionInput {
   userId: string;

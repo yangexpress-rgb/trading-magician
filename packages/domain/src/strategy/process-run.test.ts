@@ -31,8 +31,8 @@ const notWorking = () => false;
 describe('process tracks (C1-A)', () => {
   it('start every unit at Block 1 with nothing open', () => {
     expect(startTracks(wheel(2), AT)).toEqual([
-      { unit: 1, blockId: WHEEL_PUT_LEG_ID, since: AT },
-      { unit: 2, blockId: WHEEL_PUT_LEG_ID, since: AT },
+      { unit: 1, blockId: WHEEL_PUT_LEG_ID, since: AT, lots: 0 },
+      { unit: 2, blockId: WHEEL_PUT_LEG_ID, since: AT, lots: 0 },
     ]);
   });
 

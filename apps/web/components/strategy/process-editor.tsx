@@ -2,17 +2,26 @@
 
 import {
   actionWords,
+  addBlockLeg,
+  assetSide,
   blockAction,
-  blockOutcomes,
+  blockActionWords,
   blockTitle,
+  changeBlockAction,
   checkProcess,
+  isAssetBlock,
   isWheelShaped,
   moveProcessBlock,
   newProcessBlock,
+  outcomesOf,
+  outcomeWordsOf,
   PROCESS_MAX_BLOCKS,
+  PROCESS_MAX_SET_LEGS,
   processBlocks,
-  processOutcomeWords,
+  removeBlockLeg,
   removeProcessBlock,
+  shareSetExpiry,
+  type BlockChoice,
   WHEEL_DEFAULTS,
   wheelRiskLimits,
   wheelUnderlying,
@@ -37,7 +46,9 @@ import { ScheduleField } from './slots-editor';
  * Each card has its action in words (Sell or Buy, Put or Call), its strike
  * and expiry, its exits in a collapsed layer, and, always visible, where each
  * outcome leads. The Wheel is the preset. It replaces the Entry and Exit
- * cards: a process has no conditions and no exit legs.
+ * cards: a process has no conditions and no exit legs. The amendment (ADR
+ * 0128; N424, N426) adds legs to a Buy block, a set opened and closed
+ * together on one expiry, and Asset blocks that buy or sell the unit's shares.
  */
 export function ProcessEditor({
   definition,
@@ -80,9 +91,6 @@ export function ProcessEditor({
         blocks: process.blocks.map((b) => (b.id === id ? patch(b) : b)),
       },
     });
-  const setLeg = (id: string, patch: (o: PlannedOrder) => PlannedOrder) =>
-    setLegs((o) => (o.id === id ? patch(o) : o));
-
   const addBlock = () => {
     const { block, leg } = newProcessBlock(definition, WHEEL_DEFAULTS.put);
     onChange({
@@ -118,8 +126,9 @@ export function ProcessEditor({
           ? 'Sells cash-secured puts while it holds no shares. Once assigned, it sells covered calls against the shares, and starts again with puts once they are called away. '
           : ''}
         Each unit starts at Block 1 and moves from block to block as its option expires, is assigned
-        or closes early, as set below. Sold options are held to expiry unless a block sets an exit;
-        bought ones are closed from 15:00 New York time on their expiry day.
+        or closes early, or as its shares are bought or sold, as set below. Sold options are held to
+        expiry unless a block sets an exit; bought ones are closed from 15:00 New York time on their
+        expiry day.
       </p>
       <fieldset disabled={!editable} className="space-y-4">
         <div className="grid-fields-wide gap-2">
@@ -191,7 +200,6 @@ export function ProcessEditor({
               definition={definition}
               notes={notes.get(b.block.id) ?? []}
               onBlock={(patch) => setBlock(b.block.id, patch)}
-              onLeg={(patch) => setLeg(b.block.id, patch)}
               onBoth={(legPatch, blockPatch) => {
                 const legged = {
                   ...definition,
@@ -204,6 +212,30 @@ export function ProcessEditor({
                 };
                 setBlock(b.block.id, blockPatch, legged);
               }}
+              onAction={(choice) =>
+                onChange(
+                  changeBlockAction(
+                    definition,
+                    b.block.id,
+                    choice,
+                    choice.kind === 'option' && choice.right === 'call'
+                      ? WHEEL_DEFAULTS.call
+                      : WHEEL_DEFAULTS.put,
+                  ),
+                )
+              }
+              onSetLeg={(legId, patch) => {
+                const next = {
+                  ...definition,
+                  entry: {
+                    ...definition.entry,
+                    orders: definition.entry.orders.map((o) => (o.id === legId ? patch(o) : o)),
+                  },
+                };
+                onChange(shareSetExpiry(next, b.block.id));
+              }}
+              onAddLeg={(right) => onChange(addBlockLeg(definition, b.block.id, right))}
+              onRemoveLeg={(legId) => onChange(removeBlockLeg(definition, b.block.id, legId))}
               onMove={(by) => onChange(moveProcessBlock(definition, b.block.id, by))}
               onRemove={() => onChange(removeProcessBlock(definition, b.block.id))}
             />
@@ -275,6 +307,8 @@ export function ProcessEditor({
 function quantityWords(b: BlockWithLeg): string {
   const a = blockAction(b.leg);
   if (!a) return '';
+  if (a.side === 'buy' && b.legs.length > 1)
+    return "Up to the units, one set each, as many as the cash covers at the set's premium (what every leg asks). The legs open and close together.";
   if (a.side === 'buy')
     return 'Up to the units, as many as the cash covers at the premium for each contract.';
   return a.right === 'put'
@@ -288,8 +322,11 @@ function BlockCard({
   definition,
   notes,
   onBlock,
-  onLeg,
   onBoth,
+  onAction,
+  onSetLeg,
+  onAddLeg,
+  onRemoveLeg,
   onMove,
   onRemove,
 }: {
@@ -298,16 +335,22 @@ function BlockCard({
   definition: StrategyDefinition;
   notes: { severity: 'error' | 'warning'; message: string }[];
   onBlock: (patch: (b: ProcessBlock) => ProcessBlock) => void;
-  onLeg: (patch: (o: PlannedOrder) => PlannedOrder) => void;
   onBoth: (
     leg: (o: PlannedOrder) => PlannedOrder,
     block: (b: ProcessBlock) => ProcessBlock,
   ) => void;
+  onAction: (choice: BlockChoice) => void;
+  onSetLeg: (legId: string, patch: (o: PlannedOrder) => PlannedOrder) => void;
+  onAddLeg: (right: 'put' | 'call') => void;
+  onRemoveLeg: (legId: string) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
   const { block, index, leg } = b;
   const action = blockAction(leg);
+  const asset = isAssetBlock(b);
+  const assetAs = assetSide(b);
+  const set = b.legs.length > 1;
   const n = index + 1;
   const idOf = (f: string) => `process-${n}-${f}`;
   const exits = block.exits ?? [];
@@ -323,23 +366,25 @@ function BlockCard({
     });
 
   const setAction = (side: 'sell' | 'buy', right: 'put' | 'call') =>
-    onBoth(
-      (o) => ({
-        ...o,
-        side: side === 'sell' ? 'sell_short' : 'buy',
-        legLabel: actionWords({ side, right }),
-        ...(o.option ? { option: { ...o.option, right } } : {}),
-      }),
-      (x) => {
-        const { costFloor, ...rest } = x;
-        const keepFloor = side === 'sell' && right === 'call';
-        const on = { ...x.on };
-        // Only a sold option is assigned (§3).
-        if (side === 'buy') delete on.assigned;
-        else on.assigned ??= { kind: 'repeat' };
-        return { ...rest, ...(keepFloor && costFloor !== undefined ? { costFloor } : {}), on };
-      },
-    );
+    asset || (set && side === 'sell')
+      ? onAction({ kind: 'option', side, right })
+      : onBoth(
+          (o) => ({
+            ...o,
+            side: side === 'sell' ? 'sell_short' : 'buy',
+            legLabel: actionWords({ side, right }),
+            ...(o.option ? { option: { ...o.option, right } } : {}),
+          }),
+          (x) => {
+            const { costFloor, ...rest } = x;
+            const keepFloor = side === 'sell' && right === 'call';
+            const on = { ...x.on };
+            // Only a sold option is assigned (§3).
+            if (side === 'buy') delete on.assigned;
+            else on.assigned ??= { kind: 'repeat' };
+            return { ...rest, ...(keepFloor && costFloor !== undefined ? { costFloor } : {}), on };
+          },
+        );
 
   const targets = processBlocks(definition).map((x) => ({
     value: `block:${x.block.id}`,
@@ -403,7 +448,7 @@ function BlockCard({
           id={idOf('name')}
           label="Name (optional)"
           maxLength={60}
-          placeholder={actionWords(action)}
+          placeholder={blockActionWords(b)}
           value={block.name ?? ''}
           onChange={(e) =>
             onBlock((x) => {
@@ -416,23 +461,38 @@ function BlockCard({
         <MiniSelect
           id={idOf('side')}
           label="Action"
-          value={action?.side ?? 'sell'}
-          onChange={(e) => setAction(e.target.value as 'sell' | 'buy', action?.right ?? 'put')}
+          value={asset ? `asset-${assetAs ?? 'buy'}` : (action?.side ?? 'sell')}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === 'asset-buy' || v === 'asset-sell')
+              onAction({ kind: 'asset', side: v === 'asset-buy' ? 'buy' : 'sell' });
+            else setAction(v as 'sell' | 'buy', action?.right ?? 'put');
+          }}
         >
           <option value="sell">Sell</option>
           <option value="buy">Buy</option>
+          <option value="asset-buy">Buy shares</option>
+          <option value="asset-sell">Sell all shares</option>
         </MiniSelect>
-        <MiniSelect
-          id={idOf('right')}
-          label="Kind"
-          value={action?.right ?? 'put'}
-          onChange={(e) => setAction(action?.side ?? 'sell', e.target.value as 'put' | 'call')}
-        >
-          <option value="put">Put</option>
-          <option value="call">Call</option>
-        </MiniSelect>
+        {!asset && (
+          <MiniSelect
+            id={idOf('right')}
+            label={set ? 'Kind (leg 1)' : 'Kind'}
+            value={action?.right ?? 'put'}
+            onChange={(e) => setAction(action?.side ?? 'sell', e.target.value as 'put' | 'call')}
+          >
+            <option value="put">Put</option>
+            <option value="call">Call</option>
+          </MiniSelect>
+        )}
       </div>
-      {leg ? (
+      {asset ? (
+        <p className="mt-2 text-sm text-ink-muted">
+          {assetAs === 'sell'
+            ? 'Sells every lot of 100 shares the unit holds, at market. Shares that cover an open call are never sold; a unit holding none moves on at once, with nothing to sell.'
+            : 'Buys one lot of 100 shares for the unit, at market, once the cash covers the whole lot at the price plus slippage; until then it waits and says why. The fill sets the shares’ cost for a cost floor.'}
+        </p>
+      ) : leg ? (
         <OptionLegFields
           order={leg}
           idOf={idOf}
@@ -440,11 +500,73 @@ function BlockCard({
           fixedRight
           onChange={(option) =>
             option &&
-            onLeg((o) => ({ ...o, option: { ...option, right: o.option?.right ?? option.right } }))
+            onSetLeg(leg.id, (o) => ({
+              ...o,
+              option: { ...option, right: o.option?.right ?? option.right },
+            }))
           }
         />
       ) : (
         <p className="text-sm text-danger">This block has no option to trade.</p>
+      )}
+      {!asset &&
+        b.legs.slice(1).map((other, k) => (
+          <div key={other.id} className="mt-2 rounded border border-line p-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">
+                Leg {k + 2}: Buy {other.option?.right ?? 'option'}
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={`Remove leg ${k + 2} of Block ${n}`}
+                onClick={() => onRemoveLeg(other.id)}
+              >
+                Remove leg
+              </Button>
+            </div>
+            <OptionLegFields
+              order={other}
+              idOf={(f) => idOf(`leg${k + 2}-${f}`)}
+              error={undefined}
+              fixedRight
+              onChange={(option) =>
+                option &&
+                onSetLeg(other.id, (o) => ({
+                  ...o,
+                  option: {
+                    ...option,
+                    right: o.option?.right ?? option.right,
+                    // The set shares Leg 1's expiry (A1).
+                    expiryRule: leg?.option?.expiryRule ?? option.expiryRule,
+                  },
+                }))
+              }
+            />
+          </div>
+        ))}
+      {!asset && action?.side === 'buy' && (
+        <div className="mt-2 space-y-1">
+          {b.legs.length < PROCESS_MAX_SET_LEGS ? (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => onAddLeg('call')}>
+                Add a call leg
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => onAddLeg('put')}>
+                Add a put leg
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-ink-muted">
+              A block has at most {PROCESS_MAX_SET_LEGS} legs.
+            </p>
+          )}
+          <p className="text-xs text-ink-muted">
+            Every leg of a block is bought and shares Leg 1&rsquo;s expiry. For a straddle, buy a
+            call and a put, both At the money: calls and puts of one expiry share one strike list,
+            so both legs pick the listed strike nearest the price.
+          </p>
+        </div>
       )}
 
       {action?.side === 'sell' && action.right === 'call' && (
@@ -467,13 +589,13 @@ function BlockCard({
       )}
 
       <fieldset className="mt-3 space-y-1" aria-label={`Block ${n}: where each outcome leads`}>
-        {blockOutcomes(action).map((outcome: ProcessOutcome) => {
+        {outcomesOf(b).map((outcome: ProcessOutcome) => {
           const t = block.on[outcome];
           const value = targetValue(t);
           return (
             <div key={outcome} className="flex flex-wrap items-center gap-2 text-sm">
               <label htmlFor={idOf(`on-${outcome}`)} className="min-w-56">
-                {processOutcomeWords(action, outcome)}
+                {outcomeWordsOf(b, outcome)}
               </label>
               <span aria-hidden>→</span>
               <select
@@ -514,72 +636,77 @@ function BlockCard({
         </p>
       ))}
 
-      <details className="mt-3">
-        <summary className="cursor-pointer text-sm font-medium">Quantity and exits</summary>
-        <div className="mt-2 space-y-2">
-          <p className="text-xs text-ink-muted">{quantityWords(b)}</p>
-          <ExitField
-            id={idOf('target')}
-            label="Close at a profit of, % of the premium"
-            checkbox="Take a profit target"
-            min={1}
-            max={1000}
-            value={(() => {
-              const t = exitOf('optionTarget');
-              return t ? Number(t.pct) : undefined;
-            })()}
-            fallback={50}
-            onChange={(v) =>
-              setExit(
-                'optionTarget',
-                v === undefined
-                  ? undefined
-                  : { kind: 'optionTarget', id: `${block.id}-target`, pct: String(v) },
-              )
-            }
-          />
-          <ExitField
-            id={idOf('dte')}
-            label="Days before expiry"
-            checkbox="Close before it expires"
-            min={1}
-            max={365}
-            value={exitOf('optionDte')?.days}
-            fallback={1}
-            onChange={(v) =>
-              setExit(
-                'optionDte',
-                v === undefined ? undefined : { kind: 'optionDte', id: `${block.id}-dte`, days: v },
-              )
-            }
-          />
-          <ExitField
-            id={idOf('roll')}
-            label="Days before expiry"
-            checkbox={
-              action?.side === 'sell'
-                ? 'Roll it before it expires, only when out of the money'
-                : 'Roll it before it expires'
-            }
-            min={1}
-            max={365}
-            value={exitOf('optionRoll')?.days}
-            fallback={1}
-            onChange={(v) =>
-              setExit(
-                'optionRoll',
-                v === undefined
-                  ? undefined
-                  : { kind: 'optionRoll', id: `${block.id}-roll`, days: v },
-              )
-            }
-          />
-          <p className="text-xs text-ink-muted">
-            A profit target or a close before expiry ends the block as closed early. A roll keeps
-            the block going: the new contract replaces the old one.
-          </p>
-        </div>
-      </details>
+      {!asset && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-medium">Quantity and exits</summary>
+          <div className="mt-2 space-y-2">
+            <p className="text-xs text-ink-muted">{quantityWords(b)}</p>
+            <ExitField
+              id={idOf('target')}
+              label="Close at a profit of, % of the premium"
+              checkbox="Take a profit target"
+              min={1}
+              max={1000}
+              value={(() => {
+                const t = exitOf('optionTarget');
+                return t ? Number(t.pct) : undefined;
+              })()}
+              fallback={50}
+              onChange={(v) =>
+                setExit(
+                  'optionTarget',
+                  v === undefined
+                    ? undefined
+                    : { kind: 'optionTarget', id: `${block.id}-target`, pct: String(v) },
+                )
+              }
+            />
+            <ExitField
+              id={idOf('dte')}
+              label="Days before expiry"
+              checkbox="Close before it expires"
+              min={1}
+              max={365}
+              value={exitOf('optionDte')?.days}
+              fallback={1}
+              onChange={(v) =>
+                setExit(
+                  'optionDte',
+                  v === undefined
+                    ? undefined
+                    : { kind: 'optionDte', id: `${block.id}-dte`, days: v },
+                )
+              }
+            />
+            <ExitField
+              id={idOf('roll')}
+              label="Days before expiry"
+              checkbox={
+                action?.side === 'sell'
+                  ? 'Roll it before it expires, only when out of the money'
+                  : 'Roll it before it expires'
+              }
+              min={1}
+              max={365}
+              value={exitOf('optionRoll')?.days}
+              fallback={1}
+              onChange={(v) =>
+                setExit(
+                  'optionRoll',
+                  v === undefined
+                    ? undefined
+                    : { kind: 'optionRoll', id: `${block.id}-roll`, days: v },
+                )
+              }
+            />
+            <p className="text-xs text-ink-muted">
+              {set
+                ? 'On a set, the profit target reads the legs together: what they cost against what they are worth now. A close before expiry closes every leg, and a roll rolls the whole set.'
+                : 'A profit target or a close before expiry ends the block as closed early. A roll keeps the block going: the new contract replaces the old one.'}
+            </p>
+          </div>
+        </details>
+      )}
     </li>
   );
 }

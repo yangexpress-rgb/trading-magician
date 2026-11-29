@@ -1,7 +1,9 @@
 import {
+  assetTradesFromFills,
   contractInWords,
   wheelAttribution,
   wheelSalesFromFills,
+  type AssetTrade,
   type WheelAttribution,
   type WheelFill,
   type WheelSaleRecord,
@@ -31,6 +33,8 @@ export interface SyncWheelSalesInput {
   link: string;
   /** "S00075 My wheel": the strategy as notifications name it. */
   strategyLabel: string;
+  /** A process's leg sets (N424): the block each leg belongs to. */
+  blockOf?: ((legId: string | null) => string | null) | undefined;
 }
 
 const RANK: Record<WheelConfirmation, number> = {
@@ -116,7 +120,7 @@ export async function syncWheelSales(
   input: SyncWheelSalesInput,
 ): Promise<WheelSaleRecord[]> {
   const { list, symbols, underlyings } = await wheelFills(tx, input.runtimeId);
-  const records = wheelSalesFromFills(list);
+  const records = wheelSalesFromFills(list, input.blockOf);
   if (records.length === 0) return records;
   const existing = new Map(
     (
@@ -198,6 +202,19 @@ export async function syncWheelSales(
   return records;
 }
 
+/**
+ * A process run's Asset trades (N428): its Entry share fills, each Asset Sell
+ * with what it made against the shares' average cost then.
+ */
+export async function processAssetTrades(
+  tx: Transaction,
+  runtimeId: string,
+  blockOf?: (legId: string | null) => string | null,
+): Promise<{ trades: AssetTrade[]; pl: string }> {
+  const { list } = await wheelFills(tx, runtimeId);
+  return assetTradesFromFills(list, blockOf);
+}
+
 const money = (v: string) => {
   const n = Number(v);
   return `${n < 0 ? '−' : '+'}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -236,6 +253,8 @@ export interface WheelDecisionView {
 export interface WheelRunSales {
   runtimeId: string;
   sales: WheelSaleView[];
+  /** A process's Asset blocks' share fills, oldest first (N428). */
+  assetTrades: AssetTrade[];
   attribution: WheelAttribution;
   last: WheelDecisionView | null;
 }
@@ -284,6 +303,7 @@ export async function listWheelSales(
     const own = rows.filter((r) => r.runtimeId === id);
     const last = states.get(id) ?? null;
     if (own.length === 0 && !last) continue;
+    const assets = await processAssetTrades(tx, id);
     const sales = own.map((r): WheelSaleView => ({
       id: r.id,
       side: r.side as 'short' | 'long',
@@ -310,7 +330,8 @@ export async function listWheelSales(
     out.set(id, {
       runtimeId: id,
       sales,
-      attribution: wheelAttribution(sales),
+      assetTrades: assets.trades,
+      attribution: wheelAttribution(sales, assets.pl),
       last: last
         ? { day: last.day, facts: last.facts, calls: last.calls, puts: last.puts, why: last.why }
         : null,

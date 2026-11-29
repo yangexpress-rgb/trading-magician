@@ -1,0 +1,2 @@
+ALTER TABLE "strategy_transition" DROP CONSTRAINT "strategy_transition_outcome";--> statement-breakpoint
+ALTER TABLE "strategy_transition" ADD CONSTRAINT "strategy_transition_outcome" CHECK ("strategy_transition"."outcome" in ('switched_no_orders', 'rebalancing', 'done', 'incomplete', 'stuck', 'superseded', 'expired', 'assigned', 'closed_early', 'filled'));

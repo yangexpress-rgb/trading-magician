@@ -1,11 +1,17 @@
 import Decimal from 'decimal.js';
 import { OPTIONS_DEFAULTS } from '../options/trading';
 import {
+  assetSide,
   blockAction,
+  blockLegIds,
   blockTitle,
+  isAssetBlock,
+  isLegSet,
+  outcomeWordsOf,
   processBlocks,
-  processOutcomeWords,
+  type AssetSide,
   type BlockAction,
+  type BlockWithLeg,
   type ProcessOutcome,
 } from './process';
 import type { ProcessExit, StrategyDefinition } from './schema';
@@ -32,8 +38,10 @@ export type SaleCloseKind = ProcessOutcome | 'rolled';
 
 /** One sale (or purchase) a block made, as its fills tell it. */
 export interface ProcessSale {
-  /** The block that opened it (the order's planned leg id). */
+  /** The block that opened it. */
   blockId: string | null;
+  /** The leg of the block's set (the order's planned leg id); absent reads as the block's id. */
+  legId?: string | null | undefined;
   /** The block's order it came from: the pass's sale counter. */
   attempt: number | null;
   contracts: Decimal.Value;
@@ -53,7 +61,30 @@ export interface ProcessTrack {
   /** Reached End: retired, so it opens nothing more (Yong 2026-11-29). */
   ended?: boolean | undefined;
   /** The block's order that opened this unit's position, and its place in that order. */
-  open?: { attempt: number; slot: number } | undefined;
+  open?: TrackOpen | undefined;
+  /**
+   * The unit's own lot ledger (D1, N427): +1 when its sold put is assigned or
+   * its Asset Buy fills, −1 when its call is called away; an Asset Sell sells
+   * them all. Absent on tracks from before the amendment (`withLots`).
+   */
+  lots?: number | undefined;
+}
+
+export interface TrackOpen {
+  attempt: number;
+  slot: number;
+  /**
+   * A leg set's legs placed again (D4): a leg's own order and place, where it
+   * isn't the set's `attempt` and `slot`.
+   */
+  legs?: Record<string, { attempt: number; slot: number }> | undefined;
+  /** A leg set's legs that didn't fill while the others are held: placed again next decision (D4). */
+  topUp?: string[] | undefined;
+  /**
+   * An Asset block's order (N426): the unit's shares to move and those moved
+   * by its earlier orders. `attempt` 0 is a remainder not placed yet (D5).
+   */
+  asset?: { shares: number; done: number } | undefined;
 }
 
 export interface ProcessMove {
@@ -64,6 +95,8 @@ export interface ProcessMove {
   outcome: ProcessOutcome;
   /** The block's transition was Repeat. */
   repeat: boolean;
+  /** What happened, where the outcome's own words don't say it: "held no shares; nothing to sell" (B3). */
+  note?: string | undefined;
 }
 
 /** Every unit at Block 1, holding nothing (§5: a new run starts fresh). */
@@ -74,6 +107,7 @@ export function startTracks(def: StrategyDefinition, at: string): ProcessTrack[]
     unit: i + 1,
     blockId: first.id,
     since: at,
+    lots: 0,
   }));
 }
 
@@ -117,7 +151,42 @@ export function bootstrapTracks(input: {
       if (!t) break;
       t.blockId = callBlock.block.id;
     }
-  return tracks;
+  return withLots(
+    input.def,
+    tracks.map((t) => ({ ...t, lots: undefined })),
+    input.lotsHeld,
+  );
+}
+
+/**
+ * The lot ledger for tracks that have none yet (runs started before the
+ * amendment, D1): the lots the book holds go first to the units at a Sell Call
+ * block, then to those an assignment brought where they are, then in unit
+ * order; every other unit holds none.
+ */
+export function withLots(
+  def: StrategyDefinition,
+  tracks: readonly ProcessTrack[],
+  lotsHeld: number,
+): ProcessTrack[] {
+  if (tracks.every((t) => t.lots !== undefined)) return tracks.map((t) => ({ ...t }));
+  const blocks = processBlocks(def);
+  const sellsCall = (id: string) => {
+    const a = blockAction(blocks.find((b) => b.block.id === id)?.leg);
+    return a?.side === 'sell' && a.right === 'call';
+  };
+  let left = lotsHeld - tracks.reduce((n, t) => n + (t.lots ?? 0), 0);
+  const out = tracks.map((t) => ({ ...t }));
+  const rank = (t: ProcessTrack) =>
+    sellsCall(t.blockId) ? 0 : t.cause?.outcome === 'assigned' ? 1 : 2;
+  const missing = out.filter((t) => t.lots === undefined && !t.ended);
+  missing.sort((a, b) => rank(a) - rank(b) || a.unit - b.unit);
+  for (const t of missing) {
+    t.lots = left > 0 && rank(t) < 2 ? 1 : 0;
+    left -= t.lots;
+  }
+  for (const t of out) t.lots ??= 0;
+  return out;
 }
 
 /**
@@ -125,59 +194,213 @@ export function bootstrapTracks(input: {
  * position has ended (§3). A unit's order that ended without filling its
  * place, or that is gone, leaves it in its block to try again; a roll leaves
  * it in its block with no move (C3).
+ *
+ * A leg set (N425) ends once every leg's place has closed: Closed early if any
+ * leg was sold early, else Expired; a roll of the set is no outcome (D3). A set
+ * that filled only partly is no outcome either (D4): the filled legs are
+ * held, the missing ones are named in `topUp` for the next decision, and
+ * nothing moves; if every filled leg closes before the set is whole, the unit
+ * stays and the block opens the set again. An Asset block (N426) ends Filled
+ * once the unit's shares have all moved; a part fill leaves the remainder to
+ * the next decision (D5). Each move keeps the unit's lot ledger (D1).
  */
 export function resolveTracks(input: {
   def: StrategyDefinition;
   tracks: readonly ProcessTrack[];
   sales: readonly ProcessSale[];
-  /** Whether the block's order of that attempt is still working. */
-  working: (blockId: string, attempt: number) => boolean;
+  /** Whether the order of that leg (a block's own id for one leg) and attempt is still working. */
+  working: (legId: string, attempt: number) => boolean;
+  /** Shares filled by an Asset block's order of that attempt. */
+  assetFilled?: ((blockId: string, attempt: number) => number) | undefined;
   at: string;
 }): { tracks: ProcessTrack[]; moves: ProcessMove[] } {
   const blocks = processBlocks(input.def);
   const moves: ProcessMove[] = [];
+  const saleOf = (legId: string, attempt: number) =>
+    input.sales.find((s) => (s.legId ?? s.blockId) === legId && s.attempt === attempt);
   const tracks = input.tracks.map((t): ProcessTrack => {
     if (t.ended || !t.open) return { ...t };
-    const { attempt, slot } = t.open;
-    if (input.working(t.blockId, attempt)) return { ...t };
-    const sale = input.sales.find((s) => s.blockId === t.blockId && s.attempt === attempt);
-    if (!sale || new Decimal(sale.contracts).lte(slot)) return { ...t, open: undefined };
-    // The close that covers this unit's place in the sale, closes taken oldest first.
-    let upTo = ZERO;
-    let kind: SaleCloseKind | undefined;
-    for (const c of sale.closes) {
-      upTo = upTo.plus(c.contracts);
-      if (upTo.gt(slot)) {
-        kind = c.kind;
-        break;
-      }
-    }
-    if (!kind) return { ...t };
-    if (kind === 'rolled') return { ...t, open: undefined };
-    const block = blocks.find((b) => b.block.id === t.blockId)?.block;
-    const target = block?.on[kind] ?? { kind: 'repeat' as const };
-    const cause = { outcome: kind, fromBlockId: t.blockId };
-    if (target.kind === 'end') {
-      moves.push({
-        unit: t.unit,
-        fromBlockId: t.blockId,
-        toBlockId: undefined,
-        outcome: kind,
-        repeat: false,
-      });
-      return { ...t, open: undefined, ended: true, since: input.at, cause };
-    }
-    const to = target.kind === 'block' ? target.blockId : t.blockId;
+    const b = blocks.find((x) => x.block.id === t.blockId);
+    const r =
+      b && isAssetBlock(b)
+        ? resolveAsset(t, t.open, b, input)
+        : b && isLegSet(b)
+          ? resolveSet(t, t.open, b, input.working, saleOf)
+          : resolveOne(t, t.open, input.working, saleOf);
+    if (r.kind === 'stay') return r.track;
+    return moveUnit(t, b, r.outcome, input.at, moves);
+  });
+  return { tracks, moves };
+}
+
+type Resolved = { kind: 'stay'; track: ProcessTrack } | { kind: 'move'; outcome: ProcessOutcome };
+
+/** The close that covers a place in a sale, closes taken oldest first. */
+function closeAt(sale: ProcessSale, slot: number): SaleCloseKind | undefined {
+  let upTo = ZERO;
+  for (const c of sale.closes) {
+    upTo = upTo.plus(c.contracts);
+    if (upTo.gt(slot)) return c.kind;
+  }
+  return undefined;
+}
+
+function resolveOne(
+  t: ProcessTrack,
+  open: TrackOpen,
+  working: (legId: string, attempt: number) => boolean,
+  saleOf: (legId: string, attempt: number) => ProcessSale | undefined,
+): Resolved {
+  const { attempt, slot } = open;
+  if (working(t.blockId, attempt)) return { kind: 'stay', track: { ...t } };
+  const sale = saleOf(t.blockId, attempt);
+  if (!sale || new Decimal(sale.contracts).lte(slot))
+    return { kind: 'stay', track: { ...t, open: undefined } };
+  const kind = closeAt(sale, slot);
+  if (!kind) return { kind: 'stay', track: { ...t } };
+  if (kind === 'rolled') return { kind: 'stay', track: { ...t, open: undefined } };
+  return { kind: 'move', outcome: kind };
+}
+
+function resolveSet(
+  t: ProcessTrack,
+  open: TrackOpen,
+  b: BlockWithLeg,
+  working: (legId: string, attempt: number) => boolean,
+  saleOf: (legId: string, attempt: number) => ProcessSale | undefined,
+): Resolved {
+  const legs = blockLegIds(b.block).map((legId) => {
+    const place = open.legs?.[legId] ?? { attempt: open.attempt, slot: open.slot };
+    if (working(legId, place.attempt)) return { legId, state: 'working' as const };
+    const sale = saleOf(legId, place.attempt);
+    if (!sale || new Decimal(sale.contracts).lte(place.slot))
+      return { legId, state: 'missing' as const };
+    const kind = closeAt(sale, place.slot);
+    return kind ? { legId, state: 'closed' as const, kind } : { legId, state: 'open' as const };
+  });
+  const stay = (o: TrackOpen | undefined): Resolved => ({ kind: 'stay', track: { ...t, open: o } });
+  if (legs.some((l) => l.state === 'working')) return stay({ ...open, topUp: undefined });
+  const missing = legs.filter((l) => l.state === 'missing').map((l) => l.legId);
+  const closed = legs.filter((l) => l.state === 'closed');
+  const held = legs.filter((l) => l.state === 'open');
+  if (missing.length === legs.length) return stay(undefined);
+  if (missing.length > 0) {
+    // D4: the filled legs are held and the missing ones placed again; once
+    // every filled leg has closed, the set never opened whole: no outcome.
+    if (held.length === 0) return stay(undefined);
+    return stay({ ...open, topUp: closed.length === 0 ? missing : undefined });
+  }
+  if (held.length > 0) return stay({ ...open, topUp: undefined });
+  const kinds = closed.map((l) => l.kind);
+  if (kinds.includes('rolled')) return stay(undefined);
+  return { kind: 'move', outcome: kinds.includes('closedEarly') ? 'closedEarly' : 'expired' };
+}
+
+function resolveAsset(
+  t: ProcessTrack,
+  open: TrackOpen,
+  b: BlockWithLeg,
+  input: {
+    working: (legId: string, attempt: number) => boolean;
+    assetFilled?: ((blockId: string, attempt: number) => number) | undefined;
+  },
+): Resolved {
+  const a = open.asset ?? { shares: 0, done: 0 };
+  if (open.attempt > 0 && input.working(b.block.id, open.attempt))
+    return { kind: 'stay', track: { ...t } };
+  const done =
+    a.done + (open.attempt > 0 ? (input.assetFilled?.(b.block.id, open.attempt) ?? 0) : 0);
+  if (done >= a.shares) return { kind: 'move', outcome: 'filled' };
+  // Nothing moved: the block tries again at the next decision, from the book then.
+  if (done === 0) return { kind: 'stay', track: { ...t, open: undefined } };
+  return {
+    kind: 'stay',
+    track: { ...t, open: { attempt: 0, slot: 0, asset: { shares: a.shares, done } } },
+  };
+}
+
+/** The unit's lots after an outcome at its block (D1). */
+function lotsAfter(t: ProcessTrack, b: BlockWithLeg | undefined, outcome: ProcessOutcome) {
+  const lots = t.lots ?? 0;
+  if (!b) return lots;
+  const asset = assetSide(b);
+  if (asset && outcome === 'filled') {
+    const shares = t.open?.asset?.shares ?? 0;
+    return asset === 'buy'
+      ? lots + Math.max(1, Math.round(shares / MULTIPLIER))
+      : Math.max(0, lots - Math.round(shares / MULTIPLIER));
+  }
+  const a = blockAction(b.leg);
+  if (outcome === 'assigned' && a?.side === 'sell')
+    return a.right === 'put' ? lots + 1 : Math.max(0, lots - 1);
+  return lots;
+}
+
+function moveUnit(
+  t: ProcessTrack,
+  b: BlockWithLeg | undefined,
+  kind: ProcessOutcome,
+  at: string,
+  moves: ProcessMove[],
+): ProcessTrack {
+  const target = b?.block.on[kind] ?? { kind: 'repeat' as const };
+  const cause = { outcome: kind, fromBlockId: t.blockId };
+  const lots = lotsAfter(t, b, kind);
+  if (target.kind === 'end') {
     moves.push({
       unit: t.unit,
       fromBlockId: t.blockId,
-      toBlockId: to,
+      toBlockId: undefined,
       outcome: kind,
-      repeat: target.kind === 'repeat',
+      repeat: false,
     });
-    return { unit: t.unit, blockId: to, since: input.at, cause };
+    return { ...t, open: undefined, ended: true, since: at, cause, lots };
+  }
+  const to = target.kind === 'block' ? target.blockId : t.blockId;
+  moves.push({
+    unit: t.unit,
+    fromBlockId: t.blockId,
+    toBlockId: to,
+    outcome: kind,
+    repeat: target.kind === 'repeat',
   });
-  return { tracks, moves };
+  return { unit: t.unit, blockId: to, since: at, cause, lots };
+}
+
+/**
+ * B3: a unit at an Asset Sell block holding no lots of its own completes at
+ * once, Filled, with nothing to sell; its transition follows on the same
+ * pass. Only at the decision, behind the gate that holds every decision while
+ * an assignment waits for the broker's record (F7, D2), so shares on their way
+ * are never taken for none.
+ */
+export function completeEmptySells(input: {
+  def: StrategyDefinition;
+  tracks: readonly ProcessTrack[];
+  at: string;
+}): { tracks: ProcessTrack[]; moves: ProcessMove[]; why: string[] } {
+  const blocks = processBlocks(input.def);
+  const moves: ProcessMove[] = [];
+  const why: string[] = [];
+  const units = input.def.process?.units ?? 1;
+  const tracks = input.tracks.map((t) => {
+    const b = blocks.find((x) => x.block.id === t.blockId);
+    if (t.ended || t.open || !b || assetSide(b) !== 'sell' || (t.lots ?? 0) > 0) return { ...t };
+    why.push(
+      `Block ${b.index + 1} (${blockTitle(b)}): ${units > 1 ? `unit ${t.unit} ` : ''}held no shares; nothing to sell`,
+    );
+    const next = moveUnit(
+      { ...t, open: { attempt: 0, slot: 0, asset: { shares: 0, done: 0 } } },
+      b,
+      'filled',
+      input.at,
+      moves,
+    );
+    const last = moves[moves.length - 1];
+    if (last) last.note = 'held no shares; nothing to sell';
+    return next;
+  });
+  return { tracks, moves, why };
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +416,11 @@ export interface BlockWant {
   /** Units in the block with nothing open. */
   wanting: number;
   /**
+   * A Sell Call block: how many of those units hold a lot of their own (D1);
+   * a unit with none waits. Absent reads as every unit.
+   */
+  covered?: number | undefined;
+  /**
    * Per share: the strike a sold put pledges, or the price a bought contract
    * costs. Undefined when no contract could be picked.
    */
@@ -207,6 +435,8 @@ export interface ProcessSizing {
   puts: number;
   buys: number;
   why: string[];
+  /** The cash the sizes leave (G3), for the Asset Buys after them. */
+  cashLeft: Decimal;
 }
 
 const money = (d: Decimal.Value) =>
@@ -253,12 +483,18 @@ export function sizeProcess(input: {
     let n = 0;
     if (w.action.side === 'sell' && w.action.right === 'call') {
       const free = Math.max(0, lotsHeld - input.callsOpen - calls);
-      n = Math.min(w.wanting, free);
-      if (n < w.wanting)
+      const own = Math.min(w.wanting, w.covered ?? w.wanting);
+      n = Math.min(own, free);
+      const without = w.wanting - own;
+      if (n < w.wanting && lotsHeld === 0)
+        why.push(`${name} waits: no shares are held to cover a call`);
+      else if (without > 0)
         why.push(
-          lotsHeld === 0
-            ? `${name} waits: no shares are held to cover a call`
-            : `${name}: ${unitsWord(w.wanting - n)} wait${w.wanting - n === 1 ? 's' : ''}: the ${lotsHeld * m} shares held already cover the calls open`,
+          `${name}: ${unitsWord(without)} wait${without === 1 ? 's' : ''}: ${without === 1 ? 'it holds' : 'they hold'} no shares of ${without === 1 ? 'its' : 'their'} own to cover a call`,
+        );
+      if (lotsHeld > 0 && n < own)
+        why.push(
+          `${name}: ${unitsWord(own - n)} wait${own - n === 1 ? 's' : ''}: the ${lotsHeld * m} shares held already cover the calls open`,
         );
       calls += n;
     } else if (w.action.side === 'sell') {
@@ -302,7 +538,85 @@ export function sizeProcess(input: {
     }
     if (n > 0) sizes.set(w.blockId, n);
   }
-  return { sizes, lotsHeld, calls, puts, buys, why };
+  return { sizes, lotsHeld, calls, puts, buys, why, cashLeft: cash };
+}
+
+// ---------------------------------------------------------------------------
+// Asset blocks: what each unit's share order moves today (B2, D1; N427)
+// ---------------------------------------------------------------------------
+
+export interface AssetWant {
+  blockId: string;
+  index: number;
+  title: string;
+  side: AssetSide;
+  /** Each unit at the block with nothing working: its shares to move (a Sell: its lots × 100). */
+  units: readonly { unit: number; shares: number }[];
+}
+
+/** The app's slippage on a market order (5 bps), so a Buy the cash covers is covered at the fill. */
+export const ASSET_BUY_SLIPPAGE_BPS = 5;
+
+/**
+ * Which units' share orders go today. Sells first, in block order: a unit
+ * sells its own lots, and only while the unencumbered shares (shares held −
+ * 100 × short calls open, less what this pass already sells) cover them, so a
+ * sale never leaves a call uncovered (the earmark rule, F6). Under the lot
+ * ledger that can't bind; it stays as the safety check (D1). Then buys: one
+ * lot each, only when the cash covers the whole lot at the price plus
+ * slippage; never a part lot (B2).
+ */
+export function sizeAssets(input: {
+  sharesHeld: Decimal.Value;
+  callsOpen: number;
+  cashAvailable: Decimal.Value;
+  /** The underlying's price now. */
+  price: Decimal.Value;
+  wants: readonly AssetWant[];
+  units: number;
+  multiplier?: number | undefined;
+}): {
+  orders: { blockId: string; unit: number; shares: number }[];
+  why: string[];
+  cashLeft: Decimal;
+} {
+  const m = input.multiplier ?? MULTIPLIER;
+  let free = new Decimal(input.sharesHeld).minus(input.callsOpen * m);
+  let cash = Decimal.max(new Decimal(input.cashAvailable), ZERO);
+  const each = new Decimal(input.price).times(1 + ASSET_BUY_SLIPPAGE_BPS / 10_000);
+  const orders: { blockId: string; unit: number; shares: number }[] = [];
+  const why: string[] = [];
+  const who = (unit: number) => (input.units > 1 ? `unit ${unit}` : 'the run');
+  const ordered = [...input.wants].sort(
+    (a, b) => Number(a.side === 'buy') - Number(b.side === 'buy') || a.index - b.index,
+  );
+  for (const w of ordered) {
+    const name = `Block ${w.index + 1} (${w.title})`;
+    for (const u of w.units) {
+      if (u.shares <= 0) continue;
+      if (w.side === 'sell') {
+        if (free.lt(u.shares)) {
+          why.push(
+            `${name}: ${who(u.unit)} waits: of the ${new Decimal(input.sharesHeld).toString()} shares held, ${input.callsOpen * m} cover open calls, so selling ${u.shares} would leave a call uncovered`,
+          );
+          continue;
+        }
+        free = free.minus(u.shares);
+        orders.push({ blockId: w.blockId, unit: u.unit, shares: u.shares });
+        continue;
+      }
+      const cost = each.times(u.shares);
+      if (cash.lt(cost)) {
+        why.push(
+          `${name}: ${who(u.unit)} waits: cash available of ${money(cash)} doesn't cover ${u.shares} shares at ${money(input.price)} (${money(cost)} with slippage)`,
+        );
+        continue;
+      }
+      cash = cash.minus(cost);
+      orders.push({ blockId: w.blockId, unit: u.unit, shares: u.shares });
+    }
+  }
+  return { orders, why, cashLeft: cash };
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +625,23 @@ export function sizeProcess(input: {
 
 export type BlockExitHit =
   { kind: 'optionTarget'; pct: string } | { kind: 'optionDte'; days: number };
+
+/**
+ * A leg set's combined position for its exits (A2): what its legs cost to
+ * open and are worth now, per share, summed; undefined now while any leg has
+ * no quote.
+ */
+export function setPosition(
+  legs: readonly { openPrice: Decimal.Value; priceNow: Decimal.Value | undefined }[],
+): { openPrice: Decimal; priceNow: Decimal | undefined } {
+  let open = ZERO;
+  let now: Decimal | undefined = ZERO;
+  for (const l of legs) {
+    open = open.plus(l.openPrice);
+    now = now && l.priceNow !== undefined ? now.plus(l.priceNow) : undefined;
+  }
+  return { openPrice: open, priceNow: now };
+}
 
 /**
  * The first of a block's exits that fires for a contract held. The profit
@@ -348,10 +679,11 @@ export function blockExitDue(input: {
 }
 
 /** "Closed early: the block's profit target of 100% was reached." */
-export function blockExitReason(hit: BlockExitHit, blockName: string): string {
+export function blockExitReason(hit: BlockExitHit, blockName: string, set = false): string {
+  const what = set ? 'every leg of the set' : 'the contract';
   return hit.kind === 'optionTarget'
-    ? `Closed early: ${blockName}'s profit target of ${hit.pct}% was reached, so the app closes the contract and the block's Closed early transition follows.`
-    : `Closed early: ${blockName} closes its contract ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry, and the block's Closed early transition follows.`;
+    ? `Closed early: ${blockName}'s profit target of ${hit.pct}% was reached${set ? ' on the set' : ''}, so the app closes ${what} and the block's Closed early transition follows.`
+    : `Closed early: ${blockName} closes ${set ? what : 'its contract'} ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry, and the block's Closed early transition follows.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -364,9 +696,14 @@ export function moveWords(def: StrategyDefinition, move: ProcessMove, units: num
   const from = blocks.find((b) => b.block.id === move.fromBlockId);
   const to = move.toBlockId ? blocks.find((b) => b.block.id === move.toBlockId) : undefined;
   const fromName = from ? `Block ${from.index + 1} (${blockTitle(from)})` : 'a removed block';
-  const what = processOutcomeWords(blockAction(from?.leg), move.outcome).replace(/^When /, '');
+  const what = (from ? outcomeWordsOf(from, move.outcome) : `When the ${move.outcome}`).replace(
+    /^When /,
+    '',
+  );
   const who = units > 1 ? `unit ${move.unit}` : 'the run';
-  const lead = `${what.charAt(0).toUpperCase()}${what.slice(1)} at ${fromName}`;
+  const lead = move.note
+    ? `${fromName.charAt(0).toUpperCase()}${fromName.slice(1)} ${move.note}`
+    : `${what.charAt(0).toUpperCase()}${what.slice(1)} at ${fromName}`;
   if (!move.toBlockId) return `${lead}, so ${who} ends the process there.`;
   if (move.repeat) return `${lead}, so ${who} repeats it.`;
   return `${lead}, so ${who} moves to ${to ? `Block ${to.index + 1} (${blockTitle(to)})` : 'a removed block'}.`;
