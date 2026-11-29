@@ -194,6 +194,7 @@ describe('account purge (design v1.1 D1)', () => {
       'scheduled_action',
       'strategy_cycle',
       'strategy_transition',
+      'wheel_sale',
       'strategy_runtime',
       'strategy_version',
       'strategy_instrument',

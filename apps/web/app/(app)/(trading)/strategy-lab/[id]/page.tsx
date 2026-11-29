@@ -6,6 +6,7 @@ import {
   machineRunState,
   machineStays,
   listTenantInstruments,
+  listWheelSales,
   optionUnderlyingOptions,
   pilotOf,
   preferredLegAccountId,
@@ -43,6 +44,7 @@ import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { MachineView, type MachineRunView } from '@/components/strategy/machine-view';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
+import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { StrategyEditor } from './strategy-editor';
 
@@ -78,6 +80,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           positions: await runPositions(tx, r.runtimeId),
         })),
       ),
+      // A Wheel's sales and attribution (N407, N408).
+      wheelSales: strategy.definition.wheel
+        ? await listWheelSales(
+            tx,
+            strategy.runs.map((r) => r.runtimeId),
+          )
+        : new Map(),
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
       mlModels: await listMlModels(tx),
@@ -225,6 +234,22 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         </div>
       )}
       <PositionsSection runs={loaded.positions} prefs={prefs} />
+      <WheelSalesSection
+        runs={strategy.runs.flatMap((r) => {
+          const sales = loaded.wheelSales.get(r.runtimeId);
+          return sales
+            ? [
+                {
+                  runtimeId: r.runtimeId,
+                  accountName: r.accountName,
+                  accountMode: r.accountMode,
+                  sales,
+                },
+              ]
+            : [];
+        })}
+        prefs={prefs}
+      />
       {strategy.form === 'state_machine' && strategy.machine ? (
         <MachineView
           strategyId={strategy.id}

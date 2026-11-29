@@ -185,6 +185,10 @@ export interface RuntimeState {
                 detail: string;
                 confirmedAt?: string | undefined;
                 unconfirmed?: string | undefined;
+                /** A Wheel's: still missing after the next full session (O275). */
+                superseded?: string | undefined;
+                /** A Wheel's: when the broker's record was last looked for. */
+                checkedAt?: string | undefined;
               }
             >
           | undefined;

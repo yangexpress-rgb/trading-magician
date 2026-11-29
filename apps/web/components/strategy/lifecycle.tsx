@@ -538,9 +538,12 @@ function StopDialog({
   error,
   onConfirm,
   accountName,
+  wheel = false,
 }: {
   open: boolean;
   onClose: () => void;
+  /** A Wheel: say what stopping means for its book (O280). */
+  wheel?: boolean;
   /** The one run's account, when only that run stops (N308); otherwise every run stops. */
   accountName?: string | undefined;
   busy: boolean;
@@ -572,6 +575,13 @@ function StopDialog({
           onConfirm({ reason: reason.trim(), cancelOpenOrders, closePositions });
         }}
       >
+        {wheel && (
+          <p className="mb-3 rounded-md border border-line bg-surface p-2 text-sm">
+            A Wheel that starts again is a new run with an empty book: it doesn&rsquo;t take over
+            this run&rsquo;s shares or options, which stay with this run unless you close them here.
+            To change units, do it while the Wheel is flat.
+          </p>
+        )}
         <fieldset className="mb-3 space-y-2">
           <legend className="text-sm font-medium">Also, separately</legend>
           <label className="flex items-start gap-2 text-sm">
@@ -1195,6 +1205,7 @@ export function ExecutionSection({
           busy={busy === 'stop'}
           error={error}
           accountName={runs.length > 1 ? stopRun?.accountName : undefined}
+          wheel={definition.wheel !== undefined}
           onConfirm={({ reason, ...stopChoices }) =>
             act('stop', () =>
               apiClient.strategies.stop(strategyId, {

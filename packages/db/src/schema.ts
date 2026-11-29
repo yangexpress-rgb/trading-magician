@@ -1543,6 +1543,67 @@ export const strategyTransitions = pgTable(
   ],
 );
 
+/**
+ * A Wheel's sales (Wheel brief v0.5, G1, N407, N408, ADR 0126): each put or
+ * call a Wheel run sold to open, and what became of it. The run holds one
+ * long-lived cycle; these rows are its history, rebuilt from the run's own
+ * fills on every pass (`syncWheelSales`), so they always agree with the book.
+ */
+export const wheelSales = pgTable(
+  'wheel_sale',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    runtimeId: uuid('runtime_id').notNull(),
+    cycleId: uuid('cycle_id').notNull(),
+    /** The sell-to-open order; one sale per order. */
+    openIntentId: uuid('open_intent_id').notNull(),
+    /** The contract sold. */
+    instrumentId: uuid('instrument_id').notNull(),
+    optionRight: text('option_right').notNull(),
+    strike: numeric('strike').notNull(),
+    expiry: date('expiry', { mode: 'string' }).notNull(),
+    contracts: numeric('contracts').notNull(),
+    /** Cash taken in, net of fees, in dollars. */
+    premium: numeric('premium').notNull(),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+    status: text('status').notNull().default('open'),
+    /** For an assignment or call-away: the broker's record of it (O275). */
+    confirmation: text('confirmation').notNull().default('none'),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** Cash paid to buy it back (a roll or a stop), in dollars; 0 otherwise. */
+    closeCost: numeric('close_cost').notNull().default('0'),
+    /** Called away: the shares' average cost then, and (strike − cost) × shares. */
+    shareBasis: numeric('share_basis'),
+    sharePl: numeric('share_pl'),
+    notifiedAt: timestamp('notified_at', { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    unique('wheel_sale_id_user_uq').on(t.id, t.userId),
+    unique('wheel_sale_open_uq').on(t.runtimeId, t.openIntentId),
+    index('wheel_sale_runtime_idx').on(t.runtimeId, t.openedAt),
+    foreignKey({
+      columns: [t.runtimeId, t.userId],
+      foreignColumns: [strategyRuntimes.id, strategyRuntimes.userId],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.cycleId, t.userId],
+      foreignColumns: [strategyCycles.id, strategyCycles.userId],
+    }).onDelete('cascade'),
+    check('wheel_sale_right', sql`${t.optionRight} in ('put', 'call')`),
+    check(
+      'wheel_sale_status',
+      sql`${t.status} in ('open', 'expired', 'assigned', 'called_away', 'bought_back', 'superseded')`,
+    ),
+    check(
+      'wheel_sale_confirmation',
+      sql`${t.confirmation} in ('none', 'awaiting', 'confirmed', 'superseded')`,
+    ),
+    check('wheel_sale_contracts_positive', sql`${t.contracts} > 0`),
+  ],
+);
+
 export const triggerEvents = pgTable(
   'trigger_event',
   {
@@ -2111,6 +2172,9 @@ export const NOTIFICATION_KINDS = [
   'share_declined',
   // A database past 80% of its volume, to the platform admin (ADR 0115).
   'storage_alert',
+  // A Wheel's put assigned or call called away, once per sale (N407, ADR 0126).
+  'option_assigned',
+  'option_called_away',
 ] as const;
 
 /** In-app notifications (§16.3). Email and push come with Phase 4 preferences. */
@@ -2141,7 +2205,7 @@ export const notifications = pgTable(
       .where(sql`${t.readAt} is null`),
     check(
       'notification_kind',
-      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert')`,
+      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
     check('notification_body_length', sql`char_length(${t.body}) <= 1000`),

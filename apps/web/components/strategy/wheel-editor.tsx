@@ -131,6 +131,13 @@ export function WheelEditor({
             }
           />
         </div>
+        {/* O280: U is fixed per run, like its starting capital. */}
+        <p id="wheel-units-note" className="text-xs text-ink-muted">
+          Units are fixed for a run, like its starting capital. To change them, stop the Wheel, edit
+          and start it again. The new run starts with an empty book, and the stopped run keeps its
+          shares and options, so change units while the Wheel is flat: no shares and no open puts or
+          calls.
+        </p>
 
         <section aria-labelledby="wheel-put-heading">
           <h3 id="wheel-put-heading" className="text-base font-semibold">
