@@ -10,6 +10,7 @@ import {
   eq,
   generateCredentialKeyPair,
   listPlatforms,
+  listWheelSales,
   provisionWorkspace,
   registerInstrument,
   schema,
@@ -287,7 +288,8 @@ const entries = async (id: string) => (await intents(id)).filter((r) => r.phase 
 
 /** A Wheel on ZTSTA, U = 1, with test-sized specs (the domain suite plays the brief's own). */
 function wheelOn(price: Decimal, put: Partial<OptionLeg>, call: Partial<OptionLeg> = {}) {
-  const def = newWheelDefinition({ underlyingId: ztsta, accountId, price });
+  // G7's limits with room for the demo price to drift over the weeks a test plays.
+  const def = newWheelDefinition({ underlyingId: ztsta, accountId, price: price.times(1.2) });
   def.entry.orders = def.entry.orders.map((o) =>
     o.option
       ? {
@@ -428,7 +430,113 @@ describe('the Wheel on paper', () => {
         .where(eq(schema.executionIncidents.userId, userId)),
     );
     expect(incidents.filter((i) => i.kind === 'reconciliation_mismatch')).toEqual([]);
+
+    // W3 (N407, N408): once the new put fills, three sales, each with what became of it,
+    // and the run's attribution.
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    const run = await runOf(s.id);
+    const sales = await as((tx) => listWheelSales(tx, [run.id]));
+    const mine = sales.get(run.id)!;
+    expect(mine.sales.map((x) => [x.right, x.status, x.confirmation])).toEqual([
+      ['put', 'open', 'none'],
+      ['call', 'called_away', 'confirmed'],
+      ['put', 'assigned', 'confirmed'],
+    ]);
+    const calledAway = mine.sales[1]!;
+    expect(new Decimal(calledAway.shareBasis!).eq(basis)).toBe(true);
+    expect(new Decimal(calledAway.sharePl!).gte(0)).toBe(true);
+    const premium = mine.sales.reduce((sum, x) => sum.plus(x.premium), new Decimal(0));
+    expect(new Decimal(mine.attribution.total).eq(premium.plus(calledAway.sharePl!))).toBe(true);
+    expect(mine.attribution).toMatchObject({ sales: 3, assigned: 1, calledAway: 1 });
+    // G9: each told once, however many passes ran since.
+    clock += 60_000;
+    await pass();
+    const told = await as((tx) =>
+      tx
+        .select({ kind: schema.notifications.kind, title: schema.notifications.title })
+        .from(schema.notifications)
+        .where(eq(schema.notifications.resourceType, 'wheel_sale')),
+    );
+    expect(told.map((n) => n.kind).sort()).toEqual(['option_assigned', 'option_called_away']);
+    expect(told.find((n) => n.kind === 'option_called_away')?.title).toContain(
+      `called away at ${strikeOf(callContract)}`,
+    );
     await stop(s.id);
+  });
+
+  it('pauses the run and marks the sale superseded when the broker never records an assignment (O275, F7)', async () => {
+    clock = Date.parse('2026-10-14T14:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    listAndQuote(addDays(nyDate(now()), 10), atm, fair(atm), { fillAtMid: true });
+    const s = await start(
+      'Wheel ZTSTA unconfirmed',
+      wheelOn(price, { strikeRule: { type: 'atm' }, expiryRule: { targetDte: 10, minDte: 1 } }),
+      capitalFor(price),
+    );
+    await pass();
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    const putContract = contractOf((await entries(s.id))[0]!);
+    // Assigned Thursday morning, and Alpaca never posts the record.
+    clock = Date.parse('2026-10-15T12:00:00Z');
+    await fake.assignOption(putContract, 'ZTSTA', { record: false });
+    await pass();
+    const run = await runOf(s.id);
+    const status = async () =>
+      (
+        await as((tx) =>
+          tx
+            .select({ status: schema.strategyRuntimes.status })
+            .from(schema.strategyRuntimes)
+            .where(eq(schema.strategyRuntimes.id, run.id)),
+        )
+      )[0]?.status;
+    // Friday, the next full session: still missing, it keeps waiting and selling nothing.
+    clock = Date.parse('2026-10-16T15:00:00Z');
+    await pass();
+    expect(await status()).toBe('running');
+    let sale = (await as((tx) => listWheelSales(tx, [run.id]))).get(run.id)!.sales[0]!;
+    expect([sale.status, sale.confirmation]).toEqual(['assigned', 'awaiting']);
+    expect(await entries(s.id)).toHaveLength(1);
+    // After Friday's close: an incident, the run paused, the sale superseded.
+    clock = Date.parse('2026-10-16T21:30:00Z');
+    await pass();
+    expect(await status()).toBe('paused');
+    const incident = (
+      await as((tx) =>
+        tx
+          .select({
+            kind: schema.executionIncidents.kind,
+            summary: schema.executionIncidents.summary,
+          })
+          .from(schema.executionIncidents)
+          .where(eq(schema.executionIncidents.runtimeId, run.id)),
+      )
+    )[0];
+    expect(incident?.kind).toBe('reconciliation_mismatch');
+    expect(incident?.summary).toContain('marked superseded');
+    clock += 60_000;
+    await pass();
+    sale = (await as((tx) => listWheelSales(tx, [run.id]))).get(run.id)!.sales[0]!;
+    expect([sale.status, sale.confirmation]).toEqual(['superseded', 'superseded']);
+    // It waits for a person: the pause doesn't lift itself on the next session.
+    clock = Date.parse('2026-10-19T14:45:00Z');
+    await pass();
+    expect(await status()).toBe('paused');
+    // Stopped and closed, so the shares don't stay on the account for the tests after.
+    await stop(s.id);
+    await as((tx) => closePositions(tx, userId, { runtimeId: run.id }));
+    for (let i = 0; i < 3; i++) {
+      clock += 5_000;
+      await pass();
+      await fake.tick();
+    }
+    clock += 5_000;
+    await pass();
   });
 
   it('holds a short put through expiry day and settles it at 0 when it expires out of the money (F8, F1)', async () => {

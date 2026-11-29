@@ -368,6 +368,8 @@ export const NOTIFICATION_KINDS = [
   'share_accepted',
   'share_declined',
   'storage_alert',
+  'option_assigned',
+  'option_called_away',
 ] as const;
 export type NotificationKindDto = (typeof NOTIFICATION_KINDS)[number];
 

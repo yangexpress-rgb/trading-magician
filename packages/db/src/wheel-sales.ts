@@ -1,0 +1,302 @@
+import {
+  contractInWords,
+  wheelAttribution,
+  wheelSalesFromFills,
+  type WheelAttribution,
+  type WheelFill,
+  type WheelSaleRecord,
+  type WheelSaleStatus,
+} from '@tm/domain';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
+import Decimal from 'decimal.js';
+import type { Transaction } from './client';
+import { notify } from './notifications';
+import { fills, instruments, orderIntents, strategyRuntimes, wheelSales } from './schema';
+
+/**
+ * A Wheel run's sales (N407, N408, ADR 0126): rebuilt from its fills on every
+ * pass and kept in `wheel_sale`, so the strategy page lists them with the run's
+ * attribution, and each assignment or call-away is told once.
+ */
+
+export type WheelConfirmation = 'none' | 'awaiting' | 'confirmed' | 'superseded';
+
+export interface SyncWheelSalesInput {
+  userId: string;
+  runtimeId: string;
+  cycleId: string;
+  /** What the broker's record says of each assignment, by contract symbol (O275). */
+  confirmations: ReadonlyMap<string, WheelConfirmation>;
+  /** The strategy's page, for the notification's link. */
+  link: string;
+  /** "S00075 My wheel": the strategy as notifications name it. */
+  strategyLabel: string;
+}
+
+const RANK: Record<WheelConfirmation, number> = {
+  none: 0,
+  awaiting: 1,
+  confirmed: 2,
+  superseded: 2,
+};
+
+/** The run's fills, in the shape the domain rebuilds sales from. */
+async function wheelFills(tx: Transaction, runtimeId: string) {
+  const rows = await tx
+    .select({
+      intentId: fills.intentId,
+      instrumentId: orderIntents.instrumentId,
+      direction: orderIntents.direction,
+      side: orderIntents.side,
+      quantity: fills.quantity,
+      price: fills.price,
+      fee: fills.fee,
+      kind: fills.kind,
+      filledAt: fills.filledAt,
+      multiplier: instruments.multiplier,
+      symbol: instruments.symbol,
+      underlyingSymbol: sql<
+        string | null
+      >`(select u.symbol from instrument u where u.id = ${instruments.underlyingId})`,
+      underlyingId: instruments.underlyingId,
+      strike: instruments.strike,
+      expiry: instruments.expiry,
+      optionRight: instruments.optionRight,
+    })
+    .from(fills)
+    .innerJoin(orderIntents, eq(orderIntents.id, fills.intentId))
+    .innerJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
+    .where(eq(orderIntents.runtimeId, runtimeId))
+    .orderBy(asc(fills.filledAt), asc(fills.receivedAt));
+  const symbols = new Map<string, string>();
+  const underlyings = new Map<string, string>();
+  const list = rows.map((r): WheelFill => {
+    symbols.set(r.instrumentId, r.symbol);
+    if (r.underlyingSymbol) underlyings.set(r.instrumentId, r.underlyingSymbol);
+    return {
+      intentId: r.intentId,
+      instrumentId: r.instrumentId,
+      direction: r.direction as 'buy' | 'sell',
+      side: r.side,
+      quantity: r.quantity,
+      price: r.price,
+      fee: r.fee,
+      kind: r.kind as WheelFill['kind'],
+      at: r.filledAt.toISOString(),
+      multiplier: r.multiplier,
+      option:
+        r.optionRight && r.strike && r.expiry && r.underlyingId
+          ? {
+              right: r.optionRight,
+              strike: new Decimal(r.strike).toString(),
+              expiry: r.expiry,
+              underlyingId: r.underlyingId,
+            }
+          : null,
+    };
+  });
+  return { list, symbols, underlyings };
+}
+
+/**
+ * Brings the run's `wheel_sale` rows up to date with its fills, sets each
+ * assignment's confirmation (never backwards), marks a superseded one, and
+ * sends `option_assigned` / `option_called_away` once per sale (G9).
+ */
+export async function syncWheelSales(
+  tx: Transaction,
+  input: SyncWheelSalesInput,
+): Promise<WheelSaleRecord[]> {
+  const { list, symbols, underlyings } = await wheelFills(tx, input.runtimeId);
+  const records = wheelSalesFromFills(list);
+  if (records.length === 0) return records;
+  const existing = new Map(
+    (
+      await tx
+        .select({
+          id: wheelSales.id,
+          openIntentId: wheelSales.openIntentId,
+          confirmation: wheelSales.confirmation,
+          notifiedAt: wheelSales.notifiedAt,
+        })
+        .from(wheelSales)
+        .where(eq(wheelSales.runtimeId, input.runtimeId))
+    ).map((r) => [r.openIntentId, r]),
+  );
+  for (const r of records) {
+    const before = existing.get(r.openIntentId);
+    const assignedLike = r.status === 'assigned' || r.status === 'called_away';
+    const told = assignedLike
+      ? (input.confirmations.get(symbols.get(r.instrumentId) ?? '') ?? 'awaiting')
+      : 'none';
+    const prior = (before?.confirmation ?? 'none') as WheelConfirmation;
+    const confirmation = RANK[told] >= RANK[prior] ? told : prior;
+    const status: WheelSaleStatus = confirmation === 'superseded' ? 'superseded' : r.status;
+    const values = {
+      instrumentId: r.instrumentId,
+      optionRight: r.right,
+      strike: r.strike,
+      expiry: r.expiry,
+      contracts: r.contracts,
+      premium: r.premium,
+      openedAt: new Date(r.openedAt),
+      status,
+      confirmation,
+      closedAt: r.closedAt ? new Date(r.closedAt) : null,
+      closeCost: r.closeCost,
+      shareBasis: r.shareBasis,
+      sharePl: r.sharePl,
+    };
+    const [row] = await tx
+      .insert(wheelSales)
+      .values({
+        userId: input.userId,
+        runtimeId: input.runtimeId,
+        cycleId: input.cycleId,
+        openIntentId: r.openIntentId,
+        ...values,
+      })
+      .onConflictDoUpdate({ target: [wheelSales.runtimeId, wheelSales.openIntentId], set: values })
+      .returning({ id: wheelSales.id, notifiedAt: wheelSales.notifiedAt });
+    r.status = status;
+    if (!row || row.notifiedAt || !assignedLike) continue;
+    // Told once per sale, keyed to it, so a retried pass can't tell twice.
+    const words = contractInWords({
+      underlying: underlyings.get(r.instrumentId) ?? 'the underlying',
+      strike: r.strike,
+      right: r.right,
+      expiry: r.expiry,
+    });
+    const shares = new Decimal(r.contracts).times(100).toString();
+    const call = r.status === 'called_away' || (status === 'superseded' && r.right === 'call');
+    await notify(tx, {
+      userId: input.userId,
+      kind: call ? 'option_called_away' : 'option_assigned',
+      title: call
+        ? `${input.strategyLabel}: shares called away at ${r.strike}`
+        : `${input.strategyLabel}: put assigned, shares bought at ${r.strike}`,
+      body: call
+        ? `${r.contracts} ${words} sold by this Wheel ${r.contracts === '1' ? 'was' : 'were'} assigned, so ${shares} shares were sold at ${r.strike}.${r.sharePl ? ` The share leg made ${money(r.sharePl)}.` : ''} It sells a put next.`
+        : `${r.contracts} ${words} sold by this Wheel ${r.contracts === '1' ? 'was' : 'were'} assigned, so it bought ${shares} shares at ${r.strike}. It sells covered calls on them next.`,
+      link: input.link,
+      resourceType: 'wheel_sale',
+      resourceId: row.id,
+      dedupeKey: `wheel_sale:${row.id}`,
+    });
+    await tx.update(wheelSales).set({ notifiedAt: new Date() }).where(eq(wheelSales.id, row.id));
+  }
+  return records;
+}
+
+const money = (v: string) => {
+  const n = Number(v);
+  return `${n < 0 ? '−' : '+'}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+export interface WheelSaleView {
+  id: string;
+  right: 'put' | 'call';
+  words: string;
+  strike: string;
+  expiry: string;
+  contracts: string;
+  premium: string;
+  openedAt: string;
+  status: WheelSaleStatus;
+  confirmation: WheelConfirmation;
+  closedAt: string | null;
+  closeCost: string;
+  shareBasis: string | null;
+  sharePl: string | null;
+}
+
+/** The run's latest daily decision (§5): what it held and what it sold, and why not more. */
+export interface WheelDecisionView {
+  day: string;
+  facts: string;
+  calls: number;
+  puts: number;
+  why: string[];
+}
+
+export interface WheelRunSales {
+  runtimeId: string;
+  sales: WheelSaleView[];
+  attribution: WheelAttribution;
+  last: WheelDecisionView | null;
+}
+
+/** Each run's sales, newest first, with its attribution (N408). */
+export async function listWheelSales(
+  tx: Transaction,
+  runtimeIds: readonly string[],
+): Promise<Map<string, WheelRunSales>> {
+  const out = new Map<string, WheelRunSales>();
+  if (runtimeIds.length === 0) return out;
+  const underlying = sql<string>`(select u.symbol from instrument u where u.id = ${instruments.underlyingId})`;
+  const rows = await tx
+    .select({
+      id: wheelSales.id,
+      runtimeId: wheelSales.runtimeId,
+      right: wheelSales.optionRight,
+      strike: wheelSales.strike,
+      expiry: wheelSales.expiry,
+      contracts: wheelSales.contracts,
+      premium: wheelSales.premium,
+      openedAt: wheelSales.openedAt,
+      status: wheelSales.status,
+      confirmation: wheelSales.confirmation,
+      closedAt: wheelSales.closedAt,
+      closeCost: wheelSales.closeCost,
+      shareBasis: wheelSales.shareBasis,
+      sharePl: wheelSales.sharePl,
+      underlying,
+    })
+    .from(wheelSales)
+    .innerJoin(instruments, eq(instruments.id, wheelSales.instrumentId))
+    .where(inArray(wheelSales.runtimeId, [...runtimeIds]))
+    .orderBy(sql`${wheelSales.openedAt} desc`);
+  const states = new Map(
+    (
+      await tx
+        .select({ id: strategyRuntimes.id, state: strategyRuntimes.state })
+        .from(strategyRuntimes)
+        .where(inArray(strategyRuntimes.id, [...runtimeIds]))
+    ).map((r) => [r.id, (r.state as { wheel?: { last?: WheelDecisionView } } | null)?.wheel?.last]),
+  );
+  for (const id of runtimeIds) {
+    const own = rows.filter((r) => r.runtimeId === id);
+    const last = states.get(id) ?? null;
+    if (own.length === 0 && !last) continue;
+    const sales = own.map((r): WheelSaleView => ({
+      id: r.id,
+      right: r.right as 'put' | 'call',
+      words: contractInWords({
+        underlying: r.underlying,
+        strike: new Decimal(r.strike).toString(),
+        right: r.right as 'put' | 'call',
+        expiry: r.expiry,
+      }),
+      strike: new Decimal(r.strike).toString(),
+      expiry: r.expiry,
+      contracts: new Decimal(r.contracts).toString(),
+      premium: r.premium,
+      openedAt: r.openedAt.toISOString(),
+      status: r.status as WheelSaleStatus,
+      confirmation: r.confirmation as WheelConfirmation,
+      closedAt: r.closedAt?.toISOString() ?? null,
+      closeCost: r.closeCost,
+      shareBasis: r.shareBasis,
+      sharePl: r.sharePl,
+    }));
+    out.set(id, {
+      runtimeId: id,
+      sales,
+      attribution: wheelAttribution(sales),
+      last: last
+        ? { day: last.day, facts: last.facts, calls: last.calls, puts: last.puts, why: last.why }
+        : null,
+    });
+  }
+  return out;
+}

@@ -267,9 +267,10 @@ export class FakeAlpaca {
   /**
    * Assigns a short contract (Phase O2): the contract leaves the account and
    * 100 shares a contract are delivered at the strike — bought for a put, sold
-   * for a call. Alpaca posts the OPASN activity only the next day.
+   * for a call. Alpaca posts the OPASN activity only the next day;
+   * `{ record: false }` never posts it, for a record that never comes (O275).
    */
-  async assignOption(symbol: string, underlying: string) {
+  async assignOption(symbol: string, underlying: string, options: { record?: boolean } = {}) {
     const held = (await this.broker.positions(ACCOUNT)).find((p) => p.instrumentId === symbol);
     if (!held || !new Decimal(held.quantity).lt(0)) return;
     const contracts = new Decimal(held.quantity).abs();
@@ -285,6 +286,7 @@ export class FakeAlpaca {
       ? this.cashAdjust.minus(strike.times(shares))
       : this.cashAdjust.plus(strike.times(shares));
     const now = this.now();
+    if (options.record === false) return;
     this.optionActivities.push({
       id: `opasn-${++this.seq}`,
       activity_type: 'OPASN',

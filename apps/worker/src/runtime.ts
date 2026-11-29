@@ -183,7 +183,11 @@ import { quotesForAccount } from './account-quotes';
 import type { OptionsLifecycle } from './options-trading/lifecycle';
 import { comboOf, manageCombos, placeComboLeg } from './options-trading/combos';
 import { forgetRolls, startRoll, stepRoll } from './options-trading/rolls';
-import { confirmAssignments, settleAssignedOptions } from './options-trading/assignment';
+import {
+  confirmAssignments,
+  settleAssignedOptions,
+  SUPERSEDED_PAUSE,
+} from './options-trading/assignment';
 import { dividendRisk } from './options-trading/dividends';
 import {
   OptionQuoteCache,
@@ -976,6 +980,8 @@ async function adoptPause(tx: Transaction, work: RuntimeWork, now: Date): Promis
   const reason = await runtimePauseReason(tx, work.id);
   if (!reason || work.state.pauseChecked === reason) return;
   work.state.pauseChecked = reason;
+  // A Wheel's assignment the broker never confirmed waits for a person (O275).
+  if (reason.endsWith(SUPERSEDED_PAUSE)) return;
   const incident = await pauseIncident(tx, work.id, work.accounts, reason);
   if (!incident) return;
   if (incident.kind === 'repeated_rejects') {

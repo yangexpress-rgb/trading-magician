@@ -28,6 +28,8 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   share_accepted: 'Someone accepts a theory or strategy you shared',
   share_declined: 'Someone declines a theory or strategy you shared',
   storage_alert: 'A database is more than 80% full (platform admins)',
+  option_assigned: "A Wheel's put is assigned and it buys the shares",
+  option_called_away: "A Wheel's call is assigned and its shares are called away",
 };
 
 const isLocked = (kind: NotificationKindDto) =>

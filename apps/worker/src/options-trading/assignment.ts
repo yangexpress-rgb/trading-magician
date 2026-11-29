@@ -2,6 +2,7 @@ import {
   applyBrokerUpdates,
   idempotencyKey,
   markOrderSubmitted,
+  openIncident,
   recordAudit,
   recordOrderIntent,
   type ActiveCycle,
@@ -12,7 +13,9 @@ import {
   BrokerRejectedError,
   BrokerUnavailableError,
   contractInWords,
+  nextTradingDay,
   nyDate,
+  regularSession,
   safetyCloseReason,
   type BrokerAdapter,
   type BrokerPosition,
@@ -257,6 +260,10 @@ export async function settleAssignedOptions(tx: Transaction, ctx: Ctx): Promise<
  * cycle is flagged so the order detail says the broker hasn't confirmed it.
  * Assignments of cycles that have ended and been checked are forgotten.
  */
+/** The end of an O275 pause's reason: a person looks, so it never lifts itself (N301). */
+export const SUPERSEDED_PAUSE =
+  'The Wheel is paused and the sale is marked superseded; check the account, then resume.';
+
 export async function confirmAssignments(tx: Transaction, ctx: Ctx): Promise<void> {
   const { work, now } = ctx;
   const state = optionsState(work);
@@ -265,12 +272,13 @@ export async function confirmAssignments(tx: Transaction, ctx: Ctx): Promise<voi
   for (const [key, a] of Object.entries(state.assigned ?? {})) {
     // A Wheel's are kept by cycle and contract (N406); every other run's by cycle.
     const cycleId = key.split('|')[0] ?? key;
-    if (a.confirmedAt || a.unconfirmed) {
+    if (a.confirmedAt || a.unconfirmed || a.superseded) {
       // A Wheel's cycle stays open, so its confirmed ones are forgotten a week on.
+      const settledAt = a.confirmedAt ?? a.superseded;
       const stale =
         key.includes('|') &&
-        a.confirmedAt !== undefined &&
-        now.getTime() - Date.parse(a.confirmedAt) > 7 * 86_400_000;
+        settledAt !== undefined &&
+        now.getTime() - Date.parse(settledAt) > 7 * 86_400_000;
       if (!open.has(cycleId) || stale) {
         const { [key]: _gone, ...rest } = state.assigned ?? {};
         void _gone;
@@ -280,6 +288,9 @@ export async function confirmAssignments(tx: Transaction, ctx: Ctx): Promise<voi
     }
     const day = nyDate(new Date(a.at));
     if (today <= day || !ctx.broker.optionActivities) continue;
+    const wheel = key.includes('|');
+    // A Wheel keeps looking, every half hour, until the next full session ends (O275).
+    if (wheel && a.checkedAt && now.getTime() - Date.parse(a.checkedAt) < 30 * 60_000) continue;
     let found = false;
     try {
       const acts = await ctx.broker.optionActivities(work.accountId, day);
@@ -287,6 +298,38 @@ export async function confirmAssignments(tx: Transaction, ctx: Ctx): Promise<voi
     } catch (e) {
       if (e instanceof BrokerUnavailableError) continue;
       if (!(e instanceof BrokerRejectedError)) throw e;
+    }
+    if (wheel && !found) {
+      const next = regularSession(nextTradingDay(day));
+      if (!next || now.getTime() < Date.parse(next.close)) {
+        state.assigned = { ...state.assigned, [key]: { ...a, checkedAt: now.toISOString() } };
+        continue;
+      }
+      // Still missing after the next full session: a person looks (O275, G4).
+      state.assigned = { ...state.assigned, [key]: { ...a, superseded: now.toISOString() } };
+      ctx.logger.warn(
+        { runtimeId: work.id, contract: a.symbol },
+        'wheel assignment still unconfirmed after the next full session: paused',
+      );
+      await openIncident(tx, {
+        userId: work.userId,
+        kind: 'reconciliation_mismatch',
+        runtimeId: work.id,
+        accountId: work.accountId,
+        summary: `The broker's record still doesn't show the assignment of ${a.symbol} the app inferred on ${day}. ${SUPERSEDED_PAUSE}`,
+        details: { contract: a.symbol, assignedOn: day, cycleId, wheel: true },
+        pause: [work.id],
+        link: `/strategy-lab/${work.strategyId}`,
+      });
+      await recordAudit(tx, {
+        userId: work.userId,
+        actorType: 'system',
+        action: 'options.assignment_superseded',
+        resourceType: 'strategy_runtime',
+        resourceId: work.id,
+        context: { cycleId, contract: a.symbol },
+      });
+      continue;
     }
     state.assigned = {
       ...state.assigned,

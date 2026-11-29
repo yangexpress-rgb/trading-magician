@@ -60,7 +60,7 @@ export function WheelEditor({
     });
   };
 
-  // G7: maximum order size and strategy exposure = U × strike estimate × 100.
+  // G7: maximum order size and strategy exposure = U × strike estimate × 100, plus 10% (O281).
   const estimate = underlying?.latestClose ? Number(underlying.latestClose) : undefined;
   const suggested = estimate && estimate > 0 ? wheelRiskLimits(wheel.units, estimate) : undefined;
   const risk = definition.risk;
@@ -131,6 +131,13 @@ export function WheelEditor({
             }
           />
         </div>
+        {/* O280: U is fixed per run, like its starting capital. */}
+        <p id="wheel-units-note" className="text-xs text-ink-muted">
+          Units are fixed for a run, like its starting capital. To change them, stop the Wheel, edit
+          and start it again. The new run starts with an empty book, and the stopped run keeps its
+          shares and options, so change units while the Wheel is flat: no shares and no open puts or
+          calls.
+        </p>
 
         <section aria-labelledby="wheel-put-heading">
           <h3 id="wheel-put-heading" className="text-base font-semibold">
@@ -231,8 +238,9 @@ export function WheelEditor({
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <p>
                 {money(suggested)} for the largest order and the strategy&rsquo;s exposure:{' '}
-                {wheel.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, rounded up.
-                There is no daily loss limit and no strategy trailing stop.
+                {wheel.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, plus 10%
+                for the price to move, rounded up. There is no daily loss limit and no strategy
+                trailing stop.
               </p>
               {!limitsMatch && (
                 <Button

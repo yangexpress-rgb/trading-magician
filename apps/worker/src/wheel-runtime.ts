@@ -1,6 +1,8 @@
 import {
   insertCycle,
   recordAudit,
+  syncWheelSales,
+  type WheelConfirmation,
   type ActiveCycle,
   type RuntimeState,
   type RuntimeWork,
@@ -154,9 +156,23 @@ async function wheelCycle(input: WheelPassInput): Promise<ActiveCycle | undefine
   return c;
 }
 
-/** Whether an assignment the app inferred still waits for the broker's record (F7). */
+/**
+ * Whether an assignment the app inferred still waits for the broker's record
+ * (F7). One marked superseded (O275) paused the run; once a person resumes it,
+ * it no longer holds the wheel.
+ */
 const awaitingConfirmation = (work: RuntimeWork) =>
-  Object.values(work.state.options?.assigned ?? {}).some((a) => !a.confirmedAt);
+  Object.values(work.state.options?.assigned ?? {}).some((a) => !a.confirmedAt && !a.superseded);
+
+/** What the broker's record says of each of the cycle's assignments, by contract (O275). */
+function confirmations(work: RuntimeWork, cycleId: string): Map<string, WheelConfirmation> {
+  const out = new Map<string, WheelConfirmation>();
+  for (const [key, a] of Object.entries(work.state.options?.assigned ?? {})) {
+    if (!key.startsWith(`${cycleId}|`)) continue;
+    out.set(a.symbol, a.superseded ? 'superseded' : a.confirmedAt ? 'confirmed' : 'awaiting');
+  }
+  return out;
+}
 
 export async function planWheelPass(input: WheelPassInput): Promise<void> {
   const { work, now, state, octx, tx } = input;
@@ -166,6 +182,15 @@ export async function planWheelPass(input: WheelPassInput): Promise<void> {
   if (!wheel || !put || !call || !octx) return;
   const c = await wheelCycle(input);
   if (!c) return;
+  // The sales and their attribution follow the fills, every pass (N407, N408).
+  await syncWheelSales(tx, {
+    userId: work.userId,
+    runtimeId: work.id,
+    cycleId: c.id,
+    confirmations: confirmations(work, c.id),
+    link: `/strategy-lab/${work.strategyId}`,
+    strategyLabel: work.strategyName,
+  });
   const underlyingId = put.instrumentId;
   const underlying = work.instruments.get(underlyingId);
   const book = wheelBook(work, underlyingId);

@@ -1,10 +1,10 @@
 # ADR 0126: The Wheel strategy, run positions and strategy types
 
-- **Status:** accepted (W1 and W2 built; W3 to follow)
+- **Status:** accepted (W1, W2 and W3 built; A3 waits for Yong's "switch on")
 - **Date:** 2026-11-29
-- **Design refs:** N409 to N413 (W1), N402 to N406 (W2), N407 and N408 reserved for W3;
-  O270 to O280;
-  migration 0124 (W1), migration 0125 reserved for W3. Yong's brief "The Wheel as One
+- **Design refs:** N409 to N413 (W1), N402 to N406 (W2), N407 and N408 (W3);
+  O270 to O281;
+  migration 0124 (W1), migration 0125 (W3). Yong's brief "The Wheel as One
   Automated Strategy" v0.5, reviewed 2026-11-29; review accepted by Yong the same day
   ("Adopt the proposed defaults O270–O279 … Proceed with W1 (positions + strategy types) as
   its own PR; I will review it before W2 starts").
@@ -76,7 +76,37 @@ running strategy holds.
   the Start dialog shows the capital warning.
 - **U is per version (O280, proposed).**
 
-## Decision (W3, adopted, not built)
+## Decision (W3, built)
+
+- **Wheel sales (N407).** `wheel_sale` (migration 0125, tenant rows under RLS) holds one
+  row per sell-to-open order of a Wheel run: contract, contracts, premium net of fees,
+  status (open, expired, assigned, called away, bought back, superseded), the broker's
+  confirmation (none, awaiting, confirmed, superseded), the buy-back cost, and for a
+  call-away the shares' average cost and the share leg. `wheelSalesFromFills` in
+  `packages/domain/src/strategy/wheel-sales.ts` rebuilds them from the run's fills (closing
+  buys take the oldest open sale of the contract first; the fill kind says what became of
+  it), and `syncWheelSales` in `packages/db/src/wheel-sales.ts` writes them every pass, so
+  they always agree with the book. Confirmation only moves forward.
+- **Unconfirmed assignment (O275).** A Wheel keeps looking for the broker's record every
+  half hour from the morning after. Still missing once the next full session has closed,
+  it opens a reconciliation incident, pauses the run and marks the sale superseded
+  (`options.assignment_superseded` audit). That pause never lifts itself (N301 skips it);
+  a person resumes. Until then the run sells nothing.
+- **Notifications (G9).** `option_assigned` and `option_called_away`, once per sale, keyed
+  to it (`wheel_sale:<id>`, plus `notified_at`), naming the strike and, for a call-away, the
+  share leg. Both can be muted.
+- **Attribution (N408).** `wheelAttribution`: put premium, call premium, buy-backs and the
+  share leg, and their sum, the run's realised result. The strategy page's "Wheel sales"
+  section shows it with the latest decision (facts and Why lines) and every sale
+  (`apps/web/components/strategy/wheel-sales-section.tsx`).
+- **Limits with headroom (O281, Yong 2026-11-29).** The suggested order and exposure
+  limits are U × latest close × 100 × 1.1, rounded up to $1,000, so normal price drift
+  doesn't refuse a sale.
+- **U per run (O280, confirmed by Yong 2026-11-29).** The Wheel form and the Stop dialog say
+  that a restarted Wheel is a new run with an empty book, that the stopped run keeps its
+  holdings, and that units are best changed while the Wheel is flat.
+
+## Decision (adopted earlier, for reference)
 
 - **One long-lived cycle per Wheel run;** each put or call sold is a wheel sale record
   (`wheel_sale`, migration 0125) with status and confirmation state.
@@ -102,5 +132,5 @@ running strategy holds.
 ## Consequences
 
 - W1 changes no trading behaviour. Migration 0124 adds two columns with a default and a
-  check, and backfills them.
+  check, and backfills them. Migration 0125 adds `wheel_sale` and two notification kinds.
 - The paper check A3 waits for Yong's "switch on" after A12 is cleaned up.
