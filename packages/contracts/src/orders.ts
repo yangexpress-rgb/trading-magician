@@ -198,6 +198,8 @@ export interface OrderDetailDto extends OrderRowDto {
 
 export interface PositionDto {
   runtimeId: string;
+  versionId: string;
+  category: StrategyCategory;
   runtimeStatus: 'running' | 'paused' | 'stopped';
   strategyId: string;
   strategyName: string;

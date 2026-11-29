@@ -19,6 +19,7 @@ import {
   markOrderSubmitted,
   recordOrderIntent,
 } from '../src/orders';
+import { listPositions } from '../src/order-views';
 import { loadLedger } from '../src/performance';
 import { performanceSummary } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
@@ -421,6 +422,13 @@ describe('strategy type (N412, N413)', () => {
       { category: 'options', net: '348.35', strategies: 1 },
       { category: 'stock_etf', net: '40.00', strategies: 1 },
     ]);
+  });
+  it('open positions carry their run’s type, so Performance can scope them too (T4)', async () => {
+    const positions = await asA((tx) => listPositions(tx));
+    const types = new Map(positions.map((p) => [p.runtimeId, p.category]));
+    expect(types.get(r1.runtimeId)).toBe('options');
+    expect(types.get(r2.runtimeId)).toBe('stock_etf');
+    for (const p of positions) expect(p.versionId).not.toBe('');
   });
   it('every stored type matches the derivation, for every draft and version (T5)', async () => {
     const drafts = await t.owner.db

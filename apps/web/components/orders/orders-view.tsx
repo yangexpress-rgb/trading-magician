@@ -912,12 +912,7 @@ export function OrdersView({
     ...data.status,
     runtimes: data.status.runtimes.filter((r) => inAccount(r.accountId) && ofType(r)),
   };
-  const typeOfRun = new Map(data.status?.runtimes.map((r) => [r.id, r.category]) ?? []);
-  const positions =
-    data.positions?.filter(
-      (p) =>
-        inAccount(p.accountId) && (!filters.type || typeOfRun.get(p.runtimeId) === filters.type),
-    ) ?? null;
+  const positions = data.positions?.filter((p) => inAccount(p.accountId) && ofType(p)) ?? null;
   const grouped = groupAccounts(accounts);
 
   return (
