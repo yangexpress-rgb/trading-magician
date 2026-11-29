@@ -96,9 +96,10 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   const execution = await startFromLab(page, buyer.id);
   await execution.getByRole('link', { name: 'Follow its orders in Orders' }).click();
   await expect(page).toHaveURL(/\/orders\?started=/);
-  // Strategies on paper open as a list (N304): one row per run, with a sortable,
-  // filterable header for each column.
-  const runs = page.getByRole('table', { name: 'Strategies on paper' });
+  // Strategies in execution (renamed N415) open as a list (N304): one row per run, with a
+  // sortable, filterable header for each column.
+  await expect(page.getByRole('heading', { name: 'Strategies in execution' })).toBeVisible();
+  const runs = page.getByRole('table', { name: 'Strategies in execution' });
   const runRow = runs.getByRole('row', {
     // Each run names its account, PAPER or LIVE in words (N309).
     name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER Running Just started/,
@@ -107,7 +108,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await runs.getByRole('button', { name: 'Filter by Status' }).click();
   await page.getByRole('dialog', { name: 'Filter by Status' }).getByLabel('Paused').click();
   await expect(runRow).toBeHidden();
-  await expect(page.getByText('No strategy on paper matches these filters.')).toBeVisible();
+  await expect(page.getByText('No strategy in execution matches these filters.')).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters (1)' }).click();
   await expect(runRow).toBeVisible();
   await runs.getByRole('button', { name: 'Filter by Strategy' }).click();
@@ -116,6 +117,15 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     .getByRole('searchbox')
     .fill('buyer');
   await page.keyboard.press('Escape');
+  await expect(runRow).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters (1)' }).click();
+  // Quick filters beside List and Cards (N415): a stock strategy has no Options type.
+  const quick = page.getByRole('group', { name: 'Quick filters' });
+  await expect(runRow).toContainText('Stock-ETF');
+  await quick.getByRole('button', { name: 'Options' }).click();
+  await expect(runRow).toBeHidden();
+  await quick.getByRole('button', { name: 'Options' }).click();
+  await quick.getByRole('button', { name: 'Stock-ETF' }).click();
   await expect(runRow).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters (1)' }).click();
 

@@ -1,8 +1,10 @@
 import type { RuntimeSummaryDto } from '@tm/contracts';
 import { describe, expect, it } from 'vitest';
 import {
+  activeToday,
   countRuntimeFilters,
   emptyRuntimeFilters,
+  matchesQuick,
   matchesRuntime,
   parseBound,
   parseRuntimeView,
@@ -50,7 +52,7 @@ const ranges = (key: keyof RuntimeListFilters['ranges'], min: string, max: strin
   [key]: { min, max },
 });
 
-describe('Strategies on paper list (N304)', () => {
+describe('Strategies in execution list (N304, N415)', () => {
   it('opens as a list unless the cards were chosen', () => {
     expect(parseRuntimeView(null)).toBe('list');
     expect(parseRuntimeView('cards')).toBe('cards');
@@ -131,5 +133,25 @@ describe('Strategies on paper list (N304)', () => {
     expect(parseBound('')).toBeUndefined();
     expect(parseBound('$1,200')).toBe(1200);
     expect(matchesRuntime(run(), filters({ ranges: ranges('pnl', '-', '') }), NOW)).toBe(true);
+  });
+
+  it('quick filters by type, today and overall results (N415)', () => {
+    const today = '2026-11-19';
+    const idle = run({
+      cycles: { completed: 4, active: 0, rejected: 2, entering: 0 },
+      completedToday: 0,
+      rejectedToday: 0,
+      lastEntryAt: new Date(NOW - 3 * DAY).toISOString(),
+    });
+    expect(activeToday(run(), today)).toBe(true);
+    expect(activeToday(idle, today)).toBe(false);
+    expect(matchesQuick(run(), filters({ type: 'options' }), today)).toBe(false);
+    expect(matchesQuick(run(), filters({ type: 'stock_etf' }), today)).toBe(true);
+    expect(matchesQuick(idle, filters({ activeToday: true }), today)).toBe(false);
+    // Today's return is -$40, realized P/L +$125.50.
+    expect(matchesQuick(run(), filters({ profitableToday: true }), today)).toBe(false);
+    expect(matchesQuick(run(), filters({ profitable: true }), today)).toBe(true);
+    expect(countRuntimeFilters(filters({ type: 'options', profitable: true }))).toBe(2);
+    expect(matchesRuntime(run(), filters({ profitableToday: true }), NOW, today)).toBe(false);
   });
 });
