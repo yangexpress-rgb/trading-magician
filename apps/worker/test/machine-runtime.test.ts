@@ -240,7 +240,12 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('state machine on paper (ADR 0124 P3a)', () => {
+// Lifecycle tests play many worker passes over several simulated days; under CI
+// load (db, worker and web suites at once) they take 2 to 5 s, so the 5 s default
+// is no budget for them (CI run 46298984112). Their assertions are unchanged.
+const LIFECYCLE = { timeout: 30_000 };
+
+describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
   it('saves and reads back as a state machine, with a carrier for the rules readers', async () => {
     const s = await asUser((tx) =>
       createStrategy(tx, userId, { name: 'Saved', definition: machine() }),

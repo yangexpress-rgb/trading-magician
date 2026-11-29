@@ -317,7 +317,12 @@ async function runOf(strategyId: string) {
   return rt!;
 }
 
-describe('the Wheel on paper', () => {
+// Lifecycle tests play many worker passes over several simulated days; under CI
+// load (db, worker and web suites at once) they take 2 to 5 s, so the 5 s default
+// is no budget for them (CI run 46298984112). Their assertions are unchanged.
+const LIFECYCLE = { timeout: 30_000 };
+
+describe('the Wheel on paper', LIFECYCLE, () => {
   it('sells a put from cash, holds its assigned shares, sells a covered call at or above their cost, and sells a put again after the call-away (F1–F3, F7, A3)', async () => {
     clock = Date.parse('2026-10-06T14:31:00Z');
     const price = await ztstaPrice();

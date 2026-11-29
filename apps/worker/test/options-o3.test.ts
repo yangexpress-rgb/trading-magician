@@ -403,7 +403,12 @@ const held = async () =>
     await fake.fetch(`${FAKE_ALPACA_TRADING_URL}/v2/positions`, { headers: fakeHeaders() })
   ).json()) as { symbol: string; qty: string }[];
 
-describe('covered calls and cash-secured puts on paper (O3)', () => {
+// Lifecycle tests play many worker passes over several simulated days; under CI
+// load (db, worker and web suites at once) they take 2 to 5 s, so the 5 s default
+// is no budget for them (CI run 46298984112). Their assertions are unchanged.
+const LIFECYCLE = { timeout: 30_000 };
+
+describe('covered calls and cash-secured puts on paper (O3)', LIFECYCLE, () => {
   it('sells the call once its shares are held, and buys it back before the shares are sold', async () => {
     clock = Date.parse('2026-10-13T14:31:00Z');
     const price = await ztstaPrice();
@@ -514,7 +519,7 @@ describe('covered calls and cash-secured puts on paper (O3)', () => {
   });
 });
 
-describe('the roll rule on paper (O3)', () => {
+describe('the roll rule on paper (O3)', LIFECYCLE, () => {
   it('closes a contract at its days to expiry and opens a later one in the same cycle', async () => {
     clock = Date.parse('2026-10-15T14:31:00Z');
     const price = await ztstaPrice();
