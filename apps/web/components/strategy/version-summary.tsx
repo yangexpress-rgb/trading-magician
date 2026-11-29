@@ -50,7 +50,7 @@ export function VersionSummary({
         const p = definition[phase];
         return (
           <Card key={phase} aria-labelledby={`${phase}-heading`}>
-            <h2 id={`${phase}-heading`} className="text-lg font-semibold">
+            <h2 id={`${phase}-heading`} className="section-title">
               {PHASE_TITLE[phase]}
             </h2>
             <p className="mt-3 max-w-prose text-base">
@@ -83,7 +83,7 @@ export function VersionSummary({
         );
       })}
       <Card aria-labelledby="order-handling-heading">
-        <h2 id="order-handling-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="order-handling-heading" className="mb-3 section-title">
           Order handling
         </h2>
         <Rows
@@ -107,7 +107,7 @@ export function VersionSummary({
         />
       </Card>
       <Card aria-labelledby="risk-heading">
-        <h2 id="risk-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="risk-heading" className="mb-3 section-title">
           Risk limits
         </h2>
         <Rows

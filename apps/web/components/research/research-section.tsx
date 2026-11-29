@@ -45,7 +45,7 @@ export function ResearchSection({
     <Card>
       <section aria-labelledby={`${id}-heading`}>
         <header className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id={`${id}-heading`} className="text-lg font-semibold">
+          <h2 id={`${id}-heading`} className="section-title">
             <button
               type="button"
               aria-expanded={open}

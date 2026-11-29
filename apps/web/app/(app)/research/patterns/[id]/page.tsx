@@ -127,7 +127,7 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
           <section aria-labelledby="pattern-heading" className="space-y-4">
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
-                <h2 id="pattern-heading" className="text-lg font-semibold">
+                <h2 id="pattern-heading" className="section-title">
                   Pattern #{pattern.rank}
                 </h2>
                 <p className="text-prose">
@@ -191,7 +191,7 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
         </Card>
         <Card>
           <section aria-labelledby="stats-heading" className="space-y-4">
-            <h2 id="stats-heading" className="text-lg font-semibold">
+            <h2 id="stats-heading" className="section-title">
               Evidence by window
             </h2>
             <Table label="Pattern statistics by window">
@@ -237,7 +237,7 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
         </Card>
         <Card>
           <section aria-labelledby="event-heading" className="space-y-4">
-            <h2 id="event-heading" className="text-lg font-semibold">
+            <h2 id="event-heading" className="section-title">
               Event study
             </h2>
             <h3 className="text-sm font-semibold">Holdout occurrences</h3>
@@ -254,7 +254,7 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
         </Card>
         <Card>
           <section aria-labelledby="occ-heading" className="space-y-4">
-            <h2 id="occ-heading" className="text-lg font-semibold">
+            <h2 id="occ-heading" className="section-title">
               Occurrences ({occurrences.length.toLocaleString('en-US')})
             </h2>
             {occurrences.length > OCCURRENCE_ROWS && (

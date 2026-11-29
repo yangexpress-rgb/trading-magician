@@ -267,7 +267,7 @@ function MachineRunCard({
   const headingId = `machine-run-${run.runtimeId}`;
   return (
     <Card aria-labelledby={headingId}>
-      <h2 id={headingId} className="text-lg font-semibold">
+      <h2 id={headingId} className="section-title">
         State on {run.accountName}
       </h2>
       {!run.proposal && !run.confirmed ? (

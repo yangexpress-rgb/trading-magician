@@ -80,7 +80,7 @@ export default async function VersionPage({
         </div>
         <aside>
           <Card aria-labelledby="version-runs-heading">
-            <h2 id="version-runs-heading" className="text-lg font-semibold">
+            <h2 id="version-runs-heading" className="section-title">
               Started with this version
             </h2>
             {started.length === 0 ? (

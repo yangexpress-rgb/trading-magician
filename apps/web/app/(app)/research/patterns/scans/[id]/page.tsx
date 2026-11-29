@@ -72,7 +72,7 @@ export default async function PatternScanPage({ params }: { params: Promise<{ id
         </p>
         <Card>
           <section aria-labelledby="scan-heading" className="space-y-4">
-            <h2 id="scan-heading" className="text-lg font-semibold">
+            <h2 id="scan-heading" className="section-title">
               Scan
             </h2>
             <p className="text-sm">
@@ -131,7 +131,7 @@ export default async function PatternScanPage({ params }: { params: Promise<{ id
         {scan.status === 'done' && (
           <Card>
             <section aria-labelledby="verified-heading" className="space-y-4">
-              <h2 id="verified-heading" className="text-lg font-semibold">
+              <h2 id="verified-heading" className="section-title">
                 Verified patterns ({verified.length})
               </h2>
               {verified.length ? (
@@ -148,7 +148,7 @@ export default async function PatternScanPage({ params }: { params: Promise<{ id
         {candidates.length > 0 && (
           <Card>
             <section aria-labelledby="candidates-heading" className="space-y-4">
-              <h2 id="candidates-heading" className="text-lg font-semibold">
+              <h2 id="candidates-heading" className="section-title">
                 Candidates that did not verify ({candidates.length})
               </h2>
               <PatternTable patterns={candidates} label="Candidate patterns" />

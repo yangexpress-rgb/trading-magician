@@ -195,7 +195,7 @@ export function PlatformsView({
   return (
     <section aria-labelledby="platforms-heading" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="platforms-heading" className="text-lg font-semibold">
+        <h2 id="platforms-heading" className="section-title">
           Trading platforms and accounts
         </h2>
         <Button variant="primary" onClick={() => setAdding(true)}>

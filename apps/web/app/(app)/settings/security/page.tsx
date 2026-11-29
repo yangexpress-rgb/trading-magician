@@ -16,7 +16,7 @@ export default async function SecurityPage() {
   return (
     <div className="space-y-6">
       <Card aria-labelledby="notifications-heading">
-        <h2 id="notifications-heading" className="text-lg font-semibold">
+        <h2 id="notifications-heading" className="section-title">
           Notifications
         </h2>
         <div className="mt-3">
@@ -24,19 +24,19 @@ export default async function SecurityPage() {
         </div>
       </Card>
       <Card aria-labelledby="keys-heading">
-        <h2 id="keys-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="keys-heading" className="mb-3 section-title">
           Stored API keys
         </h2>
         <CredentialsPanel prefs={{ timeZone: profile.timezone, locale: profile.locale }} />
       </Card>
       <Card aria-labelledby="password-heading">
-        <h2 id="password-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="password-heading" className="mb-3 section-title">
           Password
         </h2>
         <ChangePassword />
       </Card>
       <Card aria-labelledby="sessions-heading">
-        <h2 id="sessions-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="sessions-heading" className="mb-3 section-title">
           Active sessions
         </h2>
         <SessionsPanel
@@ -45,7 +45,7 @@ export default async function SecurityPage() {
         />
       </Card>
       <Card aria-labelledby="danger-heading" className="border-danger/40">
-        <h2 id="danger-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="danger-heading" className="mb-3 section-title">
           Delete account
         </h2>
         <DeleteAccount />

@@ -62,7 +62,7 @@ export function StockPicker({
 
   return (
     <Card>
-      <h2 className="text-lg font-semibold">Stocks</h2>
+      <h2 className="section-title">Stocks</h2>
       <form
         role="search"
         aria-label="Stocks"

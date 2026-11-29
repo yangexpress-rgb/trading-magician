@@ -32,7 +32,7 @@ export function PositionsSection({
   if (runs.length === 0) return null;
   return (
     <section aria-labelledby="positions-heading" className="mb-6 space-y-3">
-      <h2 id="positions-heading" className="text-lg font-semibold">
+      <h2 id="positions-heading" className="section-title">
         Positions
       </h2>
       {runs.map((r) => (

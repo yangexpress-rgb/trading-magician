@@ -27,7 +27,7 @@ export default async function AdminInvitesPage() {
   return (
     <div className="space-y-6">
       <Card aria-labelledby="mint-heading">
-        <h2 id="mint-heading" className="text-lg font-semibold">
+        <h2 id="mint-heading" className="section-title">
           Create invite codes
         </h2>
         <p className="mt-1 mb-4 text-sm text-ink-muted">
@@ -37,7 +37,7 @@ export default async function AdminInvitesPage() {
         <MintInvitesForm action={mintInvites} />
       </Card>
       <Card aria-labelledby="invites-heading">
-        <h2 id="invites-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="invites-heading" className="mb-3 section-title">
           Invite codes
         </h2>
         {invites.length === 0 ? (

@@ -174,7 +174,7 @@ export function MachineBuilder({
     <EditorContext.Provider value={{ ...outer, editable, issueAt }}>
       <div className="space-y-6">
         <Card aria-labelledby="machine-signals-heading">
-          <h2 id="machine-signals-heading" className="text-lg font-semibold">
+          <h2 id="machine-signals-heading" className="section-title">
             Signals
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
@@ -233,7 +233,7 @@ export function MachineBuilder({
         </Card>
 
         <Card aria-labelledby="machine-states-heading">
-          <h2 id="machine-states-heading" className="text-lg font-semibold">
+          <h2 id="machine-states-heading" className="section-title">
             States
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
@@ -414,7 +414,7 @@ export function MachineBuilder({
         </Card>
 
         <Card aria-labelledby="machine-rows-heading">
-          <h2 id="machine-rows-heading" className="text-lg font-semibold">
+          <h2 id="machine-rows-heading" className="section-title">
             Rows
           </h2>
           <p className="mt-1 text-sm text-ink-muted">

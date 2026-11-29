@@ -26,7 +26,7 @@ export function GuideVideoCard() {
     <Card className="mb-6" aria-labelledby="guide-card-title">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="guide-card-title" className="text-lg font-semibold">
+          <h2 id="guide-card-title" className="section-title">
             Welcome to Trading Magician
           </h2>
           <p className="mt-1 text-sm text-ink-muted">

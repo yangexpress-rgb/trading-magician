@@ -66,7 +66,7 @@ export default async function BillingPage({
   return (
     <div className="max-w-3xl space-y-6">
       <Card aria-labelledby="billing-heading" className="space-y-3">
-        <h2 id="billing-heading" className="text-lg font-semibold">
+        <h2 id="billing-heading" className="section-title">
           Subscription and billing
         </h2>
         <p className="text-sm text-ink-muted">
@@ -127,7 +127,7 @@ export default async function BillingPage({
 
       {plans.length > 0 ? (
         <Card aria-labelledby="plans-heading" className="space-y-3">
-          <h2 id="plans-heading" className="text-lg font-semibold">
+          <h2 id="plans-heading" className="section-title">
             Plans
           </h2>
           <Table label="Plans compared" sortable={false}>

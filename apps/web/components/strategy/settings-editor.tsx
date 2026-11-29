@@ -173,7 +173,7 @@ export function ExecutionAndRisk({
   return (
     <>
       <Card aria-labelledby="order-handling-heading">
-        <h2 id="order-handling-heading" className="scroll-mt-16 text-lg font-semibold">
+        <h2 id="order-handling-heading" className="scroll-mt-16 section-title">
           Order handling
         </h2>
         <p className="mb-3 text-sm text-ink-muted">
@@ -411,7 +411,7 @@ export function ExecutionAndRisk({
       </Card>
 
       <Card aria-labelledby="risk-heading">
-        <h2 id="risk-heading" className="text-lg font-semibold">
+        <h2 id="risk-heading" className="section-title">
           Risk limits
         </h2>
         <p className="mb-3 text-sm text-ink-muted">

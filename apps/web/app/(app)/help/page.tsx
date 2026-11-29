@@ -10,7 +10,7 @@ export default function HelpPage() {
     <>
       <PageHeader title="Help" description="Getting started with Trading Magician." />
       <Card aria-labelledby="guide-title">
-        <h2 id="guide-title" className="mb-4 text-lg font-semibold">
+        <h2 id="guide-title" className="mb-4 section-title">
           New-user guide
         </h2>
         <GuideVideo />

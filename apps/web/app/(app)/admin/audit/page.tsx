@@ -65,7 +65,7 @@ export default async function AdminAuditPage({
 
   return (
     <Card aria-labelledby="audit-heading">
-      <h2 id="audit-heading" className="text-lg font-semibold">
+      <h2 id="audit-heading" className="section-title">
         Audit log
       </h2>
       <p className="mt-1 mb-4 text-sm text-ink-muted">

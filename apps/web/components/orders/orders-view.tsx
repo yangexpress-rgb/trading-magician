@@ -453,7 +453,7 @@ function Runtimes({
   return (
     <section aria-labelledby="runtimes-heading" className="mb-6">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="runtimes-heading" className="text-lg font-semibold">
+        <h2 id="runtimes-heading" className="section-title">
           Strategies in execution
         </h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -757,7 +757,7 @@ function Positions({
   const [error, setError] = useState<string | null>(null);
   return (
     <section aria-labelledby="positions-heading" className="mt-8">
-      <h2 id="positions-heading" className="mb-2 text-lg font-semibold">
+      <h2 id="positions-heading" className="mb-2 section-title">
         Positions
       </h2>
       {positions.length === 0 ? (
@@ -971,20 +971,26 @@ export function OrdersView({
         />
       )}
 
-      <nav id="orders-table-top" aria-label="Order views" className="mb-3 flex flex-wrap gap-2">
-        {ORDER_VIEWS.map((v) => (
-          <Button
-            key={v}
-            size="sm"
-            variant={filters.view === v ? 'primary' : 'secondary'}
-            aria-pressed={filters.view === v}
-            onClick={() => set({ view: v })}
-          >
-            {VIEW_LABELS[v]}
-            <span className="tabular-nums">{counts ? counts[v] : '…'}</span>
-          </Button>
-        ))}
-      </nav>
+      {/* N416: the order list's own title, in the row before its view filters. */}
+      <div id="orders-table-top" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h2 id="orders-heading" className="section-title">
+          Orders
+        </h2>
+        <nav aria-label="Order views" className="flex flex-wrap gap-2">
+          {ORDER_VIEWS.map((v) => (
+            <Button
+              key={v}
+              size="sm"
+              variant={filters.view === v ? 'primary' : 'secondary'}
+              aria-pressed={filters.view === v}
+              onClick={() => set({ view: v })}
+            >
+              {VIEW_LABELS[v]}
+              <span className="tabular-nums">{counts ? counts[v] : '…'}</span>
+            </Button>
+          ))}
+        </nav>
+      </div>
 
       <form
         role="search"

@@ -142,11 +142,11 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="space-y-4">
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">How it works</h2>
+            <h2 className="mb-4 section-title">How it works</h2>
             <Markdown source={e.longDescription} />
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Trading rules</h2>
+            <h2 className="mb-4 section-title">Trading rules</h2>
             <Field label="Assets">{e.assets}</Field>
             <Field label="Entry">
               <Markdown source={e.entry} />
@@ -164,7 +164,7 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
             </div>
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Parameters</h2>
+            <h2 className="mb-4 section-title">Parameters</h2>
             {e.parameters.length === 0 ? (
               <Muted>{NOT_SPECIFIED}.</Muted>
             ) : (
@@ -191,7 +191,7 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
             )}
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Risk &amp; sizing</h2>
+            <h2 className="mb-4 section-title">Risk &amp; sizing</h2>
             <div className="grid gap-x-6 sm:grid-cols-2">
               <Field label="Position sizing">
                 {methodText(
@@ -205,7 +205,7 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
             </div>
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Operations</h2>
+            <h2 className="mb-4 section-title">Operations</h2>
             <div className="grid gap-x-6 sm:grid-cols-2">
               <Field label="Rebalance schedule">
                 {methodText(
@@ -219,7 +219,7 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
             </div>
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Evidence &amp; maturity</h2>
+            <h2 className="mb-4 section-title">Evidence &amp; maturity</h2>
             <Field label="Maturity">{MATURITY_LABELS[e.maturity]}</Field>
             <Field label="Key risks">
               {e.keyRisks ? <Markdown source={e.keyRisks} /> : <Muted>{NOT_SPECIFIED}.</Muted>}
@@ -273,11 +273,11 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
 
         <div className="space-y-4">
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Strategy Lab</h2>
+            <h2 className="mb-4 section-title">Strategy Lab</h2>
             <BuiltLink entry={e} />
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Data needs</h2>
+            <h2 className="mb-4 section-title">Data needs</h2>
             {e.dataNeeds.length === 0 ? (
               <Muted>{NOT_SPECIFIED}.</Muted>
             ) : (
@@ -296,7 +296,7 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
             </Field>
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Related entries</h2>
+            <h2 className="mb-4 section-title">Related entries</h2>
             {e.relatedEntries.length === 0 ? (
               <Muted>None.</Muted>
             ) : (
@@ -314,7 +314,7 @@ export default async function LibraryEntryPage({ params }: { params: Promise<Par
             )}
           </Card>
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Record</h2>
+            <h2 className="mb-4 section-title">Record</h2>
             <dl className="space-y-1 text-sm">
               <div>
                 <dt className="inline text-ink-muted">Registered by </dt>

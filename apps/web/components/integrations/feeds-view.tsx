@@ -282,7 +282,7 @@ export function FeedsView({
       {data && <SharedFeeds data={data} onChanged={() => void load()} />}
       <section aria-labelledby="feeds-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="feeds-heading" className="text-lg font-semibold">
+          <h2 id="feeds-heading" className="section-title">
             Price feeds
           </h2>
           <Button variant="primary" onClick={() => setAdding('prices')}>
@@ -308,7 +308,7 @@ export function FeedsView({
 
       <section aria-labelledby="company-feeds-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="company-feeds-heading" className="text-lg font-semibold">
+          <h2 id="company-feeds-heading" className="section-title">
             Company data feeds
           </h2>
           <Button onClick={() => setAdding('company')}>Add a company data feed</Button>
@@ -336,7 +336,7 @@ export function FeedsView({
 
       <section aria-labelledby="options-feeds-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="options-feeds-heading" className="text-lg font-semibold">
+          <h2 id="options-feeds-heading" className="section-title">
             Options data feeds
           </h2>
           <Button onClick={() => setAdding('options')}>Add an options data feed</Button>
@@ -366,7 +366,7 @@ export function FeedsView({
 
       <section aria-labelledby="earnings-feeds-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="earnings-feeds-heading" className="text-lg font-semibold">
+          <h2 id="earnings-feeds-heading" className="section-title">
             Earnings calendar feeds
           </h2>
           <Button onClick={() => setAdding('earnings')}>Add an earnings calendar feed</Button>
@@ -1075,7 +1075,7 @@ function SharedFeeds({ data, onChanged }: { data: FeedListDto; onChanged: () => 
   if (data.sharing !== null) {
     return (
       <section aria-labelledby="sharing-heading" className="space-y-2">
-        <h2 id="sharing-heading" className="text-lg font-semibold">
+        <h2 id="sharing-heading" className="section-title">
           Sharing with members
         </h2>
         <div className="flex items-start gap-2 text-sm">
@@ -1115,7 +1115,7 @@ function SharedFeeds({ data, onChanged }: { data: FeedListDto; onChanged: () => 
   if (data.shared.length === 0) return null;
   return (
     <section aria-labelledby="shared-heading" className="space-y-2">
-      <h2 id="shared-heading" className="text-lg font-semibold">
+      <h2 id="shared-heading" className="section-title">
         Shared by the admin
       </h2>
       <p className="text-sm text-ink-muted">

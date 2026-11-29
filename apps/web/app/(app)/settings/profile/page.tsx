@@ -15,7 +15,7 @@ export default async function ProfileSettingsPage() {
   const memberCode = await withTenant(appDb(), tenant, (tx) => myMemberCode(tx, tenant.userId));
   return (
     <Card aria-labelledby="profile-heading" className="max-w-xl">
-      <h2 id="profile-heading" className="text-lg font-semibold">
+      <h2 id="profile-heading" className="section-title">
         Profile
       </h2>
       <p className="text-sm text-ink-muted">Signed in as {tenant.email}</p>

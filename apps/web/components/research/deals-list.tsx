@@ -47,7 +47,7 @@ export function DealsList() {
     <Card>
       <section aria-labelledby="deals-heading" className="space-y-4">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="deals-heading" className="text-lg font-semibold">
+          <h2 id="deals-heading" className="section-title">
             Deals
           </h2>
           <label className="flex items-center gap-2 text-sm">

@@ -20,7 +20,7 @@ export function CoverageReport({ report }: { report: FactorCoverageReport }) {
       <Card>
         <section aria-labelledby="coverage-heading" className="space-y-4">
           <header className="space-y-1">
-            <h2 id="coverage-heading" className="text-lg font-semibold">
+            <h2 id="coverage-heading" className="section-title">
               Factor data coverage
             </h2>
             <p className="text-sm text-ink-muted">
@@ -58,7 +58,7 @@ export function CoverageReport({ report }: { report: FactorCoverageReport }) {
       </Card>
       <Card>
         <section aria-labelledby="factor-heading" className="space-y-4">
-          <h2 id="factor-heading" className="text-lg font-semibold">
+          <h2 id="factor-heading" className="section-title">
             By factor
           </h2>
           <Table label="Coverage by factor">

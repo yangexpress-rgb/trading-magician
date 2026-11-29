@@ -105,7 +105,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="space-y-2">
-      <h2 id={id} className="text-lg font-semibold">
+      <h2 id={id} className="section-title">
         {title}
       </h2>
       {children}
@@ -772,7 +772,7 @@ function MachineStaysCard({ strategyId }: { strategyId: string }) {
     id === null ? '' : (data?.states.find((s) => s.id === id)?.name ?? id);
   return (
     <Card aria-labelledby="machine-stays-heading">
-      <h2 id="machine-stays-heading" className="text-lg font-semibold">
+      <h2 id="machine-stays-heading" className="section-title">
         States
       </h2>
       <p className="mt-1 text-sm text-ink-muted">
