@@ -42,6 +42,7 @@ import {
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import {
   emptyRuntimeFilters,
+  matchesQuick,
   parseRuntimeView,
   RUNTIME_VIEW_KEY,
   type RuntimeListFilters,
@@ -50,6 +51,7 @@ import {
 import { OrderDrawer } from './order-drawer';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
+import { QuickFilters } from './quick-filters';
 import { RuntimeList } from './runtime-list';
 import { AccountLabel, accountText, groupAccounts } from '@/components/accounts/account-label';
 import { AccountSwitcher } from '@/components/accounts/account-switcher';
@@ -452,20 +454,24 @@ function Runtimes({
     <section aria-labelledby="runtimes-heading" className="mb-6">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 id="runtimes-heading" className="text-lg font-semibold">
-          Strategies on paper
+          Strategies in execution
         </h2>
-        <div role="group" aria-label="Show strategies as" className="flex gap-1">
-          {(['list', 'cards'] as const).map((v) => (
-            <Button
-              key={v}
-              size="sm"
-              variant={view === v ? 'primary' : 'secondary'}
-              aria-pressed={view === v}
-              onClick={() => choose(v)}
-            >
-              {v === 'list' ? 'List' : 'Cards'}
-            </Button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Quick filters by key columns, before List and Cards (N415). */}
+          <QuickFilters filters={filters} onFilters={setFilters} />
+          <div role="group" aria-label="Show strategies as" className="flex gap-1">
+            {(['list', 'cards'] as const).map((v) => (
+              <Button
+                key={v}
+                size="sm"
+                variant={view === v ? 'primary' : 'secondary'}
+                aria-pressed={view === v}
+                onClick={() => choose(v)}
+              >
+                {v === 'list' ? 'List' : 'Cards'}
+              </Button>
+            ))}
+          </div>
         </div>
       </div>
       {view === 'list' ? (
@@ -481,53 +487,57 @@ function Runtimes({
         />
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {status.runtimes.map((r) => {
-            const s = RUNTIME_STATUS[r.status];
-            const isNew = highlight === r.strategyId && r.status !== 'stopped';
-            return (
-              <li
-                key={r.id}
-                aria-label={`${strategyLabel(r)}${isNew ? ', just started' : ''}`}
-                className={cx(
-                  'rounded-lg border bg-surface p-3 text-sm',
-                  isNew ? 'border-accent ring-2 ring-accent/40' : 'border-line',
-                )}
-              >
-                {/* Name on its own line, status left-aligned on the line under it (N247). */}
-                <StrategyRef
-                  strategyId={r.strategyId}
-                  strategyName={r.strategyName}
-                  strategyNumber={r.strategyNumber}
-                  className="block font-semibold underline"
-                />
-                <div className="mt-1 flex flex-wrap items-center justify-start gap-2">
-                  <Badge tone={s.tone}>{s.label}</Badge>
-                  {isNew && <Badge tone="info">Just started</Badge>}
-                </div>
-                <p className="mt-1 text-xs">
-                  <AccountLabel name={r.accountName} mode={r.accountMode} />
-                </p>
-                {r.status !== 'stopped' && r.fallbackFeed && (
-                  <p className="mt-1 text-xs text-warn">
-                    Now pricing from the fallback feed {r.fallbackFeed}
-                  </p>
-                )}
-                <p className="mt-1 text-ink-muted">
-                  Started {when(r.startedAt)} ·{' '}
-                  {r.workingOrders === 1 ? '1 working order' : `${r.workingOrders} working orders`}
-                </p>
-                <CycleCounts cycles={r.cycles} />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="mt-1 -ml-3"
-                  onClick={() => onShow(r.id)}
+          {status.runtimes
+            .filter((r) => matchesQuick(r, filters, status.todaySession))
+            .map((r) => {
+              const s = RUNTIME_STATUS[r.status];
+              const isNew = highlight === r.strategyId && r.status !== 'stopped';
+              return (
+                <li
+                  key={r.id}
+                  aria-label={`${strategyLabel(r)}${isNew ? ', just started' : ''}`}
+                  className={cx(
+                    'rounded-lg border bg-surface p-3 text-sm',
+                    isNew ? 'border-accent ring-2 ring-accent/40' : 'border-line',
+                  )}
                 >
-                  Show its orders
-                </Button>
-              </li>
-            );
-          })}
+                  {/* Name on its own line, status left-aligned on the line under it (N247). */}
+                  <StrategyRef
+                    strategyId={r.strategyId}
+                    strategyName={r.strategyName}
+                    strategyNumber={r.strategyNumber}
+                    className="block font-semibold underline"
+                  />
+                  <div className="mt-1 flex flex-wrap items-center justify-start gap-2">
+                    <Badge tone={s.tone}>{s.label}</Badge>
+                    {isNew && <Badge tone="info">Just started</Badge>}
+                  </div>
+                  <p className="mt-1 text-xs">
+                    <AccountLabel name={r.accountName} mode={r.accountMode} />
+                  </p>
+                  {r.status !== 'stopped' && r.fallbackFeed && (
+                    <p className="mt-1 text-xs text-warn">
+                      Now pricing from the fallback feed {r.fallbackFeed}
+                    </p>
+                  )}
+                  <p className="mt-1 text-ink-muted">
+                    Started {when(r.startedAt)} ·{' '}
+                    {r.workingOrders === 1
+                      ? '1 working order'
+                      : `${r.workingOrders} working orders`}
+                  </p>
+                  <CycleCounts cycles={r.cycles} />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="mt-1 -ml-3"
+                    onClick={() => onShow(r.id)}
+                  >
+                    Show its orders
+                  </Button>
+                </li>
+              );
+            })}
         </ul>
       )}
     </section>

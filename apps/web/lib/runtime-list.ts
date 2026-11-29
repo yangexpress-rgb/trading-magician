@@ -1,7 +1,8 @@
 import type { RuntimeSummaryDto } from '@tm/contracts';
+import { nyDate, type StrategyCategory } from '@tm/domain';
 
 /**
- * The "Strategies on paper" list on Orders (N304): one row per run, every
+ * The "Strategies in execution" list on Orders (N304, renamed N415): one row per run, every
  * column header sorts (N303) and filters. These are the filters, kept apart
  * from the page so they can be tested on their own.
  */
@@ -44,6 +45,11 @@ export interface RuntimeListFilters {
   started: Period;
   lastEntry: EntryPeriod;
   ranges: Record<RangeKey, { min: string; max: string }>;
+  /** The quick filters beside List and Cards (N415): a type, and today's and overall results. */
+  type: '' | StrategyCategory;
+  activeToday: boolean;
+  profitableToday: boolean;
+  profitable: boolean;
 }
 
 export function emptyRuntimeFilters(): RuntimeListFilters {
@@ -57,6 +63,10 @@ export function emptyRuntimeFilters(): RuntimeListFilters {
       RangeKey,
       { min: string; max: string }
     >,
+    type: '',
+    activeToday: false,
+    profitableToday: false,
+    profitable: false,
   };
 }
 
@@ -69,7 +79,40 @@ export function countRuntimeFilters(f: RuntimeListFilters): number {
   if (f.started) n++;
   if (f.lastEntry) n++;
   for (const k of RANGE_KEYS) if (f.ranges[k].min.trim() || f.ranges[k].max.trim()) n++;
-  return n;
+  return n + countQuickFilters(f);
+}
+
+/** How many quick filters are on (N415). */
+export function countQuickFilters(f: RuntimeListFilters): number {
+  return [f.type !== '', f.activeToday, f.profitableToday, f.profitable].filter(Boolean).length;
+}
+
+/**
+ * Active today (N415): it holds a position, or completed, was rejected or
+ * entered in today's session.
+ */
+export function activeToday(r: RuntimeSummaryDto, todaySession: string): boolean {
+  return (
+    r.cycles.active > 0 ||
+    r.completedToday > 0 ||
+    r.rejectedToday > 0 ||
+    (r.lastEntryAt !== null && nyDate(r.lastEntryAt) === todaySession)
+  );
+}
+
+/** Whether a run passes the quick filters that are on (N415); the cards use these alone. */
+export function matchesQuick(
+  r: RuntimeSummaryDto,
+  f: RuntimeListFilters,
+  todaySession: string,
+): boolean {
+  if (f.type && r.category !== f.type) return false;
+  if (f.activeToday && !activeToday(r, todaySession)) return false;
+  // Profitable today: today's return (realized and unrealized) above zero.
+  if (f.profitableToday && !(Number(r.today.pnl) > 0)) return false;
+  // Profitable: realized P/L since it started above zero.
+  if (f.profitable && !(Number(r.realizedPnl) > 0)) return false;
+  return true;
 }
 
 /** Share of completed cycles that closed with a gain, in percent; null before any. */
@@ -124,7 +167,9 @@ export function matchesRuntime(
   r: RuntimeSummaryDto,
   f: RuntimeListFilters,
   now: number = Date.now(),
+  todaySession: string = nyDate(new Date(now)),
 ): boolean {
+  if (!matchesQuick(r, f, todaySession)) return false;
   const number = f.number.trim().toLowerCase();
   if (number && !(r.strategyNumber ?? '').toLowerCase().includes(number)) return false;
   const name = f.strategy.trim().toLowerCase();

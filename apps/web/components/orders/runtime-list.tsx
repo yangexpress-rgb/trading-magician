@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { AccountLabel } from '@/components/accounts/account-label';
 import type { ReactNode } from 'react';
 import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
+import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import { RUNTIME_STATUS } from '@/lib/order-text';
 import {
@@ -29,7 +30,7 @@ const PERIOD_OPTIONS = [
 const badBound = (t: string) => parseBound(t) === null;
 
 /**
- * Strategies on paper as a list (N304): one row per run with its key figures.
+ * Strategies in execution as a list (N304, renamed N415): one row per run with its key figures.
  * Every column header sorts the rows (N303) and has a funnel that filters them.
  */
 export function RuntimeList({
@@ -54,7 +55,7 @@ export function RuntimeList({
   todaySession: string;
 }) {
   const sessionText = sessionLabel(todaySession);
-  const shown = runtimes.filter((r) => matchesRuntime(r, filters));
+  const shown = runtimes.filter((r) => matchesRuntime(r, filters, Date.now(), todaySession));
   const set = countRuntimeFilters(filters);
   const patch = (p: Partial<RuntimeListFilters>) => onFilters({ ...filters, ...p });
   const setRange = (key: RangeKey, end: 'min' | 'max', text: string) =>
@@ -89,7 +90,7 @@ export function RuntimeList({
           </Button>
         </p>
       )}
-      <Table label="Strategies on paper">
+      <Table label="Strategies in execution">
         <thead>
           <tr>
             <Th
@@ -126,6 +127,8 @@ export function RuntimeList({
             >
               Strategy
             </Th>
+            {/* The type of the version it trades (N413), in a column of its own (N415). */}
+            <Th>Type</Th>
             <Th>Account</Th>
             <Th
               filter={
@@ -250,6 +253,9 @@ export function RuntimeList({
                     <span className="font-semibold">{r.strategyName}</span>
                   )}
                 </Td>
+                <Td sortValue={r.category} className="whitespace-nowrap">
+                  <StrategyTypeTag category={r.category} />
+                </Td>
                 <Td sortValue={r.accountName} className="text-xs">
                   <AccountLabel name={r.accountName} mode={r.accountMode} />
                 </Td>
@@ -359,7 +365,7 @@ export function RuntimeList({
           {shown.length === 0 && (
             <tr>
               <td colSpan={16} className="px-3 py-4 text-sm text-ink-muted">
-                No strategy on paper matches these filters.
+                No strategy in execution matches these filters.
               </td>
             </tr>
           )}

@@ -16,7 +16,7 @@ import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { strategyLabel } from './strategy-ref';
 
-/** A figure on Strategies on paper that was double-clicked (N305). */
+/** A figure on Strategies in execution that was double-clicked (N305). */
 export interface RunDetailRequest {
   runtime: RuntimeSummaryDto;
   kind: RunDetailKindDto;
