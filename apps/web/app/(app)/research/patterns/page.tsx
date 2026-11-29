@@ -49,7 +49,7 @@ export default async function PatternsPage() {
         <Card>
           <section aria-labelledby="new-scan-heading" className="space-y-4">
             <header className="space-y-1">
-              <h2 id="new-scan-heading" className="text-lg font-semibold">
+              <h2 id="new-scan-heading" className="section-title">
                 New scan
               </h2>
               <p className="text-sm text-ink-muted">
@@ -71,7 +71,7 @@ export default async function PatternsPage() {
         </Card>
         <Card>
           <section aria-labelledby="scans-heading" className="space-y-4">
-            <h2 id="scans-heading" className="text-lg font-semibold">
+            <h2 id="scans-heading" className="section-title">
               Scans
             </h2>
             <ScanList scans={scans} />

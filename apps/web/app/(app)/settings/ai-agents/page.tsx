@@ -35,7 +35,7 @@ export default async function AiAgentsPage() {
   return (
     <div className="space-y-6">
       <Card aria-labelledby="ask-ai-agent-heading" id="ask-ai">
-        <h2 id="ask-ai-agent-heading" className="text-lg font-semibold">
+        <h2 id="ask-ai-agent-heading" className="section-title">
           Your agent for Ask AI
         </h2>
         <p className="mt-1 mb-4 text-sm text-ink-muted">
@@ -45,7 +45,7 @@ export default async function AiAgentsPage() {
         <AskAiAgentForm current={askAgent} />
       </Card>
       <Card aria-labelledby="choose-agent-heading">
-        <h2 id="choose-agent-heading" className="text-lg font-semibold">
+        <h2 id="choose-agent-heading" className="section-title">
           AI agents
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
@@ -74,7 +74,7 @@ export default async function AiAgentsPage() {
         </div>
       </Card>
       <Card aria-labelledby="activity-heading" id="activity">
-        <h2 id="activity-heading" className="text-lg font-semibold">
+        <h2 id="activity-heading" className="section-title">
           Activity
         </h2>
         <p className="mt-1 mb-3 text-sm text-ink-muted">

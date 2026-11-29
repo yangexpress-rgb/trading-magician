@@ -66,7 +66,7 @@ export default async function AdminOverviewPage() {
         </p>
       )}
       <Card aria-labelledby="health-heading">
-        <h2 id="health-heading" className="mb-3 text-lg font-semibold">
+        <h2 id="health-heading" className="mb-3 section-title">
           System health
         </h2>
         <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">

@@ -143,7 +143,7 @@ export default async function SharePage({ params }: { params: Promise<{ shareId:
         )}
       </Card>
 
-      <h2 className="mb-3 text-lg font-semibold">What was shared</h2>
+      <h2 className="mb-3 section-title">What was shared</h2>
       <p className="mb-4 text-sm text-ink-muted">
         As it was when shared; later changes by the sender are not part of it.
       </p>

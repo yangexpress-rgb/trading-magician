@@ -90,6 +90,8 @@
      11.5:1 on surface, 10.7:1 on canvas. Raw variable on purpose: no colour entry
      in @theme, which would generate a clashing text-content colour utility. */
   --tm-content: #1e3a5f;
+  /* List and report titles (N416): deep indigo, 10.4:1 on surface, with an accent bar. */
+  --tm-heading: #3730a3;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -132,6 +134,8 @@
     --tm-series-5: #d55181;
     /* 10.2:1 on surface, 11.0:1 on canvas. */
     --tm-content: #a9c6e8;
+    /* 11.6:1 on surface. */
+    --tm-heading: #c7d2fe;
   }
 }
 
@@ -185,6 +189,20 @@
  * (section 5.1) is untouched.
  */
 @layer components {
+  /*
+   * The title of a list or report section (N416): larger than body text, bold,
+   * in its own indigo with an accent bar on the left, so a page's sections are
+   * easy to find at a glance. Interface text, so never the content colour.
+   */
+  .section-title {
+    font-size: 1.375rem;
+    line-height: 1.75rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--tm-heading);
+    border-left: 4px solid var(--tm-accent);
+    padding-left: 0.625rem;
+  }
   .text-content {
     font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;

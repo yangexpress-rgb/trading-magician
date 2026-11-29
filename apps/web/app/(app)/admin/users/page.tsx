@@ -25,7 +25,7 @@ export default async function AdminUsersPage() {
 
   return (
     <Card aria-labelledby="users-heading">
-      <h2 id="users-heading" className="text-lg font-semibold">
+      <h2 id="users-heading" className="section-title">
         Users
       </h2>
       <p className="mt-1 mb-4 text-sm text-ink-muted">

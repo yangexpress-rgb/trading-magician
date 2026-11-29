@@ -47,7 +47,7 @@ export function WheelSalesSection({
   if (runs.length === 0) return null;
   return (
     <section aria-labelledby="wheel-sales-heading" className="mb-6 space-y-3">
-      <h2 id="wheel-sales-heading" className="text-lg font-semibold">
+      <h2 id="wheel-sales-heading" className="section-title">
         Wheel sales
       </h2>
       {runs.map((r) => (

@@ -118,7 +118,7 @@ export function ValidationPanel({
   return (
     <Card id="validation" aria-labelledby="validation-heading">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 id="validation-heading" className="text-lg font-semibold">
+        <h2 id="validation-heading" className="section-title">
           Validation
         </h2>
         <Button
@@ -709,7 +709,7 @@ export function BackTestSection({
   return (
     <>
       <Card aria-labelledby="backtest-heading">
-        <h2 id="backtest-heading" className="text-lg font-semibold">
+        <h2 id="backtest-heading" className="section-title">
           Run a back test
         </h2>
         <p className="mb-3 text-sm text-ink-muted">
@@ -974,7 +974,7 @@ export function ExecutionSection({
     <>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card aria-labelledby="lifecycle-heading">
-          <h2 id="lifecycle-heading" className="text-lg font-semibold">
+          <h2 id="lifecycle-heading" className="section-title">
             {paused ? 'Paused on paper' : running ? 'Running on paper' : 'Ready to start'}
           </h2>
           {running && runs.length > 0 && (
@@ -1135,7 +1135,7 @@ export function ExecutionSection({
           )}
         </Card>
         <Card aria-labelledby="on-paper-heading">
-          <h2 id="on-paper-heading" className="text-lg font-semibold">
+          <h2 id="on-paper-heading" className="section-title">
             On paper
           </h2>
           <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">

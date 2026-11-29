@@ -23,7 +23,7 @@ function Item({ term, children }: { term: string; children: ReactNode }) {
 function Part({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <Card aria-labelledby={id}>
-      <h2 id={id} className="mb-2 text-lg font-semibold">
+      <h2 id={id} className="mb-2 section-title">
         {title}
       </h2>
       <dl className="divide-y divide-line">{children}</dl>

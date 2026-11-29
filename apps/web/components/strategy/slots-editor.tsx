@@ -89,7 +89,7 @@ export function WhatToTrade({
   const assets = tradedAssets(definition);
   return (
     <Card className="border-l-4 border-l-line-strong">
-      <h2 id="trade-heading" className="text-lg font-semibold">
+      <h2 id="trade-heading" className="section-title">
         What to trade
       </h2>
       <p className="mb-3 text-sm text-ink-muted">

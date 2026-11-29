@@ -26,7 +26,7 @@ export default async function ResearchStoragePage() {
   ]);
   return (
     <Card aria-labelledby="research-storage-heading">
-      <h2 id="research-storage-heading" className="text-lg font-semibold">
+      <h2 id="research-storage-heading" className="section-title">
         Local research storage
       </h2>
       <p className="mt-1 mb-4 text-sm text-ink-muted">

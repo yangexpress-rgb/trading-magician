@@ -127,7 +127,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   // Moved from the side column into the Execution section (N176).
   const versionsCard = (
     <Card aria-labelledby="versions-heading">
-      <h2 id="versions-heading" className="text-lg font-semibold">
+      <h2 id="versions-heading" className="section-title">
         Versions and status history
       </h2>
       {strategy.versions.length === 0 ? (

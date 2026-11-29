@@ -688,7 +688,7 @@ export function BacktestResults({
   return (
     <Card aria-labelledby="bt-results-heading">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 id="bt-results-heading" className="text-lg font-semibold">
+        <h2 id="bt-results-heading" className="section-title">
           Back test results
         </h2>
         <RunStatusBadge status={run.status} />
