@@ -55,6 +55,7 @@ const SORTS = {
   number: 'Number',
   theory: 'Theory',
   name: 'Name',
+  type: 'Type',
   status: 'Status',
   assets: 'Assets',
   version: 'Version',
@@ -87,7 +88,7 @@ export default async function StrategyLabPage({
     // Strategy number ascending by default (N188); name and numbers sort A to Z first.
     direction:
       one('dir') ??
-      (['name', 'number', 'theory', undefined].includes(one('sort')) ? 'asc' : 'desc'),
+      (['name', 'number', 'theory', 'type', undefined].includes(one('sort')) ? 'asc' : 'desc'),
   });
   const q = parsed.success ? parsed.data : listStrategiesQuery.parse({});
   const updated = one('updated') as keyof typeof UPDATED_PRESETS | undefined;
@@ -333,6 +334,7 @@ export default async function StrategyLabPage({
                 {header('number', 'Number')}
                 {header('theory', 'Theory')}
                 {header('name', 'Name')}
+                {header('type', 'Type')}
                 {header('status', 'Status')}
                 {header('assets', 'Assets')}
                 {header('version', 'Version')}
@@ -390,7 +392,6 @@ export default async function StrategyLabPage({
                           Shared
                         </Badge>
                       )}
-                      <StrategyTypeTag category={s.category} className="ml-2" />
                       {s.tags.length > 0 && (
                         <p className="mt-0.5 text-xs text-ink-muted">{s.tags.join(' · ')}</p>
                       )}
@@ -409,6 +410,10 @@ export default async function StrategyLabPage({
                             />
                           ),
                       )}
+                    </Td>
+                    {/* Its type, from its rules (N413), in a column of its own (N414). */}
+                    <Td className="whitespace-nowrap">
+                      <StrategyTypeTag category={s.category} />
                     </Td>
                     <Td>
                       {/* A paused run shows here too, with its reason (N286). */}

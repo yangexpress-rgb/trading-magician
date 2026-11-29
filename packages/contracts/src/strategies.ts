@@ -55,6 +55,7 @@ export const STRATEGY_SORTS = [
   'status',
   'number',
   'theory',
+  'type',
   'assets',
   'version',
   'account',

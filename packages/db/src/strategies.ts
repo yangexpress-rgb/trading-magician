@@ -160,6 +160,7 @@ export const STRATEGY_SORTS = [
   'status',
   'number',
   'theory',
+  'type',
   'assets',
   'version',
   'account',
@@ -362,6 +363,8 @@ export async function listStrategies(
     status: sql`${strategies.status}`,
     number: sql`${strategies.labSequenceNo}`,
     theory: sql`(select ${strategyLibraryEntries.sequenceNo} from ${strategyLibraryEntries} where ${strategyLibraryEntries.id} = ${strategies.libraryEntryId})`,
+    // Options before Stock-ETF, A to Z (N414).
+    type: sql`${strategies.category}`,
     assets: sql`(select string_agg(distinct ${instruments.symbol}, ',' order by ${instruments.symbol}) from ${strategyInstruments} join ${instruments} on ${instruments.id} = ${strategyInstruments.instrumentId} where ${strategyInstruments.strategyId} = ${strategies.id})`,
     version: sql`${strategyVersions.versionNo}`,
     account: sql`${tradingAccounts.mode}`,
