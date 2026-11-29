@@ -60,7 +60,7 @@ export function WheelEditor({
     });
   };
 
-  // G7: maximum order size and strategy exposure = U × strike estimate × 100.
+  // G7: maximum order size and strategy exposure = U × strike estimate × 100, plus 10% (O281).
   const estimate = underlying?.latestClose ? Number(underlying.latestClose) : undefined;
   const suggested = estimate && estimate > 0 ? wheelRiskLimits(wheel.units, estimate) : undefined;
   const risk = definition.risk;
@@ -238,8 +238,9 @@ export function WheelEditor({
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <p>
                 {money(suggested)} for the largest order and the strategy&rsquo;s exposure:{' '}
-                {wheel.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, rounded up.
-                There is no daily loss limit and no strategy trailing stop.
+                {wheel.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, plus 10%
+                for the price to move, rounded up. There is no daily loss limit and no strategy
+                trailing stop.
               </p>
               {!limitsMatch && (
                 <Button

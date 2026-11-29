@@ -76,11 +76,16 @@ export const wheelUnderlying = (def: StrategyDefinition): string | undefined => 
 /**
  * G7 (O273): a Wheel's order and strategy limits cover its units at the put
  * strike estimate (the underlying's price, since the default put is 50 delta).
- * Rounded up to the next $1,000 so the estimate doesn't refuse a slightly
- * higher strike.
+ * With 10% headroom for the price to drift (O281, Yong 2026-11-29), rounded
+ * up to the next $1,000.
  */
+export const WHEEL_LIMIT_HEADROOM = 1.1;
+
 export function wheelRiskLimits(units: number, strikeEstimate: Decimal.Value): string {
-  const raw = new Decimal(strikeEstimate).times(MULTIPLIER).times(units);
+  const raw = new Decimal(strikeEstimate)
+    .times(MULTIPLIER)
+    .times(units)
+    .times(WHEEL_LIMIT_HEADROOM);
   return raw.div(1000).ceil().times(1000).toFixed(0);
 }
 

@@ -3,7 +3,7 @@
 - **Status:** accepted (W1, W2 and W3 built; A3 waits for Yong's "switch on")
 - **Date:** 2026-11-29
 - **Design refs:** N409 to N413 (W1), N402 to N406 (W2), N407 and N408 (W3);
-  O270 to O280;
+  O270 to O281;
   migration 0124 (W1), migration 0125 (W3). Yong's brief "The Wheel as One
   Automated Strategy" v0.5, reviewed 2026-11-29; review accepted by Yong the same day
   ("Adopt the proposed defaults O270–O279 … Proceed with W1 (positions + strategy types) as
@@ -99,6 +99,9 @@ running strategy holds.
   share leg, and their sum, the run's realised result. The strategy page's "Wheel sales"
   section shows it with the latest decision (facts and Why lines) and every sale
   (`apps/web/components/strategy/wheel-sales-section.tsx`).
+- **Limits with headroom (O281, Yong 2026-11-29).** The suggested order and exposure
+  limits are U × latest close × 100 × 1.1, rounded up to $1,000, so normal price drift
+  doesn't refuse a sale.
 - **U per run (O280, confirmed by Yong 2026-11-29).** The Wheel form and the Stop dialog say
   that a restarted Wheel is a new run with an empty book, that the stopped run keeps its
   holdings, and that units are best changed while the Wheel is flat.

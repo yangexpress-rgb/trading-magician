@@ -275,9 +275,10 @@ describe('the Wheel form (N403, A2, A6)', () => {
     const def = draft();
     expect(def.risk.dailyLossLimit).toBeUndefined();
     expect(def.risk.trailingStopPct).toBeUndefined();
-    expect(def.risk.maxOrderNotional).toBe('73000');
-    expect(def.risk.maxStrategyExposure).toBe('73000');
-    expect(wheelRiskLimits(2, '731.40')).toBe('147000');
+    expect(def.risk.maxOrderNotional).toBe('81000');
+    expect(def.risk.maxStrategyExposure).toBe('81000');
+    // O281: 10% headroom, so a put struck a little above today's price is not refused.
+    expect(wheelRiskLimits(2, '731.40')).toBe('161000');
   });
   it('checks both specs, one underlying, no Exit legs, no trailing stop', () => {
     const def = draft();
