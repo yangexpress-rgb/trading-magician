@@ -207,7 +207,7 @@ import { quoteTrail, type RoutedQuotes } from './routed-quotes';
 import { NO_COMPANY_FEED, type FundamentalsLoader } from './fundamentals';
 import { equityLimits } from './equity-limits';
 import { planMachinePass } from './machine-runtime';
-import { planWheelPass } from './wheel-runtime';
+import { planProcessPass } from './wheel-runtime';
 import {
   effectivePriceAgeSec,
   feedIncidentSummary,
@@ -1379,11 +1379,12 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     };
   };
 
-  // A Wheel plans its own sales from the run's book (N404, ADR 0126); none of
+  // An options process (the Wheel its preset) plans its own orders from its
+  // units' tracks and the run's book (N404, ADR 0126; N420, ADR 0127); none of
   // the rules form's Entry, Exit, expiry close, dividend watch or trailing stop
   // runs for it.
   if (def.process) {
-    await planWheelPass({
+    await planProcessPass({
       tx,
       work,
       state,

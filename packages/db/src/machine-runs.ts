@@ -11,13 +11,22 @@ import type { MachineRunState } from './runtime';
  */
 
 export type TransitionOutcome =
-  'switched_no_orders' | 'rebalancing' | 'done' | 'incomplete' | 'stuck' | 'superseded';
+  | 'switched_no_orders'
+  | 'rebalancing'
+  | 'done'
+  | 'incomplete'
+  | 'stuck'
+  | 'superseded'
+  // An options process's unit (ADR 0127, N422): what its position ended in.
+  | 'expired'
+  | 'assigned'
+  | 'closed_early';
 
 export interface TransitionInput {
   userId: string;
   runtimeId: string;
   seq: number;
-  kind: 'start' | 'switch';
+  kind: 'start' | 'switch' | 'process';
   cycleId?: string | undefined;
   decidedOn: string;
   fromStateId: string | null;
@@ -51,6 +60,15 @@ export async function insertTransition(tx: Transaction, t: TransitionInput): Pro
   return row.id;
 }
 
+/** The next free transition number of a run. */
+export async function nextTransitionSeq(tx: Transaction, runtimeId: string): Promise<number> {
+  const [row] = await tx
+    .select({ max: sql<number | null>`max(${strategyTransitions.seq})` })
+    .from(strategyTransitions)
+    .where(eq(strategyTransitions.runtimeId, runtimeId));
+  return Number(row?.max ?? 0) + 1;
+}
+
 export async function updateTransition(
   tx: Transaction,
   id: string,
@@ -62,7 +80,7 @@ export async function updateTransition(
 export interface TransitionRecord {
   id: string;
   seq: number;
-  kind: 'start' | 'switch';
+  kind: 'start' | 'switch' | 'process';
   cycleId: string | null;
   decidedOn: string;
   fromStateId: string | null;

@@ -169,10 +169,10 @@ describe('structure (§3, §6, N418)', () => {
     expect(codes(bought).errors).not.toContain('process_transition_missing');
   });
 
-  it('P1 guard: any other shape saves but cannot start yet', () => {
+  it('P2: any valid shape can start, not only the Wheel’s (O283 closed)', () => {
     const one = setOn(wheel(), WHEEL_CALL_LEG_ID, { assigned: { kind: 'end' } });
     expect(isWheelShaped(one)).toBe(false);
-    expect(codes(one).errors).toEqual(['process_not_runnable_yet']);
+    expect(codes(one).errors).toEqual([]);
   });
 
   it('reorder moves a block; a process keeps at least one block', () => {

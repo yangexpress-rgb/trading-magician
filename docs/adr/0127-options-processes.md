@@ -1,6 +1,6 @@
 # ADR 0127: Options processes, the Wheel generalized
 
-- **Status:** accepted (P1 built; P2 runtime and P3 run view to follow, each after Yong's review)
+- **Status:** accepted (P1 and P2 built; P3 run view to follow, after Yong's review)
 - **Date:** 2026-11-29
 - **Design refs:** N417 to N419 (P1); O282 to O283. Yong's brief "The Wheel, Generalized:
   User-Defined Execution Processes" v0.1, reviewed 2026-11-29. Yong accepted the review the
@@ -65,12 +65,52 @@ outcome leads. The Wheel becomes the preset of this machine.
   between them, the other outcomes repeating, and rolls as the only exit. Its values are
   free. It runs on the Wheel's planner (`isWheelShaped`), which now reads units, cost floor
   and each contract's roll from the blocks.
-- **Still to build.** P2: one track per unit in runtime state, outcomes and transitions,
-  End as a Stop without Close, Buy blocks, per-block exits on paper, `wheel_sale.block_id`
-  and a move notification. P3: the run view's Process section.
+- **Still to build.** P3: the run view's Process section ("Now on: …", the outcome that
+  brought each unit there, the move history), "Sales" wording and a Block column.
+
+## Amendment: P2, the runtime (2026-11-29; N420 to N423, migration 0126)
+
+- **Tracks (N420, C1-A).** `state.process.tracks` holds one track per unit: its block, when
+  it entered, the outcome that brought it there, and the block's order that opened its
+  position with its place in that order. Every pass reads each unit's outcome from its
+  sale's closes, oldest first, and moves it where the block's transition says.
+  - A unit whose order ended unfilled, or filled short of its place, stays to try again.
+  - A roll (a close whose reason starts "Rolled") is not an outcome (C3): the unit stays
+    and the block opens again once the buy-back has filled.
+  - A run started before P2 has no tracks yet: they are built once from its open sales and
+    the lots it holds (`bootstrapTracks`), so a running Wheel carries on unchanged.
+- **Sizing.** Once a day each block opens one order for its units with nothing open, in unit
+  order, sold calls first, then sold puts, then purchases, each bounded by the book exactly
+  as the Wheel's planner (§5): calls by the lots held, puts by U − lots − puts open and the
+  cash at the strike, purchases by the cash at the ask. A block that can't act says why in
+  the day's record (C4, PF5).
+- **End (C2).** A unit that reaches End retires; its book stays in the run's. Once every unit
+  has, the run stops itself (`stopStrategy` with actor `system`), with no new orders and
+  nothing closed. The reason names what is still held, e.g. "The process ended at Block 2;
+  100 SPY still held", and is the stop notice's body.
+- **Moves (N422).** Every move is a `strategy_transition` row of kind `process`: from block,
+  to block (or `end`), the outcome (`expired`, `assigned`, `closed_early`), the unit as
+  `unit-N`, and the move in words. A move to another block or End is told once with
+  `process_moved`. The plain Wheel's moves are told by its assignment and call-away notices
+  already (O284). Migration 0126 widens the transition and notification checks.
+- **Buy blocks (N421).** A buy to open is a long record of its block in `wheel_sale` (`side`
+  `long`). A bought contract takes the standard expiry-day close from 15:00 (O1), which
+  counts as Expired, as does one settled at 0. Any other sale is Closed early, recorded as
+  `sold`. The §7.4 rule that a long waits for every short on the same stock is set aside for
+  processes: each block's contract stands on its own. Long legs count in the attribution
+  (`longLegs`).
+- **Every sale records its block.** Migration 0126 adds `wheel_sale.block_id` and `side`.
+- **Per-block exits (N423).** Each pass in the regular session, a contract with no order
+  working is closed when its block's profit target is reached (on the quote's mid: premium
+  captured for a sold contract, its gain for a bought one, as a percent of the opening
+  price) or when it has the block's days to expiry or fewer. The close reason starts
+  "Closed early", which is what makes it the Closed early outcome. A bought contract's roll
+  goes on its days alone (O285); a sold one's only out of the money, as before.
+- **P1's Start guard is gone (O283 closed).** `isWheelShaped` now only names the preset.
 
 ## Consequences
 
 - The Wheel behaves exactly as before. The worker Wheel suite (F1 to F9) passes unchanged
   against the preset.
-- A process saved in any other shape is kept and shows why it can't start yet.
+- Since P2, a process of any valid shape starts and runs: the worker suite
+  `process-runtime.test.ts` plays PF2 to PF7, and the Wheel suite is PF1.

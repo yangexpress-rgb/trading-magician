@@ -846,11 +846,13 @@ export async function placeOptionFlatten(
   // §7.4 (Phase O2): a long contract is never sold while the cycle is short an
   // option on the same underlying; the short is bought back first, and the
   // long goes on a later pass. A run holding only long contracts never waits.
+  // An options process's units are not a combo: each block's contract stands
+  // on its own (cash or shares cover a sold one), so none waits (ADR 0127).
   const underlyingId = ref.option.underlyingId;
   const shortHeld = [...c.positions].some(
     ([id, q]) => q.lt(0) && work.instruments.get(id)?.option?.underlyingId === underlyingId,
   );
-  if (quantity.gt(0) && shortHeld) {
+  if (quantity.gt(0) && shortHeld && !work.definition.process) {
     const state = optionsState(work);
     if (!state.pendingCloses?.[c.id])
       state.pendingCloses = { ...state.pendingCloses, [c.id]: input.closeReason };

@@ -118,7 +118,8 @@ export function ProcessEditor({
           ? 'Sells cash-secured puts while it holds no shares. Once assigned, it sells covered calls against the shares, and starts again with puts once they are called away. '
           : ''}
         Each unit starts at Block 1 and moves from block to block as its option expires, is assigned
-        or closes early, as set below. Options are held to expiry unless a block sets an exit.
+        or closes early, as set below. Sold options are held to expiry unless a block sets an exit;
+        bought ones are closed from 15:00 New York time on their expiry day.
       </p>
       <fieldset disabled={!editable} className="space-y-4">
         <div className="grid-fields-wide gap-2">

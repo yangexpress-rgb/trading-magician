@@ -270,14 +270,22 @@ export class FakeAlpaca {
    * for a call. Alpaca posts the OPASN activity only the next day;
    * `{ record: false }` never posts it, for a record that never comes (O275).
    */
-  async assignOption(symbol: string, underlying: string, options: { record?: boolean } = {}) {
+  async assignOption(
+    symbol: string,
+    underlying: string,
+    /** `contracts`: assign only some of the short contracts (a partial assignment). */
+    options: { record?: boolean; contracts?: number } = {},
+  ) {
     const held = (await this.broker.positions(ACCOUNT)).find((p) => p.instrumentId === symbol);
     if (!held || !new Decimal(held.quantity).lt(0)) return;
-    const contracts = new Decimal(held.quantity).abs();
+    const short = new Decimal(held.quantity).abs();
+    const contracts =
+      options.contracts !== undefined ? Decimal.min(short, options.contracts) : short;
     const strike = new Decimal(symbol.slice(-8)).div(1000);
     const put = symbol.slice(-9, -8) === 'P';
     const shares = contracts.times(100);
-    await this.setHeld(symbol, new Decimal(0), undefined);
+    const left = short.minus(contracts);
+    await this.setHeld(symbol, left.neg(), left.isZero() ? undefined : held.averageCost);
     const stock = (await this.broker.positions(ACCOUNT)).find((p) => p.instrumentId === underlying);
     const before = new Decimal(stock?.quantity ?? 0);
     const after = put ? before.plus(shares) : before.minus(shares);

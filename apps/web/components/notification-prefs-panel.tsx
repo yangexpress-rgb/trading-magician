@@ -30,6 +30,7 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   storage_alert: 'A database is more than 80% full (platform admins)',
   option_assigned: "A Wheel's put is assigned and it buys the shares",
   option_called_away: "A Wheel's call is assigned and its shares are called away",
+  process_moved: 'An options process moves a unit to another block, or ends',
 };
 
 const isLocked = (kind: NotificationKindDto) =>

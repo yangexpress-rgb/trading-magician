@@ -1516,6 +1516,11 @@ export async function stopStrategy(
      * it every run stops.
      */
     runtimeId?: string | undefined;
+    /**
+     * `system`: the run stopped itself, e.g. an options process whose every
+     * unit reached End (ADR 0127, C2); the reason is then told in the notice.
+     */
+    actor?: 'user' | 'system' | undefined;
   },
 ): Promise<StrategyDetail> {
   const row = await loadStrategyRow(tx, id);
@@ -1568,7 +1573,7 @@ export async function stopStrategy(
   const stopped = runs.filter((r) => runtimeIds.includes(r.runtimeId));
   await recordAudit(tx, {
     userId,
-    actorType: 'user',
+    actorType: input.actor ?? 'user',
     action: remaining.length === 0 ? 'strategy.stopped' : 'strategy.run_stopped',
     resourceType: 'strategy',
     resourceId: id,
@@ -1592,9 +1597,12 @@ export async function stopStrategy(
       kind: 'strategy_stopped',
       // The account is named when other runs carry on (N308).
       title: `${strategyLabelOf(row)} stopped${run && remaining.length > 0 ? ` on ${run.accountName}` : ''}`,
-      body: choices.length
-        ? `No new orders. ${choices.join('; ')}.`
-        : 'No new orders. Working orders and positions were left as they are.',
+      body:
+        input.actor === 'system' && input.reason
+          ? `${input.reason}. No new orders; positions were left as they are.`
+          : choices.length
+            ? `No new orders. ${choices.join('; ')}.`
+            : 'No new orders. Working orders and positions were left as they are.',
       link: `/orders?strategy=${id}`,
       resourceType: 'strategy_runtime',
       resourceId: runtimeId,

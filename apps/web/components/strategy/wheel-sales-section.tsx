@@ -21,6 +21,8 @@ const STATUS: Record<
   assigned: { label: 'Assigned', tone: 'neutral' },
   called_away: { label: 'Called away', tone: 'neutral' },
   bought_back: { label: 'Bought back', tone: 'neutral' },
+  // A contract a process bought, sold before expiry (N421).
+  sold: { label: 'Sold early', tone: 'neutral' },
   superseded: { label: 'Superseded', tone: 'danger' },
 };
 
