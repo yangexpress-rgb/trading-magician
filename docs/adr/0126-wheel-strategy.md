@@ -46,7 +46,7 @@ running strategy holds.
   keeps its history where it was.
 - **Type tag and filters (N413).** The Lab list has a pinned Type filter and a tag on each
   name; the strategy header shows the tag; Performance has a Type filter, a Type column in
-  Contribution by strategy and a Contribution by type table; Orders has a Type filter that
+  Contribution by strategy and a Contribution by type table, and its Open positions follow the Type and Version filters like every other section (each position carries its run's version and type; fixed after Yong's W1 review, T4); Orders has a Type filter that
   also narrows Strategies on paper. Back test lists are not filtered yet (they live on the
   strategy page, which already has one type).
 

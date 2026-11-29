@@ -320,7 +320,10 @@ export function PerformanceView({
   const positions = (data?.positions ?? []).filter(
     (p) =>
       (!filters.accountId || p.accountId === filters.accountId) &&
-      (!filters.strategyId || p.strategyId === filters.strategyId),
+      (!filters.strategyId || p.strategyId === filters.strategyId) &&
+      (!filters.versionId || p.versionId === filters.versionId) &&
+      // The type filter (N413, T4) scopes open positions as it scopes every other section.
+      (!filters.type || p.category === filters.type),
   );
   const nothing =
     summary &&

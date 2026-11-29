@@ -628,6 +628,9 @@ export async function cancelWorkingOrders(
 
 export interface PositionRow {
   runtimeId: string;
+  /** The version the run trades and its type (N413), so lists can scope positions as they scope orders. */
+  versionId: string;
+  category: StrategyCategory;
   runtimeStatus: 'running' | 'paused' | 'stopped';
   strategyId: string;
   strategyName: string;
@@ -777,9 +780,12 @@ export async function listPositions(
       strategyId: strategyRuntimes.strategyId,
       strategyName: strategies.name,
       strategyNumber: strategies.labNumber,
+      versionId: strategyRuntimes.versionId,
+      category: strategyVersions.category,
     })
     .from(strategyRuntimes)
     .leftJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+    .leftJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
     .where(inArray(strategyRuntimes.id, runtimeIds));
   const byRuntime = new Map(runtimes.map((r) => [r.id, r]));
   const instrumentIds = [...new Set(positions.map((p) => p.instrumentId))];
@@ -810,6 +816,8 @@ export async function listPositions(
       const runtime = byRuntime.get(p.runtimeId);
       return {
         runtimeId: p.runtimeId,
+        versionId: runtime?.versionId ?? '',
+        category: (runtime?.category ?? 'stock_etf') as StrategyCategory,
         runtimeStatus: runtime?.status ?? 'stopped',
         strategyId: runtime?.strategyId ?? '',
         strategyName: runtime?.strategyName ?? 'Deleted strategy',
