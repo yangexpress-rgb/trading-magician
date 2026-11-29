@@ -1,7 +1,7 @@
 # ADR 0127: Options processes, the Wheel generalized
 
-- **Status:** accepted (P1 and P2 built; P3 run view to follow, after Yong's review). Amended
-  by ADR 0128 (leg sets and Asset blocks).
+- **Status:** accepted (P1, P2 and P3 built; P3 awaits Yong's review). Amended by ADR 0128
+  (leg sets and Asset blocks).
 - **Date:** 2026-11-29
 - **Design refs:** N417 to N419 (P1); O282 to O283. Yong's brief "The Wheel, Generalized:
   User-Defined Execution Processes" v0.1, reviewed 2026-11-29. Yong accepted the review the
@@ -66,8 +66,7 @@ outcome leads. The Wheel becomes the preset of this machine.
   between them, the other outcomes repeating, and rolls as the only exit. Its values are
   free. It runs on the Wheel's planner (`isWheelShaped`), which now reads units, cost floor
   and each contract's roll from the blocks.
-- **Still to build.** P3: the run view's Process section ("Now on: …", the outcome that
-  brought each unit there, the move history), "Sales" wording and a Block column.
+- **P3, the run view.** Built after P2 and the amendment: see "Amendment: P3" below.
 
 ## Amendment: P2, the runtime (2026-11-29; N420 to N423, migration 0126)
 
@@ -108,6 +107,31 @@ outcome leads. The Wheel becomes the preset of this machine.
   "Closed early", which is what makes it the Closed early outcome. A bought contract's roll
   goes on its days alone (O285); a sold one's only out of the money, as before.
 - **P1's Start guard is gone (O283 closed).** `isWheelShaped` now only names the preset.
+
+## Amendment: P3, the run view (2026-11-29; N429, N430, O291)
+
+- **The Process section (N429, §6).** A process run's page gains a Process section above its
+  sales, one card per run, read from the version the run is pinned to (a draft edited since
+  does not change it). It has three parts:
+  - **Now on.** At U = 1, "Now on: Block 2 — Sell call", then when the unit got there and the
+    outcome that brought it ("after the put was assigned at Block 1 (Sell put)"). With U > 1,
+    one line per unit (C1-A): "Unit 1: Block 2, Sell call", with the same detail and the lots
+    the unit holds. A unit that reached End reads "ended at"; a stopped run names its reason.
+    What an open position still waits for is said: a set's legs that didn't fill (D4) and an
+    Asset block's shares still to move (D5).
+  - **Blocks.** Every block in order with its action, its exits and cost floor in words, and
+    each outcome's transition ("When the put is assigned, go to Block 2 (Sell call)."). The
+    blocks units are on are marked "Now on" (with their units when U > 1). A set says its
+    legs open and close together; an Asset block says what it buys or sells.
+  - **Moves.** Every `strategy_transition` row of kind `process`, newest first: the day, the
+    unit (when U > 1), and the move in the words the worker wrote (`listProcessRuns`).
+- **Sales (N430, §5).** The sales section is "Sales" for a process, "Wheel sales" for a
+  Wheel-shaped one (O291). Wherever the process has more than one block, the table has a
+  Block column naming the block that opened each contract; a set's legs are each their own
+  row under their block. A bought contract reads "Bought" with its cost as a signed premium
+  and what its sale brought in. An Asset block's fills are a "Share trades" table (block,
+  side, shares, price, fee, result), and the result gains "Long legs" and "Asset trades"
+  lines where the run has them. The latest decision says how many contracts it bought.
 
 ## Consequences
 

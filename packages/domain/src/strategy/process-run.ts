@@ -719,3 +719,79 @@ export function blockName(def: StrategyDefinition, blockId: string): string {
 export function blockNumber(def: StrategyDefinition, blockId: string): number {
   return processBlocks(def).findIndex((b) => b.block.id === blockId) + 1;
 }
+
+// ---------------------------------------------------------------------------
+// The run view's words (P3, N429)
+// ---------------------------------------------------------------------------
+
+/** "the put was assigned", "the legs reached expiry", "the shares were sold": an outcome, past tense. */
+export function outcomePastWords(
+  b: Pick<BlockWithLeg, 'block' | 'leg'>,
+  outcome: ProcessOutcome,
+): string {
+  if (isAssetBlock(b))
+    return assetSide(b) === 'sell' ? 'the shares were sold' : 'the shares were bought';
+  if (isLegSet(b))
+    return outcome === 'expired' ? 'the legs reached expiry' : 'the legs were sold early';
+  const action = blockAction(b.leg);
+  const what = action?.right ?? 'option';
+  const sold = action?.side !== 'buy';
+  switch (outcome) {
+    case 'expired':
+      return sold ? `the ${what} expired worthless` : `the ${what} reached expiry`;
+    case 'assigned':
+      return what === 'call' ? 'the call was called away' : `the ${what} was assigned`;
+    case 'closedEarly':
+      return sold ? `the ${what} was bought back early` : `the ${what} was sold early`;
+    case 'filled':
+      return 'the shares were bought';
+  }
+}
+
+/** "the put was assigned at Block 1 (Sell put)": what brought a unit to its block (§6). */
+export function causeWords(
+  def: StrategyDefinition,
+  cause: { outcome: ProcessOutcome; fromBlockId: string },
+): string {
+  const from = processBlocks(def).find((b) => b.block.id === cause.fromBlockId);
+  if (!from) return `the position ended at a removed block`;
+  return `${outcomePastWords(from, cause.outcome)} at ${blockName(def, cause.fromBlockId)}`;
+}
+
+/** "Block 2 — Sell call", the run view's "Now on" (§6). */
+export function nowOnWords(def: StrategyDefinition, blockId: string): string {
+  const b = processBlocks(def).find((x) => x.block.id === blockId);
+  return b ? `Block ${b.index + 1} — ${blockTitle(b)}` : 'a removed block';
+}
+
+/** A block's exit in words, as the editor sets it. */
+export function processExitWords(exit: ProcessExit, set = false): string {
+  const what = set ? 'the legs' : 'it';
+  switch (exit.kind) {
+    case 'optionTarget':
+      return `Close ${what} at a profit of ${exit.pct}% of the premium`;
+    case 'optionDte':
+      return `Close ${what} ${exit.days} ${exit.days === 1 ? 'day' : 'days'} before expiry`;
+    case 'optionRoll':
+      return `Roll ${what} ${exit.days} ${exit.days === 1 ? 'day' : 'days'} before expiry`;
+  }
+}
+
+/** What a unit's open position still waits for (D4, D5), or nothing. */
+export function trackWaitWords(def: StrategyDefinition, track: ProcessTrack): string | undefined {
+  const b = processBlocks(def).find((x) => x.block.id === track.blockId);
+  const open = track.open;
+  if (!b || !open) return undefined;
+  if (open.asset && open.asset.done < open.asset.shares) {
+    const verb = assetSide(b) === 'sell' ? 'sold' : 'bought';
+    return `${open.asset.done} of ${open.asset.shares} shares ${verb}; the rest goes at the next decision`;
+  }
+  if (open.topUp && open.topUp.length > 0) {
+    const legs = open.topUp.map((id) => {
+      const leg = b.legs.find((l) => l.id === id);
+      return `the ${leg?.option?.right ?? 'option'} leg`;
+    });
+    return `${legs.join(' and ')} didn't fill; placed again at the next decision`;
+  }
+  return undefined;
+}

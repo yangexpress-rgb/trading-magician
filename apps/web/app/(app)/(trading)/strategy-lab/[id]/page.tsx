@@ -1,6 +1,8 @@
 import {
   eq,
   getStrategy,
+  getStrategyVersion,
+  listProcessRuns,
   listMlModels,
   listTransitions,
   machineRunState,
@@ -26,6 +28,7 @@ import {
   optionsTradingEnabled,
   STATUS_LABELS,
   tradingDaysBetween,
+  type StrategyDefinition,
 } from '@tm/domain';
 import { Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -44,6 +47,7 @@ import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { MachineView, type MachineRunView } from '@/components/strategy/machine-view';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
+import { ProcessSection } from '@/components/strategy/process-section';
 import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { StrategyEditor } from './strategy-editor';
@@ -87,6 +91,16 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
             strategy.runs.map((r) => r.runtimeId),
           )
         : new Map(),
+      // Each process run's units, blocks and moves (§6, P3, N429).
+      processRuns: strategy.definition.process
+        ? await listProcessRuns(
+            tx,
+            strategy.runs.map((r) => r.runtimeId),
+          )
+        : new Map(),
+      runDefinitions: strategy.definition.process
+        ? await runDefinitionsOf(tx, strategy)
+        : new Map<string, StrategyDefinition>(),
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
       mlModels: await listMlModels(tx),
@@ -234,6 +248,24 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         </div>
       )}
       <PositionsSection runs={loaded.positions} prefs={prefs} />
+      <ProcessSection
+        runs={strategy.runs.flatMap((r) => {
+          const process = loaded.processRuns.get(r.runtimeId);
+          const definition = loaded.runDefinitions.get(r.runtimeId);
+          return process && definition?.process
+            ? [
+                {
+                  runtimeId: r.runtimeId,
+                  accountName: r.accountName,
+                  accountMode: r.accountMode,
+                  definition,
+                  process,
+                },
+              ]
+            : [];
+        })}
+        prefs={prefs}
+      />
       <WheelSalesSection
         runs={strategy.runs.flatMap((r) => {
           const sales = loaded.wheelSales.get(r.runtimeId);
@@ -244,6 +276,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
                   accountName: r.accountName,
                   accountMode: r.accountMode,
                   sales,
+                  definition: loaded.runDefinitions.get(r.runtimeId),
                 },
               ]
             : [];
@@ -302,6 +335,32 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
 /** A run as the client gets it: dates as ISO text (N308). */
 function runDto(r: StrategyRunState): StrategyRunStateDto {
   return { ...r, startedAt: r.startedAt.toISOString() };
+}
+
+/**
+ * The definition each run is pinned to (a run keeps its version's blocks
+ * while the draft changes), or the strategy's own when it has no version.
+ */
+async function runDefinitionsOf(
+  tx: Transaction,
+  strategy: Awaited<ReturnType<typeof getStrategy>>,
+): Promise<Map<string, StrategyDefinition>> {
+  const out = new Map<string, StrategyDefinition>();
+  const byVersion = new Map<number, StrategyDefinition>();
+  for (const r of strategy.runs) {
+    let def = strategy.definition;
+    if (r.versionNo !== null) {
+      const known = byVersion.get(r.versionNo);
+      def =
+        known ??
+        (await getStrategyVersion(tx, strategy.id, r.versionNo)
+          .then((v) => v.definition)
+          .catch(() => strategy.definition));
+      byVersion.set(r.versionNo, def);
+    }
+    out.set(r.runtimeId, def);
+  }
+  return out;
 }
 
 /** Each run's machine state and transitions, for a state machine (ADR 0124 P3a). */

@@ -139,3 +139,4 @@ export * from './research-move';
 export * from './ml-snapshot-job';
 export * from './pattern-snapshot-job';
 export * from './wheel-sales';
+export * from './process-runs';

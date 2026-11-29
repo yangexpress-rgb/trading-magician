@@ -247,6 +247,8 @@ export interface WheelDecisionView {
   facts: string;
   calls: number;
   puts: number;
+  /** A process's options contracts bought (N421); absent when none. */
+  buys?: number | undefined;
   why: string[];
 }
 
@@ -333,7 +335,14 @@ export async function listWheelSales(
       assetTrades: assets.trades,
       attribution: wheelAttribution(sales, assets.pl),
       last: last
-        ? { day: last.day, facts: last.facts, calls: last.calls, puts: last.puts, why: last.why }
+        ? {
+            day: last.day,
+            facts: last.facts,
+            calls: last.calls,
+            puts: last.puts,
+            ...(last.buys ? { buys: last.buys } : {}),
+            why: last.why,
+          }
         : null,
     });
   }

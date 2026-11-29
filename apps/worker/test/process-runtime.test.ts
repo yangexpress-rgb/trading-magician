@@ -10,6 +10,7 @@ import {
   eq,
   generateCredentialKeyPair,
   listPlatforms,
+  listProcessRuns,
   listWheelSales,
   provisionWorkspace,
   registerInstrument,
@@ -24,6 +25,7 @@ import {
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import {
   addDays,
+  causeWords,
   newProcessBlock,
   newWheelDefinition,
   removeProcessBlock,
@@ -646,6 +648,34 @@ describe('options processes on paper', LIFECYCLE, () => {
       [WHEEL_CALL_LEG_ID, B3, 'expired'],
       [B3, WHEEL_CALL_LEG_ID, 'expired'],
     ]);
+    // The run view reads the unit's place, its cause and the moves in words (P3, N429).
+    const view = (await as((tx) => listProcessRuns(tx, [run.id]))).get(run.id)!;
+    expect(view.tracks[0]).toMatchObject({
+      unit: 1,
+      blockId: WHEEL_CALL_LEG_ID,
+      cause: { outcome: 'expired', fromBlockId: B3 },
+    });
+    expect(causeWords(def, view.tracks[0]!.cause!)).toBe(
+      'the call expired worthless at Block 3 (Second call)',
+    );
+    expect(view.moves.map((m) => [m.unit, m.toBlockId, m.words])).toEqual([
+      [
+        1,
+        WHEEL_CALL_LEG_ID,
+        'The put is assigned at Block 1 (Sell put), so the run moves to Block 2 (Sell call).',
+      ],
+      [
+        1,
+        B3,
+        'The call expires worthless at Block 2 (Sell call), so the run moves to Block 3 (Second call).',
+      ],
+      [
+        1,
+        WHEEL_CALL_LEG_ID,
+        'The call expires worthless at Block 3 (Second call), so the run moves to Block 2 (Sell call).',
+      ],
+    ]);
+    expect(view.endedReason).toBeNull();
     // Block 2 sells its call again; each sale records its block (migration 0126).
     expect(await entries(s.id)).toHaveLength(4);
     await fake.tick();
