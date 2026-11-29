@@ -1,4 +1,12 @@
-import { newWheelDefinition, WHEEL_CALL_LEG_ID, type StrategyDefinition } from '@tm/domain';
+import {
+  addBlockLeg,
+  changeBlockAction,
+  newWheelDefinition,
+  WHEEL_CALL_LEG_ID,
+  WHEEL_DEFAULTS,
+  WHEEL_PUT_LEG_ID,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { writeFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -67,5 +75,47 @@ describe('the process editor (N419)', () => {
     expect(t).toContain('Options process');
     expect(t).not.toContain('can start for now');
     expect(html).toContain('<option value="end" selected="">End the process</option>');
+  });
+
+  it('a Buy block with a second leg is a set; an Asset block has the Filled sentence (N424, N426)', () => {
+    const bought = changeBlockAction(
+      wheel(),
+      WHEEL_PUT_LEG_ID,
+      { kind: 'option', side: 'buy', right: 'call' },
+      WHEEL_DEFAULTS.put,
+    );
+    const straddle = addBlockLeg(bought, WHEEL_PUT_LEG_ID, 'put', () => 'leg-2');
+    const def = changeBlockAction(
+      straddle,
+      WHEEL_CALL_LEG_ID,
+      { kind: 'asset', side: 'sell' },
+      WHEEL_DEFAULTS.call,
+    );
+    const html = render(def);
+    if (process.env.PROCESS_EDITOR_AMENDED_HTML)
+      writeFileSync(process.env.PROCESS_EDITOR_AMENDED_HTML, html);
+    const t = text(html);
+    expect(t).toContain('Block 1: Buy call + put');
+    expect(t).toContain('Leg 2: Buy put');
+    expect(t).toContain('When the legs are sold early');
+    expect(t).toContain('For a straddle, buy a call and a put, both At the money');
+    expect(t).toContain('Block 2: Sell shares');
+    expect(t).toContain('When the shares are sold');
+    expect(html).toContain('<option value="asset-sell" selected="">Sell all shares</option>');
+    // The set's sale of one leg alone, or an Asset block's exits, aren't offered.
+    expect(def.process?.blocks[1]).toEqual({
+      id: WHEEL_CALL_LEG_ID,
+      kind: 'asset',
+      on: { filled: { kind: 'repeat' } },
+    });
+    // Back to selling: the set's other legs go.
+    const sold = changeBlockAction(
+      def,
+      WHEEL_PUT_LEG_ID,
+      { kind: 'option', side: 'sell', right: 'put' },
+      WHEEL_DEFAULTS.put,
+    );
+    expect(sold.entry.orders.map((o) => o.id)).toEqual([WHEEL_PUT_LEG_ID, WHEEL_CALL_LEG_ID]);
+    expect(sold.process?.blocks[0]?.legs).toBeUndefined();
   });
 });

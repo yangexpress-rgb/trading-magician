@@ -1539,7 +1539,7 @@ export const strategyTransitions = pgTable(
     check('strategy_transition_kind', sql`${t.kind} in ('start', 'switch', 'process')`),
     check(
       'strategy_transition_outcome',
-      sql`${t.outcome} in ('switched_no_orders', 'rebalancing', 'done', 'incomplete', 'stuck', 'superseded', 'expired', 'assigned', 'closed_early')`,
+      sql`${t.outcome} in ('switched_no_orders', 'rebalancing', 'done', 'incomplete', 'stuck', 'superseded', 'expired', 'assigned', 'closed_early', 'filled')`,
     ),
   ],
 );

@@ -57,6 +57,8 @@ export interface WheelSaleRecord {
   /** `long` for a contract a process bought to open. */
   side: 'short' | 'long';
   blockId: string | null;
+  /** The leg of the block's set that opened it (the order's planned leg); the block's own id for one leg. */
+  legId: string | null;
   attempt: number | null;
   /** Per share, the average opening fill. */
   openPrice: string;
@@ -111,7 +113,11 @@ function longClose(f: WheelFill): SaleCloseKind {
   return 'closedEarly';
 }
 
-export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecord[] {
+export function wheelSalesFromFills(
+  input: readonly WheelFill[],
+  /** A process's leg sets (N424): the block a leg belongs to. */
+  blockOf: (legId: string | null) => string | null = (id) => id,
+): WheelSaleRecord[] {
   // At one instant contracts go first, so a call-away reads the shares' cost before they leave.
   const ordered = [...input].sort(
     (a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(!a.option) - Number(!b.option),
@@ -146,7 +152,8 @@ export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecor
           rec: {
             openIntentId: f.intentId,
             side,
-            blockId: f.plannedOrderId ?? null,
+            blockId: blockOf(f.plannedOrderId ?? null),
+            legId: f.plannedOrderId ?? null,
             attempt: f.attempt ?? null,
             openPrice: '0',
             closes: [],
@@ -259,7 +266,9 @@ export interface WheelAttribution {
   shareLeg: string;
   /** A process's bought contracts: what they brought in less what they cost (N421). */
   longLegs: string;
-  /** Put premium + call premium − buy-backs + share leg + long legs. */
+  /** A process's Asset blocks: each Asset Sell's fill less the shares' average cost then, net of fees (N428). */
+  assetTrades: string;
+  /** Put premium + call premium − buy-backs + share leg + long legs + asset trades. */
   total: string;
   sales: number;
   assigned: number;
@@ -275,6 +284,8 @@ export function wheelAttribution(
   > & {
     side?: WheelSaleRecord['side'] | undefined;
   })[],
+  /** The Asset trades' result (`assetTradesFromFills`); 0 when the run has none. */
+  assetPl: Decimal.Value = 0,
 ): WheelAttribution {
   let put = ZERO;
   let call = ZERO;
@@ -298,10 +309,80 @@ export function wheelAttribution(
     buyBacks: cents(buy),
     shareLeg: cents(share),
     longLegs: cents(long),
-    total: cents(put.plus(call).minus(buy).plus(share).plus(long)),
+    assetTrades: cents(new Decimal(assetPl)),
+    total: cents(put.plus(call).minus(buy).plus(share).plus(long).plus(assetPl)),
     sales: sales.length,
     assigned: count('assigned'),
     calledAway: count('called_away'),
     expired: count('expired'),
   };
+}
+
+/** One Asset block's share fill (N428). */
+export interface AssetTrade {
+  intentId: string;
+  blockId: string | null;
+  attempt: number | null;
+  side: 'buy' | 'sell';
+  shares: string;
+  price: string;
+  fee: string;
+  at: string;
+  /** The shares' average cost just before; a Sell only. */
+  basis: string | null;
+  /** A Sell's (fill − basis) × shares − fee. */
+  pl: string | null;
+}
+
+/**
+ * A process's Asset trades, rebuilt from the run's fills as the sales are
+ * (N428): an Asset block's order is an Entry share order, so its fills are
+ * the share fills of phase `entry`. Every share fill (an assignment's too)
+ * moves the shares' average cost; each Asset Sell realises its fill less the
+ * average cost just before, net of fees, and each Asset Buy's fee is a cost.
+ */
+export function assetTradesFromFills(
+  input: readonly WheelFill[],
+  blockOf: (legId: string | null) => string | null = (id) => id,
+): { trades: AssetTrade[]; pl: string } {
+  const ordered = [...input].sort(
+    (a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(!a.option) - Number(!b.option),
+  );
+  const shares = new Map<string, { qty: Decimal; cost: Decimal }>();
+  const trades: AssetTrade[] = [];
+  let pl = ZERO;
+  for (const f of ordered) {
+    if (f.option) continue;
+    const q = new Decimal(f.quantity);
+    const p = new Decimal(f.price);
+    const fee = new Decimal(f.fee);
+    const s = shares.get(f.instrumentId) ?? { qty: ZERO, cost: ZERO };
+    const basis = s.qty.gt(0) ? s.cost.div(s.qty) : undefined;
+    const asset = f.phase === 'entry' && f.plannedOrderId;
+    if (asset) {
+      const sell = f.direction === 'sell';
+      const made =
+        sell && basis ? p.minus(basis).times(q).minus(fee) : sell ? undefined : fee.neg();
+      if (made) pl = pl.plus(made);
+      trades.push({
+        intentId: f.intentId,
+        blockId: blockOf(f.plannedOrderId ?? null),
+        attempt: f.attempt ?? null,
+        side: sell ? 'sell' : 'buy',
+        shares: q.toString(),
+        price: p.toString(),
+        fee: cents(fee),
+        at: f.at,
+        basis: sell && basis ? basis.toFixed(4) : null,
+        pl: sell && made ? cents(made) : null,
+      });
+    }
+    if (f.direction === 'buy')
+      shares.set(f.instrumentId, { qty: s.qty.plus(q), cost: s.cost.plus(q.times(p)) });
+    else if (s.qty.gt(0)) {
+      const left = Decimal.max(ZERO, s.qty.minus(q));
+      shares.set(f.instrumentId, { qty: left, cost: s.cost.times(left).div(s.qty) });
+    }
+  }
+  return { trades, pl: cents(pl) };
 }

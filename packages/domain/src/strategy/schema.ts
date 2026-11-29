@@ -918,9 +918,29 @@ export const processExitSchema = z.discriminatedUnion('kind', [
 ]);
 export type ProcessExit = z.infer<typeof processExitSchema>;
 
+/** A leg set's legs (amendment A1): 1 to 4 options legs of one block. */
+export const PROCESS_MAX_SET_LEGS = 4;
+
 export const processBlockSchema = z.object({
-  /** The block's id, also the id of its leg in the Entry. */
+  /** The block's id, also the id of its (first) leg in the Entry. */
   id: z.string().min(1),
+  /**
+   * An Asset block (amendment B1, N426): buys one 100-share lot for the unit,
+   * or sells every lot the unit holds, at market, on the process's own
+   * underlying. Its leg is a share order keyed by the block's id: its side
+   * says Buy or Sell. Absent on an option block.
+   */
+  kind: z.literal('asset').optional(),
+  /**
+   * A leg set (amendment A1, N424): the ids of the block's Entry legs, its own
+   * id first; 1 to 4, opened and closed together. Absent reads as `[id]`, so
+   * every block saved before the amendment is a set of one.
+   */
+  legs: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(PROCESS_MAX_SET_LEGS, `A block has at most ${PROCESS_MAX_SET_LEGS} legs`)
+    .optional(),
   /** Optional; shown as its action in words when empty. */
   name: z.string().trim().max(60).optional(),
   /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */
@@ -928,12 +948,15 @@ export const processBlockSchema = z.object({
   exits: z.array(processExitSchema).max(3).optional(),
   /**
    * Where each outcome leads (§3). `assigned` is a sold put assigned or a sold
-   * call called away, so it is set on Sell blocks only.
+   * call called away, so it is set on Sell blocks only. Each is required
+   * where the block's kind has it (validation names a missing one).
    */
   on: z.object({
-    expired: processTargetSchema,
+    expired: processTargetSchema.optional(),
     assigned: processTargetSchema.optional(),
-    closedEarly: processTargetSchema,
+    closedEarly: processTargetSchema.optional(),
+    /** An Asset block's one outcome: its shares were bought or sold (B3). */
+    filled: processTargetSchema.optional(),
   }),
 });
 export type ProcessBlock = z.infer<typeof processBlockSchema>;

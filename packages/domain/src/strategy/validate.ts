@@ -215,7 +215,15 @@ export function validateStrategy(
   // aside (its call is covered by the run's book, never by an Entry share leg),
   // and its own are added.
   if (def.process) {
-    const kept = issues.filter((i) => !wheelSkips(i));
+    // An Asset Sell block's leg sells shares the unit holds (N426): an Entry leg that closes.
+    const assetLegs = new Set(
+      def.process.blocks.filter((b) => b.kind === 'asset').map((b) => b.id),
+    );
+    const kept = issues.filter(
+      (i) =>
+        !wheelSkips(i) &&
+        !(i.code === 'entry_side_not_opening' && i.nodeId && assetLegs.has(i.nodeId)),
+    );
     issues.length = 0;
     issues.push(...kept);
     checkWheel(def, add);

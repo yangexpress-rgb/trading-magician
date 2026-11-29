@@ -1,6 +1,7 @@
 # ADR 0127: Options processes, the Wheel generalized
 
-- **Status:** accepted (P1 and P2 built; P3 run view to follow, after Yong's review)
+- **Status:** accepted (P1 and P2 built; P3 run view to follow, after Yong's review). Amended
+  by ADR 0128 (leg sets and Asset blocks).
 - **Date:** 2026-11-29
 - **Design refs:** N417 to N419 (P1); O282 to O283. Yong's brief "The Wheel, Generalized:
   User-Defined Execution Processes" v0.1, reviewed 2026-11-29. Yong accepted the review the
