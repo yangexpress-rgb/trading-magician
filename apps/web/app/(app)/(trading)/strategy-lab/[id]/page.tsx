@@ -81,7 +81,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         })),
       ),
       // A Wheel's sales and attribution (N407, N408).
-      wheelSales: strategy.definition.wheel
+      wheelSales: strategy.definition.process
         ? await listWheelSales(
             tx,
             strategy.runs.map((r) => r.runtimeId),

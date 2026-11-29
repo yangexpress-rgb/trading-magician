@@ -1382,7 +1382,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   // A Wheel plans its own sales from the run's book (N404, ADR 0126); none of
   // the rules form's Entry, Exit, expiry close, dividend watch or trailing stop
   // runs for it.
-  if (def.wheel) {
+  if (def.process) {
     await planWheelPass({
       tx,
       work,

@@ -20,6 +20,8 @@ import {
   wheelDecisionDue,
   wheelFactsLine,
   wheelLegs,
+  blockRollDays,
+  isWheelShaped,
   wheelRollDue,
   wheelStrikeFloor,
   type CyclePlan,
@@ -177,9 +179,13 @@ function confirmations(work: RuntimeWork, cycleId: string): Map<string, WheelCon
 export async function planWheelPass(input: WheelPassInput): Promise<void> {
   const { work, now, state, octx, tx } = input;
   const def = work.definition;
-  const wheel = def.wheel;
+  // P1 (ADR 0127): a process in the Wheel's shape runs on the Wheel's planner.
+  const proc = def.process;
   const { put, call } = wheelLegs(def);
-  if (!wheel || !put || !call || !octx) return;
+  if (!proc || !put || !call || !octx || !isWheelShaped(def)) return;
+  const putBlock = proc.blocks.find((b) => b.id === put.id);
+  const callBlock = proc.blocks.find((b) => b.id === call.id);
+  const wheel = { units: proc.units, costFloor: callBlock?.costFloor === true };
   const c = await wheelCycle(input);
   if (!c) return;
   // The sales and their attribution follow the fills, every pass (N407, N408).
@@ -218,35 +224,29 @@ export async function planWheelPass(input: WheelPassInput): Promise<void> {
   if (work.working.length > 0) return;
   if (awaitingConfirmation(work)) return;
 
-  // 1. Rolls (N405): only out of the money, only when set.
-  const roll = (def.exit.rules ?? []).find((r) => r.kind === 'optionRoll');
+  // 1. Rolls (N405): only out of the money, only when the contract's block sets one.
   const price = (await input.quoteFor(underlyingId))?.last;
   if (!price) return;
-  if (roll?.kind === 'optionRoll') {
-    let rolling = false;
-    for (const { id, quantity } of book.contracts) {
-      const ref = work.instruments.get(id);
-      if (!ref?.option || quantity.gte(0)) continue;
-      if (
-        !wheelRollDue({
-          days: roll.days,
-          contract: ref.option,
-          underlyingPrice: price,
-          today: day,
-        })
-      )
-        continue;
-      await placeOptionFlatten(octx, {
-        cycle: c,
-        instrumentId: id,
-        quantity,
-        closeReason: safetyCloseReason({ kind: 'rolled', days: roll.days }),
-      });
-      rolling = true;
-    }
-    // The planner sells again once the buy-back has filled, later today.
-    if (rolling) return;
+  let rolling = false;
+  for (const { id, quantity } of book.contracts) {
+    const ref = work.instruments.get(id);
+    if (!ref?.option || quantity.gte(0)) continue;
+    const days = blockRollDays(ref.option.right === 'put' ? putBlock : callBlock);
+    if (
+      days === undefined ||
+      !wheelRollDue({ days, contract: ref.option, underlyingPrice: price, today: day })
+    )
+      continue;
+    await placeOptionFlatten(octx, {
+      cycle: c,
+      instrumentId: id,
+      quantity,
+      closeReason: safetyCloseReason({ kind: 'rolled', days }),
+    });
+    rolling = true;
   }
+  // The planner sells again once the buy-back has filled, later today.
+  if (rolling) return;
 
   // 2–3. The book, the put's strike, the plan.
   const cash = wheelCash({

@@ -111,7 +111,7 @@ export async function settleAssignedOptions(tx: Transaction, ctx: Ctx): Promise<
       right: option.right,
       expiry: option.expiry,
     });
-    const wheel = work.definition.wheel !== undefined;
+    const wheel = work.definition.process !== undefined;
     const sold = wheel
       ? 'wheel'
       : work.definition.entry.orders.filter((o) => o.option).length > 1

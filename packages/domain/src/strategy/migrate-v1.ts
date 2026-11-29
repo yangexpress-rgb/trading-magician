@@ -57,7 +57,8 @@ export interface MigrationNote {
     | 'exit_rule_kept'
     | 'trailing_stop_kept'
     // Schema 5 → 6 (migrate-v5.ts, ADR 0099).
-    | 'strategy_trailing_stop';
+    | 'strategy_trailing_stop'
+    | 'wheel_process';
   effect: MigrationEffect;
   message: string;
   /** Where in the definition, e.g. "entry.orders[0]" or "groups[0].exit.rules". */

@@ -3,6 +3,7 @@ import { migrateV2 } from './migrate-v2';
 import { migrateV3 } from './migrate-v3';
 import { migrateV4 } from './migrate-v4';
 import { migrateV5 } from './migrate-v5';
+import { migrateV6 } from './migrate-v6';
 import {
   MACHINE_FORM,
   MACHINE_SCHEMA_VERSION,
@@ -51,6 +52,8 @@ const MIGRATIONS: Record<number, Migration> = {
   4: (doc) => migrateV4(doc).doc,
   // The strategy trailing stop risk limit, 1% on existing strategies (ADR 0099).
   5: (doc) => migrateV5(doc).doc,
+  // The Wheel becomes an options process, its preset (ADR 0127).
+  6: (doc) => migrateV6(doc).doc,
 };
 
 /**

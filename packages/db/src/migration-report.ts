@@ -4,6 +4,7 @@ import {
   migrateV3,
   migrateV4,
   migrateV5,
+  migrateV6,
   definitionForm,
   MACHINE_FORM,
   parseDefinition,
@@ -68,7 +69,13 @@ export function migrationNotes(doc: Record<string, unknown>): MigrationNote[] {
     d = r.doc;
   }
   // The strategy trailing stop risk limit, 1% on existing strategies (ADR 0099).
-  if (d.schemaVersion === 5) notes.push(...migrateV5(d).notes);
+  if (d.schemaVersion === 5) {
+    const r = migrateV5(d);
+    notes.push(...r.notes);
+    d = r.doc;
+  }
+  // The Wheel becomes an options process, its preset (ADR 0127).
+  if (d.schemaVersion === 6) notes.push(...migrateV6(d).notes);
   return notes;
 }
 
