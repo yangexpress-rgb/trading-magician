@@ -119,7 +119,7 @@ describe('leg sets (A1, N424)', () => {
     expect(back.entry.orders).toHaveLength(1);
   });
 
-  it('AF8: a set with a Sell leg, or legs on two expiries, is refused at save', () => {
+  it('AF8 (as amended by the sold-set design, N431): a set with a naked Sell leg, or legs on two expiries, is refused at save', () => {
     const def = straddle();
     const second = def.entry.orders[1]!;
     const sells: StrategyDefinition = {
@@ -130,11 +130,11 @@ describe('leg sets (A1, N424)', () => {
       },
     };
     const r = validateStrategy(sells, ctx);
-    expect(r.errors.map((e) => e.code)).toContain('process_set_sell');
-    expect(r.errors.find((e) => e.code === 'process_set_sell')?.message).toBe(
-      "Block 1: a block with more than one leg buys every leg; a set can't sell one",
+    expect(r.errors.map((e) => e.code)).toContain('process_set_naked_put');
+    expect(r.errors.find((e) => e.code === 'process_set_naked_put')?.message).toBe(
+      'Block 1 sells more puts than it buys: buy a put for each put the set sells, or sell one put on its own block as a cash-secured put',
     );
-    expect(r.errors.find((e) => e.code === 'process_set_sell')?.path).toEqual([
+    expect(r.errors.find((e) => e.code === 'process_set_naked_put')?.path).toEqual([
       'process',
       'blocks',
       0,

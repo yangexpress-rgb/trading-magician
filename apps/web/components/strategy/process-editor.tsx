@@ -10,6 +10,7 @@ import {
   changeBlockAction,
   checkProcess,
   isAssetBlock,
+  isSoldSet,
   isWheelShaped,
   moveProcessBlock,
   newProcessBlock,
@@ -19,6 +20,7 @@ import {
   PROCESS_MAX_SET_LEGS,
   processBlocks,
   removeBlockLeg,
+  setLegSide,
   removeProcessBlock,
   shareSetExpiry,
   type BlockChoice,
@@ -235,6 +237,7 @@ export function ProcessEditor({
                 onChange(shareSetExpiry(next, b.block.id));
               }}
               onAddLeg={(right) => onChange(addBlockLeg(definition, b.block.id, right))}
+              onSetSide={(legId, side) => onChange(setLegSide(definition, b.block.id, legId, side))}
               onRemoveLeg={(legId) => onChange(removeBlockLeg(definition, b.block.id, legId))}
               onMove={(by) => onChange(moveProcessBlock(definition, b.block.id, by))}
               onRemove={() => onChange(removeProcessBlock(definition, b.block.id))}
@@ -326,6 +329,7 @@ function BlockCard({
   onAction,
   onSetLeg,
   onAddLeg,
+  onSetSide,
   onRemoveLeg,
   onMove,
   onRemove,
@@ -342,6 +346,7 @@ function BlockCard({
   onAction: (choice: BlockChoice) => void;
   onSetLeg: (legId: string, patch: (o: PlannedOrder) => PlannedOrder) => void;
   onAddLeg: (right: 'put' | 'call') => void;
+  onSetSide: (legId: string, side: 'buy' | 'sell') => void;
   onRemoveLeg: (legId: string) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
@@ -365,8 +370,10 @@ function BlockCard({
       return next.length > 0 ? { ...without, exits: next } : without;
     });
 
+  const soldSet = isSoldSet(b);
+  const setSellsPut = b.legs.some((l) => l.side === 'sell_short' && l.option?.right === 'put');
   const setAction = (side: 'sell' | 'buy', right: 'put' | 'call') =>
-    asset || (set && side === 'sell')
+    asset || set
       ? onAction({ kind: 'option', side, right })
       : onBoth(
           (o) => ({
@@ -514,8 +521,19 @@ function BlockCard({
           <div key={other.id} className="mt-2 rounded border border-line p-2">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-medium">
-                Leg {k + 2}: Buy {other.option?.right ?? 'option'}
+                Leg {k + 2}: {other.side === 'sell_short' ? 'Sell' : 'Buy'}{' '}
+                {other.option?.right ?? 'option'}
               </p>
+              <select
+                id={idOf(`leg${k + 2}-side`)}
+                aria-label={`Leg ${k + 2} of Block ${n}: buy or sell`}
+                className="rounded border border-line bg-surface px-2 py-1 text-sm"
+                value={other.side === 'sell_short' ? 'sell' : 'buy'}
+                onChange={(e) => onSetSide(other.id, e.target.value as 'buy' | 'sell')}
+              >
+                <option value="buy">Buy</option>
+                <option value="sell">Sell</option>
+              </select>
               <Button
                 size="sm"
                 variant="secondary"
@@ -545,7 +563,7 @@ function BlockCard({
             />
           </div>
         ))}
-      {!asset && action?.side === 'buy' && (
+      {!asset && action && (
         <div className="mt-2 space-y-1">
           {b.legs.length < PROCESS_MAX_SET_LEGS ? (
             <div className="flex flex-wrap gap-2">
@@ -562,14 +580,29 @@ function BlockCard({
             </p>
           )}
           <p className="text-xs text-ink-muted">
-            Every leg of a block is bought and shares Leg 1&rsquo;s expiry. For a straddle, buy a
-            call and a put, both At the money: calls and puts of one expiry share one strike list,
-            so both legs pick the listed strike nearest the price.
+            {soldSet
+              ? 'A set that sells a leg is defined risk: for each put or call it sells, it buys one too, so a credit spread or an iron condor. Its legs go as one order, share Leg 1’s expiry and are closed before expiry. If a leg is assigned early, the rest of the set is closed and the block ends as Assigned. Sold sets need a spreads account (options level 3), and can be saved now and started once their runtime is built.'
+              : set
+                ? 'Every leg of a block shares Leg 1’s expiry. For a straddle, buy a call and a put, both At the money: calls and puts of one expiry share one strike list, so both legs pick the listed strike nearest the price.'
+                : 'Add a leg to make a set: buy a call and a put for a straddle, or sell a put and buy a further one for a credit spread. Every leg shares Leg 1’s expiry.'}
           </p>
         </div>
       )}
+      {soldSet && setSellsPut && (
+        <MiniSelect
+          id={idOf('assigned-shares')}
+          label="When a sold put is assigned"
+          value={block.assignedShares ?? 'sell'}
+          onChange={(e) =>
+            onBlock((x) => ({ ...x, assignedShares: e.target.value as 'sell' | 'hold' }))
+          }
+        >
+          <option value="sell">Sell the shares with the rest of the set</option>
+          <option value="hold">Hold the shares as the unit&rsquo;s lot</option>
+        </MiniSelect>
+      )}
 
-      {action?.side === 'sell' && action.right === 'call' && (
+      {!set && action?.side === 'sell' && action.right === 'call' && (
         <label className="mt-2 flex items-start gap-2 text-sm">
           <input
             id={idOf('cost-floor')}

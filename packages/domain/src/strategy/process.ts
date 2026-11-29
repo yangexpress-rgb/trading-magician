@@ -65,6 +65,19 @@ export function blockOfLeg(def: StrategyDefinition, legId: string | null): strin
 export const isLegSet = (b: Pick<BlockWithLeg, 'block'>): boolean =>
   blockLegIds(b.block).length > 1;
 
+/** A set that sells at least one of its legs: a credit spread, an iron condor (N431). */
+export const isSoldSet = (b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean =>
+  isLegSet(b) && b.legs.some((l) => l.side === 'sell_short');
+
+/** A sold set's legs, short legs and long legs per right (N431): defined risk needs longs ≥ shorts. */
+export function setShortsOverLongs(b: Pick<BlockWithLeg, 'legs'>): { call: number; put: number } {
+  const net = (right: 'put' | 'call') =>
+    b.legs
+      .filter((l) => l.option?.right === right)
+      .reduce((n, l) => n + (l.side === 'sell_short' ? 1 : -1), 0);
+  return { call: net('call'), put: net('put') };
+}
+
 /** An Asset block's side: Buy one lot, or Sell the unit's lots (N426). */
 export function assetSide(b: Pick<BlockWithLeg, 'block' | 'leg'>): AssetSide | undefined {
   if (b.block.kind !== 'asset') return undefined;
@@ -102,7 +115,10 @@ export const assetWords = (side: AssetSide | undefined): string =>
 export function blockActionWords(b: Pick<BlockWithLeg, 'block' | 'leg' | 'legs'>): string {
   if (isAssetBlock(b)) return assetWords(assetSide(b));
   if (b.legs.length <= 1) return actionWords(blockAction(b.leg));
-  return `Buy ${b.legs.map((l) => l.option?.right ?? 'option').join(' + ')}`;
+  if (b.legs.every((l) => l.side === 'buy'))
+    return `Buy ${b.legs.map((l) => l.option?.right ?? 'option').join(' + ')}`;
+  // A sold set (N431): "Sell put + Buy put".
+  return b.legs.map((l) => actionWords(blockAction(l))).join(' + ');
 }
 
 /** The block's name, or its action in words (§2). */
@@ -111,9 +127,11 @@ export function blockTitle(b: BlockWithLeg): string {
 }
 
 /** The outcomes a block's position can end in: an Asset block's is Filled (B3). */
-export function outcomesOf(b: Pick<BlockWithLeg, 'block' | 'leg'>): ProcessOutcome[] {
+export function outcomesOf(b: Pick<BlockWithLeg, 'block' | 'leg' | 'legs'>): ProcessOutcome[] {
   if (isAssetBlock(b)) return ['filled'];
-  if (isLegSet(b)) return ['expired', 'closedEarly'];
+  // A sold set can lose a leg to assignment (N431): Assigned comes first (D1).
+  if (isLegSet(b))
+    return isSoldSet(b) ? ['expired', 'assigned', 'closedEarly'] : ['expired', 'closedEarly'];
   return blockOutcomes(blockAction(b.leg));
 }
 
@@ -138,13 +156,16 @@ export function processOutcomeWords(
 
 /** The same for any block: a set's legs, an Asset block's shares (N424, N426). */
 export function outcomeWordsOf(
-  b: Pick<BlockWithLeg, 'block' | 'leg'>,
+  b: Pick<BlockWithLeg, 'block' | 'leg' | 'legs'>,
   outcome: ProcessOutcome,
 ): string {
   if (isAssetBlock(b))
     return assetSide(b) === 'sell' ? 'When the shares are sold' : 'When the shares are bought';
-  if (isLegSet(b))
-    return outcome === 'expired' ? 'When the legs reach expiry' : 'When the legs are sold early';
+  if (isLegSet(b)) {
+    if (outcome === 'expired') return 'When the legs reach expiry';
+    if (outcome === 'assigned') return 'When a leg is assigned';
+    return isSoldSet(b) ? 'When the legs are closed early' : 'When the legs are sold early';
+  }
   return processOutcomeWords(blockAction(b.leg), outcome);
 }
 
@@ -271,14 +292,15 @@ export function assetLeg(
 }
 
 /**
- * Adds a leg to a Buy block (N424): a bought option on the block's expiry
- * rule, so the set keeps one expiry; up to 4 legs.
+ * Adds a leg to an options block (N424, N431): an option bought, or sold, on
+ * the block's expiry rule, so the set keeps one expiry; up to 4 legs.
  */
 export function addBlockLeg(
   def: StrategyDefinition,
   blockId: string,
   right: 'put' | 'call',
   ids: IdFactory = randomId,
+  side: 'buy' | 'sell' = 'buy',
 ): StrategyDefinition {
   const p = def.process;
   const block = p?.blocks.find((b) => b.id === blockId);
@@ -290,21 +312,81 @@ export function addBlockLeg(
   const leg: PlannedOrder = {
     ...structuredClone(first),
     id,
-    legLabel: actionWords({ side: 'buy', right }),
-    side: 'buy',
+    legLabel: actionWords({ side, right }),
+    side: side === 'sell' ? 'sell_short' : 'buy',
     option: { ...structuredClone(first.option), right },
   };
   const last = legIds[legIds.length - 1];
   const at = def.entry.orders.findIndex((o) => o.id === last) + 1;
   const orders = [...def.entry.orders];
   orders.splice(at > 0 ? at : orders.length, 0, leg);
+  return fitBlock(
+    {
+      ...def,
+      entry: { ...def.entry, orders },
+      process: {
+        ...p,
+        blocks: p.blocks.map((b) => (b.id === blockId ? { ...b, legs: [...legIds, id] } : b)),
+      },
+    },
+    blockId,
+  );
+}
+
+/** Sets one leg of a set to Buy or Sell (N431); the block's outcomes follow. */
+export function setLegSide(
+  def: StrategyDefinition,
+  blockId: string,
+  legId: string,
+  side: 'buy' | 'sell',
+): StrategyDefinition {
+  const block = def.process?.blocks.find((b) => b.id === blockId);
+  if (!block || block.kind === 'asset' || !blockLegIds(block).includes(legId)) return def;
+  return fitBlock(
+    {
+      ...def,
+      entry: {
+        ...def.entry,
+        orders: def.entry.orders.map((o) =>
+          o.id === legId && o.option
+            ? {
+                ...o,
+                side: side === 'sell' ? 'sell_short' : 'buy',
+                legLabel: actionWords({ side, right: o.option.right }),
+              }
+            : o,
+        ),
+      },
+    },
+    blockId,
+  );
+}
+
+/**
+ * Keeps an options block's settings to what its legs allow (N431): Assigned
+ * wherever a leg is sold (it repeats the block until chosen), the put shares'
+ * choice on a sold set only, the cost floor on a single Sell Call only.
+ */
+function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition {
+  const p = def.process;
+  const b = processBlocks(def).find((x) => x.block.id === blockId);
+  if (!p || !b || isAssetBlock(b)) return def;
+  const sold = b.legs.some((l) => l.side === 'sell_short');
+  const set = b.legs.length > 1;
+  const { assigned, ...on } = b.block.on;
+  const { assignedShares, costFloor, ...rest } = b.block;
+  const action = blockAction(b.leg);
+  const next: ProcessBlock = {
+    ...rest,
+    ...(set && sold && assignedShares !== undefined ? { assignedShares } : {}),
+    ...(!set && action?.side === 'sell' && action.right === 'call' && costFloor !== undefined
+      ? { costFloor }
+      : {}),
+    on: { ...on, ...(sold ? { assigned: assigned ?? { kind: 'repeat' } } : {}) },
+  };
   return {
     ...def,
-    entry: { ...def.entry, orders },
-    process: {
-      ...p,
-      blocks: p.blocks.map((b) => (b.id === blockId ? { ...b, legs: [...legIds, id] } : b)),
-    },
+    process: { ...p, blocks: p.blocks.map((x) => (x.id === blockId ? next : x)) },
   };
 }
 
@@ -318,7 +400,7 @@ export function removeBlockLeg(
   const block = p?.blocks.find((b) => b.id === blockId);
   if (!p || !block || legId === blockId) return def;
   const left = blockLegIds(block).filter((id) => id !== legId);
-  return {
+  const removed: StrategyDefinition = {
     ...def,
     entry: { ...def.entry, orders: def.entry.orders.filter((o) => o.id !== legId) },
     process: {
@@ -331,6 +413,7 @@ export function removeBlockLeg(
       }),
     },
   };
+  return fitBlock(removed, blockId);
 }
 
 /** What a block does, as the editor's Action select sets it. */
@@ -339,10 +422,11 @@ export type BlockChoice =
   | { kind: 'asset'; side: AssetSide };
 
 /**
- * Changes a block's action (the editor, N424 and N426): an option bought or
- * sold, or an Asset block's Buy or Sell. A Sell or an Asset block keeps one
- * leg, so a set's other legs go; an Asset block sets no exits or cost floor.
- * Each outcome the new action has keeps where it led, or repeats the block.
+ * Changes a block's action (the editor, N424, N426 and N431): its first
+ * option bought or sold, or an Asset block's Buy or Sell. An Asset block keeps
+ * one leg, so a set's other legs go, and sets no exits or cost floor; an
+ * options block keeps its set's other legs, each with its own side. Each
+ * outcome the new action has keeps where it led, or repeats the block.
  */
 export function changeBlockAction(
   def: StrategyDefinition,
@@ -355,8 +439,7 @@ export function changeBlockAction(
   const block = p?.blocks.find((b) => b.id === blockId);
   if (!p || !block) return def;
   const first = def.entry.orders.find((o) => o.id === blockId);
-  const oneLeg = choice.kind === 'asset' || choice.side === 'sell';
-  const dropped = new Set(oneLeg ? blockLegIds(block).slice(1) : []);
+  const dropped = new Set(choice.kind === 'asset' ? blockLegIds(block).slice(1) : []);
   const leg: PlannedOrder =
     choice.kind === 'asset'
       ? assetLeg(blockId, choice.side, first)
@@ -372,7 +455,7 @@ export function changeBlockAction(
           option: { ...structuredClone(first?.option ?? option), right: choice.right },
         };
   const repeat = { kind: 'repeat' } as const;
-  const { costFloor, exits, legs, kind: _k, on, ...rest } = block;
+  const { costFloor, exits, legs, kind: _k, assignedShares, on, ...rest } = block;
   void _k;
   const keptLegs = legs?.filter((id) => !dropped.has(id));
   const next: ProcessBlock =
@@ -385,22 +468,27 @@ export function changeBlockAction(
             ? { costFloor }
             : {}),
           ...(exits && block.kind !== 'asset' ? { exits } : {}),
+          ...(assignedShares !== undefined ? { assignedShares } : {}),
+          // Assigned is kept here; `fitBlock` keeps it only where a leg is sold.
           on: {
             expired: on.expired ?? repeat,
             closedEarly: on.closedEarly ?? repeat,
-            ...(choice.side === 'sell' ? { assigned: on.assigned ?? repeat } : {}),
+            ...(on.assigned ? { assigned: on.assigned } : {}),
           },
         };
-  return {
-    ...def,
-    entry: {
-      ...def.entry,
-      orders: def.entry.orders
-        .filter((o) => !dropped.has(o.id))
-        .map((o) => (o.id === blockId ? leg : o)),
+  return fitBlock(
+    {
+      ...def,
+      entry: {
+        ...def.entry,
+        orders: def.entry.orders
+          .filter((o) => !dropped.has(o.id))
+          .map((o) => (o.id === blockId ? leg : o)),
+      },
+      process: { ...p, blocks: p.blocks.map((b) => (b.id === blockId ? next : b)) },
     },
-    process: { ...p, blocks: p.blocks.map((b) => (b.id === blockId ? next : b)) },
-  };
+    blockId,
+  );
 }
 
 /** Sets a leg set's shared expiry on every leg (A1): the set opens and closes together. */
@@ -486,15 +574,23 @@ export function processReach(def: StrategyDefinition): {
     reached.push({ blockId: id, holding });
     const action = blockAction(b.leg);
     const asset = assetSide(b);
+    const set = isLegSet(b);
+    // A sold set's put shares become the unit's lot only when the block holds them (D1).
+    const setHolds =
+      isSoldSet(b) &&
+      b.block.assignedShares === 'hold' &&
+      b.legs.some((l) => l.side === 'sell_short' && l.option?.right === 'put');
     for (const outcome of outcomesOf(b)) {
       // A sold put assigned delivers shares; a sold call called away takes them.
       const after = asset
         ? asset === 'buy'
-        : outcome === 'assigned' && action?.side === 'sell'
-          ? action.right === 'put'
-          : holding;
+        : set
+          ? holding || (outcome === 'assigned' && setHolds)
+          : outcome === 'assigned' && action?.side === 'sell'
+            ? action.right === 'put'
+            : holding;
       // A Sell Call with no shares opens nothing, so it can't be assigned.
-      if (outcome === 'assigned' && action?.right === 'call' && !holding) continue;
+      if (!set && outcome === 'assigned' && action?.right === 'call' && !holding) continue;
       const target = b.block.on[outcome];
       if (!target) continue;
       if (target.kind === 'end') {
@@ -577,7 +673,15 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         b.block.id,
       );
     checkTransitions(b, at, ids, add);
-    if (b.block.costFloor && !(action?.side === 'sell' && action.right === 'call'))
+    if (b.block.assignedShares !== undefined && !isSoldSet(b))
+      add(
+        'error',
+        'process_assigned_shares',
+        `Block ${b.index + 1}: what to do with assigned shares is set on a set that sells a leg`,
+        [...at, 'assignedShares'],
+        b.block.id,
+      );
+    if (b.block.costFloor && (isLegSet(b) || !(action?.side === 'sell' && action.right === 'call')))
       add(
         'error',
         'process_cost_floor',
@@ -722,7 +826,7 @@ function checkTransitions(
   }
 }
 
-/** A leg set (A1): every leg bought, on one expiry rule. */
+/** A leg set (A1, N431): defined risk, on one expiry rule. */
 function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAdd) {
   const ids = blockLegIds(b.block);
   if (b.legs.length !== ids.length || b.legs.some((l) => !l.option))
@@ -733,11 +837,32 @@ function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAd
       [...at, 'legs'],
       b.block.id,
     );
-  if (b.legs.some((l) => l.side !== 'buy'))
+  // Defined risk only (sold-set design D4, N431): for each right, a set sells
+  // no more legs than it buys, the O2 combo rule (`comboStructureProblem`).
+  const net = setShortsOverLongs(b);
+  if (net.call > 0)
     add(
       'error',
-      'process_set_sell',
-      `Block ${b.index + 1}: a block with more than one leg buys every leg; a set can't sell one`,
+      'process_set_naked_call',
+      `Block ${b.index + 1} sells more calls than it buys, so its loss has no limit as the price rises: buy a call for each call the set sells`,
+      [...at, 'legs'],
+      b.block.id,
+    );
+  if (net.put > 0)
+    add(
+      'error',
+      'process_set_naked_put',
+      `Block ${b.index + 1} sells more puts than it buys: buy a put for each put the set sells, or sell one put on its own block as a cash-secured put`,
+      [...at, 'legs'],
+      b.block.id,
+    );
+  // SS1's Start guard (Yong 2026-11-29): a sold set saves now and starts once
+  // its runtime lands (SS2).
+  if (isSoldSet(b))
+    add(
+      'error',
+      'process_sold_set_start',
+      `Block ${b.index + 1} sells a leg of its set: sold sets can be saved now and can start once their runtime is built`,
       [...at, 'legs'],
       b.block.id,
     );
