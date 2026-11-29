@@ -50,12 +50,25 @@ export interface ResolveInput {
    * signed as the broker reports it, or undefined when not known.
    */
   deltaOf?: ((c: ContractListEntry) => number | undefined) | undefined;
+  /**
+   * The Wheel's cost floor (N404, ADR 0126, G8): the strike is never below this.
+   * When the rule's strike is lower, the lowest listed strike at or above the
+   * floor on the same expiry is used instead; none listed is a refusal.
+   */
+  strikeFloor?: Decimal.Value | undefined;
 }
 
 export type ResolveRefusal = 'no_price' | 'no_expiry' | 'no_strike' | 'no_list' | 'no_greeks';
 
 export type ResolveResult =
-  | { ok: true; contract: ContractListEntry; dte: number; target: string }
+  | {
+      ok: true;
+      contract: ContractListEntry;
+      dte: number;
+      target: string;
+      /** The rule's own strike, when the cost floor raised it (N404). */
+      ruleStrike?: string | undefined;
+    }
   | { ok: false; code: ResolveRefusal; message: string };
 
 const isStandard = (c: ContractListEntry) =>
@@ -73,6 +86,23 @@ export function strikeTarget(
 }
 
 export function resolveContract(input: ResolveInput): ResolveResult {
+  const r = resolveByRule(input);
+  if (!r.ok || input.strikeFloor === undefined) return r;
+  const floor = new Decimal(input.strikeFloor);
+  if (new Decimal(r.contract.strike).gte(floor)) return r;
+  const above = usableContracts(input.list, input.spec.right, input.decisionDate)
+    .filter((c) => c.expiry === r.contract.expiry && new Decimal(c.strike).gte(floor))
+    .sort((a, b) => new Decimal(a.strike).cmp(b.strike))[0];
+  if (!above)
+    return {
+      ok: false,
+      code: 'no_strike',
+      message: `No ${input.spec.right} was sold: no ${input.underlying} strike at or above the shares' cost of ${floor.toFixed(2)} is listed on ${r.contract.expiry}`,
+    };
+  return { ...r, contract: above, ruleStrike: r.contract.strike };
+}
+
+function resolveByRule(input: ResolveInput): ResolveResult {
   const { spec, decisionDate } = input;
   const price = new Decimal(input.underlyingPrice);
   const what = `${spec.right} contract`;

@@ -108,7 +108,13 @@ export async function settleAssignedOptions(tx: Transaction, ctx: Ctx): Promise<
       right: option.right,
       expiry: option.expiry,
     });
-    const detail = `${contracts} ${words} sold in this ${work.definition.entry.orders.filter((o) => o.option).length > 1 ? 'combo' : 'cycle'} ${contracts.eq(1) ? 'was' : 'were'} assigned, so ${shares} ${underlying.symbol} shares were ${call ? 'sold' : 'bought'} at ${option.strike}`;
+    const wheel = work.definition.wheel !== undefined;
+    const sold = wheel
+      ? 'wheel'
+      : work.definition.entry.orders.filter((o) => o.option).length > 1
+        ? 'combo'
+        : 'cycle';
+    const detail = `${contracts} ${words} sold in this ${sold} ${contracts.eq(1) ? 'was' : 'were'} assigned, so ${shares} ${underlying.symbol} shares were ${call ? (wheel ? 'called away' : 'sold') : 'bought'} at ${option.strike}`;
     const closeReason = safetyCloseReason({ kind: 'assigned', detail });
     const base = idempotencyKey({
       runtimeId: work.id,
@@ -216,9 +222,15 @@ export async function settleAssignedOptions(tx: Transaction, ctx: Ctx): Promise<
       price: new Decimal(option.strike).toString(),
       label: `${call ? 'Sold' : 'Bought'} ${shares} ${underlying.symbol} on assignment`,
     });
+    // A Wheel's one cycle sees many assignments over its life: each is kept on its own (N406).
     state.assigned = {
       ...state.assigned,
-      [c.id]: { symbol: ref.symbol, quantity: contracts.toString(), at, detail },
+      [wheel ? `${c.id}|${ref.symbol}` : c.id]: {
+        symbol: ref.symbol,
+        quantity: contracts.toString(),
+        at,
+        detail,
+      },
     };
     await recordAudit(tx, {
       userId: work.userId,
@@ -250,10 +262,17 @@ export async function confirmAssignments(tx: Transaction, ctx: Ctx): Promise<voi
   const state = optionsState(work);
   const today = nyDate(now);
   const open = new Set(work.cycles.map((c) => c.id));
-  for (const [cycleId, a] of Object.entries(state.assigned ?? {})) {
+  for (const [key, a] of Object.entries(state.assigned ?? {})) {
+    // A Wheel's are kept by cycle and contract (N406); every other run's by cycle.
+    const cycleId = key.split('|')[0] ?? key;
     if (a.confirmedAt || a.unconfirmed) {
-      if (!open.has(cycleId)) {
-        const { [cycleId]: _gone, ...rest } = state.assigned ?? {};
+      // A Wheel's cycle stays open, so its confirmed ones are forgotten a week on.
+      const stale =
+        key.includes('|') &&
+        a.confirmedAt !== undefined &&
+        now.getTime() - Date.parse(a.confirmedAt) > 7 * 86_400_000;
+      if (!open.has(cycleId) || stale) {
+        const { [key]: _gone, ...rest } = state.assigned ?? {};
         void _gone;
         state.assigned = rest;
       }
@@ -271,7 +290,7 @@ export async function confirmAssignments(tx: Transaction, ctx: Ctx): Promise<voi
     }
     state.assigned = {
       ...state.assigned,
-      [cycleId]: found
+      [key]: found
         ? { ...a, confirmedAt: now.toISOString() }
         : {
             ...a,

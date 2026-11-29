@@ -19,6 +19,7 @@ import { extendedHoursEligible } from './extended-hours';
 import { groupDefinition } from './groups';
 import { checkTiming } from './timing';
 import { checkOptionLegs, hasOptionLegs, hasOptionRules } from './validate-options';
+import { checkWheel, wheelSkips } from './wheel';
 import { finestBarMinutes, isCalendarSchedule, rulesReadIntraday } from './schedule';
 import {
   collectInstrumentUses,
@@ -208,6 +209,16 @@ export function validateStrategy(
   checkExpectedMoveExits(def, add);
   checkTrailingStops(def, add);
   checkBacktest(ctx, add);
+
+  // A Wheel (N403, ADR 0126): the rules-form checks that don't apply are set
+  // aside (its call is covered by the run's book, never by an Entry share leg),
+  // and its own are added.
+  if (def.wheel) {
+    const kept = issues.filter((i) => !wheelSkips(i));
+    issues.length = 0;
+    issues.push(...kept);
+    checkWheel(def, add);
+  }
 
   return {
     errors: issues.filter((i) => i.severity === 'error'),

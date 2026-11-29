@@ -745,6 +745,8 @@ export interface OptionUnderlyingOption {
   kind: 'tradable' | 'indicator_only';
   /** The as-of date of its latest end-of-day signal, or null before the first one. */
   latestAsOf: string | null;
+  /** The underlying's close on that day (the signal's own input), or null: a Wheel's strike estimate (G7). */
+  latestClose?: string | null;
 }
 
 /** The recorded universe as picker options, by symbol. */
@@ -760,6 +762,9 @@ export async function optionUnderlyingOptions(db: Db): Promise<OptionUnderlyingO
       latestAsOf: sql<
         string | null
       >`(select max(s.as_of_date)::text from option_daily_signal s where s.underlying_id = ${optionUniverse.underlyingId})`,
+      latestClose: sql<
+        string | null
+      >`(select s.underlying_close::text from option_daily_signal s where s.underlying_id = ${optionUniverse.underlyingId} order by s.as_of_date desc limit 1)`,
     })
     .from(optionUniverse)
     .innerJoin(instruments, eq(instruments.id, optionUniverse.underlyingId))

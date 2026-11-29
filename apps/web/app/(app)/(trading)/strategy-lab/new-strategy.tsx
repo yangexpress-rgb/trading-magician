@@ -1,7 +1,7 @@
 'use client';
 
 import { ApiError } from '@tm/contracts';
-import { createMachineDefinition } from '@tm/domain';
+import { createMachineDefinition, newWheelDefinition } from '@tm/domain';
 import { Alert, Button, Dialog, SelectField, TextField } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -17,7 +17,14 @@ export interface CopySource {
   archived: boolean;
 }
 
-type StartFrom = 'blank' | 'machine' | 'copy';
+/** What a new Wheel can start on (ADR 0126): recorded options underlyings and accounts. */
+export interface WheelChoices {
+  underlyings: { id: string; symbol: string; latestClose: string | null }[];
+  accounts: { id: string; nickname: string }[];
+  preferredAccountId: string | null;
+}
+
+type StartFrom = 'blank' | 'machine' | 'wheel' | 'copy';
 
 const copyName = (source: CopySource) => `Copy of ${source.name}`.slice(0, 120);
 
@@ -31,9 +38,12 @@ const copyName = (source: CopySource) => `Copy of ${source.name}`.slice(0, 120);
 export function NewStrategyButton({
   sources = [],
   initialCopyFrom,
+  wheel,
 }: {
   sources?: readonly CopySource[];
   initialCopyFrom?: string | undefined;
+  /** Set when this server trades options and a Wheel has something to start on. */
+  wheel?: WheelChoices | undefined;
 }) {
   const router = useRouter();
   const preset = sources.find((s) => s.id === initialCopyFrom);
@@ -44,6 +54,12 @@ export function NewStrategyButton({
   const [description, setDescription] = useState(preset?.description ?? '');
   // Once the person types a name or description, picking another source keeps it.
   const [touched, setTouched] = useState({ name: false, description: false });
+  const [underlyingId, setUnderlyingId] = useState(wheel?.underlyings[0]?.id ?? '');
+  const [accountId, setAccountId] = useState(
+    wheel?.accounts.find((a) => a.id === wheel.preferredAccountId)?.id ??
+      wheel?.accounts[0]?.id ??
+      '',
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -76,7 +92,20 @@ export function NewStrategyButton({
                 description,
                 definition: createMachineDefinition(),
               })
-            : await apiClient.strategies.create({ name, description });
+            : startFrom === 'wheel'
+              ? await apiClient.strategies.create({
+                  name,
+                  description,
+                  definition: newWheelDefinition({
+                    underlyingId,
+                    accountId,
+                    // The suggested limits need a strike estimate: the latest close (G7).
+                    price:
+                      wheel?.underlyings.find((u) => u.id === underlyingId)?.latestClose ??
+                      undefined,
+                  }),
+                })
+              : await apiClient.strategies.create({ name, description });
       router.push(`/strategy-lab/${strategy.id}`);
     } catch (e) {
       setError(
@@ -100,9 +129,11 @@ export function NewStrategyButton({
         description={
           copying
             ? 'The copy starts as a new draft. You can change everything before you test or run it.'
-            : startFrom === 'machine'
-              ? 'A state machine holds one set of holdings per state, and rows that decide the state at each daily close. It starts with two states and a row going to Cash.'
-              : 'It starts as a draft with the default paper risk limits. You can change everything later.'
+            : startFrom === 'wheel'
+              ? 'A Wheel sells cash-secured puts on one underlying, takes assignment, sells covered calls against the shares and starts again once they are called away. It decides once a trading day.'
+              : startFrom === 'machine'
+                ? 'A state machine holds one set of holdings per state, and rows that decide the state at each daily close. It starts with two states and a row going to Cash.'
+                : 'It starts as a draft with the default paper risk limits. You can change everything later.'
         }
       >
         <form action={create} className="space-y-4">
@@ -114,6 +145,7 @@ export function NewStrategyButton({
                 [
                   ['blank', 'A blank strategy'],
                   ['machine', 'A blank state machine'],
+                  ...(wheel ? [['wheel', 'A Wheel (options)'] as const] : []),
                   ...(sources.length > 0
                     ? [['copy', 'A copy of an existing strategy'] as const]
                     : []),
@@ -156,6 +188,35 @@ export function NewStrategyButton({
                 </option>
               ))}
             </SelectField>
+          )}
+          {startFrom === 'wheel' && wheel && (
+            <>
+              <SelectField
+                label="Underlying"
+                name="new-strategy-wheel-underlying"
+                value={underlyingId}
+                onChange={(e) => setUnderlyingId(e.target.value)}
+                hint="Underlyings in the options recording. You can change the put, the call and the units on the strategy page."
+              >
+                {wheel.underlyings.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.symbol}
+                  </option>
+                ))}
+              </SelectField>
+              <SelectField
+                label="Account"
+                name="new-strategy-wheel-account"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+              >
+                {wheel.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.nickname}
+                  </option>
+                ))}
+              </SelectField>
+            </>
           )}
           <TextField
             label="Name"

@@ -30,7 +30,7 @@ import {
   optionsStartProblem,
   optionsTradingEnabled,
 } from '@tm/domain';
-import { optionsAccountView, optionsUses } from './options-trading';
+import { optionsAccountView, optionsUses, wheelAccountProblem } from './options-trading';
 import { runHoldings, type RunHoldings } from './run-positions';
 import {
   and,
@@ -1345,6 +1345,16 @@ export async function startStrategy(
   if (optionsProblem) {
     throw new StrategyError('transition_blocked', optionsProblem.message, {
       reason: optionsProblem.reason,
+      details: [],
+    });
+  }
+  // O276: a Wheel is the only run on its account trading its stock (ADR 0126).
+  const wheelProblem = machine
+    ? undefined
+    : await wheelAccountProblem(tx, { strategyId: id, accountId: account.id, definition: stored });
+  if (wheelProblem) {
+    throw new StrategyError('transition_blocked', wheelProblem, {
+      reason: 'wheel_shared_stock',
       details: [],
     });
   }

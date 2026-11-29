@@ -148,14 +148,17 @@ export function checkOptionLegs(
           ['accountId'],
         );
       const level = account?.capabilities.optionsLevel;
+      // A Wheel sells cash-secured puts and covered calls only (N403).
       const needsFor = (x: PlannedOrder) =>
-        comboLegIds.has(x.id)
-          ? LEVEL_NEEDED.combo
-          : covered.has(x.id)
-            ? LEVEL_NEEDED.covered
-            : x.side === 'sell_short'
-              ? LEVEL_NEEDED.combo
-              : LEVEL_NEEDED.long;
+        def.wheel
+          ? LEVEL_NEEDED.covered
+          : comboLegIds.has(x.id)
+            ? LEVEL_NEEDED.combo
+            : covered.has(x.id)
+              ? LEVEL_NEEDED.covered
+              : x.side === 'sell_short'
+                ? LEVEL_NEEDED.combo
+                : LEVEL_NEEDED.long;
       // An Exit leg closes what its Entry leg opened, and needs that leg's level.
       const opener =
         phase === 'exit'

@@ -877,6 +877,22 @@ export const REQUIRED_RISK_LIMITS = [
   'priceCollarPct',
 ] as const satisfies readonly (keyof RiskProfile)[];
 
+/**
+ * The Wheel (Wheel brief v0.5, N402, ADR 0126): one underlying, sold as cash-
+ * secured puts while the run holds cash and as covered calls once a put is
+ * assigned, all on one run with one book. The put spec and the call spec are
+ * the Entry's two options legs (the put "When you hold cash", the call "When
+ * you hold shares"); how many of each to sell is the planner's, from the run's
+ * book, never the legs' quantities. Absent on every other strategy.
+ */
+export const wheelSchema = z.object({
+  /** U: the wheel's lot count, 1 unit = 1 put ↔ 100 shares ↔ 1 call; fixed once started. */
+  units: z.number().int().min(1, 'Wheel at least 1 unit').max(100),
+  /** §9.1 (decided ON): a call's strike is never below the held shares' average cost. */
+  costFloor: z.boolean(),
+});
+export type WheelSettings = z.infer<typeof wheelSchema>;
+
 export const strategyDefinitionSchema = z.object({
   schemaVersion: z.literal(STRATEGY_SCHEMA_VERSION),
   /** What to trade (ADR 0073). */
@@ -887,6 +903,8 @@ export const strategyDefinitionSchema = z.object({
   risk: riskProfileSchema,
   /** More entry groups after the strategy's own Entry and Exit (v1.2 item 8). */
   groups: z.array(entryGroupSchema).max(3).optional(),
+  /** A Wheel strategy (N402, ADR 0126); absent on every other strategy. */
+  wheel: wheelSchema.optional(),
 });
 export type StrategyDefinition = z.infer<typeof strategyDefinitionSchema>;
 export type PhaseName = 'entry' | 'exit';

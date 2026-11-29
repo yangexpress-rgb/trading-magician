@@ -163,11 +163,15 @@ export function checkPreTradeRisk(input: RiskCheckInput): RiskCheckResult {
     )
       return done();
     const after = input.grossExposure.plus(notional);
+    // An order that adds no exposure (a covered call on shares already held,
+    // N406) can't take the strategy or account past a limit it is already at.
+    // Options orders only: a stock order keeps its old check byte for byte (A1).
+    const adds = input.combo === undefined || notional.gt(0);
     if (
       risk.maxStrategyExposure &&
       !check(
         'risk_exposure',
-        after.lte(risk.maxStrategyExposure),
+        !adds || after.lte(risk.maxStrategyExposure),
         risk.maxStrategyExposure,
         after.toFixed(2),
       )
@@ -200,7 +204,7 @@ export function checkPreTradeRisk(input: RiskCheckInput): RiskCheckResult {
         pilot &&
         !check(
           'risk_pilot_exposure',
-          accountAfter.lte(pilot.maxExposure),
+          !adds || accountAfter.lte(pilot.maxExposure),
           pilot.maxExposure,
           accountAfter.toFixed(2),
         )

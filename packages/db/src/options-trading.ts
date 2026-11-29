@@ -3,6 +3,7 @@ import {
   coveredStructures,
   hasCombo,
   isOptionLeg,
+  parseAnyDefinition,
   type ContractListEntry,
   parseOptionsLevel,
   type OptionsAccountView,
@@ -17,7 +18,9 @@ import {
   optionContractLists,
   optionDividends,
   orderEvents,
+  strategies,
   strategyRuntimes,
+  strategyVersions,
   tradingAccounts,
 } from './schema';
 
@@ -59,6 +62,8 @@ export async function ensureOptionInstrument(
 export function optionsUses(def: StrategyDefinition): OptionsUse[] {
   const legs = [...def.entry.orders, ...def.exit.orders].filter(isOptionLeg);
   if (legs.length === 0) return [];
+  // A Wheel sells cash-secured puts and covered calls only (N403, ADR 0126).
+  if (def.wheel) return ['covered'];
   const uses = new Set<OptionsUse>();
   // Buying to open is a long option (level 2); an Entry with no options leg reads as one too.
   if (
@@ -234,4 +239,54 @@ export async function recordReprice(
     toState: row.state,
     payload: { kind: 'option_reprice', ...change },
   });
+}
+
+/**
+ * O276 (Wheel brief v0.5 G5, ADR 0126): a Wheel infers its assignments from
+ * the shares the broker holds that its book doesn't, so no other active run on
+ * the same account may trade its underlying, and a Wheel can't start on an
+ * underlying another active run there trades. Returns the refusal in words, or
+ * undefined.
+ */
+export async function wheelAccountProblem(
+  tx: Transaction,
+  input: { strategyId: string; accountId: string; definition: StrategyDefinition },
+): Promise<string | undefined> {
+  const symbolsOf = (def: StrategyDefinition) =>
+    new Set(
+      [def.entry, def.exit, ...(def.groups ?? []).flatMap((g) => [g.entry, g.exit])].flatMap((p) =>
+        p.orders.map((o) => o.instrumentId),
+      ),
+    );
+  const mine = symbolsOf(input.definition);
+  const others = await tx
+    .select({ definition: strategyVersions.definition, name: strategies.name })
+    .from(strategyRuntimes)
+    .innerJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
+    .innerJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+    .where(
+      and(
+        eq(strategyRuntimes.accountId, input.accountId),
+        ne(strategyRuntimes.status, 'stopped'),
+        ne(strategyRuntimes.strategyId, input.strategyId),
+      ),
+    );
+  for (const o of others) {
+    let def: StrategyDefinition;
+    try {
+      const parsed = parseAnyDefinition(o.definition);
+      if (parsed.form !== 'rules') continue;
+      def = parsed.definition;
+    } catch {
+      continue;
+    }
+    const theirs = symbolsOf(def);
+    const shared = [...mine].some((id) => theirs.has(id));
+    if (!shared) continue;
+    if (input.definition.wheel)
+      return `"${o.name}" already trades this stock on this account, and a Wheel must be the only run there that does: stop it or choose another account`;
+    if (def.wheel)
+      return `The Wheel "${o.name}" trades this stock on this account, and must be the only run there that does: stop it or choose another account`;
+  }
+  return undefined;
 }

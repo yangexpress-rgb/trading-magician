@@ -1,8 +1,9 @@
 # ADR 0126: The Wheel strategy, run positions and strategy types
 
-- **Status:** accepted (W1 built; W2 and W3 to follow)
+- **Status:** accepted (W1 and W2 built; W3 to follow)
 - **Date:** 2026-11-29
-- **Design refs:** N409 to N413 (W1), N402 to N408 reserved for W2 and W3; O270 to O279;
+- **Design refs:** N409 to N413 (W1), N402 to N406 (W2), N407 and N408 reserved for W3;
+  O270 to O280;
   migration 0124 (W1), migration 0125 reserved for W3. Yong's brief "The Wheel as One
   Automated Strategy" v0.5, reviewed 2026-11-29; review accepted by Yong the same day
   ("Adopt the proposed defaults O270–O279 … Proceed with W1 (positions + strategy types) as
@@ -50,7 +51,32 @@ running strategy holds.
   also narrows Strategies on paper. Back test lists are not filtered yet (they live on the
   strategy page, which already has one type).
 
-## Decision (W2 and W3, adopted, not built)
+## Decision (W2, built)
+
+- **The Wheel definition (N402).** `definition.wheel` = {units, costFloor}; the Entry holds
+  two sold option legs on one underlying and account, the put (Block 1) and the call
+  (Block 2); no conditions, no exit legs, no entry groups. `checkWheel` in
+  `packages/domain/src/strategy/wheel.ts` checks that shape and skips the combo and
+  covered-size rules a single sold leg would otherwise fail (`WHEEL_SKIPPED_CODES`). New
+  Wheels get the G7 limits from the latest recorded close.
+- **The planner (N403, N404).** `planWheel` reads the run's book: calls for uncovered
+  lots, puts only with no shares, as many as cash available (O272) covers, up to U. The
+  cost floor raises the call's strike in the resolver (`strikeFloor`). F1 to F5 and F9
+  are domain fixtures, F6 to F8 worker ones; A4 is a property over random books.
+- **The worker (N405, N406).** `apps/worker/src/wheel-runtime.ts` runs from `planPass`
+  after the equity limits: once a trading day, it rolls only when set, then sells calls,
+  then puts, and records `runtime.wheel_decision`. It waits while an assignment is
+  unconfirmed (W3 adds the next-session pause, O275). Expired Wheel shorts settle at 0;
+  assignment and called-away settle into the run's own cycle. A covered call that adds no
+  exposure passes an exposure limit the shares already exceed (options orders only, so
+  stock orders keep A1's byte-identical check). Start refuses a second share-holding run
+  on the same underlying and account (O276).
+- **The Lab.** "A Wheel (options)" in New strategy (only while the server trades options);
+  the Wheel form (`apps/web/components/strategy/wheel-editor.tsx`) replaces Entry and Exit;
+  the Start dialog shows the capital warning.
+- **U is per version (O280, proposed).**
+
+## Decision (W3, adopted, not built)
 
 - **One long-lived cycle per Wheel run;** each put or call sold is a wheel sale record
   (`wheel_sale`, migration 0125) with status and confirmation state.

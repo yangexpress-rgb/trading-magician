@@ -203,6 +203,7 @@ import { quoteTrail, type RoutedQuotes } from './routed-quotes';
 import { NO_COMPANY_FEED, type FundamentalsLoader } from './fundamentals';
 import { equityLimits } from './equity-limits';
 import { planMachinePass } from './machine-runtime';
+import { planWheelPass } from './wheel-runtime';
 import {
   effectivePriceAgeSec,
   feedIncidentSummary,
@@ -1098,6 +1099,10 @@ async function submitReady(
     // A combo's legs go again together, as one order (ADR 0123 Phase O2).
     if (o.intent.orderGroupId) continue;
     const i = o.intent;
+    // F6 (Wheel brief v0.5, N406): shares covering a short call are never sold
+    // while the call is held, by any path. A close the person asked for after
+    // Stop waits here until the call's buy-back has filled, then goes.
+    if (i.direction === 'sell' && earmarked(ctx.work, i.instrumentId, i.quantity)) continue;
     if (i.source === 'strategy' && risk.priceCollarPct && holdsForOpenCollar(i, risk)) {
       // Held for the open (see placeLeg); released only within the collar.
       if (!open) continue;
@@ -1126,6 +1131,29 @@ async function submitReady(
     }
     await submit(tx, ctx, i.id, requestFor(o));
   }
+}
+
+/**
+ * Whether selling `quantity` of a stock would leave fewer shares than the
+ * run's short calls on it need (F6, N406): those shares are earmarked until
+ * the calls close, expire or are assigned. Never true for a run with no short
+ * call, so no stock or ETF run is held back.
+ */
+export function earmarked(
+  work: Pick<RuntimeWork, 'book' | 'instruments'>,
+  instrumentId: string,
+  quantity: Decimal.Value,
+): boolean {
+  if (work.instruments.get(instrumentId)?.option) return false;
+  let needed = ZERO;
+  for (const [id, q] of work.book.positions) {
+    const ref = work.instruments.get(id);
+    if (q.lt(0) && ref?.option?.right === 'call' && ref.option.underlyingId === instrumentId)
+      needed = needed.plus(q.abs().times(ref.multiplier ?? '100'));
+  }
+  if (needed.isZero()) return false;
+  const held = work.book.positions.get(instrumentId) ?? ZERO;
+  return held.minus(quantity).lt(needed);
 }
 
 /**
@@ -1308,6 +1336,63 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       resourceId: work.id,
       dedupeKey: `${dailyLossHit ? 'daily_loss' : 'drawdown'}:${work.id}:${today}`,
     });
+  }
+
+  // The account's own exposure limit (ADR 0107): what every run on the account
+  // holds and has working, read once when an Entry is about to be checked.
+  let accountGross: Decimal | undefined;
+  // A live account in pilot mode is held to its pilot caps too (ADR 0109).
+  const accountExposure = async () => {
+    if (!work.accountMaxExposure && !work.accountPilot) return undefined;
+    if (accountGross === undefined) {
+      const book = await accountExposureBook(tx, work.accountId);
+      accountGross = book.pendingEntry;
+      for (const [id, p] of book.positions) {
+        const px = (await markOf(id)) ?? p.lastPrice;
+        accountGross = accountGross.plus(p.quantity.abs().times(effectivePrice(px, p.multiplier)));
+      }
+      // O244: each run's contracts count what they can still lose (a combo its
+      // max loss), as at the strategy limit; runs are never paired together.
+      const held: (HeldContract & { runtimeId: string })[] = [];
+      for (const o of book.options)
+        held.push({
+          runtimeId: o.runtimeId,
+          underlyingId: o.underlyingId,
+          right: o.right,
+          strike: o.strike,
+          quantity: o.quantity,
+          mark: (await markOf(o.instrumentId)) ?? o.lastPrice,
+          multiplier: o.multiplier,
+        });
+      if (held.length > 0) accountGross = accountGross.plus(accountOptionsExposure(held));
+    }
+    return {
+      maxExposure: work.accountMaxExposure ?? undefined,
+      grossExposure: accountGross,
+      pilot: work.accountPilot ?? undefined,
+    };
+  };
+
+  // A Wheel plans its own sales from the run's book (N404, ADR 0126); none of
+  // the rules form's Entry, Exit, expiry close, dividend watch or trailing stop
+  // runs for it.
+  if (def.wheel) {
+    await planWheelPass({
+      tx,
+      work,
+      state,
+      octx,
+      quoteFor,
+      now,
+      logger: ctx.logger,
+      limits,
+      halted,
+      account: accountExposure,
+      pendingGross: pendingEntryGross(work.working, multipliersOf(work)),
+    });
+    if (octx) state.options = work.state.options;
+    await saveRuntimeState(tx, work.id, state, now);
+    return;
   }
 
   // 3. Conditions on the newest completed bars (§6.5).
@@ -1724,41 +1809,6 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   // 0096): a pass that places twenty entries, or entries that wait for the
   // open, must not each be checked against positions alone.
   let pendingGross = pendingEntryGross(work.working, multipliersOf(work));
-
-  // The account's own exposure limit (ADR 0107): what every run on the account
-  // holds and has working, read once when an Entry is about to be checked.
-  let accountGross: Decimal | undefined;
-  // A live account in pilot mode is held to its pilot caps too (ADR 0109).
-  const accountExposure = async () => {
-    if (!work.accountMaxExposure && !work.accountPilot) return undefined;
-    if (accountGross === undefined) {
-      const book = await accountExposureBook(tx, work.accountId);
-      accountGross = book.pendingEntry;
-      for (const [id, p] of book.positions) {
-        const px = (await markOf(id)) ?? p.lastPrice;
-        accountGross = accountGross.plus(p.quantity.abs().times(effectivePrice(px, p.multiplier)));
-      }
-      // O244: each run's contracts count what they can still lose (a combo its
-      // max loss), as at the strategy limit; runs are never paired together.
-      const held: (HeldContract & { runtimeId: string })[] = [];
-      for (const o of book.options)
-        held.push({
-          runtimeId: o.runtimeId,
-          underlyingId: o.underlyingId,
-          right: o.right,
-          strike: o.strike,
-          quantity: o.quantity,
-          mark: (await markOf(o.instrumentId)) ?? o.lastPrice,
-          multiplier: o.multiplier,
-        });
-      if (held.length > 0) accountGross = accountGross.plus(accountOptionsExposure(held));
-    }
-    return {
-      maxExposure: work.accountMaxExposure ?? undefined,
-      grossExposure: accountGross,
-      pilot: work.accountPilot ?? undefined,
-    };
-  };
 
   // 4. Plan and act on each active cycle.
   const working = () => work.working.length;
