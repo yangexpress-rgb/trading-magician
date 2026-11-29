@@ -68,7 +68,7 @@ export function wheelLegs(def: StrategyDefinition): {
 /** The one underlying a Wheel trades. */
 export const wheelUnderlying = (def: StrategyDefinition): string | undefined => {
   const { put, call } = wheelLegs(def);
-  return (put ?? call)?.instrumentId;
+  return (put ?? call ?? def.entry.orders[0])?.instrumentId;
 };
 
 /**

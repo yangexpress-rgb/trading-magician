@@ -207,4 +207,5 @@ export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; t
   storage_alert: { label: 'Storage nearly full', tone: 'warn' },
   option_assigned: { label: 'Put assigned', tone: 'info' },
   option_called_away: { label: 'Called away', tone: 'info' },
+  process_moved: { label: 'Process moved', tone: 'info' },
 };

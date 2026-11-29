@@ -62,6 +62,10 @@ async function wheelFills(tx: Transaction, runtimeId: string) {
       strike: instruments.strike,
       expiry: instruments.expiry,
       optionRight: instruments.optionRight,
+      phase: orderIntents.phase,
+      plannedOrderId: orderIntents.plannedOrderId,
+      attempt: orderIntents.attempt,
+      closeReason: orderIntents.closeReason,
     })
     .from(fills)
     .innerJoin(orderIntents, eq(orderIntents.id, fills.intentId))
@@ -84,6 +88,10 @@ async function wheelFills(tx: Transaction, runtimeId: string) {
       kind: r.kind as WheelFill['kind'],
       at: r.filledAt.toISOString(),
       multiplier: r.multiplier,
+      phase: r.phase,
+      plannedOrderId: r.plannedOrderId,
+      attempt: r.attempt,
+      closeReason: r.closeReason,
       option:
         r.optionRight && r.strike && r.expiry && r.underlyingId
           ? {
@@ -134,6 +142,8 @@ export async function syncWheelSales(
     const status: WheelSaleStatus = confirmation === 'superseded' ? 'superseded' : r.status;
     const values = {
       instrumentId: r.instrumentId,
+      blockId: r.blockId,
+      side: r.side,
       optionRight: r.right,
       strike: r.strike,
       expiry: r.expiry,
@@ -195,6 +205,10 @@ const money = (v: string) => {
 
 export interface WheelSaleView {
   id: string;
+  /** `long` for a contract a process bought (N421). */
+  side: 'short' | 'long';
+  /** The process block that opened it; null on rows from before P2. */
+  blockId: string | null;
   right: 'put' | 'call';
   words: string;
   strike: string;
@@ -238,6 +252,8 @@ export async function listWheelSales(
     .select({
       id: wheelSales.id,
       runtimeId: wheelSales.runtimeId,
+      side: wheelSales.side,
+      blockId: wheelSales.blockId,
       right: wheelSales.optionRight,
       strike: wheelSales.strike,
       expiry: wheelSales.expiry,
@@ -270,6 +286,8 @@ export async function listWheelSales(
     if (own.length === 0 && !last) continue;
     const sales = own.map((r): WheelSaleView => ({
       id: r.id,
+      side: r.side as 'short' | 'long',
+      blockId: r.blockId,
       right: r.right as 'put' | 'call',
       words: contractInWords({
         underlying: r.underlying,

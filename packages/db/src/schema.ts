@@ -1535,10 +1535,11 @@ export const strategyTransitions = pgTable(
       foreignColumns: [strategyCycles.id, strategyCycles.userId],
     }).onDelete('cascade'),
     check('strategy_transition_seq_positive', sql`${t.seq} > 0`),
-    check('strategy_transition_kind', sql`${t.kind} in ('start', 'switch')`),
+    // `process`: a unit of an options process moved between blocks (ADR 0127, N422).
+    check('strategy_transition_kind', sql`${t.kind} in ('start', 'switch', 'process')`),
     check(
       'strategy_transition_outcome',
-      sql`${t.outcome} in ('switched_no_orders', 'rebalancing', 'done', 'incomplete', 'stuck', 'superseded')`,
+      sql`${t.outcome} in ('switched_no_orders', 'rebalancing', 'done', 'incomplete', 'stuck', 'superseded', 'expired', 'assigned', 'closed_early')`,
     ),
   ],
 );
@@ -1556,8 +1557,12 @@ export const wheelSales = pgTable(
     userId: uuid('user_id').notNull(),
     runtimeId: uuid('runtime_id').notNull(),
     cycleId: uuid('cycle_id').notNull(),
-    /** The sell-to-open order; one sale per order. */
+    /** The sell-to-open order (or a process's buy to open); one sale per order. */
     openIntentId: uuid('open_intent_id').notNull(),
+    /** The process block that opened it (ADR 0127, P2); null on older rows. */
+    blockId: text('block_id'),
+    /** `long` for a contract a process bought to open (N421). */
+    side: text('side').notNull().default('short'),
     /** The contract sold. */
     instrumentId: uuid('instrument_id').notNull(),
     optionRight: text('option_right').notNull(),
@@ -1592,9 +1597,10 @@ export const wheelSales = pgTable(
       foreignColumns: [strategyCycles.id, strategyCycles.userId],
     }).onDelete('cascade'),
     check('wheel_sale_right', sql`${t.optionRight} in ('put', 'call')`),
+    check('wheel_sale_side', sql`${t.side} in ('short', 'long')`),
     check(
       'wheel_sale_status',
-      sql`${t.status} in ('open', 'expired', 'assigned', 'called_away', 'bought_back', 'superseded')`,
+      sql`${t.status} in ('open', 'expired', 'assigned', 'called_away', 'bought_back', 'sold', 'superseded')`,
     ),
     check(
       'wheel_sale_confirmation',
@@ -2175,6 +2181,8 @@ export const NOTIFICATION_KINDS = [
   // A Wheel's put assigned or call called away, once per sale (N407, ADR 0126).
   'option_assigned',
   'option_called_away',
+  // An options process moved a unit to another block, or ended (N422, ADR 0127).
+  'process_moved',
 ] as const;
 
 /** In-app notifications (§16.3). Email and push come with Phase 4 preferences. */
@@ -2205,7 +2213,7 @@ export const notifications = pgTable(
       .where(sql`${t.readAt} is null`),
     check(
       'notification_kind',
-      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away')`,
+      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
     check('notification_body_length', sql`char_length(${t.body}) <= 1000`),

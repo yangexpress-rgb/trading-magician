@@ -313,7 +313,10 @@ async function machineRunsOf(
   const out: MachineRunView[] = [];
   for (const r of strategy.runs) {
     const m = await machineRunState(tx, r.runtimeId);
-    const transitions = await listTransitions(tx, r.runtimeId);
+    // A state machine's own transitions (an options process writes kind `process`).
+    const transitions = (await listTransitions(tx, r.runtimeId)).flatMap((t) =>
+      t.kind === 'process' ? [] : [{ ...t, kind: t.kind }],
+    );
     const last = m?.switches.at(-1);
     const since = m?.confirmedAt ? (last?.on ?? m.start.on) : (m?.proposal?.since ?? null);
     const stays = await machineStays(tx, r.runtimeId, nyDate(new Date()));

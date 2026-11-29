@@ -97,8 +97,8 @@ export function targetWords(def: StrategyDefinition, target: ProcessTarget | und
  * Whether a process has the Wheel's shape (the P1 Start guard): Block 1 sells
  * a put, Block 2 sells a call, Assigned moves between them and the other
  * outcomes repeat, and the only exit is a roll. Its values (units, strikes,
- * expiries, cost floor, roll days) are free. Until the process runtime lands
- * (P2) only this shape runs, on the Wheel's planner.
+ * expiries, cost floor, roll days) are free. The run view calls such a
+ * process a Wheel (§8.5); P1's Start guard on it ended with the runtime (P2).
  */
 export function isWheelShaped(def: StrategyDefinition): boolean {
   const blocks = processBlocks(def);
@@ -335,16 +335,6 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
       'entry',
       'orders',
     ]);
-
-  // P1's Start guard (Yong 2026-11-29): until the process runtime lands, only
-  // the Wheel's shape runs, on the Wheel's planner.
-  if (blocks.length > 0 && !isWheelShaped(def))
-    add(
-      'error',
-      'process_not_runnable_yet',
-      'Only a process in the Wheel’s shape can start for now (Block 1 sells puts, Block 2 calls, rolls as the only exit): other processes can be saved and start once the process runtime lands',
-      ['process'],
-    );
 
   // C2: End with shares still held.
   const reach = processReach(def);

@@ -50,7 +50,7 @@ describe('the process editor (N419)', () => {
     expect(t).not.toContain('Trading days before expiry');
   });
 
-  it('a changed process is titled as one, and says on its card what can’t happen yet', () => {
+  it('a changed process is titled as one and can start (P2: the Start guard is gone)', () => {
     const def = wheel();
     const process = def.process ?? { units: 1, blocks: [] };
     const ended: StrategyDefinition = {
@@ -65,7 +65,7 @@ describe('the process editor (N419)', () => {
     const html = render(ended);
     const t = text(html);
     expect(t).toContain('Options process');
-    expect(t).toContain('Only a process in the Wheel’s shape can start for now');
+    expect(t).not.toContain('can start for now');
     expect(html).toContain('<option value="end" selected="">End the process</option>');
   });
 });

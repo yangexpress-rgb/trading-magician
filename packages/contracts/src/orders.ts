@@ -370,6 +370,7 @@ export const NOTIFICATION_KINDS = [
   'storage_alert',
   'option_assigned',
   'option_called_away',
+  'process_moved',
 ] as const;
 export type NotificationKindDto = (typeof NOTIFICATION_KINDS)[number];
 

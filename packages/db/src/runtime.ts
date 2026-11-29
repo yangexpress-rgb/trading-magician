@@ -19,6 +19,7 @@ import {
   type StrategyDefinition,
   type StrategyTrailState,
   liveTradingEnabled,
+  type ProcessTrack,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, asc, desc, eq, gt, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
@@ -122,6 +123,8 @@ export interface RuntimeState {
   machine?: MachineRunState | undefined;
   /** Wheel runs only (Wheel brief v0.5 §5, N404, ADR 0126). */
   wheel?: WheelRunState | undefined;
+  /** Options process runs (ADR 0127, P2; N420): each unit's track through the blocks. */
+  process?: ProcessRunState | undefined;
   /** The calendar period last evaluated on a non-daily schedule, e.g. "2026-03" (v1.2 item 4). */
   lastSchedulePeriod?: string | undefined;
   /** The period Check Exit last evaluated (ADR 0073), as `lastSchedulePeriod` is for Entry. */
@@ -211,9 +214,18 @@ export interface WheelRunState {
         facts: string;
         calls: number;
         puts: number;
+        /** Contracts a process's Buy blocks bought (N421). */
+        buys?: number | undefined;
         why: string[];
       }
     | undefined;
+}
+
+/** An options process run's units (ADR 0127, C1-A): one track each. */
+export interface ProcessRunState {
+  tracks: ProcessTrack[];
+  /** Set once every unit has reached End and the run stopped itself (C2). */
+  endedReason?: string | undefined;
 }
 
 /**

@@ -1,4 +1,6 @@
 import Decimal from 'decimal.js';
+import { SAFETY_CLOSE_LABELS } from '../execution/safety-close';
+import type { SaleCloseKind } from './process-run';
 
 /**
  * A Wheel's sales and where its money came from (Wheel brief v0.5, G1, N407,
@@ -15,10 +17,17 @@ import Decimal from 'decimal.js';
  *
  * The attribution splits the run's result by source: put premium, call
  * premium, buy-backs and the share leg.
+ *
+ * An options process (ADR 0127, P2; N421) also buys to open: each such buy is
+ * a long record of its block, closed by the sells after it, oldest first. A
+ * long that reaches expiry (the standard 15:00 close, or settled at 0) has
+ * expired; one sold before that, by a block exit or a flatten, was sold early.
+ * Every record keeps the block that opened it and the order's attempt, and the
+ * closes in order, so each unit's outcome can be read from it (§3, C3).
  */
 
 export type WheelSaleStatus =
-  'open' | 'expired' | 'assigned' | 'called_away' | 'bought_back' | 'superseded';
+  'open' | 'expired' | 'assigned' | 'called_away' | 'bought_back' | 'sold' | 'superseded';
 
 export interface WheelFill {
   intentId: string;
@@ -34,10 +43,25 @@ export interface WheelFill {
   multiplier: Decimal.Value;
   /** Set for a contract. */
   option?: { right: 'put' | 'call'; strike: string; expiry: string; underlyingId: string } | null;
+  /** The order's phase: `entry` for a block's own order. */
+  phase?: string | undefined;
+  /** The order's planned leg: a process block's id. */
+  plannedOrderId?: string | null | undefined;
+  attempt?: number | null | undefined;
+  /** Why a closing order was placed, e.g. "Rolled: …" (C3). */
+  closeReason?: string | null | undefined;
 }
 
 export interface WheelSaleRecord {
   openIntentId: string;
+  /** `long` for a contract a process bought to open. */
+  side: 'short' | 'long';
+  blockId: string | null;
+  attempt: number | null;
+  /** Per share, the average opening fill. */
+  openPrice: string;
+  /** What became of the contracts, in the order they closed (§3). */
+  closes: { kind: SaleCloseKind; contracts: string }[];
   instrumentId: string;
   right: 'put' | 'call';
   strike: string;
@@ -56,6 +80,7 @@ export interface WheelSaleRecord {
 
 interface Building {
   rec: WheelSaleRecord;
+  gross: Decimal;
   contracts: Decimal;
   open: Decimal;
   premium: Decimal;
@@ -66,6 +91,25 @@ interface Building {
 
 const ZERO = new Decimal(0);
 const cents = (d: Decimal) => d.toFixed(2);
+
+const startsWith = (reason: string | null | undefined, label: string) =>
+  (reason ?? '').startsWith(label);
+
+/** What a close of a sold contract was (§3, C3). */
+function shortClose(f: WheelFill): SaleCloseKind {
+  if (f.kind === 'assignment' || f.kind === 'exercise') return 'assigned';
+  if (f.kind === 'expiry') return 'expired';
+  if (startsWith(f.closeReason, SAFETY_CLOSE_LABELS.rolled)) return 'rolled';
+  return 'closedEarly';
+}
+
+/** What a close of a bought contract was: the standard expiry-day close counts as expired. */
+function longClose(f: WheelFill): SaleCloseKind {
+  if (f.kind !== 'trade') return 'expired';
+  if (startsWith(f.closeReason, SAFETY_CLOSE_LABELS.closed_before_expiry)) return 'expired';
+  if (startsWith(f.closeReason, SAFETY_CLOSE_LABELS.rolled)) return 'rolled';
+  return 'closedEarly';
+}
 
 export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecord[] {
   // At one instant contracts go first, so a call-away reads the shares' cost before they leave.
@@ -92,12 +136,20 @@ export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecor
       }
       continue;
     }
-    if (f.direction === 'sell' && f.side === 'sell_short') {
+    const opensLong = f.direction === 'buy' && f.side === 'buy' && f.phase === 'entry';
+    const opensShort = f.direction === 'sell' && f.side === 'sell_short';
+    if (opensLong || opensShort) {
+      const side = opensLong ? 'long' : 'short';
       let b = sales.get(f.intentId);
       if (!b) {
         b = {
           rec: {
             openIntentId: f.intentId,
+            side,
+            blockId: f.plannedOrderId ?? null,
+            attempt: f.attempt ?? null,
+            openPrice: '0',
+            closes: [],
             instrumentId: f.instrumentId,
             right: f.option.right,
             strike: f.option.strike,
@@ -112,6 +164,7 @@ export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecor
             shareBasis: null,
             sharePl: null,
           },
+          gross: ZERO,
           contracts: ZERO,
           open: ZERO,
           premium: ZERO,
@@ -120,23 +173,48 @@ export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecor
           multiplier: m,
         };
         sales.set(f.intentId, b);
-        byContract.set(f.instrumentId, [...(byContract.get(f.instrumentId) ?? []), b]);
+        const k = `${side}|${f.instrumentId}`;
+        byContract.set(k, [...(byContract.get(k) ?? []), b]);
       }
       b.contracts = b.contracts.plus(q);
       b.open = b.open.plus(q);
-      b.premium = b.premium.plus(q.times(p).times(m)).minus(fee);
+      b.gross = b.gross.plus(q.times(p));
+      // A purchase's premium is what it cost: negative.
+      b.premium = opensLong
+        ? b.premium.minus(q.times(p).times(m)).minus(fee)
+        : b.premium.plus(q.times(p).times(m)).minus(fee);
       continue;
     }
-    if (f.direction !== 'buy') continue;
+    if (f.direction === 'sell') {
+      // A closing sell of a bought contract: the oldest open purchase first.
+      let left = q;
+      let feeLeft = fee;
+      for (const b of byContract.get(`long|${f.instrumentId}`) ?? []) {
+        if (left.lte(0)) break;
+        if (b.open.lte(0)) continue;
+        const take = Decimal.min(left, b.open);
+        b.open = b.open.minus(take);
+        left = left.minus(take);
+        const kind = longClose(f);
+        b.rec.closes.push({ kind, contracts: take.toString() });
+        b.rec.status = kind === 'expired' ? 'expired' : 'sold';
+        // What the sale brought in, as a negative cost.
+        b.closeCost = b.closeCost.minus(take.times(p).times(m)).plus(feeLeft);
+        feeLeft = ZERO;
+        if (b.open.lte(0)) b.rec.closedAt = f.at;
+      }
+      continue;
+    }
     // A closing buy: the oldest open sale of the contract first.
     let left = q;
     let feeLeft = fee;
-    for (const b of byContract.get(f.instrumentId) ?? []) {
+    for (const b of byContract.get(`short|${f.instrumentId}`) ?? []) {
       if (left.lte(0)) break;
       if (b.open.lte(0)) continue;
       const take = Decimal.min(left, b.open);
       b.open = b.open.minus(take);
       left = left.minus(take);
+      b.rec.closes.push({ kind: shortClose(f), contracts: take.toString() });
       if (f.kind === 'assignment' || f.kind === 'exercise') {
         b.rec.status = f.option.right === 'call' ? 'called_away' : 'assigned';
         if (f.option.right === 'call') {
@@ -165,6 +243,7 @@ export function wheelSalesFromFills(input: readonly WheelFill[]): WheelSaleRecor
     closedAt: b.open.gt(0) ? null : b.rec.closedAt,
     contracts: b.contracts.toString(),
     open: b.open.toString(),
+    openPrice: b.contracts.gt(0) ? b.gross.div(b.contracts).toString() : '0',
     premium: cents(b.premium),
     closeCost: cents(b.closeCost),
     sharePl: b.sharePl ? cents(b.sharePl) : null,
@@ -178,7 +257,9 @@ export interface WheelAttribution {
   buyBacks: string;
   /** Realised on call-aways. */
   shareLeg: string;
-  /** Put premium + call premium − buy-backs + share leg. */
+  /** A process's bought contracts: what they brought in less what they cost (N421). */
+  longLegs: string;
+  /** Put premium + call premium − buy-backs + share leg + long legs. */
   total: string;
   sales: number;
   assigned: number;
@@ -188,13 +269,23 @@ export interface WheelAttribution {
 
 /** Where the run's realised result came from (N408). */
 export function wheelAttribution(
-  sales: readonly Pick<WheelSaleRecord, 'right' | 'premium' | 'closeCost' | 'sharePl' | 'status'>[],
+  sales: readonly (Pick<
+    WheelSaleRecord,
+    'right' | 'premium' | 'closeCost' | 'sharePl' | 'status'
+  > & {
+    side?: WheelSaleRecord['side'] | undefined;
+  })[],
 ): WheelAttribution {
   let put = ZERO;
   let call = ZERO;
   let buy = ZERO;
   let share = ZERO;
+  let long = ZERO;
   for (const s of sales) {
+    if (s.side === 'long') {
+      long = long.plus(s.premium).minus(s.closeCost);
+      continue;
+    }
     if (s.right === 'put') put = put.plus(s.premium);
     else call = call.plus(s.premium);
     buy = buy.plus(s.closeCost);
@@ -206,7 +297,8 @@ export function wheelAttribution(
     callPremium: cents(call),
     buyBacks: cents(buy),
     shareLeg: cents(share),
-    total: cents(put.plus(call).minus(buy).plus(share)),
+    longLegs: cents(long),
+    total: cents(put.plus(call).minus(buy).plus(share).plus(long)),
     sales: sales.length,
     assigned: count('assigned'),
     calledAway: count('called_away'),
