@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { ownStanding, type CrossBucket, type OwnStanding } from '../patterns/standings';
+import { ownStanding, type CrossPlace, type OwnStanding } from '../patterns/standings';
 import {
   computeMetric,
   dailyClose,
@@ -44,6 +44,18 @@ export const CONTEXT_INSTRUMENT_ID = '00000000-0000-0000-0000-000000000000';
  */
 
 export type SeriesExpr = MarketExpr | IndicatorExpr;
+
+/** A member's place in the day's cross-section, with the day's facts for the Why line (N441). */
+export interface CrossRead extends CrossPlace {
+  /** The member's value, as the miner stores it (float32). */
+  value: number;
+  /** Members with a known value that day. */
+  known: number;
+  /** The top quintile starts here (inclusive); null when ties leave it empty. */
+  topFrom: number | null;
+  /** The bottom quintile is every value below this; null when ties leave it empty. */
+  bottomBelow: number | null;
+}
 
 /** What the current cycle holds in one instrument, from its Entry fills. */
 export interface PositionSnapshot {
@@ -127,10 +139,10 @@ export interface SeriesResolver {
   /** The instrument "this instrument" stands for, set by `withContext`. */
   contextInstrumentId?: string;
   /**
-   * A metric's quintile across the group that day (N441, Phase 2): null for
-   * neither, undefined when it can't be worked out. Absent: unknown.
+   * A metric's place in the group's cross-section that day (N441): undefined
+   * when it can't be worked out (no value, a thin day, no pass). Absent: unknown.
    */
-  crossStanding?(expr: MetricExpr): CrossBucket | null | undefined;
+  crossStanding?(expr: MetricExpr): CrossRead | undefined;
 }
 
 /** The bar series a position expression is marked against: its interval's close. */
@@ -465,8 +477,10 @@ export function evaluateComparison(c: Comparison, r: SeriesResolver): Truth {
     case 'top_quintile':
     case 'bottom_quintile': {
       if (c.left.kind !== 'metric' || !r.crossStanding) return undefined;
-      const b = r.crossStanding(c.left);
-      return b === undefined ? undefined : b === (c.operator === 'top_quintile' ? 'top' : 'bottom');
+      const p = r.crossStanding(c.left);
+      return p === undefined
+        ? undefined
+        : p.bucket === (c.operator === 'top_quintile' ? 'top' : 'bottom');
     }
   }
   const left = evaluateExpr(c.left, r);

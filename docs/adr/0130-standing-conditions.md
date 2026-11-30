@@ -1,8 +1,8 @@
 # ADR 0130: Standing conditions follow the pattern miner
 
-- **Status:** accepted (Phase 1 built; Phase 2, quintiles across a group, to follow)
+- **Status:** accepted (Phase 1 built 2026-11-29; Phase 2, quintiles across a group, built 2026-11-30)
 - **Date:** 2026-11-29
-- **Design refs:** N437 to N440 (Phase 1), N441 reserved for Phase 2; O298 to O301; no
+- **Design refs:** N437 to N440 (Phase 1), N441 (Phase 2); O298 to O301; no
   migration. Yong's "Standing conditions in the strategy builder (pattern parity)" v0.1,
   reviewed 2026-11-29; Yong accepted all six review points and O298 to O301 the same day.
 
@@ -61,20 +61,41 @@ ADR 0120), is the reference definition. Nothing in it changes.
   or above the 90th percentile of its own past year"). The back test's Why line states the
   value and its percentile among the earlier values, or that there were too few.
 
-## Phase 2 (N441, to come)
+## Phase 2 (N441)
 
-A standings pass per Entry check, in the domain and shared by the back tester and the worker:
-for each quintile metric, every member as of the day (before the filter), float32, bucketed by
-`crossQuintiles`, read through the resolver's `crossStanding`. T00079's conditions go in the
-group filter (O300): an unranked group checks Enter when only on its first N members. A1
-reconciles the entry set with the scan's holdout occurrences, each difference in a class
-written in the PR before the run: data drift between stored and recomputed values (O301),
-occurrences counted every day of a run, occurrences ending 15 trading days before the holdout's
-end, and risk limits.
+- **One standings pass per Entry check** (`packages/domain/src/strategy/cross-standings.ts`),
+  called by the back tester's group selection and the paper worker's in the same place, before
+  the filter and the ranking (A4). For each quintile metric in Enter when or the group's filter
+  (keyed by metric, parameters and offset), it evaluates the metric for every member as of the
+  day, stores it at float32 and places it with `crossSection`, the miner's `cross_quintiles`
+  plus the day's edges. The result is read through the resolver's `crossStanding`.
+- **The day's members.** The day is the latest daily bar any member has. A member whose latest
+  bar is older has no row that day, as in the miner's grid, so it is unknown and left out of
+  the count. This replaces the Phase 1 note below for quintiles: a missing bar no longer reads
+  the previous value into the distribution.
+- **Unknown, never false (O298)**, as for own standings: fewer than 50 members with a value,
+  or no value for this member, and the quintile is unknown; the member does not pass.
+- **Where it may be used.** `standing_cross_not_yet` is gone. A quintile in a group's filter is
+  the intended place (O300). A quintile in a group's Enter when is allowed but warned
+  (`standing_quintile_in_enter_when`): the ranks are still across every member, but an
+  unranked group checks Enter when only on its first N members.
+- **Editor.** In a group, a metric on "this instrument" that differs by stock also offers Top
+  quintile of the universe and Bottom quintile of the universe.
+- **Why line.** The value, the day's quintile edge ("top quintile from 0.41", "bottom quintile
+  below 0.12") and how many members had a value; or that ties left the quintile empty, or that
+  the day was not ranked.
+- **Parity (SF3 to SF5).** The domain tests run the Python-generated cross cases (49 and 50
+  known, tie blocks across both edges, float32 collapses, point-in-time member masks) through
+  the pass and match the miner cell for cell. The T00079 one-date export of the scan's stored
+  values, taken from the companion, is added as its own fixture when it is exported.
+- **A1** reconciles T00079 built as an S&P 500 group (the scan's conditions in the filter, O300)
+  with the scan's holdout occurrences; the expected difference classes are written in the
+  Phase 2 PR before the run (O301).
 
 ## Consequences
 
 The pattern miner stays the only definition: if its rules change, the pytest fails until the
-fixture is regenerated and the port is shown to match. A day on which an instrument has no bar
-still reads the latest value (as every metric does); the miner has no row that day. This only
-matters when bars are missing and is to be itemised in A1 if it shows.
+fixture is regenerated and the port is shown to match. For own standings, a day on which an
+instrument has no bar still reads the latest value (as every metric does); the miner has no row
+that day. Quintiles leave such a member out (Phase 2). This only matters when bars are missing
+and is itemised in A1 if it shows.

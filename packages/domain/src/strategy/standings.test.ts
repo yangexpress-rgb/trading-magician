@@ -10,6 +10,7 @@ import {
 } from './evaluate';
 import type { Comparison, MetricExpr, StrategyDefinition } from './schema';
 import { definitionSeries } from './selection';
+import { groupStandingsView } from './cross-standings';
 import {
   comparison,
   constant,
@@ -121,7 +122,7 @@ describe('a standing that cannot be worked out is unknown (O298)', () => {
     const column = [...Array.from({ length: 200 }, (_, k) => k), null];
     expect(evaluateComparison(standing('own_low'), columnResolver(column, 200))).toBeUndefined();
   });
-  it('quintiles are unknown until the group pass exists (Phase 2)', () => {
+  it('quintiles are unknown without the group pass', () => {
     const column = Array.from({ length: 200 }, (_, k) => k);
     expect(
       evaluateComparison(standing('top_quintile'), columnResolver(column, 199)),
@@ -203,7 +204,7 @@ describe('standings in the definition', () => {
     ).toEqual(['standing_market_wide']);
   });
 
-  it('refuses a quintile of a named stock, and says quintiles come next', () => {
+  it('refuses a quintile of a named stock, and accepts one on this stock in a group', () => {
     expect(
       errors((d) => {
         group(d);
@@ -215,7 +216,7 @@ describe('standings in the definition', () => {
         group(d);
         d.entry.condition.children = [standing('top_quintile', vol())];
       }),
-    ).toEqual(['standing_cross_not_yet']);
+    ).toEqual([]);
   });
 
   it('refuses standings in Exit when and on something other than a metric', () => {
@@ -240,3 +241,132 @@ describe('standings in the definition', () => {
     expect(Math.max(...definitionSeries(plain).map((s) => s.offset))).toBeLessThan(380);
   });
 });
+
+describe('quintiles across the group: the standings pass (N441)', () => {
+  const ids = (n: number) =>
+    Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const dse = metric('earnings.days_since_earnings', CONTEXT_INSTRUMENT_ID);
+  /** One day: each member's value (null unknown) and whether it has a bar that day. */
+  function day(values: Map<string, number | null>, noBar = new Set<string>()): SeriesResolver {
+    return {
+      value: () => new Decimal(100),
+      isStale: () => false,
+      event: (id) => {
+        const v = values.get(id);
+        return v === null || v === undefined ? undefined : ({ value: new Decimal(v) } as never);
+      },
+      barEnd: (e) =>
+        noBar.has(e.instrumentId)
+          ? Date.parse('2026-11-26T21:00:00Z')
+          : Date.parse('2026-11-27T21:00:00Z'),
+    };
+  }
+  const truthOf = (r: SeriesResolver, id: string, op: Comparison['operator']) =>
+    evaluateComparison(standing(op, dse), withContext(r, id));
+
+  for (const c of fixture.cross as {
+    name: string;
+    values: (number | null)[][];
+    member?: number[][];
+    top: number[][];
+    bottom: number[][];
+  }[]) {
+    it(`matches the miner through the pass: ${c.name} (SF3 on generated grids)`, () => {
+      const top = new Set<string>();
+      const bottom = new Set<string>();
+      const all = ids(c.values[0]?.length ?? 0);
+      c.values.forEach((row, d) => {
+        const members = all.filter((_, i) => !c.member || c.member[d]?.[i]);
+        const r = groupStandingsView(
+          groupDef(dse),
+          members,
+          day(new Map(all.map((id, i) => [id, row[i] ?? null]))),
+        );
+        all.forEach((id, i) => {
+          if (!members.includes(id)) return;
+          if (truthOf(r, id, 'top_quintile') === true) top.add(`${d},${i}`);
+          if (truthOf(r, id, 'bottom_quintile') === true) bottom.add(`${d},${i}`);
+        });
+      });
+      expect(top).toEqual(new Set(c.top.map(([d, i]) => `${d},${i}`)));
+      expect(bottom).toEqual(new Set(c.bottom.map(([d, i]) => `${d},${i}`)));
+    });
+  }
+
+  it('SF4: 49 members with a value place nobody (unknown); 50 place them', () => {
+    const r49 = groupStandingsView(
+      groupDef(dse),
+      ids(49),
+      day(new Map(ids(49).map((id, i) => [id, i]))),
+    );
+    expect(truthOf(r49, ids(49)[48] as string, 'top_quintile')).toBeUndefined();
+    const r50 = groupStandingsView(
+      groupDef(dse),
+      ids(50),
+      day(new Map(ids(50).map((id, i) => [id, i]))),
+    );
+    expect(truthOf(r50, ids(50)[49] as string, 'top_quintile')).toBe(true);
+    expect(truthOf(r50, ids(50)[25] as string, 'top_quintile')).toBe(false);
+    expect(truthOf(r50, ids(50)[0] as string, 'bottom_quintile')).toBe(true);
+  });
+
+  it('SF5: an unknown value is not ranked and only leaves the distribution', () => {
+    const members = ids(101);
+    const values = new Map(members.map((id, i) => [id, i < 100 ? i : null]));
+    const r = groupStandingsView(groupDef(dse), members, day(values));
+    expect(truthOf(r, members[100] as string, 'top_quintile')).toBeUndefined();
+    expect(truthOf(r, members[100] as string, 'bottom_quintile')).toBeUndefined();
+    // 100 known: 80..99 top, 0..19 bottom, as if the unknown member were absent.
+    expect(truthOf(r, members[80] as string, 'top_quintile')).toBe(true);
+    expect(truthOf(r, members[79] as string, 'top_quintile')).toBe(false);
+    expect(truthOf(r, members[19] as string, 'bottom_quintile')).toBe(true);
+    expect(truthOf(r, members[20] as string, 'bottom_quintile')).toBe(false);
+  });
+
+  it('a member without a bar that day is unknown and left out', () => {
+    const members = ids(60);
+    const values = new Map(members.map((id, i) => [id, i]));
+    const r = groupStandingsView(
+      groupDef(dse),
+      members,
+      day(values, new Set([members[59] as string])),
+    );
+    expect(truthOf(r, members[59] as string, 'top_quintile')).toBeUndefined();
+    // 59 known: rank 48 ÷ 59 ≥ 0.8 → top; 47 ÷ 59 < 0.8.
+    expect(truthOf(r, members[48] as string, 'top_quintile')).toBe(true);
+    expect(truthOf(r, members[47] as string, 'top_quintile')).toBe(false);
+  });
+
+  it('ranks every member before the filter, and gives the Why line its facts', () => {
+    const members = ids(50);
+    const r = groupStandingsView(
+      groupDef(dse),
+      members,
+      day(new Map(members.map((id, i) => [id, i]))),
+    );
+    const read = withContext(r, members[45] as string).crossStanding?.(dse);
+    expect(read).toMatchObject({
+      bucket: 'top',
+      known: 50,
+      topFrom: 40,
+      bottomBelow: 10,
+      value: 45,
+    });
+  });
+});
+
+function groupDef(left: MetricExpr): StrategyDefinition {
+  const d = validDefinition();
+  d.trade = {
+    kind: 'group',
+    universe: { type: 'list', instrumentIds: [STOCK_A, STOCK_B] },
+    filter: {
+      kind: 'group',
+      id: 'f',
+      op: 'and',
+      negate: false,
+      children: [comparison('q', left, 'top_quintile')],
+    },
+  };
+  return d;
+}

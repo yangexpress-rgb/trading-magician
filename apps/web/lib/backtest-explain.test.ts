@@ -209,3 +209,34 @@ describe('own standings in the Why line (N440)', () => {
     expect(describeValues(cmp('own_low'), check)).toBe('0.04 (too few earlier values to rank)');
   });
 });
+
+describe('quintiles in the Why line (N441)', () => {
+  const quintile = { fraction: 0.85, known: 503, topFrom: 0.41, bottomBelow: 0.12 };
+  it('states the value against the day’s top edge and the members ranked', () => {
+    const check = { id: 'c', truth: true as const, left: '0.45', quintile };
+    expect(describeValues(cmp('top_quintile'), check)).toBe(
+      '0.45 (top quintile from 0.41, 503 members with a value)',
+    );
+  });
+  it('uses the bottom edge for the bottom quintile', () => {
+    const check = { id: 'c', truth: false as const, left: '0.45', quintile };
+    expect(describeValues(cmp('bottom_quintile'), check)).toBe(
+      '0.45 (bottom quintile below 0.12, 503 members with a value)',
+    );
+  });
+  it('says when ties left the quintile empty', () => {
+    const check = {
+      id: 'c',
+      truth: false as const,
+      left: '1',
+      quintile: { ...quintile, topFrom: null },
+    };
+    expect(describeValues(cmp('top_quintile'), check)).toBe(
+      '1 (the top quintile was empty: tied values, 503 members with a value)',
+    );
+  });
+  it('says when the day was not ranked', () => {
+    const check = { id: 'c', truth: null, left: '0.45' };
+    expect(describeValues(cmp('top_quintile'), check)).toBe('0.45 (not ranked that day)');
+  });
+});
