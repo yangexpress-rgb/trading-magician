@@ -2,9 +2,9 @@
 
 - **Status:** accepted (Phase 1 built; Phase 2, quintiles across a group, to follow)
 - **Date:** 2026-11-29
-- **Design refs:** N437 to N440 (Phase 1), N441 reserved for Phase 2; O297 to O300; no
+- **Design refs:** N437 to N440 (Phase 1), N441 reserved for Phase 2; O298 to O301; no
   migration. Yong's "Standing conditions in the strategy builder (pattern parity)" v0.1,
-  reviewed 2026-11-29; Yong accepted all six review points and O297 to O300 the same day.
+  reviewed 2026-11-29; Yong accepted all six review points and O298 to O301 the same day.
 
 ## Context
 
@@ -20,7 +20,7 @@ ADR 0120), is the reference definition. Nothing in it changes.
 ## Decision
 
 - **The rules, ported unchanged (N437).** `packages/domain/src/patterns/standings.ts`:
-  - values compared at float32, as `run.py` stores its grids (`Math.fround`, O298);
+  - values compared at float32, as `run.py` stores its grids (`Math.fround`, O299);
   - **quintiles** (`crossQuintiles`): rank = count of known values strictly below (ties share
     the lower rank); top when rank ÷ count ≥ 0.8, bottom when < 0.2; fewer than 50 known that
     day, none forms;
@@ -44,7 +44,7 @@ ADR 0120), is the reference definition. Nothing in it changes.
   `definitionSeries` loads 380 more daily bars for an own standing's metric. Engines keep a
   memo of the values by metric, instrument and bar end (`standingMemo`): one per back test, one
   per paper runtime in the worker, bounded at 400,000 entries.
-- **Unknown, never false (O297).** A standing that can't be worked out (no value today, too
+- **Unknown, never false (O298).** A standing that can't be worked out (no value today, too
   few earlier values, no group pass) is unknown, so it stays unknown under NOT and never
   qualifies; under AND it gives the miner's answer.
 - **EBITDA (TTM) metric (N438)**: `plain('ebitda_ttm')`, USD, the field EV/EBITDA and the
@@ -66,9 +66,9 @@ ADR 0120), is the reference definition. Nothing in it changes.
 A standings pass per Entry check, in the domain and shared by the back tester and the worker:
 for each quintile metric, every member as of the day (before the filter), float32, bucketed by
 `crossQuintiles`, read through the resolver's `crossStanding`. T00079's conditions go in the
-group filter (O299): an unranked group checks Enter when only on its first N members. A1
+group filter (O300): an unranked group checks Enter when only on its first N members. A1
 reconciles the entry set with the scan's holdout occurrences, each difference in a class
-written in the PR before the run: data drift between stored and recomputed values (O300),
+written in the PR before the run: data drift between stored and recomputed values (O301),
 occurrences counted every day of a run, occurrences ending 15 trading days before the holdout's
 end, and risk limits.
 

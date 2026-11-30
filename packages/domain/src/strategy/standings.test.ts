@@ -103,7 +103,7 @@ describe('own standings in the evaluator match the miner, bar by bar (SF1, SF2)'
   });
 });
 
-describe('a standing that cannot be worked out is unknown (O297)', () => {
+describe('a standing that cannot be worked out is unknown (O298)', () => {
   const short = Array.from({ length: 100 }, (_, k) => 0.04 + k / 10_000);
   it('is unknown with too short a history, and NOT keeps it unknown', () => {
     const r = columnResolver(short, short.length - 1);

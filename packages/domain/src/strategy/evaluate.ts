@@ -438,7 +438,7 @@ function standingValue(e: MetricExpr, r: SeriesResolver, barsBack: number): numb
  * rule: today's value among the previous (up to) 252 known values, at least
  * 120 of them, today not among them. The window steps over the instrument's
  * own daily bars, so a market-wide value (a rate) is read in each stock's own
- * rows, as the miner reads it. Unknown when it can't be worked out (O297).
+ * rows, as the miner reads it. Unknown when it can't be worked out (O298).
  */
 export function ownStandingOf(e: Expr, r: SeriesResolver): OwnStanding | undefined {
   if (e.kind !== 'metric') return undefined;
