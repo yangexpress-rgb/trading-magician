@@ -1,6 +1,7 @@
 # ADR 0128: Options processes, leg sets and Asset blocks
 
-- **Status:** accepted (built in one phase before P3, after Yong's review of P2)
+- **Status:** accepted (built in one phase before P3, after Yong's review of P2). Amended by
+  ADR 0129 (sold sets).
 - **Date:** 2026-11-29
 - **Design refs:** N424 to N428; O286 to O290; migration 0127. Yong's "Options Processes,
   Amendment: Multi-Leg Blocks and Asset Blocks" v0.1, reviewed 2026-11-29. Yong accepted the

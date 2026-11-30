@@ -111,6 +111,16 @@ export function checkOptionLegs(
       add('error', problem.code, problem.message, ['entry', 'orders', i, 'option'], first.id);
     }
   }
+  // A process's sold sets (N431): every leg of a set that sells one.
+  const soldSetLegs = new Set(
+    (def.process?.blocks ?? []).flatMap((b) => {
+      const ids = b.legs ?? [b.id];
+      const sells = ids.some(
+        (id) => def.entry.orders.find((o) => o.id === id)?.side === 'sell_short',
+      );
+      return ids.length > 1 && sells ? ids : [];
+    }),
+  );
   const entryUnderlyings = new Set(
     def.entry.orders.filter(isOptionLeg).map((o) => `${o.instrumentId}|${o.option?.right}`),
   );
@@ -148,12 +158,15 @@ export function checkOptionLegs(
           ['accountId'],
         );
       const level = account?.capabilities.optionsLevel;
-      // A process sells cash-secured puts and covered calls (N403) and buys to open (N417).
+      // A process sells cash-secured puts and covered calls (N403) and buys to
+      // open (N417); a set that sells a leg is a spread (level 3, N431).
       const needsFor = (x: PlannedOrder) =>
         def.process
-          ? x.side === 'buy'
-            ? LEVEL_NEEDED.long
-            : LEVEL_NEEDED.covered
+          ? soldSetLegs.has(x.id)
+            ? LEVEL_NEEDED.combo
+            : x.side === 'buy'
+              ? LEVEL_NEEDED.long
+              : LEVEL_NEEDED.covered
           : comboLegIds.has(x.id)
             ? LEVEL_NEEDED.combo
             : covered.has(x.id)

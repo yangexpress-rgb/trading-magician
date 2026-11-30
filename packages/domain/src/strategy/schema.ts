@@ -956,13 +956,21 @@ export const processBlockSchema = z.object({
   /**
    * A leg set (amendment A1, N424): the ids of the block's Entry legs, its own
    * id first; 1 to 4, opened and closed together. Absent reads as `[id]`, so
-   * every block saved before the amendment is a set of one.
+   * every block saved before the amendment is a set of one. Each leg's own
+   * side says Buy or Sell; a set that sells a leg is defined risk (N431).
    */
   legs: z
     .array(z.string().min(1))
     .min(1)
     .max(PROCESS_MAX_SET_LEGS, `A block has at most ${PROCESS_MAX_SET_LEGS} legs`)
     .optional(),
+  /**
+   * A sold set's choice for the shares an assigned put delivers (sold-set
+   * design D1, N432): `sell` them at market with the set's other legs (the
+   * default, absent reads as it), or `hold` them as the unit's lot. Shares
+   * an assigned call delivers are always bought back. Sold sets only.
+   */
+  assignedShares: z.enum(['sell', 'hold']).optional(),
   /** Optional; shown as its action in words when empty. */
   name: z.string().trim().max(60).optional(),
   /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */

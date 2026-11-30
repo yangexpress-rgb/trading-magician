@@ -7,6 +7,7 @@ import {
   blockTitle,
   isAssetBlock,
   isLegSet,
+  isSoldSet,
   outcomeWordsOf,
   processBlocks,
   type AssetSide,
@@ -726,13 +727,16 @@ export function blockNumber(def: StrategyDefinition, blockId: string): number {
 
 /** "the put was assigned", "the legs reached expiry", "the shares were sold": an outcome, past tense. */
 export function outcomePastWords(
-  b: Pick<BlockWithLeg, 'block' | 'leg'>,
+  b: Pick<BlockWithLeg, 'block' | 'leg' | 'legs'>,
   outcome: ProcessOutcome,
 ): string {
   if (isAssetBlock(b))
     return assetSide(b) === 'sell' ? 'the shares were sold' : 'the shares were bought';
-  if (isLegSet(b))
-    return outcome === 'expired' ? 'the legs reached expiry' : 'the legs were sold early';
+  if (isLegSet(b)) {
+    if (outcome === 'expired') return 'the legs reached expiry';
+    if (outcome === 'assigned') return 'a leg of the set was assigned';
+    return isSoldSet(b) ? 'the legs were closed early' : 'the legs were sold early';
+  }
   const action = blockAction(b.leg);
   const what = action?.right ?? 'option';
   const sold = action?.side !== 'buy';

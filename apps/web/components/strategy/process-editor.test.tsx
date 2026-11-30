@@ -108,14 +108,41 @@ describe('the process editor (N419)', () => {
       kind: 'asset',
       on: { filled: { kind: 'repeat' } },
     });
-    // Back to selling: the set's other legs go.
+    // Selling Leg 1 keeps the set's other legs (N431): a sold set, defined risk.
     const sold = changeBlockAction(
       def,
       WHEEL_PUT_LEG_ID,
       { kind: 'option', side: 'sell', right: 'put' },
       WHEEL_DEFAULTS.put,
     );
-    expect(sold.entry.orders.map((o) => o.id)).toEqual([WHEEL_PUT_LEG_ID, WHEEL_CALL_LEG_ID]);
-    expect(sold.process?.blocks[0]?.legs).toBeUndefined();
+    expect(sold.entry.orders.map((o) => o.id)).toEqual([
+      WHEEL_PUT_LEG_ID,
+      'leg-2',
+      WHEEL_CALL_LEG_ID,
+    ]);
+    expect(sold.process?.blocks[0]?.legs).toEqual([WHEEL_PUT_LEG_ID, 'leg-2']);
+  });
+
+  it('a sold set: each leg has its side, the put shares’ choice, and the sold-set help (N431, N432)', () => {
+    const one = changeBlockAction(
+      wheel(),
+      WHEEL_CALL_LEG_ID,
+      { kind: 'asset', side: 'sell' },
+      WHEEL_DEFAULTS.call,
+    );
+    const spread = addBlockLeg(one, WHEEL_PUT_LEG_ID, 'put', () => 'leg-b', 'buy');
+    const html = render(spread);
+    if (process.env.PROCESS_EDITOR_SOLD_HTML)
+      writeFileSync(process.env.PROCESS_EDITOR_SOLD_HTML, html);
+    const t = text(html);
+    expect(t).toContain('Block 1: Sell put + Buy put');
+    expect(t).toContain('Leg 2: Buy put');
+    expect(t).toContain('When a leg is assigned');
+    expect(t).toContain('When the legs are closed early');
+    expect(t).toContain('When a sold put is assigned');
+    expect(t).toContain('Sell the shares with the rest of the set');
+    expect(t).toContain('A set that sells a leg is defined risk');
+    expect(html).toContain('aria-label="Leg 2 of Block 1: buy or sell"');
+    expect(t).not.toContain('Never sell a call below');
   });
 });
