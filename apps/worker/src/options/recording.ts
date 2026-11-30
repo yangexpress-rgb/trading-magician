@@ -16,7 +16,6 @@ import {
   cboeFileFreshness,
   computeChain,
   computeMetric,
-  CboeOptionsFormatError,
   deriveSignals,
   IV_RANK_WINDOW,
   midQuote,
@@ -30,7 +29,7 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
-import type { ChainSource } from './cboe-options';
+import { permanentCboeError, type ChainSource } from './cboe-options';
 import { dividendYieldOn, type MarketInputs } from './market-inputs';
 
 /**
@@ -133,8 +132,7 @@ export async function recordUnderlying(
   try {
     fetched = await o.chains.chain(u.symbol);
   } catch (e) {
-    const message =
-      e instanceof CboeOptionsFormatError ? e.message : `CBOE could not be read: ${shortError(e)}`;
+    const message = permanentCboeError(e) ? e.message : `CBOE could not be read: ${shortError(e)}`;
     o.logger.warn({ symbol: u.symbol, day, err: { message } }, 'options fetch failed');
     await fail(message);
     return 'failed';
