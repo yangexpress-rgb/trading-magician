@@ -157,7 +157,42 @@ async function run(
     },
     slippagePct: '0',
   });
+  checkTimeline(result, patch.initialCapital ?? inputs(FROM, to).initialCapital);
   return { result, report: result.process!, loads };
+}
+
+/**
+ * The timeline's consistency rules (ADR 0133 §7), checked on every run here:
+ * one row per fill in the same order, cash continuous from the starting
+ * capital, and each date's last row equal to that date's equity point.
+ */
+function checkTimeline(result: Awaited<ReturnType<typeof simulateProcess>>, initial: string) {
+  const timeline = result.process?.timeline ?? [];
+  expect(timeline).toHaveLength(result.fills.length);
+  let cash = new Decimal(initial);
+  timeline.forEach((row, i) => {
+    const fill = result.fills[i]!;
+    expect(row.seq).toBe(i + 1);
+    expect(
+      fill.time.startsWith(row.on) ||
+        regularSession(row.on)?.close === fill.time ||
+        regularSession(row.on)?.open === fill.time,
+    ).toBe(true);
+    expect(row.change.symbol).toBe(fill.symbol);
+    expect(Math.abs(row.change.qty)).toBe(Number(fill.quantity));
+    cash = cash.plus(row.change.cashEffect);
+    expect(new Decimal(row.after.cash).minus(cash).abs().lte('0.01')).toBe(true);
+    cash = new Decimal(row.after.cash);
+    expect(new Decimal(row.after.free).toString()).toBe(
+      new Decimal(row.after.cash).minus(row.after.reserved).toString(),
+    );
+  });
+  const lastOfDay = new Map(timeline.map((r) => [r.on, r] as const));
+  for (const [on, row] of lastOfDay) {
+    const point = result.equity.find((e) => e.time === regularSession(on)?.close);
+    expect(point?.equity).toBe(row.after.equity);
+    expect(point?.grossExposure).toBe(row.after.exposure);
+  }
 }
 
 describe('the Wheel back test (PB1 check 1 and 2)', () => {
@@ -668,5 +703,187 @@ describe('sold sets (PB2, ADR 0129 replayed)', () => {
     expect(report.decisions[0]?.why).toContain(
       "Block 1 (Sell put + Buy put): sold 1 set of 2: cash available of $700.00 covers 1 at the set's reserve of $500.00 each",
     );
+  });
+});
+
+describe('the position timeline (ADR 0133, N451)', () => {
+  it('BF-P1: a Wheel cycle, row by row', async () => {
+    const price = (i: number) => (i < 11 ? 100 : i < 30 ? 90 : 110);
+    const P100 = contract(E1, 'put', 100);
+    const C100 = contract(E2, 'call', 100);
+    const list = [P100, contract(E1, 'put', 90), C100, contract(E2, 'call', 95)];
+    const all = Object.fromEntries(
+      list.map((c) => [
+        c.symbol,
+        c === C100 ? contractBars(0, 44, () => 1) : contractBars(0, 44, () => 3),
+      ]),
+    );
+    const { report } = await run(wheel(), underlying(45, price), list, all, day(44));
+    const rows = report.timeline ?? [];
+    expect(rows.map((r) => [r.on, r.kind])).toEqual([
+      [day(1), 'open'],
+      [E1, 'assigned'],
+      [day(25), 'open'],
+      [E2, 'called_away'],
+    ]);
+    // The put sold: $300 in, the strike's $10,000 held against it.
+    expect(rows[0]).toMatchObject({
+      text: expect.stringMatching(/^Sold 1 .+ at \$3$/),
+      change: { symbol: P100.symbol, qty: -1, price: '3', cashEffect: '300' },
+      after: {
+        cash: '100300',
+        reserved: '10000',
+        free: '90300',
+        holdings: [{ symbol: P100.symbol, qty: -1, cost: '3', mark: '3', value: '-300' }],
+        equity: '100000',
+        exposure: '300',
+      },
+    });
+    // Assigned: one row, the put gone and 100 shares in at the strike.
+    expect(rows[1]).toMatchObject({
+      text: expect.stringMatching(/^Assigned 1 .+: bought 100 DEMO-A shares at \$100$/),
+      change: { qty: 100, price: '100', cashEffect: '-10000' },
+      after: {
+        cash: '90300',
+        reserved: '0',
+        free: '90300',
+        holdings: [{ label: 'DEMO-A shares', qty: 100, cost: '100', mark: '90', value: '9000' }],
+        equity: '99300',
+      },
+    });
+    // The call sold against the shares: nothing held back for it.
+    expect(rows[2]?.after).toMatchObject({
+      cash: '90400',
+      reserved: '0',
+      holdings: [
+        { label: 'DEMO-A shares', qty: 100 },
+        { symbol: C100.symbol, qty: -1, cost: '1', mark: '1', value: '-100' },
+      ],
+      equity: '99300',
+    });
+    // Called away: flat, the cash final.
+    expect(rows[3]).toMatchObject({
+      change: { qty: -100, cashEffect: '10000' },
+      after: { cash: '100400', reserved: '0', holdings: [], equity: '100400', exposure: '0' },
+    });
+  });
+
+  it('BF-P2: a bought set whose put leg waits a day shows the half-set honestly', async () => {
+    const C = contract(E1, 'call', 100);
+    const P = contract(E1, 'put', 100);
+    const def = oneBlock(
+      [
+        leg('call', 'Buy call', 'buy', spec('call', { type: 'atm' })),
+        leg('put', 'Buy put', 'buy', spec('put', { type: 'atm' })),
+      ],
+      {
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' } },
+        exits: [{ kind: 'optionTarget', id: 't', pct: '50' }],
+      },
+    );
+    const { report } = await run(
+      def,
+      underlying(20, (i) => (i < 10 ? 100 : 115)),
+      [C, P],
+      {
+        [C.symbol]: contractBars(0, 24, (i) => (i < 10 ? 3 : 15)),
+        [P.symbol]: contractBars(0, 24, (i) => (i === 1 ? undefined : i < 10 ? 3 : 0.5)),
+      },
+      day(19),
+    );
+    const rows = report.timeline ?? [];
+    expect(rows.map((r) => [r.on, r.kind, r.change.symbol])).toEqual([
+      [day(1), 'open', C.symbol],
+      [day(2), 'open', P.symbol],
+      [day(11), 'close', C.symbol],
+      [day(11), 'close', P.symbol],
+    ]);
+    expect(rows[0]?.after.holdings.map((h) => h.symbol)).toEqual([C.symbol]);
+    expect(rows[1]?.after.holdings.map((h) => h.symbol)).toEqual([C.symbol, P.symbol]);
+    expect(rows[2]).toMatchObject({ reason: 'closedEarly', change: { qty: -1, price: '15' } });
+    expect(rows[2]?.after.holdings.map((h) => h.symbol)).toEqual([P.symbol]);
+    expect(rows[3]?.after).toMatchObject({ holdings: [], cash: '100950', equity: '100950' });
+  });
+
+  it('BF-P3: a sold set holds its reserve while open and releases it on the profit target', async () => {
+    const P100 = contract(E1, 'put', 100);
+    const P95 = contract(E1, 'put', 95);
+    const def = oneBlock(
+      [
+        leg('short', 'Sell put', 'sell_short', spec('put', { type: 'atm' })),
+        leg('long', 'Buy put', 'buy', spec('put', { type: 'moneynessPct', pct: 5 })),
+      ],
+      {
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+        exits: [{ kind: 'optionTarget', id: 't', pct: '50' }],
+      },
+    );
+    const { report } = await run(
+      def,
+      underlying(25, () => 100),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, (i) => (i < 8 ? 3 : 1.2)),
+        [P95.symbol]: contractBars(0, 24, (i) => (i < 8 ? 1 : 0.3)),
+      },
+      day(20),
+    );
+    const rows = report.timeline ?? [];
+    expect(rows.map((r) => [r.on, r.kind, r.after.reserved])).toEqual([
+      [day(1), 'open', '500'],
+      [day(1), 'open', '500'],
+      [day(9), 'close', '0'],
+      [day(9), 'close', '0'],
+    ]);
+    // Sold for 3, bought for 1: $200 credit. Closed for 1.20 − 0.30: $90 paid.
+    expect(rows[1]?.after).toMatchObject({ cash: '100200', free: '99700' });
+    expect(rows[3]?.after).toMatchObject({ cash: '100110', holdings: [], equity: '100110' });
+  });
+
+  it('BF-P4: a sold put expiring worthless and a bought call settled at its value', async () => {
+    const endAt = {
+      expired: { kind: 'end' },
+      assigned: { kind: 'end' },
+      closedEarly: { kind: 'end' },
+    } as const;
+    const P90 = contract(E1, 'put', 90);
+    const sold = await run(
+      oneBlock(
+        [leg('p', 'Sell put', 'sell_short', spec('put', { type: 'moneynessPct', pct: 10 }))],
+        {
+          on: endAt,
+        },
+      ),
+      underlying(25, () => 100),
+      [P90],
+      { [P90.symbol]: contractBars(0, 24, () => 1) },
+      day(24),
+    );
+    expect(sold.report.timeline?.at(-1)).toMatchObject({
+      on: E1,
+      kind: 'expired',
+      text: 'Expired worthless: 1 DEMO-A 90 put, expiring Fri Apr 5',
+      change: { symbol: P90.symbol, qty: 1, price: '0', cashEffect: '0' },
+      after: { cash: '100100', reserved: '0', holdings: [], equity: '100100' },
+    });
+
+    // The call does not trade on expiry day: settled at its value on the close, 5.
+    const C95 = contract(E1, 'call', 95);
+    const bought = await run(
+      oneBlock([leg('c', 'Buy call', 'buy', spec('call', { type: 'moneynessPct', pct: -5 }))], {
+        on: endAt,
+      }),
+      underlying(25, () => 100),
+      [C95],
+      { [C95.symbol]: contractBars(0, 23, () => 6) },
+      day(24),
+    );
+    expect(bought.report.timeline?.at(-1)).toMatchObject({
+      on: E1,
+      kind: 'expired',
+      text: 'Settled at its value on expiry: sold 1 DEMO-A 95 call, expiring Fri Apr 5 at $5',
+      change: { symbol: C95.symbol, qty: -1, price: '5', cashEffect: '500' },
+      after: { cash: '99900', holdings: [], equity: '99900' },
+    });
   });
 });

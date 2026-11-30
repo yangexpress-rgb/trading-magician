@@ -498,6 +498,62 @@ export interface ProcessShareTradeRow {
   result: string | null;
 }
 
+/** One holding in a timeline snapshot (N451): a contract or the underlying's shares. */
+export interface ProcessTimelineHolding {
+  /** "SPY 600 put, Dec 19" or "SPY shares". */
+  label: string;
+  symbol: string;
+  /** Signed: − sold contracts, + bought; or the share count. */
+  qty: number;
+  /** Per share: a contract's open price, or the shares' average cost. */
+  cost: string;
+  /** Per share, at that day's close (a contract that has not traded yet: its open price). */
+  mark: string;
+  /** Signed market value at the mark. */
+  value: string;
+}
+
+/**
+ * One transaction of a process back test and the whole book right after it
+ * (ADR 0133, N451): one row per recorded fill, in fill order, so
+ * `timeline.length === fills.length`.
+ */
+export interface ProcessTimelineRow {
+  /** 1-based, in fill order. */
+  seq: number;
+  /** The session date it took effect. */
+  on: string;
+  kind: 'open' | 'close' | 'expired' | 'assigned' | 'called_away' | 'asset_buy' | 'asset_sell';
+  /** For `close`: why it closed before expiry. */
+  reason?: 'closedEarly' | 'rolled';
+  block: string | null;
+  /** Plain words: "Sold 1 SPY 600 put, Dec 19 at $5.51". */
+  text: string;
+  change: {
+    label: string;
+    symbol: string;
+    /** Change to the signed quantity: selling to open a put is −1, buying it back +1. */
+    qty: number;
+    /** Per share. */
+    price: string;
+    /** Signed cash movement, fees included (slippage is in the price). */
+    cashEffect: string;
+  };
+  after: {
+    /** All the book's cash, premiums included. */
+    cash: string;
+    /** The part of `cash` held against open sold positions (short puts, sold sets). */
+    reserved: string;
+    /** cash − reserved. */
+    free: string;
+    holdings: ProcessTimelineHolding[];
+    /** cash + holdings at their marks: the equity curve's figure. */
+    equity: string;
+    /** Gross exposure, as the equity curve measures it. */
+    exposure: string;
+  };
+}
+
 export interface ProcessRunReport {
   engineVersion: string;
   units: number;
@@ -517,6 +573,8 @@ export interface ProcessRunReport {
   lapsedOrders: number;
   /** Figures that mean nothing without trade cycles, shown as not applicable. */
   notApplicable: string[];
+  /** The book after each transaction (N451). Absent on older runs. */
+  timeline?: ProcessTimelineRow[];
 }
 
 /**
