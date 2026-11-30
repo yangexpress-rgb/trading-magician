@@ -72,7 +72,7 @@ change.cashEffect` holds on every row. A row shows it as "after borrow fees sinc
   transaction".
 - **Paged storage.** The engine's `timeline` is not kept on the result. `completeRun` stores it in
   the Research Store's `backtest_position_page` (50 rows a page, `TIMELINE_PAGE_ROWS`), in the
-  same step as the run's trades, and keeps `timelineRows` on the result. Core migration 0129 adds
+  same step as the run's trades, and keeps `timelineRows` on the result. Core migration 0130 adds
   the table to Core (for stores that have not moved, RLS on), the purge and the research move;
   Research Store migration 0002 adds it there. The companion export leaves it out like trades.
 - **Reading.** `GET /api/v1/backtests/{runId}/positions?page=N` returns `{page, pages, rows}`

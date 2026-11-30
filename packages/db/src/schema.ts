@@ -244,25 +244,34 @@ export const serviceHeartbeats = pgTable('service_heartbeat', {
   beatAt: timestamp('beat_at', { withTimezone: true }).notNull(),
 });
 
-export const profiles = pgTable('profile', {
-  userId: uuid('user_id')
-    .primaryKey()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  displayName: text('display_name').notNull(),
-  /** IANA zone. All timestamps are stored in UTC and displayed in this zone (§5.1). */
-  timezone: text('timezone').notNull().default('America/New_York'),
-  baseCurrency: char('base_currency', { length: 3 }).notNull().default('USD'),
-  locale: text('locale').notNull().default('en-US'),
-  notificationPrefs: jsonb('notification_prefs').notNull().default({}),
-  /**
-   * When the person dismissed the new-user guide card or watched the guide to
-   * the end (N248, ADR 0088). The card on Strategy Lab shows while this is null;
-   * the Help page keeps the video either way.
-   */
-  guideVideoDoneAt: timestamp('guide_video_done_at', { withTimezone: true }),
-  ...timestamps(),
-  rowVersion: rowVersion(),
-});
+export const profiles = pgTable(
+  'profile',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    displayName: text('display_name').notNull(),
+    /** IANA zone. All timestamps are stored in UTC and displayed in this zone (§5.1). */
+    timezone: text('timezone').notNull().default('America/New_York'),
+    baseCurrency: char('base_currency', { length: 3 }).notNull().default('USD'),
+    locale: text('locale').notNull().default('en-US'),
+    notificationPrefs: jsonb('notification_prefs').notNull().default({}),
+    /**
+     * When the person dismissed the new-user guide card or watched the guide to
+     * the end (N248, ADR 0088). The card on Strategy Lab shows while this is null;
+     * the Help page keeps the video either way.
+     */
+    guideVideoDoneAt: timestamp('guide_video_done_at', { withTimezone: true }),
+    /**
+     * The app's colour theme (N454, ADR 0135): `system` follows the computer's
+     * light or dark setting; `light`, `warm`, `dim` and `dark` hold regardless.
+     */
+    theme: text('theme').notNull().default('system'),
+    ...timestamps(),
+    rowVersion: rowVersion(),
+  },
+  (t) => [check('profile_theme', sql`${t.theme} in ('system', 'light', 'warm', 'dim', 'dark')`)],
+);
 
 /**
  * The plan catalog (§4.3; ADR 0022). Global configuration, read-only to the

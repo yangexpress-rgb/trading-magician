@@ -71,7 +71,9 @@ describe('content and interface roles (N126–N133)', () => {
     expect(rule('text-prose')).toContain('var(--tm-content)');
     expect(css).not.toMatch(/@import|@font-face|fonts\.googleapis/);
     // Exactly one new colour token, with light and dark values, and no --color-content.
-    expect(css.match(/--tm-content:/g)).toHaveLength(2);
+    // Dark is written twice (following the computer, and chosen) and Dim overrides it (N454).
+    expect(css.match(/--tm-content:/g)).toHaveLength(5);
+    expect(css).toContain('--tm-content: #bcd5f2;');
     expect(css).toContain('--tm-content: #1e3a5f;');
     expect(css).toContain('--tm-content: #a9c6e8;');
     expect(css).not.toMatch(/--color-content|--font-data|--font-content/);

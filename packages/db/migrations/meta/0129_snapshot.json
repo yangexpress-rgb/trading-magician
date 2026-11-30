@@ -1,5 +1,5 @@
 {
-  "id": "b5a836b7-0ce6-433d-8774-99b5f7b05790",
+  "id": "65a8e25a-d09a-4515-a0c1-44c7efb3e17e",
   "prevId": "f90e7e25-a56b-48ac-b071-a85dfc86cc96",
   "version": "7",
   "dialect": "postgresql",
@@ -1153,71 +1153,6 @@
         "audit_event_operator_is_system": {
           "name": "audit_event_operator_is_system",
           "value": "\"audit_event\".\"user_id\" IS NOT NULL OR \"audit_event\".\"actor_type\" = 'system'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.backtest_position_page": {
-      "name": "backtest_position_page",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "page": {
-          "name": "page",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rows": {
-          "name": "rows",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "backtest_position_page_run_id_user_id_backtest_run_id_user_id_fk": {
-          "name": "backtest_position_page_run_id_user_id_backtest_run_id_user_id_fk",
-          "tableFrom": "backtest_position_page",
-          "tableTo": "backtest_run",
-          "columnsFrom": ["run_id", "user_id"],
-          "columnsTo": ["id", "user_id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "backtest_position_page_uq": {
-          "name": "backtest_position_page_uq",
-          "nullsNotDistinct": false,
-          "columns": ["run_id", "page"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "backtest_position_page_page": {
-          "name": "backtest_position_page_page",
-          "value": "\"backtest_position_page\".\"page\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -9368,6 +9303,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "theme": {
+          "name": "theme",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'system'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -9405,7 +9347,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "profile_theme": {
+          "name": "profile_theme",
+          "value": "\"profile\".\"theme\" in ('system', 'light', 'warm', 'dim', 'dark')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.rate_limit": {

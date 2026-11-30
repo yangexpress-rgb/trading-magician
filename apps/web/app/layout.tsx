@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
+import { THEME_OPTIONS, themeAttribute } from '@/lib/theme';
+import { currentTheme } from '@/lib/server/theme';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -10,20 +12,27 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: 'Trading Magician', statusBarStyle: 'default' },
 };
 
-export const viewport: Viewport = {
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#121722' },
-  ],
-};
+/** The browser's title bar follows the chosen theme (N454), or the computer. */
+export async function generateViewport(): Promise<Viewport> {
+  const theme = themeAttribute(await currentTheme());
+  const chosen = THEME_OPTIONS.find((o) => o.id === theme);
+  return {
+    themeColor: chosen?.barColor ?? [
+      { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+      { media: '(prefers-color-scheme: dark)', color: '#121722' },
+    ],
+  };
+}
 
 // Every page is rendered per request so the CSP nonce set in proxy.ts reaches
 // Next.js's inline scripts.
 export const dynamic = 'force-dynamic';
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // The person's colour theme (N454); none follows the computer.
+  const theme = themeAttribute(await currentTheme());
   return (
-    <html lang="en">
+    <html lang="en" data-theme={theme}>
       <body>{children}</body>
     </html>
   );

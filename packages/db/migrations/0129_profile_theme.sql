@@ -1,0 +1,2 @@
+ALTER TABLE "profile" ADD COLUMN "theme" text DEFAULT 'system' NOT NULL;--> statement-breakpoint
+ALTER TABLE "profile" ADD CONSTRAINT "profile_theme" CHECK ("profile"."theme" in ('system', 'light', 'warm', 'dim', 'dark'));
