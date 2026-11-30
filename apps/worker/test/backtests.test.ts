@@ -157,6 +157,23 @@ describe('back-test worker', () => {
     expect(failed.error).not.toMatch(/hunter2|10\.0\.0\.5/);
   });
 
+  it('fails a run whose dates the feed has no bars for, instead of completing at 0% (N456)', async () => {
+    const run = await queueRun();
+    // A feed whose history starts after the run ends, like Alpaca's free IEX bars (2020-07-27).
+    const late: HistoricalDataProvider = {
+      ...provider,
+      getBars: async (req) => {
+        const r = await provider.getBars(req);
+        return { ...r, bars: r.bars.filter((b) => b.start.slice(0, 10) > req.to) };
+      },
+    };
+    expect(
+      await processNextRun({ db: t.app.db, provider: late, workerId: 'w1', logger: quiet }),
+    ).toBe('failed');
+    const failed = await asUser((tx) => getBacktest(tx, run.id));
+    expect(failed.error).toMatch(/^No price data covers .+: the data feed returned no bars/);
+  });
+
   it('stops at the next checkpoint when the run is canceled', async () => {
     const run = await queueRun();
     const slow: HistoricalDataProvider = {

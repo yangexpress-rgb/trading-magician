@@ -2,6 +2,7 @@ import {
   BarLoadError,
   estimateWorkload,
   workloadProblem,
+  dataCoverage,
   loadData,
   dealsBeforeFirstDate,
   earningsBeforeFirstDate,
@@ -334,6 +335,10 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
         loads: trace.loadsByInterval(),
       });
       data.warnings.push(...universeWarnings);
+      // No bars in the run's dates means nothing to trade on: say so, not "0%" (N456).
+      const coverage = dataCoverage(data, plans, instruments, work.inputs.from, work.inputs.to);
+      if (coverage.problem) throw new UnsupportedBarRequestError(coverage.problem);
+      data.warnings.push(...coverage.warnings);
       done = trace.stage('load_fundamentals');
       const companies = fundamentalInstruments(work.definition, members);
       if (companies.length > 0) {
@@ -551,6 +556,9 @@ async function runMachine(
     await renew();
   });
   done({ seriesLoaded: data.series.size, loads: trace.loadsByInterval() });
+  const coverage = dataCoverage(data, plans, work.instruments, work.inputs.from, work.inputs.to);
+  if (coverage.problem) throw new UnsupportedBarRequestError(coverage.problem);
+  data.warnings.push(...coverage.warnings);
   done = trace.stage('renew_before_simulate');
   const lease = await renew(Math.max(leaseSeconds, options.simulateLeaseSeconds ?? 600));
   done({});
