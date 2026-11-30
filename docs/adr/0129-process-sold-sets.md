@@ -107,7 +107,9 @@ above, with these details:
   domain suite of the same name (SF8 and the outcome, sizing, target and attribution rules). SF12 is
   every other suite, unchanged.
 - Shares are settled every pass in the regular session, not behind the decision's wait for the
-  broker's assignment record (F7, O302).
+  broker's assignment record (F7, O302). Yong accepted this on 2026-11-30: the F7 wait still
+  gates new decisions against an unconfirmed assignment.
 - A set left in the money on both legs at expiry is not handled: the app does not infer a bought
   leg's exercise, so reconciliation pauses the run, as it does for any bought contract left in the
-  money (O303). The closes before expiry exist so this is rare.
+  money (O303). The closes before expiry exist so this is rare. Yong accepted this on 2026-11-30 as
+  a known gap for paper; exercise inference is owed before any live-money use.
