@@ -38,6 +38,7 @@ import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
 import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
+import { PositionTimeline } from '@/components/strategy/position-timeline';
 import { apiClient } from '@/lib/api-client';
 import {
   barsFromStrategy,
@@ -821,9 +822,16 @@ export function BacktestResults({
               </details>
             </Section>
           ) : processReport ? (
-            <Section title="Process">
-              <ProcessBacktestReport report={processReport} />
-            </Section>
+            <>
+              <Section title="Process">
+                <ProcessBacktestReport report={processReport} />
+              </Section>
+              {processReport.timeline && (
+                <Section title="Positions">
+                  <PositionTimeline rows={processReport.timeline} />
+                </Section>
+              )}
+            </>
           ) : (
             <Section title="Cycles">
               {trades ? (
