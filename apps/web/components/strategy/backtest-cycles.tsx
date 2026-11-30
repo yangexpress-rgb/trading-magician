@@ -25,6 +25,7 @@ import {
   describeOrder,
   describeTrigger,
   describeValues,
+  explainFillSizing,
   explainOrder,
   ORDER_OUTCOMES,
 } from '@/lib/backtest-explain';
@@ -1440,6 +1441,9 @@ function KeyData({
                     Slippage {formatMoney(e.slippage)} · commission {formatMoney(e.commission)}
                     {e.bestPrice ? ` · best price while working ${formatMoney(e.bestPrice)}` : ''}
                   </div>
+                  {e.sizedAtFill && (
+                    <div className="text-xs text-content">{explainFillSizing(e.sizedAtFill)}</div>
+                  )}
                 </li>
               ))}
             </ul>

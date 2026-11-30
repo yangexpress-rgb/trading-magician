@@ -326,6 +326,27 @@ export interface BacktestOrder {
   barsWorking: number;
   /** The best price the market offered while it worked (lowest for a buy, highest for a sell). */
   bestPrice: string | null;
+  /**
+   * N458: how the quantity was settled at the fill price. Present for a
+   * dollar-amount leg, and for any opening order cut at the fill to stay
+   * within Maximum order size or Maximum strategy exposure.
+   */
+  sizedAtFill?: FillSizing;
+}
+
+/** N458: a quantity decided at the signal's close and settled at the fill price. */
+export interface FillSizing {
+  /** The leg's dollar amount, for a dollar-amount leg. */
+  amount?: string;
+  /** The close it was decided on, and the quantity that gave. */
+  decisionPrice: string;
+  decisionQuantity: string;
+  /** The first fill's price (after slippage), and the quantity at it. */
+  fillPrice: string;
+  quantity: string;
+  /** The limit that cut it at the fill, if one did. */
+  cappedBy?: 'max_order_size' | 'max_exposure';
+  capLimit?: string;
 }
 
 /** One instrument's share of one cycle's P/L (N166): marked to the last close while still open. */

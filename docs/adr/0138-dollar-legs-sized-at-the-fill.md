@@ -1,0 +1,50 @@
+# ADR 0138: Dollar-amount legs are sized at the fill price
+
+- **Status:** accepted
+- **Date:** 2026-11-30
+- **Design refs:** N458; no migration. Asked for by Yong on 2026-11-30 after S00041-ED (VIX
+  fear-buy SPY, 5-minute bars, Oct 27 – Nov 27, 2026): its "Buy $25,000 of SPY" leg was sized at the
+  Friday Nov 20 close of $690.68 (36 shares, $24,864.48) and filled on Monday's open after a +4.92%
+  gap at $724.6571, $26,087.66: 4.35% over the amount and over both $25,000 limits, with no warning.
+
+## Context
+
+The back test turned a dollar amount into shares once, at the decision, from the last close
+(`sizeOrder`), and ran the pre-trade risk checks on that quantity at that price. The order then
+waited for the next bar it could fill on (Monday's open, for a signal at Friday's close) and filled
+the whole quantity at whatever that bar's price was. Nothing re-sized or re-checked it at the fill.
+
+## Decision
+
+At each fill of an opening stock order (`fitAtFill` in `packages/backtest/src/engine.ts`, after the
+price collar, before the volume cap):
+
+1. **Dollar-amount legs** (`quantity.type = 'notional'`): quantity = what is left of the amount ÷ the
+   fill price (after slippage), in the leg's rounding (down by default) and lot size. On a first fill
+   that is amount ÷ fill price; a later partial fill (volume cap) only spends what is left. The order
+   can grow when the price gapped down, and shrinks when it gapped up.
+2. **Limits at the fill**, every opening order whatever its quantity type: Maximum order size
+   (amount filled so far + this fill ≤ the limit) and Maximum strategy exposure (gross value held,
+   less cycles selling out on this bar, + this fill ≤ the limit), both at the fill price. The order is
+   cut to the most that fits (warning `capped_at_fill`); when nothing fits, it is canceled
+   (`risk_at_fill`, or `zero_quantity_at_fill` when the amount buys less than one share).
+3. **Decision checks stay** as they were: the order is still sized and checked at the decision close,
+   so an order that doesn't fit then is refused as before.
+4. **Shown**: the order carries `sizedAtFill` {amount, decisionPrice, decisionQuantity, fillPrice,
+   quantity, cappedBy, capLimit}; the cycle card's Execution lines and the back test's order list say
+   "Sized at the fill: $25,000.00 ÷ $724.66 fill price = 34 shares (36 shares at the signal's $690.68
+   close)" or "Cut to 34 shares from 36 … to stay within Maximum order size of $25,000.00".
+
+Units and % of equity legs keep the quantity decided at the signal; only a limit cuts them. Buying
+power is not re-checked at the fill (a 100% of equity leg can still fill past cash on a gap, as
+before). Options orders and combos are unchanged. Closing orders are unchanged.
+
+## Consequences
+
+- S00041-ED's entry fills 34 shares at $724.6571 = $24,638.34.
+- When the price barely moves the count is the same as before; it changes only when the move is
+  worth a share or more of the amount, or the old count would have spent more than the amount.
+  Corpus run #20 (two $5,000 legs) changes on purpose for this reason.
+- **Paper execution is not changed** (`apps/worker/src/runtime.ts` sizes at the decision quote and
+  an order decided outside the session waits for the open with that quantity), so a back test and
+  paper run can now differ by a share or so after a gap. Left for Yong to decide.

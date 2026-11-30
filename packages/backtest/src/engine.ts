@@ -124,6 +124,7 @@ import {
   SHARPE_METHOD,
   type BacktestFill,
   type BacktestOrder,
+  type FillSizing,
   type BacktestResult,
   type BacktestTrade,
   type CycleDetail,
@@ -265,6 +266,8 @@ interface LegState {
   fillCount: number;
   /** Risk-based sizing (v1.2 item 9): how the quantity was worked out. */
   sizing?: RiskSizing;
+  /** N458: how the quantity was settled at the fill price. */
+  fitted?: FillSizing;
 }
 
 interface CyclePosition {
@@ -1132,17 +1135,7 @@ export function simulate({
 
     // A rebalance sells and buys on the same bar: what is being closed doesn't
     // count against buying power for the new entries (v1.2 slots only).
-    const closingGross =
-      mode === 'none'
-        ? ZERO
-        : cycles
-            .filter((x) => x.state === 'exiting' && x !== c)
-            .reduce((sum, x) => {
-              let g = ZERO;
-              for (const [id, p] of x.positions)
-                g = g.plus(p.quantity.abs().times(mark(id) ?? ZERO));
-              return sum.plus(g);
-            }, ZERO);
+    const closingGross = closingGrossNow(c);
     // ATR stop (v1.2 item 9): the ATR as of the bar Entry is decided on.
     const stopDistance = leg.phase === 'entry' ? atrStopDistance(c.def) : undefined;
     if (stopDistance && c.atrAtEntry === undefined) {
@@ -1329,6 +1322,120 @@ export function simulate({
     }
   }
 
+  /** Gross value of the cycles that are selling out on this bar (a rebalance). */
+  function closingGrossNow(except?: Cycle): Decimal {
+    if (mode === 'none') return ZERO;
+    return cycles
+      .filter((x) => x.state === 'exiting' && x !== except)
+      .reduce((sum, x) => {
+        let g = ZERO;
+        for (const [id, p] of x.positions) g = g.plus(p.quantity.abs().times(mark(id) ?? ZERO));
+        return sum.plus(g);
+      }, ZERO);
+  }
+
+  /**
+   * N458: an opening stock order is settled at its fill price. A dollar-amount
+   * leg buys the money's worth at that price (shares = amount ÷ fill price, in
+   * the leg's rounding), however far the price moved since the decision; then
+   * Maximum order size and Maximum strategy exposure are checked again at the
+   * fill price and the order is cut to fit, never past them. What changed is
+   * kept on the leg for the execution detail. False when nothing is left to fill.
+   */
+  function fitAtFill(order: Order, price: Decimal, now: number): boolean {
+    const leg = order.leg;
+    if (order.closing || leg.phase === 'flatten' || leg.comboChecked) return true;
+    const id = order.instrumentId;
+    const lotSize = lot(id);
+    const unit = money(price, id);
+    if (unit.lte(0)) return true;
+    const spent = money(leg.cost, id);
+    const lots = (amount: Decimal, rounding?: string) => {
+      const n = Decimal.max(amount, 0).div(unit).div(lotSize);
+      return (rounding === 'up' ? n.ceil() : rounding === 'nearest' ? n.round() : n.floor()).times(
+        lotSize,
+      );
+    };
+    const q = leg.leg.quantity;
+    const before = order.quantity;
+    let target = order.quantity;
+    let amount: Decimal | undefined;
+    if (q.type === 'notional') {
+      amount = new Decimal(q.value);
+      target = order.filled.plus(lots(amount.minus(spent), q.rounding));
+    }
+    let cappedBy: 'max_order_size' | 'max_exposure' | undefined;
+    let capLimit: string | undefined;
+    const cut = (most: Decimal, by: 'max_order_size' | 'max_exposure', limit: string) => {
+      const total = order.filled.plus(most);
+      if (total.lt(target)) {
+        target = total;
+        cappedBy = by;
+        capLimit = limit;
+      }
+    };
+    if (risk.maxOrderNotional)
+      cut(
+        lots(new Decimal(risk.maxOrderNotional).minus(spent)),
+        'max_order_size',
+        risk.maxOrderNotional,
+      );
+    if (risk.maxStrategyExposure) {
+      const gross = positionValue().gross.minus(closingGrossNow(order.cycle));
+      cut(
+        lots(new Decimal(risk.maxStrategyExposure).minus(gross)),
+        'max_exposure',
+        risk.maxStrategyExposure,
+      );
+    }
+    if (amount || cappedBy) {
+      const prior = leg.fitted;
+      const by = cappedBy ?? prior?.cappedBy;
+      const byLimit = capLimit ?? prior?.capLimit;
+      leg.fitted = {
+        ...(amount ? { amount: amount.toString() } : {}),
+        decisionPrice: (leg.reference ?? order.reference).toDecimalPlaces(4).toString(),
+        decisionQuantity: (prior?.decisionQuantity ?? before).toString(),
+        fillPrice: (prior?.fillPrice ?? price.toDecimalPlaces(4)).toString(),
+        quantity: target.toString(),
+        ...(by ? { cappedBy: by } : {}),
+        ...(byLimit ? { capLimit: byLimit } : {}),
+      };
+    }
+    if (cappedBy)
+      warnings.add(
+        'capped_at_fill',
+        'Some orders were cut at the fill so they stayed within Maximum order size or Maximum strategy exposure',
+      );
+    if (target.eq(before)) return true;
+    order.quantity = target;
+    leg.quantity = target;
+    if (target.gt(order.filled)) return true;
+    // Nothing more fits at this price: what filled stands, the rest is not sent.
+    if (order.filled.gt(0)) {
+      endLeg(leg, 'filled', now);
+      leg.cycle.legEvents.set(`${leg.leg.id}:filled`, now);
+      return false;
+    }
+    const code = cappedBy ? 'risk_at_fill' : 'zero_quantity_at_fill';
+    endLeg(
+      leg,
+      'canceled',
+      now,
+      code,
+      cappedBy
+        ? 'Some orders were canceled because nothing fit within the risk limits at the fill price'
+        : 'Some orders were canceled because the dollar amount buys less than one share at the fill price',
+      {
+        price: price.toDecimalPlaces(4).toString(),
+        ...(amount ? { amount: amount.toString() } : {}),
+        ...(capLimit ? { limit: capLimit } : {}),
+      },
+    );
+    onLegProblem(leg.cycle, leg, now);
+    return false;
+  }
+
   function tryFill(order: Order, now: number) {
     const bar = view.barEndingNow(execKey(order.instrumentId));
     if (!bar || Date.parse(bar.start) < order.activeFrom) return;
@@ -1392,6 +1499,9 @@ export function simulate({
         onLegProblem(order.cycle, leg, now);
         return;
       }
+      // Dollar-amount legs and the order-size and exposure limits are settled at
+      // the price the order actually fills at, not the decision's close (N458).
+      if (!fitAtFill(order, quote.price, now)) return;
       let qty = Decimal.min(order.quantity.minus(order.filled), volumeCap(bar, maxVolumePct));
       if (order.closing) {
         const pos = position(order.cycle, order.instrumentId).quantity;
@@ -2855,6 +2965,7 @@ export function simulate({
         fills: s.fillCount,
         barsWorking: s.barsWorking,
         bestPrice: dec(s.bestPrice),
+        ...(s.fitted ? { sizedAtFill: s.fitted } : {}),
       };
     });
   }

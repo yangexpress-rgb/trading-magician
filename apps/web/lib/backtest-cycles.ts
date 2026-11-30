@@ -511,6 +511,8 @@ export interface ExecutionKeyData {
   bestPrice: string | null;
   commission: string;
   slippage: string;
+  /** N458: how the quantity was settled at the fill price, when it was. */
+  sizedAtFill: BacktestOrder['sizedAtFill'] | null;
 }
 
 export interface PhaseKeyData {
@@ -571,6 +573,7 @@ function executionOf(
       bestPrice: o.bestPrice,
       commission: fixed(sum(own.map((f) => Number(f.commission)))) ?? '0.00',
       slippage: fixed(sum(own.map((f) => Number(f.slippage)))) ?? '0.00',
+      sizedAtFill: o.sizedAtFill ?? null,
     };
   });
 }
