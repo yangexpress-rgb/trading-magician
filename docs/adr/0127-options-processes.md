@@ -58,7 +58,8 @@ outcome leads. The Wheel becomes the preset of this machine.
   - The process's errors and warnings show on the card they concern.
   - The title says "The Wheel" while the process has the preset's shape, and "Options
     process" otherwise.
-  - New strategy offers "An options process (Wheel preset)".
+  - New strategy offers "An options process (Wheel preset)". (Since ADR 0131, N442: "An options
+    process", with "For options trading" under it.)
   - The roll's label says "Days before expiry": it counts calendar days, as the rule always
     has. The old "Trading days" label was wrong.
 - **P1 Start guard (O283).** Until the process runtime lands in P2, only a process in the

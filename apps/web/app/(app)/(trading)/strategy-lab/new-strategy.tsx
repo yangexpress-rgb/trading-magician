@@ -143,29 +143,46 @@ export function NewStrategyButton({
             <div className="mt-1 grid-fields gap-2">
               {(
                 [
-                  ['blank', 'A blank strategy'],
-                  ['machine', 'A blank state machine'],
-                  ...(wheel ? [['wheel', 'An options process (Wheel preset)'] as const] : []),
+                  ['blank', 'A blank strategy', 'For stock & ETF trading'],
+                  ['machine', 'A blank state machine', 'For stock & ETF trading'],
+                  ...(wheel
+                    ? [['wheel', 'An options process', 'For options trading'] as const]
+                    : []),
+                  // A copy's type follows the strategy copied: no descriptor.
                   ...(sources.length > 0
-                    ? [['copy', 'A copy of an existing strategy'] as const]
+                    ? [['copy', 'A copy of an existing strategy', undefined] as const]
                     : []),
                 ] as const
-              ).map(([value, label]) => (
+              ).map(([value, label, descriptor]) => (
                 <label
                   key={value}
-                  className="flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-2 text-sm has-[:checked]:border-accent has-[:checked]:bg-accent/5"
+                  className="flex cursor-pointer items-start gap-2 rounded-md border border-line px-3 py-2 text-sm has-[:checked]:border-accent has-[:checked]:bg-accent/5"
                 >
                   <input
                     type="radio"
                     name="new-strategy-start-from"
                     value={value}
+                    className="mt-0.5"
                     checked={startFrom === value}
+                    aria-describedby={descriptor ? `new-strategy-${value}-for` : undefined}
                     onChange={() => {
                       setStartFrom(value);
                       fillFrom(source, value);
                     }}
                   />
-                  {label}
+                  <span>
+                    {label}
+                    {/* What each door is for (N442), in the dialog's hint style. */}
+                    {descriptor && (
+                      <span
+                        id={`new-strategy-${value}-for`}
+                        aria-hidden="true"
+                        className="block text-sm text-ink-muted"
+                      >
+                        {descriptor}
+                      </span>
+                    )}
+                  </span>
                 </label>
               ))}
             </div>

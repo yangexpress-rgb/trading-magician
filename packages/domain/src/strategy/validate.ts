@@ -20,7 +20,14 @@ import {
 import { extendedHoursEligible } from './extended-hours';
 import { groupDefinition } from './groups';
 import { checkTiming } from './timing';
-import { checkOptionLegs, hasOptionLegs, hasOptionRules } from './validate-options';
+import {
+  checkOptionLegs,
+  crossUsesOptions,
+  hasOptionLegs,
+  hasOptionRules,
+  OPTIONS_CROSS_USE_CODE,
+  OPTIONS_CROSS_USE_MESSAGE,
+} from './validate-options';
 import { checkProcess } from './process';
 import { checkWheel, wheelSkips } from './wheel';
 import { finestBarMinutes, isCalendarSchedule, rulesReadIntraday } from './schedule';
@@ -183,6 +190,8 @@ export function validateStrategy(
   checkRemovedInstruments(def, ctx, add);
   // Options legs (ADR 0123): checked only when the strategy has one.
   if (hasOptionLegs(def) || hasOptionRules(def)) checkOptionLegs(def, ctx, add);
+  // Options built in the rules form (N443): a warning to acknowledge at Start, never a blocker.
+  if (crossUsesOptions(def)) add('warning', OPTIONS_CROSS_USE_CODE, OPTIONS_CROSS_USE_MESSAGE, []);
 
   for (const p of checkTiming(def)) {
     const index = def[p.phase].orders.findIndex((o) => o.id === p.legId);

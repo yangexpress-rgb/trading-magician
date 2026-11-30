@@ -184,7 +184,13 @@ const start = (s: { id: string; rowVersion: number }, accountId: string) =>
     startStrategy(tx, userId, s.id, {
       rowVersion: s.rowVersion,
       confirmed: true,
-      acknowledgedWarnings: ['no_backtest', 'non_atomic_multi_leg', 'options_trailing_stop'],
+      // A rules-form options strategy still starts once the cross-use warning is acknowledged (N443, L4).
+      acknowledgedWarnings: [
+        'no_backtest',
+        'non_atomic_multi_leg',
+        'options_trailing_stop',
+        'options_in_rules_form',
+      ],
       accountId,
     }),
   );

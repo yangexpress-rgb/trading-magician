@@ -5,6 +5,7 @@ import {
   canonicalJson,
   DEFAULT_TRIGGER,
   directionOf,
+  firstCrossUseLegId,
   hasGroups,
   slotModeOf,
   type SlotMode,
@@ -202,6 +203,8 @@ export function StrategyEditor({
   }
 
   const slotMode = slotModeOf(definition);
+  // Options legs in the rules form (N443): one warning, on the first options leg's Orders list.
+  const crossUseLegId = firstCrossUseLegId(definition);
   // What to trade (ADR 0073): a list group's members, or the Entry legs' instruments.
   const trade = definition.trade;
   const memberIds =
@@ -337,6 +340,7 @@ export function StrategyEditor({
               <PhaseCards
                 definition={definition}
                 onChange={edit}
+                crossUseLegId={crossUseLegId}
                 slotMode={slotMode}
                 groupTitle={hasGroups(definition) ? 'Group 1' : undefined}
               />
@@ -365,6 +369,7 @@ export function StrategyEditor({
                           <PhaseCards
                             definition={own}
                             onChange={set}
+                            crossUseLegId={crossUseLegId}
                             slotMode="none"
                             groupTitle={g.label}
                             idPrefix={`group-${g.id}-`}
@@ -470,9 +475,12 @@ function PhaseCards({
   slotMode,
   groupTitle,
   idPrefix = '',
+  crossUseLegId,
 }: {
   definition: StrategyDefinition;
   onChange: (def: StrategyDefinition) => void;
+  /** The strategy's first options leg (N443): its Orders list shows the cross-use warning. */
+  crossUseLegId?: string | undefined;
   slotMode: SlotMode;
   /** Set when the strategy has several entry groups. */
   groupTitle?: string | undefined;
@@ -557,7 +565,12 @@ function PhaseCards({
               </p>
             )}
             {phase === 'exit' && <ExitRulesEditor definition={definition} onChange={onChange} />}
-            <OrdersEditor definition={definition} phase={phase} onChange={onChange} />
+            <OrdersEditor
+              definition={definition}
+              phase={phase}
+              onChange={onChange}
+              crossUseLegId={crossUseLegId}
+            />
           </Card>
         );
       })}

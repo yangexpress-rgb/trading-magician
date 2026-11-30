@@ -18,6 +18,32 @@ export function hasOptionLegs(def: StrategyDefinition): boolean {
   return phases.some((p) => p?.orders.some(isOptionLeg));
 }
 
+/**
+ * The options cross-use warning (strategy creation brief v0.1 §3, N443, ADR 0131):
+ * a rules-form strategy with an options leg. A warning, never a blocker: such
+ * strategies save, start and run as before. An options process is options by
+ * construction (its Asset blocks trade shares by design) and a state machine
+ * can't hold options legs, so neither ever shows it.
+ */
+export const OPTIONS_CROSS_USE_CODE = 'options_in_rules_form';
+export const OPTIONS_CROSS_USE_MESSAGE =
+  'This strategy trades options, which are usually built as an options process, where the legs are managed together as one position. You can keep this strategy as it is: it will still run.';
+
+/** Whether a rules-form strategy (not an options process) has an options leg, entry or exit (N443). */
+export const crossUsesOptions = (def: StrategyDefinition): boolean =>
+  !def.process && hasOptionLegs(def);
+
+/** The first options leg of a rules-form strategy, where the editor shows the warning (N443). */
+export function firstCrossUseLegId(def: StrategyDefinition): string | undefined {
+  if (def.process) return undefined;
+  const phases = [def.entry, def.exit, ...(def.groups ?? []).flatMap((g) => [g.entry, g.exit])];
+  for (const p of phases) {
+    const leg = p?.orders.find(isOptionLeg);
+    if (leg) return leg.id;
+  }
+  return undefined;
+}
+
 const OPTION_RULES = new Set(['optionTarget', 'optionDte', 'optionRoll']);
 
 /** Whether the strategy uses an options-only exit rule (§8.4). */
