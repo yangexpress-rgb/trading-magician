@@ -1,6 +1,7 @@
 import { atr as atrSeries } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
+import { checkRunTimeline } from './timeline-check';
 import { simulate } from './engine';
 import {
   breakoutDonchian,
@@ -126,6 +127,27 @@ describe('item 8: long and short entry groups in one strategy', () => {
     ]);
     expect(r.assumptions.join('\n')).toMatch(/Short trades make \(entry price − exit price\)/);
     expect(r.assumptions.join('\n')).toMatch(/Whether SPY can be borrowed is unknown/);
+  });
+
+  it('records the book after each fill, with the borrow carried into the cover (N452)', () => {
+    const r = run();
+    const rows = r.timeline ?? [];
+    expect(rows.map((x) => [x.on, x.change.qty > 0 ? 'in' : 'out'])).toEqual([
+      [bars[31]!.start.slice(0, 10), 'in'],
+      [bars[42]!.start.slice(0, 10), 'out'],
+      [bars[63]!.start.slice(0, 10), 'out'],
+      [bars[74]!.start.slice(0, 10), 'in'],
+    ]);
+    const [, , short, cover] = rows;
+    expect(short?.text).toMatch(/sold short \d+ SPY at \$/);
+    expect(short?.after.holdings).toEqual([
+      expect.objectContaining({ symbol: 'SPY', qty: short?.change.qty, cost: short?.change.price }),
+    ]);
+    // Borrow charged at each close while short reaches the cover's row as carry.
+    expect(Number(cover?.carry)).toBeLessThan(0);
+    expect(cover?.after.holdings).toEqual([]);
+    expect(cover?.after.equity).toBe(cover?.after.cash);
+    checkRunTimeline(r, inputs('2025-01-02', '2025-12-31').initialCapital, true);
   });
 
   it('never flips: a short signal while the long is open does nothing', () => {

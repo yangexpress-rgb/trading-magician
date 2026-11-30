@@ -11,6 +11,7 @@ import {
   getBacktest,
   latestCompletedBacktest,
   listBacktests,
+  listBacktestPositions,
   listBacktestTrades,
   loadRunWork,
   renewLease,
@@ -447,6 +448,44 @@ describe('the queue', () => {
     await expireLease(orphan.id);
     expect(await claimBacktestRun(t.app.db, 'w2', QUEUE)).toBeNull();
     expect((await asA((tx) => getBacktest(tx, orphan.id))).status).toBe('canceled');
+  });
+
+  it('stores a run’s position timeline in pages and reads them back (N452)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    const timeline = Array.from({ length: 120 }, (_, i) => ({
+      seq: i + 1,
+      on: '2024-01-03',
+      kind: 'fill' as const,
+      block: null,
+      text: `Entry: bought 1 DEMO-A at $${100 + i}`,
+      change: { label: 'DEMO-A', symbol: 'DEMO-A', qty: 1, price: '100', cashEffect: '-100' },
+      after: {
+        cash: '99900',
+        reserved: '0',
+        free: '99900',
+        holdings: [],
+        equity: '100000',
+        exposure: '100',
+      },
+    }));
+    expect(
+      await asA((tx) => completeRun(tx, userA, run.id, 'w1', { ...fakeResult(), timeline })),
+    ).toBe('completed');
+    const done = await asA((tx) => getBacktest(tx, run.id));
+    expect(done.result).not.toHaveProperty('timeline');
+    expect(done.result).toMatchObject({ timelineRows: 120 });
+    const first = await asA((tx) => listBacktestPositions(tx, run.id, 0));
+    expect(first.pages).toBe(3);
+    expect(first.rows.map((r) => r.seq)).toEqual(timeline.slice(0, 50).map((r) => r.seq));
+    const last = await asA((tx) => listBacktestPositions(tx, run.id, 2));
+    expect(last.rows.map((r) => r.seq)).toEqual(timeline.slice(100).map((r) => r.seq));
+    expect((await asA((tx) => listBacktestPositions(tx, run.id, 3))).rows).toEqual([]);
+    await expectStrategyError(
+      as(userB, (tx) => listBacktestPositions(tx, run.id, 0)),
+      'not_found',
+    );
   });
 
   it('rejects out-of-range queue arguments', async () => {

@@ -1344,6 +1344,32 @@ export const backtestTrades = pgTable(
   ],
 );
 
+/**
+ * A rules or state-machine back test's position timeline (ADR 0133, N452),
+ * in pages of TIMELINE_PAGE_ROWS rows: the book after each fill. Lives in the
+ * Research Store with the trades; process runs keep theirs on the result.
+ */
+export const backtestPositionPages = pgTable(
+  'backtest_position_page',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    /** 0-based. */
+    page: integer('page').notNull(),
+    /** `PositionTimelineRow[]`, in fill order. */
+    rows: jsonb('rows').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.runId, t.userId],
+      foreignColumns: [backtestRuns.id, backtestRuns.userId],
+    }).onDelete('cascade'),
+    unique('backtest_position_page_uq').on(t.runId, t.page),
+    check('backtest_position_page_page', sql`${t.page} >= 0`),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Paper execution (§6.5–6.9, §8, §13.3–13.4; ADR 0010). A runtime runs one
 // pinned strategy version; each Entry-to-Exit pass is a cycle. Order intents

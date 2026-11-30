@@ -457,6 +457,14 @@ export interface BacktestResult {
   membership?: MembershipCoverage;
   /** State-machine runs only (ADR 0124 P2b): the transitions and time in each state. */
   machine?: MachineRunReport;
+  /**
+   * The book after each fill of a rules or state-machine run (ADR 0133, N452):
+   * the engine's output only. The worker stores it in pages of
+   * TIMELINE_PAGE_ROWS rows and keeps `timelineRows` on the result.
+   */
+  timeline?: PositionTimelineRow[];
+  /** How many timeline rows the run stored (N452). Absent on older runs and process runs. */
+  timelineRows?: number;
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;
 }
@@ -507,8 +515,11 @@ export interface ProcessTimelineHolding {
   qty: number;
   /** Per share: a contract's open price, or the shares' average cost. */
   cost: string;
-  /** Per share, at that day's close (a contract that has not traded yet: its open price). */
-  mark: string;
+  /**
+   * Per share, at that day's close (a contract that has not traded yet: its
+   * open price); null when the engine had no price for it, which values it at 0.
+   */
+  mark: string | null;
   /** Signed market value at the mark. */
   value: string;
 }
@@ -523,7 +534,22 @@ export interface ProcessTimelineRow {
   seq: number;
   /** The session date it took effect. */
   on: string;
-  kind: 'open' | 'close' | 'expired' | 'assigned' | 'called_away' | 'asset_buy' | 'asset_sell';
+  kind:
+    | 'open'
+    | 'close'
+    | 'expired'
+    | 'assigned'
+    | 'called_away'
+    | 'asset_buy'
+    | 'asset_sell'
+    /** A rules or state-machine run's fill (N452). */
+    | 'fill';
+  /**
+   * Cash the book moved since the previous row without a fill: the rules
+   * engine's borrow on short shares (N452). Absent when nothing moved.
+   * after.cash = previous after.cash + carry + change.cashEffect.
+   */
+  carry?: string;
   /** For `close`: why it closed before expiry. */
   reason?: 'closedEarly' | 'rolled';
   block: string | null;
@@ -553,6 +579,11 @@ export interface ProcessTimelineRow {
     exposure: string;
   };
 }
+
+/** A timeline row of any engine (ADR 0133). */
+export type PositionTimelineRow = ProcessTimelineRow;
+/** Rows in one stored timeline page, and in one page of the Positions section. */
+export const TIMELINE_PAGE_ROWS = 50;
 
 export interface ProcessRunReport {
   engineVersion: string;

@@ -130,6 +130,7 @@ import {
   type CyclePick,
   type EquityPoint,
   type InstrumentContribution,
+  type PositionTimelineRow,
   type RunPlan,
   type SelectionLog,
   type SelectionRound,
@@ -651,6 +652,62 @@ export function simulate({
     return { gross, net };
   };
   const equityNow = () => cash.plus(positionValue().net);
+
+  // The position timeline (ADR 0133, N452): the book after each fill.
+  const timeline: PositionTimelineRow[] = [];
+  /** Average cost per share of what each instrument holds, for the timeline. */
+  const avgCost = new Map<string, Decimal>();
+  /** Cash moved since the last row without a fill (borrow). */
+  let carry = ZERO;
+  const SIDE_WORDS: Record<BacktestFill['side'], string> = {
+    buy: 'bought',
+    sell: 'sold',
+    sell_short: 'sold short',
+    buy_to_cover: 'bought to cover',
+    reduce: 'reduced',
+    close: 'closed',
+  };
+  function snapshot(fill: BacktestFill, delta: Decimal, cashEffect: Decimal) {
+    const held: PositionTimelineRow['after']['holdings'] = [];
+    for (const [id, q] of portfolio) {
+      if (q.isZero()) continue;
+      const px = mark(id);
+      held.push({
+        label: isOption(id) ? symbol(id) : `${symbol(id)} shares`,
+        symbol: symbol(id),
+        qty: q.toNumber(),
+        cost: (avgCost.get(id) ?? ZERO).toDecimalPlaces(4).toString(),
+        mark: px ? px.toDecimalPlaces(4).toString() : null,
+        value: px ? money(q.times(px), id).toDecimalPlaces(2).toString() : '0',
+      });
+    }
+    const { gross, net } = positionValue();
+    const row: PositionTimelineRow = {
+      seq: timeline.length + 1,
+      on: nyDate(fill.time),
+      kind: 'fill',
+      block: null,
+      text: `${fill.legLabel ?? fill.phase}: ${SIDE_WORDS[fill.side]} ${fill.quantity} ${fill.symbol} at $${fill.price}`,
+      change: {
+        label: fill.symbol,
+        symbol: fill.symbol,
+        qty: delta.toNumber(),
+        price: fill.price,
+        cashEffect: cashEffect.toDecimalPlaces(2).toString(),
+      },
+      after: {
+        cash: cash.toDecimalPlaces(2).toString(),
+        reserved: '0',
+        free: cash.toDecimalPlaces(2).toString(),
+        holdings: held,
+        equity: cash.plus(net).toDecimalPlaces(2).toString(),
+        exposure: gross.toDecimalPlaces(2).toString(),
+      },
+    };
+    if (!carry.isZero()) row.carry = carry.toDecimalPlaces(2).toString();
+    carry = ZERO;
+    timeline.push(row);
+  }
   const working = () => orders.filter((o) => o.leg.status === 'working');
 
   const position = (c: Cycle, id: string): CyclePosition => {
@@ -1207,6 +1264,19 @@ export function simulate({
         : Decimal.max(qty.times(perShare), minCommission);
     const id = order.instrumentId;
     const slip = money(price.minus(base).abs().times(qty), id);
+    const cashBefore = cash;
+    {
+      // The timeline's average cost: adding to a side averages, reducing keeps
+      // it, crossing through zero starts again at this price.
+      const before = portfolio.get(id) ?? ZERO;
+      const after = before.plus(qty.times(sign));
+      const old = avgCost.get(id) ?? ZERO;
+      if (after.isZero()) avgCost.delete(id);
+      else if (before.isZero() || before.isPositive() !== after.isPositive())
+        avgCost.set(id, price);
+      else if (after.abs().gt(before.abs()))
+        avgCost.set(id, old.times(before.abs()).plus(price.times(qty)).div(after.abs()));
+    }
     cash = cash.minus(money(price.times(qty).times(sign), id)).minus(commission);
     const p = position(c, order.instrumentId);
     p.quantity = p.quantity.plus(qty.times(sign));
@@ -1247,6 +1317,7 @@ export function simulate({
       commission: commission.toDecimalPlaces(2).toString(),
       slippage: slip.toDecimalPlaces(2).toString(),
     });
+    snapshot(fills[fills.length - 1] as BacktestFill, qty.times(sign), cash.minus(cashBefore));
     if (order.filled.gte(order.quantity)) {
       endLeg(leg, 'filled', at);
       c.legEvents.set(`${leg.leg.id}:filled`, at);
@@ -2229,6 +2300,7 @@ export function simulate({
           p.borrow = p.borrow.plus(cost);
           p.cash = p.cash.minus(cost);
           cash = cash.minus(cost);
+          carry = carry.minus(cost);
           borrowTotal = borrowTotal.plus(cost);
         }
       }
@@ -2763,6 +2835,7 @@ export function simulate({
     ...(mode !== 'none' ? { selections: selectionLog() } : {}),
     cycles: cycleDetails,
     plan: runPlan(),
+    timeline,
   };
 
   /** The strategy's three parts as the run read them (N220, ADR 0073). */

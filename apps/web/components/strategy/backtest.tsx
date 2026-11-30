@@ -38,7 +38,7 @@ import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
 import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
-import { PositionTimeline } from '@/components/strategy/position-timeline';
+import { PositionTimeline, StoredPositionTimeline } from '@/components/strategy/position-timeline';
 import { apiClient } from '@/lib/api-client';
 import {
   barsFromStrategy,
@@ -821,7 +821,13 @@ export function BacktestResults({
                 </div>
               </details>
             </Section>
-          ) : processReport ? (
+          ) : null}
+          {report && run.result.timelineRows !== undefined && (
+            <Section title="Positions">
+              <StoredPositionTimeline runId={run.id} total={run.result.timelineRows} />
+            </Section>
+          )}
+          {report ? null : processReport ? (
             <>
               <Section title="Process">
                 <ProcessBacktestReport report={processReport} />
@@ -833,13 +839,20 @@ export function BacktestResults({
               )}
             </>
           ) : (
-            <Section title="Cycles">
-              {trades ? (
-                <BacktestCycles run={run} trades={trades} />
-              ) : (
-                <p className="text-sm text-ink-muted">Loading the cycles…</p>
+            <>
+              <Section title="Cycles">
+                {trades ? (
+                  <BacktestCycles run={run} trades={trades} />
+                ) : (
+                  <p className="text-sm text-ink-muted">Loading the cycles…</p>
+                )}
+              </Section>
+              {run.result.timelineRows !== undefined && (
+                <Section title="Positions">
+                  <StoredPositionTimeline runId={run.id} total={run.result.timelineRows} />
+                </Section>
               )}
-            </Section>
+            </>
           )}
 
           <details className="rounded-md border border-line p-3">
