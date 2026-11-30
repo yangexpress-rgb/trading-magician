@@ -420,9 +420,11 @@ against the options account only, with the switch on for them, and four follow-u
 - **O250:** difference found. Alpaca refused a cash-secured put the app passed, because it also
   reserves buying power for other working orders; see O250 and O256.
 - **O232:** mid-price limits often go unfilled on paper (O255); the close retry bug (N380).
-- **A12:** a cash-secured put (1 SPY 743 put, Nov 30) was sold at 18.36 and is held through
-  expiry with the account's kill switch engaged, so Alpaca assigns it (O258). Result recorded
-  after the expiry.
+- **A12:** not reached. A cash-secured put (1 SPY 743 put, Nov 30) was sold at 18.36 and the
+  account's kill switch was engaged to hold it through expiry, but the paused run still made the
+  expiry-day close: it was bought back at 9.96 at 15:00 on Nov 30 (+$840), so nothing was
+  assigned (O258). The account was left flat, the check strategies stopped and the switch turned
+  off on 2026-11-30. The first real assignment will be a Wheel short put (O271).
 
 ## Consequences
 
