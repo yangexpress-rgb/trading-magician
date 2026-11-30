@@ -22,7 +22,9 @@ test('a strategy is renamed by double-clicking its name, on its page and in the 
   await expect(field).toBeFocused();
   await field.fill('New name');
   await field.press('Enter');
-  await expect(heading).toHaveText('New name');
+  // The number leads the name (N444) and is not part of the rename.
+  await expect(heading).toHaveText(`${number} New name`);
+  await expect(page).toHaveTitle(new RegExp(`^${number} New name`));
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(axe.violations).toEqual([]);
 
@@ -30,7 +32,7 @@ test('a strategy is renamed by double-clicking its name, on its page and in the 
   await heading.getByText('New name').dblclick();
   await field.fill('Discarded');
   await field.press('Escape');
-  await expect(heading).toHaveText('New name');
+  await expect(heading).toHaveText(`${number} New name`);
 
   // An empty name is refused and the field stays open.
   await heading.getByText('New name').dblclick();
@@ -56,7 +58,7 @@ test('a strategy is renamed by double-clicking its name, on its page and in the 
     .fill('1000');
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.locator('#save-state')).toHaveText('All changes saved');
-  await expect(heading).toHaveText('New name');
+  await expect(heading).toHaveText(`${number} New name`);
 
   // The theory it refers to sits under the name; double-click it to pick one (N191).
   const theory = page.getByTitle('Double-click to change the theory').first();
@@ -97,5 +99,5 @@ test('a strategy is renamed by double-clicking its name, on its page and in the 
 
   await page.getByRole('link', { name: 'Listed name' }).click();
   await expect(page).toHaveURL(new RegExp(`/strategy-lab/${created.id}$`));
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Listed name');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${number} Listed name`);
 });
