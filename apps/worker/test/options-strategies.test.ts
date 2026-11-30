@@ -205,7 +205,7 @@ describe('an options condition in a strategy (F5)', () => {
     expect(codes(before)).toContain('missing_options_feed');
     expect(
       before.validation.errors.find((e) => e.code === 'missing_options_feed')?.message,
-    ).toMatch(/CBOE delayed options \(daily\)/);
+    ).toMatch(/Alpaca indicative options \(daily\)/);
 
     await asUser((tx) =>
       createFeed(tx, {
