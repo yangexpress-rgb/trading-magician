@@ -65,44 +65,49 @@ function columnResolver(
   };
 }
 
-describe('own standings in the evaluator match the miner, bar by bar (SF1, SF2)', () => {
-  for (const c of fixture.own as {
-    name: string;
-    values: (number | null)[][];
-    high: number[][];
-    low: number[][];
-  }[]) {
-    it(`own_high and own_low: ${c.name}`, () => {
-      const high = new Set<string>();
-      const low = new Set<string>();
-      const width = c.values[0]?.length ?? 0;
-      for (let i = 0; i < width; i++) {
-        const column = c.values.map((row) => row[i] ?? null);
-        const memo = new Map<string, number | null>();
-        column.forEach((v, d) => {
-          if (v === null) return; // the miner forms atoms on known cells only
-          const r = columnResolver(column, d, memo);
-          if (evaluateComparison(standing('own_high'), r) === true) high.add(`${d},${i}`);
-          if (evaluateComparison(standing('own_low'), r) === true) low.add(`${d},${i}`);
-        });
-      }
-      expect(high).toEqual(new Set(c.high.map(([d, i]) => `${d},${i}`)));
-      expect(low).toEqual(new Set(c.low.map(([d, i]) => `${d},${i}`)));
-    });
-  }
-
-  it('gives the same answer with or without the memo', () => {
-    const column = (fixture.own[0]!.values as (number | null)[][]).map((row) => row[0] ?? null);
-    const memo = new Map<string, number | null>();
-    for (let d = 100; d < column.length; d += 7) {
-      const op = standing('own_high');
-      expect(evaluateComparison(op, columnResolver(column, d, memo))).toBe(
-        evaluateComparison(op, columnResolver(column, d)),
-      );
+// Every cell of every grid through the evaluator: well under a second here, several on a busy CI runner.
+describe(
+  'own standings in the evaluator match the miner, bar by bar (SF1, SF2)',
+  { timeout: 30_000 },
+  () => {
+    for (const c of fixture.own as {
+      name: string;
+      values: (number | null)[][];
+      high: number[][];
+      low: number[][];
+    }[]) {
+      it(`own_high and own_low: ${c.name}`, () => {
+        const high = new Set<string>();
+        const low = new Set<string>();
+        const width = c.values[0]?.length ?? 0;
+        for (let i = 0; i < width; i++) {
+          const column = c.values.map((row) => row[i] ?? null);
+          const memo = new Map<string, number | null>();
+          column.forEach((v, d) => {
+            if (v === null) return; // the miner forms atoms on known cells only
+            const r = columnResolver(column, d, memo);
+            if (evaluateComparison(standing('own_high'), r) === true) high.add(`${d},${i}`);
+            if (evaluateComparison(standing('own_low'), r) === true) low.add(`${d},${i}`);
+          });
+        }
+        expect(high).toEqual(new Set(c.high.map(([d, i]) => `${d},${i}`)));
+        expect(low).toEqual(new Set(c.low.map(([d, i]) => `${d},${i}`)));
+      });
     }
-    expect(memo.size).toBeGreaterThan(0);
-  });
-});
+
+    it('gives the same answer with or without the memo', () => {
+      const column = (fixture.own[0]!.values as (number | null)[][]).map((row) => row[0] ?? null);
+      const memo = new Map<string, number | null>();
+      for (let d = 100; d < column.length; d += 7) {
+        const op = standing('own_high');
+        expect(evaluateComparison(op, columnResolver(column, d, memo))).toBe(
+          evaluateComparison(op, columnResolver(column, d)),
+        );
+      }
+      expect(memo.size).toBeGreaterThan(0);
+    });
+  },
+);
 
 describe('a standing that cannot be worked out is unknown (O298)', () => {
   const short = Array.from({ length: 100 }, (_, k) => 0.04 + k / 10_000);
