@@ -336,13 +336,13 @@ export interface CycleInstrumentPnl {
   costs: string;
   netPnl: string;
   /**
-   * A cycle still open when the test ended (N456): what it held and the last
+   * A cycle still open when the test ended (N459): what it held and the last
    * close it was valued at. Absent on closed cycles and on older runs.
    */
   end?: EndValuation;
 }
 
-/** One holding valued at the end of the test, at its last close (N456). */
+/** One holding valued at the end of the test, at its last close (N459). */
 export interface EndValuation {
   /** Signed: negative for a short. */
   quantity: string;
@@ -355,7 +355,7 @@ export interface EndValuation {
 }
 
 /**
- * The book when the test ended (N456): every holding valued at its last close,
+ * The book when the test ended (N459): every holding valued at its last close,
  * the final equity point's figures, dated the last test day. Shown as the
  * Positions table's last row; not one of the timeline rows, which stay one
  * per fill.
@@ -496,7 +496,7 @@ export interface BacktestResult {
   timeline?: PositionTimelineRow[];
   /** How many timeline rows the run stored (N452). Absent on older runs and process runs. */
   timelineRows?: number;
-  /** The book at the end of the test when it still held something (N456). Absent on older runs. */
+  /** The book at the end of the test when it still held something (N459). Absent on older runs. */
   endBook?: EndBook;
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;

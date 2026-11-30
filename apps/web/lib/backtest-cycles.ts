@@ -45,7 +45,7 @@ export interface LegRow {
   grossPnl: string | null;
   costs: string | null;
   netPnl: string | null;
-  /** Open at the end of the test (N456): what it held and the last close it was valued at. */
+  /** Open at the end of the test (N459): what it held and the last close it was valued at. */
   end: EndValuation | null;
 }
 
@@ -125,7 +125,7 @@ function pnlFromFills(fills: readonly BacktestFill[], long: boolean) {
 
 /**
  * An open holding's end-of-test valuation for runs from before it was stored
- * (N456): the value is the net P/L less the cash its fills moved, the mark
+ * (N459): the value is the net P/L less the cash its fills moved, the mark
  * that over the quantity, at the final equity point's time. Borrow on shorts
  * isn't in the fills, so a short's mark may be a little off.
  */
@@ -307,7 +307,7 @@ export function buildCycles(result: Result, trades: readonly BacktestTradeDto[])
 }
 
 /**
- * The Positions table's last row (N456): the book when the test ended. Runs
+ * The Positions table's last row (N459): the book when the test ended. Runs
  * from before it was stored rebuild it from the last fill's row and the final
  * equity point; a lone holding's mark is then the final position value over
  * its quantity, and several holdings show no per-holding mark.

@@ -2581,7 +2581,7 @@ export function simulate({
           grossPnl: p.grossCash.plus(value).toDecimalPlaces(2).toString(),
           costs: p.commission.plus(p.slippage).plus(p.borrow).toDecimalPlaces(2).toString(),
           netPnl: p.cash.plus(value).toDecimalPlaces(2).toString(),
-          // An open cycle's valuation at the end of the test (N456).
+          // An open cycle's valuation at the end of the test (N459).
           ...(stillOpen && !p.quantity.isZero() ? { end: endValuation(id, p.quantity) } : {}),
         };
       });
@@ -2608,7 +2608,7 @@ export function simulate({
       };
     });
 
-  // The book at the end of the test (N456): the final equity point's figures,
+  // The book at the end of the test (N459): the final equity point's figures,
   // every holding at the last close it was valued at.
   const endBook = ((): EndBook | undefined => {
     const last = equity[equity.length - 1];
@@ -2876,7 +2876,7 @@ export function simulate({
     ...(endBook ? { endBook } : {}),
   };
 
-  /** A holding at the last close the run valued it at (N456). */
+  /** A holding at the last close the run valued it at (N459). */
   function endValuation(id: string, quantity: Decimal): EndValuation {
     const bar = view.latest(execKey(id));
     return {

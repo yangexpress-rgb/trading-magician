@@ -112,7 +112,7 @@ describe('the cycle card records', () => {
   });
 });
 
-describe('a cycle open at the end of the test (N456)', () => {
+describe('a cycle open at the end of the test (N459)', () => {
   const bars = dailyBars('2024-03-04', [
     [99, 99, 99, 99],
     [101, 101, 101, 101], // Entry fires

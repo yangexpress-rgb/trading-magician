@@ -633,7 +633,7 @@ export function simulateMachine({
     });
   }
 
-  // The book at the end of the test (N456): each holding at its last close.
+  // The book at the end of the test (N459): each holding at its last close.
   const lastPoint = equity[equity.length - 1];
   const endHeld: PositionTimelineRow['after']['holdings'] = [];
   for (const [id, q] of holdings) {

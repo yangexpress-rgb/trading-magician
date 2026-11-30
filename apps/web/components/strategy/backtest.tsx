@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ALPACA_IEX_FIRST_DAY,
   BACKTEST_LOOKBACK_NAMES,
   BACKTEST_LOOKBACKS,
   DEFAULT_BACKTEST_INPUTS,
@@ -443,7 +444,15 @@ export function BacktestInputsForm({
         <dt className="text-ink-muted">Bars</dt>
         <dd className="text-content">{barsFromStrategy(interval, matching?.finest)}</dd>
         <dt className="text-ink-muted">Data</dt>
-        <dd className="text-content">Bars from your data feed</dd>
+        <dd className="text-content">
+          Bars from your data feed
+          {dates.from < ALPACA_IEX_FIRST_DAY && (
+            <span className="block text-warn" data-testid="bt-before-feed">
+              Alpaca&apos;s free feed has bars only from {formatDay(ALPACA_IEX_FIRST_DAY)}. On that
+              feed, a back test gets no data before then and covers only the dates after it.
+            </span>
+          )}
+        </dd>
       </dl>
       {group && (
         <fieldset className="mt-3 rounded-md border border-line p-3" disabled={busy}>

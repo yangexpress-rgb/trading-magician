@@ -356,3 +356,74 @@ export function matchingBacktestInterval(def: StrategyDefinition): {
 export function coarserThan(run: BacktestInterval, rules: BarInterval): boolean {
   return INTERVAL_MINUTES[run] > INTERVAL_MINUTES[rules];
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** `2020-07-27` as "Jul 27, 2020". */
+const showDate = (day: string) => {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return `${MONTHS[m - 1]} ${d}, ${y}`;
+};
+
+/**
+ * Whether the loaded bars reach the run's dates (N459). A run whose
+ * dates no loaded bar falls in has nothing to trade on, so it must fail
+ * with a reason rather than "complete" at 0%; a series that starts well
+ * after the first day only covers part of the run, which is said too.
+ * A feed's history has a first day (Alpaca's free IEX bars start
+ * 2020-07-27), and nothing else tells the person.
+ */
+export function dataCoverage(
+  data: Pick<LoadedData, 'series'>,
+  plans: readonly SeriesPlan[],
+  instruments: ReadonlyMap<string, Pick<InstrumentRef, 'symbol'>>,
+  from: string,
+  to: string,
+): { problem?: string; warnings: string[] } {
+  const firsts = new Map<string, string>();
+  let inRun = false;
+  for (const plan of plans) {
+    const bars = data.series.get(seriesKey(plan.spec));
+    if (!bars) continue;
+    const symbol = instruments.get(plan.spec.instrumentId)?.symbol ?? plan.spec.instrumentId;
+    const first = bars[0]?.start.slice(0, 10);
+    const known = firsts.get(symbol);
+    if (first && (!known || first < known)) firsts.set(symbol, first);
+    if (!inRun && bars.some((b) => b.start.slice(0, 10) >= from && b.start.slice(0, 10) <= to))
+      inRun = true;
+  }
+  const period = `${showDate(from)} to ${showDate(to)}`;
+  if (!inRun) {
+    const starts = [...firsts.entries()].filter(([, f]) => f > to);
+    const earliest = starts.map(([, f]) => f).sort()[0];
+    const named = starts
+      .slice(0, 5)
+      .map(([s, f]) => `${s} from ${showDate(f)}`)
+      .join(', ');
+    return {
+      problem: earliest
+        ? `No price data covers ${period}. The data feed has bars for ${named}${starts.length > 5 ? '…' : ''}; pick dates after ${showDate(earliest)}.`
+        : `No price data covers ${period}: the data feed returned no bars for these dates.`,
+      warnings: [],
+    };
+  }
+  // A week's slack for weekends and holidays at the start.
+  const late = addDays(from, 7);
+  const lateStarts = [...firsts.entries()].filter(([, f]) => f > late);
+  if (lateStarts.length === 0) return { warnings: [] };
+  if (lateStarts.length <= 3)
+    return {
+      warnings: lateStarts.map(
+        ([s, f]) =>
+          `${s}: the data feed's bars start on ${showDate(f)}, after the start date, so the test covers ${s} only from then`,
+      ),
+    };
+  const named = lateStarts
+    .slice(0, 5)
+    .map(([s, f]) => `${s} (${showDate(f)})`)
+    .join(', ');
+  return {
+    warnings: [
+      `${lateStarts.length} symbols have bars only from after the start date, so the test covers them only from then: ${named}…`,
+    ],
+  };
+}

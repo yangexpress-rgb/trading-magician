@@ -84,7 +84,7 @@ change.cashEffect` holds on every row. A row shows it as "after borrow fees sinc
   on daily runs, each date's last row equal to its equity point in holdings and exposure. The
   corpus hashes ignore the timeline, so trades, equity and metrics are unchanged.
 
-## Amendment (N456, 2026-11-30): the end of the test
+## Amendment (N459, 2026-11-30): the end of the test
 
 A cycle still open when the test ended is valued at each holding's last close, but neither the
 cycle card nor the Positions table showed that close, so its P/L could only be backed out of the

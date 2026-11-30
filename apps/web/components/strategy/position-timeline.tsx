@@ -48,7 +48,7 @@ export function StoredPositionTimeline({
 }: {
   runId: string;
   total: number;
-  /** The book at the end of the test (N456), from the last row once it is loaded. */
+  /** The book at the end of the test (N459), from the last row once it is loaded. */
   end?: ((lastRow: ProcessTimelineRow | undefined) => EndBook | null) | undefined;
 }) {
   const [rows, setRows] = useState<ProcessTimelineRow[]>([]);
@@ -113,7 +113,7 @@ function TimelineTable({
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const [endOpen, setEndOpen] = useState(false);
-  // The end of the test (N456): shown once every fill's row is.
+  // The end of the test (N459): shown once every fill's row is.
   const endBook = left === 0 && end ? end(rows.at(-1)) : null;
   if (rows.length === 0)
     return <p className="text-sm text-ink-muted">Nothing was bought or sold in this run.</p>;
@@ -202,7 +202,7 @@ function TimelineTable({
   );
 }
 
-/** The book when the test ended (N456): each holding at its last close. */
+/** The book when the test ended (N459): each holding at its last close. */
 function EndSnapshot({ book }: { book: EndBook }) {
   const a = book.after;
   const priced = a.holdings.every((h) => h.value !== '');
