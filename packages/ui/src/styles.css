@@ -94,8 +94,13 @@
   --tm-heading: #3730a3;
 }
 
+/*
+ * Colour themes (N454, ADR 0135). With no `data-theme` on the root the app
+ * follows the computer: light above, dark below. A theme chosen in Settings >
+ * Profile sets `data-theme` on <html> and holds whatever the computer says.
+ */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     color-scheme: dark;
     --tm-canvas: #0b0e14;
     --tm-surface: #121722;
@@ -137,6 +142,135 @@
     /* 11.6:1 on surface. */
     --tm-heading: #c7d2fe;
   }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --tm-canvas: #0b0e14;
+  --tm-surface: #121722;
+  --tm-surface-2: #1a2130;
+  --tm-ink: #e6e9ef;
+  --tm-ink-muted: #a3acbb;
+  --tm-line: #2c3445;
+  --tm-accent: #8fb4ff;
+  --tm-accent-ink: #0b0e14;
+  --tm-focus: #8fb4ff;
+  --tm-ok: #6ee7b7;
+  --tm-ok-soft: #10261e;
+  --tm-warn: #fcd34d;
+  --tm-warn-soft: #2a2110;
+  --tm-danger: #fca5a5;
+  --tm-danger-soft: #2c1414;
+  --tm-info: #a5c3ff;
+  --tm-info-soft: #131d33;
+  --tm-paper: #c4b5fd;
+  --tm-paper-soft: #1f1834;
+  --tm-entry: #6ee7b7;
+  --tm-entry-soft: #0f1f1a;
+  --tm-exit: #fda4af;
+  --tm-exit-soft: #22141a;
+  --tm-cond: #7dd3fc;
+  --tm-cond-soft: #10202e;
+  --tm-order: #fcd34d;
+  --tm-order-soft: #231d10;
+  --tm-sec-1: #9db6dd;
+  --tm-sec-2: #c4a6f2;
+  --tm-sec-3: #5eead4;
+  --tm-series-1: #3987e5;
+  --tm-series-2: #d95926;
+  --tm-series-3: #199e70;
+  --tm-series-4: #c98500;
+  --tm-series-5: #d55181;
+  /* 10.2:1 on surface, 11.0:1 on canvas. */
+  --tm-content: #a9c6e8;
+  /* 11.6:1 on surface. */
+  --tm-heading: #c7d2fe;
+}
+
+/* Warm light: cream pages and warm ink; the light theme's colours otherwise. */
+:root[data-theme='warm'] {
+  color-scheme: light;
+  --tm-canvas: #f3eee4;
+  --tm-surface: #fbf8f1;
+  --tm-surface-2: #eee7da;
+  --tm-ink: #241f17;
+  --tm-ink-muted: #574e40;
+  --tm-line: #d9cfbd;
+  --tm-ok-soft: #e4f1e6;
+  --tm-warn-soft: #f8ecd6;
+  --tm-danger-soft: #f8e4df;
+  --tm-info-soft: #e5e9f4;
+  --tm-paper-soft: #ece4f4;
+  --tm-entry-soft: #edf4e9;
+  --tm-exit-soft: #f7ebe8;
+  --tm-cond-soft: #e8eff3;
+  --tm-order-soft: #f7eedc;
+}
+
+/*
+ * Dim: the dark theme lifted to a mid grey, with brighter text and lines, for
+ * people who find near-black hard to read. Text stays above 9:1 on surface.
+ */
+:root[data-theme='dim'] {
+  color-scheme: dark;
+  --tm-canvas: #0b0e14;
+  --tm-surface: #121722;
+  --tm-surface-2: #1a2130;
+  --tm-ink: #e6e9ef;
+  --tm-ink-muted: #a3acbb;
+  --tm-line: #2c3445;
+  --tm-accent: #8fb4ff;
+  --tm-accent-ink: #0b0e14;
+  --tm-focus: #8fb4ff;
+  --tm-ok: #6ee7b7;
+  --tm-ok-soft: #10261e;
+  --tm-warn: #fcd34d;
+  --tm-warn-soft: #2a2110;
+  --tm-danger: #fca5a5;
+  --tm-danger-soft: #2c1414;
+  --tm-info: #a5c3ff;
+  --tm-info-soft: #131d33;
+  --tm-paper: #c4b5fd;
+  --tm-paper-soft: #1f1834;
+  --tm-entry: #6ee7b7;
+  --tm-entry-soft: #0f1f1a;
+  --tm-exit: #fda4af;
+  --tm-exit-soft: #22141a;
+  --tm-cond: #7dd3fc;
+  --tm-cond-soft: #10202e;
+  --tm-order: #fcd34d;
+  --tm-order-soft: #231d10;
+  --tm-sec-1: #9db6dd;
+  --tm-sec-2: #c4a6f2;
+  --tm-sec-3: #5eead4;
+  --tm-series-1: #3987e5;
+  --tm-series-2: #d95926;
+  --tm-series-3: #199e70;
+  --tm-series-4: #c98500;
+  --tm-series-5: #d55181;
+  /* 10.2:1 on surface, 11.0:1 on canvas. */
+  --tm-content: #a9c6e8;
+  /* 11.6:1 on surface. */
+  --tm-heading: #c7d2fe;
+
+  --tm-canvas: #22262e;
+  --tm-surface: #2a2f39;
+  --tm-surface-2: #333945;
+  --tm-ink: #f0f3f8;
+  --tm-ink-muted: #bfc7d3;
+  --tm-line: #4a5263;
+  --tm-accent-ink: #1a1d24;
+  --tm-ok-soft: #1f3a30;
+  --tm-warn-soft: #3b321c;
+  --tm-danger-soft: #432626;
+  --tm-info-soft: #25314b;
+  --tm-paper-soft: #342b4c;
+  --tm-entry-soft: #20352d;
+  --tm-exit-soft: #3b2630;
+  --tm-cond-soft: #203447;
+  --tm-order-soft: #3a3020;
+  --tm-content: #bcd5f2;
+  --tm-heading: #d4dcff;
 }
 
 @layer base {
