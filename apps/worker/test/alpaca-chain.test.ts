@@ -114,6 +114,16 @@ describe('buildAlpacaChain', () => {
     expect(chain.rows.map((r) => r.occSymbol)).toEqual([CALL]);
   });
 
+  it("keeps a class share's contracts, whose OCC root drops the dot (BRK.B as BRKB)", () => {
+    const occ = 'BRKB261218C00500000';
+    const { chain } = buildAlpacaChain(
+      'BRK.B',
+      new Map([[occ, snap()]]),
+      new Map([[occ, contract(occ, { root_symbol: 'BRKB' })]]),
+    );
+    expect(chain.rows.map((r) => r.occSymbol)).toEqual([occ]);
+  });
+
   it('throws a permanent missing-chain error when Alpaca has no snapshots', () => {
     let err: unknown;
     try {
