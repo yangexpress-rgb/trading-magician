@@ -918,6 +918,13 @@
       "when": 1796063218667,
       "tag": "0130_backtest_position_timeline",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1796065914071,
+      "tag": "0131_profile_text_style",
+      "breakpoints": true
     }
   ]
 }

@@ -59,7 +59,8 @@ describe('content and interface roles (N126–N133)', () => {
     const rule = (name: string) => css.match(new RegExp(`\\.${name} \\{([^}]*)\\}`))?.[1] ?? '';
     for (const name of ['text-content', 'text-content-strong']) {
       expect(rule(name)).toContain('font-variant-numeric: tabular-nums');
-      expect(rule(name)).toContain('var(--font-sans)');
+      // The content font is the person's choice, the system sans unless changed (N455).
+      expect(rule(name)).toContain('var(--tm-font-content)');
       expect(rule(name)).toContain('var(--tm-content)');
     }
     expect(rule('text-content')).toContain('font-weight: 500');

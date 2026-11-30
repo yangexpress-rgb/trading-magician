@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { THEME_OPTIONS, themeAttribute } from '@/lib/theme';
-import { currentTheme } from '@/lib/server/theme';
+import { currentAppearance, currentTheme } from '@/lib/server/theme';
+import { textStyleCss } from '@/lib/text-style';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -29,10 +30,10 @@ export async function generateViewport(): Promise<Viewport> {
 export const dynamic = 'force-dynamic';
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  // The person's colour theme (N454); none follows the computer.
-  const theme = themeAttribute(await currentTheme());
+  // The person's colour theme (N454; none follows the computer) and fonts and sizes (N455).
+  const { theme, textStyle } = await currentAppearance();
   return (
-    <html lang="en" data-theme={theme}>
+    <html lang="en" data-theme={themeAttribute(theme)} style={textStyleCss(textStyle)}>
       <body>{children}</body>
     </html>
   );

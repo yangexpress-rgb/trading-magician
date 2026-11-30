@@ -3,6 +3,7 @@
 import { eq, recordAudit, schema, sql, withTenant } from '@tm/db';
 import { revalidatePath } from 'next/cache';
 import { profileUpdateSchema } from '@/lib/profile';
+import { textStyleSchema } from '@/lib/text-style';
 import { themeSchema } from '@/lib/theme';
 import { appDb } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
@@ -73,6 +74,32 @@ export async function updateTheme(theme: string): Promise<{ ok: boolean }> {
       resourceType: 'profile',
       resourceId: tenant.userId,
       context: { changedFields: ['theme'] },
+    });
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+/**
+ * Saves the fonts and text sizes (N455) as soon as one is changed; the page
+ * has already switched to them. An empty object puts back the normal look.
+ */
+export async function updateTextStyle(textStyle: unknown): Promise<{ ok: boolean }> {
+  const tenant = await requireTenant();
+  const parsed = textStyleSchema.safeParse(textStyle);
+  if (!parsed.success) return { ok: false };
+  await withTenant(appDb(), tenant, async (tx) => {
+    await tx
+      .update(schema.profiles)
+      .set({ textStyle: parsed.data, rowVersion: sql`${schema.profiles.rowVersion} + 1` })
+      .where(eq(schema.profiles.userId, tenant.userId));
+    await recordAudit(tx, {
+      userId: tenant.userId,
+      actorType: 'user',
+      action: 'profile.updated',
+      resourceType: 'profile',
+      resourceId: tenant.userId,
+      context: { changedFields: ['textStyle'] },
     });
   });
   revalidatePath('/', 'layout');

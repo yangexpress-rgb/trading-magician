@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD COLUMN "text_style" jsonb DEFAULT '{}'::jsonb NOT NULL;

@@ -5,8 +5,9 @@
  * an icon (Design v1.0 §5.1).
  */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  /* Chosen per person in Settings > Profile (N455); the normal stacks are on :root below. */
+  --font-sans: var(--tm-font-ui);
+  --font-mono: var(--tm-font-mono);
 
   --color-canvas: var(--tm-canvas);
   --color-surface: var(--tm-surface);
@@ -50,6 +51,16 @@
 
 :root {
   color-scheme: light;
+  /*
+   * Text roles (N455, ADR 0136): a font and a size for each, which a person
+   * can change in Settings > Profile > Appearance. The root layout sets only
+   * the changed ones, as inline variables on <html>.
+   */
+  --tm-font-ui: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --tm-font-heading: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --tm-font-content: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --tm-font-prose: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --tm-font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --tm-canvas: #f6f7f9;
   --tm-surface: #ffffff;
   --tm-surface-2: #f0f2f5;
@@ -274,6 +285,10 @@
 }
 
 @layer base {
+  /* The Interface size scales the whole app: every size and spacing is in rem (N455). */
+  html {
+    font-size: calc(16px * var(--tm-size-ui, 1));
+  }
   body {
     @apply bg-canvas text-ink font-sans antialiased;
   }
@@ -329,7 +344,7 @@
    * easy to find at a glance. Interface text, so never the content colour.
    */
   .section-title {
-    font-size: 1.375rem;
+    font-size: calc(1.375rem * var(--tm-size-heading, 1));
     line-height: 1.75rem;
     font-weight: 700;
     letter-spacing: -0.01em;
@@ -338,7 +353,7 @@
     padding-left: 0.625rem;
   }
   .text-content {
-    font-family: var(--font-sans);
+    font-family: var(--tm-font-content);
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     color: var(--tm-content);
@@ -350,14 +365,14 @@
    * medium weight stay for values in tables and key-value rows (N134).
    */
   .text-prose {
-    font-family: var(--font-sans);
+    font-family: var(--tm-font-prose);
     font-variant-numeric: normal;
     font-weight: 400;
     line-height: 1.625;
     color: var(--tm-content);
   }
   .text-content-strong {
-    font-family: var(--font-sans);
+    font-family: var(--tm-font-content);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     color: var(--tm-content);
@@ -386,7 +401,7 @@
   ),
   textarea {
     color: var(--tm-content);
-    font-family: var(--font-sans);
+    font-family: var(--tm-font-content);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
@@ -400,6 +415,113 @@
 /* Larger screens get slightly larger text; every size and spacing is in rem. */
 @media (min-width: 1680px) {
   html {
-    font-size: 17px;
+    font-size: calc(17px * var(--tm-size-ui, 1));
+  }
+}
+
+/*
+ * Text roles (N455, ADR 0136). Each role's elements get the role's font, and
+ * Tailwind's size steps are rescaled inside them, so `text-sm` on a table cell
+ * becomes the chosen share of 14 px. Text with no size step of its own is
+ * scaled from what it inherits, once: a role inside the same role is not
+ * scaled again. Utilities still win over these (components layer).
+ */
+@layer components {
+  h1,
+  h2,
+  h3,
+  .section-title {
+    font-family: var(--tm-font-heading);
+  }
+  h1,
+  h2,
+  h3,
+  .section-title {
+    --text-xs: calc(0.75rem * var(--tm-size-heading, 1));
+    --text-sm: calc(0.875rem * var(--tm-size-heading, 1));
+    --text-base: calc(1rem * var(--tm-size-heading, 1));
+    --text-lg: calc(1.125rem * var(--tm-size-heading, 1));
+    --text-xl: calc(1.25rem * var(--tm-size-heading, 1));
+    --text-2xl: calc(1.5rem * var(--tm-size-heading, 1));
+    --text-3xl: calc(1.875rem * var(--tm-size-heading, 1));
+  }
+  :where(h1, h2, h3, .section-title):not(:where(h1, h2, h3, .section-title) *) {
+    font-size: calc(1em * var(--tm-size-heading, 1));
+  }
+  input:where(
+    :not(
+      [type='checkbox'],
+      [type='radio'],
+      [type='range'],
+      [type='color'],
+      [type='file'],
+      [type='submit'],
+      [type='button'],
+      [type='reset'],
+      [type='hidden']
+    )
+  ),
+  textarea,
+  .text-content,
+  .text-content-strong {
+    --text-xs: calc(0.75rem * var(--tm-size-content, 1));
+    --text-sm: calc(0.875rem * var(--tm-size-content, 1));
+    --text-base: calc(1rem * var(--tm-size-content, 1));
+    --text-lg: calc(1.125rem * var(--tm-size-content, 1));
+    --text-xl: calc(1.25rem * var(--tm-size-content, 1));
+    --text-2xl: calc(1.5rem * var(--tm-size-content, 1));
+    --text-3xl: calc(1.875rem * var(--tm-size-content, 1));
+  }
+  :where(
+    input:where(
+      :not(
+        [type='checkbox'],
+        [type='radio'],
+        [type='range'],
+        [type='color'],
+        [type='file'],
+        [type='submit'],
+        [type='button'],
+        [type='reset'],
+        [type='hidden']
+      )
+    ),
+    textarea,
+    .text-content,
+    .text-content-strong
+  ):not(:where(.text-content, .text-content-strong) *) {
+    font-size: calc(1em * var(--tm-size-content, 1));
+  }
+  .text-prose {
+    --text-xs: calc(0.75rem * var(--tm-size-prose, 1));
+    --text-sm: calc(0.875rem * var(--tm-size-prose, 1));
+    --text-base: calc(1rem * var(--tm-size-prose, 1));
+    --text-lg: calc(1.125rem * var(--tm-size-prose, 1));
+    --text-xl: calc(1.25rem * var(--tm-size-prose, 1));
+    --text-2xl: calc(1.5rem * var(--tm-size-prose, 1));
+    --text-3xl: calc(1.875rem * var(--tm-size-prose, 1));
+  }
+  :where(.text-prose):not(:where(.text-prose) *) {
+    font-size: calc(1em * var(--tm-size-prose, 1));
+  }
+  .font-mono,
+  code,
+  kbd,
+  samp {
+    --text-xs: calc(0.75rem * var(--tm-size-mono, 1));
+    --text-sm: calc(0.875rem * var(--tm-size-mono, 1));
+    --text-base: calc(1rem * var(--tm-size-mono, 1));
+    --text-lg: calc(1.125rem * var(--tm-size-mono, 1));
+    --text-xl: calc(1.25rem * var(--tm-size-mono, 1));
+    --text-2xl: calc(1.5rem * var(--tm-size-mono, 1));
+    --text-3xl: calc(1.875rem * var(--tm-size-mono, 1));
+  }
+  :where(.font-mono, code, kbd, samp):not(:where(.font-mono, code, kbd, samp) *) {
+    font-size: calc(1em * var(--tm-size-mono, 1));
+  }
+  code,
+  kbd,
+  samp {
+    font-family: var(--tm-font-mono);
   }
 }
