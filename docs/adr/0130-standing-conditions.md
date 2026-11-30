@@ -86,8 +86,10 @@ ADR 0120), is the reference definition. Nothing in it changes.
   the day was not ranked.
 - **Parity (SF3 to SF5).** The domain tests run the Python-generated cross cases (49 and 50
   known, tie blocks across both edges, float32 collapses, point-in-time member masks) through
-  the pass and match the miner cell for cell. The T00079 one-date export of the scan's stored
-  values, taken from the companion, is added as its own fixture when it is exported.
+  the pass and match the miner cell for cell. SF3 on the real scan: `t00079_export.py` (read
+  only) exported T00079-SD's stored values on 2026-08-06 (498 members; Days since earnings with
+  61 distinct values among 477, EBITDA 326 known, volatility 496) and the miner's buckets from
+  the companion's store; `t00079-cross.test.ts` places every member as the miner did.
 - **A1** reconciles T00079 built as an S&P 500 group (the scan's conditions in the filter, O300)
   with the scan's holdout occurrences; the expected difference classes are written in the
   Phase 2 PR before the run (O301).
