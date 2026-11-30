@@ -1,7 +1,7 @@
 import { DEFAULT_BACKTEST_INPUTS, ENGINE_VERSION, type BacktestResult } from '@tm/backtest';
 import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import {
   cancelBacktest,
   claimBacktestRun,
@@ -13,7 +13,6 @@ import {
   listBacktests,
   listBacktestTrades,
   loadRunWork,
-  PROCESS_BACKTEST_MESSAGE,
   renewLease,
   startBacktest,
 } from '../src/backtests';
@@ -222,7 +221,11 @@ describe('queuing a back test', () => {
     expect((await asA((tx) => startBacktest(tx, userA, s.id, inputs))).versionNo).toBe(2);
   });
 
-  it('refuses a process with a sold leg set until PB2 (N446, ADR 0132)', async () => {
+  it('queues a process with a sold leg set (ADR 0132, PB2)', async () => {
+    process.env.OPTIONS_TRADING_ENABLED = 'true';
+    onTestFinished(() => {
+      delete process.env.OPTIONS_TRADING_ENABLED;
+    });
     const definition = newWheelDefinition({ underlyingId: demoA, accountId: accountA });
     // A put credit spread: the sold put and a bought put below it, one set.
     const [put] = definition.entry.orders;
@@ -233,6 +236,7 @@ describe('queuing a back test', () => {
         ...put,
         id: 'long-put',
         side: 'buy',
+        legLabel: 'Buy put',
         option: { ...put.option, strikeRule: { type: 'moneynessPct', pct: 5 } },
       },
     ];
@@ -242,11 +246,9 @@ describe('queuing a back test', () => {
       { ...block, legs: [put.id, 'long-put'], on: { ...block.on, assigned: { kind: 'repeat' } } },
     ];
     const s = await asA((tx) => createStrategy(tx, userA, { name: 'Spread', definition }));
-    const e = await expectStrategyError(
-      asA((tx) => startBacktest(tx, userA, s.id, inputs)),
-      'invalid_state',
-    );
-    expect(e.message).toBe(PROCESS_BACKTEST_MESSAGE);
+    await clearQueue();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    expect(run.status).toBe('queued');
   });
 
   it('refuses a strategy with validation errors', async () => {

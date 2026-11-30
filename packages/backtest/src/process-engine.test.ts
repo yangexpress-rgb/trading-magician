@@ -474,3 +474,199 @@ describe('an Asset block (PB1)', () => {
     expect(result.metrics.finalEquity).toBe('99800');
   });
 });
+
+describe('sold sets (PB2, ADR 0129 replayed)', () => {
+  // A put credit spread on DEMO-A: sell the 100 put, buy the 95 put, one set.
+  const P100 = contract(E1, 'put', 100);
+  const P95 = contract(E1, 'put', 95);
+  const spread = (
+    block: Partial<NonNullable<StrategyDefinition['process']>['blocks'][number]> = {},
+    units = 1,
+  ) =>
+    oneBlock(
+      [
+        leg('short', 'Sell put', 'sell_short', spec('put', { type: 'atm' })),
+        leg('long', 'Buy put', 'buy', spec('put', { type: 'moneynessPct', pct: 5 })),
+      ],
+      {
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+        ...block,
+      },
+      units,
+    );
+
+  it('opens as one order: a leg with no trade holds the whole set to the next open (O292)', async () => {
+    const price = (i: number) => (i === 0 ? 100 : 110);
+    const { report } = await run(
+      spread(),
+      underlying(25, price),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 3),
+        [P95.symbol]: contractBars(0, 24, (i) => (i === 1 ? undefined : 1)),
+      },
+      day(5),
+    );
+    expect(report.sales.map((s) => [s.symbol, s.side, s.openedOn])).toEqual([
+      [P100.symbol, 'sold', day(2)],
+      [P95.symbol, 'bought', day(2)],
+    ]);
+  });
+
+  it('is never assigned: in the money at expiry, every leg closes at the close (D3, O293)', async () => {
+    // DEMO-A at 100, then 90 from day 11: the short put ends 10 in the money, far from the 2% rule.
+    const price = (i: number) => (i < 11 ? 100 : 90);
+    const { report, result } = await run(
+      spread(),
+      underlying(25, price),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, (i) => (i < 11 ? 3 : 10)),
+        [P95.symbol]: contractBars(0, 24, (i) => (i < 11 ? 1 : 5)),
+      },
+      day(24),
+    );
+    expect(report.shareTrades).toEqual([]);
+    expect(report.sales.map((s) => [s.closedOn, s.closePrice, s.outcome, s.closeWhy])).toEqual([
+      [E1, '10', 'expired', 'Closed before expiry'],
+      [E1, '5', 'expired', 'Closed before expiry'],
+    ]);
+    // A credit of 2, a cost of 5 to close: 300 lost on the set.
+    expect(report.sales.map((s) => s.result)).toEqual(['-700', '400']);
+    expect(report.moves[0]?.text).toMatch(/expir/);
+    expect(result.warnings.map((w) => w.code)).toContain('process_sold_set_never_assigned');
+  });
+
+  it('closes the session before expiry while a short leg is within 2% of the price (O293)', async () => {
+    const { report } = await run(
+      spread(),
+      underlying(25, () => 100),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 3),
+        [P95.symbol]: contractBars(0, 24, () => 1),
+      },
+      day(24),
+    );
+    // Decided on day 23's close (E1 is day 24), filled at E1's open, counted as Expired.
+    expect(report.sales.map((s) => [s.closedOn, s.outcome])).toEqual([
+      [E1, 'expired'],
+      [E1, 'expired'],
+    ]);
+    expect(report.sales[0]?.closeWhy).toMatch(/short put at 100 was within 2% of the price/);
+  });
+
+  it('takes its profit target on the credit captured (O296)', async () => {
+    // Credit 3 − 1 = 2. On day 8 closing costs 1.20 − 0.30 = 0.90: 55% of the credit kept.
+    const { report } = await run(
+      spread({ exits: [{ kind: 'optionTarget', id: 't', pct: '50' }] }),
+      underlying(25, () => 100),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, (i) => (i < 8 ? 3 : 1.2)),
+        [P95.symbol]: contractBars(0, 24, (i) => (i < 8 ? 1 : 0.3)),
+      },
+      day(20),
+    );
+    expect(report.sales.map((s) => [s.closedOn, s.outcome, s.closeWhy])).toEqual([
+      [day(9), 'closedEarly', 'Profit target of 50% reached'],
+      [day(9), 'closedEarly', 'Profit target of 50% reached'],
+    ]);
+  });
+
+  it('rolls whole while its short leg is out of the money, on the decision day’s chain (O296)', async () => {
+    const P110 = contract(E2, 'put', 110);
+    const P105 = contract(E2, 'put', 105);
+    const { report } = await run(
+      spread({ exits: [{ kind: 'optionRoll', id: 'r', days: 7 }] }),
+      underlying(25, (i) => (i < 15 ? 100 : 110)),
+      [P100, P95, P110, P105],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 1),
+        [P95.symbol]: contractBars(0, 24, () => 0.2),
+        [P110.symbol]: contractBars(0, 30, () => 4),
+        [P105.symbol]: contractBars(0, 30, () => 2),
+      },
+      day(24),
+    );
+    // Apr 1 (day 20) is the first decision within 7 days: both legs bought back at day 21's open.
+    expect(report.sales.slice(0, 2).map((s) => [s.closedOn, s.outcome])).toEqual([
+      [day(21), 'rolled'],
+      [day(21), 'rolled'],
+    ]);
+    expect(report.sales.slice(2).map((s) => [s.symbol, s.openedOn])).toEqual([
+      [P110.symbol, day(21)],
+      [P105.symbol, day(21)],
+    ]);
+    expect(report.moves).toHaveLength(0);
+  });
+
+  it('never rolls while its short leg is in the money', async () => {
+    const { report } = await run(
+      spread({ exits: [{ kind: 'optionRoll', id: 'r', days: 7 }] }),
+      underlying(25, (i) => (i < 15 ? 100 : 90)),
+      [P100, P95],
+      { [P100.symbol]: contractBars(0, 24, () => 10), [P95.symbol]: contractBars(0, 24, () => 5) },
+      day(24),
+    );
+    expect(report.sales.map((s) => [s.closedOn, s.outcome])).toEqual([
+      [E1, 'expired'],
+      [E1, 'expired'],
+    ]);
+  });
+
+  it('opens an iron butterfly as one set of four and closes it whole', async () => {
+    const C100 = contract(E1, 'call', 100);
+    const C105 = contract(E1, 'call', 105);
+    const def = oneBlock(
+      [
+        leg('sp', 'Sell put', 'sell_short', spec('put', { type: 'atm' })),
+        leg('bp', 'Buy put', 'buy', spec('put', { type: 'moneynessPct', pct: 5 })),
+        leg('sc', 'Sell call', 'sell_short', spec('call', { type: 'atm' })),
+        leg('bc', 'Buy call', 'buy', spec('call', { type: 'moneynessPct', pct: 5 })),
+      ],
+      { on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } } },
+    );
+    const { report } = await run(
+      def,
+      underlying(25, (i) => (i < 11 ? 100 : 103)),
+      [P100, P95, C100, C105],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 3),
+        [P95.symbol]: contractBars(0, 24, () => 1),
+        [C100.symbol]: contractBars(0, 24, (i) => (i < 11 ? 3 : 3.5)),
+        [C105.symbol]: contractBars(0, 24, () => 1),
+      },
+      day(24),
+    );
+    expect(report.sales.map((s) => [s.symbol, s.side, s.openedOn])).toEqual([
+      [P100.symbol, 'sold', day(1)],
+      [P95.symbol, 'bought', day(1)],
+      [C100.symbol, 'sold', day(1)],
+      [C105.symbol, 'bought', day(1)],
+    ]);
+    // At 103 the short call is in the money but more than 2% away: held to expiry day's close.
+    expect(new Set(report.sales.map((s) => `${s.closedOn} ${s.outcome}`))).toEqual(
+      new Set([`${E1} expired`]),
+    );
+    expect(report.shareTrades).toEqual([]);
+  });
+
+  it("reserves the set's width in the cash, not the short put's strike (N435)", async () => {
+    // $700 covers one set's $500 reserve (width 5 × 100), not two.
+    const { report } = await run(
+      spread({}, 2),
+      underlying(25, () => 100),
+      [P100, P95],
+      { [P100.symbol]: contractBars(0, 24, () => 3), [P95.symbol]: contractBars(0, 24, () => 1) },
+      day(5),
+      { initialCapital: '700' },
+    );
+    expect(report.sales.map((s) => s.contracts)).toEqual([1, 1]);
+    // The open set keeps its reserve: $700 + $300 credit − $100 paid − $500 leaves $400.
+    expect(report.decisions[1]?.why[0]).toMatch(/cash available of \$400\.00 covers 0/);
+    expect(report.decisions[0]?.why).toContain(
+      "Block 1 (Sell put + Buy put): sold 1 set of 2: cash available of $700.00 covers 1 at the set's reserve of $500.00 each",
+    );
+  });
+});
