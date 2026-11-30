@@ -12,6 +12,7 @@ import {
   isPeriodEnd,
   isSoldSet,
   moveWords,
+  nextTradingDay,
   normalSchedule,
   nyDate,
   OPTIONS_BACKTEST_LABEL,
@@ -19,6 +20,8 @@ import {
   processBlocks,
   resolveTracks,
   setPosition,
+  shortNearTheMoney,
+  soldSetReserve,
   sizeAssets,
   sizeProcess,
   startTracks,
@@ -166,7 +169,8 @@ type PendingOrder =
   | {
       kind: 'close';
       holding: Holding;
-      outcome: 'closedEarly' | 'rolled';
+      /** Expired for a sold set's day-early close (O293), as on paper. */
+      outcome: 'closedEarly' | 'rolled' | 'expired';
       why: string;
     }
   | {
@@ -209,6 +213,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
   };
   for (const w of data.warnings) warn(`data:${w}`, w);
   warn('options_trade_prices', OPTIONS_BACKTEST_LABEL);
+  if (hasSoldSet(def))
+    warn(
+      'process_sold_set_never_assigned',
+      'A sold set closes before expiry and early assignment is not simulated, so a sold set is never assigned in a back test: it ends Expired (closed before expiry) or Closed early',
+    );
 
   const expr = processSeriesExpr(def);
   const underlyingBars = expr ? (data.series.get(seriesKey(expr)) ?? []) : [];
@@ -346,6 +355,13 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
 
   const blockOf = (id: string) => blocks.find((b) => b.block.id === id);
   const label = (id: string) => blockName(def, id);
+  /** The sold set a holding belongs to (PB2), keyed by its block and the set's sale. */
+  const soldSetOf = (h: Holding) => {
+    const b = blockOf(h.sale.blockId ?? '');
+    return b && isSoldSet(b) ? b : undefined;
+  };
+  const setKey = (blockId: string | null | undefined, attempt: number | null | undefined) =>
+    `${blockId ?? ''}|${attempt ?? 0}`;
   const optionSide = (h: Holding, closing: boolean): BacktestFill['side'] =>
     h.quantity < 0 ? (closing ? 'buy_to_cover' : 'sell_short') : closing ? 'sell' : 'buy';
 
@@ -462,7 +478,20 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     const openAt = u.start;
     const closeAt = u.end;
 
-    // A. The open: orders decided at an earlier close fill now.
+    // A. The open: orders decided at an earlier close fill now. A sold set
+    // opens and closes as one order (O292): if any leg has no trade today,
+    // every leg of it waits.
+    const waitingSets = new Set<string>();
+    for (const o of pending) {
+      if (o.kind === 'open') {
+        const b = blockOf(o.blockId);
+        if (b && isSoldSet(b) && !barOn(o.contract.symbol, day))
+          waitingSets.add(setKey(o.blockId, o.attempt));
+      } else if (o.kind === 'close' && soldSetOf(o.holding)) {
+        if (!barOn(o.holding.contract.symbol, day))
+          waitingSets.add(`close:${setKey(o.holding.sale.blockId, o.holding.sale.attempt)}`);
+      }
+    }
     const still: PendingOrder[] = [];
     for (const o of pending) {
       if (o.kind === 'shares') {
@@ -488,7 +517,10 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         continue;
       }
       if (o.kind === 'close') {
-        const b = barOn(o.holding.contract.symbol, day);
+        const together = waitingSets.has(
+          `close:${setKey(o.holding.sale.blockId, o.holding.sale.attempt)}`,
+        );
+        const b = together ? undefined : barOn(o.holding.contract.symbol, day);
         if (o.holding.quantity === 0) continue;
         if (!b) {
           still.push(o);
@@ -506,7 +538,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         o.holding.row.closeWhy = o.why;
         continue;
       }
-      const b = barOn(o.contract.symbol, day);
+      const b = waitingSets.has(setKey(o.blockId, o.attempt))
+        ? undefined
+        : barOn(o.contract.symbol, day);
       if (!b) {
         o.tried += 1;
         if (o.tried >= ORDER_WAIT_DAYS) {
@@ -587,6 +621,17 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       // An exit or roll still waiting on expiry day gives way to the expiry.
       pending = pending.filter((o) => !(o.kind === 'close' && o.holding === h));
       const m = new Decimal(h.contract.multiplier);
+      if (soldSetOf(h)) {
+        // A sold set closes before expiry (O293), so it is never assigned in a
+        // back test (D3): every leg closes at the expiry day's close, or at its
+        // value on the underlying's close with no trade that day.
+        const b = barOn(h.contract.symbol, day);
+        const base = b ? b.close : intrinsicValue(h.contract, u.close);
+        const price = b ? optionFillPrice(b.close, h.quantity < 0 ? 'buy' : 'sell', slipPct) : base;
+        closeHolding(h, price, base, closeAt, 'expired', day);
+        h.row.closeWhy = 'Closed before expiry';
+        continue;
+      }
       if (h.quantity > 0) {
         const b = barOn(h.contract.symbol, day);
         const base = b ? b.close : intrinsicValue(h.contract, u.close);
@@ -645,6 +690,26 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
       closing.add(h);
     }
+    // A sold set the session before expiry (O293): a short leg within 2% of
+    // the close closes the set at the next open, expiry day's, as Expired.
+    for (const t of tracks) {
+      const b = blockOf(t.blockId);
+      const open = t.open;
+      if (!b || !isSoldSet(b) || !open) continue;
+      const held = setHoldings(b, open);
+      const first = held?.[0];
+      if (!held || !first || held.some((h) => closing.has(h))) continue;
+      if (nextTradingDay(day) !== first.contract.expiry) continue;
+      const near = held.find(
+        (h) => h.quantity < 0 && shortNearTheMoney(h.contract.strike, u.close),
+      );
+      if (!near) continue;
+      const why = `Closed before expiry: the short ${near.contract.right} at ${near.contract.strike} was within 2% of the price the session before it expires`;
+      for (const h of held) {
+        pending.push({ kind: 'close', holding: h, outcome: 'expired', why });
+        closing.add(h);
+      }
+    }
     for (const t of tracks) {
       const b = blockOf(t.blockId);
       const open = t.open;
@@ -653,15 +718,17 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       if (!exits?.length) continue;
       const held = setHoldings(b, open);
       if (!held || held.some((h) => closing.has(h))) continue;
+      // A sold set reads the credit captured on all its legs (O296).
       const set = setPosition(
         held.map((h) => ({
           openPrice: h.openPrice,
           priceNow: barOn(h.contract.symbol, day)?.close,
+          sign: h.quantity < 0 ? (-1 as const) : (1 as const),
         })),
       );
       const hit = blockExitDue({
         exits,
-        side: 'buy',
+        side: set.side,
         openPrice: set.openPrice,
         priceNow: set.priceNow,
         expiry: held[0]?.contract.expiry ?? day,
@@ -726,7 +793,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             optionFillPrice(close, 'buy', slipPct).times(h.contract.multiplier).times(-h.quantity),
           );
       }
-      // Bought sets roll whole, on their days (D3).
+      // Sets roll whole, on their days (D3); a sold set only while every
+      // short leg is out of the money (O296).
       for (const t of tracks) {
         const b = blockOf(t.blockId);
         const open = t.open;
@@ -735,6 +803,20 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         const held = setHoldings(b, open);
         if (!held || held.some((h) => rolling.has(h))) continue;
         if (daysBetween(day, held[0]?.contract.expiry ?? day) > rollDays) continue;
+        if (
+          isSoldSet(b) &&
+          !held
+            .filter((h) => h.quantity < 0)
+            .every((h) =>
+              wheelRollDue({
+                days: rollDays,
+                contract: h.contract,
+                underlyingPrice: price,
+                today: day,
+              }),
+            )
+        )
+          continue;
         for (const h of held) {
           rolling.add(h);
           pending.push({
@@ -770,12 +852,38 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       }
 
       if (!endedReason) {
+        // A sold set's short legs are its own: its reserve stands for them (N435).
         const shortPuts = holdings.filter(
-          (h) => h.quantity < 0 && h.contract.right === 'put' && !rolling.has(h),
+          (h) => h.quantity < 0 && h.contract.right === 'put' && !rolling.has(h) && !soldSetOf(h),
         );
         const shortCalls = holdings
-          .filter((h) => h.quantity < 0 && h.contract.right === 'call' && !rolling.has(h))
+          .filter(
+            (h) =>
+              h.quantity < 0 && h.contract.right === 'call' && !rolling.has(h) && !soldSetOf(h),
+          )
           .reduce((n, h) => n - h.quantity, 0);
+        // G3 (N435): each open sold set keeps its reserve until it closes.
+        let setsReserved = ZERO;
+        const reservedSets = new Set<string>();
+        for (const h of holdings) {
+          const b = soldSetOf(h);
+          const key = setKey(h.sale.blockId, h.sale.attempt);
+          if (!b || h.quantity === 0 || rolling.has(h) || reservedSets.has(key)) continue;
+          reservedSets.add(key);
+          const legs = holdings.filter(
+            (x) => x.quantity !== 0 && setKey(x.sale.blockId, x.sale.attempt) === key,
+          );
+          const each = soldSetReserve(
+            b,
+            legs.map((x) => ({
+              right: x.contract.right,
+              strike: x.contract.strike,
+              sign: x.quantity < 0 ? (-1 as const) : (1 as const),
+              price: x.openPrice,
+            })),
+          );
+          setsReserved = setsReserved.plus((each ?? ZERO).times(Math.abs(legs[0]?.quantity ?? 0)));
+        }
         const putsOpen = shortPuts.reduce((n, h) => n - h.quantity, 0);
         let available = wheelCash({
           startingCapital: 0,
@@ -785,7 +893,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             contracts: -h.quantity,
             multiplier: h.contract.multiplier,
           })),
-          workingCash: buyBack,
+          workingCash: buyBack.plus(setsReserved),
         });
         const placeOpen = (
           b: BlockWithLeg,
@@ -807,7 +915,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         };
 
         // D4 (amendment): a set's legs that didn't fill go again on the held legs' expiry.
-        for (const b of blocks.filter(isLegSet)) {
+        for (const b of blocks.filter((x) => isLegSet(x) && !isSoldSet(x))) {
           const short = tracks.filter((t) => t.blockId === b.block.id && t.open?.topUp?.length);
           for (const leg of b.legs) {
             const waiting = short.filter((t) => t.open?.topUp?.includes(leg.id));
@@ -852,8 +960,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           const n = wanting(b.block.id).length;
           if (!action || !spec || !b.leg || n === 0 || isAssetBlock(b)) continue;
           const title = label(b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1');
+          const sold = isSoldSet(b);
           const room =
-            action.side === 'buy'
+            action.side === 'buy' || sold
               ? n
               : action.right === 'call'
                 ? lotsFree - shortCalls
@@ -882,7 +991,33 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
                 );
                 ok = false;
               }
-              if (ok) {
+              if (ok && sold) {
+                // A sold set reserves its width, read on its legs as picked (N435).
+                const priced = legs.map((l) => {
+                  const close = lastClose(l.contract.symbol, day);
+                  return {
+                    right: l.contract.right,
+                    strike: l.contract.strike,
+                    sign: l.leg.side === 'sell_short' ? (-1 as const) : (1 as const),
+                    price: close,
+                  };
+                });
+                if (priced.some((x) => !x.price))
+                  why.push(`${label(b.block.id)}: no price for a leg on ${day}`);
+                else {
+                  const reserve = soldSetReserve(
+                    b,
+                    priced.map((x) => ({ ...x, price: x.price as Decimal })),
+                  );
+                  if (reserve) {
+                    picks.set(b.block.id, legs);
+                    at = reserve.div(100).toString();
+                  } else
+                    why.push(
+                      `${label(b.block.id)}: no set was sold: its legs as picked have no limit to their loss`,
+                    );
+                }
+              } else if (ok) {
                 picks.set(b.block.id, legs);
                 if (action.side === 'sell')
                   at = action.right === 'put' ? first.contract.strike : '0';
@@ -908,6 +1043,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             action,
             wanting: n,
             price: at,
+            ...(sold ? { reserve: true } : {}),
             covered:
               action.side === 'sell' && action.right === 'call'
                 ? wanting(b.block.id).filter((t) => (t.lots ?? 0) > 0).length

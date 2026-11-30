@@ -59,8 +59,22 @@ empty Entry condition and never traded.
   took minutes). The worker renews the run's lease before each fetch at most once a minute, and
   stops the run if the lease is gone or a cancel was asked (amended 2026-11-30 after the first
   staging run outlived its 10-minute lease).
-- **Sold sets wait for PB2 (N449).** `startBacktest` refuses only a process with a sold leg set
-  (`hasSoldSet`), with `PROCESS_BACKTEST_MESSAGE`; every other process back tests.
+- **Sold sets (PB2, N450; amended 2026-11-30 after Yong's go).** N449's refusal is lifted. A sold
+  leg set (ADR 0129) back tests as on paper, on daily bars:
+  - It opens and closes as one order (O292): every leg fills at the same open, or, if any leg has
+    no trade that day, every leg waits (and lapses together after 5 trading days).
+  - Closes before expiry (O293): at the close of the session before expiry, a short leg within 2%
+    of the underlying's close closes the set at the next open, expiry day's; otherwise every leg
+    closes at the expiry day's close (or at its value on the underlying's close with no trade).
+    Both read "Closed before expiry" and count as Expired.
+  - It is never assigned (D3): early assignment isn't simulated and the closes above run first.
+    The run says so in a warning (`process_sold_set_never_assigned`).
+  - Its profit target reads the credit captured on all its legs (`setPosition` with signs, O296);
+    it rolls whole only while every short leg is out of the money.
+  - Cash (N435): the decision reserves each set's width (`soldSetReserve`, now in the domain and
+    shared with the paper runtime; on Hold, at least each short put's strike), and an open set keeps
+    its reserve until it closes. Its short legs are left out of the calls, puts and put cash a
+    single Sell block counts.
 
 ## Consequences
 
@@ -68,5 +82,6 @@ empty Entry condition and never traded.
   test; the Wheel's own sizing (cash at the strike, lots for calls) bounds every order.
 - A roll's buy-back that can't fill before expiry gives way to the expiry; its outcome isn't read
   for the unit, which already moved on to its new contract.
-- Fixtures: `packages/backtest/src/process-engine.test.ts` (the PB1 acceptance checks) and
+- Fixtures: `packages/backtest/src/process-engine.test.ts` (the PB1 acceptance checks and PB2's
+  sold sets: a put credit spread and an iron butterfly) and
   `apps/worker/src/options-trading/process-backtest.test.ts`.

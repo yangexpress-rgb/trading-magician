@@ -1,7 +1,6 @@
 import {
   BACKTEST_INTERVAL_NAMES,
   MAX_RANGE_DAYS,
-  hasSoldSet,
   matchingBacktestInterval,
   planProcessSeries,
   planMachineSeries,
@@ -139,10 +138,6 @@ function selectRuns(tx: Transaction) {
 // ---------------------------------------------------------------------------
 // Requests from the app
 
-/** Why a process with a sold leg set can't be back tested yet (N446, ADR 0132 PB2). */
-export const PROCESS_BACKTEST_MESSAGE =
-  "A process with a sold leg set (a credit spread or an iron condor) can't be back tested yet: sold sets come in the next build. Processes without one back test as usual";
-
 /**
  * Queues a back test of the strategy's current draft, pinned to an immutable
  * version. Blocked while validation has errors, and by the plan's limits on
@@ -163,11 +158,6 @@ export async function startBacktest(
   }
   // A state machine runs on daily bars over at most 5 years (ADR 0124 P3b, O265).
   const stored = pinned.definition;
-  // Options processes back test on the process engine (ADR 0132, PB1); a
-  // sold leg set waits for PB2, so say so rather than run it wrongly.
-  if (!isMachineDefinition(stored) && stored.process && hasSoldSet(stored)) {
-    throw new StrategyError('invalid_state', PROCESS_BACKTEST_MESSAGE);
-  }
   const machine = isMachineDefinition(stored) ? stored : undefined;
   const rules = isMachineDefinition(stored) ? undefined : stored;
   const validation = machine

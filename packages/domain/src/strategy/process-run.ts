@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { comboBuyingPower, type ComboLeg } from '../options/combo';
 import { OPTIONS_DEFAULTS } from '../options/trading';
 import {
   assetSide,
@@ -388,6 +389,36 @@ function resolveSoldSet(
   const kinds = legs.map((l) => (l.state === 'closed' ? l.kind : undefined));
   if (kinds.includes('rolled')) return stay(undefined);
   return { kind: 'move', outcome: kinds.includes('closedEarly') ? 'closedEarly' : 'expired' };
+}
+
+/**
+ * The buying power a sold set holds per set (SS2, N435), as Alpaca reserves
+ * it: the full width plus any debit, ignoring the credit (O241). A block that
+ * holds assigned shares reserves each short put's strike instead, the cash its
+ * shares would take. Undefined when the legs, as picked, have no limit to
+ * their loss.
+ */
+export function soldSetReserve(
+  b: Pick<BlockWithLeg, 'block'>,
+  legs: readonly {
+    right: 'call' | 'put';
+    strike: Decimal.Value;
+    sign: 1 | -1;
+    price: Decimal.Value;
+  }[],
+): Decimal | undefined {
+  const combo: ComboLeg[] = legs.map((l) => ({
+    right: l.right,
+    strike: l.strike,
+    quantity: l.sign,
+  }));
+  const debit = legs.reduce((sum, l) => sum.plus(new Decimal(l.price).times(l.sign)), ZERO);
+  const width = comboBuyingPower(combo, debit, MULTIPLIER);
+  if (!width || b.block.assignedShares !== 'hold') return width;
+  const strikes = legs
+    .filter((l) => l.right === 'put' && l.sign < 0)
+    .reduce((sum, l) => sum.plus(new Decimal(l.strike).times(MULTIPLIER)), ZERO);
+  return Decimal.max(width, strikes);
 }
 
 /** Shares a broken sold set still has to settle, signed (+ to sell, − to buy back). */

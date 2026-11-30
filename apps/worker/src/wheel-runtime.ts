@@ -21,14 +21,13 @@ import {
 import {
   assetSide,
   closeAt,
-  comboBuyingPower,
+  soldSetReserve,
   isSoldSet,
   legSign,
   nextTradingDay,
   SAFETY_CLOSE_LABELS,
   shortNearTheMoney,
   unsettledShares,
-  type ComboLeg,
   type PlannedOrder,
   blockAction,
   blockLegIds,
@@ -318,36 +317,6 @@ function setLegsOf(
     const held = !!rec && Number(rec.contracts) > place.slot && !closeAt(rec, place.slot);
     return { leg, rec, held, sign: legSign(leg) };
   });
-}
-
-/**
- * The buying power a sold set holds per set (SS2, N435), as Alpaca reserves
- * it: the full width plus any debit, ignoring the credit (O241). A block that
- * holds assigned shares reserves each short put's strike instead, the cash its
- * shares would take. Undefined when the legs, as picked, have no limit to
- * their loss.
- */
-function setReserve(
-  b: BlockWithLeg,
-  legs: readonly {
-    right: 'call' | 'put';
-    strike: Decimal.Value;
-    sign: 1 | -1;
-    price: Decimal.Value;
-  }[],
-): Decimal | undefined {
-  const combo: ComboLeg[] = legs.map((l) => ({
-    right: l.right,
-    strike: l.strike,
-    quantity: l.sign,
-  }));
-  const debit = legs.reduce((sum, l) => sum.plus(new Decimal(l.price).times(l.sign)), ZERO);
-  const width = comboBuyingPower(combo, debit, 100);
-  if (!width || b.block.assignedShares !== 'hold') return width;
-  const strikes = legs
-    .filter((l) => l.right === 'put' && l.sign < 0)
-    .reduce((sum, l) => sum.plus(new Decimal(l.strike).times(100)), ZERO);
-  return Decimal.max(width, strikes);
 }
 
 /** "Closed: a leg of the set was assigned …" (SS2, N434). */
@@ -1005,7 +974,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         ? [{ right: l.rec.right, strike: l.rec.strike, sign: l.sign, price: l.rec.openPrice }]
         : [],
     );
-    setsReserved = setsReserved.plus(setReserve(b, priced) ?? ZERO);
+    setsReserved = setsReserved.plus(soldSetReserve(b, priced) ?? ZERO);
   }
   const cash = wheelCash({
     startingCapital: work.startingCapital,
@@ -1158,7 +1127,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         leg: l,
         p: i === 0 ? pick : setPicks.get(l.id),
       }));
-      const priced: Parameters<typeof setReserve>[1][number][] = [];
+      const priced: Parameters<typeof soldSetReserve>[1][number][] = [];
       for (const { leg, p } of legPicks) {
         if (!p?.ok) break;
         const q = await octx.quotes.optionQuote(p.contract.symbol);
@@ -1180,7 +1149,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
           `${blockName(def, b.block.id)}: no set was sold: the legs resolved to the same strike`,
         );
       else if (priced.length === b.legs.length) {
-        const reserve = setReserve(b, priced);
+        const reserve = soldSetReserve(b, priced);
         if (reserve) at = reserve.div(100).toString();
         else
           why.push(
