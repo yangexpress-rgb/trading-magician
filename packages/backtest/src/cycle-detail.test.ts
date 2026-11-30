@@ -112,7 +112,7 @@ describe('the cycle card records', () => {
   });
 });
 
-describe('a cycle open at the end of the test (N459)', () => {
+describe('a cycle open at the end of the test (N460)', () => {
   const bars = dailyBars('2024-03-04', [
     [99, 99, 99, 99],
     [101, 101, 101, 101], // Entry fires
@@ -182,7 +182,7 @@ describe('a cycle open at the end of the test (N459)', () => {
   });
 });
 
-describe('Positions rows at their date’s close (N459)', () => {
+describe('Positions rows at their date’s close (N460)', () => {
   it('marks each row at its own date’s close, tying out with that date’s equity point', () => {
     const r = simulate({
       definition: crossover(),

@@ -1232,7 +1232,7 @@ function WhileOpen({
 }
 
 /**
- * A cycle still open at the end (N459): the last close each holding was
+ * A cycle still open at the end (N460): the last close each holding was
  * valued at, its quantity and market value, so its P/L can be checked.
  */
 function EndValuationText({ c, interval }: { c: CycleView; interval: Interval }) {

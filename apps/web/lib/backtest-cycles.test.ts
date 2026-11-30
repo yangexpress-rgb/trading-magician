@@ -389,8 +389,8 @@ describe('key data for each side of a cycle', () => {
 });
 
 // S00041-ED's run of Nov 30 (Oct 27 – Nov 27, 5-minute bars): one cycle still
-// open, stored before the end valuation was (N459).
-describe('a cycle open at the end of the test (N459)', () => {
+// open, stored before the end valuation was (N460).
+describe('a cycle open at the end of the test (N460)', () => {
   const SPY = 'spy';
   const end = '2026-11-27T18:00:00.000Z';
   const result = {

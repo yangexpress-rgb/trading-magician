@@ -67,7 +67,7 @@ export function behaviour(r: BacktestResult): string {
     }),
   });
   const stripExit = (p: Report) => ({ ...strip(p), bars: p.bars.map(stripInputs) });
-  // The position timeline (N452) and the end-of-test book (N459) record the
+  // The position timeline (N452) and the end-of-test book (N460) record the
   // book and change no behaviour.
   const { cycles: _cycles, plan: _plan, timeline: _timeline, endBook: _endBook, ...rest } = r;
   void _cycles;

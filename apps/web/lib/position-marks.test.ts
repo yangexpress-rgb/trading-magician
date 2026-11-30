@@ -43,7 +43,7 @@ const equity = [
   point('2026-11-24T14:35:00.000Z', '25716.6', '99628.94'),
 ];
 
-describe('Positions rows at their date’s close (N459)', () => {
+describe('Positions rows at their date’s close (N460)', () => {
   it('values an older run’s row at its date’s close from the equity curve', () => {
     const [m] = markRows([row], equity, true);
     const h = m!.holdingsShown[0]!;

@@ -55,9 +55,9 @@ export function StoredPositionTimeline({
 }: {
   runId: string;
   total: number;
-  /** The run's equity curve: older runs' rows are valued at their date's close from it (N459). */
+  /** The run's equity curve: older runs' rows are valued at their date's close from it (N460). */
   equity?: readonly EquityPoint[] | undefined;
-  /** The book at the end of the test (N459), from the last row once it is loaded. */
+  /** The book at the end of the test (N460), from the last row once it is loaded. */
   end?: ((lastRow: ProcessTimelineRow | undefined) => EndBook | null) | undefined;
 }) {
   const [rows, setRows] = useState<ProcessTimelineRow[]>([]);
@@ -115,7 +115,7 @@ function TimelineTable({
   equity,
   note = "Values are at that day's close.",
 }: {
-  /** A rules or state-machine run's equity curve (N459); none for a process run. */
+  /** A rules or state-machine run's equity curve (N460); none for a process run. */
   equity?: readonly EquityPoint[];
   rows: readonly ProcessTimelineRow[];
   left: number;
@@ -126,9 +126,9 @@ function TimelineTable({
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const [endOpen, setEndOpen] = useState(false);
-  // The end of the test (N459): shown once every fill's row is.
+  // The end of the test (N460): shown once every fill's row is.
   const endBook = left === 0 && end ? end(rows.at(-1)) : null;
-  // Each row at its date's close, as the equity curve values that date (N459).
+  // Each row at its date's close, as the equity curve values that date (N460).
   const marked = markRows(rows, equity, left === 0);
   if (rows.length === 0)
     return <p className="text-sm text-ink-muted">Nothing was bought or sold in this run.</p>;
@@ -217,7 +217,7 @@ function TimelineTable({
   );
 }
 
-/** The book when the test ended (N459): each holding at its last close. */
+/** The book when the test ended (N460): each holding at its last close. */
 function EndSnapshot({ book }: { book: EndBook }) {
   const a = book.after;
   const priced = a.holdings.every((h) => h.value !== '');

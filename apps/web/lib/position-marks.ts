@@ -1,10 +1,10 @@
 import type { EquityPoint, ProcessTimelineHolding, ProcessTimelineRow } from '@tm/backtest';
 
 /**
- * Positions rows at their own date's close (N459): a back test report reads
+ * Positions rows at their own date's close (N460): a back test report reads
  * on one date basis, so each row's holdings are valued at the close the
  * equity curve values that date at, not at the close the engine had when the
- * fill happened (for a fill at the open, the day before's). Runs since N459
+ * fill happened (for a fill at the open, the day before's). Runs since N460
  * carry the date's close on each holding; older rules and state-machine runs
  * rebuild it from the equity curve where that date's book held one stock.
  * Nothing stored changes: this is how the same run is shown.

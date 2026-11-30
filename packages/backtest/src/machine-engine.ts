@@ -633,7 +633,7 @@ export function simulateMachine({
     });
   }
 
-  // Each timeline row at its own date's close (N459), the price the equity
+  // Each timeline row at its own date's close (N460), the price the equity
   // curve values that date at; the row's own mark and figures stay as they are.
   const idOfSymbol = new Map(ids.map((id) => [symbol(id), id] as const));
   for (const row of positionRows) {
@@ -664,7 +664,7 @@ export function simulateMachine({
     row.after.dayExposure = str(gross, 2);
   }
 
-  // The book at the end of the test (N459): each holding at its last close.
+  // The book at the end of the test (N460): each holding at its last close.
   const lastPoint = equity[equity.length - 1];
   const endHeld: PositionTimelineRow['after']['holdings'] = [];
   for (const [id, q] of holdings) {

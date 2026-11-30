@@ -672,7 +672,7 @@ export function simulate({
     reduce: 'reduced',
     close: 'closed',
   };
-  /** Instrument ids by the symbol timeline holdings carry, for the date-close marks (N459). */
+  /** Instrument ids by the symbol timeline holdings carry, for the date-close marks (N460). */
   const idOfSymbol = new Map<string, string>();
   function snapshot(fill: BacktestFill, delta: Decimal, cashEffect: Decimal) {
     const held: PositionTimelineRow['after']['holdings'] = [];
@@ -2694,7 +2694,7 @@ export function simulate({
           grossPnl: p.grossCash.plus(value).toDecimalPlaces(2).toString(),
           costs: p.commission.plus(p.slippage).plus(p.borrow).toDecimalPlaces(2).toString(),
           netPnl: p.cash.plus(value).toDecimalPlaces(2).toString(),
-          // An open cycle's valuation at the end of the test (N459).
+          // An open cycle's valuation at the end of the test (N460).
           ...(stillOpen && !p.quantity.isZero() ? { end: endValuation(id, p.quantity) } : {}),
         };
       });
@@ -2721,7 +2721,7 @@ export function simulate({
       };
     });
 
-  // The book at the end of the test (N459): the final equity point's figures,
+  // The book at the end of the test (N460): the final equity point's figures,
   // every holding at the last close it was valued at.
   const endBook = ((): EndBook | undefined => {
     const last = equity[equity.length - 1];
@@ -2753,7 +2753,7 @@ export function simulate({
     };
   })();
 
-  // Each timeline row at its own date's close (N459): the price the equity
+  // Each timeline row at its own date's close (N460): the price the equity
   // curve values that date at, so a report reads on one date basis. The row's
   // `mark` (the close when the fill happened) and every figure stay as they are.
   const datesOf = new Map<string, string[]>();
@@ -3048,7 +3048,7 @@ export function simulate({
     ...(endBook ? { endBook } : {}),
   };
 
-  /** A holding at the last close the run valued it at (N459). */
+  /** A holding at the last close the run valued it at (N460). */
   function endValuation(id: string, quantity: Decimal): EndValuation {
     const bar = view.latest(execKey(id));
     return {
