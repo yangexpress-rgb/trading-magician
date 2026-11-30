@@ -1,5 +1,6 @@
 import type {
   BacktestListDto,
+  BacktestPositionsDto,
   BacktestRunDto,
   BacktestTradesDto,
   StartBacktestRequest,
@@ -215,6 +216,9 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
       get: (runId: string) => call<BacktestRunDto>('GET', `/backtests/${enc(runId)}`),
       cancel: (runId: string) => call<BacktestRunDto>('POST', `/backtests/${enc(runId)}/cancel`),
       trades: (runId: string) => call<BacktestTradesDto>('GET', `/backtests/${enc(runId)}/trades`),
+      /** One page of the position timeline (ADR 0133, N452). */
+      positions: (runId: string, page: number) =>
+        call<BacktestPositionsDto>('GET', `/backtests/${enc(runId)}/positions?page=${page}`),
       /** Same-origin link for the CSV download. */
       exportUrl: (runId: string) => `${base}/backtests/${enc(runId)}/export`,
     },

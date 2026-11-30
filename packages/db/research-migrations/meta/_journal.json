@@ -15,6 +15,13 @@
       "when": 1796060000000,
       "tag": "0001_options_alpaca_feed",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796080000000,
+      "tag": "0002_backtest_position_timeline",
+      "breakpoints": true
     }
   ]
 }

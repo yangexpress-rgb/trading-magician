@@ -5,6 +5,7 @@ import {
   type BacktestMetrics,
   type BacktestResult,
   type BacktestTradeLeg,
+  type PositionTimelineRow,
 } from '@tm/backtest';
 import { z } from 'zod';
 
@@ -122,4 +123,11 @@ export interface BacktestListDto {
 
 export interface BacktestTradesDto {
   trades: BacktestTradeDto[];
+}
+
+/** One page of a rules or state-machine run's position timeline (ADR 0133, N452). */
+export interface BacktestPositionsDto {
+  page: number;
+  pages: number;
+  rows: PositionTimelineRow[];
 }

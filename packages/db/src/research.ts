@@ -6,7 +6,7 @@ import { withTenant, type TenantContext } from './tenant';
  * research data that execution never reads. The Core Store keeps everything a
  * running strategy, an order or the Orders page reads; the Research Store
  * keeps factor snapshots, raw option chains, pattern scans, patterns and occurrences,
- * ML training data and back test trades.
+ * ML training data and back test trades and position timelines.
  *
  * Until a Research database is configured (RESEARCH_DATABASE_URL and its role
  * URLs), the same tables in the Core database answer: every caller goes
@@ -31,6 +31,7 @@ export const RESEARCH_TABLES = [
   'ml_report',
   'ml_frozen_as_of',
   'backtest_trade',
+  'backtest_position_page',
 ] as const;
 export type ResearchTable = (typeof RESEARCH_TABLES)[number];
 

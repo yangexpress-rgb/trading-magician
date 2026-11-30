@@ -153,6 +153,7 @@ describe('account purge (design v1.1 D1)', () => {
       'credential',
       'backtest_run',
       'backtest_trade',
+      'backtest_position_page',
       'notification',
       'instrument_lookup',
       'price_chart',

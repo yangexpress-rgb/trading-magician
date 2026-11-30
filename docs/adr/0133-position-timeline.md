@@ -54,3 +54,32 @@ positions, which exist only during the run.
   unchanged: every earlier process test passes as it was.
 - A rule like the brief's "the last row equals the final equity" holds only when nothing moves
   after the last transaction; the date-by-date rule is the one checked.
+
+## Phase 2: rules and state-machine runs (N452)
+
+- **Recorded in each engine.** The rules engine snapshots inside `applyFill`, its one fill path;
+  the state-machine engine after each fill at the open. Rows have `kind: 'fill'`, the leg (or
+  phase) and side in words ("Entry: bought 100 SPY at $500"), and the same `after` as Phase 1:
+  `reserved` is 0 (these engines earmark nothing), so `free` equals `cash`. Holdings are marked
+  where the equity curve marks them (the rules engine at the bar's close, the state machine at
+  the close of a bar ending at that step, else its last close), so on daily runs a date's last
+  row matches the equity point in holdings and gross exposure; only cash can move after it.
+  Average cost: adding to a side averages, reducing keeps it, crossing through zero starts again
+  at the fill price.
+- **Carry.** The rules engine charges borrow on short shares at the session close with no fill.
+  The next row carries that cash as `carry`, so `after.cash = previous after.cash + carry +
+change.cashEffect` holds on every row. A row shows it as "after borrow fees since the previous
+  transaction".
+- **Paged storage.** The engine's `timeline` is not kept on the result. `completeRun` stores it in
+  the Research Store's `backtest_position_page` (50 rows a page, `TIMELINE_PAGE_ROWS`), in the
+  same step as the run's trades, and keeps `timelineRows` on the result. Core migration 0130 adds
+  the table to Core (for stores that have not moved, RLS on), the purge and the research move;
+  Research Store migration 0002 adds it there. The companion export leaves it out like trades.
+- **Reading.** `GET /api/v1/backtests/{runId}/positions?page=N` returns `{page, pages, rows}`
+  after Core confirms the run is the member's. The Positions section, after Cycles (rules) or
+  States (state machine), reads page 0 and then a page per "Show more". Runs from before this
+  have no `timelineRows`, and the section does not render.
+- **Checks.** Every corpus fixture and every small state-machine run checks the rules: one row
+  per fill with its symbol and quantity, cash continuous with carry, free = cash − reserved and,
+  on daily runs, each date's last row equal to its equity point in holdings and exposure. The
+  corpus hashes ignore the timeline, so trades, equity and metrics are unchanged.

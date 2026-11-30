@@ -27,6 +27,7 @@ import {
   simulateMachine,
 } from './machine-engine';
 import type { BacktestResult } from './results';
+import { checkRunTimeline } from './timeline-check';
 
 /**
  * The state-machine back test (state-machine brief v1.4 §2.3–§2.7, §7 P2b;
@@ -197,6 +198,8 @@ function runSmall(
       [TQQQ, toBars(flat(50, opts.tqqq), dates)],
     ]),
   });
+  // The position timeline adds up on every small machine run (ADR 0133, N452).
+  checkRunTimeline(result, DEFAULT_BACKTEST_INPUTS.initialCapital, true);
   return { result, dates };
 }
 

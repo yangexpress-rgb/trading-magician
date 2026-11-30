@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { behaviour, decode } from './corpus-codec';
 import { simulate, type SimulationInput } from './engine';
+import { checkRunTimeline } from './timeline-check';
 
 /**
  * Every fixture strategy the back-test suite ran before the Strategy Lab
@@ -56,7 +57,10 @@ describe('every recorded fixture strategy back tests as before (corpus)', () => 
   it.each(corpus.runs.map((r, i) => [i, r.test || '(module level)', r] as const))(
     '#%i %s',
     (i, _name, run) => {
-      const r = simulate(rebuild(run));
+      const input = rebuild(run);
+      const r = simulate(input);
+      // Every fixture's position timeline adds up (ADR 0133, N452).
+      checkRunTimeline(r, input.inputs.initialCapital, input.inputs.interval === '1d');
       if (EXPECTED_CHANGES[i]) expect(behaviour(r)).not.toBe(run.behaviour);
       else expect(behaviour(r)).toBe(run.behaviour);
     },

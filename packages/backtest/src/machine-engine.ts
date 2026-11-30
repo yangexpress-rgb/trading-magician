@@ -38,6 +38,7 @@ import {
   type InstrumentContribution,
   type MachineRunReport,
   type MachineTransitionRecord,
+  type PositionTimelineRow,
   type StateStay,
 } from './results';
 
@@ -184,6 +185,56 @@ export function simulateMachine({
   const decisions: { on: string; decision: DayDecision; current: string }[] = [];
 
   const closeOf = (id: string) => market.latest(execKey(id))?.close;
+
+  // The position timeline (ADR 0133, N452): the book after each fill, marked
+  // at the close this step values the account at.
+  const positionRows: PositionTimelineRow[] = [];
+  const avgCost = new Map<string, Decimal>();
+  const markOf = (id: string) =>
+    (market.barEndingNow(execKey(id)) ? closeOf(id) : undefined) ?? lastPrice.get(id);
+  const snapshot = (fill: BacktestFill, delta: Decimal, cashEffect: Decimal) => {
+    const held: PositionTimelineRow['after']['holdings'] = [];
+    let value = new Decimal(0);
+    let gross = new Decimal(0);
+    for (const [id, q] of holdings) {
+      if (q.isZero()) continue;
+      const px = markOf(id);
+      if (px) {
+        value = value.plus(q.times(px));
+        gross = gross.plus(q.abs().times(px));
+      }
+      held.push({
+        label: `${symbol(id)} shares`,
+        symbol: symbol(id),
+        qty: q.toNumber(),
+        cost: str(avgCost.get(id) ?? new Decimal(0)),
+        mark: px ? str(px) : null,
+        value: px ? str(q.times(px), 2) : '0',
+      });
+    }
+    positionRows.push({
+      seq: positionRows.length + 1,
+      on: nyDate(fill.time),
+      kind: 'fill',
+      block: null,
+      text: `${fill.legLabel ?? fill.phase}: ${fill.side === 'buy' ? 'bought' : 'sold'} ${fill.quantity} ${fill.symbol} at $${fill.price}`,
+      change: {
+        label: fill.symbol,
+        symbol: fill.symbol,
+        qty: delta.toNumber(),
+        price: fill.price,
+        cashEffect: str(cashEffect, 2),
+      },
+      after: {
+        cash: str(cash, 2),
+        reserved: '0',
+        free: str(cash, 2),
+        holdings: held,
+        equity: str(cash.plus(value), 2),
+        exposure: str(gross, 2),
+      },
+    });
+  };
   const valueAt = (price: (id: string) => Decimal | undefined) => {
     let v = cash;
     for (const [id, q] of holdings) {
@@ -309,6 +360,17 @@ export function simulateMachine({
       }
       const fee = commissionFor(qty);
       const slip = quote.price.minus(quote.base).abs().times(qty);
+      const cashBefore = cash;
+      const after = sell ? held.minus(qty) : held.plus(qty);
+      if (after.isZero()) avgCost.delete(leg.instrumentId);
+      else if (!sell)
+        avgCost.set(
+          leg.instrumentId,
+          (avgCost.get(leg.instrumentId) ?? new Decimal(0))
+            .times(held)
+            .plus(quote.price.times(qty))
+            .div(after),
+        );
       cash = sell
         ? cash.plus(qty.times(quote.price)).minus(fee)
         : cash.minus(qty.times(quote.price)).minus(fee);
@@ -346,6 +408,11 @@ export function simulateMachine({
         commission: str(fee),
         slippage: str(slip),
       });
+      snapshot(
+        fills[fills.length - 1] as BacktestFill,
+        sell ? qty.neg() : qty,
+        cash.minus(cashBefore),
+      );
     }
     pending = [];
   };
@@ -599,6 +666,7 @@ export function simulateMachine({
     orders,
     symbols: Object.fromEntries(ids.map((id) => [id, symbol(id)])),
     machine: report,
+    timeline: positionRows,
   };
 }
 

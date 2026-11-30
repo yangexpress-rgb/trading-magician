@@ -10,6 +10,8 @@ import {
   type BacktestInputs,
   type BacktestMetrics,
   type BacktestResult,
+  type PositionTimelineRow,
+  TIMELINE_PAGE_ROWS,
   type InstrumentRef,
 } from '@tm/backtest';
 import {
@@ -27,7 +29,13 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import { assertWithinLimit } from './entitlements';
-import { backtestRuns, backtestTrades, instruments, strategyVersions } from './schema';
+import {
+  backtestPositionPages,
+  backtestRuns,
+  backtestTrades,
+  instruments,
+  strategyVersions,
+} from './schema';
 import {
   isMachineDefinition,
   loadValidationContext,
@@ -548,7 +556,10 @@ export async function completeRun(
   result: BacktestResult,
   research?: ResearchTx,
 ): Promise<BacktestRunStatus | null> {
-  const { trades, metrics, ...rest } = result;
+  const { trades, metrics, timeline, ...kept } = result;
+  // A rules or state-machine run's timeline goes to its own pages (N452);
+  // the result keeps how many rows there are.
+  const rest = timeline ? { ...kept, timelineRows: timeline.length } : kept;
   const [row] = await tx
     .update(backtestRuns)
     .set({
@@ -564,7 +575,10 @@ export async function completeRun(
     .where(and(ownedBy(runId, worker), eq(backtestRuns.cancelRequested, false)))
     .returning({ id: backtestRuns.id });
   if (!row) return finishCanceled(tx, runId, worker);
-  const store = (t: Transaction) => storeTrades(t, userId, runId, trades);
+  const store = async (t: Transaction) => {
+    await storeTrades(t, userId, runId, trades);
+    await storeTimeline(t, userId, runId, timeline ?? []);
+  };
   // Research write before the run commits: if it fails the run isn't marked
   // completed; a retry replaces any trades a half-finished attempt left.
   if (research) await research(store);
@@ -603,6 +617,52 @@ async function storeTrades(
       })),
     );
   }
+}
+
+/** Replaces a run's stored position timeline pages (ADR 0133, N452; Research Store). */
+async function storeTimeline(
+  tx: Transaction,
+  userId: string,
+  runId: string,
+  rows: PositionTimelineRow[],
+): Promise<void> {
+  await tx.delete(backtestPositionPages).where(eq(backtestPositionPages.runId, runId));
+  const pages: { userId: string; runId: string; page: number; rows: PositionTimelineRow[] }[] = [];
+  for (let i = 0; i * TIMELINE_PAGE_ROWS < rows.length; i++)
+    pages.push({
+      userId,
+      runId,
+      page: i,
+      rows: rows.slice(i * TIMELINE_PAGE_ROWS, (i + 1) * TIMELINE_PAGE_ROWS),
+    });
+  // A few hundred pages per insert keeps each statement small.
+  for (let i = 0; i < pages.length; i += 200)
+    await tx.insert(backtestPositionPages).values(pages.slice(i, i + 200));
+}
+
+/**
+ * One page of a run's position timeline (N452): rows in fill order, and the
+ * number of pages. A process run's timeline is on its result instead.
+ */
+export async function listBacktestPositions(
+  tx: Transaction,
+  runId: string,
+  page: number,
+  research?: ResearchTx,
+): Promise<{ page: number; pages: number; rows: PositionTimelineRow[] }> {
+  await getRunStatus(tx, runId);
+  const read = async (t: Transaction) => {
+    const [found] = await t
+      .select({ rows: backtestPositionPages.rows })
+      .from(backtestPositionPages)
+      .where(and(eq(backtestPositionPages.runId, runId), eq(backtestPositionPages.page, page)));
+    const [counted] = await t
+      .select({ n: sql<number>`count(*)::int` })
+      .from(backtestPositionPages)
+      .where(eq(backtestPositionPages.runId, runId));
+    return { page, pages: counted?.n ?? 0, rows: (found?.rows ?? []) as PositionTimelineRow[] };
+  };
+  return research ? research(read) : read(tx);
 }
 
 /** Ends a run this worker holds as canceled, if a cancel was requested. */
