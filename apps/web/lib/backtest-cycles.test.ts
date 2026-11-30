@@ -5,6 +5,7 @@ import {
   buildCycles,
   cycleCounts,
   cyclesCsv,
+  endBookOf,
   entryKeyData,
   exitKeyData,
   matchesFilter,
@@ -247,6 +248,7 @@ describe('buildCycles', () => {
           grossPnl: linked ? '27.2' : '27.21',
           costs: linked ? '0.03' : '0.03',
           netPnl: linked ? '27.17' : '27.18',
+          end: null,
         },
       ]);
       expect(c2!.legs[0]!.netPnl).toBe(linked ? '-68.88' : '-68.88');
@@ -383,5 +385,110 @@ describe('key data for each side of a cycle', () => {
     expect(exitKeyData(short, result.fills).execution[0]!.costPct).toBe('-0.50');
     // Pending: no fill yet.
     expect(entryKeyData(c3!, result.fills).timing.filledAt).toBeNull();
+  });
+});
+
+// S00041-ED's run of Nov 30 (Oct 27 – Nov 27, 5-minute bars): one cycle still
+// open, stored before the end valuation was (N460).
+describe('a cycle open at the end of the test (N460)', () => {
+  const SPY = 'spy';
+  const end = '2026-11-27T18:00:00.000Z';
+  const result = {
+    orders: [
+      order({
+        instrumentId: SPY,
+        symbol: 'SPY',
+        quantity: '36',
+        filledQuantity: '36',
+        averagePrice: '724.6571',
+        decidedAt: '2026-11-21T21:00:00.000Z',
+      }),
+    ],
+    fills: [
+      fill({
+        time: '2026-11-23T14:30:00.000Z',
+        instrumentId: SPY,
+        symbol: 'SPY',
+        quantity: '36',
+        price: '724.6571',
+      }),
+    ],
+    cycles: [
+      {
+        cycle: 1,
+        instruments: [
+          { instrumentId: SPY, symbol: 'SPY', grossPnl: '164.34', costs: '13.04', netPnl: '151.3' },
+        ],
+      },
+    ],
+    equity: [
+      {
+        time: end,
+        equity: '100151.3',
+        cash: '73912.34',
+        grossExposure: '26238.96',
+        netExposure: '26238.96',
+      },
+    ],
+  } as unknown as Result;
+  const trades = [trade({ status: 'open', exitTime: null, netPnl: '151.3', grossPnl: '164.34' })];
+
+  it('rebuilds the mark of an older run from its P/L and fills', () => {
+    const [c] = buildCycles(result, trades);
+    const leg = c!.legs[0]!;
+    expect(leg.netPnl).toBe('151.3');
+    expect(leg.end).toEqual({ quantity: '36', mark: '728.8600', markTime: end, value: '26238.96' });
+    expect((Number(leg.end!.mark) * 36).toFixed(2)).toBe('26238.96');
+    expect((73912.34 + Number(leg.end!.value)).toFixed(2)).toBe('100151.30');
+  });
+
+  it('uses the stored valuation when the run has one', () => {
+    const stored = structuredClone(result);
+    stored.cycles![0]!.instruments[0]!.end = {
+      quantity: '36',
+      mark: '728.86',
+      markTime: end,
+      value: '26238.96',
+    };
+    expect(buildCycles(stored, trades)[0]!.legs[0]!.end?.mark).toBe('728.86');
+  });
+
+  it('gives closed cycles no end valuation', () => {
+    const [c] = buildCycles(result, [trade({ status: 'closed' })]);
+    expect(c!.legs[0]!.end).toBeNull();
+  });
+
+  it('adds the end-of-test book from the last fill row and the final equity point', () => {
+    const row = {
+      seq: 1,
+      on: '2026-11-23',
+      kind: 'fill' as const,
+      block: null,
+      text: 'Entry leg 1: bought 36 SPY at $724.6571',
+      change: { label: 'SPY', symbol: 'SPY', qty: 36, price: '724.6571', cashEffect: '-26087.66' },
+      after: {
+        cash: '73912.34',
+        reserved: '0',
+        free: '73912.34',
+        holdings: [
+          {
+            label: 'SPY shares',
+            symbol: 'SPY',
+            qty: 36,
+            cost: '724.6571',
+            mark: '718.75',
+            value: '25875',
+          },
+        ],
+        equity: '99787.34',
+        exposure: '25875',
+      },
+    };
+    const book = endBookOf(result, row)!;
+    expect(book.on).toBe('2026-11-27');
+    expect(book.after.holdings[0]).toMatchObject({ qty: 36, mark: '728.8600', value: '26238.96' });
+    expect(book.after.cash).toBe('73912.34');
+    expect(book.after.equity).toBe('100151.3');
+    expect(endBookOf({ ...result, equity: result.equity }, undefined)).toBeNull();
   });
 });
