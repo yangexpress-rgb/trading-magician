@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeOrder,
   describeValues,
+  explainFillSizing,
   explainOrder,
   summarizeConditions,
 } from './backtest-explain';
@@ -238,5 +239,36 @@ describe('quintiles in the Why line (N441)', () => {
   it('says when the day was not ranked', () => {
     const check = { id: 'c', truth: null, left: '0.45' };
     expect(describeValues(cmp('top_quintile'), check)).toBe('0.45 (not ranked that day)');
+  });
+});
+
+describe('explainFillSizing (N458)', () => {
+  it('says how a dollar-amount leg was sized at the fill', () => {
+    expect(
+      explainFillSizing({
+        amount: '25000',
+        decisionPrice: '690.68',
+        decisionQuantity: '36',
+        fillPrice: '724.6571',
+        quantity: '34',
+      }),
+    ).toBe(
+      "Sized at the fill: $25,000.00 ÷ $724.66 fill price = 34 shares (36 shares at the signal's $690.68 close).",
+    );
+  });
+
+  it('says when a limit cut an order at the fill', () => {
+    expect(
+      explainFillSizing({
+        decisionPrice: '690.68',
+        decisionQuantity: '36',
+        fillPrice: '724.6571',
+        quantity: '34',
+        cappedBy: 'max_order_size',
+        capLimit: '25000',
+      }),
+    ).toBe(
+      'Cut to 34 shares from 36 at the $724.66 fill price to stay within Maximum order size of $25,000.00.',
+    );
   });
 });
