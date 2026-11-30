@@ -555,6 +555,16 @@ export interface ProcessTimelineHolding {
   mark: string | null;
   /** Signed market value at the mark. */
   value: string;
+  /**
+   * Rules and state-machine runs (N459): the close of the row's own date, the
+   * price the equity curve values that date at, and the value at it. The
+   * Positions table shows these; `mark` stays the close the engine had when
+   * the fill happened. Absent on older runs and process runs.
+   */
+  dayMark?: string | null;
+  /** The date of `dayMark` when the row's date had no close in the run's data. */
+  dayMarkOn?: string;
+  dayValue?: string;
 }
 
 /**
@@ -610,6 +620,10 @@ export interface ProcessTimelineRow {
     equity: string;
     /** Gross exposure, as the equity curve measures it. */
     exposure: string;
+    /** Cash + holdings at their `dayMark`s: the row's book on its date's close (N459). */
+    dayEquity?: string;
+    /** Gross exposure at the `dayMark`s (N459). */
+    dayExposure?: string;
   };
 }
 

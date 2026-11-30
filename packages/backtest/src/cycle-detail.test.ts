@@ -181,3 +181,36 @@ describe('a cycle open at the end of the test (N459)', () => {
     expect(r.endBook).toBeUndefined();
   });
 });
+
+describe('Positions rows at their date’s close (N459)', () => {
+  it('marks each row at its own date’s close, tying out with that date’s equity point', () => {
+    const r = simulate({
+      definition: crossover(),
+      instruments: INSTRUMENTS,
+      inputs: inputs('2024-03-04', '2024-03-08'),
+      data: loaded({
+        [A]: dailyBars('2024-03-04', [
+          [99, 99, 99, 99],
+          [101, 101, 101, 101], // Entry fires
+          [102, 104, 101, 103], // filled at this open; the date's close is 103
+          [104, 106, 103, 105],
+          [105, 108, 104, 107.5],
+        ]),
+      }),
+    });
+    const row = r.timeline![0]!;
+    const h = row.after.holdings[0]!;
+    expect(h.dayMark).toBe('103');
+    expect(h.dayMarkOn).toBeUndefined();
+    expect(new Decimal(h.qty).times(103).toFixed(2)).toBe(new Decimal(h.dayValue!).toFixed(2));
+    const point = r.equity.find((p) => p.time.startsWith(row.on))!;
+    expect(new Decimal(row.after.dayEquity!).toFixed(2)).toBe(new Decimal(point.equity).toFixed(2));
+    expect(new Decimal(row.after.cash).plus(h.dayValue!).toFixed(2)).toBe(
+      new Decimal(row.after.dayEquity!).toFixed(2),
+    );
+    // Stored figures are as before: the row's equity at its own mark.
+    expect(new Decimal(row.after.cash).plus(h.value).toFixed(2)).toBe(
+      new Decimal(row.after.equity).toFixed(2),
+    );
+  });
+});

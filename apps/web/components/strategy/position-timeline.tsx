@@ -1,11 +1,17 @@
 'use client';
 
-import type { EndBook, ProcessTimelineHolding, ProcessTimelineRow } from '@tm/backtest';
+import type {
+  EndBook,
+  EquityPoint,
+  ProcessTimelineHolding,
+  ProcessTimelineRow,
+} from '@tm/backtest';
 import { Button, Table, Td, Th } from '@tm/ui';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Signed } from '@/components/signed';
 import { apiClient } from '@/lib/api-client';
 import { formatDay, formatMoney, formatSignedMoney } from '@/lib/backtest-text';
+import { markRows, type MarkedHolding, type MarkedRow } from '@/lib/position-marks';
 
 /**
  * The back test's position timeline (ADR 0133, N451, N452): one row per
@@ -44,10 +50,13 @@ export function PositionTimeline({ rows }: { rows: readonly ProcessTimelineRow[]
 export function StoredPositionTimeline({
   runId,
   total,
+  equity,
   end,
 }: {
   runId: string;
   total: number;
+  /** The run's equity curve: older runs' rows are valued at their date's close from it (N459). */
+  equity?: readonly EquityPoint[] | undefined;
   /** The book at the end of the test (N459), from the last row once it is loaded. */
   end?: ((lastRow: ProcessTimelineRow | undefined) => EndBook | null) | undefined;
 }) {
@@ -91,7 +100,8 @@ export function StoredPositionTimeline({
       loading={loading}
       onMore={() => load(next)}
       end={end}
-      note="Marks are the latest close the run had when each transaction happened (for a fill at the open, the previous close). The end-of-test row values the book at the last close of the test."
+      equity={equity ?? []}
+      note="Each row is valued at its date's close, the price the equity curve uses for that date; a mark from another close says which. The end-of-test row values the book at the last close of the test."
     />
   );
 }
@@ -102,8 +112,11 @@ function TimelineTable({
   loading = false,
   onMore,
   end,
+  equity,
   note = "Values are at that day's close.",
 }: {
+  /** A rules or state-machine run's equity curve (N459); none for a process run. */
+  equity?: readonly EquityPoint[];
   rows: readonly ProcessTimelineRow[];
   left: number;
   loading?: boolean;
@@ -115,6 +128,8 @@ function TimelineTable({
   const [endOpen, setEndOpen] = useState(false);
   // The end of the test (N459): shown once every fill's row is.
   const endBook = left === 0 && end ? end(rows.at(-1)) : null;
+  // Each row at its date's close, as the equity curve values that date (N459).
+  const marked = markRows(rows, equity, left === 0);
   if (rows.length === 0)
     return <p className="text-sm text-ink-muted">Nothing was bought or sold in this run.</p>;
   return (
@@ -130,7 +145,7 @@ function TimelineTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {marked.map((r) => (
             <Fragment key={r.seq}>
               <tr>
                 <Td className="whitespace-nowrap">
@@ -148,7 +163,7 @@ function TimelineTable({
                 <Td className="text-prose">{r.text}</Td>
                 <Td numeric>{formatMoney(r.after.cash)}</Td>
                 <Td className="text-prose">{positionWords(r.after.holdings)}</Td>
-                <Td numeric>{formatMoney(r.after.equity)}</Td>
+                <Td numeric>{formatMoney(r.equityShown)}</Td>
               </tr>
               {open === r.seq && (
                 <tr id={`position-${r.seq}`}>
@@ -213,18 +228,16 @@ function EndSnapshot({ book }: { book: EndBook }) {
         equity of {formatMoney(a.equity)}. Gross exposure {formatMoney(a.exposure)}.
         {!priced && ' This run predates per-holding end marks: re-run it to see each one.'}
       </p>
-      <HoldingsTable label="Holdings at the end of the test" holdings={a.holdings} />
+      <HoldingsTable label="Holdings at the end of the test" holdings={asShown(a.holdings)} />
     </div>
   );
 }
 
-function HoldingsTable({
-  label,
-  holdings,
-}: {
-  label: string;
-  holdings: readonly ProcessTimelineHolding[];
-}) {
+/** Plain holdings, shown at their own marks. */
+const asShown = (holdings: readonly ProcessTimelineHolding[]): MarkedHolding[] =>
+  holdings.map((h) => ({ ...h, shownMark: h.mark, shownValue: h.value }));
+
+function HoldingsTable({ label, holdings }: { label: string; holdings: readonly MarkedHolding[] }) {
   if (holdings.length === 0) return null;
   return (
     <Table label={label} sortable={false}>
@@ -243,9 +256,20 @@ function HoldingsTable({
             <Td className="whitespace-nowrap">{h.label}</Td>
             <Td numeric>{h.qty}</Td>
             <Td numeric>{formatMoney(h.cost)}</Td>
-            <Td numeric>{h.mark === null ? '—' : formatMoney(h.mark)}</Td>
             <Td numeric>
-              {h.value === '' ? '—' : <Signed value={h.value}>{formatSignedMoney(h.value)}</Signed>}
+              {h.shownMark === null ? '—' : formatMoney(h.shownMark)}
+              {h.markFrom && (
+                <div className="text-xs text-ink-muted">
+                  {h.markFrom === 'fill' ? 'close when filled' : `${formatDay(h.markFrom)} close`}
+                </div>
+              )}
+            </Td>
+            <Td numeric>
+              {h.shownValue === '' ? (
+                '—'
+              ) : (
+                <Signed value={h.shownValue}>{formatSignedMoney(h.shownValue)}</Signed>
+              )}
             </Td>
           </tr>
         ))}
@@ -254,14 +278,16 @@ function HoldingsTable({
   );
 }
 
-function Snapshot({ row }: { row: ProcessTimelineRow }) {
+function Snapshot({ row }: { row: MarkedRow }) {
   const a = row.after;
   return (
     <div className="space-y-2 text-sm">
       <p>
         Cash {formatMoney(a.cash)}, of which {formatMoney(a.reserved)} is held against open sold
-        positions, leaving {formatMoney(a.free)} free. Gross exposure {formatMoney(a.exposure)}.
-        This transaction moved the cash by{' '}
+        positions, leaving {formatMoney(a.free)} free. Gross exposure{' '}
+        {formatMoney(row.exposureShown)}
+        {row.atDateClose ? ` at the ${formatDay(row.on)} close` : ''}. This transaction moved the
+        cash by{' '}
         <Signed value={row.change.cashEffect}>{formatSignedMoney(row.change.cashEffect)}</Signed>
         {row.carry && (
           <>
@@ -271,7 +297,7 @@ function Snapshot({ row }: { row: ProcessTimelineRow }) {
         )}
         .
       </p>
-      <HoldingsTable label={`Holdings after transaction ${row.seq}`} holdings={a.holdings} />
+      <HoldingsTable label={`Holdings after transaction ${row.seq}`} holdings={row.holdingsShown} />
     </div>
   );
 }

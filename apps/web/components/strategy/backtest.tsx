@@ -837,6 +837,7 @@ export function BacktestResults({
               <StoredPositionTimeline
                 runId={run.id}
                 total={run.result.timelineRows}
+                equity={run.result.equity}
                 end={(last) => (run.result ? endBookOf(run.result, last) : null)}
               />
             </Section>
@@ -866,6 +867,7 @@ export function BacktestResults({
                   <StoredPositionTimeline
                     runId={run.id}
                     total={run.result.timelineRows}
+                    equity={run.result.equity}
                     end={(last) => (run.result ? endBookOf(run.result, last) : null)}
                   />
                 </Section>

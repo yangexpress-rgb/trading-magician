@@ -633,6 +633,37 @@ export function simulateMachine({
     });
   }
 
+  // Each timeline row at its own date's close (N459), the price the equity
+  // curve values that date at; the row's own mark and figures stay as they are.
+  const idOfSymbol = new Map(ids.map((id) => [symbol(id), id] as const));
+  for (const row of positionRows) {
+    let net = new Decimal(0);
+    let gross = new Decimal(0);
+    for (const h of row.after.holdings) {
+      const id = idOfSymbol.get(h.symbol);
+      const bars = id ? (data.series.get(execKey(id)) ?? []) : [];
+      let bar: (typeof bars)[number] | undefined;
+      for (const b of bars) {
+        if (nyDate(b.start) > row.on) break;
+        bar = b;
+      }
+      if (!bar) {
+        h.dayMark = null;
+        h.dayValue = '0';
+        continue;
+      }
+      const on = nyDate(bar.start);
+      const value = new Decimal(h.qty).times(bar.close);
+      h.dayMark = str(bar.close);
+      if (on !== row.on) h.dayMarkOn = on;
+      h.dayValue = str(value, 2);
+      net = net.plus(value);
+      gross = gross.plus(value.abs());
+    }
+    row.after.dayEquity = str(new Decimal(row.after.cash).plus(net), 2);
+    row.after.dayExposure = str(gross, 2);
+  }
+
   // The book at the end of the test (N459): each holding at its last close.
   const lastPoint = equity[equity.length - 1];
   const endHeld: PositionTimelineRow['after']['holdings'] = [];

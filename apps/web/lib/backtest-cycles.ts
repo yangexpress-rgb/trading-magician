@@ -12,6 +12,7 @@ import type {
 } from '@tm/backtest';
 import type { BacktestRunDto, BacktestTradeDto } from '@tm/contracts';
 import { comparisonsOf } from '@/lib/backtest-explain';
+import { marketDay } from '@/lib/position-marks';
 import { tradeDirection, type TradeDirection } from '@/lib/backtest-text';
 
 /**
@@ -322,7 +323,7 @@ export function endBookOf(
   if (!last || held.length === 0) return null;
   const lone = held.length === 1 ? held[0] : undefined;
   return {
-    on: last.time.slice(0, 10),
+    on: marketDay(last.time),
     time: last.time,
     after: {
       cash: last.cash,
