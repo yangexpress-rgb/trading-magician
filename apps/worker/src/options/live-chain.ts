@@ -180,7 +180,7 @@ export async function answerLiveChains(o: LiveChainOptions): Promise<number> {
               status: 'failed',
               message: permanentCboeError(e)
                 ? e.message
-                : `CBOE could not be read: ${shortError(e)}`,
+                : `${o.chains.source === 'alpaca' ? 'Alpaca' : 'CBOE'} could not be read: ${shortError(e)}`,
             }
           : { status: 'retry' },
       );

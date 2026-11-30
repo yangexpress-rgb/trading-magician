@@ -2349,6 +2349,8 @@ export const optionChainSnapshots = pgTable(
     last: numeric('last', { mode: 'string' }),
     volume: integer('volume'),
     openInterest: integer('open_interest'),
+    /** The session the open interest is as of (ADR 0134); null when the source doesn't say. */
+    openInterestDate: date('open_interest_date', { mode: 'string' }),
     iv: numeric('iv', { mode: 'string' }),
     delta: numeric('delta', { mode: 'string' }),
     gamma: numeric('gamma', { mode: 'string' }),
@@ -2368,7 +2370,7 @@ export const optionChainSnapshots = pgTable(
   (t) => [
     unique('option_chain_snapshot_uq').on(t.contractId, t.asOfDate),
     index('option_chain_snapshot_day_idx').on(t.underlyingId, t.asOfDate),
-    check('option_chain_snapshot_feed', sql`${t.feed} in ('cboe', 'opra')`),
+    check('option_chain_snapshot_feed', sql`${t.feed} in ('cboe', 'opra', 'alpaca_indicative')`),
   ],
 );
 
@@ -2415,7 +2417,10 @@ export const optionDailySignals = pgTable(
   (t) => [
     unique('option_daily_signal_uq').on(t.underlyingId, t.asOfDate),
     check('option_daily_signal_source', sql`${t.source} in ('recorded', 'rebuilt')`),
-    check('option_daily_signal_feed', sql`${t.feed} in ('cboe', 'opra', 'alpaca_bars')`),
+    check(
+      'option_daily_signal_feed',
+      sql`${t.feed} in ('cboe', 'opra', 'alpaca_bars', 'alpaca_indicative')`,
+    ),
   ],
 );
 

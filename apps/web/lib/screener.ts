@@ -353,7 +353,7 @@ function optionsHint(field: string): string {
     / \d\.\d+ is \d+(%| volatility points)\.$/,
     '',
   );
-  return `${help} From the latest daily options recording (CBOE delayed chains, computed by the app); recorded stocks and ETFs only.`;
+  return `${help} From the latest daily options recording (Alpaca indicative chains, computed by the app); recorded stocks and ETFs only.`;
 }
 
 /** Whether a screen carries any options figures, so the options columns are worth showing. */

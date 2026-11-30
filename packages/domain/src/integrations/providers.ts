@@ -88,7 +88,7 @@ export const PROVIDERS = {
   },
   cboe_options: {
     id: 'cboe_options',
-    name: 'CBOE delayed options (daily)',
+    name: 'Alpaca indicative options (daily)',
     offers: ['options'],
     assetClasses: ['stock', 'etf'],
     coverage: 'us',

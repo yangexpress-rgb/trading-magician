@@ -1820,7 +1820,7 @@ describe('paper runtime: the expected-move exit (ADR 0053)', () => {
     await asUser((tx) =>
       createFeed(tx, {
         userId,
-        name: 'CBOE delayed options (daily)',
+        name: 'Alpaca indicative options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),
@@ -1955,7 +1955,7 @@ describe('paper runtime: kept-as-saved stops skip closes from before Entry fille
       await asUser((tx) =>
         createFeed(tx, {
           userId,
-          name: 'CBOE delayed options (daily)',
+          name: 'Alpaca indicative options (daily)',
           provider: 'cboe_options',
           assetClasses: ['stock', 'etf'],
         }),

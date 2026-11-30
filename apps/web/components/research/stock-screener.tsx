@@ -604,7 +604,7 @@ export function StockScreener({
           )}
           {!optionFigures && (
             <span className="basis-full">
-              For IV30, IV rank, expected move and other options columns, add the CBOE delayed
+              For IV30, IV rank, expected move and other options columns, add the Alpaca indicative
               options feed under{' '}
               <Link className="underline" href="/settings/data-feeds">
                 Settings › Data feeds

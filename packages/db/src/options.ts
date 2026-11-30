@@ -149,6 +149,14 @@ export async function universeMembers(db: Db, instrumentIds: readonly string[]) 
 // ---------------------------------------------------------------------------
 // Snapshots
 
+/**
+ * Where a stored chain came from (ADR 0134): CBOE's delayed file, the OPRA
+ * feed, or Alpaca's free indicative feed, whose quotes Alpaca derives from
+ * OPRA and modifies. Never tag indicative rows as OPRA.
+ */
+export type ChainFeed = 'cboe' | 'opra' | 'alpaca_indicative';
+export type ChainSourceName = 'cboe' | 'alpaca';
+
 export interface SnapshotRowInput {
   occSymbol: string | null;
   expiry: string;
@@ -159,6 +167,8 @@ export interface SnapshotRowInput {
   last: number | null;
   volume: number | null;
   openInterest: number | null;
+  /** The session the open interest is as of, when the source says (Alpaca lags a day or two). */
+  openInterestDate?: string | null;
   iv: number | null;
   delta: number | null;
   gamma: number | null;
@@ -176,8 +186,8 @@ export interface SnapshotInput {
   asOfDate: string;
   underlyingClose: number | null;
   rows: readonly SnapshotRowInput[];
-  source: 'cboe';
-  feed: 'cboe' | 'opra';
+  source: ChainSourceName;
+  feed: ChainFeed;
   fileTimestamp: Date;
   fetchedAt: Date;
   dataVersion: string;
@@ -252,6 +262,7 @@ export async function saveOptionSnapshot(db: Database, input: SnapshotInput): Pr
           last: toStr(r.last),
           volume: r.volume,
           openInterest: r.openInterest,
+          openInterestDate: r.openInterestDate ?? null,
           iv: toStr(r.iv),
           delta: toStr(r.delta),
           gamma: toStr(r.gamma),
@@ -280,7 +291,7 @@ export interface StoredSnapshotRow extends SnapshotRowInput {
 
 export interface StoredSnapshot {
   underlyingClose: number | null;
-  feed: 'cboe' | 'opra';
+  feed: ChainFeed;
   rows: StoredSnapshotRow[];
 }
 
@@ -327,7 +338,7 @@ export async function loadOptionSnapshot(
   if (!first) return undefined;
   return {
     underlyingClose: toNum(first.underlyingClose),
-    feed: first.feed as 'cboe' | 'opra',
+    feed: first.feed as ChainFeed,
     rows: rows.map((r) => ({
       contractId: r.contractId,
       occSymbol: r.occSymbol,
@@ -457,7 +468,7 @@ export interface SignalInput {
   riskFreeRate: number;
   dividendYield: number;
   source: OptionSignalSource;
-  feed: 'cboe' | 'opra' | 'alpaca_bars';
+  feed: ChainFeed | 'alpaca_bars';
   computedAt: Date;
 }
 

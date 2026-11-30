@@ -210,7 +210,7 @@ describe('an options condition in a strategy (F5)', () => {
     await asUser((tx) =>
       createFeed(tx, {
         userId,
-        name: 'CBOE delayed options (daily)',
+        name: 'Alpaca indicative options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),

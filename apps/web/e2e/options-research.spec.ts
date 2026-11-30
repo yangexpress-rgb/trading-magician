@@ -33,7 +33,7 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   await search.press('Enter');
   const options = page.getByRole('region', { name: 'Options' });
   await openSection(page, 'Options');
-  await expect(options.getByText('CBOE delayed options (daily) is free')).toBeVisible({
+  await expect(options.getByText('Alpaca indicative options (daily) is free')).toBeVisible({
     timeout: 15_000,
   });
 
@@ -52,7 +52,7 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   const iv30 = options.getByTestId('options-figures').locator('div', { hasText: /^IV30/ });
   await expect(iv30.getByRole('definition')).toHaveText(/^\d+\.\d%$/);
   await expect(options.getByText(/Chain at .* ET/)).toBeVisible();
-  await expect(options.getByText('Options from CBOE delayed options (daily)')).toBeVisible();
+  await expect(options.getByText('Options from Alpaca indicative options (daily)')).toBeVisible();
   await expect(options.getByRole('figure', { name: /IV smile/ })).toBeVisible();
   await expect(options.getByRole('figure', { name: 'Open interest by strike' })).toBeVisible();
 
