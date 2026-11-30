@@ -116,6 +116,21 @@ function standingText(check: ConditionCheck): string {
   return `(percentile ${pct} among ${s.window} earlier values)`;
 }
 
+/** "(top quintile from 0.41, 503 members with a value)" for a quintile check (N441). */
+function quintileText(c: Comparison, check: ConditionCheck): string {
+  const q = check.quintile;
+  if (!q || q.known === null) return '(not ranked that day)';
+  const top = c.operator === 'top_quintile';
+  const at = top ? q.topFrom : q.bottomBelow;
+  const edge =
+    at === null
+      ? `the ${top ? 'top' : 'bottom'} quintile was empty: tied values`
+      : top
+        ? `top quintile from ${formatValue(String(at))}`
+        : `bottom quintile below ${formatValue(String(at))}`;
+  return `(${edge}, ${q.known} members with a value)`;
+}
+
 function comparedValues(c: Comparison, check: ConditionCheck): string {
   const v = formatValue;
   switch (c.operator) {
@@ -127,6 +142,10 @@ function comparedValues(c: Comparison, check: ConditionCheck): string {
     case 'own_high':
     case 'own_low':
       return check.left == null ? 'no data' : `${v(check.left)} ${standingText(check)}`;
+    // Quintiles (N441): the value against the day's quintile edge.
+    case 'top_quintile':
+    case 'bottom_quintile':
+      return check.left == null ? 'no data' : `${v(check.left)} ${quintileText(c, check)}`;
     case 'is_stale':
       return check.truth ? 'stale' : 'up to date';
     case 'between':
@@ -261,6 +280,8 @@ export function comparisonEvidence(
 function reasonOf(c: Comparison, check: ConditionCheck): string | null {
   const v = formatValue;
   const op = OPERATOR_SYMBOLS[c.operator];
+  if (check.truth === null && check.quintile && check.left != null)
+    return 'Not decided: fewer than 50 members had a value that day, or this one had no bar';
   if (check.truth === null && check.standing && check.left != null)
     return `Not decided: only ${check.standing.window} earlier values, and a standing needs 120`;
   if (check.truth === null) {
@@ -274,6 +295,14 @@ function reasonOf(c: Comparison, check: ConditionCheck): string | null {
       return check.truth ? 'The data was stale' : 'The data was up to date';
     case 'is_true':
       return check.truth ? 'It held (yes)' : 'It did not hold (no)';
+    case 'top_quintile':
+      return check.truth
+        ? `${v(check.left)} was in the top quintile of the universe ${quintileText(c, check)}`
+        : `${v(check.left)} was not in the top quintile of the universe ${quintileText(c, check)}`;
+    case 'bottom_quintile':
+      return check.truth
+        ? `${v(check.left)} was in the bottom quintile of the universe ${quintileText(c, check)}`
+        : `${v(check.left)} was not in the bottom quintile of the universe ${quintileText(c, check)}`;
     case 'own_high':
       return check.truth
         ? `${v(check.left)} was at or above the 90th percentile of its own past year ${standingText(check)}`

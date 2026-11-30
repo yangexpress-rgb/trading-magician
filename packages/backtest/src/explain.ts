@@ -70,6 +70,15 @@ function checksFor(
       ? { percentile: s.percentile, window: s.window }
       : { percentile: null, window: 0 };
   }
+  if (
+    (node.operator === 'top_quintile' || node.operator === 'bottom_quintile') &&
+    node.left.kind === 'metric'
+  ) {
+    const p = r.crossStanding?.(node.left);
+    check.quintile = p
+      ? { fraction: p.fraction, known: p.known, topFrom: p.topFrom, bottomBelow: p.bottomBelow }
+      : { fraction: null, known: null, topFrom: null, bottomBelow: null };
+  }
   if (node.right) check.right = num(evaluateExpr(node.right, r));
   if (node.upper) check.upper = num(evaluateExpr(node.upper, r));
   if (node.operator === 'crosses_above' || node.operator === 'crosses_below') {

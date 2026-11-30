@@ -22,6 +22,7 @@ export * from './mirror';
 export * from './schema';
 export * from './schedule';
 export * from './selection';
+export * from './cross-standings';
 export * from './serialize';
 export * from './timing';
 export * from './tree';

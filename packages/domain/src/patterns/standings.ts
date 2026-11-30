@@ -24,25 +24,61 @@ export const asStored = (v: number): number => Math.fround(v);
 
 export type CrossBucket = 'top' | 'bottom';
 
+/** One member's place in a day's cross-section. */
+export interface CrossPlace {
+  bucket: CrossBucket | null;
+  /** Its rank ÷ the day's known count: the share of values strictly below it. */
+  fraction: number;
+}
+
+/** A day's cross-section: who is in which quintile, and where the quintiles start. */
+export interface CrossSection {
+  /** Known values that day. */
+  known: number;
+  /** Per input value: its place, or undefined when unknown or the day is too thin. */
+  places: (CrossPlace | undefined)[];
+  /** The top quintile starts at this value (inclusive); undefined on a thin day. */
+  topFrom?: number | undefined;
+  /** The bottom quintile is every value below this one; undefined on a thin day. */
+  bottomBelow?: number | undefined;
+}
+
+/**
+ * One day's cross-section, as the miner's `cross_quintiles`: unknown values
+ * (null) are left out of the distribution; with fewer than 50 known values
+ * nobody is placed.
+ */
+export function crossSection(values: readonly (number | null | undefined)[]): CrossSection {
+  const places: (CrossPlace | undefined)[] = values.map(() => undefined);
+  const known = values
+    .map((v, i) =>
+      v === null || v === undefined || !Number.isFinite(v) ? null : { i, v: asStored(v) },
+    )
+    .filter((x): x is { i: number; v: number } => x !== null);
+  const n = known.length;
+  if (n < MIN_CROSS_SECTION) return { known: n, places };
+  const sorted = known.map((x) => x.v).sort((a, b) => a - b);
+  let topFrom: number | undefined;
+  let bottomBelow: number | undefined;
+  for (const v of sorted) {
+    const frac = lowerBound(sorted, v) / n;
+    if (frac >= 0.8 && topFrom === undefined) topFrom = v;
+    if (frac >= 0.2 && bottomBelow === undefined) bottomBelow = v;
+  }
+  for (const { i, v } of known) {
+    const fraction = lowerBound(sorted, v) / n;
+    places[i] = { fraction, bucket: fraction >= 0.8 ? 'top' : fraction < 0.2 ? 'bottom' : null };
+  }
+  return { known: n, places, topFrom, bottomBelow };
+}
+
 /**
  * One day's cross-section: each value's quintile, or null (neither, or not
  * ranked). Unknown values (null) are left out of the distribution and get
  * null; with fewer than 50 known values nobody gets a quintile.
  */
 export function crossQuintiles(values: readonly (number | null)[]): (CrossBucket | null)[] {
-  const out: (CrossBucket | null)[] = values.map(() => null);
-  const known = values
-    .map((v, i) => (v === null || !Number.isFinite(v) ? null : { i, v: asStored(v) }))
-    .filter((x): x is { i: number; v: number } => x !== null);
-  const n = known.length;
-  if (n < MIN_CROSS_SECTION) return out;
-  const sorted = known.map((x) => x.v).sort((a, b) => a - b);
-  for (const { i, v } of known) {
-    const frac = lowerBound(sorted, v) / n;
-    if (frac >= 0.8) out[i] = 'top';
-    else if (frac < 0.2) out[i] = 'bottom';
-  }
-  return out;
+  return crossSection(values).places.map((p) => p?.bucket ?? null);
 }
 
 /** How many sorted values are strictly below `v` (numpy's searchsorted, side "left"). */

@@ -2,6 +2,8 @@
 
 import {
   COMPARISON_OPERATORS,
+  CONTEXT_INSTRUMENT_ID,
+  getMetric,
   duplicateNode,
   insertNode,
   isStanding,
@@ -49,8 +51,10 @@ const StandingsAllowed = createContext(false);
 const allowsStandings = (path: Path) =>
   (path[0] === 'entry' && path[1] === 'condition') || (path[0] === 'trade' && path[1] === 'filter');
 
-/** The Standing choice in plain words (N440); quintiles of the universe come in Phase 2. */
+/** The Standing choice in plain words (N440, N441); quintiles for group strategies only. */
 const STANDING_CHOICES: { value: ComparisonOperator; label: string }[] = [
+  { value: 'top_quintile', label: 'Top quintile of the universe' },
+  { value: 'bottom_quintile', label: 'Bottom quintile of the universe' },
   { value: 'own_high', label: 'Top of its own past year (90th percentile)' },
   { value: 'own_low', label: 'Bottom of its own past year (10th percentile)' },
 ];
@@ -469,6 +473,12 @@ function ComparisonEditor({
   const standing = isStanding(c.operator);
   // A standing reads a number's history: a metric that isn't yes/no (N439).
   const canStand = standingsHere && c.left.kind === 'metric' && !yesNo;
+  // Quintiles rank a group's members by this stock's own value (N441), never a market-wide rate.
+  const quintiles =
+    editor.slotMode === 'selection' &&
+    c.left.kind === 'metric' &&
+    c.left.instrumentId === CONTEXT_INSTRUMENT_ID &&
+    getMetric(c.left.metric)?.category !== 'rates';
 
   return (
     <div
@@ -567,7 +577,7 @@ function ComparisonEditor({
             >
               <option value="none">No standing</option>
               {STANDING_CHOICES.filter(
-                (o) => OWN_STANDINGS.includes(o.value) || o.value === c.operator,
+                (o) => OWN_STANDINGS.includes(o.value) || quintiles || o.value === c.operator,
               ).map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -581,7 +591,7 @@ function ComparisonEditor({
               <p className="mt-1 text-xs text-ink-muted">
                 {OWN_STANDINGS.includes(c.operator)
                   ? "Today's value ranked among its previous 252 known values (at least 120 needed, ties count half), as pattern scans rank it. Unknown until there are enough."
-                  : "Ranked across the group's members that day, as pattern scans rank it."}
+                  : "Ranked across the group's members that day with a value, before the filter, as pattern scans rank it (at least 50 needed, ties share the lower rank)."}
               </p>
             )}
           </div>
