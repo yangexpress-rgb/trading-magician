@@ -39,6 +39,7 @@ import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-de
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
 import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
 import { PositionTimeline, StoredPositionTimeline } from '@/components/strategy/position-timeline';
+import { endBookOf } from '@/lib/backtest-cycles';
 import { apiClient } from '@/lib/api-client';
 import {
   barsFromStrategy,
@@ -824,7 +825,11 @@ export function BacktestResults({
           ) : null}
           {report && run.result.timelineRows !== undefined && (
             <Section title="Positions">
-              <StoredPositionTimeline runId={run.id} total={run.result.timelineRows} />
+              <StoredPositionTimeline
+                runId={run.id}
+                total={run.result.timelineRows}
+                end={(last) => (run.result ? endBookOf(run.result, last) : null)}
+              />
             </Section>
           )}
           {report ? null : processReport ? (
@@ -849,7 +854,11 @@ export function BacktestResults({
               </Section>
               {run.result.timelineRows !== undefined && (
                 <Section title="Positions">
-                  <StoredPositionTimeline runId={run.id} total={run.result.timelineRows} />
+                  <StoredPositionTimeline
+                    runId={run.id}
+                    total={run.result.timelineRows}
+                    end={(last) => (run.result ? endBookOf(run.result, last) : null)}
+                  />
                 </Section>
               )}
             </>

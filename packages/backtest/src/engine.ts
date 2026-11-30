@@ -131,6 +131,8 @@ import {
   type EquityPoint,
   type InstrumentContribution,
   type PositionTimelineRow,
+  type EndBook,
+  type EndValuation,
   type RunPlan,
   type SelectionLog,
   type SelectionRound,
@@ -2570,6 +2572,7 @@ export function simulate({
   const cycleDetails: CycleDetail[] = cycles
     .filter((c) => c.firstFill !== undefined || c.pick)
     .map((c) => {
+      const stillOpen = c.state !== 'closed' && c.state !== 'aborted';
       const instrumentsPnl = [...c.positions].map(([id, p]) => {
         const value = money(p.quantity.times(mark(id) ?? ZERO), id);
         return {
@@ -2578,6 +2581,8 @@ export function simulate({
           grossPnl: p.grossCash.plus(value).toDecimalPlaces(2).toString(),
           costs: p.commission.plus(p.slippage).plus(p.borrow).toDecimalPlaces(2).toString(),
           netPnl: p.cash.plus(value).toDecimalPlaces(2).toString(),
+          // An open cycle's valuation at the end of the test (N456).
+          ...(stillOpen && !p.quantity.isZero() ? { end: endValuation(id, p.quantity) } : {}),
         };
       });
       const t = c.trail;
@@ -2602,6 +2607,38 @@ export function simulate({
           : {}),
       };
     });
+
+  // The book at the end of the test (N456): the final equity point's figures,
+  // every holding at the last close it was valued at.
+  const endBook = ((): EndBook | undefined => {
+    const last = equity[equity.length - 1];
+    const held: PositionTimelineRow['after']['holdings'] = [];
+    for (const [id, q] of portfolio) {
+      if (q.isZero()) continue;
+      const v = endValuation(id, q);
+      held.push({
+        label: isOption(id) ? symbol(id) : `${symbol(id)} shares`,
+        symbol: symbol(id),
+        qty: q.toNumber(),
+        cost: (avgCost.get(id) ?? ZERO).toDecimalPlaces(4).toString(),
+        mark: v.mark,
+        value: v.value,
+      });
+    }
+    if (!last || held.length === 0) return undefined;
+    return {
+      on: nyDate(last.time),
+      time: last.time,
+      after: {
+        cash: last.cash,
+        reserved: '0',
+        free: last.cash,
+        holdings: held,
+        equity: last.equity,
+        exposure: last.grossExposure,
+      },
+    };
+  })();
 
   const trades: BacktestTrade[] = cycles
     .filter((c) => c.firstFill !== undefined || c.state === 'aborted')
@@ -2836,7 +2873,19 @@ export function simulate({
     cycles: cycleDetails,
     plan: runPlan(),
     timeline,
+    ...(endBook ? { endBook } : {}),
   };
+
+  /** A holding at the last close the run valued it at (N456). */
+  function endValuation(id: string, quantity: Decimal): EndValuation {
+    const bar = view.latest(execKey(id));
+    return {
+      quantity: quantity.toString(),
+      mark: bar ? bar.close.toDecimalPlaces(4).toString() : null,
+      markTime: bar ? bar.end : null,
+      value: bar ? money(quantity.times(bar.close), id).toDecimalPlaces(2).toString() : '0',
+    };
+  }
 
   /** The strategy's three parts as the run read them (N220, ADR 0073). */
   function runPlan(): RunPlan {

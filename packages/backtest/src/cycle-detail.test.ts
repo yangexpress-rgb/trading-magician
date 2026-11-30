@@ -111,3 +111,73 @@ describe('the cycle card records', () => {
     }
   });
 });
+
+describe('a cycle open at the end of the test (N456)', () => {
+  const bars = dailyBars('2024-03-04', [
+    [99, 99, 99, 99],
+    [101, 101, 101, 101], // Entry fires
+    [102, 104, 101, 103], // filled at this open
+    [104, 106, 103, 105],
+    [105, 108, 104, 107.5], // the last close
+  ]);
+  const run = () =>
+    simulate({
+      definition: crossover(),
+      instruments: INSTRUMENTS,
+      inputs: inputs('2024-03-04', '2024-03-08'),
+      data: loaded({ [A]: bars }),
+    });
+
+  it('records the last close it was valued at, and the value matches the final equity', () => {
+    const r = run();
+    const t = r.trades.find((x) => x.status === 'open')!;
+    expect(t).toBeDefined();
+    const end = r.cycles!.find((c) => c.cycle === t.cycle)!.instruments[0]!.end!;
+    const last = r.equity[r.equity.length - 1]!;
+    expect(end.mark).toBe('107.5');
+    expect(end.markTime).toBe(last.time);
+    expect(new Decimal(end.quantity).times(end.mark!).toFixed(2)).toBe(
+      new Decimal(end.value).toFixed(2),
+    );
+    expect(new Decimal(last.cash).plus(end.value).toFixed(2)).toBe(
+      new Decimal(last.equity).toFixed(2),
+    );
+    // Net P/L is the value less what the fills cost.
+    const fill = r.fills.find((f) => f.cycle === t.cycle)!;
+    const paid = new Decimal(fill.quantity).times(fill.price).plus(fill.commission);
+    expect(new Decimal(end.value).minus(paid).minus(t.netPnl).abs().lte(0.01)).toBe(true);
+  });
+
+  it('adds the end-of-test book, dated the last test day, without adding a timeline row', () => {
+    const r = run();
+    expect(r.timeline!.length).toBe(r.fills.length);
+    const last = r.equity[r.equity.length - 1]!;
+    expect(r.endBook).toMatchObject({
+      on: '2024-03-08',
+      time: last.time,
+      after: { cash: last.cash, equity: last.equity, exposure: last.grossExposure },
+    });
+    expect(r.endBook!.after.holdings).toHaveLength(1);
+    expect(r.endBook!.after.holdings[0]!.mark).toBe('107.5');
+  });
+
+  it('leaves closed cycles and flat runs without one', () => {
+    const r = simulate({
+      definition: crossover(),
+      instruments: INSTRUMENTS,
+      inputs: inputs('2024-03-04', '2024-03-08'),
+      data: loaded({
+        [A]: dailyBars('2024-03-04', [
+          [99, 99, 99, 99],
+          [101, 101, 101, 101],
+          [100, 103, 99, 102],
+          [98, 98, 98, 98], // Exit fires
+          [97, 97, 97, 97], // sold at this open
+        ]),
+      }),
+    });
+    expect(r.trades.every((t) => t.status === 'closed')).toBe(true);
+    expect(r.cycles!.every((c) => c.instruments.every((i) => i.end === undefined))).toBe(true);
+    expect(r.endBook).toBeUndefined();
+  });
+});

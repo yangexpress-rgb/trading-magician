@@ -38,6 +38,7 @@ import {
   type InstrumentContribution,
   type MachineRunReport,
   type MachineTransitionRecord,
+  type EndBook,
   type PositionTimelineRow,
   type StateStay,
 } from './results';
@@ -632,6 +633,37 @@ export function simulateMachine({
     });
   }
 
+  // The book at the end of the test (N456): each holding at its last close.
+  const lastPoint = equity[equity.length - 1];
+  const endHeld: PositionTimelineRow['after']['holdings'] = [];
+  for (const [id, q] of holdings) {
+    if (q.isZero()) continue;
+    const px = lastPrice.get(id);
+    endHeld.push({
+      label: `${symbol(id)} shares`,
+      symbol: symbol(id),
+      qty: q.toNumber(),
+      cost: str(avgCost.get(id) ?? new Decimal(0)),
+      mark: px ? str(px) : null,
+      value: px ? str(q.times(px), 2) : '0',
+    });
+  }
+  const endBook: EndBook | undefined =
+    lastPoint && endHeld.length > 0
+      ? {
+          on: nyDate(lastPoint.time),
+          time: lastPoint.time,
+          after: {
+            cash: lastPoint.cash,
+            reserved: '0',
+            free: lastPoint.cash,
+            holdings: endHeld,
+            equity: lastPoint.equity,
+            exposure: lastPoint.grossExposure,
+          },
+        }
+      : undefined;
+
   const report: MachineRunReport = {
     engineVersion: MACHINE_ENGINE_VERSION,
     replayedFrom: dates[0] ?? null,
@@ -667,6 +699,7 @@ export function simulateMachine({
     symbols: Object.fromEntries(ids.map((id) => [id, symbol(id)])),
     machine: report,
     timeline: positionRows,
+    ...(endBook ? { endBook } : {}),
   };
 }
 

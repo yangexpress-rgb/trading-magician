@@ -67,11 +67,13 @@ export function behaviour(r: BacktestResult): string {
     }),
   });
   const stripExit = (p: Report) => ({ ...strip(p), bars: p.bars.map(stripInputs) });
-  // The position timeline (N452) records the book and changes no behaviour.
-  const { cycles: _cycles, plan: _plan, timeline: _timeline, ...rest } = r;
+  // The position timeline (N452) and the end-of-test book (N456) record the
+  // book and change no behaviour.
+  const { cycles: _cycles, plan: _plan, timeline: _timeline, endBook: _endBook, ...rest } = r;
   void _cycles;
   void _plan;
   void _timeline;
+  void _endBook;
   // Check Entry is logged in words since N227; recorded runs logged its code.
   const code = SCHEDULE_FREQUENCIES.find(
     (f) => scheduleLabel(scheduleFrom(f)) === r.selections?.schedule,

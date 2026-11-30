@@ -83,3 +83,26 @@ change.cashEffect` holds on every row. A row shows it as "after borrow fees sinc
   per fill with its symbol and quantity, cash continuous with carry, free = cash − reserved and,
   on daily runs, each date's last row equal to its equity point in holdings and exposure. The
   corpus hashes ignore the timeline, so trades, equity and metrics are unchanged.
+
+## Amendment (N456, 2026-11-30): the end of the test
+
+A cycle still open when the test ended is valued at each holding's last close, but neither the
+cycle card nor the Positions table showed that close, so its P/L could only be backed out of the
+final equity. Now:
+
+- **Cycle detail.** The rules engine stores `end` (quantity, mark, the mark's bar end, value) on
+  each instrument of an open cycle's `CycleDetail`. The card says "Open: 36 SPY valued at
+  $728.86, the Nov 27, 1:00 PM close: $26,238.96 market value", the legs table's Exit column
+  shows the close, and the cycles list shows "Valued" under "In". Runs from before this rebuild
+  it from the instrument's stored net P/L less the cash its fills moved (a short's borrow is
+  not in the fills, so its mark may be slightly off).
+- **End-of-test row.** The rules and state-machine engines store `result.endBook` when the book
+  still holds something: the final equity point's cash, equity and exposure and each holding at
+  its last close, dated the last test day. It is not a timeline row (rows stay one per fill) and
+  the corpus hashes ignore it. The Positions table shows it last, once every fill's row is
+  loaded. Older runs rebuild it from the last row's holdings and the final equity point; a lone
+  holding's mark is the final net exposure over its quantity, several holdings show no
+  per-holding mark.
+- **Footnote.** Fill rows of rules and state-machine runs are marked at the latest close the
+  run had when the fill happened, which for a fill at the open is the previous close. The
+  footnote now says so instead of "that day's close".
