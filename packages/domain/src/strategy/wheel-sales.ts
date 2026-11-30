@@ -101,8 +101,36 @@ const startsWith = (reason: string | null | undefined, label: string) =>
 function shortClose(f: WheelFill): SaleCloseKind {
   if (f.kind === 'assignment' || f.kind === 'exercise') return 'assigned';
   if (f.kind === 'expiry') return 'expired';
+  // A sold set's expiry-day and day-early closes count as expired (SS2, O293).
+  if (startsWith(f.closeReason, SAFETY_CLOSE_LABELS.closed_before_expiry)) return 'expired';
   if (startsWith(f.closeReason, SAFETY_CLOSE_LABELS.rolled)) return 'rolled';
   return 'closedEarly';
+}
+
+/**
+ * Shares at average cost, signed: a sold set's short call assignment can take
+ * the run short until the shares are bought back (SS2, O295). Returns the
+ * average price of the side a fill closes, and the shares it closes.
+ */
+function moveShares(
+  shares: Map<string, { qty: Decimal; cost: Decimal }>,
+  f: Pick<WheelFill, 'instrumentId' | 'direction'>,
+  q: Decimal,
+  p: Decimal,
+): { basis: Decimal | undefined; closed: Decimal } {
+  const s = shares.get(f.instrumentId) ?? { qty: ZERO, cost: ZERO };
+  const sign = f.direction === 'buy' ? 1 : -1;
+  const against = s.qty.times(sign).lt(0);
+  const basis = !s.qty.isZero() ? s.cost.div(s.qty) : undefined;
+  const closed = against ? Decimal.min(q, s.qty.abs()) : ZERO;
+  const rest = q.minus(closed);
+  // What is closed leaves at the average cost; the rest opens at the fill.
+  let qty = s.qty.plus(closed.times(sign));
+  let cost = basis && !closed.isZero() ? basis.times(qty) : s.cost;
+  qty = qty.plus(rest.times(sign));
+  cost = cost.plus(rest.times(sign).times(p));
+  shares.set(f.instrumentId, { qty, cost: qty.isZero() ? ZERO : cost });
+  return { basis: against ? basis : undefined, closed };
 }
 
 /** What a close of a bought contract was: the standard expiry-day close counts as expired. */
@@ -132,14 +160,8 @@ export function wheelSalesFromFills(
     const fee = new Decimal(f.fee);
     const m = new Decimal(f.multiplier);
     if (!f.option) {
-      // The shares' average cost, long holdings only (a Wheel never shorts shares).
-      const s = shares.get(f.instrumentId) ?? { qty: ZERO, cost: ZERO };
-      if (f.direction === 'buy')
-        shares.set(f.instrumentId, { qty: s.qty.plus(q), cost: s.cost.plus(q.times(p)) });
-      else if (s.qty.gt(0)) {
-        const left = Decimal.max(ZERO, s.qty.minus(q));
-        shares.set(f.instrumentId, { qty: left, cost: s.cost.times(left).div(s.qty) });
-      }
+      // The shares' average cost; a call called away reads it for long shares only.
+      moveShares(shares, f, q, p);
       continue;
     }
     const opensLong = f.direction === 'buy' && f.side === 'buy' && f.phase === 'entry';
@@ -226,7 +248,7 @@ export function wheelSalesFromFills(
         b.rec.status = f.option.right === 'call' ? 'called_away' : 'assigned';
         if (f.option.right === 'call') {
           const s = shares.get(f.option.underlyingId);
-          const basis = s && s.qty.gt(0) ? s.cost.div(s.qty) : undefined;
+          const basis = s && s.qty.gt(0) ? s.cost.div(s.qty).abs() : undefined;
           if (basis) {
             b.rec.shareBasis = basis.toFixed(4);
             const pl = new Decimal(f.option.strike).minus(basis).times(take).times(b.multiplier);
@@ -340,6 +362,9 @@ export interface AssetTrade {
  * the share fills of phase `entry`. Every share fill (an assignment's too)
  * moves the shares' average cost; each Asset Sell realises its fill less the
  * average cost just before, net of fees, and each Asset Buy's fee is a cost.
+ * A broken sold set's share order is one too (SS2, N434): selling a put's
+ * delivered shares realises the fill less the strike; buying back a call's
+ * realises the strike less the fill.
  */
 export function assetTradesFromFills(
   input: readonly WheelFill[],
@@ -356,13 +381,14 @@ export function assetTradesFromFills(
     const q = new Decimal(f.quantity);
     const p = new Decimal(f.price);
     const fee = new Decimal(f.fee);
-    const s = shares.get(f.instrumentId) ?? { qty: ZERO, cost: ZERO };
-    const basis = s.qty.gt(0) ? s.cost.div(s.qty) : undefined;
+    const sell = f.direction === 'sell';
+    const { basis: closedAt, closed } = moveShares(shares, f, q, p);
+    const basis = closedAt?.abs();
     const asset = f.phase === 'entry' && f.plannedOrderId;
     if (asset) {
-      const sell = f.direction === 'sell';
-      const made =
-        sell && basis ? p.minus(basis).times(q).minus(fee) : sell ? undefined : fee.neg();
+      // What the fill closes realises against the average cost; opening shares cost the fee.
+      const gain = basis ? (sell ? p.minus(basis) : basis.minus(p)).times(closed) : undefined;
+      const made = gain ? gain.minus(fee) : sell && !basis ? undefined : fee.neg();
       if (made) pl = pl.plus(made);
       trades.push({
         intentId: f.intentId,
@@ -373,15 +399,9 @@ export function assetTradesFromFills(
         price: p.toString(),
         fee: cents(fee),
         at: f.at,
-        basis: sell && basis ? basis.toFixed(4) : null,
-        pl: sell && made ? cents(made) : null,
+        basis: basis ? basis.toFixed(4) : null,
+        pl: basis && made ? cents(made) : null,
       });
-    }
-    if (f.direction === 'buy')
-      shares.set(f.instrumentId, { qty: s.qty.plus(q), cost: s.cost.plus(q.times(p)) });
-    else if (s.qty.gt(0)) {
-      const left = Decimal.max(ZERO, s.qty.minus(q));
-      shares.set(f.instrumentId, { qty: left, cost: s.cost.times(left).div(s.qty) });
     }
   }
   return { trades, pl: cents(pl) };
