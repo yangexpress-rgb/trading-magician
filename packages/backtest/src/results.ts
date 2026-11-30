@@ -217,6 +217,17 @@ export interface ConditionCheck {
    * Null percentile: fewer than 120 earlier values.
    */
   standing?: { percentile: number | null; window: number };
+  /**
+   * Quintiles only (N441): the member's share of values below it that day,
+   * how many members had a value, and where the top quintile starts and the
+   * bottom one ends. Nulls: not worked out (no value, a thin day).
+   */
+  quintile?: {
+    fraction: number | null;
+    known: number | null;
+    topFrom: number | null;
+    bottomBelow: number | null;
+  };
 }
 
 /**

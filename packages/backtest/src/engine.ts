@@ -1,5 +1,6 @@
 import {
   checkPreTradeRisk,
+  groupStandingsView,
   stepStrategyTrail,
   type StrategyTrailState,
   atrExpr,
@@ -2081,10 +2082,13 @@ export function simulate({
     let inGroup: Slot[] | undefined;
     let pickOf: ((instrumentId: string) => CyclePick) | undefined;
     if (mode === 'selection' && selection && template) {
-      const ranking = rankUniverse(selection, membersOnDay(now), view, symbol);
+      // Quintiles across the group that day (N441): one pass over every member, before the filter.
+      const today = membersOnDay(now);
+      const sview = groupStandingsView(def, today, view);
+      const ranking = rankUniverse(selection, today, sview, symbol);
       // Why each new pick was picked: its filter, ranking and Enter when (N219).
       pickOf = (instrumentId) => {
-        const r = withContext(view, instrumentId);
+        const r = withContext(sview, instrumentId);
         const row = ranking.rows.find((x) => x.instrumentId === instrumentId);
         const filter = selection.preFilter;
         return {
@@ -2111,7 +2115,7 @@ export function simulate({
         // Enter when reads "this stock": checked for each selected member (ADR 0073).
         const passes = new Set(
           ranking.selected.filter(
-            (id) => evaluateCondition(def.entry.condition, withContext(view, id)) === true,
+            (id) => evaluateCondition(def.entry.condition, withContext(sview, id)) === true,
           ),
         );
         round.rows = ranking.rows.map((r) => [
@@ -2125,14 +2129,14 @@ export function simulate({
         inGroup = ranking.selected.map((instrumentId) => ({ legId: template.id, instrumentId }));
         candidates = inGroup.filter((c) => passes.has(c.instrumentId));
         if (candidates.length > 0)
-          entryConditions.markFired(entryConditions.record(iso(now), view), 'fired');
+          entryConditions.markFired(entryConditions.record(iso(now), sview), 'fired');
       } else {
         // An Enter when on named instruments gates the whole selection (a regime filter).
         const gate = hasComparisons(def.entry.condition)
-          ? evaluateCondition(def.entry.condition, view)
+          ? evaluateCondition(def.entry.condition, sview)
           : true;
         if (hasComparisons(def.entry.condition)) {
-          const row = entryConditions.record(iso(now), view);
+          const row = entryConditions.record(iso(now), sview);
           if (gate === true) entryConditions.markFired(row, 'fired');
         }
         round.gate = gate ?? null;

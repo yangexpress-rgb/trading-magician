@@ -94,6 +94,7 @@ import {
   listMembers,
   planSlots,
   rankUniverse,
+  groupStandingsView,
   scheduledPeriod,
   scheduleOf,
   normalSchedule,
@@ -1760,12 +1761,15 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     let inGroup: Slot[] | undefined;
     if (mode === 'selection' && selection) {
       const template = def.entry.orders[0];
-      const ranking = rankUniverse(selection, members, view, symbolOf);
+      // Quintiles across the group that day (N441), the same pass the back test runs.
+      const sview = groupStandingsView(def, members, view);
+      const ranking = rankUniverse(selection, members, sview, symbolOf);
       if (readsThisInstrument(def.entry.condition) && template) {
         // Enter when reads "this stock": checked for each selected member (ADR 0073).
         inGroup = ranking.selected.map((instrumentId) => ({ legId: template.id, instrumentId }));
         candidates = inGroup.filter(
-          (c) => evaluateCondition(def.entry.condition, withContext(view, c.instrumentId)) === true,
+          (c) =>
+            evaluateCondition(def.entry.condition, withContext(sview, c.instrumentId)) === true,
         );
         entryTruth = { truth: candidates.length > 0 };
       } else {

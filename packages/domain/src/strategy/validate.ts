@@ -374,12 +374,12 @@ function checkStandings(def: StrategyDefinition, add: Add) {
           [...at, 'left'],
           c.id,
         );
-      } else {
-        // Phase 2 of the standing conditions brief adds the group pass (N441).
+      } else if (where === 'entry') {
+        // O300: Enter when sees only the members the group keeps, so a pattern's rule belongs in the filter.
         add(
-          'error',
-          'standing_cross_not_yet',
-          'Quintiles of the universe are not available yet: they come in the next build',
+          'warning',
+          'standing_quintile_in_enter_when',
+          "Enter when is checked only on the members the group keeps (the first ones alphabetically when nothing ranks them). To test every member, as a pattern scan does, put this in the group's filter",
           at,
           c.id,
         );
