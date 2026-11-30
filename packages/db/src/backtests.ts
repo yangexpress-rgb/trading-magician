@@ -1,7 +1,9 @@
 import {
   BACKTEST_INTERVAL_NAMES,
   MAX_RANGE_DAYS,
+  hasSoldSet,
   matchingBacktestInterval,
+  planProcessSeries,
   planMachineSeries,
   planSeries,
   strategyInstruments,
@@ -137,9 +139,9 @@ function selectRuns(tx: Transaction) {
 // ---------------------------------------------------------------------------
 // Requests from the app
 
-/** Why an options process (the Wheel included) can't be back tested yet (N446). */
+/** Why a process with a sold leg set can't be back tested yet (N446, ADR 0132 PB2). */
 export const PROCESS_BACKTEST_MESSAGE =
-  "Options processes can't be back tested yet: back tests don't run process blocks (their targets, closes before expiry and repeats), so the run would show no trades. Run it on paper instead";
+  "A process with a sold leg set (a credit spread or an iron condor) can't be back tested yet: sold sets come in the next build. Processes without one back test as usual";
 
 /**
  * Queues a back test of the strategy's current draft, pinned to an immutable
@@ -161,9 +163,9 @@ export async function startBacktest(
   }
   // A state machine runs on daily bars over at most 5 years (ADR 0124 P3b, O265).
   const stored = pinned.definition;
-  // The back test engine doesn't run an options process's blocks (N446), so
-  // say so rather than run one that can never trade.
-  if (!isMachineDefinition(stored) && stored.process) {
+  // Options processes back test on the process engine (ADR 0132, PB1); a
+  // sold leg set waits for PB2, so say so rather than run it wrongly.
+  if (!isMachineDefinition(stored) && stored.process && hasSoldSet(stored)) {
     throw new StrategyError('invalid_state', PROCESS_BACKTEST_MESSAGE);
   }
   const machine = isMachineDefinition(stored) ? stored : undefined;
@@ -186,11 +188,13 @@ export async function startBacktest(
   const tooBig = workloadProblem(
     machine
       ? planMachineSeries(machine, runInputs)
-      : planSeries(
-          rules as StrategyDefinition,
-          runInputs,
-          plannedMembers(rules as StrategyDefinition, runInputs),
-        ),
+      : rules?.process
+        ? planProcessSeries(rules, runInputs)
+        : planSeries(
+            rules as StrategyDefinition,
+            runInputs,
+            plannedMembers(rules as StrategyDefinition, runInputs),
+          ),
   );
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
 

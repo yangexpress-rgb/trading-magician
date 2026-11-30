@@ -1,0 +1,1070 @@
+import {
+  assetSide,
+  blockAction,
+  blockLegIds,
+  blockName,
+  blockRollDays,
+  blockExitDue,
+  completeEmptySells,
+  contractInWords,
+  isAssetBlock,
+  isLegSet,
+  isPeriodEnd,
+  isSoldSet,
+  moveWords,
+  normalSchedule,
+  nyDate,
+  OPTIONS_BACKTEST_LABEL,
+  optionFillPrice,
+  processBlocks,
+  resolveTracks,
+  setPosition,
+  sizeAssets,
+  sizeProcess,
+  startTracks,
+  wheelCash,
+  wheelRollDue,
+  wheelStrikeFloor,
+  WHEEL_DEFAULTS,
+  type AssetWant,
+  type Bar,
+  type BlockWant,
+  type BlockWithLeg,
+  type ContractListEntry,
+  type MarketExpr,
+  type PlannedOrder,
+  type ProcessMove,
+  type ProcessSale,
+  type ProcessTrack,
+  type SaleCloseKind,
+  type StrategyDefinition,
+} from '@tm/domain';
+import Decimal from 'decimal.js';
+import { planExprs, seriesKey, type InstrumentRef, type LoadedData, type SeriesPlan } from './data';
+import { describeAssumptions, type BacktestInputs } from './inputs';
+import { computeMetrics } from './metrics';
+import {
+  intrinsicValue,
+  optionInstrumentId,
+  pickContract,
+  type OptionsBacktestData,
+} from './options';
+import {
+  SHARPE_METHOD,
+  type BacktestFill,
+  type BacktestResult,
+  type EquityPoint,
+  type ProcessRunReport,
+  type ProcessSaleRow,
+  type ProcessShareTradeRow,
+} from './results';
+
+/**
+ * The options process back test (process back tests design v0.2, ADR 0132,
+ * N447). It walks the process's blocks on daily bars with a simulated book of
+ * cash, shares and contracts, deciding as the paper runtime does with the
+ * same domain rules (`resolveTracks`, `sizeProcess`, `sizeAssets`,
+ * `blockExitDue`, `setPosition`, `wheelRollDue`, `completeEmptySells`):
+ *
+ * - D1: each scheduled day's close decides, on that day's closes and chain;
+ *   orders fill at the next open (contracts ± the options slippage of premium,
+ *   shares ± the run's bps), never at prices the decision couldn't see.
+ * - A contract with no bar on its fill day leaves its order waiting, up to 5
+ *   trading days, then it lapses. While any order waits, nothing new is
+ *   decided (as on paper, where no decision runs while an order works); held
+ *   positions' exits and expiries still run.
+ * - Exits read each day's contract closes; their closes go at the next open.
+ * - A roll's buy-back and the block's new contract go at the same open, the
+ *   new contract picked from the decision day's chain (v0.2 fix 3).
+ * - Expiry day: a bought contract closes at that day's close (or settles at
+ *   its intrinsic value when it didn't trade) and counts as Expired; a sold
+ *   one in the money by any amount on the underlying's close is assigned (D2),
+ *   otherwise it expires worthless. No early assignment (D3).
+ *
+ * Sold leg sets are PB2: `startBacktest` refuses them until then.
+ */
+
+export const PROCESS_ENGINE_VERSION = 'process@1';
+
+/** Trading days an open order waits for its contract's next bar before it lapses (v0.2 fix 2). */
+export const ORDER_WAIT_DAYS = 5;
+
+export const PROCESS_ASSUMPTIONS = [
+  'Options process: each scheduled day is decided after its close, on that day’s closes and contract list, and its orders fill at the next open, a day later than a paper run’s Entry check time',
+  'Options fill at the contract’s daily open plus or minus the options slippage, and are valued at their daily close (trade prices, not quotes)',
+  'An order whose contract did not trade waits for its next bar, up to 5 trading days, then lapses; nothing new is decided while an order waits',
+  'Profit targets and closes before expiry are checked on each day’s close and filled at the next open',
+  'On expiry day a sold contract in the money by any amount is assigned; one out of the money expires worthless; a bought one is closed at that day’s close, or settled at its value when it did not trade',
+  'Early assignment is not simulated, so a sold contract is assigned only at expiry',
+  'The underlying is priced split-adjusted only, as strikes are',
+];
+
+export interface ProcessSimulationInput {
+  definition: StrategyDefinition;
+  instruments: ReadonlyMap<string, InstrumentRef>;
+  inputs: BacktestInputs;
+  data: LoadedData;
+  /** Every contract of the underlying, active and expired. */
+  contracts: ReadonlyMap<string, readonly ContractListEntry[]>;
+  /** Loads the daily bars of these contracts into `bars` (by OCC symbol). */
+  loadBars: (symbols: readonly string[]) => Promise<void>;
+  /** Contract bars loaded so far; `loadBars` adds to it. */
+  bars: Map<string, Bar[]>;
+  slippagePct: string;
+}
+
+/** The underlying's daily series, split-adjusted only so it compares with strikes. */
+export function processSeriesExpr(def: StrategyDefinition): MarketExpr | undefined {
+  const underlyingId = processBlocks(def)[0]?.leg?.instrumentId;
+  if (!underlyingId) return undefined;
+  return {
+    kind: 'market',
+    id: `process:${underlyingId}`,
+    instrumentId: underlyingId,
+    field: 'close',
+    interval: '1d',
+    adjustment: 'split_only',
+    session: 'regular',
+    offset: 0,
+  };
+}
+
+export function planProcessSeries(def: StrategyDefinition, inputs: BacktestInputs): SeriesPlan[] {
+  const e = processSeriesExpr(def);
+  return e ? planExprs([e], inputs.from, inputs.to) : [];
+}
+
+const ZERO = new Decimal(0);
+const str = (d: Decimal, places = 4) => d.toDecimalPlaces(places).toString();
+const money2 = (d: Decimal) => d.toDecimalPlaces(2).toString();
+const daysBetween = (a: string, b: string) =>
+  Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
+
+/** One contract position a block's order opened: a sale, as paper keeps it. */
+interface Holding {
+  row: ProcessSaleRow;
+  sale: ProcessSale & { closes: { kind: SaleCloseKind; contracts: number }[] };
+  contract: ContractListEntry;
+  /** Contracts still held, signed: − sold, + bought. */
+  quantity: number;
+  /** Per share, at the fill. */
+  openPrice: Decimal;
+  /** Net cash in (+) or out (−) so far, fees included, for the row's result. */
+  flow: Decimal;
+}
+
+type PendingOrder =
+  | {
+      kind: 'open';
+      blockId: string;
+      leg: PlannedOrder;
+      attempt: number;
+      count: number;
+      contract: ContractListEntry;
+      tried: number;
+    }
+  | {
+      kind: 'close';
+      holding: Holding;
+      outcome: 'closedEarly' | 'rolled';
+      why: string;
+    }
+  | {
+      kind: 'shares';
+      blockId: string;
+      attempt: number;
+      unit: number;
+      side: 'buy' | 'sell';
+      shares: number;
+    };
+
+export async function simulateProcess(input: ProcessSimulationInput): Promise<BacktestResult> {
+  const { definition: def, instruments, inputs, data, contracts, bars } = input;
+  const proc = def.process;
+  const blocks = processBlocks(def);
+  const firstLeg = blocks[0]?.leg;
+  if (!proc || !firstLeg) throw new Error('An options process needs at least one block');
+  const underlyingId = firstLeg.instrumentId;
+  const underlyingSymbol = instruments.get(underlyingId)?.symbol ?? 'the underlying';
+  const units = proc.units;
+  const schedule = normalSchedule(def.entry.schedule ?? WHEEL_DEFAULTS.schedule);
+  const slipPct = input.slippagePct;
+  const shareSlip = new Decimal(inputs.slippageBps).div(10_000);
+  const perShare = new Decimal(inputs.commissionPerShare);
+  const minCommission = new Decimal(inputs.commissionMin);
+  const fee = (qty: number) =>
+    perShare.isZero() && minCommission.isZero()
+      ? ZERO
+      : Decimal.max(new Decimal(qty).times(perShare), minCommission);
+  const initial = new Decimal(inputs.initialCapital);
+
+  const warnings = new Map<string, { message: string; count: number }>();
+  const warn = (code: string, message: string) => {
+    const w = warnings.get(code);
+    if (w) w.count++;
+    else warnings.set(code, { message, count: 1 });
+  };
+  for (const w of data.warnings) warn(`data:${w}`, w);
+  warn('options_trade_prices', OPTIONS_BACKTEST_LABEL);
+
+  const expr = processSeriesExpr(def);
+  const underlyingBars = expr ? (data.series.get(seriesKey(expr)) ?? []) : [];
+  const days = underlyingBars
+    .map((b) => ({ day: nyDate(b.start), bar: b }))
+    .filter((x) => x.day >= inputs.from && x.day <= inputs.to);
+  if (days.length === 0) warn('no_bars', 'There are no bars in the selected dates');
+
+  // Contract bars by symbol and day.
+  const barIndex = new Map<string, Map<string, Bar>>();
+  const barOn = (symbol: string, day: string): Bar | undefined => {
+    let byDay = barIndex.get(symbol);
+    if (!byDay) {
+      const list = bars.get(symbol);
+      if (!list) return undefined;
+      byDay = new Map(list.map((b) => [nyDate(b.start), b]));
+      barIndex.set(symbol, byDay);
+    }
+    return byDay.get(day);
+  };
+  const lastClose = (symbol: string, day: string): Decimal | undefined => {
+    let close: Decimal | undefined;
+    for (const b of bars.get(symbol) ?? []) {
+      if (nyDate(b.start) > day) break;
+      close = b.close;
+    }
+    return close;
+  };
+  const optionsData = (): OptionsBacktestData => ({ contracts, bars, slippagePct: slipPct });
+  /** A contract for a leg on `day`, loading bars the pick needs (point in time, A9). */
+  const pick = async (
+    order: PlannedOrder,
+    price: Decimal,
+    day: string,
+    expiry?: string,
+    floor?: Decimal,
+  ) => {
+    for (let round = 0; round < 60; round++) {
+      const r = pickContract(
+        optionsData(),
+        order,
+        { symbol: underlyingSymbol, price },
+        day,
+        expiry,
+        floor,
+      );
+      if (r.ok || r.code === 'option_contract') return r;
+      const need = [r.symbol, ...(r.more ?? [])].filter((s) => !bars.has(s));
+      if (need.length === 0) return r;
+      await input.loadBars(need);
+      for (const s of need) if (!bars.has(s)) bars.set(s, []);
+      for (const s of need) barIndex.delete(s);
+    }
+    return { ok: false as const, code: 'option_contract' as const, message: 'No contract found' };
+  };
+
+  // The book.
+  let cash = initial;
+  let shares = 0;
+  /** What the shares held cost, in total. */
+  let shareCost = ZERO;
+  let commission = ZERO;
+  let slippage = ZERO;
+  const holdings: Holding[] = [];
+  const salesRows: ProcessSaleRow[] = [];
+  const shareRows: ProcessShareTradeRow[] = [];
+  const sales: ProcessSale[] = [];
+  const fills: BacktestFill[] = [];
+  const equity: EquityPoint[] = [];
+  const moves: ProcessRunReport['moves'] = [];
+  const decisions: ProcessRunReport['decisions'] = [];
+  let pending: PendingOrder[] = [];
+  let tracks: ProcessTrack[] = startTracks(def, days[0]?.bar.start ?? `${inputs.from}T14:30:00Z`);
+  let saleNo = 0;
+  let orderCount = 0;
+  let lapsed = 0;
+  let endedReason: string | undefined;
+  /** Shares each Asset order (block, attempt) has moved. */
+  const assetMoved = new Map<string, number>();
+
+  const blockOf = (id: string) => blocks.find((b) => b.block.id === id);
+  const label = (id: string) => blockName(def, id);
+  const optionSide = (h: Holding, closing: boolean): BacktestFill['side'] =>
+    h.quantity < 0 ? (closing ? 'buy_to_cover' : 'sell_short') : closing ? 'sell' : 'buy';
+
+  function recordFill(
+    f: Omit<BacktestFill, 'commission' | 'slippage'>,
+    fees: Decimal,
+    slip: Decimal,
+  ) {
+    commission = commission.plus(fees);
+    slippage = slippage.plus(slip);
+    fills.push({ ...f, commission: money2(fees), slippage: money2(slip) });
+  }
+
+  /** Closes a holding's contracts at `price` per share for `kind`. */
+  function closeHolding(
+    h: Holding,
+    price: Decimal,
+    base: Decimal,
+    at: string,
+    kind: SaleCloseKind,
+    day: string,
+  ) {
+    const qty = Math.abs(h.quantity);
+    if (qty === 0) return;
+    const m = new Decimal(h.contract.multiplier);
+    const fees = fee(qty);
+    const value = price.times(m).times(qty);
+    // A sold contract is bought back (cash out); a bought one is sold (cash in).
+    const flow = h.quantity < 0 ? value.neg() : value;
+    cash = cash.plus(flow).minus(fees);
+    h.flow = h.flow.plus(flow).minus(fees);
+    recordFill(
+      {
+        time: at,
+        cycle: h.sale.attempt ?? 0,
+        legId: h.sale.legId ?? h.sale.blockId ?? '',
+        legLabel: h.row.legLabel,
+        phase: 'exit',
+        instrumentId: optionInstrumentId(h.contract.symbol),
+        symbol: h.contract.symbol,
+        side: optionSide(h, true),
+        quantity: String(qty),
+        price: str(price),
+      },
+      fees,
+      price.minus(base).abs().times(m).times(qty),
+    );
+    h.sale.closes.push({ kind, contracts: qty });
+    h.quantity = 0;
+    h.row.closedOn = day;
+    h.row.closePrice = str(price);
+    h.row.outcome = kind === 'filled' ? null : kind;
+    h.row.result = money2(h.flow);
+  }
+
+  /** Shares moved at `price` (+ bought, − sold), with the realised result of a sale. */
+  function moveShares(
+    qty: number,
+    price: Decimal,
+    base: Decimal,
+    at: string,
+    day: string,
+    kind: ProcessShareTradeRow['kind'],
+    blockId: string | null,
+    attempt: number,
+    fees: Decimal,
+  ) {
+    let result: Decimal | null = null;
+    if (qty > 0) {
+      cash = cash.minus(price.times(qty)).minus(fees);
+      shareCost = shareCost.plus(price.times(qty));
+      shares += qty;
+    } else {
+      const sold = -qty;
+      const avg = shares > 0 ? shareCost.div(shares) : ZERO;
+      cash = cash.plus(price.times(sold)).minus(fees);
+      result = price.minus(avg).times(sold).minus(fees);
+      shareCost = shareCost.minus(avg.times(sold));
+      shares -= sold;
+      if (shares <= 0) {
+        shares = Math.max(shares, 0);
+        shareCost = ZERO;
+      }
+    }
+    recordFill(
+      {
+        time: at,
+        cycle: attempt,
+        legId: blockId ?? 'assignment',
+        legLabel: blockId ? label(blockId) : 'Assignment',
+        phase: kind === 'asset_buy' || kind === 'asset_sell' ? 'entry' : 'flatten',
+        instrumentId: underlyingId,
+        symbol: underlyingSymbol,
+        side: qty > 0 ? 'buy' : 'sell',
+        quantity: String(Math.abs(qty)),
+        price: str(price),
+      },
+      fees,
+      price.minus(base).abs().times(Math.abs(qty)),
+    );
+    shareRows.push({
+      on: day,
+      blockId,
+      block: blockId ? label(blockId) : null,
+      kind,
+      shares: qty,
+      price: str(price),
+      result: result ? money2(result) : null,
+    });
+  }
+
+  for (let i = 0; i < days.length; i++) {
+    const { day, bar: u } = days[i] as { day: string; bar: Bar };
+    const openAt = u.start;
+    const closeAt = u.end;
+
+    // A. The open: orders decided at an earlier close fill now.
+    const still: PendingOrder[] = [];
+    for (const o of pending) {
+      if (o.kind === 'shares') {
+        const base = u.open;
+        const price =
+          o.side === 'buy'
+            ? base.times(shareSlip.plus(1))
+            : base.times(new Decimal(1).minus(shareSlip));
+        const qty = o.side === 'buy' ? o.shares : -o.shares;
+        moveShares(
+          qty,
+          price,
+          base,
+          openAt,
+          day,
+          o.side === 'buy' ? 'asset_buy' : 'asset_sell',
+          o.blockId,
+          o.attempt,
+          fee(o.shares),
+        );
+        const key = `${o.blockId}|${o.attempt}`;
+        assetMoved.set(key, (assetMoved.get(key) ?? 0) + o.shares);
+        continue;
+      }
+      if (o.kind === 'close') {
+        const b = barOn(o.holding.contract.symbol, day);
+        if (o.holding.quantity === 0) continue;
+        if (!b) {
+          still.push(o);
+          continue;
+        }
+        const dir = o.holding.quantity < 0 ? 'buy' : 'sell';
+        closeHolding(
+          o.holding,
+          optionFillPrice(b.open, dir, slipPct),
+          b.open,
+          openAt,
+          o.outcome,
+          day,
+        );
+        o.holding.row.closeWhy = o.why;
+        continue;
+      }
+      const b = barOn(o.contract.symbol, day);
+      if (!b) {
+        o.tried += 1;
+        if (o.tried >= ORDER_WAIT_DAYS) {
+          lapsed += 1;
+          warn(
+            'process_order_lapsed',
+            `An order waited ${ORDER_WAIT_DAYS} trading days for its contract to trade and lapsed; the block decided again`,
+          );
+        } else still.push(o);
+        continue;
+      }
+      const sold = o.leg.side === 'sell_short';
+      const price = optionFillPrice(b.open, sold ? 'sell' : 'buy', slipPct);
+      const m = new Decimal(o.contract.multiplier);
+      const fees = fee(o.count);
+      const value = price.times(m).times(o.count);
+      cash = sold ? cash.plus(value).minus(fees) : cash.minus(value).minus(fees);
+      const b0 = blockOf(o.blockId);
+      const row: ProcessSaleRow = {
+        blockId: o.blockId,
+        block: label(o.blockId),
+        legLabel: o.leg.legLabel ?? (b0 ? label(o.blockId) : o.blockId),
+        symbol: o.contract.symbol,
+        words: contractInWords({
+          underlying: underlyingSymbol,
+          strike: o.contract.strike,
+          right: o.contract.right,
+          expiry: o.contract.expiry,
+        }),
+        side: sold ? 'sold' : 'bought',
+        contracts: o.count,
+        openedOn: day,
+        openPrice: str(price),
+        closedOn: null,
+        closePrice: null,
+        outcome: null,
+        result: null,
+      };
+      const sale: Holding['sale'] = {
+        blockId: o.blockId,
+        legId: o.leg.id,
+        attempt: o.attempt,
+        contracts: o.count,
+        closes: [],
+      };
+      sales.push(sale);
+      salesRows.push(row);
+      holdings.push({
+        row,
+        sale,
+        contract: o.contract,
+        quantity: sold ? -o.count : o.count,
+        openPrice: price,
+        flow: sold ? value.minus(fees) : value.neg().minus(fees),
+      });
+      recordFill(
+        {
+          time: openAt,
+          cycle: o.attempt,
+          legId: o.leg.id,
+          legLabel: row.legLabel,
+          phase: 'entry',
+          instrumentId: optionInstrumentId(o.contract.symbol),
+          symbol: o.contract.symbol,
+          side: sold ? 'sell_short' : 'buy',
+          quantity: String(o.count),
+          price: str(price),
+        },
+        fees,
+        price.minus(b.open).abs().times(m).times(o.count),
+      );
+    }
+    pending = still;
+
+    // B. The close. 1. Expiry day (§8.3; D2, D3).
+    for (const h of holdings) {
+      if (h.quantity === 0 || h.contract.expiry !== day) continue;
+      // An exit or roll still waiting on expiry day gives way to the expiry.
+      pending = pending.filter((o) => !(o.kind === 'close' && o.holding === h));
+      const m = new Decimal(h.contract.multiplier);
+      if (h.quantity > 0) {
+        const b = barOn(h.contract.symbol, day);
+        const base = b ? b.close : intrinsicValue(h.contract, u.close);
+        const price = b ? optionFillPrice(b.close, 'sell', slipPct) : base;
+        closeHolding(h, price, base, closeAt, 'expired', day);
+        h.row.closeWhy = b ? 'Closed on its expiry day' : 'Settled at its value on expiry';
+        continue;
+      }
+      const qty = -h.quantity;
+      const itm = intrinsicValue(h.contract, u.close).gt(0);
+      if (!itm) {
+        closeHolding(h, ZERO, ZERO, closeAt, 'expired', day);
+        h.row.closeWhy = 'Expired worthless';
+        continue;
+      }
+      // Assigned: a put delivers the shares at the strike, a call takes them.
+      const strike = new Decimal(h.contract.strike);
+      const sharesMoved = m.times(qty).toNumber();
+      h.sale.closes.push({ kind: 'assigned', contracts: qty });
+      h.quantity = 0;
+      h.row.closedOn = day;
+      h.row.closePrice = '0';
+      h.row.outcome = 'assigned';
+      h.row.closeWhy = h.contract.right === 'put' ? 'Assigned' : 'Called away';
+      h.row.result = money2(h.flow);
+      moveShares(
+        h.contract.right === 'put' ? sharesMoved : -sharesMoved,
+        strike,
+        strike,
+        closeAt,
+        day,
+        h.contract.right === 'put' ? 'assigned' : 'called_away',
+        h.sale.blockId,
+        h.sale.attempt ?? 0,
+        ZERO,
+      );
+    }
+
+    // 2. Block exits on today's closes (§2, A2): their closes go at the next open.
+    const closing = new Set(pending.flatMap((o) => (o.kind === 'close' ? [o.holding] : [])));
+    for (const h of holdings) {
+      if (h.quantity === 0 || closing.has(h)) continue;
+      const b = blockOf(h.sale.blockId ?? '');
+      if (!b || isLegSet(b)) continue;
+      const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
+      if (!exits?.length) continue;
+      const hit = blockExitDue({
+        exits,
+        side: h.quantity > 0 ? 'buy' : 'sell',
+        openPrice: h.openPrice,
+        priceNow: barOn(h.contract.symbol, day)?.close,
+        expiry: h.contract.expiry,
+        today: day,
+      });
+      if (!hit) continue;
+      pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
+      closing.add(h);
+    }
+    for (const t of tracks) {
+      const b = blockOf(t.blockId);
+      const open = t.open;
+      if (!b || !isLegSet(b) || !open || open.topUp?.length) continue;
+      const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
+      if (!exits?.length) continue;
+      const held = setHoldings(b, open);
+      if (!held || held.some((h) => closing.has(h))) continue;
+      const set = setPosition(
+        held.map((h) => ({
+          openPrice: h.openPrice,
+          priceNow: barOn(h.contract.symbol, day)?.close,
+        })),
+      );
+      const hit = blockExitDue({
+        exits,
+        side: 'buy',
+        openPrice: set.openPrice,
+        priceNow: set.priceNow,
+        expiry: held[0]?.contract.expiry ?? day,
+        today: day,
+      });
+      if (!hit) continue;
+      for (const h of held) {
+        pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
+        closing.add(h);
+      }
+    }
+
+    // 3. Each unit's outcome moves it (§3).
+    const working = (legId: string, attempt: number) =>
+      pending.some((o) => o.kind === 'open' && o.leg.id === legId && o.attempt === attempt) ||
+      pending.some((o) => o.kind === 'shares' && o.blockId === legId && o.attempt === attempt);
+    const assetFilled = (blockId: string, attempt: number) =>
+      assetMoved.get(`${blockId}|${attempt}`) ?? 0;
+    const record = (list: readonly ProcessMove[]) => {
+      for (const m of list) moves.push({ on: day, unit: m.unit, text: moveWords(def, m, units) });
+    };
+    if (!endedReason) {
+      const r = resolveTracks({ def, tracks, sales, working, assetFilled, at: closeAt });
+      tracks = r.tracks;
+      record(r.moves);
+      if (tracks.length > 0 && tracks.every((t) => t.ended)) endedReason = endWords(r.moves);
+    }
+
+    // 4. The decision (G2 on daily bars, D1): scheduled days only, nothing working.
+    const decide = !endedReason && isPeriodEnd(schedule.days, day) && pending.length === 0;
+    if (decide) {
+      const why: string[] = [];
+      const price = u.close;
+      // Rolls (N405, C3): the buy-back and the new contract go at the same open.
+      let buyBack = ZERO;
+      const rolling = new Set<Holding>();
+      for (const h of holdings) {
+        if (h.quantity === 0) continue;
+        const b = blockOf(h.sale.blockId ?? '');
+        const rollDays = blockRollDays(b?.block);
+        if (!b || rollDays === undefined || isLegSet(b)) continue;
+        const due =
+          h.quantity < 0
+            ? wheelRollDue({
+                days: rollDays,
+                contract: h.contract,
+                underlyingPrice: price,
+                today: day,
+              })
+            : daysBetween(day, h.contract.expiry) <= rollDays;
+        if (!due) continue;
+        rolling.add(h);
+        pending.push({
+          kind: 'close',
+          holding: h,
+          outcome: 'rolled',
+          why: `Rolled ${rollDays} days before expiry`,
+        });
+        const close = lastClose(h.contract.symbol, day) ?? ZERO;
+        if (h.quantity < 0)
+          buyBack = buyBack.plus(
+            optionFillPrice(close, 'buy', slipPct).times(h.contract.multiplier).times(-h.quantity),
+          );
+      }
+      // Bought sets roll whole, on their days (D3).
+      for (const t of tracks) {
+        const b = blockOf(t.blockId);
+        const open = t.open;
+        const rollDays = blockRollDays(b?.block);
+        if (!b || !isLegSet(b) || !open || rollDays === undefined || open.topUp?.length) continue;
+        const held = setHoldings(b, open);
+        if (!held || held.some((h) => rolling.has(h))) continue;
+        if (daysBetween(day, held[0]?.contract.expiry ?? day) > rollDays) continue;
+        for (const h of held) {
+          rolling.add(h);
+          pending.push({
+            kind: 'close',
+            holding: h,
+            outcome: 'rolled',
+            why: `Rolled ${rollDays} days before expiry`,
+          });
+        }
+      }
+      if (rolling.size > 0) {
+        // The rolled units are free to open again: their positions read as rolled now.
+        const freed = new Set([...rolling].map((h) => `${h.sale.legId}|${h.sale.attempt}`));
+        tracks = tracks.map((t) => {
+          if (!t.open) return t;
+          const b = blockOf(t.blockId);
+          const ids = b ? blockLegIds(b.block) : [t.blockId];
+          const placed = ids.map((id) => {
+            const p = t.open?.legs?.[id] ?? { attempt: t.open?.attempt ?? 0 };
+            return `${id}|${p.attempt}`;
+          });
+          return placed.some((k) => freed.has(k)) ? { ...t, open: undefined } : t;
+        });
+      }
+
+      // B3: an Asset Sell with nothing to sell completes now.
+      const empty = completeEmptySells({ def, tracks, at: closeAt });
+      if (empty.moves.length > 0) {
+        tracks = empty.tracks;
+        why.push(...empty.why);
+        record(empty.moves);
+        if (tracks.every((t) => t.ended)) endedReason = endWords(empty.moves);
+      }
+
+      if (!endedReason) {
+        const shortPuts = holdings.filter(
+          (h) => h.quantity < 0 && h.contract.right === 'put' && !rolling.has(h),
+        );
+        const shortCalls = holdings
+          .filter((h) => h.quantity < 0 && h.contract.right === 'call' && !rolling.has(h))
+          .reduce((n, h) => n - h.quantity, 0);
+        const putsOpen = shortPuts.reduce((n, h) => n - h.quantity, 0);
+        let available = wheelCash({
+          startingCapital: 0,
+          bookCash: cash,
+          openShortPuts: shortPuts.map((h) => ({
+            strike: h.contract.strike,
+            contracts: -h.quantity,
+            multiplier: h.contract.multiplier,
+          })),
+          workingCash: buyBack,
+        });
+        const placeOpen = (
+          b: BlockWithLeg,
+          leg: PlannedOrder,
+          contract: ContractListEntry,
+          count: number,
+          attempt: number,
+        ) => {
+          pending.push({
+            kind: 'open',
+            blockId: b.block.id,
+            leg,
+            attempt,
+            count,
+            contract,
+            tried: 0,
+          });
+          orderCount += 1;
+        };
+
+        // D4 (amendment): a set's legs that didn't fill go again on the held legs' expiry.
+        for (const b of blocks.filter(isLegSet)) {
+          const short = tracks.filter((t) => t.blockId === b.block.id && t.open?.topUp?.length);
+          for (const leg of b.legs) {
+            const waiting = short.filter((t) => t.open?.topUp?.includes(leg.id));
+            const open = waiting[0]?.open;
+            if (!open || !leg.option) continue;
+            const held = setHoldings(b, open, true)?.find((h) => h.quantity !== 0);
+            const p = await pick(leg, price, day, held?.contract.expiry);
+            if (!p.ok) {
+              why.push(`${label(b.block.id)}: a leg to top up: ${p.message}`);
+              continue;
+            }
+            const close = lastClose(p.contract.symbol, day);
+            if (!close) continue;
+            const cost = optionFillPrice(close, 'buy', slipPct)
+              .times(p.contract.multiplier)
+              .times(waiting.length);
+            available = available.minus(cost);
+            saleNo += 1;
+            placeOpen(b, leg, p.contract, waiting.length, saleNo);
+            waiting.forEach((t, slot) => {
+              const o = t.open;
+              if (!o) return;
+              t.open = {
+                ...o,
+                legs: { ...o.legs, [leg.id]: { attempt: saleNo, slot } },
+                topUp: o.topUp?.filter((id) => id !== leg.id),
+              };
+            });
+          }
+        }
+
+        // The book, each block's contract, the sizes (§5, C4).
+        const lotsFree = Math.floor(shares / 100);
+        const floor = wheelStrikeFloor({ costFloor: true, sharesHeld: shares, shareCost });
+        const wanting = (blockId: string) =>
+          tracks.filter((t) => !t.ended && !t.open && t.blockId === blockId);
+        const wants: BlockWant[] = [];
+        const picks = new Map<string, { leg: PlannedOrder; contract: ContractListEntry }[]>();
+        for (const b of blocks) {
+          const action = blockAction(b.leg);
+          const spec = b.leg?.option;
+          const n = wanting(b.block.id).length;
+          if (!action || !spec || !b.leg || n === 0 || isAssetBlock(b)) continue;
+          const title = label(b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1');
+          const room =
+            action.side === 'buy'
+              ? n
+              : action.right === 'call'
+                ? lotsFree - shortCalls
+                : units - lotsFree - putsOpen;
+          let at: Decimal.Value | undefined;
+          if (room > 0) {
+            const costFloor =
+              action.side === 'sell' && action.right === 'call' && b.block.costFloor;
+            const first = await pick(b.leg, price, day, undefined, costFloor ? floor : undefined);
+            if (!first.ok) why.push(`${label(b.block.id)}: ${first.message}`);
+            else {
+              const legs = [{ leg: b.leg, contract: first.contract }];
+              let ok = true;
+              for (const other of b.legs.slice(1)) {
+                const p2 = await pick(other, price, day, first.contract.expiry);
+                if (!p2.ok) {
+                  why.push(`${label(b.block.id)}: ${p2.message}`);
+                  ok = false;
+                  break;
+                }
+                legs.push({ leg: other, contract: p2.contract });
+              }
+              if (ok && new Set(legs.map((l) => l.contract.symbol)).size < legs.length) {
+                why.push(
+                  `${label(b.block.id)}: nothing was opened: the legs resolved to the same contract`,
+                );
+                ok = false;
+              }
+              if (ok) {
+                picks.set(b.block.id, legs);
+                if (action.side === 'sell')
+                  at = action.right === 'put' ? first.contract.strike : '0';
+                else {
+                  let total: Decimal | undefined = ZERO;
+                  for (const l of legs) {
+                    const close = lastClose(l.contract.symbol, day);
+                    total =
+                      close && total
+                        ? total.plus(optionFillPrice(close, 'buy', slipPct))
+                        : undefined;
+                  }
+                  at = total?.toString();
+                  if (!total) why.push(`${label(b.block.id)}: no price for a leg on ${day}`);
+                }
+              }
+            }
+          }
+          wants.push({
+            blockId: b.block.id,
+            index: b.index,
+            title,
+            action,
+            wanting: n,
+            price: at,
+            covered:
+              action.side === 'sell' && action.right === 'call'
+                ? wanting(b.block.id).filter((t) => (t.lots ?? 0) > 0).length
+                : undefined,
+          });
+        }
+        const sizing = sizeProcess({
+          units,
+          sharesHeld: shares,
+          callsOpen: shortCalls,
+          putsOpen,
+          cashAvailable: Decimal.max(ZERO, available),
+          wants,
+        });
+        why.push(...sizing.why);
+
+        // B2: Asset blocks, sells then buys, bounded by the book.
+        const assetWants: AssetWant[] = [];
+        for (const b of blocks) {
+          const side = assetSide(b);
+          if (!side) continue;
+          const list = tracks
+            .filter((t) => !t.ended && t.blockId === b.block.id)
+            .sort((x, y) => Date.parse(x.since) - Date.parse(y.since) || x.unit - y.unit)
+            .flatMap((t) => {
+              const o = t.open;
+              if (o?.asset && o.attempt === 0)
+                return [{ unit: t.unit, shares: o.asset.shares - o.asset.done }];
+              if (o) return [];
+              return [{ unit: t.unit, shares: side === 'sell' ? (t.lots ?? 0) * 100 : 100 }];
+            });
+          if (list.length === 0) continue;
+          assetWants.push({
+            blockId: b.block.id,
+            index: b.index,
+            title: label(b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1'),
+            side,
+            units: list,
+          });
+        }
+        const assetSizing =
+          assetWants.length > 0
+            ? sizeAssets({
+                sharesHeld: shares,
+                callsOpen: shortCalls,
+                cashAvailable: sizing.cashLeft,
+                price,
+                wants: assetWants,
+                units,
+              })
+            : undefined;
+        why.push(...(assetSizing?.why ?? []));
+
+        // The orders, for the block's units in order (C1-A).
+        const rank = (w: BlockWant) =>
+          w.action.side === 'sell' ? (w.action.right === 'call' ? 0 : 1) : 2;
+        for (const w of [...wants].sort((a, b) => rank(a) - rank(b) || a.index - b.index)) {
+          const count = sizing.sizes.get(w.blockId) ?? 0;
+          const legs = picks.get(w.blockId);
+          const b = blockOf(w.blockId);
+          if (count <= 0 || !legs || !b) continue;
+          saleNo += 1;
+          for (const l of legs) placeOpen(b, l.leg, l.contract, count, saleNo);
+          wanting(w.blockId)
+            .slice(0, count)
+            .forEach((t, slot) => {
+              t.open = { attempt: saleNo, slot };
+            });
+        }
+        for (const o of assetSizing?.orders ?? []) {
+          const side = assetSide(blockOf(o.blockId) as BlockWithLeg);
+          const t = tracks.find((x) => x.unit === o.unit);
+          if (!side || !t) continue;
+          saleNo += 1;
+          pending.push({
+            kind: 'shares',
+            blockId: o.blockId,
+            attempt: saleNo,
+            unit: o.unit,
+            side,
+            shares: o.shares,
+          });
+          orderCount += 1;
+          const prior = t.open?.asset;
+          t.open = {
+            attempt: saleNo,
+            slot: 0,
+            asset: prior ? { ...prior } : { shares: o.shares, done: 0 },
+          };
+        }
+        if (why.length > 0) decisions.push({ on: day, why });
+      }
+    }
+
+    // C. The day's mark: cash, shares at the close, contracts at their last close.
+    let value = ZERO;
+    let gross = new Decimal(shares).times(u.close).abs();
+    for (const h of holdings) {
+      if (h.quantity === 0) continue;
+      const v = (lastClose(h.contract.symbol, day) ?? h.openPrice)
+        .times(h.contract.multiplier)
+        .times(h.quantity);
+      value = value.plus(v);
+      gross = gross.plus(v.abs());
+    }
+    const total = cash.plus(new Decimal(shares).times(u.close)).plus(value);
+    equity.push({
+      time: closeAt,
+      equity: money2(total),
+      cash: money2(cash),
+      grossExposure: money2(gross),
+      netExposure: money2(new Decimal(shares).times(u.close).plus(value)),
+    });
+  }
+
+  // Orders decided at the last close never reach an open.
+  if (pending.some((o) => o.kind !== 'close' || o.holding.quantity !== 0))
+    warn('process_orders_unsent', 'Orders decided at the last close were not sent: the test ended');
+  for (const h of holdings) if (h.quantity !== 0) h.row.result = null;
+
+  const lastDay = days.at(-1)?.day;
+  const report: ProcessRunReport = {
+    engineVersion: PROCESS_ENGINE_VERSION,
+    units,
+    blocks: blocks.map((b) => ({ id: b.block.id, name: label(b.block.id) })),
+    sales: salesRows,
+    shareTrades: shareRows,
+    moves,
+    decisions,
+    endedReason: endedReason ?? null,
+    finalTracks: tracks.map((t) => ({
+      unit: t.unit,
+      blockId: t.blockId,
+      ended: t.ended === true,
+      lots: t.lots ?? 0,
+    })),
+    sharesHeld: shares,
+    contractsHeld: holdings.filter((h) => h.quantity !== 0).length,
+    lapsedOrders: lapsed,
+    notApplicable: ['cycles', 'closedCycles', 'winRatePct', 'profitFactor'],
+  };
+  void lastDay;
+
+  return {
+    engineVersion: PROCESS_ENGINE_VERSION,
+    dataVersions: data.dataVersions,
+    assumptions: [
+      ...describeAssumptions({ ...inputs, interval: '1d' }).filter(
+        (a) =>
+          !a.startsWith('Conditions are checked') &&
+          !a.startsWith('An Entry condition') &&
+          !a.startsWith('Limit orders') &&
+          !a.startsWith('Bars do not show') &&
+          !a.startsWith('Each fill takes') &&
+          !a.startsWith('Short positions pay') &&
+          !a.startsWith('Fills and valuation use'),
+      ),
+      ...PROCESS_ASSUMPTIONS,
+    ],
+    sharpeMethod: SHARPE_METHOD,
+    metrics: computeMetrics({
+      initial,
+      equity,
+      trades: [],
+      orders: orderCount,
+      fills: fills.length,
+      commission,
+      slippage,
+      borrow: ZERO,
+    }),
+    equity,
+    trades: [],
+    fills,
+    contributions: [],
+    warnings: [...warnings].map(([code, w]) => ({ code, ...w })),
+    symbols: { [underlyingId]: underlyingSymbol },
+    process: report,
+  };
+
+  /** The holdings of a unit's set, leg by leg, or undefined while any leg isn't held. */
+  function setHoldings(
+    b: BlockWithLeg,
+    open: NonNullable<ProcessTrack['open']>,
+    any = false,
+  ): Holding[] | undefined {
+    const out: Holding[] = [];
+    for (const legId of blockLegIds(b.block)) {
+      const place = open.legs?.[legId] ?? { attempt: open.attempt, slot: open.slot };
+      const h = holdings.find(
+        (x) => x.sale.legId === legId && x.sale.attempt === place.attempt && x.quantity !== 0,
+      );
+      if (h) out.push(h);
+      else if (!any) return undefined;
+    }
+    return out;
+  }
+
+  function endWords(list: readonly ProcessMove[]): string {
+    const last = [...list].reverse().find((m) => !m.toBlockId);
+    const where = last ? label(last.fromBlockId) : 'its last block';
+    return shares > 0
+      ? `The process ended at ${where}; ${shares} ${underlyingSymbol} still held`
+      : `The process ended at ${where}`;
+  }
+}
+
+function exitWhy(
+  hit: { kind: 'optionTarget'; pct: string } | { kind: 'optionDte'; days: number },
+): string {
+  return hit.kind === 'optionTarget'
+    ? `Profit target of ${hit.pct}% reached`
+    : `Closed ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry`;
+}
+
+/** Whether a process has a sold leg set, which back tests run from PB2. */
+export function hasSoldSet(def: StrategyDefinition): boolean {
+  return processBlocks(def).some((b) => isSoldSet(b));
+}

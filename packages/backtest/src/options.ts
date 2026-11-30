@@ -81,6 +81,8 @@ export function pickContract(
   decisionDate: string,
   /** A combo's shared expiry, chosen by its first leg (Phase O2). */
   expiry?: string,
+  /** The Wheel's cost floor (N404): a sold call's strike is never below it. */
+  strikeFloor?: Decimal,
 ): OptionPick {
   const spec = order.option;
   if (!spec) return { ok: false, code: 'option_contract', message: 'Not an options leg' };
@@ -130,6 +132,7 @@ export function pickContract(
       list,
       expiry,
       deltaOf,
+      strikeFloor,
     });
     if (!r.ok) return { ok: false, code: 'option_contract', message: r.message };
     const bars = data.bars.get(r.contract.symbol);

@@ -9,6 +9,7 @@ import {
   ratesBeforeFirstDate,
   shortBeforeFirstDate,
   planMachineSeries,
+  planProcessSeries,
   planSeries,
   simulate,
   simulateMachine,
@@ -52,6 +53,7 @@ import {
   hasOptionLegs,
   loadContractLists,
   optionsBacktestProblem,
+  simulateProcessWithOptions,
   simulateWithOptions,
   type OptionsHistory,
 } from './options-trading/backtest-data';
@@ -277,12 +279,10 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       }
       done({ members: members.length, warnings: universeWarnings.length });
       done = trace.stage('plan_series');
-      const plans = planSeries(
-        work.definition,
-        work.inputs,
-        members,
-        watchOnlyInstruments(instruments),
-      );
+      // An options process reads its underlying's daily bars, split-adjusted only (ADR 0132).
+      const plans = work.definition.process
+        ? planProcessSeries(work.definition, work.inputs)
+        : planSeries(work.definition, work.inputs, members, watchOnlyInstruments(instruments));
       const workload = estimateWorkload(plans);
       done({ ...workload });
       // Too much price data crashes the worker part way through loading (ADR 0081).
@@ -451,7 +451,9 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       };
       const result =
         contracts && optionsHistory
-          ? await simulateWithOptions(simulation, contracts, optionsHistory)
+          ? work.definition.process
+            ? await simulateProcessWithOptions(simulation, contracts, optionsHistory)
+            : await simulateWithOptions(simulation, contracts, optionsHistory)
           : simulate(simulation);
       if (membership) result.membership = { ...membership, priceable: priced(members, data) };
       done({

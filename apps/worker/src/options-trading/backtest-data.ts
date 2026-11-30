@@ -1,6 +1,9 @@
 import {
   optionDailyBars,
   simulate,
+  simulateProcess,
+  type InstrumentRef,
+  type BacktestInputs,
   type BacktestResult,
   type LoadedData,
   type OptionsBacktestData,
@@ -158,4 +161,34 @@ export async function simulateWithOptions(
     count: 1,
   });
   return result;
+}
+
+/**
+ * An options process's back test (ADR 0132, N447): the process engine asks
+ * for each contract's bars as it picks it, and they are fetched then, so a
+ * long run of sequential picks needs no passes.
+ */
+export async function simulateProcessWithOptions(
+  input: {
+    definition: StrategyDefinition;
+    instruments: ReadonlyMap<string, InstrumentRef>;
+    inputs: BacktestInputs;
+    data: LoadedData;
+  },
+  contracts: Map<string, ContractListEntry[]>,
+  history: OptionsHistory,
+): Promise<BacktestResult> {
+  const bars = new Map<string, Bar[]>();
+  const sessionOf = (d: string) => regularSession(d);
+  const settings = optionsSettings();
+  return simulateProcess({
+    ...input,
+    contracts,
+    bars,
+    slippagePct: settings.fillSlippagePct,
+    loadBars: async (symbols) => {
+      const got = await history.bars(symbols, addDays(input.inputs.from, -7), input.inputs.to);
+      for (const s of symbols) bars.set(s, optionDailyBars(got.get(s) ?? [], sessionOf));
+    },
+  });
 }
