@@ -3,6 +3,7 @@
 import { eq, recordAudit, schema, sql, withTenant } from '@tm/db';
 import { revalidatePath } from 'next/cache';
 import { profileUpdateSchema } from '@/lib/profile';
+import { themeSchema } from '@/lib/theme';
 import { appDb } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
 
@@ -48,4 +49,32 @@ export async function updateProfile(
   });
   revalidatePath('/settings', 'layout');
   return { status: 'saved' };
+}
+
+/**
+ * Saves the app's colour theme (N454) as soon as it is picked; the page has
+ * already switched to it, so this only remembers it for every later page.
+ */
+export async function updateTheme(theme: string): Promise<{ ok: boolean }> {
+  const tenant = await requireTenant();
+  const parsed = themeSchema.safeParse(theme);
+  if (!parsed.success) return { ok: false };
+  await withTenant(appDb(), tenant, async (tx) => {
+    const [before] = await tx.select({ theme: schema.profiles.theme }).from(schema.profiles);
+    if (before?.theme === parsed.data) return;
+    await tx
+      .update(schema.profiles)
+      .set({ theme: parsed.data, rowVersion: sql`${schema.profiles.rowVersion} + 1` })
+      .where(eq(schema.profiles.userId, tenant.userId));
+    await recordAudit(tx, {
+      userId: tenant.userId,
+      actorType: 'user',
+      action: 'profile.updated',
+      resourceType: 'profile',
+      resourceId: tenant.userId,
+      context: { changedFields: ['theme'] },
+    });
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true };
 }
