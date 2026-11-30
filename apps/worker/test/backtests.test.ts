@@ -157,7 +157,7 @@ describe('back-test worker', () => {
     expect(failed.error).not.toMatch(/hunter2|10\.0\.0\.5/);
   });
 
-  it('fails a run whose dates the feed has no bars for, instead of completing at 0% (N459)', async () => {
+  it('fails a run whose dates the feed has no bars for, instead of completing at 0% (N456)', async () => {
     const run = await queueRun();
     // A feed whose history starts after the run ends, like Alpaca's free IEX bars (2020-07-27).
     const late: HistoricalDataProvider = {

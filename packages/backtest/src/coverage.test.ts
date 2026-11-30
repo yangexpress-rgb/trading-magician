@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { dataCoverage, planSeries, seriesKey } from './data';
 import { A, B, INSTRUMENTS, close, compare, inputs, leg, strategy } from './test-utils';
 
-/** N459: a run whose dates have no bars fails with a reason instead of "completing" at 0%. */
+/** N456: a run whose dates have no bars fails with a reason instead of "completing" at 0%. */
 const def = strategy(
   compare(close(A), 'gt', close(B)),
   [leg('buy')],

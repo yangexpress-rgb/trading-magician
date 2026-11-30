@@ -81,7 +81,7 @@ export function lookbackFits(
 
 /** A stock or ETF symbol as typed for a run's instruments (N235). */
 /**
- * The first day Alpaca's free (IEX) feed has bars for (N459): runs on that
+ * The first day Alpaca's free (IEX) feed has bars for (N456): runs on that
  * feed over earlier dates have nothing to trade on, so the form says so.
  */
 export const ALPACA_IEX_FIRST_DAY = '2020-07-27';

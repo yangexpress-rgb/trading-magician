@@ -335,7 +335,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
         loads: trace.loadsByInterval(),
       });
       data.warnings.push(...universeWarnings);
-      // No bars in the run's dates means nothing to trade on: say so, not "0%" (N459).
+      // No bars in the run's dates means nothing to trade on: say so, not "0%" (N456).
       const coverage = dataCoverage(data, plans, instruments, work.inputs.from, work.inputs.to);
       if (coverage.problem) throw new UnsupportedBarRequestError(coverage.problem);
       data.warnings.push(...coverage.warnings);

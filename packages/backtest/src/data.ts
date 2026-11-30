@@ -365,7 +365,7 @@ const showDate = (day: string) => {
 };
 
 /**
- * Whether the loaded bars reach the run's dates (N459). A run whose
+ * Whether the loaded bars reach the run's dates (N456). A run whose
  * dates no loaded bar falls in has nothing to trade on, so it must fail
  * with a reason rather than "complete" at 0%; a series that starts well
  * after the first day only covers part of the run, which is said too.
