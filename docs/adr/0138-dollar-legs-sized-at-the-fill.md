@@ -45,6 +45,25 @@ before). Options orders and combos are unchanged. Closing orders are unchanged.
 - When the price barely moves the count is the same as before; it changes only when the move is
   worth a share or more of the amount, or the old count would have spent more than the amount.
   Corpus run #20 (two $5,000 legs) changes on purpose for this reason.
-- **Paper execution is not changed** (`apps/worker/src/runtime.ts` sizes at the decision quote and
-  an order decided outside the session waits for the open with that quantity), so a back test and
-  paper run can now differ by a share or so after a gap. Left for Yong to decide.
+- Paper execution: see the amendment below (N459).
+
+## Amendment, 2026-11-30: paper decides again at the open (N459)
+
+Paper sized at the decision quote too, and an order decided while the market was closed was
+recorded with that quantity and held for the open (ADR 0113). Order intents are append-only, so a
+held order can't be resized. Yong chose (decision card, 2026-11-30) to decide such orders again at
+the open instead:
+
+- An opening market order (buy or sell short, regular hours, `waitsForSessionPrice`) decided while
+  the regular session is closed is sized and checked as before; if a check refuses it, the refusal
+  is recorded as before. If it passes, nothing is recorded: the leg stays due.
+- On the first pass with a price from the session (`sampledInSessionAt`), the leg is decided again
+  from that price: a dollar amount buys its shares at it, Maximum order size and Maximum strategy
+  exposure (with the other entries waiting or working) are checked at it, and the order is sent at
+  once, like an order decided in the session. An order that no longer fits is refused with the
+  figures, visible on Orders.
+- The staleness check is skipped while it waits and runs when it is decided on the session price.
+- Nothing shows on Orders overnight for such an order. The release-snapshot collar (ADR 0113) now
+  applies only to held orders recorded before this change; new ones are checked like in-session
+  orders. Limit, stop and extended-hours orders, closing orders, and the Wheel, options-process and
+  state-machine runtimes are unchanged.

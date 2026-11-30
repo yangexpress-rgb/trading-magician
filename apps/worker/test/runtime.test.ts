@@ -776,7 +776,7 @@ describe('paper runtime: timing (§6.8)', () => {
   });
 });
 
-describe('paper runtime: price collar on orders decided while closed (§7.2, §8.6, N325)', () => {
+describe('paper runtime: orders decided while closed wait for a session price (§7.2, §8.6, N325, N459)', () => {
   const sent = async (runtimeId: string) =>
     (
       await t.ownerSql`select count(*)::int as n from paper_order where request->>'clientOrderId' in (select idempotency_key from order_intent where runtime_id = ${runtimeId})`
@@ -806,22 +806,35 @@ describe('paper runtime: price collar on orders decided while closed (§7.2, §8
       )
     )[0]?.reason;
 
-  it('holds an opening market order decided before the open and sends it at the open', async () => {
+  const referenceOf = async (runtimeId: string) =>
+    (
+      await asUser((tx) =>
+        tx
+          .select({
+            referencePrice: schema.orderIntents.referencePrice,
+            quantity: schema.orderIntents.quantity,
+          })
+          .from(schema.orderIntents)
+          .where(eq(schema.orderIntents.runtimeId, runtimeId)),
+      )
+    ).map((r) => ({ price: Number(r.referencePrice), quantity: r.quantity }));
+
+  it('N459: decides an opening market order again at the open, not before it', async () => {
     // Tuesday 2026-10-20, 8:00 New York: decided before the open.
     clock = Date.parse('2026-10-20T12:00:00Z');
-    const { runtimeId } = await startPaper('Held for open', oneLeg('5'));
+    const { runtimeId } = await startPaper('Waits for open', oneLeg('5'));
     await pass();
-    // Recorded, risk-checked and held: nothing has reached the broker yet.
-    expect((await orders(runtimeId)).map((o) => o.state)).toEqual(['ready']);
+    // Checked, but nothing recorded and nothing at the broker: it waits for a session price.
+    expect(await orders(runtimeId)).toEqual([]);
     expect(await sent(runtimeId)).toBe(0);
-    // At the open it goes out.
+    // At the open it is decided, recorded and sent.
     clock = Date.parse('2026-10-20T13:31:00Z');
     await pass();
     expect(await sent(runtimeId)).toBe(1);
     await stopAll();
   });
 
-  it('A1: sends an order decided Friday 16:05 at $48.19 when Monday opens at $51.15 (+6.1%)', async () => {
+  it('A1/N459: decided Friday 16:05 at $48.19, sent Monday at the $51.15 open price (+6.1%)', async () => {
     // The S00046 incident's shape (it was Fri 2026-11-20 → Mon 2026-11-23): Friday
     // 2026-10-16 16:05 New York, after the close; Monday 9:30:01.
     const friday = Date.parse('2026-10-16T20:05:00Z');
@@ -832,22 +845,19 @@ describe('paper runtime: price collar on orders decided while closed (§7.2, §8
         : q;
     try {
       clock = friday;
-      const { runtimeId } = await startPaper('Weekend gap', oneLeg('5'));
+      const def = oneLeg('5');
+      // A dollar-amount leg: $1,000 is 20 shares at Friday's $48.19, 19 at Monday's $51.15.
+      def.entry.orders[0]!.quantity = { type: 'notional', value: '1000', rounding: 'down' };
+      const { runtimeId } = await startPaper('Weekend gap', def);
       await pass();
-      const [held] = await asUser((tx) =>
-        tx
-          .select({ referencePrice: schema.orderIntents.referencePrice })
-          .from(schema.orderIntents)
-          .where(eq(schema.orderIntents.runtimeId, runtimeId)),
-      );
-      expect(Number(held!.referencePrice)).toBe(48.19);
-      expect((await orders(runtimeId)).map((o) => o.state)).toEqual(['ready']);
+      expect(await orders(runtimeId)).toEqual([]);
 
-      // Monday 9:30:01: the first price of the session is the anchor, not Friday's.
       quoteHook = (q) => (q.instrumentId === demoA ? priced(q, '51.15', clock) : q);
       clock = monday;
       await pass();
       expect(await sent(runtimeId)).toBe(1);
+      // Sized at the price it trades at: 19 × $51.15 = $971.85, not 20 × = $1,023.
+      expect(await referenceOf(runtimeId)).toEqual([{ price: 51.15, quantity: '19' }]);
       const [order] = await orders(runtimeId);
       expect(order!.state).not.toBe('canceled');
       expect((await reasonOf(order!.id)) ?? '').not.toMatch(/collar/);
@@ -857,7 +867,7 @@ describe('paper runtime: price collar on orders decided while closed (§7.2, §8
     }
   });
 
-  it('A4: waits while the only price is from an earlier session, then anchors on the session', async () => {
+  it('A4: waits while the only price is from an earlier session, then decides on the session', async () => {
     const friday = Date.parse('2026-10-16T20:05:00Z');
     const monday = Date.parse('2026-10-19T13:30:05Z');
     // Every price, even on Monday, still carries Friday's time (no trade yet today).
@@ -869,63 +879,39 @@ describe('paper runtime: price collar on orders decided while closed (§7.2, §8
       clock = monday;
       await pass();
       expect(await sent(runtimeId)).toBe(0);
-      expect((await orders(runtimeId)).map((o) => o.state)).toEqual(['ready']);
-      // A current price arrives: released against it.
+      expect(await orders(runtimeId)).toEqual([]);
+      // A current price arrives: decided and sent on it.
       quoteHook = (q) => (q.instrumentId === demoA ? priced(q, '51.15', clock) : q);
       clock += 5_000;
       await pass();
       expect(await sent(runtimeId)).toBe(1);
+      expect((await referenceOf(runtimeId))[0]!.price).toBe(51.15);
     } finally {
       quoteHook = undefined;
       await stopAll();
     }
   });
 
-  it('A2: blocks the send when the price moves past the collar after the release snapshot', async () => {
+  it('N459: checks Maximum order size again at the open price, and refuses with the figures', async () => {
     const friday = Date.parse('2026-10-16T20:05:00Z');
-    const open = Date.parse('2026-10-19T13:30:00Z');
+    const monday = Date.parse('2026-10-19T13:30:01Z');
     quoteHook = (q) => (q.instrumentId === demoA ? priced(q, '48.19', friday) : q);
     try {
       clock = friday;
-      const { runtimeId } = await startPaper('Spike at send', oneLeg('5'));
+      const def = oneLeg('10');
+      // 20 shares: $963.80 at Friday's close fits a $1,000 limit; $1,023.00 at Monday's open doesn't.
+      def.entry.orders[0]!.quantity = { type: 'units', value: '20', rounding: 'down' };
+      def.risk.maxOrderNotional = '1000';
+      const { runtimeId } = await startPaper('Limit at open', def);
       await pass();
-      // Release snapshot $50.00 at 9:30:01; read again at the send attempt: $53.00 at 9:30:03.
-      quoteHook = (q, n) =>
-        q.instrumentId !== demoA
-          ? q
-          : n === 1
-            ? priced(q, '50.00', open + 1000)
-            : priced(q, '53.00', open + 3000);
-      clock = open + 3000;
+      expect(await orders(runtimeId)).toEqual([]);
+      quoteHook = (q) => (q.instrumentId === demoA ? priced(q, '51.15', clock) : q);
+      clock = monday;
       await pass();
       expect(await sent(runtimeId)).toBe(0);
-      const [canceled] = await orders(runtimeId);
-      expect(canceled!.state).toBe('canceled');
-      expect(await reasonOf(canceled!.id)).toBe(
-        'Not sent: the price moved 6.0% while the order was being sent, from $50.00 at 9:30:01 AM ET ' +
-          '(release snapshot) to $53.00 at 9:30:03 AM ET (at the send attempt). The price collar allows 5%.',
-      );
-      // Recorded with both prices, both times and the anchor's source.
-      const [audit] = await t.ownerSql`
-        select context from audit_event where action = 'order.collar_blocked' and resource_id = ${canceled!.id}`;
-      expect(audit!.context).toMatchObject({
-        anchorSource: 'release_snapshot',
-        anchorPrice: '50',
-        anchorAt: new Date(open + 1000).toISOString(),
-        priceSource: 'send_attempt',
-        price: '53',
-        priceAt: new Date(open + 3000).toISOString(),
-        collarPct: '5',
-      });
-      // The notification names the actual outcome, the collar cancel, not a rejection (N287).
-      const notes = (await asUser((tx) => listNotifications(tx, { limit: 200 }))).notifications;
-      const mine = notes.filter((n) => n.body.includes('Spike at send '));
-      const collar = mine.filter((n) => n.kind === 'order_canceled');
-      expect(collar).toHaveLength(1);
-      expect(collar[0]!.title).toMatch(/\(DEMO-A\) canceled by the app$/);
-      expect(collar[0]!.body).toMatch(/release snapshot/);
-      expect(collar[0]!.body).not.toMatch(/48\.19|decided/);
-      expect(mine.some((n) => n.kind === 'order_rejected')).toBe(false);
+      const [refused] = await orders(runtimeId);
+      expect(refused!.state).toBe('rejected');
+      expect(await referenceOf(runtimeId)).toEqual([{ price: 51.15, quantity: '20' }]);
     } finally {
       quoteHook = undefined;
       await stopAll();
@@ -1642,6 +1628,11 @@ describe('paper runtime: v1.2 Selection groups, per-leg conditions, schedule, ti
     await pass();
     expect(await orders(runtimeId)).toHaveLength(0);
     clock = Date.parse('2026-10-30T20:05:00Z'); // after the close of October's last trading day
+    await pass();
+    // Triggered; its market orders wait for a price from the next session (N459).
+    expect((await cycles(runtimeId)).length).toBe(1);
+    expect(await orders(runtimeId)).toHaveLength(0);
+    clock = Date.parse('2026-11-02T14:31:00Z'); // Monday, in the session
     await pass();
     expect((await orders(runtimeId)).map((x) => x.phase)).toEqual(['entry', 'entry']);
     await stopAll();
