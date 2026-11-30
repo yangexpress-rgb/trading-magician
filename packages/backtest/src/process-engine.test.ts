@@ -280,6 +280,23 @@ describe('a long straddle, a bought set (PB1)', () => {
       [P2.symbol, day(12)],
     ]);
   });
+
+  it("fetches a pick's neighbouring strikes of the same expiry in one load", async () => {
+    // A strike 20% away and another expiry stay out of the first load.
+    const far = contract(E1, 'call', 120);
+    const { loads } = await run(
+      straddle(),
+      underlying(20, price),
+      [C, P, far, C2, P2],
+      all,
+      day(19),
+    );
+    expect(loads[0]).toEqual(expect.arrayContaining([C.symbol, P.symbol]));
+    expect(loads[0]).not.toContain(far.symbol);
+    expect(loads[0]).not.toContain(C2.symbol);
+    // One load for each decision's expiry: April's set at 100, then May's at 115.
+    expect(loads).toHaveLength(2);
+  });
 });
 
 describe('a block exit before expiry (PB1 check 4)', () => {
