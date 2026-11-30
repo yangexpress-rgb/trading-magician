@@ -4,6 +4,7 @@ import {
   CONTEXT_INSTRUMENT_ID,
   mirrorsEntry,
   cloneOrder,
+  OPTIONS_CROSS_USE_MESSAGE,
   ORDER_TYPES,
   QUANTITY_TYPES,
   randomId,
@@ -18,6 +19,7 @@ import {
   type StrategyDefinition,
   type QuantityRounding,
 } from '@tm/domain';
+import { Alert } from '@tm/ui';
 import { useState } from 'react';
 import {
   describeTiming,
@@ -80,10 +82,13 @@ export function OrdersEditor({
   definition,
   phase,
   onChange,
+  crossUseLegId,
 }: {
   definition: StrategyDefinition;
   phase: PhaseName;
   onChange: (def: StrategyDefinition) => void;
+  /** The strategy's first options leg in the rules form (N443): shown here when it is in this list. */
+  crossUseLegId?: string | undefined;
 }) {
   const editor = useEditor();
   const { accounts, editable, issueAt, baseCurrency } = editor;
@@ -189,6 +194,11 @@ export function OrdersEditor({
       )}
       {issueAt([phase, 'orders']) && (
         <p className="mb-2 text-xs font-medium text-danger">{issueAt([phase, 'orders'])}</p>
+      )}
+      {crossUseLegId && orders.some((o) => o.id === crossUseLegId) && (
+        <div className="mb-3" data-testid="options-cross-use">
+          <Alert tone="warn">{OPTIONS_CROSS_USE_MESSAGE}</Alert>
+        </div>
       )}
       {orders.length === 0 ? (
         <p className="text-sm text-ink-muted">No {title} orders yet.</p>
