@@ -2435,7 +2435,8 @@ function multipliersOf(work: RuntimeWork): Map<string, string> {
 
 /**
  * Sizes, risk-checks and submits one leg (§6.6, §8.2, §8.6). Returns true when
- * an order reached the broker, false when it was recorded but refused, and
+ * an order reached the broker, false when it was recorded but refused or the
+ * leg waits (for a covered call's buy-back, or for a session price, N459), and
  * undefined when the leg was skipped (nothing to trade).
  */
 async function placeLeg(
@@ -2523,6 +2524,10 @@ async function placeLeg(
     ctx.accounts.get(order.accountId)?.capabilities.extendedHours ?? false,
   );
   const openPositions = [...work.book.positions.values()].filter((q) => !q.isZero()).length;
+  // N459 (below): an order that will be decided again on a session price.
+  const waiting =
+    waitsForSessionPrice({ ...order, extendedHours }, sized.closing) &&
+    !(regularSessionOpenAt(now.getTime()) && sampledInSessionAt(quote.at, now.getTime()));
   let risk = checkPreTradeRisk({
     risk: def.risk,
     closing: sized.closing,
@@ -2539,9 +2544,11 @@ async function placeLeg(
     instrumentHeld: !(work.book.positions.get(order.instrumentId) ?? ZERO).isZero(),
     account: sized.closing ? undefined : await input.account?.(),
     // Outside the session the last quote is old by design; orders then wait for the open.
-    priceAgeSec: quote.marketOpen
-      ? effectivePriceAgeSec(quote, now, ctx.health.feedLive ?? false)
-      : undefined,
+    // An order waiting for a session price (N459) is checked for staleness when it is decided on one.
+    priceAgeSec:
+      quote.marketOpen && !waiting
+        ? effectivePriceAgeSec(quote, now, ctx.health.feedLive ?? false)
+        : undefined,
     staleDataSec: def.execution.staleDataSec,
   });
   if (risk.ok && marketClosedCancel) {
@@ -2551,6 +2558,13 @@ async function placeLeg(
       checks: [...risk.checks, { code: 'market_closed', passed: false }],
     };
   }
+
+  // N459: an opening market order decided while the regular session is closed
+  // is not recorded and held at this price. Once it has passed the checks here,
+  // the leg stays due and is decided again on the first pass with a price from
+  // the session it trades in: a dollar amount then buys its shares at that
+  // price, and Maximum order size and exposure are checked at it, as in a back test.
+  if (risk.ok && waiting) return false;
 
   const key = idempotencyKey({
     runtimeId: work.id,
@@ -2616,6 +2630,24 @@ async function placeLeg(
     timeInForce: order.timeInForce,
     extendedHours,
   });
+}
+
+/**
+ * N459, ADR 0138: an order that opens or adds a position at the market in the
+ * regular session waits for a price from that session before it is sized,
+ * checked and recorded. Limit, stop and extended-hours orders, and every order
+ * that closes or reduces, are placed when decided, as before.
+ */
+export function waitsForSessionPrice(
+  order: { side: string; orderType: string; extendedHours: boolean },
+  closing: boolean,
+): boolean {
+  return (
+    !closing &&
+    order.orderType === 'market' &&
+    !order.extendedHours &&
+    (order.side === 'buy' || order.side === 'sell_short')
+  );
 }
 
 /** The options path's view of a pass, or undefined while options trading is off. */
