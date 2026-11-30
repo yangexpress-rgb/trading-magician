@@ -62,6 +62,18 @@ const EXPIRY_LOOKBACK_DAYS = 75;
 export const NO_REBUILD_KEY =
   'Waiting for the app’s Alpaca key (OPTIONS_ALPACA_KEY_ID and OPTIONS_ALPACA_SECRET_KEY on the worker). IV rank warms up over 120 days instead.';
 
+/**
+ * A standard contract's OCC symbol starts with the underlying itself (dots
+ * dropped, as BRK.B's BRKB). Contracts adjusted after a corporate action carry
+ * another root, such as 1ABNB or ABNB1: their deliverable isn't 100 shares,
+ * and Alpaca's bars endpoint refuses a root that starts with a digit, which
+ * failed the whole rebuild.
+ */
+export function standardContract(occ: string, underlying: string): boolean {
+  const root = underlying.toUpperCase().replace(/[^A-Z]/g, '');
+  return new RegExp(`^${root}\\d{6}[CP]\\d{8}$`).test(occ);
+}
+
 export type RebuildOutcome = 'done' | 'waiting' | 'failed';
 
 export async function rebuildUnderlying(
@@ -114,7 +126,11 @@ export async function rebuildUnderlying(
         strikeGte: Math.floor(low),
         strikeLte: Math.ceil(high),
       })
-    ).filter((c) => weekday(c.expiry) === 5 || isMonthlyExpiry(c.expiry));
+    ).filter(
+      (c) =>
+        standardContract(c.symbol, u.symbol) &&
+        (weekday(c.expiry) === 5 || isMonthlyExpiry(c.expiry)),
+    );
     if (contracts.length === 0) {
       await updateUniverse(o.db, u.underlyingId, {
         rebuildStatus: 'waiting',
