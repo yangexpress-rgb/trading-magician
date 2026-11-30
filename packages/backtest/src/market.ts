@@ -73,6 +73,8 @@ export class MarketView implements SeriesResolver {
   private readonly sessionCache = new Map<string, { at: number; bars: SessionBars | undefined }>();
 
   private readonly watchOnly: ReadonlySet<string>;
+  /** Metric values own standings have read this run (N437); an engine may hand in a longer-lived one. */
+  standingMemo: Map<string, number | null> = new Map();
 
   constructor(
     private readonly series: ReadonlyMap<string, Bar[]>,

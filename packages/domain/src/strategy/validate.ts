@@ -5,6 +5,8 @@ import { DEMO_VENUE_CODE } from '../integrations/providers';
 import { isIndicatorOnlyClass } from '../market/indices';
 import { checkIndicatorParams, getIndicator, QUOTE_FIELDS } from './catalog';
 import {
+  CROSS_STANDINGS,
+  isStanding,
   REQUIRED_RISK_LIMITS,
   type Comparison,
   type ConditionGroup,
@@ -205,6 +207,7 @@ export function validateStrategy(
   });
 
   checkGroups(def, ctx, add);
+  checkStandings(def, add);
   checkSessionValues(def, add);
   checkAtrStops(def, add);
   checkExpectedMoveExits(def, add);
@@ -300,6 +303,89 @@ function checkUniqueIds(def: StrategyDefinition, add: Add) {
         }
       });
     }
+}
+
+// ---------------------------------------------------------------------------
+// Standings (N439, ADR 0130)
+
+/** Where a condition tree lives, as a path the editor can point at. */
+function treePath(def: StrategyDefinition, where: string): (string | number)[] {
+  if (where === 'entry') return ['entry', 'condition'];
+  if (where === 'exit') return ['exit', 'condition'];
+  if (where === 'preFilter' && def.trade.kind === 'group') return ['trade', 'filter'];
+  return [];
+}
+
+/**
+ * The four standings are the pattern miner's atoms, so they are offered only
+ * where a pattern's rule can mean the same: Enter when and a group's filter,
+ * on a numeric metric. A quintile ranks the group's members that day, so it
+ * needs a group, this stock's own value, and a value that differs by stock.
+ */
+function checkStandings(def: StrategyDefinition, add: Add) {
+  const group = def.trade.kind === 'group';
+  for (const { tree, where } of conditionTrees(def)) {
+    const at = treePath(def, where);
+    const allowed = where === 'entry' || (where === 'preFilter' && group);
+    for (const c of walkComparisons(tree)) {
+      if (!isStanding(c.operator)) continue;
+      if (!allowed) {
+        add(
+          'error',
+          'standing_not_here',
+          "A standing can be used in Enter when and in a group's filter only",
+          at,
+          c.id,
+        );
+        continue;
+      }
+      if (c.left.kind !== 'metric' || isYesNoExpr(c.left)) {
+        add(
+          'error',
+          'standing_needs_metric',
+          'A standing needs a metric with a number on the left, such as Volatility or EBITDA (TTM)',
+          [...at, 'left'],
+          c.id,
+        );
+        continue;
+      }
+      if (!CROSS_STANDINGS.includes(c.operator)) continue;
+      if (!group) {
+        add(
+          'error',
+          'standing_needs_group',
+          'A quintile of the universe ranks the members of a group. Trade a group, or use a standing in its own past year instead',
+          at,
+          c.id,
+        );
+      } else if (getMetric(c.left.metric)?.category === 'rates') {
+        add(
+          'error',
+          'standing_market_wide',
+          'This value is the same for every stock, so it has no quintile. Use a standing in its own past year instead',
+          at,
+          c.id,
+        );
+      } else if (c.left.instrumentId !== CONTEXT_INSTRUMENT_ID) {
+        add(
+          'error',
+          'standing_needs_this_stock',
+          "A quintile of the universe ranks each member's own value. Choose This instrument for the metric",
+          [...at, 'left'],
+          c.id,
+        );
+      } else {
+        // Phase 2 of the standing conditions brief adds the group pass (N441).
+        add(
+          'error',
+          'standing_cross_not_yet',
+          'Quintiles of the universe are not available yet: they come in the next build',
+          at,
+          c.id,
+        );
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

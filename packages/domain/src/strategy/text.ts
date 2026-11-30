@@ -32,6 +32,11 @@ export const OPERATOR_LABELS: Record<ComparisonOperator, string> = {
   is_available: 'is available',
   is_stale: 'is stale',
   is_true: 'Not needed',
+  // The scan's own words (patterns/scan.ts), so a standing reads as the pattern did (N440).
+  top_quintile: 'is in the top quintile of the universe',
+  bottom_quintile: 'is in the bottom quintile of the universe',
+  own_high: 'is at or above the 90th percentile of its own past year',
+  own_low: 'is at or below the 10th percentile of its own past year',
 };
 
 export const OPERATOR_SYMBOLS: Record<ComparisonOperator, string> = {
@@ -48,6 +53,10 @@ export const OPERATOR_SYMBOLS: Record<ComparisonOperator, string> = {
   is_available: 'is available',
   is_stale: 'is stale',
   is_true: 'holds',
+  top_quintile: 'is in the top quintile of the universe',
+  bottom_quintile: 'is in the bottom quintile of the universe',
+  own_high: 'is at or above the 90th percentile of its own past year',
+  own_low: 'is at or below the 10th percentile of its own past year',
 };
 
 export const FIELD_LABELS = {

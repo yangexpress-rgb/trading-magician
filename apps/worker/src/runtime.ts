@@ -319,6 +319,22 @@ export function createRuntimeCaches(
 const OPTION_QUOTES = new OptionQuoteCache();
 
 const ZERO = new Decimal(0);
+
+/**
+ * Own standings' metric values by runtime (N437): a past bar's value never
+ * changes, so each pass reads the year it needs from here and works out only
+ * the new bar. Dropped when it grows past its bound, then rebuilt as needed.
+ */
+const STANDING_MEMOS = new Map<string, Map<string, number | null>>();
+const STANDING_MEMO_LIMIT = 400_000;
+function standingMemoFor(runtimeId: string): Map<string, number | null> {
+  let memo = STANDING_MEMOS.get(runtimeId);
+  if (!memo || memo.size > STANDING_MEMO_LIMIT) {
+    memo = new Map();
+    STANDING_MEMOS.set(runtimeId, memo);
+  }
+  return memo;
+}
 /** How long before the close the paper runtime flattens at session end (N256, O156). */
 export const SESSION_END_LEAD_MS = 5 * 60_000;
 
@@ -1445,6 +1461,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     data.events,
     data.ml,
   );
+  view.standingMemo = standingMemoFor(work.id);
   view.advance(t);
   if (newData) state.lastDataTime = dataTime;
   // Check Entry gates Entry and re-selection; Check Exit gates Exit (ADR 0073).

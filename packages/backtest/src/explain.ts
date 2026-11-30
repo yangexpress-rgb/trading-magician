@@ -1,6 +1,7 @@
 import {
   DEFAULT_HOLDING_ATR_PERIOD,
   evaluateComparison,
+  ownStandingOf,
   evaluateCondition,
   evaluateExpr,
   isEventMetricId,
@@ -62,6 +63,13 @@ function checksFor(
   const truth = evaluateComparison(node, r);
   const check: ConditionCheck = { id: node.id, truth: stored(truth) };
   if (node.operator !== 'is_stale') check.left = num(evaluateExpr(node.left, r));
+  // An own standing says where today's value sat in its past year (N440).
+  if (node.operator === 'own_high' || node.operator === 'own_low') {
+    const s = ownStandingOf(node.left, r);
+    check.standing = s
+      ? { percentile: s.percentile, window: s.window }
+      : { percentile: null, window: 0 };
+  }
   if (node.right) check.right = num(evaluateExpr(node.right, r));
   if (node.upper) check.upper = num(evaluateExpr(node.upper, r));
   if (node.operator === 'crosses_above' || node.operator === 'crosses_below') {

@@ -211,6 +211,12 @@ export interface ConditionCheck {
   mlAsOf?: string[];
   /** The values inside a calculated side, by expression id (N218). */
   inputs?: Record<string, string | null>;
+  /**
+   * Own standings only (N440): today's percentile among its previous known
+   * values (0–1, ties counting half) and how many it was ranked among.
+   * Null percentile: fewer than 120 earlier values.
+   */
+  standing?: { percentile: number | null; window: number };
 }
 
 /**

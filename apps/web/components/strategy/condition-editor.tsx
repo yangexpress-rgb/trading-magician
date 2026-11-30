@@ -4,12 +4,14 @@ import {
   COMPARISON_OPERATORS,
   duplicateNode,
   insertNode,
+  isStanding,
   isYesNoExpr,
   moveNode,
   randomId,
   RANGE_OPERATORS,
   removeNode,
   replaceNode,
+  OWN_STANDINGS,
   UNARY_OPERATORS,
   type Comparison,
   type ComparisonOperator,
@@ -37,6 +39,21 @@ export interface MachineRuleScope {
 }
 
 const MachineScope = createContext<MachineRuleScope | null>(null);
+
+/**
+ * Whether this tree may hold standings (N440, ADR 0130): Enter when and a
+ * group's filter, as the checks allow (N439).
+ */
+const StandingsAllowed = createContext(false);
+
+const allowsStandings = (path: Path) =>
+  (path[0] === 'entry' && path[1] === 'condition') || (path[0] === 'trade' && path[1] === 'filter');
+
+/** The Standing choice in plain words (N440); quintiles of the universe come in Phase 2. */
+const STANDING_CHOICES: { value: ComparisonOperator; label: string }[] = [
+  { value: 'own_high', label: 'Top of its own past year (90th percentile)' },
+  { value: 'own_low', label: 'Bottom of its own past year (10th percentile)' },
+];
 
 type StateIsNode = { kind: 'state_is'; id: string; which: 'current' | 'prior'; stateIds: string[] };
 type RowRefNode = { kind: 'row_ref'; id: string; rowId: string };
@@ -139,7 +156,10 @@ export function ConditionTreeEditor({
   const tree = (
     <GroupEditor group={root} ops={ops} label={label} number="" path={path} depth={1} isRoot />
   );
-  return machine ? <MachineScope.Provider value={machine}>{tree}</MachineScope.Provider> : tree;
+  if (machine) return <MachineScope.Provider value={machine}>{tree}</MachineScope.Provider>;
+  return (
+    <StandingsAllowed.Provider value={allowsStandings(path)}>{tree}</StandingsAllowed.Provider>
+  );
 }
 
 function GroupEditor({
@@ -416,6 +436,9 @@ function withLeft(c: Comparison, left: Comparison['left'], instrumentId: string)
   const next = { ...c, left };
   if (isYesNoExpr(left) && !isYesNoExpr(c.left)) return withOperator(next, 'is_true', instrumentId);
   if (!isYesNoExpr(left) && c.operator === 'is_true') return withOperator(next, 'gt', instrumentId);
+  // A standing needs a metric with a number (N439): off one, compare again.
+  if (isStanding(c.operator) && (left.kind !== 'metric' || isYesNoExpr(left)))
+    return withOperator(next, 'gt', instrumentId);
   return next;
 }
 
@@ -442,6 +465,10 @@ function ComparisonEditor({
   const yesNo = isYesNoExpr(c.left);
   const scope = useContext(MachineScope);
   const days = isDays(c.left);
+  const standingsHere = useContext(StandingsAllowed);
+  const standing = isStanding(c.operator);
+  // A standing reads a number's history: a metric that isn't yes/no (N439).
+  const canStand = standingsHere && c.left.kind === 'metric' && !yesNo;
 
   return (
     <div
@@ -521,31 +548,71 @@ function ComparisonEditor({
             onChange={(left) => ops.update(withLeft(c, left, instrumentId))}
           />
         )}
-        <div className="sm:max-w-xs">
-          <MiniSelect
-            id={`${c.id}-operator`}
-            label="Comparison"
-            value={c.operator}
-            disabled={!editable}
-            onChange={(e) =>
-              ops.update(withOperator(c, e.target.value as ComparisonOperator, instrumentId))
-            }
-          >
-            {/* "Not needed" only for a yes/no metric (N216). */}
-            {COMPARISON_OPERATORS.filter(
-              (op) => op !== 'is_true' || yesNo || c.operator === 'is_true',
-            ).map((op) => (
-              <option key={op} value={op}>
-                {OPERATOR_LABELS[op]}
-              </option>
-            ))}
-          </MiniSelect>
-          {c.operator === 'is_true' && (
-            <p className="mt-1 text-xs text-ink-muted">
-              Holds when the metric says yes, for example inside the earnings window.
-            </p>
-          )}
-        </div>
+        {(canStand || standing) && (
+          <div className="sm:max-w-xs">
+            <MiniSelect
+              id={`${c.id}-standing`}
+              label="Standing"
+              value={standing ? c.operator : 'none'}
+              disabled={!editable}
+              onChange={(e) =>
+                ops.update(
+                  withOperator(
+                    c,
+                    e.target.value === 'none' ? 'gt' : (e.target.value as ComparisonOperator),
+                    instrumentId,
+                  ),
+                )
+              }
+            >
+              <option value="none">No standing</option>
+              {STANDING_CHOICES.filter(
+                (o) => OWN_STANDINGS.includes(o.value) || o.value === c.operator,
+              ).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+              {standing && !STANDING_CHOICES.some((o) => o.value === c.operator) && (
+                <option value={c.operator}>{OPERATOR_LABELS[c.operator]}</option>
+              )}
+            </MiniSelect>
+            {standing && (
+              <p className="mt-1 text-xs text-ink-muted">
+                {OWN_STANDINGS.includes(c.operator)
+                  ? "Today's value ranked among its previous 252 known values (at least 120 needed, ties count half), as pattern scans rank it. Unknown until there are enough."
+                  : "Ranked across the group's members that day, as pattern scans rank it."}
+              </p>
+            )}
+          </div>
+        )}
+        {!standing && (
+          <div className="sm:max-w-xs">
+            <MiniSelect
+              id={`${c.id}-operator`}
+              label="Comparison"
+              value={c.operator}
+              disabled={!editable}
+              onChange={(e) =>
+                ops.update(withOperator(c, e.target.value as ComparisonOperator, instrumentId))
+              }
+            >
+              {/* "Not needed" only for a yes/no metric (N216). */}
+              {COMPARISON_OPERATORS.filter(
+                (op) => (op !== 'is_true' || yesNo || c.operator === 'is_true') && !isStanding(op),
+              ).map((op) => (
+                <option key={op} value={op}>
+                  {OPERATOR_LABELS[op]}
+                </option>
+              ))}
+            </MiniSelect>
+            {c.operator === 'is_true' && (
+              <p className="mt-1 text-xs text-ink-muted">
+                Holds when the metric says yes, for example inside the earnings window.
+              </p>
+            )}
+          </div>
+        )}
         {!unary && c.right && (
           <div className="space-y-2">
             <ExpressionEditor

@@ -11,7 +11,7 @@ import {
   type MachineGroup,
 } from './machine-schema';
 import { getMetric, isSessionMetric } from './metrics';
-import type { Comparison, Expr } from './schema';
+import { isStanding, type Comparison, type Expr } from './schema';
 import { walkExpr } from './tree';
 import {
   LIMITS,
@@ -286,6 +286,15 @@ function checkComparison(
     [c.right, 'right'],
     [c.upper, 'upper'],
   ] as const;
+  // Standings (N439) are for Enter when and a group's filter, not a state machine's rows.
+  if (isStanding(c.operator))
+    add(
+      'error',
+      'standing_not_here',
+      "A standing can be used in Enter when and in a group's filter only",
+      path,
+      c.id,
+    );
   const days = sides.filter(([e]) => isStateDays(e));
   if (days.length === 0) checkRuleComparison(c as Comparison, path, ctx, add);
   else {

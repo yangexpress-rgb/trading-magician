@@ -1,6 +1,8 @@
 import Decimal from 'decimal.js';
+import { ownStanding, type CrossBucket, type OwnStanding } from '../patterns/standings';
 import {
   computeMetric,
+  dailyClose,
   metricExprRef,
   populationStdDev,
   sampleStdDev,
@@ -17,6 +19,7 @@ import type {
   Expr,
   IndicatorExpr,
   MarketExpr,
+  MetricExpr,
   PositionExpr,
   StatExpr,
 } from './schema';
@@ -114,6 +117,20 @@ export interface SeriesResolver {
   barEnd?(expr: SeriesExpr, barsBack: number): number | undefined;
   /** Today's completed regular-session bars, for session values (N254). */
   session?(instrumentId: string, barsBack: number): SessionBars | undefined;
+  /**
+   * Metric values already worked out for own standings (N437), keyed by
+   * metric, instrument and bar end, so each bar's value is computed once per
+   * run rather than once per day it falls in a window. Engines that keep one
+   * pass it; without it the values are computed again, with the same answer.
+   */
+  standingMemo?: Map<string, number | null>;
+  /** The instrument "this instrument" stands for, set by `withContext`. */
+  contextInstrumentId?: string;
+  /**
+   * A metric's quintile across the group that day (N441, Phase 2): null for
+   * neither, undefined when it can't be worked out. Absent: unknown.
+   */
+  crossStanding?(expr: MetricExpr): CrossBucket | null | undefined;
 }
 
 /** The bar series a position expression is marked against: its interval's close. */
@@ -180,8 +197,16 @@ export function withContext(r: SeriesResolver, instrumentId: string): SeriesReso
           position: (id: string) => r.position?.(id === CONTEXT_INSTRUMENT_ID ? instrumentId : id),
         }
       : {}),
+    ...(r.standingMemo ? { standingMemo: r.standingMemo } : {}),
+    contextInstrumentId: instrumentId,
+    ...(r.crossStanding
+      ? { crossStanding: (e: MetricExpr) => r.crossStanding?.(bindMetric(e, instrumentId)) }
+      : {}),
   };
 }
+
+const bindMetric = (e: MetricExpr, instrumentId: string): MetricExpr =>
+  e.instrumentId === CONTEXT_INSTRUMENT_ID ? { ...e, instrumentId } : e;
 
 /** A resolver that also answers for one cycle's positions. */
 export function withPositions(
@@ -217,6 +242,9 @@ export function withPositions(
       ? { ml: (id: string, key: string, barsBack: number) => r.ml?.(id, key, barsBack) }
       : {}),
     ...(r.session ? { session: (id: string, barsBack: number) => r.session?.(id, barsBack) } : {}),
+    ...(r.standingMemo ? { standingMemo: r.standingMemo } : {}),
+    ...(r.contextInstrumentId ? { contextInstrumentId: r.contextInstrumentId } : {}),
+    ...(r.crossStanding ? { crossStanding: (e: MetricExpr) => r.crossStanding?.(e) } : {}),
     position,
   };
 }
@@ -381,7 +409,66 @@ function compare(op: Comparison['operator'], l: Decimal, r: Decimal): boolean {
   }
 }
 
+/**
+ * Daily bars an own standing walks back over for its window (N437): enough
+ * for 252 known values with gaps, as the miner's 400 calendar days before a
+ * scan are (OWN_LOOKBACK_DAYS in apps/ml-trainer/miner/run.py).
+ */
+export const OWN_STANDING_LOOKBACK_BARS = 380;
+
+/** A metric's value at a bar, as the miner stores it (float32), memoised per run. */
+function standingValue(e: MetricExpr, r: SeriesResolver, barsBack: number): number | undefined {
+  const instrumentId =
+    e.instrumentId === CONTEXT_INSTRUMENT_ID ? r.contextInstrumentId : e.instrumentId;
+  const memo = r.standingMemo;
+  const at = memo && instrumentId ? r.barEnd?.(dailyClose(e.instrumentId), barsBack) : undefined;
+  const key =
+    at !== undefined
+      ? `${e.metric}|${JSON.stringify(e.params)}|${e.offset ?? 0}|${instrumentId}|${at}`
+      : undefined;
+  if (key !== undefined && memo?.has(key)) return memo.get(key) ?? undefined;
+  const v = evaluateExpr(e, r, barsBack)?.toNumber();
+  const out = v !== undefined && Number.isFinite(v) ? Math.fround(v) : undefined;
+  if (key !== undefined) memo?.set(key, out ?? null);
+  return out;
+}
+
+/**
+ * A metric's standing in its own past year (N437, ADR 0130), by the miner's
+ * rule: today's value among the previous (up to) 252 known values, at least
+ * 120 of them, today not among them. The window steps over the instrument's
+ * own daily bars, so a market-wide value (a rate) is read in each stock's own
+ * rows, as the miner reads it. Unknown when it can't be worked out (O298).
+ */
+export function ownStandingOf(e: Expr, r: SeriesResolver): OwnStanding | undefined {
+  if (e.kind !== 'metric') return undefined;
+  const today = standingValue(e, r, 0);
+  if (today === undefined) return undefined;
+  const close = dailyClose(e.instrumentId);
+  const previous: number[] = [];
+  for (let k = 1; k <= OWN_STANDING_LOOKBACK_BARS && previous.length < 252; k++) {
+    if (r.value(close, k) === undefined) break; // before the instrument's first bar
+    const v = standingValue(e, r, k);
+    if (v !== undefined) previous.push(v);
+  }
+  return ownStanding(today, previous);
+}
+
 export function evaluateComparison(c: Comparison, r: SeriesResolver): Truth {
+  // Standings (N437): a yes/no test of the metric's standing, unknown when it can't form.
+  switch (c.operator) {
+    case 'own_high':
+    case 'own_low': {
+      const s = ownStandingOf(c.left, r);
+      return s === undefined ? undefined : c.operator === 'own_high' ? s.high : s.low;
+    }
+    case 'top_quintile':
+    case 'bottom_quintile': {
+      if (c.left.kind !== 'metric' || !r.crossStanding) return undefined;
+      const b = r.crossStanding(c.left);
+      return b === undefined ? undefined : b === (c.operator === 'top_quintile' ? 'top' : 'bottom');
+    }
+  }
   const left = evaluateExpr(c.left, r);
   switch (c.operator) {
     case 'is_available':

@@ -191,3 +191,21 @@ describe('summarizeConditions', () => {
     );
   });
 });
+
+describe('own standings in the Why line (N440)', () => {
+  it('states the value and its percentile among the earlier values', () => {
+    const check = {
+      id: 'c',
+      truth: true as const,
+      left: '0.0451',
+      standing: { percentile: 0.931, window: 252 },
+    };
+    expect(describeValues(cmp('own_high'), check)).toBe(
+      '0.0451 (percentile 93.1 among 252 earlier values)',
+    );
+  });
+  it('says when there are too few earlier values', () => {
+    const check = { id: 'c', truth: null, left: '0.04', standing: { percentile: null, window: 0 } };
+    expect(describeValues(cmp('own_low'), check)).toBe('0.04 (too few earlier values to rank)');
+  });
+});

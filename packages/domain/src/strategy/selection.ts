@@ -13,6 +13,7 @@ import {
 } from './evaluate';
 import {
   computeMetric,
+  dailyClose,
   isEventMetric,
   mlModelKey,
   isFundamentalMetric,
@@ -35,7 +36,8 @@ import type {
 } from './schema';
 import { isCalendarSchedule, scheduleOf } from './schedule';
 import { walkComparisons, walkExpr, walkExpressions } from './tree';
-import { markExpr } from './evaluate';
+import { markExpr, OWN_STANDING_LOOKBACK_BARS } from './evaluate';
+import { OWN_STANDINGS } from './schema';
 
 /**
  * Selection groups and per-leg conditions (Design v1.2 items 1 and 2) as pure
@@ -540,7 +542,10 @@ export function definitionSeries(
   };
   for (const { tree } of conditionTrees(def))
     for (const c of walkComparisons(tree)) {
-      for (const side of [c.left, c.right, c.upper]) if (side) visit(side, 0);
+      // An own standing reads its metric over the past year and more (N437).
+      const back = OWN_STANDINGS.includes(c.operator) ? OWN_STANDING_LOOKBACK_BARS : 0;
+      for (const side of [c.left, c.right, c.upper]) if (side) visit(side, back);
+      if (back && c.left.kind === 'metric') visit(dailyClose(c.left.instrumentId), back);
     }
   for (const o of everyOrder(def)) {
     if (o.limitPrice) visit(o.limitPrice, 0);

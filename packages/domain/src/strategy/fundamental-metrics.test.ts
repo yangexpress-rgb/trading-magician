@@ -79,6 +79,7 @@ describe('fundamental metrics (v1.2 item 6)', () => {
       'dividend_streak',
       'revenue_ttm',
       'net_income_ttm',
+      'ebitda_ttm',
       'eps_ttm',
     ]);
     for (const id of ids) expect(isFundamentalMetric(id)).toBe(true);
@@ -124,6 +125,22 @@ describe('fundamental metrics (v1.2 item 6)', () => {
     expect(value('eps_ttm', r)).toBe(1.25);
     // 1,000 old shares are 4,000 today.
     expect(value('price_to_book', r)).toBe(16);
+  });
+
+  it('SF6: EBITDA (TTM) is the filed figure as known that day (N438)', () => {
+    expect(value('ebitda_ttm', reader(base))).toBe(24000);
+    // Unknown before the first filing that supports it, never zero.
+    expect(value('ebitda_ttm', reader([obs('eps_ttm', '5')]))).toBeUndefined();
+    expect(
+      value('ebitda_ttm', reader([obs('ebitda_ttm', '1', '2025-06-03T12:00:00.000Z')])),
+    ).toBeUndefined();
+    // A restatement filed after the day doesn't change that day's value.
+    const restated = [
+      obs('ebitda_ttm', '24000'),
+      { ...obs('ebitda_ttm', '19000', '2025-07-15T20:00:00.000Z'), accession: 'a-restated' },
+    ];
+    expect(value('ebitda_ttm', reader(restated))).toBe(24000);
+    expect(formatMetric({ metric: 'ebitda_ttm', params: {} }, new Decimal(2.4e10))).toBe('$24B');
   });
 
   it('formats dollar amounts', () => {
