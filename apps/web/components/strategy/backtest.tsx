@@ -37,6 +37,7 @@ import { LineChart } from '@/components/line-chart';
 import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
+import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
 import { apiClient } from '@/lib/api-client';
 import {
   barsFromStrategy,
@@ -683,6 +684,7 @@ export function BacktestResults({
   const { run, trades } = selected;
   const interval = run.inputs.interval;
   const report = run.result?.machine;
+  const processReport = run.result?.process;
   const stateName = (id: string | null) =>
     id === null ? '' : (report?.states.find((s) => s.id === id)?.name ?? id);
   return (
@@ -737,8 +739,12 @@ export function BacktestResults({
                 <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {metricTiles(run.metrics)
                     .map((t) =>
-                      report && MACHINE_NOT_APPLICABLE.has(t.label)
-                        ? { label: t.label, value: 'Not applicable', detail: 'State machine' }
+                      (report || processReport) && MACHINE_NOT_APPLICABLE.has(t.label)
+                        ? {
+                            label: t.label,
+                            value: 'Not applicable',
+                            detail: report ? 'State machine' : 'Options process',
+                          }
                         : t,
                     )
                     .map((t) => (
@@ -814,6 +820,10 @@ export function BacktestResults({
                 </div>
               </details>
             </Section>
+          ) : processReport ? (
+            <Section title="Process">
+              <ProcessBacktestReport report={processReport} />
+            </Section>
           ) : (
             <Section title="Cycles">
               {trades ? (
@@ -839,7 +849,7 @@ export function BacktestResults({
                 Every bar the conditions were checked on, across all cycles, and the tables behind
                 the cycles above.
               </p>
-              {!report && (
+              {!report && !processReport && (
                 <Section title="What happened">
                   <PhaseReports run={run} />
                 </Section>

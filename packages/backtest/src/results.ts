@@ -457,6 +457,66 @@ export interface BacktestResult {
   membership?: MembershipCoverage;
   /** State-machine runs only (ADR 0124 P2b): the transitions and time in each state. */
   machine?: MachineRunReport;
+  /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
+  process?: ProcessRunReport;
+}
+
+/** One contract position a block's order opened in a process back test (N448). */
+export interface ProcessSaleRow {
+  blockId: string;
+  /** "Block 1 (Sell put)". */
+  block: string;
+  legLabel: string;
+  symbol: string;
+  /** "SPY 600 put, Dec 19". */
+  words: string;
+  side: 'sold' | 'bought';
+  contracts: number;
+  openedOn: string;
+  /** Per share. */
+  openPrice: string;
+  closedOn: string | null;
+  closePrice: string | null;
+  /** Null while still held. */
+  outcome: 'expired' | 'assigned' | 'closedEarly' | 'rolled' | null;
+  /** How it closed in words: "Assigned", "Profit target of 50% reached". */
+  closeWhy?: string;
+  /** Net cash it brought in (+) or cost (−), fees included; null while still held. */
+  result: string | null;
+}
+
+/** Shares a process back test moved: an assignment, a call-away or an Asset block's order. */
+export interface ProcessShareTradeRow {
+  on: string;
+  blockId: string | null;
+  block: string | null;
+  kind: 'assigned' | 'called_away' | 'asset_buy' | 'asset_sell';
+  /** + bought, − sold. */
+  shares: number;
+  price: string;
+  /** A sale's result against the shares' average cost, fees included; null for a purchase. */
+  result: string | null;
+}
+
+export interface ProcessRunReport {
+  engineVersion: string;
+  units: number;
+  blocks: { id: string; name: string }[];
+  sales: ProcessSaleRow[];
+  shareTrades: ProcessShareTradeRow[];
+  /** Every move, in the run view's words (N422). */
+  moves: { on: string; unit: number; text: string }[];
+  /** Decisions that left something undone, with their Why lines (C4). */
+  decisions: { on: string; why: string[] }[];
+  /** Set when every unit reached End. */
+  endedReason: string | null;
+  finalTracks: { unit: number; blockId: string; ended: boolean; lots: number }[];
+  sharesHeld: number;
+  contractsHeld: number;
+  /** Orders that waited 5 trading days for their contract to trade and lapsed (v0.2 fix 2). */
+  lapsedOrders: number;
+  /** Figures that mean nothing without trade cycles, shown as not applicable. */
+  notApplicable: string[];
 }
 
 /**

@@ -222,13 +222,26 @@ describe('queuing a back test', () => {
     expect((await asA((tx) => startBacktest(tx, userA, s.id, inputs))).versionNo).toBe(2);
   });
 
-  it('refuses an options process, which back tests do not run yet (N446)', async () => {
-    const s = await asA((tx) =>
-      createStrategy(tx, userA, {
-        name: 'Wheel',
-        definition: newWheelDefinition({ underlyingId: demoA, accountId: accountA }),
-      }),
-    );
+  it('refuses a process with a sold leg set until PB2 (N446, ADR 0132)', async () => {
+    const definition = newWheelDefinition({ underlyingId: demoA, accountId: accountA });
+    // A put credit spread: the sold put and a bought put below it, one set.
+    const [put] = definition.entry.orders;
+    if (!put?.option) throw new Error('The Wheel has a put');
+    definition.entry.orders = [
+      put,
+      {
+        ...put,
+        id: 'long-put',
+        side: 'buy',
+        option: { ...put.option, strikeRule: { type: 'moneynessPct', pct: 5 } },
+      },
+    ];
+    const block = definition.process?.blocks[0];
+    if (!block || !definition.process) throw new Error('The Wheel has a block');
+    definition.process.blocks = [
+      { ...block, legs: [put.id, 'long-put'], on: { ...block.on, assigned: { kind: 'repeat' } } },
+    ];
+    const s = await asA((tx) => createStrategy(tx, userA, { name: 'Spread', definition }));
     const e = await expectStrategyError(
       asA((tx) => startBacktest(tx, userA, s.id, inputs)),
       'invalid_state',
