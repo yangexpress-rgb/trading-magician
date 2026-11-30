@@ -29,7 +29,7 @@ import {
   type ChainSource,
 } from '../src/options/cboe-options';
 import { fakeCboeOptionsFetch } from '../src/options/cboe-options-fake';
-import { answerLiveChains, type LiveChainOptions } from '../src/options/live-chain';
+import { answerLiveChains, buildLiveChain, type LiveChainOptions } from '../src/options/live-chain';
 import type { MarketInputs } from '../src/options/market-inputs';
 
 /**
@@ -148,6 +148,15 @@ describe('the live chain', () => {
     expect(strike.call!.delta).toBeGreaterThan(0);
     expect(JSON.stringify(view)).not.toMatch(/"bid"|"ask"|"last"|"theo"|"vega"|"theta"/);
     expect(expectedMoveCone(view).length).toBeGreaterThan(1);
+  });
+
+  it("names the source's feed: Alpaca's indicative chain is never shown as CBOE or OPRA (ADR 0134)", async () => {
+    const view = await buildLiveChain(
+      { ...options(), chains: { ...chains, source: 'alpaca', feed: 'alpaca_indicative' } },
+      'SPY',
+    );
+    expect('error' in view).toBe(false);
+    expect((view as { feed: string }).feed).toBe('alpaca_indicative');
   });
 
   it('reuses the view for 15 minutes, then refreshes it keeping the old one meanwhile', async () => {

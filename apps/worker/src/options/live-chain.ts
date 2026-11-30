@@ -135,6 +135,7 @@ export async function buildLiveChain(
     atmStrikes.set(e.expiry, atmStrike(strikes, F));
   }
   return buildLiveChainView({
+    feed: o.chains.feed,
     symbol,
     chainTime: chain.fileTimestamp,
     asOfDate,
