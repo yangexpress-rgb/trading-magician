@@ -347,6 +347,12 @@ export function BacktestCycles({
                         {when(c.trade.exitTime, single?.exitPrice)}
                       </div>
                     )}
+                    {c.status === 'open' && single?.end?.markTime && (
+                      <div>
+                        <span className="text-xs text-ink-muted">Valued </span>
+                        {when(single.end.markTime, single.end.mark)}
+                      </div>
+                    )}
                   </div>
                   <div role="cell" className={cx(CELL, 'sm:text-right')}>
                     <span className="text-xs text-ink-muted sm:hidden">Held </span>
@@ -976,7 +982,10 @@ function ExitSignal({
   const reason = c.exitReason;
   if (!reason) {
     return c.status === 'open' ? (
-      <p className="text-sm text-ink-muted">The Exit hadn't fired when the test ended.</p>
+      <div className="space-y-1 text-sm">
+        <p className="text-ink-muted">The Exit hadn&apos;t fired when the test ended.</p>
+        <EndValuationText c={c} interval={interval} />
+      </div>
     ) : null;
   }
   const heading = (
@@ -1222,6 +1231,33 @@ function WhileOpen({
   );
 }
 
+/**
+ * A cycle still open at the end (N460): the last close each holding was
+ * valued at, its quantity and market value, so its P/L can be checked.
+ */
+function EndValuationText({ c, interval }: { c: CycleView; interval: Interval }) {
+  const held = c.legs.filter((l) => l.end);
+  if (held.length === 0) return null;
+  return (
+    <ul className="space-y-0.5">
+      {held.map((l) => {
+        const e = l.end as NonNullable<LegRow['end']>;
+        return (
+          <li key={l.instrumentId} className="text-content">
+            <span className="font-medium text-ink">Open</span> — {e.quantity} {l.symbol} valued at{' '}
+            {e.mark ? formatMoney(e.mark) : 'no price'}
+            {e.markTime ? `, the ${formatMarketTime(e.markTime, interval)} close` : ''}:{' '}
+            {formatMoney(e.value)} market value
+          </li>
+        );
+      })}
+      <li className="text-xs text-ink-muted">
+        The test ended with this cycle open, so its P/L values what it held at the last close.
+      </li>
+    </ul>
+  );
+}
+
 /** Each instrument's Entry fill against its Exit fill, and its share of the P/L (N159). */
 function Legs({ c }: { c: CycleView }) {
   const total = (k: 'grossPnl' | 'costs' | 'netPnl') =>
@@ -1250,7 +1286,18 @@ function Legs({ c }: { c: CycleView }) {
             <Td>{l.symbol}</Td>
             <Td numeric>{l.quantity ?? '—'}</Td>
             <Td numeric>{l.entryPrice ? formatMoney(l.entryPrice) : '—'}</Td>
-            <Td numeric>{l.exitPrice ? formatMoney(l.exitPrice) : '—'}</Td>
+            <Td numeric>
+              {l.exitPrice ? (
+                formatMoney(l.exitPrice)
+              ) : l.end?.mark ? (
+                <>
+                  {formatMoney(l.end.mark)}
+                  <div className="text-xs text-ink-muted">open, last close</div>
+                </>
+              ) : (
+                '—'
+              )}
+            </Td>
             <Td numeric className={tone(l.grossPnl)}>
               {signed(l.grossPnl)}
             </Td>

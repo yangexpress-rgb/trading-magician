@@ -38,6 +38,7 @@ import {
   type InstrumentContribution,
   type MachineRunReport,
   type MachineTransitionRecord,
+  type EndBook,
   type PositionTimelineRow,
   type StateStay,
 } from './results';
@@ -632,6 +633,68 @@ export function simulateMachine({
     });
   }
 
+  // Each timeline row at its own date's close (N460), the price the equity
+  // curve values that date at; the row's own mark and figures stay as they are.
+  const idOfSymbol = new Map(ids.map((id) => [symbol(id), id] as const));
+  for (const row of positionRows) {
+    let net = new Decimal(0);
+    let gross = new Decimal(0);
+    for (const h of row.after.holdings) {
+      const id = idOfSymbol.get(h.symbol);
+      const bars = id ? (data.series.get(execKey(id)) ?? []) : [];
+      let bar: (typeof bars)[number] | undefined;
+      for (const b of bars) {
+        if (nyDate(b.start) > row.on) break;
+        bar = b;
+      }
+      if (!bar) {
+        h.dayMark = null;
+        h.dayValue = '0';
+        continue;
+      }
+      const on = nyDate(bar.start);
+      const value = new Decimal(h.qty).times(bar.close);
+      h.dayMark = str(bar.close);
+      if (on !== row.on) h.dayMarkOn = on;
+      h.dayValue = str(value, 2);
+      net = net.plus(value);
+      gross = gross.plus(value.abs());
+    }
+    row.after.dayEquity = str(new Decimal(row.after.cash).plus(net), 2);
+    row.after.dayExposure = str(gross, 2);
+  }
+
+  // The book at the end of the test (N460): each holding at its last close.
+  const lastPoint = equity[equity.length - 1];
+  const endHeld: PositionTimelineRow['after']['holdings'] = [];
+  for (const [id, q] of holdings) {
+    if (q.isZero()) continue;
+    const px = lastPrice.get(id);
+    endHeld.push({
+      label: `${symbol(id)} shares`,
+      symbol: symbol(id),
+      qty: q.toNumber(),
+      cost: str(avgCost.get(id) ?? new Decimal(0)),
+      mark: px ? str(px) : null,
+      value: px ? str(q.times(px), 2) : '0',
+    });
+  }
+  const endBook: EndBook | undefined =
+    lastPoint && endHeld.length > 0
+      ? {
+          on: nyDate(lastPoint.time),
+          time: lastPoint.time,
+          after: {
+            cash: lastPoint.cash,
+            reserved: '0',
+            free: lastPoint.cash,
+            holdings: endHeld,
+            equity: lastPoint.equity,
+            exposure: lastPoint.grossExposure,
+          },
+        }
+      : undefined;
+
   const report: MachineRunReport = {
     engineVersion: MACHINE_ENGINE_VERSION,
     replayedFrom: dates[0] ?? null,
@@ -667,6 +730,7 @@ export function simulateMachine({
     symbols: Object.fromEntries(ids.map((id) => [id, symbol(id)])),
     machine: report,
     timeline: positionRows,
+    ...(endBook ? { endBook } : {}),
   };
 }
 

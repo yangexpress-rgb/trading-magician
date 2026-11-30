@@ -132,6 +132,8 @@ import {
   type EquityPoint,
   type InstrumentContribution,
   type PositionTimelineRow,
+  type EndBook,
+  type EndValuation,
   type RunPlan,
   type SelectionLog,
   type SelectionRound,
@@ -670,10 +672,13 @@ export function simulate({
     reduce: 'reduced',
     close: 'closed',
   };
+  /** Instrument ids by the symbol timeline holdings carry, for the date-close marks (N460). */
+  const idOfSymbol = new Map<string, string>();
   function snapshot(fill: BacktestFill, delta: Decimal, cashEffect: Decimal) {
     const held: PositionTimelineRow['after']['holdings'] = [];
     for (const [id, q] of portfolio) {
       if (q.isZero()) continue;
+      idOfSymbol.set(symbol(id), id);
       const px = mark(id);
       held.push({
         label: isOption(id) ? symbol(id) : `${symbol(id)} shares`,
@@ -2680,6 +2685,7 @@ export function simulate({
   const cycleDetails: CycleDetail[] = cycles
     .filter((c) => c.firstFill !== undefined || c.pick)
     .map((c) => {
+      const stillOpen = c.state !== 'closed' && c.state !== 'aborted';
       const instrumentsPnl = [...c.positions].map(([id, p]) => {
         const value = money(p.quantity.times(mark(id) ?? ZERO), id);
         return {
@@ -2688,6 +2694,8 @@ export function simulate({
           grossPnl: p.grossCash.plus(value).toDecimalPlaces(2).toString(),
           costs: p.commission.plus(p.slippage).plus(p.borrow).toDecimalPlaces(2).toString(),
           netPnl: p.cash.plus(value).toDecimalPlaces(2).toString(),
+          // An open cycle's valuation at the end of the test (N460).
+          ...(stillOpen && !p.quantity.isZero() ? { end: endValuation(id, p.quantity) } : {}),
         };
       });
       const t = c.trail;
@@ -2712,6 +2720,96 @@ export function simulate({
           : {}),
       };
     });
+
+  // The book at the end of the test (N460): the final equity point's figures,
+  // every holding at the last close it was valued at.
+  const endBook = ((): EndBook | undefined => {
+    const last = equity[equity.length - 1];
+    const held: PositionTimelineRow['after']['holdings'] = [];
+    for (const [id, q] of portfolio) {
+      if (q.isZero()) continue;
+      const v = endValuation(id, q);
+      held.push({
+        label: isOption(id) ? symbol(id) : `${symbol(id)} shares`,
+        symbol: symbol(id),
+        qty: q.toNumber(),
+        cost: (avgCost.get(id) ?? ZERO).toDecimalPlaces(4).toString(),
+        mark: v.mark,
+        value: v.value,
+      });
+    }
+    if (!last || held.length === 0) return undefined;
+    return {
+      on: nyDate(last.time),
+      time: last.time,
+      after: {
+        cash: last.cash,
+        reserved: '0',
+        free: last.cash,
+        holdings: held,
+        equity: last.equity,
+        exposure: last.grossExposure,
+      },
+    };
+  })();
+
+  // Each timeline row at its own date's close (N460): the price the equity
+  // curve values that date at, so a report reads on one date basis. The row's
+  // `mark` (the close when the fill happened) and every figure stay as they are.
+  const datesOf = new Map<string, string[]>();
+  const dayClose = (id: string, on: string): { close: Decimal; on: string } | undefined => {
+    const key = execKey(id);
+    const bars = series.get(key) ?? [];
+    let dates = datesOf.get(key);
+    if (!dates) {
+      dates = bars.map((b) => nyDate(b.start));
+      datesOf.set(key, dates);
+    }
+    let lo = 0;
+    let hi = dates.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if ((dates[mid] as string) <= on) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    const bar = bars[found];
+    return bar ? { close: bar.close, on: dates[found] as string } : undefined;
+  };
+  for (const row of timeline) {
+    let net = ZERO;
+    let gross = ZERO;
+    const held: HeldContract[] = [];
+    for (const h of row.after.holdings) {
+      const id = idOfSymbol.get(h.symbol);
+      const c = id ? dayClose(id, row.on) : undefined;
+      if (!id || !c) {
+        h.dayMark = null;
+        h.dayValue = '0';
+        continue;
+      }
+      const q = new Decimal(h.qty);
+      const value = money(q.times(c.close), id);
+      h.dayMark = c.close.toDecimalPlaces(4).toString();
+      if (c.on !== row.on) h.dayMarkOn = c.on;
+      h.dayValue = value.toDecimalPlaces(2).toString();
+      net = net.plus(value);
+      const option = instruments.get(id)?.option;
+      if (option)
+        held.push({
+          ...option,
+          quantity: q,
+          mark: c.close,
+          multiplier: multiplierOf(id) ?? '100',
+        });
+      else gross = gross.plus(value.abs());
+    }
+    if (held.length > 0) gross = gross.plus(heldOptionsExposure(held));
+    row.after.dayEquity = new Decimal(row.after.cash).plus(net).toDecimalPlaces(2).toString();
+    row.after.dayExposure = gross.toDecimalPlaces(2).toString();
+  }
 
   const trades: BacktestTrade[] = cycles
     .filter((c) => c.firstFill !== undefined || c.state === 'aborted')
@@ -2947,7 +3045,19 @@ export function simulate({
     cycles: cycleDetails,
     plan: runPlan(),
     timeline,
+    ...(endBook ? { endBook } : {}),
   };
+
+  /** A holding at the last close the run valued it at (N460). */
+  function endValuation(id: string, quantity: Decimal): EndValuation {
+    const bar = view.latest(execKey(id));
+    return {
+      quantity: quantity.toString(),
+      mark: bar ? bar.close.toDecimalPlaces(4).toString() : null,
+      markTime: bar ? bar.end : null,
+      value: bar ? money(quantity.times(bar.close), id).toDecimalPlaces(2).toString() : '0',
+    };
+  }
 
   /** The strategy's three parts as the run read them (N220, ADR 0073). */
   function runPlan(): RunPlan {

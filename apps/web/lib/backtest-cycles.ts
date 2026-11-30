@@ -3,12 +3,16 @@ import type {
   BacktestOrder,
   ConditionBar,
   CycleDetail,
+  EndBook,
+  EndValuation,
   PhaseConditionReport,
+  PositionTimelineRow,
   SelectionRound,
   SelectionRow,
 } from '@tm/backtest';
 import type { BacktestRunDto, BacktestTradeDto } from '@tm/contracts';
 import { comparisonsOf } from '@/lib/backtest-explain';
+import { marketDay } from '@/lib/position-marks';
 import { tradeDirection, type TradeDirection } from '@/lib/backtest-text';
 
 /**
@@ -42,6 +46,8 @@ export interface LegRow {
   grossPnl: string | null;
   costs: string | null;
   netPnl: string | null;
+  /** Open at the end of the test (N460): what it held and the last close it was valued at. */
+  end: EndValuation | null;
 }
 
 export interface CycleView {
@@ -118,6 +124,36 @@ function pnlFromFills(fills: readonly BacktestFill[], long: boolean) {
   return { gross: net + commission + slippage, costs: commission + slippage, net };
 }
 
+/**
+ * An open holding's end-of-test valuation for runs from before it was stored
+ * (N460): the value is the net P/L less the cash its fills moved, the mark
+ * that over the quantity, at the final equity point's time. Borrow on shorts
+ * isn't in the fills, so a short's mark may be a little off.
+ */
+function derivedEnd(
+  netPnl: string,
+  quantity: number,
+  fills: readonly BacktestFill[],
+  endTime: string | null,
+): EndValuation | null {
+  if (quantity === 0) return null;
+  let cash = 0;
+  for (const f of fills) {
+    const value = Number(f.quantity) * Number(f.price);
+    cash += BUYS.has(f.side) ? -value : value;
+    cash -= Number(f.commission);
+  }
+  // The stored P/L is in cents, so the value is too.
+  const value = Math.round((Number(netPnl) - cash) * 100) / 100;
+  if (!Number.isFinite(value)) return null;
+  return {
+    quantity: String(quantity),
+    mark: fixed(value / quantity, 4),
+    markTime: endTime,
+    value: value.toFixed(2),
+  };
+}
+
 function legRows(
   cycle: number,
   status: CycleStatus,
@@ -125,6 +161,7 @@ function legRows(
   exitOrders: BacktestOrder[],
   fills: readonly BacktestFill[],
   detail: CycleDetail | null,
+  endTime: string | null,
 ): LegRow[] {
   const ids = [...new Set([...entryOrders, ...exitOrders].map((o) => o.instrumentId))];
   return ids.map((id) => {
@@ -147,6 +184,19 @@ function legRows(
       costs = fixed(p.costs);
       net = fixed(p.net);
     }
+    const held = (short ? -1 : 1) * (e.qty - x.qty);
+    const end =
+      status !== 'open'
+        ? null
+        : (recorded?.end ??
+          (recorded
+            ? derivedEnd(
+                recorded.netPnl,
+                held,
+                fills.filter((f) => f.cycle === cycle && f.instrumentId === id),
+                endTime,
+              )
+            : null));
     return {
       instrumentId: id,
       symbol,
@@ -160,6 +210,7 @@ function legRows(
       grossPnl: gross,
       costs,
       netPnl: net,
+      end,
     };
   });
 }
@@ -218,7 +269,15 @@ export function buildCycles(result: Result, trades: readonly BacktestTradeDto[])
       trade?.status === 'closed' && trade.entryTime && trade.exitTime
         ? Math.round((Date.parse(trade.exitTime) - Date.parse(trade.entryTime)) / DAY_MS)
         : null;
-    const legs = legRows(n, status, entryOrders, exitOrders, result.fills, detail);
+    const legs = legRows(
+      n,
+      status,
+      entryOrders,
+      exitOrders,
+      result.fills,
+      detail,
+      result.equity.at(-1)?.time ?? null,
+    );
     return {
       cycle: n,
       status,
@@ -246,6 +305,47 @@ export function buildCycles(result: Result, trades: readonly BacktestTradeDto[])
       net: trade && trade.status !== 'aborted' ? Number(trade.netPnl) : null,
     };
   });
+}
+
+/**
+ * The Positions table's last row (N460): the book when the test ended. Runs
+ * from before it was stored rebuild it from the last fill's row and the final
+ * equity point; a lone holding's mark is then the final position value over
+ * its quantity, and several holdings show no per-holding mark.
+ */
+export function endBookOf(
+  result: Pick<Result, 'endBook' | 'equity'>,
+  lastRow: PositionTimelineRow | undefined,
+): EndBook | null {
+  if (result.endBook) return result.endBook;
+  const last = result.equity.at(-1);
+  const held = lastRow?.after.holdings ?? [];
+  if (!last || held.length === 0) return null;
+  const lone = held.length === 1 ? held[0] : undefined;
+  return {
+    on: marketDay(last.time),
+    time: last.time,
+    after: {
+      cash: last.cash,
+      reserved: '0',
+      free: last.cash,
+      holdings: held.map((h) =>
+        lone
+          ? {
+              ...h,
+              // Contracts carry a multiplier, so only shares' mark is value over quantity.
+              mark:
+                h.qty !== 0 && h.label.endsWith(' shares')
+                  ? fixed(Number(last.netExposure) / h.qty, 4)
+                  : null,
+              value: last.netExposure,
+            }
+          : { ...h, mark: null, value: '' },
+      ),
+      equity: last.equity,
+      exposure: last.grossExposure,
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -356,6 +356,37 @@ export interface CycleInstrumentPnl {
   grossPnl: string;
   costs: string;
   netPnl: string;
+  /**
+   * A cycle still open when the test ended (N460): what it held and the last
+   * close it was valued at. Absent on closed cycles and on older runs.
+   */
+  end?: EndValuation;
+}
+
+/** One holding valued at the end of the test, at its last close (N460). */
+export interface EndValuation {
+  /** Signed: negative for a short. */
+  quantity: string;
+  /** The last close, per share or contract; null when the instrument had none. */
+  mark: string | null;
+  /** When that close's bar ended. */
+  markTime: string | null;
+  /** quantity × mark (× multiplier), as the final equity counts it. */
+  value: string;
+}
+
+/**
+ * The book when the test ended (N460): every holding valued at its last close,
+ * the final equity point's figures, dated the last test day. Shown as the
+ * Positions table's last row; not one of the timeline rows, which stay one
+ * per fill.
+ */
+export interface EndBook {
+  /** The last test day. */
+  on: string;
+  /** The final equity point's time. */
+  time: string;
+  after: ProcessTimelineRow['after'];
 }
 
 /** The trailing stop as it stood when a cycle ended or the test did (N166, ADR 0059). */
@@ -486,6 +517,8 @@ export interface BacktestResult {
   timeline?: PositionTimelineRow[];
   /** How many timeline rows the run stored (N452). Absent on older runs and process runs. */
   timelineRows?: number;
+  /** The book at the end of the test when it still held something (N460). Absent on older runs. */
+  endBook?: EndBook;
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;
 }
@@ -543,6 +576,16 @@ export interface ProcessTimelineHolding {
   mark: string | null;
   /** Signed market value at the mark. */
   value: string;
+  /**
+   * Rules and state-machine runs (N460): the close of the row's own date, the
+   * price the equity curve values that date at, and the value at it. The
+   * Positions table shows these; `mark` stays the close the engine had when
+   * the fill happened. Absent on older runs and process runs.
+   */
+  dayMark?: string | null;
+  /** The date of `dayMark` when the row's date had no close in the run's data. */
+  dayMarkOn?: string;
+  dayValue?: string;
 }
 
 /**
@@ -598,6 +641,10 @@ export interface ProcessTimelineRow {
     equity: string;
     /** Gross exposure, as the equity curve measures it. */
     exposure: string;
+    /** Cash + holdings at their `dayMark`s: the row's book on its date's close (N460). */
+    dayEquity?: string;
+    /** Gross exposure at the `dayMark`s (N460). */
+    dayExposure?: string;
   };
 }
 

@@ -83,3 +83,35 @@ change.cashEffect` holds on every row. A row shows it as "after borrow fees sinc
   per fill with its symbol and quantity, cash continuous with carry, free = cash − reserved and,
   on daily runs, each date's last row equal to its equity point in holdings and exposure. The
   corpus hashes ignore the timeline, so trades, equity and metrics are unchanged.
+
+## Amendment (N460, 2026-11-30): the end of the test
+
+A cycle still open when the test ended is valued at each holding's last close, but neither the
+cycle card nor the Positions table showed that close, so its P/L could only be backed out of the
+final equity. Now:
+
+- **Cycle detail.** The rules engine stores `end` (quantity, mark, the mark's bar end, value) on
+  each instrument of an open cycle's `CycleDetail`. The card says "Open: 36 SPY valued at
+  $728.86, the Nov 27, 1:00 PM close: $26,238.96 market value", the legs table's Exit column
+  shows the close, and the cycles list shows "Valued" under "In". Runs from before this rebuild
+  it from the instrument's stored net P/L less the cash its fills moved (a short's borrow is
+  not in the fills, so its mark may be slightly off).
+- **End-of-test row.** The rules and state-machine engines store `result.endBook` when the book
+  still holds something: the final equity point's cash, equity and exposure and each holding at
+  its last close, dated the last test day. It is not a timeline row (rows stay one per fill) and
+  the corpus hashes ignore it. The Positions table shows it last, once every fill's row is
+  loaded. Older runs rebuild it from the last row's holdings and the final equity point; a lone
+  holding's mark is the final net exposure over its quantity, several holdings show no
+  per-holding mark.
+- **Rows at their date's close.** The engines marked each fill row at the latest close they had
+  when the fill happened, which for a fill at the open is the previous session's close (S00041-ED:
+  the Nov 23 open fill showed Nov 20's $718.75). A back test report reads on one date basis, so the
+  Positions table now shows each row at its own date's close, the price the equity curve values
+  that date at: value = quantity × mark and equity = cash + value on every row, and a date's last
+  row equals its equity point. The engines store the date's close beside the original mark
+  (`dayMark`, `dayValue`, `after.dayEquity`, `after.dayExposure`; `dayMarkOn` when the date had
+  no close in the run's data, which the table shows as "<date> close"). Stored figures, the
+  original `mark` and every P/L are unchanged; the corpus hashes ignore the timeline. Older runs
+  are revalued in the browser (`markRows`) from the equity curve where the date's book held one
+  stock; otherwise the row keeps its fill-time mark, labelled "close when filled". Process runs
+  already mark at the date's close and are shown as before.
