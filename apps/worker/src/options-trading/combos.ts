@@ -30,6 +30,7 @@ import {
   type DefinitionCombo,
   type OptionOrderDetail,
   type OptionQuote,
+  type PhaseName,
   type PlannedOrder,
   type PositionIntent,
   type RiskCheckResult,
@@ -174,13 +175,15 @@ async function placeComboEntry(
   for (const o of problem ? [] : combo.legs) {
     const spec = o.option;
     if (!spec) return skipLeg(plan, leg.key);
-    const pick = await resolveSpec(
-      ctx,
-      spec,
-      { id: combo.underlyingId, symbol: underlying.symbol },
-      price,
-      expiry,
-    );
+    const pick =
+      input.resolvedLegs?.get(o.id) ??
+      (await resolveSpec(
+        ctx,
+        spec,
+        { id: combo.underlyingId, symbol: underlying.symbol },
+        price,
+        expiry,
+      ));
     if (!pick.ok) {
       problem = { code: 'option_contract', message: pick.message };
       break;
@@ -533,11 +536,142 @@ async function placeComboExit(
   return sendCombo(ctx, key, record, false);
 }
 
+/**
+ * A process's sold set closes as one order (SS2, O292): every leg of one
+ * unit's set at the net mid, each leg's intent with the reason, so its close
+ * reads as the set's exit, roll or expiry-day close. Nothing is recorded
+ * while a leg has no quote to price it on: the pass tries again. If the
+ * broker refuses it, or it is not filled after its one re-price, the process
+ * closes that set's legs one by one, short legs first.
+ */
+export async function closeProcessSet(
+  ctx: OptionPassContext,
+  input: {
+    cycle: ActiveCycle;
+    /** The unit's set: a block and the sale it opened at. */
+    key: { blockId: string; unit: number; attempt: number };
+    legs: readonly { instrumentId: string; quantity: Decimal }[];
+    closeReason: string;
+  },
+): Promise<string | undefined> {
+  const { work, now, tx } = ctx;
+  const c = input.cycle;
+  if (!ctx.submitCombo || !regularSessionOpenAt(now.getTime())) return undefined;
+  const key = idempotencyKey({
+    runtimeId: work.id,
+    cycleId: c.id,
+    phase: 'exit',
+    legId: `set-${input.key.blockId}-${input.key.unit}`,
+    attempt: input.key.attempt,
+  });
+  const state = optionsState(work);
+  if (state.combos?.[key]) return key;
+  const priced: PricedLeg[] = [];
+  let underlyingId: string | undefined;
+  for (const l of input.legs) {
+    const ref = work.instruments.get(l.instrumentId);
+    const option = ref?.option;
+    if (!ref || !option || l.quantity.isZero()) return undefined;
+    underlyingId = option.underlyingId;
+    const underlying = work.instruments.get(option.underlyingId)?.symbol ?? '';
+    const long = l.quantity.gt(0);
+    priced.push({
+      order: {} as PlannedOrder,
+      instrumentId: l.instrumentId,
+      symbol: ref.symbol,
+      right: option.right,
+      strike: option.strike,
+      sign: long ? -1 : 1,
+      units: l.quantity.abs().toNumber(),
+      detail: {
+        underlying,
+        contract: ref.symbol,
+        words: contractInWords({
+          underlying,
+          strike: option.strike,
+          right: option.right,
+          expiry: option.expiry,
+        }),
+      },
+    });
+  }
+  if (!underlyingId || priced.length < 2) return undefined;
+  // A close goes whatever the spread, on a current two-sided quote, as a safety close does.
+  if (await priceLegs(ctx, priced, false, true)) return undefined;
+  const sets = gcd(priced.map((p) => p.units));
+  const net = netOf(priced, sets);
+  const comboDetail = {
+    legs: priced.map((p) => `${sideWords(p.sign, false)} ${p.units} ${p.detail.words}`),
+    netLimit: net.toString(),
+    sets: String(sets),
+    path: 'combo' as const,
+  };
+  const legs: OptionComboRecord['legs'] = [];
+  for (const p of priced) {
+    const recorded = await recordOrderIntent(tx, work.userId, {
+      runtimeId: work.id,
+      strategyId: work.strategyId,
+      versionId: work.versionId,
+      cycleId: c.id,
+      phase: 'flatten' as PhaseName,
+      plannedOrderId: undefined,
+      attempt: input.key.attempt,
+      legLabel: `Close ${p.detail.words}`.slice(0, 120),
+      triggerEventId: undefined,
+      scheduledActionId: undefined,
+      eligibleAt: now.toISOString(),
+      accountId: work.accountId,
+      instrumentId: p.instrumentId,
+      side: p.sign > 0 ? 'buy_to_cover' : 'sell',
+      direction: p.sign > 0 ? 'buy' : 'sell',
+      quantity: String(p.units),
+      orderType: 'limit',
+      limitPrice: p.limit && p.limit.gt(0) ? p.limit.toString() : undefined,
+      stopPrice: undefined,
+      timeInForce: 'day',
+      extendedHours: false,
+      referencePrice: (p.limit ?? ZERO).toString(),
+      risk: { ok: true, checks: [] },
+      idempotencyKey: comboLegClientOrderId(key, p.symbol),
+      source: 'system',
+      closeReason: input.closeReason,
+      optionDetail: {
+        ...p.detail,
+        ...(p.quote ? { quote: quoteDetail(p.quote) } : {}),
+        combo: comboDetail,
+      },
+    });
+    if (recorded.created && recorded.state === 'ready')
+      legs.push({
+        intentId: recorded.intentId,
+        instrumentId: p.instrumentId,
+        symbol: p.symbol,
+        sign: p.sign,
+        ratio: p.units / sets,
+      });
+  }
+  if (legs.length !== priced.length) return undefined;
+  const record: OptionComboRecord = {
+    cycleId: c.id,
+    underlyingId,
+    phase: 'exit',
+    legs,
+    sets: String(sets),
+    netLimit: net.toString(),
+    timeInForce: 'day',
+    process: true,
+  };
+  state.combos = { ...state.combos, [key]: record };
+  await sendCombo(ctx, key, record, false);
+  return key;
+}
+
 /** One quote per leg, gated (§8.2); each leg's limit at its mid. A problem refuses them all. */
 async function priceLegs(
   ctx: OptionPassContext,
   legs: PricedLeg[],
   opening: boolean,
+  anySpread = false,
 ): Promise<{ code: string; message: string } | undefined> {
   const settings = optionsSettings();
   for (const p of legs) {
@@ -546,7 +680,7 @@ async function priceLegs(
       quote,
       now: ctx.now,
       marketOpen: true,
-      maxSpreadPct: settings.maxSpreadPct,
+      maxSpreadPct: anySpread ? 100_000 : settings.maxSpreadPct,
       contract: p.detail.words,
     });
     const limit = quote ? midLimit(quote) : undefined;
@@ -605,7 +739,8 @@ export async function manageCombos(ctx: OptionPassContext): Promise<void> {
       // Ended. A close that filled nothing goes leg by leg, short legs first.
       const filledAny = rec.legs.some((l) => (legState.get(l.intentId)?.filled ?? ZERO).gt(0));
       const went = rec.sentAt !== undefined || rec.refusedAt !== undefined;
-      if (rec.phase === 'exit' && went && !filledAny) {
+      // A process's set falls back on its own, to that unit's legs only (SS2).
+      if (rec.phase === 'exit' && went && !filledAny && !rec.process) {
         await startLegByLeg(
           ctx,
           cycle,

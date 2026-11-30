@@ -1,0 +1,1118 @@
+import { AlpacaRequestBudget } from '@tm/alpaca';
+import { FAKE_ALPACA_DATA_URL, FAKE_ALPACA_TRADING_URL, FakeAlpaca } from '@tm/alpaca/testing';
+import {
+  claimRuntimes,
+  closePositions,
+  createCredential,
+  createFeed,
+  createPlatform,
+  createStrategy,
+  and,
+  eq,
+  generateCredentialKeyPair,
+  inArray,
+  listPlatforms,
+  listWheelSales,
+  provisionWorkspace,
+  registerInstrument,
+  schema,
+  startStrategy,
+  stopStrategy,
+  updateStrategy,
+  validateStoredStrategy,
+  withTenant,
+  type Transaction,
+} from '@tm/db';
+import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
+import {
+  addBlockLeg,
+  addDays,
+  newWheelDefinition,
+  removeProcessBlock,
+  WHEEL_CALL_LEG_ID,
+  WHEEL_PUT_LEG_ID,
+  nyDate,
+  type OptionLeg,
+  type StrategyDefinition,
+} from '@tm/domain';
+import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
+import Decimal from 'decimal.js';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { alpacaBrokerProvider, alpacaProvider } from '../src/alpaca';
+import { runBrokerChecks } from '../src/broker-checks';
+import type { BrokerRegistry } from '../src/brokers';
+import { createOptionsLifecycle } from '../src/options-trading/lifecycle';
+import { demoProvider, type ProviderRegistry } from '../src/providers';
+import { runRuntimePass, type RuntimeWorkerOptions } from '../src/runtime';
+import { valueAccount } from '../src/valuations';
+
+/**
+ * Sold sets on paper (SS2; sold-set design v0.1, ADR 0129 as amended; N433
+ * to N436), SF1 to SF7 and SF9 to SF11 through the worker against the fake
+ * Alpaca, with OPTIONS_TRADING_ENABLED on for this file only (SF8 is the
+ * domain suite's `process-sold-sets.test.ts`; SF12 is every other process
+ * suite, unchanged). A sold set opens and closes as one multi-leg order, closes
+ * before expiry, and a leg assigned early breaks it: the rest closes short
+ * legs first and the delivered shares are settled before Assigned fires.
+ * Its own database and fake, so its runs' contracts and shares meet no other suite's.
+ */
+
+let t: TestDatabase;
+let userId: string;
+let ztsta: string;
+let accountId: string;
+const keys = generateCredentialKeyPair();
+const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
+/** Tuesday 2026-10-06, 10:31 New York time. */
+let clock = Date.parse('2026-10-06T14:31:00Z');
+const now = () => new Date(clock);
+const fake = new FakeAlpaca({ now, optionsLevel: 3 });
+const fakeUrls = {
+  fetch: fake.fetch,
+  // The options share of the key's budget runs on the test's clock, not the wall's.
+  budget: new AlpacaRequestBudget({ now: () => clock }),
+  fake: { tradingUrl: FAKE_ALPACA_TRADING_URL, dataUrl: FAKE_ALPACA_DATA_URL },
+};
+const providers: ProviderRegistry = { alpaca: alpacaProvider(fakeUrls) };
+const brokers: BrokerRegistry = { alpaca: alpacaBrokerProvider(fakeUrls) };
+const demo = createDemoLiveFeed({ now });
+
+const as = <T>(fn: (tx: Transaction) => Promise<T>) => withTenant(t.app.db, { userId }, fn);
+
+const runtimeOptions = (): RuntimeWorkerOptions => ({
+  db: t.worker.db,
+  workerId: 'worker-sold-sets',
+  history: (at) => createDemoHistoryProvider({ now: at }),
+  quotes: (at) => createDemoLiveFeed({ now: at }),
+  providers: {
+    ...providers,
+    demo: demoProvider(
+      (at) => createDemoLiveFeed({ now: at }),
+      (at) => createDemoHistoryProvider({ now: at }),
+    ),
+  },
+  brokers,
+  privateKey: keys.privateKey,
+  now,
+  logger: quiet,
+  optionsLifecycle: createOptionsLifecycle({ logger: quiet }),
+});
+
+async function pass() {
+  const claimed = await claimRuntimes(t.worker.db, 'worker-sold-sets', {
+    leaseSeconds: 30,
+    limit: 10,
+  });
+  for (const c of claimed) await runRuntimePass(runtimeOptions(), c.runtimeId, c.userId);
+}
+
+/** ZTSTA's price now, from the same demo path the fake trades on. */
+async function ztstaPrice(): Promise<Decimal> {
+  const q = await demo.latestQuote({ instrumentId: 'x', symbol: 'DEMO-A' });
+  return q!.last;
+}
+
+/** OCC symbol for a ZTSTA contract. */
+const occ = (expiry: string, right: 'C' | 'P', strike: number) =>
+  `ZTSTA${expiry.slice(2, 4)}${expiry.slice(5, 7)}${expiry.slice(8, 10)}${right}${String(
+    Math.round(strike * 1000),
+  ).padStart(8, '0')}`;
+
+const intents = (strategyId: string) =>
+  as((tx) =>
+    tx
+      .select({
+        id: schema.orderIntents.id,
+        phase: schema.orderIntents.phase,
+        orderType: schema.orderIntents.orderType,
+        limitPrice: schema.orderIntents.limitPrice,
+        quantity: schema.orderIntents.quantity,
+        instrumentId: schema.orderIntents.instrumentId,
+        optionDetail: schema.orderIntents.optionDetail,
+        closeReason: schema.orderIntents.closeReason,
+        state: schema.brokerOrders.state,
+        filled: schema.brokerOrders.filledQuantity,
+        averagePrice: schema.brokerOrders.averagePrice,
+        risk: schema.orderIntents.risk,
+      })
+      .from(schema.orderIntents)
+      .innerJoin(schema.brokerOrders, eq(schema.brokerOrders.intentId, schema.orderIntents.id))
+      .where(eq(schema.orderIntents.strategyId, strategyId))
+      .orderBy(schema.orderIntents.createdAt),
+  );
+
+/** Strikes around the money on one expiry, each quoted 0.10 wide around `value(strike)`. */
+function listAndQuote(
+  expiry: string,
+  atm: number,
+  value: (right: 'call' | 'put', strike: number) => number,
+  extra: { fillAtMid?: boolean } = {},
+) {
+  const symbols: string[] = [];
+  for (let k = -12; k <= 12; k++)
+    for (const r of ['C', 'P'] as const) symbols.push(occ(expiry, r, atm + k));
+  fake.addOptionContracts(symbols.map((symbol) => ({ symbol })));
+  quoteAll(expiry, atm, value, extra);
+}
+
+function quoteAll(
+  expiry: string,
+  atm: number,
+  value: (right: 'call' | 'put', strike: number) => number,
+  extra: { fillAtMid?: boolean } = {},
+) {
+  for (let k = -12; k <= 12; k++)
+    for (const r of ['call', 'put'] as const) {
+      const v = value(r, atm + k);
+      fake.setOptionQuote(occ(expiry, r === 'call' ? 'C' : 'P', atm + k), {
+        bid: (v - 0.05).toFixed(2),
+        ask: (v + 0.05).toFixed(2),
+        ...extra,
+      });
+    }
+}
+
+/** A plain smile: intrinsic value plus time value that fades away from the money. */
+const fair =
+  (atm: number, scale = 1) =>
+  (right: 'call' | 'put', strike: number) => {
+    const intrinsic = Math.max(right === 'call' ? atm - strike : strike - atm, 0);
+    return intrinsic + Math.max(0.6, 3 - 0.2 * Math.abs(strike - atm)) * scale;
+  };
+
+async function stop(id: string) {
+  await as(async (tx) => {
+    const [row] = await tx
+      .select({ rowVersion: schema.strategies.rowVersion })
+      .from(schema.strategies)
+      .where(eq(schema.strategies.id, id));
+    await stopStrategy(tx, userId, id, { rowVersion: row!.rowVersion });
+  });
+}
+
+async function start(name: string, def: StrategyDefinition, startingCapital = '100000') {
+  return as(async (tx) => {
+    let s = await createStrategy(tx, userId, { name, definition: def });
+    s = await updateStrategy(tx, userId, s.id, {
+      rowVersion: s.rowVersion,
+      status: 'under_testing',
+    });
+    const { validation } = await validateStoredStrategy(tx, s.id);
+    expect(validation.errors).toEqual([]);
+    await startStrategy(tx, userId, s.id, {
+      rowVersion: s.rowVersion,
+      confirmed: true,
+      acknowledgedWarnings: validation.warnings.map((w) => w.code),
+      startingCapital,
+    });
+    return s;
+  });
+}
+
+beforeAll(async () => {
+  process.env.OPTIONS_TRADING_ENABLED = 'true';
+  t = await createTestDatabase();
+  const [row] = await t.auth.db
+    .insert(schema.users)
+    .values({ name: 'Sold sets', email: 'options-sold-sets@example.test' })
+    .returning({ id: schema.users.id });
+  userId = row!.id;
+  await provisionWorkspace(t.app.db, { userId, displayName: 'Sold sets' });
+  ztsta = await withTenant(t.worker.db, { userId }, (tx) =>
+    registerInstrument(tx, {
+      assetClass: 'stock',
+      symbol: 'ZTSTA',
+      venue: 'NASDAQ',
+      displayName: 'Test Alpha Inc. Common Stock',
+      provider: 'alpaca',
+      providerId: 'b0b6dd9d-8b9b-48a9-ba46-b9d54906e415',
+    }),
+  );
+  const credential = await as((tx) =>
+    createCredential(tx, {
+      userId,
+      provider: 'alpaca',
+      label: 'Alpaca paper',
+      fields: fake.credentials,
+      publicKey: keys.publicKey,
+    }),
+  );
+  const platform = await as((tx) =>
+    createPlatform(tx, { userId, name: 'Alpaca', provider: 'alpaca', credentialId: credential.id }),
+  );
+  await runBrokerChecks({
+    db: t.worker.db,
+    brokers,
+    privateKey: keys.privateKey,
+    logger: quiet,
+    now: () => new Date(),
+  });
+  accountId = (await as(listPlatforms)).find((p) => p.id === platform.id)!.accounts[0]!.id;
+  await as((tx) =>
+    createFeed(tx, {
+      userId,
+      name: 'Alpaca prices',
+      provider: 'alpaca',
+      credentialId: credential.id,
+      assetClasses: ['stock', 'etf'],
+    }),
+  );
+  // The valuation reads the account and keeps the options level Alpaca reports.
+  await valueAccount(
+    { db: t.worker.db, providers, brokers, privateKey: keys.privateKey, logger: quiet, now },
+    accountId,
+    userId,
+  );
+}, 60_000);
+
+afterAll(async () => {
+  delete process.env.OPTIONS_TRADING_ENABLED;
+  await t?.drop();
+});
+
+const strikeOf = (contract: string) => new Decimal(contract.slice(-8)).div(1000);
+const contractOf = (r: { optionDetail: unknown }) =>
+  (r.optionDetail as { contract?: string } | null)?.contract ?? '';
+const entries = async (id: string) => (await intents(id)).filter((r) => r.phase === 'entry');
+
+/** A Wheel on ZTSTA, U = 1, with test-sized specs (the domain suite plays the brief's own). */
+function wheelOn(price: Decimal, put: Partial<OptionLeg>, call: Partial<OptionLeg> = {}) {
+  // G7's limits with room for the demo price to drift over the weeks a test plays.
+  const def = newWheelDefinition({ underlyingId: ztsta, accountId, price: price.times(1.2) });
+  def.entry.orders = def.entry.orders.map((o) =>
+    o.option
+      ? {
+          ...o,
+          option: {
+            ...o.option,
+            ...(o.option.right === 'put' ? put : call),
+            right: o.option.right,
+          },
+        }
+      : o,
+  );
+  return def;
+}
+
+const capitalFor = (price: Decimal, lots = 1.3) => price.times(100).times(lots).toFixed(0);
+
+async function runOf(strategyId: string) {
+  const [rt] = await as((tx) =>
+    tx
+      .select({ id: schema.strategyRuntimes.id, state: schema.strategyRuntimes.state })
+      .from(schema.strategyRuntimes)
+      .where(eq(schema.strategyRuntimes.strategyId, strategyId)),
+  );
+  return rt!;
+}
+
+// Lifecycle tests play many worker passes over several simulated days; under CI
+// load (db, worker and web suites at once) they take 2 to 5 s, so the 5 s default
+// is no budget for them (CI run 46298984112). Their assertions are unchanged.
+const LIFECYCLE = { timeout: 30_000 };
+
+type Block = NonNullable<StrategyDefinition['process']>['blocks'][number];
+
+/** The preset with each block changed by `edit`, by block id. */
+function processOf(
+  def: StrategyDefinition,
+  edit: Partial<Record<string, (b: Block) => Block>>,
+): StrategyDefinition {
+  return {
+    ...def,
+    process: {
+      ...def.process!,
+      blocks: def.process!.blocks.map((b) => edit[b.id]?.(b) ?? b),
+    },
+  };
+}
+
+const transitions = (runtimeId: string) =>
+  as((tx) =>
+    tx
+      .select({
+        kind: schema.strategyTransitions.kind,
+        from: schema.strategyTransitions.fromStateId,
+        to: schema.strategyTransitions.toStateId,
+        outcome: schema.strategyTransitions.outcome,
+        rowId: schema.strategyTransitions.rowId,
+        why: schema.strategyTransitions.why,
+      })
+      .from(schema.strategyTransitions)
+      .where(eq(schema.strategyTransitions.runtimeId, runtimeId))
+      .orderBy(schema.strategyTransitions.seq),
+  );
+
+const runStatus = async (runtimeId: string) =>
+  (
+    await as((tx) =>
+      tx
+        .select({ status: schema.strategyRuntimes.status })
+        .from(schema.strategyRuntimes)
+        .where(eq(schema.strategyRuntimes.id, runtimeId)),
+    )
+  )[0]?.status;
+
+interface ProcessStateView {
+  process?: {
+    tracks: { unit: number; blockId: string; ended?: boolean; open?: unknown }[];
+    endedReason?: string;
+  };
+  wheel?: { last?: { calls: number; puts: number; buys?: number; why: string[] } };
+}
+const stateOf = async (strategyId: string) => (await runOf(strategyId)).state as ProcessStateView;
+
+/** Places the day's orders and fills them. New York is on standard time from 2026-11-01: 15:31Z is 10:31 there. */
+async function sellAndFill() {
+  await pass();
+  await fake.tick();
+  clock += 5_000;
+  await pass();
+}
+
+interface AmendmentState extends ProcessStateView {
+  process?: ProcessStateView['process'] & {
+    tracks: { unit: number; blockId: string; ended?: boolean; open?: unknown; lots?: number }[];
+  };
+}
+const amended = async (strategyId: string) => (await stateOf(strategyId)) as AmendmentState;
+
+/** The run's own ZTSTA shares, from its fills (as its book counts them). */
+const sharesOf = async (runtimeId: string) =>
+  (
+    await as((tx) =>
+      tx
+        .select({ quantity: schema.fills.quantity, direction: schema.orderIntents.direction })
+        .from(schema.fills)
+        .innerJoin(schema.orderIntents, eq(schema.orderIntents.id, schema.fills.intentId))
+        .where(
+          and(
+            eq(schema.orderIntents.runtimeId, runtimeId),
+            eq(schema.orderIntents.instrumentId, ztsta),
+          ),
+        ),
+    )
+  ).reduce(
+    (a, r) => (r.direction === 'buy' ? a.plus(r.quantity) : a.minus(r.quantity)),
+    new Decimal(0),
+  );
+
+/** Stops the run and closes what it holds, so nothing stays on the account for the next test. */
+async function stopAndClose(strategyId: string, runtimeId: string) {
+  if ((await runStatus(runtimeId)) !== 'stopped') await stop(strategyId);
+  // A run left holding nothing has nothing to close.
+  await as((tx) => closePositions(tx, userId, { runtimeId })).catch(() => undefined);
+  for (let i = 0; i < 4; i++) {
+    clock += 5_000;
+    await pass();
+    await fake.tick();
+  }
+}
+
+const LONG_PUT = 'ss-long-put';
+const SHORT_CALL = 'ss-short-call';
+const LONG_CALL = 'ss-long-call';
+
+/** A strike rule `dollars` out of the money (negative: in the money) at `price`. */
+const away = (price: Decimal, dollars: number) =>
+  dollars === 0
+    ? ({ type: 'atm' } as const)
+    : ({ type: 'moneynessPct', pct: (dollars / price.toNumber()) * 100 } as const);
+
+/** One leg's strike rule set. */
+function legRule(def: StrategyDefinition, legId: string, rule: OptionLeg['strikeRule']) {
+  return {
+    ...def,
+    entry: {
+      ...def.entry,
+      orders: def.entry.orders.map((o) =>
+        o.id === legId && o.option ? { ...o, option: { ...o.option, strikeRule: rule } } : o,
+      ),
+    },
+  };
+}
+
+interface SetShape {
+  /** Dollars out of the money for the sold put and the bought put. */
+  shortPut: number;
+  longPut: number;
+  /** An iron condor's call side, dollars out of the money. */
+  calls?: { short: number; long: number } | undefined;
+  dte: number;
+  units?: number | undefined;
+  on: Block['on'];
+  hold?: boolean | undefined;
+  exits?: Block['exits'] | undefined;
+}
+
+/** Block 1 a put credit spread (or an iron condor), the Wheel's call block kept only when `keepCall`. */
+function soldSet(price: Decimal, shape: SetShape, keepCall = false): StrategyDefinition {
+  const wheel = wheelOn(
+    price.times(shape.units ?? 1),
+    {
+      strikeRule: away(price, shape.shortPut),
+      expiryRule: { targetDte: shape.dte, minDte: 1 },
+    },
+    { strikeRule: { type: 'moneynessPct', pct: 8 }, expiryRule: { targetDte: 10, minDte: 1 } },
+  );
+  let def = keepCall ? wheel : removeProcessBlock(wheel, WHEEL_CALL_LEG_ID);
+  def = legRule(
+    addBlockLeg(def, WHEEL_PUT_LEG_ID, 'put', () => LONG_PUT, 'buy'),
+    LONG_PUT,
+    away(price, shape.longPut),
+  );
+  if (shape.calls) {
+    def = addBlockLeg(def, WHEEL_PUT_LEG_ID, 'call', () => SHORT_CALL, 'sell');
+    def = legRule(def, SHORT_CALL, away(price, shape.calls.short));
+    def = addBlockLeg(def, WHEEL_PUT_LEG_ID, 'call', () => LONG_CALL, 'buy');
+    def = legRule(def, LONG_CALL, away(price, shape.calls.long));
+    // The Wheel's own Sell call block may sit beside it: each leg keeps its own name.
+    def.entry.orders = def.entry.orders.map((o) =>
+      o.id === SHORT_CALL ? { ...o, legLabel: 'Sell set call' } : o,
+    );
+  }
+  if (shape.units) def.process = { ...def.process!, units: shape.units };
+  return processOf(def, {
+    [WHEEL_PUT_LEG_ID]: (b) => ({
+      ...b,
+      on: shape.on,
+      ...(shape.hold ? { assignedShares: 'hold' as const } : {}),
+      ...(shape.exits ? { exits: shape.exits } : {}),
+    }),
+  });
+}
+
+/** A credit spread's legs by strike: the sold put is the higher one, the sold call the lower. */
+const putsOf = (rows: { optionDetail: unknown }[]) => {
+  const puts = rows.map(contractOf).filter((c) => c.slice(-9, -8) === 'P');
+  return puts.sort((a, b) => strikeOf(b).cmp(strikeOf(a))) as [string, string];
+};
+const callsOf = (rows: { optionDetail: unknown }[]) => {
+  const calls = rows.map(contractOf).filter((c) => c.slice(-9, -8) === 'C');
+  return calls.sort((a, b) => strikeOf(a).cmp(strikeOf(b))) as [string, string];
+};
+
+const comboPath = (r: { optionDetail: unknown }) =>
+  (r.optionDetail as { combo?: { path?: string } } | null)?.combo?.path;
+/** The app's own closes, at a limit; an assignment's records are at market. */
+const flattens = async (id: string) =>
+  (await intents(id)).filter((r) => r.phase === 'flatten' && r.orderType === 'limit');
+const salesOf = async (runtimeId: string) =>
+  (await as((tx) => listWheelSales(tx, [runtimeId]))).get(runtimeId)!;
+const putValue = (atm: number, timeValue: number) => (right: 'call' | 'put', strike: number) =>
+  Math.max(right === 'call' ? atm - strike : strike - atm, 0) + timeValue;
+
+/** A test that fails leaves nothing running for the next: every run still going is stopped. */
+afterEach(async () => {
+  const live = await as((tx) =>
+    tx
+      .select({ id: schema.strategyRuntimes.id, strategyId: schema.strategyRuntimes.strategyId })
+      .from(schema.strategyRuntimes)
+      .where(inArray(schema.strategyRuntimes.status, ['running', 'paused'])),
+  );
+  for (const r of live) await stopAndClose(r.strategyId, r.id);
+});
+
+describe('sold sets on paper (SS2)', LIFECYCLE, () => {
+  it('SF1: a put credit spread opens as one order and closes the session before expiry with its short near the money: Expired, the credit kept', async () => {
+    clock = Date.parse('2026-11-02T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 3);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 0,
+      longPut: 3,
+      dte: 3,
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'repeat' } },
+    });
+    const s = await start('Put spread ZTSTA', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const opened = await entries(s.id);
+    expect(opened.map((r) => [contractOf(r).slice(-9, -8), r.state, comboPath(r)])).toEqual([
+      ['P', 'filled', 'combo'],
+      ['P', 'filled', 'combo'],
+    ]);
+    const [shortPut, longPut] = putsOf(opened);
+    expect(strikeOf(shortPut).minus(strikeOf(longPut)).toNumber()).toBe(3);
+    expect((await stateOf(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, blockId: WHEEL_PUT_LEG_ID, open: { attempt: 1, slot: 0 } },
+    ]);
+
+    // The session before expiry, from 15:00: the short put is near the money, so the set closes today.
+    clock = Date.parse(`${addDays(expiry, -1)}T20:05:00Z`);
+    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: true });
+    await pass();
+    const closes = await flattens(s.id);
+    expect(closes.map((r) => [contractOf(r), comboPath(r)]).sort()).toEqual(
+      [
+        [longPut, 'combo'],
+        [shortPut, 'combo'],
+      ].sort(),
+    );
+    expect(closes[0]?.closeReason).toMatch(
+      /^Closed before expiry: the set's short put at [\d.]+ is within 2% of the price the session before it expires/,
+    );
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'expired'],
+    ]);
+    expect(await runStatus(run.id)).toBe('stopped');
+    const sold = await salesOf(run.id);
+    expect(sold.sales.map((x) => [x.side, x.blockId]).sort()).toEqual([
+      ['long', WHEEL_PUT_LEG_ID],
+      ['short', WHEEL_PUT_LEG_ID],
+    ]);
+    // The credit, less closing both legs near nothing: what the set made.
+    const total = new Decimal(sold.attribution.total);
+    expect(total.gt(0)).toBe(true);
+    expect(total.toFixed(2)).toBe(
+      new Decimal(sold.attribution.putPremium)
+        .minus(sold.attribution.buyBacks)
+        .plus(sold.attribution.longLegs)
+        .toFixed(2),
+    );
+  });
+
+  it('SF2: an iron condor reaches its 50% target on the credit captured: closed as one order, Closed early', async () => {
+    clock = Date.parse('2026-11-09T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 9);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      calls: { short: 2, long: 5 },
+      dte: 9,
+      exits: [{ kind: 'optionTarget', id: 'sf2-target', pct: '50' }],
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Condor ZTSTA', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const opened = await entries(s.id);
+    expect(opened.map((r) => [r.state, comboPath(r)])).toEqual(
+      Array.from({ length: 4 }, () => ['filled', 'combo']),
+    );
+    // Time value halves: the four legs together have kept less than half the credit. Nothing yet.
+    quoteAll(expiry, atm, (r, k) => fair(atm)(r, k) * 0.9, { fillAtMid: true });
+    clock += 60_000;
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    // Most of the time value gone: the credit captured is past 50%; every leg closes as one order.
+    quoteAll(expiry, atm, putValue(atm, 0.1), { fillAtMid: true });
+    clock += 60_000;
+    await pass();
+    const closes = await flattens(s.id);
+    expect(closes).toHaveLength(4);
+    expect(closes.every((r) => comboPath(r) === 'combo')).toBe(true);
+    expect(closes[0]?.closeReason).toBe(
+      "Closed early: Block 1 (Sell put + Buy put + Sell call + Buy call)'s profit target of 50% was reached on the set, so the app closes every leg of the set and the block's Closed early transition follows.",
+    );
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'closed_early'],
+    ]);
+    expect(new Decimal((await salesOf(run.id)).attribution.total).gt(0)).toBe(true);
+  });
+
+  it('SF3: a short put assigned mid-set, Sell the shares: the set breaks, the long put and the 100 shares are sold, then Assigned', async () => {
+    clock = Date.parse('2026-11-16T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    // Wednesday 2026-11-25, before Thanksgiving.
+    const expiry = addDays(nyDate(now()), 9);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 0,
+      longPut: 3,
+      dte: 9,
+      on: {
+        expired: { kind: 'repeat' },
+        assigned: { kind: 'end' },
+        closedEarly: { kind: 'repeat' },
+      },
+    });
+    const s = await start('Put spread ZTSTA assigned', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    const credit = (await salesOf(run.id)).sales.reduce(
+      (a, x) => a.plus(x.premium),
+      new Decimal(0),
+    );
+    expect(credit.gt(0)).toBe(true);
+
+    // Pass 1, before the open: assigned early; 100 shares arrive and the set is broken.
+    clock = Date.parse('2026-11-17T12:00:00Z');
+    await fake.assignOption(shortPut, 'ZTSTA');
+    await pass();
+    expect((await sharesOf(run.id)).toString()).toBe('100');
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, blockId: WHEEL_PUT_LEG_ID, lots: 0, open: { broken: { shares: 100, lots: 0 } } },
+    ]);
+    expect(await transitions(run.id)).toEqual([]);
+
+    // Pass 2, in the session: the 100 shares at market and the long put, as the record still waits (F7 holds only the decision).
+    clock = Date.parse('2026-11-17T14:35:00Z');
+    quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    const shareSale = (await entries(s.id)).at(-1)!;
+    expect(shareSale).toMatchObject({ orderType: 'market', quantity: '100', instrumentId: ztsta });
+    const longClose = (await flattens(s.id)).filter((r) => contractOf(r) === longPut);
+    expect(longClose).toHaveLength(1);
+    expect(longClose[0]?.closeReason).toMatch(/^Closed: a leg of the set was assigned/);
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    const moves = await transitions(run.id);
+    expect(moves.map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'assigned'],
+    ]);
+    expect((moves[0]!.why as { words: string }[])[0]?.words).toBe(
+      'A leg is assigned at Block 1 (Sell put + Buy put), so the run ends the process there.',
+    );
+    expect(await runStatus(run.id)).toBe('stopped');
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, ended: true, lots: 0 },
+    ]);
+    expect((await sharesOf(run.id)).toString()).toBe('0');
+    expect((await stateOf(s.id)).process?.endedReason).toBe(
+      'The process ended at Block 1, holding nothing',
+    );
+    // The defined loss: no worse than the width less the credit, and some slippage.
+    const sold = await salesOf(run.id);
+    expect(sold.assetTrades.map((x) => [x.side, x.blockId, x.shares])).toEqual([
+      ['sell', WHEEL_PUT_LEG_ID, '100'],
+    ]);
+    const shareLeg = new Decimal(sold.assetTrades[0]!.price)
+      .minus(strikeOf(shortPut))
+      .times(100)
+      .minus(sold.assetTrades[0]!.fee);
+    expect(sold.attribution.assetTrades).toBe(shareLeg.toFixed(2));
+    const total = new Decimal(sold.attribution.total);
+    expect(total.toFixed(2)).toBe(
+      new Decimal(sold.attribution.putPremium)
+        .plus(sold.attribution.longLegs)
+        .plus(sold.attribution.assetTrades)
+        .minus(sold.attribution.buyBacks)
+        .toFixed(2),
+    );
+    expect(total.gte(credit.minus(300).minus(10))).toBe(true);
+    // Told: the run ends, its reason the process's.
+    const told = await as((tx) =>
+      tx
+        .select({ kind: schema.notifications.kind, body: schema.notifications.body })
+        .from(schema.notifications)
+        .where(eq(schema.notifications.userId, userId)),
+    );
+    expect(
+      told.find(
+        (n) => n.kind === 'strategy_stopped' && n.body.includes('Block 1, holding nothing'),
+      ),
+    ).toBeDefined();
+  });
+
+  it('SF4: Hold the shares: the lot is kept, the long put sold, and Block 2 sells a call covered by it at the strike or above', async () => {
+    clock = Date.parse('2026-11-30T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 10);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const shape: SetShape = {
+      shortPut: 0,
+      longPut: 3,
+      dte: 10,
+      hold: true,
+      on: {
+        expired: { kind: 'repeat' },
+        assigned: { kind: 'block', blockId: WHEEL_CALL_LEG_ID },
+        closedEarly: { kind: 'repeat' },
+      },
+    };
+    // The cash check reserves the strike, not the width, when the shares are held.
+    const short = await start(
+      'Held spread short cash',
+      soldSet(price, shape, true),
+      String(atm * 90),
+    );
+    const shortRun = await runOf(short.id);
+    await pass();
+    expect(await entries(short.id)).toHaveLength(0);
+    const line = (await stateOf(short.id)).wheel?.last?.why.find((w) =>
+      w.includes("set's reserve"),
+    );
+    expect(line).toMatch(
+      new RegExp(
+        `covers 0 at the set's reserve of \\$${(atm * 100).toLocaleString('en-US')}\\.00 each$`,
+      ),
+    );
+    await stopAndClose(short.id, shortRun.id);
+
+    clock = Date.parse('2026-11-30T15:45:00Z');
+    const s = await start('Held spread ZTSTA', soldSet(price, shape, true), capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    clock = Date.parse('2026-12-01T12:00:00Z');
+    await fake.assignOption(shortPut, 'ZTSTA');
+    await pass();
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, blockId: WHEEL_PUT_LEG_ID, open: { broken: { shares: 0, lots: 1 } } },
+    ]);
+    // In the session: only the long put goes; the shares stay.
+    clock = Date.parse('2026-12-01T14:35:00Z');
+    quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    expect((await flattens(s.id)).map(contractOf)).toEqual([longPut]);
+    expect((await entries(s.id)).filter((r) => r.instrumentId === ztsta)).toHaveLength(0);
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, WHEEL_CALL_LEG_ID, 'assigned'],
+    ]);
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, blockId: WHEEL_CALL_LEG_ID, lots: 1 },
+    ]);
+    expect((await sharesOf(run.id)).toString()).toBe('100');
+    // Wednesday, the record in: a call on the lot, its strike at or above the put's (the cost floor).
+    clock = Date.parse('2026-12-02T15:31:00Z');
+    const a2 = Math.round((await ztstaPrice()).toNumber());
+    const callExpiry = addDays(nyDate(now()), 10);
+    listAndQuote(callExpiry, a2, fair(a2), { fillAtMid: true });
+    listAndQuote(callExpiry, Math.ceil(strikeOf(shortPut).toNumber()), fair(a2), {
+      fillAtMid: true,
+    });
+    await sellAndFill();
+    const call = (await entries(s.id)).at(-1)!;
+    expect(contractOf(call)).toMatch(/C\d{8}$/);
+    expect(call).toMatchObject({ quantity: '1', state: 'filled' });
+    expect(strikeOf(contractOf(call)).gte(strikeOf(shortPut))).toBe(true);
+    await stopAndClose(s.id, run.id);
+  });
+
+  it('SF5: an iron condor’s short call assigned early: the 100 short shares are bought back and the rest closes short legs first, Assigned', async () => {
+    clock = Date.parse('2026-12-07T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 10);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      calls: { short: 2, long: 5 },
+      dte: 10,
+      // The block's choice is for a put's shares: a call's are bought back whatever it says.
+      hold: true,
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Condor ZTSTA call assigned', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const legs = (await entries(s.id)).map(contractOf);
+    const [shortCall] = callsOf(await entries(s.id));
+    const [shortPut] = putsOf(await entries(s.id));
+    clock = Date.parse('2026-12-08T12:00:00Z');
+    await fake.assignOption(shortCall, 'ZTSTA');
+    await pass();
+    expect((await sharesOf(run.id)).toString()).toBe('-100');
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, open: { broken: { shares: -100, lots: 0 } } },
+    ]);
+    // In the session: the shares bought back, and the short put first.
+    clock = Date.parse('2026-12-08T14:35:00Z');
+    quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    expect((await entries(s.id)).at(-1)).toMatchObject({
+      orderType: 'market',
+      quantity: '100',
+      instrumentId: ztsta,
+    });
+    expect((await flattens(s.id)).map(contractOf)).toEqual([shortPut]);
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    // Then the two long legs.
+    const later = (await flattens(s.id)).slice(1).map(contractOf).sort();
+    expect(later).toEqual(legs.filter((c) => c !== shortCall && c !== shortPut).sort());
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'assigned'],
+    ]);
+    expect((await sharesOf(run.id)).toString()).toBe('0');
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, ended: true, lots: 0 },
+    ]);
+    const sold = await salesOf(run.id);
+    // The buy-back's share leg: the strike the call took the shares at, less what buying them back cost.
+    expect(sold.attribution.assetTrades).toBe(
+      strikeOf(shortCall)
+        .minus(sold.assetTrades[0]!.price)
+        .times(100)
+        .minus(sold.assetTrades[0]!.fee)
+        .toFixed(2),
+    );
+  });
+
+  it('SF6, SF11: U = 2, one of two short puts assigned: only unit 1’s condor breaks; its Sell call is covered by its lot despite unit 2’s set’s short call; unit 2 expires whole', async () => {
+    clock = Date.parse('2026-12-14T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    // Thursday 2026-12-17.
+    const expiry = addDays(nyDate(now()), 3);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(
+      price,
+      {
+        shortPut: 2,
+        longPut: 5,
+        calls: { short: 2, long: 5 },
+        dte: 3,
+        units: 2,
+        hold: true,
+        on: {
+          expired: { kind: 'end' },
+          assigned: { kind: 'block', blockId: WHEEL_CALL_LEG_ID },
+          closedEarly: { kind: 'end' },
+        },
+      },
+      true,
+    );
+    const s = await start('Condor ZTSTA two', def, capitalFor(price, 2.3));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const opened = await entries(s.id);
+    expect(opened.map((r) => [r.quantity, r.state])).toEqual(
+      Array.from({ length: 4 }, () => ['2', 'filled']),
+    );
+    const [shortPut] = putsOf(opened);
+    const [shortCall] = callsOf(opened);
+    clock = Date.parse('2026-12-15T12:00:00Z');
+    await fake.assignOption(shortPut, 'ZTSTA', { contracts: 1 });
+    await pass();
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, open: { slot: 0, broken: { shares: 0, lots: 1 } } },
+      { unit: 2, open: { slot: 1 } },
+    ]);
+    expect((await amended(s.id)).process?.tracks[1]?.open).not.toHaveProperty('broken');
+    // Unit 1's short call first, then its two long legs, one contract each.
+    clock = Date.parse('2026-12-15T14:35:00Z');
+    quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    expect((await flattens(s.id)).map((r) => [contractOf(r), r.quantity])).toEqual([
+      [shortCall, '1'],
+    ]);
+    for (let i = 0; i < 2; i++) {
+      await fake.tick();
+      clock += 5_000;
+      await pass();
+    }
+    expect((await flattens(s.id)).map((r) => r.quantity)).toEqual(['1', '1', '1']);
+    expect((await transitions(run.id)).map((r) => [r.rowId, r.from, r.to, r.outcome])).toEqual([
+      ['unit-1', WHEEL_PUT_LEG_ID, WHEEL_CALL_LEG_ID, 'assigned'],
+    ]);
+    // Wednesday, the record in: unit 1 sells its covered call. Unit 2's set's short call doesn't count against the lot (SF11).
+    clock = Date.parse('2026-12-16T15:31:00Z');
+    const a2 = Math.round((await ztstaPrice()).toNumber());
+    const callExpiry = '2026-12-28';
+    listAndQuote(callExpiry, a2, fair(a2), { fillAtMid: true });
+    listAndQuote(callExpiry, Math.ceil(strikeOf(shortPut).toNumber()), fair(a2), {
+      fillAtMid: true,
+    });
+    await sellAndFill();
+    const call = (await entries(s.id)).at(-1)!;
+    expect(contractOf(call)).toMatch(/C\d{8}$/);
+    expect(contractOf(call).slice(0, -9)).not.toBe(shortCall.slice(0, -9));
+    expect(call).toMatchObject({ quantity: '1', state: 'filled' });
+    // Expiry day from 15:00: unit 2's whole set closes as one order: Expired.
+    clock = Date.parse(`${expiry}T20:05:00Z`);
+    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: true });
+    await pass();
+    const last = (await flattens(s.id)).slice(3);
+    expect(last.map((r) => [r.quantity, comboPath(r)])).toEqual(
+      Array.from({ length: 4 }, () => ['1', 'combo']),
+    );
+    expect(last[0]?.closeReason).toMatch(/^Closed before expiry: the option expires today/);
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.rowId, r.from, r.to, r.outcome])).toEqual([
+      ['unit-1', WHEEL_PUT_LEG_ID, WHEEL_CALL_LEG_ID, 'assigned'],
+      ['unit-2', WHEEL_PUT_LEG_ID, 'end', 'expired'],
+    ]);
+    await stopAndClose(s.id, run.id);
+  });
+
+  it('SF7: a whole credit spread rolls on its days while its short is out of the money (no outcome); one with its short in the money holds', async () => {
+    const on: Block['on'] = {
+      expired: { kind: 'end' },
+      assigned: { kind: 'end' },
+      closedEarly: { kind: 'end' },
+    };
+    const roll = [{ kind: 'optionRoll' as const, id: 'sf7-roll', days: 3 }];
+    clock = Date.parse('2027-01-04T15:31:00Z');
+    let price = await ztstaPrice();
+    let atm = Math.round(price.toNumber());
+    const first = addDays(nyDate(now()), 4);
+    listAndQuote(first, atm, fair(atm), { fillAtMid: true });
+    const out = await start(
+      'Spread rolls',
+      soldSet(price, { shortPut: 3, longPut: 6, dte: 4, on, exits: roll }),
+      capitalFor(price),
+    );
+    const outRun = await runOf(out.id);
+    await sellAndFill();
+    expect((await entries(out.id)).map((r) => r.state)).toEqual(['filled', 'filled']);
+    // Tuesday: 3 days left, the short out of the money: the set rolls whole, as one order.
+    clock = Date.parse('2027-01-05T15:31:00Z');
+    const later = addDays(nyDate(now()), 4);
+    listAndQuote(later, atm, fair(atm), { fillAtMid: true });
+    quoteAll(first, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    const rolled = await flattens(out.id);
+    expect(rolled.map(comboPath)).toEqual(['combo', 'combo']);
+    expect(rolled[0]?.closeReason).toMatch(/^Rolled: /);
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    // Opened again on the later expiry, with no move.
+    const again = (await entries(out.id)).slice(2);
+    expect(again.map((r) => [r.state, contractOf(r).slice(0, -9)])).toEqual([
+      ['filled', occ(later, 'P', 1).slice(0, -9)],
+      ['filled', occ(later, 'P', 1).slice(0, -9)],
+    ]);
+    expect(await transitions(outRun.id)).toEqual([]);
+    await stopAndClose(out.id, outRun.id);
+
+    // The short in the money at its roll days: held, for its expiry close instead.
+    clock = Date.parse('2027-01-11T15:31:00Z');
+    price = await ztstaPrice();
+    atm = Math.round(price.toNumber());
+    const next = addDays(nyDate(now()), 4);
+    listAndQuote(next, atm, fair(atm), { fillAtMid: true });
+    const inside = await start(
+      'Spread holds',
+      soldSet(price, { shortPut: -3, longPut: 3, dte: 4, on, exits: roll }),
+      capitalFor(price),
+    );
+    const insideRun = await runOf(inside.id);
+    await sellAndFill();
+    expect((await entries(inside.id)).map((r) => r.state)).toEqual(['filled', 'filled']);
+    clock = Date.parse('2027-01-12T15:31:00Z');
+    quoteAll(next, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    expect(await flattens(inside.id)).toHaveLength(0);
+    expect(await transitions(insideRun.id)).toEqual([]);
+    await stopAndClose(inside.id, insideRun.id);
+  });
+
+  it('SF9: G3: each set reserves its width; a unit the cash can’t cover waits, and an open set’s reserve stays netted', async () => {
+    clock = Date.parse('2027-01-25T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 10);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      dte: 10,
+      units: 2,
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    // Room for one $300 width, not two.
+    const s = await start('Spread cash', def, '450');
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const opened = await entries(s.id);
+    expect(opened.map((r) => [r.quantity, r.state])).toEqual([
+      ['1', 'filled'],
+      ['1', 'filled'],
+    ]);
+    const why = (await stateOf(s.id)).wheel?.last?.why ?? [];
+    expect(why).toContainEqual(
+      expect.stringMatching(
+        /^Block 1 \(Sell put \+ Buy put\): sold 1 set of 2: cash available of \$450\.00 covers 1 at the set's reserve of \$300\.00 each$/,
+      ),
+    );
+    // Tuesday: the open set still holds its $300; the credit taken doesn't cover a second.
+    clock = Date.parse('2027-01-26T15:31:00Z');
+    quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    expect(await entries(s.id)).toHaveLength(2);
+    expect((await stateOf(s.id)).wheel?.last?.why).toContainEqual(
+      expect.stringMatching(
+        /: no set was sold: cash available of \$\d{3}\.\d{2} covers 0 at the set's reserve of \$300\.00 each$/,
+      ),
+    );
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, open: { attempt: 1 } },
+      { unit: 2 },
+    ]);
+    await stopAndClose(s.id, run.id);
+  });
+
+  it('SF10: a missed expiry close leaves the short in the money: it is assigned at expiry, the long expires, and the shares are sold: Assigned', async () => {
+    clock = Date.parse('2027-02-08T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    // Wednesday 2027-02-10.
+    const expiry = addDays(nyDate(now()), 2);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    // The long well out of the money, so it is still out of it at expiry whatever the price does.
+    listAndQuote(expiry, atm - 12, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: -3,
+      longPut: 20,
+      dte: 2,
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Spread missed close', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    // No current quote from here on: the closes are never placed.
+    for (let k = -12; k <= 12; k++)
+      for (const r of ['C', 'P'] as const)
+        fake.setOptionQuote(occ(expiry, r, atm + k), {
+          bid: '1.00',
+          ask: '1.10',
+          at: '2027-02-08T15:31:00.000Z',
+        });
+    clock = Date.parse(`${addDays(expiry, -1)}T20:10:00Z`);
+    await pass();
+    clock = Date.parse(`${expiry}T20:35:00Z`);
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    // After expiry: the in-the-money short is assigned, the out-of-the-money long is gone.
+    clock = Date.parse(`${addDays(expiry, 1)}T12:00:00Z`);
+    await fake.assignOption(shortPut, 'ZTSTA');
+    await fake.expireOption(longPut);
+    await pass();
+    expect((await sharesOf(run.id)).toString()).toBe('100');
+    expect((await amended(s.id)).process?.tracks).toMatchObject([
+      { unit: 1, open: { broken: { shares: 100 } } },
+    ]);
+    clock = Date.parse(`${addDays(expiry, 1)}T14:35:00Z`);
+    await pass();
+    expect((await entries(s.id)).at(-1)).toMatchObject({ orderType: 'market', quantity: '100' });
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'assigned'],
+    ]);
+    expect((await sharesOf(run.id)).toString()).toBe('0');
+  });
+});

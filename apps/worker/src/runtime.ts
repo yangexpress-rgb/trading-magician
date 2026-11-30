@@ -499,6 +499,11 @@ export async function runRuntimePass(
     await sendCancels(broker, work, health);
     await submitReady(tx, { work, broker, quotes, now, logger, health, accounts });
     const sync = await syncUpdates(tx, broker, work, health, now, options.accountSync);
+    // The fills just read are the book the assignment check compares with the
+    // broker's: a short bought back and shares traded in the same pass are no
+    // assignment (SS2: a broken sold set closes its legs and settles its shares at once).
+    if (sync.changed && optionQuotes)
+      work = withMembers((await loadRuntimeWork(tx, runtimeId, workerId)) ?? work);
     // Options the broker removed after expiry are settled before reconciliation
     // looks, so a worthless expiry is no mismatch (§8.3, ADR 0123).
     if (optionQuotes && (await settleExpiredOptions(tx, { work, broker, now, logger })) > 0)

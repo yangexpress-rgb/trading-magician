@@ -112,6 +112,8 @@ export interface OptionLegInput {
    * this sale, so the leg sells the strike the planner sized on.
    */
   resolved?: Awaited<ReturnType<typeof resolveSpec>> | undefined;
+  /** A process's sold set (SS2): each leg's contract, by leg id, as the planner sized it. */
+  resolvedLegs?: ReadonlyMap<string, Awaited<ReturnType<typeof resolveSpec>>> | undefined;
 }
 
 const skip = (plan: CyclePlan, leg: PlannedLeg): undefined => {

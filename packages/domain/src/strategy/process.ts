@@ -856,16 +856,6 @@ function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAd
       [...at, 'legs'],
       b.block.id,
     );
-  // SS1's Start guard (Yong 2026-11-29): a sold set saves now and starts once
-  // its runtime lands (SS2).
-  if (isSoldSet(b))
-    add(
-      'error',
-      'process_sold_set_start',
-      `Block ${b.index + 1} sells a leg of its set: sold sets can be saved now and can start once their runtime is built`,
-      [...at, 'legs'],
-      b.block.id,
-    );
   const rules = new Set(
     b.legs.map((l) => `${l.option?.expiryRule.targetDte}|${l.option?.expiryRule.minDte}`),
   );

@@ -20,7 +20,16 @@ import {
 } from '@tm/db';
 import {
   assetSide,
+  closeAt,
+  comboBuyingPower,
   isSoldSet,
+  legSign,
+  nextTradingDay,
+  SAFETY_CLOSE_LABELS,
+  shortNearTheMoney,
+  unsettledShares,
+  type ComboLeg,
+  type PlannedOrder,
   blockAction,
   blockLegIds,
   blockOfLeg,
@@ -70,6 +79,7 @@ import {
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
 import type { EquityLimits } from './equity-limits';
+import { closeProcessSet, placeComboLeg } from './options-trading/combos';
 import {
   optionsState,
   placeOptionFlatten,
@@ -136,8 +146,17 @@ export interface ProcessPassInput {
   pendingGross: Decimal;
 }
 
-/** What the book holds of the Wheel's underlying and its contracts. */
-export function wheelBook(work: RuntimeWork, underlyingId: string) {
+/**
+ * What the book holds of the Wheel's underlying and its contracts. The short
+ * legs of sold sets (SS2, N435) are covered by their own long legs and
+ * reserved as their set's width, so `inSets` leaves them out of the calls
+ * and puts the lots, the cover rule and the put cash count.
+ */
+export function wheelBook(
+  work: RuntimeWork,
+  underlyingId: string,
+  inSets: ReadonlyMap<string, number> = new Map(),
+) {
   const shares = work.book.positions.get(underlyingId) ?? ZERO;
   const shareCost = work.book.costs?.get(underlyingId) ?? ZERO;
   let shortCalls = 0;
@@ -149,12 +168,14 @@ export function wheelBook(work: RuntimeWork, underlyingId: string) {
     if (q.isZero() || ref?.option?.underlyingId !== underlyingId) continue;
     contracts.push({ id, quantity: q });
     if (q.gte(0)) continue;
-    if (ref.option.right === 'call') shortCalls += q.abs().toNumber();
+    const alone = Decimal.max(ZERO, q.abs().minus(inSets.get(id) ?? 0));
+    if (alone.isZero()) continue;
+    if (ref.option.right === 'call') shortCalls += alone.toNumber();
     else {
-      shortPuts += q.abs().toNumber();
+      shortPuts += alone.toNumber();
       pledged.push({
         strike: ref.option.strike,
-        contracts: q.abs(),
+        contracts: alone,
         multiplier: ref.multiplier ?? '100',
       });
     }
@@ -249,6 +270,92 @@ function blockOfContract(
   }
   return undefined;
 }
+
+/** Open short contracts held by sold sets, by contract (SS2, N435). */
+function soldSetShorts(
+  records: readonly WheelSaleRecord[],
+  blocks: readonly BlockWithLeg[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of records) {
+    const b = blocks.find((x) => x.block.id === r.blockId);
+    if (!b || !isSoldSet(b) || r.side !== 'short' || Number(r.open) <= 0) continue;
+    out.set(r.instrumentId, (out.get(r.instrumentId) ?? 0) + Number(r.open));
+  }
+  return out;
+}
+
+/** Whether a contract is a sold set's (SS2): its exits, rolls and expiry close are the set's. */
+const inSoldSet = (
+  records: readonly WheelSaleRecord[],
+  blocks: readonly BlockWithLeg[],
+  instrumentId: string,
+) => {
+  const own = blockOfContract(records, blocks, instrumentId);
+  return !!own && isSoldSet(own.b);
+};
+
+interface SetLegView {
+  leg: PlannedOrder;
+  rec: WheelSaleRecord | undefined;
+  /** The unit's place in this leg is still open. */
+  held: boolean;
+  /** +1 bought, −1 sold. */
+  sign: 1 | -1;
+}
+
+/** One unit's legs of its set: each leg's sale and whether the unit's place in it is open. */
+function setLegsOf(
+  b: BlockWithLeg,
+  t: ProcessTrack,
+  records: readonly WheelSaleRecord[],
+): SetLegView[] {
+  const open = t.open;
+  if (!open) return [];
+  return b.legs.map((leg) => {
+    const place = open.legs?.[leg.id] ?? { attempt: open.attempt, slot: open.slot };
+    const rec = records.find((r) => r.legId === leg.id && r.attempt === place.attempt);
+    const held = !!rec && Number(rec.contracts) > place.slot && !closeAt(rec, place.slot);
+    return { leg, rec, held, sign: legSign(leg) };
+  });
+}
+
+/**
+ * The buying power a sold set holds per set (SS2, N435), as Alpaca reserves
+ * it: the full width plus any debit, ignoring the credit (O241). A block that
+ * holds assigned shares reserves each short put's strike instead, the cash its
+ * shares would take. Undefined when the legs, as picked, have no limit to
+ * their loss.
+ */
+function setReserve(
+  b: BlockWithLeg,
+  legs: readonly {
+    right: 'call' | 'put';
+    strike: Decimal.Value;
+    sign: 1 | -1;
+    price: Decimal.Value;
+  }[],
+): Decimal | undefined {
+  const combo: ComboLeg[] = legs.map((l) => ({
+    right: l.right,
+    strike: l.strike,
+    quantity: l.sign,
+  }));
+  const debit = legs.reduce((sum, l) => sum.plus(new Decimal(l.price).times(l.sign)), ZERO);
+  const width = comboBuyingPower(combo, debit, 100);
+  if (!width || b.block.assignedShares !== 'hold') return width;
+  const strikes = legs
+    .filter((l) => l.right === 'put' && l.sign < 0)
+    .reduce((sum, l) => sum.plus(new Decimal(l.strike).times(100)), ZERO);
+  return Decimal.max(width, strikes);
+}
+
+/** "Closed: a leg of the set was assigned …" (SS2, N434). */
+const BROKEN_REASON =
+  'Closed: a leg of the set was assigned, so the app closes the rest of the set, short legs first, and settles the shares the assignment moved.';
+
+const dayEarlyReason = (words: string) =>
+  `${SAFETY_CLOSE_LABELS.closed_before_expiry}: the set's short ${words} is within 2% of the price the session before it expires, so the app closes the set today rather than risk an assignment at expiry.`;
 
 const OUTCOME_ROW = {
   expired: 'expired',
@@ -354,6 +461,8 @@ async function blockExits(
     const ref = work.instruments.get(id);
     if (!ref?.option || quantity.isZero()) continue;
     if (work.working.some((o) => o.intent.instrumentId === id)) continue;
+    // A sold set closes whole, at expiry too (SS2, O293): `soldSetPass`.
+    if (inSoldSet(records, blocks, id)) continue;
     const stage = expiryStage(ref.option.expiry, now);
     // Bought contracts take the standard expiry-day close (O1); sold ones are held (C1).
     if (quantity.gt(0) && (stage === 'close' || stage === 'touch')) {
@@ -412,7 +521,7 @@ async function setExits(
   const closed = new Set<string>();
   for (const t of tracks) {
     const b = blocks.find((x) => x.block.id === t.blockId);
-    if (!b || !isLegSet(b) || !t.open || t.open.topUp?.length) continue;
+    if (!b || !isLegSet(b) || isSoldSet(b) || !t.open || t.open.topUp?.length) continue;
     const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
     if (!exits?.length) continue;
     const open = t.open;
@@ -476,6 +585,8 @@ async function placeShareOrder(
     attempt: number;
     activeOrders: number;
     gross: Decimal;
+    /** A broken sold set's shares (SS2): settled whatever the side, so a buy-back is a close. */
+    closing?: boolean | undefined;
   },
 ): Promise<boolean> {
   const { work, now, tx } = input;
@@ -483,7 +594,7 @@ async function placeShareOrder(
   const quote = await input.quoteFor(order.leg.instrumentId);
   if (!quote) return false;
   const quantity = new Decimal(order.shares);
-  const closing = order.side === 'sell';
+  const closing = order.closing ?? order.side === 'sell';
   const risk = checkPreTradeRisk({
     risk: def.risk,
     closing,
@@ -550,6 +661,154 @@ async function placeShareOrder(
   });
 }
 
+/**
+ * Sold sets, every pass in the regular session (SS2; N433 to N435):
+ *
+ * - a broken set (a leg assigned) sells the put's delivered shares, or buys
+ *   back a call's, at market, and closes the rest of its legs one by one,
+ *   short legs first (O295);
+ * - a set whose one-order close was refused or not filled closes the same
+ *   way, leg by leg, short legs first;
+ * - a whole set closes as one multi-leg order (O292) on expiry day from
+ *   15:00, the session before expiry from 15:00 while a short leg is within
+ *   2% of the price (O293), or on its block's exits, its profit target read
+ *   on the credit captured (O296).
+ *
+ * Returns whether anything was placed, so the day's decision waits for it.
+ */
+async function soldSetPass(
+  input: ProcessPassInput,
+  octx: OptionPassContext,
+  c: ActiveCycle,
+  records: readonly WheelSaleRecord[],
+  tracks: readonly ProcessTrack[],
+  sales: { n: number },
+): Promise<boolean> {
+  const { work, now } = input;
+  const def = work.definition;
+  const blocks = processBlocks(def);
+  const today = nyDate(now);
+  const combos = optionsState(work).combos ?? {};
+  const busy = (id: string) => work.working.some((o) => o.intent.instrumentId === id);
+  let acted = false;
+  /** Short legs first: no long leg is sold while one of the set's shorts is open. */
+  const closeLegs = async (held: readonly SetLegView[], reason: string) => {
+    const shorts = held.filter((l) => l.sign < 0);
+    for (const l of shorts.length > 0 ? shorts : held) {
+      if (!l.rec || busy(l.rec.instrumentId)) continue;
+      const placed = await placeOptionFlatten(octx, {
+        cycle: c,
+        instrumentId: l.rec.instrumentId,
+        quantity: new Decimal(l.sign),
+        closeReason: reason,
+        path: 'legs_short_first',
+      });
+      if (placed) acted = true;
+    }
+  };
+  for (const t of tracks) {
+    const b = blocks.find((x) => x.block.id === t.blockId);
+    const open = t.open;
+    if (!b || !isSoldSet(b) || !open || t.ended) continue;
+    const legs = setLegsOf(b, t, records);
+    const held = legs.filter((l) => l.held);
+    if (open.broken) {
+      // The shares first: a put's sold (or kept, on Hold), a call's bought back.
+      const left = unsettledShares(open);
+      const placedShares = (open.broken.settle?.attempt ?? 0) > 0;
+      if (left !== 0 && !placedShares && b.leg && !busy(b.leg.instrumentId)) {
+        sales.n += 1;
+        await placeShareOrder(input, octx, c, {
+          leg: b.leg,
+          side: left > 0 ? 'sell' : 'buy',
+          shares: Math.abs(left),
+          attempt: sales.n,
+          activeOrders: work.working.length,
+          gross: input.limits.gross,
+          closing: true,
+        });
+        t.open = {
+          ...open,
+          broken: {
+            ...open.broken,
+            settle: { attempt: sales.n, done: open.broken.settle?.done ?? 0 },
+          },
+        };
+        acted = true;
+      }
+      await closeLegs(held, BROKEN_REASON);
+      continue;
+    }
+    if (legs.some((l) => !l.rec) || held.some((l) => l.rec && busy(l.rec.instrumentId))) continue;
+    if (open.closing) {
+      // The one-order close is working, or it failed: its legs go one by one.
+      if (combos[open.closing.key] || held.length === 0) continue;
+      await closeLegs(held, open.closing.reason);
+      continue;
+    }
+    if (held.length !== legs.length) continue;
+    const first = held[0]?.rec;
+    if (!first) continue;
+    let reason: string | undefined;
+    const stage = expiryStage(first.expiry, now);
+    if (stage === 'close' || stage === 'touch')
+      reason = safetyCloseReason({ kind: 'closed_before_expiry' });
+    else if (stage === 'none' && nextTradingDay(today) === first.expiry) {
+      const late = expiryStage(today, now);
+      const u =
+        late === 'close' || late === 'touch'
+          ? await input.quoteFor(b.leg?.instrumentId ?? '')
+          : undefined;
+      const near = held.find(
+        (l) => l.sign < 0 && l.rec && u && shortNearTheMoney(l.rec.strike, u.last),
+      );
+      const ref = near?.rec ? work.instruments.get(near.rec.instrumentId) : undefined;
+      if (near && ref?.option)
+        reason = dayEarlyReason(`${ref.option.right} at ${ref.option.strike}`);
+    }
+    const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
+    if (!reason && stage === 'none' && exits?.length) {
+      const priced: { openPrice: string; priceNow: Decimal.Value | undefined; sign: 1 | -1 }[] = [];
+      for (const l of held) {
+        const ref = l.rec ? work.instruments.get(l.rec.instrumentId) : undefined;
+        const quote =
+          ref && exits.some((e) => e.kind === 'optionTarget')
+            ? await octx.quotes.optionQuote(ref.symbol)
+            : undefined;
+        priced.push({
+          openPrice: l.rec?.openPrice ?? '0',
+          priceNow: quote ? quoteMid(quote) : undefined,
+          sign: l.sign,
+        });
+      }
+      const set = setPosition(priced);
+      const hit = blockExitDue({
+        exits,
+        side: set.side,
+        openPrice: set.openPrice,
+        priceNow: set.priceNow,
+        expiry: first.expiry,
+        today,
+      });
+      if (hit) reason = blockExitReason(hit, blockName(def, b.block.id), true);
+    }
+    if (!reason) continue;
+    const key = await closeProcessSet(octx, {
+      cycle: c,
+      key: { blockId: b.block.id, unit: t.unit, attempt: open.attempt },
+      legs: held.flatMap((l) =>
+        l.rec ? [{ instrumentId: l.rec.instrumentId, quantity: new Decimal(l.sign) }] : [],
+      ),
+      closeReason: reason,
+    });
+    if (key) {
+      t.open = { ...open, closing: { key, reason } };
+      acted = true;
+    }
+  }
+  return acted;
+}
+
 export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const { work, now, state, octx, tx } = input;
   const def = work.definition;
@@ -558,12 +817,6 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const firstLeg = blocks[0]?.leg;
   if (!proc || !firstLeg || !octx) return;
   if (state.process?.endedReason) return;
-  // SS1 (N431): a sold set saves but doesn't start until its runtime (SS2);
-  // validation refuses Start, and a run that somehow has one opens nothing.
-  if (blocks.some((b) => isSoldSet(b))) {
-    input.logger.warn({ runtimeId: work.id }, 'process has a sold set: not run until SS2');
-    return;
-  }
   const c = await wheelCycle(input);
   if (!c) return;
   // The sales and their attribution follow the fills, every pass (N407, N408).
@@ -576,12 +829,13 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     strategyLabel: work.strategyName,
     blockOf: (legId) => blockOfLeg(def, legId),
   });
-  const hasAssets = blocks.some(isAssetBlock);
-  // An Asset block's fills are the run's Entry share fills (N428).
+  // An Asset block's fills are the run's Entry share fills (N428), and so are a
+  // broken sold set's share orders (SS2).
+  const hasAssets = blocks.some((b) => isAssetBlock(b) || isSoldSet(b));
   const assets = hasAssets ? await processAssetTrades(tx, work.id) : { trades: [], pl: '0.00' };
   const underlyingId = firstLeg.instrumentId;
   const underlying = work.instruments.get(underlyingId);
-  const book = wheelBook(work, underlyingId);
+  const book = wheelBook(work, underlyingId, soldSetShorts(records, blocks));
 
   // The underlying's price late on expiry day says whether a short left to
   // expire was out of the money, so it settles at 0 (§8.3, N405).
@@ -633,10 +887,18 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   }
 
   const t = now.getTime();
+  const counter = { n: state.wheel?.sales ?? 0 };
+  let setsActed = false;
   if (!input.halted && regularSessionOpenAt(t)) {
     await blockExits(input, octx, c, records, book.contracts);
     await setExits(input, octx, c, records, tracks);
+    setsActed = await soldSetPass(input, octx, c, records, tracks, counter);
+    if (counter.n !== (state.wheel?.sales ?? 0)) state.wheel = { ...state.wheel, sales: counter.n };
   }
+  // Shares a broken sold set still settles are not the units' lots (SS2).
+  const unsettled = tracks.reduce((n, tr) => n + unsettledShares(tr.open), 0);
+  const freeShares = book.shares.minus(unsettled);
+  const freeLots = Math.max(0, freeShares.div(100).floor().toNumber());
 
   const wstate = { ...state.wheel };
   const day = wheelDecisionDue(def.entry.schedule, t, wstate.decidedOn);
@@ -647,6 +909,8 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   if (!input.limits.complete) return;
   if (work.working.length > 0) return;
   if (awaitingConfirmation(work)) return;
+  // A sold set's close or its shares were placed this pass: the decision waits for them.
+  if (setsActed) return;
 
   // 1. Rolls (N405, C3): only when the contract's block sets one; a sold one
   //    only out of the money. The roll keeps the unit in its block.
@@ -656,6 +920,8 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   for (const { id, quantity } of book.contracts) {
     const ref = work.instruments.get(id);
     if (!ref?.option || quantity.isZero()) continue;
+    // A sold set rolls whole, below.
+    if (inSoldSet(records, blocks, id)) continue;
     const days = blockRollDays(blockOfContract(records, blocks, id)?.b.block);
     if (days === undefined) continue;
     const due = quantity.lt(0)
@@ -670,6 +936,41 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       closeReason: safetyCloseReason({ kind: 'rolled', days }),
     });
     rolling = true;
+  }
+  // D3 (SS2): a whole sold set rolls as one order on its block's roll days,
+  // only while every short leg is out of the money; a broken one never rolls.
+  for (const tr of tracks) {
+    const b = blocks.find((x) => x.block.id === tr.blockId);
+    const open = tr.open;
+    if (!b || !isSoldSet(b) || !open || open.broken || open.closing) continue;
+    const days = blockRollDays(b.block);
+    const legs = setLegsOf(b, tr, records);
+    if (days === undefined || legs.length === 0 || legs.some((l) => !l.held || !l.rec)) continue;
+    const due = legs.every((l) => {
+      const r = l.rec;
+      if (!r) return false;
+      if (l.sign > 0) return daysBetween(day, r.expiry) <= days;
+      return wheelRollDue({
+        days,
+        contract: { right: r.right, strike: r.strike, expiry: r.expiry },
+        underlyingPrice: price,
+        today: day,
+      });
+    });
+    if (!due) continue;
+    const reason = safetyCloseReason({ kind: 'rolled', days });
+    const key = await closeProcessSet(octx, {
+      cycle: c,
+      key: { blockId: b.block.id, unit: tr.unit, attempt: open.attempt },
+      legs: legs.flatMap((l) =>
+        l.rec ? [{ instrumentId: l.rec.instrumentId, quantity: new Decimal(l.sign) }] : [],
+      ),
+      closeReason: reason,
+    });
+    if (key) {
+      tr.open = { ...open, closing: { key, reason } };
+      rolling = true;
+    }
   }
   // The block opens again once the buy-back has filled, later today.
   if (rolling) return;
@@ -692,11 +993,25 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   }
 
   // 2–3. The book, each block's contract, the sizes.
+  // G3 (SS2, N435): each open sold set keeps its reserve until it closes.
+  let setsReserved = ZERO;
+  for (const tr of tracks) {
+    const b = blocks.find((x) => x.block.id === tr.blockId);
+    if (!b || !isSoldSet(b) || !tr.open || tr.open.broken) continue;
+    const legs = setLegsOf(b, tr, records);
+    if (!legs.some((l) => l.held)) continue;
+    const priced = legs.flatMap((l) =>
+      l.rec
+        ? [{ right: l.rec.right, strike: l.rec.strike, sign: l.sign, price: l.rec.openPrice }]
+        : [],
+    );
+    setsReserved = setsReserved.plus(setReserve(b, priced) ?? ZERO);
+  }
   const cash = wheelCash({
     startingCapital: work.startingCapital,
     bookCash: work.book.cash,
     openShortPuts: book.pledged,
-    workingCash: workingCash(work),
+    workingCash: workingCash(work).plus(setsReserved),
   });
   const ref = { id: underlyingId, symbol: underlying.symbol };
   const wanting = (blockId: string) =>
@@ -708,7 +1023,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const setPicks = new Map<string, Pick>();
   const floor = wheelStrikeFloor({
     costFloor: true,
-    sharesHeld: book.shares,
+    sharesHeld: freeShares,
     shareCost: book.shareCost,
   });
   let saleNo = wstate.sales ?? 0;
@@ -810,12 +1125,13 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     if (!action || !spec || n === 0 || isAssetBlock(b)) continue;
     const title = blockName(def, b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1');
     // Nothing is looked up for a block that can't open anything (C4).
+    const sold = isSoldSet(b);
     const room =
-      action.side === 'buy'
+      action.side === 'buy' || sold
         ? n
         : action.right === 'call'
-          ? lotsHeld - book.shortCalls
-          : proc.units - lotsHeld - book.shortPuts;
+          ? freeLots - book.shortCalls
+          : proc.units - freeLots - book.shortPuts;
     let pick: Awaited<ReturnType<typeof resolveSpec>> | undefined;
     if (room > 0) {
       const costFloor = action.side === 'sell' && action.right === 'call' && b.block.costFloor;
@@ -836,7 +1152,42 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         );
     }
     let at: Decimal.Value | undefined;
-    if (pick?.ok) {
+    if (pick?.ok && sold) {
+      // A sold set reserves its width, read on its legs as picked (§4, SS2).
+      const legPicks = b.legs.map((l, i) => ({
+        leg: l,
+        p: i === 0 ? pick : setPicks.get(l.id),
+      }));
+      const priced: Parameters<typeof setReserve>[1][number][] = [];
+      for (const { leg, p } of legPicks) {
+        if (!p?.ok) break;
+        const q = await octx.quotes.optionQuote(p.contract.symbol);
+        const mid = q ? quoteMid(q) : undefined;
+        if (!mid) {
+          why.push(`${blockName(def, b.block.id)}: no quote for ${p.words}`);
+          break;
+        }
+        priced.push({
+          right: p.contract.right,
+          strike: p.contract.strike,
+          sign: legSign(leg),
+          price: mid,
+        });
+      }
+      const symbols = legPicks.map(({ p }) => (p?.ok ? p.contract.symbol : ''));
+      if (new Set(symbols).size < symbols.length)
+        why.push(
+          `${blockName(def, b.block.id)}: no set was sold: the legs resolved to the same strike`,
+        );
+      else if (priced.length === b.legs.length) {
+        const reserve = setReserve(b, priced);
+        if (reserve) at = reserve.div(100).toString();
+        else
+          why.push(
+            `${blockName(def, b.block.id)}: no set was sold: its legs as picked have no limit to their loss`,
+          );
+      }
+    } else if (pick?.ok) {
       if (action.side === 'sell') at = action.right === 'put' ? pick.contract.strike : '0';
       else {
         // A set costs what its legs ask, together (A1).
@@ -867,11 +1218,12 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       wanting: n,
       price: at,
       covered,
+      ...(sold ? { reserve: true } : {}),
     });
   }
   const sizing = sizeProcess({
     units: proc.units,
-    sharesHeld: book.shares,
+    sharesHeld: freeShares,
     callsOpen: book.shortCalls,
     putsOpen: book.shortPuts,
     cashAvailable: Decimal.max(ZERO, cash.minus(topUpCash)),
@@ -907,7 +1259,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const assetSizing =
     assetWants.length > 0
       ? sizeAssets({
-          sharesHeld: book.shares,
+          sharesHeld: freeShares,
           callsOpen: book.shortCalls,
           cashAvailable: sizing.cashLeft,
           price,
@@ -934,11 +1286,56 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     const b = blocks.find((x) => x.block.id === w.blockId);
     if (count <= 0 || !pick?.ok || !b?.leg) continue;
     saleNo += 1;
-    // Every leg of a set at one attempt, each its own order (D4, O288).
-    for (const leg0 of b.legs) {
-      const p = leg0.id === b.block.id ? pick : setPicks.get(leg0.id);
-      if (p?.ok) await placeLeg(leg0, count, saleNo, p);
-    }
+    if (isSoldSet(b)) {
+      // A sold set goes as one multi-leg order, all or none (O292).
+      const units = { type: 'units' as const, value: String(count), rounding: 'down' as const };
+      const resolvedLegs = new Map(
+        b.legs.map((l) => [l.id, l.id === b.block.id ? pick : setPicks.get(l.id)] as const),
+      );
+      if ([...resolvedLegs.values()].some((p) => !p?.ok)) continue;
+      await placeComboLeg(
+        octx,
+        {
+          cycle: c,
+          plan: planned,
+          leg: {
+            key: legKey('entry', b.block.id, saleNo),
+            legId: b.block.id,
+            phase: 'entry',
+            attempt: saleNo,
+            dueAt: t,
+            reference: { kind: 'trigger', phase: 'entry' },
+          },
+          order: { ...b.leg, quantity: units },
+          definition: def,
+          underlying: await input.quoteFor(underlyingId),
+          equity: input.limits.equity,
+          gross: input.limits.gross.plus(pendingGross),
+          dailyLossHit: input.limits.dailyLossHit,
+          drawdownHit: input.limits.drawdownHit,
+          activeOrders: work.working.length + placed,
+          account: input.account,
+          onOpeningRecorded: (notional) => {
+            pendingGross = pendingGross.plus(notional);
+          },
+          triggerEventId: undefined,
+          resolvedLegs: new Map(
+            [...resolvedLegs].flatMap(([id, p]) => (p ? [[id, p] as const] : [])),
+          ),
+        },
+        {
+          underlyingId,
+          accountId: b.leg.accountId,
+          legs: b.legs.map((l) => ({ ...l, quantity: units })),
+        },
+      );
+      placed += 1;
+    } else
+      // Every leg of a set at one attempt, each its own order (D4, O288).
+      for (const leg0 of b.legs) {
+        const p = leg0.id === b.block.id ? pick : setPicks.get(leg0.id);
+        if (p?.ok) await placeLeg(leg0, count, saleNo, p);
+      }
     // The block's units, in order, each take a place in the order.
     wanting(w.blockId)
       .slice(0, count)

@@ -581,7 +581,7 @@ function BlockCard({
           )}
           <p className="text-xs text-ink-muted">
             {soldSet
-              ? 'A set that sells a leg is defined risk: for each put or call it sells, it buys one too, so a credit spread or an iron condor. Its legs go as one order, share Leg 1’s expiry and are closed before expiry. If a leg is assigned early, the rest of the set is closed and the block ends as Assigned. Sold sets need a spreads account (options level 3), and can be saved now and started once their runtime is built.'
+              ? 'A set that sells a leg is defined risk: for each put or call it sells, it buys one too, so a credit spread or an iron condor. Its legs go as one order, share Leg 1’s expiry and are closed before expiry. If a leg is assigned early, the rest of the set is closed, short legs first, the shares it moved are settled as the block says, and the block ends as Assigned. Sold sets need a spreads account (options level 3).'
               : set
                 ? 'Every leg of a block shares Leg 1’s expiry. For a straddle, buy a call and a put, both At the money: calls and puts of one expiry share one strike list, so both legs pick the listed strike nearest the price.'
                 : 'Add a leg to make a set: buy a call and a put for a straddle, or sell a put and buy a further one for a credit spread. Every leg shares Leg 1’s expiry.'}

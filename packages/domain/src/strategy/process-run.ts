@@ -86,6 +86,23 @@ export interface TrackOpen {
    * by its earlier orders. `attempt` 0 is a remainder not placed yet (D5).
    */
   asset?: { shares: number; done: number } | undefined;
+  /**
+   * A sold set broken by an assignment (SS2, N434): the rest of its legs close,
+   * short legs first, and the shares the assignment delivered are settled.
+   * `shares` is what is left to settle, signed (+ long shares to sell, − short
+   * shares to buy back); `lots` what the unit keeps (Hold the shares: +1 per
+   * put assigned); `settle` the share order placed for them, as an Asset
+   * block's (`attempt` 0: a remainder not placed yet).
+   */
+  broken?:
+    | {
+        shares: number;
+        lots: number;
+        settle?: { attempt: number; done: number } | undefined;
+      }
+    | undefined;
+  /** A whole sold set closing as one order (SS2, O292): the combo's key and why it closes. */
+  closing?: { key: string; reason: string } | undefined;
 }
 
 export interface ProcessMove {
@@ -225,19 +242,26 @@ export function resolveTracks(input: {
     const r =
       b && isAssetBlock(b)
         ? resolveAsset(t, t.open, b, input)
-        : b && isLegSet(b)
-          ? resolveSet(t, t.open, b, input.working, saleOf)
-          : resolveOne(t, t.open, input.working, saleOf);
+        : b && isSoldSet(b)
+          ? resolveSoldSet(t, t.open, b, input, saleOf)
+          : b && isLegSet(b)
+            ? resolveSet(t, t.open, b, input.working, saleOf)
+            : resolveOne(t, t.open, input.working, saleOf);
     if (r.kind === 'stay') return r.track;
-    return moveUnit(t, b, r.outcome, input.at, moves);
+    return moveUnit(t, b, r.outcome, input.at, moves, r.lots);
   });
   return { tracks, moves };
 }
 
-type Resolved = { kind: 'stay'; track: ProcessTrack } | { kind: 'move'; outcome: ProcessOutcome };
+type Resolved =
+  | { kind: 'stay'; track: ProcessTrack }
+  | { kind: 'move'; outcome: ProcessOutcome; lots?: number | undefined };
 
 /** The close that covers a place in a sale, closes taken oldest first. */
-function closeAt(sale: ProcessSale, slot: number): SaleCloseKind | undefined {
+export function closeAt(
+  sale: Pick<ProcessSale, 'closes'>,
+  slot: number,
+): SaleCloseKind | undefined {
   let upTo = ZERO;
   for (const c of sale.closes) {
     upTo = upTo.plus(c.contracts);
@@ -297,6 +321,83 @@ function resolveSet(
   return { kind: 'move', outcome: kinds.includes('closedEarly') ? 'closedEarly' : 'expired' };
 }
 
+/**
+ * A sold set (SS2, N433, N434): opened as one multi-leg order, so its legs
+ * fill together or not at all (O292). It ends once every leg's place has
+ * closed and, after an assignment, the delivered shares are settled; its one
+ * outcome is Assigned if any leg was assigned, else Closed early if any leg
+ * was closed early, else Expired (O294). An assigned leg breaks the set: the
+ * pass closes the rest, short legs first, and sells the put's shares (or, on
+ * Hold the shares, keeps them as the unit's lot) and buys back a call's
+ * (O295); the unit stays on its block until then. A roll of the whole set is
+ * no outcome (D3).
+ */
+function resolveSoldSet(
+  t: ProcessTrack,
+  open: TrackOpen,
+  b: BlockWithLeg,
+  input: {
+    working: (legId: string, attempt: number) => boolean;
+    assetFilled?: ((blockId: string, attempt: number) => number) | undefined;
+  },
+  saleOf: (legId: string, attempt: number) => ProcessSale | undefined,
+): Resolved {
+  const hold = b.block.assignedShares === 'hold';
+  const legs = b.legs.map((leg) => {
+    const place = open.legs?.[leg.id] ?? { attempt: open.attempt, slot: open.slot };
+    const base = { right: leg.option?.right, sold: leg.side === 'sell_short' };
+    if (input.working(leg.id, place.attempt)) return { ...base, state: 'working' as const };
+    const sale = saleOf(leg.id, place.attempt);
+    if (!sale || new Decimal(sale.contracts).lte(place.slot))
+      return { ...base, state: 'missing' as const };
+    const kind = closeAt(sale, place.slot);
+    return kind ? { ...base, state: 'closed' as const, kind } : { ...base, state: 'open' as const };
+  });
+  const stay = (o: TrackOpen | undefined): Resolved => ({ kind: 'stay', track: { ...t, open: o } });
+  if (legs.some((l) => l.state === 'working')) return stay({ ...open });
+  if (legs.every((l) => l.state === 'missing')) return stay(undefined);
+  const assigned = legs.filter((l) => l.state === 'closed' && l.kind === 'assigned');
+  const held = legs.filter((l) => l.state === 'open');
+  const partial = legs.some((l) => l.state === 'missing');
+  if (assigned.length > 0 || partial) {
+    // Each assigned short put delivers 100 shares, each short call takes 100 (−).
+    let shares = 0;
+    let lots = 0;
+    for (const l of assigned) {
+      if (l.right === 'call') shares -= MULTIPLIER;
+      else if (hold) lots += 1;
+      else shares += MULTIPLIER;
+    }
+    const prior = open.broken?.settle;
+    if (prior && prior.attempt > 0 && input.working(b.block.id, prior.attempt))
+      return stay({ ...open, closing: undefined, broken: { shares, lots, settle: prior } });
+    const done = prior
+      ? prior.done + (prior.attempt > 0 ? (input.assetFilled?.(b.block.id, prior.attempt) ?? 0) : 0)
+      : 0;
+    const settled = done >= Math.abs(shares);
+    if (held.length === 0 && settled) {
+      // A set that never opened whole (no leg assigned) has no outcome: the block opens it again.
+      if (assigned.length === 0) return stay(undefined);
+      return { kind: 'move', outcome: 'assigned', lots };
+    }
+    // The order has ended (or none was placed): what it moved is kept, and any rest goes next pass.
+    const settle = prior || done > 0 ? { attempt: 0, done } : undefined;
+    return stay({ ...open, closing: undefined, broken: { shares, lots, settle } });
+  }
+  if (held.length > 0) return stay({ ...open });
+  const kinds = legs.map((l) => (l.state === 'closed' ? l.kind : undefined));
+  if (kinds.includes('rolled')) return stay(undefined);
+  return { kind: 'move', outcome: kinds.includes('closedEarly') ? 'closedEarly' : 'expired' };
+}
+
+/** Shares a broken sold set still has to settle, signed (+ to sell, − to buy back). */
+export function unsettledShares(open: TrackOpen | undefined): number {
+  const b = open?.broken;
+  if (!b || b.shares === 0) return 0;
+  const left = Math.max(0, Math.abs(b.shares) - (b.settle?.done ?? 0));
+  return Math.sign(b.shares) * left;
+}
+
 function resolveAsset(
   t: ProcessTrack,
   open: TrackOpen,
@@ -343,10 +444,12 @@ function moveUnit(
   kind: ProcessOutcome,
   at: string,
   moves: ProcessMove[],
+  /** A sold set's: the lots its unit keeps (Hold the shares). */
+  setLots?: number | undefined,
 ): ProcessTrack {
   const target = b?.block.on[kind] ?? { kind: 'repeat' as const };
   const cause = { outcome: kind, fromBlockId: t.blockId };
-  const lots = lotsAfter(t, b, kind);
+  const lots = setLots !== undefined ? (t.lots ?? 0) + setLots : lotsAfter(t, b, kind);
   if (target.kind === 'end') {
     moves.push({
       unit: t.unit,
@@ -426,6 +529,12 @@ export interface BlockWant {
    * costs. Undefined when no contract could be picked.
    */
   price?: Decimal.Value | undefined;
+  /**
+   * A sold set (SS2, N435): `price` is the set's reserve per share, its
+   * buying power as Alpaca holds it (the full width, plus any debit), or the
+   * short puts' strikes when the block holds assigned shares.
+   */
+  reserve?: boolean | undefined;
 }
 
 export interface ProcessSizing {
@@ -435,6 +544,8 @@ export interface ProcessSizing {
   calls: number;
   puts: number;
   buys: number;
+  /** Sold sets opened (SS2). */
+  sets: number;
   why: string[];
   /** The cash the sizes leave (G3), for the Asset Buys after them. */
   cashLeft: Decimal;
@@ -475,14 +586,28 @@ export function sizeProcess(input: {
   let calls = 0;
   let puts = 0;
   let buys = 0;
+  let sets = 0;
   const rank = (w: BlockWant) =>
-    w.action.side === 'sell' ? (w.action.right === 'call' ? 0 : 1) : 2;
+    w.reserve ? 2 : w.action.side === 'sell' ? (w.action.right === 'call' ? 0 : 1) : 2;
   const ordered = [...input.wants].sort((a, b) => rank(a) - rank(b) || a.index - b.index);
   for (const w of ordered) {
     const name = `Block ${w.index + 1} (${w.title})`;
     if (w.wanting <= 0) continue;
     let n = 0;
-    if (w.action.side === 'sell' && w.action.right === 'call') {
+    if (w.reserve) {
+      // A sold set's shares and cover are its own legs: only the cash bounds it (§4).
+      if (w.price !== undefined) {
+        const each = new Decimal(w.price).times(m);
+        const fits = each.gt(0) ? cash.div(each).floor().toNumber() : w.wanting;
+        n = Math.min(w.wanting, fits);
+        if (n < w.wanting)
+          why.push(
+            `${name}: ${n === 0 ? 'no set was sold' : `sold ${n} set${n === 1 ? '' : 's'} of ${w.wanting}`}: cash available of ${money(cash)} covers ${n} at the set's reserve of ${money(each)} each`,
+          );
+        cash = cash.minus(each.times(n));
+      }
+      sets += n;
+    } else if (w.action.side === 'sell' && w.action.right === 'call') {
       const free = Math.max(0, lotsHeld - input.callsOpen - calls);
       const own = Math.min(w.wanting, w.covered ?? w.wanting);
       n = Math.min(own, free);
@@ -539,7 +664,7 @@ export function sizeProcess(input: {
     }
     if (n > 0) sizes.set(w.blockId, n);
   }
-  return { sizes, lotsHeld, calls, puts, buys, why, cashLeft: cash };
+  return { sizes, lotsHeld, calls, puts, buys, sets, why, cashLeft: cash };
 }
 
 // ---------------------------------------------------------------------------
@@ -630,18 +755,29 @@ export type BlockExitHit =
 /**
  * A leg set's combined position for its exits (A2): what its legs cost to
  * open and are worth now, per share, summed; undefined now while any leg has
- * no quote.
+ * no quote. A set with sold legs (SS2, O296) nets them: one that took a credit
+ * reads as sold, its credit against what closing every leg costs now; one
+ * that paid a debit reads as bought, as before.
  */
 export function setPosition(
-  legs: readonly { openPrice: Decimal.Value; priceNow: Decimal.Value | undefined }[],
-): { openPrice: Decimal; priceNow: Decimal | undefined } {
+  legs: readonly {
+    openPrice: Decimal.Value;
+    priceNow: Decimal.Value | undefined;
+    /** −1 for a sold leg; absent reads as bought. */
+    sign?: 1 | -1 | undefined;
+  }[],
+): { openPrice: Decimal; priceNow: Decimal | undefined; side: 'buy' | 'sell' } {
   let open = ZERO;
   let now: Decimal | undefined = ZERO;
   for (const l of legs) {
-    open = open.plus(l.openPrice);
-    now = now && l.priceNow !== undefined ? now.plus(l.priceNow) : undefined;
+    const sign = l.sign ?? 1;
+    open = open.plus(new Decimal(l.openPrice).times(sign));
+    now =
+      now && l.priceNow !== undefined ? now.plus(new Decimal(l.priceNow).times(sign)) : undefined;
   }
-  return { openPrice: open, priceNow: now };
+  // Net paid (+) or taken in (−): a credit reads as a sale of the set.
+  if (open.lt(0)) return { openPrice: open.neg(), priceNow: now?.neg(), side: 'sell' };
+  return { openPrice: open, priceNow: now, side: 'buy' };
 }
 
 /**
@@ -786,6 +922,19 @@ export function trackWaitWords(def: StrategyDefinition, track: ProcessTrack): st
   const b = processBlocks(def).find((x) => x.block.id === track.blockId);
   const open = track.open;
   if (!b || !open) return undefined;
+  if (open.broken) {
+    const left = unsettledShares(open);
+    const shares =
+      left > 0
+        ? `, and the ${left} shares it delivered are sold`
+        : left < 0
+          ? `, and the ${-left} shares it took are bought back`
+          : open.broken.lots > 0
+            ? `; the shares it delivered are kept as the unit's lot`
+            : '';
+    return `A leg of the set was assigned: the rest of the set closes, short legs first${shares}`;
+  }
+  if (open.closing) return `Closing the set as one order: ${open.closing.reason}`;
   if (open.asset && open.asset.done < open.asset.shares) {
     const verb = assetSide(b) === 'sell' ? 'sold' : 'bought';
     return `${open.asset.done} of ${open.asset.shares} shares ${verb}; the rest goes at the next decision`;

@@ -298,6 +298,12 @@ export interface OptionComboRecord {
   /** When the broker refused it outright: nothing was placed. */
   refusedAt?: number | undefined;
   repricedAt?: number | undefined;
+  /**
+   * A process's sold set (SS2, O292): a close that fails falls back to the
+   * process's own leg-by-leg close of that unit's set, never the whole
+   * underlying's.
+   */
+  process?: true | undefined;
 }
 
 export interface WorkingOrder {
