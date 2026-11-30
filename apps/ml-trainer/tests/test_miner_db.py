@@ -221,3 +221,21 @@ def test_decay_scores_fresh_days_and_reverify_runs_on_request(worker_url, scan):
         assert rv["from"] == effective["holdoutStart"]
         assert rv["stats"]["n"] > stats["fresh"]["n"]
         assert n_fresh_after == stats["fresh"]["n"]
+
+
+def test_one_date_cross_export_reads_the_scan_back(scan):
+    """SF3's export (ADR 0130 Phase 2): stored values and the miner's own buckets for one holdout date."""
+    from tests.t00079_export import export
+
+    sid, _, _ = scan
+    with psycopg.connect(URL) as conn:
+        out = export(conn, sid[:8])
+    assert out["scan"] == sid and set(out["factors"]) >= {"fA", "fB"}
+    assert out["occurrences"], "the default date is the one with most holdout occurrences"
+    ix = {iid: k for k, iid in enumerate(out["members"])}
+    for a in out["pattern"]["rule"]:
+        if a["mode"] == "cross":
+            chosen = set(out["factors"][a["factor"]][a["bucket"]])
+            assert {ix[i] for i in out["occurrences"]} <= chosen
+    for f in out["factors"].values():
+        assert len(f["top"]) == len(f["values"]) // 5 or len(f["top"]) >= 1
