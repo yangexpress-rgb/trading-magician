@@ -17,6 +17,7 @@ import {
   describeOrder,
   describeTrigger,
   describeValues,
+  explainFillSizing,
   explainOrder,
   ORDER_OUTCOMES,
   summarizeConditions,
@@ -458,7 +459,14 @@ function OrderReport({
                   <Td>
                     <Badge tone={outcome.tone}>{outcome.label}</Badge>
                   </Td>
-                  <Td className="min-w-56">{explainOrder(o)}</Td>
+                  <Td className="min-w-56">
+                    {explainOrder(o)}
+                    {o.sizedAtFill && (
+                      <div className="text-xs text-ink-muted">
+                        {explainFillSizing(o.sizedAtFill)}
+                      </div>
+                    )}
+                  </Td>
                 </tr>
               );
             })}

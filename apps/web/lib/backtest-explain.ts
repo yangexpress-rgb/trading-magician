@@ -5,6 +5,7 @@ import type {
   OrderOutcome,
   PhaseConditionReport,
   StoredTruth,
+  FillSizing,
 } from '@tm/backtest';
 import type { BarInterval, Comparison, ConditionNode, Expr } from '@tm/domain';
 import type { Tone } from '@tm/ui';
@@ -435,6 +436,10 @@ export function explainOrder(o: BacktestOrder): string {
         return 'There was no position left to close.';
       case 'zero_quantity':
         return 'Its quantity rounded down to zero shares.';
+      case 'zero_quantity_at_fill':
+        return `Its ${money(d.amount)} buys less than one share at the fill price of ${money(d.price)}.`;
+      case 'risk_at_fill':
+        return `At the fill price of ${money(d.price)} not one share fit within the ${money(d.limit)} limit.`;
       case 'day_expired':
         return 'It was a day order and expired at the close.';
       case 'leg_timeout':
@@ -470,4 +475,32 @@ export function explainOrder(o: BacktestOrder): string {
     }
   })();
   return [filled && `${filled}.`, reason].filter(Boolean).join(' ') || '—';
+}
+
+const CAP_NAMES: Record<NonNullable<FillSizing['cappedBy']>, string> = {
+  max_order_size: 'Maximum order size',
+  max_exposure: 'Maximum strategy exposure',
+};
+
+/**
+ * N458: how the share count was worked out at the fill. "$25,000 ÷ $724.66
+ * fill price = 34 shares (36 at the signal's $690.68 close)."
+ */
+export function explainFillSizing(f: FillSizing): string {
+  const shares = (n: string) => `${n} ${n === '1' ? 'share' : 'shares'}`;
+  const parts: string[] = [];
+  if (f.amount) {
+    const atFill = f.cappedBy ? undefined : f.quantity;
+    parts.push(
+      `Sized at the fill: ${money(f.amount)} ÷ ${money(f.fillPrice)} fill price${atFill ? ` = ${shares(atFill)}` : ''}` +
+        (f.decisionQuantity !== f.quantity
+          ? ` (${shares(f.decisionQuantity)} at the signal's ${money(f.decisionPrice)} close).`
+          : ', the same as at the signal.'),
+    );
+  }
+  if (f.cappedBy)
+    parts.push(
+      `Cut to ${shares(f.quantity)}${f.amount ? '' : ` from ${f.decisionQuantity}`} at the ${money(f.fillPrice)} fill price to stay within ${CAP_NAMES[f.cappedBy]} of ${money(f.capLimit)}.`,
+    );
+  return parts.join(' ');
 }
