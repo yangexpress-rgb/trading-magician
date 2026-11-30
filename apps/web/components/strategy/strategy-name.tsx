@@ -122,10 +122,13 @@ function useInlineRename({ strategyId, name, rowVersion, onRenamed }: RenameOpti
 /** The strategy page's title; double-click (or F2) to rename it (N190). */
 export function StrategyNameHeading({
   strategyId,
+  number,
   name,
   initialRowVersion,
 }: {
   strategyId: string;
+  /** Its own S number (ADR 0065), shown before the name and never renamed (N444). */
+  number?: string | null;
   name: string;
   initialRowVersion: number;
 }) {
@@ -136,24 +139,41 @@ export function StrategyNameHeading({
     rowVersion,
     onRenamed: (saved) => setRowVersion(saved.rowVersion),
   });
-  if (editing) return input;
+  // A real space, so the heading reads "S00069-AD Name" (N444).
+  const prefix = number ? (
+    <>
+      <span className="font-mono" title="Strategy number">
+        {number}
+      </span>{' '}
+    </>
+  ) : null;
+  if (editing)
+    return (
+      <>
+        {prefix}
+        {input}
+      </>
+    );
   return (
-    <span
-      // Focusable so F2 can rename it from the keyboard.
-      tabIndex={0}
-      title={HINT}
-      aria-description={`${HINT}, or press F2`}
-      className="cursor-text rounded hover:bg-surface-2"
-      onDoubleClick={start}
-      onKeyDown={(e) => {
-        if (e.key === 'F2') {
-          e.preventDefault();
-          start();
-        }
-      }}
-    >
-      {shown}
-    </span>
+    <>
+      {prefix}
+      <span
+        // Focusable so F2 can rename it from the keyboard.
+        tabIndex={0}
+        title={HINT}
+        aria-description={`${HINT}, or press F2`}
+        className="cursor-text rounded hover:bg-surface-2"
+        onDoubleClick={start}
+        onKeyDown={(e) => {
+          if (e.key === 'F2') {
+            e.preventDefault();
+            start();
+          }
+        }}
+      >
+        {shown}
+      </span>
+    </>
   );
 }
 

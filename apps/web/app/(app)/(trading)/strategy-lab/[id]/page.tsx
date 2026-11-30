@@ -42,6 +42,7 @@ import { StrategyTheoryLine } from '@/components/strategy/strategy-theory';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { RunStateBadge } from '@/components/strategy/run-state';
 import { isAdmin } from '@/lib/server/admin';
+import { strategyPageTitle } from '@/lib/server/strategy-title';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
@@ -52,7 +53,15 @@ import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { StrategyEditor } from './strategy-editor';
 
-export const metadata: Metadata = { title: 'Strategy' };
+// The tab reads "S00069-AD Name", not just "Strategy" (N444).
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  return { title: await strategyPageTitle(id) };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -76,13 +85,15 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
       machineRuns: await machineRunsOf(tx, strategy),
       // What each started run holds (N409), for every strategy type.
       positions: await Promise.all(
-        strategy.runs.map(async (r): Promise<PositionsRun> => ({
-          runtimeId: r.runtimeId,
-          accountName: r.accountName,
-          accountMode: r.accountMode,
-          status: r.status,
-          positions: await runPositions(tx, r.runtimeId),
-        })),
+        strategy.runs.map(
+          async (r): Promise<PositionsRun> => ({
+            runtimeId: r.runtimeId,
+            accountName: r.accountName,
+            accountMode: r.accountMode,
+            status: r.status,
+            positions: await runPositions(tx, r.runtimeId),
+          }),
+        ),
       ),
       // A Wheel's sales and attribution (N407, N408).
       wheelSales: strategy.definition.process
@@ -192,10 +203,11 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         <Link href="/strategy-lab">← All strategies</Link>
       </p>
       <PageHeader
-        // Double-click the name to rename it (N190).
+        // Its S number, then its name (N444); double-click the name to rename it (N190).
         title={
           <StrategyNameHeading
             strategyId={strategy.id}
+            number={strategy.labNumber}
             name={strategy.name}
             initialRowVersion={strategy.rowVersion}
           />
@@ -212,12 +224,6 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         description={strategy.description || undefined}
         actions={
           <>
-            {/* Its own Lab number (ADR 0065), read-only. Its theory is under the name (N191). */}
-            {strategy.labNumber && (
-              <span className="font-mono text-sm font-semibold" title="Strategy number">
-                {strategy.labNumber}
-              </span>
-            )}
             {strategy.currentVersion && <Badge>Version {strategy.currentVersion.versionNo}</Badge>}
             <StrategyStatusBadge status={strategy.status} />
             <RunStateBadge run={strategy.run} />

@@ -7,9 +7,18 @@ import { notFound } from 'next/navigation';
 import { VersionSummary } from '@/components/strategy/version-summary';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
+import { strategyPageTitle } from '@/lib/server/strategy-title';
 import { requireTenant } from '@/lib/server/session';
 
-export const metadata: Metadata = { title: 'Strategy version' };
+// The tab leads with the strategy's S number (N444).
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string; versionNo: string }>;
+}): Promise<Metadata> {
+  const { id, versionNo } = await params;
+  return { title: await strategyPageTitle(id, `version ${versionNo}`) };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
