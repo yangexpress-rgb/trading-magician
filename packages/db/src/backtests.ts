@@ -137,6 +137,10 @@ function selectRuns(tx: Transaction) {
 // ---------------------------------------------------------------------------
 // Requests from the app
 
+/** Why an options process (the Wheel included) can't be back tested yet (N446). */
+export const PROCESS_BACKTEST_MESSAGE =
+  "Options processes can't be back tested yet: back tests don't run process blocks (their targets, closes before expiry and repeats), so the run would show no trades. Run it on paper instead";
+
 /**
  * Queues a back test of the strategy's current draft, pinned to an immutable
  * version. Blocked while validation has errors, and by the plan's limits on
@@ -157,6 +161,11 @@ export async function startBacktest(
   }
   // A state machine runs on daily bars over at most 5 years (ADR 0124 P3b, O265).
   const stored = pinned.definition;
+  // The back test engine doesn't run an options process's blocks (N446), so
+  // say so rather than run one that can never trade.
+  if (!isMachineDefinition(stored) && stored.process) {
+    throw new StrategyError('invalid_state', PROCESS_BACKTEST_MESSAGE);
+  }
   const machine = isMachineDefinition(stored) ? stored : undefined;
   const rules = isMachineDefinition(stored) ? undefined : stored;
   const validation = machine
