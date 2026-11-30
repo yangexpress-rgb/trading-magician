@@ -85,15 +85,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
       machineRuns: await machineRunsOf(tx, strategy),
       // What each started run holds (N409), for every strategy type.
       positions: await Promise.all(
-        strategy.runs.map(
-          async (r): Promise<PositionsRun> => ({
-            runtimeId: r.runtimeId,
-            accountName: r.accountName,
-            accountMode: r.accountMode,
-            status: r.status,
-            positions: await runPositions(tx, r.runtimeId),
-          }),
-        ),
+        strategy.runs.map(async (r): Promise<PositionsRun> => ({
+          runtimeId: r.runtimeId,
+          accountName: r.accountName,
+          accountMode: r.accountMode,
+          status: r.status,
+          positions: await runPositions(tx, r.runtimeId),
+        })),
       ),
       // A Wheel's sales and attribution (N407, N408).
       wheelSales: strategy.definition.process
