@@ -22,7 +22,12 @@ import {
   type OptionSignalValues,
 } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cboeOptionsSource, type ChainSource } from '../src/options/cboe-options';
+import {
+  CboeOptionsRefusedError,
+  CboeOptionsUnavailableError,
+  cboeOptionsSource,
+  type ChainSource,
+} from '../src/options/cboe-options';
 import { fakeCboeOptionsFetch } from '../src/options/cboe-options-fake';
 import { answerLiveChains, type LiveChainOptions } from '../src/options/live-chain';
 import type { MarketInputs } from '../src/options/market-inputs';
@@ -45,10 +50,17 @@ const fake = cboeOptionsSource({
     () => 600,
   ),
 });
+/** CBOE answering one status to every request (no retry waits). */
+const answering = (status: number) =>
+  cboeOptionsSource({
+    fetch: async () => new Response('<html>Attention Required! | Cloudflare</html>', { status }),
+    sleep: async () => undefined,
+  });
 const chains: ChainSource = {
   feed: 'cboe',
   async chain(symbol) {
     if (symbol === 'ZZZZ') throw new CboeOptionsFormatError('CBOE has no options file for ZZZZ');
+    if (symbol === 'NKE') return answering(403).chain(symbol);
     return fake.chain(symbol);
   },
 };
@@ -77,6 +89,28 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await t?.drop();
+});
+
+describe('what CBOE answered (O-024)', () => {
+  it('reads 403 as a refusal and 404 as no file for the symbol', async () => {
+    const refused = answering(403).chain('NKE');
+    await expect(refused).rejects.toBeInstanceOf(CboeOptionsRefusedError);
+    await expect(refused).rejects.toThrow('CBOE refused the request (403) for NKE');
+    const missing = answering(404).chain('NKE');
+    await expect(missing).rejects.toBeInstanceOf(CboeOptionsFormatError);
+    await expect(missing).rejects.toThrow('CBOE has no options file for NKE');
+  });
+
+  it('keeps other failures as unavailable', async () => {
+    await expect(answering(503).chain('NKE')).rejects.toBeInstanceOf(CboeOptionsUnavailableError);
+    const unreachable = cboeOptionsSource({
+      fetch: async () => {
+        throw new TypeError('fetch failed');
+      },
+      sleep: async () => undefined,
+    });
+    await expect(unreachable.chain('NKE')).rejects.toThrow('CBOE could not be reached for NKE');
+  });
 });
 
 describe('the live chain', () => {
@@ -133,6 +167,16 @@ describe('the live chain', () => {
     expect(failed).toMatchObject({
       status: 'failed',
       message: 'CBOE has no options file for ZZZZ',
+    });
+  });
+
+  it('says CBOE refused when it answers 403, not that the file is missing', async () => {
+    await asUser((tx) => requestLiveChain(tx, 'NKE'));
+    await answerLiveChains(options());
+    const failed = await asUser((tx) => getLiveChain(tx, 'NKE'));
+    expect(failed).toMatchObject({
+      status: 'failed',
+      message: 'CBOE refused the request (403) for NKE',
     });
   });
 

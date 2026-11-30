@@ -100,6 +100,14 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
         .transform((v) => v === 'true'),
       /** Records option chains daily (ADR 0047); 'off' stops the recording and rebuild. */
       OPTIONS_RECORDING: z.enum(['on', 'off']).default('on'),
+      /**
+       * O-024 read-only probe: comma-separated underlyings whose Alpaca option
+       * chain is read once at start and summarised in the log. Unset = no probe.
+       */
+      OPTIONS_PROBE_SYMBOLS: z
+        .string()
+        .regex(/^[A-Z.]{1,10}(,[A-Z.]{1,10}){0,9}$/)
+        .optional(),
       /** Days of options history kept (brief §3.5). */
       OPTIONS_HISTORY_DAYS: z.coerce.number().int().min(5).max(3650).default(400),
       /**

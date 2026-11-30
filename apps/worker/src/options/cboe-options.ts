@@ -24,6 +24,22 @@ export class CboeOptionsUnavailableError extends BrokerUnavailableError {
   }
 }
 
+/**
+ * CBOE answered 403: the request was refused (since 2026-11-20 its delayed
+ * quotes sit behind a Cloudflare block), which is not the same as a symbol
+ * without a file. Like a missing file it is not retried within the run.
+ */
+export class CboeOptionsRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CboeOptionsRefusedError';
+  }
+}
+
+/** Errors a quick retry won't fix: a missing or unreadable file, or a refusal. */
+export const permanentCboeError = (e: unknown): e is Error =>
+  e instanceof CboeOptionsFormatError || e instanceof CboeOptionsRefusedError;
+
 export interface FetchedChain {
   chain: CboeChain;
   /** `cboe-<digest of the file>`. */
@@ -61,7 +77,9 @@ export function cboeOptionsSource(options: CboeOptionsOptions = {}): ChainSource
     } catch {
       throw new CboeOptionsUnavailableError(`CBOE could not be reached for ${symbol}`);
     }
-    if (res.status === 403 || res.status === 404)
+    if (res.status === 403)
+      throw new CboeOptionsRefusedError(`CBOE refused the request (403) for ${symbol}`);
+    if (res.status === 404)
       throw new CboeOptionsFormatError(`CBOE has no options file for ${symbol}`);
     if (!res.ok) throw new CboeOptionsUnavailableError(`CBOE answered ${res.status} for ${symbol}`);
     const text = await res.text();

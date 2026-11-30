@@ -12,7 +12,6 @@ import {
   addDays,
   atmStrike,
   buildLiveChainView,
-  CboeOptionsFormatError,
   computeChain,
   DAYS_PER_YEAR,
   daysBetween,
@@ -26,7 +25,7 @@ import {
   type LiveChainView,
 } from '@tm/domain';
 import type { Logger } from 'pino';
-import type { ChainSource } from './cboe-options';
+import { permanentCboeError, type ChainSource } from './cboe-options';
 import { dividendYieldOn, type MarketInputs } from './market-inputs';
 import { realizedVol20 } from './recording';
 
@@ -171,7 +170,7 @@ export async function answerLiveChains(o: LiveChainOptions): Promise<number> {
         await finishLiveChain(o.db, c.symbol, { status: 'failed', message: view.error });
       else await finishLiveChain(o.db, c.symbol, { status: 'ready', view });
     } catch (e) {
-      const permanent = e instanceof CboeOptionsFormatError || c.attempts >= MAX_ATTEMPTS;
+      const permanent = permanentCboeError(e) || c.attempts >= MAX_ATTEMPTS;
       o.logger.warn({ symbol: c.symbol, err: { message: shortError(e) } }, 'live chain failed');
       await finishLiveChain(
         o.db,
@@ -179,10 +178,9 @@ export async function answerLiveChains(o: LiveChainOptions): Promise<number> {
         permanent
           ? {
               status: 'failed',
-              message:
-                e instanceof CboeOptionsFormatError
-                  ? e.message
-                  : `CBOE could not be read: ${shortError(e)}`,
+              message: permanentCboeError(e)
+                ? e.message
+                : `CBOE could not be read: ${shortError(e)}`,
             }
           : { status: 'retry' },
       );

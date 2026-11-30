@@ -45,6 +45,7 @@ import {
 } from '@tm/alpaca';
 import { cboeOptionsSource } from './options/cboe-options';
 import { fakeCboeOptionsFetch } from './options/cboe-options-fake';
+import { runAlpacaOptionsProbe } from './options/alpaca-probe';
 import { optionsFeedProvider } from './options/feed';
 import { resolveOptionsAlpacaKey } from './options/app-key';
 import { startLiveChainLoop, type LiveChainLoop } from './options/live-chain';
@@ -409,6 +410,10 @@ if (databaseUrl) {
       );
     }
     const history = client ? createAlpacaHistory(client, { patient: true }) : undefined;
+    if (client && env.OPTIONS_PROBE_SYMBOLS) {
+      // O-024: read-only, in the background, so start-up is not held up.
+      void runAlpacaOptionsProbe(client, env.OPTIONS_PROBE_SYMBOLS.split(','), logger);
+    }
     const chains = cboeOptionsSource({
       fetch: env.CBOE_OPTIONS_FAKE ? fakeCboeOptionsFetch(() => new Date()) : undefined,
       baseUrl: env.CBOE_OPTIONS_URL,
