@@ -51,6 +51,14 @@ empty Entry condition and never traded.
   words, decisions that left something undone with their Why lines, where each unit finished, and
   lapsed orders. The back test page shows a Process section in place of Cycles; the cycle tiles
   read "Not applicable · Options process".
+- **Fetching contract bars.** The engine asks for a contract's bars as it picks it. Each fetch
+  also brings that expiry's other contracts within 5% of the price, and when the pick reaches past
+  them (its strikes hadn't traded yet) the rest of that expiry, so a year on SPY's chain takes tens
+  of fetches, not hundreds. Contracts already known not to have traded by the decision day leave
+  the list before the resolver runs (it used to drop them one at a time, which on a year of SPY
+  took minutes). The worker renews the run's lease before each fetch at most once a minute, and
+  stops the run if the lease is gone or a cancel was asked (amended 2026-11-30 after the first
+  staging run outlived its 10-minute lease).
 - **Sold sets wait for PB2 (N449).** `startBacktest` refuses only a process with a sold leg set
   (`hasSoldSet`), with `PROCESS_BACKTEST_MESSAGE`; every other process back tests.
 

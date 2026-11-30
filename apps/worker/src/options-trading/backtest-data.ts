@@ -177,6 +177,8 @@ export async function simulateProcessWithOptions(
   },
   contracts: Map<string, ContractListEntry[]>,
   history: OptionsHistory,
+  /** Runs before each fetch, so a long run can keep its lease (ADR 0132). */
+  beforeLoad?: () => Promise<void>,
 ): Promise<BacktestResult> {
   const bars = new Map<string, Bar[]>();
   const sessionOf = (d: string) => regularSession(d);
@@ -187,6 +189,7 @@ export async function simulateProcessWithOptions(
     bars,
     slippagePct: settings.fillSlippagePct,
     loadBars: async (symbols) => {
+      await beforeLoad?.();
       const got = await history.bars(symbols, addDays(input.inputs.from, -7), input.inputs.to);
       for (const s of symbols) bars.set(s, optionDailyBars(got.get(s) ?? [], sessionOf));
     },

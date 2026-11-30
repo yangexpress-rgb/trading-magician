@@ -170,6 +170,16 @@ export function pickMembers(
   };
 }
 
+/** How often a simulation that awaits renews its lease (ADR 0132). */
+const KEEP_LEASE_EVERY_MS = 60_000;
+
+/** The run's lease is gone, or a cancel was asked, while the simulation ran. */
+class LeaseEnded extends Error {
+  constructor(readonly reason: 'lost' | 'canceled') {
+    super(`The back test's lease ended (${reason})`);
+  }
+}
+
 export async function processNextRun(options: BacktestWorkerOptions): Promise<ProcessOutcome> {
   const { db, workerId, logger } = options;
   const leaseSeconds = options.leaseSeconds ?? 120;
@@ -192,6 +202,21 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
     const lease = await inTenant((tx) => renewLease(tx, runId, workerId, seconds));
     trace.renewed(lease !== null);
     return lease;
+  };
+  /**
+   * For a simulation that awaits as it goes (an options process fetches each
+   * pick's bars, ADR 0132): renews the lease once a minute so a long run
+   * keeps it, and stops the run if the lease is gone or a cancel was asked.
+   */
+  const keepLease = (seconds: number) => {
+    let last = Date.now();
+    return async () => {
+      if (Date.now() - last < KEEP_LEASE_EVERY_MS) return;
+      last = Date.now();
+      const lease = await renew(seconds);
+      if (!lease) throw new LeaseEnded('lost');
+      if (lease.cancelRequested) throw new LeaseEnded('canceled');
+    };
   };
   let outcome: ProcessOutcome = 'lost';
   try {
@@ -452,7 +477,12 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       const result =
         contracts && optionsHistory
           ? work.definition.process
-            ? await simulateProcessWithOptions(simulation, contracts, optionsHistory)
+            ? await simulateProcessWithOptions(
+                simulation,
+                contracts,
+                optionsHistory,
+                keepLease(simulateLease),
+              )
             : await simulateWithOptions(simulation, contracts, optionsHistory)
           : simulate(simulation);
       if (membership) result.membership = { ...membership, priceable: priced(members, data) };
@@ -473,6 +503,11 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       logger.info({ runId, status, ms: Date.now() - started }, 'back test finished');
       return status ?? 'lost';
     } catch (error) {
+      if (error instanceof LeaseEnded) {
+        if (error.reason === 'canceled')
+          return (await inTenant((tx) => finishCanceled(tx, runId, workerId))) ?? 'lost';
+        return 'lost';
+      }
       const e = error as { name?: string; message?: string };
       logger.error({ runId, err: { name: e.name, message: e.message } }, 'back test failed');
       const failed = await inTenant((tx) => failRun(tx, runId, workerId, userMessage(error)));

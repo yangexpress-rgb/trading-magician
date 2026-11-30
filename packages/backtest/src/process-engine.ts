@@ -178,6 +178,9 @@ type PendingOrder =
       shares: number;
     };
 
+/** How far from the price (as a fraction) a pick's fetch reaches for neighbouring strikes. */
+const NEIGHBOUR_BAND = 0.05;
+
 export async function simulateProcess(input: ProcessSimulationInput): Promise<BacktestResult> {
   const { definition: def, instruments, inputs, data, contracts, bars } = input;
   const proc = def.process;
@@ -234,7 +237,58 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     }
     return close;
   };
-  const optionsData = (): OptionsBacktestData => ({ contracts, bars, slippagePct: slipPct });
+  /**
+   * Unloaded contracts of the asked ones' expiries within NEIGHBOUR_BAND of
+   * the price; once that band is loaded and the pick still reaches past it
+   * (its strikes hadn't traded yet), the rest of that expiry.
+   */
+  const neighbours = (instrumentId: string, asked: readonly string[], price: Decimal) => {
+    const list = contracts.get(instrumentId) ?? [];
+    const wanted = new Set(asked);
+    const expiries = new Set(list.filter((c) => wanted.has(c.symbol)).map((c) => c.expiry));
+    const lo = price.times(1 - NEIGHBOUR_BAND);
+    const hi = price.times(1 + NEIGHBOUR_BAND);
+    const unloaded = list.filter(
+      (c) => expiries.has(c.expiry) && !bars.has(c.symbol) && !wanted.has(c.symbol),
+    );
+    const near = unloaded.filter((c) => {
+      const k = new Decimal(c.strike);
+      return k.gte(lo) && k.lte(hi);
+    });
+    return (near.length > 0 ? near : unloaded).map((c) => c.symbol);
+  };
+  /**
+   * The contracts a pick on `day` can still take: expiring on or after it, and not
+   * already known (from loaded bars) to have had no trade by then. The
+   * resolver drops those one at a time; with a year of SPY's chain that cost
+   * minutes, so they leave the list first. It picks as before, without the
+   * resolver's cap of 50 such contracts per pick.
+   */
+  const firstTrade = new Map<string, string | null>();
+  const tradedBy = (symbol: string, day: string) => {
+    let first = firstTrade.get(symbol);
+    if (first === undefined) {
+      const list = bars.get(symbol);
+      if (!list) return true; // not loaded: the resolver asks for it
+      first = list[0] ? nyDate(list[0].start) : null;
+      firstTrade.set(symbol, first);
+    }
+    return first !== null && first <= day;
+  };
+  const candidates = (day: string): OptionsBacktestData['contracts'] => {
+    const out = new Map<string, readonly ContractListEntry[]>();
+    for (const [id, list] of contracts)
+      out.set(
+        id,
+        list.filter((c) => c.expiry >= day && tradedBy(c.symbol, day)),
+      );
+    return out;
+  };
+  const optionsData = (day: string): OptionsBacktestData => ({
+    contracts: candidates(day),
+    bars,
+    slippagePct: slipPct,
+  });
   /** A contract for a leg on `day`, loading bars the pick needs (point in time, A9). */
   const pick = async (
     order: PlannedOrder,
@@ -245,7 +299,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
   ) => {
     for (let round = 0; round < 60; round++) {
       const r = pickContract(
-        optionsData(),
+        optionsData(day),
         order,
         { symbol: underlyingSymbol, price },
         day,
@@ -253,8 +307,12 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         floor,
       );
       if (r.ok || r.code === 'option_contract') return r;
-      const need = [r.symbol, ...(r.more ?? [])].filter((s) => !bars.has(s));
-      if (need.length === 0) return r;
+      const asked = [r.symbol, ...(r.more ?? [])].filter((s) => !bars.has(s));
+      if (asked.length === 0) return r;
+      // One fetch for the asked contract's neighbours too: a pick that hadn't
+      // traded yet moves to the next strike, and fetching those one by one
+      // made a year's run take hundreds of sequential requests.
+      const need = [...new Set([...asked, ...neighbours(order.instrumentId, asked, price)])];
       await input.loadBars(need);
       for (const s of need) if (!bars.has(s)) bars.set(s, []);
       for (const s of need) barIndex.delete(s);

@@ -84,13 +84,20 @@ describe('a Wheel back test through the worker', () => {
     };
     const contracts = await loadContractLists(def, instruments, data, inputs, history);
     expect(contracts.get(SPY)).toHaveLength(2);
+    let beforeLoads = 0;
     const result = await simulateProcessWithOptions(
       { definition: def, instruments, inputs, data },
       contracts,
       history,
+      async () => {
+        beforeLoads++;
+      },
     );
-    // The put at the money, sold at the open after the first close (5 less 5% slippage), expires.
-    expect(asked[0]).toEqual(['SPY240405P00500000']);
+    // Each fetch first lets the run keep its lease.
+    expect(beforeLoads).toBe(asked.length);
+    // The put at the money is sold at the open after the first close (5 less 5% slippage) and expires.
+    // The pick's fetch brings the same expiry's strikes near the price along (the call too).
+    expect(asked[0]).toEqual(['SPY240405P00500000', 'SPY240405C00500000']);
     expect(result.process?.sales[0]).toMatchObject({
       symbol: 'SPY240405P00500000',
       side: 'sold',
