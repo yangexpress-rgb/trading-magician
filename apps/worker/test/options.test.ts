@@ -404,6 +404,12 @@ describe('the history rebuild (F7)', () => {
               strike: k,
             });
       }
+      // Adjusted contracts after a corporate action: Alpaca lists them, but their
+      // bars request is refused (root starting with a digit) or they aren't 100 shares.
+      const first = out.find((c) => c.strike === 400 && c.expiry > '2026-10-15');
+      if (first)
+        for (const root of ['1QQQ', 'QQQ1'])
+          out.push({ ...first, symbol: first.symbol.replace(/^QQQ/, root) });
       return out;
     };
     let all: OptionContractRef[] = [];
@@ -420,6 +426,7 @@ describe('the history rebuild (F7)', () => {
         state.requests++;
         const out = new Map<string, OptionBar[]>();
         for (const s of symbols) {
+          if (!/^QQQ\d{6}[CP]\d{8}$/.test(s)) throw new Error(`invalid symbol: "${s}"`);
           const c = all.find((x) => x.symbol === s)!;
           const bars: OptionBar[] = [];
           for (const d of tradingDays(from, to)) {
