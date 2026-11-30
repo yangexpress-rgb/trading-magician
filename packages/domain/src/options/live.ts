@@ -70,8 +70,8 @@ export interface LiveChainView {
   /** Contracts in the file, and how many were left out as malformed. */
   contracts: number;
   skipped: number;
-  /** Which feed the chain came from, named under the section. */
-  feed: 'cboe';
+  /** Which feed the chain came from (ADR 0134): never `opra` for Alpaca's indicative quotes. */
+  feed: 'cboe' | 'opra' | 'alpaca_indicative';
 }
 
 const gexOf = (row: DeriveRow | undefined, S: number) =>
@@ -108,6 +108,8 @@ export function buildLiveChainView(input: {
   expiries: readonly ExpiryValues[];
   atmStrikes: ReadonlyMap<string, number | undefined>;
   skipped: number;
+  /** The source's feed tag; CBOE's file when not given. */
+  feed?: LiveChainView['feed'];
 }): LiveChainView {
   const { S } = input;
   const lo = S * (1 - LIVE_CHAIN_STRIKE_RANGE);
@@ -160,7 +162,7 @@ export function buildLiveChainView(input: {
     oiByStrike: sortedKeys(oi).map(([strike, o]) => ({ strike, ...o })),
     contracts: input.rows.length,
     skipped: input.skipped,
-    feed: 'cboe',
+    feed: input.feed ?? 'cboe',
   };
 }
 

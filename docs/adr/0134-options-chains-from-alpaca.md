@@ -39,7 +39,8 @@ old.
   200 a minute).
 - **Switch.** `OPTIONS_CHAIN_SOURCE=alpaca|cboe` on the worker, default `alpaca`. Tests and fake
   Alpaca deployments keep the CBOE fake.
-- **Names.** The feed is shown as "Alpaca indicative options (daily)"; the provider id stays
+- **Names.** The feed is shown as "Alpaca indicative options (daily)" (migration 0132 renames saved
+  feeds that kept the old default name); the provider id stays
   `cboe_options` so saved feeds keep working.
 
 ## Consequences

@@ -135,14 +135,16 @@ export function buildAlpacaChain(
     throw new OptionsChainMissingError(`Alpaca has no option chain for ${underlying}`);
   const session = nyDate(fileTimestamp);
 
+  // OCC roots drop the class dot: BRK.B's contracts are BRKB…
+  const occRoot = underlying.replace(/\./g, '');
   const rows: CboeOptionRow[] = [];
   let skipped = 0;
   for (const occ of new Set([...snaps.keys(), ...contracts.keys()])) {
     const c = contracts.get(occ);
     const parsed = parseOccSymbol(occ);
-    const root = c?.root_symbol ?? parsed?.root;
+    const root = (c?.root_symbol ?? parsed?.root)?.replace(/\./g, '');
     const multiplier = c?.multiplier ? Number(c.multiplier) : 100;
-    if (root !== underlying || multiplier !== 100) continue; // adjusted contract
+    if (root !== occRoot || multiplier !== 100) continue; // adjusted contract
     const expiry = c?.expiration_date ?? parsed?.expiry;
     const strike = c ? Number(c.strike_price) : parsed?.strike;
     const right = c
