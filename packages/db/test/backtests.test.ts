@@ -1,5 +1,5 @@
 import { DEFAULT_BACKTEST_INPUTS, ENGINE_VERSION, type BacktestResult } from '@tm/backtest';
-import { createDefinition, type StrategyDefinition } from '@tm/domain';
+import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -13,6 +13,7 @@ import {
   listBacktests,
   listBacktestTrades,
   loadRunWork,
+  PROCESS_BACKTEST_MESSAGE,
   renewLease,
   startBacktest,
 } from '../src/backtests';
@@ -219,6 +220,20 @@ describe('queuing a back test', () => {
     );
     await clearQueue();
     expect((await asA((tx) => startBacktest(tx, userA, s.id, inputs))).versionNo).toBe(2);
+  });
+
+  it('refuses an options process, which back tests do not run yet (N446)', async () => {
+    const s = await asA((tx) =>
+      createStrategy(tx, userA, {
+        name: 'Wheel',
+        definition: newWheelDefinition({ underlyingId: demoA, accountId: accountA }),
+      }),
+    );
+    const e = await expectStrategyError(
+      asA((tx) => startBacktest(tx, userA, s.id, inputs)),
+      'invalid_state',
+    );
+    expect(e.message).toBe(PROCESS_BACKTEST_MESSAGE);
   });
 
   it('refuses a strategy with validation errors', async () => {

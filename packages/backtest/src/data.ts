@@ -14,6 +14,7 @@ import {
   type Bar,
   type BarInterval,
   type FundamentalObservation,
+  hasOptionLegs,
   type HistoricalDataProvider,
   type IndicatorExpr,
   type MarketExpr,
@@ -324,6 +325,11 @@ const INTERVAL_MINUTES: Record<BarInterval, number> = {
  * hourly, otherwise daily; a picked bar cadence for Entry (N184) counts as a
  * condition on bars of its size. `finest` is the shortest bar size any condition,
  * indicator or order price reads, or undefined when none reads bars.
+ *
+ * A strategy with an options leg always runs on daily bars (N446): Alpaca keeps
+ * option contract bars by the day, so an intraday Check Entry or Check Exit
+ * (the Wheel and options process default is the 1st 30-minute bar) is tested
+ * at each day's close, with a note on the run. Paper runs keep the set time.
  */
 export function matchingBacktestInterval(def: StrategyDefinition): {
   interval: BacktestInterval;
@@ -342,6 +348,7 @@ export function matchingBacktestInterval(def: StrategyDefinition): {
   // So does a picked bar cadence for Exit (ADR 0073).
   const exitCadence = scheduleBarMinutes(def.exit.schedule);
   if (exitCadence !== undefined) minutes = Math.min(minutes, exitCadence);
+  if (hasOptionLegs(def)) return { interval: '1d', finest };
   return { interval: minutes < 60 ? '5m' : minutes < 1440 ? '1h' : '1d', finest };
 }
 

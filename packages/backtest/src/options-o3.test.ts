@@ -122,6 +122,16 @@ describe('covered calls and cash-secured puts in back tests (O3)', () => {
     expect(trade?.netPnl).toBe('90');
   });
 
+  it('tests an intraday Check Entry at the close and says so (N446)', () => {
+    const def = coveredCall();
+    def.entry.schedule = { which: 'first', bar: '30m', days: 'daily' };
+    const result = run(def, data, 8);
+    expect(result.trades[0]?.exitReason).toBe('option_target');
+    expect(result.warnings.find((w) => w.code === 'schedule_finer_than_bars')?.message).toBe(
+      'Entry is set to "1st 30-minute bar, every trading day", but options back tests run on daily bars (Alpaca keeps contract prices by the day), so Entry was checked at each day\'s close. Paper runs keep the set time',
+    );
+  });
+
   it('refuses a call with no shares to cover it', () => {
     const result = run(coveredCall(false), data, 8);
     expect(result.trades.filter((t) => t.legs.length > 0)).toHaveLength(0);

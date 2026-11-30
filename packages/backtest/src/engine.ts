@@ -79,6 +79,7 @@ import {
   type StrategyDefinition,
   withPositions,
   type Schedule,
+  hasOptionLegs,
   isOptionLeg,
   optionFillPrice,
   effectivePrice,
@@ -553,7 +554,11 @@ export function simulate({
   // A bar cadence finer than the run's bars can only check Entry once a run bar
   // (N184); a check after the open waits for the first run bar ending after it (N226).
   const runMinutes = BACKTEST_INTERVAL_MINUTES[inputs.interval];
+  // Options run on daily bars whatever the check time (N446): say so in plain words.
+  const optionsDaily = inputs.interval === '1d' && hasOptionLegs(def);
   const finerWarning = (phase: 'Entry' | 'Exit', sched: Schedule): string => {
+    if (optionsDaily)
+      return `${phase} is set to "${scheduleLabel(sched)}", but options back tests run on daily bars (Alpaca keeps contract prices by the day), so ${phase} was checked at each day's close. Paper runs keep the set time`;
     const bars = BAR_SIZE_TEXT[inputs.interval];
     const when =
       sched.which === 'every'

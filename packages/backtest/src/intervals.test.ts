@@ -1,4 +1,4 @@
-import { scheduleFrom } from '@tm/domain';
+import { newWheelDefinition, scheduleFrom } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
 import type { ScheduleFrequency, StrategyDefinition } from '@tm/domain';
 import { coarserThan, matchingBacktestInterval } from './data';
@@ -83,6 +83,23 @@ describe('the run interval that matches the rules (N179)', () => {
     expect(matchingBacktestInterval(at('open5m')).interval).toBe('5m');
     expect(matchingBacktestInterval(at('open1h')).interval).toBe('1h');
     expect(matchingBacktestInterval(onSchedule(daily, 'monthEnd')).interval).toBe('1d');
+  });
+
+  it('runs an options strategy on daily bars, whatever its check time (N446)', () => {
+    // The Wheel and options process default: the 1st 30-minute bar of each day.
+    const wheel = newWheelDefinition({ underlyingId: 'spy', accountId: 'acct' });
+    expect(wheel.entry.schedule).toEqual({ which: 'first', bar: '30m', days: 'daily' });
+    expect(matchingBacktestInterval(wheel).interval).toBe('1d');
+    const fiveMinutes = onSchedule(readingAt('5m'), 'bar5m');
+    fiveMinutes.entry.orders[0] = {
+      ...fiveMinutes.entry.orders[0]!,
+      option: {
+        right: 'call',
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 30, minDte: 28 },
+      },
+    };
+    expect(matchingBacktestInterval(fiveMinutes).interval).toBe('1d');
   });
 
   it('says when the run steps more coarsely than the rules', () => {
