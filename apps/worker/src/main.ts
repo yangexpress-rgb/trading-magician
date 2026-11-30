@@ -45,7 +45,7 @@ import {
 } from '@tm/alpaca';
 import { cboeOptionsSource } from './options/cboe-options';
 import { fakeCboeOptionsFetch } from './options/cboe-options-fake';
-import { runAlpacaOptionsProbe } from './options/alpaca-probe';
+import { alpacaChainSource } from './options/alpaca-chain';
 import { optionsFeedProvider } from './options/feed';
 import { resolveOptionsAlpacaKey } from './options/app-key';
 import { startLiveChainLoop, type LiveChainLoop } from './options/live-chain';
@@ -84,6 +84,7 @@ import {
   isStockGroupId,
   stockGroupSymbols,
   nyDate,
+  OPTION_SEED_SYMBOLS,
   optionsTradingEnabled,
   type BuiltinUniverse,
 } from '@tm/domain';
@@ -410,14 +411,23 @@ if (databaseUrl) {
       );
     }
     const history = client ? createAlpacaHistory(client, { patient: true }) : undefined;
-    if (client && env.OPTIONS_PROBE_SYMBOLS) {
-      // O-024: read-only, in the background, so start-up is not held up.
-      void runAlpacaOptionsProbe(client, env.OPTIONS_PROBE_SYMBOLS.split(','), logger);
-    }
-    const chains = cboeOptionsSource({
-      fetch: env.CBOE_OPTIONS_FAKE ? fakeCboeOptionsFetch(() => new Date()) : undefined,
-      baseUrl: env.CBOE_OPTIONS_URL,
-    });
+    // ADR 0134: Alpaca's indicative chains unless the tests' CBOE fake or the
+    // local Alpaca fake is in use, or there is no key to ask with.
+    const useAlpaca =
+      env.OPTIONS_CHAIN_SOURCE === 'alpaca' &&
+      client !== undefined &&
+      !env.CBOE_OPTIONS_FAKE &&
+      !env.ALPACA_FAKE;
+    const chains = useAlpaca
+      ? alpacaChainSource(client)
+      : cboeOptionsSource({
+          fetch: env.CBOE_OPTIONS_FAKE ? fakeCboeOptionsFetch(() => new Date()) : undefined,
+          baseUrl: env.CBOE_OPTIONS_URL,
+        });
+    logger.info(
+      { source: chains.source, feed: chains.feed },
+      'option chains come from this source',
+    );
     const inputs = marketInputs({
       history,
       fredUrl: env.FRED_CSV_URL,
@@ -432,6 +442,10 @@ if (databaseUrl) {
     if (env.OPTIONS_RECORDING === 'on') {
       optionsLoop = startOptionsLoop({
         db,
+        // ADR 0134: on Alpaca's chains, the seed list plus every S&P 500 member.
+        seedSymbols: useAlpaca
+          ? [...new Set([...OPTION_SEED_SYMBOLS, ...stockGroupSymbols('sp500')])]
+          : OPTION_SEED_SYMBOLS,
         research: research.db,
         logger,
         historyDays: env.OPTIONS_HISTORY_DAYS,

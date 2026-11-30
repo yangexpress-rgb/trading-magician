@@ -1034,7 +1034,7 @@ function checkOptions(def: StrategyDefinition, ctx: ValidationContext, add: Add)
     add(
       'error',
       'missing_options_feed',
-      'Options metrics read the daily options recording: add the "CBOE delayed options (daily)" feed in Settings › Data feeds',
+      'Options metrics read the daily options recording: add the "Alpaca indicative options (daily)" feed in Settings › Data feeds',
       ['entry'],
     );
     return;

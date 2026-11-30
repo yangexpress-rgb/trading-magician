@@ -115,6 +115,7 @@ function f2Chain(stamp: string): CboeChain {
 }
 
 const source = (chain: () => CboeChain): ChainSource => ({
+  source: 'cboe',
   feed: 'cboe',
   chain: async () => ({ chain: chain(), dataVersion: 'cboe-test' }),
 });
@@ -345,7 +346,7 @@ describe('the feed check', () => {
     const feed = await withTenant(t.app.db, { userId: user }, (tx) =>
       createFeed(tx, {
         userId: user,
-        name: 'CBOE delayed options (daily)',
+        name: 'Alpaca indicative options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),

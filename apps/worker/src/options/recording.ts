@@ -132,7 +132,9 @@ export async function recordUnderlying(
   try {
     fetched = await o.chains.chain(u.symbol);
   } catch (e) {
-    const message = permanentCboeError(e) ? e.message : `CBOE could not be read: ${shortError(e)}`;
+    const message = permanentCboeError(e)
+      ? e.message
+      : `${o.chains.source === 'alpaca' ? 'Alpaca' : 'CBOE'} could not be read: ${shortError(e)}`;
     o.logger.warn({ symbol: u.symbol, day, err: { message } }, 'options fetch failed');
     await fail(message);
     return 'failed';
@@ -140,7 +142,7 @@ export async function recordUnderlying(
   // The stale-file guard: never store an old file as today's data.
   const fresh = cboeFileFreshness(day, fetched.chain.fileTimestamp);
   if (fresh.stale) {
-    const message = `CBOE's ${u.symbol} file is dated ${fetched.chain.fileTimestamp}, before the previous session's close; the last good snapshot stays`;
+    const message = `The ${u.symbol} chain is dated ${fetched.chain.fileTimestamp}, before the previous session's close; the last good snapshot stays`;
     o.logger.warn({ symbol: u.symbol, day }, 'stale options file refused');
     await fail(message);
     return 'stale';
@@ -156,7 +158,7 @@ export async function recordUnderlying(
     asOfDate: day,
     underlyingClose: null,
     rows,
-    source: 'cboe',
+    source: o.chains.source,
     feed: o.chains.feed,
     fileTimestamp: new Date(fetched.chain.fileTimestamp),
     fetchedAt: now,
@@ -169,7 +171,7 @@ export async function recordUnderlying(
     attemptCount: tries,
     lastSkipped: fetched.chain.skipped,
     lastError: fresh.beforeClose
-      ? `The ${day} file was stamped ${fetched.chain.fileTimestamp}, before that day's close`
+      ? `The ${day} chain was stamped ${fetched.chain.fileTimestamp}, before that day's close`
       : null,
   });
   o.logger.info(

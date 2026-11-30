@@ -36,6 +36,23 @@ export const CBOE_OPTIONS_DISPLAY_TERMS: IndexDataTerms = {
     'license the data) before a paid launch.',
 };
 
+/**
+ * Alpaca's indicative options feed (ADR 0134), the chain source since
+ * 2026-11-30: free with an Alpaca account, derived from OPRA and modified by
+ * Alpaca, so it is never shown or stored as OPRA. As with CBOE, the app shows
+ * its own computed values with open interest and volume.
+ */
+export const ALPACA_OPTIONS_DISPLAY_TERMS: IndexDataTerms = {
+  owner: 'Alpaca',
+  attribution:
+    "Options data: Alpaca's indicative feed (derived from OPRA, modified, delayed); Cboe until 2026-11-19; signals computed by the app",
+  reviewed: false,
+  note:
+    "Alpaca's indicative options feed is free on the Basic plan. Its quotes are derived from OPRA " +
+    'and modified, so IVs solved from them can differ from OPRA-based values. OPRA quotes need ' +
+    'the Algo Trader Plus plan.',
+};
+
 /** One contract of the chain as the file gives it. */
 export interface CboeOptionRow {
   occSymbol: string;
@@ -49,6 +66,8 @@ export interface CboeOptionRow {
   last: number | null;
   volume: number | null;
   openInterest: number | null;
+  /** The session the open interest is as of, when the source says (ADR 0134). */
+  openInterestDate?: string | null;
   /** As reported; the derive step never uses these. */
   iv: number | null;
   delta: number | null;

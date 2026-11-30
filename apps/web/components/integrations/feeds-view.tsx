@@ -344,16 +344,17 @@ export function FeedsView({
         <p className="text-sm text-ink-muted">
           Where the options signals in strategy conditions come from: expected move, implied
           volatility, IV rank, skew, term structure, put/call ratios and gamma exposure, worked out
-          by the app from CBOE’s delayed option chains, once a day after the close. The chains are
-          recorded for everyone; this feed turns them on for your strategies, the screener and
+          by the app from Alpaca’s indicative option chains (derived from OPRA and modified by
+          Alpaca; CBOE’s delayed chains until 2026-11-19), once a day after the close. The chains
+          are recorded for everyone; this feed turns them on for your strategies, the screener and
           Quantitative Research. Options are never traded, and only the app’s own computed values
-          are shown, never CBOE’s quotes or greeks.
+          are shown, never the source’s quotes or greeks.
         </p>
         {data && optionsFeeds.length === 0 && (
           <div className="rounded-lg border border-dashed border-line p-4 text-sm">
             <p className="font-medium">No options data feed yet</p>
             <p className="mt-1 text-ink-muted">
-              Add CBOE delayed options (daily): it is free and needs no sign-up.
+              Add Alpaca indicative options (daily): it is free and needs no sign-up.
             </p>
           </div>
         )}
@@ -810,7 +811,7 @@ function FeedDialog({
         feed
           ? undefined
           : kind === 'options'
-            ? 'End-of-day options signals the app works out from CBOE’s delayed option chains, for strategy conditions. It is tested as soon as you save it.'
+            ? 'End-of-day options signals the app works out from Alpaca’s indicative option chains, for strategy conditions. It is tested as soon as you save it.'
             : kind === 'earnings'
               ? 'The forward earnings calendar from a free-tier key. The worker fetches the next 90 days once a night with the platform admin’s key; its health shows how that fetch went.'
               : company

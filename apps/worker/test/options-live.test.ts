@@ -57,6 +57,7 @@ const answering = (status: number) =>
     sleep: async () => undefined,
   });
 const chains: ChainSource = {
+  source: 'cboe',
   feed: 'cboe',
   async chain(symbol) {
     if (symbol === 'ZZZZ') throw new CboeOptionsFormatError('CBOE has no options file for ZZZZ');
@@ -121,7 +122,7 @@ describe('the live chain', () => {
     await asUser((tx) =>
       createFeed(tx, {
         userId,
-        name: 'CBOE delayed options (daily)',
+        name: 'Alpaca indicative options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),

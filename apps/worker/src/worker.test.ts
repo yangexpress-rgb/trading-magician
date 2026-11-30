@@ -39,6 +39,7 @@ describe('worker env', () => {
       CBOE_FAKE: false,
       ALPACA_FAKE: false,
       CBOE_OPTIONS_FAKE: false,
+      OPTIONS_CHAIN_SOURCE: 'alpaca',
       OPTIONS_RECORDING: 'on',
       OPTIONS_HISTORY_DAYS: 400,
       EVENTS_RECORDING: 'on',

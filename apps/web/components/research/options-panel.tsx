@@ -7,7 +7,7 @@ import {
   type OptionHistoryDto,
 } from '@tm/contracts';
 import {
-  CBOE_OPTIONS_DISPLAY_TERMS,
+  ALPACA_OPTIONS_DISPLAY_TERMS,
   expectedMoveCone,
   type ConePoint,
   type LiveChainView,
@@ -152,7 +152,7 @@ export function OptionsPanel({
             by turning on the options feed.
           </p>
           <p className="mt-1 text-ink-muted">
-            CBOE delayed options (daily) is free and needs no key:{' '}
+            Alpaca indicative options (daily) is free and needs no key:{' '}
             <Link href="/settings/data-feeds" className="underline">
               add it under Settings › Data feeds
             </Link>
@@ -179,7 +179,7 @@ export function OptionsPanel({
                 app’s own (Black–Scholes–Merton, risk-free {formatPct(view.riskFreeRate, 2)},
                 dividend yield {formatPct(view.dividendYield, 2)}).
               </span>
-              <span className="basis-full">{CBOE_OPTIONS_DISPLAY_TERMS.attribution}.</span>
+              <span className="basis-full">{ALPACA_OPTIONS_DISPLAY_TERMS.attribution}.</span>
             </footer>
           )}
         </>

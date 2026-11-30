@@ -36,19 +36,26 @@ export class CboeOptionsRefusedError extends Error {
   }
 }
 
-/** Errors a quick retry won't fix: a missing or unreadable file, or a refusal. */
+/** Errors a quick retry won't fix: a missing or unreadable chain, or a refusal. */
 export const permanentCboeError = (e: unknown): e is Error =>
-  e instanceof CboeOptionsFormatError || e instanceof CboeOptionsRefusedError;
+  e instanceof CboeOptionsFormatError ||
+  e instanceof CboeOptionsRefusedError ||
+  (e instanceof Error && e.name === 'OptionsChainMissingError');
 
 export interface FetchedChain {
   chain: CboeChain;
-  /** `cboe-<digest of the file>`. */
+  /** `cboe-<digest of the file>` or `alpaca-<digest>`. */
   dataVersion: string;
 }
 
 export interface ChainSource {
-  /** Which feed the rows come from, stored on every row. */
-  feed: 'cboe' | 'opra';
+  /** Who served the chain, stored on every row (ADR 0134). */
+  source: 'cboe' | 'alpaca';
+  /**
+   * Which feed the rows come from, stored on every row. Alpaca's free feed is
+   * `alpaca_indicative` (derived from OPRA and modified), never `opra`.
+   */
+  feed: 'cboe' | 'opra' | 'alpaca_indicative';
   chain(symbol: string): Promise<FetchedChain>;
 }
 
@@ -95,6 +102,7 @@ export function cboeOptionsSource(options: CboeOptionsOptions = {}): ChainSource
   }
 
   return {
+    source: 'cboe',
     feed: 'cboe',
     async chain(symbol) {
       for (let attempt = 0; ; attempt++) {

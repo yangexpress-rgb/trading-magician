@@ -24,6 +24,8 @@ export interface OptionsLoopOptions extends OptionsJobOptions {
   lookup?:
     ((symbol: string) => Promise<Omit<ConfirmedInstrument, 'provider'> | undefined>) | undefined;
   pollMs?: number;
+  /** The underlyings recorded; defaults to the brief's seed list (ADR 0134: main adds the S&P 500). */
+  seedSymbols?: readonly string[];
 }
 
 /** A waiting or failed rebuild is tried again after this long. */
@@ -34,9 +36,10 @@ export async function seedOptionUniverse(
   db: Database,
   lookup: OptionsLoopOptions['lookup'],
   logger: Pick<Logger, 'warn'>,
+  symbols: readonly string[] = OPTION_SEED_SYMBOLS,
 ) {
-  const known = await underlyingsBySymbol(db, OPTION_SEED_SYMBOLS);
-  for (const symbol of OPTION_SEED_SYMBOLS) {
+  const known = await underlyingsBySymbol(db, symbols);
+  for (const symbol of symbols) {
     if (known.has(symbol) || !lookup) continue;
     try {
       const listing = await lookup(symbol);
@@ -69,7 +72,7 @@ export function startOptionsLoop(options: OptionsLoopOptions): OptionsLoop {
   async function pass() {
     const today = nyDate(now());
     if (seededOn !== today) {
-      await seedOptionUniverse(options.db, options.lookup, options.logger);
+      await seedOptionUniverse(options.db, options.lookup, options.logger, options.seedSymbols);
       seededOn = today;
     }
     await runOptionsRecording(options, state);

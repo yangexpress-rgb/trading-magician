@@ -101,13 +101,11 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
       /** Records option chains daily (ADR 0047); 'off' stops the recording and rebuild. */
       OPTIONS_RECORDING: z.enum(['on', 'off']).default('on'),
       /**
-       * O-024 read-only probe: comma-separated underlyings whose Alpaca option
-       * chain is read once at start and summarised in the log. Unset = no probe.
+       * Where option chains come from (ADR 0134): Alpaca's free indicative
+       * feed through the app's key, or CBOE's delayed file (blocked since
+       * 2026-11-20; kept for tests and in case CBOE reopens).
        */
-      OPTIONS_PROBE_SYMBOLS: z
-        .string()
-        .regex(/^[A-Z.]{1,10}(,[A-Z.]{1,10}){0,9}$/)
-        .optional(),
+      OPTIONS_CHAIN_SOURCE: z.enum(['alpaca', 'cboe']).default('alpaca'),
       /** Days of options history kept (brief §3.5). */
       OPTIONS_HISTORY_DAYS: z.coerce.number().int().min(5).max(3650).default(400),
       /**
