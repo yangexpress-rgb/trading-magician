@@ -13,6 +13,7 @@ const SEARCH_WAIT_MS = 300;
 export function UrlFilterBar({
   label,
   search,
+  toggles = [],
   filters,
   trailing = [],
   keepOnClear = [],
@@ -20,6 +21,8 @@ export function UrlFilterBar({
 }: {
   label: string;
   search?: { param: string; label: string; placeholder?: string; value: string };
+  /** Choices shown as one button per option after the search box (N445). */
+  toggles?: ChoiceFilter[];
   filters: ChoiceFilter[];
   trailing?: ChoiceFilter[];
   /** Address parameters Clear keeps, such as the sort. */
@@ -59,7 +62,7 @@ export function UrlFilterBar({
   }, [search]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const all = [...filters, ...trailing];
+  const all = [...toggles, ...filters, ...trailing];
   const find = (key: string) => all.find((f) => f.key === key);
 
   return (
@@ -80,6 +83,7 @@ export function UrlFilterBar({
           },
         }
       }
+      toggles={toggles}
       filters={filters}
       trailing={trailing}
       onChoice={(key, value) => change(key, value, find(key)?.anyValue)}

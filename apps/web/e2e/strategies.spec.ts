@@ -199,6 +199,23 @@ test.describe('strategy library', () => {
     await filter({ Sort: 'Name' });
     await expect(rowLinks).toHaveText(['Beverage pairs', 'Momentum A']);
 
+    // The Type filter is two one-click buttons before Status (N445); a second click clears it.
+    await page.goto('/strategy-lab');
+    const typeButtons = page.getByRole('group', { name: 'Type' });
+    const stockEtf = typeButtons.getByRole('button', { name: 'Stock-ETF' });
+    const options = typeButtons.getByRole('button', { name: 'Options' });
+    await stockEtf.click();
+    await expect(page).toHaveURL(/type=stock_etf/);
+    await expect(stockEtf).toHaveAttribute('aria-pressed', 'true');
+    await expect(rowLinks).toHaveCount(2);
+    await options.click();
+    await expect(page).toHaveURL(/type=options/);
+    await expect(stockEtf).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('heading', { name: 'No strategies match' })).toBeVisible();
+    await options.click();
+    await expect(page).not.toHaveURL(/type=/);
+    await expect(rowLinks).toHaveCount(2);
+
     // Clicking a column header sorts by it: ascending first, then descending (N167).
     await page.goto('/strategy-lab');
     await expect(table.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(

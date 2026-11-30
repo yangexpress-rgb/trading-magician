@@ -232,6 +232,20 @@ export default async function StrategyLabPage({
             placeholder: 'Name, number or tag',
             value: q.q ?? '',
           }}
+          // The strategy's type, from its rules (N413), as one-click buttons before
+          // Status (N445); all types when neither is pressed.
+          toggles={[
+            {
+              kind: 'choice',
+              key: 'type',
+              label: 'Type',
+              value: q.type ?? '',
+              options: STRATEGY_CATEGORIES.map((c) => ({
+                value: c,
+                label: STRATEGY_CATEGORY_LABELS[c],
+              })),
+            },
+          ]}
           filters={[
             {
               kind: 'choice',
@@ -248,18 +262,6 @@ export default async function StrategyLabPage({
               pinned: true,
               value: q.instrumentId ?? '',
               options: instrumentOptions.map((i) => ({ value: i.id, label: i.symbol })),
-            },
-            {
-              // The strategy's type, from its rules (N413); All by default.
-              kind: 'choice',
-              key: 'type',
-              label: 'Type',
-              pinned: true,
-              value: q.type ?? '',
-              options: STRATEGY_CATEGORIES.map((c) => ({
-                value: c,
-                label: STRATEGY_CATEGORY_LABELS[c],
-              })),
             },
             {
               kind: 'choice',
