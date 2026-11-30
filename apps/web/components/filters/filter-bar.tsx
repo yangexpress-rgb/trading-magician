@@ -80,6 +80,11 @@ export interface FilterBarProps {
     | undefined;
   /** Settings shown before the search box, such as the stock group. */
   leading?: FilterDef[];
+  /**
+   * Choices shown as one button per option right after the search box (N445):
+   * a click filters to that option, and a click on the pressed one clears it.
+   */
+  toggles?: ChoiceFilter[];
   filters: FilterDef[];
   /** Settings shown after the filters, such as the sort. */
   trailing?: FilterDef[];
@@ -96,6 +101,7 @@ export function FilterBar({
   label,
   search,
   leading = [],
+  toggles = [],
   filters,
   trailing = [],
   onChoice,
@@ -107,7 +113,7 @@ export function FilterBar({
   const [open, setOpen] = useState<string | null>(null);
   /** Filters taken from the menu this visit, kept as pills while being set. */
   const [added, setAdded] = useState<string[]>([]);
-  const set = filters.filter(isFilterSet).length;
+  const set = [...toggles, ...filters].filter(isFilterSet).length;
   const shown = filters.filter((f) => f.pinned || isFilterSet(f) || added.includes(f.key));
   const hidden = filters.filter((f) => !shown.includes(f));
 
@@ -144,6 +150,14 @@ export function FilterBar({
     <div role="toolbar" aria-label={label} className="flex flex-wrap items-center gap-2">
       {leading.map(pill)}
       {search && <SearchBox {...search} />}
+      {toggles.map((f) => (
+        <ToggleButtons
+          key={f.key}
+          filter={f}
+          onPick={(v) => onChoice(f.key, v)}
+          onRemove={() => onRemove(f.key)}
+        />
+      ))}
       {shown.map(pill)}
       {hidden.length > 0 && (
         <PillMenu
@@ -193,6 +207,44 @@ function Chevron() {
     <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" className="opacity-60">
       <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
     </svg>
+  );
+}
+
+/** One button per option of a choice filter (N445); pressed shows it is the filter in use. */
+function ToggleButtons({
+  filter: f,
+  onPick,
+  onRemove,
+}: {
+  filter: ChoiceFilter;
+  onPick: (value: string) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div role="group" aria-label={f.label} className="flex items-center gap-2">
+      {f.options.map((o) => {
+        const pressed = o.value === f.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={pressed}
+            disabled={f.disabled}
+            title={pressed ? `Show every ${f.label.toLowerCase()}` : `Show ${o.label} only`}
+            onClick={() => (pressed ? onRemove() : onPick(o.value))}
+            className={cx(
+              pillBase,
+              'px-3',
+              pressed
+                ? 'border-accent bg-info-soft font-semibold text-content'
+                : 'border-line bg-surface text-ink hover:bg-surface-2',
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
