@@ -267,6 +267,12 @@ export const profiles = pgTable(
      * light or dark setting; `light`, `warm`, `dim` and `dark` hold regardless.
      */
     theme: text('theme').notNull().default('system'),
+    /**
+     * Fonts and text sizes per text role (N455, ADR 0136), e.g.
+     * `{ content: { font: 'verdana', size: 110 } }`; roles not listed keep the
+     * normal look. Checked by textStyleSchema in apps/web/lib/text-style.ts.
+     */
+    textStyle: jsonb('text_style').notNull().default({}),
     ...timestamps(),
     rowVersion: rowVersion(),
   },

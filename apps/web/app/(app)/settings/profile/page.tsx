@@ -4,8 +4,10 @@ import type { Metadata } from 'next';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
+import { asTextStyle } from '@/lib/text-style';
 import { asTheme } from '@/lib/theme';
 import { ProfileForm } from './profile-form';
+import { TextStylePicker } from './text-style-picker';
 import { ThemePicker } from './theme-picker';
 
 export const metadata: Metadata = { title: 'Profile' };
@@ -30,12 +32,13 @@ export default async function ProfileSettingsPage() {
         )}
         <ProfileForm profile={profile} timezones={timezones} />
       </Card>
-      {/* The app's colour theme (N454), saved as soon as it is picked. */}
-      <Card aria-labelledby="appearance-heading" className="max-w-xl">
+      {/* The app's colour theme (N454) and fonts and text sizes (N455), saved as soon as picked. */}
+      <Card aria-labelledby="appearance-heading" className="max-w-4xl space-y-6">
         <h2 id="appearance-heading" className="section-title">
           Appearance
         </h2>
         <ThemePicker theme={asTheme(profile.theme)} />
+        <TextStylePicker textStyle={asTextStyle(profile.textStyle)} />
       </Card>
     </div>
   );

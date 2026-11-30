@@ -1,24 +1,38 @@
 import 'server-only';
+import { cache } from 'react';
 import { headers } from 'next/headers';
 import { unstable_rethrow } from 'next/navigation';
+import { asTextStyle, type TextStyle } from '../text-style';
 import { asTheme, type Theme } from '../theme';
 import { auth } from './auth';
 import { getProfile } from './profile';
 import { requireTenant } from './session';
 
+export interface Appearance {
+  theme: Theme;
+  textStyle: TextStyle;
+}
+
+const NORMAL: Appearance = { theme: 'system', textStyle: {} };
+
 /**
- * The signed-in person's colour theme (N454), or following the computer when
- * nobody is signed in. Read by the root layout so every page, the desktop
- * app's tab bar included, opens in the chosen theme without a flash.
+ * The signed-in person's colour theme (N454) and fonts and text sizes (N455),
+ * or the normal look when nobody is signed in. Read by the root layout so
+ * every page, the desktop app's tab bar included, opens in them without a flash.
  */
-export async function currentTheme(): Promise<Theme> {
+export const currentAppearance = cache(async (): Promise<Appearance> => {
   try {
     const session = await auth().api.getSession({ headers: await headers() });
-    if (!session) return 'system';
-    return asTheme((await getProfile(await requireTenant())).theme);
+    if (!session) return NORMAL;
+    const profile = await getProfile(await requireTenant());
+    return { theme: asTheme(profile.theme), textStyle: asTextStyle(profile.textStyle) };
   } catch (error) {
     unstable_rethrow(error);
-    // A theme must never stop a page from rendering.
-    return 'system';
+    // Appearance must never stop a page from rendering.
+    return NORMAL;
   }
+});
+
+export async function currentTheme(): Promise<Theme> {
+  return (await currentAppearance()).theme;
 }
