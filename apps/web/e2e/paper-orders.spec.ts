@@ -84,8 +84,16 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await signUpAndVerify(page, uniqueEmail('orders'));
 
   // Orders is now Execution, in three tabs (brief v0.3 §3.1).
+  // Orders opens on Today unless the link says otherwise (brief O2).
   await page.goto('/execution/orders');
+  await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/);
+  await expect(
+    page.getByRole('group', { name: 'Date' }).getByRole('button', { name: 'Today' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('No orders match these filters.')).toBeVisible();
+  await page.goto('/execution/orders?date=all');
   await expect(page.getByRole('heading', { name: 'No orders yet' })).toBeVisible();
+  const bar = page.getByRole('search', { name: 'Filter' });
   const tabsNav = page.getByRole('navigation', { name: 'Execution' });
   const toTab = async (name: 'Strategies' | 'Orders' | 'Positions') => {
     await tabsNav.getByRole('link', { name: new RegExp(`^${name}`) }).click();
@@ -113,11 +121,12 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER Running Just started/,
   });
   await expect(runRow).toBeVisible();
-  await runs.getByRole('button', { name: 'Filter by Status' }).click();
-  await page.getByRole('dialog', { name: 'Filter by Status' }).getByLabel('Paused').click();
+  // Status is in the filter bar now (brief v0.3 §3.2), with a chip.
+  await bar.getByLabel('Status').selectOption('paused');
+  await expect(page).toHaveURL(/status=paused/);
   await expect(runRow).toBeHidden();
   await expect(page.getByText('No strategy in execution matches these filters.')).toBeVisible();
-  await page.getByRole('button', { name: 'Clear filters (1)' }).click();
+  await bar.getByRole('button', { name: 'Remove filter: Paused' }).click();
   await expect(runRow).toBeVisible();
   await runs.getByRole('button', { name: 'Filter by Strategy' }).click();
   await page
@@ -127,15 +136,17 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.keyboard.press('Escape');
   await expect(runRow).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters (1)' }).click();
-  // Quick filters beside List and Cards (N415): a stock strategy has no Options type.
-  const quick = page.getByRole('group', { name: 'Quick filters' });
+  // One Type control for the whole view (brief v0.3 §3.2): a stock strategy has no Options type.
+  const type = bar.getByRole('group', { name: 'Type' });
   await expect(runRow).toContainText('Stock-ETF');
-  await quick.getByRole('button', { name: 'Options' }).click();
+  await type.getByRole('button', { name: 'Options' }).click();
   await expect(runRow).toBeHidden();
-  await quick.getByRole('button', { name: 'Options' }).click();
-  await quick.getByRole('button', { name: 'Stock-ETF' }).click();
+  await type.getByRole('button', { name: 'Options' }).click();
+  await type.getByRole('button', { name: 'Stock-ETF' }).click();
   await expect(runRow).toBeVisible();
-  await page.getByRole('button', { name: 'Clear filters (1)' }).click();
+  await expect(page.getByRole('group', { name: 'Quick filters' })).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Clear all' }).click();
+  await expect(page).not.toHaveURL(/type=/);
 
   // The cards stay one click away, and the choice is remembered (N304).
   await page.getByRole('button', { name: 'Cards' }).click();
@@ -173,12 +184,65 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     name: '1: list the orders',
   });
   await expect(active.first()).toBeVisible({ timeout: 30_000 });
-  await active.first().dblclick();
+  // A figure opens on a single click; a double-click on it never drills into the row.
+  await active.first().click();
   const figureDetail = page.getByRole('dialog', { name: /Paper buyer · (Active|Completed)/ });
   await expect(figureDetail.getByRole('button', { name: 'Buy A details' })).toBeVisible();
   await expect(figureDetail.locator('tbody').getByText('Filled', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(figureDetail).toBeHidden();
+  const strategiesUrl = page.url();
+  await active.first().dblclick();
+  await expect(figureDetail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(strategiesUrl);
+
+  // Double-click on the row drills into this run's orders at all dates (brief v0.3 §3.3):
+  // the chip and the Strategy dropdown both name the strategy.
+  await runs
+    .getByRole('row', { name: /Paper buyer/ })
+    .getByRole('cell')
+    .first()
+    .dblclick();
+  await expect(page).toHaveURL(/\/execution\/orders\?runtime=/);
+  await expect(page).not.toHaveURL(/from=/);
+  const runChip = bar.getByRole('listitem').filter({ hasText: /Paper buyer \(this run\)/ });
+  await expect(runChip).toBeVisible();
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
+  await expect(orderRow(page, 'Buy A')).toBeVisible();
+  // A fresh load of the drill-in lands the same.
+  await page.reload();
+  await expect(runChip).toBeVisible();
+  await expect(orderRow(page, 'Buy A')).toBeVisible();
+  // Back returns to Strategies; Forward to the drill-in.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/execution\/strategies/);
+  await page.goForward();
+  await expect(runChip).toBeVisible();
+  // Removing the chip shows every run again, without a reload.
+  await runChip.getByRole('button', { name: /^Remove filter/ }).click();
+  await expect(page).not.toHaveURL(/runtime=/);
+  await expect(runChip).toHaveCount(0);
+  // The Positions row action: this strategy's positions.
+  await toTab('Strategies');
+  await runs
+    .getByRole('button', { name: /^Show the positions of .*Paper buyer$/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/execution/positions\\?.*strategy=${buyer.id}`));
+  await expect(
+    page
+      .getByRole('table', { name: 'Positions' })
+      .getByRole('row', { name: /Paper buyer.*DEMO-A/ }),
+  ).toBeVisible();
+  // Its Orders button does what the double-click does.
+  await toTab('Strategies');
+  await runs
+    .getByRole('button', { name: /^Show the orders of .*Paper buyer$/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
+  await bar.getByRole('button', { name: 'Clear all' }).click();
 
   // Its detail drawer shows the source rule and the full event timeline.
   await toTab('Orders');
@@ -244,7 +308,10 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     'Cancel requested (Canceled by you)',
   );
   await bidDrawer.getByRole('button', { name: 'Close details' }).click();
-  await page.getByRole('button', { name: /^All/ }).click();
+  await page
+    .getByRole('navigation', { name: 'Order views' })
+    .getByRole('button', { name: /^All/ })
+    .click();
 
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(

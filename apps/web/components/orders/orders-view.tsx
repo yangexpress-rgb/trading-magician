@@ -2,7 +2,6 @@
 
 import {
   ApiError,
-  ORDER_VIEWS,
   type ExecutionStatusDto,
   type IncidentDto,
   type OrderRowDto,
@@ -10,7 +9,7 @@ import {
   type RuntimeSummaryDto,
   type ScheduledRowDto,
 } from '@tm/contracts';
-import { formatDateTime, type DisplayPreferences } from '@tm/domain';
+import { formatDateTime, STRATEGY_CATEGORY_LABELS, type DisplayPreferences } from '@tm/domain';
 import {
   Alert,
   Badge,
@@ -21,7 +20,6 @@ import {
   ModeBadge,
   OrdersIcon,
   PageHeader,
-  SelectField,
   Table,
   Td,
   TextField,
@@ -44,6 +42,7 @@ import {
 } from '@/lib/order-text';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import {
+  activeToday,
   emptyRuntimeFilters,
   matchesQuick,
   parseRuntimeView,
@@ -54,17 +53,29 @@ import {
 import { OrderDrawer } from './order-drawer';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
-import { QuickFilters } from './quick-filters';
 import { RuntimeList } from './runtime-list';
-import { AccountLabel, accountText, groupAccounts } from '@/components/accounts/account-label';
-import { AccountSwitcher } from '@/components/accounts/account-switcher';
+import { AccountLabel, accountText } from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { filtersToSearch, parseOrderFilters, type OrderFilters } from '@/lib/order-filters';
+import {
+  BAR_PARAMS,
+  DATE_PRESETS,
+  hasLinkFilters,
+  presetOf,
+  STRATEGY_STATUSES,
+  strategyStatusOf,
+  todayIn,
+} from '@/lib/execution-filters';
+import {
+  ExecutionFilterBar,
+  type BarChange,
+  type BarState,
+  type Chip,
+} from './execution-filter-bar';
 import { EXECUTION_TABS, executionPath, tabOf, type ExecutionTab } from '@/lib/execution-tabs';
 import { useOrders, type LiveState, type OrdersData } from './use-orders';
 import { Pager, pageFrom } from '@/components/list/pager';
-import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
 const LIVE_TEXT: Record<LiveState, string> = {
   connecting: 'Connecting to live updates…',
@@ -427,7 +438,8 @@ function Runtimes({
   highlight,
   when,
   whenShort,
-  onShow,
+  onOrders,
+  onPositions,
   onDetail,
 }: {
   status: ExecutionStatusDto;
@@ -435,7 +447,10 @@ function Runtimes({
   when: (iso: string) => string;
   /** Without seconds, so the list's date columns stay narrow. */
   whenShort: (iso: string) => string;
-  onShow: (runtimeId: string) => void;
+  /** The drill-in (brief v0.3 §3.3): this run's orders. */
+  onOrders: (runtime: RuntimeSummaryDto) => void;
+  /** This strategy's positions. */
+  onPositions: (runtime: RuntimeSummaryDto) => void;
   onDetail: (request: RunDetailRequest) => void;
 }) {
   // List or cards, remembered in this browser (N304).
@@ -463,8 +478,6 @@ function Runtimes({
           Strategies in execution
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Quick filters by key columns, before List and Cards (N415). */}
-          <QuickFilters filters={filters} onFilters={setFilters} />
           <div role="group" aria-label="Show strategies as" className="flex gap-1">
             {(['list', 'cards'] as const).map((v) => (
               <Button
@@ -485,7 +498,8 @@ function Runtimes({
           runtimes={status.runtimes}
           highlight={highlight}
           when={whenShort}
-          onShow={onShow}
+          onOrders={onOrders}
+          onPositions={onPositions}
           onDetail={onDetail}
           filters={filters}
           onFilters={setFilters}
@@ -533,14 +547,14 @@ function Runtimes({
                       : `${r.workingOrders} working orders`}
                   </p>
                   <CycleCounts cycles={r.cycles} />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="mt-1 -ml-3"
-                    onClick={() => onShow(r.id)}
-                  >
-                    Show its orders
-                  </Button>
+                  <div className="mt-1 -ml-3 flex gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => onOrders(r)}>
+                      Show its orders
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => onPositions(r)}>
+                      Positions
+                    </Button>
+                  </div>
                 </li>
               );
             })}
@@ -876,7 +890,7 @@ export function ExecutionView({
   accounts,
 }: {
   prefs: DisplayPreferences;
-  /** Every account, for the switcher (N309): each with its label and PAPER or LIVE. */
+  /** Every account, for the Account buttons (N309): each with its label and PAPER or LIVE. */
   accounts: { id: string; nickname: string; mode: 'paper' | 'live' }[];
   strategies: { id: string; name: string; labNumber: string | null }[];
   instruments: { id: string; symbol: string }[];
@@ -885,58 +899,156 @@ export function ExecutionView({
   const router = useRouter();
   const searchParams = useSearchParams();
   const tab = tabOf(pathname);
-  // The address is the filters' only state (brief v0.3 §3.2): read on every render,
-  // so the URL, the counts and the rows always describe the same set.
+  // The address is the filter bar's only state (brief v0.3 §3.2): read on every render,
+  // so the URL, the chips, the counts and the rows always describe the same set.
   const query = searchParams.toString();
-  const filters = useMemo(() => {
-    const params = new URLSearchParams(query);
-    return parseOrderFilters((k) => params.get(k) ?? undefined);
-  }, [query]);
-  const started = searchParams.get('started') ?? undefined;
+  const params = useMemo(() => new URLSearchParams(query), [query]);
+  const filters = useMemo(() => parseOrderFilters((k) => params.get(k) ?? undefined), [params]);
+  const bar: BarState = {
+    filters,
+    status: strategyStatusOf(params.get(BAR_PARAMS.status)),
+    activeToday: params.get(BAR_PARAMS.active) === 'today',
+    allTime: params.get(BAR_PARAMS.date) === 'all',
+  };
+  const started = params.get('started') ?? undefined;
+  const today = todayIn(prefs.timeZone);
+  // Orders open on Today only when the link names no filter (brief O2); the date is
+  // then written into the address, so a refresh or a shared link shows the same.
+  const linkFiltered = hasLinkFilters(params);
+  // A run filter names its strategy itself; both together would show nothing if they differed.
+  const ordersFilters = useMemo<OrderFilters>(() => {
+    const f = linkFiltered ? filters : { ...filters, from: today, to: today };
+    return f.runtimeId ? { ...f, strategyId: undefined } : f;
+  }, [filters, linkFiltered, today]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
-  const data = useOrders(filters, prefs.timeZone);
+  const data = useOrders(ordersFilters, prefs.timeZone);
   const symbols = useMemo(() => new Map(instruments.map((i) => [i.id, i.symbol])), [instruments]);
-  const searchFor = (f: OrderFilters) => filtersToSearch(f, new URLSearchParams(query));
-  const when = (iso: string | null) =>
-    iso
-      ? formatDateTime(iso, prefs, {
-          month: 'short',
-          day: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      : '—';
-  // Any other change starts again from the first page (N399). The address is updated in
-  // place; Next.js keeps its search parameters in step with it.
-  const set = (patch: Partial<OrderFilters>) => {
-    const next = { ...filters, page: undefined, ...patch };
-    window.history.replaceState(null, '', `${pathname}${searchFor(next)}`);
+
+  /** The address for these bar settings, keeping `started` (the just-started highlight). */
+  const searchFor = (next: BarState) => {
+    const out = new URLSearchParams(filtersToSearch(next.filters, params).slice(1));
+    if (next.status) out.set(BAR_PARAMS.status, next.status);
+    if (next.activeToday) out.set(BAR_PARAMS.active, 'today');
+    if (next.allTime && !next.filters.from && !next.filters.to) out.set(BAR_PARAMS.date, 'all');
+    const qs = out.toString();
+    return qs ? `?${qs}` : '';
   };
-  /** Another tab, with these filters. */
-  const goTo = (to: ExecutionTab, f: OrderFilters = filters) =>
-    router.push(executionPath(to, searchFor(f)));
+  const apply = (change: BarChange): BarState => ({
+    filters: { ...filters, page: undefined, ...change.filters },
+    status: 'status' in change ? change.status : bar.status,
+    activeToday: change.activeToday ?? bar.activeToday,
+    allTime: change.allTime ?? bar.allTime,
+  });
+  // Each bar change is a history entry, so Back and Forward retrace it (brief §3.2).
+  // Next.js keeps its search parameters in step with the native history calls.
+  const change = (c: BarChange) =>
+    window.history.pushState(null, '', `${pathname}${searchFor(apply(c))}`);
+  const set = (patch: Partial<OrderFilters>) => change({ filters: patch });
+  useEffect(() => {
+    if (tab === 'orders' && !linkFiltered) {
+      window.history.replaceState(
+        null,
+        '',
+        `${pathname}${searchFor({ ...bar, filters: { ...filters, from: today, to: today } })}`,
+      );
+    }
+  }, [tab, linkFiltered]);
+  /** Another tab, with these settings. */
+  const goTo = (to: ExecutionTab, next: BarState = bar) =>
+    router.push(executionPath(to, searchFor(next)));
+  /** The drill-in (brief §3.3): this run's orders, at all dates. */
+  const drillToOrders = (r: RuntimeSummaryDto) =>
+    goTo('orders', {
+      ...bar,
+      filters: {
+        ...filters,
+        runtimeId: r.id,
+        strategyId: undefined,
+        cycleId: undefined,
+        from: undefined,
+        to: undefined,
+        page: undefined,
+      },
+      allTime: false,
+    });
+  /** The Positions row action: this strategy's positions, earlier runs' leftovers included. */
+  const drillToPositions = (r: RuntimeSummaryDto) =>
+    goTo('positions', {
+      ...bar,
+      filters: {
+        ...filters,
+        strategyId: r.strategyId ?? undefined,
+        runtimeId: undefined,
+        cycleId: undefined,
+        page: undefined,
+      },
+    });
+
   const counts = data.list?.counts;
   // A page past the end (orders moved on, or an old link) goes back to the first.
   const pastEnd = Boolean(filters.page && data.list && data.list.orders.length === 0);
   useEffect(() => {
-    if (pastEnd) set({ page: undefined });
+    if (pastEnd) {
+      window.history.replaceState(
+        null,
+        '',
+        `${pathname}${searchFor({ ...bar, filters: { ...filters, page: undefined } })}`,
+      );
+    }
   }, [pastEnd]);
-  const scoped = filters.runtimeId || filters.cycleId;
-  const scopedRuntime = data.status?.runtimes.find((r) => r.id === filters.runtimeId);
-  const runtimeName = scopedRuntime ? strategyLabel(scopedRuntime) : undefined;
-  // One account at a time, or all with each row naming its account (N309).
+
+  // The strategy a run filter belongs to, so the dropdown and chip name it (brief §3.3):
+  // from the loaded runs or rows, else looked up for a run no list holds (a stopped one).
+  const runStrategyKnown =
+    data.status?.runtimes.find((r) => r.id === filters.runtimeId)?.strategyId ??
+    data.list?.orders.find((o) => o.runtimeId === filters.runtimeId)?.strategyId ??
+    data.positions?.find((p) => p.runtimeId === filters.runtimeId)?.strategyId;
+  const [lookedUp, setLookedUp] = useState<{ runtimeId: string; strategyId: string | null }>();
+  useEffect(() => {
+    const id = filters.runtimeId;
+    if (!id || runStrategyKnown || !data.list || lookedUp?.runtimeId === id) return;
+    let live = true;
+    fetch(`/api/v1/execution/runtimes/${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ strategyId: string | null }>) : null))
+      .then((run) => live && setLookedUp({ runtimeId: id, strategyId: run?.strategyId ?? null }))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [filters.runtimeId, runStrategyKnown, data.list, lookedUp?.runtimeId]);
+  const runStrategyId =
+    runStrategyKnown ??
+    (lookedUp?.runtimeId === filters.runtimeId ? lookedUp?.strategyId : undefined) ??
+    undefined;
+  const shownStrategyId = filters.runtimeId ? runStrategyId : filters.strategyId;
+  const strategyName = (id: string | undefined) => {
+    const s = strategies.find((x) => x.id === id);
+    return s ? (s.labNumber ? `${s.labNumber} ${s.name}` : s.name) : undefined;
+  };
+
+  // The bar's filters, as they apply to runs and positions (account, type, strategy, run).
   const inAccount = (accountId: string | null) =>
     !filters.accountId || accountId === filters.accountId;
-  // The type filter (N413) narrows runs and their positions too, by the version each run trades.
   const ofType = (r: { category: string }) => !filters.type || r.category === filters.type;
+  const ofStrategy = (r: { strategyId: string | null; runtimeId: string }) =>
+    filters.runtimeId
+      ? r.runtimeId === filters.runtimeId
+      : !filters.strategyId || r.strategyId === filters.strategyId;
+  const todaySession = data.status?.todaySession ?? '';
   const status = data.status && {
     ...data.status,
-    runtimes: data.status.runtimes.filter((r) => inAccount(r.accountId) && ofType(r)),
+    runtimes: data.status.runtimes.filter(
+      (r) =>
+        inAccount(r.accountId) &&
+        ofType(r) &&
+        ofStrategy({ strategyId: r.strategyId, runtimeId: r.id }) &&
+        (!bar.status || runtimeShownStatus(r) === bar.status) &&
+        (!bar.activeToday || activeToday(r, todaySession)),
+    ),
   };
-  const positions = data.positions?.filter((p) => inAccount(p.accountId) && ofType(p)) ?? null;
-  const grouped = groupAccounts(accounts);
+  const positions =
+    data.positions?.filter((p) => inAccount(p.accountId) && ofType(p) && ofStrategy(p)) ?? null;
   // Each tab's count is what it would show if clicked now (brief v0.3 §3.1).
   const tabCounts: Record<ExecutionTab, number | undefined> = {
     strategies: status?.runtimes.filter((r) => runtimeShownStatus(r) === 'running').length,
@@ -948,6 +1060,88 @@ export function ExecutionView({
     orders: 'working',
     positions: 'open',
   };
+
+  // Every bar filter that applies to this tab, as a removable chip (brief §3.2).
+  const chips: Chip[] = [];
+  const account = accounts.find((a) => a.id === filters.accountId);
+  if (account)
+    chips.push({
+      key: 'account',
+      label: accountText(account.nickname, account.mode),
+      clear: { filters: { accountId: undefined } },
+    });
+  if (filters.type)
+    chips.push({
+      key: 'type',
+      label: STRATEGY_CATEGORY_LABELS[filters.type],
+      clear: { filters: { type: undefined } },
+    });
+  if (filters.runtimeId) {
+    const name = strategyName(runStrategyId);
+    chips.push({
+      key: 'run',
+      label: name ? `${name} (this run)` : 'One run',
+      clear: { filters: { runtimeId: undefined, cycleId: undefined } },
+    });
+  } else if (filters.strategyId)
+    chips.push({
+      key: 'strategy',
+      label: strategyName(filters.strategyId) ?? 'One strategy',
+      clear: { filters: { strategyId: undefined } },
+    });
+  if (tab === 'strategies') {
+    if (bar.status)
+      chips.push({
+        key: 'status',
+        label: STRATEGY_STATUSES.find((s) => s.value === bar.status)?.label ?? bar.status,
+        clear: { status: undefined },
+      });
+    if (bar.activeToday)
+      chips.push({ key: 'active', label: 'Active today', clear: { activeToday: false } });
+  }
+  if (tab === 'orders') {
+    if (filters.cycleId)
+      chips.push({ key: 'cycle', label: 'One cycle', clear: { filters: { cycleId: undefined } } });
+    if (filters.view !== 'all')
+      chips.push({
+        key: 'view',
+        label: VIEW_LABELS[filters.view],
+        clear: { filters: { view: 'all' } },
+      });
+    const preset = presetOf(filters, today);
+    if (filters.from || filters.to)
+      chips.push({
+        key: 'date',
+        label:
+          preset === 'custom'
+            ? `${filters.from ?? '…'} to ${filters.to ?? '…'}`
+            : (DATE_PRESETS.find((p) => p.id === preset)?.label ?? ''),
+        clear: { filters: { from: undefined, to: undefined }, allTime: true },
+      });
+    if (filters.phase)
+      chips.push({
+        key: 'phase',
+        label: PHASE_LABELS[filters.phase],
+        clear: { filters: { phase: undefined } },
+      });
+    if (filters.instrumentId)
+      chips.push({
+        key: 'asset',
+        label: symbols.get(filters.instrumentId) ?? 'One instrument',
+        clear: { filters: { instrumentId: undefined } },
+      });
+  }
+
+  const when = (iso: string | null) =>
+    iso
+      ? formatDateTime(iso, prefs, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      : '—';
   return (
     <>
       <PageHeader
@@ -955,11 +1149,6 @@ export function ExecutionView({
         description="Your strategies at work — their orders and positions."
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <AccountSwitcher
-              accounts={grouped}
-              value={filters.accountId}
-              onChange={(accountId) => set({ accountId, runtimeId: undefined, cycleId: undefined })}
-            />
             <ModeBadge mode="paper" />
             <span role="status" className="text-sm text-ink-muted">
               {LIVE_TEXT[data.live]}
@@ -969,7 +1158,7 @@ export function ExecutionView({
         }
       />
       {/* The three sections as tabs, like Quantitative Research's tools (brief v0.3 §3.1). */}
-      <nav aria-label="Execution" className="mb-6 overflow-x-auto border-b border-line">
+      <nav aria-label="Execution" className="mb-4 overflow-x-auto border-b border-line">
         <ul className="flex gap-1">
           {EXECUTION_TABS.map((t) => {
             const active = tab === t.id;
@@ -977,7 +1166,10 @@ export function ExecutionView({
             return (
               <li key={t.id}>
                 <Link
-                  href={executionPath(t.id, searchFor(filters))}
+                  href={executionPath(
+                    t.id,
+                    searchFor({ ...bar, filters: { ...filters, page: undefined } }),
+                  )}
                   aria-current={active ? 'page' : undefined}
                   className={cx(
                     'flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:text-ink',
@@ -1002,6 +1194,18 @@ export function ExecutionView({
           })}
         </ul>
       </nav>
+      <ExecutionFilterBar
+        tab={tab}
+        state={bar}
+        today={today}
+        onChange={change}
+        accounts={accounts}
+        strategies={strategies}
+        instruments={instruments}
+        shownStrategyId={shownStrategyId}
+        counts={counts}
+        chips={chips}
+      />
       {/* Account monitoring (N472): a shortfall or halt, where orders are watched. */}
       <AccountStatusLine accountId={filters.accountId} />
       {data.status && (
@@ -1014,7 +1218,7 @@ export function ExecutionView({
       )}
       {tab === 'strategies' &&
         status &&
-        (status.runtimes.length === 0 ? (
+        (data.status?.runtimes.length === 0 ? (
           <EmptyState icon={<OrdersIcon />} title="No strategies in execution">
             Strategies appear here once they run on paper. Build and test one in the Strategy Lab,
             then start it from its Back Test panel.
@@ -1032,9 +1236,8 @@ export function ExecutionView({
                 minute: '2-digit',
               })
             }
-            onShow={(runtimeId) =>
-              goTo('orders', { ...filters, runtimeId, cycleId: undefined, page: undefined })
-            }
+            onOrders={drillToOrders}
+            onPositions={drillToPositions}
             onDetail={setRunDetail}
           />
         ))}
@@ -1044,10 +1247,16 @@ export function ExecutionView({
           set={set}
           data={data}
           when={when}
-          strategies={strategies}
-          instruments={instruments}
-          scoped={Boolean(scoped)}
-          runtimeName={runtimeName}
+          scoped={Boolean(filters.runtimeId || filters.cycleId)}
+          filtered={Boolean(
+            ordersFilters.from ||
+            ordersFilters.to ||
+            ordersFilters.accountId ||
+            ordersFilters.type ||
+            ordersFilters.strategyId ||
+            ordersFilters.phase ||
+            ordersFilters.instrumentId,
+          )}
           onOpen={setOpenId}
         />
       )}
@@ -1072,138 +1281,34 @@ export function ExecutionView({
   );
 }
 
-/** The Orders tab: its views with counts, its filter row and the list (N416). */
+/** The Orders tab's list; its views, dates and other filters are in the bar (brief §3.2). */
 function OrdersTab({
   filters,
   set,
   data,
   when,
-  strategies,
-  instruments,
   scoped,
-  runtimeName,
+  filtered,
   onOpen,
 }: {
   filters: OrderFilters;
   set: (patch: Partial<OrderFilters>) => void;
   data: OrdersData;
   when: (iso: string | null) => string;
-  strategies: { id: string; name: string; labNumber: string | null }[];
-  instruments: { id: string; symbol: string }[];
   scoped: boolean;
-  runtimeName: string | undefined;
+  /** Any filter but the view: an empty list then means "none match", not "none yet". */
+  filtered: boolean;
   onOpen: (id: string) => void;
 }) {
-  const counts = data.list?.counts;
   return (
     <section aria-labelledby="orders-heading">
-      <div id="orders-table-top" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 id="orders-heading" className="sr-only">
-          Orders
-        </h2>
-        <nav aria-label="Order views" className="flex flex-wrap gap-2">
-          {ORDER_VIEWS.map((v) => (
-            <Button
-              key={v}
-              size="sm"
-              variant={filters.view === v ? 'primary' : 'secondary'}
-              aria-pressed={filters.view === v}
-              onClick={() => set({ view: v })}
-            >
-              {VIEW_LABELS[v]}
-              <span className="tabular-nums">{counts ? counts[v] : '…'}</span>
-            </Button>
-          ))}
-        </nav>
-      </div>
-      <form
-        role="search"
-        aria-label="Filter orders"
-        className="mb-4 grid-fields items-end gap-3"
-        onSubmit={(e) => e.preventDefault()}
-      >
-        <SelectField
-          label="Strategy"
-          name="strategy"
-          value={filters.strategyId ?? ''}
-          onChange={(e) => set({ strategyId: e.target.value || undefined })}
-        >
-          <option value="">Any strategy</option>
-          {sortByStrategyNumberDesc(strategies).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label="Type"
-          name="type"
-          value={filters.type ?? ''}
-          onChange={(e) => set({ type: (e.target.value || undefined) as OrderFilters['type'] })}
-        >
-          <option value="">All</option>
-          <option value="options">Options</option>
-          <option value="stock_etf">Stock-ETF</option>
-        </SelectField>
-        <SelectField
-          label="Phase"
-          name="phase"
-          value={filters.phase ?? ''}
-          onChange={(e) => set({ phase: (e.target.value || undefined) as OrderFilters['phase'] })}
-        >
-          <option value="">Entry and Exit</option>
-          <option value="entry">Entry</option>
-          <option value="exit">Exit</option>
-          <option value="flatten">Close</option>
-        </SelectField>
-        <SelectField
-          label="Instrument"
-          name="asset"
-          value={filters.instrumentId ?? ''}
-          onChange={(e) => set({ instrumentId: e.target.value || undefined })}
-        >
-          <option value="">Any instrument</option>
-          {instruments.map((i) => (
-            <option key={i.id} value={i.id}>
-              {i.symbol}
-            </option>
-          ))}
-        </SelectField>
-        <TextField
-          label="From"
-          name="from"
-          type="date"
-          value={filters.from ?? ''}
-          onChange={(e) => set({ from: e.target.value || undefined })}
-        />
-        <TextField
-          label="To"
-          name="to"
-          type="date"
-          value={filters.to ?? ''}
-          onChange={(e) => set({ to: e.target.value || undefined })}
-        />
-      </form>
-      {scoped && (
-        <p className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-          Showing{' '}
-          {filters.cycleId
-            ? `one cycle${runtimeName ? ` of ${runtimeName}` : ''}`
-            : `one run${runtimeName ? ` of ${runtimeName}` : ''}`}
-          .
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => set({ runtimeId: undefined, cycleId: undefined })}
-          >
-            Show all runs
-          </Button>
-        </p>
-      )}
-
+      <h2 id="orders-heading" className="sr-only">
+        Orders
+      </h2>
+      <div id="orders-table-top" />
       {!data.list ? (
         <p className="text-sm">Loading orders…</p>
-      ) : data.list.counts.all === 0 && data.list.counts.scheduled === 0 && !scoped ? (
+      ) : data.list.counts.all === 0 && data.list.counts.scheduled === 0 && !scoped && !filtered ? (
         <EmptyState icon={<OrdersIcon />} title="No orders yet">
           Orders appear here once a strategy is running on paper. Build and test a strategy in the
           Strategy Lab, then start it from its Back Test panel.
