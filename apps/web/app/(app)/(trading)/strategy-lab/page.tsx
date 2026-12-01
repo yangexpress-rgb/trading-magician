@@ -322,9 +322,20 @@ export default async function StrategyLabPage({
       ) : (
         <ShareSelection>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-ink-muted" aria-live="polite">
-              {total === 1 ? '1 strategy' : `${total} strategies`}
-            </p>
+            {/* N399: the pager sits above the list in place of the plain count. */}
+            {total > PAGE_SIZE ? (
+              <Pager
+                page={page}
+                total={total}
+                noun="strategies"
+                hrefFor={pageHref}
+                className="flex-1"
+              />
+            ) : (
+              <p className="text-sm text-ink-muted" aria-live="polite">
+                {total === 1 ? '1 strategy' : `${total} strategies`}
+              </p>
+            )}
             <ShareSelectedBar isAdmin={admin} noun="strategies" />
           </div>
           <Table label="Strategies">
@@ -459,7 +470,6 @@ export default async function StrategyLabPage({
               })}
             </tbody>
           </Table>
-          <Pager page={page} total={total} noun="strategies" hrefFor={pageHref} />
         </ShareSelection>
       )}
     </>
