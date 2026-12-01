@@ -14,7 +14,9 @@ import {
  * sorting 12,000 rows never waits on the server.
  */
 
-export type ColumnFormat = 'price' | 'pct' | 'volume' | 'money' | 'ratio' | 'days';
+/** `level` is a percent that can't be negative (IV30, expected move), written without a sign; `points` is volatility points. */
+export type ColumnFormat =
+  'price' | 'pct' | 'level' | 'volume' | 'money' | 'ratio' | 'points' | 'days';
 
 export interface NumberColumnSpec {
   key: ScreenNumberColumn;
@@ -302,7 +304,7 @@ export const NUMBER_COLUMNS: readonly NumberColumnSpec[] = [
     key: 'iv30Pct',
     label: 'IV30 %',
     hint: optionsHint('iv30'),
-    format: 'pct',
+    format: 'level',
     shown: true,
     options: true,
   },
@@ -318,7 +320,7 @@ export const NUMBER_COLUMNS: readonly NumberColumnSpec[] = [
     key: 'expectedMove1wPct',
     label: 'Expected move 1 week %',
     hint: optionsHint('expected_move_5d_pct'),
-    format: 'pct',
+    format: 'level',
     shown: true,
     options: true,
   },
@@ -334,7 +336,7 @@ export const NUMBER_COLUMNS: readonly NumberColumnSpec[] = [
     key: 'skewPts',
     label: 'Skew (vol pts)',
     hint: optionsHint('skew_30d'),
-    format: 'ratio',
+    format: 'points',
     shown: false,
     options: true,
   },
@@ -600,6 +602,10 @@ export function formatCell(value: number | null, format: ColumnFormat): string {
       })}`;
     case 'pct':
       return `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)}%`;
+    case 'level':
+      return `${value.toFixed(2)}%`;
+    case 'points':
+      return `${value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)} pts`;
     case 'volume':
       return compact.format(value);
     case 'money':
