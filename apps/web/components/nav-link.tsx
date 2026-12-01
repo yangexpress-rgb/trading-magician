@@ -4,7 +4,7 @@ import { cx } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { TAB_SECTION_ATTR } from '@/lib/app-tabs';
+import { TAB_HOME_ATTR } from '@/lib/app-tabs';
 
 export function NavLink({
   href,
@@ -13,7 +13,7 @@ export function NavLink({
   activeClassName,
   exact = false,
   also,
-  section = false,
+  tabHome,
 }: {
   href: string;
   /** Active only on this exact path, not on paths below it. */
@@ -21,10 +21,10 @@ export function NavLink({
   /** Other paths (and the paths below them) that also mark this link current. */
   also?: readonly string[] | undefined;
   /**
-   * Marks a sidebar link (N466): in the desktop app's tabs, a click switches to
-   * a tab already showing this section instead of opening another.
+   * A sidebar link's main pages (N466, `TAB_HOME_ATTR`): in the desktop app's
+   * tabs, a click brings back a tab already on one of them.
    */
-  section?: boolean;
+  tabHome?: readonly string[] | undefined;
   children: ReactNode;
   className?: string;
   activeClassName?: string;
@@ -37,7 +37,7 @@ export function NavLink({
     <Link
       href={href}
       aria-current={active ? 'page' : undefined}
-      {...(section ? { [TAB_SECTION_ATTR]: [href, ...(also ?? [])].join(' ') } : {})}
+      {...(tabHome?.length ? { [TAB_HOME_ATTR]: tabHome.join(' ') } : {})}
       className={cx(className, active && activeClassName)}
     >
       {children}

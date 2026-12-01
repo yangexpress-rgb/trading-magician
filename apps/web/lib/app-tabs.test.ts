@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  type AppTab,
-  inSection,
+  homeTab,
   MAX_TABS,
   opensNewTab,
   readStoredTabs,
-  sectionTab,
+  onHomePage,
   tabPath,
   tabTitle,
 } from './app-tabs';
@@ -70,30 +69,37 @@ describe('opensNewTab', () => {
   });
 });
 
-describe('inSection (N466)', () => {
-  it('matches a section path and the pages below it, ignoring query and hash', () => {
-    expect(inSection('/orders', ['/orders'])).toBe(true);
-    expect(inSection('/orders?status=open#x', ['/orders'])).toBe(true);
-    expect(inSection('/library/abc', ['/strategy-lab', '/library', '/sharing'])).toBe(true);
-    expect(inSection('/research/watch-list', ['/research/open', '/research'])).toBe(true);
+describe('onHomePage (N466)', () => {
+  it('matches exact main pages, ignoring query and hash', () => {
+    expect(onHomePage('/orders', ['/orders'])).toBe(true);
+    expect(onHomePage('/orders?status=open#x', ['/orders'])).toBe(true);
+    expect(onHomePage('/library', ['/strategy-lab', '/library', '/sharing'])).toBe(true);
   });
-  it('does not match neighbours that only share a prefix', () => {
-    expect(inSection('/orders-archive', ['/orders'])).toBe(false);
-    expect(inSection('/performance', ['/orders'])).toBe(false);
-    expect(inSection('/orders', [''])).toBe(false);
+  it('does not count detail pages below an exact main page', () => {
+    expect(onHomePage('/strategy-lab/abc', ['/strategy-lab', '/library'])).toBe(false);
+    expect(onHomePage('/orders-archive', ['/orders'])).toBe(false);
+    expect(onHomePage('/orders', [''])).toBe(false);
+  });
+  it('counts every page below a /* main page', () => {
+    expect(onHomePage('/settings', ['/settings/*'])).toBe(true);
+    expect(onHomePage('/settings/profile', ['/settings/*'])).toBe(true);
+    expect(onHomePage('/settings-x', ['/settings/*'])).toBe(false);
+    expect(onHomePage('/x', ['/*'])).toBe(false);
   });
 });
 
-describe('sectionTab (N466)', () => {
-  const tab = (id: string, url: string): AppTab => ({ id, src: url, url, title: id });
-  const tabs = [tab('a', '/strategy-lab'), tab('b', '/orders/123'), tab('c', '/orders')];
-  it('prefers the active tab when it is in the section', () => {
-    expect(sectionTab(tabs, ['/orders'], 'c')?.id).toBe('c');
+describe('homeTab (N466)', () => {
+  const tab = (id: string, url: string) => ({ id, url });
+  const tabs = [tab('a', '/strategy-lab/123'), tab('b', '/orders'), tab('c', '/strategy-lab')];
+  const lab = ['/strategy-lab', '/library', '/sharing'];
+  it('brings back the Lab list tab from a strategy tab', () => {
+    expect(homeTab(tabs, lab, 'a')).toBe('c');
   });
-  it('otherwise finds the first tab in the section', () => {
-    expect(sectionTab(tabs, ['/orders'], 'a')?.id).toBe('b');
+  it('prefers the active tab when it is on a main page', () => {
+    expect(homeTab([...tabs, tab('d', '/library')], lab, 'd')).toBe('d');
   });
-  it('returns null when no tab is in the section', () => {
-    expect(sectionTab(tabs, ['/performance'], 'a')).toBeNull();
+  it('returns null when only detail pages are open', () => {
+    expect(homeTab([tab('a', '/strategy-lab/123')], lab, 'a')).toBeNull();
+    expect(homeTab(tabs, ['/performance'], 'a')).toBeNull();
   });
 });
