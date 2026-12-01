@@ -46,6 +46,7 @@ import {
 } from '@/lib/performance-text';
 import { AccountLabel, accountText } from '@/components/accounts/account-label';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
+import { AccountsSection } from '@/components/performance/accounts-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 
 /**
@@ -442,6 +443,12 @@ export function PerformanceView({
       </form>
 
       {error && <Alert>{error}</Alert>}
+      {/* Account monitoring (N468): above everything else, following the account and mode filters. */}
+      <AccountsSection
+        accountId={filters.accountId}
+        mode={filters.mode}
+        when={(iso) => when(iso)}
+      />
       {filters.mode === 'live' && (
         <p className="text-sm">Live trading is not available yet, so there are no live results.</p>
       )}

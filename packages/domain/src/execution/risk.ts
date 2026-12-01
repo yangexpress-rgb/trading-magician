@@ -376,7 +376,8 @@ export const RISK_CHECK_TEXT: Record<RiskCheckCode, string> = {
   risk_account_exposure: 'Account exposure',
   risk_pilot_order: 'Pilot cap per order',
   risk_pilot_exposure: 'Pilot cap on exposure',
-  buying_power: 'Buying power',
+  // The run's own book, not the broker's figure (N471): only that keeps the name.
+  buying_power: "Run's buying power",
   risk_daily_loss: 'Daily loss',
   risk_drawdown: 'Drawdown',
   risk_open_positions: 'Open positions',

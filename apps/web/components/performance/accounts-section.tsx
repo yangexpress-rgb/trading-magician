@@ -1,0 +1,450 @@
+'use client';
+
+import type { AccountMonitorCardDto, AccountMonitorDto, StagedSetDto } from '@tm/contracts';
+import { ApiError } from '@tm/contracts';
+import { Alert, Badge, Card, Table, Td, Th } from '@tm/ui';
+import Link from 'next/link';
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { AccountLabel } from '@/components/accounts/account-label';
+import { apiClient } from '@/lib/api-client';
+import {
+  asOfText,
+  dollars,
+  isStale,
+  multipleText,
+  ratioText,
+  statusLine,
+  statusTone,
+  strategyList,
+} from '@/lib/account-monitor-text';
+import { formatMoney } from '@/lib/backtest-text';
+import { subscribeLive } from '@/lib/live-events';
+import { INCIDENT_LABELS } from '@/lib/order-text';
+
+/**
+ * The Accounts section at the top of Performance (account monitoring brief
+ * v0.2; N468, ADR 0139): one card per broker account, with the broker's cash,
+ * equity and buying power, the orders staged against them, the runs' books
+ * against the account, what options set aside, and the account's alerts. It
+ * follows the account and paper/live filters and ignores From/To. Read-only:
+ * it never stops, cancels or holds anything.
+ */
+
+export function useAccountMonitor(accountId: string | undefined, mode: 'paper' | 'live') {
+  const [data, setData] = useState<AccountMonitorDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setData(await apiClient.performance.accounts({ accountId, mode }));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Accounts could not be loaded.');
+    }
+  }, [accountId, mode]);
+  useEffect(() => {
+    void load();
+    return subscribeLive({ onChange: () => void load() });
+  }, [load]);
+  return { data, error };
+}
+
+export function AccountsSection({
+  accountId,
+  mode,
+  when,
+}: {
+  accountId: string | undefined;
+  mode: 'paper' | 'live';
+  when: (iso: string) => string;
+}) {
+  const { data, error } = useAccountMonitor(accountId, mode);
+  const id = useId();
+  if (error) return <Alert>{error}</Alert>;
+  if (!data || (data.cards.length === 0 && data.builtIn.length === 0)) return null;
+  return (
+    <section aria-labelledby={id} className="space-y-3">
+      <h2 id={id} className="section-title">
+        Accounts
+      </h2>
+      {data.cards.length > 1 && <SummaryStrip cards={data.cards} />}
+      {data.cards.map((card) => (
+        <AccountCard key={card.accountId} card={card} when={when} />
+      ))}
+      {data.builtIn.map((b) => (
+        <p key={b.accountId} className="text-sm text-ink-muted">
+          {b.nickname}: {b.runs} {b.runs === 1 ? 'run' : 'runs'}, {dollars(b.books)} of books,{' '}
+          {dollars(b.staged)} staged.
+        </p>
+      ))}
+    </section>
+  );
+}
+
+/** "All accounts": one line per account, paper and live never summed (§2). */
+function SummaryStrip({ cards }: { cards: AccountMonitorCardDto[] }) {
+  return (
+    <Card aria-label="All accounts" className="p-3">
+      <ul className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        {cards.map((c) => (
+          <li key={c.accountId} className="flex flex-wrap items-baseline gap-x-2">
+            <a href={`#account-${c.accountId}`} className="underline">
+              <AccountLabel name={c.nickname} mode={c.mode} />
+            </a>
+            <span className="text-content">
+              {c.broker.equity ? `${dollars(c.broker.equity)} equity` : 'not reported'}
+            </span>
+            <StatusBadge card={c} />
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function StatusBadge({ card }: { card: AccountMonitorCardDto }) {
+  if (card.halt) return <Badge tone="danger">Halted</Badge>;
+  if (card.coverage.verdict === 'short')
+    return <Badge tone="warn">Short by {dollars(card.coverage.shortBy)}</Badge>;
+  if (card.coverage.verdict === 'covered' && card.staged.readyOpening.orders > 0)
+    return <Badge tone="ok">Covered</Badge>;
+  return null;
+}
+
+const TONE_CLASS = {
+  neutral: '',
+  warn: 'border-warn/50',
+  danger: 'border-danger/50',
+} as const;
+
+function AccountCard({
+  card,
+  when,
+}: {
+  card: AccountMonitorCardDto;
+  when: (iso: string) => string;
+}) {
+  const tone = statusTone(card);
+  const b = card.broker;
+  const stale = isStale(b.asOf);
+  return (
+    <Card
+      id={`account-${card.accountId}`}
+      aria-label={card.nickname}
+      className={`space-y-3 ${TONE_CLASS[tone]}`}
+    >
+      <div className="flex flex-wrap items-baseline gap-2">
+        <AccountLabel name={card.nickname} mode={card.mode} className="font-semibold" />
+        <span className="text-xs text-ink-muted">{card.maskedExternalId}</span>
+        {card.exposure.level === 'margin' && <Badge tone="neutral">Margin</Badge>}
+        {card.exposure.level === 'warn' && (
+          <Badge tone="warn">{multipleText(card.exposure.multiple)} equity, above 2×</Badge>
+        )}
+        <StatusBadge card={card} />
+      </div>
+      <p className={tone === 'neutral' ? 'text-sm' : 'text-sm font-medium'} role="status">
+        {statusLine(card, when)}
+      </p>
+      <p className="text-xs text-ink-muted">
+        Broker figures {asOfText(b.asOf, when)}
+        {stale && b.asOf ? '. They are older than the regular refresh.' : '.'}
+      </p>
+
+      {card.alerts.length > 0 && (
+        <ul className="space-y-1">
+          {card.alerts.map((a) => (
+            <li key={a.id}>
+              <Alert tone={a.kind === 'account_daily_loss' ? 'danger' : 'warn'}>
+                <strong>
+                  {INCIDENT_LABELS[a.kind as keyof typeof INCIDENT_LABELS] ?? 'Alert'}:
+                </strong>{' '}
+                {a.summary}
+              </Alert>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+        <Figure label="Cash" value={b.cash} />
+        <Figure label="Equity" value={b.equity} />
+        <Figure label="Buying power" value={b.buyingPower} hint="What the broker will accept now" />
+        {b.optionsBuyingPower !== null && (
+          <Figure label="Options buying power" value={b.optionsBuyingPower} />
+        )}
+        <Figure label="Long" value={b.longMarketValue} />
+        <Figure label="Short" value={b.shortMarketValue} />
+        <Figure
+          label="Exposure"
+          text={
+            multipleText(card.exposure.multiple)
+              ? `${multipleText(card.exposure.multiple)} equity`
+              : '—'
+          }
+        />
+        <Figure
+          label="Account limit"
+          text={card.maxExposure ? dollars(card.maxExposure) : 'None set'}
+        />
+      </dl>
+
+      <Coverage card={card} />
+      <Books card={card} />
+      {card.reservations.items.length > 0 && <Reservations card={card} />}
+      <Reconciliation card={card} when={when} />
+
+      <Detail title="Broker detail">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+          <Figure
+            label="Reg T buying power"
+            value={b.regtBuyingPower}
+            hint="The overnight figure"
+          />
+          <Figure label="Initial margin" value={b.initialMargin} />
+          <Figure label="Maintenance margin" value={b.maintenanceMargin} />
+          <Figure label="Last equity" value={b.lastEquity} hint="At the last close" />
+        </dl>
+      </Detail>
+      <p className="text-xs">
+        <Link href="/settings/accounts" className="underline">
+          Set account limit
+        </Link>
+        : the account&apos;s max exposure holds back new Entry orders once reached, in the order
+        they come, without pausing runs. This view never holds an order itself.
+      </p>
+    </Card>
+  );
+}
+
+function Figure({
+  label,
+  value,
+  text,
+  hint,
+}: {
+  label: string;
+  value?: string | null;
+  text?: string;
+  hint?: string;
+}) {
+  return (
+    <div title={hint}>
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className="whitespace-nowrap text-content">
+        {text ?? (value === null || value === undefined ? '—' : formatMoney(value))}
+      </dd>
+    </div>
+  );
+}
+
+function Detail({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="rounded border border-line p-2">
+      <summary className="cursor-pointer text-sm font-medium">{title}</summary>
+      <div className="mt-2 space-y-2">{children}</div>
+    </details>
+  );
+}
+
+function Coverage({ card }: { card: AccountMonitorCardDto }) {
+  const s = card.staged;
+  const c = card.coverage;
+  const verdict = card.halt
+    ? 'Halted: no coverage verdict while its orders are canceled.'
+    : c.verdict === 'short'
+      ? `Short by ${formatMoney(c.shortBy)}.${c.tail.length > 0 ? ` The last to go are ${strategyList(c.tail.map((t) => t.label))}.` : ''}`
+      : c.verdict === 'covered'
+        ? 'Covered: the orders not yet sent fit within the broker’s buying power.'
+        : 'No verdict until the broker reports its buying power.';
+  return (
+    <Detail title={`Orders staged · ${verdict}`}>
+      <p className="text-xs text-ink-muted">
+        Values are quantity left × reference price × contract size, the account limit&apos;s basis.
+        Only orders not yet sent are subtracted from buying power: the broker has already set aside
+        buying power for the ones it holds.
+      </p>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+        <Figure
+          label="Headroom"
+          value={c.headroom}
+          hint="Buying power less opening orders not yet sent"
+        />
+        {c.optionsHeadroom !== null && (
+          <Figure
+            label="Options headroom"
+            value={c.optionsHeadroom}
+            hint="Options buying power less the app's reserve for options orders not yet sent"
+          />
+        )}
+      </dl>
+      <StagedTable title="Opening orders not yet sent" set={s.readyOpening} />
+      <StagedTable
+        title="Opening orders already at the broker (already held by the broker)"
+        set={s.workingOpening}
+      />
+      <StagedTable title="Closing orders (free buying power as they fill)" set={s.closing} />
+      {s.scheduled > 0 && (
+        <p className="text-sm">
+          {s.scheduled} {s.scheduled === 1 ? 'leg' : 'legs'} scheduled, not yet priced.
+        </p>
+      )}
+      {s.untracked && s.untracked.count > 0 ? (
+        <Alert tone="warn">
+          {s.untracked.count} broker {s.untracked.count === 1 ? 'order' : 'orders'} not placed by
+          this app, holding about {formatMoney(s.untracked.held)}
+          {s.untracked.unpriced > 0 ? ` (${s.untracked.unpriced} without an amount)` : ''}. They
+          take buying power that no app total sees.
+          <ul className="mt-1 list-disc pl-5 text-xs">
+            {s.untracked.orders.map((o, i) => (
+              <li key={i}>
+                {o.side === 'buy' ? 'Buy' : 'Sell'} {o.quantity} {o.symbol}
+                {o.limitPrice ? ` at ${formatMoney(o.limitPrice)}` : ''}
+                {o.held ? `, about ${formatMoney(o.held)}` : ''}
+              </li>
+            ))}
+          </ul>
+        </Alert>
+      ) : s.untracked ? (
+        <p className="text-xs text-ink-muted">
+          Every order open at the broker was placed by this app.
+        </p>
+      ) : null}
+    </Detail>
+  );
+}
+
+function StagedTable({ title, set }: { title: string; set: StagedSetDto }) {
+  if (set.orders === 0) return <p className="text-sm">{title}: none.</p>;
+  return (
+    <Table label={title}>
+      <thead>
+        <tr>
+          <Th>{title}</Th>
+          <Th numeric>Orders</Th>
+          <Th numeric>Value</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {set.byStrategy.map((g) => (
+          <tr key={g.strategyId}>
+            <Td>{g.label}</Td>
+            <Td numeric>{g.orders}</Td>
+            <Td numeric>{formatMoney(g.total)}</Td>
+          </tr>
+        ))}
+        <tr>
+          <Td className="font-semibold">Total</Td>
+          <Td numeric className="font-semibold">
+            {set.orders}
+          </Td>
+          <Td numeric className="font-semibold">
+            {formatMoney(set.total)}
+          </Td>
+        </tr>
+      </tbody>
+    </Table>
+  );
+}
+
+const RUN_STATUS = {
+  running: 'Running',
+  paused: 'Paused',
+  awaiting_confirmation: 'Awaiting confirmation',
+} as const;
+
+function Books({ card }: { card: AccountMonitorCardDto }) {
+  const r = card.books;
+  if (r.runs.length === 0) return null;
+  const ratio = ratioText(r.ratio);
+  return (
+    <Detail
+      title={`Books vs account · ${dollars(r.total)} across ${r.runs.length} active ${r.runs.length === 1 ? 'run' : 'runs'}${ratio ? `, ${ratio} of the account` : ''}`}
+    >
+      <p className="text-xs text-ink-muted">
+        Each run trades its own book; the account&apos;s money is shared. Above 100% the runs can
+        ask for more than the account holds. This is information, not an error.
+      </p>
+      <Table label="Books vs account">
+        <thead>
+          <tr>
+            <Th>Run</Th>
+            <Th>Status</Th>
+            <Th numeric>Book cash</Th>
+            <Th numeric>Book equity</Th>
+            <Th numeric>% of account</Th>
+            <Th numeric>Starting capital</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.runs.map((b) => (
+            <tr key={b.runtimeId}>
+              <Td>{b.label}</Td>
+              <Td>{RUN_STATUS[b.status]}</Td>
+              <Td numeric>{formatMoney(b.cash)}</Td>
+              <Td numeric>{formatMoney(b.equity)}</Td>
+              <Td numeric>{b.pctOfAccount === null ? '—' : `${b.pctOfAccount}%`}</Td>
+              <Td numeric>{formatMoney(b.startingCapital)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Detail>
+  );
+}
+
+function Reservations({ card }: { card: AccountMonitorCardDto }) {
+  const r = card.reservations;
+  return (
+    <Detail title={`Options reservations · ${dollars(r.total)} set aside by the app's rule`}>
+      <p className="text-xs text-ink-muted">
+        Set aside by the app&apos;s rule: a sold put its strike × 100, a spread its full width ×
+        sets. The broker&apos;s own figure can be lower; the coverage verdict always uses the
+        broker&apos;s options buying power.
+      </p>
+      <Table label="Options reservations">
+        <thead>
+          <tr>
+            <Th>Strategy</Th>
+            <Th>Holding or order</Th>
+            <Th>When</Th>
+            <Th numeric>Set aside by the app&apos;s rule</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.items.map((i, n) => (
+            <tr key={n}>
+              <Td>{i.label}</Td>
+              <Td>{i.words}</Td>
+              <Td>{i.kind === 'open' ? 'Held' : 'Staged'}</Td>
+              <Td numeric>{i.reserve === null ? 'No limit' : formatMoney(i.reserve)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      {r.cashAfter !== null && (
+        <p className="text-sm">Cash after reservations: {formatMoney(r.cashAfter)}.</p>
+      )}
+    </Detail>
+  );
+}
+
+function Reconciliation({
+  card,
+  when,
+}: {
+  card: AccountMonitorCardDto;
+  when: (iso: string) => string;
+}) {
+  const r = card.reconciliation;
+  if (!r) return null;
+  const text = !r.flagged
+    ? `The app and the broker agreed at the ${r.sessionDate} close.`
+    : r.explainedByOptions
+      ? `At the ${r.sessionDate} close the broker's equity differed by ${formatMoney(r.difference ?? '0')}, all of it options the app values at cost for want of a price.`
+      : `At the ${r.sessionDate} close the broker's figures differed from the app's${r.difference ? ` by ${formatMoney(r.difference)}` : ''}${r.positionsDiffer > 0 ? `, and ${r.positionsDiffer} ${r.positionsDiffer === 1 ? 'holding differs' : 'holdings differ'}` : ''}. The broker's figures are the ones that count.`;
+  return (
+    <p className="text-sm">
+      Reconciliation: {text}{' '}
+      <span className="text-xs text-ink-muted">(checked {when(r.asOf)})</span>
+    </p>
+  );
+}

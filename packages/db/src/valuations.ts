@@ -1,16 +1,18 @@
 import {
   EQUITY_TOLERANCE,
+  explainedByUnmarkedOptions,
   totalBooks,
   valueBooks,
   type BookValue,
   type BrokerAccountBalance,
   type Ledger,
   type Mark,
+  type UnmarkedGap,
 } from '@tm/domain';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import type { Database, Transaction } from './client';
-import { notify } from './notifications';
+import { openIncident, resolveAccountIncidents } from './incidents';
 import {
   accountValuations,
   bookValuations,
@@ -108,6 +110,8 @@ export interface ValuationInput {
     | {
         balance?: BrokerAccountBalance | undefined;
         positions?: ReadonlyMap<string, Decimal> | undefined;
+        /** What the broker values each holding at, signed, where it says (N469). */
+        values?: ReadonlyMap<string, Decimal> | undefined;
       }
     | undefined;
 }
@@ -177,6 +181,12 @@ export async function recordValuation(
   }
   const equityOff = difference !== null && difference.abs().gt(EQUITY_TOLERANCE);
   const flagged = session.final && (equityOff || positionDifferences.length > 0);
+  // §7.4 (N469): options the valuation holds at cost for want of a price can
+  // explain the whole equity difference; then there is no drift to raise.
+  const explained =
+    flagged && equityOff && difference && positionDifferences.length === 0
+      ? await optionsAtCostGap(tx, books, input.broker?.values, difference)
+      : null;
 
   const changes = {
     asOf: now,
@@ -185,12 +195,19 @@ export async function recordValuation(
     appEquity: appEquity ? str(appEquity) : null,
     brokerEquity: brokerEquity ? str(brokerEquity) : null,
     brokerCash: balance ? balance.cash : null,
+    // N467: the broker's other figures at this valuation.
+    brokerBuyingPower: balance?.buyingPower ?? null,
+    brokerOptionsBuyingPower: balance?.optionsBuyingPower ?? null,
+    brokerRegtBuyingPower: balance?.regtBuyingPower ?? null,
+    brokerLongMarketValue: balance?.longMarketValue ?? null,
+    brokerShortMarketValue: balance?.shortMarketValue ?? null,
     realized: str(totals.realized),
     unrealized: str(totals.unrealized),
     fees: str(totals.fees),
     marketValue: str(totals.marketValue),
     staleMarks: totals.staleMarks,
     difference: difference ? str(difference) : null,
+    explainedByOptions: explained ? str(explained) : null,
     positionDifferences,
     flagged,
   };
@@ -264,29 +281,87 @@ export async function recordValuation(
       });
   }
 
-  if (flagged) {
-    const parts = positionDifferences
-      .slice(0, 3)
-      .map((p) => `${p.symbol}: app ${p.app}, broker ${p.broker}`);
-    if (equityOff && difference && appEquity && brokerEquity) {
-      parts.unshift(
-        `Equity: app $${money(appEquity)}, broker $${money(brokerEquity)} (${difference.isNegative() ? '-' : '+'}$${money(difference.abs())})`,
+  if (session.final) {
+    // §7.4 (N469, ADR 0139): an account-level incident, one open per account,
+    // resolved by the next close that agrees. It pauses nothing.
+    if (flagged && !explained) {
+      const parts = positionDifferences
+        .slice(0, 3)
+        .map((p) => `${p.symbol}: app ${p.app}, broker ${p.broker}`);
+      if (equityOff && difference && appEquity && brokerEquity) {
+        parts.unshift(
+          `Equity: app $${money(appEquity)}, broker $${money(brokerEquity)} (${difference.isNegative() ? '-' : '+'}$${money(difference.abs())})`,
+        );
+      }
+      await openIncident(tx, {
+        userId,
+        kind: 'account_drift',
+        accountId: account.id,
+        summary: `${account.nickname} differs from the broker at the ${session.date} close. ${parts.join('; ')}. The broker's figures are the ones that count.`,
+        details: {
+          sessionDate: session.date,
+          difference: difference ? money(difference) : null,
+          positions: positionDifferences.length,
+        },
+        link: `/performance?account=${account.id}`,
+      });
+    } else {
+      await resolveAccountIncidents(
+        tx,
+        userId,
+        'account_drift',
+        account.id,
+        explained
+          ? `The ${session.date} close differs only by options valued at cost.`
+          : `The app and the broker agreed at the ${session.date} close.`,
       );
     }
-    await notify(tx, {
-      userId,
-      kind: 'reconciliation_mismatch',
-      title: `${account.nickname} differs from the broker at the close`,
-      body: `${parts.join('; ')}. The broker's figures are the ones that count.`,
-      link: `/performance?account=${account.id}`,
-      resourceType: 'trading_account',
-      resourceId: account.id,
-      dedupeKey: `valuation:${account.id}:${session.date}`,
-    });
   }
 
   await releaseValuation(tx, account.id);
   return { ...result, recorded: true };
+}
+
+/**
+ * §7.4 (N469): the part of an equity difference explained by option holdings
+ * the valuation could not price, which it counts at cost while the broker
+ * counts them at its mark. Null unless every such holding has a broker value
+ * and together they explain the difference within the $1.00 tolerance.
+ */
+async function optionsAtCostGap(
+  tx: Transaction,
+  books: readonly BookValue[],
+  brokerValues: ReadonlyMap<string, Decimal> | undefined,
+  difference: Decimal,
+): Promise<Decimal | null> {
+  const unmarked = new Map<string, Decimal>();
+  for (const b of books) {
+    if (b.quantity.isZero() || b.mark || !isInstrumentId(b.instrumentId)) continue;
+    unmarked.set(
+      b.instrumentId,
+      (unmarked.get(b.instrumentId) ?? new Decimal(0)).plus(b.costBasis),
+    );
+  }
+  if (unmarked.size === 0 || !brokerValues) return null;
+  const options = new Set(
+    (
+      await tx
+        .select({ id: instruments.id })
+        .from(instruments)
+        .where(
+          and(inArray(instruments.id, [...unmarked.keys()]), eq(instruments.assetClass, 'option')),
+        )
+    ).map((r) => r.id),
+  );
+  const gaps: UnmarkedGap[] = [];
+  for (const [id, cost] of unmarked) {
+    if (!options.has(id)) return null;
+    const broker = brokerValues.get(id);
+    if (broker === undefined) return null;
+    gaps.push({ brokerValue: broker, appValue: cost });
+  }
+  if (!explainedByUnmarkedOptions(difference, gaps)) return null;
+  return gaps.reduce((sum, g) => sum.plus(g.brokerValue.minus(g.appValue)), new Decimal(0));
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

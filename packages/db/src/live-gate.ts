@@ -259,17 +259,31 @@ export async function recordLiveRefusal(
   });
 }
 
-/** Keeps what the broker last reported about an account, for pattern-day-trader awareness. */
+/** Keeps what the broker last reported about an account: pattern-day-trader awareness, account monitoring (N467). */
 export async function recordBrokerFigures(
   tx: Transaction,
   accountId: string,
   balance: BrokerAccountBalance | undefined,
+  /** When the broker reported them (N467); every figure shown carries its age. */
+  at: Date = new Date(),
 ): Promise<void> {
   if (!balance) return;
+  // Account monitoring (N467, ADR 0139): each figure as the broker reported it, or none.
+  const figure = (v: string | undefined) => (v === undefined || v === '' ? null : v);
   await tx
     .update(tradingAccounts)
     .set({
       brokerEquity: balance.equity,
+      brokerCash: figure(balance.cash),
+      brokerBuyingPower: figure(balance.buyingPower),
+      brokerOptionsBuyingPower: figure(balance.optionsBuyingPower),
+      brokerRegtBuyingPower: figure(balance.regtBuyingPower),
+      brokerLongMarketValue: figure(balance.longMarketValue),
+      brokerShortMarketValue: figure(balance.shortMarketValue),
+      brokerInitialMargin: figure(balance.initialMargin),
+      brokerMaintenanceMargin: figure(balance.maintenanceMargin),
+      brokerLastEquity: figure(balance.lastEquity),
+      brokerFiguresAt: at,
       ...(balance.dayTrades !== undefined ? { brokerDayTrades: balance.dayTrades } : {}),
       ...(balance.margin !== undefined ? { brokerMargin: balance.margin } : {}),
       // The options level in force, read from the broker, never assumed (ADR 0123).

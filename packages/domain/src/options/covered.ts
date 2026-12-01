@@ -2,6 +2,7 @@ import Decimal from 'decimal.js';
 import type { PlannedOrder, StrategyDefinition } from '../strategy/schema';
 import { isOptionLeg } from '../strategy/schema';
 import type { OptionRight } from './pricing';
+import { optionReserve } from './reserve';
 import { OPTIONS_DEFAULTS } from './trading';
 
 /**
@@ -150,7 +151,11 @@ export function soldOptionRisk(input: {
   return {
     ok: true,
     atRisk: Decimal.max(k.minus(input.limit), 0).times(mult).times(n),
-    buyingPower: k.times(mult).times(n),
+    // The one coverage rule (N470): a put sold alone reserves strike × 100.
+    buyingPower: optionReserve([{ right: 'put', strike: k, quantity: -1 }], {
+      sets: n,
+      multiplier: mult,
+    }) as Decimal,
   };
 }
 

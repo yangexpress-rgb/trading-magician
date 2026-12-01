@@ -24,6 +24,7 @@ import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { alpacaBrokerProvider, alpacaProvider } from '../src/alpaca';
 import { runBrokerChecks } from '../src/broker-checks';
+import { brokerFiguresInterval, pollAccount } from '../src/broker-figures';
 import type { BrokerRegistry } from '../src/brokers';
 import { demoProvider, type ProviderRegistry } from '../src/providers';
 import { runRuntimePass, type RuntimeWorkerOptions } from '../src/runtime';
@@ -484,5 +485,55 @@ describe('market-hours policy', () => {
     );
     expect(intents).toHaveLength(1);
     expect(intents[0]?.extendedHours).toBe(true);
+  });
+});
+
+describe('broker figures off hours (§8, §9.3)', () => {
+  it('asks the broker before the open, so the morning reads fresher than the close', async () => {
+    const account = (await as(listPlatforms)).find((p) => p.name === 'Alpaca')!.accounts[0]!;
+    // Wednesday 2026-10-07, 8:40 New York: the valuation still shows Tuesday's close.
+    clock = Date.parse('2026-10-07T12:40:00Z');
+    expect(brokerFiguresInterval(now())).toBe(900);
+    expect(brokerFiguresInterval(new Date('2026-10-07T15:00:00Z'))).toBe(300);
+    fake.setAccountFigures({ buying_power: '12345.67', options_buying_power: '2345.67' });
+
+    // An order placed straight at Alpaca rests there; the app's own order does not count.
+    const outside = await fake.fetch(`${FAKE_ALPACA_TRADING_URL}/v2/orders`, {
+      method: 'POST',
+      headers: {
+        'APCA-API-KEY-ID': fake.credentials.keyId,
+        'APCA-API-SECRET-KEY': fake.credentials.secretKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        symbol: 'ZTSTA',
+        qty: '4',
+        side: 'buy',
+        type: 'limit',
+        limit_price: '50',
+        time_in_force: 'day',
+      }),
+    });
+    expect(outside.status).toBe(200);
+
+    await pollAccount(
+      { db: t.worker.db, brokers, privateKey: keys.privateKey, logger: quiet, now },
+      account.id,
+      userId,
+      now(),
+    );
+    const [row] = await as((tx) =>
+      tx.select().from(schema.tradingAccounts).where(eq(schema.tradingAccounts.id, account.id)),
+    );
+    expect(row?.brokerFiguresAt?.toISOString()).toBe('2026-10-07T12:40:00.000Z');
+    expect(row?.brokerBuyingPower).toBe('12345.67');
+    expect(row?.brokerOptionsBuyingPower).toBe('2345.67');
+    expect(row?.brokerLongMarketValue).not.toBeNull();
+    expect(row?.brokerUntrackedOrders).toMatchObject({
+      count: 1,
+      held: '200.00',
+      orders: [{ symbol: 'ZTSTA', side: 'buy', quantity: '4', limitPrice: '50' }],
+    });
+    fake.setAccountFigures(undefined);
   });
 });

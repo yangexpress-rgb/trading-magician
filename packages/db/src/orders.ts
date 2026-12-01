@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  buyingPowerRefusal,
   deriveBrokerOrder,
   idempotencySeed,
   isTerminalOrderState,
@@ -14,6 +15,7 @@ import Decimal from 'decimal.js';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
+import { noteBuyingPowerRefusal } from './account-monitor';
 import { notify } from './notifications';
 import {
   brokerOrders,
@@ -435,6 +437,11 @@ export async function announceOrderChange(
     resourceId: intentId,
     context: { fromState: from, ...(reason ? { reason: reason.slice(0, 200) } : {}) },
   });
+  // §7.2 (N469): a broker refusal for want of buying power is an account-level alert too.
+  if ((to === 'rejected' && from !== 'pending_risk') || to === 'failed') {
+    const refusal = buyingPowerRefusal(reason);
+    if (refusal) await noteBuyingPowerRefusal(tx, intentId, refusal);
+  }
   const kind = ANNOUNCED[to];
   if (!kind) return;
   const leg = `${o.legLabel} (${o.symbol ?? 'order'})`;

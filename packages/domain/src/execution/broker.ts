@@ -134,6 +134,11 @@ export interface BrokerPosition {
   /** Signed: negative is short. */
   quantity: string;
   averageCost: string | undefined;
+  /**
+   * What the broker values the holding at, signed like the quantity, where it
+   * says (N469): explains an options difference at the close.
+   */
+  marketValue?: string | undefined;
 }
 
 /** Cash and equity as the broker reports them; the authority for performance (§10). */
@@ -147,6 +152,41 @@ export interface BrokerAccountBalance {
   margin?: boolean | undefined;
   /** The options level in force, 0–3, where the broker says (ADR 0123). */
   optionsLevel?: number | undefined;
+  /**
+   * Account monitoring (N467, ADR 0139), each where the broker says: what it
+   * will accept now (its open orders already taken out), the same for options,
+   * the overnight (Reg T) figure, what is held long and short, the margin it
+   * asks for, and last session's closing equity.
+   */
+  buyingPower?: string | undefined;
+  optionsBuyingPower?: string | undefined;
+  regtBuyingPower?: string | undefined;
+  longMarketValue?: string | undefined;
+  shortMarketValue?: string | undefined;
+  initialMargin?: string | undefined;
+  maintenanceMargin?: string | undefined;
+  lastEquity?: string | undefined;
+}
+
+/**
+ * An order open at the broker (N467, ADR 0139), to find the ones the app did
+ * not place: they hold buying power that no app total sees (the 2026-11-27
+ * refusal's cause, O250/O256).
+ */
+export interface BrokerOpenOrder {
+  brokerOrderId: string;
+  /** The app's id for it (split and re-price markers removed), as the broker has it. */
+  clientOrderId: string;
+  symbol: string;
+  side: 'buy' | 'sell';
+  assetClass: 'option' | 'equity';
+  /** Contracts or shares still to fill. */
+  quantityLeft: string;
+  limitPrice?: string | undefined;
+  stopPrice?: string | undefined;
+  /** Options only: what the order does to the position. */
+  positionIntent?: string | undefined;
+  submittedAt: string;
 }
 
 export interface BrokerAdapter {
@@ -172,6 +212,8 @@ export interface BrokerAdapter {
   /** Every update for one order, for reconciliation. */
   orderUpdates(accountId: string, brokerOrderId: string): Promise<BrokerOrderUpdate[]>;
   positions(accountId: string): Promise<BrokerPosition[]>;
+  /** Orders open at the broker (N467), where the broker keeps them. */
+  openOrders?(accountId: string): Promise<BrokerOpenOrder[]>;
   /**
    * Cash and equity, where the broker keeps them. The built-in simulator does
    * not; its accounts are valued from the app's own ledger (ADR 0020).

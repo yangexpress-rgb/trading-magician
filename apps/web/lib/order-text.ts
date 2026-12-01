@@ -70,7 +70,8 @@ export const RISK_CHECK_LABELS: Record<RiskCheckCode, string> = {
   risk_account_exposure: 'Account exposure',
   risk_pilot_order: 'Pilot cap per order',
   risk_pilot_exposure: 'Pilot cap on exposure',
-  buying_power: 'Buying power',
+  // The run's own book, not the broker's figure (N471).
+  buying_power: "Run's buying power",
   risk_daily_loss: 'Daily loss',
   risk_drawdown: 'Drawdown',
   risk_open_positions: 'Open positions',
@@ -187,6 +188,10 @@ export const INCIDENT_LABELS: Record<IncidentKindDto, string> = {
   safety_close: 'Safety close',
   account_daily_loss: 'Account daily loss',
   account_feed: 'Account data feed',
+  account_shortfall: 'Account short of buying power',
+  account_buying_power: 'Buying power refusal',
+  account_oversubscribed: 'Books over the account',
+  account_drift: 'Account differs from the broker',
 };
 
 export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; tone: Tone }> = {
@@ -209,6 +214,7 @@ export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; t
   option_assigned: { label: 'Put assigned', tone: 'info' },
   option_called_away: { label: 'Called away', tone: 'info' },
   process_moved: { label: 'Process moved', tone: 'info' },
+  account_alert: { label: 'Account', tone: 'warn' },
 };
 
 /**

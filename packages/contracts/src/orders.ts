@@ -313,6 +313,11 @@ export const INCIDENT_KINDS = [
   'safety_close',
   'account_daily_loss',
   'account_feed',
+  // Account monitoring (N469, ADR 0139).
+  'account_shortfall',
+  'account_buying_power',
+  'account_oversubscribed',
+  'account_drift',
 ] as const;
 export type IncidentKindDto = (typeof INCIDENT_KINDS)[number];
 
@@ -373,6 +378,7 @@ export const NOTIFICATION_KINDS = [
   'option_assigned',
   'option_called_away',
   'process_moved',
+  'account_alert',
 ] as const;
 export type NotificationKindDto = (typeof NOTIFICATION_KINDS)[number];
 
