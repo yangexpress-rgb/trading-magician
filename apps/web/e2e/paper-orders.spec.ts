@@ -261,7 +261,8 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(orderRow(page, 'Low bid')).toBeVisible();
   await expect(orderRow(page, 'Buy A')).toHaveCount(0);
-  await expect(page).toHaveURL(new RegExp(`strategy=${bid.id}.*view=closed`));
+  await expect(page).toHaveURL(new RegExp(`[?&]strategy=${bid.id}(&|$)`));
+  await expect(page).toHaveURL(/[?&]view=closed(&|$)/);
 
   await page.goto(`/orders?strategy=${buyer.id}`);
   await expect(page.locator('select[name="strategy"]')).toHaveValue(buyer.id);
