@@ -902,10 +902,7 @@ export function ExecutionView({
   // so the URL, the chips, the counts and the rows always describe the same set.
   const query = searchParams.toString();
   const params = useMemo(() => new URLSearchParams(query), [query]);
-  const urlFilters = useMemo(
-    () => parseOrderFilters((k) => params.get(k) ?? undefined),
-    [params],
-  );
+  const urlFilters = useMemo(() => parseOrderFilters((k) => params.get(k) ?? undefined), [params]);
   const tab = tabOf(pathname);
   const todayNow = todayIn(prefs.timeZone);
   const linkFiltered = hasLinkFilters(params);
@@ -960,11 +957,7 @@ export function ExecutionView({
   const set = (patch: Partial<OrderFilters>) => change({ filters: patch });
   useEffect(() => {
     if (tab === 'orders' && !linkFiltered) {
-      window.history.replaceState(
-        null,
-        '',
-        `${pathname}${searchFor(bar)}`,
-      );
+      window.history.replaceState(null, '', `${pathname}${searchFor(bar)}`);
     }
   }, [tab, linkFiltered]);
   /** Another tab, with these settings. */
