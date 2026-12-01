@@ -55,8 +55,12 @@ appTest('sidebar Install desktop app explains how to install', async ({ page }) 
 });
 
 // N253: the installed app's window has tabs; Cmd/Ctrl-click opens a link in a new tab.
-appTest('installed app opens pages in tabs', async ({ page }) => {
+appTest('installed app opens pages in tabs', async ({ page, baseURL }) => {
   await signUpAndVerify(page, uniqueEmail('tabs'));
+  await page.request.post('/api/v1/strategies', {
+    data: { name: 'Tab test' },
+    headers: { origin: baseURL! },
+  });
   // Act as the installed app's window from here on.
   await page.addInitScript(() => {
     window.__tmAppMode = true;
@@ -139,6 +143,22 @@ appTest('installed app opens pages in tabs', async ({ page }) => {
   await expect(tabs).toHaveCount(2);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.first()).toHaveText('Strategy Lab');
+
+  // A tab on one strategy is not the Lab list: from it, Trading Strategy brings
+  // back the Strategy Lab tab instead of turning the strategy tab into a second Lab.
+  await current.getByRole('link', { name: 'Tab test' }).first().click({ button: 'right' });
+  await expect(tabs).toHaveCount(3);
+  await expect(tabs.nth(1)).toHaveText(/Tab test/);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await current
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('link', { name: 'Trading Strategy' })
+    .click();
+  await expect(tabs).toHaveCount(3);
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.nth(1)).toHaveText(/Tab test/);
+  await page.getByRole('button', { name: /^Close tab .*Tab test/ }).click();
+  await expect(tabs).toHaveCount(2);
 
   // Tabs come back when the app is opened again.
   await page.goto('/tabs');

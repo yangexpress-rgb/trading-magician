@@ -8,8 +8,8 @@ import {
   TABS_STORAGE_KEY,
   opensNewTab,
   readStoredTabs,
-  sectionTab,
-  TAB_SECTION_ATTR,
+  homeTab,
+  TAB_HOME_ATTR,
   tabPath,
   tabTitle,
 } from '@/lib/app-tabs';
@@ -51,7 +51,7 @@ function initialTabs(open: string | null): { tabs: AppTab[]; active: string } {
  * frame running the normal app, so a tab keeps its page and state while
  * another is shown, as browser tabs do. Cmd/Ctrl-click, middle-click and
  * target="_blank" on in-app links open new tabs; so does right-click (N258).
- * Sidebar links bring back a tab already showing their section (N466).
+ * Sidebar links bring back a tab already on their section's main page (N466).
  */
 export function TabHost({ open }: { open: string | null }) {
   const [state, setState] = useState<{ tabs: AppTab[]; active: string } | null>(null);
@@ -75,14 +75,23 @@ export function TabHost({ open }: { open: string | null }) {
   }, []);
 
   /**
-   * For a sidebar link (N466): the open tab already showing its section, or
-   * null when none is (or the link is not a sidebar link).
+   * For a sidebar link (N466): the id of the open tab on one of its main pages,
+   * or null when none is (or the link is not a sidebar link). Reads each
+   * frame's address now, as the tab list only catches up every 700 ms.
    */
-  const tabForSection = useCallback((a: HTMLAnchorElement): AppTab | null => {
+  const tabForSection = useCallback((a: HTMLAnchorElement): string | null => {
     const s = stateRef.current;
-    const section = a.getAttribute(TAB_SECTION_ATTR)?.split(' ').filter(Boolean);
-    if (!s || !section?.length) return null;
-    return sectionTab(s.tabs, section, s.active);
+    const home = a.getAttribute(TAB_HOME_ATTR)?.split(' ').filter(Boolean);
+    if (!s || !home?.length) return null;
+    const live = s.tabs.map((t) => {
+      try {
+        const href = frames.current.get(t.id)?.contentWindow?.location.href;
+        return { id: t.id, url: (href && tabPath(href, window.location.origin)) || t.url };
+      } catch {
+        return t;
+      }
+    });
+    return homeTab(live, home, s.active);
   }, []);
 
   const activateTab = useCallback((id: string) => {
@@ -176,15 +185,15 @@ export function TabHost({ open }: { open: string | null }) {
         const { a, path } = hit;
         const target = a.target || null;
         const forced = e.metaKey || e.ctrlKey || e.button === 1;
-        // A sidebar link brings back the tab already showing its section (N466)
-        // instead of opening another or loading the page a second time; the
-        // tab clicked in just follows the link. Cmd/Ctrl/middle-click still
-        // open a new tab.
+        // A sidebar link brings back the tab already on one of its section's
+        // main pages (N466) instead of opening another or loading the page a
+        // second time. With none open, the link works as usual. Cmd/Ctrl and
+        // middle-click still open a new tab.
         const existing = forced ? null : tabForSection(a);
-        if (existing && existing.id !== stateRef.current?.active) {
+        if (existing && existing !== stateRef.current?.active) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          activateTab(existing.id);
+          activateTab(existing);
           return;
         }
         if (!opensNewTab({ metaKey: e.metaKey, ctrlKey: e.ctrlKey, button: e.button, target }))
@@ -203,9 +212,9 @@ export function TabHost({ open }: { open: string | null }) {
         if (!hit) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        // A sidebar link brings back the tab already showing its section (N466).
+        // A sidebar link brings back the tab on its section's main page (N466).
         const existing = tabForSection(hit.a);
-        if (existing) activateTab(existing.id);
+        if (existing) activateTab(existing);
         else openTab(hit.path, true);
       };
       // Middle and right button presses on in-app links stay with the app too.

@@ -102,12 +102,19 @@ test adds a stand-in add-on that cancels right-clicks from every frame's start.
 ## Amendment 2026-12-01 (N466): the sidebar brings back an open tab
 
 Yong opened a new tab from the sidebar each time he went back to a page, and ended up with many
-tabs for the same thing. Sidebar links now carry their section's paths (`data-tab-section`: the
-link's own path and its `also` paths, so Trading Strategy covers Strategy Lab, Library and
-Sharing). Inside a tab, a plain click or right-click on a sidebar link switches to the tab already
-showing that section, preferring the current tab; with none open, a plain click follows the link
+tabs for the same thing. Each sidebar link carries its section's main pages (`data-tab-home`):
+exact paths, or `/x/*` for a path and everything below it. Trading Strategy's are the Strategy
+Lab, Theory Library and Sharing lists; Quantitative Research's are its own tabs (Watch list,
+Price charts, Stock screener, Deals, Patterns); Settings and Admin take every page below them;
+the rest take their own path. Inside a tab, a plain click or right-click on a sidebar link
+switches to the tab already on one of those main pages, preferring the current tab, and reads
+each frame's address at the moment of the click. With none open, a plain click follows the link
 in place and a right-click opens a new tab, as before. Cmd/Ctrl-click and middle-click still open
-a new tab, for when a second one is wanted. Other links are unchanged.
+a new tab. Other links are unchanged.
+
+Detail pages (one strategy, theory, share, pattern or scan) are not main pages. The first build
+counted any page in the section, so from a strategy tab Trading Strategy reloaded that tab as a
+second Lab instead of going back to the Strategy Lab tab (Yong, 2026-12-01).
 
 ## Amendment 2026-11-13: brighter icon
 
