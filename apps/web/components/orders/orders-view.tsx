@@ -36,6 +36,7 @@ import {
   ORDER_STATE,
   PHASE_LABELS,
   RUNTIME_STATUS,
+  runtimeShownStatus,
   SOURCE_LABELS,
   VIEW_LABELS,
 } from '@/lib/order-text';
@@ -490,7 +491,7 @@ function Runtimes({
           {status.runtimes
             .filter((r) => matchesQuick(r, filters, status.todaySession))
             .map((r) => {
-              const s = RUNTIME_STATUS[r.status];
+              const s = RUNTIME_STATUS[runtimeShownStatus(r)];
               const isNew = highlight === r.strategyId && r.status !== 'stopped';
               return (
                 <li

@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
-import { RUNTIME_STATUS } from '@/lib/order-text';
+import { RUNTIME_STATUS, runtimeShownStatus } from '@/lib/order-text';
 import {
   countRuntimeFilters,
   emptyRuntimeFilters,
@@ -141,6 +141,10 @@ export function RuntimeList({
                     options: [
                       { value: '', label: 'Any status' },
                       { value: 'running', label: 'Running' },
+                      {
+                        value: 'awaiting_confirmation',
+                        label: RUNTIME_STATUS.awaiting_confirmation.label,
+                      },
                       { value: 'paused', label: 'Paused' },
                       { value: 'stopped', label: 'Stopped' },
                     ],
@@ -235,7 +239,7 @@ export function RuntimeList({
         </thead>
         <tbody>
           {shown.map((r) => {
-            const s = RUNTIME_STATUS[r.status];
+            const s = RUNTIME_STATUS[runtimeShownStatus(r)];
             const isNew = highlight === r.strategyId && r.status !== 'stopped';
             const rate = winRate(r);
             const detail = (kind: RunDetailKindDto, column: string) => () =>

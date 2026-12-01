@@ -53,11 +53,12 @@ export const EVENT_SOURCE_LABELS: Record<string, string> = {
   reconciliation: 'Reconciliation',
 };
 
-export const RUNTIME_STATUS: Record<
-  'running' | 'paused' | 'stopped',
-  { label: string; tone: Tone }
-> = {
+/** A run's status as shown (N462): a run waiting on Confirm Start is not Running. */
+export type RuntimeShownStatus = 'running' | 'awaiting_confirmation' | 'paused' | 'stopped';
+
+export const RUNTIME_STATUS: Record<RuntimeShownStatus, { label: string; tone: Tone }> = {
   running: { label: 'Running', tone: 'ok' },
+  awaiting_confirmation: { label: 'Awaiting confirmation to start', tone: 'info' },
   paused: { label: 'Paused', tone: 'warn' },
   stopped: { label: 'Stopped', tone: 'neutral' },
 };
@@ -209,3 +210,15 @@ export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; t
   option_called_away: { label: 'Called away', tone: 'info' },
   process_moved: { label: 'Process moved', tone: 'info' },
 };
+
+/**
+ * A run's shown status (N462): a running run that still waits on Confirm Start
+ * has only replayed history and placed no orders, so it shows Awaiting
+ * confirmation to start, never Running. A pause still shows as Paused.
+ */
+export function runtimeShownStatus(r: {
+  status: 'running' | 'paused' | 'stopped';
+  awaitingConfirmation?: boolean | undefined;
+}): RuntimeShownStatus {
+  return r.status === 'running' && r.awaitingConfirmation ? 'awaiting_confirmation' : r.status;
+}

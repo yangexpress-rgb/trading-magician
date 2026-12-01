@@ -14,6 +14,68 @@ export const STATUS_LABELS: Record<StrategyStatus, string> = {
   off: 'Off',
 };
 
+/**
+ * The status the app shows (N462): the business status, except that an
+ * actively executing strategy whose start is still waiting on Confirm Start
+ * shows "Awaiting confirmation to start". Such a run has only replayed its
+ * rows over history and has placed no orders, so it must never read as
+ * executing. Drawn from the run's own confirmation state, the one that gates
+ * its orders, never from a timer or the page.
+ */
+export const DISPLAY_STATUSES = [
+  'created',
+  'under_testing',
+  'awaiting_confirmation',
+  'actively_executing',
+  'off',
+] as const;
+export type DisplayStatus = (typeof DISPLAY_STATUSES)[number];
+
+export const DISPLAY_STATUS_LABELS: Record<DisplayStatus, string> = {
+  ...STATUS_LABELS,
+  awaiting_confirmation: 'Awaiting confirmation to start',
+};
+
+/**
+ * Whether a run is still waiting on Confirm Start (N462). Only a start with a
+ * replay-and-adopt step has one (today: state machines, ADR 0124 §2.9); the
+ * worker places no order for such a run until `confirmedAt` is set, and this
+ * reads the same field. Stopped runs wait on nothing.
+ */
+export function runAwaitsConfirmation(run: {
+  /** The run's definition form: 'rules' or 'state_machine'. */
+  form: string | null | undefined;
+  status: 'running' | 'paused' | 'stopped';
+  /** The run's machine confirmation, epoch ms, as stored in its state. */
+  confirmedAt: unknown;
+}): boolean {
+  if (run.status === 'stopped') return false;
+  if (run.form !== 'state_machine') return false;
+  return run.confirmedAt === null || run.confirmedAt === undefined;
+}
+
+/** One run's displayed status (N462): never "Actively executing" before Confirm Start. */
+export function runDisplayStatus(run: {
+  awaitingConfirmation: boolean;
+}): 'awaiting_confirmation' | 'actively_executing' {
+  return run.awaitingConfirmation ? 'awaiting_confirmation' : 'actively_executing';
+}
+
+/**
+ * A strategy's displayed status (N462): its business status, but an actively
+ * executing strategy whose every run still waits on Confirm Start shows
+ * "Awaiting confirmation to start". With at least one confirmed run it is
+ * executing; each unconfirmed run still shows its own status where runs are listed.
+ */
+export function strategyDisplayStatus(
+  status: StrategyStatus,
+  runs: readonly { awaitingConfirmation: boolean }[],
+): DisplayStatus {
+  if (status !== 'actively_executing') return status;
+  if (runs.length > 0 && runs.every((r) => r.awaitingConfirmation)) return 'awaiting_confirmation';
+  return 'actively_executing';
+}
+
 export const RUNTIME_HEALTH = [
   'not_running',
   'starting',

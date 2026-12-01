@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   allowedTransitions,
   canTransition,
+  DISPLAY_STATUS_LABELS,
   editsCreateNewVersion,
+  runAwaitsConfirmation,
+  runDisplayStatus,
+  strategyDisplayStatus,
   planTransition,
   STRATEGY_STATUSES,
   type StrategyStatus,
@@ -110,5 +114,62 @@ describe('versioning', () => {
   it('versions edits only after a strategy has run', () => {
     expect(editsCreateNewVersion(false)).toBe(false);
     expect(editsCreateNewVersion(true)).toBe(true);
+  });
+});
+
+describe('awaiting confirmation to start (N462)', () => {
+  const machine = { form: 'state_machine', status: 'running' as const };
+
+  it('a started state machine waits until Confirm Start sets confirmedAt', () => {
+    expect(runAwaitsConfirmation({ ...machine, confirmedAt: undefined })).toBe(true);
+    expect(runAwaitsConfirmation({ ...machine, confirmedAt: null })).toBe(true);
+    expect(runAwaitsConfirmation({ ...machine, status: 'paused', confirmedAt: undefined })).toBe(
+      true,
+    );
+    expect(runAwaitsConfirmation({ ...machine, confirmedAt: 1764550000000 })).toBe(false);
+  });
+
+  it('starts with no confirmation step and stopped runs never wait', () => {
+    expect(
+      runAwaitsConfirmation({ form: 'rules', status: 'running', confirmedAt: undefined }),
+    ).toBe(false);
+    expect(runAwaitsConfirmation({ form: null, status: 'running', confirmedAt: undefined })).toBe(
+      false,
+    );
+    expect(runAwaitsConfirmation({ ...machine, status: 'stopped', confirmedAt: undefined })).toBe(
+      false,
+    );
+  });
+
+  it('an unconfirmed run never derives Actively executing', () => {
+    const run = {
+      awaitingConfirmation: runAwaitsConfirmation({ ...machine, confirmedAt: undefined }),
+    };
+    expect(runDisplayStatus(run)).toBe('awaiting_confirmation');
+    const shown = strategyDisplayStatus('actively_executing', [run]);
+    expect(shown).toBe('awaiting_confirmation');
+    expect(DISPLAY_STATUS_LABELS[shown]).toBe('Awaiting confirmation to start');
+  });
+
+  it('a confirmed run shows Actively executing, as before', () => {
+    const run = { awaitingConfirmation: runAwaitsConfirmation({ ...machine, confirmedAt: 1 }) };
+    expect(runDisplayStatus(run)).toBe('actively_executing');
+    expect(strategyDisplayStatus('actively_executing', [run])).toBe('actively_executing');
+    expect(DISPLAY_STATUS_LABELS.actively_executing).toBe('Actively executing');
+  });
+
+  it('a strategy executes once any of its runs is confirmed', () => {
+    expect(
+      strategyDisplayStatus('actively_executing', [
+        { awaitingConfirmation: true },
+        { awaitingConfirmation: false },
+      ]),
+    ).toBe('actively_executing');
+  });
+
+  it('leaves every other status as it is', () => {
+    for (const s of STRATEGY_STATUSES.filter((x) => x !== 'actively_executing'))
+      expect(strategyDisplayStatus(s, [{ awaitingConfirmation: true }])).toBe(s);
+    expect(strategyDisplayStatus('actively_executing', [])).toBe('actively_executing');
   });
 });

@@ -321,6 +321,9 @@ describe('lifecycle', () => {
     );
     expect(s).toMatchObject({ status: 'actively_executing', hasBeenActive: true });
     expect(s.currentVersion?.versionNo).toBe(1);
+    // A rules strategy has no Confirm Start: it shows Actively executing at once (N462).
+    expect(s.displayStatus).toBe('actively_executing');
+    expect(s.runs.every((r) => !r.awaitingConfirmation)).toBe(true);
 
     await expectStrategyError(
       asA((tx) =>

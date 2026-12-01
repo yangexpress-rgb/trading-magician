@@ -15,7 +15,10 @@ import {
   nyDate,
   parseAnyDefinition,
   planTransition,
+  runAwaitsConfirmation,
   STATUS_LABELS,
+  strategyDisplayStatus,
+  type DisplayStatus,
   validateMachine,
   validateStrategy,
   type AccountCapabilities,
@@ -170,7 +173,8 @@ export type StrategySort = (typeof STRATEGY_SORTS)[number];
 
 export interface StrategyListQuery {
   search?: string | undefined;
-  statuses?: readonly StrategyStatus[] | undefined;
+  /** Displayed statuses (N462): Awaiting confirmation to start is told apart from executing. */
+  statuses?: readonly DisplayStatus[] | undefined;
   instrumentId?: string | undefined;
   updatedFrom?: Date | undefined;
   updatedTo?: Date | undefined;
@@ -205,6 +209,8 @@ export interface StrategySummary {
   latestBacktest: StrategyLatestBacktest | null;
   /** A copy received by sharing (ADR 0056): the list shows a Shared badge. */
   shared: boolean;
+  /** The status to show (N462): Awaiting confirmation to start until Confirm Start. */
+  displayStatus: DisplayStatus;
   /** Its paper run while it has one: running, or paused with the reason (N286). */
   run: StrategyRunState | null;
   /** Every run that is not stopped, one per account (N308). */
@@ -244,6 +250,12 @@ export interface StrategyRunState {
   startingCapital: string;
   /** What the run holds and its cash (N410); filled in by the Lab list only. */
   holdings?: RunHoldings | undefined;
+  /**
+   * Started but still waiting on Confirm Start (N462): it has only replayed its
+   * rows and places no order until confirmed. Read from the same `confirmedAt`
+   * the worker checks before any order.
+   */
+  awaitingConfirmation: boolean;
 }
 
 /**
@@ -267,6 +279,8 @@ export async function activeRuns(
       startedAt: strategyRuntimes.startedAt,
       versionNo: strategyVersions.versionNo,
       startingCapital: strategyRuntimes.startingCapital,
+      form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
+      confirmedAt: sql<string | null>`${strategyRuntimes.state} -> 'machine' ->> 'confirmedAt'`,
     })
     .from(strategyRuntimes)
     .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
@@ -292,6 +306,11 @@ export async function activeRuns(
       startedAt: r.startedAt,
       versionNo: r.versionNo ?? null,
       startingCapital: r.startingCapital,
+      awaitingConfirmation: runAwaitsConfirmation({
+        form: r.form,
+        status: r.status,
+        confirmedAt: r.confirmedAt,
+      }),
     });
     out.set(r.strategyId, list);
   }
@@ -308,6 +327,36 @@ export async function activeRunStates(
 ): Promise<Map<string, StrategyRunState>> {
   const runs = await activeRuns(tx, strategyIds);
   return new Map([...runs].flatMap(([id, list]) => (list[0] ? [[id, list[0]]] : [])));
+}
+
+/**
+ * An actively executing strategy whose every live run still waits on Confirm
+ * Start (N462), in SQL: the same test as `runAwaitsConfirmation` and
+ * `strategyDisplayStatus`, so the Lab's Status filter matches its badges.
+ */
+const awaitingConfirmationSql = sql`(${strategies.status} = 'actively_executing'
+  and exists (select 1 from strategy_runtime ar where ar.strategy_id = ${strategies.id} and ar.status <> 'stopped')
+  and not exists (
+    select 1 from strategy_runtime ar
+    left join strategy_version av on av.id = ar.version_id
+    where ar.strategy_id = ${strategies.id} and ar.status <> 'stopped'
+      and not (coalesce(av.definition ->> 'form', '') = 'state_machine'
+        and (ar.state -> 'machine' ->> 'confirmedAt') is null)))`;
+
+/** The Lab's Status filter over displayed statuses (N462). */
+function displayStatusFilter(statuses: readonly DisplayStatus[]): SQL {
+  const parts: SQL[] = [];
+  const plain = statuses.filter(
+    (s): s is Exclude<StrategyStatus, 'actively_executing'> =>
+      s !== 'actively_executing' && s !== 'awaiting_confirmation',
+  );
+  if (plain.length) parts.push(inArray(strategies.status, plain));
+  if (statuses.includes('actively_executing'))
+    parts.push(
+      sql`(${strategies.status} = 'actively_executing' and not ${awaitingConfirmationSql})`,
+    );
+  if (statuses.includes('awaiting_confirmation')) parts.push(awaitingConfirmationSql);
+  return or(...parts) as SQL;
 }
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -333,7 +382,7 @@ export async function listStrategies(
       ) as SQL,
     );
   }
-  if (query.statuses?.length) where.push(inArray(strategies.status, [...query.statuses]));
+  if (query.statuses?.length) where.push(displayStatusFilter(query.statuses));
   if (query.shared) where.push(isNotNull(strategies.receivedShareId));
   if (query.category) where.push(eq(strategies.category, query.category));
   if (query.updatedFrom) where.push(gte(strategies.updatedAt, query.updatedFrom));
@@ -449,6 +498,7 @@ export async function listStrategies(
         .map((u) => ({ id: u.id, symbol: u.symbol })),
       latestBacktest: latestByStrategy.get(s.id) ?? null,
       shared: s.receivedShareId !== null,
+      displayStatus: strategyDisplayStatus(s.status, runs.get(s.id) ?? []),
       run: runs.get(s.id)?.[0] ?? null,
       runs: runs.get(s.id) ?? [],
       archivedAt: s.archivedAt,
@@ -498,6 +548,8 @@ export interface StrategyDetail {
   status: StrategyStatus;
   /** Options or Stock-ETF, derived from the draft (N412). */
   category: StrategyCategory;
+  /** The status to show (N462): Awaiting confirmation to start until Confirm Start. */
+  displayStatus: DisplayStatus;
   /** Its paper run while it has one: running, or paused with the reason (N286). */
   run: StrategyRunState | null;
   /** Every run that is not stopped, one per account (N308). */
@@ -583,7 +635,7 @@ export async function getStrategy(tx: Transaction, id: string): Promise<Strategy
     status: row.status,
     ...(await (async () => {
       const runs = (await activeRuns(tx, [row.id])).get(row.id) ?? [];
-      return { run: runs[0] ?? null, runs };
+      return { run: runs[0] ?? null, runs, displayStatus: strategyDisplayStatus(row.status, runs) };
     })()),
     category: strategyCategory(parseStoredOrThrow(row.draftDefinition)),
     hasBeenActive: row.hasBeenActive,

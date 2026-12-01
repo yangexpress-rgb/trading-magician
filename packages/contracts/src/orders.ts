@@ -231,6 +231,8 @@ export interface RuntimeSummaryDto {
   category: StrategyCategory;
   status: 'running' | 'paused' | 'stopped';
   pauseReason: string | null;
+  /** Started but still waiting on Confirm Start (N462): it has placed no orders. */
+  awaitingConfirmation: boolean;
   /** The account the run trades on (N308), with its label and PAPER or LIVE. */
   accountId: string | null;
   accountName: string;

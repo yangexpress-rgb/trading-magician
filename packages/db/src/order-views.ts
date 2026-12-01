@@ -6,6 +6,7 @@ import {
   type StrategyCategory,
   type StrategyDefinition,
   liveTradingEnabled,
+  runAwaitsConfirmation,
   valuationSession,
   type OptionOrderDetail,
 } from '@tm/domain';
@@ -973,6 +974,8 @@ export interface RuntimeSummary {
   category: StrategyCategory;
   status: 'running' | 'paused' | 'stopped';
   pauseReason: string | null;
+  /** Started but still waiting on Confirm Start (N462): it has placed no orders. */
+  awaitingConfirmation: boolean;
   /** The account the run trades on (N308), with its label and PAPER or LIVE. */
   accountId: string | null;
   accountName: string;
@@ -1075,6 +1078,8 @@ export async function getExecutionStatus(
       category: strategyVersions.category,
       status: strategyRuntimes.status,
       pauseReason: strategyRuntimes.pauseReason,
+      form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
+      confirmedAt: sql<string | null>`${strategyRuntimes.state} -> 'machine' ->> 'confirmedAt'`,
       accountId: strategyRuntimes.accountId,
       accountName: tradingAccounts.nickname,
       accountMode: tradingAccounts.mode,
@@ -1124,6 +1129,11 @@ export async function getExecutionStatus(
       category: (r.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
       status: r.status,
       pauseReason: r.pauseReason,
+      awaitingConfirmation: runAwaitsConfirmation({
+        form: r.form,
+        status: r.status,
+        confirmedAt: r.confirmedAt,
+      }),
       accountId: r.accountId,
       accountName: r.accountName ?? 'Unknown account',
       accountMode: r.accountMode ?? 'paper',
