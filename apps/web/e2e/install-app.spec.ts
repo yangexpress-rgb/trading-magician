@@ -122,6 +122,24 @@ appTest('installed app opens pages in tabs', async ({ page }) => {
   await page.getByRole('button', { name: 'Close tab Performance' }).click();
   await expect(tabs).toHaveCount(2);
 
+  // A sidebar link brings back the tab already showing its section (N466):
+  // right-click from Strategy Lab returns to the Orders tab, and a plain click
+  // from Orders returns to the Strategy Lab tab, with no new tabs.
+  await tabs.first().click();
+  await current
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('link', { name: 'Orders' })
+    .click({ button: 'right' });
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await current
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('link', { name: 'Trading Strategy' })
+    .click();
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.first()).toHaveText('Strategy Lab');
+
   // Tabs come back when the app is opened again.
   await page.goto('/tabs');
   await expect(tabs).toHaveCount(2);

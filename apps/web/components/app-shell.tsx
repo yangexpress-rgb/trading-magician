@@ -92,6 +92,7 @@ export function AppShell({
                 <NavLink
                   href={item.href}
                   also={item.also}
+                  section
                   className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
                   activeClassName="bg-surface-2 font-semibold !text-ink"
                 >
