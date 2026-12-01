@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_TABS, opensNewTab, readStoredTabs, tabPath, tabTitle } from './app-tabs';
+import {
+  type AppTab,
+  inSection,
+  MAX_TABS,
+  opensNewTab,
+  readStoredTabs,
+  sectionTab,
+  tabPath,
+  tabTitle,
+} from './app-tabs';
 
 const ORIGIN = 'https://app.example';
 
@@ -58,5 +67,33 @@ describe('opensNewTab', () => {
     expect(opensNewTab({ ...base, ctrlKey: true })).toBe(true);
     expect(opensNewTab({ ...base, button: 1 })).toBe(true);
     expect(opensNewTab({ ...base, target: '_blank' })).toBe(true);
+  });
+});
+
+describe('inSection (N466)', () => {
+  it('matches a section path and the pages below it, ignoring query and hash', () => {
+    expect(inSection('/orders', ['/orders'])).toBe(true);
+    expect(inSection('/orders?status=open#x', ['/orders'])).toBe(true);
+    expect(inSection('/library/abc', ['/strategy-lab', '/library', '/sharing'])).toBe(true);
+    expect(inSection('/research/watch-list', ['/research/open', '/research'])).toBe(true);
+  });
+  it('does not match neighbours that only share a prefix', () => {
+    expect(inSection('/orders-archive', ['/orders'])).toBe(false);
+    expect(inSection('/performance', ['/orders'])).toBe(false);
+    expect(inSection('/orders', [''])).toBe(false);
+  });
+});
+
+describe('sectionTab (N466)', () => {
+  const tab = (id: string, url: string): AppTab => ({ id, src: url, url, title: id });
+  const tabs = [tab('a', '/strategy-lab'), tab('b', '/orders/123'), tab('c', '/orders')];
+  it('prefers the active tab when it is in the section', () => {
+    expect(sectionTab(tabs, ['/orders'], 'c')?.id).toBe('c');
+  });
+  it('otherwise finds the first tab in the section', () => {
+    expect(sectionTab(tabs, ['/orders'], 'a')?.id).toBe('b');
+  });
+  it('returns null when no tab is in the section', () => {
+    expect(sectionTab(tabs, ['/performance'], 'a')).toBeNull();
   });
 });
