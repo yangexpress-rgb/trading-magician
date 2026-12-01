@@ -435,29 +435,9 @@ function KillSwitchButton({
   );
 }
 
-function Runtimes({
-  status,
-  highlight,
-  when,
-  whenShort,
-  onOrders,
-  onPositions,
-  onDetail,
-}: {
-  status: ExecutionStatusDto;
-  highlight: string | undefined;
-  when: (iso: string) => string;
-  /** Without seconds, so the list's date columns stay narrow. */
-  whenShort: (iso: string) => string;
-  /** The drill-in (brief v0.3 §3.3): this run's orders. */
-  onOrders: (runtime: RuntimeSummaryDto) => void;
-  /** This strategy's positions. */
-  onPositions: (runtime: RuntimeSummaryDto) => void;
-  onDetail: (request: RunDetailRequest) => void;
-}) {
-  // List or cards, remembered in this browser (N304).
+/** List or cards, remembered in this browser (N304). */
+function useRuntimeView() {
   const [view, setView] = useState<RuntimeView>('list');
-  const [filters, setFilters] = useState<RuntimeListFilters>(emptyRuntimeFilters);
   useEffect(() => {
     try {
       setView(parseRuntimeView(window.localStorage.getItem(RUNTIME_VIEW_KEY)));
@@ -473,28 +453,62 @@ function Runtimes({
       // The choice still applies on this page.
     }
   };
+  return [view, choose] as const;
+}
+
+/** The List/Cards switch; it sits in the tab row, before the Paper badge (N485). */
+function RuntimeViewSwitch({
+  view,
+  onChoose,
+}: {
+  view: RuntimeView;
+  onChoose: (v: RuntimeView) => void;
+}) {
+  return (
+    <div role="group" aria-label="Show strategies as" className="flex gap-1">
+      {(['list', 'cards'] as const).map((v) => (
+        <Button
+          key={v}
+          size="sm"
+          variant={view === v ? 'primary' : 'secondary'}
+          aria-pressed={view === v}
+          onClick={() => onChoose(v)}
+        >
+          {v === 'list' ? 'List' : 'Cards'}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function Runtimes({
+  view,
+  status,
+  highlight,
+  when,
+  whenShort,
+  onOrders,
+  onPositions,
+  onDetail,
+}: {
+  view: RuntimeView;
+  status: ExecutionStatusDto;
+  highlight: string | undefined;
+  when: (iso: string) => string;
+  /** Without seconds, so the list's date columns stay narrow. */
+  whenShort: (iso: string) => string;
+  /** The drill-in (brief v0.3 §3.3): this run's orders. */
+  onOrders: (runtime: RuntimeSummaryDto) => void;
+  /** This strategy's positions. */
+  onPositions: (runtime: RuntimeSummaryDto) => void;
+  onDetail: (request: RunDetailRequest) => void;
+}) {
+  const [filters, setFilters] = useState<RuntimeListFilters>(emptyRuntimeFilters);
   return (
     <section aria-labelledby="runtimes-heading">
-      <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
-        <h2 id="runtimes-heading" className="sr-only">
-          Strategies in execution
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Show strategies as" className="flex gap-1">
-            {(['list', 'cards'] as const).map((v) => (
-              <Button
-                key={v}
-                size="sm"
-                variant={view === v ? 'primary' : 'secondary'}
-                aria-pressed={view === v}
-                onClick={() => choose(v)}
-              >
-                {v === 'list' ? 'List' : 'Cards'}
-              </Button>
-            ))}
-          </div>
-        </div>
-      </div>
+      <h2 id="runtimes-heading" className="sr-only">
+        Strategies in execution
+      </h2>
       {view === 'list' ? (
         <RuntimeList
           runtimes={status.runtimes}
@@ -933,6 +947,7 @@ export function ExecutionView({
     return f.runtimeId ? { ...f, strategyId: undefined } : f;
   }, [urlFilters, linkFiltered, today]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [runtimeView, chooseView] = useRuntimeView();
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
   const data = useOrders(ordersFilters, prefs.timeZone);
   const symbols = useMemo(() => new Map(instruments.map((i) => [i.id, i.symbol])), [instruments]);
@@ -1160,6 +1175,7 @@ export function ExecutionView({
         className="!mb-4"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
             <ModeBadge mode="paper" />
             <span role="status" className="text-sm text-ink-muted">
               {LIVE_TEXT[data.live]}
@@ -1229,6 +1245,7 @@ export function ExecutionView({
           </EmptyState>
         ) : (
           <Runtimes
+            view={runtimeView}
             status={status}
             highlight={started}
             when={(iso) => when(iso)}
