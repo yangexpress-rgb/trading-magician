@@ -39,6 +39,15 @@ export interface LegRecord {
   placedAt: number;
   /** When it could first trade: placement, or the next open if the market was closed. */
   activeFrom: number;
+  /**
+   * When the leg timeout's clock starts (N475): the broker's acceptance, or the
+   * send when no acceptance is known yet. `null`: not sent yet, so no leg
+   * timeout runs (an unsent order ends at the close of its session instead).
+   * Left out, the clock falls back to `activeFrom`.
+   */
+  timeoutFrom?: number | null | undefined;
+  /** `market` orders get the longer market timeout (N475); anything else the strategy's. */
+  orderType?: string | undefined;
   firstFillAt?: number | undefined;
   filledAt?: number | undefined;
   cancelRequested: boolean;
@@ -194,6 +203,7 @@ export interface CyclePlan {
     intentId: string;
     reason:
       | 'leg_timeout'
+      | 'not_sent'
       | 'leg_failed'
       | 'session_end'
       | 'strategy_trailing_stop'
@@ -279,6 +289,46 @@ export function sendsExtendedHours(
 export function regularSessionOpenAt(t: number): boolean {
   const session = regularSession(nyDate(new Date(t)));
   return !!session && t >= Date.parse(session.open) && t < Date.parse(session.close);
+}
+
+/** N475: why an order queued for a session that ended without it being sent was canceled. */
+export const NOT_SENT_REASON = 'Not sent before the close';
+
+/** N475: a market order's leg timeout is at least this long, from acceptance. */
+export const MARKET_LEG_TIMEOUT_SEC = 180;
+
+/**
+ * N475: how long an order may work before the leg timeout cancels it. Limit
+ * (and other) orders keep the strategy's `legTimeoutSec`; market orders get at
+ * least 180 s, since Alpaca paper took up to 108 s to fill them at the Dec 1 open.
+ */
+export function legTimeoutMs(orderType: string | undefined, legTimeoutSec: number): number {
+  const sec =
+    orderType === 'market' ? Math.max(legTimeoutSec, MARKET_LEG_TIMEOUT_SEC) : legTimeoutSec;
+  return sec * 1000;
+}
+
+/**
+ * N475: when an order's leg-timeout clock starts: the broker's acceptance time,
+ * else the time it was sent, else undefined (never sent: no clock). Never the
+ * open or the decision time of an order queued while the market was closed.
+ */
+export function legTimeoutStart(o: {
+  acknowledgedAt?: Date | number | null | undefined;
+  submittedAt?: Date | number | null | undefined;
+}): number | undefined {
+  const t = (v: Date | number | null | undefined) =>
+    v === null || v === undefined ? undefined : typeof v === 'number' ? v : v.getTime();
+  return t(o.acknowledgedAt) ?? t(o.submittedAt);
+}
+
+/**
+ * N475: an order still not sent when the regular session it was waiting for
+ * closes is canceled before submit (a day order that never went out).
+ */
+export function unsentExpired(activeFrom: number, now: number): boolean {
+  const session = regularSession(nyDate(new Date(activeFrom)));
+  return !!session && now >= Date.parse(session.close);
 }
 
 /** When an order placed at `t` can first trade, under the market-hours policy. */
@@ -424,11 +474,18 @@ export function planCycle(input: CycleInput): CyclePlan {
     }
   };
 
-  // 1. Leg timeouts on multi-leg phases (§6.7, decision of 2026-10-04: 60 s then cancel).
+  // 1. Leg timeouts on multi-leg phases (§6.7, decision of 2026-10-04: 60 s then cancel),
+  //    timed from the broker's acceptance, 180 s for market orders (N475).
   for (const s of [...allEntry, ...exitSlots()]) {
     const r = s.record;
     if (s.status !== 'working' || !r || r.cancelRequested || !multiLeg(s.phase)) continue;
-    if (now - r.activeFrom > ex.legTimeoutSec * 1000)
+    if (r.timeoutFrom === null) {
+      if (unsentExpired(r.activeFrom, now))
+        plan.cancel.push({ intentId: r.intentId, reason: 'not_sent' });
+      continue;
+    }
+    const from = r.timeoutFrom ?? r.activeFrom;
+    if (now - from > legTimeoutMs(r.orderType, ex.legTimeoutSec))
       plan.cancel.push({ intentId: r.intentId, reason: 'leg_timeout' });
   }
 

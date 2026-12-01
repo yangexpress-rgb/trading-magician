@@ -75,8 +75,10 @@ import {
   optionInstruments,
   mlReads,
   activeFromFor,
+  NOT_SENT_REASON,
   collarAtRelease,
   sampledInSessionAt,
+  collarWaitReason,
   type CollarRelease,
   holdsForOpenCollar,
   regularSessionOpenAt,
@@ -406,7 +408,9 @@ export async function runRuntimePass(
 ): Promise<PassOutcome> {
   const { db, workerId, logger } = options;
   const clock = options.now ?? (() => new Date());
-  const now = clock();
+  // N476: re-read after the per-user lock and the price fetch below, so a price
+  // fetched for this pass is never stamped after the pass's own time.
+  let now = clock();
   const at = () => now;
   const providers: ProviderRegistry = {
     demo: demoProvider(options.quotes, options.history),
@@ -417,6 +421,7 @@ export async function runRuntimePass(
   const feeds = await feedScope(db, userId, 'prices');
   return withTenant(db, { userId }, async (tx) => {
     await lockPaperBroker(tx, userId);
+    now = clock();
     // Bars, like prices, come through the tenant's routes (ADR 0017).
     const history = createRoutedHistory({
       inTenant: feeds.shared ? feeds.inTenant : (fn) => fn(tx),
@@ -466,6 +471,7 @@ export async function runRuntimePass(
     // Every price this pass reads, asked for together (ADR 0087): one request
     // for all the holdings instead of one each, every pass.
     await quotes.prefetch(watchedInstruments(work, new Set(members)));
+    now = clock();
     // The account's feed stopped and it is set to pause: this run is paused now too.
     if (quotes.step?.kind === 'pause')
       work = withMembers((await loadRuntimeWork(tx, runtimeId, workerId)) ?? work);
@@ -498,7 +504,7 @@ export async function runRuntimePass(
     const health: PassHealth = { brokerDown: false };
     await paper.tick();
     await sendCancels(broker, work, health);
-    await submitReady(tx, { work, broker, quotes, now, logger, health, accounts });
+    await submitReady(tx, { work, broker, quotes, now, clock, logger, health, accounts });
     const sync = await syncUpdates(tx, broker, work, health, now, options.accountSync);
     // The fills just read are the book the assignment check compares with the
     // broker's: a short bought back and shares traded in the same pass are no
@@ -1135,7 +1141,10 @@ async function submitReady(
       // Held for the open (see placeLeg); released only within the collar.
       if (!open) continue;
       const release = await releaseHeldOrder(ctx, o, risk.priceCollarPct);
-      if (release.kind === 'wait') continue;
+      if (release.kind === 'wait') {
+        logHeldWait(ctx, o, release);
+        continue;
+      }
       if (release.kind === 'block') {
         await requestCancel(tx, i.id, 'app', release.reason);
         await recordAudit(tx, {
@@ -1153,6 +1162,7 @@ async function submitReady(
           intentId: i.id,
           runtimeId: ctx.work.id,
           ...collarAuditContext(release, risk.priceCollarPct),
+          sinceOpenMs: sinceOpen(ctx.now),
         },
         'held order released within the collar',
       );
@@ -1193,19 +1203,71 @@ export function earmarked(
  * session by construction) is never read here.
  */
 export async function releaseHeldOrder(
-  ctx: Pick<PassContext, 'quotes' | 'now'>,
+  ctx: Pick<PassContext, 'quotes' | 'now'> & { clock?: (() => Date) | undefined },
   o: Pick<WorkingOrder, 'symbol'> & { intent: Pick<WorkingOrder['intent'], 'instrumentId'> },
   collarPct: string,
 ): Promise<CollarRelease> {
   const ref = { instrumentId: o.intent.instrumentId, symbol: o.symbol };
   const snapshot = await ctx.quotes.latestQuote(ref);
-  const now = ctx.now.getTime();
+  // N476: judged against the time after the price was read, never before it.
+  const after = () => Math.max(ctx.now.getTime(), ctx.clock ? ctx.clock().getTime() : 0);
   // Not yet a price from this session (e.g. no trade since the open): wait for one.
-  if (!snapshot || !sampledInSessionAt(snapshot.at, now)) return { kind: 'wait' };
+  const early = collarWaitReason(snapshot, after());
+  if (early || !snapshot) return { kind: 'wait', reason: early ?? 'no_price', on: 'snapshot' };
   const sendQuote = ctx.quotes.freshQuote
     ? await ctx.quotes.freshQuote(ref)
     : await ctx.quotes.latestQuote(ref);
-  return collarAtRelease({ snapshot, sendQuote, now, collarPct });
+  return collarAtRelease({ snapshot, sendQuote, now: after(), collarPct });
+}
+
+/** Milliseconds since today's regular open, for the release logs (N476). */
+function sinceOpen(now: Date): number | undefined {
+  const session = regularSession(nyDate(now));
+  return session ? now.getTime() - Date.parse(session.open) : undefined;
+}
+
+/** When each runtime last ran a pass, for the held-order wait log (N476). */
+const LAST_PASS = new Map<string, number>();
+/** What was last logged for each held order, so a long wait logs once a minute, not every pass. */
+const LAST_WAIT = new Map<string, { reason: string; at: number }>();
+
+/**
+ * N476: says why a held order is still not released: no in-session price yet,
+ * a price stamped after the pass's time, or a long gap since this runtime's
+ * previous pass (it waited for its turn). Logged when the reason changes and
+ * at most once a minute while it stays the same.
+ */
+export function logHeldWait(
+  ctx: Pick<PassContext, 'now' | 'logger' | 'work'>,
+  o: WorkingOrder,
+  release: Extract<CollarRelease, { kind: 'wait' }>,
+) {
+  const t = ctx.now.getTime();
+  const session = regularSession(nyDate(ctx.now));
+  const sinceOpenMs = session ? t - Date.parse(session.open) : undefined;
+  const prevPass = LAST_PASS.get(`wait:${ctx.work.id}`);
+  LAST_PASS.set(`wait:${ctx.work.id}`, t);
+  const gapMs = prevPass === undefined ? undefined : t - prevPass;
+  const reason = release.reason ?? 'no_price';
+  const last = LAST_WAIT.get(o.intent.id);
+  if (last && last.reason === reason && t - last.at < 60_000) return;
+  LAST_WAIT.set(o.intent.id, { reason, at: t });
+  if (LAST_WAIT.size > 5_000) LAST_WAIT.clear();
+  ctx.logger.info(
+    {
+      event: 'order.held_wait',
+      intentId: o.intent.id,
+      runtimeId: ctx.work.id,
+      symbol: o.symbol,
+      reason,
+      on: release.on,
+      sinceOpenMs,
+      // The runtime's previous pass with this order held: a long gap means it waited for its turn.
+      sincePrevPassMs: gapMs,
+      noPassFor: gapMs !== undefined && gapMs > 15_000 ? 'runtime_got_no_pass' : undefined,
+    },
+    'held order waiting for release',
+  );
 }
 
 /** Both prices the collar compared, when each was sampled and the anchor's source. */
@@ -1226,6 +1288,8 @@ function collarAuditContext(
 }
 
 interface PassContext {
+  /** The worker's clock, for checks that must run after a fetch (N476). */
+  clock?: (() => Date) | undefined;
   work: RuntimeWork;
   broker: BrokerAdapter;
   history: HistoricalDataProvider;
@@ -2103,17 +2167,19 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         'app',
         cancel.reason === 'leg_timeout'
           ? 'Leg timeout reached'
-          : cancel.reason === 'session_end'
-            ? 'Session end: the position was flattened'
-            : cancel.reason === 'strategy_trailing_stop'
-              ? 'Trailing stop: the strategy closed its positions'
-              : cancel.reason === 'closed_before_expiry'
-                ? 'Expiry day: the option is being closed'
-                : cancel.reason === 'assigned'
-                  ? 'Assigned: the combo is being closed'
-                  : cancel.reason === 'dividend_risk'
-                    ? 'Dividend: the combo is being closed before the ex-date'
-                    : 'Another leg of the plan did not fill',
+          : cancel.reason === 'not_sent'
+            ? NOT_SENT_REASON
+            : cancel.reason === 'session_end'
+              ? 'Session end: the position was flattened'
+              : cancel.reason === 'strategy_trailing_stop'
+                ? 'Trailing stop: the strategy closed its positions'
+                : cancel.reason === 'closed_before_expiry'
+                  ? 'Expiry day: the option is being closed'
+                  : cancel.reason === 'assigned'
+                    ? 'Assigned: the combo is being closed'
+                    : cancel.reason === 'dividend_risk'
+                      ? 'Dividend: the combo is being closed before the ex-date'
+                      : 'Another leg of the plan did not fill',
       );
       if (target) {
         try {

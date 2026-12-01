@@ -3,6 +3,7 @@ import {
   effectivePrice,
   listMembers,
   activeFromFor,
+  legTimeoutStart,
   CAPACITY_RISK_CODES,
   newRuntimeTriggerState,
   machineCarrier,
@@ -314,6 +315,10 @@ export interface WorkingOrder {
   symbol: string;
   /** Quantity filled so far. */
   filledQuantity: string;
+  /** When the app sent it to the broker (N475), or null while it hasn't. */
+  submittedAt?: Date | null | undefined;
+  /** The broker's own acceptance time, once the app has heard it (N475). */
+  acknowledgedAt?: Date | null | undefined;
 }
 
 export const WORKING_STATES = ['ready', 'submitted', 'acknowledged', 'partially_filled'] as const;
@@ -749,6 +754,8 @@ export async function loadRuntimeWork(
       filledQuantity: brokerOrders.filledQuantity,
       filledAt: brokerOrders.filledAt,
       cancelRequestedAt: brokerOrders.cancelRequestedAt,
+      submittedAt: brokerOrders.submittedAt,
+      acknowledgedAt: brokerOrders.acknowledgedAt,
     })
     .from(orderIntents)
     .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
@@ -897,6 +904,12 @@ export async function loadRuntimeWork(
             filled: new Decimal(o.filledQuantity),
             placedAt,
             activeFrom: activeFromFor(placedAt, policy) ?? placedAt,
+            // N475: the leg timeout runs from the broker's acceptance (or the send), never the bell.
+            timeoutFrom:
+              o.brokerOrderId === null && o.submittedAt === null
+                ? null
+                : (legTimeoutStart(o) ?? null),
+            orderType: o.intent.orderType,
             firstFillAt: firstFill.get(o.intent.id),
             filledAt: o.filledAt?.getTime(),
             cancelRequested: o.cancelRequestedAt !== null,
@@ -924,6 +937,8 @@ export async function loadRuntimeWork(
       cancelRequested: o.cancelRequestedAt !== null,
       symbol: instrumentMap.get(o.intent.instrumentId)?.symbol ?? '?',
       filledQuantity: o.filledQuantity,
+      submittedAt: o.submittedAt,
+      acknowledgedAt: o.acknowledgedAt,
     }));
 
   return {

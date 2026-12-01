@@ -292,8 +292,29 @@ export const COLLAR_SOURCE_TEXT: Record<CollarSample['source'], string> = {
 };
 
 /** What to do with a held order at the open (N325). */
+/**
+ * N476: why a held order is still waiting for its release: no price yet, a
+ * price from before this session (pre-market, an earlier day), or a price
+ * stamped after the pass's time (it would read as from the future).
+ */
+export type CollarWaitReason = 'no_price' | 'price_before_session' | 'price_after_pass_time';
+
+/** Why the price at `at` is not a sampled-in-session price at `now`, or undefined when it is. */
+export function collarWaitReason(
+  sample: { at: string } | undefined,
+  now: number,
+): CollarWaitReason | undefined {
+  if (!sample) return 'no_price';
+  if (sampledInSessionAt(sample.at, now)) return undefined;
+  const t = Date.parse(sample.at);
+  const session = regularSession(nyDate(new Date(now)));
+  if (Number.isFinite(t) && session && t > now && t < Date.parse(session.close))
+    return 'price_after_pass_time';
+  return 'price_before_session';
+}
+
 export type CollarRelease =
-  | { kind: 'wait' }
+  | { kind: 'wait'; reason?: CollarWaitReason; on?: 'snapshot' | 'send_attempt' }
   | { kind: 'send'; anchor: CollarSample; price: CollarSample; movePct: Decimal }
   | {
       kind: 'block';
@@ -349,8 +370,10 @@ export function collarAtRelease(input: {
   collarPct: string;
 }): CollarRelease {
   const { snapshot, sendQuote, now, collarPct } = input;
-  if (!snapshot || !sampledInSessionAt(snapshot.at, now)) return { kind: 'wait' };
-  if (!sendQuote || !sampledInSessionAt(sendQuote.at, now)) return { kind: 'wait' };
+  const early = collarWaitReason(snapshot, now);
+  if (early || !snapshot) return { kind: 'wait', reason: early ?? 'no_price', on: 'snapshot' };
+  const late = collarWaitReason(sendQuote, now);
+  if (late || !sendQuote) return { kind: 'wait', reason: late ?? 'no_price', on: 'send_attempt' };
   const anchor: CollarSample = {
     price: snapshot.last,
     at: snapshot.at,
