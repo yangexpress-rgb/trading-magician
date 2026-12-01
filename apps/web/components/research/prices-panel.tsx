@@ -11,7 +11,7 @@ import { Alert, Badge, Button } from '@tm/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Signed } from '@/components/signed';
 import { apiClient } from '@/lib/api-client';
-import { PRICE_GROUPS, PRICE_HEADLINE, showFigure, type ShownFigure } from '@/lib/prices-layout';
+import { PRICE_BLOCKS, showFigure, type ShownFigure } from '@/lib/prices-layout';
 import { ResearchSection } from './research-section';
 
 const POLL_MS = 1000;
@@ -21,8 +21,7 @@ const GIVE_UP_MS = 90_000;
  * Price charts › Prices (N464): every Stock screener column for each stock or
  * ETF on the chart (the charted one and any compared), worked out by the same
  * screen the screener runs, asked for just these symbols. Each asset is shown
- * compactly, like Performance's headline figures: a strip of four, then short
- * lists with related figures on one line (prices-layout.ts). It loads when the
+ * as blocks of figure tiles grouped by meaning (prices-layout.ts). It loads when the
  * section is opened, and again when the symbols change or on Refresh.
  */
 export function PricesPanel({ instruments }: { instruments: readonly InstrumentOptionDto[] }) {
@@ -149,7 +148,49 @@ function FigureValue({ figure }: { figure: ShownFigure }) {
   );
 }
 
-/** One asset's figures: the headline strip, then the groups that have any figure. */
+/** Tile columns per block, written out so Tailwind keeps the classes. */
+const TILE_COLUMNS: Record<string, string> = {
+  Today: 'grid-cols-2 sm:grid-cols-4',
+  'Price changes': 'grid-cols-2 sm:grid-cols-5',
+  'Highs and lows': 'grid-cols-2 sm:grid-cols-4',
+  Company: 'grid-cols-2 sm:grid-cols-4',
+  Options: 'grid-cols-2 sm:grid-cols-3',
+};
+
+interface ShownBlock {
+  title: string;
+  figures: ShownFigure[];
+}
+
+/** A block of figure tiles, like Performance's headline strip. */
+function Block({ symbol, block }: { symbol: string; block: ShownBlock }) {
+  return (
+    <section aria-label={`${symbol} ${block.title}`} className="space-y-1">
+      <h4 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
+        {block.title}
+      </h4>
+      <dl
+        className={`grid gap-px overflow-hidden rounded-md border border-line bg-line ${TILE_COLUMNS[block.title] ?? 'grid-cols-2 sm:grid-cols-4'}`}
+      >
+        {block.figures.map((f) => (
+          <div key={f.label} className="bg-surface px-3 py-2" title={f.hint}>
+            <dt className="text-xs text-ink-muted">{f.label}</dt>
+            <dd className="text-lg text-content-strong">
+              <FigureValue figure={f} />
+            </dd>
+            {f.detail && <dd className="text-xs text-ink-muted">{f.detail}</dd>}
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * One asset's figures: today's trading on the left, price changes and the
+ * highs and lows on the right, company and options below; a block with no
+ * figures (no options recording, an ETF's company figures) is left out.
+ */
 function AssetFigures({
   instrument,
   row,
@@ -157,13 +198,15 @@ function AssetFigures({
   instrument: InstrumentOptionDto;
   row: ScreenRow | undefined;
 }) {
-  const headline = PRICE_HEADLINE.map((f) => showFigure(f, row));
-  const groups = PRICE_GROUPS.map((g) => ({
-    title: g.title,
-    figures: g.figures.map((f) => showFigure(f, row)),
+  const blocks = PRICE_BLOCKS.map((b) => ({
+    title: b.title,
+    place: b.place,
+    figures: b.figures.map((f) => showFigure(f, row)),
   }));
-  const shown = groups.filter((g) => g.figures.some((f) => f.known));
-  const empty = groups.filter((g) => !g.figures.some((f) => f.known)).map((g) => g.title);
+  const known = (b: ShownBlock) => b.figures.some((f) => f.known);
+  const at = (place: string) => blocks.filter((b) => b.place === place && known(b));
+  const empty = blocks.filter((b) => !known(b)).map((b) => b.title);
+  const below = at('below');
   return (
     <section aria-label={`${instrument.symbol} prices`} className="space-y-3 tabular-nums">
       <h3 className="text-sm font-semibold">
@@ -174,43 +217,23 @@ function AssetFigures({
         <p className="text-sm text-ink-muted">No figures for {instrument.symbol} from the feed.</p>
       ) : (
         <>
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
-            {headline.map((f) => (
-              <div key={f.label} className="bg-surface px-3 py-2" title={f.hint}>
-                <dt className="text-xs text-ink-muted">{f.label}</dt>
-                <dd className="text-lg text-content-strong">
-                  <FigureValue figure={f} />
-                </dd>
-                {f.detail && <dd className="text-xs text-ink-muted">{f.detail}</dd>}
-              </div>
+          <div className="grid gap-4 xl:grid-cols-2">
+            {at('left').map((b) => (
+              <Block key={b.title} symbol={instrument.symbol} block={b} />
             ))}
-          </dl>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-x-6 gap-y-3">
-            {shown.map((g) => (
-              <section key={g.title} aria-label={`${instrument.symbol} ${g.title}`}>
-                <h4 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                  {g.title}
-                </h4>
-                <dl className="text-sm">
-                  {g.figures.map((f) => (
-                    <div
-                      key={f.label}
-                      title={f.hint}
-                      className="flex items-baseline justify-between gap-3 border-b border-line py-1 last:border-b-0"
-                    >
-                      <dt className="whitespace-nowrap text-ink">{f.label}</dt>
-                      <dd className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-right">
-                        <span className="whitespace-nowrap text-content-strong">
-                          <FigureValue figure={f} />
-                        </span>
-                        {f.detail && <span className="text-xs text-ink-muted">{f.detail}</span>}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ))}
+            <div className="space-y-4">
+              {at('right').map((b) => (
+                <Block key={b.title} symbol={instrument.symbol} block={b} />
+              ))}
+            </div>
           </div>
+          {below.length > 0 && (
+            <div className={`grid gap-4 ${below.length > 1 ? 'xl:grid-cols-2' : ''}`}>
+              {below.map((b) => (
+                <Block key={b.title} symbol={instrument.symbol} block={b} />
+              ))}
+            </div>
+          )}
           {empty.length > 0 && (
             <p className="text-xs text-ink-muted">No {empty.join(' or ').toLowerCase()} figures.</p>
           )}

@@ -106,12 +106,17 @@ test('shows the screener’s figures for the charted stock in Prices (N464)', as
     'false',
   );
   await openSection(page, 'Prices');
-  // Compact, like Performance's figures: a headline strip, then short lists.
+  // Blocks of figure tiles, grouped by meaning.
   const asset = prices.getByRole('region', { name: 'DEMO-IDX prices' });
-  await expect(asset.getByText('Today’s change')).toBeVisible({ timeout: 30_000 });
-  await expect(asset.getByText('50-day change')).toBeVisible();
-  await expect(asset.getByText('200-day change')).toBeVisible();
-  await expect(asset.getByRole('region', { name: 'DEMO-IDX Today' })).toContainText('Open');
+  const today = asset.getByRole('region', { name: 'DEMO-IDX Today' });
+  await expect(today.getByText('Today’s change')).toBeVisible({ timeout: 30_000 });
+  await expect(today).toContainText('Open');
+  const changes = asset.getByRole('region', { name: 'DEMO-IDX Price changes' });
+  await expect(changes.getByText('50-day')).toBeVisible();
+  await expect(changes.getByText('200-day')).toBeVisible();
+  await expect(asset.getByRole('region', { name: 'DEMO-IDX Highs and lows' })).toContainText(
+    '52-week high',
+  );
   await expect(prices.getByText('Figures from Demo')).toBeVisible();
 });
 

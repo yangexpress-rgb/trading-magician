@@ -2,10 +2,11 @@ import type { ScreenNumberColumn, ScreenRow } from '@tm/domain';
 import { COLUMN_BY_KEY, formatCell, isSigned } from './screener';
 
 /**
- * Price charts › Prices in the compact layout of Performance's headline
- * figures (N464 amended, Yong 2026-12-01): a strip of four headline figures,
- * then short label/value lists, with related figures on one line (a value
- * and its grey detail) instead of one line per screener column. Every
+ * Price charts › Prices (N464 amended, Yong 2026-12-01): blocks of figure
+ * tiles, in the style of Performance's headline strip, grouped by meaning so
+ * the section fills its width: today's trading on the left, price changes
+ * and the highs and lows beside it, company and options figures below. A
+ * tile shows a value (or two joined by " / ") and grey detail. Every
  * screener column appears exactly once.
  */
 
@@ -13,7 +14,7 @@ type Key = ScreenNumberColumn;
 
 interface Detail {
   key: Key;
-  /** Wraps the formatted value, e.g. "Opening gap +0.4%". */
+  /** Wraps the formatted value, e.g. "Yesterday’s close $86.17". */
   text: (formatted: string) => string;
 }
 
@@ -24,44 +25,39 @@ export interface PriceFigureSpec {
   details?: Detail[];
 }
 
-export interface PriceGroupSpec {
+export interface PriceBlockSpec {
   title: string;
+  /** Left (today's trading), right (changes, highs and lows) or the row below. */
+  place: 'left' | 'right' | 'below';
   figures: PriceFigureSpec[];
 }
 
-export const PRICE_HEADLINE: PriceFigureSpec[] = [
-  {
-    label: 'Last price',
-    values: ['last'],
-    details: [{ key: 'prevClose', text: (s) => `Yesterday’s close ${s}` }],
-  },
-  {
-    label: 'Today’s change',
-    values: ['change', 'changePct'],
-    details: [{ key: 'gapPct', text: (s) => `Opening gap ${s}` }],
-  },
-  {
-    label: '50-day change',
-    values: ['change50dPct'],
-    details: [{ key: 'change5dPct', text: (s) => `5-day ${s}` }],
-  },
-  {
-    label: '200-day change',
-    values: ['change200dPct'],
-    details: [{ key: 'change1mPct', text: (s) => `1-month ${s}` }],
-  },
-];
-
-export const PRICE_GROUPS: PriceGroupSpec[] = [
+export const PRICE_BLOCKS: PriceBlockSpec[] = [
   {
     title: 'Today',
+    place: 'left',
     figures: [
-      { label: 'Open', values: ['open'] },
       {
-        label: 'High / low',
-        values: ['high', 'low'],
-        details: [{ key: 'rangePct', text: (s) => `range ${s}` }],
+        label: 'Last price',
+        values: ['last'],
+        details: [{ key: 'prevClose', text: (s) => `Yesterday’s close ${s}` }],
       },
+      {
+        label: 'Today’s change',
+        values: ['changePct'],
+        details: [{ key: 'change', text: (s) => (s.startsWith('−') ? s : `+${s}`) }],
+      },
+      {
+        label: 'Open',
+        values: ['open'],
+        details: [{ key: 'gapPct', text: (s) => `Opening gap ${s}` }],
+      },
+      {
+        label: 'High',
+        values: ['high'],
+        details: [{ key: 'rangePct', text: (s) => `Range ${s}` }],
+      },
+      { label: 'Low', values: ['low'] },
       {
         label: 'Volume',
         values: ['volume'],
@@ -69,24 +65,32 @@ export const PRICE_GROUPS: PriceGroupSpec[] = [
       },
       { label: '$ volume', values: ['dollarVolume'] },
       { label: 'Avg volume (20 days)', values: ['avgVolume20'] },
-      { label: 'Yesterday’s change', values: ['prevChangePct'] },
     ],
   },
   {
-    title: 'Month and year',
+    title: 'Price changes',
+    place: 'right',
+    figures: [
+      { label: 'Yesterday', values: ['prevChangePct'] },
+      { label: '5-day', values: ['change5dPct'] },
+      { label: '1-month', values: ['change1mPct'] },
+      { label: '50-day', values: ['change50dPct'] },
+      { label: '200-day', values: ['change200dPct'] },
+    ],
+  },
+  {
+    title: 'Highs and lows',
+    place: 'right',
     figures: [
       {
-        label: '1-month high / low',
-        values: ['high1m', 'low1m'],
+        label: '1-month high',
+        values: ['high1m'],
+        details: [{ key: 'fromHigh1mPct', text: (s) => `${s} from it` }],
       },
-      { label: 'From 1-month high / low', values: ['fromHigh1mPct', 'fromLow1mPct'] },
       {
-        label: '52-week low',
-        values: ['low52w'],
-        details: [
-          { key: 'fromLow52wPct', text: (s) => `${s} above` },
-          { key: 'lowAge', text: (s) => `${s} ago` },
-        ],
+        label: '1-month low',
+        values: ['low1m'],
+        details: [{ key: 'fromLow1mPct', text: (s) => `${s} above` }],
       },
       {
         label: '52-week high',
@@ -96,15 +100,25 @@ export const PRICE_GROUPS: PriceGroupSpec[] = [
           { key: 'highAge', text: (s) => `${s} ago` },
         ],
       },
+      {
+        label: '52-week low',
+        values: ['low52w'],
+        details: [
+          { key: 'fromLow52wPct', text: (s) => `${s} above` },
+          { key: 'lowAge', text: (s) => `${s} ago` },
+        ],
+      },
     ],
   },
   {
     title: 'Company',
+    place: 'below',
     figures: [
       { label: 'Market cap', values: ['marketCap'] },
       { label: 'P/E', values: ['pe'] },
       { label: 'Dividend yield', values: ['dividendYieldPct'] },
-      { label: 'Price-to-book / EV/EBITDA', values: ['priceToBook', 'evEbitda'] },
+      { label: 'Price-to-book', values: ['priceToBook'] },
+      { label: 'EV/EBITDA', values: ['evEbitda'] },
       {
         label: 'Revenue',
         values: ['revenue'],
@@ -120,6 +134,7 @@ export const PRICE_GROUPS: PriceGroupSpec[] = [
   },
   {
     title: 'Options',
+    place: 'below',
     figures: [
       {
         label: 'IV30',
@@ -129,7 +144,8 @@ export const PRICE_GROUPS: PriceGroupSpec[] = [
       { label: 'Expected move 1 week', values: ['expectedMove1wPct'] },
       { label: 'IV / realised vol', values: ['ivRvRatio'] },
       { label: 'Skew (vol pts)', values: ['skewPts'] },
-      { label: 'Term structure / put/call OI', values: ['termStructure', 'putCallOi'] },
+      { label: 'Term structure', values: ['termStructure'] },
+      { label: 'Put/call OI', values: ['putCallOi'] },
     ],
   },
 ];
@@ -150,7 +166,7 @@ export function showFigure(spec: PriceFigureSpec, row: ScreenRow | undefined): S
   const parts = spec.values.map((k) => ({
     text: format(k),
     value: value(k),
-    signed: isSigned(k) || k === 'fromHigh52wPct' || k === 'fromLow1mPct' || k === 'fromHigh1mPct',
+    signed: isSigned(k),
   }));
   const detail = (spec.details ?? [])
     .filter((d) => value(d.key) !== null)
@@ -174,7 +190,7 @@ export function showFigure(spec: PriceFigureSpec, row: ScreenRow | undefined): S
 
 /** Every screener column the layout shows, values and details alike. */
 export function layoutKeys(): Key[] {
-  return [...PRICE_HEADLINE, ...PRICE_GROUPS.flatMap((g) => g.figures)].flatMap((f) => [
+  return PRICE_BLOCKS.flatMap((b) => b.figures).flatMap((f) => [
     ...f.values,
     ...(f.details ?? []).map((d) => d.key),
   ]);
