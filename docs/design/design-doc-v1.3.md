@@ -1264,9 +1264,9 @@ Survivorship bias in built-in groups (O6); custom feeds give daily bars only and
 | N262 to N265, N271                                 | AI agents and MCP                                                          | §15.4, §19.3, §20.2                            |
 | N272, N274, N275                                   | Ask AI panel                                                               | §5.5, §15.4                                    |
 | N273                                               | Builder defaults                                                           | §8.13                                          |
-| N280, N281                                         | Cycle counts on Strategies in execution cards                                  | §12.7                                          |
-| N304                                               | Strategies in execution list with column filters                               | §12.7                                          |
-| N305                                               | Strategies in execution figures list what they count                           | §12.7                                          |
+| N280, N281                                         | Cycle counts on Strategies in execution cards                              | §12.7                                          |
+| N304                                               | Strategies in execution list with column filters                           | §12.7                                          |
+| N305                                               | Strategies in execution figures list what they count                       | §12.7                                          |
 | N306                                               | Safety closes state their reason; trailing stop on the strategy's bars     | §8.11, §12.7                                   |
 | N307                                               | Orders that cross zero on a shared Alpaca account go in two parts          | §9.3                                           |
 | N308 to N310                                       | Runs on accounts, account switcher and labels, cross-account safety        | §12.1, §12.5, §12.7, §13                       |
