@@ -41,8 +41,8 @@ import { StrategyNameHeading } from '@/components/strategy/strategy-name';
 import { StrategyTheoryLine } from '@/components/strategy/strategy-theory';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { RunStateBadge } from '@/components/strategy/run-state';
+import { DocumentTitle } from '@/components/document-title';
 import { isAdmin } from '@/lib/server/admin';
-import { strategyPageTitle } from '@/lib/server/strategy-title';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
@@ -51,17 +51,12 @@ import { PositionsSection, type PositionsRun } from '@/components/strategy/posit
 import { ProcessSection } from '@/components/strategy/process-section';
 import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
+import { strategyTitle } from '@/lib/strategy-title';
 import { StrategyEditor } from './strategy-editor';
 
-// The tab reads "S00069-AD Name", not just "Strategy" (N444).
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}): Promise<Metadata> {
-  const { id } = await params;
-  return { title: await strategyPageTitle(id) };
-}
+// A fixed title arrives with the first paint, so the page is never without
+// one; DocumentTitle then puts the S number and name on the tab (N444, N461).
+export const metadata: Metadata = { title: 'Strategy' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -197,6 +192,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
 
   return (
     <RowVersionProvider initial={strategy.rowVersion}>
+      <DocumentTitle title={strategyTitle(strategy)} />
       <p className="mb-2 text-sm">
         <Link href="/strategy-lab">← All strategies</Link>
       </p>
