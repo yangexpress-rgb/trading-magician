@@ -154,7 +154,6 @@ const TILE_COLUMNS: Record<string, string> = {
   'Price changes': 'grid-cols-2 sm:grid-cols-5',
   'Highs and lows': 'grid-cols-2 sm:grid-cols-4',
   Company: 'grid-cols-2 sm:grid-cols-4',
-  Options: 'grid-cols-2 sm:grid-cols-3',
 };
 
 interface ShownBlock {
@@ -188,8 +187,8 @@ function Block({ symbol, block }: { symbol: string; block: ShownBlock }) {
 
 /**
  * One asset's figures: today's trading on the left, price changes and the
- * highs and lows on the right, company and options below; a block with no
- * figures (no options recording, an ETF's company figures) is left out.
+ * highs and lows on the right, company figures below; a block with no
+ * figures (an ETF's company figures) is left out.
  */
 function AssetFigures({
   instrument,

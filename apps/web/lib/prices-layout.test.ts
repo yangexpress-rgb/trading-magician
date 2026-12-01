@@ -3,9 +3,13 @@ import { NUMBER_COLUMNS } from './screener';
 import { layoutKeys, PRICE_BLOCKS, showFigure } from './prices-layout';
 
 describe('Price charts › Prices layout (N464)', () => {
-  it('shows every screener column exactly once', () => {
+  it('shows every screener column but the options ones exactly once', () => {
     const keys = layoutKeys();
-    expect([...keys].sort()).toEqual(NUMBER_COLUMNS.map((c) => c.key).sort());
+    expect([...keys].sort()).toEqual(
+      NUMBER_COLUMNS.filter((c) => !c.options)
+        .map((c) => c.key)
+        .sort(),
+    );
     expect(new Set(keys).size).toBe(keys.length);
   });
 
