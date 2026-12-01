@@ -1159,7 +1159,7 @@ export async function getExecutionStatus(
 }
 
 /**
- * What a figure on Strategies on paper counts (N305): the run's working orders, or its cycles
+ * What a figure on Strategies in execution counts (N305): the run's working orders, or its cycles
  * by outcome. `completed` also stands behind Realized P/L and Win rate.
  */
 export const RUN_DETAIL_KINDS = [
@@ -1217,7 +1217,7 @@ export interface RunDetail {
 
 /**
  * The cycles and orders behind one figure of a run (N305): double-clicking a number on
- * Strategies on paper lists what it counts.
+ * Strategies in execution lists what it counts.
  */
 export async function getRunDetail(
   tx: Transaction,

@@ -264,7 +264,7 @@ export interface RuntimeSummaryDto {
   lastEntryAt: string | null;
 }
 
-/** What a figure on Strategies on paper counts, for its detail list (N305). */
+/** What a figure on Strategies in execution counts, for its detail list (N305). */
 export const RUN_DETAIL_KINDS = [
   'working',
   'completed',
@@ -340,7 +340,7 @@ export const resolveIncidentRequest = z
 export type ResolveIncidentRequest = z.input<typeof resolveIncidentRequest>;
 
 export interface ExecutionStatusDto {
-  /** The NYSE session "today" means on Strategies on paper (N326), as a New York date. */
+  /** The NYSE session "today" means on Strategies in execution (N326), as a New York date. */
   todaySession: string;
   halted: { at: string; reason: string | null } | null;
   runtimes: RuntimeSummaryDto[];
