@@ -50,10 +50,7 @@ export default async function EditLibraryEntryPage({ params }: { params: Promise
         <Link href="/library">Theory Library</Link> ›{' '}
         <Link href={`/library/${entry.registrationNumber}`}>{entry.registrationNumber}</Link>
       </nav>
-      <PageHeader
-        title={`Edit ${entry.registrationNumber}`}
-        description="Every field can change except the registration number and the convention version that issued it. Each edit needs a change note."
-      />
+      <PageHeader title={`Edit ${entry.registrationNumber}`} />
       <div className="max-w-4xl">
         <LibraryEntryForm
           mode="edit"

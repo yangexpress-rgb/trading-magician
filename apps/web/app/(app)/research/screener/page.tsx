@@ -1,6 +1,5 @@
 import { demoDataEnabled, loadRouting, sharedFeedsInUse, withTenant } from '@tm/db';
 import { providerCoversVenue } from '@tm/domain';
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { ResearchNav } from '@/components/research/research-nav';
 import { StockScreener } from '@/components/research/stock-screener';
@@ -31,10 +30,6 @@ export default async function ScreenerPage({
   }
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Screen every stock and ETF your data feed covers by price, change, volume and company figures."
-      />
       <ResearchNav />
       <StockScreener
         canScreenMarket={canScreenMarket}

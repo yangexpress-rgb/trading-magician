@@ -20,10 +20,7 @@ export default async function RegisterLibraryEntryPage() {
       <nav aria-label="Breadcrumb" className="mb-3 text-sm">
         <Link href="/library">Theory Library</Link>
       </nav>
-      <PageHeader
-        title="Register a theory"
-        description="Every entry answers the same questions: what it is, what it trades, when it enters and exits, how often and for how long, who used it before and what the evidence shows."
-      />
+      <PageHeader title="Register a theory" />
       <div className="max-w-4xl">
         <LibraryEntryForm
           mode="register"

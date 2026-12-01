@@ -1,6 +1,6 @@
 import { factorCoverageReport, listPatternScans } from '@tm/db';
 import { AVAILABLE_STOCK_GROUPS, groupMembersAsOf } from '@tm/domain';
-import { Card, PageHeader } from '@tm/ui';
+import { Card } from '@tm/ui';
 import type { Metadata } from 'next';
 import { CoverageReport } from '@/components/patterns/coverage-report';
 import { NewScanForm } from '@/components/patterns/new-scan-form';
@@ -30,7 +30,6 @@ export default async function PatternsPage() {
   if (!found)
     return (
       <>
-        <PageHeader title="Quantitative Research" />
         <ResearchNav />
         <ResearchUnavailable />
       </>
@@ -39,10 +38,6 @@ export default async function PatternsPage() {
   const storage = await researchStorage(tenant);
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Search point-in-time factors for combinations that were followed, unusually often, by a price move."
-      />
       <ResearchNav />
       <CompanionPaused status={storage} />
       <div className="space-y-6">

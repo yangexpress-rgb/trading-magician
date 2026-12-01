@@ -5,7 +5,7 @@ import {
   type FactorCategory,
   SP500_PERIODS_THROUGH,
 } from '@tm/domain';
-import { Alert, Card, DataValue, PageHeader } from '@tm/ui';
+import { Alert, Card, DataValue } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -50,7 +50,6 @@ export default async function PatternScanPage({ params }: { params: Promise<{ id
   if (!found)
     return (
       <>
-        <PageHeader title="Quantitative Research" />
         <ResearchNav />
         <ResearchUnavailable />
       </>
@@ -62,8 +61,8 @@ export default async function PatternScanPage({ params }: { params: Promise<{ id
   const candidates = rows.filter((r) => r.status !== 'verified');
   return (
     <>
-      <PageHeader title="Quantitative Research" description={scan.summary} />
       <ResearchNav />
+      <p className="mb-4 text-sm text-ink-muted">{scan.summary}</p>
       <div className="space-y-6">
         <p className="text-sm">
           <Link href="/research/patterns" className="text-accent hover:underline">

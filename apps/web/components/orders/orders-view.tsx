@@ -19,7 +19,9 @@ import {
   EmptyState,
   ModeBadge,
   OrdersIcon,
-  PageHeader,
+  PageTabs,
+  pageTabActiveClass,
+  pageTabClass,
   Table,
   Td,
   TextField,
@@ -1150,9 +1152,12 @@ export function ExecutionView({
       : '—';
   return (
     <>
-      <PageHeader
+      {/* The three sections as tabs (brief v0.3 §3.1), standing in for the page heading
+          (N484); the mode, feed and kill switch sit at the row's end. */}
+      <PageTabs
         title="Execution"
-        description="Your strategies at work — their orders and positions."
+        label="Execution"
+        className="!mb-4"
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <ModeBadge mode="paper" />
@@ -1162,44 +1167,37 @@ export function ExecutionView({
             <KillSwitchButton status={data.status} onChanged={data.refresh} />
           </div>
         }
-      />
-      {/* The three sections as tabs, like Quantitative Research's tools (brief v0.3 §3.1). */}
-      <nav aria-label="Execution" className="mb-4 overflow-x-auto border-b border-line">
-        <ul className="flex gap-1">
-          {EXECUTION_TABS.map((t) => {
-            const active = tab === t.id;
-            const n = tabCounts[t.id];
-            return (
-              <li key={t.id}>
-                <Link
-                  href={executionPath(
-                    t.id,
-                    searchFor({ ...bar, filters: { ...filters, page: undefined } }),
-                  )}
-                  aria-current={active ? 'page' : undefined}
-                  className={cx(
-                    'flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:text-ink',
-                    active && '!border-accent font-semibold !text-ink',
-                  )}
-                >
-                  {t.label}
-                  {n !== undefined && (
-                    <span
-                      className={cx(
-                        'rounded-full px-1.5 text-xs tabular-nums',
-                        n > 0 ? 'bg-accent/15 text-ink' : 'bg-surface-2 text-ink-muted',
-                      )}
-                    >
-                      {n}
-                      <span className="sr-only"> {tabHints[t.id]}</span>
-                    </span>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
+      >
+        {EXECUTION_TABS.map((t) => {
+          const active = tab === t.id;
+          const n = tabCounts[t.id];
+          return (
+            <li key={t.id}>
+              <Link
+                href={executionPath(
+                  t.id,
+                  searchFor({ ...bar, filters: { ...filters, page: undefined } }),
+                )}
+                aria-current={active ? 'page' : undefined}
+                className={cx(pageTabClass, active && pageTabActiveClass)}
+              >
+                {t.label}
+                {n !== undefined && (
+                  <span
+                    className={cx(
+                      'rounded-full px-1.5 text-xs tabular-nums',
+                      n > 0 ? 'bg-accent/15 text-ink' : 'bg-surface-2 text-ink-muted',
+                    )}
+                  >
+                    {n}
+                    <span className="sr-only"> {tabHints[t.id]}</span>
+                  </span>
+                )}
+              </Link>
+            </li>
+          );
+        })}
+      </PageTabs>
       <ExecutionFilterBar
         tab={tab}
         state={bar}

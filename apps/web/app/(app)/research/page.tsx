@@ -13,7 +13,6 @@ import {
   type ChartInterval,
   type ChartRange,
 } from '@tm/domain';
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { ResearchNav } from '@/components/research/research-nav';
@@ -81,10 +80,6 @@ export default async function ResearchPage({
 
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Pick a stock or ETF and study its price history, options and company financials."
-      />
       <ResearchNav />
       <ResearchWorkspace
         instruments={instruments}
