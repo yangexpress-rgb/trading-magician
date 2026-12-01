@@ -29,6 +29,9 @@ const PERIOD_OPTIONS = [
 
 const badBound = (t: string) => parseBound(t) === null;
 
+/** What keeps its own click inside a row: the drill-in ignores double-clicks on these. */
+const INTERACTIVE = 'a, button, input, select, textarea, [role="button"]';
+
 /**
  * Strategies in execution as a list (N304, renamed N415): one row per run with its key figures.
  * Every column header sorts the rows (N303) and has a funnel that filters them.
@@ -37,7 +40,8 @@ export function RuntimeList({
   runtimes,
   highlight,
   when,
-  onShow,
+  onOrders,
+  onPositions,
   onDetail,
   filters,
   onFilters,
@@ -46,8 +50,11 @@ export function RuntimeList({
   runtimes: RuntimeSummaryDto[];
   highlight: string | undefined;
   when: (iso: string) => string;
-  onShow: (runtimeId: string) => void;
-  /** A figure was double-clicked: list the orders it counts (N305). */
+  /** The row was double-clicked (or Enter on it), or its Orders button: this run's orders. */
+  onOrders: (runtime: RuntimeSummaryDto) => void;
+  /** Its Positions button: this strategy's positions. */
+  onPositions: (runtime: RuntimeSummaryDto) => void;
+  /** A figure was clicked: list the orders it counts (N305, single click since brief v0.3). */
   onDetail: (request: RunDetailRequest) => void;
   filters: RuntimeListFilters;
   onFilters: (f: RuntimeListFilters) => void;
@@ -130,32 +137,8 @@ export function RuntimeList({
             {/* The type of the version it trades (N413), in a column of its own (N415). */}
             <Th>Type</Th>
             <Th>Account</Th>
-            <Th
-              filter={
-                <HeaderFilter
-                  filter={{
-                    kind: 'choice',
-                    key: 'status',
-                    label: 'Status',
-                    value: filters.status,
-                    options: [
-                      { value: '', label: 'Any status' },
-                      { value: 'running', label: 'Running' },
-                      {
-                        value: 'awaiting_confirmation',
-                        label: RUNTIME_STATUS.awaiting_confirmation.label,
-                      },
-                      { value: 'paused', label: 'Paused' },
-                      { value: 'stopped', label: 'Stopped' },
-                    ],
-                  }}
-                  onChoice={(v) => patch({ status: v as RuntimeListFilters['status'] })}
-                  onClear={() => patch({ status: '' })}
-                />
-              }
-            >
-              Status
-            </Th>
+            {/* Status is filtered in the Execution filter bar (brief v0.3 §3.2). */}
+            <Th>Status</Th>
             <Th
               filter={
                 <HeaderFilter
@@ -246,7 +229,22 @@ export function RuntimeList({
               onDetail({ runtime: r, kind, column });
             const href = r.strategyId ? `/strategy-lab/${r.strategyId}` : undefined;
             return (
-              <tr key={r.id} className={cx(isNew && 'bg-info-soft')}>
+              <tr
+                key={r.id}
+                tabIndex={0}
+                title="Double-click to see this run's orders"
+                className={cx('group cursor-pointer', isNew && 'bg-info-soft')}
+                // Double-click on the row itself drills in (brief §3.3); a figure, button or
+                // link inside keeps its own action.
+                onDoubleClick={(e) => {
+                  if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+                  window.getSelection()?.removeAllRanges();
+                  onOrders(r);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.target === e.currentTarget) onOrders(r);
+                }}
+              >
                 <Td className="font-mono text-xs whitespace-nowrap">{r.strategyNumber ?? '—'}</Td>
                 <Td className="min-w-[10rem]">
                   {href ? (
@@ -303,7 +301,6 @@ export function RuntimeList({
                   <Figure
                     label={`${r.completedToday} completed today`}
                     onOpen={detail('completed_today', 'Completed today')}
-                    click
                   >
                     {r.completedToday}
                   </Figure>
@@ -313,7 +310,6 @@ export function RuntimeList({
                   n={r.rejectedToday}
                   tone="text-danger"
                   open={detail('rejected_today', 'Rejected today')}
-                  click
                 />
                 <TodayReturn today={r.today} open={detail('today', "Today's return")} />
                 <Count
@@ -354,14 +350,25 @@ export function RuntimeList({
                   )}
                 </Td>
                 <Td className="whitespace-nowrap">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Show the orders of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
-                    onClick={() => onShow(r.id)}
-                  >
-                    Orders
-                  </Button>
+                  {/* Shown on hover with a mouse, always on touch screens (brief §3.3). */}
+                  <span className="flex gap-1 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Show the orders of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
+                      onClick={() => onOrders(r)}
+                    >
+                      Orders
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Show the positions of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
+                      onClick={() => onPositions(r)}
+                    >
+                      Positions
+                    </Button>
+                  </span>
                 </Td>
               </tr>
             );
@@ -400,24 +407,14 @@ function When({ iso, text }: { iso: string; text: string }) {
 }
 
 /** A cycle count in its outcome's colour; a zero stays grey (N281). */
-function Count({
-  n,
-  tone,
-  open,
-  click = false,
-}: {
-  n: number;
-  tone: string;
-  open: () => void;
-  click?: boolean;
-}) {
+function Count({ n, tone, open }: { n: number; tone: string; open: () => void }) {
   return (
     <Td
       numeric
       sortValue={n}
       className={cx('font-semibold tabular-nums', n > 0 ? tone : 'text-ink-muted')}
     >
-      <Figure label={String(n)} onOpen={open} click={click}>
+      <Figure label={String(n)} onOpen={open}>
         {n}
       </Figure>
     </Td>
@@ -425,38 +422,35 @@ function Count({
 }
 
 /**
- * A figure that lists what it counts when double-clicked (N305), or with Enter
- * when it has focus.
+ * A figure that lists what it counts on a single click (brief v0.3 §3.3, all figures
+ * alike), or with Enter when it has focus. A double-click stays with the figure: it
+ * never also drills into the row.
  */
 function Figure({
   children,
   label,
   onOpen,
-  click = false,
 }: {
   children: ReactNode;
   label: string;
   onOpen: () => void;
-  /** Opens on a single click too, for figures meant to be looked into (N326). */
-  click?: boolean;
 }) {
   return (
     <span
       role="button"
       tabIndex={0}
       aria-label={`${label}: list the orders`}
-      title={
-        click ? 'Click to list these cycles and their orders' : 'Double-click to list these orders'
-      }
-      onClick={click ? onOpen : undefined}
+      title="Click to list these cycles and their orders"
+      onClick={onOpen}
       onDoubleClick={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         window.getSelection()?.removeAllRanges();
-        if (!click) onOpen();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
+          e.stopPropagation();
           onOpen();
         }
       }}
@@ -477,7 +471,7 @@ function sessionLabel(date: string): string {
 
 /**
  * Today's return (N327): realized plus unrealized over today's session, in
- * dollars over its %; hovering shows the two parts. Double-click lists the
+ * dollars over its %; hovering shows the two parts. A click lists the
  * cycles behind it.
  */
 function TodayReturn({ today, open }: { today: RuntimeSummaryDto['today']; open: () => void }) {

@@ -25,11 +25,15 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const openedAt = useRef(0);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      openedAt.current = performance.now();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
@@ -39,6 +43,14 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onClose={onClose}
+      // A double-click that opened the dialog must not also press whatever now lies
+      // under its second click (a Close button, a row): that click is swallowed.
+      onClickCapture={(e) => {
+        if (e.detail > 1 && performance.now() - openedAt.current < 800) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
