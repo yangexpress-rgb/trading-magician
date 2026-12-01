@@ -289,7 +289,7 @@ export function StockScreener({
       min: raw[c.key]?.min ?? '',
       max: raw[c.key]?.max ?? '',
       invalid: (text) => parseAmount(text) === undefined,
-      hint: `${c.hint}. Amounts can be written like 2, -1.5, 250k or 1.5M${c.format === 'pct' ? '; in percent' : ''}.`,
+      hint: `${c.hint}. Amounts can be written like 2, -1.5, 250k or 1.5M${c.format === 'pct' || c.format === 'level' ? '; in percent' : ''}.`,
     })),
   ];
 
