@@ -38,7 +38,18 @@ export interface YearRange {
   /** The latest 251 sessions' low and high: with the next session's bar, the next 52 weeks. */
   tailLow: RangeExtreme;
   tailHigh: RangeExtreme;
+  /**
+   * Closes 49, 50, 199 and 200 sessions before the as-of one (N463), for the
+   * 50-day and 200-day change: 50 and 200 as of the stored session, 49 and 199
+   * once today's session rolls the figures forward. Null on rows stored before
+   * N463 until the worker's next pass.
+   */
+  closesBack: Record<ChangeBack, number> | null;
 }
+
+/** Sessions back whose closes are kept (N463). */
+export const CHANGE_BACK = [49, 50, 199, 200] as const;
+export type ChangeBack = (typeof CHANGE_BACK)[number];
 
 function extreme(days: readonly RangeDay[], side: 'low' | 'high'): RangeExtreme {
   let at = days.length - 1;
@@ -70,6 +81,9 @@ export function yearRange(days: readonly RangeDay[]): YearRange | undefined {
     high: extreme(window, 'high'),
     tailLow: extreme(tail, 'low'),
     tailHigh: extreme(tail, 'high'),
+    closesBack: Object.fromEntries(
+      CHANGE_BACK.map((n) => [n, (window.at(-1 - n) as RangeDay).close]),
+    ) as Record<ChangeBack, number>,
   };
 }
 
@@ -93,6 +107,9 @@ export interface YearRangeView {
   fromLowPct: number;
   /** Percent from the 52-week high (0 or less). */
   fromHighPct: number;
+  /** The price against the close 50 and 200 trading days before the as-of session (N463). */
+  change50dPct: number | null;
+  change200dPct: number | null;
 }
 
 const pct = (to: number, from: number) => Math.round((to / from - 1) * 10000) / 100;
@@ -121,6 +138,8 @@ export function liveYearRange(stored: YearRange, today?: RangeToday | null): Yea
       price,
       fromLowPct: pct(price, stored.low.price),
       fromHighPct: pct(price, stored.high.price),
+      change50dPct: changeFrom(price, stored.closesBack?.[50]),
+      change200dPct: changeFrom(price, stored.closesBack?.[200]),
     };
   }
   const t = today as RangeToday & { low: number; high: number };
@@ -140,5 +159,11 @@ export function liveYearRange(stored: YearRange, today?: RangeToday | null): Yea
     price,
     fromLowPct: pct(price, low.price),
     fromHighPct: pct(price, high.price),
+    // Today is one session past the stored one, so 50 sessions before today is 49 before it.
+    change50dPct: changeFrom(price, stored.closesBack?.[49]),
+    change200dPct: changeFrom(price, stored.closesBack?.[199]),
   };
 }
+
+const changeFrom = (price: number, close: number | undefined) =>
+  close != null && close > 0 ? pct(price, close) : null;

@@ -33,7 +33,11 @@ export async function priceRangeMembers(db: Db): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-/** The session each instrument's stored figures are as of (absent: none yet). */
+/**
+ * The session each instrument's stored figures are as of (absent: none yet).
+ * A row from before the 50/200-day closes (N463) reads as '' so the worker
+ * works it out again.
+ */
 export async function priceRangeDates(
   db: Db,
   instrumentIds: readonly string[],
@@ -42,10 +46,14 @@ export async function priceRangeDates(
   for (let i = 0; i < instrumentIds.length; i += CHUNK) {
     const ids = instrumentIds.slice(i, i + CHUNK);
     const rows = await db
-      .select({ id: priceRanges52w.instrumentId, asOf: priceRanges52w.asOf })
+      .select({
+        id: priceRanges52w.instrumentId,
+        asOf: priceRanges52w.asOf,
+        close50: priceRanges52w.close50,
+      })
       .from(priceRanges52w)
       .where(inArray(priceRanges52w.instrumentId, ids));
-    for (const r of rows) out.set(r.id, r.asOf);
+    for (const r of rows) out.set(r.id, r.close50 === null ? '' : r.asOf);
   }
   return out;
 }
@@ -73,6 +81,10 @@ export async function savePriceRanges(
       tailHigh: r.tailHigh.price,
       tailHighOn: r.tailHigh.on,
       tailHighDays: r.tailHigh.days,
+      close49: r.closesBack?.[49] ?? null,
+      close50: r.closesBack?.[50] ?? null,
+      close199: r.closesBack?.[199] ?? null,
+      close200: r.closesBack?.[200] ?? null,
     }));
     if (values.length === 0) continue;
     const out = await db
@@ -95,6 +107,10 @@ export async function savePriceRanges(
           tailHigh: sql`excluded.tail_high`,
           tailHighOn: sql`excluded.tail_high_on`,
           tailHighDays: sql`excluded.tail_high_days`,
+          close49: sql`excluded.close_49`,
+          close50: sql`excluded.close_50`,
+          close199: sql`excluded.close_199`,
+          close200: sql`excluded.close_200`,
           updatedAt: sql`now()`,
         },
         // A same-day recompute (e.g. after a split) replaces; an older session never does.
@@ -115,6 +131,10 @@ const toRange = (r: RangeRow): YearRange => ({
   high: { price: r.high, on: r.highOn, days: r.highDays },
   tailLow: { price: r.tailLow, on: r.tailLowOn, days: r.tailLowDays },
   tailHigh: { price: r.tailHigh, on: r.tailHighOn, days: r.tailHighDays },
+  closesBack:
+    r.close49 !== null && r.close50 !== null && r.close199 !== null && r.close200 !== null
+      ? { 49: r.close49, 50: r.close50, 199: r.close199, 200: r.close200 }
+      : null,
 });
 
 /** One instrument's stored figures, if any. */
