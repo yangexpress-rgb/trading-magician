@@ -803,7 +803,7 @@ export async function evaluateAccountAlerts(
 ): Promise<AccountMonitorCard | undefined> {
   const card = await accountCard(tx, input.accountId, input.now);
   if (!card) return undefined;
-  const link = `/performance?account=${card.accountId}`;
+  const link = `/performance/accounts?account=${card.accountId}#account-${card.accountId}`;
   const money0 = (v: string) =>
     `$${new Decimal(v).toDecimalPlaces(0).toNumber().toLocaleString('en-US')}`;
 
@@ -945,6 +945,6 @@ export async function noteBuyingPowerRefusal(
       required: refusal.required ? money(refusal.required) : null,
       available: refusal.available ? money(refusal.available) : null,
     },
-    link: `/performance?account=${o.accountId}`,
+    link: `/performance/accounts?account=${o.accountId}#account-${o.accountId}`,
   });
 }

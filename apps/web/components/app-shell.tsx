@@ -69,7 +69,13 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     also: ['/execution', '/orders'],
     tabHome: ['/execution/*'],
   },
-  { href: '/performance', label: 'Performance', icon: <ChartIcon /> },
+  {
+    href: '/performance',
+    label: 'Performance',
+    icon: <ChartIcon />,
+    // Its two tabs, Results and Accounts (N483), not the methodology page.
+    tabHome: ['/performance', '/performance/accounts'],
+  },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon />, tabHome: ['/settings/*'] },
   // The new-user guide's permanent home (N248).
   { href: '/help', label: 'Help', icon: <HelpIcon /> },
