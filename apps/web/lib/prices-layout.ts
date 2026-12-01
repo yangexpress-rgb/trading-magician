@@ -5,9 +5,10 @@ import { COLUMN_BY_KEY, formatCell, isSigned } from './screener';
  * Price charts › Prices (N464 amended, Yong 2026-12-01): blocks of figure
  * tiles, in the style of Performance's headline strip, grouped by meaning so
  * the section fills its width: today's trading on the left, price changes
- * and the highs and lows beside it, company and options figures below. A
- * tile shows a value (or two joined by " / ") and grey detail. Every
- * screener column appears exactly once.
+ * and the highs and lows beside it, company figures below. A tile shows a
+ * value (or two joined by " / ") and grey detail. Every screener column
+ * appears exactly once, except the options columns: the Options section
+ * right below shows those from the live chain (Yong 2026-12-01).
  */
 
 type Key = ScreenNumberColumn;
@@ -130,22 +131,6 @@ export const PRICE_BLOCKS: PriceBlockSpec[] = [
         details: [{ key: 'netMarginPct', text: (s) => `${s} margin` }],
       },
       { label: 'EPS (diluted)', values: ['eps'] },
-    ],
-  },
-  {
-    title: 'Options',
-    place: 'below',
-    figures: [
-      {
-        label: 'IV30',
-        values: ['iv30Pct'],
-        details: [{ key: 'ivRank', text: (s) => `IV rank ${s.replace('×', '')}` }],
-      },
-      { label: 'Expected move 1 week', values: ['expectedMove1wPct'] },
-      { label: 'IV / realised vol', values: ['ivRvRatio'] },
-      { label: 'Skew (vol pts)', values: ['skewPts'] },
-      { label: 'Term structure', values: ['termStructure'] },
-      { label: 'Put/call OI', values: ['putCallOi'] },
     ],
   },
 ];
