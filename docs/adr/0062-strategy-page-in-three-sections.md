@@ -55,3 +55,13 @@ recommendations (O128 to O131).
 - Browser tests that found Start and Stop inside the Back Test region now look in the Execution
   section, and the run form is the "Run a back test" region.
 - The read-only version page and the Library pages keep their layout.
+
+## Amendment (2026-12-01, N465)
+
+Yong asked for each section to open and close from its title, all closed by default. The
+numbered sections and Positions now have a button title with an arrow; every section starts
+closed and each browser remembers (localStorage `tm.strategy.open.<id>`) which ones were left
+open, for all strategies. A closed body stays rendered with `hidden`, so unsaved edits and
+running back tests keep their state. The save bar's jump links, any in-page link to the section
+or to something inside it, and a browser form check inside it open the section. Browser tests
+start with every section left open unless a test asks for them closed.
