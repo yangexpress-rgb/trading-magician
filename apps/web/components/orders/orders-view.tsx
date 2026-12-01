@@ -58,7 +58,8 @@ import { AccountLabel, accountText, groupAccounts } from '@/components/accounts/
 import { AccountSwitcher } from '@/components/accounts/account-switcher';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
-import { filtersToSearch, useOrders, type LiveState, type OrderFilters } from './use-orders';
+import { filtersToSearch, type OrderFilters } from '@/lib/order-filters';
+import { useOrders, type LiveState } from './use-orders';
 import { Pager, pageFrom } from '@/components/list/pager';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 

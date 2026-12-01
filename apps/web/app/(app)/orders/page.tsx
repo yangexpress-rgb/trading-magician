@@ -1,8 +1,7 @@
-import { listOrdersQuery } from '@tm/contracts';
 import { asc, schema, sql, withTenant } from '@tm/db';
 import type { Metadata } from 'next';
 import { OrdersView } from '@/components/orders/orders-view';
-import { FILTER_PARAMS, type OrderFilters } from '@/components/orders/use-orders';
+import { parseOrderFilters } from '@/lib/order-filters';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
@@ -21,14 +20,9 @@ export default async function OrdersPage({
   const raw = await searchParams;
   const one = (k: string) => (Array.isArray(raw[k]) ? raw[k][0] : raw[k]) || undefined;
 
-  // Unknown or malformed filters from the address bar are dropped, not errors.
-  const filters: OrderFilters = { view: 'all' };
-  for (const [key, param] of Object.entries(FILTER_PARAMS) as [keyof OrderFilters, string][]) {
-    const value = one(param);
-    if (value === undefined) continue;
-    const parsed = listOrdersQuery.safeParse({ [key]: value });
-    if (parsed.success) Object.assign(filters, { [key]: value });
-  }
+  // Read on the server from a plain module, so links open filtered (Step 0 of the
+  // Execution view brief): unknown or malformed filters are dropped, not errors.
+  const filters = parseOrderFilters(one);
 
   const { strategies, instruments, accounts } = await withTenant(appDb(), tenant, async (tx) => ({
     strategies: await tx
