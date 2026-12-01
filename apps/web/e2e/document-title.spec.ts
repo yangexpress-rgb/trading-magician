@@ -18,9 +18,9 @@ test('the tab title follows the page after leaving a strategy (N474)', async ({
 
   await page.goto(`/strategy-lab/${created.id}`);
   await expect(page).toHaveTitle(/Title check · Trading Magician$/);
-  await sidebar.getByRole('link', { name: 'Orders', exact: true }).click();
-  await expect(page).toHaveURL(/\/orders$/);
-  await expect(page).toHaveTitle('Orders · Trading Magician');
+  await sidebar.getByRole('link', { name: 'Execution', exact: true }).click();
+  await expect(page).toHaveURL(/\/execution\/strategies$/);
+  await expect(page).toHaveTitle('Execution · Trading Magician');
 
   await page.goto(`/strategy-lab/${created.id}`);
   await expect(page).toHaveTitle(/Title check · Trading Magician$/);

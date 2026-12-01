@@ -481,7 +481,7 @@ function StartDialog({
         )}
         <p className="mt-3 text-sm text-ink-muted">
           Orders go to {chosen ? chosen.nickname : 'the account'} as the rules trigger. You can
-          follow them in Orders.
+          follow them in Execution.
         </p>
         {error && (
           <div className="mt-3">
@@ -806,8 +806,8 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
           >
             {busy ? 'Resuming…' : 'Resume'}
           </Button>
-          <Link href={`/orders?strategy=${strategyId}`} className="underline">
-            See it in Orders
+          <Link href={`/execution/orders?strategy=${strategyId}`} className="underline">
+            See it in Execution
           </Link>
         </span>
       </Alert>
@@ -1134,8 +1134,8 @@ export function ExecutionSection({
             <div className="mt-3">
               <Alert tone="ok">
                 Started on paper.{' '}
-                <Link href={`/orders?started=${strategyId}`} className="underline">
-                  Follow its orders in Orders
+                <Link href={`/execution/strategies?started=${strategyId}`} className="underline">
+                  Follow it in Execution
                 </Link>
               </Alert>
             </div>
@@ -1186,7 +1186,9 @@ export function ExecutionSection({
             Change how orders are sent under <a href="#order-handling-heading">Order handling</a>.
           </p>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <Link href={`/orders?strategy=${strategyId}`}>This strategy&rsquo;s orders ›</Link>
+            <Link href={`/execution/orders?strategy=${strategyId}`}>
+              This strategy&rsquo;s orders ›
+            </Link>
             <Link href={`/performance?strategy=${strategyId}`}>Its performance ›</Link>
           </div>
         </Card>

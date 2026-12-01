@@ -27,6 +27,8 @@ import {
   TextField,
   Th,
 } from '@tm/ui';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import {
@@ -58,8 +60,9 @@ import { AccountLabel, accountText, groupAccounts } from '@/components/accounts/
 import { AccountSwitcher } from '@/components/accounts/account-switcher';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
-import { filtersToSearch, type OrderFilters } from '@/lib/order-filters';
-import { useOrders, type LiveState } from './use-orders';
+import { filtersToSearch, parseOrderFilters, type OrderFilters } from '@/lib/order-filters';
+import { EXECUTION_TABS, executionPath, tabOf, type ExecutionTab } from '@/lib/execution-tabs';
+import { useOrders, type LiveState, type OrdersData } from './use-orders';
 import { Pager, pageFrom } from '@/components/list/pager';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
@@ -453,11 +456,10 @@ function Runtimes({
       // The choice still applies on this page.
     }
   };
-  if (status.runtimes.length === 0) return null;
   return (
-    <section aria-labelledby="runtimes-heading" className="mb-6">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="runtimes-heading" className="section-title">
+    <section aria-labelledby="runtimes-heading">
+      <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+        <h2 id="runtimes-heading" className="sr-only">
           Strategies in execution
         </h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -760,8 +762,8 @@ function Positions({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <section aria-labelledby="positions-heading" className="mt-8">
-      <h2 id="positions-heading" className="mb-2 section-title">
+    <section aria-labelledby="positions-heading">
+      <h2 id="positions-heading" className="sr-only">
         Positions
       </h2>
       {positions.length === 0 ? (
@@ -867,10 +869,8 @@ function Positions({
 // The page
 // ---------------------------------------------------------------------------
 
-export function OrdersView({
+export function ExecutionView({
   prefs,
-  initialFilters,
-  started,
   strategies,
   instruments,
   accounts,
@@ -878,23 +878,26 @@ export function OrdersView({
   prefs: DisplayPreferences;
   /** Every account, for the switcher (N309): each with its label and PAPER or LIVE. */
   accounts: { id: string; nickname: string; mode: 'paper' | 'live' }[];
-  initialFilters: OrderFilters;
-  /** Strategy just started from the Strategy Lab, to highlight (§15.2). */
-  started: string | undefined;
   strategies: { id: string; name: string; labNumber: string | null }[];
   instruments: { id: string; symbol: string }[];
 }) {
-  const [filters, setFilters] = useState<OrderFilters>(initialFilters);
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tab = tabOf(pathname);
+  // The address is the filters' only state (brief v0.3 §3.2): read on every render,
+  // so the URL, the counts and the rows always describe the same set.
+  const query = searchParams.toString();
+  const filters = useMemo(() => {
+    const params = new URLSearchParams(query);
+    return parseOrderFilters((k) => params.get(k) ?? undefined);
+  }, [query]);
+  const started = searchParams.get('started') ?? undefined;
   const [openId, setOpenId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
   const data = useOrders(filters, prefs.timeZone);
   const symbols = useMemo(() => new Map(instruments.map((i) => [i.id, i.symbol])), [instruments]);
-
-  useEffect(() => {
-    const search = filtersToSearch(filters, new URLSearchParams(window.location.search));
-    window.history.replaceState(null, '', `${window.location.pathname}${search}`);
-  }, [filters]);
-
+  const searchFor = (f: OrderFilters) => filtersToSearch(f, new URLSearchParams(query));
   const when = (iso: string | null) =>
     iso
       ? formatDateTime(iso, prefs, {
@@ -905,14 +908,20 @@ export function OrdersView({
           second: '2-digit',
         })
       : '—';
-  // Any other change starts again from the first page (N399).
-  const set = (patch: Partial<OrderFilters>) =>
-    setFilters((f) => ({ ...f, page: undefined, ...patch }));
+  // Any other change starts again from the first page (N399). The address is updated in
+  // place; Next.js keeps its search parameters in step with it.
+  const set = (patch: Partial<OrderFilters>) => {
+    const next = { ...filters, page: undefined, ...patch };
+    window.history.replaceState(null, '', `${pathname}${searchFor(next)}`);
+  };
+  /** Another tab, with these filters. */
+  const goTo = (to: ExecutionTab, f: OrderFilters = filters) =>
+    router.push(executionPath(to, searchFor(f)));
   const counts = data.list?.counts;
   // A page past the end (orders moved on, or an old link) goes back to the first.
   const pastEnd = Boolean(filters.page && data.list && data.list.orders.length === 0);
   useEffect(() => {
-    if (pastEnd) setFilters((f) => ({ ...f, page: undefined }));
+    if (pastEnd) set({ page: undefined });
   }, [pastEnd]);
   const scoped = filters.runtimeId || filters.cycleId;
   const scopedRuntime = data.status?.runtimes.find((r) => r.id === filters.runtimeId);
@@ -928,12 +937,22 @@ export function OrdersView({
   };
   const positions = data.positions?.filter((p) => inAccount(p.accountId) && ofType(p)) ?? null;
   const grouped = groupAccounts(accounts);
-
+  // Each tab's count is what it would show if clicked now (brief v0.3 §3.1).
+  const tabCounts: Record<ExecutionTab, number | undefined> = {
+    strategies: status?.runtimes.filter((r) => runtimeShownStatus(r) === 'running').length,
+    orders: counts?.working,
+    positions: positions?.length,
+  };
+  const tabHints: Record<ExecutionTab, string> = {
+    strategies: 'running',
+    orders: 'working',
+    positions: 'open',
+  };
   return (
     <>
       <PageHeader
-        title="Orders"
-        description="Orders generated by your strategies, with their full history."
+        title="Execution"
+        description="Your strategies at work — their orders and positions."
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <AccountSwitcher
@@ -949,6 +968,40 @@ export function OrdersView({
           </div>
         }
       />
+      {/* The three sections as tabs, like Quantitative Research's tools (brief v0.3 §3.1). */}
+      <nav aria-label="Execution" className="mb-6 overflow-x-auto border-b border-line">
+        <ul className="flex gap-1">
+          {EXECUTION_TABS.map((t) => {
+            const active = tab === t.id;
+            const n = tabCounts[t.id];
+            return (
+              <li key={t.id}>
+                <Link
+                  href={executionPath(t.id, searchFor(filters))}
+                  aria-current={active ? 'page' : undefined}
+                  className={cx(
+                    'flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:text-ink',
+                    active && '!border-accent font-semibold !text-ink',
+                  )}
+                >
+                  {t.label}
+                  {n !== undefined && (
+                    <span
+                      className={cx(
+                        'rounded-full px-1.5 text-xs tabular-nums',
+                        n > 0 ? 'bg-accent/15 text-ink' : 'bg-surface-2 text-ink-muted',
+                      )}
+                    >
+                      {n}
+                      <span className="sr-only"> {tabHints[t.id]}</span>
+                    </span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
       {/* Account monitoring (N472): a shortfall or halt, where orders are watched. */}
       <AccountStatusLine accountId={filters.accountId} />
       {data.status && (
@@ -959,27 +1012,93 @@ export function OrdersView({
           <Alert>{data.error}</Alert>
         </div>
       )}
-      {status && (
-        <Runtimes
-          status={status}
-          highlight={started}
-          when={(iso) => when(iso)}
-          whenShort={(iso) =>
-            formatDateTime(iso, prefs, {
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: '2-digit',
-            })
-          }
-          onShow={(runtimeId) => set({ runtimeId, cycleId: undefined })}
-          onDetail={setRunDetail}
+      {tab === 'strategies' &&
+        status &&
+        (status.runtimes.length === 0 ? (
+          <EmptyState icon={<OrdersIcon />} title="No strategies in execution">
+            Strategies appear here once they run on paper. Build and test one in the Strategy Lab,
+            then start it from its Back Test panel.
+          </EmptyState>
+        ) : (
+          <Runtimes
+            status={status}
+            highlight={started}
+            when={(iso) => when(iso)}
+            whenShort={(iso) =>
+              formatDateTime(iso, prefs, {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              })
+            }
+            onShow={(runtimeId) =>
+              goTo('orders', { ...filters, runtimeId, cycleId: undefined, page: undefined })
+            }
+            onDetail={setRunDetail}
+          />
+        ))}
+      {tab === 'orders' && (
+        <OrdersTab
+          filters={filters}
+          set={set}
+          data={data}
+          when={when}
+          strategies={strategies}
+          instruments={instruments}
+          scoped={Boolean(scoped)}
+          runtimeName={runtimeName}
+          onOpen={setOpenId}
         />
       )}
+      {tab === 'positions' && positions && (
+        <Positions positions={positions} when={when} onChanged={data.refresh} />
+      )}
+      <RunDetailDialog
+        request={runDetail}
+        when={when}
+        onClose={() => setRunDetail(null)}
+        onOpenOrder={setOpenId}
+      />
+      <OrderDrawer
+        orderId={openId}
+        version={data.version}
+        prefs={prefs}
+        symbols={symbols}
+        onClose={() => setOpenId(null)}
+        onChanged={data.refresh}
+      />
+    </>
+  );
+}
 
-      {/* N416: the order list's own title, in the row before its view filters. */}
+/** The Orders tab: its views with counts, its filter row and the list (N416). */
+function OrdersTab({
+  filters,
+  set,
+  data,
+  when,
+  strategies,
+  instruments,
+  scoped,
+  runtimeName,
+  onOpen,
+}: {
+  filters: OrderFilters;
+  set: (patch: Partial<OrderFilters>) => void;
+  data: OrdersData;
+  when: (iso: string | null) => string;
+  strategies: { id: string; name: string; labNumber: string | null }[];
+  instruments: { id: string; symbol: string }[];
+  scoped: boolean;
+  runtimeName: string | undefined;
+  onOpen: (id: string) => void;
+}) {
+  const counts = data.list?.counts;
+  return (
+    <section aria-labelledby="orders-heading">
       <div id="orders-table-top" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 id="orders-heading" className="section-title">
+        <h2 id="orders-heading" className="sr-only">
           Orders
         </h2>
         <nav aria-label="Order views" className="flex flex-wrap gap-2">
@@ -997,7 +1116,6 @@ export function OrdersView({
           ))}
         </nav>
       </div>
-
       <form
         role="search"
         aria-label="Filter orders"
@@ -1108,7 +1226,7 @@ export function OrdersView({
                 <OrdersTable
                   orders={data.list.orders}
                   when={when}
-                  onOpen={setOpenId}
+                  onOpen={onOpen}
                   onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}
                 />
                 <Pager
@@ -1129,23 +1247,6 @@ export function OrdersView({
           )}
         </div>
       )}
-
-      {positions && <Positions positions={positions} when={when} onChanged={data.refresh} />}
-
-      <RunDetailDialog
-        request={runDetail}
-        when={when}
-        onClose={() => setRunDetail(null)}
-        onOpenOrder={setOpenId}
-      />
-      <OrderDrawer
-        orderId={openId}
-        version={data.version}
-        prefs={prefs}
-        symbols={symbols}
-        onClose={() => setOpenId(null)}
-        onChanged={data.refresh}
-      />
-    </>
+    </section>
   );
 }
