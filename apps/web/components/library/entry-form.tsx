@@ -46,6 +46,7 @@ import {
   type ParameterDraft,
 } from '@/lib/library-profile-form';
 import { codeOption } from '@/lib/library-text';
+import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
 /**
  * The register and edit form of the Strategy Library (ADR 0051). Registering
@@ -847,7 +848,7 @@ export function LibraryEntryForm({
             {otherLink && (
               <option value={otherLink}>Keep the current link (another member’s strategy)</option>
             )}
-            {strategies.map((s) => (
+            {sortByStrategyNumberDesc(strategies).map((s) => (
               <option key={s.id} value={s.id}>
                 {`${s.labNumber ? `${s.labNumber} ` : ''}${s.name}${s.archived ? ' (archived)' : ''}`}
               </option>

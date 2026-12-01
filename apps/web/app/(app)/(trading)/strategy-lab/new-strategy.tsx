@@ -6,6 +6,7 @@ import { Alert, Button, Dialog, SelectField, TextField } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { apiClient } from '@/lib/api-client';
+import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
 /** A strategy the new one can be copied from. */
 export interface CopySource {
@@ -199,7 +200,7 @@ export function NewStrategyButton({
               }}
               hint="Its conditions, orders, timing and risk settings are copied. Back test results, versions, orders and run history are not."
             >
-              {sources.map((s) => (
+              {sortByStrategyNumberDesc(sources).map((s) => (
                 <option key={s.id} value={s.id}>
                   {`${s.labNumber ? `${s.labNumber} ` : ''}${s.name}${s.archived ? ' (archived)' : ''}`}
                 </option>
