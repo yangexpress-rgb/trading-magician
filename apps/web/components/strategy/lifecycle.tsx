@@ -11,7 +11,9 @@ import {
   machineTargets,
   PDT_EQUITY,
   PDT_WARNING,
+  DISPLAY_STATUS_LABELS,
   STATUS_LABELS,
+  strategyDisplayStatus,
   type MachineDefinition,
   type StrategyDefinition,
   type StrategyStatus,
@@ -831,8 +833,21 @@ function RunList({
       {runs.map((r) => (
         <li key={r.runtimeId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
           <AccountLabel name={r.accountName} mode={r.accountMode} className="font-medium" />
-          <span className={r.status === 'paused' ? 'font-medium text-warn' : 'text-ok'}>
-            {r.status === 'paused' ? 'Paused' : 'Running'}
+          {/* A run still waiting on Confirm Start has placed no orders (N462). */}
+          <span
+            className={
+              r.status === 'paused'
+                ? 'font-medium text-warn'
+                : r.awaitingConfirmation
+                  ? 'font-medium text-info'
+                  : 'text-ok'
+            }
+          >
+            {r.status === 'paused'
+              ? 'Paused'
+              : r.awaitingConfirmation
+                ? DISPLAY_STATUS_LABELS.awaiting_confirmation
+                : 'Running'}
           </span>
           <span className="text-ink-muted">
             since{' '}
@@ -949,6 +964,9 @@ export function ExecutionSection({
   const running = status === 'actively_executing';
   const runs = runsProp ?? (run ? [run] : []);
   const paused = running && runs.length > 0 && runs.every((r) => r.status === 'paused');
+  // Started but still waiting on Confirm Start (N462): from the runs' own confirmation state.
+  const shownStatus = strategyDisplayStatus(status, runs);
+  const awaiting = shownStatus === 'awaiting_confirmation';
   // Accounts with no run of this strategy yet: a strategy runs once per account (N308).
   const choices = accounts.filter((a) => !runs.some((r) => r.accountId === a.id));
   const legsAccount = [...definition.entry.orders, ...definition.exit.orders][0]?.accountId;
@@ -975,7 +993,13 @@ export function ExecutionSection({
       <div className="grid gap-6 lg:grid-cols-2">
         <Card aria-labelledby="lifecycle-heading">
           <h2 id="lifecycle-heading" className="section-title">
-            {paused ? 'Paused on paper' : running ? 'Running on paper' : 'Ready to start'}
+            {paused
+              ? 'Paused on paper'
+              : awaiting
+                ? DISPLAY_STATUS_LABELS.awaiting_confirmation
+                : running
+                  ? 'Running on paper'
+                  : 'Ready to start'}
           </h2>
           {running && runs.length > 0 && (
             <RunList
@@ -1044,7 +1068,7 @@ export function ExecutionSection({
             </ul>
           )}
           <p className="mt-3 text-sm">
-            Status: <span className="font-medium">{STATUS_LABELS[status]}</span>
+            Status: <span className="font-medium">{DISPLAY_STATUS_LABELS[shownStatus]}</span>
             {paused && (
               <>
                 {' · '}

@@ -14,7 +14,8 @@ import {
   type PhaseName,
   type StrategyDefinition,
   type StrategyStatus,
-  STATUS_LABELS,
+  DISPLAY_STATUS_LABELS,
+  strategyDisplayStatus,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, ModeBadge } from '@tm/ui';
 import { useRouter } from 'next/navigation';
@@ -294,7 +295,10 @@ export function StrategyEditor({
           states={{
             strategy: dirty ? 'unsaved changes' : strategyState(validation),
             'back-test': BACKTEST_STATE[draftTested],
-            execution: run?.status === 'paused' ? 'Paused' : STATUS_LABELS[status],
+            execution:
+              run?.status === 'paused'
+                ? 'Paused'
+                : DISPLAY_STATUS_LABELS[strategyDisplayStatus(status, runs ?? (run ? [run] : []))],
           }}
         />
         {editable && (

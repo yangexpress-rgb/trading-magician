@@ -219,7 +219,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         actions={
           <>
             {strategy.currentVersion && <Badge>Version {strategy.currentVersion.versionNo}</Badge>}
-            <StrategyStatusBadge status={strategy.status} />
+            <StrategyStatusBadge status={strategy.displayStatus} />
             <RunStateBadge run={strategy.run} />
             {/* Its type, from its rules (N413). */}
             <StrategyTypeTag category={strategy.category} />
