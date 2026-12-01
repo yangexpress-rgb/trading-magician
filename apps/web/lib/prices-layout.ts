@@ -47,6 +47,12 @@ export const PRICE_BLOCKS: PriceBlockSpec[] = [
         values: ['changePct'],
         details: [{ key: 'change', text: (s) => (s.startsWith('−') ? s : `+${s}`) }],
       },
+      { label: 'Low', values: ['low'] },
+      {
+        label: 'Volume',
+        values: ['volume'],
+        details: [{ key: 'relVolume', text: (s) => `${s} average` }],
+      },
       {
         label: 'Open',
         values: ['open'],
@@ -56,12 +62,6 @@ export const PRICE_BLOCKS: PriceBlockSpec[] = [
         label: 'High',
         values: ['high'],
         details: [{ key: 'rangePct', text: (s) => `Range ${s}` }],
-      },
-      { label: 'Low', values: ['low'] },
-      {
-        label: 'Volume',
-        values: ['volume'],
-        details: [{ key: 'relVolume', text: (s) => `${s} average` }],
       },
       { label: '$ volume', values: ['dollarVolume'] },
       { label: 'Avg volume (20 days)', values: ['avgVolume20'] },
