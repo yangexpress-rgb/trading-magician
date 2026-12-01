@@ -997,3 +997,58 @@ describe('the process amendment on paper', LIFECYCLE, () => {
     await stopAndClose(s.id, run.id);
   });
 });
+
+describe('quote refusals retry the same morning (N480, Dec 1 10:00 replay)', () => {
+  it(
+    'a decision refused on the quote counts once, waits for the next 30-minute bar, then places',
+    LIFECYCLE,
+    async () => {
+      // 10:31 ET on a day no other test uses.
+      clock = Date.parse('2027-02-02T15:31:00Z');
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const expiry = addDays(nyDate(now()), 7);
+      listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+      // Every put is too wide this morning: no strike nearby can stand in.
+      for (let k = -12; k <= 12; k++)
+        fake.setOptionQuote(occ(expiry, 'P', atm + k), { bid: '0.10', ask: '9.00' });
+      const def = wheelOn(price, {
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 7, minDte: 1 },
+      });
+      const s = await start('Retry ZTSTA', def, capitalFor(price));
+      const run = await runOf(s.id);
+      await pass();
+      const first = await entries(s.id);
+      expect(first.map((r) => r.state)).toEqual(['rejected']);
+      expect(first[0]?.risk).toMatchObject({ ok: false, code: 'option_spread_wide' });
+      // B3: the refusal keeps the quote it was decided on.
+      expect(
+        (first[0] as { optionDetail?: { quote?: unknown } }).optionDetail?.quote,
+      ).toMatchObject({ bid: '0.1', ask: '9', ageSec: 0 });
+      const wheel = (await runOf(s.id)).state as {
+        wheel?: { decidedOn?: string; retry?: { day: string; at: string } };
+      };
+      expect(wheel.wheel?.decidedOn).toBeUndefined();
+      expect(wheel.wheel?.retry).toEqual({ day: '2027-02-02', at: '2027-02-02T16:00:00.000Z' });
+      // Before 11:00 nothing is tried again.
+      clock = Date.parse('2027-02-02T15:45:00Z');
+      await pass();
+      expect(await entries(s.id)).toHaveLength(1);
+      // 11:00: the spread has come in; the put is sold, and the day is decided.
+      clock = Date.parse('2027-02-02T16:00:05Z');
+      quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+      await sellAndFill();
+      const after = await entries(s.id);
+      expect(after.map((r) => r.state)).toEqual(['rejected', 'filled']);
+      const decided = (await runOf(s.id)).state as {
+        wheel?: { decidedOn?: string; retry?: unknown };
+      };
+      expect(decided.wheel?.decidedOn).toBe('2027-02-02');
+      expect(decided.wheel?.retry).toBeUndefined();
+      // One refused decision is not a pause.
+      expect(await runStatus(run.id)).toBe('running');
+      await stopAndClose(s.id, run.id);
+    },
+  );
+});

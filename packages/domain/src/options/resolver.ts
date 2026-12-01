@@ -29,6 +29,8 @@ export interface ContractListEntry {
    * contract listed after the decision date is never seen.
    */
   listedOn?: string | undefined;
+  /** Open interest when the list was fetched (N478), when the broker gave it. */
+  openInterest?: number | undefined;
 }
 
 export interface ResolveInput {

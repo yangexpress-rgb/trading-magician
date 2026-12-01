@@ -47,6 +47,7 @@ export function Pager({
   size = PAGE_SIZE,
   hrefFor,
   onPage,
+  className = 'mt-3',
 }: {
   /** The current page, from 1. */
   page: number;
@@ -56,6 +57,8 @@ export function Pager({
   size?: number;
   hrefFor?: (page: number) => string;
   onPage?: (page: number) => void;
+  /** Spacing around the bar; under a list by default, `mb-2` above one (N399). */
+  className?: string;
 }) {
   const pages = pageCount(total, size);
   if (pages <= 1) return null;
@@ -101,7 +104,7 @@ export function Pager({
   return (
     <nav
       aria-label={`Pages of ${noun}`}
-      className="mt-3 flex flex-wrap items-center justify-between gap-2"
+      className={cx(className, 'flex flex-wrap items-center justify-between gap-2')}
     >
       <p className="text-sm text-ink-muted tabular-nums">
         Showing {first}–{last} of {total} {noun}

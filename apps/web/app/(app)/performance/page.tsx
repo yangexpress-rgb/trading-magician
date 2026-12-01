@@ -1,5 +1,4 @@
 import { asc, schema, sql, withTenant } from '@tm/db';
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { PerformanceView } from '@/components/performance/performance-view';
 import { filtersFromSearch } from '@/lib/performance-text';
@@ -55,10 +54,6 @@ export default async function PerformancePage({
 
   return (
     <>
-      <PageHeader
-        title="Performance"
-        description="Results by strategy, account, asset and period, from reconciled fills. Amounts in US dollars."
-      />
       <PerformanceView
         prefs={{ timeZone: profile.timezone, locale: profile.locale }}
         initialFilters={filters}
