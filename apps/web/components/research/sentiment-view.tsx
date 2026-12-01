@@ -148,9 +148,9 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
             </p>
             <ul className="mt-4 divide-y divide-line">
               {FNG_INDICATORS.map((ind) => {
-                const c = data.latestDay?.components?.[ind.key];
+                const c = data.latestDay?.components?.[ind.id];
                 return (
-                  <li key={ind.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+                  <li key={ind.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                     <span className="w-48 font-medium">{ind.label}</span>
                     <span className="min-w-[8rem] flex-1 text-sm text-ink-muted">{ind.what}</span>
                     {c ? (

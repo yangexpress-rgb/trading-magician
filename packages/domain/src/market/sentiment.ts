@@ -92,35 +92,35 @@ export const FNG_COMPONENT_KEYS = [
 ] as const;
 export type FngComponentKey = (typeof FNG_COMPONENT_KEYS)[number];
 
-export const FNG_INDICATORS: readonly { key: FngComponentKey; label: string; what: string }[] = [
+export const FNG_INDICATORS: readonly { id: FngComponentKey; label: string; what: string }[] = [
   {
-    key: 'market_momentum_sp500',
+    id: 'market_momentum_sp500',
     label: 'Market momentum',
     what: 'The S&P 500 against its 125-day moving average',
   },
   {
-    key: 'stock_price_strength',
+    id: 'stock_price_strength',
     label: 'Stock price strength',
     what: 'Stocks at 52-week highs against those at 52-week lows',
   },
   {
-    key: 'stock_price_breadth',
+    id: 'stock_price_breadth',
     label: 'Stock price breadth',
     what: 'Volume in rising stocks against falling ones (McClellan volume summation)',
   },
-  { key: 'put_call_options', label: 'Put and call options', what: 'The 5-day put/call ratio' },
+  { id: 'put_call_options', label: 'Put and call options', what: 'The 5-day put/call ratio' },
   {
-    key: 'market_volatility_vix',
+    id: 'market_volatility_vix',
     label: 'Market volatility',
     what: 'The VIX against its 50-day moving average',
   },
   {
-    key: 'safe_haven_demand',
+    id: 'safe_haven_demand',
     label: 'Safe haven demand',
     what: 'Stock returns against Treasury bond returns over 20 days',
   },
   {
-    key: 'junk_bond_demand',
+    id: 'junk_bond_demand',
     label: 'Junk bond demand',
     what: 'The yield spread of junk bonds over investment grade',
   },
