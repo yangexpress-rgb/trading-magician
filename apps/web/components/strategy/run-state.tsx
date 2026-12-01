@@ -24,8 +24,8 @@ export function PausedNote({
   return (
     <p className="mt-1 max-w-64 text-xs text-warn">
       <span className="font-semibold">Paused.</span> {run.pauseReason ?? 'No reason was recorded.'}{' '}
-      <Link href={`/orders?strategy=${strategyId}`} className="underline">
-        Resume in Orders
+      <Link href={`/execution/strategies?strategy=${strategyId}`} className="underline">
+        Resume in Execution
       </Link>
     </p>
   );

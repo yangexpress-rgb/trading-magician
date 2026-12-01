@@ -23,7 +23,7 @@ test('a chosen theme applies at once, survives a reload and holds over the compu
   await appearance.getByText('Dim', { exact: true }).click();
   await expect(html).toHaveAttribute('data-theme', 'dim');
   await page.waitForLoadState('networkidle');
-  await page.goto('/orders');
+  await page.goto('/execution/orders');
   await expect(html).toHaveAttribute('data-theme', 'dim');
 
   await page.goto('/settings/profile');

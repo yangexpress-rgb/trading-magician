@@ -83,8 +83,17 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   test.setTimeout(120_000);
   await signUpAndVerify(page, uniqueEmail('orders'));
 
-  await page.goto('/orders');
+  // Orders is now Execution, in three tabs (brief v0.3 §3.1).
+  await page.goto('/execution/orders');
   await expect(page.getByRole('heading', { name: 'No orders yet' })).toBeVisible();
+  const tabsNav = page.getByRole('navigation', { name: 'Execution' });
+  const toTab = async (name: 'Strategies' | 'Orders' | 'Positions') => {
+    await tabsNav.getByRole('link', { name: new RegExp(`^${name}`) }).click();
+    await expect(tabsNav.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  };
 
   // Start from the Strategy Lab, which then points to Orders (§8.1, §15.2).
   const buyer = await createStrategyWithRules(
@@ -94,11 +103,10 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     enterOnly('DEMO-A', (ids, account) => [leg('buy-a', 'Buy A', ids['DEMO-A']!, account, 'buy')]),
   );
   const execution = await startFromLab(page, buyer.id);
-  await execution.getByRole('link', { name: 'Follow its orders in Orders' }).click();
-  await expect(page).toHaveURL(/\/orders\?started=/);
+  await execution.getByRole('link', { name: 'Follow it in Execution' }).click();
+  await expect(page).toHaveURL(/\/execution\/strategies\?started=/);
   // Strategies in execution (renamed N415) open as a list (N304): one row per run, with a
   // sortable, filterable header for each column.
-  await expect(page.getByRole('heading', { name: 'Strategies in execution' })).toBeVisible();
   const runs = page.getByRole('table', { name: 'Strategies in execution' });
   const runRow = runs.getByRole('row', {
     // Each run names its account, PAPER or LIVE in words (N309).
@@ -146,15 +154,20 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   expect(Math.abs(badgeBox!.x - nameBox!.x)).toBeLessThan(2);
   await expect(page.getByText('Live updates on')).toBeVisible();
 
-  // The Entry order appears and fills without a reload.
+  // The Entry order appears and fills without a reload; the tab counts follow (§3.1).
+  await toTab('Orders');
   const buyRow = orderRow(page, 'Buy A');
   await expect(buyRow.getByText('Filled', { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(buyRow).toContainText('Paper');
   await expect(buyRow).toContainText('20 / 20');
+  await expect(tabsNav.getByRole('link', { name: /^Positions/ })).toHaveText(/1 open/);
+  await expect(tabsNav.getByRole('link', { name: /^Strategies/ })).toHaveText(/1 running/);
+  await toTab('Positions');
   const positions = page.getByRole('table', { name: 'Positions' });
   await expect(positions.getByRole('row', { name: /Paper buyer.*DEMO-A.*Long 20/ })).toBeVisible();
 
   // Double-clicking a figure in the list lists the orders it counts (N305).
+  await toTab('Strategies');
   await page.getByRole('button', { name: 'List', exact: true }).click();
   const active = runs.getByRole('row', { name: /Paper buyer/ }).getByRole('button', {
     name: '1: list the orders',
@@ -168,6 +181,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(figureDetail).toBeHidden();
 
   // Its detail drawer shows the source rule and the full event timeline.
+  await toTab('Orders');
   await buyRow.getByRole('button', { name: 'Buy A details' }).click();
   const drawer = page.getByRole('dialog', { name: 'Buy A · DEMO-A' });
   await expect(drawer.getByText('Placed by strategy', { exact: false })).toBeVisible();
@@ -208,7 +222,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   expect(widened.status()).toBe(200);
   const { rowVersion } = await widened.json();
   // Back on Orders before it starts, so the new order arrives live.
-  await page.goto('/orders');
+  await page.goto('/execution/orders');
   await expect(page.getByText('Live updates on')).toBeVisible();
   await startByApi(page, baseURL!, bid.id, rowVersion);
 
@@ -252,7 +266,9 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
 
   // A fresh load honours the link's filters (Execution brief Step 0): notifications and
   // "This strategy's orders" open filtered, and the address keeps them.
+  // Old /orders links (stored notifications) redirect for good, keeping their filters.
   await page.goto(`/orders?strategy=${bid.id}&view=closed`);
+  await expect(page).toHaveURL(/\/execution\/orders\?/);
   await expect(page.locator('select[name="strategy"]')).toHaveValue(bid.id);
   await expect(
     page
@@ -264,12 +280,13 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(page).toHaveURL(new RegExp(`[?&]strategy=${bid.id}(&|$)`));
   await expect(page).toHaveURL(/[?&]view=closed(&|$)/);
 
-  await page.goto(`/orders?strategy=${buyer.id}`);
+  await page.goto(`/execution/orders?strategy=${buyer.id}`);
   await expect(page.locator('select[name="strategy"]')).toHaveValue(buyer.id);
   await expect(orderRow(page, 'Low bid')).toHaveCount(0);
   const closeRow = orderRow(page, 'Close DEMO-A');
   await expect(closeRow).toContainText('(you)');
   await expect(closeRow.getByText('Filled', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await toTab('Positions');
   await expect(page.getByRole('row', { name: /Paper buyer.*DEMO-A.*Long 20/ })).toHaveCount(0);
 
   // Each step was announced in-app (§16.3), unread until marked read.

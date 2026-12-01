@@ -125,7 +125,7 @@ test('follows symbols in named sections with prices that update', async ({ page 
     .getByRole('link', { name: 'Stock screener' })
     .click();
   await expect(page).toHaveURL(/\/research\/screener/);
-  await page.goto('/orders');
+  await page.goto('/execution/orders');
   await primary.getByRole('link', { name: 'Quantitative Research' }).click();
   await expect(page).toHaveURL(/\/research\/screener$/);
   // …and the Watch list after a break.
@@ -138,7 +138,7 @@ test('follows symbols in named sections with prices that update', async ({ page 
       path: '/research',
     },
   ]);
-  await page.goto('/orders');
+  await page.goto('/execution/orders');
   await primary.getByRole('link', { name: 'Quantitative Research' }).click();
   await expect(page).toHaveURL(/\/research\/watch-list$/);
 });

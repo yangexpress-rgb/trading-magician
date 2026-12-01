@@ -60,7 +60,15 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     // The lists, not one strategy, theory or share.
     tabHome: ['/strategy-lab', '/library', '/sharing'],
   },
-  { href: '/orders', label: 'Orders', icon: <OrdersIcon /> },
+  {
+    // Orders became Execution (brief v0.3 §3.1); its three tabs are its main pages.
+    // Straight to the default tab: no redirect, which an app tab's frame may refuse.
+    href: '/execution/strategies',
+    label: 'Execution',
+    icon: <OrdersIcon />,
+    also: ['/execution', '/orders'],
+    tabHome: ['/execution/*'],
+  },
   { href: '/performance', label: 'Performance', icon: <ChartIcon /> },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon />, tabHome: ['/settings/*'] },
   // The new-user guide's permanent home (N248).
