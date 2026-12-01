@@ -62,10 +62,11 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   },
   {
     // Orders became Execution (brief v0.3 §3.1); its three tabs are its main pages.
-    href: '/execution',
+    // Straight to the default tab: no redirect, which an app tab's frame may refuse.
+    href: '/execution/strategies',
     label: 'Execution',
     icon: <OrdersIcon />,
-    also: ['/orders'],
+    also: ['/execution', '/orders'],
     tabHome: ['/execution/*'],
   },
   { href: '/performance', label: 'Performance', icon: <ChartIcon /> },
