@@ -40,33 +40,26 @@ export interface Chip {
   clear: BarChange;
 }
 
-/** A group of one-click buttons; clicking the pressed one clears it, like FilterBar toggles. */
+/**
+ * A group of one-click buttons; clicking the pressed one clears it, like FilterBar
+ * toggles. With none pressed the filter is off (all accounts, every type).
+ */
 function Toggles<T extends string>({
   label,
   options,
   value,
   onChange,
-  allLabel,
+  clearHint,
 }: {
   label: string;
   options: readonly { value: T; label: string }[];
   value: T | undefined;
   onChange: (v: T | undefined) => void;
-  /** A first button for "no filter", as the Account buttons have. */
-  allLabel?: string;
+  /** Tooltip on the pressed button, saying a second click clears it. */
+  clearHint?: string;
 }) {
   return (
     <div role="group" aria-label={label} className="flex flex-wrap gap-1">
-      {allLabel && (
-        <Button
-          size="sm"
-          variant={value === undefined ? 'primary' : 'secondary'}
-          aria-pressed={value === undefined}
-          onClick={() => onChange(undefined)}
-        >
-          {allLabel}
-        </Button>
-      )}
       {options.map((o) => {
         const on = value === o.value;
         return (
@@ -75,7 +68,8 @@ function Toggles<T extends string>({
             size="sm"
             variant={on ? 'primary' : 'secondary'}
             aria-pressed={on}
-            onClick={() => onChange(on && !allLabel ? undefined : o.value)}
+            title={on ? clearHint : undefined}
+            onClick={() => onChange(on ? undefined : o.value)}
           >
             {o.label}
           </Button>
@@ -122,7 +116,8 @@ function DateBox({
 
 /**
  * One filter bar for the three Execution tabs (brief v0.3 §3.2): Account, Type and
- * Strategy everywhere, then each tab's own Status, plus Date on Orders. Its state is
+ * Strategy everywhere, then each tab's own Status, plus Date on Orders. On Strategies
+ * it is one row: Account, Type, Strategy, Status, Active today (N485). Its state is
  * the address alone; every change is a browser history entry.
  */
 export function ExecutionFilterBar({
@@ -162,7 +157,7 @@ export function ExecutionFilterBar({
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <Toggles
           label="Account"
-          allLabel="All accounts"
+          clearHint="Click again to show all accounts"
           options={accounts.map((a) => ({ value: a.id, label: accountText(a.nickname, a.mode) }))}
           value={f.accountId}
           onChange={(accountId) =>
@@ -180,7 +175,7 @@ export function ExecutionFilterBar({
             onChange({ filters: { type, runtimeId: undefined, cycleId: undefined } })
           }
         />
-        <div className="w-64 max-w-full">
+        <div className="w-56 max-w-full">
           <SelectField
             label="Strategy"
             name="strategy"
@@ -204,40 +199,40 @@ export function ExecutionFilterBar({
             ))}
           </SelectField>
         </div>
-      </div>
-
-      {tab === 'strategies' && (
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-          <div className="w-64 max-w-full">
-            <SelectField
-              label="Status"
-              name="status"
-              value={state.status ?? ''}
-              onChange={(e) =>
-                onChange({
-                  status: (e.target.value || undefined) as RuntimeShownStatus | undefined,
-                })
-              }
+        {/* Status and Active today share the row (N485). */}
+        {tab === 'strategies' && (
+          <>
+            <div className="w-40 max-w-full">
+              <SelectField
+                label="Status"
+                name="status"
+                value={state.status ?? ''}
+                onChange={(e) =>
+                  onChange({
+                    status: (e.target.value || undefined) as RuntimeShownStatus | undefined,
+                  })
+                }
+              >
+                <option value="">Any status</option>
+                {STRATEGY_STATUSES.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
+            <Button
+              size="sm"
+              variant={state.activeToday ? 'primary' : 'secondary'}
+              aria-pressed={state.activeToday}
+              title="Holds a position, or entered, completed or was rejected in today’s session"
+              onClick={() => onChange({ activeToday: !state.activeToday })}
             >
-              <option value="">Any status</option>
-              {STRATEGY_STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </SelectField>
-          </div>
-          <Button
-            size="sm"
-            variant={state.activeToday ? 'primary' : 'secondary'}
-            aria-pressed={state.activeToday}
-            title="Holds a position, or entered, completed or was rejected in today’s session"
-            onClick={() => onChange({ activeToday: !state.activeToday })}
-          >
-            Active today
-          </Button>
-        </div>
-      )}
+              Active today
+            </Button>
+          </>
+        )}
+      </div>
 
       {tab === 'orders' && (
         <>
