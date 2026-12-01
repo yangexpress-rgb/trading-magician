@@ -77,28 +77,37 @@ export function opensNewTab(e: {
 }
 
 /**
- * Sidebar links carry the paths of their section in this attribute, separated
- * by spaces (N466), so the tab host can switch to a tab already in that
- * section instead of opening another one.
+ * Sidebar links carry their section's main pages in this attribute, separated
+ * by spaces (N466): exact paths such as `/strategy-lab`, or `/settings/*` for
+ * a path and every page below it. In the desktop app, a sidebar click brings
+ * back a tab already on one of them instead of opening another or reloading
+ * the page in the tab clicked in. Detail pages (one strategy, one theory) are
+ * not main pages, so a tab on a strategy never stands in for the Lab list.
  */
-export const TAB_SECTION_ATTR = 'data-tab-section';
+export const TAB_HOME_ATTR = 'data-tab-home';
 
-/** True when an in-app path (with query or hash) lies in one of the section's paths. */
-export function inSection(url: string, section: readonly string[]): boolean {
+/** True when an in-app path (with query or hash) is one of the main pages. */
+export function onHomePage(url: string, home: readonly string[]): boolean {
   const path = url.split(/[?#]/, 1)[0] ?? '';
-  return section.some((p) => p !== '' && (path === p || path.startsWith(`${p}/`)));
+  return home.some((p) => {
+    if (p.endsWith('/*')) {
+      const root = p.slice(0, -2);
+      return root !== '' && (path === root || path.startsWith(`${root}/`));
+    }
+    return p !== '' && path === p;
+  });
 }
 
 /**
- * The open tab already showing a sidebar link's section (N466): the active tab
- * when it does, otherwise the first tab that does, or null when none is open.
+ * The open tab on one of a sidebar link's main pages (N466): the active tab
+ * when it is on one, otherwise the first tab that is, or null.
  */
-export function sectionTab(
-  tabs: readonly AppTab[],
-  section: readonly string[],
+export function homeTab(
+  tabs: readonly Pick<AppTab, 'id' | 'url'>[],
+  home: readonly string[],
   activeId: string,
-): AppTab | null {
+): string | null {
   const active = tabs.find((t) => t.id === activeId);
-  if (active && inSection(active.url, section)) return active;
-  return tabs.find((t) => inSection(t.url, section)) ?? null;
+  if (active && onHomePage(active.url, home)) return active.id;
+  return tabs.find((t) => onHomePage(t.url, home))?.id ?? null;
 }

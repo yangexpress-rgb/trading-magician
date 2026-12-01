@@ -28,6 +28,12 @@ interface NavItem {
   label: string;
   icon: ReactNode;
   also?: readonly string[];
+  /**
+   * The section's main pages (N466): a sidebar click in the desktop app brings
+   * back a tab on one of them. Exact paths, or `/x/*` for a path and all below.
+   * Defaults to the link's own path.
+   */
+  tabHome?: readonly string[];
 }
 
 export const PRIMARY_NAV: readonly NavItem[] = [
@@ -37,22 +43,37 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     label: 'Quantitative Research',
     icon: <ResearchIcon />,
     also: ['/research'],
+    // Research's own tabs (ResearchNav), not a pattern or scan's page.
+    tabHome: [
+      '/research',
+      '/research/watch-list',
+      '/research/screener',
+      '/research/deals',
+      '/research/patterns',
+    ],
   },
   {
     href: '/strategy-lab',
     label: 'Trading Strategy',
     icon: <LabIcon />,
     also: ['/library', '/sharing'],
+    // The lists, not one strategy, theory or share.
+    tabHome: ['/strategy-lab', '/library', '/sharing'],
   },
   { href: '/orders', label: 'Orders', icon: <OrdersIcon /> },
   { href: '/performance', label: 'Performance', icon: <ChartIcon /> },
-  { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
+  { href: '/settings', label: 'Settings', icon: <SettingsIcon />, tabHome: ['/settings/*'] },
   // The new-user guide's permanent home (N248).
   { href: '/help', label: 'Help', icon: <HelpIcon /> },
 ];
 
 /** Shown only to admins (ADR 0037), after the primary tabs. */
-const ADMIN_NAV: NavItem = { href: '/admin', label: 'Admin', icon: <AdminIcon /> };
+const ADMIN_NAV: NavItem = {
+  href: '/admin',
+  label: 'Admin',
+  icon: <AdminIcon />,
+  tabHome: ['/admin/*'],
+};
 
 export function AppShell({
   email,
@@ -92,7 +113,7 @@ export function AppShell({
                 <NavLink
                   href={item.href}
                   also={item.also}
-                  section
+                  tabHome={item.tabHome ?? [item.href]}
                   className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
                   activeClassName="bg-surface-2 font-semibold !text-ink"
                 >
