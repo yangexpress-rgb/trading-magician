@@ -274,10 +274,15 @@ function orderQuery(tx: Transaction) {
     .leftJoin(tradingAccounts, eq(tradingAccounts.id, orderIntents.accountId));
 }
 
+/**
+ * The planned leg an order came from. State-machine strategies have no
+ * entry/exit legs (their rebalance orders carry `seq:instrument` ids), so a
+ * definition without the phase gives none rather than throwing (O-026).
+ */
 function legOf(definition: unknown, phase: string, legId: string | null) {
-  const def = definition as StrategyDefinition | null;
+  const def = definition as Partial<StrategyDefinition> | null;
   if (!def || !legId || (phase !== 'entry' && phase !== 'exit')) return undefined;
-  return def[phase].orders.find((o) => o.id === legId);
+  return def[phase]?.orders?.find((o) => o.id === legId);
 }
 
 async function listScheduled(tx: Transaction, f: OrderFilters): Promise<ScheduledRow[]> {
@@ -515,7 +520,7 @@ export async function getOrderDetail(tx: Transaction, intentId: string): Promise
 
   const order = toOrderRow(row);
   const def = extra.definition as StrategyDefinition | null;
-  const phaseRule = def && order.phase !== 'flatten' ? def[order.phase] : null;
+  const phaseRule = def && order.phase !== 'flatten' ? (def[order.phase] ?? null) : null;
   return {
     ...order,
     versionId: extra.versionId,

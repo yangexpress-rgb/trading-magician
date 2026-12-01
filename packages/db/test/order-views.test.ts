@@ -1,6 +1,8 @@
 import {
   checkPreTradeRisk,
   createDefinition,
+  DEFAULT_MACHINE_EXECUTION,
+  DEFAULT_MACHINE_RISK,
   newCycleState,
   type BrokerUpdate,
   type OrderIntent,
@@ -94,9 +96,9 @@ interface Cycle {
   cycleId: string;
 }
 
-async function startCycle(name: string): Promise<Cycle> {
+async function startCycle(name: string, def: StrategyDefinition = definition()): Promise<Cycle> {
   return asA(async (tx) => {
-    const s = await createStrategy(tx, userA, { name, definition: definition() });
+    const s = await createStrategy(tx, userA, { name, definition: def });
     const { versionId } = await pinDraftVersion(tx, userA, s.id);
     const [runtime] = await tx
       .insert(strategyRuntimes)
@@ -520,6 +522,49 @@ describe('order detail', () => {
     expect(d.sourceRule.trigger).toMatchObject({ mode: expect.any(String) });
     expect(d.versionNo).toBe(1);
     expect(d.idempotencyKey).toMatch(/^tm1-/);
+  });
+
+  it('opens a state-machine Rebalance order that is not sent yet (O-026)', async () => {
+    // A state-machine definition has no entry/exit legs; its rebalance legs
+    // are `seq:instrument` ids. Reading the detail used to throw.
+    const machine = {
+      form: 'state_machine',
+      machineVersion: 1,
+      trade: { kind: 'signals', instrumentIds: [demoA] },
+      machine: {
+        states: [
+          { id: 'NORMAL', name: 'Normal', targets: [{ instrumentId: demoA, weightPct: '99' }] },
+          { id: 'CASH', name: 'Cash', targets: [] },
+        ],
+        rows: [{ id: 'r1', outcome: { kind: 'go', stateId: 'NORMAL' } }],
+      },
+      execution: { ...DEFAULT_MACHINE_EXECUTION },
+      risk: { ...DEFAULT_MACHINE_RISK },
+    };
+    const c = await startCycle('Machine detail', machine as unknown as StrategyDefinition);
+    const legId = `1:${demoA}`;
+    const { intentId } = await asA((tx) =>
+      recordOrderIntent(
+        tx,
+        userA,
+        intentFor(c, {
+          plannedOrderId: legId,
+          legLabel: 'Rebalance to Normal: buy DEMO-A',
+          idempotencyKey: idempotencyKey({
+            runtimeId: c.runtimeId,
+            cycleId: c.cycleId,
+            phase: 'entry',
+            legId,
+            attempt: 1,
+          }),
+        }),
+      ),
+    );
+    const d = await asA((tx) => getOrderDetail(tx, intentId));
+    expect(d.state).toBe('ready');
+    expect(d.brokerOrderId).toBeNull();
+    expect(d.sourceRule).toEqual({ plannedOrder: null, condition: null, trigger: null });
+    expect(d.legLabel).toBe('Rebalance to Normal: buy DEMO-A');
   });
 });
 

@@ -16,3 +16,7 @@ auditConfig:
     # better-auth > vitest (a test runner the deployed app never runs). Yong OK'd
     # skipping it on 2026-11-17.
     - GHSA-fc5q-39xc-vjpf
+# cross-spawn CVE-2026-137199 (critical, 2026-12-01): fixed in 7.1.0. Reached
+# through tooling deps that still pin ^7.0.x; remove once they move past it.
+overrides:
+  cross-spawn@<7.1.0: ^7.1.0
