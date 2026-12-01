@@ -99,6 +99,16 @@ button presses on in-app links, and stops them there, so such add-ons never get 
 clicks without modifiers, Shift-right-click and links to other sites are untouched. The e2e
 test adds a stand-in add-on that cancels right-clicks from every frame's start.
 
+## Amendment 2026-12-01 (N466): the sidebar brings back an open tab
+
+Yong opened a new tab from the sidebar each time he went back to a page, and ended up with many
+tabs for the same thing. Sidebar links now carry their section's paths (`data-tab-section`: the
+link's own path and its `also` paths, so Trading Strategy covers Strategy Lab, Library and
+Sharing). Inside a tab, a plain click or right-click on a sidebar link switches to the tab already
+showing that section, preferring the current tab; with none open, a plain click follows the link
+in place and a right-click opens a new tab, as before. Cmd/Ctrl-click and middle-click still open
+a new tab, for when a second one is wanted. Other links are unchanged.
+
 ## Amendment 2026-11-13: brighter icon
 
 Yong found the indigo background too dark and chose a brighter one. The icon keeps the

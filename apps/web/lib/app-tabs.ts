@@ -75,3 +75,30 @@ export function opensNewTab(e: {
 }): boolean {
   return e.metaKey || e.ctrlKey || e.button === 1 || e.target === '_blank';
 }
+
+/**
+ * Sidebar links carry the paths of their section in this attribute, separated
+ * by spaces (N466), so the tab host can switch to a tab already in that
+ * section instead of opening another one.
+ */
+export const TAB_SECTION_ATTR = 'data-tab-section';
+
+/** True when an in-app path (with query or hash) lies in one of the section's paths. */
+export function inSection(url: string, section: readonly string[]): boolean {
+  const path = url.split(/[?#]/, 1)[0] ?? '';
+  return section.some((p) => p !== '' && (path === p || path.startsWith(`${p}/`)));
+}
+
+/**
+ * The open tab already showing a sidebar link's section (N466): the active tab
+ * when it does, otherwise the first tab that does, or null when none is open.
+ */
+export function sectionTab(
+  tabs: readonly AppTab[],
+  section: readonly string[],
+  activeId: string,
+): AppTab | null {
+  const active = tabs.find((t) => t.id === activeId);
+  if (active && inSection(active.url, section)) return active;
+  return tabs.find((t) => inSection(t.url, section)) ?? null;
+}

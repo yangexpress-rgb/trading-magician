@@ -8,6 +8,8 @@ import {
   TABS_STORAGE_KEY,
   opensNewTab,
   readStoredTabs,
+  sectionTab,
+  TAB_SECTION_ATTR,
   tabPath,
   tabTitle,
 } from '@/lib/app-tabs';
@@ -49,10 +51,16 @@ function initialTabs(open: string | null): { tabs: AppTab[]; active: string } {
  * frame running the normal app, so a tab keeps its page and state while
  * another is shown, as browser tabs do. Cmd/Ctrl-click, middle-click and
  * target="_blank" on in-app links open new tabs; so does right-click (N258).
+ * Sidebar links bring back a tab already showing their section (N466).
  */
 export function TabHost({ open }: { open: string | null }) {
   const [state, setState] = useState<{ tabs: AppTab[]; active: string } | null>(null);
   const frames = useRef(new Map<string, HTMLIFrameElement>());
+  // Read by the frames' click listeners, which are wired once per frame.
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   useEffect(() => setState(initialTabs(open)), [open]);
 
@@ -64,6 +72,21 @@ export function TabHost({ open }: { open: string | null }) {
       const tabs = [...s.tabs.slice(0, i + 1), t, ...s.tabs.slice(i + 1)];
       return { tabs, active: activate ? t.id : s.active };
     });
+  }, []);
+
+  /**
+   * For a sidebar link (N466): the open tab already showing its section, or
+   * null when none is (or the link is not a sidebar link).
+   */
+  const tabForSection = useCallback((a: HTMLAnchorElement): AppTab | null => {
+    const s = stateRef.current;
+    const section = a.getAttribute(TAB_SECTION_ATTR)?.split(' ').filter(Boolean);
+    if (!s || !section?.length) return null;
+    return sectionTab(s.tabs, section, s.active);
+  }, []);
+
+  const activateTab = useCallback((id: string) => {
+    setState((s) => (s && s.tabs.some((t) => t.id === id) ? { ...s, active: id } : s));
   }, []);
 
   const closeTab = useCallback((id: string) => {
@@ -152,10 +175,23 @@ export function TabHost({ open }: { open: string | null }) {
         if (!hit) return;
         const { a, path } = hit;
         const target = a.target || null;
+        const forced = e.metaKey || e.ctrlKey || e.button === 1;
+        // A sidebar link brings back the tab already showing its section (N466)
+        // instead of opening another or loading the page a second time; the
+        // tab clicked in just follows the link. Cmd/Ctrl/middle-click still
+        // open a new tab.
+        const existing = forced ? null : tabForSection(a);
+        if (existing && existing.id !== stateRef.current?.active) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          activateTab(existing.id);
+          return;
+        }
         if (!opensNewTab({ metaKey: e.metaKey, ctrlKey: e.ctrlKey, button: e.button, target }))
           return;
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (existing) return;
         // Like a browser: a plain new-window link opens in front; Cmd/Ctrl-click behind.
         openTab(path, target === '_blank' && !e.metaKey && !e.ctrlKey && e.button === 0);
       };
@@ -167,7 +203,10 @@ export function TabHost({ open }: { open: string | null }) {
         if (!hit) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        openTab(hit.path, true);
+        // A sidebar link brings back the tab already showing its section (N466).
+        const existing = tabForSection(hit.a);
+        if (existing) activateTab(existing.id);
+        else openTab(hit.path, true);
       };
       // Middle and right button presses on in-app links stay with the app too.
       const onButton = (e: globalThis.MouseEvent) => {
@@ -183,7 +222,7 @@ export function TabHost({ open }: { open: string | null }) {
       win.addEventListener('pointerdown', onButton, true);
       win.addEventListener('pointerup', onButton, true);
     },
-    [openTab],
+    [openTab, tabForSection, activateTab],
   );
 
   if (!state) return <div className="h-screen bg-canvas" />;
