@@ -49,6 +49,7 @@ import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { AccountButtons } from '@/components/performance/account-buttons';
 import { AccountsSection } from '@/components/performance/accounts-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
+import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
 /**
  * The Performance tab (Design v1.0 §10, §15.3; ADR 0021): filters, headline
@@ -382,7 +383,7 @@ export function PerformanceView({
           onChange={(e) => set({ strategyId: e.target.value || undefined, versionId: undefined })}
         >
           <option value="">All strategies</option>
-          {strategies.map((s) => (
+          {sortByStrategyNumberDesc(strategies).map((s) => (
             <option key={s.id} value={s.id}>
               {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
             </option>

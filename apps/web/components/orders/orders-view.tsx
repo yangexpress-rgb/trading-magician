@@ -60,6 +60,7 @@ import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { filtersToSearch, useOrders, type LiveState, type OrderFilters } from './use-orders';
 import { Pager, pageFrom } from '@/components/list/pager';
+import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
 const LIVE_TEXT: Record<LiveState, string> = {
   connecting: 'Connecting to live updates…',
@@ -1009,7 +1010,7 @@ export function OrdersView({
           onChange={(e) => set({ strategyId: e.target.value || undefined })}
         >
           <option value="">Any strategy</option>
-          {strategies.map((s) => (
+          {sortByStrategyNumberDesc(strategies).map((s) => (
             <option key={s.id} value={s.id}>
               {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
             </option>
