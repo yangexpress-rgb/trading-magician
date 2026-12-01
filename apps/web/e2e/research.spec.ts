@@ -106,14 +106,12 @@ test('shows the screener’s figures for the charted stock in Prices (N464)', as
     'false',
   );
   await openSection(page, 'Prices');
-  const table = prices.getByRole('table', { name: 'Price charts prices' });
-  await expect(table.getByRole('columnheader', { name: 'DEMO-IDX' })).toBeVisible({
-    timeout: 30_000,
-  });
-  const row = (name: string) => table.getByRole('row', { name: new RegExp(`^${name}`) });
-  await expect(row('5-day change %')).not.toContainText('—');
-  await expect(row('50-day change %')).toBeVisible();
-  await expect(row('200-day change %')).toBeVisible();
+  // Compact, like Performance's figures: a headline strip, then short lists.
+  const asset = prices.getByRole('region', { name: 'DEMO-IDX prices' });
+  await expect(asset.getByText('Today’s change')).toBeVisible({ timeout: 30_000 });
+  await expect(asset.getByText('50-day change')).toBeVisible();
+  await expect(asset.getByText('200-day change')).toBeVisible();
+  await expect(asset.getByRole('region', { name: 'DEMO-IDX Today' })).toContainText('Open');
   await expect(prices.getByText('Figures from Demo')).toBeVisible();
 });
 
