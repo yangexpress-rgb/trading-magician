@@ -204,7 +204,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     .getByRole('cell')
     .first()
     .dblclick();
-  await expect(page).toHaveURL(/\/execution\/orders\?runtime=/);
+  await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
   await expect(page).not.toHaveURL(/from=/);
   const runChip = bar.getByRole('listitem').filter({ hasText: /Paper buyer \(this run\)/ });
   await expect(runChip).toBeVisible();
