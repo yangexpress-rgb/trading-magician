@@ -27,7 +27,7 @@ export interface NumberColumnSpec {
   company?: true;
   /** From the daily options recording (ADR 0048); hidden while no row has it. */
   options?: true;
-  /** From the stored 52-week lows and highs (N290); hidden while no row has it. */
+  /** From the stored 52-week lows and highs (N290), or their stored closes (N463); hidden while no row has it. */
   range?: true;
 }
 
@@ -125,6 +125,22 @@ export const NUMBER_COLUMNS: readonly NumberColumnSpec[] = [
     hint: 'Last price against the close 21 sessions ago',
     format: 'pct',
     shown: true,
+  },
+  {
+    key: 'change50dPct',
+    label: '50-day change %',
+    hint: 'Last price against the close 50 trading days ago, split-adjusted',
+    format: 'pct',
+    shown: true,
+    range: true,
+  },
+  {
+    key: 'change200dPct',
+    label: '200-day change %',
+    hint: 'Last price against the close 200 trading days ago, split-adjusted',
+    format: 'pct',
+    shown: true,
+    range: true,
   },
   {
     key: 'high1m',
@@ -604,6 +620,8 @@ export function isSigned(key: ScreenNumberColumn): boolean {
     key === 'gapPct' ||
     key === 'change5dPct' ||
     key === 'change1mPct' ||
+    key === 'change50dPct' ||
+    key === 'change200dPct' ||
     key === 'revenueGrowthPct'
   );
 }

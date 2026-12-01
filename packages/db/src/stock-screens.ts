@@ -35,22 +35,31 @@ export interface StockScreenData extends StockScreenSummary {
 /** A ready screen this recent is shown again instead of asking the feed. */
 export const SCREEN_REUSE_SECONDS = 60;
 
+/** The universe of a screen of a few named symbols (N464). */
+export const SYMBOLS_UNIVERSE = 'symbols';
+
 /** Starts a screen, or hands back the one in progress or from the last minute. */
 export async function requestStockScreen(
   tx: Transaction,
   input: {
     userId: string;
     universe?: StockScreenUniverse | undefined;
+    /** Only these symbols (N464): Price charts' Prices section; the universe is then ignored. */
+    symbols?: readonly string[] | undefined;
     fresh?: boolean | undefined;
   },
 ): Promise<StockScreenSummary> {
-  const universe = input.universe ?? 'all';
+  const symbols = input.symbols?.length ? [...new Set(input.symbols)].sort() : null;
+  const universe = symbols ? SYMBOLS_UNIVERSE : (input.universe ?? 'all');
   const [recent] = await tx
     .select({ id: stockScreens.id })
     .from(stockScreens)
     .where(
       and(
         eq(stockScreens.universe, universe),
+        symbols
+          ? sql`array_to_string(${stockScreens.symbols}, ',') = ${symbols.join(',')}`
+          : sql`${stockScreens.symbols} IS NULL`,
         input.fresh
           ? eq(stockScreens.status, 'pending')
           : sql`(${stockScreens.status} = 'pending' OR (${stockScreens.status} = 'ready' AND ${stockScreens.createdAt} > now() - make_interval(secs => ${SCREEN_REUSE_SECONDS})))`,
@@ -61,7 +70,7 @@ export async function requestStockScreen(
   if (recent) return getStockScreen(tx, recent.id);
   const [row] = await tx
     .insert(stockScreens)
-    .values({ userId: input.userId, universe })
+    .values({ userId: input.userId, universe, symbols })
     .returning({ id: stockScreens.id });
   if (!row) throw new Error('stock screen insert failed');
   return getStockScreen(tx, row.id);
@@ -136,6 +145,7 @@ export async function loadPendingScreen(tx: Transaction, id: string) {
       id: stockScreens.id,
       attempts: stockScreens.attempts,
       universe: stockScreens.universe,
+      symbols: stockScreens.symbols,
     })
     .from(stockScreens)
     .where(and(eq(stockScreens.id, id), eq(stockScreens.status, 'pending')));

@@ -52,3 +52,11 @@ screen (about 11,000 listings) would cost hundreds of feed requests per screen.
 - Stocks nobody has looked up are blank on an "All US stocks" screen until someone charts them.
 - The daily job adds about 30 to 40 multi-symbol requests per day for ~2,000 stocks.
 - A split on the day shows unadjusted for that session until the post-close recompute.
+
+## Amendment 2026-12-01 (N463, N464)
+
+- The stored row also keeps the closes 49, 50, 199 and 200 sessions before its as-of session, so
+  the screener and Price charts show the 50-day and 200-day change % (trading days) without
+  loading 200 sessions for every listing on each screen. Same coverage as the 52-week columns.
+- Price charts' Prices section shows the screener's columns for the charted and compared symbols
+  from a screen of just those symbols (`stock_screen.symbols`).

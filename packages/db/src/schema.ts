@@ -587,6 +587,8 @@ export const stockScreens = pgTable(
     status: stockScreenStatus('status').notNull().default('pending'),
     /** Which stocks: a built-in stock group's members (ADR 0080), or every listing the feed covers ('all'). */
     universe: text('universe').notNull().default('all'),
+    /** With universe 'symbols': only these symbols, as Price charts' Prices section asks (N464). */
+    symbols: text('symbols').array(),
     /** New York date of the session the screen calls today. */
     sessionDate: date('session_date'),
     /** Row tuples in the order of `SCREEN_TEXT_COLUMNS`, `SCREEN_PRICE_COLUMNS`, lastAt, instrumentId, `SCREEN_FUNDAMENTAL_COLUMNS`. */
@@ -3425,6 +3427,11 @@ export const priceRanges52w = pgTable(
     tailHigh: doublePrecision('tail_high').notNull(),
     tailHighOn: date('tail_high_on', { mode: 'string' }).notNull(),
     tailHighDays: integer('tail_high_days').notNull(),
+    /** Closes 49, 50, 199 and 200 sessions before the as-of one, for the 50- and 200-day change (N463). */
+    close49: doublePrecision('close_49'),
+    close50: doublePrecision('close_50'),
+    close199: doublePrecision('close_199'),
+    close200: doublePrecision('close_200'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

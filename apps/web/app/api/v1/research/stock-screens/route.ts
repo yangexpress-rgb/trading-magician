@@ -8,7 +8,14 @@ export const dynamic = 'force-dynamic';
 export const POST = api(async (request, { userId, tx }) => {
   const body = await readJson(request, createStockScreenRequest);
   return Response.json(
-    await tx((t) => requestStockScreen(t, { userId, universe: body.universe, fresh: body.fresh })),
+    await tx((t) =>
+      requestStockScreen(t, {
+        userId,
+        universe: body.universe,
+        symbols: body.symbols,
+        fresh: body.fresh,
+      }),
+    ),
     {
       status: 202,
     },

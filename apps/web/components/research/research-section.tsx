@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 const KEY = (id: string) => `tm.research.open.${id}`;
 
 /**
- * A section under the price chart (Options, Earnings, Company) that starts
+ * A section under the price chart (Prices, Options, Earnings, Company) that starts
  * closed (N202): its title opens it to show everything, and closes it again.
  * The header's short facts (next release, the data source) stay in sight.
  * Each browser remembers which sections the person left open.
@@ -15,15 +15,19 @@ export function ResearchSection({
   id,
   title,
   extra,
+  onOpenChange,
   children,
 }: {
   id: string;
   title: string;
   /** Shown beside the title whether open or closed. */
   extra?: ReactNode;
+  /** Told whether the section is open, so a section can load only once opened. */
+  onOpenChange?: ((open: boolean) => void) | undefined;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
   useEffect(() => {
     try {
       if (window.localStorage.getItem(KEY(id)) === '1') setOpen(true);

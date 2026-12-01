@@ -160,7 +160,11 @@ export async function runStockScreens(options: StockScreenOptions): Promise<numb
       const result = await withTimeout(
         provider.screen(
           { now, credential },
-          isStockGroupId(pending.universe) ? { symbols: stockGroup(pending.universe).members } : {},
+          pending.symbols?.length
+            ? { symbols: new Set(pending.symbols) }
+            : isStockGroupId(pending.universe)
+              ? { symbols: stockGroup(pending.universe).members }
+              : {},
         ),
         SCREENS.timeoutMs,
         'The screen',

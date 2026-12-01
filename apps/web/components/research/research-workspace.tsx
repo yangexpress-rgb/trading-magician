@@ -35,6 +35,7 @@ import { CompanyPanel } from './company-panel';
 import { ComparePicker } from './compare-picker';
 import { EarningsPanel } from './earnings-panel';
 import { OptionsPanel } from './options-panel';
+import { PricesPanel } from './prices-panel';
 import { PriceChart, type ChartStyle, type ComparedSeries } from './price-chart';
 import { StockPicker } from './stock-picker';
 import { useChartHistory } from './use-chart-history';
@@ -535,6 +536,13 @@ export function ResearchWorkspace({
             )}
           </Card>
         </section>
+        {selected && !dailyOnly && (
+          <PricesPanel
+            instruments={[selected.id, ...sel.compare]
+              .map((id) => instruments.find((i) => i.id === id))
+              .filter((i): i is InstrumentOptionDto => !!i && !isIndicatorOnlyClass(i.assetClass))}
+          />
+        )}
         {selected && !dailyOnly && (
           <OptionsPanel instrument={selected} optionsFeed={optionsFeed} onCone={setCone} />
         )}

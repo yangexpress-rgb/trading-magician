@@ -932,6 +932,13 @@
       "when": 1796078221526,
       "tag": "0132_options_feed_name",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1796097909977,
+      "tag": "0133_screen_symbols_long_changes",
+      "breakpoints": true
     }
   ]
 }

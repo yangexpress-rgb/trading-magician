@@ -118,6 +118,24 @@ describe('52-week low and high (N290)', () => {
     expect(newLow.fromLowPct).toBe(50);
   });
 
+  it('gives the 50-day and 200-day change as the screener counts sessions (N463)', () => {
+    const days = sessions(300);
+    const stored = yearRange(days)!;
+    const pctOf = (to: number, from: number) => Math.round((to / from - 1) * 10000) / 100;
+    // As of the stored session (market closed): its close against 50 and 200 sessions before.
+    const closed = liveYearRange(stored, null);
+    expect(closed.change50dPct).toBe(pctOf(stored.close, days.at(-51)!.close));
+    expect(closed.change200dPct).toBe(pctOf(stored.close, days.at(-201)!.close));
+    // The next session trading: today's last against 50 and 200 sessions before today,
+    // yesterday counting as one, as the screener's 5-day and 1-month change do.
+    const today = nextTradingDay(stored.asOf);
+    const live = liveYearRange(stored, { date: today, low: 1, high: 500, last: 123 });
+    expect(live.change50dPct).toBe(pctOf(123, days.at(-50)!.close));
+    expect(live.change200dPct).toBe(pctOf(123, days.at(-200)!.close));
+    // Rows stored before N463 have no closes back yet.
+    expect(liveYearRange({ ...stored, closesBack: null }, null).change50dPct).toBeNull();
+  });
+
   it('keeps stored figures that are more than a session old', () => {
     const stored = yearRange(sessions(300))!;
     const later = nextTradingDay(nextTradingDay(stored.asOf));
