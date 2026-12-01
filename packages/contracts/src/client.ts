@@ -14,6 +14,8 @@ import type {
 } from './billing';
 import { ApiError, type ApiErrorBody } from './errors';
 import type {
+  AccountMonitorDto,
+  AccountMonitorQuery,
   PerformanceQuery,
   PerformanceSummaryDto,
   PerformanceTimeseriesDto,
@@ -238,6 +240,9 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
         call<PerformanceTimeseriesDto>('GET', `/performance/timeseries${query(q)}`),
       trades: (q: PerformanceQuery = {}) =>
         call<PerformanceTradesDto>('GET', `/performance/trades${query(q)}`),
+      /** The Accounts section (N468): one card per broker account. */
+      accounts: (q: AccountMonitorQuery = {}) =>
+        call<AccountMonitorDto>('GET', `/performance/accounts${query(q)}`),
     },
     billing: {
       plans: () => call<PlanListDto>('GET', '/plans'),

@@ -9,6 +9,7 @@ import {
   type OptionActivity,
   type OptionQuote,
   type BrokerAccountBalance,
+  type BrokerOpenOrder,
   type BrokerAdapter,
   type BrokerCapabilities,
   type BrokerOrderRequest,
@@ -555,6 +556,15 @@ export class AlpacaBroker implements BrokerAdapter {
       equity: a.equity,
       dayTrades: a.daytrade_count,
       margin: Number(a.multiplier) > 1,
+      // Account monitoring (N467, ADR 0139): read as the broker reports them, never worked out.
+      buyingPower: a.buying_power,
+      optionsBuyingPower: a.options_buying_power,
+      regtBuyingPower: a.regt_buying_power,
+      longMarketValue: a.long_market_value,
+      shortMarketValue: a.short_market_value,
+      initialMargin: a.initial_margin,
+      maintenanceMargin: a.maintenance_margin,
+      lastEquity: a.last_equity,
       // Read from the broker, never assumed (options brief v0.2 §5.4, ADR 0123).
       ...(typeof a.options_trading_level === 'number'
         ? { optionsLevel: a.options_trading_level }
@@ -572,9 +582,33 @@ export class AlpacaBroker implements BrokerAdapter {
         instrumentId,
         quantity: (p.side === 'short' ? size.neg() : size).toString(),
         averageCost: p.avg_entry_price,
+        // N469: the broker's own value, which explains an options difference at the close.
+        ...(p.market_value ? { marketValue: p.market_value } : {}),
       });
     }
     return out;
+  }
+
+  /**
+   * Orders open at Alpaca (N467, ADR 0139), to find any the app did not place.
+   * A combo is one order here; its legs report under it.
+   */
+  async openOrders(_accountId: string): Promise<BrokerOpenOrder[]> {
+    const orders = await this.client.trading<AlpacaOrder[]>('GET', '/v2/orders', {
+      query: { status: 'open', limit: 500, direction: 'asc', nested: true },
+    });
+    return orders.map((o) => ({
+      brokerOrderId: o.id,
+      clientOrderId: appClientOrderId(o.client_order_id),
+      symbol: o.symbol,
+      side: o.side,
+      assetClass: o.asset_class === 'us_option' || o.order_class === 'mleg' ? 'option' : 'equity',
+      quantityLeft: Decimal.max(new Decimal(o.qty ?? 0).minus(o.filled_qty || 0), 0).toString(),
+      ...(o.limit_price ? { limitPrice: o.limit_price } : {}),
+      ...(o.stop_price ? { stopPrice: o.stop_price } : {}),
+      ...(o.position_intent ? { positionIntent: o.position_intent } : {}),
+      submittedAt: o.submitted_at,
+    }));
   }
 
   /** §7.1: re-prices a working options limit order in place (Alpaca replaces it). */

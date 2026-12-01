@@ -159,6 +159,7 @@ export class FakeAlpaca {
   private readonly combos = new Map<string, ComboMeta>();
   /** Cash moved outside fills: assignment and exercise at the strike (Phase O2). */
   private cashAdjust = new Decimal(0);
+  private accountFigures: Partial<AlpacaAccount> | undefined;
   /** Non-trade options activities (OPASN, OPEXC, OPEXP), as Alpaca posts them the next day. */
   private readonly optionActivities: {
     id: string;
@@ -208,6 +209,14 @@ export class FakeAlpaca {
   }
 
   /** The account's options approval level, as Alpaca reports it (ADR 0123). */
+  /**
+   * Overrides the account's reported figures (N467), e.g. a buying power the
+   * test wants; `undefined` returns a field to its worked-out value.
+   */
+  setAccountFigures(figures: Partial<AlpacaAccount> | undefined) {
+    this.accountFigures = figures;
+  }
+
   setOptionsLevel(level: number | undefined) {
     this.optionsLevel = level;
   }
@@ -479,6 +488,8 @@ export class FakeAlpaca {
       cash = a.side === 'buy' ? cash.minus(value) : cash.plus(value);
     }
     let held = new Decimal(0);
+    let long = new Decimal(0);
+    let short = new Decimal(0);
     for (const p of await this.broker.positions(ACCOUNT)) {
       const asset = FAKE_ALPACA_ASSETS[p.instrumentId];
       const quote = isOcc(p.instrumentId)
@@ -486,11 +497,12 @@ export class FakeAlpaca {
         : asset
           ? await this.demoQuotes.latestQuote({ instrumentId: p.instrumentId, symbol: asset.demo })
           : undefined;
-      held = held.plus(
-        new Decimal(p.quantity)
-          .times(quote?.last ?? p.averageCost ?? 0)
-          .times(unitsOf(p.instrumentId)),
-      );
+      const value = new Decimal(p.quantity)
+        .times(quote?.last ?? p.averageCost ?? 0)
+        .times(unitsOf(p.instrumentId));
+      held = held.plus(value);
+      if (value.gte(0)) long = long.plus(value);
+      else short = short.plus(value);
     }
     cash = cash.plus(this.cashAdjust);
     return {
@@ -504,6 +516,16 @@ export class FakeAlpaca {
       shorting_enabled: this.shortingEnabled,
       cash: cash.toString(),
       equity: cash.plus(held).toString(),
+      // N467: margin-account figures worked out the simple way, unless a test sets them.
+      buying_power: Decimal.max(cash.plus(held).times(2).minus(long), 0).toString(),
+      regt_buying_power: Decimal.max(cash.plus(held).times(2).minus(long), 0).toString(),
+      options_buying_power: Decimal.max(cash, 0).toString(),
+      long_market_value: long.toString(),
+      short_market_value: short.toString(),
+      initial_margin: long.div(2).toString(),
+      maintenance_margin: long.div(4).toString(),
+      last_equity: accountFixture.equity,
+      ...this.accountFigures,
     };
   }
 

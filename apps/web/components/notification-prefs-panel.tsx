@@ -31,6 +31,8 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   option_assigned: "A Wheel's put is assigned and it buys the shares",
   option_called_away: "A Wheel's call is assigned and its shares are called away",
   process_moved: 'An options process moves a unit to another block, or ends',
+  account_alert:
+    'An account is short of buying power for orders not yet sent, the broker refuses an order for it, or strategies’ books pass 125% of the account',
 };
 
 const isLocked = (kind: NotificationKindDto) =>

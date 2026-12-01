@@ -3,6 +3,7 @@ import type { PlannedOrder, StrategyDefinition } from '../strategy/schema';
 import { isOptionLeg } from '../strategy/schema';
 import { yearsTo } from './chain';
 import { coveredOf } from './covered';
+import { optionReserve } from './reserve';
 import { bsmDelta, impliedVolatility, type OptionRight } from './pricing';
 import { OPTIONS_DEFAULTS } from './trading';
 
@@ -113,9 +114,8 @@ export function comboBuyingPower(
   debit: Decimal.Value,
   multiplier: Decimal.Value = MULT,
 ): Decimal | undefined {
-  const { worst } = comboShape(legs);
-  if (worst === undefined) return undefined;
-  return Decimal.max(worst.neg(), 0).plus(Decimal.max(debit, 0)).times(multiplier);
+  // The one coverage rule (N470): every reserve in the app comes from optionReserve.
+  return optionReserve(legs, { debit, multiplier });
 }
 
 /** Greatest common divisor, for a combo's ratios in lowest terms (§5.5). */

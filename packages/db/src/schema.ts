@@ -988,6 +988,31 @@ export const tradingAccounts = pgTable(
      * brief v0.2 §5.4, ADR 0123); null until it has said. Never assumed.
      */
     brokerOptionsLevel: smallint('broker_options_level'),
+    /**
+     * Account monitoring (N467, ADR 0139): the broker's latest figures, each
+     * as it reported them, and when (`brokerFiguresAt`), so every figure shown
+     * carries its age. Written by the valuation in session and by the
+     * broker-figures poll outside it.
+     */
+    brokerCash: numeric('broker_cash'),
+    brokerBuyingPower: numeric('broker_buying_power'),
+    brokerOptionsBuyingPower: numeric('broker_options_buying_power'),
+    brokerRegtBuyingPower: numeric('broker_regt_buying_power'),
+    brokerLongMarketValue: numeric('broker_long_market_value'),
+    brokerShortMarketValue: numeric('broker_short_market_value'),
+    brokerInitialMargin: numeric('broker_initial_margin'),
+    brokerMaintenanceMargin: numeric('broker_maintenance_margin'),
+    brokerLastEquity: numeric('broker_last_equity'),
+    brokerFiguresAt: timestamp('broker_figures_at', { withTimezone: true }),
+    /**
+     * Orders open at the broker that the app did not place (N467): a count,
+     * about how much they hold, and a few of them, as of `brokerOrdersAt`.
+     */
+    brokerUntrackedOrders: jsonb('broker_untracked_orders'),
+    brokerOrdersAt: timestamp('broker_orders_at', { withTimezone: true }),
+    /** The broker-figures poll's own queue (N467): when it last asked, and its lease. */
+    brokerPolledAt: timestamp('broker_polled_at', { withTimezone: true }),
+    brokerPollLeaseExpiresAt: timestamp('broker_poll_lease_expires_at', { withTimezone: true }),
     ...timestamps(),
     rowVersion: rowVersion(),
   },
@@ -1993,6 +2018,17 @@ export const accountValuations = pgTable(
     appEquity: numeric('app_equity'),
     brokerEquity: numeric('broker_equity'),
     brokerCash: numeric('broker_cash'),
+    /** The broker's other figures at this valuation (N467, ADR 0139). */
+    brokerBuyingPower: numeric('broker_buying_power'),
+    brokerOptionsBuyingPower: numeric('broker_options_buying_power'),
+    brokerRegtBuyingPower: numeric('broker_regt_buying_power'),
+    brokerLongMarketValue: numeric('broker_long_market_value'),
+    brokerShortMarketValue: numeric('broker_short_market_value'),
+    /**
+     * At the close (N469): the part of `difference` explained by options the
+     * valuation holds at cost for want of a price; then no drift is raised.
+     */
+    explainedByOptions: numeric('explained_by_options'),
     realized: numeric('realized').notNull(),
     unrealized: numeric('unrealized').notNull(),
     fees: numeric('fees').notNull(),
@@ -2152,6 +2188,11 @@ export const INCIDENT_KINDS = [
   'safety_close',
   'account_daily_loss',
   'account_feed',
+  // Account monitoring (N469, ADR 0139): one open per account and kind; they pause nothing.
+  'account_shortfall',
+  'account_buying_power',
+  'account_oversubscribed',
+  'account_drift',
 ] as const;
 
 /** Something that made execution unsafe or uncertain; open until resolved. */
@@ -2190,7 +2231,7 @@ export const executionIncidents = pgTable(
     index('execution_incident_user_idx').on(t.userId, t.openedAt),
     check(
       'execution_incident_kind',
-      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed')`,
+      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift')`,
     ),
     check('execution_incident_summary_length', sql`char_length(${t.summary}) <= 500`),
     check('execution_incident_resolution_length', sql`char_length(${t.resolution}) <= 500`),
@@ -2226,6 +2267,8 @@ export const NOTIFICATION_KINDS = [
   'option_called_away',
   // An options process moved a unit to another block, or ended (N422, ADR 0127).
   'process_moved',
+  // An account-level alert (N469, ADR 0139): short of buying power, a refusal for it, books over the account, drift.
+  'account_alert',
 ] as const;
 
 /** In-app notifications (§16.3). Email and push come with Phase 4 preferences. */
@@ -2256,7 +2299,7 @@ export const notifications = pgTable(
       .where(sql`${t.readAt} is null`),
     check(
       'notification_kind',
-      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved')`,
+      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
     check('notification_body_length', sql`char_length(${t.body}) <= 1000`),

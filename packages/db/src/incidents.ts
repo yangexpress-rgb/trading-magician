@@ -27,6 +27,11 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   safety_close: 'triggered',
   account_daily_loss: 'risk_pause',
   account_feed: 'disconnect',
+  // Account monitoring (N469): warnings, never pauses.
+  account_shortfall: 'account_alert',
+  account_buying_power: 'account_alert',
+  account_oversubscribed: 'account_alert',
+  account_drift: 'reconciliation_mismatch',
 };
 
 const TITLES: Record<IncidentKind, string> = {
@@ -38,6 +43,10 @@ const TITLES: Record<IncidentKind, string> = {
   safety_close: 'Safety close: positions were sold',
   account_daily_loss: 'Account daily loss limit reached',
   account_feed: 'An account’s data feed stopped',
+  account_shortfall: 'Orders not yet sent are more than the account can fill',
+  account_buying_power: 'The broker refused an order for buying power',
+  account_oversubscribed: 'Strategies’ books are more than the account holds',
+  account_drift: 'The account differs from the broker at the close',
 };
 
 export interface OpenIncidentInput {

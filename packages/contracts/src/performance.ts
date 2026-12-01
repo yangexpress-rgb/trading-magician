@@ -199,3 +199,139 @@ export interface PerformanceTradesDto {
   currency: 'USD';
   trades: PerformanceTradeDto[];
 }
+
+// ---------------------------------------------------------------------------
+// Accounts section (account monitoring brief v0.2; N467–N469, ADR 0139)
+
+export interface AccountBrokerFiguresDto {
+  cash: string | null;
+  equity: string | null;
+  /** What the broker will accept now: its open orders already taken out. */
+  buyingPower: string | null;
+  optionsBuyingPower: string | null;
+  /** The overnight (Reg T) figure. */
+  regtBuyingPower: string | null;
+  longMarketValue: string | null;
+  shortMarketValue: string | null;
+  initialMargin: string | null;
+  maintenanceMargin: string | null;
+  lastEquity: string | null;
+  asOf: string | null;
+}
+
+export interface StagedGroupDto {
+  strategyId: string;
+  label: string;
+  orders: number;
+  total: string;
+}
+
+export interface StagedSetDto {
+  orders: number;
+  total: string;
+  byStrategy: StagedGroupDto[];
+}
+
+export interface UntrackedOrderDto {
+  symbol: string;
+  side: 'buy' | 'sell';
+  quantity: string;
+  limitPrice: string | null;
+  submittedAt: string;
+  held: string | null;
+}
+
+export interface AccountRunBookDto {
+  runtimeId: string;
+  strategyId: string;
+  label: string;
+  status: 'running' | 'paused' | 'awaiting_confirmation';
+  startingCapital: string;
+  cash: string;
+  equity: string;
+  pctOfAccount: string | null;
+}
+
+export interface ReservationDto {
+  strategyId: string;
+  label: string;
+  kind: 'open' | 'staged';
+  words: string;
+  reserve: string | null;
+}
+
+export interface AccountAlertDto {
+  id: string;
+  kind: string;
+  summary: string;
+  openedAt: string;
+}
+
+export interface AccountMonitorCardDto {
+  accountId: string;
+  nickname: string;
+  maskedExternalId: string;
+  mode: 'paper' | 'live';
+  halt: { kind: 'kill_switch' | 'daily_loss'; since: string; reason: string | null } | null;
+  maxExposure: string | null;
+  broker: AccountBrokerFiguresDto;
+  exposure: { multiple: string | null; level: 'cash' | 'margin' | 'warn' };
+  staged: {
+    readyOpening: StagedSetDto;
+    workingOpening: StagedSetDto;
+    closing: StagedSetDto;
+    scheduled: number;
+    untracked: {
+      count: number;
+      held: string;
+      unpriced: number;
+      orders: UntrackedOrderDto[];
+      asOf: string;
+    } | null;
+  };
+  coverage: {
+    verdict: 'covered' | 'short' | 'unknown';
+    headroom: string | null;
+    optionsHeadroom: string | null;
+    shortBy: string;
+    readyOptionsReserve: string;
+    tail: { strategyId: string; label: string }[];
+  };
+  books: { runs: AccountRunBookDto[]; total: string; ratio: string | null };
+  reservations: { items: ReservationDto[]; total: string; cashAfter: string | null };
+  reconciliation: {
+    sessionDate: string;
+    appEquity: string | null;
+    brokerEquity: string | null;
+    difference: string | null;
+    positionsDiffer: number;
+    explainedByOptions: string | null;
+    flagged: boolean;
+    asOf: string;
+  } | null;
+  alerts: AccountAlertDto[];
+}
+
+export interface BuiltInPaperLineDto {
+  accountId: string;
+  nickname: string;
+  runs: number;
+  books: string;
+  staged: string;
+}
+
+export interface AccountMonitorDto {
+  cards: AccountMonitorCardDto[];
+  builtIn: BuiltInPaperLineDto[];
+}
+
+/** The Accounts section's filters (N468): the Performance account and mode filters only. */
+export const accountMonitorQuery = z.object({
+  accountId: z.uuid().optional(),
+  mode: z.enum(['paper', 'live']).default('paper'),
+});
+
+export type AccountMonitorQuery = {
+  accountId?: string | undefined;
+  mode?: 'paper' | 'live' | undefined;
+};

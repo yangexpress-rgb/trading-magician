@@ -27,6 +27,14 @@ export interface AlpacaAccount {
   options_approved_level?: number | undefined;
   options_trading_level?: number | undefined;
   options_buying_power?: string | undefined;
+  /** Account monitoring (N467): the overnight figure, holdings and margin, as Alpaca reports them. */
+  regt_buying_power?: string | undefined;
+  daytrading_buying_power?: string | undefined;
+  long_market_value?: string | undefined;
+  short_market_value?: string | undefined;
+  initial_margin?: string | undefined;
+  maintenance_margin?: string | undefined;
+  last_equity?: string | undefined;
   created_at: string;
 }
 

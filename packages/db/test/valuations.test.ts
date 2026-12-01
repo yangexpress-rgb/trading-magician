@@ -7,6 +7,7 @@ import { provisionWorkspace } from '../src/provision';
 import {
   accountValuations,
   bookValuations,
+  executionIncidents,
   instruments,
   notifications,
   positionSnapshots,
@@ -246,7 +247,10 @@ describe('recordValuation', () => {
     const [note] = await as(userB, (tx) =>
       tx.select().from(notifications).where(eq(notifications.kind, 'reconciliation_mismatch')),
     );
-    expect(note?.title).toBe('Demo paper account differs from the broker at the close');
+    expect(note?.title).toBe('The account differs from the broker at the close');
+    expect(note?.body).toContain(
+      'Demo paper account differs from the broker at the 2026-10-07 close',
+    );
     expect(note?.body).toContain('Equity: app $50050.00, broker $50110.00 (+$60.00)');
     expect(note?.body).toContain('DEMO-A: app 5, broker 7');
   });
@@ -285,6 +289,71 @@ describe('recordValuation', () => {
       expect.objectContaining({ instrumentId: demoA, source: 'app', quantity: '5' }),
       expect.objectContaining({ instrumentId: demoA, source: 'broker', quantity: '5' }),
     ]);
+  });
+
+  it('does not flag a close fully explained by an option book the app holds at cost (§7.4)', async () => {
+    const userC = await createUser('val-c@example.test');
+    await provisionWorkspace(t.app.db, { userId: userC, displayName: 'C' });
+    const accountC = (await as(userC, (tx) => tx.select().from(tradingAccounts)))[0]!.id;
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({ startingEquity: null })
+      .where(eq(tradingAccounts.id, accountC));
+    const runtimeC = await runtimeFor(userC);
+    const [opt] = await t.owner.db
+      .insert(instruments)
+      .values({
+        assetClass: 'option',
+        symbol: 'DEMOA261218P00090000',
+        venue: 'OPRA',
+        currency: 'USD',
+        displayName: 'DEMO-A 90 put',
+        tickSize: '0.01',
+        multiplier: '100',
+        underlyingId: demoA,
+        expiry: '2026-12-18',
+        strike: '90',
+        optionRight: 'put',
+      })
+      .returning();
+    const put = opt!.id;
+    // One put bought at $5.00: $500 at cost, and the app has no mark for it.
+    const ledgerC = () =>
+      buildLedger([
+        {
+          ...fill(runtimeC, accountC, { direction: 'buy', quantity: d(1), price: d(5) }),
+          instrumentId: put,
+          multiplier: d(100),
+        },
+      ]);
+    const value = (date: string, final: boolean, equity: string, putValue: number) =>
+      as(userC, async (tx) =>
+        recordValuation(tx, {
+          userId: userC,
+          account: (await loadAccountToValue(tx, accountC, date))!,
+          session: { date, final },
+          now: new Date(`${date}T20:05:00Z`),
+          ledger: ledgerC(),
+          marks: new Map(),
+          broker: {
+            balance: { currency: 'USD', cash: '49500', equity },
+            positions: new Map([[put, d(1)]]),
+            values: new Map([[put, d(putValue)]]),
+          },
+        }),
+      );
+    await value('2026-10-06', false, '50000', 500);
+    // The broker marks the put at $800: equity is $300 above the app's, all of it the put.
+    const close = await value('2026-10-07', true, '50300', 800);
+    expect(close.difference?.toString()).toBe('300');
+    const [row] = await as(userC, (tx) =>
+      tx.select().from(accountValuations).where(eq(accountValuations.sessionDate, '2026-10-07')),
+    );
+    expect(Number(row?.explainedByOptions)).toBe(300);
+    const drift = await as(userC, (tx) =>
+      tx.select().from(executionIncidents).where(eq(executionIncidents.kind, 'account_drift')),
+    );
+    expect(drift).toEqual([]);
   });
 
   it('within a dollar is not a difference', async () => {

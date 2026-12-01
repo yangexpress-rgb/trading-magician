@@ -56,6 +56,7 @@ import { QuickFilters } from './quick-filters';
 import { RuntimeList } from './runtime-list';
 import { AccountLabel, accountText, groupAccounts } from '@/components/accounts/account-label';
 import { AccountSwitcher } from '@/components/accounts/account-switcher';
+import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { filtersToSearch, useOrders, type LiveState, type OrderFilters } from './use-orders';
 import { Pager, pageFrom } from '@/components/list/pager';
@@ -946,6 +947,8 @@ export function OrdersView({
           </div>
         }
       />
+      {/* Account monitoring (N472): a shortfall or halt, where orders are watched. */}
+      <AccountStatusLine accountId={filters.accountId} />
       {data.status && (
         <ExecutionBanner status={data.status} when={(iso) => when(iso)} onChanged={data.refresh} />
       )}

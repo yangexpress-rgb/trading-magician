@@ -22,6 +22,7 @@ import {
   assetSide,
   closeAt,
   soldSetReserve,
+  optionReserve,
   isSoldSet,
   legSign,
   nextTradingDay,
@@ -190,8 +191,14 @@ function workingCash(work: RuntimeWork): Decimal {
     if (left.lte(0)) continue;
     const ref = work.instruments.get(o.intent.instrumentId);
     const m = new Decimal(ref?.multiplier ?? 1);
+    // The one coverage rule (N470): a sold put holds strike × 100 a contract.
     if (o.intent.side === 'sell_short' && ref?.option?.right === 'put')
-      cash = cash.plus(left.times(ref.option.strike).times(m));
+      cash = cash.plus(
+        optionReserve([{ right: 'put', strike: ref.option.strike, quantity: -1 }], {
+          sets: left,
+          multiplier: m,
+        }) ?? ZERO,
+      );
     else if (o.intent.direction === 'buy')
       cash = cash.plus(left.times(o.intent.limitPrice ?? o.intent.referencePrice).times(m));
   }

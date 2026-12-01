@@ -454,28 +454,100 @@ export async function accountExposureBook(
         ...(new Decimal(r.multiplier).eq(1) ? {} : { multiplier: r.multiplier }),
       });
   }
-  const working = await tx
+  // The same orders, on the same basis, as the Accounts card's staged totals (N468).
+  let pendingEntry = new Decimal(0);
+  for (const o of await stagedOrders(tx, accountId))
+    if (o.phase === 'entry') pendingEntry = pendingEntry.plus(o.value);
+  return { positions, options, pendingEntry };
+}
+
+/** One order the app has staged on an account and not finished (N468, ADR 0139). */
+export interface StagedOrder {
+  intentId: string;
+  runtimeId: string;
+  strategyId: string;
+  phase: 'entry' | 'exit' | 'flatten';
+  /** Ready: not sent yet. Working: at the broker (submitted, acknowledged, partly filled). */
+  stage: 'ready' | 'working';
+  direction: 'buy' | 'sell';
+  side: string;
+  /** Contracts or shares still to fill. */
+  quantityLeft: Decimal;
+  referencePrice: Decimal;
+  limitPrice: Decimal | null;
+  multiplier: string;
+  /** Quantity left × reference price × multiplier: the account exposure limit's basis (§4). */
+  value: Decimal;
+  orderGroupId: string | null;
+  option: { right: 'call' | 'put'; strike: string; expiry: string; underlyingId: string } | null;
+  eligibleAt: Date;
+  createdAt: Date;
+}
+
+/**
+ * Every order on the account in a working state (Ready, submitted,
+ * acknowledged, partly filled) with something left to fill, valued at
+ * quantity left × reference price × multiplier. The account exposure limit's
+ * pending Entry notional (ADR 0107) and the Accounts card's staged totals
+ * (N468) both read this, so they always agree. In the order the worker sends
+ * them: earliest eligible first.
+ */
+export async function stagedOrders(tx: Transaction, accountId: string): Promise<StagedOrder[]> {
+  const rows = await tx
     .select({
+      intentId: orderIntents.id,
+      runtimeId: orderIntents.runtimeId,
+      strategyId: orderIntents.strategyId,
+      phase: orderIntents.phase,
+      state: brokerOrders.state,
+      direction: orderIntents.direction,
+      side: orderIntents.side,
       quantity: orderIntents.quantity,
-      referencePrice: orderIntents.referencePrice,
       filled: brokerOrders.filledQuantity,
+      referencePrice: orderIntents.referencePrice,
+      limitPrice: orderIntents.limitPrice,
       multiplier: instruments.multiplier,
+      orderGroupId: orderIntents.orderGroupId,
+      right: instruments.optionRight,
+      strike: instruments.strike,
+      expiry: instruments.expiry,
+      underlyingId: instruments.underlyingId,
+      eligibleAt: orderIntents.eligibleAt,
+      createdAt: orderIntents.createdAt,
     })
     .from(orderIntents)
     .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
     .innerJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
     .where(
-      and(
-        eq(orderIntents.accountId, accountId),
-        eq(orderIntents.phase, 'entry'),
-        inArray(brokerOrders.state, [...WORKING_STATES]),
-      ),
-    );
-  let pendingEntry = new Decimal(0);
-  for (const w of working) {
-    const left = new Decimal(w.quantity).minus(w.filled ?? 0);
-    if (left.gt(0) && w.referencePrice)
-      pendingEntry = pendingEntry.plus(effectivePrice(left.times(w.referencePrice), w.multiplier));
+      and(eq(orderIntents.accountId, accountId), inArray(brokerOrders.state, [...WORKING_STATES])),
+    )
+    .orderBy(orderIntents.eligibleAt, orderIntents.createdAt, orderIntents.id);
+  const out: StagedOrder[] = [];
+  for (const r of rows) {
+    const left = new Decimal(r.quantity).minus(r.filled ?? 0);
+    if (!left.gt(0) || !r.referencePrice) continue;
+    const ref = new Decimal(r.referencePrice);
+    out.push({
+      intentId: r.intentId,
+      runtimeId: r.runtimeId,
+      strategyId: r.strategyId,
+      phase: r.phase as StagedOrder['phase'],
+      stage: r.state === 'ready' ? 'ready' : 'working',
+      direction: r.direction as StagedOrder['direction'],
+      side: r.side,
+      quantityLeft: left,
+      referencePrice: ref,
+      limitPrice: r.limitPrice === null ? null : new Decimal(r.limitPrice),
+      multiplier: r.multiplier,
+      value: effectivePrice(left.times(ref), r.multiplier),
+      orderGroupId: r.orderGroupId,
+      option:
+        r.right && r.strike && r.expiry && r.underlyingId
+          ? { right: r.right, strike: r.strike, expiry: r.expiry, underlyingId: r.underlyingId }
+          : null,
+      eligibleAt: r.eligibleAt,
+      createdAt: r.createdAt,
+    });
   }
-  return { positions, options, pendingEntry };
+  return out;
 }

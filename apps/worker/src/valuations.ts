@@ -29,6 +29,7 @@ import { accountResolver } from './account-router';
 import type { BrokerRegistry } from './brokers';
 import { withTimeout, type ProviderRegistry } from './providers';
 import { quotesForAccount } from './account-quotes';
+import { runBrokerFigures } from './broker-figures';
 
 /**
  * Values trading accounts (Design v1.0 §10.2; ADR 0020): every few minutes
@@ -139,10 +140,16 @@ export async function valueAccount(
         'The broker',
       );
       // Day trades, equity and margin, for pattern-day-trader awareness (ADR 0109).
-      await recordBrokerFigures(tx, accountId, balance);
+      await recordBrokerFigures(tx, accountId, balance, now);
       broker = {
         balance,
         positions: new Map(positions.map((p) => [p.instrumentId, new Decimal(p.quantity)])),
+        // N469: the broker's values, which can explain an options difference at the close.
+        values: new Map(
+          positions.flatMap((p) =>
+            p.marketValue === undefined ? [] : [[p.instrumentId, new Decimal(p.marketValue)]],
+          ),
+        ),
       };
     } catch (error) {
       // Without the broker the close cannot be checked; it stays open and is retried.
@@ -198,6 +205,8 @@ export function startValuationLoop(options: ValuationOptions & { pollMs: number 
     while (running) {
       try {
         await runValuations(options);
+        // The broker figures outside the session too, and the account alerts (N467, N469).
+        await runBrokerFigures(options);
       } catch (error) {
         const e = error as { name?: string; message?: string };
         options.logger.warn(
