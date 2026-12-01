@@ -61,13 +61,13 @@ morning's orders fit?" comes up.
 9. **Orders status line (N472).** The Orders page shows one line per account only when it is
    halted, short or above 2×.
 
-## Open point
+## Decided point
 
 - **O313 — exposure max loss stays its own measure.** The brief's §6 asked for one shared coverage
   function. `accountExposureBook()`'s per-run options figure was not pointed at `optionReserve()`:
   it measures what each run's combo can still lose (its max loss, O244, as the strategy limit counts
   it) for the ADR 0107 max-exposure limit, not the cash a broker sets aside, and switching it would
-  change which orders that limit refuses. Flagged to Yong rather than changed silently.
+  change which orders that limit refuses. Decided by Yong on 2026-12-01: keep it as max loss.
 
 ## Consequences
 
