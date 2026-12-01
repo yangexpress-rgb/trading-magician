@@ -77,3 +77,11 @@ morning's orders fit?" comes up.
   the broker's market value beside them.
 - Acceptance: the seeded totals test (`packages/db/test/account-monitor.test.ts`) plus the live
   first-morning check of brief §9.4 on the first trading morning after release.
+
+## Amendment (2026-12-01, N483)
+
+The Accounts section moved off the Results page to its own Performance tab, `/performance/accounts`,
+at Yong's request: Results stays about strategy outcomes, and the account cards get a page of their
+own with the same account buttons and a Paper/Live choice. Account incident links and the Execution
+account status line now open the account's card there. Incidents opened before this keep their old
+`/performance?account=…` link, which still opens Results filtered to that account.

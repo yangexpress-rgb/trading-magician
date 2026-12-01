@@ -22,8 +22,8 @@ import { subscribeLive } from '@/lib/live-events';
 import { INCIDENT_LABELS } from '@/lib/order-text';
 
 /**
- * The Accounts section at the top of Performance (account monitoring brief
- * v0.2; N468, ADR 0139): one card per broker account, with the broker's cash,
+ * The account cards on Performance › Accounts (account monitoring brief
+ * v0.2; N468, ADR 0139; their own tab since N483): one card per broker account, with the broker's cash,
  * equity and buying power, the orders staged against them, the runs' books
  * against the account, what options set aside, and the account's alerts. It
  * follows the account and paper/live filters and ignores From/To. Read-only:
@@ -49,21 +49,17 @@ export function useAccountMonitor(accountId: string | undefined, mode: 'paper' |
 }
 
 export function AccountsSection({
-  accountId,
-  mode,
+  data,
   when,
 }: {
-  accountId: string | undefined;
-  mode: 'paper' | 'live';
+  data: AccountMonitorDto;
   when: (iso: string) => string;
 }) {
-  const { data, error } = useAccountMonitor(accountId, mode);
   const id = useId();
-  if (error) return <Alert>{error}</Alert>;
-  if (!data || (data.cards.length === 0 && data.builtIn.length === 0)) return null;
+  if (data.cards.length === 0 && data.builtIn.length === 0) return null;
   return (
     <section aria-labelledby={id} className="space-y-3">
-      <h2 id={id} className="section-title">
+      <h2 id={id} className="sr-only">
         Accounts
       </h2>
       {data.cards.length > 1 && <SummaryStrip cards={data.cards} />}

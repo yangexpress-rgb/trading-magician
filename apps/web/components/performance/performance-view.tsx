@@ -46,8 +46,7 @@ import {
 } from '@/lib/performance-text';
 import { AccountLabel } from '@/components/accounts/account-label';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
-import { AccountButtons } from '@/components/performance/account-buttons';
-import { AccountsSection } from '@/components/performance/accounts-section';
+import { PerformanceHeader } from '@/components/performance/performance-header';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
@@ -341,22 +340,14 @@ export function PerformanceView({
 
   return (
     <div className="space-y-6">
-      {/* The title with one button per account beside it (N473). */}
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Performance</h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Results by strategy, account, asset and period, from reconciled fills. Amounts in US
-            dollars.
-          </p>
-        </div>
-        <AccountButtons
-          accounts={accounts}
-          mode={filters.mode}
-          accountId={filters.accountId}
-          onChange={(accountId) => set({ accountId })}
-        />
-      </div>
+      {/* The title, account buttons (N473) and the Results / Accounts tabs (N483). */}
+      <PerformanceHeader
+        tab="results"
+        accounts={accounts}
+        mode={filters.mode}
+        accountId={filters.accountId}
+        onAccountChange={(accountId) => set({ accountId })}
+      />
       <form
         aria-label="Performance filters"
         className="grid-fields gap-3"
@@ -441,12 +432,6 @@ export function PerformanceView({
       </form>
 
       {error && <Alert>{error}</Alert>}
-      {/* Account monitoring (N468): above everything else, following the account and mode filters. */}
-      <AccountsSection
-        accountId={filters.accountId}
-        mode={filters.mode}
-        when={(iso) => when(iso)}
-      />
       {filters.mode === 'live' && (
         <p className="text-sm">Live trading is not available yet, so there are no live results.</p>
       )}

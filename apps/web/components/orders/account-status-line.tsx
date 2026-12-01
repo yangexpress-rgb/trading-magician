@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useAccountMonitor } from '@/components/performance/accounts-section';
+import { accountAlertPath } from '@/lib/performance-tabs';
 import { ordersStatusLine } from '@/lib/account-monitor-text';
 
 /**
@@ -26,10 +27,7 @@ export function AccountStatusLine({ accountId }: { accountId: string | undefined
           className="rounded border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn"
         >
           {text}{' '}
-          <Link
-            href={`/performance?account=${card.accountId}#account-${card.accountId}`}
-            className="underline"
-          >
+          <Link href={accountAlertPath(card.accountId)} className="underline">
             See the account
           </Link>
         </li>
