@@ -54,6 +54,18 @@ export interface PriceChartDto {
 export const createStockScreenRequest = z.object({
   /** A built-in stock group's members (quick; ADR 0080), or every listing the feed covers. */
   universe: z.enum([...STOCK_GROUP_IDS, 'all']).optional(),
+  /** Only these symbols (N464, Price charts' Prices section); the universe is then ignored. */
+  symbols: z
+    .array(
+      z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z0-9][A-Z0-9.-]{0,14}$/),
+    )
+    .min(1)
+    .max(8)
+    .optional(),
   /** Skip the screen from the last minute and ask the feed again. */
   fresh: z.boolean().optional(),
 });

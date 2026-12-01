@@ -162,6 +162,33 @@ describe('stock screens', () => {
     expect(all.id).not.toBe(started.id);
   });
 
+  it('screens only the named symbols for Price charts’ Prices section (N464)', async () => {
+    const started = await as(userB, (tx) =>
+      requestStockScreen(tx, { userId: userB, symbols: ['ZTSTB', 'ZTSTA'] }),
+    );
+    await runStockScreens({ db: t.worker.db, ...opts });
+    const done = await as(userB, (tx) => getStockScreenData(tx, started.id));
+    expect(done.status).toBe('ready');
+    expect(
+      done
+        .rows!.map(fromScreenTuple)
+        .map((r) => r.symbol)
+        .sort(),
+    ).toEqual(['ZTSTA', 'ZTSTB']);
+    // The same symbols in any order reuse it; other symbols or the whole market do not.
+    const same = await as(userB, (tx) =>
+      requestStockScreen(tx, { userId: userB, symbols: ['ZTSTA', 'ZTSTB'] }),
+    );
+    expect(same.id).toBe(started.id);
+    const other = await as(userB, (tx) =>
+      requestStockScreen(tx, { userId: userB, symbols: ['ZTSTA'] }),
+    );
+    expect(other.id).not.toBe(started.id);
+    const all = await as(userB, (tx) => requestStockScreen(tx, { userId: userB }));
+    expect(all.id).not.toBe(started.id);
+    await runStockScreens({ db: t.worker.db, ...opts });
+  });
+
   it('reports a refused key', async () => {
     fake.failNext(401, 1);
     const done = await screen(userB, true);

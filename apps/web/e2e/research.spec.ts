@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { openStockPicker } from './research-helpers';
+import { openSection, openStockPicker } from './research-helpers';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
@@ -93,6 +93,28 @@ test('picks a stock and reads its price chart', async ({ page }) => {
   await page.reload();
   await expect(page.getByRole('heading', { level: 2, name: /DEMO-C/ })).toBeVisible();
   await expect(page.getByTestId('price-chart')).toHaveAttribute('aria-label', /^DEMO-C/);
+});
+
+test('shows the screener’s figures for the charted stock in Prices (N464)', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('research-prices'));
+  await page.goto('/research');
+  await expect(page.getByRole('heading', { level: 2, name: /DEMO-IDX/ })).toBeVisible();
+  // Prices starts closed, like the other sections under the chart.
+  const prices = page.getByRole('region', { name: 'Prices' });
+  await expect(prices.getByRole('button', { name: 'Prices', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await openSection(page, 'Prices');
+  const table = prices.getByRole('table', { name: 'Price charts prices' });
+  await expect(table.getByRole('columnheader', { name: 'DEMO-IDX' })).toBeVisible({
+    timeout: 30_000,
+  });
+  const row = (name: string) => table.getByRole('row', { name: new RegExp(`^${name}`) });
+  await expect(row('5-day change %')).not.toContainText('—');
+  await expect(row('50-day change %')).toBeVisible();
+  await expect(row('200-day change %')).toBeVisible();
+  await expect(prices.getByText('Figures from Demo')).toBeVisible();
 });
 
 test('finds a US stock by name or ticker and charts it from the Alpaca feed', async ({ page }) => {

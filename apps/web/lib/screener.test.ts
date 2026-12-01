@@ -65,6 +65,8 @@ function row(symbol: string, values: Partial<ScreenRow> = {}): ScreenRow {
     high52w: null,
     fromHigh52wPct: null,
     highAge: null,
+    change50dPct: null,
+    change200dPct: null,
     avgVolume20: 1000,
     relVolume: 1,
     lastAt: null,

@@ -90,6 +90,9 @@ export const SCREEN_RANGE_COLUMNS = [
   'fromHigh52wPct',
   /** Trading days since the 52-week high. */
   'highAge',
+  /** Last price against the close 50 and 200 trading days ago (N463), from the stored closes. */
+  'change50dPct',
+  'change200dPct',
 ] as const;
 export type ScreenRangeColumn = (typeof SCREEN_RANGE_COLUMNS)[number];
 
@@ -237,7 +240,7 @@ const NO_RANGE = Object.fromEntries(SCREEN_RANGE_COLUMNS.map((c) => [c, null])) 
 >;
 
 /** A stock's 52-week figures as screener columns. */
-export function screenRangeColumns(v: YearRangeView): Record<ScreenRangeColumn, number> {
+export function screenRangeColumns(v: YearRangeView): Record<ScreenRangeColumn, number | null> {
   return {
     low52w: round(v.low.price, 4),
     fromLow52wPct: v.fromLowPct,
@@ -245,6 +248,8 @@ export function screenRangeColumns(v: YearRangeView): Record<ScreenRangeColumn, 
     high52w: round(v.high.price, 4),
     fromHigh52wPct: v.fromHighPct,
     highAge: v.high.days,
+    change50dPct: v.change50dPct,
+    change200dPct: v.change200dPct,
   };
 }
 

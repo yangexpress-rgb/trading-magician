@@ -90,6 +90,8 @@ describe('52-week ranges job', () => {
     expect(first.pending).toBe(0);
     const a = await t.app.db.transaction((tx) => loadPriceRange(tx, ids.RNGA as string));
     expect(a?.asOf).toBe('2025-11-14');
+    // Closes 49/50 sessions back are after the June dip, 199/200 before it (N463).
+    expect(a?.closesBack).toEqual({ 49: 105, 50: 105, 199: 100, 200: 100 });
     expect(a?.low).toEqual({
       price: 49,
       on: '2025-06-02',
