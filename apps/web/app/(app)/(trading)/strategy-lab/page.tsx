@@ -18,7 +18,7 @@ import {
   STRATEGY_CATEGORIES,
   STRATEGY_CATEGORY_LABELS,
 } from '@tm/domain';
-import { Badge, EmptyState, LabIcon, ModeBadge, PageHeader, Table, Td, Th } from '@tm/ui';
+import { Badge, EmptyState, LabIcon, ModeBadge, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -210,14 +210,12 @@ export default async function StrategyLabPage({
 
   return (
     <>
-      <PageHeader
-        title="Trading Strategy"
-        description="Define entry and exit rules across any mix of assets, test them, then run them on paper."
+      <TradingStrategyNav
+        heading
         actions={
           <NewStrategyButton sources={copySources} initialCopyFrom={one('copy')} wheel={wheel} />
         }
       />
-      <TradingStrategyNav />
 
       {/* The new-user guide until it is dismissed or watched to the end (N248). */}
       {profile.guideVideoDoneAt === null && <GuideVideoCard />}

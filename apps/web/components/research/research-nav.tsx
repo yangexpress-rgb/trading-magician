@@ -1,6 +1,6 @@
 'use client';
 
-import { cx } from '@tm/ui';
+import { cx, PageTabs, pageTabActiveClass, pageTabClass } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
@@ -14,7 +14,10 @@ const TOOLS = [
   { href: '/research/patterns', label: 'Patterns' },
 ];
 
-/** The tools of Quantitative Research (§11), one page each. */
+/**
+ * The tools of Quantitative Research (§11), one page each. The tabs are the
+ * page's heading (N484): no title or description above them.
+ */
 export function ResearchNav() {
   const pathname = usePathname();
   // Remember the tab being viewed, renewed each minute while it stays open (N295).
@@ -29,26 +32,21 @@ export function ResearchNav() {
     return () => clearInterval(timer);
   }, [pathname]);
   return (
-    <nav aria-label="Tools" className="mb-6 overflow-x-auto border-b border-line">
-      <ul className="flex gap-1">
-        {TOOLS.map((t) => {
-          const active = pathname === t.href;
-          return (
-            <li key={t.href}>
-              <Link
-                href={t.href}
-                aria-current={active ? 'page' : undefined}
-                className={cx(
-                  'block border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:text-ink',
-                  active && '!border-accent font-semibold !text-ink',
-                )}
-              >
-                {t.label}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
+    <PageTabs title="Quantitative Research" label="Tools">
+      {TOOLS.map((t) => {
+        const active = pathname === t.href;
+        return (
+          <li key={t.href}>
+            <Link
+              href={t.href}
+              aria-current={active ? 'page' : undefined}
+              className={cx(pageTabClass, active && pageTabActiveClass)}
+            >
+              {t.label}
+            </Link>
+          </li>
+        );
+      })}
+    </PageTabs>
   );
 }

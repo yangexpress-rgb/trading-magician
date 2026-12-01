@@ -17,7 +17,7 @@ import {
   type PatternWindowStats,
   SP500_PERIODS_THROUGH,
 } from '@tm/domain';
-import { Card, PageHeader, Table, Td, TdNumeric, Th } from '@tm/ui';
+import { Card, Table, Td, TdNumeric, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -89,7 +89,6 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
   if (data === undefined)
     return (
       <>
-        <PageHeader title="Quantitative Research" />
         <ResearchNav />
         <ResearchUnavailable />
       </>
@@ -112,8 +111,8 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
   } | null;
   return (
     <>
-      <PageHeader title="Quantitative Research" description={scan.summary} />
       <ResearchNav />
+      <p className="mb-4 text-sm text-ink-muted">{scan.summary}</p>
       <div className="space-y-6">
         <p className="text-sm">
           <Link

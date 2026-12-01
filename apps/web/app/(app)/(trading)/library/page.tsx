@@ -15,7 +15,7 @@ import {
   LIBRARY_MATURITIES,
   MATURITY_LABELS,
 } from '@tm/domain';
-import { Badge, buttonClasses, EmptyState, LibraryIcon, PageHeader, Table, Td, Th } from '@tm/ui';
+import { Badge, buttonClasses, EmptyState, LibraryIcon, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
@@ -195,16 +195,14 @@ export default async function LibraryPage({
 
   return (
     <>
-      <PageHeader
-        title="Trading Strategy"
-        description="Every theory we know about, built in Strategy Lab or not, with one permanent registration number each."
+      <TradingStrategyNav
+        heading
         actions={
           <Link href="/library/new" className={buttonClasses('primary')}>
             Register a theory
           </Link>
         }
       />
-      <TradingStrategyNav />
 
       {/* Filters apply as they are picked; most wait in the Filter menu (N195). */}
       <div className="mb-4">

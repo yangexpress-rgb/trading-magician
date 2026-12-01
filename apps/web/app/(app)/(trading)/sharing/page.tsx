@@ -1,6 +1,6 @@
 import { listShares, withTenant } from '@tm/db';
 import { formatDateTime } from '@tm/domain';
-import { Badge, EmptyState, PageHeader, Table, Td, Th } from '@tm/ui';
+import { Badge, EmptyState, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AnswerCheckAll, AnswerCheckbox, BulkAnswer, type PendingShare } from './bulk-answer';
@@ -37,11 +37,7 @@ export default async function SharingPage({
 
   return (
     <>
-      <PageHeader
-        title="Trading Strategy"
-        description="Theories and strategies other members shared with you, and the ones you shared. Accepting makes your own copy with a new number; nothing changes for the sender."
-      />
-      <TradingStrategyNav />
+      <TradingStrategyNav heading />
       <nav aria-label="Sharing" className="mb-4 flex gap-2 border-b border-line">
         {(['received', 'sent'] as const).map((b) => (
           <Link

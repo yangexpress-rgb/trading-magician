@@ -1,5 +1,4 @@
 import { ensureWatchList, loadWatchQuotes, touchWatchView, withTenant } from '@tm/db';
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { ResearchNav } from '@/components/research/research-nav';
 import { WatchList } from '@/components/research/watch-list';
@@ -25,10 +24,6 @@ export default async function WatchListPage() {
   });
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Follow the stocks, ETFs and indices you care about, with prices that update as they trade."
-      />
       <ResearchNav />
       <WatchList initial={list} canSearchMarket={canSearchMarket} />
     </>

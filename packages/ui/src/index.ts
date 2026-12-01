@@ -5,6 +5,6 @@ export { Dialog } from './dialog';
 export { Drawer } from './drawer';
 export { Alert, SelectField, TextField } from './form';
 export * from './icons';
-export { Card, EmptyState, PageHeader } from './layout';
+export { Card, EmptyState, PageHeader, PageTabs, pageTabActiveClass, pageTabClass } from './layout';
 export { DataValue, Stat } from './data-value';
 export { Table, Td, TdNumeric, Th } from './table';

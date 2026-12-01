@@ -1,4 +1,3 @@
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { DealsList } from '@/components/research/deals-list';
 import { ResearchNav } from '@/components/research/research-nav';
@@ -11,10 +10,6 @@ export default async function DealsPage() {
   await requireTenant();
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Announced mergers and tender offers for US stocks, read from SEC EDGAR filings."
-      />
       <ResearchNav />
       <DealsList />
     </>
