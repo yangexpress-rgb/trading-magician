@@ -397,10 +397,14 @@ describe('listing orders (§8.3, §14.3)', () => {
     const entering = await detail('entering');
     expect(entering.cycles.map((x) => x.seq)).toEqual([1]);
     expect(entering.orders.map((o) => o.id).sort()).toEqual([workingId, filledId].sort());
+    // An equity run is no options process; cycle 1's fill leaves it holding (N482).
+    expect(entering.process).toBe(false);
+    expect(entering.cycles[0]?.holding).toBe(true);
 
     const completed = await detail('completed');
     expect(completed.cycles).toMatchObject([{ seq: 2, status: 'closed', realizedPnl: '15.25' }]);
     expect(completed.orders).toEqual([]);
+    expect(completed.cycles[0]?.holding).toBe(false);
 
     const rejectedRun = await detail('rejected');
     expect(rejectedRun.cycles).toMatchObject([{ seq: 3, note: 'refused by a risk limit' }]);

@@ -50,6 +50,26 @@ const KIND_DESCRIPTION: Record<RunDetailKindDto, string> = {
     "Every order of the cycles behind today's return: those that completed today (realized) and those still holding a position (unrealized).",
 };
 
+/**
+ * An options process (Wheel, PutWrite) keeps one cycle open for all its sales
+ * (N482), so its open cycle means the process is running, filled or not.
+ */
+const PROCESS_DESCRIPTION: Partial<Record<RunDetailKindDto, string>> = {
+  active:
+    'An options process keeps one cycle open for all its sales while the run is on. It shows every order the process placed, filled or refused, and whether it holds a position now.',
+  today:
+    "Every order of the cycles behind today's return. An options process keeps one cycle open for all its sales, so its cycle is listed while the run is on.",
+};
+
+function cycleStatus(c: RunDetailCycleDto, process: boolean): { label: string; tone: Tone } {
+  if (process && (c.status === 'open' || c.status === 'exit_working'))
+    return {
+      label: c.holding ? 'Running, holding' : 'Running, no position',
+      tone: 'info',
+    };
+  return CYCLE_STATUS[c.status];
+}
+
 const CYCLE_STATUS: Record<RunDetailCycleDto['status'], { label: string; tone: Tone }> = {
   closed: { label: 'Completed', tone: 'ok' },
   open: { label: 'Active, open', tone: 'info' },
@@ -101,7 +121,9 @@ export function RunDetailDialog({
   }, [runtimeId, kind]);
 
   const title = request ? `${strategyLabel(request.runtime)} · ${request.column}` : '';
-  const description = kind ? KIND_DESCRIPTION[kind] : undefined;
+  const description = kind
+    ? ((detail?.process ? PROCESS_DESCRIPTION[kind] : undefined) ?? KIND_DESCRIPTION[kind])
+    : undefined;
 
   return (
     <Dialog
@@ -196,7 +218,11 @@ function DetailBody({
               const s = ORDER_STATE[o.state];
               return (
                 <tr key={o.id} className="hover:bg-surface-2">
-                  {c ? <CycleCells cycle={c} when={when} /> : <td colSpan={3} />}
+                  {c ? (
+                    <CycleCells cycle={c} process={detail.process} when={when} />
+                  ) : (
+                    <td colSpan={3} />
+                  )}
                   <Td>{PHASE_LABELS[o.phase]}</Td>
                   <Td>
                     <button
@@ -237,7 +263,7 @@ function DetailBody({
             })}
             {bare.map((c) => (
               <tr key={c.id}>
-                <CycleCells cycle={c} when={when} />
+                <CycleCells cycle={c} process={detail.process} when={when} />
                 <Td>—</Td>
                 <Td className="text-ink-muted">No orders</Td>
                 <Td>{''}</Td>
@@ -262,12 +288,14 @@ function DetailBody({
 /** The cycle's number, outcome (with when it ended and any note) and P/L. */
 function CycleCells({
   cycle: c,
+  process,
   when,
 }: {
   cycle: RunDetailCycleDto;
+  process: boolean;
   when: (iso: string | null) => string;
 }) {
-  const s = CYCLE_STATUS[c.status];
+  const s = cycleStatus(c, process);
   return (
     <>
       <Td numeric sortValue={c.seq} className="tabular-nums">
@@ -276,7 +304,9 @@ function CycleCells({
       <Td sortValue={s.label}>
         <Badge tone={s.tone}>{s.label}</Badge>
         <span className="mt-0.5 block text-xs whitespace-nowrap text-ink-muted">
-          {c.closedAt ? `Ended ${when(c.closedAt)}` : `Entry fired ${when(c.entryTriggeredAt)}`}
+          {c.closedAt
+            ? `Ended ${when(c.closedAt)}`
+            : `${process ? 'Started' : 'Entry fired'} ${when(c.entryTriggeredAt)}`}
         </span>
         {c.note && (
           <span className="mt-0.5 block max-w-[16rem] text-xs text-ink-muted">{c.note}</span>
