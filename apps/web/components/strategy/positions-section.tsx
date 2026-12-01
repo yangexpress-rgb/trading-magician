@@ -3,6 +3,7 @@ import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import { AccountLabel } from '@/components/accounts/account-label';
 import { Signed } from '@/components/signed';
+import { CollapsibleSection } from '@/components/strategy/page-sections';
 import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import { coveringText, formatQuantity } from '@/lib/holdings-text';
 
@@ -31,14 +32,11 @@ export function PositionsSection({
 }) {
   if (runs.length === 0) return null;
   return (
-    <section aria-labelledby="positions-heading" className="mb-6 space-y-3">
-      <h2 id="positions-heading" className="section-title">
-        Positions
-      </h2>
+    <CollapsibleSection id="positions" title="Positions" className="mb-6">
       {runs.map((r) => (
         <RunPositionsCard key={r.runtimeId} run={r} prefs={prefs} several={runs.length > 1} />
       ))}
-    </section>
+    </CollapsibleSection>
   );
 }
 
