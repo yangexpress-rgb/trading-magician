@@ -12,13 +12,21 @@ import { useEffect } from 'react';
  * arrives with the first paint, and render this to replace it. Next may apply
  * that default again after this has run (on a navigation or refresh), so the
  * page's title is put back whenever the document's title changes while the
- * page is shown.
+ * page is shown, and the document gets Next's title back when the page goes
+ * (N474).
  */
 export function DocumentTitle({ title }: { title: string }) {
   useEffect(() => {
     const wanted = `${title} · Trading Magician`;
+    const path = window.location.pathname;
+    // The last title Next put on the document while this page was shown.
+    let latest: string | null = null;
     const apply = () => {
-      if (document.title !== wanted) document.title = wanted;
+      if (document.title === wanted) return;
+      latest = document.title;
+      // Once the address has moved on, the title belongs to the next page.
+      if (window.location.pathname !== path) return;
+      document.title = wanted;
     };
     apply();
     const observer = new MutationObserver(apply);
@@ -27,7 +35,14 @@ export function DocumentTitle({ title }: { title: string }) {
       childList: true,
       characterData: true,
     });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      // Leaving the page: Next may already have put the next page's title on
+      // the document, and this page may have put its own back over it. Hand
+      // the document back the title Next gave it, so the browser tab and the
+      // desktop app's tab follow the page shown (N474).
+      if (latest !== null && document.title === wanted) document.title = latest;
+    };
   }, [title]);
   return null;
 }
