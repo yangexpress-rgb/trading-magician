@@ -13,10 +13,10 @@ import {
   type DisplayPreferences,
   formatDateTime,
   optionsTradingEnabled,
-  STATUS_LABELS,
+  DISPLAY_STATUS_LABELS,
+  DISPLAY_STATUSES,
   STRATEGY_CATEGORIES,
   STRATEGY_CATEGORY_LABELS,
-  STRATEGY_STATUSES,
 } from '@tm/domain';
 import { Badge, EmptyState, LabIcon, ModeBadge, PageHeader, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -253,7 +253,7 @@ export default async function StrategyLabPage({
               label: 'Status',
               pinned: true,
               value: q.status?.[0] ?? '',
-              options: STRATEGY_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s] })),
+              options: DISPLAY_STATUSES.map((s) => ({ value: s, label: DISPLAY_STATUS_LABELS[s] })),
             },
             {
               kind: 'choice',
@@ -420,7 +420,7 @@ export default async function StrategyLabPage({
                     <Td>
                       {/* A paused run shows here too, with its reason (N286). */}
                       <span className="inline-flex flex-wrap gap-1">
-                        <StrategyStatusBadge status={s.status} />
+                        <StrategyStatusBadge status={s.displayStatus} />
                         <RunStateBadge run={s.run} />
                       </span>
                       <PausedNote strategyId={s.id} run={s.run} />

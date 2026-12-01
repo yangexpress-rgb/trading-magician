@@ -11,6 +11,7 @@ import {
   winRate,
   type RuntimeListFilters,
 } from './runtime-list';
+import { RUNTIME_STATUS, runtimeShownStatus } from './order-text';
 
 const NOW = Date.parse('2026-11-19T15:00:00Z');
 const DAY = 86_400_000;
@@ -24,6 +25,7 @@ function run(over: Partial<RuntimeSummaryDto> = {}): RuntimeSummaryDto {
     category: 'stock_etf',
     status: 'running',
     pauseReason: null,
+    awaitingConfirmation: false,
     accountId: 'a1',
     accountName: 'Alpaca paper ••••4BD4',
     accountMode: 'paper',
@@ -62,6 +64,22 @@ describe('Strategies in execution list (N304, N415)', () => {
   it('keeps every run with no filter set', () => {
     expect(countRuntimeFilters(filters())).toBe(0);
     expect(matchesRuntime(run(), filters(), NOW)).toBe(true);
+  });
+
+  it('a run waiting on Confirm Start is never shown or filtered as Running (N462)', () => {
+    const waiting = run({ awaitingConfirmation: true });
+    expect(runtimeShownStatus(waiting)).toBe('awaiting_confirmation');
+    expect(RUNTIME_STATUS[runtimeShownStatus(waiting)].label).toBe(
+      'Awaiting confirmation to start',
+    );
+    expect(matchesRuntime(waiting, filters({ status: 'running' }), NOW)).toBe(false);
+    expect(matchesRuntime(waiting, filters({ status: 'awaiting_confirmation' }), NOW)).toBe(true);
+    // Confirmed: Running, as before; a pause still shows as Paused.
+    expect(runtimeShownStatus(run())).toBe('running');
+    expect(matchesRuntime(run(), filters({ status: 'running' }), NOW)).toBe(true);
+    expect(runtimeShownStatus(run({ status: 'paused', awaitingConfirmation: true }))).toBe(
+      'paused',
+    );
   });
 
   it('filters by number and name text, ignoring case', () => {

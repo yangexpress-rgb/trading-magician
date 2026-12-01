@@ -11,8 +11,10 @@ import {
   createStrategy,
   eq,
   getBacktest,
+  getExecutionStatus,
   getStrategy,
   listNotifications,
+  listStrategies,
   listTransitions,
   machineRunState,
   pauseRuntime,
@@ -338,6 +340,60 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
     const m2 = await runState(runtimeId);
     if (m2!.switches.length === m!.switches.length)
       expect(await orders(runtimeId)).toHaveLength(before);
+    await stopAll();
+  }, 120_000);
+
+  it('shows Awaiting confirmation to start until Confirm Start, then Actively executing (N462)', async () => {
+    clock = afterClose('2026-10-06');
+    const { strategy, runtimeId } = await startMachine('Awaiting');
+    const shown = async () => {
+      const s = await asUser((tx) => getStrategy(tx, strategy.id));
+      const listed = (await asUser((tx) => listStrategies(tx, { search: 'Awaiting' }))).items;
+      const awaiting = await asUser((tx) =>
+        listStrategies(tx, { statuses: ['awaiting_confirmation'] }),
+      );
+      const executing = await asUser((tx) =>
+        listStrategies(tx, { statuses: ['actively_executing'] }),
+      );
+      const runtime = (await asUser((tx) => getExecutionStatus(tx))).runtimes.find(
+        (r) => r.id === runtimeId,
+      );
+      return {
+        detail: s.displayStatus,
+        run: s.runs[0]?.awaitingConfirmation,
+        list: listed.find((x) => x.id === strategy.id)?.displayStatus,
+        inAwaiting: awaiting.items.some((x) => x.id === strategy.id),
+        inExecuting: executing.items.some((x) => x.id === strategy.id),
+        orders: runtime?.awaitingConfirmation,
+      };
+    };
+    const waiting = {
+      detail: 'awaiting_confirmation',
+      run: true,
+      list: 'awaiting_confirmation',
+      inAwaiting: true,
+      inExecuting: false,
+      orders: true,
+    };
+    // Started, before the replay's first pass: nothing trades yet.
+    expect(await shown()).toEqual(waiting);
+    // Replayed, the proposal shown: still waiting, and no order placed.
+    await pass();
+    expect(await orders(runtimeId)).toEqual([]);
+    expect(await shown()).toEqual(waiting);
+
+    // Confirmed: Actively executing, and the Start rebalance goes out as before.
+    await asUser((tx) => confirmMachineStart(tx, runtimeId, new Date(clock)));
+    expect(await shown()).toEqual({
+      detail: 'actively_executing',
+      run: false,
+      list: 'actively_executing',
+      inAwaiting: false,
+      inExecuting: true,
+      orders: false,
+    });
+    await pass();
+    expect((await orders(runtimeId)).length).toBeGreaterThan(0);
     await stopAll();
   }, 120_000);
 

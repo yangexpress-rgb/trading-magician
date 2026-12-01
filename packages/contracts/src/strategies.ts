@@ -1,6 +1,7 @@
 import {
   STRATEGY_CATEGORIES,
-  STRATEGY_STATUSES,
+  DISPLAY_STATUSES,
+  type DisplayStatus,
   type MachineDefinition,
   type StrategyDefinition,
   type StrategyStatus,
@@ -67,7 +68,7 @@ export const ARCHIVE_FILTERS = ['exclude', 'include', 'only'] as const;
 export const listStrategiesQuery = z.object({
   q: z.string().trim().max(100).optional(),
   status: z
-    .union([z.enum(STRATEGY_STATUSES), z.array(z.enum(STRATEGY_STATUSES))])
+    .union([z.enum(DISPLAY_STATUSES), z.array(z.enum(DISPLAY_STATUSES))])
     .transform((s) => (Array.isArray(s) ? s : [s]))
     .optional(),
   instrumentId: z.uuid().optional(),
@@ -176,6 +177,8 @@ export interface StrategyRunStateDto {
   versionNo: number | null;
   /** The capital the run sizes and limits against, chosen at Start (N400). */
   startingCapital: string;
+  /** Started but still waiting on Confirm Start (N462): it has placed no orders. */
+  awaitingConfirmation: boolean;
 }
 
 export interface StrategySummaryDto {
@@ -188,6 +191,8 @@ export interface StrategySummaryDto {
   description: string;
   tags: string[];
   status: StrategyStatus;
+  /** The status to show (N462): Awaiting confirmation to start until Confirm Start. */
+  displayStatus: DisplayStatus;
   hasBeenActive: boolean;
   currentVersionNo: number | null;
   accountMode: 'paper' | 'live' | null;
@@ -242,6 +247,8 @@ export interface StrategyDetailDto {
   description: string;
   tags: string[];
   status: StrategyStatus;
+  /** The status to show (N462): Awaiting confirmation to start until Confirm Start. */
+  displayStatus: DisplayStatus;
   /** Its paper run while it has one (N286). */
   run: StrategyRunStateDto | null;
   /** Every run that is not stopped, one per account (N308). */

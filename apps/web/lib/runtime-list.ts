@@ -1,5 +1,6 @@
 import type { RuntimeSummaryDto } from '@tm/contracts';
 import { nyDate, type StrategyCategory } from '@tm/domain';
+import { runtimeShownStatus, type RuntimeShownStatus } from './order-text';
 
 /**
  * The "Strategies in execution" list on Orders (N304, renamed N415): one row per run, every
@@ -41,7 +42,8 @@ export type EntryPeriod = Period | 'none';
 export interface RuntimeListFilters {
   number: string;
   strategy: string;
-  status: '' | RuntimeSummaryDto['status'];
+  /** A shown status (N462): Awaiting confirmation to start is told apart from Running. */
+  status: '' | RuntimeShownStatus;
   started: Period;
   lastEntry: EntryPeriod;
   ranges: Record<RangeKey, { min: string; max: string }>;
@@ -174,7 +176,7 @@ export function matchesRuntime(
   if (number && !(r.strategyNumber ?? '').toLowerCase().includes(number)) return false;
   const name = f.strategy.trim().toLowerCase();
   if (name && !r.strategyName.toLowerCase().includes(name)) return false;
-  if (f.status && r.status !== f.status) return false;
+  if (f.status && runtimeShownStatus(r) !== f.status) return false;
   if (!inPeriod(r.startedAt, f.started, now)) return false;
   if (!inPeriod(r.lastEntryAt, f.lastEntry, now)) return false;
   for (const k of RANGE_KEYS) {
