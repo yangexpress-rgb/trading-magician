@@ -132,7 +132,8 @@ export function simulateMachine({
     throw new Error('A state machine needs an unconditional last row naming a state');
   const states = new Map(machine.states.map((s) => [s.id, s]));
   const rows = new Map(machine.rows.map((r) => [r.id, r]));
-  const market = new MarketView(data.series, watchOnlyInstruments(instruments));
+  const watchOnly = watchOnlyInstruments(instruments);
+  const market = new MarketView(data.series, watchOnly);
   const ids = machineInstruments(def);
   const execKey = (id: string) =>
     seriesKey({
@@ -158,8 +159,11 @@ export function simulateMachine({
   const ends = new Set<number>();
   for (const id of ids)
     for (const b of data.series.get(execKey(id)) ?? []) ends.add(Date.parse(b.end));
-  for (const e of machineSeries(def))
+  // An index never sets the clock (v1.2 item 5): FNG's bars end at 18:00, after the close (ADR 0140).
+  for (const e of machineSeries(def)) {
+    if (watchOnly.has(e.instrumentId)) continue;
     for (const b of data.series.get(seriesKey(e)) ?? []) ends.add(Date.parse(b.end));
+  }
   const timeline = [...ends].sort((a, b) => a - b).filter((t) => nyDate(iso(t)) <= inputs.to);
   const dates = timeline.map((t) => nyDate(iso(t)));
   const index = new Map(dates.map((d, i) => [d, i]));

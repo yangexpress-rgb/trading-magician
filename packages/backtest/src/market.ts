@@ -7,6 +7,7 @@ import {
   dailyClose,
   latestObservation,
   nyDate,
+  tradingDaysBetween,
   signalAt,
   type OptionPoint,
   type OptionSignal,
@@ -27,7 +28,7 @@ import {
   type SeriesResolver,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { seriesKey } from './data';
+import { seriesKey, type WatchOnlyInstruments } from './data';
 
 type SeriesExpr = MarketExpr | IndicatorExpr;
 
@@ -73,13 +74,15 @@ export class MarketView implements SeriesResolver {
   private readonly sessionCache = new Map<string, { at: number; bars: SessionBars | undefined }>();
 
   private readonly watchOnly: ReadonlySet<string>;
+  /** Index instruments whose values expire (FNG, ADR 0140): trading days a value may be read. */
+  private readonly maxAge: ReadonlyMap<string, number>;
   /** Metric values own standings have read this run (N437); an engine may hand in a longer-lived one. */
   standingMemo: Map<string, number | null> = new Map();
 
   constructor(
     private readonly series: ReadonlyMap<string, Bar[]>,
-    /** Instrument ids of indicator-only instruments. */
-    watchOnly: ReadonlySet<string> = new Set(),
+    /** Instrument ids of indicator-only instruments, with any age limits (ADR 0140). */
+    watchOnly: WatchOnlyInstruments = new Set(),
     /** Point-in-time company filings by instrument id (v1.2 item 6), sorted by availability. */
     private readonly fundamentals: ReadonlyMap<
       string,
@@ -93,6 +96,7 @@ export class MarketView implements SeriesResolver {
     private readonly mlScores: MlPredictionData = new Map(),
   ) {
     this.watchOnly = watchOnly;
+    this.maxAge = watchOnly.maxAgeTradingDays ?? new Map();
     const ends = new Map<string, Set<number>>();
     for (const [key, bars] of series) {
       if (this.watchOnly.has(key.split('|')[0] ?? '')) continue;
@@ -138,12 +142,26 @@ export class MarketView implements SeriesResolver {
   }
 
   private staleKey(key: string, interval: string): boolean {
-    if (this.watchOnly.has(key.split('|')[0] ?? '')) return false;
+    const id = key.split('|')[0] ?? '';
+    if (this.watchOnly.has(id)) return this.tooOld(key, id);
     const i = this.pointers.get(key) ?? -1;
     const bar = i >= 0 ? this.series.get(key)?.[i] : undefined;
     const expected = this.expectedEnds.get(interval)?.[this.expectedPointers.get(interval) ?? -1];
     if (expected === undefined) return false;
     return !bar || Date.parse(bar.end) < expected;
+  }
+
+  /**
+   * Whether an index value is past its age limit (FNG, brief v0.2 §5): its
+   * trading day is more than the limit's NYSE trading days before today, so
+   * it reads unknown instead of standing in for a feed that stopped.
+   */
+  private tooOld(key: string, id: string): boolean {
+    const max = this.maxAge.get(id);
+    if (max === undefined || !Number.isFinite(this.now)) return false;
+    const bar = this.latest(key);
+    if (!bar) return false;
+    return tradingDaysBetween(nyDate(bar.start), nyDate(new Date(this.now))) > max;
   }
 
   isStale(expr: SeriesExpr): boolean {

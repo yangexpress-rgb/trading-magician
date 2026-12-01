@@ -1447,7 +1447,10 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       })
     : await loadData(ctx.history, plans, work.instruments, undefined, new Set(members));
   let dataTime = 0;
+  const watchOnly = watchOnlyInstruments(work.instruments);
   for (const e of seriesExprs(def, members)) {
+    // An index's bar never counts as new data: FNG's lands at 18:00, after the close (ADR 0140).
+    if (watchOnly.has(e.instrumentId)) continue;
     const bars = data.series.get(`${e.instrumentId}|${e.interval}|${e.adjustment}|${e.session}`);
     const last = bars?.findLast((b) => Date.parse(b.end) <= t);
     if (last) dataTime = Math.max(dataTime, Date.parse(last.end));

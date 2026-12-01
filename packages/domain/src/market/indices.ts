@@ -36,6 +36,21 @@ export interface IndexListing {
   fredSeries?: string;
   /** The data owner's display terms for it (see `IndexDataTerms`). */
   terms: IndexDataTerms;
+  /**
+   * Words of the display name a partial search must contain to find it, upper
+   * case (N474): "VOLATILITY" finds the VIX, "FEAR" finds the Fear & Greed Index.
+   */
+  searchWords: readonly string[];
+  /**
+   * A platform series (ADR 0140): the app stores it once for everyone and
+   * serves its bars from that table, with no data feed or route per person.
+   */
+  platform?: boolean;
+  /**
+   * The oldest value, in NYSE trading days before the decision day, a strategy
+   * may read (ADR 0140); older reads as unknown. Absent: no limit (the VIX).
+   */
+  maxAgeTradingDays?: number;
 }
 
 /**
@@ -64,6 +79,22 @@ export const CBOE_DISPLAY_TERMS: IndexDataTerms = {
 };
 
 /**
+ * CNN's Fear & Greed Index (brief v0.2 §8, ADR 0140). CNN publishes no API:
+ * the worker reads the JSON behind CNN's own page with browser-like headers,
+ * which CNN's bot block is there to refuse. Yong's decision: staging and his
+ * own research only until a person has read CNN's terms; the launch checks
+ * (docs/launch-checks.md) block any paid or member-facing display until then.
+ */
+export const CNN_DISPLAY_TERMS: IndexDataTerms = {
+  owner: 'CNN (Warner Bros. Discovery)',
+  attribution: 'Source: CNN Fear & Greed Index',
+  reviewed: false,
+  note:
+    "CNN's endpoint is unofficial and its terms restrict automated collection and redistribution. " +
+    'They have not been read for this use: no paid or member-facing display of FNG until a person has.',
+};
+
+/**
  * The indices the app knows. VIX first: CBOE publishes its daily history for
  * free. Searching "VIX" finds this listing, never a VIX-futures ETF such as
  * VIXY or UVXY, which are different things with different values.
@@ -78,6 +109,26 @@ export const INDEX_LISTINGS: readonly IndexListing[] = [
     aliases: ['VIX', '^VIX', '$VIX', 'CBOE VIX', 'VOLATILITY INDEX', 'CBOE VOLATILITY INDEX'],
     fredSeries: 'VIXCLS',
     terms: CBOE_DISPLAY_TERMS,
+    searchWords: ['VOLATILITY', 'VIX'],
+  },
+  {
+    symbol: 'FNG',
+    displayName: 'CNN Fear & Greed Index',
+    venue: 'CNN',
+    provider: 'cnn',
+    providerId: 'fearandgreed',
+    aliases: [
+      'FNG',
+      'FEAR AND GREED',
+      'FEAR & GREED',
+      'FEAR&GREED',
+      'CNN FEAR AND GREED',
+      'CNN FEAR & GREED',
+    ],
+    terms: CNN_DISPLAY_TERMS,
+    searchWords: ['FEAR', 'GREED'],
+    platform: true,
+    maxAgeTradingDays: 3,
   },
 ];
 
@@ -88,12 +139,19 @@ export function findIndexListing(text: string): IndexListing | undefined {
   return INDEX_LISTINGS.find(
     (l) =>
       l.aliases.includes(q) ||
-      (q.length >= 4 && l.displayName.toUpperCase().includes(q) && /VOLATILITY|VIX/.test(q)),
+      (q.length >= 4 &&
+        l.displayName.toUpperCase().includes(q) &&
+        l.searchWords.some((w) => q.includes(w))),
   );
 }
 
 export function indexListingBySymbol(symbol: string): IndexListing | undefined {
   return INDEX_LISTINGS.find((l) => l.symbol === symbol);
+}
+
+/** Whether an index is a platform series the app serves itself (ADR 0140). */
+export function isPlatformIndex(assetClass: string, symbol: string): boolean {
+  return isIndicatorOnlyClass(assetClass) && indexListingBySymbol(symbol)?.platform === true;
 }
 
 // ---------------------------------------------------------------------------

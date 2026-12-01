@@ -138,6 +138,14 @@ run starts, resumes or reaches the broker. Setting it is a deliberate launch ste
 not part of a deploy. Even with it on, a live platform needs a live Alpaca key, a platform admin
 and the real-money acknowledgement, and new live accounts trade under pilot caps.
 
+### Fear & Greed poll (on)
+
+CNN's Fear & Greed Index (ADR 0140) is fetched by the worker each trading evening, with a one-time
+five-year backfill on its first start. `FNG_POLL=off` on the worker stops every request to CNN at
+once (stored days keep working); `FNG_URL` points it at another copy of the endpoint (https only).
+Until CNN's terms have been read by a person, FNG is for staging and the admin's own research only
+(see the launch checks).
+
 ### Options trading (off)
 
 Options trading stays off unless `OPTIONS_TRADING_ENABLED=true` is set on **both** web and worker
@@ -259,7 +267,7 @@ and only the platform admin's companion may publish.
 ### Production must not contain
 
 `CREDENTIALS_PRIVATE_KEY`, `SIGNUP_PLAN`, `SIGNUP_MODE=open`, `PAPER_CLOCK_START`, `ALPACA_FAKE`,
-`SEC_FAKE`, `EVENTS_FAKE`, `CUSTOM_REST_FAKE`, `CBOE_OPTIONS_FAKE`, `BILLING_FAKE`, or any Stripe key that does not start with `sk_test_`/`rk_test_`
+`SEC_FAKE`, `EVENTS_FAKE`, `CUSTOM_REST_FAKE`, `CBOE_OPTIONS_FAKE`, `BILLING_FAKE`, `FNG_FAKE`, or any Stripe key that does not start with `sk_test_`/`rk_test_`
 (the apps refuse a live Stripe key). Check the Variables tab of web and worker before inviting
 anyone.
 

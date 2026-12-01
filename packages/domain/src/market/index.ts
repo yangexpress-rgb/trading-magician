@@ -7,6 +7,7 @@ export * from './screen';
 export * from './sp500';
 export * from './fundamentals';
 export * from './indices';
+export * from './sentiment';
 export * from './point-in-time';
 export * from './stock-groups';
 export * from './range-52w';
