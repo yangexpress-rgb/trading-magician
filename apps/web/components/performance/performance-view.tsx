@@ -44,8 +44,9 @@ import {
   type PerformanceLayout,
   type PerformanceFilters,
 } from '@/lib/performance-text';
-import { AccountLabel, accountText } from '@/components/accounts/account-label';
+import { AccountLabel } from '@/components/accounts/account-label';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
+import { AccountButtons } from '@/components/performance/account-buttons';
 import { AccountsSection } from '@/components/performance/accounts-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 
@@ -339,6 +340,22 @@ export function PerformanceView({
 
   return (
     <div className="space-y-6">
+      {/* The title with one button per account beside it (N473). */}
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Performance</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Results by strategy, account, asset and period, from reconciled fills. Amounts in US
+            dollars.
+          </p>
+        </div>
+        <AccountButtons
+          accounts={accounts}
+          mode={filters.mode}
+          accountId={filters.accountId}
+          onChange={(accountId) => set({ accountId })}
+        />
+      </div>
       <form
         aria-label="Performance filters"
         className="grid-fields gap-3"
@@ -358,26 +375,6 @@ export function PerformanceView({
           value={filters.to ?? ''}
           onChange={(e) => set({ to: e.target.value || undefined })}
         />
-        <SelectField
-          label="Account"
-          name="account"
-          value={filters.accountId ?? ''}
-          onChange={(e) => set({ accountId: e.target.value || undefined })}
-        >
-          <option value="">All accounts</option>
-          {(['paper', 'live'] as const).map((mode) => {
-            const group = accounts.filter((a) => a.mode === mode);
-            return group.length === 0 ? null : (
-              <optgroup key={mode} label={mode === 'paper' ? 'Paper' : 'Live'}>
-                {group.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {accountText(a.name, a.mode)}
-                  </option>
-                ))}
-              </optgroup>
-            );
-          })}
-        </SelectField>
         <SelectField
           label="Strategy"
           name="strategy"
