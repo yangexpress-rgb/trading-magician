@@ -342,18 +342,6 @@ export async function backfillSeedLinks(
 }
 
 /** The id of the caller's strategy with this Lab number (row-level security scopes it), or null. */
-/** A strategy's number and name, for its page and tab titles (N444); null when not found. */
-export async function strategyTitleOf(
-  tx: Transaction,
-  id: string,
-): Promise<{ labNumber: string | null; name: string } | null> {
-  const [row] = await tx
-    .select({ labNumber: strategies.labNumber, name: strategies.name })
-    .from(strategies)
-    .where(and(eq(strategies.id, id), isNull(strategies.deletedAt)));
-  return row ?? null;
-}
-
 export async function strategyIdByLabNumber(
   tx: Transaction,
   number: string,

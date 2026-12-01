@@ -4,21 +4,17 @@ import { Badge, Card, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { DocumentTitle } from '@/components/document-title';
 import { VersionSummary } from '@/components/strategy/version-summary';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
-import { strategyPageTitle } from '@/lib/server/strategy-title';
+import { strategyTitle } from '@/lib/strategy-title';
 import { requireTenant } from '@/lib/server/session';
 
-// The tab leads with the strategy's S number (N444).
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ id: string; versionNo: string }>;
-}): Promise<Metadata> {
-  const { id, versionNo } = await params;
-  return { title: await strategyPageTitle(id, `version ${versionNo}`) };
-}
+// A fixed title arrives with the first paint, so the page is never without
+// one; DocumentTitle then puts the S number, name and version on the tab
+// (N444, N461).
+export const metadata: Metadata = { title: 'Strategy version' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -60,6 +56,7 @@ export default async function VersionPage({
 
   return (
     <>
+      <DocumentTitle title={strategyTitle(strategy, `version ${version.versionNo}`)} />
       <p className="mb-2 text-sm">
         <Link href={`/strategy-lab/${strategy.id}`}>← Back to {label}</Link>
       </p>
