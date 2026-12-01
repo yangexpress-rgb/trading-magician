@@ -5,6 +5,7 @@ import {
   type PlannedOrder,
   type StrategyCategory,
   type StrategyDefinition,
+  isProcess,
   liveTradingEnabled,
   runAwaitsConfirmation,
   valuationSession,
@@ -1207,11 +1208,19 @@ export interface RunDetailCycle {
   closedAt: string | null;
   realizedPnl: string | null;
   note: string | null;
+  /** Whether the cycle's own fills still leave something held (shown for process runs). */
+  holding: boolean;
 }
 
 export interface RunDetail {
   runtimeId: string;
   kind: RunDetailKind;
+  /**
+   * Whether the run is an options process (Wheel, PutWrite): it keeps one cycle
+   * open for all its sales, so an open cycle means "the process is running",
+   * not "an Entry filled".
+   */
+  process: boolean;
   /** Every cycle the figure counts, before the limit. */
   totalCycles: number;
   /** Newest first, at most RUN_DETAIL_CYCLE_LIMIT. */
@@ -1231,10 +1240,13 @@ export async function getRunDetail(
   today: string = valuationSession(new Date()).date,
 ): Promise<RunDetail> {
   const [run] = await tx
-    .select({ id: strategyRuntimes.id })
+    .select({ id: strategyRuntimes.id, definition: strategyVersions.definition })
     .from(strategyRuntimes)
+    .leftJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
     .where(eq(strategyRuntimes.id, runtimeId));
   if (!run) throw new OrderError('not_found', 'Strategy run not found');
+  const def = run.definition as StrategyDefinition | null;
+  const process = def ? isProcess(def) : false;
 
   const byKind = (): SQL | undefined => {
     if (kind === 'completed_today')
@@ -1275,6 +1287,19 @@ export async function getRunDetail(
     .where(cycleWhere)
     .orderBy(desc(strategyCycles.seq))
     .limit(RUN_DETAIL_CYCLE_LIMIT);
+  const held = new Set(
+    rows.length === 0
+      ? []
+      : (
+          await holdings(tx, [
+            eq(orderIntents.runtimeId, runtimeId),
+            inArray(
+              orderIntents.cycleId,
+              rows.map((c) => c.id),
+            ),
+          ])
+        ).map((h) => h.cycleId),
+  );
   const cycles: RunDetailCycle[] = rows.map((c) => ({
     id: c.id,
     seq: c.seq,
@@ -1284,6 +1309,7 @@ export async function getRunDetail(
     closedAt: iso(c.closedAt),
     realizedPnl: c.realizedPnl,
     note: c.note,
+    holding: held.has(c.id),
   }));
 
   let orders: OrderRow[] = [];
@@ -1301,7 +1327,7 @@ export async function getRunDetail(
       .orderBy(desc(strategyCycles.seq), asc(orderIntents.createdAt), asc(orderIntents.id));
     orders = await withLastPrices(tx, found.map(toOrderRow));
   }
-  return { runtimeId, kind, totalCycles: Number(n), cycles, orders };
+  return { runtimeId, kind, process, totalCycles: Number(n), cycles, orders };
 }
 
 /** Engages or releases the kill switch (§8.1) and returns the new status. */

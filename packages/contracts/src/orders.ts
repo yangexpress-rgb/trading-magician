@@ -292,12 +292,16 @@ export interface RunDetailCycleDto {
   closedAt: string | null;
   realizedPnl: string | null;
   note: string | null;
+  /** Whether the cycle's own fills still leave something held. */
+  holding: boolean;
 }
 
 /** The cycles and orders behind one figure of a run (N305), newest cycle first. */
 export interface RunDetailDto {
   runtimeId: string;
   kind: RunDetailKindDto;
+  /** An options process run (one cycle for all its sales, N482). */
+  process: boolean;
   /** Every cycle the figure counts; `cycles` holds at most the newest 300. */
   totalCycles: number;
   cycles: RunDetailCycleDto[];
