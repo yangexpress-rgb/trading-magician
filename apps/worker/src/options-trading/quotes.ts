@@ -62,6 +62,8 @@ export interface OptionQuoteSource extends RoutedQuotes {
   attach(broker: BrokerAdapter, accountId: string): void;
   /** The contract's quote asked of the broker now, past the 15-second cadence (§8.2). */
   optionQuote(symbol: string): Promise<OptionQuote | undefined>;
+  /** Several contracts' quotes asked now in one request (N478: the strikes beside a pick). */
+  optionQuotes?(symbols: readonly string[]): Promise<Map<string, OptionQuote>>;
 }
 
 /**
@@ -117,6 +119,15 @@ export function withOptionQuotes(
     async optionQuote(symbol) {
       await fetchSymbols([symbol]);
       return cache.get(symbol)?.quote;
+    },
+    async optionQuotes(symbols) {
+      await fetchSymbols(symbols);
+      const out = new Map<string, OptionQuote>();
+      for (const s of symbols) {
+        const q = cache.get(s)?.quote;
+        if (q) out.set(s, q);
+      }
+      return out;
     },
     async latestQuote(ref) {
       return options.isOption(ref.instrumentId) ? answer(ref, false) : base.latestQuote(ref);

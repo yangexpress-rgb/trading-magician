@@ -5,6 +5,8 @@ import {
   activeFromFor,
   legTimeoutStart,
   CAPACITY_RISK_CODES,
+  decisionStates,
+  QUOTE_QUALITY_CODES,
   newRuntimeTriggerState,
   machineCarrier,
   machineInstruments,
@@ -23,7 +25,7 @@ import {
   type ProcessTrack,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { and, asc, desc, eq, gt, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { runtimeAccountHalt } from './account-risk';
 import { recordAudit } from './audit';
 import { pilotOf } from './live-gate';
@@ -207,6 +209,11 @@ export interface RuntimeState {
  */
 export interface WheelRunState {
   decidedOn?: string | undefined;
+  /**
+   * N480: the decision on `day` was refused for quote quality and is tried
+   * again from `at` (ISO), the next 30-minute bar up to 12:00 ET.
+   */
+  retry?: { day: string; at: string } | undefined;
   sales?: number | undefined;
   last?:
     | {
@@ -1316,6 +1323,31 @@ export async function heartbeatInstrumentId(
  * out orders refused only because the strategy was full (N300): those are not
  * rejections the rejections-in-a-row pause is for.
  */
+/**
+ * N480: how many of the runtime's options orders decided at or after `at`
+ * were refused for quote quality (spread too wide, quote missing or stale).
+ */
+export async function quoteRefusalsSince(
+  tx: Transaction,
+  runtimeId: string,
+  at: Date,
+): Promise<number> {
+  const reasons = QUOTE_QUALITY_CODES.map((c) => `Risk check failed: ${c}`);
+  const [row] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(orderIntents)
+    .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .where(
+      and(
+        eq(orderIntents.runtimeId, runtimeId),
+        gte(orderIntents.eligibleAt, at),
+        eq(brokerOrders.state, 'rejected'),
+        inArray(brokerOrders.reason, reasons),
+      ),
+    );
+  return row?.n ?? 0;
+}
+
 export async function recentOrderStates(
   tx: Transaction,
   runtimeId: string,
@@ -1323,8 +1355,17 @@ export async function recentOrderStates(
   limit: number,
 ): Promise<OrderState[]> {
   const capacity = CAPACITY_RISK_CODES.map((c) => `Risk check failed: ${c}`);
+  // N480: counted by decision, so a combo's legs or a morning's quote retries
+  // are read together; enough rows are read for `limit` decisions of them.
   const rows = await tx
-    .select({ state: brokerOrders.state })
+    .select({
+      intentId: orderIntents.id,
+      state: brokerOrders.state,
+      reason: brokerOrders.reason,
+      eligibleAt: orderIntents.eligibleAt,
+      orderGroupId: orderIntents.orderGroupId,
+      isOption: sql<boolean>`${orderIntents.optionDetail} is not null`,
+    })
     .from(orderIntents)
     .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
     .where(
@@ -1335,6 +1376,6 @@ export async function recentOrderStates(
       ),
     )
     .orderBy(desc(orderIntents.createdAt), desc(orderIntents.id))
-    .limit(limit);
-  return rows.map((r) => r.state);
+    .limit(limit * 25);
+  return decisionStates(rows, limit);
 }

@@ -60,8 +60,18 @@ export interface OptionOrderDetail {
   listVersion?: string | undefined;
   /** Decided while the market was closed and resolved again at release (§6.2): the first pick. */
   decided?: { contract: string; words: string; at: string; listVersion: string } | undefined;
-  /** The quote the limit came from. */
-  quote?: { bid: string; ask: string; at: string } | undefined;
+  /**
+   * The quote the limit came from, or the one a refusal was decided on (N479):
+   * every options refusal stores it, with its age in seconds at the check.
+   * Either side may be '' when the quote had none.
+   */
+  quote?: { bid: string; ask: string; at: string; ageSec?: number | undefined } | undefined;
+  /**
+   * N478: the strike nearest the rule's target failed the quote gate and a
+   * nearby strike on the same expiry passed, so the nearby one was placed.
+   */
+  swap?:
+    { targetStrike: string; chosenStrike: string; targetContract: string; why: string } | undefined;
   /** Why the app placed it, for a lifecycle close (e.g. closed before expiry). */
   lifecycle?: string | undefined;
   /**

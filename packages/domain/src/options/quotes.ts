@@ -35,8 +35,8 @@ export function optionQuoteProblem(input: {
   quote: OptionQuote | undefined;
   now: Date;
   marketOpen: boolean;
-  maxSpreadPct?: Decimal.Value;
-  maxAgeSec?: number;
+  maxSpreadPct?: Decimal.Value | undefined;
+  maxAgeSec?: number | undefined;
   contract: string;
 }): { code: QuoteRefusal; message: string; detail: Record<string, string> } | null {
   const { quote, contract } = input;
@@ -114,3 +114,31 @@ export function optionFillPrice(
 
 /** Labels shown wherever an options back test's results are (§11.2). */
 export const OPTIONS_BACKTEST_LABEL = 'Options priced from trade prices, not quotes';
+
+/**
+ * N479: the quote stored on an options order's detail, the one it was priced
+ * from or refused on, with its age in seconds at `now`. A side the quote did
+ * not have is ''.
+ */
+export function quoteRecord(
+  quote: OptionQuote,
+  now: Date,
+): { bid: string; ask: string; at: string; ageSec: number } {
+  const side = (v: Decimal.Value) => {
+    const d = new Decimal(v);
+    return d.isFinite() ? d.toString() : '';
+  };
+  return {
+    bid: side(quote.bid),
+    ask: side(quote.ask),
+    at: quote.at,
+    ageSec: Math.max(0, Math.round((now.getTime() - Date.parse(quote.at)) / 1000)),
+  };
+}
+
+/** The quote-quality refusals: the ones a later bar the same morning may clear (N480). */
+export const QUOTE_QUALITY_CODES: readonly QuoteRefusal[] = [
+  'option_quote_missing',
+  'option_quote_stale',
+  'option_spread_wide',
+];

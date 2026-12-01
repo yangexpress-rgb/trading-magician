@@ -2,6 +2,7 @@ import {
   idempotencyKey,
   insertCycle,
   processAssetTrades,
+  quoteRefusalsSince,
   recordOrderIntent,
   insertTransition,
   nextTransitionSeq,
@@ -63,6 +64,8 @@ import {
   sizeProcess,
   wheelCash,
   wheelDecisionDue,
+  nyClock,
+  quoteRetryAt,
   wheelFactsLine,
   wheelRollDue,
   wheelStrikeFloor,
@@ -877,7 +880,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const freeLots = Math.max(0, freeShares.div(100).floor().toNumber());
 
   const wstate = { ...state.wheel };
-  const day = wheelDecisionDue(def.entry.schedule, t, wstate.decidedOn);
+  const day = wheelDecisionDue(def.entry.schedule, t, wstate.decidedOn, wstate.retry);
   if (!day || !underlying || !regularSessionOpenAt(t)) return;
   // No decision while anything is mid-transition (§5), the strategy can't take
   // new positions, or an assignment waits for the broker's record (F7).
@@ -1114,13 +1117,25 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       pick = await resolveSpec(octx, spec, ref, price, undefined, costFloor ? floor : undefined);
       picks.set(b.block.id, pick);
       // A set's other legs share its first leg's expiry (A1).
-      if (pick.ok && isLegSet(b))
+      if (pick.ok && isLegSet(b)) {
+        // N478: a leg's stand-in strike is never a contract another leg of the set uses.
+        const used = new Set([pick.contract.symbol]);
         for (const other of b.legs.slice(1)) {
           if (!other.option) continue;
-          const p2 = await resolveSpec(octx, other.option, ref, price, pick.contract.expiry);
+          const p2 = await resolveSpec(
+            octx,
+            other.option,
+            ref,
+            price,
+            pick.contract.expiry,
+            undefined,
+            used,
+          );
+          if (p2.ok) used.add(p2.contract.symbol);
           setPicks.set(other.id, p2);
           if (!p2.ok) why.push(`${blockName(def, b.block.id)}: ${p2.message}`);
         }
+      }
       if (!pick.ok) why.push(`${blockName(def, b.block.id)}: ${pick.message}`);
       else if (pick.ruleStrike)
         why.push(
@@ -1350,9 +1365,23 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     shortPutsOpen: book.shortPuts,
     cashAvailable: cash,
   });
+  // N480: orders refused for quote quality are tried again at the next
+  // 30-minute bar until 12:00 ET; the day is decided after that, or once
+  // nothing was refused for quote quality.
+  const quoteRefused =
+    saleNo > (wstate.sales ?? 0) ? await quoteRefusalsSince(tx, work.id, new Date(t)) : 0;
+  const retryAt = quoteRefused > 0 ? quoteRetryAt(t) : undefined;
+  if (retryAt !== undefined)
+    why.push(
+      `Tried again at ${nyClock(retryAt)} ET: ${quoteRefused} order${quoteRefused === 1 ? ' was' : 's were'} refused on the quote (spread too wide, or no fresh two-sided quote)`,
+    );
+  const { retry: _retry, ...kept } = wstate;
+  void _retry;
   state.wheel = {
-    ...wstate,
-    decidedOn: day,
+    ...kept,
+    ...(retryAt !== undefined
+      ? { retry: { day, at: new Date(retryAt).toISOString() } }
+      : { decidedOn: day }),
     sales: saleNo,
     last: {
       day,

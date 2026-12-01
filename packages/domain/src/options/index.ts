@@ -7,6 +7,7 @@ export * from './live';
 export * from './trading';
 export * from './resolver';
 export * from './quotes';
+export * from './liquidity';
 export * from './exits';
 export * from './combo';
 export * from './covered';
