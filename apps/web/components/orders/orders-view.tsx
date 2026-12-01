@@ -898,12 +898,26 @@ export function ExecutionView({
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const tab = tabOf(pathname);
   // The address is the filter bar's only state (brief v0.3 §3.2): read on every render,
   // so the URL, the chips, the counts and the rows always describe the same set.
   const query = searchParams.toString();
   const params = useMemo(() => new URLSearchParams(query), [query]);
-  const filters = useMemo(() => parseOrderFilters((k) => params.get(k) ?? undefined), [params]);
+  const urlFilters = useMemo(
+    () => parseOrderFilters((k) => params.get(k) ?? undefined),
+    [params],
+  );
+  const tab = tabOf(pathname);
+  const todayNow = todayIn(prefs.timeZone);
+  const linkFiltered = hasLinkFilters(params);
+  // Orders open on Today only when the link names no filter (brief O2). The bar shows
+  // that date at once, not only after the address catches up with it.
+  const filters = useMemo<OrderFilters>(
+    () =>
+      tab === 'orders' && !linkFiltered
+        ? { ...urlFilters, from: todayNow, to: todayNow }
+        : urlFilters,
+    [urlFilters, tab, linkFiltered, todayNow],
+  );
   const bar: BarState = {
     filters,
     status: strategyStatusOf(params.get(BAR_PARAMS.status)),
@@ -911,15 +925,14 @@ export function ExecutionView({
     allTime: params.get(BAR_PARAMS.date) === 'all',
   };
   const started = params.get('started') ?? undefined;
-  const today = todayIn(prefs.timeZone);
-  // Orders open on Today only when the link names no filter (brief O2); the date is
-  // then written into the address, so a refresh or a shared link shows the same.
-  const linkFiltered = hasLinkFilters(params);
+  const today = todayNow;
+  // The Today default is also written into the address, so a refresh or a shared
+  // link shows the same.
   // A run filter names its strategy itself; both together would show nothing if they differed.
   const ordersFilters = useMemo<OrderFilters>(() => {
-    const f = linkFiltered ? filters : { ...filters, from: today, to: today };
+    const f = linkFiltered ? urlFilters : { ...urlFilters, from: today, to: today };
     return f.runtimeId ? { ...f, strategyId: undefined } : f;
-  }, [filters, linkFiltered, today]);
+  }, [urlFilters, linkFiltered, today]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
   const data = useOrders(ordersFilters, prefs.timeZone);
@@ -950,7 +963,7 @@ export function ExecutionView({
       window.history.replaceState(
         null,
         '',
-        `${pathname}${searchFor({ ...bar, filters: { ...filters, from: today, to: today } })}`,
+        `${pathname}${searchFor(bar)}`,
       );
     }
   }, [tab, linkFiltered]);
