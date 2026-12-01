@@ -4,61 +4,17 @@ import {
   ApiError,
   type ExecutionStatusDto,
   type OrderListDto,
-  type OrderViewDto,
   type PositionDto,
 } from '@tm/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PAGE_SIZE, pageFrom } from '@/components/list/pager';
 import { apiClient } from '@/lib/api-client';
 import { subscribeLive, type LiveState } from '@/lib/live-events';
+import type { OrderFilters } from '@/lib/order-filters';
 
 export type { LiveState };
 
-export interface OrderFilters {
-  view: OrderViewDto;
-  strategyId?: string | undefined;
-  runtimeId?: string | undefined;
-  cycleId?: string | undefined;
-  phase?: 'entry' | 'exit' | 'flatten' | undefined;
-  instrumentId?: string | undefined;
-  /** One account's orders, runs and positions (N309). */
-  accountId?: string | undefined;
-  /** Strategies of one type, Options or Stock-ETF (N413): orders, runs and positions. */
-  type?: 'options' | 'stock_etf' | undefined;
-  from?: string | undefined;
-  to?: string | undefined;
-  /** The page of orders, from 1, 50 to a page (N399). */
-  page?: string | undefined;
-}
-
-/** URL parameter for each filter, so a filtered view can be bookmarked and shared. */
-export const FILTER_PARAMS = {
-  view: 'view',
-  strategyId: 'strategy',
-  runtimeId: 'runtime',
-  cycleId: 'cycle',
-  phase: 'phase',
-  instrumentId: 'asset',
-  accountId: 'account',
-  type: 'type',
-  from: 'from',
-  to: 'to',
-  page: 'page',
-} as const satisfies Record<keyof OrderFilters, string>;
-
-export function filtersToSearch(f: OrderFilters, keep: URLSearchParams): string {
-  const params = new URLSearchParams();
-  for (const key of ['started']) {
-    const v = keep.get(key);
-    if (v) params.set(key, v);
-  }
-  for (const [key, param] of Object.entries(FILTER_PARAMS) as [keyof OrderFilters, string][]) {
-    const value = f[key];
-    if (value && !(key === 'view' && value === 'all')) params.set(param, value);
-  }
-  const qs = params.toString();
-  return qs ? `?${qs}` : '';
-}
+export type { OrderFilters };
 
 export interface OrdersData {
   list: OrderListDto | null;
