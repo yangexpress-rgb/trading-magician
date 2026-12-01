@@ -19,6 +19,9 @@ import {
   appDelta,
   BrokerRejectedError,
   chooseExpiry,
+  chooseLiquidStrike,
+  nearbyStrikes,
+  quoteRecord,
   quoteMid,
   usableContracts,
   type ContractListEntry,
@@ -336,6 +339,7 @@ export async function placeOptionLeg(
       words: pick.words,
       listVersion: pick.listVersion,
       ...(pick.greeks ? { greeks: pick.greeks } : {}),
+      ...(pick.swap ? { swap: pick.swap } : {}),
       ...(decided && decided.contract !== symbol ? { decided } : {}),
       // Phase O3: an Entry leg a roll placed again.
       ...(leg.attempt > ROLL_ATTEMPT ? { roll: leg.attempt - ROLL_ATTEMPT } : {}),
@@ -377,6 +381,8 @@ export async function placeOptionLeg(
     contract: detail.words,
   });
   const limit = quote ? midLimit(quote) : undefined;
+  // N479: the quote is stored whether the order goes or is refused on it.
+  if (quote) detail.quote = quoteRecord(quote, now);
   if (problem || !quote || !limit || limit.lte(0)) {
     const r = problem
       ? refusal(
@@ -387,7 +393,6 @@ export async function placeOptionLeg(
       : refusal('option_quote_missing', 'no two-sided quote');
     return refuse(ctx, input, key, contractId, limit ?? ZERO, r, detail);
   }
-  detail.quote = { bid: String(quote.bid), ask: String(quote.ask), at: quote.at };
 
   // §5.1: contracts, or a premium budget in dollars; always rounded down.
   const multiplier =
@@ -531,6 +536,8 @@ export async function resolveSpec(
   expiry?: string,
   /** The Wheel's cost floor (N404): the call's strike is never below it. */
   strikeFloor?: Decimal,
+  /** Contracts other legs of the same order already use (N478): never a stand-in. */
+  exclude?: ReadonlySet<string>,
 ) {
   const today = nyDate(ctx.now);
   const list = await contractListFor(ctx, underlying, listWindow(spec, price, today));
@@ -557,9 +564,19 @@ export async function resolveSpec(
           message: `No contract list for ${underlying.symbol}`,
         }
       : r;
+  // N478: a pick whose quote fails the gate gives way to a nearby strike that passes.
+  const liquid = regularSessionOpenAt(ctx.now.getTime())
+    ? await liquidStandIn(ctx, underlying.symbol, r.contract, contracts, {
+        decisionDate: today,
+        strikeFloor,
+        exclude,
+      })
+    : undefined;
+  if (liquid) r.contract = liquid.contract;
   const g = greeks?.get(r.contract.symbol);
   return {
     ...r,
+    ...(liquid ? { swap: liquid.swap } : {}),
     listVersion: list.version,
     words: contractInWords({
       underlying: underlying.symbol,
@@ -569,6 +586,76 @@ export async function resolveSpec(
     }),
     ...(g ? { greeks: { source: g.source, delta: g.delta.toFixed(4) } } : {}),
   };
+}
+
+/** Contracts' quotes asked now, in one request where the source can. */
+async function quotesNow(
+  ctx: Pick<OptionPassContext, 'quotes'>,
+  symbols: readonly string[],
+): Promise<Map<string, OptionQuote>> {
+  if (ctx.quotes.optionQuotes) return ctx.quotes.optionQuotes(symbols);
+  const out = new Map<string, OptionQuote>();
+  for (const s of symbols) {
+    const q = await ctx.quotes.optionQuote(s);
+    if (q) out.set(s, q);
+  }
+  return out;
+}
+
+/**
+ * N478: when the rule's pick fails the §8.2 quote gate, the nearest listed
+ * strikes beside it (up to STRIKE_BAND each side) are quoted and the best one
+ * that passes stands in; undefined keeps the pick (it passed, or nothing
+ * nearby did, and the gate refuses it as before).
+ */
+async function liquidStandIn(
+  ctx: OptionPassContext,
+  underlying: string,
+  picked: ContractListEntry,
+  list: readonly ContractListEntry[],
+  opts: {
+    decisionDate: string;
+    strikeFloor?: Decimal | undefined;
+    exclude?: ReadonlySet<string> | undefined;
+  },
+) {
+  const maxSpreadPct = optionsSettings().maxSpreadPct;
+  const own = await ctx.quotes.optionQuote(picked.symbol);
+  const problem = optionQuoteProblem({
+    quote: own,
+    now: ctx.now,
+    marketOpen: true,
+    maxSpreadPct,
+    contract: picked.symbol,
+  });
+  if (!problem) return undefined;
+  const candidates = nearbyStrikes(list, picked, opts);
+  if (candidates.length === 0) return undefined;
+  const quotes = await quotesNow(
+    ctx,
+    candidates.map((c) => c.symbol),
+  );
+  const failure =
+    problem.code === 'option_spread_wide'
+      ? `its spread was ${problem.detail.spreadPct}% of the mid, the limit is ${problem.detail.limitPct}%`
+      : problem.code === 'option_quote_stale'
+        ? `its quote was ${problem.detail.ageSec} seconds old`
+        : 'it had no two-sided quote';
+  const chosen = chooseLiquidStrike({
+    underlying,
+    picked,
+    candidates,
+    quotes,
+    now: ctx.now,
+    maxSpreadPct,
+    failure,
+  });
+  if (chosen)
+    ctx.logger.info(
+      { underlying, target: picked.symbol, chosen: chosen.contract.symbol, why: chosen.swap.why },
+      'options strike swapped for a liquid one nearby',
+    );
+  return chosen;
 }
 
 /**

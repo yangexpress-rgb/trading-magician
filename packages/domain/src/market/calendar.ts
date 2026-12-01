@@ -209,3 +209,15 @@ const nyDateFormat = new Intl.DateTimeFormat('en-CA', {
 export function nyDate(instant: string | Date): string {
   return nyDateFormat.format(new Date(instant));
 }
+
+const nyClockFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: NYSE_ZONE,
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** The New York wall-clock time of an instant, e.g. "10:30". */
+export function nyClock(instant: string | Date | number): string {
+  return nyClockFormat.format(new Date(instant));
+}

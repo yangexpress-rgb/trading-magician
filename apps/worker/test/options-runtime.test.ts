@@ -513,6 +513,8 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
         ),
     );
     expect(incidents).toHaveLength(0);
+    // Stopped, so its next entry doesn't place orders during the tests below.
+    await stop(s.id);
   });
 
   it('refuses a contract whose quote is 90 s old or whose spread is 45% of the mid (A8)', async () => {
@@ -522,11 +524,12 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
     const atm = Math.round(price.toNumber());
     const chosen = occ(expiry, 'C', atm);
     fake.addOptionContracts([{ symbol: chosen }]);
-    fake.setOptionQuote(chosen, {
-      bid: '2.00',
-      ask: '2.20',
-      at: new Date(clock - 90_000).toISOString(),
-    });
+    for (let k = atm - 2; k <= atm + 2; k++)
+      fake.setOptionQuote(occ(expiry, 'C', k), {
+        bid: '2.00',
+        ask: '2.20',
+        at: new Date(clock - 90_000).toISOString(),
+      });
     const postsBefore = fake.requests.filter(
       (r) => r.method === 'POST' && r.url.endsWith('/v2/orders'),
     ).length;
@@ -538,7 +541,9 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
     await stop(s.id);
 
     clock += 3_600_000; // the next hourly bar, and past the 15-second quote cadence
-    fake.setOptionQuote(chosen, { bid: '1.00', ask: '1.50' });
+    // N478: the strikes beside the pick are as wide, so none can stand in for it.
+    for (let k = atm - 2; k <= atm + 2; k++)
+      fake.setOptionQuote(occ(expiry, 'C', k), { bid: '1.00', ask: '1.50' });
     const w = await start('Wide spread', longCallStrategy('Wide spread', { type: 'atm' }, [], 31));
     await pass();
     [refused] = await intents(w.id);
@@ -549,6 +554,39 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
       fake.requests.filter((r) => r.method === 'POST' && r.url.endsWith('/v2/orders')).length,
     ).toBe(postsBefore);
     await stop(w.id);
+  });
+
+  it('places a nearby whole strike when the pick is too wide, and records the swap (N478)', async () => {
+    clock = Date.parse('2026-10-27T14:31:00Z');
+    const price = await ztstaPrice();
+    const expiry = addDays(nyDate(now()), 31);
+    const atm = Math.round(price.toNumber());
+    const chosen = occ(expiry, 'C', atm);
+    const beside = occ(expiry, 'C', atm + 1);
+    fake.addOptionContracts([{ symbol: chosen }, { symbol: beside }]);
+    for (let k = atm - 2; k <= atm + 2; k++)
+      fake.setOptionQuote(occ(expiry, 'C', k), { bid: '1.00', ask: '1.50' });
+    fake.setOptionQuote(beside, { bid: '1.20', ask: '1.26' });
+    const s = await start(
+      'Liquid strike',
+      longCallStrategy('Liquid strike', { type: 'atm' }, [], 31),
+    );
+    await pass();
+    const [placed] = await intents(s.id);
+    expect(placed?.state).not.toBe('rejected');
+    const detail = placed?.optionDetail as {
+      contract: string;
+      quote?: { bid: string; ask: string; ageSec?: number };
+      swap?: { targetStrike: string; chosenStrike: string; why: string };
+    };
+    expect(detail.contract).toBe(beside);
+    expect(detail.swap).toMatchObject({
+      targetStrike: String(atm),
+      chosenStrike: String(atm + 1),
+    });
+    expect(detail.swap?.why).toMatch(/failed the quote check/);
+    expect(detail.quote).toMatchObject({ bid: '1.2', ask: '1.26' });
+    await stop(s.id);
   });
 
   it('decided while closed, picks again from the new list and quote at the open (A13)', async () => {

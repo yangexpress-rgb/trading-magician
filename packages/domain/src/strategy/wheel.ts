@@ -299,10 +299,13 @@ export function wheelDecisionDue(
   schedule: Schedule | undefined,
   t: number,
   decidedOn: string | undefined,
+  /** N480: a decision refused for quote quality waits for its retry bar. */
+  retry?: { day: string; at: string } | undefined,
 ): string | undefined {
   const s = normalSchedule(schedule ?? WHEEL_DEFAULTS.schedule);
   const day = nyDate(new Date(t));
   if (day === decidedOn || !isTradingDay(day) || !isPeriodEnd(s.days, day)) return undefined;
+  if (retry && retry.day === day && t < Date.parse(retry.at)) return undefined;
   const session = regularSession(day);
   if (!session) return undefined;
   const open = Date.parse(session.open);
@@ -318,6 +321,27 @@ export function wheelDecisionDue(
           ? close - bar
           : open;
   return t >= from ? day : undefined;
+}
+
+/** N480: quote-quality refusals are tried again every this many minutes... */
+export const QUOTE_RETRY_EVERY_MIN = 30;
+/** ...until this many minutes after the open (12:00 ET on a 9:30 open). */
+export const QUOTE_RETRY_UNTIL_MIN = 150;
+
+/**
+ * N480: when a decision at `t` had orders refused for quote quality, the next
+ * 30-minute bar boundary of the session to try again at (10:30, 11:00, 11:30,
+ * 12:00 ET), or undefined when `t` is at or past the last one: the day is
+ * then decided.
+ */
+export function quoteRetryAt(t: number): number | undefined {
+  const session = regularSession(nyDate(new Date(t)));
+  if (!session) return undefined;
+  const open = Date.parse(session.open);
+  const close = Date.parse(session.close);
+  const every = QUOTE_RETRY_EVERY_MIN * 60_000;
+  const next = open + (Math.floor((t - open) / every) + 1) * every;
+  return next <= open + QUOTE_RETRY_UNTIL_MIN * 60_000 && next < close ? next : undefined;
 }
 
 // ---------------------------------------------------------------------------
