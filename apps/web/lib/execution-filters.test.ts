@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  DATE_PRESETS,
   hasLinkFilters,
   presetOf,
   presetRange,
+  since24h,
   strategyStatusOf,
   todayIn,
 } from './execution-filters';
@@ -17,17 +19,24 @@ describe('execution filter bar', () => {
     expect(hasLinkFilters(new URLSearchParams('active=today'))).toBe(true);
   });
 
-  it('turns the 1D–All ranges into dates and back (N493)', () => {
+  it('turns the 24h–All ranges into dates and back (N493, N502)', () => {
     const today = '2026-12-01';
-    expect(presetRange('1d', today)).toEqual({ from: today });
+    expect(presetRange('24h', today)).toEqual({});
+    expect(DATE_PRESETS[0]).toMatchObject({ id: '24h', label: '24h' });
+    expect(DATE_PRESETS.some((p) => (p.id as string) === '1d')).toBe(false);
     expect(presetRange('1w', today)).toEqual({ from: '2026-11-24' });
     expect(presetRange('ytd', today)).toEqual({ from: '2026-01-01' });
     expect(presetRange('all', today)).toEqual({});
-    expect(presetOf({ from: today }, today)).toBe('1d');
-    expect(presetOf({ from: today, to: today }, today)).toBe('1d');
+    // A calendar day is a custom range now: 24h is the rolling window, not today.
+    expect(presetOf({ from: today }, today)).toBe('custom');
+    expect(presetOf({ from: today, to: today }, today)).toBe('custom');
     expect(presetOf({}, today)).toBe('all');
     expect(presetOf({ from: '2026-11-02' }, today)).toBe('custom');
     expect(presetOf({ from: '2026-11-30', to: '2026-11-30' }, today)).toBe('custom');
+  });
+
+  it('starts the 24h window exactly 24 hours back (N502)', () => {
+    expect(since24h(Date.parse('2026-12-02T14:30:00Z'))).toBe('2026-12-01T14:30:00.000Z');
   });
 
   it('reads dates in the profile time zone', () => {

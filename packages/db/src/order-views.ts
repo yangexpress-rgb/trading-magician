@@ -83,6 +83,8 @@ export interface OrderFilters {
   /** Calendar dates (YYYY-MM-DD) in `timeZone`, inclusive. */
   from?: string | undefined;
   to?: string | undefined;
+  /** Created at or after this instant (ISO), a rolling window rather than calendar days (N502). */
+  since?: string | undefined;
   timeZone?: string | undefined;
   limit?: number | undefined;
   /** Orders to skip, newest first, for numbered pages (N399). */
@@ -172,6 +174,7 @@ function rangeConditions(f: OrderFilters, column: AnyColumn) {
   if (f.to) {
     out.push(sql`${column} < ((${f.to}::date + 1)::timestamp at time zone ${zone})`);
   }
+  if (f.since) out.push(sql`${column} >= ${f.since}::timestamptz`);
   return out;
 }
 

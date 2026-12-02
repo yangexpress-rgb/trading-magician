@@ -1,9 +1,4 @@
-import {
-  PERFORMANCE_RANGES,
-  rangeDates,
-  rangeOf,
-  type PerformanceRange,
-} from './performance-ranges';
+import { PERFORMANCE_RANGES, rangeDates, rangeOf } from './performance-ranges';
 import type { RuntimeShownStatus } from './order-text';
 import { FILTER_PARAMS } from './order-filters';
 
@@ -16,7 +11,10 @@ export const BAR_PARAMS = {
   status: 'status',
   /** Strategies tab: the "Active today" preset. */
   active: 'active',
-  /** Orders tab: `all` once "All time" is chosen, so the Today default stays off. */
+  /**
+   * Orders tab: `all` once "All time" is chosen, `24h` for the rolling past
+   * 24 hours (N502), the tab's default.
+   */
   date: 'date',
 } as const;
 
@@ -57,24 +55,37 @@ export function addDays(date: string, days: number): string {
 }
 
 /**
- * Orders' date ranges (N493): the same 1D 1W 1M 3M 6M YTD 1Y All buttons as
- * Performance › Results (N491), in the tab row. Each sets From one period back and
- * leaves To open, so the range runs to now; All clears both.
+ * Orders' date ranges (N493, N502): 24h 1W 1M 3M 6M YTD 1Y All in the tab row.
+ * 24h is a rolling window, orders created in the past 24 hours (Yong, 2026-12-02:
+ * sessions will soon run ~23 hours a day, so neither the calendar day nor the
+ * session stays meaningful); it has no From/To and rides in the address as
+ * `date=24h`. The others set From one calendar period back and leave To open;
+ * All clears both. Performance keeps its own 1D (calendar day).
  */
-export const DATE_PRESETS = PERFORMANCE_RANGES;
-export type DatePreset = PerformanceRange;
+export const DATE_PRESETS = [
+  { id: '24h', label: '24h', title: 'Past 24 hours' },
+  ...PERFORMANCE_RANGES.filter((r) => r.id !== '1d'),
+] as const;
+export type DatePreset = (typeof DATE_PRESETS)[number]['id'];
 
-/** The From/To a range stands for; All has neither. */
+/** The past 24 hours' start, as an instant (N502). */
+export function since24h(now: number = Date.now()): string {
+  return new Date(now - 24 * 60 * 60 * 1000).toISOString();
+}
+
+/** The From/To a range stands for; 24h and All have neither. */
 export function presetRange(preset: DatePreset, today: string): { from?: string; to?: string } {
+  if (preset === '24h') return {};
   const { from } = rangeDates(preset, today);
   return from ? { from } : {};
 }
 
-/** Which range a From/To matches, or `custom`. A To of today counts as open. */
+/** Which calendar range a From/To matches, or `custom`. A To of today counts as open. */
 export function presetOf(
   range: { from?: string | undefined; to?: string | undefined },
   today: string,
 ): DatePreset | 'custom' {
   if (range.to && range.to !== today) return 'custom';
-  return rangeOf({ from: range.from }, today) ?? 'custom';
+  const r = rangeOf({ from: range.from }, today);
+  return r && r !== '1d' ? r : 'custom';
 }

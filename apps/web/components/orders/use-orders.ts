@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PAGE_SIZE, pageFrom } from '@/components/list/pager';
 import { apiClient } from '@/lib/api-client';
 import { subscribeLive, type LiveState } from '@/lib/live-events';
+import { since24h } from '@/lib/execution-filters';
 import type { OrderFilters } from '@/lib/order-filters';
 
 export type { LiveState };
@@ -24,6 +25,12 @@ export interface OrdersData {
   live: LiveState;
   /** Bumped on every refresh, so an open detail panel can re-read too. */
   version: number;
+  /**
+   * Whether `list` answers the filters asked for now. After a filter change the
+   * previous list stays in memory until the new read lands; it must not be shown
+   * as this filter's result (the old list, or its empty state, would be wrong).
+   */
+  current: boolean;
   refresh: () => void;
 }
 
@@ -35,7 +42,12 @@ const FALLBACK_REFRESH_MS = 30_000;
  * server says when something may have changed and the page re-reads it, so
  * nobody has to reload to see orders appear, fill or cancel.
  */
-export function useOrders(filters: OrderFilters, timeZone: string): OrdersData {
+export function useOrders(
+  filters: OrderFilters,
+  timeZone: string,
+  /** The rolling past 24 hours (N502): the window's start is taken afresh on every read. */
+  last24h = false,
+): OrdersData {
   const [list, setList] = useState<OrderListDto | null>(null);
   const [positions, setPositions] = useState<PositionDto[] | null>(null);
   const [status, setStatus] = useState<ExecutionStatusDto | null>(null);
@@ -43,15 +55,23 @@ export function useOrders(filters: OrderFilters, timeZone: string): OrdersData {
   const [live, setLive] = useState<LiveState>('connecting');
   const [version, setVersion] = useState(0);
   const latest = useRef(0);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
-  const key = JSON.stringify(filters);
+  const key = JSON.stringify({ ...filters, last24h });
   const load = useCallback(async () => {
     const ticket = ++latest.current;
-    const { page, ...f } = JSON.parse(key) as OrderFilters;
+    const {
+      page,
+      last24h: rolling,
+      ...f
+    } = JSON.parse(key) as OrderFilters & {
+      last24h: boolean;
+    };
     try {
       const [l, p, s] = await Promise.all([
         apiClient.orders.list({
           ...f,
+          ...(rolling ? { since: since24h() } : {}),
           tz: timeZone,
           limit: PAGE_SIZE,
           offset: (pageFrom(page) - 1) * PAGE_SIZE,
@@ -64,6 +84,7 @@ export function useOrders(filters: OrderFilters, timeZone: string): OrdersData {
       setPositions(p.positions);
       setStatus(s);
       setError(null);
+      setLoadedFor(key);
       setVersion((v) => v + 1);
     } catch (e) {
       if (ticket !== latest.current) return;
@@ -85,5 +106,14 @@ export function useOrders(filters: OrderFilters, timeZone: string): OrdersData {
     };
   }, [load]);
 
-  return { list, positions, status, error, live, version, refresh: () => void load() };
+  return {
+    list,
+    positions,
+    status,
+    error,
+    live,
+    version,
+    current: loadedFor === key,
+    refresh: () => void load(),
+  };
 }

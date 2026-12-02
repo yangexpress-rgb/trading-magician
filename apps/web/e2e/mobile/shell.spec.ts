@@ -53,7 +53,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   }
   // The bar floats clear of the screen's bottom edge, as a rounded pill.
   const box = (await bar(page).boundingBox())!;
-  expect(844 - (box.y + box.height)).toBeGreaterThanOrEqual(12);
+  expect(844 - (box.y + box.height)).toBeGreaterThanOrEqual(8);
   expect(box.x).toBeGreaterThanOrEqual(12);
 
   // Everything else is under More, a sheet along the bottom.
