@@ -142,10 +142,25 @@ async function roleTree(page: Page): Promise<string> {
         .replace(/^(\s*- [a-z]+)(?: (?:"(?:[^"\\]|\\.)*"|\/.*\/))?/, '$1')
         // Attributes such as [level=1] stay; text after a colon goes.
         .replace(/:\s.*$/, ':')
-        // Bare text lines: `- text: ...` -> `- text:`.
+        // Bare text lines: `- text: ...` -> `- text`; option lists (other tests' data) go below.
         .replace(/^(\s*- text).*$/, '$1'),
     )
+    .filter((line) => !/^\s*- option\b/.test(line))
     .join('\n');
+}
+
+/**
+ * With TM_PRINT_SCREENSHOTS=1, writes each page's screenshot to the log as
+ * base64 between markers, so a CI run's images can be taken from its log when
+ * its artifacts can't be downloaded (docs/ci.md).
+ */
+function printScreenshot(name: string, png: Buffer) {
+  const b64 = png.toString('base64');
+  const size = 8000;
+  process.stdout.write(`TM-SCREENSHOT-BEGIN ${name} ${Math.ceil(b64.length / size)}\n`);
+  for (let i = 0; i < b64.length; i += size)
+    process.stdout.write(`TM-SCREENSHOT ${name} ${i / size} ${b64.slice(i, i + size)}\n`);
+  process.stdout.write(`TM-SCREENSHOT-END ${name}\n`);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -207,17 +222,20 @@ test('main pages look as they did before the phone work, at 1280 px', async ({ p
     // Phone-only parts are absent on the desktop, not hidden (brief v0.2 §3).
     await expect(page.locator('[data-phone]'), `phone parts on ${p.name}`).toHaveCount(0);
     // Soft, so one run reports (and attaches) every page that differs.
-    await expect.soft(page, `${p.name} at 1280 px`).toHaveScreenshot(`${p.name}.png`, {
+    const shot = {
       fullPage: true,
-      animations: 'disabled',
-      caret: 'hide',
+      animations: 'disabled' as const,
+      caret: 'hide' as const,
       mask: [
         ...VOLATILE.map((s) => page.locator(s)),
         // Dates and times written into text, such as "Created · Dec 2, 2026, 5:43 AM".
         page.locator('main').getByText(DATED),
         page.locator('main input[type="date"]'),
       ],
-    });
+    };
+    await expect.soft(page, `${p.name} at 1280 px`).toHaveScreenshot(`${p.name}.png`, shot);
+    if (process.env.TM_PRINT_SCREENSHOTS === '1')
+      printScreenshot(p.name, await page.screenshot(shot));
     expect.soft(await roleTree(page), `${p.name} role tree`).toMatchSnapshot(`${p.name}.roles.txt`);
   }
 });
