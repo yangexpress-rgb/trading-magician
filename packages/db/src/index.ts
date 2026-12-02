@@ -69,6 +69,7 @@ export { EXECUTION_CHANNEL, listenForExecutionChanges, type ExecutionListener } 
 export * from './incidents';
 export * from './account-risk';
 export * from './account-monitor';
+export * from './account-holdings';
 export * from './account-feeds';
 export * from './notifications';
 export { reconcileAccount, type Mismatch, type ReconcileResult } from './reconcile';
@@ -99,6 +100,7 @@ export * from './performance';
 export * from './valuations';
 export * from './performance-views';
 export * from './run-positions';
+export * from './latest-marks';
 export * from './entitlements';
 export * from './billing';
 export * from './ops';

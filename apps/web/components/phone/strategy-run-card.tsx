@@ -75,7 +75,12 @@ export function StrategyRunCard({
                 ? '…'
                 : held.length === 0
                   ? 'nothing'
-                  : held.map((p) => `${describeHolding(p.quantity)} ${p.symbol}`).join(', ')}
+                  : held
+                      .map(
+                        (p) =>
+                          `${describeHolding(p.quantity)} ${p.symbol}${p.marketValue === null ? '' : ` (${formatMoney(p.marketValue)})`}`,
+                      )
+                      .join(', ')}
             </p>
             <dl className="mt-1 grid grid-cols-3 gap-2">
               <div>

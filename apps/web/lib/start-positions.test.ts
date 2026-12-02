@@ -20,6 +20,11 @@ const pos = (over: Partial<PositionDto>): PositionDto =>
     averageCost: '640',
     lastFillPrice: '640',
     lastFillAt: '2026-11-30T15:00:00Z',
+    lastPrice: null,
+    lastPriceAt: null,
+    lastPriceStale: false,
+    multiplier: '1',
+    marketValue: null,
     closing: false,
     ...over,
   }) as PositionDto;

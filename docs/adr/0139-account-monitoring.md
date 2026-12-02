@@ -85,3 +85,23 @@ at Yong's request: Results stays about strategy outcomes, and the account cards 
 own with the same account buttons and a Paper/Live choice. Account incident links and the Execution
 account status line now open the account's card there. Incidents opened before this keep their old
 `/performance?account=…` link, which still opens Results filtered to that account.
+
+## Amendment (2026-12-02, N504, N505)
+
+At Yong's request the account cards say what each account holds, and the Positions list says what
+each position is worth.
+
+- **Holdings (N505).** The broker's positions report (`/v2/positions`) is kept on the account
+  (`trading_account.broker_positions` and `broker_positions_at`, migration 0138): the valuation
+  writes it in session, the broker-figures poll outside it, in the same pass and on the same
+  freshness rule as the figures. Each entry keeps the broker's quantity, average cost, current price
+  and market value. The card lists those positions, largest value first, with each one's share of
+  the broker's equity and cash, long and short as shares of equity. The app's own net holdings on
+  the account (its fills across every run) are set beside each row; a difference is flagged on the
+  card, never corrected, since the broker is the authority. Before the first report the list is the
+  app's holdings at the valuation's marks. Outside the session this adds one `/v2/positions` call
+  per broker account every 15 minutes; in session the valuation already makes that call.
+- **Positions at their last price (N504).** The Positions list reads the latest stored valuation mark
+  per instrument (`book_valuation.mark`, `latestMarks`) and values each position at it × quantity ×
+  multiplier. With no fresh mark it uses the broker's price from the stored report above, which
+  prices options the valuation does not mark. No new feed requests are made for either.

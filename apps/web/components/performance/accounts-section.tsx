@@ -1,6 +1,11 @@
 'use client';
 
-import type { AccountMonitorCardDto, AccountMonitorDto, StagedSetDto } from '@tm/contracts';
+import type {
+  AccountHoldingsDto,
+  AccountMonitorCardDto,
+  AccountMonitorDto,
+  StagedSetDto,
+} from '@tm/contracts';
 import { ApiError } from '@tm/contracts';
 import { Alert, Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
@@ -19,7 +24,7 @@ import {
 } from '@/lib/account-monitor-text';
 import { formatMoney } from '@/lib/backtest-text';
 import { subscribeLive } from '@/lib/live-events';
-import { INCIDENT_LABELS } from '@/lib/order-text';
+import { describeHolding, formatPrice, INCIDENT_LABELS } from '@/lib/order-text';
 
 /**
  * The account cards on Performance › Accounts (account monitoring brief
@@ -183,6 +188,7 @@ function AccountCard({
         />
       </dl>
 
+      <Holdings card={card} when={when} />
       <Coverage card={card} />
       <Books card={card} />
       {card.reservations.items.length > 0 && <Reservations card={card} />}
@@ -232,9 +238,9 @@ function Figure({
   );
 }
 
-function Detail({ title, children }: { title: string; children: ReactNode }) {
+function Detail({ title, children, open }: { title: string; children: ReactNode; open?: boolean }) {
   return (
-    <details className="rounded border border-line p-2">
+    <details className="rounded border border-line p-2" open={open}>
       <summary className="cursor-pointer text-sm font-medium">{title}</summary>
       <div className="mt-2 space-y-2">{children}</div>
     </details>
@@ -442,5 +448,127 @@ function Reconciliation({
       Reconciliation: {text}{' '}
       <span className="text-xs text-ink-muted">(checked {when(r.asOf)})</span>
     </p>
+  );
+}
+
+const pctText = (v: string | null) => (v === null ? '' : ` (${v}%)`);
+
+/**
+ * What the account holds (N505): cash against invested, as a bar and in
+ * words, then each position at its price and value. The broker's list where it
+ * has reported one; the app's own holdings are set beside it, and a row where
+ * they differ is flagged.
+ */
+function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: string) => string }) {
+  const h = card.holdings;
+  const n = h.rows.length;
+  return (
+    <Detail
+      open
+      title={`Holdings · ${h.cash === null ? 'cash not reported' : `${dollars(h.cash)} cash${pctText(h.cashPct)}`} · ${dollars(h.long)} long${pctText(h.longPct)}${Number(h.short) !== 0 ? ` · ${dollars(h.short)} short${pctText(h.shortPct)}` : ''} · ${n} ${n === 1 ? 'position' : 'positions'}`}
+    >
+      <CompositionBar holdings={h} />
+      <p className="text-xs text-ink-muted">
+        {h.source === 'broker'
+          ? `The broker's positions ${h.asOf ? `as of ${when(h.asOf)}` : ''}, at the broker's price and value. "App's fills" is what this app's own fills hold on the account, across every run.`
+          : "The broker hasn't reported its positions yet, so these are the app's own holdings from its fills, at the latest valuation prices."}
+        {h.unpriced > 0
+          ? ` ${h.unpriced} ${h.unpriced === 1 ? 'position has' : 'positions have'} no price yet and ${h.unpriced === 1 ? 'is' : 'are'} left out of the totals.`
+          : ''}
+      </p>
+      {h.differences > 0 && (
+        <Alert tone="warn">
+          {h.differences} {h.differences === 1 ? 'holding differs' : 'holdings differ'} between the
+          broker and the app&apos;s own fills. The broker&apos;s figures are the ones that count.
+        </Alert>
+      )}
+      {n === 0 ? (
+        <p className="text-sm">No positions: the account is all cash.</p>
+      ) : (
+        <Table label={`${card.nickname} holdings`} phoneStack>
+          <thead>
+            <tr>
+              <Th>Instrument</Th>
+              <Th numeric>Position</Th>
+              <Th numeric>Avg cost</Th>
+              <Th numeric>Price</Th>
+              <Th numeric>Value</Th>
+              <Th numeric>% of account</Th>
+              {h.source === 'broker' && <Th numeric>App&apos;s fills</Th>}
+            </tr>
+          </thead>
+          <tbody>
+            {h.rows.map((r) => (
+              <tr key={`${r.instrumentId ?? ''}:${r.symbol}`}>
+                <Td>
+                  <span title={r.symbol}>{r.words}</span>
+                </Td>
+                <Td numeric>{describeHolding(r.quantity)}</Td>
+                <Td numeric>{formatPrice(r.averageCost)}</Td>
+                <Td numeric>
+                  <span title={r.priceAt ? `Price ${when(r.priceAt)}` : undefined}>
+                    {formatPrice(r.price)}
+                  </span>
+                </Td>
+                <Td numeric>{r.value === null ? '—' : formatMoney(r.value)}</Td>
+                <Td numeric>{r.pctOfEquity === null ? '—' : `${r.pctOfEquity}%`}</Td>
+                {h.source === 'broker' && (
+                  <Td numeric>
+                    {r.differs ? (
+                      <Badge tone="warn">{describeHolding(r.appQuantity)}</Badge>
+                    ) : (
+                      <span className="text-ink-muted">Same</span>
+                    )}
+                  </Td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Detail>
+  );
+}
+
+/** Cash, long and short as shares of the account, side by side. */
+function CompositionBar({ holdings: h }: { holdings: AccountHoldingsDto }) {
+  const cash = Math.max(Number(h.cashPct ?? 0), 0);
+  const long = Math.max(Number(h.longPct ?? 0), 0);
+  const short = Math.abs(Number(h.shortPct ?? 0));
+  const total = cash + long + short;
+  if (h.equity === null || total <= 0) return null;
+  const part = (v: number) => `${(v / total) * 100}%`;
+  return (
+    <div
+      role="img"
+      aria-label={`Cash ${h.cashPct ?? '—'}%, long ${h.longPct ?? '—'}%${short > 0 ? `, short ${short.toFixed(1)}%` : ''} of ${dollars(h.equity)} equity`}
+      className="space-y-1"
+    >
+      <div className="flex h-3 w-full overflow-hidden rounded bg-line">
+        <div className="bg-ink-muted/40" style={{ width: part(cash) }} />
+        <div className="bg-accent" style={{ width: part(long) }} />
+        {short > 0 && <div className="bg-warn" style={{ width: part(short) }} />}
+      </div>
+      <p className="flex flex-wrap gap-x-4 text-xs">
+        <span>
+          <span className="mr-1 inline-block h-2 w-2 rounded-sm bg-ink-muted/40" />
+          Cash {h.cash === null ? '—' : formatMoney(h.cash)}
+          {pctText(h.cashPct)}
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-2 w-2 rounded-sm bg-accent" />
+          Long {formatMoney(h.long)}
+          {pctText(h.longPct)}
+        </span>
+        {short > 0 && (
+          <span>
+            <span className="mr-1 inline-block h-2 w-2 rounded-sm bg-warn" />
+            Short {formatMoney(h.short)}
+            {pctText(h.shortPct)}
+          </span>
+        )}
+        <span className="text-ink-muted">of {formatMoney(h.equity)} equity</span>
+      </p>
+    </div>
   );
 }

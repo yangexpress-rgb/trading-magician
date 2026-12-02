@@ -217,6 +217,14 @@ export interface PositionDto {
   averageCost: string | null;
   lastFillPrice: string;
   lastFillAt: string;
+  /** N504: the latest price (the last one while the market is shut); null without one. */
+  lastPrice: string | null;
+  lastPriceAt: string | null;
+  lastPriceStale: boolean;
+  /** Shares a contract: 100 for a standard option, 1 for stocks and ETFs. */
+  multiplier: string;
+  /** Quantity × last price × multiplier, signed; null without a price. */
+  marketValue: string | null;
   closing: boolean;
 }
 

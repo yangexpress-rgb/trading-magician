@@ -161,6 +161,17 @@ export function PositionCards({
             </Badge>
           </div>
           <p className="text-content">
+            Last price <span className="tabular-nums">{formatPrice(p.lastPrice)}</span> · value{' '}
+            <span className="tabular-nums">
+              {p.marketValue === null ? '—' : formatPrice(p.marketValue)}
+            </span>
+          </p>
+          <p className="text-xs text-ink-muted">
+            {p.lastPriceAt
+              ? `Price ${when(p.lastPriceAt)}${p.lastPriceStale ? ' (stale)' : ''}`
+              : 'No price yet'}
+          </p>
+          <p className="text-content">
             Avg cost <span className="tabular-nums">{formatPrice(p.averageCost)}</span> · last fill{' '}
             <span className="tabular-nums">{formatPrice(p.lastFillPrice)}</span>
           </p>

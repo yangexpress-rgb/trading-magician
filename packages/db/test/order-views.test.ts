@@ -36,10 +36,12 @@ import {
   OrderError,
   recordOrderIntent,
 } from '../src/orders';
+import { recordBrokerPositions } from '../src/account-holdings';
 import { provisionWorkspace } from '../src/provision';
 import { stopRuntime } from '../src/runtime';
 import {
   auditEvents,
+  bookValuations,
   notifications,
   instruments,
   scheduledActions,
@@ -632,6 +634,61 @@ describe('positions and manual close', () => {
       asA((tx) => closePositions(tx, userA, { runtimeId: c.runtimeId })),
       'invalid_state',
     );
+  });
+});
+
+describe('positions at their last price (N504)', () => {
+  it("shows the valuation's latest mark and the market value, and none before a valuation", async () => {
+    const c = await startCycle('Priced');
+    await order(c, 'filled');
+    const [before] = await asA((tx) => listPositions(tx, { runtimeId: c.runtimeId }));
+    expect(before).toMatchObject({ lastPrice: null, marketValue: null, multiplier: '1' });
+    // Without a mark, the broker's own price from its last report (options the feed can't price).
+    const reported = new Date('2026-12-01T20:55:00Z');
+    await asA((tx) =>
+      recordBrokerPositions(
+        tx,
+        before!.accountId,
+        [{ instrumentId: demoA, quantity: '10', averageCost: '100', price: '106' }],
+        reported,
+      ),
+    );
+    const [fromBroker] = await asA((tx) => listPositions(tx, { runtimeId: c.runtimeId }));
+    expect(fromBroker).toMatchObject({
+      lastPrice: '106',
+      lastPriceAt: reported.toISOString(),
+      marketValue: '1060.00',
+    });
+    const markAt = new Date('2026-12-01T21:00:00Z');
+    for (const [day, mark] of [
+      ['2026-11-30', '99'],
+      ['2026-12-01', '104.5'],
+    ] as const)
+      await t.owner.db.insert(bookValuations).values({
+        userId: userA,
+        runtimeId: c.runtimeId,
+        accountId: before!.accountId,
+        instrumentId: demoA,
+        sessionDate: day,
+        asOf: new Date(`${day}T21:05:00Z`),
+        quantity: '10',
+        costBasis: '1000',
+        mark,
+        markAt: day === '2026-12-01' ? markAt : new Date(`${day}T21:00:00Z`),
+        marketValue: String(Number(mark) * 10),
+        unrealized: '0',
+        realized: '0',
+        realizedGross: '0',
+        fees: '0',
+        openFees: '0',
+      });
+    const [p] = await asA((tx) => listPositions(tx, { runtimeId: c.runtimeId }));
+    expect(p).toMatchObject({
+      lastPrice: '104.5',
+      lastPriceAt: markAt.toISOString(),
+      lastPriceStale: false,
+      marketValue: '1045.00',
+    });
   });
 });
 

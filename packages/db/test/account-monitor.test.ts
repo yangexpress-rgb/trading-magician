@@ -10,6 +10,7 @@ import {
   evaluateAccountAlerts,
   recordBrokerOrders,
 } from '../src/account-monitor';
+import { recordBrokerPositions } from '../src/account-holdings';
 import { accountExposureBook } from '../src/account-risk';
 import type { Transaction } from '../src/client';
 import { recordBrokerFigures } from '../src/live-gate';
@@ -495,5 +496,46 @@ describe('the Accounts section (N468, O4)', () => {
     expect(
       await claimBrokerFigures(t.worker.db, { leaseSeconds: 60, everySeconds: 900, limit: 10 }),
     ).toEqual([]);
+  });
+});
+
+describe('holdings on the account card (N505)', () => {
+  it("lists the broker's positions with price, value and share, and flags one the app does not hold", async () => {
+    await as((tx) =>
+      recordBrokerPositions(
+        tx,
+        account,
+        [
+          {
+            instrumentId: demoA,
+            symbol: 'DEMO-A',
+            quantity: '10',
+            averageCost: '100',
+            price: '105',
+            marketValue: '1050',
+          },
+        ],
+        now,
+      ),
+    );
+    const card = await as((tx) => accountCard(tx, account, now));
+    expect(card!.holdings).toMatchObject({
+      source: 'broker',
+      asOf: now.toISOString(),
+      long: '1050.00',
+      differences: 1,
+    });
+    expect(card!.holdings.rows).toEqual([
+      expect.objectContaining({
+        instrumentId: demoA,
+        symbol: 'DEMO-A',
+        quantity: '10',
+        brokerQuantity: '10',
+        appQuantity: '0',
+        price: '105',
+        value: '1050.00',
+        differs: true,
+      }),
+    ]);
   });
 });

@@ -134,6 +134,7 @@ export interface AlpacaPosition {
   side: 'long' | 'short';
   market_value: string;
   cost_basis: string;
+  current_price?: string | null | undefined;
 }
 
 export interface AlpacaTrade {
