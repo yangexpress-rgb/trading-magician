@@ -83,7 +83,7 @@ export interface OrderFilters {
   /** Calendar dates (YYYY-MM-DD) in `timeZone`, inclusive. */
   from?: string | undefined;
   to?: string | undefined;
-  /** Created at or after this instant (ISO), a rolling window rather than calendar days (N501). */
+  /** Created at or after this instant (ISO), a rolling window rather than calendar days (N502). */
   since?: string | undefined;
   timeZone?: string | undefined;
   limit?: number | undefined;

@@ -26,7 +26,7 @@ export interface BarState {
   activeToday: boolean;
   /** Orders tab: All time chosen explicitly. */
   allTime: boolean;
-  /** Orders tab: the rolling past 24 hours (N501), the tab's default. */
+  /** Orders tab: the rolling past 24 hours (N502), the tab's default. */
   last24h: boolean;
 }
 
@@ -184,7 +184,7 @@ export function ActiveFilters({
 }
 
 /**
- * Orders' date ranges (N493, N501): 24h 1W 1M 3M 6M YTD 1Y All, in the tab row
+ * Orders' date ranges (N493, N502): 24h 1W 1M 3M 6M YTD 1Y All, in the tab row
  * before the Account buttons.
  */
 export function DateRangeButtons({

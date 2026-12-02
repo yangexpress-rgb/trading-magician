@@ -84,7 +84,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await signUpAndVerify(page, uniqueEmail('orders'));
 
   // Orders is now Execution, in three tabs (brief v0.3 §3.1).
-  // Orders opens on the past 24 hours unless the link says otherwise (brief O2, N501).
+  // Orders opens on the past 24 hours unless the link says otherwise (brief O2, N502).
   await page.goto('/execution/orders');
   await expect(page).toHaveURL(/\?date=24h$/);
   await expect(
@@ -222,7 +222,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
   await expect(orderRow(page, 'Buy A')).toBeVisible();
   // A fresh load of the 24h default, a rolling window, has the order placed minutes ago
-  // (N501); Back then returns to the drill-in.
+  // (N502); Back then returns to the drill-in.
   await page.goto('/execution/orders');
   await expect(page).toHaveURL(/\?date=24h$/);
   await expect(orderRow(page, 'Buy A')).toBeVisible();

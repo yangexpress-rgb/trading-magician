@@ -934,7 +934,7 @@ export function ExecutionView({
     status: strategyStatusOf(params.get(BAR_PARAMS.status)),
     activeToday: params.get(BAR_PARAMS.active) === 'today',
     allTime: dateParam === 'all',
-    // Orders open on the past 24 hours when the link names no filter (brief O2, N501).
+    // Orders open on the past 24 hours when the link names no filter (brief O2, N502).
     // The bar shows that range at once, not only after the address catches up with it.
     last24h: dateParam === '24h' || (tab === 'orders' && !linkFiltered),
   };
@@ -1087,7 +1087,7 @@ export function ExecutionView({
   // Each tab's count is what it would show if clicked now (brief v0.3 §3.1).
   const tabCounts: Record<ExecutionTab, number | undefined> = {
     strategies: status?.runtimes.filter((r) => runtimeShownStatus(r) === 'running').length,
-    // Every working order, whatever the dates or other filters (N501); the filtered
+    // Every working order, whatever the dates or other filters (N502); the filtered
     // counts stay in the Status choice.
     orders:
       data.live === 'live' && data.status

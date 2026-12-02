@@ -13,7 +13,7 @@ export const BAR_PARAMS = {
   active: 'active',
   /**
    * Orders tab: `all` once "All time" is chosen, `24h` for the rolling past
-   * 24 hours (N501), the tab's default.
+   * 24 hours (N502), the tab's default.
    */
   date: 'date',
 } as const;
@@ -55,7 +55,7 @@ export function addDays(date: string, days: number): string {
 }
 
 /**
- * Orders' date ranges (N493, N501): 24h 1W 1M 3M 6M YTD 1Y All in the tab row.
+ * Orders' date ranges (N493, N502): 24h 1W 1M 3M 6M YTD 1Y All in the tab row.
  * 24h is a rolling window, orders created in the past 24 hours (Yong, 2026-12-02:
  * sessions will soon run ~23 hours a day, so neither the calendar day nor the
  * session stays meaningful); it has no From/To and rides in the address as
@@ -68,7 +68,7 @@ export const DATE_PRESETS = [
 ] as const;
 export type DatePreset = (typeof DATE_PRESETS)[number]['id'];
 
-/** The past 24 hours' start, as an instant (N501). */
+/** The past 24 hours' start, as an instant (N502). */
 export function since24h(now: number = Date.now()): string {
   return new Date(now - 24 * 60 * 60 * 1000).toISOString();
 }
