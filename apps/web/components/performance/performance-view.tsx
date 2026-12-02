@@ -47,6 +47,9 @@ import {
 import { AccountLabel } from '@/components/accounts/account-label';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { PerformanceHeader } from '@/components/performance/performance-header';
+import { Segmented } from '@/components/segmented';
+import { todayIn } from '@/lib/execution-filters';
+import { PERFORMANCE_RANGES, rangeDates, rangeOf } from '@/lib/performance-ranges';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 
@@ -315,6 +318,8 @@ export function PerformanceView({
           minute: '2-digit',
         })
       : '—';
+  // Quick date ranges (N489) count back from today in the profile's time zone.
+  const today = todayIn(prefs.timeZone);
   const chosen = strategies.find((s) => s.id === filters.strategyId);
   const versions = chosen?.versions ?? [];
   const machine = chosen?.machine === true;
@@ -347,6 +352,19 @@ export function PerformanceView({
         mode={filters.mode}
         accountId={filters.accountId}
         onAccountChange={(accountId) => set({ accountId })}
+        dates={
+          <Segmented
+            label="Date range"
+            showLabel={false}
+            value={rangeOf(filters, today)}
+            options={PERFORMANCE_RANGES.map((r) => ({
+              value: r.id,
+              label: r.label,
+              title: r.title,
+            }))}
+            onChange={(range) => set(rangeDates(range, today))}
+          />
+        }
       />
       <form
         aria-label="Performance filters"

@@ -216,6 +216,25 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await page.getByLabel('Mode', { exact: true }).selectOption({ label: 'Paper' });
   await expect(table.getByRole('row')).toHaveCount(final.length + 1);
 
+  // Quick date ranges in the tab row (N489): All is pressed with no dates; a
+  // range sets From and leaves To open; All clears it again.
+  const dateRange = page.getByRole('group', { name: 'Date range' });
+  await expect(dateRange.getByRole('button', { name: 'All' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await dateRange.getByRole('button', { name: 'YTD' }).click();
+  await expect(dateRange.getByRole('button', { name: 'YTD' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue(/^\d{4}-01-01$/);
+  await expect(page.getByLabel('To', { exact: true })).toHaveValue('');
+  await expect(page).toHaveURL(/from=\d{4}-01-01/);
+  await dateRange.getByRole('button', { name: 'All' }).click();
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue('');
+  await expect(page).not.toHaveURL(/from=/);
+
   await expectAccessible(page);
 
   // The method behind every figure is one link away (§10.2).
