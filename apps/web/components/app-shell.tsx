@@ -106,7 +106,7 @@ export function AppShell({
 }) {
   const nav: readonly NavItem[] = isAdmin ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[232px_1fr]">
+    <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr]">
       <EscapeCloses />
       <AppWindowRedirect />
       <a
@@ -115,7 +115,7 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <aside className="border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
+      <aside className="sidebar-text border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
         <div className="flex items-center justify-between gap-2 px-4 py-4">
           <span className="font-semibold">Trading Magician</span>
           <ModeBadge mode="paper" />

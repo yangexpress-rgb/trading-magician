@@ -4,6 +4,7 @@ import {
   fontFor,
   FONTS,
   ROLE_INFO,
+  normalFontFor,
   sizeFor,
   TEXT_ROLES,
   textStyleCss,
@@ -46,5 +47,21 @@ describe('fonts and text sizes (N455)', () => {
       '--tm-size-ui': '1.2',
       '--tm-font-content': FONTS.georgia.stack,
     });
+  });
+
+  it('lets the sidebar follow the Interface font until it has its own (N490)', () => {
+    expect(normalFontFor({}, 'sidebar')).toBe('system');
+    expect(fontFor({ ui: { font: 'georgia' } }, 'sidebar')).toBe('georgia');
+    expect(textStyleVars({ ui: { font: 'georgia' }, sidebar: { font: 'georgia' } })).toEqual({
+      '--tm-font-ui': FONTS.georgia.stack,
+    });
+    expect(
+      textStyleVars({ ui: { font: 'georgia' }, sidebar: { font: 'system', size: 90 } }),
+    ).toEqual({
+      '--tm-font-ui': FONTS.georgia.stack,
+      '--tm-font-sidebar': FONTS.system.stack,
+      '--tm-size-sidebar': '0.9',
+    });
+    expect(asTextStyle({ sidebar: { size: 120 } })).toEqual({ sidebar: { size: 120 } });
   });
 });
