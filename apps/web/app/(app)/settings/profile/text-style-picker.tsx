@@ -79,7 +79,7 @@ function RoleRow({
   styleKey: string;
   info: RoleInfo;
   font: FontId;
-  /** The font marked "(normal)": the sidebar's is the Interface font (N488). */
+  /** The font marked "(normal)": the sidebar's is the Interface font (N489). */
   normalFont: FontId;
   size: Size;
   onChange: (next: { font: FontId; size: Size }) => void;
