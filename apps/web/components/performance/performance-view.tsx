@@ -318,7 +318,7 @@ export function PerformanceView({
           minute: '2-digit',
         })
       : '—';
-  // Quick date ranges (N489) count back from today in the profile's time zone.
+  // Quick date ranges (N490) count back from today in the profile's time zone.
   const today = todayIn(prefs.timeZone);
   const chosen = strategies.find((s) => s.id === filters.strategyId);
   const versions = chosen?.versions ?? [];

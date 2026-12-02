@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rangeDates, rangeOf } from './performance-ranges';
 
-describe('Performance quick date ranges (N489)', () => {
+describe('Performance quick date ranges (N490)', () => {
   const today = '2026-12-02';
 
   it('sets From one period back and leaves To open', () => {

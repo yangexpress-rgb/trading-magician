@@ -216,7 +216,7 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await page.getByLabel('Mode', { exact: true }).selectOption({ label: 'Paper' });
   await expect(table.getByRole('row')).toHaveCount(final.length + 1);
 
-  // Quick date ranges in the tab row (N489): All is pressed with no dates; a
+  // Quick date ranges in the tab row (N490): All is pressed with no dates; a
   // range sets From and leaves To open; All clears it again.
   const dateRange = page.getByRole('group', { name: 'Date range' });
   await expect(dateRange.getByRole('button', { name: 'All' })).toHaveAttribute(

@@ -9,7 +9,7 @@ import { PERFORMANCE_TABS, performanceTabPath, type PerformanceTab } from '@/lib
 /**
  * Performance's two tabs, Results and Accounts (N483), standing in for its
  * title (N484), with the account buttons (N473) at the end of their row,
- * after Results' quick date ranges (N489). Switching tab keeps the chosen account and paper/live mode.
+ * after Results' quick date ranges (N490). Switching tab keeps the chosen account and paper/live mode.
  */
 export function PerformanceHeader({
   tab,
@@ -24,7 +24,7 @@ export function PerformanceHeader({
   mode: 'paper' | 'live';
   accountId: string | undefined;
   onAccountChange: (accountId: string | undefined) => void;
-  /** Results' quick date range buttons (N489), before the account buttons. */
+  /** Results' quick date range buttons (N490), before the account buttons. */
   dates?: ReactNode;
 }) {
   return (
