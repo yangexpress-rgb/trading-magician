@@ -700,7 +700,7 @@ function OrdersTable({
           return (
             <tr key={o.id} className="hover:bg-surface-2">
               <Td sortValue={o.legLabel}>
-                {/* One line (N489, N491): the full text shows on hover and in the drawer. */}
+                {/* One line (N489, N492): the full text shows on hover and in the drawer. */}
                 <div
                   className="flex max-w-[16rem] items-baseline gap-1 whitespace-nowrap"
                   title={[
@@ -717,7 +717,7 @@ function OrdersTable({
                     aria-label={`${o.legLabel} details`}
                     onClick={() => onOpen(o.id)}
                   >
-                    {/* The first 3 words (N491); the whole name on hover. */}
+                    {/* The first 3 words (N492); the whole name on hover. */}
                     {firstWords(o.legLabel, 3)}
                   </button>
                   {o.source !== 'strategy' && (
@@ -758,7 +758,7 @@ function OrdersTable({
               <Td className="whitespace-nowrap text-content">{when(o.filledAt)}</Td>
               <OrderPriceCells order={o} when={when} />
               <Td sortValue={o.accountName}>
-                {/* One line, last 4 of the account number (N491); the full name on hover. */}
+                {/* One line, last 4 of the account number (N492); the full name on hover. */}
                 <span
                   className="whitespace-nowrap"
                   title={accountText(o.accountName, o.accountMode)}

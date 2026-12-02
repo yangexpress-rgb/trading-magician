@@ -36,7 +36,7 @@ export function buttonAccounts<T extends { id: string; on: boolean }>(
 }
 
 /**
- * "...4BD4": an account in a narrow table cell (N491), the last 4 characters of its
+ * "...4BD4": an account in a narrow table cell (N492), the last 4 characters of its
  * masked number. A name without a masked number shows its first word and "...".
  */
 export function accountTail(name: string): string {
@@ -45,7 +45,7 @@ export function accountTail(name: string): string {
   return firstWords(name, 1);
 }
 
-/** The first `n` words of a text, then "..." when there are more (N491). */
+/** The first `n` words of a text, then "..." when there are more (N492). */
 export function firstWords(text: string, n: number): string {
   const words = text.trim().split(/\s+/);
   return words.length > n ? `${words.slice(0, n).join(' ')}...` : text.trim();

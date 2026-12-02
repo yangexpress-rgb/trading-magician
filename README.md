@@ -31,6 +31,7 @@ packages/db     Drizzle schema, migrations, row-level security, tenant scoping
 packages/ui     Design tokens and accessible UI primitives (Tailwind CSS)
 docs/adr        Architecture decision records
 docs/traceability.md  Requirement-to-code matrix
+docs/ci.md      Which CI jobs run when, the required gate check, gitleaks rule
 ```
 
 ## Getting started
@@ -100,3 +101,5 @@ Tests use `MAIL_TRANSPORT=outbox` and read emails from `apps/web/.mail-outbox/`.
 - Store timestamps in UTC; a date/time without a timezone is invalid.
 - No secrets in code, seed data, logs or browser storage.
 - No live-trading code paths before Phase 7.
+- CI: the one required check is `gate`; a gitleaks finding may be ignored without
+  asking only when it is an API payload field name, by exact fingerprint (`docs/ci.md`).

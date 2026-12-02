@@ -14,7 +14,7 @@ import {
   type ConePoint,
   type ChartRange,
 } from '@tm/domain';
-import { Alert, Badge, Card, cx } from '@tm/ui';
+import { Alert, Badge, Card } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_COMPARE } from '@/lib/chart-history';
@@ -38,6 +38,7 @@ import { OptionsPanel } from './options-panel';
 import { PricesPanel } from './prices-panel';
 import { PriceChart, type ChartStyle, type ComparedSeries } from './price-chart';
 import { StockPicker } from './stock-picker';
+import { Segmented } from '@/components/segmented';
 import { useChartHistory } from './use-chart-history';
 import { YearRangeLine } from './year-range-line';
 
@@ -554,42 +555,6 @@ export function ResearchWorkspace({
             companyFeed={companyFeed}
           />
         )}
-      </div>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string; title?: string | undefined; disabled?: boolean }[];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div role="group" aria-label={label} className="flex items-center gap-2">
-      <span className="text-xs font-medium text-ink-muted">{label}</span>
-      <div className="inline-flex rounded-md border border-line bg-surface-2 p-0.5">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            aria-pressed={o.value === value}
-            disabled={o.disabled}
-            title={o.title}
-            onClick={() => onChange(o.value)}
-            className={cx(
-              'h-7 rounded px-2.5 text-sm tabular-nums disabled:cursor-not-allowed disabled:opacity-40',
-              o.value === value ? 'bg-surface font-semibold text-ink shadow-sm' : 'text-ink-muted',
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
       </div>
     </div>
   );
