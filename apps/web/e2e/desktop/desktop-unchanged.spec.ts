@@ -123,8 +123,9 @@ async function steadyText(page: Page) {
         .replace(/\d+/g, '0')
         .replace(names, 'Mon')
         // AM and PM differ in width, so a run after noon ET moved the columns.
-        .replace(/\b([ap])\.?m\.?(?=\W|$)/gi, (_m, ap: string) =>
-          ap === ap.toUpperCase() ? 'AM' : 'am',
+        .replace(
+          /\b([ap])(m\b|\.m\.)/gi,
+          (_m, ap: string, rest: string) => (ap === ap.toUpperCase() ? 'A' : 'a') + rest,
         );
       if (next !== text) n.nodeValue = next;
     }
