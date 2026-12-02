@@ -119,11 +119,7 @@ test('old Orders links redirect to Execution for good, keeping their filters', a
   await expect(page).toHaveURL(/\/execution\/strategies$/);
   await page.goto('/orders?view=closed');
   await expect(page).toHaveURL(/\/execution\/orders\?view=closed$/);
-  await expect(
-    page
-      .getByRole('navigation', { name: 'Order views' })
-      .getByRole('button', { name: /^Canceled or rejected/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Status')).toHaveValue('closed');
   await page.goto('/execution');
   await expect(page).toHaveURL(/\/execution\/strategies$/);
   // The tabs are real links; Back retraces them.

@@ -17,15 +17,17 @@ describe('execution filter bar', () => {
     expect(hasLinkFilters(new URLSearchParams('active=today'))).toBe(true);
   });
 
-  it('turns presets into ranges and back', () => {
+  it('turns the 1D–All ranges into dates and back (N493)', () => {
     const today = '2026-12-01';
-    expect(presetRange('today', today)).toEqual({ from: today, to: today });
-    expect(presetRange('yesterday', today)).toEqual({ from: '2026-11-30', to: '2026-11-30' });
-    expect(presetRange('last7', today)).toEqual({ from: '2026-11-25', to: today });
+    expect(presetRange('1d', today)).toEqual({ from: today });
+    expect(presetRange('1w', today)).toEqual({ from: '2026-11-24' });
+    expect(presetRange('ytd', today)).toEqual({ from: '2026-01-01' });
     expect(presetRange('all', today)).toEqual({});
-    expect(presetOf({ from: today, to: today }, today)).toBe('today');
+    expect(presetOf({ from: today }, today)).toBe('1d');
+    expect(presetOf({ from: today, to: today }, today)).toBe('1d');
     expect(presetOf({}, today)).toBe('all');
-    expect(presetOf({ from: '2026-11-01' }, today)).toBe('custom');
+    expect(presetOf({ from: '2026-11-02' }, today)).toBe('custom');
+    expect(presetOf({ from: '2026-11-30', to: '2026-11-30' }, today)).toBe('custom');
   });
 
   it('reads dates in the profile time zone', () => {

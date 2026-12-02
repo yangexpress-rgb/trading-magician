@@ -86,9 +86,9 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   // Orders is now Execution, in three tabs (brief v0.3 §3.1).
   // Orders opens on Today unless the link says otherwise (brief O2).
   await page.goto('/execution/orders');
-  await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/);
+  await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}$/);
   await expect(
-    page.getByRole('group', { name: 'Date' }).getByRole('button', { name: 'Today' }),
+    page.getByRole('group', { name: 'Date range' }).getByRole('button', { name: '1D' }),
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('No orders match these filters.')).toBeVisible();
   await page.goto('/execution/orders?date=all');
@@ -292,10 +292,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
 
   const bidRow = orderRow(page, 'Low bid');
   await expect(bidRow.getByText('Working', { exact: true })).toBeVisible({ timeout: 30_000 });
-  await page
-    .getByRole('navigation', { name: 'Order views' })
-    .getByRole('button', { name: /^Working/ })
-    .click();
+  await page.getByLabel('Status').selectOption('working');
   await expect(orderRow(page, 'Buy A')).toHaveCount(0);
   await bidRow.getByRole('button', { name: 'Low bid details' }).click();
   const bidDrawer = page.getByRole('dialog', { name: 'Low bid · DEMO-B' });
@@ -308,10 +305,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     'Cancel requested (Canceled by you)',
   );
   await bidDrawer.getByRole('button', { name: 'Close details' }).click();
-  await page
-    .getByRole('navigation', { name: 'Order views' })
-    .getByRole('button', { name: /^All/ })
-    .click();
+  await page.getByLabel('Status').selectOption('all');
 
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(
@@ -337,11 +331,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.goto(`/orders?strategy=${bid.id}&view=closed`);
   await expect(page).toHaveURL(/\/execution\/orders\?/);
   await expect(page.locator('select[name="strategy"]')).toHaveValue(bid.id);
-  await expect(
-    page
-      .getByRole('navigation', { name: 'Order views' })
-      .getByRole('button', { name: /^Canceled or rejected/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Status')).toHaveValue('closed');
   await expect(orderRow(page, 'Low bid')).toBeVisible();
   await expect(orderRow(page, 'Buy A')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`[?&]strategy=${bid.id}(&|$)`));

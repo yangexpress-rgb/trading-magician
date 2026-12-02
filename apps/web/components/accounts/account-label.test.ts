@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountButtonText, buttonAccounts } from './account-label';
+import { accountButtonText, accountTail, buttonAccounts, firstWords } from './account-label';
 
 describe('accountButtonText (N487)', () => {
   it('puts the mode first and drops the words paper or live', () => {
@@ -22,5 +22,16 @@ describe('buttonAccounts (N487)', () => {
   });
   it('keeps the chosen account even when it is off', () => {
     expect(buttonAccounts(accounts, 'b').map((a) => a.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('accountTail and firstWords (N492)', () => {
+  it('shows the last 4 of the masked number', () => {
+    expect(accountTail('Alpaca paper ••••4BD4')).toBe('...4BD4');
+    expect(accountTail('Paper account')).toBe('Paper...');
+  });
+  it('keeps the first words', () => {
+    expect(firstWords('Rebalance to Defend: buy SQQQ', 3)).toBe('Rebalance to Defend:...');
+    expect(firstWords('Buy A', 3)).toBe('Buy A');
   });
 });

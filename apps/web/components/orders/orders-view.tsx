@@ -55,7 +55,12 @@ import { OrderDrawer } from './order-drawer';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { RuntimeList } from './runtime-list';
-import { AccountLabel, accountText } from '@/components/accounts/account-label';
+import {
+  AccountLabel,
+  accountTail,
+  accountText,
+  firstWords,
+} from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { filtersToSearch, parseOrderFilters, type OrderFilters } from '@/lib/order-filters';
@@ -70,6 +75,7 @@ import {
 } from '@/lib/execution-filters';
 import {
   AccountButtons,
+  DateRangeButtons,
   ExecutionFilterBar,
   type BarChange,
   type BarState,
@@ -695,7 +701,7 @@ function OrdersTable({
           return (
             <tr key={o.id} className="hover:bg-surface-2">
               <Td sortValue={o.legLabel}>
-                {/* One line (N489): the full text shows on hover and in the drawer. */}
+                {/* One line (N489, N492): the full text shows on hover and in the drawer. */}
                 <div
                   className="flex max-w-[16rem] items-baseline gap-1 whitespace-nowrap"
                   title={[
@@ -709,10 +715,11 @@ function OrdersTable({
                   <button
                     type="button"
                     className="min-w-0 truncate text-left font-medium underline"
+                    aria-label={`${o.legLabel} details`}
                     onClick={() => onOpen(o.id)}
                   >
-                    {o.legLabel}
-                    <span className="sr-only"> details</span>
+                    {/* The first 3 words (N492); the whole name on hover. */}
+                    {firstWords(o.legLabel, 3)}
                   </button>
                   {o.source !== 'strategy' && (
                     <span className="shrink-0 text-xs text-ink-muted">
@@ -752,7 +759,13 @@ function OrdersTable({
               <Td className="whitespace-nowrap text-content">{when(o.filledAt)}</Td>
               <OrderPriceCells order={o} when={when} />
               <Td sortValue={o.accountName}>
-                <AccountLabel name={o.accountName} mode={o.accountMode} />
+                {/* One line, last 4 of the account number (N492); the full name on hover. */}
+                <span
+                  className="whitespace-nowrap"
+                  title={accountText(o.accountName, o.accountMode)}
+                >
+                  {accountTail(o.accountName)}
+                </span>
               </Td>
               <Td>{o.mode === 'paper' ? 'Paper' : 'Live'}</Td>
             </tr>
@@ -953,7 +966,7 @@ export function ExecutionView({
   const filters = useMemo<OrderFilters>(
     () =>
       tab === 'orders' && !linkFiltered
-        ? { ...urlFilters, from: todayNow, to: todayNow }
+        ? { ...urlFilters, from: todayNow, to: undefined }
         : urlFilters,
     [urlFilters, tab, linkFiltered, todayNow],
   );
@@ -969,7 +982,7 @@ export function ExecutionView({
   // link shows the same.
   // A run filter names its strategy itself; both together would show nothing if they differed.
   const ordersFilters = useMemo<OrderFilters>(() => {
-    const f = linkFiltered ? urlFilters : { ...urlFilters, from: today, to: today };
+    const f = linkFiltered ? urlFilters : { ...urlFilters, from: today, to: undefined };
     return f.runtimeId ? { ...f, strategyId: undefined } : f;
   }, [urlFilters, linkFiltered, today]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -1163,8 +1176,8 @@ export function ExecutionView({
         key: 'date',
         label:
           preset === 'custom'
-            ? `${filters.from ?? '…'} to ${filters.to ?? '…'}`
-            : (DATE_PRESETS.find((p) => p.id === preset)?.label ?? ''),
+            ? `${filters.from ?? '…'} to ${filters.to ?? 'now'}`
+            : (DATE_PRESETS.find((p) => p.id === preset)?.title ?? ''),
         clear: { filters: { from: undefined, to: undefined }, allTime: true },
       });
     if (filters.phase)
@@ -1201,6 +1214,7 @@ export function ExecutionView({
         className="!mb-4"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            {tab === 'orders' && <DateRangeButtons state={bar} today={today} onChange={change} />}
             <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
             {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
             <span
@@ -1257,7 +1271,6 @@ export function ExecutionView({
       <ExecutionFilterBar
         tab={tab}
         state={bar}
-        today={today}
         onChange={change}
         strategies={strategies}
         instruments={instruments}
