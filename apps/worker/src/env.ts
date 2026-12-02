@@ -205,6 +205,13 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
       FNG_POLL: z.enum(['on', 'off']).default('on'),
       /** CNN's graphdata endpoint; CNN's own when unset. */
       FNG_URL: z.string().url().startsWith('https://').optional(),
+      /**
+       * The indices strip's Cboe delayed quotes (ADR 0146): the kill switch, on
+       * by default. Off stops every quote request; daily figures still show.
+       */
+      INDEX_QUOTES: z.enum(['on', 'off']).default('on'),
+      /** Cboe's delayed-quote folder; Cboe's own when unset. */
+      INDEX_QUOTE_URL: z.string().url().startsWith('https://').optional(),
       /** Tests only: CNN's endpoint comes from an in-process fake. */
       FNG_FAKE: z
         .enum(['true', 'false'])

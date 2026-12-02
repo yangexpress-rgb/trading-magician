@@ -120,3 +120,55 @@ describe('CBOE index history feed (v1.2 item 5)', () => {
     expect(series.warnings[0]).toMatch(/Source: Cboe Global Markets/);
   }, 30_000);
 });
+
+describe('SPX and NDX history (ADR 0146)', () => {
+  it("reads Cboe's close-only S&P 500 file as flat bars and says so, not as a FRED fallback", async () => {
+    const urls: string[] = [];
+    const fake = fakeCboeFetch(now);
+    const history = cboeProvider({
+      fetch: (url, init) => {
+        urls.push(url);
+        return fake(url, init);
+      },
+    }).history({ now });
+    const series = await history.getBars(request({ instrumentId: 'spx', symbol: 'SPX' }));
+    expect(series.dataVersion).toMatch(/^cboe-/);
+    const last = series.bars.at(-1)!;
+    expect(last.end).toBe('2026-11-06T21:00:00.000Z');
+    expect(last.high.equals(last.close) && last.low.equals(last.close)).toBe(true);
+    const text = series.warnings.join(' ');
+    expect(text).toMatch(/Cboe publishes SPX's history as closes only/);
+    expect(text).not.toMatch(/could not be reached/);
+    expect(urls.some((u) => /id=SP500/.test(u))).toBe(false);
+  });
+
+  it('reads NDX from FRED as its own source, with no "Cboe could not be reached" warning', async () => {
+    const urls: string[] = [];
+    const fake = fakeCboeFetch(now);
+    const history = cboeProvider({
+      fetch: (url, init) => {
+        urls.push(url);
+        return fake(url, init);
+      },
+    }).history({ now });
+    const series = await history.getBars(request({ instrumentId: 'ndx', symbol: 'NDX' }));
+    expect(series.dataVersion).toMatch(/^fred-/);
+    expect(series.bars.length).toBeGreaterThan(650);
+    const text = series.warnings.join(' ');
+    expect(text).toMatch(/NDX comes from FRED \(NASDAQ100\), closes only/);
+    expect(text).not.toMatch(/could not be reached/);
+    expect(urls.some((u) => u.endsWith('NDX_History.csv'))).toBe(false);
+  });
+
+  it('fails its check when any index it carries fails, not only the VIX', async () => {
+    const fake = fakeCboeFetch(now);
+    const brokenSpx: Fetch = async (url, init) =>
+      url.endsWith('/SPX_History.csv') || /id=SP500/.test(url)
+        ? new Response('no', { status: 503 })
+        : fake(url, init);
+    expect(await cboeProvider({ fetch: brokenSpx }).check({ now })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/SPX/),
+    });
+  });
+});

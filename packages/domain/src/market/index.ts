@@ -13,3 +13,4 @@ export * from './stock-groups';
 export * from './range-52w';
 export * from './watch-list';
 export * from './membership';
+export * from './index-quotes';

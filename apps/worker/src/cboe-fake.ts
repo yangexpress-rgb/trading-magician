@@ -1,4 +1,4 @@
-import { addDays, isTradingDay, nyDate, weekday } from '@tm/domain';
+import { addDays, isTradingDay, nyDate, regularSession, weekday } from '@tm/domain';
 import type { Fetch } from './cboe';
 
 /**
@@ -73,15 +73,107 @@ export function fakeVixclsHistory(to: string): string {
 }
 
 /**
- * A fetch that answers CBOE's VIX history URL with the fake file, and FRED's
- * VIXCLS download with the same closes.
+ * A made-up index level series (SPX, NDX), the same every time: a gentle
+ * upward drift with noise, as `[date, close]` on NYSE trading days to `to`.
+ */
+export function fakeIndexCloses(symbol: 'SPX' | 'NDX', to: string, from = '2015-01-02') {
+  const rand = mulberry32(symbol === 'SPX' ? 0x51c0de : 0x4d0a11);
+  let level = symbol === 'SPX' ? 2050 : 4200;
+  const out: [string, number][] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if (!isTradingDay(d)) continue;
+    level *= 1 + 0.0004 + 0.01 * (rand() - 0.5);
+    out.push([d, Math.round(level * 100) / 100]);
+  }
+  return out;
+}
+
+/** Cboe's close-only S&P 500 file (`DATE,SPX`). */
+export function fakeSpxHistory(to: string): string {
+  const rows = ['DATE,SPX'];
+  for (const [d, c] of fakeIndexCloses('SPX', to)) rows.push(`${us(d)},${c.toFixed(6)}`);
+  return `${rows.join('\n')}\n`;
+}
+
+/** FRED's copy of an index (SP500, NASDAQ100): closes only. */
+export function fakeFredIndex(symbol: 'SPX' | 'NDX', series: string, to: string): string {
+  const rows = [`observation_date,${series}`];
+  for (const [d, c] of fakeIndexCloses(symbol, to)) rows.push(`${d},${c.toFixed(2)}`);
+  return `${rows.join('\n')}\n`;
+}
+
+/**
+ * Cboe's delayed quote file for an index at `now`: 15 minutes behind, moving
+ * from the previous close, struck no later than the close.
+ */
+export function fakeCboeQuote(symbol: 'SPX' | 'NDX' | 'VIX', now: Date) {
+  const today = nyDate(now);
+  const closes =
+    symbol === 'VIX'
+      ? fakeVixHistory(today)
+          .trim()
+          .split('\n')
+          .slice(-3)
+          .map((l) => Number(l.split(',')[4]))
+      : fakeIndexCloses(symbol, today, addDays(today, -10)).map(([, c]) => c);
+  const prev = closes.at(-2) ?? 100;
+  const session = regularSession(today);
+  const struck = new Date(
+    Math.min(now.getTime() - 15 * 60_000, session ? Date.parse(session.close) : now.getTime()),
+  );
+  const last = Math.round(prev * 1.002 * 100) / 100;
+  const wall = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  })
+    .format(struck)
+    .replace(' ', 'T');
+  return {
+    timestamp: now.toISOString().slice(0, 19).replace('T', ' '),
+    data: {
+      symbol: `^${symbol}`,
+      security_type: 'index',
+      current_price: last,
+      price_change: Math.round((last - prev) * 100) / 100,
+      price_change_percent: Math.round(((last - prev) / prev) * 10000) / 100,
+      open: prev,
+      high: Math.round(prev * 1.004 * 100) / 100,
+      low: Math.round(prev * 0.997 * 100) / 100,
+      prev_day_close: prev,
+      last_trade_time: wall,
+      volume: 0,
+    },
+  };
+}
+
+/**
+ * A fetch that answers CBOE's VIX and S&P 500 history files, FRED's VIXCLS,
+ * SP500 and NASDAQ100 downloads, and Cboe's delayed quote files (ADR 0146).
+ * NDX has no Cboe history file: 403, as the real one answers.
  */
 export function fakeCboeFetch(now: () => Date): Fetch {
   return async (url) => {
     const csv = (body: string) =>
       new Response(body, { status: 200, headers: { 'content-type': 'text/csv' } });
-    if (url.endsWith('/VIX_History.csv')) return csv(fakeVixHistory(nyDate(now())));
-    if (/[?&]id=VIXCLS(&|$)/.test(url)) return csv(fakeVixclsHistory(nyDate(now())));
+    const today = nyDate(now());
+    if (url.endsWith('/VIX_History.csv')) return csv(fakeVixHistory(today));
+    if (url.endsWith('/SPX_History.csv')) return csv(fakeSpxHistory(today));
+    if (/[?&]id=VIXCLS(&|$)/.test(url)) return csv(fakeVixclsHistory(today));
+    if (/[?&]id=SP500(&|$)/.test(url)) return csv(fakeFredIndex('SPX', 'SP500', today));
+    if (/[?&]id=NASDAQ100(&|$)/.test(url)) return csv(fakeFredIndex('NDX', 'NASDAQ100', today));
+    const q = /\/_(SPX|NDX|VIX)\.json$/.exec(url);
+    if (q)
+      return new Response(JSON.stringify(fakeCboeQuote(q[1] as 'SPX' | 'NDX' | 'VIX', now())), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    if (url.endsWith('_History.csv')) return new Response('Forbidden', { status: 403 });
     return new Response('Not found', { status: 404 });
   };
 }

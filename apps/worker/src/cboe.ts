@@ -6,6 +6,7 @@ import {
   cboeHistoryPath,
   FRED_CSV_URL,
   fredSeriesQuery,
+  INDEX_LISTINGS,
   indexListingBySymbol,
   parseCboeHistory,
   parseFredSeries,
@@ -51,6 +52,10 @@ interface History {
   /** Where the days came from, and rows refused as malformed or impossible. */
   source: 'cboe' | 'fred';
   skipped: number;
+  /** No open, high or low: FRED, or Cboe's close-only S&P 500 file (ADR 0146). */
+  closeOnly: boolean;
+  /** FRED is the listing's own source (NDX), not a stand-in for an unreachable Cboe. */
+  fredByDesign: boolean;
 }
 
 const DEFAULTS = { refreshMs: 6 * 3600_000, timeoutMs: 20_000 };
@@ -64,7 +69,18 @@ export class CboeUnavailableError extends BrokerUnavailableError {
   }
 }
 
-export function cboeProvider(options: CboeProviderOptions = {}): MarketDataProvider {
+/** The daily history behind an index, for the indices strip (ADR 0146). */
+export interface IndexDailyHistory {
+  days: CboeDay[];
+  source: 'cboe' | 'fred';
+  closeOnly: boolean;
+}
+
+export type CboeProvider = MarketDataProvider & {
+  dailyHistory(symbol: string, now: Date): Promise<IndexDailyHistory>;
+};
+
+export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
   const fetchFn: Fetch = options.fetch ?? ((url, init) => fetch(url, init));
   const refreshMs = options.refreshMs ?? DEFAULTS.refreshMs;
   const timeoutMs = options.timeoutMs ?? DEFAULTS.timeoutMs;
@@ -101,7 +117,14 @@ export function cboeProvider(options: CboeProviderOptions = {}): MarketDataProvi
     if (parsed.days.length < MIN_DAYS) {
       throw new CboeUnavailableError(`CBOE's ${symbol} history looks incomplete`);
     }
-    return { days: parsed.days, digest: digestOf(text), source: 'cboe', skipped: parsed.skipped };
+    return {
+      days: parsed.days,
+      digest: digestOf(text),
+      source: 'cboe',
+      skipped: parsed.skipped,
+      closeOnly: parsed.closeOnly,
+      fredByDesign: false,
+    };
   }
 
   async function fromFred(symbol: string, series: string): Promise<History> {
@@ -115,10 +138,22 @@ export function cboeProvider(options: CboeProviderOptions = {}): MarketDataProvi
     if (parsed.days.length < MIN_DAYS) {
       throw new CboeUnavailableError(`FRED's ${series} history looks incomplete`);
     }
-    return { days: parsed.days, digest: digestOf(text), source: 'fred', skipped: parsed.skipped };
+    return {
+      days: parsed.days,
+      digest: digestOf(text),
+      source: 'fred',
+      skipped: parsed.skipped,
+      closeOnly: true,
+      fredByDesign: false,
+    };
   }
 
   async function download(symbol: string): Promise<History> {
+    const listing = indexListingBySymbol(symbol);
+    // Cboe has no history file for NDX: FRED is its source (ADR 0146).
+    if (listing?.history === 'fred' && listing.fredSeries) {
+      return { ...(await fromFred(symbol, listing.fredSeries)), fredByDesign: true };
+    }
     try {
       return await fromCboe(symbol);
     } catch (error) {
@@ -173,11 +208,22 @@ export function cboeProvider(options: CboeProviderOptions = {}): MarketDataProvi
       const h = await history(listing.providerId, at.getTime());
       const { bars, dropped } = cboeBars(h.days, req.from, req.to, at);
       const warnings = [
-        `${req.symbol} is CBOE's end-of-day value, aligned to NYSE trading days (${listing.terms.attribution})`,
+        h.fredByDesign
+          ? `${req.symbol} is its end-of-day close, aligned to NYSE trading days (${listing.terms.attribution})`
+          : `${req.symbol} is CBOE's end-of-day value, aligned to NYSE trading days (${listing.terms.attribution})`,
       ];
-      if (h.source === 'fred') {
+      if (h.fredByDesign) {
+        warnings.push(
+          `${req.symbol} comes from FRED (${listing.fredSeries}), closes only: each bar's open, high and low are its close`,
+        );
+      } else if (h.source === 'fred') {
         warnings.push(
           `CBOE could not be reached, so ${req.symbol} comes from FRED (${listing.fredSeries}): closes only, so each bar's open, high and low are its close`,
+        );
+      }
+      if (h.source === 'cboe' && h.closeOnly) {
+        warnings.push(
+          `Cboe publishes ${req.symbol}'s history as closes only: each bar's open, high and low are its close`,
         );
       }
       if (h.skipped > 0) {
@@ -219,9 +265,15 @@ export function cboeProvider(options: CboeProviderOptions = {}): MarketDataProvi
       }
       return out;
     },
+    async dailyHistory(symbol, now) {
+      const h = await history(symbol, now.getTime());
+      return { days: h.days, source: h.source, closeOnly: h.closeOnly };
+    },
+    /** Every index the feed carries: a broken SPX file must not pass as OK (ADR 0146). */
     async check({ now }) {
       try {
-        await history('VIX', now().getTime());
+        for (const l of INDEX_LISTINGS.filter((x) => x.provider === 'cboe'))
+          await history(l.providerId, now().getTime());
         return { ok: true, entitlement: 'entitled', realtime: false };
       } catch (error) {
         return {

@@ -2,14 +2,24 @@ import {
   getScanState,
   latestSentimentDay,
   listTenantInstruments,
+  loadIndexSnapshots,
   loadSentimentDays,
   loadSentimentReading,
   sentimentCoverage,
   withTenant,
 } from '@tm/db';
-import { CNN_DISPLAY_TERMS, FNG_SYMBOL, fngFreshness, nyDate } from '@tm/domain';
+import {
+  CNN_DISPLAY_TERMS,
+  FNG_SYMBOL,
+  fngFreshness,
+  nyDate,
+  stripListings,
+  stripRow,
+  type StripRow,
+} from '@tm/domain';
 import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
+import { IndicesStrip } from '@/components/research/indices-strip';
 import { ResearchNav } from '@/components/research/research-nav';
 import {
   SentimentView,
@@ -23,6 +33,9 @@ import { requireTenant } from '@/lib/server/session';
 export const metadata: Metadata = { title: 'Sentiment · Quantitative Research' };
 export const dynamic = 'force-dynamic';
 
+const STRIP_ATTRIBUTION =
+  'Delayed quotes and S&P 500 closes: Cboe Global Markets. Nasdaq-100 closes: FRED. S&P 500 index: S&P Dow Jones Indices; Nasdaq-100 index: Nasdaq, Inc.';
+
 /**
  * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
  * Fear & Greed Index from the app's stored series, never fetched live from
@@ -33,15 +46,20 @@ export default async function SentimentPage() {
   const tenant = await requireTenant();
   const profile = await getProfile(tenant);
   const now = new Date();
+  let strip: StripRow[] = [];
   const data = await withTenant(appDb(), tenant, async (tx): Promise<SentimentData> => {
-    const [reading, cover, latest, poll, backfill, instruments] = await Promise.all([
+    const [reading, cover, latest, poll, backfill, instruments, snapshots] = await Promise.all([
       loadSentimentReading(tx),
       sentimentCoverage(tx),
       latestSentimentDay(tx),
       getScanState(tx, 'fng_poll'),
       getScanState(tx, 'fng_backfill'),
       listTenantInstruments(tx),
+      loadIndexSnapshots(tx),
     ]);
+    // The indices strip (N517, ADR 0146): stored by the worker, never fetched here.
+    const bySymbol = new Map(snapshots.map((r) => [r.symbol, r.snapshot]));
+    strip = stripListings().map((l) => stripRow(l, bySymbol.get(l.symbol) ?? null, now));
     const days = cover.first ? await loadSentimentDays(tx, cover.first, nyDate(now)) : [];
     const id = (symbol: string, cls: string) =>
       instruments.find((i) => i.symbol === symbol && i.assetClass === cls)?.id ?? null;
@@ -82,6 +100,13 @@ export default async function SentimentPage() {
         description="Market sentiment from the series the app stores each evening, starting with CNN's Fear & Greed Index."
       />
       <ResearchNav />
+      <div className="mb-6">
+        <IndicesStrip
+          rows={strip}
+          prefs={{ timeZone: profile.timezone, locale: profile.locale }}
+          attribution={STRIP_ATTRIBUTION}
+        />
+      </div>
       <SentimentView data={data} prefs={{ timeZone: profile.timezone, locale: profile.locale }} />
     </>
   );

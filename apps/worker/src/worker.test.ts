@@ -31,6 +31,7 @@ describe('worker env', () => {
       FEED_CHECK_POLL_MS: 2000,
       FNG_FAKE: false,
       FNG_POLL: 'on',
+      INDEX_QUOTES: 'on',
       VALUATION_EVERY_SEC: 300,
       HEARTBEAT_MS: 30_000,
       BILLING_FAKE: false,

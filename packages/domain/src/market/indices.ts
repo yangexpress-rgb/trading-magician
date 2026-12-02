@@ -34,6 +34,14 @@ export interface IndexListing {
   aliases: readonly string[];
   /** FRED's daily close series for it, the fallback when the provider is unreachable. */
   fredSeries?: string;
+  /**
+   * Where its daily history comes from (ADR 0146): `cboe` reads Cboe's free
+   * history file first and FRED only when that fails; `fred` reads FRED as
+   * the source itself (NDX: Cboe publishes no history file for it). Absent: `cboe`.
+   */
+  history?: 'cboe' | 'fred';
+  /** Cboe's delayed-quote file for it (`_SPX`), read by the indices strip's poll (ADR 0146). */
+  cboeQuoteId?: string;
   /** The data owner's display terms for it (see `IndexDataTerms`). */
   terms: IndexDataTerms;
   /**
@@ -95,6 +103,30 @@ export const CNN_DISPLAY_TERMS: IndexDataTerms = {
 };
 
 /**
+ * The S&P 500 (ADR 0146). S&P Dow Jones Indices owns it; the app shows Cboe's
+ * free close history and Cboe's 15-minute-delayed quote, with FRED's SP500
+ * copy as the fallback. None of these terms has been read for the app's use.
+ */
+export const SPX_DISPLAY_TERMS: IndexDataTerms = {
+  owner: 'S&P Dow Jones Indices',
+  attribution: 'S&P 500 index: S&P Dow Jones Indices; data via Cboe Global Markets and FRED',
+  reviewed: false,
+  note:
+    "S&P DJI's terms for showing the S&P 500, and Cboe's for its delayed quotes and history, have not " +
+    'been read for this use: staging and personal research only until a person has (ADR 0146).',
+};
+
+/** The Nasdaq-100 (ADR 0146): Nasdaq owns it; FRED's NASDAQ100 closes and Cboe's delayed quote. */
+export const NDX_DISPLAY_TERMS: IndexDataTerms = {
+  owner: 'Nasdaq, Inc.',
+  attribution: 'Nasdaq-100 index: Nasdaq, Inc.; data via FRED and Cboe Global Markets',
+  reviewed: false,
+  note:
+    "Nasdaq's terms for showing the Nasdaq-100, and Cboe's for its delayed quotes, have not been read " +
+    'for this use: staging and personal research only until a person has (ADR 0146).',
+};
+
+/**
  * The indices the app knows. VIX first: CBOE publishes its daily history for
  * free. Searching "VIX" finds this listing, never a VIX-futures ETF such as
  * VIXY or UVXY, which are different things with different values.
@@ -110,6 +142,37 @@ export const INDEX_LISTINGS: readonly IndexListing[] = [
     fredSeries: 'VIXCLS',
     terms: CBOE_DISPLAY_TERMS,
     searchWords: ['VOLATILITY', 'VIX'],
+    cboeQuoteId: '_VIX',
+  },
+  // SPX and NDX (ADR 0146). No bare "S&P 500" or "NASDAQ 100" alias: those
+  // name the stock groups and SPY/QQQ searches, and an alias matches exactly.
+  // Both list under the cboe provider and venue so the existing index route
+  // serves them; the owner is in `terms`.
+  {
+    symbol: 'SPX',
+    displayName: 'S&P 500 Index',
+    venue: 'CBOE',
+    provider: 'cboe',
+    providerId: 'SPX',
+    aliases: ['SPX', '^SPX', '.SPX', '$SPX', '^GSPC', 'S&P 500 INDEX', 'S&P500 INDEX'],
+    fredSeries: 'SP500',
+    terms: SPX_DISPLAY_TERMS,
+    // The whole name: "index" alone or "S&P 500" alone must not find it.
+    searchWords: ['S&P 500 INDEX'],
+    cboeQuoteId: '_SPX',
+  },
+  {
+    symbol: 'NDX',
+    displayName: 'Nasdaq-100 Index',
+    venue: 'CBOE',
+    provider: 'cboe',
+    providerId: 'NDX',
+    aliases: ['NDX', '^NDX', '.NDX', '$NDX', 'NASDAQ 100 INDEX', 'NASDAQ-100 INDEX'],
+    fredSeries: 'NASDAQ100',
+    history: 'fred',
+    terms: NDX_DISPLAY_TERMS,
+    searchWords: ['NASDAQ-100 INDEX'],
+    cboeQuoteId: '_NDX',
   },
   {
     symbol: 'FNG',
@@ -194,21 +257,29 @@ export function isPossibleCandle(d: CboeDay): boolean {
 }
 
 /**
- * Parses CBOE's history CSV: a `DATE,OPEN,HIGH,LOW,CLOSE` header and dates
- * written MM/DD/YYYY. Rows that don't parse, and rows with an impossible
+ * Parses CBOE's history CSV: a `DATE,OPEN,HIGH,LOW,CLOSE` header, or a
+ * close-only `DATE,<SYMBOL>` header (the S&P 500's file, ADR 0146), and dates
+ * written MM/DD/YYYY. `closeOnly` says the file had no open, high or low. Rows that don't parse, and rows with an impossible
  * candle (a high below the close, a low above the open, ...), are skipped and
  * counted. Early rows with only a close (before 1992) keep the close as the
  * open, high and low, so the bar is flat rather than zero.
  */
-export function parseCboeHistory(csv: string): { days: CboeDay[]; skipped: number } {
+export function parseCboeHistory(csv: string): {
+  days: CboeDay[];
+  skipped: number;
+  closeOnly: boolean;
+} {
   const lines = csv.split(/\r?\n/).filter((l) => l.trim() !== '');
   const header = (lines.shift() ?? '')
     .toUpperCase()
     .split(',')
     .map((h) => h.trim());
   const col = (name: string) => header.indexOf(name);
-  const [iDate, iOpen, iHigh, iLow, iClose] = ['DATE', 'OPEN', 'HIGH', 'LOW', 'CLOSE'].map(col);
-  if (iDate === undefined || iDate < 0 || iClose === undefined || iClose < 0) {
+  const [iDate, iOpen, iHigh, iLow, named] = ['DATE', 'OPEN', 'HIGH', 'LOW', 'CLOSE'].map(col);
+  // `DATE,SPX`: two columns, the second the close.
+  const iClose = named !== undefined && named >= 0 ? named : header.length === 2 ? 1 : -1;
+  const closeOnly = [iOpen, iHigh, iLow].every((i) => i === undefined || i < 0);
+  if (iDate === undefined || iDate < 0 || iClose < 0) {
     throw new Error('The CBOE file has no DATE and CLOSE columns');
   }
   const days: CboeDay[] = [];
@@ -238,7 +309,7 @@ export function parseCboeHistory(csv: string): { days: CboeDay[]; skipped: numbe
     }
     days.push(day);
   }
-  return { days: uniqueDays(days), skipped };
+  return { days: uniqueDays(days), skipped, closeOnly };
 }
 
 function uniqueDays(days: CboeDay[]): CboeDay[] {
