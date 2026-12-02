@@ -404,7 +404,8 @@ export function ExecutionFilterBar({
         )}
       </div>
 
-      <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
+      {/* Orders shows its filters in the controls themselves; no chips or Clear all (N494). */}
+      {tab !== 'orders' && <ActiveFilters chips={chips} onChange={onChange} tab={tab} />}
     </div>
   );
 }
