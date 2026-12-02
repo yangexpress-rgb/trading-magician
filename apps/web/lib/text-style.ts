@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 /**
  * Fonts and text sizes chosen per person (N455, ADR 0136). The app's text is
- * in six roles; each gets a font and a size. The sidebar (N489) follows the
+ * in six roles; each gets a font and a size. The sidebar (N490) follows the
  * Interface font until it is given its own, and its size multiplies the
  * Interface size. Only fonts already on the
  * computer are offered: the app loads no webfonts (O101).
@@ -142,7 +142,7 @@ export const DEFAULT_FONTS: Record<TextRole, FontId> = {
   mono: 'mono',
 };
 
-/** The font a role shows when it has none of its own: the sidebar follows the Interface (N489). */
+/** The font a role shows when it has none of its own: the sidebar follows the Interface (N490). */
 export function normalFontFor(style: TextStyle, role: TextRole): FontId {
   return role === 'sidebar' ? fontFor(style, 'ui') : DEFAULT_FONTS[role];
 }

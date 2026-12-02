@@ -49,7 +49,7 @@ describe('fonts and text sizes (N455)', () => {
     });
   });
 
-  it('lets the sidebar follow the Interface font until it has its own (N489)', () => {
+  it('lets the sidebar follow the Interface font until it has its own (N490)', () => {
     expect(normalFontFor({}, 'sidebar')).toBe('system');
     expect(fontFor({ ui: { font: 'georgia' } }, 'sidebar')).toBe('georgia');
     expect(textStyleVars({ ui: { font: 'georgia' }, sidebar: { font: 'georgia' } })).toEqual({

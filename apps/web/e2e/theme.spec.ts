@@ -71,7 +71,7 @@ test('fonts and text sizes change at once, show the real size and survive a relo
   await expect(html).not.toHaveAttribute('style');
 });
 
-// The sidebar's own font and size (N489): the Interface font until given its own.
+// The sidebar's own font and size (N490): the Interface font until given its own.
 test('the sidebar takes its own font and size', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('sidebar-text'));
   await page.goto('/settings/profile');

@@ -427,7 +427,7 @@
  * scaled again. Utilities still win over these (components layer).
  */
 @layer components {
-  /* The sidebar (N489): the Interface font until it has its own; its size multiplies the Interface size. */
+  /* The sidebar (N490): the Interface font until it has its own; its size multiplies the Interface size. */
   .sidebar-text {
     font-family: var(--tm-font-sidebar, var(--tm-font-ui));
     font-size: calc(1em * var(--tm-size-sidebar, 1));

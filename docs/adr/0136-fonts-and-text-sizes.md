@@ -40,7 +40,7 @@ content role (`text-content`, `text-prose`, typed input text) only changed weigh
 - A role's size multiplies the Interface size, since all sizes are in rem.
 - A font missing on a computer falls back to the next in its stack.
 
-## Amendment: Sidebar kind (N489, 2026-12-02)
+## Amendment: Sidebar kind (N490, 2026-12-02)
 
 A sixth kind, **Sidebar**, sets the sidebar's font and size (`.sidebar-text` on the app shell's `<aside>`).
 With no font of its own it uses the Interface font, so the Interface font is marked "(normal)" in its
