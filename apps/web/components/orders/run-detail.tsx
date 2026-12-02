@@ -15,6 +15,7 @@ import { signTone } from '@/lib/sign-tone';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { strategyLabel } from './strategy-ref';
+import { usePhone } from '@/lib/phone';
 
 /** A figure on Strategies in execution that was double-clicked (N305). */
 export interface RunDetailRequest {
@@ -154,6 +155,7 @@ function DetailBody({
   when: (iso: string | null) => string;
   onOpenOrder: (orderId: string) => void;
 }) {
+  const phone = usePhone();
   const cycles = new Map(detail.cycles.map((c) => [c.id, c]));
   const withOrders = new Set(detail.orders.map((o) => o.cycleId));
   const bare = detail.cycles.filter((c) => !withOrders.has(c.id));
@@ -193,6 +195,8 @@ function DetailBody({
       )}
       {detail.cycles.length === 0 ? (
         <p className="text-sm text-ink-muted">Nothing to list: this figure is zero.</p>
+      ) : phone ? (
+        <DetailCards detail={detail} when={when} onOpenOrder={onOpenOrder} />
       ) : (
         <Table label={`${KIND_TITLE[detail.kind]} orders`}>
           <thead>
@@ -325,4 +329,85 @@ function CycleCells({
 
 function When({ iso, when }: { iso: string | null; when: (iso: string | null) => string }) {
   return iso ? <time dateTime={iso}>{when(iso)}</time> : <span className="text-ink-muted">—</span>;
+}
+
+/**
+ * The same orders as cards on a phone (mobile cockpit brief v0.2 §2.4): one card
+ * per cycle with its outcome and P/L, its orders listed inside.
+ */
+function DetailCards({
+  detail,
+  when,
+  onOpenOrder,
+}: {
+  detail: RunDetailDto;
+  when: (iso: string | null) => string;
+  onOpenOrder: (orderId: string) => void;
+}) {
+  return (
+    <ul aria-label={`${KIND_TITLE[detail.kind]} orders`} className="space-y-2" data-phone>
+      {detail.cycles.map((c) => {
+        const s = cycleStatus(c, detail.process);
+        const orders = detail.orders.filter((o) => o.cycleId === c.id);
+        return (
+          <li key={c.id} className="rounded-lg border border-line p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">Cycle {c.seq}</span>
+              <Badge tone={s.tone}>{s.label}</Badge>
+              {c.realizedPnl !== null && (
+                <span className={signTone(c.realizedPnl)}>{formatSignedMoney(c.realizedPnl)}</span>
+              )}
+            </div>
+            <p className="text-xs text-ink-muted">
+              {c.closedAt
+                ? `Ended ${when(c.closedAt)}`
+                : `${detail.process ? 'Started' : 'Entry fired'} ${when(c.entryTriggeredAt)}`}
+            </p>
+            {c.note && <p className="text-xs break-words text-ink-muted">{c.note}</p>}
+            {orders.length === 0 ? (
+              <p className="mt-1 text-ink-muted">No orders</p>
+            ) : (
+              <ul className="mt-2 space-y-2 border-t border-line pt-2">
+                {orders.map((o) => {
+                  const st = ORDER_STATE[o.state];
+                  return (
+                    <li key={o.id}>
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          className="min-h-11 min-w-0 text-left font-medium break-words underline"
+                          onClick={() => onOpenOrder(o.id)}
+                        >
+                          {o.legLabel}
+                          <span className="sr-only"> details</span>
+                        </button>
+                        <Badge tone={st.tone}>{st.label}</Badge>
+                      </div>
+                      <p className="text-content">
+                        {PHASE_LABELS[o.phase]} · {label(SIDE_LABELS, o.side)}{' '}
+                        <span className="tabular-nums">
+                          {o.filledQuantity} / {o.quantity}
+                        </span>{' '}
+                        <span className="font-semibold">{o.symbol}</span> ·{' '}
+                        {label(ORDER_TYPE_LABELS, o.orderType)}
+                        {o.limitPrice ? ` ${formatPrice(o.limitPrice)}` : ''}
+                      </p>
+                      {o.averagePrice !== null && (
+                        <p className="text-content">
+                          Filled at{' '}
+                          <span className="tabular-nums">{formatPrice(o.averagePrice)}</span>
+                          {o.filledAt && <> · {when(o.filledAt)}</>}
+                        </p>
+                      )}
+                      {o.reason && <p className="break-words text-ink-muted">{o.reason}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }

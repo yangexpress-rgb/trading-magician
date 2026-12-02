@@ -20,6 +20,8 @@ export function buttonClasses(variant: ButtonVariant = 'secondary', size: 'sm' |
     'inline-flex items-center justify-center gap-2 rounded-md border font-medium transition-colors',
     'disabled:cursor-not-allowed disabled:opacity-60',
     size === 'sm' ? 'h-8 px-3 text-sm' : 'h-10 px-4 text-sm',
+    // Phones: 44 px tap targets (mobile cockpit brief v0.2 §2.5); desktop sizes unchanged.
+    'phone:h-auto phone:min-h-11',
     variants[variant],
   );
 }

@@ -65,7 +65,7 @@ export function PageTabs({
 
 /** A tab link in `PageTabs` (N484). */
 export const pageTabClass =
-  'flex items-center gap-2 border-b-2 border-transparent px-4 py-2.5 text-lg whitespace-nowrap text-ink-muted hover:text-ink';
+  'flex items-center gap-2 border-b-2 border-transparent px-4 py-2.5 text-lg phone:px-3 whitespace-nowrap text-ink-muted hover:text-ink';
 /** Added to the current tab's link. */
 export const pageTabActiveClass = '!border-accent font-semibold !text-ink';
 
