@@ -33,6 +33,7 @@ export function PerformanceHeader({
       title="Performance"
       label="Performance"
       className="!mb-0"
+      phoneHideTabs
       actions={
         <div className="flex flex-wrap items-center gap-3">
           {dates}

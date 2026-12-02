@@ -38,10 +38,16 @@ export function PageTabs({
   actions,
   children,
   className,
+  phoneHideTabs = false,
 }: {
   title?: ReactNode;
   /** The nav's accessible name. */
   label: string;
+  /**
+   * On phones, no tab strip: the bottom bar names the page (Yong, 2026-12-02).
+   * The heading stays for screen readers; the row's actions stay.
+   */
+  phoneHideTabs?: boolean;
   actions?: ReactNode;
   /** The `<li>` tabs; style their links with `pageTabClass`. */
   children: ReactNode;
@@ -51,11 +57,12 @@ export function PageTabs({
     <div
       className={cx(
         'mb-6 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-line',
+        phoneHideTabs && 'phone:border-b-0',
         className,
       )}
     >
       {title && <h1 className="sr-only">{title}</h1>}
-      <nav aria-label={label} className="overflow-x-auto">
+      <nav aria-label={label} className={cx('overflow-x-auto', phoneHideTabs && 'phone:hidden')}>
         <ul className="flex gap-1">{children}</ul>
       </nav>
       {actions && <div className="flex flex-wrap items-center gap-2 pb-2">{actions}</div>}
