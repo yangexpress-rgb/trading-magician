@@ -198,7 +198,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(page).toHaveURL(strategiesUrl);
 
   // Double-click on the row drills into this run's orders at all dates (brief v0.3 §3.3):
-  // the chip and the Strategy dropdown both name the strategy.
+  // the Strategy dropdown names the strategy. Orders has no chips or Clear all (N494).
   await runs
     .getByRole('row', { name: /Paper buyer/ })
     .getByRole('cell')
@@ -206,23 +206,21 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     .dblclick();
   await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
   await expect(page).not.toHaveURL(/from=/);
-  const runChip = bar.getByRole('listitem').filter({ hasText: /Paper buyer \(this run\)/ });
-  await expect(runChip).toBeVisible();
+  await expect(bar.getByRole('list', { name: 'Active filters' })).toHaveCount(0);
   await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
   await expect(orderRow(page, 'Buy A')).toBeVisible();
   // A fresh load of the drill-in lands the same.
   await page.reload();
-  await expect(runChip).toBeVisible();
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
   await expect(orderRow(page, 'Buy A')).toBeVisible();
   // Back returns to Strategies; Forward to the drill-in.
   await page.goBack();
   await expect(page).toHaveURL(/\/execution\/strategies/);
   await page.goForward();
-  await expect(runChip).toBeVisible();
-  // Removing the chip shows every run again, without a reload.
-  await runChip.getByRole('button', { name: /^Remove filter/ }).click();
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
+  // Any strategy shows every run again, without a reload.
+  await bar.getByLabel('Strategy').selectOption('');
   await expect(page).not.toHaveURL(/runtime=/);
-  await expect(runChip).toHaveCount(0);
   // The Positions row action: this strategy's positions.
   await toTab('Strategies');
   await runs
@@ -242,7 +240,9 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     .first()
     .click();
   await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
-  await bar.getByRole('button', { name: 'Clear all' }).click();
+  // Orders has no Kill switch or Clear all (N494); Any strategy lifts the drill-in.
+  await expect(page.getByRole('button', { name: 'Pause all trading' })).toHaveCount(0);
+  await bar.getByLabel('Strategy').selectOption('');
 
   // Its detail drawer shows the source rule and the full event timeline.
   await toTab('Orders');

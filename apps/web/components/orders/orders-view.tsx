@@ -1217,9 +1217,11 @@ export function ExecutionView({
             {tab === 'orders' && <DateRangeButtons state={bar} today={today} onChange={change} />}
             <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
             {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
+            {/* Orders keeps the row to dates and accounts (N494): the feed state is read out to
+                screen readers only, and the kill switch stays on Strategies and Positions. */}
             <span
               role="status"
-              className="text-sm text-ink-muted"
+              className={cx('text-sm text-ink-muted', tab === 'orders' && 'sr-only')}
               title="The page refreshes on its own as orders, fills and prices change; no need to reload"
             >
               {data.live === 'live' ? (
@@ -1234,7 +1236,7 @@ export function ExecutionView({
                 LIVE_TEXT[data.live]
               )}
             </span>
-            <KillSwitchButton status={data.status} onChanged={data.refresh} />
+            {tab !== 'orders' && <KillSwitchButton status={data.status} onChanged={data.refresh} />}
           </div>
         }
       >
@@ -1252,15 +1254,11 @@ export function ExecutionView({
                 className={cx(pageTabClass, active && pageTabActiveClass)}
               >
                 {t.label}
+                {/* No count beside the tab names (N495); screen readers still hear it. */}
                 {n !== undefined && (
-                  <span
-                    className={cx(
-                      'rounded-full px-1.5 text-xs tabular-nums',
-                      n > 0 ? 'bg-accent/15 text-ink' : 'bg-surface-2 text-ink-muted',
-                    )}
-                  >
-                    {n}
-                    <span className="sr-only"> {tabHints[t.id]}</span>
+                  <span className="sr-only">
+                    {' '}
+                    {n} {tabHints[t.id]}
                   </span>
                 )}
               </Link>
