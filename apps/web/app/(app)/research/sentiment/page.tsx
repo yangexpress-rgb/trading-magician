@@ -7,7 +7,7 @@ import {
   sentimentCoverage,
   withTenant,
 } from '@tm/db';
-import { CNN_DISPLAY_TERMS, FNG_SYMBOL, isFngStale, nyDate } from '@tm/domain';
+import { CNN_DISPLAY_TERMS, FNG_SYMBOL, fngFreshness, nyDate } from '@tm/domain';
 import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { ResearchNav } from '@/components/research/research-nav';
@@ -26,7 +26,8 @@ export const dynamic = 'force-dynamic';
 /**
  * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
  * Fear & Greed Index from the app's stored series, never fetched live from
- * CNN. The headline number first; history, components and plumbing below.
+ * CNN. The headline number first; the mood chart (F&G with SPY, QQQ and the
+ * VIX, mood chart brief v0.2, N505), components and plumbing below.
  */
 export default async function SentimentPage() {
   const tenant = await requireTenant();
@@ -56,7 +57,7 @@ export default async function SentimentPage() {
           }
         : null,
       componentsSince: cover.firstWithComponents,
-      stale: isFngStale(cover.last ?? undefined, now),
+      freshness: fngFreshness(cover.last ?? undefined, now),
       health: {
         pollStatus: poll?.status ?? null,
         lastPollAt: poll?.lastRunAt?.toISOString() ?? null,
@@ -66,7 +67,12 @@ export default async function SentimentPage() {
         backfillStatus: backfill?.status ?? null,
       },
       attribution: CNN_DISPLAY_TERMS.attribution,
-      chart: { fngId: id(FNG_SYMBOL, 'index'), spyId: id('SPY', 'etf') },
+      chart: {
+        fngId: id(FNG_SYMBOL, 'index'),
+        spyId: id('SPY', 'etf'),
+        qqqId: id('QQQ', 'etf'),
+        vixId: id('VIX', 'index'),
+      },
     };
   });
   return (

@@ -134,6 +134,8 @@ export default defineConfig({
         CUSTOM_REST_FAKE: 'true',
         CBOE_FAKE: 'true',
         CBOE_OPTIONS_FAKE: 'true',
+        // CNN's Fear & Greed endpoint is an in-process stand-in: no requests to CNN (ADR 0140).
+        FNG_FAKE: 'true',
         BILLING_FAKE: 'true',
         E2E_TEST: '1',
         // The tests run on the invented demo instruments and demo feed (ADR 0039).
