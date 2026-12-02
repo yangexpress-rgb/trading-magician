@@ -203,7 +203,14 @@ export async function runFngPoll(o: SentimentJobOptions): Promise<PollResult> {
     );
     await saveSentimentReading(o.db, parsed.reading, now);
     const alignment = fngAlignmentProblems(parsed);
-    for (const d of saved.disagreements)
+    // CNN rewrites the day before's point overnight (ADR 0140): expected, so not counted.
+    const recent = tradingDays(
+      new Date(Date.parse(`${expected}T12:00:00Z`) - 10 * 86_400_000).toISOString().slice(0, 10),
+      expected,
+    );
+    const overnight = new Set(recent.slice(-2));
+    const disagreements = saved.disagreements.filter((d) => !overnight.has(d.date));
+    for (const d of disagreements)
       o.logger.warn(
         { date: d.date, stored: d.stored, fetched: d.fetched },
         'fng: CNN now shows a different value for a stored day (kept as stored)',
@@ -212,7 +219,7 @@ export async function runFngPoll(o: SentimentJobOptions): Promise<PollResult> {
       o.logger.warn({ unmatched: alignment }, 'fng: comparisons match no listed day');
     const cover = await sentimentCoverage(o.db);
     o.logger.info(
-      { stored: saved.inserted, disagreements: saved.disagreements.length, ...cover },
+      { stored: saved.inserted, disagreements: disagreements.length, ...cover },
       'fng poll done',
     );
     await setScanState(o.db, 'fng_poll', {
@@ -222,13 +229,13 @@ export async function runFngPoll(o: SentimentJobOptions): Promise<PollResult> {
       coveredFrom: cover.first,
       coveredTo: cover.last,
       note:
-        saved.disagreements.length > 0
-          ? `${saved.disagreements.length} stored days differ from CNN's current values (kept)`
+        disagreements.length > 0
+          ? `${disagreements.length} stored days differ from CNN's current values (kept)`
           : null,
     });
     return {
       stored: saved.inserted,
-      disagreements: saved.disagreements.length,
+      disagreements: disagreements.length,
       alignment,
     };
   } catch (e) {

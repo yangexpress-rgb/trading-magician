@@ -105,15 +105,25 @@ describe('evening poll', () => {
 
   it('is idempotent, and never rewrites a stored day: a disagreement is logged', async () => {
     clock = new Date('2026-12-01T23:10:00Z');
-    const stored = (await loadSentimentDays(t.worker.db, '2026-11-30', '2026-11-30'))[0]?.score;
-    cnn.scores.set('2026-11-30', 99);
+    const stored = (await loadSentimentDays(t.worker.db, '2026-11-25', '2026-11-25'))[0]?.score;
+    cnn.scores.set('2026-11-25', 99);
     const result = await runFngPoll(job());
     expect(result.stored).toEqual([]);
     expect(result.disagreements).toBe(1);
-    const after = (await loadSentimentDays(t.worker.db, '2026-11-30', '2026-11-30'))[0]?.score;
+    const after = (await loadSentimentDays(t.worker.db, '2026-11-25', '2026-11-25'))[0]?.score;
     expect(after).toBe(stored);
     expect(warnings.some((w) => /different value for a stored day/.test(w.msg))).toBe(true);
     expect((await getScanState(t.worker.db, 'fng_poll'))?.note).toMatch(/1 stored days differ/);
+    cnn.scores.delete('2026-11-25');
+  });
+
+  it("does not count CNN's overnight rewrite of the day before", async () => {
+    cnn.scores.set('2026-11-30', 98);
+    const result = await runFngPoll(job());
+    expect(result.disagreements).toBe(0);
+    expect((await loadSentimentDays(t.worker.db, '2026-11-30', '2026-11-30'))[0]?.score).not.toBe(
+      '98',
+    );
     cnn.scores.delete('2026-11-30');
   });
 });

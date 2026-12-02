@@ -57,8 +57,8 @@ the staging worker on 2026-12-01 found:
    the same 34.97, so the value is settled by 16:30 and 18:00 stands. By 08:00, though, CNN had
    rewritten the Dec 1 history point to 34.91 with overnight moves (as Nov 30's point had been on
    the spike). So the 08:00 retry stores the missed day from `previous_close`, without components,
-   and backfilled days hold CNN's rewritten points; the next evening's poll logs that rewrite of
-   the day before as a disagreement and keeps the stored value.
+   and backfilled days hold CNN's rewritten points; that expected rewrite of the last two
+   trading days is not counted as a disagreement (older ones are).
    Failures keep the raw answer, set the job's scan state to failed and show on Settings › Data
    feeds under "Data the app provides" and on the Sentiment tab; nothing else waits on the job.
 
