@@ -75,6 +75,7 @@ import {
 } from '@/lib/execution-filters';
 import {
   AccountButtons,
+  DateRangeButtons,
   ExecutionFilterBar,
   type BarChange,
   type BarState,
@@ -965,7 +966,7 @@ export function ExecutionView({
   const filters = useMemo<OrderFilters>(
     () =>
       tab === 'orders' && !linkFiltered
-        ? { ...urlFilters, from: todayNow, to: todayNow }
+        ? { ...urlFilters, from: todayNow, to: undefined }
         : urlFilters,
     [urlFilters, tab, linkFiltered, todayNow],
   );
@@ -981,7 +982,7 @@ export function ExecutionView({
   // link shows the same.
   // A run filter names its strategy itself; both together would show nothing if they differed.
   const ordersFilters = useMemo<OrderFilters>(() => {
-    const f = linkFiltered ? urlFilters : { ...urlFilters, from: today, to: today };
+    const f = linkFiltered ? urlFilters : { ...urlFilters, from: today, to: undefined };
     return f.runtimeId ? { ...f, strategyId: undefined } : f;
   }, [urlFilters, linkFiltered, today]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -1175,8 +1176,8 @@ export function ExecutionView({
         key: 'date',
         label:
           preset === 'custom'
-            ? `${filters.from ?? '…'} to ${filters.to ?? '…'}`
-            : (DATE_PRESETS.find((p) => p.id === preset)?.label ?? ''),
+            ? `${filters.from ?? '…'} to ${filters.to ?? 'now'}`
+            : (DATE_PRESETS.find((p) => p.id === preset)?.title ?? ''),
         clear: { filters: { from: undefined, to: undefined }, allTime: true },
       });
     if (filters.phase)
@@ -1213,6 +1214,7 @@ export function ExecutionView({
         className="!mb-4"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            {tab === 'orders' && <DateRangeButtons state={bar} today={today} onChange={change} />}
             <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
             {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
             <span
@@ -1269,7 +1271,6 @@ export function ExecutionView({
       <ExecutionFilterBar
         tab={tab}
         state={bar}
-        today={today}
         onChange={change}
         strategies={strategies}
         instruments={instruments}

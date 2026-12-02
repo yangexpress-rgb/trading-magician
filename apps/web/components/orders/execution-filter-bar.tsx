@@ -5,6 +5,7 @@ import { STRATEGY_CATEGORIES, STRATEGY_CATEGORY_LABELS } from '@tm/domain';
 import { Button, cx, SelectField, TextField } from '@tm/ui';
 import { useEffect, useState } from 'react';
 import { accountButtonText, buttonAccounts } from '@/components/accounts/account-label';
+import { Segmented } from '@/components/segmented';
 import {
   DATE_PRESETS,
   presetOf,
@@ -179,6 +180,36 @@ function ActiveFilters({
 }
 
 /**
+ * Orders' date ranges (N493): 1D 1W 1M 3M 6M YTD 1Y All, as on Performance ›
+ * Results, in the tab row before the Account buttons.
+ */
+export function DateRangeButtons({
+  state,
+  today,
+  onChange,
+}: {
+  state: BarState;
+  today: string;
+  onChange: (change: BarChange) => void;
+}) {
+  const preset = state.allTime ? 'all' : presetOf(state.filters, today);
+  const pick = (p: DatePreset) =>
+    onChange({
+      filters: { from: undefined, to: undefined, ...presetRange(p, today) },
+      allTime: p === 'all',
+    });
+  return (
+    <Segmented
+      label="Date range"
+      showLabel={false}
+      value={preset === 'custom' ? undefined : preset}
+      options={DATE_PRESETS.map((r) => ({ value: r.id, label: r.label, title: r.title }))}
+      onChange={pick}
+    />
+  );
+}
+
+/**
  * The Account buttons. They sit in the tab row, before List / Cards, on all three
  * tabs (N486); one per account turned on, labelled PAPER-Alpaca ****4BD4 (N487). No account pressed means all accounts; clicking
  * the pressed one goes back to all.
@@ -217,7 +248,6 @@ export function AccountButtons({
 export function ExecutionFilterBar({
   tab,
   state,
-  today,
   onChange,
   strategies,
   instruments,
@@ -227,8 +257,6 @@ export function ExecutionFilterBar({
 }: {
   tab: ExecutionTab;
   state: BarState;
-  /** Today in the profile's time zone. */
-  today: string;
   onChange: (change: BarChange) => void;
   strategies: { id: string; name: string; labNumber: string | null }[];
   instruments: { id: string; symbol: string }[];
@@ -238,12 +266,6 @@ export function ExecutionFilterBar({
   chips: Chip[];
 }) {
   const f = state.filters;
-  const preset = state.allTime ? 'all' : presetOf(f, today);
-  const pickPreset = (p: DatePreset) =>
-    onChange({
-      filters: { from: undefined, to: undefined, ...presetRange(p, today) },
-      allTime: p === 'all',
-    });
   return (
     <div role="search" aria-label="Filter" className="mb-4 space-y-3">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
@@ -315,7 +337,7 @@ export function ExecutionFilterBar({
             </Button>
           </>
         )}
-        {/* Instrument, From, To and Phase share the row (N486, N488). */}
+        {/* Instrument, From, To, Phase and Status share the row (N486, N488, N493). */}
         {tab === 'orders' && (
           <>
             <SelectField
@@ -358,46 +380,26 @@ export function ExecutionFilterBar({
               <option value="exit">Exit</option>
               <option value="flatten">Close</option>
             </SelectField>
+            {/* The order views with their counts, as one Status choice (N493). */}
+            <SelectField
+              label="Status"
+              name="view"
+              value={f.view}
+              onChange={(e) =>
+                onChange({ filters: { view: e.target.value as OrderFilters['view'] } })
+              }
+            >
+              {ORDER_VIEWS.map((v) => (
+                <option key={v} value={v}>
+                  {VIEW_LABELS[v]} ({counts ? counts[v] : '…'})
+                </option>
+              ))}
+            </SelectField>
           </>
         )}
       </div>
 
-      {/* Orders: views, date presets, active filters and Clear all on one row (N488). */}
-      {tab === 'orders' ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {/* The order views with their counts are this tab's Status (brief §3.2). */}
-          <nav aria-label="Order views" className="flex flex-wrap gap-2">
-            {ORDER_VIEWS.map((v) => (
-              <Button
-                key={v}
-                size="sm"
-                variant={f.view === v ? 'primary' : 'secondary'}
-                aria-pressed={f.view === v}
-                onClick={() => onChange({ filters: { view: v } })}
-              >
-                {VIEW_LABELS[v]}
-                <span className="tabular-nums">{counts ? counts[v] : '…'}</span>
-              </Button>
-            ))}
-          </nav>
-          <div role="group" aria-label="Date" className="flex flex-wrap gap-1">
-            {DATE_PRESETS.map((p) => (
-              <Button
-                key={p.id}
-                size="sm"
-                variant={preset === p.id ? 'primary' : 'secondary'}
-                aria-pressed={preset === p.id}
-                onClick={() => pickPreset(p.id)}
-              >
-                {p.label}
-              </Button>
-            ))}
-          </div>
-          <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
-        </div>
-      ) : (
-        <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
-      )}
+      <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
     </div>
   );
 }
