@@ -4,7 +4,7 @@ import { cx } from '@tm/ui';
 
 /**
  * A row of joined buttons, one pressed, as on Price charts' Range, Bars and
- * Chart controls and Performance's date range (N490). `showLabel` false keeps
+ * Chart controls and Performance's date range (N491). `showLabel` false keeps
  * the label for screen readers only.
  */
 export function Segmented<T extends string>({
