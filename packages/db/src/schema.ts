@@ -544,6 +544,11 @@ export const priceCharts = pgTable(
       .references(() => instruments.id),
     interval: text('interval').notNull(),
     range: text('range').notNull(),
+    /**
+     * Price adjustment asked of the feed: split-only for Price charts, split
+     * and dividend for the Sentiment mood chart's % lines (N505).
+     */
+    adjustment: text('adjustment').notNull().default('split_only'),
     /** Inclusive New York dates the bars cover. */
     fromDate: date('from_date').notNull(),
     toDate: date('to_date').notNull(),

@@ -1,6 +1,5 @@
 'use client';
 
-import type { InstrumentLookupDto } from '@tm/contracts';
 import {
   formatDateTime,
   FNG_INDICATORS,
@@ -9,12 +8,13 @@ import {
   type DisplayPreferences,
   type FngComponent,
   type FngComponentKey,
+  type FngFreshness,
   type FngReading,
 } from '@tm/domain';
-import { Button, Card, cx } from '@tm/ui';
+import { Button, Card } from '@tm/ui';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
-import { apiClient } from '@/lib/api-client';
+import { useState } from 'react';
+import { findInstrument, MoodChart } from './mood-chart';
 
 export type SentimentComponents = Partial<Record<FngComponentKey, FngComponent>>;
 
@@ -30,7 +30,8 @@ export interface SentimentData {
   } | null;
   /** The first day stored with component scores (they come from polls only). */
   componentsSince: string | null;
-  stale: boolean;
+  /** Behind after a missed day; too old past 3 trading days (mood chart brief v0.2 §4). */
+  freshness: FngFreshness;
   health: {
     pollStatus: string | null;
     lastPollAt: string | null;
@@ -40,8 +41,8 @@ export interface SentimentData {
     backfillStatus: string | null;
   };
   attribution: string;
-  /** This person's FNG and SPY instruments, when Price charts already knows them. */
-  chart: { fngId: string | null; spyId: string | null };
+  /** This person's instruments, when Price charts already knows them; looked up otherwise. */
+  chart: { fngId: string | null; spyId: string | null; qqqId: string | null; vixId: string | null };
 }
 
 /** The standard bands (brief v0.2 §6), low to high, with a colour token each. */
@@ -101,12 +102,20 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
             </p>
             <p className="mt-2 text-sm text-ink-muted">
               As of {formatDateTime(r.at, prefs)}
-              {data.stale && (
+              {data.freshness === 'behind' && (
                 <span
                   className="ml-2 rounded bg-warn-soft px-1.5 py-0.5 text-xs font-medium text-warn"
-                  title="The newest stored day is older than the last trading day that should be in by now."
+                  title="A trading day that should be in by now is missing."
                 >
-                  Stale
+                  Behind
+                </span>
+              )}
+              {data.freshness === 'too_old' && (
+                <span
+                  className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-muted"
+                  title="More than 3 trading days old: strategies read it as unknown."
+                >
+                  Too old
                 </span>
               )}
             </p>
@@ -135,7 +144,13 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
         <p className="mt-4 text-xs text-ink-muted">{data.attribution}</p>
       </Card>
 
-      <History history={data.history} prefs={prefs} chart={data.chart} />
+      <MoodChart
+        fng={data.history}
+        ids={{ spyId: data.chart.spyId, qqqId: data.chart.qqqId, vixId: data.chart.vixId }}
+        freshness={data.freshness}
+        prefs={prefs}
+      />
+      <OpenInPriceCharts chart={data.chart} />
 
       <Card>
         <h2 className="text-base font-semibold">What goes into it</h2>
@@ -255,151 +270,6 @@ function Gauge({ score }: { score: number }) {
       </text>
     </svg>
   );
-}
-
-const RANGES = [
-  { id: '1m', label: '1M', days: 31 },
-  { id: '6m', label: '6M', days: 183 },
-  { id: '1y', label: '1Y', days: 366 },
-  { id: 'all', label: 'All', days: Infinity },
-] as const;
-
-function History({
-  history,
-  prefs,
-  chart,
-}: {
-  history: [string, number][];
-  prefs: DisplayPreferences;
-  chart: SentimentData['chart'];
-}) {
-  const [range, setRange] = useState<(typeof RANGES)[number]['id']>('1y');
-  const [hover, setHover] = useState<number | null>(null);
-  const shown = useMemo(() => {
-    const last = history.at(-1)?.[0];
-    if (!last) return [];
-    const days = RANGES.find((x) => x.id === range)?.days ?? Infinity;
-    if (!Number.isFinite(days)) return history;
-    const from = new Date(Date.parse(`${last}T12:00:00Z`) - days * 86_400_000)
-      .toISOString()
-      .slice(0, 10);
-    return history.filter(([d]) => d >= from);
-  }, [history, range]);
-  const W = 720;
-  const H = 220;
-  const pad = { l: 32, r: 8, t: 8, b: 22 };
-  const x = (i: number) => pad.l + (i / Math.max(1, shown.length - 1)) * (W - pad.l - pad.r);
-  const y = (v: number) => pad.t + (1 - v / 100) * (H - pad.t - pad.b);
-  const path = shown
-    .map(([, v], i) => `${i ? 'L' : 'M'} ${x(i).toFixed(1)} ${y(v).toFixed(1)}`)
-    .join(' ');
-  const ticks = shown.length
-    ? [0, Math.floor((shown.length - 1) / 2), shown.length - 1].map((i) => ({
-        i,
-        label: shortDate((shown[i] as [string, number])[0], prefs),
-      }))
-    : [];
-  const h = hover !== null ? shown[hover] : undefined;
-  return (
-    <Card>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">History</h2>
-        <div className="flex items-center gap-1" role="group" aria-label="Range">
-          {RANGES.map((x0) => (
-            <button
-              key={x0.id}
-              type="button"
-              aria-pressed={range === x0.id}
-              onClick={() => setRange(x0.id)}
-              className={cx(
-                'rounded px-2 py-1 text-sm',
-                range === x0.id ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink',
-              )}
-            >
-              {x0.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <p className="mt-1 h-5 text-sm text-ink-muted" aria-live="polite">
-        {h
-          ? `${shortDate(h[0], prefs)}: ${num(h[1])} (${word(fngRatingOf(h[1]))})`
-          : `${shown.length} trading days. Values as currently published by CNN.`}
-      </p>
-      {shown.length > 1 ? (
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="mt-2 w-full"
-          role="img"
-          aria-label="Fear and Greed Index history"
-          onMouseLeave={() => setHover(null)}
-          onMouseMove={(e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            const px = ((e.clientX - box.left) / box.width) * W;
-            const i = Math.round(((px - pad.l) / (W - pad.l - pad.r)) * (shown.length - 1));
-            setHover(Math.min(shown.length - 1, Math.max(0, i)));
-          }}
-        >
-          {[25, 45, 55, 75].map((v) => (
-            <line
-              key={v}
-              x1={pad.l}
-              x2={W - pad.r}
-              y1={y(v)}
-              y2={y(v)}
-              stroke="var(--tm-line)"
-              strokeDasharray="3 3"
-            />
-          ))}
-          {[0, 25, 50, 75, 100].map((v) => (
-            <text
-              key={v}
-              x={pad.l - 6}
-              y={y(v) + 3}
-              fontSize={10}
-              textAnchor="end"
-              fill="var(--tm-ink-muted)"
-            >
-              {v}
-            </text>
-          ))}
-          <path d={path} fill="none" stroke="var(--tm-accent)" strokeWidth={1.6} />
-          {h && hover !== null && (
-            <>
-              <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={H - pad.b} stroke="var(--tm-line)" />
-              <circle cx={x(hover)} cy={y(h[1])} r={3.5} fill="var(--tm-accent)" />
-            </>
-          )}
-          {ticks.map((t, k) => (
-            <text
-              key={t.i}
-              x={x(t.i)}
-              y={H - 6}
-              fontSize={10}
-              textAnchor={k === 0 ? 'start' : k === ticks.length - 1 ? 'end' : 'middle'}
-              fill="var(--tm-ink-muted)"
-            >
-              {t.label}
-            </text>
-          ))}
-        </svg>
-      ) : (
-        <p className="mt-4 text-sm text-ink-muted">Not enough stored days to draw yet.</p>
-      )}
-      <OpenInPriceCharts chart={chart} />
-    </Card>
-  );
-}
-
-/** Polls an instrument lookup until the worker settles it. */
-async function findInstrument(symbol: string): Promise<string | null> {
-  let l: InstrumentLookupDto = await apiClient.instruments.lookup({ symbol });
-  const deadline = Date.now() + 30_000;
-  while (l.status === 'pending' && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 700));
-    l = await apiClient.instruments.getLookup(l.id);
-  }
-  return l.status === 'found' ? (l.instrument?.id ?? null) : null;
 }
 
 /**

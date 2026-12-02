@@ -24,6 +24,8 @@ export const createPriceChartRequest = z.object({
   range: z.enum(CHART_RANGES),
   /** New York date the chart ends on (N196); left out, it ends today. */
   end: z.iso.date().optional(),
+  /** Left out, split-only; the Sentiment mood chart asks for dividends too (N505). */
+  adjustment: z.enum(['split_only', 'split_and_dividend']).optional(),
 });
 export type CreatePriceChartRequest = z.infer<typeof createPriceChartRequest>;
 
@@ -35,6 +37,7 @@ export interface PriceChartDto {
   instrument: InstrumentOptionDto;
   interval: ChartInterval;
   range: ChartRange;
+  adjustment: 'split_only' | 'split_and_dividend';
   /** Inclusive New York dates the chart covers. */
   from: string;
   to: string;

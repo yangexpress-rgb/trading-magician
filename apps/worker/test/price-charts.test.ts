@@ -220,6 +220,31 @@ describe('price charts', () => {
     expect(day).toMatchObject({ status: 'ready', source: 'Alpaca prices' });
     expect(day.bars).toHaveLength(18);
 
+    // The mood chart's % lines ask for dividend-adjusted bars (N505); Price charts stay split-only.
+    const barUrls = () => fake.requests.filter((r) => /\/bars/.test(r.url)).map((r) => r.url);
+    expect(barUrls().at(-1)).toMatch(/adjustment=split/);
+    const before = barUrls().length;
+    const adjusted = await as(userA, (tx) =>
+      requestPriceChart(tx, {
+        userId: userA,
+        instrumentId: real,
+        range: '1m',
+        interval: '1d',
+        adjustment: 'split_and_dividend',
+        now: NOW,
+      }),
+    );
+    expect(adjusted.id).not.toBe(c.id);
+    expect(adjusted.adjustment).toBe('split_and_dividend');
+    await charts();
+    const done = await as(userA, (tx) => getPriceChart(tx, adjusted.id));
+    expect(done).toMatchObject({ status: 'ready', adjustment: 'split_and_dividend' });
+    expect(
+      barUrls()
+        .slice(before)
+        .some((u) => /adjustment=all/.test(u)),
+    ).toBe(true);
+
     await expect(
       as(userB, (tx) =>
         requestPriceChart(tx, {
