@@ -1,5 +1,6 @@
 'use client';
 
+import { PHONE_QUERY } from '@tm/ui';
 import { useSyncExternalStore } from 'react';
 
 /**
@@ -8,7 +9,7 @@ import { useSyncExternalStore } from 'react';
  * only while it matches, so on the desktop they are absent, not hidden: they
  * fetch nothing and open no live connection.
  */
-export const PHONE_QUERY = '(max-width: 767.98px), (pointer: coarse) and (max-height: 500px)';
+export { PHONE_QUERY };
 
 /** True in a browser whose screen is a phone's now. */
 export function isPhone(): boolean {

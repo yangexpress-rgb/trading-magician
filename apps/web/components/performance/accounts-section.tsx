@@ -311,7 +311,7 @@ function Coverage({ card }: { card: AccountMonitorCardDto }) {
 function StagedTable({ title, set }: { title: string; set: StagedSetDto }) {
   if (set.orders === 0) return <p className="text-sm">{title}: none.</p>;
   return (
-    <Table label={title}>
+    <Table label={title} phoneStack>
       <thead>
         <tr>
           <Th>{title}</Th>
@@ -359,7 +359,7 @@ function Books({ card }: { card: AccountMonitorCardDto }) {
         Each run trades its own book; the account&apos;s money is shared. Above 100% the runs can
         ask for more than the account holds. This is information, not an error.
       </p>
-      <Table label="Books vs account">
+      <Table label="Books vs account" phoneStack>
         <thead>
           <tr>
             <Th>Run</Th>
@@ -396,7 +396,7 @@ function Reservations({ card }: { card: AccountMonitorCardDto }) {
         sets. The broker&apos;s own figure can be lower; the coverage verdict always uses the
         broker&apos;s options buying power.
       </p>
-      <Table label="Options reservations">
+      <Table label="Options reservations" phoneStack>
         <thead>
           <tr>
             <Th>Strategy</Th>

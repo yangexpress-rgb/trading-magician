@@ -18,6 +18,7 @@ import {
 import {
   Alert,
   Badge,
+  Button,
   Card,
   ChartIcon,
   EmptyState,
@@ -30,6 +31,8 @@ import {
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { LineChart } from '@/components/line-chart';
+import { Sheet } from '@/components/phone/sheet';
+import { usePhone } from '@/lib/phone';
 import { Signed, TileValue } from '@/components/signed';
 import { apiClient } from '@/lib/api-client';
 import { formatDay, formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
@@ -217,7 +220,7 @@ function DataQuality({
             {q.differences.length === 1 ? '1 close' : `${q.differences.length} closes`}. The
             broker&apos;s figures are the ones that count.
           </Alert>
-          <Table label="Differences with the broker">
+          <Table label="Differences with the broker" phoneStack>
             <thead>
               <tr>
                 <Th>Close</Th>
@@ -281,6 +284,8 @@ export function PerformanceView({
   }[];
 }) {
   const [filters, setFilters] = useState<PerformanceFilters>(initialFilters);
+  const phone = usePhone();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const { data, error } = usePerformance(filters);
   const set = (patch: Partial<PerformanceFilters>) => setFilters((f) => ({ ...f, ...patch }));
 
@@ -343,6 +348,91 @@ export function PerformanceView({
     !filters.accountId &&
     filters.mode === 'paper';
 
+  const filterForm = (
+    <form
+      aria-label="Performance filters"
+      className="grid-fields gap-3"
+      onSubmit={(e) => e.preventDefault()}
+    >
+      <TextField
+        label="From"
+        name="from"
+        type="date"
+        value={filters.from ?? ''}
+        onChange={(e) => set({ from: e.target.value || undefined })}
+      />
+      <TextField
+        label="To"
+        name="to"
+        type="date"
+        value={filters.to ?? ''}
+        onChange={(e) => set({ to: e.target.value || undefined })}
+      />
+      <SelectField
+        label="Strategy"
+        name="strategy"
+        value={filters.strategyId ?? ''}
+        onChange={(e) => set({ strategyId: e.target.value || undefined, versionId: undefined })}
+      >
+        <option value="">All strategies</option>
+        {sortByStrategyNumberDesc(strategies).map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label="Version"
+        name="version"
+        value={filters.versionId ?? ''}
+        disabled={versions.length === 0}
+        onChange={(e) => set({ versionId: e.target.value || undefined })}
+      >
+        <option value="">All versions</option>
+        {versions.map((v) => (
+          <option key={v.id} value={v.id}>
+            Version {v.versionNo}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label="Type"
+        name="type"
+        value={filters.type ?? ''}
+        onChange={(e) => set({ type: e.target.value || undefined })}
+      >
+        <option value="">All</option>
+        {STRATEGY_CATEGORIES.map((c) => (
+          <option key={c} value={c}>
+            {STRATEGY_CATEGORY_LABELS[c]}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label="Asset class"
+        name="class"
+        value={filters.assetClass ?? ''}
+        onChange={(e) => set({ assetClass: e.target.value || undefined })}
+      >
+        <option value="">All asset classes</option>
+        {assetChoices(data?.summary.assetClasses, filters.assetClass).map((c) => (
+          <option key={c} value={c}>
+            {ASSET_CLASS_LABELS[c] ?? c}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label="Mode"
+        name="mode"
+        value={filters.mode}
+        onChange={(e) => set({ mode: e.target.value === 'live' ? 'live' : 'paper' })}
+      >
+        <option value="paper">Paper</option>
+        <option value="live">Live</option>
+      </SelectField>
+    </form>
+  );
+
   return (
     <div className="space-y-6">
       {/* The title, account buttons (N473) and the Results / Accounts tabs (N483). */}
@@ -363,91 +453,25 @@ export function PerformanceView({
               title: r.title,
             }))}
             onChange={(range) => set(rangeDates(range, today))}
+            phoneFull
           />
         }
       />
-      <form
-        aria-label="Performance filters"
-        className="grid-fields gap-3"
-        onSubmit={(e) => e.preventDefault()}
-      >
-        <TextField
-          label="From"
-          name="from"
-          type="date"
-          value={filters.from ?? ''}
-          onChange={(e) => set({ from: e.target.value || undefined })}
-        />
-        <TextField
-          label="To"
-          name="to"
-          type="date"
-          value={filters.to ?? ''}
-          onChange={(e) => set({ to: e.target.value || undefined })}
-        />
-        <SelectField
-          label="Strategy"
-          name="strategy"
-          value={filters.strategyId ?? ''}
-          onChange={(e) => set({ strategyId: e.target.value || undefined, versionId: undefined })}
-        >
-          <option value="">All strategies</option>
-          {sortByStrategyNumberDesc(strategies).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label="Version"
-          name="version"
-          value={filters.versionId ?? ''}
-          disabled={versions.length === 0}
-          onChange={(e) => set({ versionId: e.target.value || undefined })}
-        >
-          <option value="">All versions</option>
-          {versions.map((v) => (
-            <option key={v.id} value={v.id}>
-              Version {v.versionNo}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label="Type"
-          name="type"
-          value={filters.type ?? ''}
-          onChange={(e) => set({ type: e.target.value || undefined })}
-        >
-          <option value="">All</option>
-          {STRATEGY_CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {STRATEGY_CATEGORY_LABELS[c]}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label="Asset class"
-          name="class"
-          value={filters.assetClass ?? ''}
-          onChange={(e) => set({ assetClass: e.target.value || undefined })}
-        >
-          <option value="">All asset classes</option>
-          {assetChoices(data?.summary.assetClasses, filters.assetClass).map((c) => (
-            <option key={c} value={c}>
-              {ASSET_CLASS_LABELS[c] ?? c}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label="Mode"
-          name="mode"
-          value={filters.mode}
-          onChange={(e) => set({ mode: e.target.value === 'live' ? 'live' : 'paper' })}
-        >
-          <option value="paper">Paper</option>
-          <option value="live">Live</option>
-        </SelectField>
-      </form>
+      {phone ? (
+        <div data-phone>
+          <Button aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+            Filters
+          </Button>
+          <Sheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters">
+            {filterForm}
+            <Button variant="primary" className="mt-4 w-full" onClick={() => setFiltersOpen(false)}>
+              Show results
+            </Button>
+          </Sheet>
+        </div>
+      ) : (
+        filterForm
+      )}
 
       {error && <Alert>{error}</Alert>}
       {filters.mode === 'live' && (
@@ -476,7 +500,7 @@ export function PerformanceView({
               {summary.byStrategy.length === 0 ? (
                 <p className="text-sm text-ink-muted">No strategy results in this view.</p>
               ) : (
-                <Table label="Contribution by strategy">
+                <Table label="Contribution by strategy" phoneStack>
                   <thead>
                     <tr>
                       <Th>Number</Th>
@@ -559,7 +583,7 @@ export function PerformanceView({
               {summary.byType.length === 0 ? (
                 <p className="text-sm text-ink-muted">No strategy results in this view.</p>
               ) : (
-                <Table label="Contribution by type">
+                <Table label="Contribution by type" phoneStack>
                   <thead>
                     <tr>
                       <Th>Type</Th>
@@ -587,7 +611,7 @@ export function PerformanceView({
               {summary.byAsset.length === 0 ? (
                 <p className="text-sm text-ink-muted">No asset results in this view.</p>
               ) : (
-                <Table label="Contribution by asset">
+                <Table label="Contribution by asset" phoneStack>
                   <thead>
                     <tr>
                       <Th>Instrument</Th>
@@ -615,7 +639,7 @@ export function PerformanceView({
             {data.trades.length === 0 ? (
               <p className="text-sm text-ink-muted">No trades in this view.</p>
             ) : (
-              <Table label="Trades">
+              <Table label="Trades" phoneStack>
                 <thead>
                   <tr>
                     <Th>Number</Th>
@@ -670,7 +694,7 @@ export function PerformanceView({
             {positions.length === 0 ? (
               <p className="text-sm text-ink-muted">No open positions.</p>
             ) : (
-              <Table label="Open positions">
+              <Table label="Open positions" phoneStack>
                 <thead>
                   <tr>
                     <Th>Number</Th>
