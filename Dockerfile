@@ -6,7 +6,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # afterwards: nothing runs them, and their bundled packages carry known
 # vulnerabilities the image scan flags (ADR 0026). pnpm 10 bundles cross-spawn
 # 7.0.6 (CVE-2026-137199, critical); swap in 7.1.2, same dependencies, until
-# a pnpm 10 release ships it.
+# a pnpm 10 release ships it. Its bundled tar 7.5.22 (CVE-2026-140252, high;
+# used only by node-gyp to unpack Node headers) is swapped for 8.0.5 the same
+# way: tar 8 has no dependencies and keeps the extract API node-gyp calls.
 RUN apt-get update \
   && apt-get upgrade -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/* \
@@ -17,6 +19,12 @@ RUN apt-get update \
   && tar xzf /tmp/cross-spawn-7.1.2.tgz --strip-components=1 \
      -C /usr/local/lib/node_modules/pnpm/dist/node_modules/cross-spawn \
   && rm /tmp/cross-spawn-7.1.2.tgz \
+  && npm pack tar@8.0.5 --pack-destination /tmp \
+  && rm -rf /usr/local/lib/node_modules/pnpm/dist/node_modules/tar \
+  && mkdir /usr/local/lib/node_modules/pnpm/dist/node_modules/tar \
+  && tar xzf /tmp/tar-8.0.5.tgz --strip-components=1 \
+     -C /usr/local/lib/node_modules/pnpm/dist/node_modules/tar \
+  && rm /tmp/tar-8.0.5.tgz \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
