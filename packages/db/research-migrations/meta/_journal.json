@@ -22,6 +22,13 @@
       "when": 1796080000000,
       "tag": "0002_backtest_position_timeline",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796183700000,
+      "tag": "0003_event_paths_coverage_report",
+      "breakpoints": true
     }
   ]
 }

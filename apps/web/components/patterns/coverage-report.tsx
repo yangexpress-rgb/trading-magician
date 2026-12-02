@@ -13,7 +13,14 @@ const size = (bytes: number) =>
  * enough did for quintile atoms to form. Scans never reach further back than
  * a category's coverage.
  */
-export function CoverageReport({ report }: { report: FactorCoverageReport }) {
+export function CoverageReport({
+  report,
+  made,
+}: {
+  report: FactorCoverageReport;
+  /** Set when the report came from the Local Companion (N499): when and by which. */
+  made?: { at: Date; by: string } | undefined;
+}) {
   const spec = new Map(FACTOR_CATALOGUE_V1.map((f) => [f.id, f]));
   return (
     <div className="space-y-6">
@@ -30,6 +37,12 @@ export function CoverageReport({ report }: { report: FactorCoverageReport }) {
               The S&amp;P 500 universe follows its members on each day (point in time); other
               universes are today&rsquo;s stock-group members, so earlier years leave out companies
               that have since left them (survivorship bias).
+              {made
+                ? ` The factor store is on your computer: this report was made ${made.at
+                    .toISOString()
+                    .slice(0, 16)
+                    .replace('T', ' ')} UTC by ${made.by}.`
+                : ''}
             </p>
           </header>
           <Table label="Coverage by factor category">

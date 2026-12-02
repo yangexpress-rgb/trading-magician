@@ -21,8 +21,10 @@ import {
   listCompanionPushes,
   queueCompanionPush,
   type MlRunPush,
+  type PatternScanResultPush,
 } from '../src/companion-push';
 import { listMlModels, loadMlPredictions } from '../src/ml';
+import { storedFactorCoverageReport } from '../src/patterns';
 import { instruments, mlModelRuns, users } from '../src/schema';
 import { withTenant } from '../src/tenant';
 import { createTestDatabase, type TestDatabase } from './harness';
@@ -252,10 +254,11 @@ describe('Local Companion inbox (ADR 0117)', () => {
           rule: [{ factor: 'rsi_14', op: '<', value: 30 }],
           stats: { holdout: { n: 20 } },
           status: 'verified' as const,
+          // The first comes from a companion before N499 (no path); the second carries its path.
           occurrences: [
             [iids[0]!, '2021-03-01', 'discovery', true, 0.08, -0.01, 0.05],
-            [iids[1]!, '2023-05-01', 'holdout', false, 0.01, -0.04, -0.02],
-          ] as [string, string, 'discovery' | 'holdout', boolean, number, number, number][],
+            [iids[1]!, '2023-05-01', 'holdout', false, 0.01, -0.04, -0.02, [0.01, null, -0.005]],
+          ] as PatternScanResultPush['patterns'][number]['occurrences'],
         },
       ],
     };
@@ -280,6 +283,62 @@ describe('Local Companion inbox (ADR 0117)', () => {
       { user_id: member, window: 'discovery' },
       { user_id: member, window: 'holdout' },
     ]);
+    // Each occurrence's event-study path is kept as sent (N499).
+    const paths = await t.research!.owner.db.execute<{ path: (number | null)[] | null }>(
+      sql`select path from pattern_occurrence where pattern_id = ${patternId} order by as_of`,
+    );
+    // (postgres.js reads a NULL inside a real[] as NaN.)
+    const asSent = (p: (number | null)[] | null) =>
+      p && p.map((r) => (r !== null && Number.isFinite(r) ? Number(r.toFixed(6)) : null));
+    expect(paths.map((r) => asSent(r.path))).toEqual([null, [0.01, null, -0.005]]);
+  });
+
+  it("stores the companion's factor coverage report with who made it (N499)", async () => {
+    const who = { connectionId: adminConn, userId: admin };
+    const payload = {
+      madeAt: '2026-12-02T04:00:00.000Z',
+      report: {
+        rows: 2401630,
+        days: 1870,
+        first: '2017-10-18',
+        last: '2026-12-01',
+        instruments: 1563,
+        tableBytes: 2.75e9,
+        factors: [
+          {
+            factor: 'ret_5d',
+            firstAny: '2018-10-11',
+            firstCross: '2020-07-31',
+            last: '2026-12-01',
+            known: 2393815,
+            days: 1800,
+          },
+        ],
+        categories: [
+          {
+            category: 'price',
+            firstAny: '2018-10-11',
+            firstCross: '2020-07-31',
+            factors: 11,
+            factorsWithData: 11,
+          },
+        ],
+      },
+    };
+    await asUser(admin, (tx) =>
+      queueCompanionPush(tx, who, {
+        kind: 'factor_coverage_report',
+        clientKey: 'coverage:2026-12-02T04',
+        payload,
+      }),
+    );
+    expect((await apply()).map((a) => a.result)).toEqual([
+      { coverage: 2401630, madeAt: '2026-12-02T04:00:00.000Z' },
+    ]);
+    const stored = await storedFactorCoverageReport(t.research!.app.db);
+    expect(stored?.report).toEqual(payload.report);
+    expect(stored?.madeAt.toISOString()).toBe(payload.madeAt);
+    expect(stored?.source).toMatch(/^Local companion /);
   });
 
   it('puts a scan left running two days back in the queue, and still takes its result (ADR 0121)', async () => {

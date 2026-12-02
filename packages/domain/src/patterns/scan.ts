@@ -179,6 +179,41 @@ export interface EventPath {
   returns: ReadonlyMap<number, number>;
 }
 
+/** Trading days shown before an occurrence in the event study (§8). */
+export const EVENT_PATH_BEFORE = 10;
+
+/** Trading days shown after an occurrence: the scan's horizon and a week, at most 60. */
+export function eventPathAfter(horizon: number): number {
+  return Math.min(horizon + 5, 60);
+}
+
+/**
+ * An occurrence's stored path (N499): its close_ret on each trading day from
+ * offset −(EVENT_PATH_BEFORE − 1) to +after, in order, null where a day has
+ * none. Null when the occurrence day itself is not among `days`. `days` are
+ * the instrument's own rows in date order (rows are trading days).
+ */
+export function eventPathFromDays(
+  days: readonly { day: string; r: number | null }[],
+  occurrence: string,
+  after: number,
+): (number | null)[] | null {
+  const at = days.findIndex((d) => d.day === occurrence);
+  if (at < 0) return null;
+  const path: (number | null)[] = [];
+  for (let k = -EVENT_PATH_BEFORE + 1; k <= after; k++) path.push(days[at + k]?.r ?? null);
+  return path;
+}
+
+/** Reads a stored path back as the event study's returns by offset. */
+export function eventPathReturns(path: readonly (number | null)[]): EventPath {
+  const returns = new Map<number, number>();
+  path.forEach((r, i) => {
+    if (r !== null && Number.isFinite(r)) returns.set(i - EVENT_PATH_BEFORE + 1, r);
+  });
+  return { returns };
+}
+
 export interface EventStudyPoint {
   offset: number;
   mean: number;

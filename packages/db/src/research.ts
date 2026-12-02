@@ -32,6 +32,7 @@ export const RESEARCH_TABLES = [
   'ml_frozen_as_of',
   'backtest_trade',
   'backtest_position_page',
+  'factor_coverage_report',
 ] as const;
 export type ResearchTable = (typeof RESEARCH_TABLES)[number];
 

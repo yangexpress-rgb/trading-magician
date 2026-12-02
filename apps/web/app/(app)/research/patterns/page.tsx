@@ -1,4 +1,4 @@
-import { factorCoverageReport, listPatternScans } from '@tm/db';
+import { listPatternScans, patternsCoverage } from '@tm/db';
 import { AVAILABLE_STOCK_GROUPS, groupMembersAsOf } from '@tm/domain';
 import { Card } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -9,6 +9,7 @@ import { CompanionPaused, researchStorage } from '@/components/research/companio
 import { ResearchNav } from '@/components/research/research-nav';
 import { readResearch, ResearchUnavailable } from '@/components/research/research-unavailable';
 import { researchFor } from '@/lib/server/db';
+import { serverEnv } from '@/lib/server/env';
 import { requireTenant } from '@/lib/server/session';
 import { startPatternScan } from './actions';
 import { membersAsOfText } from '@/lib/backtest-text';
@@ -25,7 +26,9 @@ export default async function PatternsPage() {
   const tenant = await requireTenant();
   // Patterns and the factor store live in the Research Store (ADR 0115).
   const found = await readResearch(() =>
-    researchFor(tenant)((tx) => Promise.all([factorCoverageReport(tx), listPatternScans(tx)])),
+    researchFor(tenant)((tx) =>
+      Promise.all([patternsCoverage(tx, serverEnv().RESEARCH_MODE), listPatternScans(tx)]),
+    ),
   );
   if (!found)
     return (
@@ -34,7 +37,7 @@ export default async function PatternsPage() {
         <ResearchUnavailable />
       </>
     );
-  const [report, scans] = found;
+  const [coverage, scans] = found;
   const storage = await researchStorage(tenant);
   return (
     <>
@@ -72,7 +75,14 @@ export default async function PatternsPage() {
             <ScanList scans={scans} />
           </section>
         </Card>
-        <CoverageReport report={report} />
+        <CoverageReport
+          report={coverage.report}
+          made={
+            coverage.madeAt && coverage.source
+              ? { at: coverage.madeAt, by: coverage.source }
+              : undefined
+          }
+        />
       </div>
     </>
   );

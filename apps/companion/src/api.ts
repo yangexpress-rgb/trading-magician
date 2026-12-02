@@ -89,7 +89,12 @@ export type PushSummary = z.infer<typeof PushSummary>;
 const PushesReply = z.object({ pushes: z.array(PushSummary) });
 
 export type PushKind =
-  'ml_run' | 'ml_evaluation' | 'ml_report' | 'pattern_scan_result' | 'pattern_decay';
+  | 'ml_run'
+  | 'ml_evaluation'
+  | 'ml_report'
+  | 'pattern_scan_result'
+  | 'pattern_decay'
+  | 'factor_coverage_report';
 
 export type FetchKind =
   | 'members'

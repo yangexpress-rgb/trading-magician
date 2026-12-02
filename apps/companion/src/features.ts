@@ -1,4 +1,5 @@
 import {
+  factorCoverageReport,
   runPatternSnapshotPass,
   runSnapshotPass,
   schema,
@@ -8,7 +9,9 @@ import {
 } from '@tm/db';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type postgres from 'postgres';
+import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
+import { pushOnce } from './ml';
 
 /**
  * The ML feature writer on the companion (ADR 0118, S2 step 3b): the cloud's
@@ -91,4 +94,26 @@ export async function runFactorPass(
       warn: (obj, msg) => log(`${msg} ${JSON.stringify(obj)}`),
     },
   });
+}
+
+/**
+ * Sends the local factor store's coverage report up (N499), at most once an
+ * hour, so the cloud's Patterns page shows it without reading a factor store.
+ * Returns whether it sent one.
+ */
+export async function pushCoverageReport(
+  sql: postgres.Sql,
+  client: CompanionClient,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const key = `coverage:${now.toISOString().slice(0, 13)}`;
+  const [sent] = await sql`select 1 from companion.pushed where client_key = ${key}`;
+  if (sent) return false;
+  const report = await factorCoverageReport(localDatabase(sql));
+  if (report.rows === 0) return false;
+  await pushOnce(sql, client, 'factor_coverage_report', key, {
+    madeAt: now.toISOString(),
+    report,
+  });
+  return true;
 }

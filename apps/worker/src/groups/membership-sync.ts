@@ -41,6 +41,11 @@ export async function syncSp500Membership(options: {
   db: Database;
   /** The Research Store, for the coverage report's factor rows (ADR 0115); defaults to `db`. */
   research?: Database;
+  /**
+   * Whether the factor store is here to report coverage from (default true). False while
+   * research runs on the Local Companion (N499): the report then leaves the years out.
+   */
+  factorStore?: boolean;
   /** Instruments for symbols, registering the ones the feed lists. */
   resolve: (symbols: readonly string[]) => Promise<Map<string, string>>;
   /** The first day the price feed has bars for; earlier periods have none. */
@@ -80,13 +85,16 @@ export async function syncSp500Membership(options: {
     periods: rows.length,
     beforeBars: periods.filter((p) => !inBars(p)).length,
     unresolved,
-    byYear: await membershipCoverageByYear(
-      options.db,
-      'sp500',
-      year,
-      options.now().getUTCFullYear(),
-      options.research ?? options.db,
-    ),
+    byYear:
+      options.factorStore === false
+        ? []
+        : await membershipCoverageByYear(
+            options.db,
+            'sp500',
+            year,
+            options.now().getUTCFullYear(),
+            options.research ?? options.db,
+          ),
   };
   options.logger.info(
     {

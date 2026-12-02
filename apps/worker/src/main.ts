@@ -97,6 +97,7 @@ import { earningsFeedProvider } from './events/feed';
 import { startEventsLoop, type EventsLoop } from './events/loop';
 import { startMlSnapshotLoop, type MlSnapshotLoop } from './ml/loop';
 import { startCompanionInboxLoop, type CompanionInboxLoop } from './companion-inbox';
+import { startEventPathLoop, type EventPathLoop } from './patterns/event-paths';
 import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fetch';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
 import { startStorageLoop, type StorageLoop } from './storage';
@@ -140,6 +141,7 @@ let sentiment: SentimentLoop | undefined;
 let membership: ReturnType<typeof startMembershipSync> | undefined;
 let mlSnapshots: MlSnapshotLoop | undefined;
 let companionInbox: CompanionInboxLoop | undefined;
+let eventPaths: EventPathLoop | undefined;
 let companionFetch: CompanionFetchLoop | undefined;
 let patternSnapshots: PatternSnapshotLoop | undefined;
 let priceRanges: PriceRangeLoop | undefined;
@@ -588,6 +590,8 @@ if (databaseUrl) {
   });
   // The Local Companion's pushes (ADR 0117): nothing to do until one is paired.
   companionInbox = startCompanionInboxLoop({ core: db, research: research.db, logger });
+  // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
+  eventPaths = startEventPathLoop({ research: research.db, logger });
   // Research jobs read bars patiently, on the feed's background budget.
   const researchHistory = (userId: string) =>
     createMemberHistory({
@@ -700,6 +704,8 @@ if (databaseUrl) {
     membership = startMembershipSync({
       db,
       research: research.db,
+      // With research on the Local Companion the factor store lives there (N499).
+      factorStore: !companionResearch,
       logger,
       now: () => new Date(),
       barsFrom: env.PATTERN_SNAPSHOT_FROM,
@@ -854,6 +860,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         membership?.stop(),
         mlSnapshots?.stop(),
         companionInbox?.stop(),
+        eventPaths?.stop(),
         companionFetch?.stop(),
         patternSnapshots?.stop(),
         priceRanges?.stop(),
