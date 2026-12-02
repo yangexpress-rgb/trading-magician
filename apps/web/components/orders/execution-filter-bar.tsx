@@ -115,9 +115,36 @@ function DateBox({
 }
 
 /**
+ * The Account buttons. They sit in the tab row, before List / Cards and the Paper
+ * badge, on all three tabs (N486). No account pressed means all accounts; clicking
+ * the pressed one goes back to all.
+ */
+export function AccountButtons({
+  accounts,
+  value,
+  onChange,
+}: {
+  accounts: { id: string; nickname: string; mode: 'paper' | 'live' }[];
+  value: string | undefined;
+  onChange: (change: BarChange) => void;
+}) {
+  return (
+    <Toggles
+      label="Account"
+      clearHint="Click again to show all accounts"
+      options={accounts.map((a) => ({ value: a.id, label: accountText(a.nickname, a.mode) }))}
+      value={value}
+      onChange={(accountId) =>
+        onChange({ filters: { accountId, runtimeId: undefined, cycleId: undefined } })
+      }
+    />
+  );
+}
+
+/**
  * One filter bar for the three Execution tabs (brief v0.3 §3.2): Account, Type and
- * Strategy everywhere, then each tab's own Status, plus Date on Orders. On Strategies
- * it is one row: Account, Type, Strategy, Status, Active today (N485). Its state is
+ * Strategy everywhere, then each tab's own Status, plus Date on Orders, all on one row
+ * (N485, N486); the Account buttons are in the tab row instead (`AccountButtons`). Its state is
  * the address alone; every change is a browser history entry.
  */
 export function ExecutionFilterBar({
@@ -125,7 +152,6 @@ export function ExecutionFilterBar({
   state,
   today,
   onChange,
-  accounts,
   strategies,
   instruments,
   shownStrategyId,
@@ -137,7 +163,6 @@ export function ExecutionFilterBar({
   /** Today in the profile's time zone. */
   today: string;
   onChange: (change: BarChange) => void;
-  accounts: { id: string; nickname: string; mode: 'paper' | 'live' }[];
   strategies: { id: string; name: string; labNumber: string | null }[];
   instruments: { id: string; symbol: string }[];
   /** The strategy the dropdown shows: chosen, or the one a run filter belongs to. */
@@ -155,15 +180,6 @@ export function ExecutionFilterBar({
   return (
     <div role="search" aria-label="Filter" className="mb-4 space-y-3">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <Toggles
-          label="Account"
-          clearHint="Click again to show all accounts"
-          options={accounts.map((a) => ({ value: a.id, label: accountText(a.nickname, a.mode) }))}
-          value={f.accountId}
-          onChange={(accountId) =>
-            onChange({ filters: { accountId, runtimeId: undefined, cycleId: undefined } })
-          }
-        />
         <Toggles
           label="Type"
           options={STRATEGY_CATEGORIES.map((c) => ({
@@ -232,26 +248,9 @@ export function ExecutionFilterBar({
             </Button>
           </>
         )}
-      </div>
-
-      {tab === 'orders' && (
-        <>
-          {/* The order views with their counts are this tab's Status (brief §3.2). */}
-          <nav aria-label="Order views" className="flex flex-wrap gap-2">
-            {ORDER_VIEWS.map((v) => (
-              <Button
-                key={v}
-                size="sm"
-                variant={f.view === v ? 'primary' : 'secondary'}
-                aria-pressed={f.view === v}
-                onClick={() => onChange({ filters: { view: v } })}
-              >
-                {VIEW_LABELS[v]}
-                <span className="tabular-nums">{counts ? counts[v] : '…'}</span>
-              </Button>
-            ))}
-          </nav>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        {/* Dates, phase and instrument share the row (N486). */}
+        {tab === 'orders' && (
+          <>
             <div role="group" aria-label="Date" className="flex flex-wrap gap-1 self-end">
               {DATE_PRESETS.map((p) => (
                 <Button
@@ -305,7 +304,27 @@ export function ExecutionFilterBar({
                 </option>
               ))}
             </SelectField>
-          </div>
+          </>
+        )}
+      </div>
+
+      {tab === 'orders' && (
+        <>
+          {/* The order views with their counts are this tab's Status (brief §3.2). */}
+          <nav aria-label="Order views" className="flex flex-wrap gap-2">
+            {ORDER_VIEWS.map((v) => (
+              <Button
+                key={v}
+                size="sm"
+                variant={f.view === v ? 'primary' : 'secondary'}
+                aria-pressed={f.view === v}
+                onClick={() => onChange({ filters: { view: v } })}
+              >
+                {VIEW_LABELS[v]}
+                <span className="tabular-nums">{counts ? counts[v] : '…'}</span>
+              </Button>
+            ))}
+          </nav>
         </>
       )}
 
