@@ -1,4 +1,10 @@
-import { chartIntervalAllowed, chartWindow, type ChartInterval, type ChartRange } from '@tm/domain';
+import {
+  chartIntervalAllowed,
+  chartWindow,
+  type ChartInterval,
+  type ChartRange,
+  type PriceAdjustment,
+} from '@tm/domain';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 import { IntegrationError } from './feeds';
@@ -21,6 +27,7 @@ export interface PriceChartSummary {
   instrument: InstrumentOptionRow;
   interval: ChartInterval;
   range: ChartRange;
+  adjustment: ChartAdjustment;
   from: string;
   to: string;
   status: PriceChartStatus;
@@ -30,6 +37,9 @@ export interface PriceChartSummary {
   bars: ChartBarTuple[] | null;
   createdAt: string;
 }
+
+/** The adjustments a chart may ask for (N505); split-only unless said. */
+export type ChartAdjustment = Extract<PriceAdjustment, 'split_only' | 'split_and_dividend'>;
 
 /** Room for a chart plus four compared symbols, each fetching more history (N197, N198). */
 const MAX_PENDING = 12;
@@ -45,6 +55,8 @@ export async function requestPriceChart(
     range: ChartRange;
     /** New York date the chart ends on (N196); left out, today. */
     end?: string | undefined;
+    /** Left out, split-only (Price charts); the mood chart's % lines ask for dividends too. */
+    adjustment?: ChartAdjustment | undefined;
     now?: Date;
   },
 ): Promise<PriceChartSummary> {
@@ -60,7 +72,9 @@ export async function requestPriceChart(
     throw new IntegrationError('not_found', 'No such instrument');
   }
   const window = chartWindow(input.range, input.now ?? new Date(), input.end);
+  const adjustment = input.adjustment ?? 'split_only';
   const same = and(
+    eq(priceCharts.adjustment, adjustment),
     eq(priceCharts.instrumentId, input.instrumentId),
     eq(priceCharts.interval, input.interval),
     eq(priceCharts.range, input.range),
@@ -98,6 +112,7 @@ export async function requestPriceChart(
       instrumentId: input.instrumentId,
       interval: input.interval,
       range: input.range,
+      adjustment,
       fromDate: window.from,
       toDate: window.to,
     })
@@ -129,6 +144,7 @@ export async function getPriceChart(tx: Transaction, id: string): Promise<PriceC
     instrument: row.instrument,
     interval: c.interval as ChartInterval,
     range: c.range as ChartRange,
+    adjustment: c.adjustment as ChartAdjustment,
     from: c.fromDate,
     to: c.toDate,
     status: c.status,
@@ -161,6 +177,7 @@ export async function loadPendingChart(tx: Transaction, id: string) {
       assetClass: instruments.assetClass,
       interval: priceCharts.interval,
       range: priceCharts.range,
+      adjustment: priceCharts.adjustment,
       from: priceCharts.fromDate,
       to: priceCharts.toDate,
       attempts: priceCharts.attempts,
@@ -168,7 +185,14 @@ export async function loadPendingChart(tx: Transaction, id: string) {
     .from(priceCharts)
     .innerJoin(instruments, eq(instruments.id, priceCharts.instrumentId))
     .where(and(eq(priceCharts.id, id), eq(priceCharts.status, 'pending')));
-  return row && { ...row, interval: row.interval as ChartInterval, range: row.range as ChartRange };
+  return (
+    row && {
+      ...row,
+      interval: row.interval as ChartInterval,
+      range: row.range as ChartRange,
+      adjustment: row.adjustment as ChartAdjustment,
+    }
+  );
 }
 
 export async function finishPriceChart(
