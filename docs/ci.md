@@ -47,7 +47,9 @@ pull request. A filter may only ever be too wide, never too narrow.
 - The Playwright browser download is cached per Playwright version
   (`~/.cache/ms-playwright`).
 - `scan` builds the image with buildx and the GitHub Actions layer cache
-  (`type=gha`). The daily and manual runs build with `--no-cache` so a cached
+  (`type=gha`): pushes to main write the cache, pull requests only read it
+  (exporting costs about a minute). The daily and manual runs build with
+  `--no-cache` so a cached
   `apt-get upgrade` layer can't hide newly fixed packages for more than a day.
 
 ## Guardrails

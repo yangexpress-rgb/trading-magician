@@ -193,16 +193,21 @@ jobs:
               if (process.env[name]) core.exportVariable(name, process.env[name]);
             }
       - name: Build the runtime image
-        # The daily run rebuilds from scratch (still refreshing the cache), so
-        # a cached `apt-get upgrade` layer can't hide newly fixed packages
-        # from the scan for longer than a day.
+        # Pull requests read the cache that main writes; exporting layers costs
+        # about a minute, so only main pays it. The daily and manual runs
+        # rebuild from scratch (and refresh the cache), so a cached
+        # `apt-get upgrade` layer can't hide newly fixed packages from the scan
+        # for longer than a day.
         env:
-          FRESH: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          EVENT: ${{ github.event_name }}
         run: |
           docker buildx create --use --driver docker-container --name ci
-          if [ "$FRESH" = true ]; then from='--no-cache'; else from='--cache-from=type=gha,scope=runtime-image'; fi
-          docker buildx build $from --cache-to=type=gha,scope=runtime-image,mode=max \
-            --load -t trading-magician:ci .
+          case "$EVENT" in
+            schedule|workflow_dispatch) cache='--no-cache --cache-to=type=gha,scope=runtime-image,mode=max' ;;
+            push) cache='--cache-from=type=gha,scope=runtime-image --cache-to=type=gha,scope=runtime-image,mode=max' ;;
+            *) cache='--cache-from=type=gha,scope=runtime-image' ;;
+          esac
+          docker buildx build $cache --load -t trading-magician:ci .
       - name: Vulnerabilities in the image
         # Each finding becomes an annotation on the run, so it can be read
         # without opening the log. esbuild's Go binaries are skipped: they only
