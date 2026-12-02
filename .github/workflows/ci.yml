@@ -4,15 +4,54 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Path filters skip jobs whose files did not change, but audit and the image
+  # scan also find advisories published after the code last changed: a daily
+  # run on main runs every job (docs/ci.md).
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Which path-filtered jobs this change needs (docs/ci.md). check,
+    # integration, secrets and gate always run.
+    runs-on: ubuntu-latest
+    outputs:
+      e2e: ${{ steps.filter.outputs.e2e }}
+      scan: ${{ steps.filter.outputs.scan }}
+      ml: ${{ steps.filter.outputs.ml }}
+      audit: ${{ steps.filter.outputs.audit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A pull request is checked out as its merge commit: parent 1 is the
+          # base branch, so this diff is exactly what merging would change.
+          # A push compares with the commit main was on before. Anything
+          # else, or a before commit that cannot be fetched, runs everything.
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD > changed.txt
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            git diff --name-only "$BEFORE" HEAD > changed.txt
+          else
+            echo '*' > changed.txt
+          fi
+          echo "Changed files:"; cat changed.txt
+          .github/scripts/ci-changes.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -60,6 +99,8 @@ jobs:
   ml-trainer:
     # The Python trainer (ADR 0086): the §7 protocol and §12 fixtures, then the
     # backfill against a database migrated by the app's own migrations.
+    needs: changes
+    if: needs.changes.outputs.ml == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -105,6 +146,8 @@ jobs:
     # this plan don't have, so known-vulnerability checks use the npm advisory DB.
     # The gate covers code that ships; dev tooling advisories without a patched
     # release (e.g. lint-only transitive deps) are handled through Dependabot.
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -116,11 +159,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod --audit-level=high
 
-  scan:
-    # Known vulnerabilities in what ships, and secrets in the history (§16.1,
-    # ADR 0026). Advanced Security is not available on this plan, and the
-    # scanners run from their own images rather than third-party actions, so
-    # this job needs no allow-listed action.
+  secrets:
+    # Secrets in the repository and its history (§16.1, ADR 0026), on every
+    # change. A finding is ignored only by its exact fingerprint in
+    # .gitleaksignore, under the rule in docs/ci.md.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +172,16 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.18.4 \
             detect --source=/repo --redact --no-banner --exit-code 1
+
+  scan:
+    # Known vulnerabilities in what ships (§16.1, ADR 0026). Advanced Security
+    # is not available on this plan, and the scanners run from their own images
+    # rather than third-party actions, so this job needs no allow-listed action.
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Build the runtime image
         run: docker build -t trading-magician:ci .
       - name: Vulnerabilities in the image
@@ -162,6 +214,8 @@ jobs:
           test "$(jq '[.Results[]?.Misconfigurations[]?] | length' trivy-config.json)" -eq 0
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -217,3 +271,28 @@ jobs:
         with:
           name: playwright-report
           path: apps/web/playwright-report
+
+  gate:
+    # The one required check (docs/ci.md). It fails if any job failed or was
+    # cancelled, and accepts "skipped" only for a job its path filter turned
+    # off, so a skip for any other reason (a failed changes job) fails too.
+    if: always()
+    needs: [changes, check, integration, ml-trainer, audit, secrets, scan, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad="$(echo "$NEEDS" | jq -r '
+            .changes.outputs as $run
+            | {"ml-trainer": $run.ml, audit: $run.audit, scan: $run.scan, e2e: $run.e2e} as $filtered
+            | to_entries[]
+            | select(.value.result != "success"
+                and (.value.result != "skipped" or $filtered[.key] != "false"))
+            | "\(.key) \(.value.result)"')"
+          if [ -n "$bad" ]; then
+            echo "$bad" | sed 's/^/::error title=CI gate::/'
+            exit 1
+          fi
+          echo "Every job that ran passed; the rest were skipped by their path filters."
