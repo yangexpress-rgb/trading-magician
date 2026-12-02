@@ -1,0 +1,609 @@
+- link:
+  - /url:
+- complementary:
+  - text
+  - navigation:
+    - list:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+  - button
+  - link:
+    - /url:
+  - button
+  - paragraph:
+  - button
+- main:
+  - navigation:
+    - list:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+  - paragraph:
+    - link:
+      - /url:
+  - heading [level=1]
+  - text
+  - link:
+    - /url:
+  - button:
+  - region:
+    - heading [level=2]:
+      - button [expanded]
+    - text
+    - group:
+      - table:
+        - rowgroup:
+          - row:
+            - columnheader
+            - columnheader
+            - columnheader
+            - columnheader
+            - columnheader
+            - columnheader
+            - columnheader
+        - rowgroup:
+          - row:
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+        - rowgroup:
+          - row:
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+          - row:
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
+    - paragraph:
+  - status:
+  - navigation:
+    - link:
+      - /url:
+    - link:
+      - /url:
+    - link:
+      - /url:
+  - status:
+  - region:
+    - heading [level=2]:
+      - button [expanded]
+    - paragraph:
+    - heading [level=2]
+    - paragraph:
+    - group:
+      - text
+      - radio [checked] [disabled]
+      - text
+      - radio
+      - text
+    - text
+    - combobox:
+      - option [selected]
+      - option
+      - option
+      - option
+      - option
+      - option
+      - option
+    - paragraph:
+    - heading [level=2]
+    - paragraph:
+    - paragraph:
+    - text
+    - combobox [disabled]:
+      - option [selected]
+      - option
+      - option
+      - option
+      - option
+    - text
+    - combobox [disabled]:
+      - option
+      - option
+      - option
+      - option
+      - option [selected]
+    - text
+    - combobox [disabled]:
+      - option [selected]
+      - option
+      - option
+      - option
+      - option
+    - paragraph:
+    - heading [level=3]
+    - region:
+      - text
+      - combobox [disabled]:
+        - option [selected]
+        - option
+      - checkbox
+      - text
+      - list:
+        - listitem:
+          - group:
+            - text
+            - group:
+              - text
+              - combobox [disabled]:
+                - option [disabled]
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option
+                - option [disabled]
+              - text
+              - combobox [disabled]:
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+              - text
+              - combobox [disabled]:
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+              - text
+              - combobox [disabled]:
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled] [selected]
+                - option [disabled]
+              - group:
+            - text
+            - combobox [disabled]:
+              - option
+              - option
+              - option [selected]
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+            - group:
+              - text
+              - combobox [disabled]:
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option
+                - option [disabled]
+              - text
+              - text
+      - paragraph:
+    - group:
+      - text
+      - combobox [disabled]:
+        - option [disabled] [selected]
+        - option [disabled]
+        - option [disabled]
+        - option [disabled]
+        - option [disabled]
+      - paragraph:
+    - heading [level=3]
+    - paragraph:
+    - list:
+      - listitem:
+        - region:
+          - text
+          - group:
+            - text
+            - text
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+            - text
+            - text
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+            - group:
+              - text
+              - radiogroup:
+                - radio [checked] [disabled]
+                - text
+                - radio [disabled]
+                - text
+                - radio [disabled]
+                - text
+            - button [disabled]
+          - paragraph:
+    - heading [level=2]
+    - paragraph:
+    - text
+    - combobox [disabled]:
+      - option [selected]
+      - option
+      - option
+      - option
+      - option
+      - option
+    - paragraph:
+    - heading [level=3]
+    - region:
+      - text
+      - combobox [disabled]:
+        - option [selected]
+        - option
+      - checkbox
+      - text
+      - list:
+        - listitem:
+          - group:
+            - text
+            - group:
+              - text
+              - combobox [disabled]:
+                - option [disabled]
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option
+                - option [disabled]
+              - text
+              - combobox [disabled]:
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+              - text
+              - combobox [disabled]:
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+              - text
+              - combobox [disabled]:
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled] [selected]
+                - option [disabled]
+              - group:
+            - text
+            - combobox [disabled]:
+              - option [selected]
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+              - option
+            - group:
+              - text
+              - combobox [disabled]:
+                - option [disabled] [selected]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option [disabled]
+                - option
+                - option [disabled]
+              - text
+              - text
+      - paragraph:
+    - group:
+      - text
+      - combobox [disabled]:
+        - option [disabled] [selected]
+        - option [disabled]
+        - option [disabled]
+        - option [disabled]
+        - option [disabled]
+      - paragraph:
+    - list
+    - heading [level=3]
+    - paragraph:
+    - checkbox [disabled]
+    - text
+    - paragraph:
+    - list:
+      - listitem:
+        - region:
+          - text
+          - group:
+            - text
+            - text
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+              - option [disabled]
+            - text
+            - combobox [disabled]:
+              - option [disabled]
+              - option [disabled]
+              - option [disabled] [selected]
+              - option [disabled]
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+              - option [disabled]
+            - text
+            - text
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+              - option [disabled]
+            - text
+            - combobox [disabled]:
+              - option [disabled] [selected]
+            - group:
+              - text
+              - radiogroup:
+                - radio [checked] [disabled]
+                - text
+                - radio [disabled]
+                - text
+                - radio [disabled]
+                - text
+            - button [disabled]
+          - paragraph:
+    - region:
+      - heading [level=2]
+      - paragraph:
+      - group:
+        - text
+        - combobox [disabled]:
+          - option [disabled] [selected]
+          - option [disabled]
+          - option [disabled]
+        - text
+        - combobox [disabled]:
+          - option [disabled] [selected]
+          - option [disabled]
+          - option [disabled]
+        - text
+        - combobox [disabled]:
+          - option [disabled] [selected]
+          - option [disabled]
+          - option [disabled]
+        - text
+        - combobox [disabled]:
+          - option [disabled] [selected]
+      - checkbox [disabled]
+      - text
+      - paragraph:
+      - checkbox [disabled]
+      - text
+      - paragraph:
+      - group:
+    - region:
+      - heading [level=2]
+      - paragraph:
+      - group:
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+        - text
+    - region:
+      - heading [level=2]
+      - button
+      - paragraph:
+      - region:
+        - heading [level=3]
+        - list:
+          - listitem:
+  - region:
+    - heading [level=2]:
+      - button [expanded]
+    - paragraph:
+    - region:
+      - heading [level=2]
+      - paragraph:
+      - group:
+        - text
+        - text
+        - paragraph:
+        - text
+        - combobox:
+          - option
+          - option
+          - option
+          - option
+          - option
+          - option [selected]
+          - option
+          - option
+          - option
+        - text
+        - text
+        - text
+        - combobox:
+          - option [selected]
+          - option
+          - option
+      - term:
+      - definition:
+      - term:
+      - definition:
+      - term:
+      - definition:
+      - group:
+      - button
+      - term:
+      - definition:
+      - term:
+      - definition:
+      - status
+  - region:
+    - heading [level=2]:
+      - button [expanded]
+    - text
+    - paragraph:
+    - region:
+      - heading [level=2]
+      - list:
+        - listitem:
+      - paragraph:
+      - button
+    - region:
+      - heading [level=2]
+      - term:
+      - definition:
+      - term:
+      - definition:
+      - term:
+      - definition:
+      - term:
+      - definition:
+      - paragraph:
+        - text
+        - link:
+          - /url:
+        - text
+      - link:
+        - /url:
+      - link:
+        - /url:
+    - region:
+      - heading [level=2]
+      - list:
+        - listitem:
+          - link:
+            - /url:
+          - text
+      - heading [level=3]
+      - list:
+        - listitem:
+        - listitem:
+- contentinfo:
+  - paragraph:
+  - paragraph:
+    - link:
+      - /url:
+    - text
+    - link:
+      - /url:
+- alert
