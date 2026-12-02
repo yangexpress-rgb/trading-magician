@@ -66,7 +66,7 @@ export async function startHolder(
       acknowledgedWarnings: [...new Set(validation.warnings.map((w: { code: string }) => w.code))],
     },
   });
-  expect(res.status()).toBe(200);
+  expect(res.status(), await res.text()).toBe(200);
   return { strategyId: s.id };
 }
 

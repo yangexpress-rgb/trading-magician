@@ -44,11 +44,11 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 /** Label–value rows: muted label, value as content (brief v2.2 D3, N128). */
 function Pairs({ rows }: { rows: [string, React.ReactNode][] }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 phone:grid-cols-[auto_minmax(0,1fr)]">
       {rows.map(([term, value]) => (
         <div key={term} className="contents">
           <dt className="text-ink-muted">{term}</dt>
-          <dd className="text-content">{value}</dd>
+          <dd className="text-content phone:[overflow-wrap:anywhere]">{value}</dd>
         </div>
       ))}
     </dl>
