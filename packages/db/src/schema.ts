@@ -2270,7 +2270,7 @@ export const NOTIFICATION_KINDS = [
   'process_moved',
   // An account-level alert (N469, ADR 0139): short of buying power, a refusal for it, books over the account, drift.
   'account_alert',
-  // N508 (ADR 0144): an options process sat out its third day or more as too wide to trade.
+  // N509 (ADR 0144): an options process sat out its third day or more as too wide to trade.
   'option_sit_outs',
 ] as const;
 

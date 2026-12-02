@@ -30,9 +30,9 @@ export interface LiveChainSide {
   openInterest: number | null;
   volume: number | null;
   /**
-   * N509 (ADR 0144): the quote's spread as a % of its mid, worked out by the
+   * N510 (ADR 0144): the quote's spread as a % of its mid, worked out by the
    * app (no bid or ask is kept); null when the quote had no usable sides.
-   * Absent on views stored before N509.
+   * Absent on views stored before N510.
    */
   spreadPct?: number | null | undefined;
 }
@@ -85,7 +85,7 @@ const gexOf = (row: DeriveRow | undefined, S: number) =>
     ? (row.gamma * row.openInterest * 100 * S * S) / 100
     : null;
 
-/** N509: a quote's spread as a % of its mid; a zero bid is a 200% spread. */
+/** N510: a quote's spread as a % of its mid; a zero bid is a 200% spread. */
 export function spreadPctOf(bid: number | null, ask: number | null): number | null {
   if (bid == null || ask == null || !(ask > 0) || bid < 0 || bid > ask) return null;
   const mid = (bid + ask) / 2;
@@ -220,7 +220,7 @@ export function expectedMoveCone(
 }
 
 /**
- * N509 (ADR 0144): the Start check for an options process. On the expiry its
+ * N510 (ADR 0144): the Start check for an options process. On the expiry its
  * rule targets (nearest `targetDte`, at least `minDte` out), the strikes
  * nearest the rule's pick (by delta when the rule picks by delta, else the
  * underlying's price) are read; when every one with a quote is wider than the

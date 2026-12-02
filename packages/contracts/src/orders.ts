@@ -79,9 +79,9 @@ export interface OrderRowDto {
     swap?:
       | { targetStrike: string; chosenStrike: string; targetContract: string; why: string }
       | undefined;
-    /** N507: a later expiry stood in for a target expiry wide across its band. */
+    /** N508: a later expiry stood in for a target expiry wide across its band. */
     expiryStep?: { fromExpiry: string; toExpiry: string; why: string } | undefined;
-    /** N505: a credit set's net at the mids, its floor and its width, per share. */
+    /** N506: a credit set's net at the mids, its floor and its width, per share. */
     net?: { mid: string; floor: string; width: string } | undefined;
     decided?: { words: string; at: string } | undefined;
     lifecycle?: string | undefined;
@@ -94,7 +94,7 @@ export interface OrderRowDto {
           maxLoss?: string | undefined;
           buyingPower?: string | undefined;
           path?: 'combo' | 'legs_short_first' | undefined;
-          /** N510: each leg's quote at pricing time. */
+          /** N511: each leg's quote at pricing time. */
           quotes?:
             | {
                 words: string;

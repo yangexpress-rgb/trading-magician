@@ -1116,7 +1116,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect((await sharesOf(run.id)).toString()).toBe('0');
   });
 
-  it('SF12 (check 3, N506): a failed set close buys back only the short; the wing is sold only once it has a market', async () => {
+  it('SF12 (check 3, N507): a failed set close buys back only the short; the wing is sold only once it has a market', async () => {
     clock = Date.parse('2027-03-08T15:31:00Z');
     const price = await ztstaPrice();
     const atm = Math.round(price.toNumber());
@@ -1167,7 +1167,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     }
   });
 
-  it("SF13 (check 2, N505; check 7): S00085 Dec 2 quotes: the set is worked on its net above the $0.40 floor, the wing's % never refuses it", async () => {
+  it("SF13 (check 2, N506; check 7): S00085 Dec 2 quotes: the set is worked on its net above the $0.40 floor, the wing's % never refuses it", async () => {
     clock = Date.parse('2027-03-15T15:31:00Z');
     const price = await ztstaPrice();
     const atm = Math.round(price.toNumber());

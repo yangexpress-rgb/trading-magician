@@ -124,7 +124,7 @@ function WheelRunCard({
             .
           </p>
           {last.outcome && last.outcome.length > 0 && (
-            // N510: what each of the decision's orders or outcomes ended in, from its rows.
+            // N511: what each of the decision's orders or outcomes ended in, from its rows.
             <ul aria-label="How the decision ended" className="mt-1 list-disc pl-5">
               {last.outcome.map((o, i) => (
                 <li key={`${i}-${o}`}>{o}</li>

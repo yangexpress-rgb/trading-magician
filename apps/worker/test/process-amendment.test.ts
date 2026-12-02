@@ -1030,7 +1030,7 @@ describe('quote refusals retry the same morning (N480, Dec 1 10:00 replay)', () 
         wheel?: { decidedOn?: string; retry?: { day: string; at: string } };
       };
       expect(wheel.wheel?.decidedOn).toBeUndefined();
-      // N508: every strike nearby was wide too, so the read is kept as the day's first wide one.
+      // N509: every strike nearby was wide too, so the read is kept as the day's first wide one.
       expect(wheel.wheel?.retry).toEqual({
         day: '2027-02-02',
         at: '2027-02-02T16:00:00.000Z',
@@ -1063,7 +1063,7 @@ describe('quote refusals retry the same morning (N480, Dec 1 10:00 replay)', () 
  * 5 and 7 through worker passes against the fake broker. Each test has days of
  * its own, so no other test's quotes or contracts meet it.
  */
-describe('liquidity-aware entry (note v0.2, N504 to N510)', () => {
+describe('liquidity-aware entry (note v0.2, N505 to N511)', () => {
   const kinds = async (kind: string) =>
     (
       await as((tx) =>

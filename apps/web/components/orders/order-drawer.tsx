@@ -380,7 +380,7 @@ const money = (v: string) => '$' + v;
 /** An options combo leg's place in its combo (ADR 0123, Phase O2). */
 type QuoteShown = { bid: string; ask: string; at: string; ageSec?: number | undefined };
 
-/** N510: a quote as evidence: bid, ask, its spread as a % of the mid, and its age. */
+/** N511: a quote as evidence: bid, ask, its spread as a % of the mid, and its age. */
 function quoteWords(q: QuoteShown): string {
   const bid = Number(q.bid);
   const ask = Number(q.ask);
@@ -393,7 +393,7 @@ function quoteWords(q: QuoteShown): string {
   return `${q.bid || 'no'} bid, ${q.ask || 'no'} ask${spread}${age}`;
 }
 
-/** N505: a credit set's net at the mids against its floor. */
+/** N506: a credit set's net at the mids against its floor. */
 function NetLine({ net }: { net: { mid: string; floor: string; width: string } }) {
   const credit = -Number(net.mid);
   const shown = credit >= 0 ? `a $${credit.toFixed(2)} credit` : `a $${(-credit).toFixed(2)} debit`;

@@ -25,13 +25,13 @@ interface Entry {
   fetchedAt: number;
 }
 
-/** A contract asked for lately, kept with the account whose key asked (N504). */
+/** A contract asked for lately, kept with the account whose key asked (N505). */
 const WATCH_MS = 10 * 60_000;
 /** Alpaca's latest-quotes request takes at most this many symbols. */
 const BATCH = 100;
 
 /**
- * Shared by every runtime pass, keyed by OCC symbol. N504 (ADR 0144): it also
+ * Shared by every runtime pass, keyed by OCC symbol. N505 (ADR 0144): it also
  * remembers which contracts each account asked for in the last ten minutes,
  * so one request asks for all of that account's contracts that are due, and
  * the runs' 15-second marks share it instead of spending a request each.
@@ -101,13 +101,13 @@ export interface OptionQuoteSource extends RoutedQuotes {
   /** Several contracts' quotes asked now in one request (N478: the strikes beside a pick). */
   optionQuotes?(symbols: readonly string[]): Promise<Map<string, OptionQuote>>;
   /**
-   * N504: what the app's own options budget refused this pass, as `quote:SYMBOL`
+   * N505: what the app's own options budget refused this pass, as `quote:SYMBOL`
    * or `list:UNDERLYING`. A decision that met one is deferred, never ended.
    */
   readonly budget?: BudgetTrace | undefined;
 }
 
-/** N504: the options requests the budget refused during one pass. */
+/** N505: the options requests the budget refused during one pass. */
 export class BudgetTrace {
   readonly refused = new Set<string>();
   note(what: string) {
@@ -150,7 +150,7 @@ export function withOptionQuotes(
   const fetchSymbols = async (symbols: readonly string[]) => {
     if (!broker?.optionQuotes || !account || symbols.length === 0) return;
     cache.watch(account, symbols, t);
-    // N504: the account's other contracts that are due ride along in the same request.
+    // N505: the account's other contracts that are due ride along in the same request.
     const asked = new Set(symbols);
     const extra = cache
       .companions(account, t, due)

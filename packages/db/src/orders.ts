@@ -164,7 +164,7 @@ export async function recordOrderIntent(
     toState: state,
     payload: { kind: 'risk_check', risk: intent.risk },
   });
-  // N504, N508: a budget deferral, a no-pick or a sit-out day is listed, never announced.
+  // N505, N509: a budget deferral, a no-pick or a sit-out day is listed, never announced.
   if (
     state === 'rejected' &&
     !(UNCOUNTED_OPTION_CODES as readonly string[]).includes(intent.risk.code ?? '')

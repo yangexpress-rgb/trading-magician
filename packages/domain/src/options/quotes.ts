@@ -137,8 +137,8 @@ export function quoteRecord(
 }
 
 /**
- * What a liquidity-aware options decision can end in besides an order (N504 to
- * N510, ADR 0144). Each is written as a refused row in the same list as order
+ * What a liquidity-aware options decision can end in besides an order (N505 to
+ * N511, ADR 0144). Each is written as a refused row in the same list as order
  * refusals, so no decision ends without a record:
  * - `option_deferred`: the app's own options request budget had no room; the
  *   decision goes again on the next pass, a minute later (P0);
@@ -153,7 +153,7 @@ export type DecisionOutcomeCode =
 
 /**
  * The quote-quality refusals: the ones a later bar the same morning may clear
- * (N480), with a no-pick and a net-floor refusal now among them (N508).
+ * (N480), with a no-pick and a net-floor refusal now among them (N509).
  */
 export const QUOTE_QUALITY_CODES: readonly (QuoteRefusal | DecisionOutcomeCode)[] = [
   'option_quote_missing',
@@ -165,10 +165,10 @@ export const QUOTE_QUALITY_CODES: readonly (QuoteRefusal | DecisionOutcomeCode)[
 
 /**
  * Outcomes that never count toward the rejections-in-a-row pause, and are
- * listed but never announced (N504, N508): a budget deferral is the app's own
+ * listed but never announced (N505, N509): a budget deferral is the app's own
  * doing, a structural sit-out day is a fact about the market (its quote
  * refusals that day are left out too), and a no-pick never reached the broker
- * (before N504 it left no row at all).
+ * (before N505 it left no row at all).
  */
 export const UNCOUNTED_OPTION_CODES: readonly DecisionOutcomeCode[] = [
   'option_deferred',

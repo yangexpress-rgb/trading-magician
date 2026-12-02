@@ -626,6 +626,9 @@ function StrategyNumber({ order: o }: { order: OrderRowDto }) {
   );
 }
 
+/** Column 8 is Submitted; keep in step with the headers below. */
+const SUBMITTED_NEWEST_FIRST = { col: 8, dir: 'desc' } as const;
+
 function OrdersTable({
   orders,
   when,
@@ -638,7 +641,9 @@ function OrdersTable({
   onCycle: (o: OrderRowDto) => void;
 }) {
   return (
-    <Table label="Orders">
+    // Newest submitted first on every visit (N504), matching the server's page
+    // order, so the latest order is on top of page 1; a header click sorts this visit only.
+    <Table label="Orders" defaultSort={SUBMITTED_NEWEST_FIRST} remember={false}>
       <thead>
         <tr>
           <Th>Order</Th>
@@ -716,7 +721,12 @@ function OrdersTable({
                   <span className="ml-1 text-xs text-ink-muted">cancel requested</span>
                 )}
               </Td>
-              <Td className="whitespace-nowrap text-content">{when(o.submittedAt)}</Td>
+              <Td
+                className="whitespace-nowrap text-content"
+                sortValue={Date.parse(o.submittedAt ?? o.createdAt)}
+              >
+                {when(o.submittedAt)}
+              </Td>
               <Td className="whitespace-nowrap text-content">{when(o.filledAt)}</Td>
               <OrderPriceCells order={o} when={when} />
               <Td sortValue={o.accountName}>
