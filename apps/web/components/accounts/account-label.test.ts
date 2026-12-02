@@ -25,7 +25,7 @@ describe('buttonAccounts (N487)', () => {
   });
 });
 
-describe('accountTail and firstWords (N490)', () => {
+describe('accountTail and firstWords (N491)', () => {
   it('shows the last 4 of the masked number', () => {
     expect(accountTail('Alpaca paper ••••4BD4')).toBe('...4BD4');
     expect(accountTail('Paper account')).toBe('Paper...');
