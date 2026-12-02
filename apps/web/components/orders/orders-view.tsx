@@ -915,9 +915,7 @@ function Positions({
                     <Button size="sm" variant="danger" onClick={() => setClosing(p)}>
                       Close {p.symbol}
                     </Button>
-                  ) : (
-                    <span className="text-xs text-ink-muted">Managed by its Exit rules</span>
-                  )}
+                  ) : null}
                 </Td>
               </tr>
             ))}

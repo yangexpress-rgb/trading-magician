@@ -197,9 +197,7 @@ export function PositionCards({
               <Button variant="danger" className="w-full" onClick={() => onClose(p)}>
                 Close {p.symbol}
               </Button>
-            ) : (
-              <span className="text-xs text-ink-muted">Managed by its Exit rules</span>
-            )}
+            ) : null}
           </div>
         </li>
       ))}
