@@ -73,12 +73,18 @@
               - button
             - columnheader:
               - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
             - columnheader
         - rowgroup:
           - row:
             - cell:
               - link:
                 - /url:
+            - cell
+            - cell
             - cell
             - cell
             - cell
