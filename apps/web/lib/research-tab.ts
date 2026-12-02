@@ -16,6 +16,7 @@ export const RESEARCH_TABS = [
   '/research/screener',
   '/research/deals',
   '/research/patterns',
+  '/research/sentiment',
 ] as const;
 
 /** Away longer than this, the link opens the Watch list again. */

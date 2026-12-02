@@ -51,6 +51,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
       '/research/screener',
       '/research/deals',
       '/research/patterns',
+      '/research/sentiment',
     ],
   },
   {

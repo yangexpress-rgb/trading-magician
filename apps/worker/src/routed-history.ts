@@ -16,6 +16,7 @@ import {
   type HistoricalDataProvider,
 } from '@tm/domain';
 import type { ProviderRegistry } from './providers';
+import { isPlatformRequest, PLATFORM_FEED, platformBars } from './sentiment/history';
 
 /**
  * Historical bars through the tenant's routes (§9.2; ADR 0017): each
@@ -108,6 +109,12 @@ export function createRoutedHistory(options: {
      * says so (ADR 0041).
      */
     async getBars(request) {
+      // A platform index (FNG) is served from the app's own table for everyone (ADR 0140).
+      if (isPlatformRequest(request)) {
+        const series = await platformBars(options.inTenant, request, options.now());
+        options.onFeed?.(request.instrumentId, PLATFORM_FEED);
+        return series;
+      }
       const candidates = await candidatesFor(request.instrumentId, request.symbol);
       let firstError: unknown;
       for (const [i, c] of candidates.entries()) {
@@ -155,6 +162,10 @@ export function createRoutedHistory(options: {
       const byFeed = new Map<string, number[]>();
       const single: number[] = [];
       for (const [i, request] of requests.entries()) {
+        if (isPlatformRequest(request)) {
+          single.push(i);
+          continue;
+        }
         let first: Candidate | undefined;
         try {
           first = (await candidatesFor(request.instrumentId, request.symbol))[0];

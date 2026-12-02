@@ -3066,6 +3066,64 @@ export const ratesDaily = pgTable(
 );
 
 /**
+ * Sentiment series the app stores once for everyone (Fear & Greed brief v0.2,
+ * N498, ADR 0140): CNN's Fear & Greed Index first. One row per NYSE trading
+ * day, written once when the day is final and never rewritten (a later fetch
+ * that disagrees is only counted and logged). `known_at` is when the value
+ * became known: 18:00 New York on its day, or later when a poll stored it
+ * later; the index's daily bars end then, so nothing reads it earlier.
+ */
+export const sentimentDays = pgTable(
+  'sentiment_day',
+  {
+    series: text('series').notNull(),
+    date: date('date', { mode: 'string' }).notNull(),
+    score: numeric('score', { mode: 'string' }).notNull(),
+    rating: text('rating').notNull(),
+    /** The components' scores as of this day, from polls only (CNN's history has raw inputs). */
+    components: jsonb('components'),
+    knownAt: timestamp('known_at', { withTimezone: true }).notNull(),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+    /** 'backfill' or 'poll'. */
+    via: text('via').notNull(),
+    source: text('source').notNull().default('cnn'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.series, t.date] }),
+    check('sentiment_day_source', sql`${t.source} = 'cnn'`),
+    check('sentiment_day_via', sql`${t.via} in ('backfill', 'poll')`),
+    check('sentiment_day_score', sql`${t.score} >= 0 and ${t.score} <= 100`),
+  ],
+);
+
+/** A series' latest headline reading and comparisons, for the Sentiment tab only, never a bar. */
+export const sentimentReadings = pgTable('sentiment_reading', {
+  series: text('series').primaryKey(),
+  reading: jsonb('reading').notNull(),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+});
+
+/**
+ * The raw answer of the last good and the last failed fetch per series (brief
+ * v0.2 §2), so a change in CNN's payload can be diagnosed from the database.
+ */
+export const sentimentPayloads = pgTable(
+  'sentiment_payload',
+  {
+    series: text('series').notNull(),
+    kind: text('kind').notNull(),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+    status: integer('status'),
+    error: text('error'),
+    body: text('body'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.series, t.kind] }),
+    check('sentiment_payload_kind', sql`${t.kind} in ('good', 'failed')`),
+  ],
+);
+
+/**
  * FINRA consolidated short interest per instrument and settlement date (data
  * inputs part 2, item B, N323, ADR 0111), the published fields only. A row is
  * readable from `available_date` (FINRA's publication date); a later
@@ -3204,7 +3262,7 @@ export const eventScanState = pgTable(
   (t) => [
     check(
       'event_scan_state_job',
-      sql`${t.job} in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes')`,
+      sql`${t.job} in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes', 'fng_poll', 'fng_backfill')`,
     ),
     check(
       'event_scan_state_status',

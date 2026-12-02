@@ -1051,7 +1051,9 @@ export type EventJob =
   | 'deals_scan'
   | 'deals_rebuild'
   | 'calendar'
-  | 'deal_closes';
+  | 'deal_closes'
+  | 'fng_poll'
+  | 'fng_backfill';
 
 export interface ScanState {
   job: EventJob;

@@ -130,8 +130,12 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
 
   // 1. Decide every close not yet decided.
   const ends = new Set<number>();
+  const watchOnly = watchOnlyInstruments(work.instruments);
   const keys = [
-    ...machineSeries(def).map(seriesKey),
+    // An index never sets the timeline: FNG's bars end at 18:00, after the close (ADR 0140).
+    ...machineSeries(def)
+      .filter((e) => !watchOnly.has(e.instrumentId))
+      .map(seriesKey),
     ...machineInstruments(def).map((instrumentId) =>
       seriesKey({
         instrumentId,
@@ -159,7 +163,7 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     nextSeq: 1,
   };
   state.machine = m;
-  const view = new MarketView(data.series, watchOnlyInstruments(work.instruments));
+  const view = new MarketView(data.series, watchOnly);
   const rows = new Map(def.machine.rows.map((r) => [r.id, r]));
   const decided: {
     on: string;

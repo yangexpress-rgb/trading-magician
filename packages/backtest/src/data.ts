@@ -7,6 +7,7 @@ import {
   definitionSeries,
   getIndicator,
   isIndicatorOnlyClass,
+  indexListingBySymbol,
   referencedInstruments,
   resolveIndicatorParams,
   scheduleBarMinutes,
@@ -215,10 +216,24 @@ export function planSeries(
   }));
 }
 
-/** Instruments of a run that can only be watched (indices, v1.2 item 5). */
-export function watchOnlyInstruments(instruments: ReadonlyMap<string, InstrumentRef>): Set<string> {
-  const out = new Set<string>();
-  for (const [id, ref] of instruments) if (isIndicatorOnlyClass(ref.assetClass)) out.add(id);
+/**
+ * Instruments of a run that can only be watched (indices, v1.2 item 5), with
+ * the age limit of those that have one (FNG, ADR 0140): older values read unknown.
+ */
+export interface WatchOnlyInstruments extends ReadonlySet<string> {
+  readonly maxAgeTradingDays?: ReadonlyMap<string, number>;
+}
+
+export function watchOnlyInstruments(
+  instruments: ReadonlyMap<string, InstrumentRef>,
+): Set<string> & { maxAgeTradingDays: Map<string, number> } {
+  const out = Object.assign(new Set<string>(), { maxAgeTradingDays: new Map<string, number>() });
+  for (const [id, ref] of instruments) {
+    if (!isIndicatorOnlyClass(ref.assetClass)) continue;
+    out.add(id);
+    const max = indexListingBySymbol(ref.symbol)?.maxAgeTradingDays;
+    if (max !== undefined) out.maxAgeTradingDays.set(id, max);
+  }
   return out;
 }
 

@@ -953,6 +953,13 @@
       "when": 1796164800000,
       "tag": "0135_account_monitoring",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1796164860000,
+      "tag": "0136_fear_greed",
+      "breakpoints": true
     }
   ]
 }
