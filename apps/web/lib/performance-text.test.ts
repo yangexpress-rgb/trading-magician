@@ -69,9 +69,9 @@ describe('performanceTiles', () => {
     expect(quiet?.value).toBe('$0.00 / —');
   });
 
-  it('shows account return and drawdown, noting a short history', () => {
+  it('shows account drawdown, noting a short history, and no account return (N517)', () => {
     const tiles = performanceTiles(summary());
-    expect(tiles.find((t) => t.label === 'Return')?.value).toBe('+0.15%');
+    expect(tiles.find((t) => t.label === 'Return')).toBeUndefined();
     expect(tiles.find((t) => t.label === 'Max drawdown')).toEqual({
       label: 'Max drawdown',
       value: '0.15%',
@@ -171,7 +171,7 @@ describe('filtersFromSearch', () => {
 describe('performanceLayout (N302)', () => {
   it('puts Today first in the strip and the rest in Returns / Risk / Trading', () => {
     const { headline, groups } = performanceLayout(summary());
-    expect(headline.map((t) => t.label)).toEqual(['Today', 'Net P/L', 'Return', 'Equity']);
+    expect(headline.map((t) => t.label)).toEqual(['Today', 'Net P/L', 'Equity']);
     expect(groups.map((g) => [g.title, g.tiles.map((t) => t.label)])).toEqual([
       ['Returns', ['Realized / unrealized', 'Average gain / loss', 'Profit factor']],
       ['Risk', ['Max drawdown', 'Sharpe ratio', 'Exposure']],

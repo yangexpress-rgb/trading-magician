@@ -92,9 +92,9 @@ export default function MethodologyPage() {
         </Part>
 
         <Part id="m-returns" title="Returns and risk">
-          <Item term="Account return">
-            Time-weighted: each day&apos;s return is chained to the next, so adding an account does
-            not count as a gain.
+          <Item term="Account drawdown and Sharpe ratio">
+            Measured on a time-weighted index: each day&apos;s change is chained to the next, so
+            adding an account does not count as a gain. The index itself is not shown as a return.
           </Item>
           <Item term="Strategy return">
             Profit or loss in dollars, and as a share of the most capital the strategy had at work

@@ -495,7 +495,8 @@ export function PerformanceView({
 
           <Charts series={data.series} />
 
-          <div className="grid gap-6 lg:grid-cols-2">
+          {/* Full width, one under the other (N518): no Contribution by type list. */}
+          <div className="grid gap-6">
             <Section title="Contribution by strategy">
               {summary.byStrategy.length === 0 ? (
                 <p className="text-sm text-ink-muted">No strategy results in this view.</p>
@@ -576,35 +577,6 @@ export function PerformanceView({
                   Double-click a strategy to see its own performance. Today is the NYSE session of{' '}
                   {formatDay(summary.today.sessionDate)}.
                 </p>
-              )}
-            </Section>
-            {/* Grouped by strategy type (N413); with a filter, only the set in view. */}
-            <Section title="Contribution by type">
-              {summary.byType.length === 0 ? (
-                <p className="text-sm text-ink-muted">No strategy results in this view.</p>
-              ) : (
-                <Table label="Contribution by type" phoneStack>
-                  <thead>
-                    <tr>
-                      <Th>Type</Th>
-                      <Th numeric>Strategies</Th>
-                      <Th numeric>Net P/L</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.byType.map((g) => (
-                      <tr key={g.category}>
-                        <Td sortValue={g.category}>
-                          <StrategyTypeTag category={g.category} />
-                        </Td>
-                        <Td numeric>{g.strategies}</Td>
-                        <Td numeric>
-                          <Signed value={g.net}>{formatSignedMoney(g.net)}</Signed>
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
               )}
             </Section>
             <Section title="Contribution by asset">

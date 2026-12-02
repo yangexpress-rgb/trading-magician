@@ -139,24 +139,13 @@ export function performanceTiles(s: PerformanceSummaryDto): MetricTile[] {
             : 'The broker and the app agree',
       });
     }
-    tiles.push(
-      {
-        label: 'Return',
-        value: formatPct(s.equity.returnPct, true),
-        sign: s.equity.returnPct,
-        detail:
-          s.equity.start && s.equity.end
-            ? `Time-weighted; equity ${formatMoney(s.equity.start)} to ${formatMoney(s.equity.end)}`
-            : 'Time-weighted',
-      },
-      {
-        label: 'Max drawdown',
-        value: formatPct(s.equity.maxDrawdownPct),
-        // A drawdown is a loss, so it reads red once there is one.
-        sign: s.equity.maxDrawdownPct === null ? null : -Number(s.equity.maxDrawdownPct),
-        ...(s.shortHistory ? { detail: 'Fewer than 20 sessions' } : {}),
-      },
-    );
+    tiles.push({
+      label: 'Max drawdown',
+      value: formatPct(s.equity.maxDrawdownPct),
+      // A drawdown is a loss, so it reads red once there is one.
+      sign: s.equity.maxDrawdownPct === null ? null : -Number(s.equity.maxDrawdownPct),
+      ...(s.shortHistory ? { detail: 'Fewer than 20 sessions' } : {}),
+    });
   }
   tiles.push(
     {
@@ -237,7 +226,8 @@ export interface PerformanceLayout {
 /** Trade-cycle figures that mean nothing for a state machine (state-machine brief v1.4 §2.6). */
 const MACHINE_NOT_APPLICABLE = new Set(['Win rate', 'Average gain / loss', 'Profit factor']);
 
-const HEADLINE = ['Today', 'Net P/L', 'Return', 'Return on peak capital', 'Equity'];
+// No account Return tile (N517): the time-weighted figure is not shown.
+const HEADLINE = ['Today', 'Net P/L', 'Return on peak capital', 'Equity'];
 const GROUPS: [PerformanceLayout['groups'][number]['title'], string[]][] = [
   ['Returns', ['Realized / unrealized', 'Average gain / loss', 'Profit factor']],
   ['Risk', ['Max drawdown', 'Sharpe ratio', 'Exposure']],
