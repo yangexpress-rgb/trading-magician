@@ -1,4 +1,5 @@
 import { buildLedger, createDefinition, type LedgerFill, type Mark } from '@tm/domain';
+import { eq } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
@@ -9,7 +10,13 @@ import {
   runtimeTodayFigures,
 } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
-import { instruments, strategyRuntimes, tradingAccounts, users } from '../src/schema';
+import {
+  accountValuations,
+  instruments,
+  strategyRuntimes,
+  tradingAccounts,
+  users,
+} from '../src/schema';
 import { createStrategy, pinDraftVersion } from '../src/strategies';
 import { withTenant } from '../src/tenant';
 import { loadAccountToValue, recordValuation } from '../src/valuations';
@@ -343,5 +350,63 @@ describe('performanceSummary', () => {
       (await as(userB, (tx) => performanceSummary(tx, { strategyIds: [s1.strategyId] })))
         .byStrategy,
     ).toEqual([]);
+  });
+});
+
+describe('accounts that cannot be chosen (N503)', () => {
+  it('leave the combined view but keep their own', async () => {
+    // A second account, turned off, flat at its $100,000 start since day 1:
+    // like the built-in demo account on a deployment, it has no Account button.
+    const off = await asA(async (tx) => {
+      const [first] = await tx
+        .select()
+        .from(tradingAccounts)
+        .where(eq(tradingAccounts.id, account));
+      const [row] = await tx
+        .insert(tradingAccounts)
+        .values({
+          userId: userA,
+          brokerConnectionId: first!.brokerConnectionId,
+          nickname: 'Turned off',
+          maskedExternalId: '••••0002',
+          currency: 'USD',
+          capabilities: first!.capabilities,
+          isActive: false,
+          startingEquity: '100000',
+        })
+        .returning({ id: tradingAccounts.id });
+      for (const day of [1, 2, 3]) {
+        const date = `2026-10-0${4 + day}`;
+        await tx.insert(accountValuations).values({
+          userId: userA,
+          accountId: row!.id,
+          sessionDate: date,
+          asOf: new Date(`${date}T20:05:00Z`),
+          final: true,
+          startingEquity: '100000',
+          appEquity: '100000',
+          realized: '0',
+          unrealized: '0',
+          fees: '0',
+          marketValue: '0',
+        });
+      }
+      return row!.id;
+    });
+
+    const all = await asA((tx) => performanceSummary(tx, {}));
+    expect(all.equity).toMatchObject({
+      start: '100000.00',
+      end: '100150.00',
+      returnPct: '0.15',
+      maxDrawdownPct: '0.15',
+    });
+    expect(all.dataQuality.differences.every((x) => x.accountId !== off)).toBe(true);
+    const series = await asA((tx) => performanceTimeseries(tx, {}));
+    expect(series.points.map((p) => p.equity)).toEqual(['100100.00', '99950.00', '100150.00']);
+
+    // Chosen on its own, it still shows.
+    const own = await asA((tx) => performanceSummary(tx, { accountIds: [off] }));
+    expect(own.equity).toMatchObject({ start: '100000.00', end: '100000.00' });
   });
 });
