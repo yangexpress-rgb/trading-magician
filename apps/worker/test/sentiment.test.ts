@@ -142,12 +142,19 @@ describe('failure drill', () => {
     expect(rows.find((p) => p.kind === 'good')?.status).toBe(200);
   });
 
-  it('the 08:00 retry after a failed evening stores the missed day at its fetch time', async () => {
+  it('the 08:00 retry stores the missed day from previous_close at its fetch time', async () => {
     cnn.mode = 'ok';
+    // Overnight CNN rewrites the day's point; previous_close keeps the evening value.
+    cnn.scores.set('2026-12-02', 12.5);
+    cnn.previousClose = 41.25;
     clock = new Date('2026-12-03T13:00:05Z');
     await runSentimentPass(job());
     const [dec2] = await loadSentimentDays(t.worker.db, '2026-12-02', '2026-12-02');
     expect(dec2?.knownAt).toBe('2026-12-03T13:00:05.000Z');
+    expect(Number(dec2?.score)).toBe(41.25);
+    expect(dec2?.rating).toBe('fear');
+    // No components: by morning they have moved on to the next day.
+    expect((await latestSentimentDay(t.worker.db))?.components ?? null).toBeNull();
     expect((await getScanState(t.worker.db, 'fng_poll'))?.status).toBe('done');
   });
 });

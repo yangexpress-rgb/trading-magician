@@ -15,6 +15,7 @@ import {
   fngKnownAt,
   fngPublishInstant,
   FngShapeError,
+  fngRatingOf,
   isTradingDay,
   latestExpectedFngDay,
   nyDate,
@@ -179,14 +180,25 @@ export async function runFngPoll(o: SentimentJobOptions): Promise<PollResult> {
     const { parsed } = await fetchParsed(o, now);
     const days = finalDays(parsed.days, now);
     const expected = latestExpectedFngDay(now);
+    // The evening poll runs on the day itself; the 08:00 retry the morning after.
+    const sameDay = nyDate(now) === expected;
     const saved = await saveSentimentDays(
       o.db,
-      days.map((d) => ({
-        ...d,
-        knownAt: fngKnownAt(d.date, now, false),
-        // The components' scores are CNN's current ones: they belong to the day just final.
-        components: d.date === expected ? parsed.reading.components : undefined,
-      })),
+      days.map((d) => {
+        if (d.date !== expected) return { ...d, knownAt: fngKnownAt(d.date, now, false) };
+        // Overnight CNN rewrites the day's history point with later moves (observed
+        // 2026-12-01: 34.97 all evening, 34.91 by 08:00), while previous_close keeps
+        // the evening value, so the morning retry stores previous_close.
+        const score = sameDay ? d.score : parsed.reading.previousClose;
+        return {
+          ...d,
+          score,
+          rating: sameDay ? d.rating : fngRatingOf(score),
+          knownAt: fngKnownAt(d.date, now, false),
+          // The components' scores are CNN's current ones: they belong to the day only that evening.
+          components: sameDay ? parsed.reading.components : undefined,
+        };
+      }),
       { via: 'poll', fetchedAt: now },
     );
     await saveSentimentReading(o.db, parsed.reading, now);

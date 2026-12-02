@@ -22,6 +22,8 @@ export class FakeCnn {
   oldestStart = '2021-09-01';
   /** Holidays CNN lists anyway. */
   extraDates = new Set(['2026-11-26']);
+  /** The headline's previous_close, when set (CNN keeps the evening value there). */
+  previousClose: number | undefined;
 
   constructor(private readonly now: () => Date = () => new Date()) {}
 
@@ -54,7 +56,7 @@ export class FakeCnn {
         score: today,
         rating: fngRatingOf(today),
         timestamp: now.toISOString(),
-        previous_close: Math.max(0, today - 1),
+        previous_close: this.previousClose ?? Math.max(0, today - 1),
         previous_1_week: back(7),
         previous_1_month: back(30),
         previous_1_year: back(365),
