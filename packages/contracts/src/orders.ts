@@ -246,6 +246,9 @@ export interface PositionDto {
   multiplier: string;
   /** Quantity × last price × multiplier, signed; null without a price. */
   marketValue: string | null;
+  /** Market value less what was paid (N515), and as a % of it; null without a price. */
+  unrealized: string | null;
+  unrealizedPct: string | null;
   closing: boolean;
 }
 

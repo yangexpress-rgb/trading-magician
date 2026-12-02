@@ -281,6 +281,9 @@ export interface AccountHoldingRowDto {
   price: string | null;
   priceAt: string | null;
   value: string | null;
+  /** Value less what was paid (N515), and as a % of it; null without a price or cost. */
+  unrealized: string | null;
+  unrealizedPct: string | null;
   pctOfEquity: string | null;
   differs: boolean;
 }

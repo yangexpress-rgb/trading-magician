@@ -11,6 +11,7 @@ import { Alert, Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { AccountLabel } from '@/components/accounts/account-label';
+import { GainMoney, GainPct } from '@/components/gain';
 import { apiClient } from '@/lib/api-client';
 import {
   asOfText,
@@ -493,6 +494,8 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
               <Th numeric>Avg cost</Th>
               <Th numeric>Price</Th>
               <Th numeric>Value</Th>
+              <Th numeric>Gain $</Th>
+              <Th numeric>Gain %</Th>
               <Th numeric>% of account</Th>
               {h.source === 'broker' && <Th numeric>App&apos;s fills</Th>}
             </tr>
@@ -511,6 +514,15 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
                   </span>
                 </Td>
                 <Td numeric>{r.value === null ? '—' : formatMoney(r.value)}</Td>
+                <Td numeric sortValue={r.unrealized === null ? undefined : Number(r.unrealized)}>
+                  <GainMoney value={r.unrealized} />
+                </Td>
+                <Td
+                  numeric
+                  sortValue={r.unrealizedPct === null ? undefined : Number(r.unrealizedPct)}
+                >
+                  <GainPct value={r.unrealizedPct} />
+                </Td>
                 <Td numeric>{r.pctOfEquity === null ? '—' : `${r.pctOfEquity}%`}</Td>
                 {h.source === 'broker' && (
                   <Td numeric>

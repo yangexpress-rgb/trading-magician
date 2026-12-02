@@ -25,6 +25,8 @@ const pos = (over: Partial<PositionDto>): PositionDto =>
     lastPriceStale: false,
     multiplier: '1',
     marketValue: null,
+    unrealized: null,
+    unrealizedPct: null,
     closing: false,
     ...over,
   }) as PositionDto;
