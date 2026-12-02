@@ -39,6 +39,17 @@ Shared files run every filtered job: `package.json`, `pnpm-lock.yaml`,
 When a job starts reading new paths, add them to `ci-changes.sh` in the same
 pull request. A filter may only ever be too wide, never too narrow.
 
+## Speed
+
+- `e2e` runs on 3 runners (`--shard=N/3`, by test file). Each shard uploads a
+  blob report; when any shard fails, `e2e-report` merges them into one HTML
+  report, uploaded as `playwright-report` as before.
+- The Playwright browser download is cached per Playwright version
+  (`~/.cache/ms-playwright`).
+- `scan` builds the image with buildx and the GitHub Actions layer cache
+  (`type=gha`). The daily and manual runs build with `--no-cache` so a cached
+  `apt-get upgrade` layer can't hide newly fixed packages for more than a day.
+
 ## Guardrails
 
 - No test is deleted, skipped or quarantined to make CI faster. Filtered is
