@@ -1178,6 +1178,7 @@ export function ExecutionView({
         title="Execution"
         label="Execution"
         className="!mb-4"
+        phoneHideTabs
         actions={
           phone ? (
             // Phones: dates, accounts and the rest are in the filter row and sheet below.

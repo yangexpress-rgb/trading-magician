@@ -43,7 +43,18 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
       'aria-current',
       'page',
     );
+    // The bar names the page, so there is no tab strip above its content.
+    if (name !== 'Home')
+      await expect(
+        page.getByRole('navigation', {
+          name: name === 'Performance' ? 'Performance' : 'Execution',
+        }),
+      ).toBeHidden();
   }
+  // The bar floats clear of the screen's bottom edge, as a rounded pill.
+  const box = (await bar(page).boundingBox())!;
+  expect(844 - (box.y + box.height)).toBeGreaterThanOrEqual(12);
+  expect(box.x).toBeGreaterThanOrEqual(12);
 
   // Everything else is under More, a sheet along the bottom.
   await bar(page).getByRole('button', { name: 'More' }).click();
@@ -51,6 +62,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await expect(more).toBeVisible();
   for (const name of [
     'Positions',
+    'Accounts',
     'Notifications',
     'Quantitative Research',
     'Theory Library',

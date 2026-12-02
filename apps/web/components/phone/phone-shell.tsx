@@ -73,9 +73,11 @@ const TABS: readonly {
   },
 ];
 
+// A floating pill (Yong, 2026-12-02): rounded, raised clear of the home indicator,
+// the current place shown as a darker pill of its own.
 const tabClass =
-  'relative flex min-h-[52px] min-w-11 flex-col items-center justify-center gap-0.5 px-1 text-[11px] leading-tight text-ink-muted';
-const currentClass = 'font-semibold !text-accent';
+  'relative flex min-h-[52px] w-full min-w-11 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[11px] leading-tight font-medium text-ink-muted';
+const currentClass = 'bg-ink/10 font-semibold !text-ink';
 
 function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares: number }) {
   const pathname = usePathname();
@@ -90,9 +92,9 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
         aria-label="Phone"
         data-phone=""
         data-phone-bar=""
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
       >
-        <ul className="grid grid-cols-5">
+        <ul className="grid grid-cols-5 gap-1">
           {TABS.map((t) => {
             const current = t.current(pathname);
             return (
@@ -154,6 +156,8 @@ function MoreList({
   const router = useRouter();
   const links: { href: string; label: string; icon: ReactNode; badge?: number }[] = [
     { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
+    // Performance has no tab strip on phones, so its Accounts tab is reached here.
+    { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
     { href: '/research/open', label: 'Quantitative Research', icon: <ResearchIcon /> },
     { href: '/strategy-lab', label: 'Strategy Lab', icon: <LabIcon /> },
