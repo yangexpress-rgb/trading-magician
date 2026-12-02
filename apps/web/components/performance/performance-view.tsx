@@ -718,7 +718,12 @@ export function PerformanceView({
 export function HeadlineFigures({ layout }: { layout: PerformanceLayout }) {
   return (
     <div className="space-y-3">
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
+      <dl
+        className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line ${
+          // As many columns as figures, so no empty cell is left (N517).
+          layout.headline.length <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+        }`}
+      >
         {layout.headline.map((t) => (
           <div key={t.label} className="bg-surface px-3 py-2">
             <dt className="text-xs text-ink-muted">{t.label}</dt>
