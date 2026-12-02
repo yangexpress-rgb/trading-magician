@@ -43,8 +43,6 @@
   - form:
     - text
     - combobox:
-      - option [selected]
-      - option
   - region:
     - heading [level=2]
     - paragraph:
