@@ -79,6 +79,9 @@ pull request. A filter may only ever be too wide, never too narrow.
   repositories; this one belongs to a user account. Branch protection keeps
   "require branches to be up to date" off, so a pull request that is behind
   `main` but has no conflicts merges on its own green gate without a rebase.
+  A pull request that conflicts with `main` (often the shared design doc and
+  `docs/traceability.md`) still needs its branch updated by hand; no queue or
+  automatic update can resolve a content conflict.
 
 ## Phone checks and desktop screenshots (mobile cockpit)
 
