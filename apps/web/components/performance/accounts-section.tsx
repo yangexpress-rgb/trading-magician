@@ -454,7 +454,7 @@ function Reconciliation({
 const pctText = (v: string | null) => (v === null ? '' : ` (${v}%)`);
 
 /**
- * What the account holds (N505): cash against invested, as a bar and in
+ * What the account holds (N514): cash against invested, as a bar and in
  * words, then each position at its price and value. The broker's list where it
  * has reported one; the app's own holdings are set beside it, and a row where
  * they differ is flagged.

@@ -817,14 +817,14 @@ export function PriceChart({
         className="mt-2 flex flex-wrap items-center gap-2 text-sm"
       >
         <ToolButton
-          label="Scroll back in time"
+          label="Earlier: scroll back in time"
           disabled={first === 0 && atStart}
           onClick={() => panBy(-Math.max(1, Math.round(vis.length / 2)))}
         >
           ‹ Earlier
         </ToolButton>
         <ToolButton
-          label="Scroll forward in time"
+          label="Later: scroll forward in time"
           disabled={atNewest && atLatest}
           onClick={() => panBy(Math.max(1, Math.round(vis.length / 2)))}
         >
@@ -846,7 +846,7 @@ export function PriceChart({
         </ToolButton>
         {moved && (
           <ToolButton
-            label="Back to the opening view"
+            label="Reset view: back to the opening view"
             onClick={() => {
               setView(opening());
               setMoved(false);

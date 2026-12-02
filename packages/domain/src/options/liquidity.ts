@@ -119,3 +119,35 @@ export function chooseLiquidStrike(input: {
     },
   };
 }
+
+/**
+ * N510 (ADR 0145): whether the pick and every strike of its band had a
+ * two-sided quote that was not tradeable: wider than the limit, or older than
+ * the age limit (Yong, 2026-12-02: an illiquid strike's feed quote can sit
+ * minutes old all day, so stale is as structural as wide). That is a structural
+ * read. A band with any quote missing is a transient read.
+ */
+export function bandAllWide(input: {
+  picked: ContractListEntry;
+  candidates: readonly ContractListEntry[];
+  quotes: ReadonlyMap<string, OptionQuote>;
+  /** The pick's own quote, when it was asked apart from the band's. */
+  own?: OptionQuote | undefined;
+  now: Date;
+  maxSpreadPct?: Decimal.Value | undefined;
+}): boolean {
+  const problemOf = (c: ContractListEntry, q: OptionQuote | undefined) =>
+    optionQuoteProblem({
+      quote: q,
+      now: input.now,
+      marketOpen: true,
+      maxSpreadPct: input.maxSpreadPct,
+      contract: c.symbol,
+    })?.code;
+  const untradeable = (c: ContractListEntry, q: OptionQuote | undefined) => {
+    const code = problemOf(c, q);
+    return code === 'option_spread_wide' || code === 'option_quote_stale';
+  };
+  if (!untradeable(input.picked, input.own ?? input.quotes.get(input.picked.symbol))) return false;
+  return input.candidates.every((c) => untradeable(c, input.quotes.get(c.symbol)));
+}

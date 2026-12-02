@@ -1,5 +1,5 @@
 {
-  "id": "a676814a-8975-41f2-aa5a-75c9ea3b2f1c",
+  "id": "978954ee-5887-45ed-9aaa-aa2755633e28",
   "prevId": "89b555d0-3590-473f-99d2-09b4a848de25",
   "version": "7",
   "dialect": "postgresql",
@@ -9101,6 +9101,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "adjustment": {
+          "name": "adjustment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'split_only'"
+        },
         "from_date": {
           "name": "from_date",
           "type": "date",
@@ -13303,18 +13310,6 @@
         "broker_untracked_orders": {
           "name": "broker_untracked_orders",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "broker_positions": {
-          "name": "broker_positions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "broker_positions_at": {
-          "name": "broker_positions_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

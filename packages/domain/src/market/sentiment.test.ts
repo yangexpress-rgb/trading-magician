@@ -5,6 +5,7 @@ import {
   fngAlignmentProblems,
   fngBars,
   fngFreshEnough,
+  fngFreshness,
   fngKnownAt,
   fngPublishInstant,
   fngRatingOf,
@@ -213,5 +214,25 @@ describe('staleness and age (brief v0.2 §5, §6)', () => {
     expect(fngFreshEnough('2026-11-25', '2026-11-27')).toBe(true); // 1 (Thanksgiving skipped)
     expect(fngFreshEnough('2026-11-24', '2026-11-30')).toBe(true); // 3
     expect(fngFreshEnough('2026-11-23', '2026-11-30')).toBe(false); // 4
+  });
+});
+
+describe('freshness on the Sentiment tab (mood chart brief v0.2 §4, N505)', () => {
+  it('is current until the evening poll is due, with a grace for its lag', () => {
+    // Wed Dec 2: publication 18:00 New York = 23:00Z.
+    expect(fngFreshness('2026-12-01', new Date('2026-12-02T22:59:00Z'))).toBe('current');
+    expect(fngFreshness('2026-12-01', new Date('2026-12-02T23:01:00Z'))).toBe('current');
+    expect(fngFreshness('2026-12-02', new Date('2026-12-02T23:01:00Z'))).toBe('current');
+  });
+
+  it('is behind once a day is missed, and too old past 3 trading days', () => {
+    expect(fngFreshness('2026-12-01', new Date('2026-12-02T23:20:00Z'))).toBe('behind');
+    // Fri Dec 4 is 3 trading days after Tue Dec 1: still usable.
+    expect(fngFreshness('2026-12-01', new Date('2026-12-04T15:00:00Z'))).toBe('behind');
+    // Mon Dec 7 is 4.
+    expect(fngFreshness('2026-12-01', new Date('2026-12-07T15:00:00Z'))).toBe('too_old');
+    // Thanksgiving is not a trading day: Wed Nov 25 is current on the holiday evening.
+    expect(fngFreshness('2026-11-25', new Date('2026-11-26T23:30:00Z'))).toBe('current');
+    expect(fngFreshness(undefined, new Date('2026-12-02T15:00:00Z'))).toBe('none');
   });
 });

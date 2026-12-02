@@ -142,7 +142,7 @@ export async function valueAccount(
       );
       // Day trades, equity and margin, for pattern-day-trader awareness (ADR 0109).
       await recordBrokerFigures(tx, accountId, balance, now);
-      // What the account holds as the broker sees it, for the Accounts card (N505).
+      // What the account holds as the broker sees it, for the Accounts card (N514).
       if (balance) await recordBrokerPositions(tx, accountId, positions, now);
       broker = {
         balance,

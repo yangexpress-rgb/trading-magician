@@ -4,7 +4,7 @@ import type { Transaction } from './client';
 import { bookValuations } from './schema';
 
 /**
- * The latest price the valuation marked each instrument at (N504): the price
+ * The latest price the valuation marked each instrument at (N513): the price
  * from the account's feed, stored with every book every few minutes in
  * session (`book_valuation.mark`). After the close it is the session's last
  * price, so it reads as "the last price" while the market is shut.

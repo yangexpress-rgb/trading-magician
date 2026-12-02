@@ -544,6 +544,11 @@ export const priceCharts = pgTable(
       .references(() => instruments.id),
     interval: text('interval').notNull(),
     range: text('range').notNull(),
+    /**
+     * Price adjustment asked of the feed: split-only for Price charts, split
+     * and dividend for the Sentiment mood chart's % lines (N514).
+     */
+    adjustment: text('adjustment').notNull().default('split_only'),
     /** Inclusive New York dates the bars cover. */
     fromDate: date('from_date').notNull(),
     toDate: date('to_date').notNull(),
@@ -1011,7 +1016,7 @@ export const tradingAccounts = pgTable(
      */
     brokerUntrackedOrders: jsonb('broker_untracked_orders'),
     /**
-     * What the broker says the account holds (N505): one entry per position
+     * What the broker says the account holds (N514): one entry per position
      * with its quantity, price and value as the broker reported them, as of
      * `brokerPositionsAt`. Written with the broker figures.
      */
@@ -2277,6 +2282,8 @@ export const NOTIFICATION_KINDS = [
   'process_moved',
   // An account-level alert (N469, ADR 0139): short of buying power, a refusal for it, books over the account, drift.
   'account_alert',
+  // N510 (ADR 0145): an options process sat out its third day or more as too wide to trade.
+  'option_sit_outs',
 ] as const;
 
 /** In-app notifications (§16.3). Email and push come with Phase 4 preferences. */
@@ -2307,7 +2314,7 @@ export const notifications = pgTable(
       .where(sql`${t.readAt} is null`),
     check(
       'notification_kind',
-      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert')`,
+      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert', 'option_sit_outs')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
     check('notification_body_length', sql`char_length(${t.body}) <= 1000`),

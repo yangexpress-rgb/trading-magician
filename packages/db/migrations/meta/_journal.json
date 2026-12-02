@@ -971,8 +971,22 @@
     {
       "idx": 138,
       "version": "7",
-      "when": 1796229864532,
-      "tag": "0138_broker_positions",
+      "when": 1796229546014,
+      "tag": "0138_mood_chart_adjustment",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1796236566214,
+      "tag": "0139_option_sit_outs",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1796241733568,
+      "tag": "0140_broker_positions",
       "breakpoints": true
     }
   ]

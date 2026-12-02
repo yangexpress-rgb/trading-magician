@@ -588,7 +588,7 @@ export class AlpacaBroker implements BrokerAdapter {
         averageCost: p.avg_entry_price,
         // N469: the broker's own value, which explains an options difference at the close.
         ...(p.market_value ? { marketValue: p.market_value } : {}),
-        // N505: what the account holds, as the broker sees it, for the Accounts card.
+        // N514: what the account holds, as the broker sees it, for the Accounts card.
         symbol: p.symbol,
         ...(p.current_price ? { price: p.current_price } : {}),
       });

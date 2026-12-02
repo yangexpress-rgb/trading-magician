@@ -499,7 +499,7 @@ describe('the Accounts section (N468, O4)', () => {
   });
 });
 
-describe('holdings on the account card (N505)', () => {
+describe('holdings on the account card (N514)', () => {
   it("lists the broker's positions with price, value and share, and flags one the app does not hold", async () => {
     await as((tx) =>
       recordBrokerPositions(

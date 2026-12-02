@@ -123,6 +123,14 @@ function WheelRunCard({
             {last.buys ? `; bought ${last.buys} ${last.buys === 1 ? 'contract' : 'contracts'}` : ''}
             .
           </p>
+          {last.outcome && last.outcome.length > 0 && (
+            // N512: what each of the decision's orders or outcomes ended in, from its rows.
+            <ul aria-label="How the decision ended" className="mt-1 list-disc pl-5">
+              {last.outcome.map((o, i) => (
+                <li key={`${i}-${o}`}>{o}</li>
+              ))}
+            </ul>
+          )}
           {last.why.length > 0 && (
             <ul className="mt-1 list-disc pl-5 text-ink-muted">
               {last.why.map((w) => (

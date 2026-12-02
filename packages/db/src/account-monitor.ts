@@ -266,7 +266,7 @@ export interface AccountMonitorCard {
   /** The account's own max exposure (ADR 0107), when set. */
   maxExposure: string | null;
   broker: AccountBrokerFigures;
-  /** What the account holds (N505): cash against invested, and each position. */
+  /** What the account holds (N514): cash against invested, and each position. */
   holdings: AccountHoldings;
   exposure: { multiple: string | null; level: ExposureLevel };
   staged: {

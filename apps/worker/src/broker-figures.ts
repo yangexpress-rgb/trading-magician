@@ -113,7 +113,7 @@ export async function pollAccount(
         Promise.all([
           !fresh && adapter.account ? adapter.account(accountId) : Promise.resolve(undefined),
           adapter.openOrders ? adapter.openOrders(accountId) : Promise.resolve(undefined),
-          // N505: what the account holds, asked with the figures (the valuation asks in session).
+          // N514: what the account holds, asked with the figures (the valuation asks in session).
           !fresh && adapter.account ? adapter.positions(accountId) : Promise.resolve(undefined),
         ]),
         BROKER_FIGURES.timeoutMs,

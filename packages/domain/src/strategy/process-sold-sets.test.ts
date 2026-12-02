@@ -369,7 +369,7 @@ describe('sold sets on paper, the domain (SS2, N433 to N436)', () => {
     expect(sizing.sets).toBe(1);
     expect(sizing.puts).toBe(0);
     expect(sizing.why).toEqual([
-      "Block 1 (Sell put + Buy put): sold 1 set of 2: cash available of $450.00 covers 1 at the set's reserve of $300.00 each",
+      "Block 1 (Sell put + Buy put): sized 1 set of 2: cash available of $450.00 covers 1 at the set's reserve of $300.00 each",
     ]);
     expect(sizing.cashLeft.toString()).toBe('150');
   });

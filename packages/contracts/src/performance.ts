@@ -267,7 +267,7 @@ export interface AccountAlertDto {
   openedAt: string;
 }
 
-/** One position on an account's holdings list (N505). */
+/** One position on an account's holdings list (N514). */
 export interface AccountHoldingRowDto {
   instrumentId: string | null;
   symbol: string;
@@ -285,7 +285,7 @@ export interface AccountHoldingRowDto {
   differs: boolean;
 }
 
-/** What an account holds (N505): cash against invested, then each position. */
+/** What an account holds (N514): cash against invested, then each position. */
 export interface AccountHoldingsDto {
   source: 'broker' | 'app';
   asOf: string | null;

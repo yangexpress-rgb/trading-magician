@@ -139,9 +139,9 @@ export interface BrokerPosition {
    * says (N469): explains an options difference at the close.
    */
   marketValue?: string | undefined;
-  /** The broker's symbol for it (an OCC symbol for an option), where it says (N505). */
+  /** The broker's symbol for it (an OCC symbol for an option), where it says (N514). */
   symbol?: string | undefined;
-  /** The broker's current price for it, where it says (N505). */
+  /** The broker's current price for it, where it says (N514). */
   price?: string | undefined;
 }
 

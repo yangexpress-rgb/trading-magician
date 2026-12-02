@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import type { OptionLeg } from '../strategy/schema';
 import { daysBetween } from './chain';
+import { isMonthlyExpiry } from './signals';
 import type { OptionRight } from './pricing';
 import { contractInWords, OPTIONS_DEFAULTS } from './trading';
 
@@ -190,6 +191,43 @@ export function chooseExpiry(
     return d !== 0 ? d : b.dte - a.dte; // tie: the later expiry
   });
   return expiries[0];
+}
+
+/** N509: at most this many later expiries are tried when the target one is structurally wide. */
+export const EXPIRY_STEP_MAX = 2;
+/** N509: a stepped expiry is never more than this many days past the rule's target DTE. */
+export const EXPIRY_STEP_CAP_DAYS = 21;
+
+/**
+ * N509 (ADR 0145): the later expiries a structurally wide target expiry may
+ * step to, in the order to try them, at most EXPIRY_STEP_MAX: only later than
+ * `from`, never under the rule's minimum DTE, never past target DTE +
+ * EXPIRY_STEP_CAP_DAYS; a monthly first, then the nearest to the target.
+ */
+export function steppedExpiries(
+  spec: Pick<OptionLeg, 'expiryRule' | 'right'>,
+  list: readonly ContractListEntry[],
+  decisionDate: string,
+  from: string,
+): { expiry: string; dte: number; monthly: boolean }[] {
+  const minDte = Math.max(1, spec.expiryRule.minDte);
+  const cap = spec.expiryRule.targetDte + EXPIRY_STEP_CAP_DAYS;
+  const target = spec.expiryRule.targetDte;
+  return [...new Set(usableContracts(list, spec.right, decisionDate).map((c) => c.expiry))]
+    .filter((e) => e > from)
+    .map((e) => ({
+      expiry: e,
+      dte: daysBetween(decisionDate, e),
+      monthly: isMonthlyExpiry(e),
+    }))
+    .filter((e) => e.dte >= minDte && e.dte <= cap)
+    .sort(
+      (a, b) =>
+        Number(b.monthly) - Number(a.monthly) ||
+        Math.abs(a.dte - target) - Math.abs(b.dte - target) ||
+        a.dte - b.dte,
+    )
+    .slice(0, EXPIRY_STEP_MAX);
 }
 
 /** The standard contracts of a right listed by the decision date (§§6.1.4, 6.4). */

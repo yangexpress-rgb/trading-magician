@@ -7,7 +7,7 @@ import { accountPositions } from './order-views';
 import { instruments, tradingAccounts } from './schema';
 
 /**
- * What an account holds (N505, ADR 0139 amended): cash against what is
+ * What an account holds (N514, ADR 0139 amended): cash against what is
  * invested, then each position with its quantity, price, value and share of
  * the account, for the Accounts card on Performance.
  *
@@ -216,7 +216,7 @@ export function buildHoldings(input: HoldingsInput): AccountHoldings {
   };
 }
 
-/** Keeps what the broker says the account holds (N505), with the broker figures. */
+/** Keeps what the broker says the account holds (N514), with the broker figures. */
 export async function recordBrokerPositions(
   tx: Transaction,
   accountId: string,
@@ -237,7 +237,7 @@ export async function recordBrokerPositions(
     .where(eq(tradingAccounts.id, accountId));
 }
 
-/** One account's holdings for its card (N505). */
+/** One account's holdings for its card (N514). */
 export async function accountHoldings(
   tx: Transaction,
   account: {

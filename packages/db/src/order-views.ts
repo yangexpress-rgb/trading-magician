@@ -450,7 +450,13 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
     if (view !== 'all') where.push(inArray(brokerOrders.state, VIEW_STATES[view]));
     const rows = await orderQuery(tx)
       .where(and(...where))
-      .orderBy(desc(orderIntents.createdAt), desc(orderIntents.id))
+      // Newest submitted first (N513): page 1 starts at the latest order, on the
+      // desktop table and the phone cards alike. A leg not yet sent sorts by when it was made.
+      .orderBy(
+        desc(sql`coalesce(${brokerOrders.submittedAt}, ${orderIntents.createdAt})`),
+        desc(orderIntents.createdAt),
+        desc(orderIntents.id),
+      )
       .limit(f.limit ?? 200)
       .offset(f.offset ?? 0);
     orders = await withLastPrices(tx, rows.map(toOrderRow));
@@ -674,7 +680,7 @@ export interface PositionRow {
   lastFillPrice: string;
   lastFillAt: string;
   /**
-   * N504: the latest price the valuation marked it at (the last price once the
+   * N513: the latest price the valuation marked it at (the last price once the
    * market is shut), when it has one, and when that price is from.
    */
   lastPrice: string | null;
@@ -888,7 +894,7 @@ export async function listPositions(
 }
 
 /**
- * A position's last price (N504): the valuation's mark while it is fresh;
+ * A position's last price (N513): the valuation's mark while it is fresh;
  * otherwise the broker's own price for it from its last report, when it gave
  * one (options, which the feed may not price); otherwise the stale mark.
  */
@@ -1495,7 +1501,11 @@ export async function resumeRuntimeByUser(
 export interface OrderOptionView {
   words: string;
   contract: string;
-  quote?: { bid: string; ask: string; at: string } | undefined;
+  quote?: { bid: string; ask: string; at: string; ageSec?: number | undefined } | undefined;
+  /** N478, N509, N507: a nearby strike or a later expiry stood in; a credit set's net rule. */
+  swap?: OptionOrderDetail['swap'];
+  expiryStep?: OptionOrderDetail['expiryStep'];
+  net?: OptionOrderDetail['net'];
   decided?: { words: string; at: string } | undefined;
   lifecycle?: string | undefined;
   /** Phase O2: the combo in words, its max loss and buying power, and how it closed. */
@@ -1515,6 +1525,9 @@ function optionView(detail: unknown): OrderOptionView | null {
     words: d.words,
     contract: d.contract,
     ...(d.quote ? { quote: d.quote } : {}),
+    ...(d.swap ? { swap: d.swap } : {}),
+    ...(d.expiryStep ? { expiryStep: d.expiryStep } : {}),
+    ...(d.net ? { net: d.net } : {}),
     ...(d.decided ? { decided: { words: d.decided.words, at: d.decided.at } } : {}),
     ...(d.lifecycle ? { lifecycle: d.lifecycle } : {}),
     ...(d.combo ? { combo: d.combo } : {}),

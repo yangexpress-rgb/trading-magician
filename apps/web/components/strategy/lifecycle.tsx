@@ -20,6 +20,10 @@ import {
   type ValidationIssue,
   wheelCapitalWarning,
   wheelUnderlying,
+  chainLiquidityWarning,
+  OPTIONS_DEFAULTS,
+  processBlocks,
+  type LiveChainView,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, Dialog } from '@tm/ui';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
@@ -182,6 +186,56 @@ function uniqueWarnings(warnings: readonly ValidationIssue[]) {
   return [...byCode.values()];
 }
 
+/**
+ * N511 (ADR 0145): an options process's Start quotes its target chain once and
+ * warns, never blocks, when the strikes near its pick are all wider than the
+ * spread limit. Undefined while the chain loads, or when it can't be read.
+ */
+function useStartLiquidity(
+  open: boolean,
+  definition: StrategyDefinition,
+  symbol: string | undefined,
+): string | undefined {
+  const [warning, setWarning] = useState<string | undefined>();
+  const blocks = definition.process ? processBlocks(definition) : [];
+  const leg = blocks.map((b) => b.leg).find((l) => l?.option && l.side !== 'buy') ?? blocks[0]?.leg;
+  const spec = leg?.option;
+  const key = spec ? JSON.stringify([spec.right, spec.expiryRule, spec.strikeRule]) : '';
+  useEffect(() => {
+    if (!open || !symbol || !spec) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = Date.now() + 60_000;
+    const judge = (view: LiveChainView) =>
+      chainLiquidityWarning({
+        view,
+        right: spec.right,
+        targetDte: spec.expiryRule.targetDte,
+        minDte: spec.expiryRule.minDte,
+        delta: spec.strikeRule.type === 'delta' ? spec.strikeRule.delta : undefined,
+        maxSpreadPct: Number(OPTIONS_DEFAULTS.maxSpreadPct),
+      });
+    const settle = (c: { status: string; view: LiveChainView | null }) => {
+      if (cancelled) return;
+      if (c.status === 'pending' && Date.now() < deadline) {
+        timer = setTimeout(() => {
+          apiClient.research.getOptionChain(symbol).then(settle, () => undefined);
+        }, 3000);
+        return;
+      }
+      setWarning(c.view ? judge(c.view) : undefined);
+    };
+    // A chain that can't be fetched (no options feed, many loading) leaves Start as it was.
+    apiClient.research.optionChain({ symbol }).then(settle, () => undefined);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // `key` stands for the spec, so a new object each render does not ask again.
+  }, [open, symbol, key]);
+  return warning;
+}
+
 function StartDialog({
   open,
   onClose,
@@ -277,6 +331,7 @@ function StartDialog({
           symbol: wheelUnderlyingRow.symbol,
         })
       : undefined;
+  const liquidityWarning = useStartLiquidity(open, definition, wheelUnderlyingRow?.symbol);
 
   const legs = [...definition.entry.orders, ...definition.exit.orders];
   const symbolOf = (id: string) => instruments.find((i) => i.id === id)?.symbol ?? '?';
@@ -417,6 +472,15 @@ function StartDialog({
           {wheelWarning && (
             <p className="mt-2 rounded-md border border-warn/40 bg-warn-soft p-2 text-sm">
               {wheelWarning}
+            </p>
+          )}
+          {liquidityWarning && (
+            <p
+              role="note"
+              aria-label="Options liquidity"
+              className="mt-2 rounded-md border border-warn/40 bg-warn-soft p-2 text-sm"
+            >
+              {liquidityWarning}
             </p>
           )}
         </div>

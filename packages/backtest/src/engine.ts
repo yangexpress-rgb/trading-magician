@@ -193,6 +193,11 @@ const RISK_MESSAGES: Record<RiskCheckCode, string> = {
   option_quote_missing: 'Some options orders were skipped because the contract had no price',
   option_quote_stale: 'Some options orders were skipped because the quote was old',
   option_spread_wide: 'Some options orders were skipped because the spread was wide',
+  // Paper decisions only (ADR 0145); a back test never writes these.
+  option_deferred: 'Some options decisions waited for the request budget',
+  option_no_pick: 'Some options orders were skipped because no contract could be picked',
+  option_net_floor: 'Some options sets were skipped because their net was under the floor',
+  option_sit_out: 'Some options days were sat out because quotes were too wide',
 };
 const HUNDRED = new Decimal(100);
 

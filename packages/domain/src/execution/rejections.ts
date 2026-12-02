@@ -1,5 +1,5 @@
 import { nyDate } from '../market/calendar';
-import { QUOTE_QUALITY_CODES } from '../options/quotes';
+import { QUOTE_QUALITY_CODES, UNCOUNTED_OPTION_CODES } from '../options/quotes';
 import type { OrderState } from './order-state';
 
 /**
@@ -9,6 +9,10 @@ import type { OrderState } from './order-state';
  * time, is one rejection. A day's options refusals for quote quality (spread
  * too wide, quote missing or stale) are one rejection however many of the
  * morning's retries they took. Equity orders count one by one, as before.
+ *
+ * N506, N510 (ADR 0145): a budget deferral never counts, and neither does a
+ * structural sit-out day: its marker row and every options quote refusal of
+ * that New York day are left out.
  */
 export interface RejectionRow {
   intentId: string;
@@ -20,6 +24,9 @@ export interface RejectionRow {
 }
 
 const QUOTE_REASONS = new Set(QUOTE_QUALITY_CODES.map((c) => `Risk check failed: ${c}`));
+
+const UNCOUNTED = new Set(UNCOUNTED_OPTION_CODES.map((c) => `Risk check failed: ${c}`));
+const SIT_OUT = 'Risk check failed: option_sit_out';
 
 export const isQuoteQualityReason = (reason: string | null | undefined) =>
   reason !== null && reason !== undefined && QUOTE_REASONS.has(reason);
@@ -36,7 +43,15 @@ const refused = (s: OrderState) => s === 'rejected' || s === 'failed';
  * The states of the newest `limit` decisions, newest first, from order rows
  * newest first. A decision is refused only when every one of its rows was.
  */
-export function decisionStates(rows: readonly RejectionRow[], limit: number): OrderState[] {
+export function decisionStates(all: readonly RejectionRow[], limit: number): OrderState[] {
+  const sitOutDays = new Set(
+    all.filter((r) => r.isOption && r.reason === SIT_OUT).map((r) => nyDate(r.eligibleAt)),
+  );
+  const rows = all.filter(
+    (r) =>
+      !(r.isOption && r.reason !== null && UNCOUNTED.has(r.reason)) &&
+      !(r.isOption && isQuoteQualityReason(r.reason) && sitOutDays.has(nyDate(r.eligibleAt))),
+  );
   // A decision any of whose orders was refused on the quote is one of that
   // day's quote decisions, all of which count once.
   const alias = new Map<string, string>();

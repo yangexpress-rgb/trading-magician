@@ -14,34 +14,65 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that pull request's earlier run, which
+# can't pass the gate for the new head anyway (throughput note v0.1 C2). Pushes
+# to main, the daily run and manual runs each get a group of their own, so they
+# are never cancelled and never wait for one another.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-{0}-{1}', github.event_name, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     # Which path-filtered jobs this change needs (docs/ci.md). check,
-    # integration, secrets and gate always run.
+    # integration, secrets and gate always run, except on a push to main whose
+    # tree already passed the gate (tested=true, note v0.1 C3).
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
     outputs:
+      tested: ${{ steps.tested.outputs.tested }}
       e2e: ${{ steps.filter.outputs.e2e }}
       scan: ${{ steps.filter.outputs.scan }}
       ml: ${{ steps.filter.outputs.ml }}
       audit: ${{ steps.filter.outputs.audit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      - id: tested
+        # A push to main that merges a pull request: if the merge commit's tree
+        # is exactly a tree whose gate passed (the pull request's own run
+        # records it on the head it tested, as the ci/tested-tree status), the
+        # push run doesn't test that tree again. Direct pushes, squash merges,
+        # merges after main moved on, and any lookup that fails run everything.
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          tested=false
+          if head="$(git rev-parse -q --verify 'HEAD^2')"; then
+            hits="$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/statuses?per_page=100" \
+              --jq "[.[] | select(.context == \"ci/tested-tree\" and .state == \"success\" and .description == \"$tree\")] | length" || echo 0)"
+            if [ "${hits:-0}" -gt 0 ]; then tested=true; fi
+          fi
+          echo "Tree $tree already passed the gate on a pull request: $tested"
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          TESTED: ${{ steps.tested.outputs.tested }}
         run: |
           # A pull request is checked out as its merge commit: parent 1 is the
           # base branch, so this diff is exactly what merging would change.
           # A push compares with the commit main was on before. Anything
           # else, or a before commit that cannot be fetched, runs everything.
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$TESTED" = true ]; then
+            : > changed.txt
+          elif [ "$EVENT" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > changed.txt
           elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
             && git fetch --no-tags --depth=1 origin "$BEFORE"; then
@@ -53,11 +84,13 @@ jobs:
           .github/scripts/ci-changes.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
 
   check:
+    needs: changes
+    if: needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -69,6 +102,8 @@ jobs:
       - run: pnpm build
 
   integration:
+    needs: changes
+    if: needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -87,9 +122,9 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://tm_owner:ci_only_password@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -123,13 +158,13 @@ jobs:
       RESEARCH_DATABASE_URL: postgres://tm_owner:ci_only_password@localhost:5432/trading_magician_research
       ML_TEST_RESEARCH_URL: postgres://tm_owner:ci_only_password@localhost:5432/trading_magician_research
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -150,9 +185,9 @@ jobs:
     if: needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -163,9 +198,11 @@ jobs:
     # Secrets in the repository and its history (§16.1, ADR 0026), on every
     # change. A finding is ignored only by its exact fingerprint in
     # .gitleaksignore, under the rule in docs/ci.md.
+    needs: changes
+    if: needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Secrets in the repository and its history
@@ -181,7 +218,7 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The GitHub Actions layer cache (brief v0.1 §2.5). buildx's gha cache
       # reads the runner's cache credentials, which only actions can see;
       # actions/github-script hands them to the steps below.
@@ -238,8 +275,9 @@ jobs:
           test "$(jq '[.Results[]?.Misconfigurations[]?] | length' trivy-config.json)" -eq 0
 
   e2e:
-    # Sharded across 3 runners by test file (brief v0.1 §2.2): every test still
-    # runs, once, on exactly one shard.
+    # Sharded across 3 runners by test file (brief v0.1 §2.2), balanced by
+    # measured file time (note v0.1 C4): every test still runs, once, on
+    # exactly one shard.
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
@@ -275,9 +313,9 @@ jobs:
       RESEARCH_DATABASE_WORKER_URL: postgres://tm_worker_login:ci_only_worker_password@localhost:5432/trading_magician_research
       BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -304,9 +342,14 @@ jobs:
         run: >-
           pnpm --filter @tm/web exec playwright install --with-deps chromium ||
           pnpm --filter @tm/web exec playwright install chromium
-      - run: pnpm --filter @tm/web test:e2e --shard=${{ matrix.shard }}/3 --reporter=list,blob
+      # Spec files are split by measured time, not count (note v0.1 C4):
+      # .github/scripts/e2e-shard.mjs gives every file to exactly one shard.
+      - run: node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} 3 "$RUNNER_TEMP/e2e-files.txt"
+      - run: pnpm --filter @tm/web test:e2e --test-list "$RUNNER_TEMP/e2e-files.txt" --reporter=list,blob
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/report-${{ matrix.shard }}.zip
       - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: blob-report-${{ matrix.shard }}
           path: apps/web/blob-report
@@ -319,9 +362,9 @@ jobs:
     if: ${{ !cancelled() && needs.e2e.result == 'failure' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -332,7 +375,7 @@ jobs:
           path: apps/web/all-blob-reports
           merge-multiple: true
       - run: pnpm --filter @tm/web exec playwright merge-reports --reporter html ./all-blob-reports
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: playwright-report
           path: apps/web/playwright-report
@@ -344,6 +387,9 @@ jobs:
     if: always()
     needs: [changes, check, integration, ml-trainer, audit, secrets, scan, e2e]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
@@ -353,11 +399,33 @@ jobs:
             .changes.outputs as $run
             | {"ml-trainer": $run.ml, audit: $run.audit, scan: $run.scan, e2e: $run.e2e} as $filtered
             | to_entries[]
-            | select(.value.result != "success"
-                and (.value.result != "skipped" or $filtered[.key] != "false"))
+            | select(.value.result != "success")
+            | select(.value.result != "skipped"
+                or ($filtered[.key] != "false" and ($run.tested != "true" or .key == "changes")))
             | "\(.key) \(.value.result)"')"
           if [ -n "$bad" ]; then
             echo "$bad" | sed 's/^/::error title=CI gate::/'
             exit 1
           fi
-          echo "Every job that ran passed; the rest were skipped by their path filters."
+          if [ "$(echo "$NEEDS" | jq -r .changes.outputs.tested)" = true ]; then
+            echo "This tree already passed the gate on its pull request; nothing to test again."
+          else
+            echo "Every job that ran passed; the rest were skipped by their path filters."
+          fi
+      - name: Record the tree that passed
+        # Lets the push run on main skip a merge whose tree is exactly this one
+        # (note v0.1 C3). A pull request's run tests its merge with main, so the
+        # tree recorded is the merge's, on the pull request's head commit; a
+        # manual run on a branch records its own commit. Best effort: a token
+        # that can't write statuses (Dependabot) only means main tests it again.
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=success -f context=ci/tested-tree -f description="$tree" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          echo "Recorded tree $tree on $HEAD_SHA"
