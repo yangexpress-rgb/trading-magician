@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { PerformanceView } from '@/components/performance/performance-view';
 import { filtersFromSearch } from '@/lib/performance-text';
 import { appDb } from '@/lib/server/db';
+import { filterAccounts } from '@/lib/server/filter-accounts';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 
@@ -24,14 +25,7 @@ export default async function PerformancePage({
   const filters = filtersFromSearch(one);
 
   const { accounts, strategies, versions } = await withTenant(appDb(), tenant, async (tx) => ({
-    accounts: await tx
-      .select({
-        id: schema.tradingAccounts.id,
-        name: schema.tradingAccounts.nickname,
-        mode: schema.tradingAccounts.mode,
-      })
-      .from(schema.tradingAccounts)
-      .orderBy(asc(schema.tradingAccounts.nickname)),
+    accounts: (await filterAccounts(tx)).map(({ nickname, ...a }) => ({ ...a, name: nickname })),
     strategies: await tx
       .select({
         id: schema.strategies.id,

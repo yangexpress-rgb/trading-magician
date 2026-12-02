@@ -1,8 +1,9 @@
-import { asc, schema, withTenant } from '@tm/db';
+import { withTenant } from '@tm/db';
 import type { Metadata } from 'next';
 import { AccountsView } from '@/components/performance/accounts-view';
 import { filtersFromSearch } from '@/lib/performance-text';
 import { appDb } from '@/lib/server/db';
+import { filterAccounts } from '@/lib/server/filter-accounts';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 
@@ -23,15 +24,8 @@ export default async function PerformanceAccountsPage({
   // Only the account and mode apply here; bad values are dropped, as on Results.
   const { accountId, mode } = filtersFromSearch(one);
 
-  const accounts = await withTenant(appDb(), tenant, (tx) =>
-    tx
-      .select({
-        id: schema.tradingAccounts.id,
-        name: schema.tradingAccounts.nickname,
-        mode: schema.tradingAccounts.mode,
-      })
-      .from(schema.tradingAccounts)
-      .orderBy(asc(schema.tradingAccounts.nickname)),
+  const accounts = await withTenant(appDb(), tenant, async (tx) =>
+    (await filterAccounts(tx)).map(({ nickname, ...a }) => ({ ...a, name: nickname })),
   );
 
   return (

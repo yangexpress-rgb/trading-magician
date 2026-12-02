@@ -17,7 +17,7 @@ export function PerformanceHeader({
   onAccountChange,
 }: {
   tab: PerformanceTab;
-  accounts: readonly { id: string; name: string; mode: 'paper' | 'live' }[];
+  accounts: readonly { id: string; name: string; mode: 'paper' | 'live'; on: boolean }[];
   mode: 'paper' | 'live';
   accountId: string | undefined;
   onAccountChange: (accountId: string | undefined) => void;
