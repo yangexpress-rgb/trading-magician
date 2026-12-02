@@ -250,7 +250,7 @@ export interface WheelDecisionView {
   /** A process's options contracts bought (N421); absent when none. */
   buys?: number | undefined;
   why: string[];
-  /** N511: what each order or outcome of the decision ended in. */
+  /** N512: what each order or outcome of the decision ended in. */
   outcome?: string[] | undefined;
 }
 

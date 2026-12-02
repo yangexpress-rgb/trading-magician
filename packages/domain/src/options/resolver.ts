@@ -193,13 +193,13 @@ export function chooseExpiry(
   return expiries[0];
 }
 
-/** N508: at most this many later expiries are tried when the target one is structurally wide. */
+/** N509: at most this many later expiries are tried when the target one is structurally wide. */
 export const EXPIRY_STEP_MAX = 2;
-/** N508: a stepped expiry is never more than this many days past the rule's target DTE. */
+/** N509: a stepped expiry is never more than this many days past the rule's target DTE. */
 export const EXPIRY_STEP_CAP_DAYS = 21;
 
 /**
- * N508 (ADR 0144): the later expiries a structurally wide target expiry may
+ * N509 (ADR 0145): the later expiries a structurally wide target expiry may
  * step to, in the order to try them, at most EXPIRY_STEP_MAX: only later than
  * `from`, never under the rule's minimum DTE, never past target DTE +
  * EXPIRY_STEP_CAP_DAYS; a monthly first, then the nearest to the target.

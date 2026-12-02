@@ -327,7 +327,7 @@ export function accountOptionsExposure(
 }
 
 // ---------------------------------------------------------------------------
-// N506 (ADR 0144): a credit set judged on its net, not its wing's spread
+// N507 (ADR 0145): a credit set judged on its net, not its wing's spread
 // ---------------------------------------------------------------------------
 
 /** The least net credit a credit set is worked at, per share. */

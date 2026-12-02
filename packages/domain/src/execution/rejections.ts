@@ -10,7 +10,7 @@ import type { OrderState } from './order-state';
  * too wide, quote missing or stale) are one rejection however many of the
  * morning's retries they took. Equity orders count one by one, as before.
  *
- * N505, N509 (ADR 0144): a budget deferral never counts, and neither does a
+ * N506, N510 (ADR 0145): a budget deferral never counts, and neither does a
  * structural sit-out day: its marker row and every options quote refusal of
  * that New York day are left out.
  */

@@ -121,7 +121,7 @@ export function chooseLiquidStrike(input: {
 }
 
 /**
- * N509 (ADR 0144): whether the pick and every strike of its band had a fresh,
+ * N510 (ADR 0145): whether the pick and every strike of its band had a fresh,
  * two-sided quote that failed on its spread alone. That is a structural read:
  * the market there is wide, not missing, and a later bar can't be expected to
  * mend it. A band with any quote missing or stale is a transient read.

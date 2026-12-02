@@ -29,7 +29,7 @@ export const RISK_CHECK_CODES = [
   'option_quote_missing',
   'option_quote_stale',
   'option_spread_wide',
-  // Liquidity-aware options decisions (N505 to N511, ADR 0144): outcomes, not order checks.
+  // Liquidity-aware options decisions (N506 to N512, ADR 0145): outcomes, not order checks.
   'option_deferred',
   'option_no_pick',
   'option_net_floor',

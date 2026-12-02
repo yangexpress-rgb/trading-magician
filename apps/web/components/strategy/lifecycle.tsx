@@ -187,7 +187,7 @@ function uniqueWarnings(warnings: readonly ValidationIssue[]) {
 }
 
 /**
- * N510 (ADR 0144): an options process's Start quotes its target chain once and
+ * N511 (ADR 0145): an options process's Start quotes its target chain once and
  * warns, never blocks, when the strikes near its pick are all wider than the
  * spread limit. Undefined while the chain loads, or when it can't be read.
  */

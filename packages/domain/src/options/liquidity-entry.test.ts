@@ -16,12 +16,12 @@ import { decisionStates, type RejectionRow } from '../execution/rejections';
 import { budgetRetryAt, BUDGET_RETRY_SEC } from '../strategy/wheel';
 
 /**
- * The liquidity-aware entry path (design note v0.2, ADR 0144; N505 to N511):
+ * The liquidity-aware entry path (design note v0.2, ADR 0145; N506 to N512):
  * the pure rules behind §4's acceptance checks. The worker suite plays the
  * same checks through passes against the fake broker.
  */
 
-describe('P1 net floor (N506, check 2)', () => {
+describe('P1 net floor (N507, check 2)', () => {
   // S00085's EEM put credit spread: sell the 59 put, buy the 57 put.
   const spread = [
     { right: 'put' as const, strike: '59', sign: -1 as const },
@@ -81,7 +81,7 @@ const contract = (expiry: string, strike: string, right: 'put' | 'call' = 'put')
     standard: true,
   }) satisfies ContractListEntry;
 
-describe('P2 expiry step (N508, check 4)', () => {
+describe('P2 expiry step (N509, check 4)', () => {
   const spec = { right: 'put' as const, expiryRule: { targetDte: 30, minDte: 21 } };
   const today = '2026-12-02';
   const list = [
@@ -106,7 +106,7 @@ describe('P2 expiry step (N508, check 4)', () => {
   });
 });
 
-describe('P3 structural read (N509, check 5)', () => {
+describe('P3 structural read (N510, check 5)', () => {
   const now = new Date('2026-12-02T15:30:05Z');
   const at = '2026-12-02T15:30:00Z';
   const picked = contract('2027-01-02', '90');
@@ -162,7 +162,7 @@ describe('P3 structural read (N509, check 5)', () => {
   });
 });
 
-describe('P0 budget deferral (N505, check 1)', () => {
+describe('P0 budget deferral (N506, check 1)', () => {
   it('goes again a minute later while the session lasts', () => {
     const t = Date.parse('2026-12-02T15:00:30Z');
     expect(budgetRetryAt(t)).toBe(t + BUDGET_RETRY_SEC * 1000);
@@ -170,7 +170,7 @@ describe('P0 budget deferral (N505, check 1)', () => {
   });
 });
 
-describe('P4 Start warning (N510, check 6)', () => {
+describe('P4 Start warning (N511, check 6)', () => {
   const strikes = (spreads: number[], price: number): LiveChainStrike[] =>
     spreads.map((s, i) => ({
       strike: price - 4 + i,

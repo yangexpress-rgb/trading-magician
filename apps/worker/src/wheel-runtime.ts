@@ -681,7 +681,7 @@ async function soldSetPass(
   let acted = false;
   /**
    * Short legs first: no long leg is sold while one of the set's shorts is open.
-   * N507 (ADR 0144): after a failed one-order close (`keepWings`), the close path
+   * N508 (ADR 0145): after a failed one-order close (`keepWings`), the close path
    * buys back only the short legs. A long wing left alone is sold only once a
    * market exists for it (its quote passes the §8.2 gate), or on its expiry day
    * while it has a bid, so it is never exercised; otherwise it is left to expire.
@@ -701,7 +701,7 @@ async function soldSetPass(
       if (placed) acted = true;
     }
   };
-  /** N507: whether a wing left alone may be sold now, and so isn't sold at any price. */
+  /** N508: whether a wing left alone may be sold now, and so isn't sold at any price. */
   const wingMarket = async (rec: WheelSaleRecord): Promise<boolean> => {
     const ref = work.instruments.get(rec.instrumentId);
     if (!ref?.option) return false;
@@ -754,7 +754,7 @@ async function soldSetPass(
     }
     if (legs.some((l) => !l.rec) || held.some((l) => l.rec && busy(l.rec.instrumentId))) continue;
     if (open.closing) {
-      // The one-order close is working, or it failed: its short legs go one by one (N507).
+      // The one-order close is working, or it failed: its short legs go one by one (N508).
       if (combos[open.closing.key] || held.length === 0) continue;
       await closeLegs(held, open.closing.reason, true);
       continue;
@@ -1131,12 +1131,12 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     }
   }
 
-  // N505 to N509 (ADR 0144): what the decision met that left no order of its
+  // N506 to N510 (ADR 0145): what the decision met that left no order of its
   // own is written as a refused row once its orders are placed, so no
   // decision ends without a record. A failure on a pass where the app's own
   // options budget refused a request is a deferral, never a no-pick.
   const prev = wstate.retry?.day === day ? wstate.retry : undefined;
-  // N508: the earlier read was wide across the whole band: a later expiry may stand in.
+  // N509: the earlier read was wide across the whole band: a later expiry may stand in.
   const stepExpiry =
     prev?.wide !== undefined && t - Date.parse(prev.wide) >= STRUCTURAL_READ_GAP_MIN * 60_000;
   const outcomes: { leg: NonNullable<BlockWithLeg['leg']>; deferred: boolean; message: string }[] =
@@ -1146,7 +1146,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     const deferred = octx.quotes.budget?.any ?? false;
     outcomes.push({ leg, deferred, message: deferred ? BUDGET_DEFERRED : message });
   };
-  /** The block whose pick was wide across its whole band this pass (N509). */
+  /** The block whose pick was wide across its whole band this pass (N510). */
   let wideLeg: { leg: NonNullable<BlockWithLeg['leg']>; words: string } | undefined;
 
   for (const b of blocks) {
@@ -1194,7 +1194,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
             pick.contract.expiry,
             undefined,
             used,
-            // N506: a sold set's wing is judged on the set's net, never swapped for its own spread.
+            // N507: a sold set's wing is judged on the set's net, never swapped for its own spread.
             { keepPick: sold && legSign(other) > 0 },
           );
           if (p2.ok) used.add(p2.contract.symbol);
@@ -1451,7 +1451,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       underlyingSymbol: underlying.symbol,
     });
   }
-  // N480, N505, N509 (ADR 0144): what the decision ended in is read from the
+  // N480, N506, N510 (ADR 0145): what the decision ended in is read from the
   // rows it wrote, never from the plan.
   const rows =
     saleNo > (wstate.sales ?? 0) ? await decisionRowsSince(tx, work.id, new Date(t)) : [];
@@ -1466,7 +1466,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   let sitOut = false;
   const budgetAt = deferred > 0 && deferrals < BUDGET_RETRY_MAX ? budgetRetryAt(t) : undefined;
   if (budgetAt !== undefined) {
-    // N505: the budget had no room: the decision goes again a minute later.
+    // N506: the budget had no room: the decision goes again a minute later.
     retry = {
       day,
       at: new Date(budgetAt).toISOString(),
@@ -1477,7 +1477,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       `Trying again at ${nyClock(budgetAt)} ET: the app's options request budget had no room for ${deferred === 1 ? 'one request' : `${deferred} requests`} this minute (${deferrals + 1} of ${BUDGET_RETRY_MAX} a day)`,
     );
   } else if (refused > 0) {
-    // N509: wide across the whole band now and on a read 25+ minutes ago is structural.
+    // N510: wide across the whole band now and on a read 25+ minutes ago is structural.
     const wideAt = wideLeg ? (prev?.wide ?? now.toISOString()) : undefined;
     if (wideLeg && prev?.wide && t - Date.parse(prev.wide) >= STRUCTURAL_READ_GAP_MIN * 60_000)
       sitOut = true;
@@ -1522,7 +1522,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         dedupeKey: `option_sit_outs:${work.id}:${day}`,
       });
   }
-  // N511: the Sales line counts the contracts actually sent, and each row says how it ended.
+  // N512: the Sales line counts the contracts actually sent, and each row says how it ended.
   const sent = rows.filter((r) => r.state !== 'rejected');
   const count = (pred: (r: (typeof rows)[number]) => boolean) =>
     sent.filter(pred).reduce((n, r) => n + Number(r.quantity), 0);

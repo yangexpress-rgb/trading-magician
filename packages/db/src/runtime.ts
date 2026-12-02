@@ -217,13 +217,13 @@ export interface WheelRunState {
     | {
         day: string;
         at: string;
-        /** N509: when this day's first read wide across the whole strike band was (ISO). */
+        /** N510: when this day's first read wide across the whole strike band was (ISO). */
         wide?: string | undefined;
-        /** N505: how many times this day's decision was deferred for the options budget. */
+        /** N506: how many times this day's decision was deferred for the options budget. */
         deferrals?: number | undefined;
       }
     | undefined;
-  /** N509: the New York days this run sat out as too wide to trade (structural). */
+  /** N510: the New York days this run sat out as too wide to trade (structural). */
   sitOuts?: string[] | undefined;
   sales?: number | undefined;
   last?:
@@ -236,7 +236,7 @@ export interface WheelRunState {
         /** Contracts a process's Buy blocks bought (N421). */
         buys?: number | undefined;
         why: string[];
-        /** N511: what each order or outcome of the decision ended in, from its rows. */
+        /** N512: what each order or outcome of the decision ended in, from its rows. */
         outcome?: string[] | undefined;
       }
     | undefined;
@@ -316,13 +316,13 @@ export interface OptionComboRecord {
     symbol: string;
     sign: 1 | -1;
     ratio: number;
-    /** N506: a protective wing, re-priced on any spread like a close. */
+    /** N507: a protective wing, re-priced on any spread like a close. */
     wing?: true | undefined;
   }[];
   sets: string;
   /** Net per share of one set: positive a debit, negative a credit. */
   netLimit: string;
-  /** N506: a credit set's floor, credit per share: its one re-price never goes under it. */
+  /** N507: a credit set's floor, credit per share: its one re-price never goes under it. */
   floor?: string | undefined;
   timeInForce: 'day' | 'gtc';
   sentAt?: number | undefined;
@@ -1372,7 +1372,7 @@ export async function quoteRefusalsSince(
 }
 
 /**
- * N505 to N511 (ADR 0144): what one options decision ended in, from the rows it
+ * N506 to N512 (ADR 0145): what one options decision ended in, from the rows it
  * wrote at `at` (its pass's time): each order's state and reason, its words and
  * whether it was one leg of a combo. The decision's outcome lines and its retry
  * are read from these, never from the plan.

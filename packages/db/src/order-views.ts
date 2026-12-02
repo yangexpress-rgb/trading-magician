@@ -1458,7 +1458,7 @@ export interface OrderOptionView {
   words: string;
   contract: string;
   quote?: { bid: string; ask: string; at: string; ageSec?: number | undefined } | undefined;
-  /** N478, N508, N506: a nearby strike or a later expiry stood in; a credit set's net rule. */
+  /** N478, N509, N507: a nearby strike or a later expiry stood in; a credit set's net rule. */
   swap?: OptionOrderDetail['swap'];
   expiryStep?: OptionOrderDetail['expiryStep'];
   net?: OptionOrderDetail['net'];

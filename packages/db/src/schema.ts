@@ -544,6 +544,11 @@ export const priceCharts = pgTable(
       .references(() => instruments.id),
     interval: text('interval').notNull(),
     range: text('range').notNull(),
+    /**
+     * Price adjustment asked of the feed: split-only for Price charts, split
+     * and dividend for the Sentiment mood chart's % lines (N505).
+     */
+    adjustment: text('adjustment').notNull().default('split_only'),
     /** Inclusive New York dates the bars cover. */
     fromDate: date('from_date').notNull(),
     toDate: date('to_date').notNull(),
@@ -2270,7 +2275,7 @@ export const NOTIFICATION_KINDS = [
   'process_moved',
   // An account-level alert (N469, ADR 0139): short of buying power, a refusal for it, books over the account, drift.
   'account_alert',
-  // N509 (ADR 0144): an options process sat out its third day or more as too wide to trade.
+  // N510 (ADR 0145): an options process sat out its third day or more as too wide to trade.
   'option_sit_outs',
 ] as const;
 

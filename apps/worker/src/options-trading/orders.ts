@@ -65,7 +65,7 @@ import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
 import { isBudgetRefusal, type OptionQuoteSource } from './quotes';
 
-/** N505: why a budget-deferred decision has no order yet, in words. */
+/** N506: why a budget-deferred decision has no order yet, in words. */
 export const BUDGET_DEFERRED =
   "The app's options request budget had no room this minute, so the decision goes again on the next pass";
 
@@ -140,7 +140,7 @@ export function optionsState(work: RuntimeWork) {
 // §6.3 The contract list
 // ---------------------------------------------------------------------------
 
-/** N505: the narrowest strike band a contract list is read with, in % of the price. */
+/** N506: the narrowest strike band a contract list is read with, in % of the price. */
 const LIST_MIN_BAND_PCT = 50;
 
 /** The expiry window and strike band an Entry leg needs read (§6.3). */
@@ -152,7 +152,7 @@ export function listWindow(
   const target = spec.expiryRule.targetDte;
   const days = Math.min(730, Math.max(target * 2, target + 30));
   // A delta rule may land well out of the money: read a wider band (Phase O2).
-  // N505: every rule reads at least the delta rule's band, so a set's legs and a
+  // N506: every rule reads at least the delta rule's band, so a set's legs and a
   // process's blocks on one underlying share one fetch instead of widening it leg by leg.
   const rule = spec.strikeRule;
   const pct = Decimal.max(
@@ -217,7 +217,7 @@ export async function contractListFor(
       if (!(e instanceof Error) || e.name !== 'AlpacaOptionsBudgetError') throw e;
     }
     ctx.logger.warn({ underlying: underlying.symbol, err: e }, 'options contract list not read');
-    // N505: a list the app's own budget refused defers the decision; it doesn't end it.
+    // N506: a list the app's own budget refused defers the decision; it doesn't end it.
     if (isBudgetRefusal(e) && !(cached && cached.fetchedOn === today && covers(cached, window)))
       ctx.quotes?.budget?.note(`list:${underlying.symbol}`);
     // A list from today, even if narrower, is still today's; an older one is not used (§6.1.5).
@@ -402,7 +402,7 @@ export async function placeOptionLeg(
   // N479: the quote is stored whether the order goes or is refused on it.
   if (quote) detail.quote = quoteRecord(quote, now);
   if (problem || !quote || !limit || limit.lte(0)) {
-    // N505: a quote the app's own budget refused is a deferral, not a missing quote.
+    // N506: a quote the app's own budget refused is a deferral, not a missing quote.
     const deferred =
       problem?.code !== 'option_spread_wide' && ctx.quotes.budget?.quoteRefused(symbol);
     const r = deferred
@@ -534,7 +534,7 @@ export async function placeOptionLeg(
 }
 
 /**
- * N505 to N509 (ADR 0144): a decision outcome with no order of its own (a
+ * N506 to N510 (ADR 0145): a decision outcome with no order of its own (a
  * budget deferral, a no-pick, a sit-out day) is written as a refused row on
  * the underlying, in the same list as order refusals, so no decision ends
  * without a record. Its words say what happened.
@@ -618,13 +618,13 @@ export async function resolveSpec(
   /** Contracts other legs of the same order already use (N478): never a stand-in. */
   exclude?: ReadonlySet<string>,
   /**
-   * N508: the decision's earlier read was already wide across the whole band, so a
+   * N509: the decision's earlier read was already wide across the whole band, so a
    * band-wide target expiry may step to a later one (never with `expiry` forced).
    */
   opts?: {
     stepExpiry?: boolean | undefined;
     /**
-     * N506: a sold set's protective wing keeps the rule's strike: its own spread
+     * N507: a sold set's protective wing keeps the rule's strike: its own spread
      * no longer judges it (the set's net does), so no nearby strike stands in.
      */
     keepPick?: boolean | undefined;
@@ -668,7 +668,7 @@ export async function resolveSpec(
   let liquid = band?.chosen;
   let bandWide = band?.bandWide ?? false;
   let expiryStep: { fromExpiry: string; toExpiry: string; why: string } | undefined;
-  // N508: a target expiry wide across its band on the second read steps to a later one.
+  // N509: a target expiry wide across its band on the second read steps to a later one.
   if (open && bandWide && opts?.stepExpiry && expiry === undefined) {
     const from = r.contract.expiry;
     for (const step of steppedExpiries(spec, contracts, today, from)) {
@@ -781,7 +781,7 @@ async function liquidStandIn(
           ctx,
           candidates.map((c) => c.symbol),
         );
-  // N509: the pick and every strike beside it two-sided but wide is a structural read.
+  // N510: the pick and every strike beside it two-sided but wide is a structural read.
   const bandWide = bandAllWide({ picked, candidates, quotes, own, now: ctx.now, maxSpreadPct });
   if (candidates.length === 0) return { bandWide, passed: false };
   const failure =
@@ -849,7 +849,7 @@ async function deltasFor(
     );
   } catch (e) {
     if (!unavailable(e)) throw e;
-    // N505: with neither delta source, a budget refusal defers the decision.
+    // N506: with neither delta source, a budget refusal defers the decision.
     if (isBudgetRefusal(e) && out.size === 0) ctx.quotes.budget?.note(`greeks:${spec.right}`);
     return out;
   }

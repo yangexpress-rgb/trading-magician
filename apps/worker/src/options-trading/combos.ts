@@ -236,7 +236,7 @@ async function placeComboEntry(
     });
   }
 
-  // §8.2: each leg's quote passes the gate before anything is sent. N506: a
+  // §8.2: each leg's quote passes the gate before anything is sent. N507: a
   // protective wing needs only a fresh two-sided quote; the set is judged on its net.
   const ruleLegs = priced.map((p) => ({ right: p.right, strike: p.strike, sign: p.sign }));
   const wings = wingLegs(ruleLegs);
@@ -288,7 +288,7 @@ async function placeComboEntry(
     maxLoss: atRisk.toFixed(2),
     buyingPower: buyingPower.toFixed(2),
     path: 'combo' as const,
-    // N511: every leg's quote at pricing time, so a refusal shows its evidence on each row.
+    // N512: every leg's quote at pricing time, so a refusal shows its evidence on each row.
     quotes: priced.map((p, i) => ({
       words: words[i] ?? p.detail.words,
       ...(p.quote ? quoteRecord(p.quote, ctx.now) : { bid: '', ask: '', at: '' }),
@@ -713,7 +713,7 @@ async function priceLegs(
   ctx: OptionPassContext,
   legs: PricedLeg[],
   opening: boolean,
-  /** Any spread goes: every leg (a close), or the legs marked true (N506: a set's wings). */
+  /** Any spread goes: every leg (a close), or the legs marked true (N507: a set's wings). */
   anySpread: boolean | readonly boolean[] = false,
 ): Promise<{ code: string; message: string } | undefined> {
   const settings = optionsSettings();
@@ -731,7 +731,7 @@ async function priceLegs(
     const limit = quote ? midLimit(quote) : undefined;
     p.quote = quote;
     if (problem) {
-      // N505: a quote the app's own budget refused defers the decision.
+      // N506: a quote the app's own budget refused defers the decision.
       const deferred =
         problem.code !== 'option_spread_wide' && ctx.quotes.budget?.quoteRefused(p.symbol);
       first ??= deferred
@@ -865,7 +865,7 @@ async function repriceCombo(
       now: ctx.now,
       marketOpen: true,
       // A close is re-priced on any spread; an opening only within the gate (§8.2),
-      // but a set's wing on any spread (N506): the floor guards the net instead.
+      // but a set's wing on any spread (N507): the floor guards the net instead.
       maxSpreadPct: rec.phase === 'exit' || l.wing ? 100_000 : optionsSettings().maxSpreadPct,
       contract: l.symbol,
     });
@@ -876,7 +876,7 @@ async function repriceCombo(
   let net = quotes
     .reduce((s, q) => s.plus(q.limit.times(q.leg.sign * q.leg.ratio)), ZERO)
     .toDecimalPlaces(2);
-  // N506: the re-price stops at the floor; a credit set never goes under it.
+  // N507: the re-price stops at the floor; a credit set never goes under it.
   if (rec.floor !== undefined && net.negated().lt(rec.floor))
     net = new Decimal(rec.floor).negated();
   try {
