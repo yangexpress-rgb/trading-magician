@@ -546,7 +546,7 @@ export const priceCharts = pgTable(
     range: text('range').notNull(),
     /**
      * Price adjustment asked of the feed: split-only for Price charts, split
-     * and dividend for the Sentiment mood chart's % lines (N505).
+     * and dividend for the Sentiment mood chart's % lines (N514).
      */
     adjustment: text('adjustment').notNull().default('split_only'),
     /** Inclusive New York dates the bars cover. */
@@ -1015,6 +1015,13 @@ export const tradingAccounts = pgTable(
      * about how much they hold, and a few of them, as of `brokerOrdersAt`.
      */
     brokerUntrackedOrders: jsonb('broker_untracked_orders'),
+    /**
+     * What the broker says the account holds (N514): one entry per position
+     * with its quantity, price and value as the broker reported them, as of
+     * `brokerPositionsAt`. Written with the broker figures.
+     */
+    brokerPositions: jsonb('broker_positions'),
+    brokerPositionsAt: timestamp('broker_positions_at', { withTimezone: true }),
     brokerOrdersAt: timestamp('broker_orders_at', { withTimezone: true }),
     /** The broker-figures poll's own queue (N467): when it last asked, and its lease. */
     brokerPolledAt: timestamp('broker_polled_at', { withTimezone: true }),

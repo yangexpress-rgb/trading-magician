@@ -4,6 +4,7 @@ import {
   evaluateAccountAlerts,
   loadAccountRouting,
   recordBrokerFigures,
+  recordBrokerPositions,
   recordBrokerOrders,
   releaseBrokerPoll,
   withTenant,
@@ -108,15 +109,18 @@ export async function pollAccount(
         regularSessionOpenAt(now.getTime()) &&
         last !== null &&
         now.getTime() - last.getTime() < BROKER_FIGURES.inSessionSeconds * 1000;
-      const [balance, open] = await withTimeout(
+      const [balance, open, positions] = await withTimeout(
         Promise.all([
           !fresh && adapter.account ? adapter.account(accountId) : Promise.resolve(undefined),
           adapter.openOrders ? adapter.openOrders(accountId) : Promise.resolve(undefined),
+          // N514: what the account holds, asked with the figures (the valuation asks in session).
+          !fresh && adapter.account ? adapter.positions(accountId) : Promise.resolve(undefined),
         ]),
         BROKER_FIGURES.timeoutMs,
         'The broker',
       );
       if (balance) await recordBrokerFigures(tx, accountId, balance, now);
+      if (balance && positions) await recordBrokerPositions(tx, accountId, positions, now);
       if (open) await recordBrokerOrders(tx, accountId, open, now);
     } catch (error) {
       // Without the broker the figures keep their age, which the card shows.

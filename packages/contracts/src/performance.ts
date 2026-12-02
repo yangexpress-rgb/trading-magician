@@ -267,6 +267,40 @@ export interface AccountAlertDto {
   openedAt: string;
 }
 
+/** One position on an account's holdings list (N514). */
+export interface AccountHoldingRowDto {
+  instrumentId: string | null;
+  symbol: string;
+  words: string;
+  assetClass: 'equity' | 'option';
+  /** Signed: negative is short. The broker's when it has reported, else the app's. */
+  quantity: string;
+  brokerQuantity: string | null;
+  appQuantity: string;
+  averageCost: string | null;
+  price: string | null;
+  priceAt: string | null;
+  value: string | null;
+  pctOfEquity: string | null;
+  differs: boolean;
+}
+
+/** What an account holds (N514): cash against invested, then each position. */
+export interface AccountHoldingsDto {
+  source: 'broker' | 'app';
+  asOf: string | null;
+  equity: string | null;
+  cash: string | null;
+  long: string;
+  short: string;
+  cashPct: string | null;
+  longPct: string | null;
+  shortPct: string | null;
+  rows: AccountHoldingRowDto[];
+  differences: number;
+  unpriced: number;
+}
+
 export interface AccountMonitorCardDto {
   accountId: string;
   nickname: string;
@@ -275,6 +309,7 @@ export interface AccountMonitorCardDto {
   halt: { kind: 'kill_switch' | 'daily_loss'; since: string; reason: string | null } | null;
   maxExposure: string | null;
   broker: AccountBrokerFiguresDto;
+  holdings: AccountHoldingsDto;
   exposure: { multiple: string | null; level: 'cash' | 'margin' | 'warn' };
   staged: {
     readyOpening: StagedSetDto;

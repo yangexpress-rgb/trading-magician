@@ -27,6 +27,8 @@ import type { Transaction } from './client';
 import { idempotencyKey, OrderError, recordOrderIntent } from './orders';
 import { LIVE_OFF_TEXT } from './live-gate';
 import { runBookEquities } from './account-monitor';
+import type { StoredBrokerPosition } from './account-holdings';
+import { latestMarks, type LatestMark } from './latest-marks';
 import { runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
 import {
@@ -448,7 +450,7 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
     if (view !== 'all') where.push(inArray(brokerOrders.state, VIEW_STATES[view]));
     const rows = await orderQuery(tx)
       .where(and(...where))
-      // Newest submitted first (N504): page 1 starts at the latest order, on the
+      // Newest submitted first (N513): page 1 starts at the latest order, on the
       // desktop table and the phone cards alike. A leg not yet sent sorts by when it was made.
       .orderBy(
         desc(sql`coalesce(${brokerOrders.submittedAt}, ${orderIntents.createdAt})`),
@@ -677,6 +679,17 @@ export interface PositionRow {
   averageCost: string | null;
   lastFillPrice: string;
   lastFillAt: string;
+  /**
+   * N513: the latest price the valuation marked it at (the last price once the
+   * market is shut), when it has one, and when that price is from.
+   */
+  lastPrice: string | null;
+  lastPriceAt: string | null;
+  lastPriceStale: boolean;
+  /** Shares a contract: 100 for a standard option, 1 for stocks and ETFs. */
+  multiplier: string;
+  /** Quantity × last price × multiplier, signed like the quantity; null without a price. */
+  marketValue: string | null;
   /** A manual close order for it is still working. */
   closing: boolean;
 }
@@ -820,14 +833,13 @@ export async function listPositions(
     .where(inArray(strategyRuntimes.id, runtimeIds));
   const byRuntime = new Map(runtimes.map((r) => [r.id, r]));
   const instrumentIds = [...new Set(positions.map((p) => p.instrumentId))];
-  const symbols = new Map(
-    (
-      await tx
-        .select({ id: instruments.id, symbol: instruments.symbol })
-        .from(instruments)
-        .where(inArray(instruments.id, instrumentIds))
-    ).map((i) => [i.id, i.symbol]),
-  );
+  const instrumentRows = await tx
+    .select({ id: instruments.id, symbol: instruments.symbol, multiplier: instruments.multiplier })
+    .from(instruments)
+    .where(inArray(instruments.id, instrumentIds));
+  const symbols = new Map(instrumentRows.map((i) => [i.id, i.symbol]));
+  const multipliers = new Map(instrumentRows.map((i) => [i.id, i.multiplier]));
+  const marks = await latestMarks(tx, instrumentIds);
   const accountIds = [...new Set(positions.map((p) => p.accountId))];
   const accounts = new Map(
     (
@@ -836,6 +848,8 @@ export async function listPositions(
           id: tradingAccounts.id,
           name: tradingAccounts.nickname,
           mode: tradingAccounts.mode,
+          brokerPositions: tradingAccounts.brokerPositions,
+          brokerPositionsAt: tradingAccounts.brokerPositionsAt,
         })
         .from(tradingAccounts)
         .where(inArray(tradingAccounts.id, accountIds))
@@ -845,6 +859,8 @@ export async function listPositions(
   return positions
     .map((p) => {
       const runtime = byRuntime.get(p.runtimeId);
+      const mark = priceOf(marks.get(p.instrumentId), accounts.get(p.accountId), p.instrumentId);
+      const multiplier = multipliers.get(p.instrumentId) ?? '1';
       return {
         runtimeId: p.runtimeId,
         versionId: runtime?.versionId ?? '',
@@ -862,12 +878,40 @@ export async function listPositions(
         averageCost: p.cost.dividedBy(p.qty.abs()).toDecimalPlaces(4).toString(),
         lastFillPrice: p.lastPrice.toString(),
         lastFillAt: p.lastAt.toISOString(),
+        lastPrice: mark ? mark.price.toString() : null,
+        lastPriceAt: mark ? mark.at.toISOString() : null,
+        lastPriceStale: mark?.stale ?? false,
+        multiplier,
+        marketValue: mark
+          ? mark.price.times(p.qty).times(multiplier).toDecimalPlaces(2).toFixed(2)
+          : null,
         closing: closing.has(`${p.runtimeId}:${p.instrumentId}`),
       };
     })
     .sort(
       (a, b) => a.strategyName.localeCompare(b.strategyName) || a.symbol.localeCompare(b.symbol),
     );
+}
+
+/**
+ * A position's last price (N513): the valuation's mark while it is fresh;
+ * otherwise the broker's own price for it from its last report, when it gave
+ * one (options, which the feed may not price); otherwise the stale mark.
+ */
+function priceOf(
+  mark: LatestMark | undefined,
+  account: { brokerPositions: unknown; brokerPositionsAt: Date | null } | undefined,
+  instrumentId: string,
+): LatestMark | undefined {
+  if (mark && !mark.stale) return mark;
+  const held = Array.isArray(account?.brokerPositions)
+    ? (account.brokerPositions as StoredBrokerPosition[]).find(
+        (b) => b.instrumentId === instrumentId,
+      )
+    : undefined;
+  if (held?.price && account?.brokerPositionsAt)
+    return { price: new Decimal(held.price), at: account.brokerPositionsAt, stale: false };
+  return mark;
 }
 
 /**

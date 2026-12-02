@@ -15,6 +15,7 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { accountHoldings, type AccountHoldings } from './account-holdings';
 import { activeHalt, stagedOrders, type StagedOrder } from './account-risk';
 import type { Database, Transaction } from './client';
 import { openIncident, resolveAccountIncidents, type IncidentKind } from './incidents';
@@ -265,6 +266,8 @@ export interface AccountMonitorCard {
   /** The account's own max exposure (ADR 0107), when set. */
   maxExposure: string | null;
   broker: AccountBrokerFigures;
+  /** What the account holds (N514): cash against invested, and each position. */
+  holdings: AccountHoldings;
   exposure: { multiple: string | null; level: ExposureLevel };
   staged: {
     readyOpening: StagedSet;
@@ -574,6 +577,7 @@ export async function accountCard(
     halt: halt ? { kind: halt.kind, since: halt.at.toISOString(), reason: halt.reason } : null,
     maxExposure: a.maxExposure,
     broker,
+    holdings: await accountHoldings(tx, a),
     exposure: {
       multiple: multiple ? multiple.toDecimalPlaces(2).toFixed(2) : null,
       level: exposureLevel(multiple),

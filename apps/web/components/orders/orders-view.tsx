@@ -641,7 +641,7 @@ function OrdersTable({
   onCycle: (o: OrderRowDto) => void;
 }) {
   return (
-    // Newest submitted first on every visit (N504), matching the server's page
+    // Newest submitted first on every visit (N513), matching the server's page
     // order, so the latest order is on top of page 1; a header click sorts this visit only.
     <Table label="Orders" defaultSort={SUBMITTED_NEWEST_FIRST} remember={false}>
       <thead>
@@ -820,6 +820,8 @@ function Positions({
               <Th>Instrument</Th>
               <Th numeric>Position</Th>
               <Th numeric>Avg cost</Th>
+              <Th numeric>Last price</Th>
+              <Th numeric>Market value</Th>
               <Th numeric>Last fill</Th>
               <Th>Account</Th>
               <Th>Strategy status</Th>
@@ -841,6 +843,21 @@ function Positions({
                 <Td>{p.symbol}</Td>
                 <Td numeric>{describeHolding(p.quantity)}</Td>
                 <Td numeric>{formatPrice(p.averageCost)}</Td>
+                <Td numeric sortValue={p.lastPrice === null ? undefined : Number(p.lastPrice)}>
+                  {formatPrice(p.lastPrice)}{' '}
+                  <span
+                    className="text-xs text-ink-muted"
+                    title={
+                      p.lastPriceStale ? 'This price is older than the stale limit' : undefined
+                    }
+                  >
+                    {p.lastPriceAt ? when(p.lastPriceAt) : 'no price yet'}
+                    {p.lastPriceStale ? ' (stale)' : ''}
+                  </span>
+                </Td>
+                <Td numeric sortValue={p.marketValue === null ? undefined : Number(p.marketValue)}>
+                  {p.marketValue === null ? '—' : formatPrice(p.marketValue)}
+                </Td>
                 <Td numeric>
                   {formatPrice(p.lastFillPrice)}{' '}
                   <span className="text-xs text-ink-muted">{when(p.lastFillAt)}</span>
