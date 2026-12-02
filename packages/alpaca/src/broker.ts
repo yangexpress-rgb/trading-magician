@@ -76,6 +76,9 @@ export function contractEntry(c: AlpacaContract): ContractListEntry | undefined 
       (d.length === 1 &&
         d[0]?.symbol === c.underlying_symbol &&
         new Decimal(d[0]?.amount ?? 0).eq(std)));
+  // N478: open interest ranks the strikes tried when the rule's pick is illiquid.
+  const oi = c.open_interest == null ? NaN : Number(c.open_interest);
+  const openInterest = Number.isFinite(oi) && oi >= 0 ? Math.trunc(oi) : undefined;
   return {
     symbol: c.symbol,
     expiry: c.expiration_date,
@@ -83,6 +86,7 @@ export function contractEntry(c: AlpacaContract): ContractListEntry | undefined 
     strike: strike.toString(),
     multiplier: new Decimal(multiplier).toString(),
     standard,
+    ...(openInterest !== undefined ? { openInterest } : {}),
   };
 }
 

@@ -26,7 +26,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
-import { describeHolding } from '@/lib/order-text';
+import { startPositions, type StartPositions } from '@/lib/start-positions';
 import { describeIssueLocation, LEG_FAILURE_LABELS, MULTI_LEG_LABELS } from '@/lib/strategy-text';
 import {
   ActiveRun,
@@ -211,8 +211,8 @@ function StartDialog({
   warnings: readonly ValidationIssue[];
   /** The activation gate (§7.4): when the strategy was last tested, and whether it changed since. */
   backtest: [string, string][];
-  /** What earlier runs of this strategy still hold. */
-  positions: string;
+  /** What earlier runs of this strategy still hold, and that the new run won't manage it (N477). */
+  positions: StartPositions;
   busy: boolean;
   error: string | null;
   onConfirm: (acknowledged: string[], account: AccountOption, startingCapital: string) => void;
@@ -332,7 +332,7 @@ function StartDialog({
           ],
           ['Maximum exposure', exposure ? `${baseCurrency} ${exposure}` : 'Not set'],
         ]) as [string, string][]),
-    ['Existing positions', positions],
+    ['Existing positions', positions.summary],
     ...backtest,
   ];
 
@@ -428,6 +428,11 @@ function StartDialog({
             </div>
           ))}
         </dl>
+        {positions.notice && (
+          <div className="mt-3">
+            <Alert tone="warn">{positions.notice}</Alert>
+          </div>
+        )}
         {unique.length > 0 && (
           <fieldset className="mt-4 rounded-md border border-warn/40 bg-warn-soft p-3">
             <legend className="px-1 text-sm font-semibold">Acknowledge each warning</legend>
@@ -476,7 +481,7 @@ function StartDialog({
         )}
         <p className="mt-3 text-sm text-ink-muted">
           Orders go to {chosen ? chosen.nickname : 'the account'} as the rules trigger. You can
-          follow them in Orders.
+          follow them in Execution.
         </p>
         {error && (
           <div className="mt-3">
@@ -586,19 +591,19 @@ function StopDialog({
         )}
         <fieldset className="mb-3 space-y-2">
           <legend className="text-sm font-medium">Also, separately</legend>
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm phone:min-h-11 phone:items-center">
             <input
               type="checkbox"
-              className="mt-0.5"
+              className="mt-0.5 phone:mt-0 phone:size-5"
               checked={cancelOpenOrders}
               onChange={(e) => setCancelOpenOrders(e.target.checked)}
             />
             <span>Cancel {accountName ? 'this run' : 'this strategy'}&apos;s working orders</span>
           </label>
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm phone:min-h-11 phone:items-center">
             <input
               type="checkbox"
-              className="mt-0.5"
+              className="mt-0.5 phone:mt-0 phone:size-5"
               checked={closePositions}
               onChange={(e) => setClosePositions(e.target.checked)}
             />
@@ -801,8 +806,8 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
           >
             {busy ? 'Resuming…' : 'Resume'}
           </Button>
-          <Link href={`/orders?strategy=${strategyId}`} className="underline">
-            See it in Orders
+          <Link href={`/execution/orders?strategy=${strategyId}`} className="underline">
+            See it in Execution
           </Link>
         </span>
       </Alert>
@@ -919,21 +924,20 @@ export function ExecutionSection({
   const [error, setError] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<{ message: string; conflict: boolean } | null>(null);
   const [justStarted, setJustStarted] = useState(false);
-  const [positions, setPositions] = useState('Checking…');
+  const [positions, setPositions] = useState<StartPositions>({
+    summary: 'Checking…',
+    notice: null,
+  });
   useEffect(() => {
     if (dialog !== 'start') return;
     let cancelled = false;
     apiClient.positions.list().then(
       ({ positions: all }) => {
         if (cancelled) return;
-        const mine = all.filter((p) => p.strategyId === strategyId);
-        setPositions(
-          mine.length === 0
-            ? 'None'
-            : `${mine.map((p) => `${p.symbol} ${describeHolding(p.quantity).toLowerCase()}`).join(', ')} from an earlier run`,
-        );
+        // N477: a new run never adopts an earlier run's positions; say so.
+        setPositions(startPositions(all, strategyId));
       },
-      () => !cancelled && setPositions('Could not be checked'),
+      () => !cancelled && setPositions({ summary: 'Could not be checked', notice: null }),
     );
     return () => {
       cancelled = true;
@@ -1130,8 +1134,8 @@ export function ExecutionSection({
             <div className="mt-3">
               <Alert tone="ok">
                 Started on paper.{' '}
-                <Link href={`/orders?started=${strategyId}`} className="underline">
-                  Follow its orders in Orders
+                <Link href={`/execution/strategies?started=${strategyId}`} className="underline">
+                  Follow it in Execution
                 </Link>
               </Alert>
             </div>
@@ -1182,7 +1186,9 @@ export function ExecutionSection({
             Change how orders are sent under <a href="#order-handling-heading">Order handling</a>.
           </p>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <Link href={`/orders?strategy=${strategyId}`}>This strategy&rsquo;s orders ›</Link>
+            <Link href={`/execution/orders?strategy=${strategyId}`}>
+              This strategy&rsquo;s orders ›
+            </Link>
             <Link href={`/performance?strategy=${strategyId}`}>Its performance ›</Link>
           </div>
         </Card>

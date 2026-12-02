@@ -157,4 +157,8 @@ export const OPTION_SEED_SYMBOLS = [
   'AMD',
   'NFLX',
   'AVGO',
+  // SPDR Portfolio S&P 500 ETF: the same index as SPY at about a ninth of the
+  // price, so a cash-secured put needs about $8,700 of cover, not $74,000
+  // (Yong, 2026-12-01). Formerly SPLG; its options trade as SPYM.
+  'SPYM',
 ] as const;

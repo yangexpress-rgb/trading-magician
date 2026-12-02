@@ -168,6 +168,8 @@ describe('screener formatting and export', () => {
   it('writes signs, units and blanks', () => {
     expect(formatCell(2.5, 'pct')).toBe('+2.50%');
     expect(formatCell(-1, 'pct')).toBe('−1.00%');
+    expect(formatCell(76.63, 'level')).toBe('76.63%');
+    expect(formatCell(-3.71, 'points')).toBe('−3.71 pts');
     expect(formatCell(1_500_000, 'volume')).toBe('1.5M');
     expect(formatCell(2_000_000_000, 'money')).toBe('$2B');
     expect(formatCell(1.234, 'ratio')).toBe('1.23×');

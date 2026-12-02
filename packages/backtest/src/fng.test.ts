@@ -24,7 +24,7 @@ import { inputs, loaded } from './test-utils';
 import type { InstrumentRef } from './index';
 
 /**
- * Fear & Greed brief v0.2 acceptance checks 4 and 5 (N474, ADR 0140): FNG's
+ * Fear & Greed brief v0.2 acceptance checks 4 and 5 (N498, ADR 0140): FNG's
  * daily bar ends at 18:00 New York, so a daily strategy deciding at the 16:00
  * close reads the day before, and a value more than 3 trading days old is
  * unknown. The VIX keeps its own behaviour.

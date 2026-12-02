@@ -4,15 +4,54 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Path filters skip jobs whose files did not change, but audit and the image
+  # scan also find advisories published after the code last changed: a daily
+  # run on main runs every job (docs/ci.md).
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Which path-filtered jobs this change needs (docs/ci.md). check,
+    # integration, secrets and gate always run.
+    runs-on: ubuntu-latest
+    outputs:
+      e2e: ${{ steps.filter.outputs.e2e }}
+      scan: ${{ steps.filter.outputs.scan }}
+      ml: ${{ steps.filter.outputs.ml }}
+      audit: ${{ steps.filter.outputs.audit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A pull request is checked out as its merge commit: parent 1 is the
+          # base branch, so this diff is exactly what merging would change.
+          # A push compares with the commit main was on before. Anything
+          # else, or a before commit that cannot be fetched, runs everything.
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD > changed.txt
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            git diff --name-only "$BEFORE" HEAD > changed.txt
+          else
+            echo '*' > changed.txt
+          fi
+          echo "Changed files:"; cat changed.txt
+          .github/scripts/ci-changes.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -60,6 +99,8 @@ jobs:
   ml-trainer:
     # The Python trainer (ADR 0086): the §7 protocol and §12 fixtures, then the
     # backfill against a database migrated by the app's own migrations.
+    needs: changes
+    if: needs.changes.outputs.ml == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -105,6 +146,8 @@ jobs:
     # this plan don't have, so known-vulnerability checks use the npm advisory DB.
     # The gate covers code that ships; dev tooling advisories without a patched
     # release (e.g. lint-only transitive deps) are handled through Dependabot.
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -116,11 +159,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod --audit-level=high
 
-  scan:
-    # Known vulnerabilities in what ships, and secrets in the history (§16.1,
-    # ADR 0026). Advanced Security is not available on this plan, and the
-    # scanners run from their own images rather than third-party actions, so
-    # this job needs no allow-listed action.
+  secrets:
+    # Secrets in the repository and its history (§16.1, ADR 0026), on every
+    # change. A finding is ignored only by its exact fingerprint in
+    # .gitleaksignore, under the rule in docs/ci.md.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,8 +172,42 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.18.4 \
             detect --source=/repo --redact --no-banner --exit-code 1
+
+  scan:
+    # Known vulnerabilities in what ships (§16.1, ADR 0026). Advanced Security
+    # is not available on this plan, and the scanners run from their own images
+    # rather than third-party actions, so this job needs no allow-listed action.
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The GitHub Actions layer cache (brief v0.1 §2.5). buildx's gha cache
+      # reads the runner's cache credentials, which only actions can see;
+      # actions/github-script hands them to the steps below.
+      - name: Expose the Actions cache to buildx
+        uses: actions/github-script@v7
+        with:
+          script: |
+            for (const name of ['ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_SERVICE_V2']) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
       - name: Build the runtime image
-        run: docker build -t trading-magician:ci .
+        # Pull requests read the cache that main writes; exporting layers costs
+        # about a minute, so only main pays it. The daily and manual runs
+        # rebuild from scratch (and refresh the cache), so a cached
+        # `apt-get upgrade` layer can't hide newly fixed packages from the scan
+        # for longer than a day.
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          docker buildx create --use --driver docker-container --name ci
+          case "$EVENT" in
+            schedule|workflow_dispatch) cache='--no-cache --cache-to=type=gha,scope=runtime-image,mode=max' ;;
+            push) cache='--cache-from=type=gha,scope=runtime-image --cache-to=type=gha,scope=runtime-image,mode=max' ;;
+            *) cache='--cache-from=type=gha,scope=runtime-image' ;;
+          esac
+          docker buildx build $cache --load -t trading-magician:ci .
       - name: Vulnerabilities in the image
         # Each finding becomes an annotation on the run, so it can be read
         # without opening the log. esbuild's Go binaries are skipped: they only
@@ -162,7 +238,15 @@ jobs:
           test "$(jq '[.Results[]?.Misconfigurations[]?] | length' trivy-config.json)" -eq 0
 
   e2e:
+    # Sharded across 3 runners by test file (brief v0.1 §2.2): every test still
+    # runs, once, on exactly one shard.
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -206,14 +290,74 @@ jobs:
           DEMO_DATA: 'on'
       - run: pnpm --filter @tm/db db:setup-logins
       - run: pnpm --filter @tm/web build
+      - id: playwright
+        run: echo "version=$(pnpm --filter @tm/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      # The browser download is cached per Playwright version (brief v0.1 §2.2).
+      - id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       # The runner image already has Chromium's system libraries; when the Ubuntu
       # package mirrors can't be reached, install the browser alone.
-      - run: >-
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: >-
           pnpm --filter @tm/web exec playwright install --with-deps chromium ||
           pnpm --filter @tm/web exec playwright install chromium
-      - run: pnpm --filter @tm/web test:e2e
-      - if: failure()
+      - run: pnpm --filter @tm/web test:e2e --shard=${{ matrix.shard }}/3 --reporter=list,blob
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: apps/web/blob-report
+          retention-days: 1
+
+  e2e-report:
+    # One HTML report from the three shards, uploaded as playwright-report
+    # when any shard failed, as before sharding.
+    needs: e2e
+    if: ${{ !cancelled() && needs.e2e.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-*
+          path: apps/web/all-blob-reports
+          merge-multiple: true
+      - run: pnpm --filter @tm/web exec playwright merge-reports --reporter html ./all-blob-reports
+      - uses: actions/upload-artifact@v4
         with:
           name: playwright-report
           path: apps/web/playwright-report
+
+  gate:
+    # The one required check (docs/ci.md). It fails if any job failed or was
+    # cancelled, and accepts "skipped" only for a job its path filter turned
+    # off, so a skip for any other reason (a failed changes job) fails too.
+    if: always()
+    needs: [changes, check, integration, ml-trainer, audit, secrets, scan, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad="$(echo "$NEEDS" | jq -r '
+            .changes.outputs as $run
+            | {"ml-trainer": $run.ml, audit: $run.audit, scan: $run.scan, e2e: $run.e2e} as $filtered
+            | to_entries[]
+            | select(.value.result != "success"
+                and (.value.result != "skipped" or $filtered[.key] != "false"))
+            | "\(.key) \(.value.result)"')"
+          if [ -n "$bad" ]; then
+            echo "$bad" | sed 's/^/::error title=CI gate::/'
+            exit 1
+          fi
+          echo "Every job that ran passed; the rest were skipped by their path filters."

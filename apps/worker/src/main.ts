@@ -758,7 +758,7 @@ if (databaseUrl) {
     });
     logger.info('short interest job started');
   }
-  // CNN's Fear & Greed Index (brief v0.2, N474, ADR 0140): stored once for everyone.
+  // CNN's Fear & Greed Index (brief v0.2, N498, ADR 0140): stored once for everyone.
   // FNG_POLL=off is the kill switch: no request reaches CNN, stored days stay.
   if (env.FNG_POLL === 'off') {
     logger.info('fear & greed: switched off (FNG_POLL=off)');

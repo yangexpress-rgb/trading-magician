@@ -216,6 +216,25 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await page.getByLabel('Mode', { exact: true }).selectOption({ label: 'Paper' });
   await expect(table.getByRole('row')).toHaveCount(final.length + 1);
 
+  // Quick date ranges in the tab row (N491): All is pressed with no dates; a
+  // range sets From and leaves To open; All clears it again.
+  const dateRange = page.getByRole('group', { name: 'Date range' });
+  await expect(dateRange.getByRole('button', { name: 'All' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await dateRange.getByRole('button', { name: 'YTD' }).click();
+  await expect(dateRange.getByRole('button', { name: 'YTD' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue(/^\d{4}-01-01$/);
+  await expect(page.getByLabel('To', { exact: true })).toHaveValue('');
+  await expect(page).toHaveURL(/from=\d{4}-01-01/);
+  await dateRange.getByRole('button', { name: 'All' }).click();
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue('');
+  await expect(page).not.toHaveURL(/from=/);
+
   await expectAccessible(page);
 
   // The method behind every figure is one link away (§10.2).
@@ -234,3 +253,33 @@ async function expectAccessible(page: Page) {
       .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
   ).toEqual([]);
 }
+
+test('account monitoring has its own Accounts tab (N483)', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('perf-accounts'));
+  await page.goto('/performance');
+  const tabs = page.getByRole('navigation', { name: 'Performance' });
+  await expect(tabs.getByRole('link', { name: 'Results' })).toHaveAttribute('aria-current', 'page');
+  // Results no longer carries the account cards.
+  await expect(page.getByRole('heading', { name: 'Accounts' })).toHaveCount(0);
+
+  await page.getByLabel('Mode', { exact: true }).selectOption('live');
+  await expect(page).toHaveURL(/mode=live/);
+  await tabs.getByRole('link', { name: 'Accounts' }).click();
+  await expect(page).toHaveURL(/\/performance\/accounts\?mode=live$/);
+  await expect(tabs.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('live');
+  await expect(page.getByRole('heading', { name: 'No accounts to show' })).toBeVisible();
+  // The sidebar still marks Performance as the current section.
+  await expect(
+    page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Performance' }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expectAccessible(page);
+
+  await page.getByLabel('Mode', { exact: true }).selectOption('paper');
+  await expect(page).toHaveURL(/\/performance\/accounts$/);
+  await tabs.getByRole('link', { name: 'Results' }).click();
+  await expect(page).toHaveURL(/\/performance$/);
+});

@@ -123,3 +123,29 @@ export const AskAiIcon = (p: IconProps) => (
     <path d="M12 8v3m0 0v3m0-3h3m-3 0H9" />
   </Icon>
 );
+
+/** The phone bar's Home (mobile cockpit brief v0.2 §2.2). */
+export const HomeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m3 11 9-7 9 7" />
+    <path d="M5 10v10h14V10" />
+    <path d="M10 20v-6h4v6" />
+  </Icon>
+);
+
+/** The phone bar's Runs: strategies running on paper. */
+export const RunsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="m10 8 6 4-6 4z" />
+  </Icon>
+);
+
+/** The phone bar's More. */
+export const MoreIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5" cy="12" r="1" />
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+  </Icon>
+);

@@ -11,7 +11,7 @@ import type { Database, Transaction } from './client';
 import { sentimentDays, sentimentPayloads, sentimentReadings } from './schema';
 
 /**
- * The stored sentiment series (Fear & Greed brief v0.2, N474, ADR 0140).
+ * The stored sentiment series (Fear & Greed brief v0.2, N498, ADR 0140).
  * Days are inserted once and never rewritten; the latest reading and the raw
  * payloads of the last good and failed fetch are replaced in place.
  */

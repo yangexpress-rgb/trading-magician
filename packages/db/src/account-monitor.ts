@@ -18,7 +18,7 @@ import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { activeHalt, stagedOrders, type StagedOrder } from './account-risk';
 import type { Database, Transaction } from './client';
 import { openIncident, resolveAccountIncidents, type IncidentKind } from './incidents';
-import { runHoldings, type RunHolding } from './run-positions';
+import { runHoldings, type RunHolding, type RunHoldings } from './run-positions';
 import {
   accountValuations,
   bookValuations,
@@ -482,18 +482,12 @@ export async function accountCard(
     tx,
     runs.map((r) => r.id),
   );
-  const values = await latestBookValues(
-    tx,
-    runs.map((r) => r.id),
-  );
+  const equities = await runBookEquities(tx, runs, holdings);
   const books: AccountRunBook[] = active.map((r) => {
-    const h = holdings.get(r.id);
-    const cash = new Decimal(h?.cash ?? r.startingCapital);
-    const held = (h?.holdings ?? []).reduce(
-      (s, x) => s.plus(values.get(`${r.id}|${x.instrumentId}`) ?? ZERO),
-      ZERO,
-    );
-    const bookEquity = cash.plus(held);
+    const { cash, equity: bookEquity } = equities.get(r.id) ?? {
+      cash: new Decimal(r.startingCapital),
+      equity: new Decimal(r.startingCapital),
+    };
     return {
       runtimeId: r.id,
       strategyId: r.strategyId,
@@ -641,6 +635,35 @@ async function strategyLabel(tx: Transaction, strategyId: string): Promise<strin
     .from(strategies)
     .where(eq(strategies.id, strategyId));
   return s ? strategyLabelOf(s) : 'A strategy';
+}
+
+/**
+ * Each run's book: its cash, and its equity (cash plus its holdings, marked
+ * ones at their mark, the rest at cost, as the valuation counts them). Used by
+ * the account cards and, per run, by the phone's Home (mobile cockpit §3).
+ */
+export async function runBookEquities(
+  tx: Transaction,
+  runs: readonly { id: string; startingCapital: string }[],
+  /** The runs' holdings, when the caller already read them. */
+  known?: Map<string, RunHoldings>,
+): Promise<Map<string, { cash: Decimal; equity: Decimal }>> {
+  const ids = runs.map((r) => r.id);
+  const [holdings, values] = await Promise.all([
+    known ?? runHoldings(tx, ids),
+    latestBookValues(tx, ids),
+  ]);
+  const out = new Map<string, { cash: Decimal; equity: Decimal }>();
+  for (const r of runs) {
+    const h = holdings.get(r.id);
+    const cash = new Decimal(h?.cash ?? r.startingCapital);
+    const held = (h?.holdings ?? []).reduce(
+      (s, x) => s.plus(values.get(`${r.id}|${x.instrumentId}`) ?? ZERO),
+      ZERO,
+    );
+    out.set(r.id, { cash, equity: cash.plus(held) });
+  }
+  return out;
 }
 
 /** Each run's holdings at the latest stored valuation: the mark when it has one, else cost. */
@@ -803,7 +826,7 @@ export async function evaluateAccountAlerts(
 ): Promise<AccountMonitorCard | undefined> {
   const card = await accountCard(tx, input.accountId, input.now);
   if (!card) return undefined;
-  const link = `/performance?account=${card.accountId}`;
+  const link = `/performance/accounts?account=${card.accountId}#account-${card.accountId}`;
   const money0 = (v: string) =>
     `$${new Decimal(v).toDecimalPlaces(0).toNumber().toLocaleString('en-US')}`;
 
@@ -945,6 +968,6 @@ export async function noteBuyingPowerRefusal(
       required: refusal.required ? money(refusal.required) : null,
       available: refusal.available ? money(refusal.available) : null,
     },
-    link: `/performance?account=${o.accountId}`,
+    link: `/performance/accounts?account=${o.accountId}#account-${o.accountId}`,
   });
 }

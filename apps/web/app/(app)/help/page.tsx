@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: 'Help' };
 export default function HelpPage() {
   return (
     <>
-      <PageHeader title="Help" description="Getting started with Trading Magician." />
+      <PageHeader title="Help" />
       <Card aria-labelledby="guide-title">
         <h2 id="guide-title" className="mb-4 section-title">
           New-user guide

@@ -8,6 +8,8 @@ coverage/
 .env.*
 !.env.example
 playwright-report/
+blob-report/
+all-blob-reports/
 test-results/
 .DS_Store
 next-env.d.ts

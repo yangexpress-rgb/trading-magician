@@ -3067,7 +3067,7 @@ export const ratesDaily = pgTable(
 
 /**
  * Sentiment series the app stores once for everyone (Fear & Greed brief v0.2,
- * N474, ADR 0140): CNN's Fear & Greed Index first. One row per NYSE trading
+ * N498, ADR 0140): CNN's Fear & Greed Index first. One row per NYSE trading
  * day, written once when the day is final and never rewritten (a later fetch
  * that disagrees is only counted and logged). `known_at` is when the value
  * became known: 18:00 New York on its day, or later when a poll stored it

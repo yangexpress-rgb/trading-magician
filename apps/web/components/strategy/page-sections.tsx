@@ -200,7 +200,10 @@ export function PageSection({
   description,
   badge,
   children,
+  className,
 }: {
+  /** Phone ordering (mobile cockpit §2.5), such as `phone:order-first`. */
+  className?: string;
   id: PageSectionId;
   description: ReactNode;
   badge?: ReactNode;
@@ -216,7 +219,7 @@ export function PageSection({
       ref={sectionRef}
       id={id}
       aria-labelledby={headingId}
-      className={cx('scroll-mt-16 border-t-4 pt-3', TONE[section.n].border)}
+      className={cx('scroll-mt-16 border-t-4 pt-3', TONE[section.n].border, className)}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 id={headingId} className={cx('text-2xl font-semibold', TONE[section.n].text)}>

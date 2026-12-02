@@ -60,8 +60,12 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
       const platform = await loadPlatformToCheck(tx, platformId);
       if (!platform) return;
       const now = (options.now ?? (() => new Date()))();
+      // The check is stamped on the real clock: claim_broker_checks schedules
+      // against the database's now(), so a shifted paper clock
+      // (PAPER_CLOCK_START) must not make every platform due on each poll.
+      const checkedAt = new Date();
       if (platform.provider === 'demo') {
-        await recordPlatformCheck(tx, { userId, platform, now, ok: true });
+        await recordPlatformCheck(tx, { userId, platform, now: checkedAt, ok: true });
         return;
       }
       const provider = options.brokers[platform.provider];
@@ -69,7 +73,7 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
         await recordPlatformCheck(tx, {
           userId,
           platform,
-          now,
+          now: checkedAt,
           ok: false,
           error: 'This platform is not available yet',
         });
@@ -80,7 +84,7 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
         await recordPlatformCheck(tx, {
           userId,
           platform,
-          now,
+          now: checkedAt,
           ok: false,
           error: 'Live trading is turned off on this server',
         });
@@ -100,7 +104,7 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
           await recordPlatformCheck(tx, {
             userId,
             platform,
-            now,
+            now: checkedAt,
             ok: false,
             error: 'No API key is set for this platform',
           });
@@ -116,10 +120,16 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
           { platformId, err: { name: (error as Error).name } },
           'platform check failed',
         );
-        await recordPlatformCheck(tx, { userId, platform, now, ok: false, error: reason(error) });
+        await recordPlatformCheck(tx, {
+          userId,
+          platform,
+          now: checkedAt,
+          ok: false,
+          error: reason(error),
+        });
         return;
       }
-      await recordPlatformCheck(tx, { userId, platform, now, ok: true, accounts });
+      await recordPlatformCheck(tx, { userId, platform, now: checkedAt, ok: true, accounts });
     });
   }
   return claimed.length;

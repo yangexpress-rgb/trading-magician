@@ -205,6 +205,9 @@ export interface AlpacaOptionContract {
   multiplier?: string;
   size?: string;
   deliverables?: { type?: string; symbol?: string; amount?: string }[] | null;
+  /** As of `open_interest_date`; Alpaca sends it as a string. */
+  open_interest?: string | number | null;
+  open_interest_date?: string | null;
 }
 
 /** A latest options quote (`/v1beta1/options/quotes/latest`). */

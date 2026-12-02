@@ -18,7 +18,7 @@ import {
   STRATEGY_CATEGORIES,
   STRATEGY_CATEGORY_LABELS,
 } from '@tm/domain';
-import { Badge, EmptyState, LabIcon, ModeBadge, PageHeader, Table, Td, Th } from '@tm/ui';
+import { Badge, EmptyState, LabIcon, ModeBadge, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -210,14 +210,12 @@ export default async function StrategyLabPage({
 
   return (
     <>
-      <PageHeader
-        title="Trading Strategy"
-        description="Define entry and exit rules across any mix of assets, test them, then run them on paper."
+      <TradingStrategyNav
+        heading
         actions={
           <NewStrategyButton sources={copySources} initialCopyFrom={one('copy')} wheel={wheel} />
         }
       />
-      <TradingStrategyNav />
 
       {/* The new-user guide until it is dismissed or watched to the end (N248). */}
       {profile.guideVideoDoneAt === null && <GuideVideoCard />}
@@ -322,9 +320,20 @@ export default async function StrategyLabPage({
       ) : (
         <ShareSelection>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-ink-muted" aria-live="polite">
-              {total === 1 ? '1 strategy' : `${total} strategies`}
-            </p>
+            {/* N399: the pager sits above the list in place of the plain count. */}
+            {total > PAGE_SIZE ? (
+              <Pager
+                page={page}
+                total={total}
+                noun="strategies"
+                hrefFor={pageHref}
+                className="flex-1"
+              />
+            ) : (
+              <p className="text-sm text-ink-muted" aria-live="polite">
+                {total === 1 ? '1 strategy' : `${total} strategies`}
+              </p>
+            )}
             <ShareSelectedBar isAdmin={admin} noun="strategies" />
           </div>
           <Table label="Strategies">
@@ -459,7 +468,6 @@ export default async function StrategyLabPage({
               })}
             </tbody>
           </Table>
-          <Pager page={page} total={total} noun="strategies" hrefFor={pageHref} />
         </ShareSelection>
       )}
     </>

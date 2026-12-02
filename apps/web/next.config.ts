@@ -11,6 +11,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The app never uses next/image; turn the built-in /_next/image optimizer off
+  // so it can't be used to process outside files without signing in.
+  images: { unoptimized: true },
   serverExternalPackages: ['pino'],
   transpilePackages: [
     '@tm/billing',

@@ -1,5 +1,7 @@
 'use client';
 
+import { StrategyRunCard } from '@/components/phone/strategy-run-card';
+import { usePhone } from '@/lib/phone';
 import { ApiError, type StrategyRunStateDto } from '@tm/contracts';
 import {
   canonicalJson,
@@ -243,6 +245,7 @@ export function StrategyEditor({
   // New conditions start on the stock or ETF in What to trade (N273).
   const defaultInstrumentId = trade.kind === 'assets' ? tradedAssets(definition)[0] : undefined;
 
+  const phone = usePhone();
   const ctx: EditorContextValue = useMemo(
     () => ({
       instruments,
@@ -287,7 +290,7 @@ export function StrategyEditor({
 
   return (
     <EditorContext.Provider value={ctx}>
-      <div className="sticky top-0 z-10 -mx-1 mb-4 flex flex-wrap items-center gap-3 border-b border-line bg-canvas/95 px-1 py-2 backdrop-blur">
+      <div className="sticky top-0 z-10 -mx-1 mb-4 flex flex-wrap items-center gap-3 border-b border-line bg-canvas/95 px-1 py-2 backdrop-blur phone:static">
         <p id="save-state" className="text-sm text-ink-muted" role="status" aria-live="polite">
           {stateText}
         </p>
@@ -331,9 +334,11 @@ export function StrategyEditor({
         </div>
       )}
 
-      <div className="space-y-10">
+      {/* Phones: the run first, then the back test, then the rules (§2.5). */}
+      <div className="space-y-10 phone:flex phone:flex-col phone:gap-10 phone:space-y-0">
         <PageSection
           id="strategy"
+          className="phone:order-last"
           description="What it trades, when it enters and exits, how orders are sent and the limits they must stay inside."
         >
           {/* Its theory is changed from the line under its name (N191, N192). */}
@@ -422,9 +427,13 @@ export function StrategyEditor({
         </PageSection>
         <PageSection
           id="execution"
+          className="phone:order-first"
           badge={<ModeBadge mode="paper" />}
           description="Starting it sends orders to your paper account. Nothing here trades real money."
         >
+          {phone && (
+            <StrategyRunCard strategyId={strategyId} prefs={{ timeZone, locale: 'en-US' }} />
+          )}
           <ExecutionSection
             strategyId={strategyId}
             strategyName={strategyName}

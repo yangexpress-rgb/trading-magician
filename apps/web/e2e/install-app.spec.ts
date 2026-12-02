@@ -75,10 +75,10 @@ appTest('installed app opens pages in tabs', async ({ page, baseURL }) => {
   const first = page.frameLocator('iframe[role="tabpanel"]').first();
   await first
     .getByRole('navigation', { name: 'Primary' })
-    .getByRole('link', { name: 'Orders' })
+    .getByRole('link', { name: 'Execution' })
     .click({ modifiers: ['ControlOrMeta'] });
   await expect(tabs).toHaveCount(2);
-  await expect(tabs.nth(1)).toHaveText('Orders');
+  await expect(tabs.nth(1)).toHaveText('Execution');
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
 
   // A plain click navigates inside the tab, and the tab follows its title.
@@ -127,12 +127,12 @@ appTest('installed app opens pages in tabs', async ({ page, baseURL }) => {
   await expect(tabs).toHaveCount(2);
 
   // A sidebar link brings back the tab already showing its section (N466):
-  // right-click from Strategy Lab returns to the Orders tab, and a plain click
-  // from Orders returns to the Strategy Lab tab, with no new tabs.
+  // right-click from Strategy Lab returns to the Execution tab, and a plain click
+  // from Execution returns to the Strategy Lab tab, with no new tabs.
   await tabs.first().click();
   await current
     .getByRole('navigation', { name: 'Primary' })
-    .getByRole('link', { name: 'Orders' })
+    .getByRole('link', { name: 'Execution' })
     .click({ button: 'right' });
   await expect(tabs).toHaveCount(2);
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
@@ -163,5 +163,5 @@ appTest('installed app opens pages in tabs', async ({ page, baseURL }) => {
   // Tabs come back when the app is opened again.
   await page.goto('/tabs');
   await expect(tabs).toHaveCount(2);
-  await expect(tabs.nth(1)).toHaveText('Orders');
+  await expect(tabs.nth(1)).toHaveText('Execution');
 });

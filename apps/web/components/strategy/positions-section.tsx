@@ -65,7 +65,7 @@ function RunPositionsCard({
             : 'No valuation yet: prices appear after the next one'}
         </span>
       </div>
-      <Table label={label} sortable={false}>
+      <Table label={label} sortable={false} phoneStack>
         <thead>
           <tr>
             <Th>Holding</Th>

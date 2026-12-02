@@ -95,8 +95,14 @@ const tests = () =>
     transport,
     now,
   });
-const checks = () =>
-  runFeedChecks({
+// Checks are stamped and scheduled on the database's real clock, not the fake
+// one, so each call first moves every feed's last check back a minute, as the
+// tests move the fake clock on.
+const checks = async () => {
+  await t.ownerSql`update data_feed_connection
+    set last_checked_at = last_checked_at - interval '61 seconds', check_lease_expires_at = null
+    where last_checked_at is not null`;
+  return runFeedChecks({
     db: t.worker.db,
     providers,
     privateKey: keys.privateKey,
@@ -104,6 +110,7 @@ const checks = () =>
     now,
     customTransport: transport,
   });
+};
 
 async function createUser(email: string) {
   const [row] = await t.auth.db

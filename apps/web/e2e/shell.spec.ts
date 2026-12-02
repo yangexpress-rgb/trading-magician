@@ -6,13 +6,15 @@ const TABS = [
   // A new sign-in opens the Watch list (N295).
   { name: 'Quantitative Research', path: '/research/watch-list' },
   { name: 'Trading Strategy', path: '/strategy-lab' },
-  { name: 'Orders', path: '/orders' },
+  { name: 'Execution', path: '/execution/strategies' },
   { name: 'Performance', path: '/performance' },
   { name: 'Settings', path: '/settings/profile' },
   { name: 'Help', path: '/help' },
 ];
 
 const OTHER_PAGES = [
+  '/execution/orders',
+  '/execution/positions',
   '/library',
   '/sharing',
   '/library/new',
@@ -111,14 +113,26 @@ test('pages are served with a nonce-based Content Security Policy and run withou
   expect(violations).toEqual([]);
 });
 
-test('the navigation stays usable on a phone-width screen', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 740 });
-  await signUpAndVerify(page, uniqueEmail('mobile'));
-  const nav = page.getByRole('navigation', { name: 'Primary' });
-  await nav.getByRole('link', { name: 'Orders' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Orders' })).toBeVisible();
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+test('old Orders links redirect to Execution for good, keeping their filters', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('orders-redirect'));
+  await page.goto('/orders');
+  await expect(page).toHaveURL(/\/execution\/strategies$/);
+  await page.goto('/orders?view=closed');
+  await expect(page).toHaveURL(/\/execution\/orders\?view=closed$/);
+  await expect(page.getByLabel('Status')).toHaveValue('closed');
+  await page.goto('/execution');
+  await expect(page).toHaveURL(/\/execution\/strategies$/);
+  // The tabs are real links; Back retraces them.
+  const tabs = page.getByRole('navigation', { name: 'Execution' });
+  await tabs.getByRole('link', { name: /^Positions/ }).click();
+  await expect(page).toHaveURL(/\/execution\/positions$/);
+  await page.reload();
+  await expect(tabs.getByRole('link', { name: /^Positions/ })).toHaveAttribute(
+    'aria-current',
+    'page',
   );
-  expect(overflow).toBe(false);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/execution\/strategies$/);
 });
+
+// The phone-width navigation check moved to e2e/mobile/shell.spec.ts (mobile cockpit brief v0.2).

@@ -1,4 +1,4 @@
--- Fear & Greed Index (brief v0.2, N474, ADR 0140): CNN's daily score stored once for everyone.
+-- Fear & Greed Index (brief v0.2, N498, ADR 0140): CNN's daily score stored once for everyone.
 -- Days are written once and never rewritten, so the worker may only insert them; the latest
 -- reading and the last good/failed raw payloads are kept up to date in place.
 CREATE TABLE "sentiment_day" (

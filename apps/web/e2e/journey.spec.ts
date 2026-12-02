@@ -96,7 +96,7 @@ test('sign up, subscribe, save, back test, trade on paper and see it in Performa
       { timeout: 60_000 },
     )
     .toBeGreaterThan(0);
-  await page.goto('/orders');
+  await page.goto('/execution/orders');
   await expect(page.getByText('Journey').first()).toBeVisible();
 
   // Stop it with its position closed, which ends the cycle.

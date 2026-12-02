@@ -107,7 +107,10 @@ export async function runFeedChecks(options: FeedCheckOptions): Promise<number> 
           };
         }
       }
-      await recordFeedCheck(tx, { userId, feed, result, now });
+      // Stamped on the real clock: claim_feed_checks schedules against the
+      // database's now(), so a shifted paper clock (PAPER_CLOCK_START) must not
+      // make every feed due again on each poll.
+      await recordFeedCheck(tx, { userId, feed, result, now: new Date() });
     });
   }
   return claimed.length;

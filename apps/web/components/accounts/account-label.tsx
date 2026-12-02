@@ -11,6 +11,46 @@ export function accountText(name: string, mode: 'paper' | 'live'): string {
   return `${name} · ${ENVIRONMENT_TEXT[mode]}`;
 }
 
+/**
+ * "PAPER-Alpaca ****4BD4": an account on a filter button (N487). PAPER or LIVE
+ * first, then the name without the words paper or live, its mask as stars.
+ */
+export function accountButtonText(name: string, mode: 'paper' | 'live'): string {
+  const short = name
+    .replace(/\b(paper|live)\b/gi, '')
+    .replace(/•/g, '*')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${ENVIRONMENT_TEXT[mode]}-${short || name}`;
+}
+
+/**
+ * The accounts that get an Account filter button (N487): those turned on, plus
+ * the chosen one so a filter from a link stays visible and can be cleared.
+ */
+export function buttonAccounts<T extends { id: string; on: boolean }>(
+  accounts: readonly T[],
+  chosenId: string | undefined,
+): T[] {
+  return accounts.filter((a) => a.on || a.id === chosenId);
+}
+
+/**
+ * "...4BD4": an account in a narrow table cell (N492), the last 4 characters of its
+ * masked number. A name without a masked number shows its first word and "...".
+ */
+export function accountTail(name: string): string {
+  const masked = /[•*]+\s*([A-Za-z0-9]{4})\s*$/.exec(name);
+  if (masked) return `...${masked[1]}`;
+  return firstWords(name, 1);
+}
+
+/** The first `n` words of a text, then "..." when there are more (N492). */
+export function firstWords(text: string, n: number): string {
+  const words = text.trim().split(/\s+/);
+  return words.length > n ? `${words.slice(0, n).join(' ')}...` : text.trim();
+}
+
 /** An account's name with its PAPER or LIVE tag, for table cells and lists (N309). */
 export function AccountLabel({
   name,

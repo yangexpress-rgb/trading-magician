@@ -27,7 +27,7 @@ import {
 import type { CnnAnswer, CnnClient } from './cnn';
 
 /**
- * The Fear & Greed job (brief v0.2 §4, N474, ADR 0140), one small loop in
+ * The Fear & Greed job (brief v0.2 §4, N498, ADR 0140), one small loop in
  * the worker:
  * - once, the backfill: one dated call about five years back, merged in
  *   (missing days only), its depth and gaps logged;

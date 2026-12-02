@@ -1,12 +1,14 @@
 'use client';
 
 import { Button } from '@tm/ui';
+import { accountButtonText, buttonAccounts } from '@/components/accounts/account-label';
 
 /**
  * The Account filter as one toggle button per account (N473), beside the
  * Performance title: clicking one shows only that account; clicking it again
  * goes back to all accounts. Only the accounts of the chosen mode are shown,
- * plus the chosen account if it is of the other mode.
+ * plus the chosen account if it is of the other mode. Only accounts turned on get
+ * a button, labelled PAPER-Alpaca ****4BD4 (N487).
  */
 export function AccountButtons({
   accounts,
@@ -14,12 +16,14 @@ export function AccountButtons({
   accountId,
   onChange,
 }: {
-  accounts: readonly { id: string; name: string; mode: 'paper' | 'live' }[];
+  accounts: readonly { id: string; name: string; mode: 'paper' | 'live'; on: boolean }[];
   mode: 'paper' | 'live';
   accountId: string | undefined;
   onChange: (accountId: string | undefined) => void;
 }) {
-  const shown = accounts.filter((a) => a.mode === mode || a.id === accountId);
+  const shown = buttonAccounts(accounts, accountId).filter(
+    (a) => a.mode === mode || a.id === accountId,
+  );
   if (shown.length === 0) return null;
   return (
     <div role="group" aria-label="Account" className="flex flex-wrap gap-1">
@@ -34,7 +38,7 @@ export function AccountButtons({
             title={on ? 'Show all accounts' : `Only ${a.name}`}
             onClick={() => onChange(on ? undefined : a.id)}
           >
-            {a.name}
+            {accountButtonText(a.name, a.mode)}
           </Button>
         );
       })}

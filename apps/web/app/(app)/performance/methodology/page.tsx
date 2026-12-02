@@ -34,10 +34,7 @@ function Part({ id, title, children }: { id: string; title: string; children: Re
 export default function MethodologyPage() {
   return (
     <>
-      <PageHeader
-        title="How performance is calculated"
-        description="Every figure on the Performance tab comes from fills the broker confirmed, valued the same way each time."
-      />
+      <PageHeader title="How performance is calculated" />
       <p className="mb-4 text-sm">
         <Link href="/performance" className="underline">
           Back to Performance

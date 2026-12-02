@@ -29,6 +29,10 @@ import {
 } from '@tm/db';
 import {
   activeFromFor,
+  legTimeoutMs,
+  legTimeoutStart,
+  unsentExpired,
+  NOT_SENT_REASON,
   checkPreTradeRisk,
   decideDay,
   fallbackStateId,
@@ -472,6 +476,39 @@ async function endActive(
 }
 
 /**
+ * N475: which of a transition's working orders the leg timeout cancels now.
+ * The clock runs from the broker's acceptance (or the send, while no acceptance
+ * is known), 180 s for a market order and the strategy's `legTimeoutSec` for
+ * anything else, never from the open for an order queued while the market was
+ * closed. An order never sent is canceled only once the session it waited for
+ * has closed ("Not sent before the close").
+ */
+export function machineLegTimeouts(
+  working: readonly Pick<
+    RuntimeWork['working'][number],
+    'intent' | 'cancelRequested' | 'submittedAt' | 'acknowledgedAt'
+  >[],
+  execution: Pick<MachineDefinition['execution'], 'legTimeoutSec' | 'marketHoursPolicy'>,
+  now: Date,
+): { intentId: string; reason: string }[] {
+  const out: { intentId: string; reason: string }[] = [];
+  const t = now.getTime();
+  for (const o of working) {
+    if (o.cancelRequested) continue;
+    const from = legTimeoutStart(o);
+    if (from === undefined) {
+      const active = activeFromFor(o.intent.eligibleAt.getTime(), execution.marketHoursPolicy);
+      if (active !== undefined && unsentExpired(active, t))
+        out.push({ intentId: o.intent.id, reason: NOT_SENT_REASON });
+      continue;
+    }
+    if (t - from > legTimeoutMs(o.intent.orderType, execution.legTimeoutSec))
+      out.push({ intentId: o.intent.id, reason: 'Leg timeout' });
+  }
+  return out;
+}
+
+/**
  * One step of the active transition (§2.3, §2.4): wait while its orders work;
  * after the sells, place the buys from the cash they left; after a round, it is
  * done when every leg is under the band, otherwise a new round starts at the
@@ -487,12 +524,8 @@ async function stepActive(
   const { ctx } = env;
   const working = ctx.work.working.filter((o) => o.intent.cycleId === a.cycleId);
   // A leg working past its timeout is cancelled (`cancel_remaining`), and the round goes on.
-  const timeout = env.def.execution.legTimeoutSec * 1000;
-  for (const o of working) {
-    const from = activeFromFor(o.intent.eligibleAt.getTime(), env.def.execution.marketHoursPolicy);
-    if (!o.cancelRequested && from !== undefined && ctx.now.getTime() - from > timeout)
-      await requestCancel(env.tx, o.intent.id, 'app', 'Leg timeout');
-  }
+  for (const c of machineLegTimeouts(working, env.def.execution, ctx.now))
+    await requestCancel(env.tx, c.intentId, 'app', c.reason);
   if (working.length > 0) return;
   const plan = planFor(a.toStateId);
   if (!plan) return;

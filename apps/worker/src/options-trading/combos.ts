@@ -21,6 +21,7 @@ import {
   midLimit,
   optionCombos,
   optionQuoteProblem,
+  quoteRecord,
   optionsSettings,
   OPTIONS_DEFAULTS,
   regularSessionOpenAt,
@@ -96,8 +97,6 @@ const intentFor = (sign: 1 | -1, opening: boolean): PositionIntent =>
     : sign > 0
       ? 'buy_to_close'
       : 'sell_to_close';
-
-const quoteDetail = (q: OptionQuote) => ({ bid: String(q.bid), ask: String(q.ask), at: q.at });
 
 const refusal = (code: string, value?: string, limit?: string): RiskCheckResult =>
   ({
@@ -183,6 +182,8 @@ async function placeComboEntry(
         { id: combo.underlyingId, symbol: underlying.symbol },
         price,
         expiry,
+        undefined,
+        new Set(priced.map((p) => p.symbol)),
       ));
     if (!pick.ok) {
       problem = { code: 'option_contract', message: pick.message };
@@ -225,6 +226,7 @@ async function placeComboEntry(
         words: pick.words,
         listVersion: pick.listVersion,
         ...(pick.greeks ? { greeks: pick.greeks } : {}),
+        ...(pick.swap ? { swap: pick.swap } : {}),
       },
     });
   }
@@ -319,7 +321,7 @@ async function placeComboEntry(
         ? {
             optionDetail: {
               ...p.detail,
-              ...(p.quote ? { quote: quoteDetail(p.quote) } : {}),
+              ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
               combo: comboDetail,
             },
           }
@@ -509,7 +511,7 @@ async function placeComboExit(
       orderGroupId: key,
       optionDetail: {
         ...p.detail,
-        ...(p.quote ? { quote: quoteDetail(p.quote) } : {}),
+        ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
         combo: comboDetail,
       },
     });
@@ -637,7 +639,7 @@ export async function closeProcessSet(
       closeReason: input.closeReason,
       optionDetail: {
         ...p.detail,
-        ...(p.quote ? { quote: quoteDetail(p.quote) } : {}),
+        ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
         combo: comboDetail,
       },
     });
@@ -666,7 +668,11 @@ export async function closeProcessSet(
   return key;
 }
 
-/** One quote per leg, gated (§8.2); each leg's limit at its mid. A problem refuses them all. */
+/**
+ * One quote per leg, gated (§8.2); each leg's limit at its mid. A problem
+ * refuses them all, but every leg is quoted first so each refused leg stores
+ * the quote behind it (N479).
+ */
 async function priceLegs(
   ctx: OptionPassContext,
   legs: PricedLeg[],
@@ -674,6 +680,7 @@ async function priceLegs(
   anySpread = false,
 ): Promise<{ code: string; message: string } | undefined> {
   const settings = optionsSettings();
+  let first: { code: string; message: string } | undefined;
   for (const p of legs) {
     const quote = await ctx.quotes.optionQuote(p.symbol);
     const problem = optionQuoteProblem({
@@ -684,13 +691,21 @@ async function priceLegs(
       contract: p.detail.words,
     });
     const limit = quote ? midLimit(quote) : undefined;
-    if (problem) return { code: problem.code, message: problem.message };
-    if (!quote || !limit || (opening && limit.lte(0)))
-      return { code: 'option_quote_missing', message: `${p.detail.words} had no two-sided quote` };
     p.quote = quote;
+    if (problem) {
+      first ??= { code: problem.code, message: problem.message };
+      continue;
+    }
+    if (!quote || !limit || (opening && limit.lte(0))) {
+      first ??= {
+        code: 'option_quote_missing',
+        message: `${p.detail.words} had no two-sided quote`,
+      };
+      continue;
+    }
     p.limit = limit;
   }
-  return undefined;
+  return first;
 }
 
 /** Net per share of one set, to the cent: + paid, − received. */
@@ -826,7 +841,7 @@ async function repriceCombo(
       await recordReprice(ctx.tx, q.leg.intentId, {
         brokerOrderId: r.brokerOrderId,
         limitPrice: q.limit.toString(),
-        quote: quoteDetail(q.quote),
+        quote: quoteRecord(q.quote, ctx.now),
       });
     const state = optionsState(ctx.work);
     state.combos = { ...state.combos, [key]: { ...rec, netLimit: net.toString() } };

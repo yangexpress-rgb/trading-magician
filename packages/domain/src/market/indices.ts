@@ -38,7 +38,7 @@ export interface IndexListing {
   terms: IndexDataTerms;
   /**
    * Words of the display name a partial search must contain to find it, upper
-   * case (N474): "VOLATILITY" finds the VIX, "FEAR" finds the Fear & Greed Index.
+   * case (N498): "VOLATILITY" finds the VIX, "FEAR" finds the Fear & Greed Index.
    */
   searchWords: readonly string[];
   /**

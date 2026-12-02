@@ -303,7 +303,7 @@ export async function recordValuation(
           difference: difference ? money(difference) : null,
           positions: positionDifferences.length,
         },
-        link: `/performance?account=${account.id}`,
+        link: `/performance/accounts?account=${account.id}#account-${account.id}`,
       });
     } else {
       await resolveAccountIncidents(

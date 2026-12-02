@@ -83,8 +83,25 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   test.setTimeout(120_000);
   await signUpAndVerify(page, uniqueEmail('orders'));
 
-  await page.goto('/orders');
+  // Orders is now Execution, in three tabs (brief v0.3 §3.1).
+  // Orders opens on Today unless the link says otherwise (brief O2).
+  await page.goto('/execution/orders');
+  await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}$/);
+  await expect(
+    page.getByRole('group', { name: 'Date range' }).getByRole('button', { name: '1D' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('No orders match these filters.')).toBeVisible();
+  await page.goto('/execution/orders?date=all');
   await expect(page.getByRole('heading', { name: 'No orders yet' })).toBeVisible();
+  const bar = page.getByRole('search', { name: 'Filter' });
+  const tabsNav = page.getByRole('navigation', { name: 'Execution' });
+  const toTab = async (name: 'Strategies' | 'Orders' | 'Positions') => {
+    await tabsNav.getByRole('link', { name: new RegExp(`^${name}`) }).click();
+    await expect(tabsNav.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  };
 
   // Start from the Strategy Lab, which then points to Orders (§8.1, §15.2).
   const buyer = await createStrategyWithRules(
@@ -94,22 +111,22 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     enterOnly('DEMO-A', (ids, account) => [leg('buy-a', 'Buy A', ids['DEMO-A']!, account, 'buy')]),
   );
   const execution = await startFromLab(page, buyer.id);
-  await execution.getByRole('link', { name: 'Follow its orders in Orders' }).click();
-  await expect(page).toHaveURL(/\/orders\?started=/);
+  await execution.getByRole('link', { name: 'Follow it in Execution' }).click();
+  await expect(page).toHaveURL(/\/execution\/strategies\?started=/);
   // Strategies in execution (renamed N415) open as a list (N304): one row per run, with a
   // sortable, filterable header for each column.
-  await expect(page.getByRole('heading', { name: 'Strategies in execution' })).toBeVisible();
   const runs = page.getByRole('table', { name: 'Strategies in execution' });
   const runRow = runs.getByRole('row', {
-    // Each run names its account, PAPER or LIVE in words (N309).
-    name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER Running Just started/,
+    // Each run names its account, PAPER or LIVE in words (N309), as "PAPER-Name" (N496).
+    name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER-.+ Running Just started/,
   });
   await expect(runRow).toBeVisible();
-  await runs.getByRole('button', { name: 'Filter by Status' }).click();
-  await page.getByRole('dialog', { name: 'Filter by Status' }).getByLabel('Paused').click();
+  // Status is in the filter bar now (brief v0.3 §3.2), with a chip.
+  await bar.getByLabel('Status').selectOption('paused');
+  await expect(page).toHaveURL(/status=paused/);
   await expect(runRow).toBeHidden();
   await expect(page.getByText('No strategy in execution matches these filters.')).toBeVisible();
-  await page.getByRole('button', { name: 'Clear filters (1)' }).click();
+  await bar.getByRole('button', { name: 'Remove filter: Paused' }).click();
   await expect(runRow).toBeVisible();
   await runs.getByRole('button', { name: 'Filter by Strategy' }).click();
   await page
@@ -119,15 +136,17 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.keyboard.press('Escape');
   await expect(runRow).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters (1)' }).click();
-  // Quick filters beside List and Cards (N415): a stock strategy has no Options type.
-  const quick = page.getByRole('group', { name: 'Quick filters' });
+  // One Type control for the whole view (brief v0.3 §3.2): a stock strategy has no Options type.
+  const type = bar.getByRole('group', { name: 'Type' });
   await expect(runRow).toContainText('Stock-ETF');
-  await quick.getByRole('button', { name: 'Options' }).click();
+  await type.getByRole('button', { name: 'Options' }).click();
   await expect(runRow).toBeHidden();
-  await quick.getByRole('button', { name: 'Options' }).click();
-  await quick.getByRole('button', { name: 'Stock-ETF' }).click();
+  await type.getByRole('button', { name: 'Options' }).click();
+  await type.getByRole('button', { name: 'Stock-ETF' }).click();
   await expect(runRow).toBeVisible();
-  await page.getByRole('button', { name: 'Clear filters (1)' }).click();
+  await expect(page.getByRole('group', { name: 'Quick filters' })).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Clear all' }).click();
+  await expect(page).not.toHaveURL(/type=/);
 
   // The cards stay one click away, and the choice is remembered (N304).
   await page.getByRole('button', { name: 'Cards' }).click();
@@ -144,30 +163,89 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   const [nameBox, badgeBox] = [await name.boundingBox(), await running.boundingBox()];
   expect(badgeBox!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height - 1);
   expect(Math.abs(badgeBox!.x - nameBox!.x)).toBeLessThan(2);
-  await expect(page.getByText('Live updates on')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Live updates On' })).toBeVisible();
 
-  // The Entry order appears and fills without a reload.
+  // The Entry order appears and fills without a reload; the tab counts follow (§3.1).
+  await toTab('Orders');
   const buyRow = orderRow(page, 'Buy A');
   await expect(buyRow.getByText('Filled', { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(buyRow).toContainText('Paper');
   await expect(buyRow).toContainText('20 / 20');
+  await expect(tabsNav.getByRole('link', { name: /^Positions/ })).toHaveText(/1 open/);
+  await expect(tabsNav.getByRole('link', { name: /^Strategies/ })).toHaveText(/1 running/);
+  await toTab('Positions');
   const positions = page.getByRole('table', { name: 'Positions' });
   await expect(positions.getByRole('row', { name: /Paper buyer.*DEMO-A.*Long 20/ })).toBeVisible();
 
   // Double-clicking a figure in the list lists the orders it counts (N305).
+  await toTab('Strategies');
   await page.getByRole('button', { name: 'List', exact: true }).click();
   const active = runs.getByRole('row', { name: /Paper buyer/ }).getByRole('button', {
     name: '1: list the orders',
   });
   await expect(active.first()).toBeVisible({ timeout: 30_000 });
-  await active.first().dblclick();
+  // A figure opens on a single click; a double-click on it never drills into the row.
+  await active.first().click();
   const figureDetail = page.getByRole('dialog', { name: /Paper buyer · (Active|Completed)/ });
   await expect(figureDetail.getByRole('button', { name: 'Buy A details' })).toBeVisible();
   await expect(figureDetail.locator('tbody').getByText('Filled', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(figureDetail).toBeHidden();
+  const strategiesUrl = page.url();
+  await active.first().dblclick();
+  await expect(figureDetail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(strategiesUrl);
+
+  // Double-click on the row drills into this run's orders at all dates (brief v0.3 §3.3):
+  // the Strategy dropdown names the strategy. Orders has no chips or Clear all (N494).
+  await runs
+    .getByRole('row', { name: /Paper buyer/ })
+    .getByRole('cell')
+    .first()
+    .dblclick();
+  await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
+  await expect(page).not.toHaveURL(/from=/);
+  await expect(bar.getByRole('list', { name: 'Active filters' })).toHaveCount(0);
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
+  await expect(orderRow(page, 'Buy A')).toBeVisible();
+  // A fresh load of the drill-in lands the same.
+  await page.reload();
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
+  await expect(orderRow(page, 'Buy A')).toBeVisible();
+  // Back returns to Strategies; Forward to the drill-in.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/execution\/strategies/);
+  await page.goForward();
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
+  // Any strategy shows every run again, without a reload.
+  await bar.getByLabel('Strategy').selectOption('');
+  await expect(page).not.toHaveURL(/runtime=/);
+  // The Positions row action: this strategy's positions.
+  await toTab('Strategies');
+  await runs
+    .getByRole('button', { name: /^Show the positions of .*Paper buyer$/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/execution/positions\\?.*strategy=${buyer.id}`));
+  await expect(
+    page
+      .getByRole('table', { name: 'Positions' })
+      .getByRole('row', { name: /Paper buyer.*DEMO-A/ }),
+  ).toBeVisible();
+  // Its Orders button does what the double-click does.
+  await toTab('Strategies');
+  await runs
+    .getByRole('button', { name: /^Show the orders of .*Paper buyer$/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
+  // Orders has no Kill switch or Clear all (N494); Any strategy lifts the drill-in.
+  await expect(page.getByRole('button', { name: 'Pause all trading' })).toHaveCount(0);
+  await bar.getByLabel('Strategy').selectOption('');
 
   // Its detail drawer shows the source rule and the full event timeline.
+  await toTab('Orders');
   await buyRow.getByRole('button', { name: 'Buy A details' }).click();
   const drawer = page.getByRole('dialog', { name: 'Buy A · DEMO-A' });
   await expect(drawer.getByText('Placed by strategy', { exact: false })).toBeVisible();
@@ -208,16 +286,13 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   expect(widened.status()).toBe(200);
   const { rowVersion } = await widened.json();
   // Back on Orders before it starts, so the new order arrives live.
-  await page.goto('/orders');
-  await expect(page.getByText('Live updates on')).toBeVisible();
+  await page.goto('/execution/orders');
+  await expect(page.getByRole('status').filter({ hasText: 'Live updates On' })).toBeVisible();
   await startByApi(page, baseURL!, bid.id, rowVersion);
 
   const bidRow = orderRow(page, 'Low bid');
   await expect(bidRow.getByText('Working', { exact: true })).toBeVisible({ timeout: 30_000 });
-  await page
-    .getByRole('navigation', { name: 'Order views' })
-    .getByRole('button', { name: /^Working/ })
-    .click();
+  await page.getByLabel('Status').selectOption('working');
   await expect(orderRow(page, 'Buy A')).toHaveCount(0);
   await bidRow.getByRole('button', { name: 'Low bid details' }).click();
   const bidDrawer = page.getByRole('dialog', { name: 'Low bid · DEMO-B' });
@@ -230,7 +305,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     'Cancel requested (Canceled by you)',
   );
   await bidDrawer.getByRole('button', { name: 'Close details' }).click();
-  await page.getByRole('button', { name: /^All/ }).click();
+  await page.getByLabel('Status').selectOption('all');
 
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(
@@ -250,10 +325,25 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await stop.getByRole('button', { name: 'Stop execution' }).click();
   await expect(page.getByText('Status: Off')).toBeVisible();
 
-  await page.goto(`/orders?strategy=${buyer.id}`);
+  // A fresh load honours the link's filters (Execution brief Step 0): notifications and
+  // "This strategy's orders" open filtered, and the address keeps them.
+  // Old /orders links (stored notifications) redirect for good, keeping their filters.
+  await page.goto(`/orders?strategy=${bid.id}&view=closed`);
+  await expect(page).toHaveURL(/\/execution\/orders\?/);
+  await expect(page.locator('select[name="strategy"]')).toHaveValue(bid.id);
+  await expect(page.getByLabel('Status')).toHaveValue('closed');
+  await expect(orderRow(page, 'Low bid')).toBeVisible();
+  await expect(orderRow(page, 'Buy A')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`[?&]strategy=${bid.id}(&|$)`));
+  await expect(page).toHaveURL(/[?&]view=closed(&|$)/);
+
+  await page.goto(`/execution/orders?strategy=${buyer.id}`);
+  await expect(page.locator('select[name="strategy"]')).toHaveValue(buyer.id);
+  await expect(orderRow(page, 'Low bid')).toHaveCount(0);
   const closeRow = orderRow(page, 'Close DEMO-A');
   await expect(closeRow).toContainText('(you)');
   await expect(closeRow.getByText('Filled', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await toTab('Positions');
   await expect(page.getByRole('row', { name: /Paper buyer.*DEMO-A.*Long 20/ })).toHaveCount(0);
 
   // Each step was announced in-app (§16.3), unread until marked read.

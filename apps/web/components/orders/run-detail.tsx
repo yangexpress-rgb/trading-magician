@@ -15,6 +15,7 @@ import { signTone } from '@/lib/sign-tone';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { strategyLabel } from './strategy-ref';
+import { usePhone } from '@/lib/phone';
 
 /** A figure on Strategies in execution that was double-clicked (N305). */
 export interface RunDetailRequest {
@@ -49,6 +50,26 @@ const KIND_DESCRIPTION: Record<RunDetailKindDto, string> = {
   today:
     "Every order of the cycles behind today's return: those that completed today (realized) and those still holding a position (unrealized).",
 };
+
+/**
+ * An options process (Wheel, PutWrite) keeps one cycle open for all its sales
+ * (N482), so its open cycle means the process is running, filled or not.
+ */
+const PROCESS_DESCRIPTION: Partial<Record<RunDetailKindDto, string>> = {
+  active:
+    'An options process keeps one cycle open for all its sales while the run is on. It shows every order the process placed, filled or refused, and whether it holds a position now.',
+  today:
+    "Every order of the cycles behind today's return. An options process keeps one cycle open for all its sales, so its cycle is listed while the run is on.",
+};
+
+function cycleStatus(c: RunDetailCycleDto, process: boolean): { label: string; tone: Tone } {
+  if (process && (c.status === 'open' || c.status === 'exit_working'))
+    return {
+      label: c.holding ? 'Running, holding' : 'Running, no position',
+      tone: 'info',
+    };
+  return CYCLE_STATUS[c.status];
+}
 
 const CYCLE_STATUS: Record<RunDetailCycleDto['status'], { label: string; tone: Tone }> = {
   closed: { label: 'Completed', tone: 'ok' },
@@ -101,7 +122,9 @@ export function RunDetailDialog({
   }, [runtimeId, kind]);
 
   const title = request ? `${strategyLabel(request.runtime)} · ${request.column}` : '';
-  const description = kind ? KIND_DESCRIPTION[kind] : undefined;
+  const description = kind
+    ? ((detail?.process ? PROCESS_DESCRIPTION[kind] : undefined) ?? KIND_DESCRIPTION[kind])
+    : undefined;
 
   return (
     <Dialog
@@ -132,6 +155,7 @@ function DetailBody({
   when: (iso: string | null) => string;
   onOpenOrder: (orderId: string) => void;
 }) {
+  const phone = usePhone();
   const cycles = new Map(detail.cycles.map((c) => [c.id, c]));
   const withOrders = new Set(detail.orders.map((o) => o.cycleId));
   const bare = detail.cycles.filter((c) => !withOrders.has(c.id));
@@ -171,6 +195,8 @@ function DetailBody({
       )}
       {detail.cycles.length === 0 ? (
         <p className="text-sm text-ink-muted">Nothing to list: this figure is zero.</p>
+      ) : phone ? (
+        <DetailCards detail={detail} when={when} onOpenOrder={onOpenOrder} />
       ) : (
         <Table label={`${KIND_TITLE[detail.kind]} orders`}>
           <thead>
@@ -196,7 +222,11 @@ function DetailBody({
               const s = ORDER_STATE[o.state];
               return (
                 <tr key={o.id} className="hover:bg-surface-2">
-                  {c ? <CycleCells cycle={c} when={when} /> : <td colSpan={3} />}
+                  {c ? (
+                    <CycleCells cycle={c} process={detail.process} when={when} />
+                  ) : (
+                    <td colSpan={3} />
+                  )}
                   <Td>{PHASE_LABELS[o.phase]}</Td>
                   <Td>
                     <button
@@ -237,7 +267,7 @@ function DetailBody({
             })}
             {bare.map((c) => (
               <tr key={c.id}>
-                <CycleCells cycle={c} when={when} />
+                <CycleCells cycle={c} process={detail.process} when={when} />
                 <Td>—</Td>
                 <Td className="text-ink-muted">No orders</Td>
                 <Td>{''}</Td>
@@ -262,12 +292,14 @@ function DetailBody({
 /** The cycle's number, outcome (with when it ended and any note) and P/L. */
 function CycleCells({
   cycle: c,
+  process,
   when,
 }: {
   cycle: RunDetailCycleDto;
+  process: boolean;
   when: (iso: string | null) => string;
 }) {
-  const s = CYCLE_STATUS[c.status];
+  const s = cycleStatus(c, process);
   return (
     <>
       <Td numeric sortValue={c.seq} className="tabular-nums">
@@ -276,7 +308,9 @@ function CycleCells({
       <Td sortValue={s.label}>
         <Badge tone={s.tone}>{s.label}</Badge>
         <span className="mt-0.5 block text-xs whitespace-nowrap text-ink-muted">
-          {c.closedAt ? `Ended ${when(c.closedAt)}` : `Entry fired ${when(c.entryTriggeredAt)}`}
+          {c.closedAt
+            ? `Ended ${when(c.closedAt)}`
+            : `${process ? 'Started' : 'Entry fired'} ${when(c.entryTriggeredAt)}`}
         </span>
         {c.note && (
           <span className="mt-0.5 block max-w-[16rem] text-xs text-ink-muted">{c.note}</span>
@@ -295,4 +329,85 @@ function CycleCells({
 
 function When({ iso, when }: { iso: string | null; when: (iso: string | null) => string }) {
   return iso ? <time dateTime={iso}>{when(iso)}</time> : <span className="text-ink-muted">—</span>;
+}
+
+/**
+ * The same orders as cards on a phone (mobile cockpit brief v0.2 §2.4): one card
+ * per cycle with its outcome and P/L, its orders listed inside.
+ */
+function DetailCards({
+  detail,
+  when,
+  onOpenOrder,
+}: {
+  detail: RunDetailDto;
+  when: (iso: string | null) => string;
+  onOpenOrder: (orderId: string) => void;
+}) {
+  return (
+    <ul aria-label={`${KIND_TITLE[detail.kind]} orders`} className="space-y-2" data-phone>
+      {detail.cycles.map((c) => {
+        const s = cycleStatus(c, detail.process);
+        const orders = detail.orders.filter((o) => o.cycleId === c.id);
+        return (
+          <li key={c.id} className="rounded-lg border border-line p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">Cycle {c.seq}</span>
+              <Badge tone={s.tone}>{s.label}</Badge>
+              {c.realizedPnl !== null && (
+                <span className={signTone(c.realizedPnl)}>{formatSignedMoney(c.realizedPnl)}</span>
+              )}
+            </div>
+            <p className="text-xs text-ink-muted">
+              {c.closedAt
+                ? `Ended ${when(c.closedAt)}`
+                : `${detail.process ? 'Started' : 'Entry fired'} ${when(c.entryTriggeredAt)}`}
+            </p>
+            {c.note && <p className="text-xs break-words text-ink-muted">{c.note}</p>}
+            {orders.length === 0 ? (
+              <p className="mt-1 text-ink-muted">No orders</p>
+            ) : (
+              <ul className="mt-2 space-y-2 border-t border-line pt-2">
+                {orders.map((o) => {
+                  const st = ORDER_STATE[o.state];
+                  return (
+                    <li key={o.id}>
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          className="min-h-11 min-w-0 text-left font-medium break-words underline"
+                          onClick={() => onOpenOrder(o.id)}
+                        >
+                          {o.legLabel}
+                          <span className="sr-only"> details</span>
+                        </button>
+                        <Badge tone={st.tone}>{st.label}</Badge>
+                      </div>
+                      <p className="text-content">
+                        {PHASE_LABELS[o.phase]} · {label(SIDE_LABELS, o.side)}{' '}
+                        <span className="tabular-nums">
+                          {o.filledQuantity} / {o.quantity}
+                        </span>{' '}
+                        <span className="font-semibold">{o.symbol}</span> ·{' '}
+                        {label(ORDER_TYPE_LABELS, o.orderType)}
+                        {o.limitPrice ? ` ${formatPrice(o.limitPrice)}` : ''}
+                      </p>
+                      {o.averagePrice !== null && (
+                        <p className="text-content">
+                          Filled at{' '}
+                          <span className="tabular-nums">{formatPrice(o.averagePrice)}</span>
+                          {o.filledAt && <> · {when(o.filledAt)}</>}
+                        </p>
+                      )}
+                      {o.reason && <p className="break-words text-ink-muted">{o.reason}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }

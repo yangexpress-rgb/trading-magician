@@ -14,7 +14,7 @@ import {
   type ConePoint,
   type ChartRange,
 } from '@tm/domain';
-import { Alert, Badge, Card, cx } from '@tm/ui';
+import { Alert, Badge, Card } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_COMPARE } from '@/lib/chart-history';
@@ -38,11 +38,12 @@ import { OptionsPanel } from './options-panel';
 import { PricesPanel } from './prices-panel';
 import { PriceChart, type ChartStyle, type ComparedSeries } from './price-chart';
 import { StockPicker } from './stock-picker';
+import { Segmented } from '@/components/segmented';
 import { useChartHistory } from './use-chart-history';
 import { YearRangeLine } from './year-range-line';
 
-/** Every stock or ETF opens on its latest session: 5-minute bars, as candles (N203). */
-const OPENING_VIEW = { range: '1d', interval: '5m', style: 'candles' } as const;
+/** Every stock or ETF opens on its latest session: 5-minute bars, as a line (N497; N203 had candles). */
+const OPENING_VIEW = { range: '1d', interval: '5m', style: 'line' } as const;
 /** An index has daily bars only (CBOE end-of-day, v1.2 item 5): it opens on 5 years of them. */
 const INDEX_VIEW = { range: '5y', interval: '1d', style: 'line' } as const;
 const viewFor = (i: InstrumentOptionDto | undefined) =>
@@ -125,7 +126,7 @@ export function ResearchWorkspace({
     if (sel.instrumentId) q.set('instrument', sel.instrumentId);
     q.set('range', sel.range);
     q.set('interval', sel.interval);
-    if (sel.style !== 'candles') q.set('style', sel.style);
+    if (sel.style !== 'line') q.set('style', sel.style);
     if (sel.end) q.set('date', sel.end);
     if (sel.compare.length) q.set('compare', sel.compare.join(','));
     router.replace(`/research?${q.toString()}`, { scroll: false });
@@ -554,42 +555,6 @@ export function ResearchWorkspace({
             companyFeed={companyFeed}
           />
         )}
-      </div>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string; title?: string | undefined; disabled?: boolean }[];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div role="group" aria-label={label} className="flex items-center gap-2">
-      <span className="text-xs font-medium text-ink-muted">{label}</span>
-      <div className="inline-flex rounded-md border border-line bg-surface-2 p-0.5">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            aria-pressed={o.value === value}
-            disabled={o.disabled}
-            title={o.title}
-            onClick={() => onChange(o.value)}
-            className={cx(
-              'h-7 rounded px-2.5 text-sm tabular-nums disabled:cursor-not-allowed disabled:opacity-40',
-              o.value === value ? 'bg-surface font-semibold text-ink shadow-sm' : 'text-ink-muted',
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
       </div>
     </div>
   );

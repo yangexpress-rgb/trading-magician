@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-01
-- **Design refs:** N474; migration 0136. Built to Yong's "Fear & Greed Index — design brief v0.2"
+- **Design refs:** N498; migration 0136. Built to Yong's "Fear & Greed Index — design brief v0.2"
   (2026-12-01), scope confirmed by Yong on 2026-12-01 with O1 to O5 decided as recommended in the
   v0.1 review, and the step-0 spike's corrections folded in at Yong's word the same day.
 
@@ -52,6 +52,13 @@ the staging worker on 2026-12-01 found:
 6. **Schedule.** One evening poll on trading days at the publication time, plus one 08:00 retry the
    next morning only when the evening poll failed. A one-time backfill about five years back (a
    month later each time CNN answers 500) runs first and is retried after six hours if it fails.
+   The publication time comes from the observation Yong asked for (2026-12-01 to 02): the Dec 1
+   point read 34.97 at 16:30, 18:00 and 20:00 New York, and the next morning's `previous_close` was
+   the same 34.97, so the value is settled by 16:30 and 18:00 stands. By 08:00, though, CNN had
+   rewritten the Dec 1 history point to 34.91 with overnight moves (as Nov 30's point had been on
+   the spike). So the 08:00 retry stores the missed day from `previous_close`, without components,
+   and backfilled days hold CNN's rewritten points; the next evening's poll logs that rewrite of
+   the day before as a disagreement and keeps the stored value.
    Failures keep the raw answer, set the job's scan state to failed and show on Settings › Data
    feeds under "Data the app provides" and on the Sentiment tab; nothing else waits on the job.
 

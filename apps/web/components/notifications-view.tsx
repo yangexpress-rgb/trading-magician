@@ -43,7 +43,6 @@ export function NotificationsView({ prefs }: { prefs: DisplayPreferences }) {
     <>
       <PageHeader
         title="Notifications"
-        description="What your paper strategies did and anything that needs your attention."
         actions={
           data && data.unread > 0 ? (
             <Button onClick={() => void markAll()}>Mark all as read</Button>

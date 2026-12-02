@@ -14,16 +14,60 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
         {subtitle}
         {description && <p className="mt-1 text-sm text-ink-muted">{description}</p>}
       </div>
-      {actions && <div className="flex gap-2">{actions}</div>}
+      {actions && <div className="flex gap-2 phone:flex-wrap">{actions}</div>}
     </div>
   );
 }
+
+/**
+ * A page's tabs, standing in for its heading (N484): the tab names are the
+ * page's largest text and the page title is read by screen readers only, so
+ * no title or description line takes room above the tabs. `actions` sit at
+ * the right end of the tab row. Without a `title` (pages below a section that
+ * carry their own heading) no heading is drawn at all.
+ */
+export function PageTabs({
+  title,
+  label,
+  actions,
+  children,
+  className,
+}: {
+  title?: ReactNode;
+  /** The nav's accessible name. */
+  label: string;
+  actions?: ReactNode;
+  /** The `<li>` tabs; style their links with `pageTabClass`. */
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cx(
+        'mb-6 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-line',
+        className,
+      )}
+    >
+      {title && <h1 className="sr-only">{title}</h1>}
+      <nav aria-label={label} className="overflow-x-auto">
+        <ul className="flex gap-1">{children}</ul>
+      </nav>
+      {actions && <div className="flex flex-wrap items-center gap-2 pb-2">{actions}</div>}
+    </div>
+  );
+}
+
+/** A tab link in `PageTabs` (N484). */
+export const pageTabClass =
+  'flex items-center gap-2 border-b-2 border-transparent px-4 py-2.5 text-lg phone:px-3 whitespace-nowrap text-ink-muted hover:text-ink';
+/** Added to the current tab's link. */
+export const pageTabActiveClass = '!border-accent font-semibold !text-ink';
 
 export function Card({
   children,

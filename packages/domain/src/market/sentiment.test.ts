@@ -62,7 +62,7 @@ function payload(over: Record<string, unknown> = {}) {
 
 const NOW = new Date('2026-12-01T15:40:30Z'); // 10:40 New York
 
-describe('FNG listing and search (N474)', () => {
+describe('FNG listing and search (N498)', () => {
   it('is an indicator-only platform index with an age limit, found by "fear"', () => {
     const l = indexListingBySymbol('FNG');
     expect(l).toMatchObject({

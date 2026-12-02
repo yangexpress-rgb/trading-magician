@@ -24,7 +24,7 @@ export const metadata: Metadata = { title: 'Sentiment · Quantitative Research' 
 export const dynamic = 'force-dynamic';
 
 /**
- * Research › Sentiment (Fear & Greed brief v0.2 §6, N474, ADR 0140): CNN's
+ * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
  * Fear & Greed Index from the app's stored series, never fetched live from
  * CNN. The headline number first; history, components and plumbing below.
  */

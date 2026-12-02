@@ -13,7 +13,6 @@ import {
   type ChartInterval,
   type ChartRange,
 } from '@tm/domain';
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { ResearchNav } from '@/components/research/research-nav';
@@ -81,10 +80,6 @@ export default async function ResearchPage({
 
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Pick a stock or ETF and study its price history, options and company financials."
-      />
       <ResearchNav />
       <ResearchWorkspace
         instruments={instruments}
@@ -95,8 +90,8 @@ export default async function ResearchPage({
           instrumentId,
           range,
           interval,
-          // Candles unless the address asks for a line (N203).
-          style: one(params.style) === 'line' ? 'line' : 'candles',
+          // A line unless the address asks for candles (N497; N203 had candles).
+          style: one(params.style) === 'candles' ? 'candles' : 'line',
           end,
           compare,
         }}

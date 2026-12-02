@@ -59,4 +59,5 @@ screen (about 11,000 listings) would cost hundreds of feed requests per screen.
   the screener and Price charts show the 50-day and 200-day change % (trading days) without
   loading 200 sessions for every listing on each screen. Same coverage as the 52-week columns.
 - Price charts' Prices section shows the screener's columns for the charted and compared symbols
-  from a screen of just those symbols (`stock_screen.symbols`).
+  from a screen of just those symbols (`stock_screen.symbols`). It leaves out the options
+  columns, which the Options section below it shows from the live chain (Yong, 2026-12-01).

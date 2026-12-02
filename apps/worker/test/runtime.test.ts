@@ -347,7 +347,10 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('paper runtime: Entry first, Exit second (§6.9)', () => {
+// Full Entry-to-Exit cycles over many worker passes: CI runs them in 3–5 s, too
+// close to vitest's 5 s default (main 38ede5f timed out at 5046 ms). Same
+// treatment as the other lifecycle groups (PR #275).
+describe('paper runtime: Entry first, Exit second (§6.9)', { timeout: 30_000 }, () => {
   it('runs a pair strategy from Entry to Exit and closes the cycle', async () => {
     clock = T0;
     const { runtimeId, strategy } = await startPaper('Pair', pairDefinition());
