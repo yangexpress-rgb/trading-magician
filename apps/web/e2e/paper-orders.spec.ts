@@ -163,7 +163,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   const [nameBox, badgeBox] = [await name.boundingBox(), await running.boundingBox()];
   expect(badgeBox!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height - 1);
   expect(Math.abs(badgeBox!.x - nameBox!.x)).toBeLessThan(2);
-  await expect(page.getByText('Live updates on')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Live updates On' })).toBeVisible();
 
   // The Entry order appears and fills without a reload; the tab counts follow (§3.1).
   await toTab('Orders');
@@ -287,7 +287,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   const { rowVersion } = await widened.json();
   // Back on Orders before it starts, so the new order arrives live.
   await page.goto('/execution/orders');
-  await expect(page.getByText('Live updates on')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Live updates On' })).toBeVisible();
   await startByApi(page, baseURL!, bid.id, rowVersion);
 
   const bidRow = orderRow(page, 'Low bid');

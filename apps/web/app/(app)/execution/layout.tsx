@@ -2,6 +2,7 @@ import { asc, schema, sql, withTenant } from '@tm/db';
 import type { ReactNode } from 'react';
 import { ExecutionView } from '@/components/orders/orders-view';
 import { appDb } from '@/lib/server/db';
+import { filterAccounts } from '@/lib/server/filter-accounts';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 
@@ -27,14 +28,7 @@ export default async function ExecutionLayout({ children }: { children: ReactNod
       .select({ id: schema.instruments.id, symbol: schema.instruments.symbol })
       .from(schema.instruments)
       .orderBy(asc(schema.instruments.symbol)),
-    accounts: await tx
-      .select({
-        id: schema.tradingAccounts.id,
-        nickname: schema.tradingAccounts.nickname,
-        mode: schema.tradingAccounts.mode,
-      })
-      .from(schema.tradingAccounts)
-      .orderBy(asc(schema.tradingAccounts.nickname)),
+    accounts: await filterAccounts(tx),
   }));
 
   return (

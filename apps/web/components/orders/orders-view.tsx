@@ -17,7 +17,6 @@ import {
   cx,
   Dialog,
   EmptyState,
-  ModeBadge,
   OrdersIcon,
   PageTabs,
   pageTabActiveClass,
@@ -908,7 +907,7 @@ export function ExecutionView({
 }: {
   prefs: DisplayPreferences;
   /** Every account, for the Account buttons (N309): each with its label and PAPER or LIVE. */
-  accounts: { id: string; nickname: string; mode: 'paper' | 'live' }[];
+  accounts: { id: string; nickname: string; mode: 'paper' | 'live'; on: boolean }[];
   strategies: { id: string; name: string; labNumber: string | null }[];
   instruments: { id: string; symbol: string }[];
 }) {
@@ -1178,9 +1177,22 @@ export function ExecutionView({
           <div className="flex flex-wrap items-center gap-3">
             <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
             {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
-            <ModeBadge mode="paper" />
-            <span role="status" className="text-sm text-ink-muted">
-              {LIVE_TEXT[data.live]}
+            <span
+              role="status"
+              className="text-sm text-ink-muted"
+              title="The page refreshes on its own as orders, fills and prices change; no need to reload"
+            >
+              {data.live === 'live' ? (
+                <>
+                  {/* N487: the state in bold, highlighted. */}
+                  Live updates{' '}
+                  <strong className="rounded bg-ok-soft px-1.5 py-0.5 font-semibold text-ok">
+                    On
+                  </strong>
+                </>
+              ) : (
+                LIVE_TEXT[data.live]
+              )}
             </span>
             <KillSwitchButton status={data.status} onChanged={data.refresh} />
           </div>

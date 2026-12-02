@@ -267,7 +267,7 @@ export function PerformanceView({
 }: {
   prefs: DisplayPreferences;
   initialFilters: PerformanceFilters;
-  accounts: { id: string; name: string; mode: 'paper' | 'live' }[];
+  accounts: { id: string; name: string; mode: 'paper' | 'live'; on: boolean }[];
   strategies: {
     id: string;
     name: string;
