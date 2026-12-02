@@ -1,7 +1,8 @@
-import type { PatternDecayDueAnswer, PatternScanAnswer } from '@tm/db';
+import { fillPatternEventPaths, type PatternDecayDueAnswer, type PatternScanAnswer } from '@tm/db';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
+import { localDatabase } from './features';
 import { pushOnce } from './ml';
 import type { RunResult } from './python';
 
@@ -35,8 +36,11 @@ export interface MiningResult {
 
 /** Fresh occurrences in one decay push. */
 export const DECAY_PART_SIZE = 20_000;
-/** Occurrences per scan-result push (N350): about 2.5 MB of JSON, under the cloud's 4 MB limit. */
-export const SCAN_PART_SIZE = 15_000;
+/**
+ * Occurrences per scan-result push (N350): with each occurrence's event-study path (N496, up to
+ * 70 returns), about 3 MB of JSON, under the cloud's 4 MB limit.
+ */
+export const SCAN_PART_SIZE = 2_500;
 
 /**
  * Splits a scan's patterns into parts of at most `size` occurrences. Every pattern goes in the
@@ -75,6 +79,13 @@ export function scanParts<P extends { occurrences: readonly unknown[] }>(
  * keeps the ones it already has.
  */
 const DECAY_RESEND_DAYS = 90;
+
+/**
+ * A path return as sent: six decimals keep the JSON small (N496). A day with none is null
+ * (postgres.js reads a NULL inside a real[] as NaN).
+ */
+const pathReturn = (r: number | null) =>
+  r === null || !Number.isFinite(Number(r)) ? null : Math.round(Number(r) * 1e6) / 1e6;
 
 type LocalScan = {
   id: string;
@@ -132,8 +143,19 @@ async function pushScan(
         status: 'candidate' | 'verified';
       }[]
     >`select id::text, rank, rule, stats, status from pattern where scan_id = ${scan.id} order by rank`;
+    const [config] = await sql<{ horizon: number | null }[]>`
+      select (config -> 'outcome' ->> 'horizon')::int as horizon from pattern_scan where id = ${scan.id}`;
     const withOccurrences = [];
     for (const p of patterns) {
+      // Each occurrence's event-study path (N496), from the local factor store, goes up with it,
+      // so the cloud's pattern pages never read a factor store.
+      const horizon = config?.horizon;
+      if (typeof horizon === 'number') {
+        let filled = 0;
+        do {
+          filled = await fillPatternEventPaths(localDatabase(sql), p.id, horizon);
+        } while (filled > 0);
+      }
       // The scan's own evidence only: live ("fresh") occurrences are the decay job's.
       const occ = await sql<
         {
@@ -144,9 +166,11 @@ async function pushScan(
           max_runup: number;
           max_drawdown: number;
           forward_return: number;
+          path: (number | null)[] | null;
         }[]
       >`
-        select instrument_id::text, as_of::text, "window", hit, max_runup, max_drawdown, forward_return
+        select instrument_id::text, as_of::text, "window", hit, max_runup, max_drawdown, forward_return,
+               path
         from pattern_occurrence where pattern_id = ${p.id} and "window" in ('discovery', 'holdout')
         order by as_of, instrument_id`;
       withOccurrences.push({
@@ -161,6 +185,7 @@ async function pushScan(
               Number(o.max_runup),
               Number(o.max_drawdown),
               Number(o.forward_return),
+              ...(o.path === null ? [] : [o.path.map(pathReturn)]),
             ] as const,
         ),
       });

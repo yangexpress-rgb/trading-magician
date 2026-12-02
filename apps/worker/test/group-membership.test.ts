@@ -109,6 +109,18 @@ describe('S&P 500 membership import (N324)', () => {
     const y2023 = third.byYear.find((y) => y.year === 2023)!;
     expect(y2023.members).toBeGreaterThan(500);
     expect(y2023.unresolved + y2023.noBars).toBe(y2023.members);
+
+    // With research on the Local Companion the factor store isn't here: no years (N496).
+    const away = await syncSp500Membership({
+      db: t!.owner.db,
+      factorStore: false,
+      resolve: async (symbols) => new Map([...listed].filter(([s]) => symbols.includes(s))),
+      barsFrom: '2016-01-04',
+      now: () => new Date('2026-11-23T15:00:00Z'),
+      logger: silent,
+    });
+    expect(away.byYear).toEqual([]);
+    expect(away.unchanged).toBe(SP500_PERIODS.length);
   }, 60_000);
 
   it('a file that drops a period deletes it, and a closed period updates', async () => {

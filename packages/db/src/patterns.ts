@@ -1,4 +1,8 @@
 import {
+  EVENT_PATH_BEFORE,
+  eventPathAfter,
+  eventPathFromDays,
+  eventPathReturns,
   type EventPath,
   type PatternAtom,
   type PatternScanConfig,
@@ -23,6 +27,7 @@ import { LibraryError, registerLibraryEntry } from './library';
 import type { ResearchTx } from './research';
 import {
   factorCoverage,
+  factorCoverageReports,
   factorSnapshots,
   instruments,
   patternOccurrences,
@@ -302,6 +307,55 @@ export async function factorCoverageReport(db: Db): Promise<FactorCoverageReport
   };
 }
 
+/** The coverage report as the Local Companion made it (N496), with when and by whom. */
+export interface StoredFactorCoverageReport {
+  report: FactorCoverageReport;
+  madeAt: Date;
+  source: string;
+}
+
+/** Stores the companion's coverage report, replacing the last one. */
+export async function saveFactorCoverageReport(
+  db: Db,
+  input: { report: FactorCoverageReport; madeAt: Date; source: string },
+): Promise<void> {
+  await db
+    .insert(factorCoverageReports)
+    .values({ id: 1, report: input.report, madeAt: input.madeAt, source: input.source })
+    .onConflictDoUpdate({
+      target: factorCoverageReports.id,
+      set: { report: input.report, madeAt: input.madeAt, source: input.source },
+      // An older report never replaces a newer one.
+      setWhere: sql`${factorCoverageReports.madeAt} <= ${input.madeAt.toISOString()}::timestamptz`,
+    });
+}
+
+/** The companion's last coverage report, or null before the first. */
+export async function storedFactorCoverageReport(
+  db: Db,
+): Promise<StoredFactorCoverageReport | null> {
+  const [row] = await db.select().from(factorCoverageReports).limit(1);
+  if (!row) return null;
+  return { report: row.report as FactorCoverageReport, madeAt: row.madeAt, source: row.source };
+}
+
+/**
+ * The coverage report the Patterns page shows: with research on the Local
+ * Companion, the one it last sent (N496), so the cloud's copy of the factor
+ * store is not read; before its first report, or with research in the cloud,
+ * the report from the store `db` holds.
+ */
+export async function patternsCoverage(
+  db: Db,
+  mode: 'cloud' | 'companion',
+): Promise<{ report: FactorCoverageReport; madeAt?: Date; source?: string }> {
+  if (mode === 'companion') {
+    const stored = await storedFactorCoverageReport(db);
+    if (stored) return stored;
+  }
+  return { report: await factorCoverageReport(db) };
+}
+
 // ---------------------------------------------------------------------------
 // Scans and patterns (brief §6–§8): the owner's, read and queued inside their tenant.
 
@@ -470,10 +524,33 @@ export async function listPatternOccurrences(
     );
 }
 
+/** An occurrence's instrument rows around it, in date order (the factor store's bar ratios). */
+type PathRow = { occ: string; inst: string; day: string; r: number | null };
+
+function groupPathRows(rows: readonly PathRow[]) {
+  const byOcc = new Map<
+    string,
+    { occ: string; inst: string; days: { day: string; r: number | null }[] }
+  >();
+  for (const row of rows) {
+    const k = `${row.inst}|${row.occ}`;
+    const entry = byOcc.get(k) ?? { occ: row.occ, inst: row.inst, days: [] };
+    entry.days.push({ day: row.day, r: row.r === null ? null : Number(row.r) });
+    byOcc.set(k, entry);
+  }
+  return [...byOcc.values()];
+}
+
+/** Calendar slack around an occurrence: weekends and holidays, about 1.6 calendar days per trading day. */
+const calendarDays = (tradingDays: number) => Math.ceil(tradingDays * 1.6) + 6;
+
 /**
  * Each occurrence's daily returns from `before` trading days earlier to
- * `after` later, from the factor store's bar ratios (the event study, §8).
- * Offsets count the instrument's own snapshot rows, which are trading days.
+ * `after` later (the event study, §8). An occurrence's stored path is read
+ * when it has one (N496); otherwise the factor store's bar ratios are, where
+ * offsets count the instrument's own snapshot rows, which are trading days.
+ * With research on the Local Companion every occurrence carries its path, so
+ * the cloud's copy of the factor store is not read.
  */
 export async function patternEventPaths(
   tx: Transaction,
@@ -482,25 +559,25 @@ export async function patternEventPaths(
   before: number,
   after: number,
 ): Promise<EventPath[]> {
-  // Calendar slack: weekends and holidays, about 1.6 calendar days per trading day.
-  const back = Math.ceil(before * 1.6) + 6;
-  const ahead = Math.ceil(after * 1.6) + 6;
-  const rows = await tx.execute<{ occ: string; inst: string; day: string; r: number | null }>(sql`
+  const stored = await tx.execute<{ path: (number | null)[] | null }>(sql`
+    select path from pattern_occurrence
+    where pattern_id = ${patternId} and "window" = ${window} and path is not null`);
+  const out: EventPath[] = [];
+  for (const { path } of stored) {
+    if (!path || path.length === 0) continue;
+    const { returns } = eventPathReturns(path.map((r) => (r === null ? null : Number(r))));
+    const kept = new Map<number, number>();
+    for (const [k, r] of returns) if (k > -before && k <= after) kept.set(k, r);
+    out.push({ returns: kept });
+  }
+  const rows = await tx.execute<PathRow>(sql`
     select o.as_of::text as occ, o.instrument_id::text as inst, s.as_of::text as day, s.close_ret as r
     from pattern_occurrence o
     join factor_snapshot s on s.instrument_id = o.instrument_id
-      and s.as_of between o.as_of - ${back}::int and o.as_of + ${ahead}::int
-    where o.pattern_id = ${patternId} and o."window" = ${window}
+      and s.as_of between o.as_of - ${calendarDays(before)}::int and o.as_of + ${calendarDays(after)}::int
+    where o.pattern_id = ${patternId} and o."window" = ${window} and o.path is null
     order by o.instrument_id, o.as_of, s.as_of`);
-  const byOcc = new Map<string, { occ: string; days: { day: string; r: number | null }[] }>();
-  for (const row of rows) {
-    const k = `${row.inst}|${row.occ}`;
-    const entry = byOcc.get(k) ?? { occ: row.occ, days: [] };
-    entry.days.push({ day: row.day, r: row.r === null ? null : Number(row.r) });
-    byOcc.set(k, entry);
-  }
-  const out: EventPath[] = [];
-  for (const { occ, days } of byOcc.values()) {
+  for (const { occ, days } of groupPathRows(rows)) {
     const at = days.findIndex((d) => d.day === occ);
     if (at < 0) continue;
     const returns = new Map<number, number>();
@@ -511,6 +588,90 @@ export async function patternEventPaths(
     out.push({ returns });
   }
   return out;
+}
+
+/**
+ * Fills the stored event-study path (N496) of up to `limit` of one pattern's
+ * discovery and holdout occurrences that have none, from the factor store `db`
+ * holds. An occurrence whose day the store lacks gets an empty path, so it is
+ * not tried again. Returns how many occurrences it filled (0: none left).
+ */
+export async function fillPatternEventPaths(
+  db: Db,
+  patternId: string,
+  horizon: number,
+  limit = 2_000,
+): Promise<number> {
+  const after = eventPathAfter(horizon);
+  const rows = await db.execute<{
+    occ: string;
+    inst: string;
+    day: string | null;
+    r: number | null;
+  }>(sql`
+    with occ as (
+      select instrument_id, as_of from pattern_occurrence
+      where pattern_id = ${patternId} and "window" in ('discovery', 'holdout') and path is null
+      order by instrument_id, as_of
+      limit ${limit})
+    select occ.as_of::text as occ, occ.instrument_id::text as inst, s.as_of::text as day,
+           s.close_ret as r
+    from occ
+    left join factor_snapshot s on s.instrument_id = occ.instrument_id
+      and s.as_of between occ.as_of - ${calendarDays(EVENT_PATH_BEFORE)}::int
+                      and occ.as_of + ${calendarDays(after)}::int
+    order by occ.instrument_id, occ.as_of, s.as_of`);
+  const found = groupPathRows(rows.filter((r): r is PathRow => r.day !== null)).map(
+    ({ occ, inst, days }) => ({
+      instrument_id: inst,
+      as_of: occ,
+      path: eventPathFromDays(days, occ, after) ?? [],
+    }),
+  );
+  const seen = new Set(found.map((f) => `${f.instrument_id}|${f.as_of}`));
+  const filled = [...found];
+  for (const r of rows) {
+    const k = `${r.inst}|${r.occ}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    filled.push({ instrument_id: r.inst, as_of: r.occ, path: [] });
+  }
+  for (let i = 0; i < filled.length; i += CHUNK) {
+    await db.execute(sql`
+      update pattern_occurrence o set path = v.path
+      from jsonb_to_recordset(${JSON.stringify(filled.slice(i, i + CHUNK))}::text::jsonb)
+        as v(instrument_id uuid, as_of date, path real[])
+      where o.pattern_id = ${patternId} and o.instrument_id = v.instrument_id and o.as_of = v.as_of
+        and o.path is null`);
+  }
+  return filled.length;
+}
+
+/**
+ * The patterns whose discovery or holdout occurrences still lack a stored
+ * path, with their scan's horizon; at most `limit`.
+ */
+export async function patternsWithoutPaths(
+  db: Db,
+  limit: number,
+): Promise<{ patternId: string; horizon: number }[]> {
+  const rows = await db.execute<{ id: string; horizon: number }>(sql`
+    select p.id::text, (s.config -> 'outcome' ->> 'horizon')::int as horizon
+    from pattern p join pattern_scan s on s.id = p.scan_id
+    where exists (select 1 from pattern_occurrence o
+                  where o.pattern_id = p.id and o."window" in ('discovery', 'holdout')
+                    and o.path is null)
+    order by p.created_at, p.id
+    limit ${limit}`);
+  return rows.map((r) => ({ patternId: r.id, horizon: Number(r.horizon) }));
+}
+
+/** Whether `db` holds any factor store rows (the cloud's copy may have been dropped). */
+export async function factorStoreHasRows(db: Db): Promise<boolean> {
+  const rows = await db.execute<{ any: boolean }>(
+    sql`select exists (select 1 from factor_snapshot) as any`,
+  );
+  return Boolean(rows[0]?.any);
 }
 
 const pctText = (v: number) => `${(v * 100).toFixed(1)}%`;

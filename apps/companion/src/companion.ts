@@ -5,7 +5,7 @@ import { runJobs, type Job, type SchedulerHooks, type StopReason } from './sched
 import { startLocalStore, type LocalStore } from './store';
 import { pullReference, recordJob } from './sync';
 import { CloudData, type CloudDataOptions } from './cloud-data';
-import { runFactorPass, runFeaturePass } from './features';
+import { pushCoverageReport, runFactorPass, runFeaturePass } from './features';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { ensurePython, runTrainer, type RunResult } from './python';
@@ -82,7 +82,14 @@ export function companionJobs(
       run: async () => {
         try {
           const pass = await runFactorPass(store.sql, cloud);
-          return { rows: pass.rows, members: pass.members, pending: pass.pending };
+          // The coverage report goes up hourly (N496), so the cloud never reads a factor store.
+          const coverage = await pushCoverageReport(store.sql, client);
+          return {
+            rows: pass.rows,
+            members: pass.members,
+            pending: pass.pending,
+            ...(coverage ? { coverageSent: true } : {}),
+          };
         } catch (error) {
           if (error instanceof CompanionApiError && error.code === 'not_producer') {
             return { skipped: 'not the research producer' };

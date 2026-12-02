@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EVENT_PATH_BEFORE,
+  eventPathAfter,
+  eventPathFromDays,
+  eventPathReturns,
   eventStudy,
   hitRateWords,
   outcomeShort,
@@ -77,5 +81,32 @@ describe('event study', () => {
     expect(one!.n).toBe(2);
     expect(one!.mean).toBeCloseTo(0.03);
     expect(two!.n).toBe(1);
+  });
+});
+
+describe('stored event paths (N496)', () => {
+  const days = Array.from({ length: 40 }, (_, i) => ({
+    day: `2024-02-${String(i + 1).padStart(2, '0')}`,
+    r: i === 12 ? null : i / 100,
+  }));
+
+  it('keeps offsets -9 to the horizon plus a week, at most 60', () => {
+    expect(EVENT_PATH_BEFORE).toBe(10);
+    expect(eventPathAfter(15)).toBe(20);
+    expect(eventPathAfter(63)).toBe(60);
+  });
+
+  it('round-trips the returns the event study reads, skipping missing days', () => {
+    const path = eventPathFromDays(days, days[15]!.day, 5)!;
+    expect(path).toHaveLength(9 + 1 + 5);
+    expect(path[0]).toBe(0.06); // offset -9
+    expect(path[14]).toBe(0.2); // offset +5
+    const { returns } = eventPathReturns(path);
+    expect(returns.get(-9)).toBe(0.06);
+    expect(returns.has(-3)).toBe(false); // the null day
+    expect(returns.get(5)).toBe(0.2);
+    // Past the last stored day: null.
+    expect(eventPathFromDays(days, days[38]!.day, 5)!.slice(-4)).toEqual([null, null, null, null]);
+    expect(eventPathFromDays(days, '2023-01-01', 5)).toBeNull();
   });
 });

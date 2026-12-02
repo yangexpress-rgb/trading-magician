@@ -3,16 +3,30 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import {
+  factorStoreHasRows,
+  fillPatternEventPaths,
   getPattern,
   getPatternScan,
   listPatternScans,
+  patternEventPaths,
+  patternsCoverage,
+  patternsWithoutPaths,
+  saveFactorCoverageReport,
+  storedFactorCoverageReport,
   promotePattern,
   queuePatternScan,
   requestReverify,
   theoryNumberById,
 } from '../src/patterns';
 import { provisionWorkspace } from '../src/provision';
-import { patterns, strategies, strategyLibraryEntries, users } from '../src/schema';
+import {
+  instruments,
+  patternOccurrences,
+  patterns,
+  strategies,
+  strategyLibraryEntries,
+  users,
+} from '../src/schema';
 import { withTenant } from '../src/tenant';
 import { createTestDatabase, type TestDatabase } from './harness';
 
@@ -179,5 +193,113 @@ describe('promotion (fixture 6)', () => {
         return promotePattern(tx, userA, p, s);
       }),
     ).rejects.toThrow(/already in the Theory Library/);
+  });
+});
+
+describe('event-study paths stored on each occurrence (N496)', () => {
+  // Trading days for one instrument: weekdays from 2024-01-01, close_ret = day index / 1000.
+  const days: string[] = [];
+  for (let d = new Date('2024-01-01T00:00:00Z'); days.length < 80; d.setUTCDate(d.getUTCDate() + 1))
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) days.push(d.toISOString().slice(0, 10));
+  let instrumentId: string;
+  let otherId: string;
+
+  beforeAll(async () => {
+    const rows = await t.owner.db.select({ id: instruments.id }).from(instruments).limit(2);
+    instrumentId = rows[0]!.id;
+    otherId = rows[1]!.id;
+    for (let i = 0; i < days.length; i += 1)
+      await t.owner.db.execute(sql`
+        insert into factor_snapshot (as_of, instrument_id, "values", close_ret, catalogue_version)
+        values (${days[i]!}, ${instrumentId}, '{}'::jsonb, ${(i + 1) / 1000}, 1)`);
+    // Two occurrences with factor rows, one on a day the store lacks for its instrument.
+    await t.owner.db.insert(patternOccurrences).values([
+      ...[30, 50].map((i) => ({
+        patternId,
+        userId: userA,
+        instrumentId,
+        asOf: days[i]!,
+        window: i === 30 ? 'discovery' : 'holdout',
+        hit: true,
+        maxRunup: 0.1,
+        maxDrawdown: -0.02,
+        forwardReturn: 0.05,
+      })),
+      {
+        patternId,
+        userId: userA,
+        instrumentId: otherId,
+        asOf: days[40]!,
+        window: 'holdout',
+        hit: false,
+        maxRunup: 0.01,
+        maxDrawdown: -0.03,
+        forwardReturn: -0.01,
+      },
+    ]);
+  });
+
+  it('reads the same event study before and after the paths are stored', async () => {
+    const before = await as(userA, (tx) => patternEventPaths(tx, patternId, 'holdout', 10, 20));
+    expect(await patternsWithoutPaths(t.worker.db, 10)).toEqual([{ patternId, horizon: 15 }]);
+    expect(await factorStoreHasRows(t.worker.db)).toBe(true);
+    // The worker's login fills them (horizon 15: offsets -9 to +20).
+    expect(await fillPatternEventPaths(t.worker.db, patternId, 15)).toBe(3);
+    expect(await fillPatternEventPaths(t.worker.db, patternId, 15)).toBe(0);
+    expect(await patternsWithoutPaths(t.worker.db, 10)).toEqual([]);
+    const stored = await t.owner.db
+      .select({ asOf: patternOccurrences.asOf, path: patternOccurrences.path })
+      .from(patternOccurrences)
+      .where(eq(patternOccurrences.patternId, patternId));
+    const byDay = new Map(stored.map((r) => [r.asOf, r.path]));
+    const path = byDay.get(days[50]!)!;
+    expect(path).toHaveLength(30);
+    expect(path[0]).toBeCloseTo(42 / 1000, 6); // offset -9: day index 41
+    expect(path[29]).toBeCloseTo(71 / 1000, 6); // offset +20: day index 70
+    expect(byDay.get(days[40]!)).toEqual([]); // no factor rows for that instrument
+    // The cloud's factor store is no longer read for them: emptying it changes nothing.
+    await t.owner.db.execute(sql`truncate factor_snapshot`);
+    const after = await as(userA, (tx) => patternEventPaths(tx, patternId, 'holdout', 10, 20));
+    expect(after).toHaveLength(before.length);
+    const asObj = (ps: typeof before) =>
+      ps.map((p) => Object.fromEntries([...p.returns].map(([k, v]) => [k, Number(v.toFixed(6))])));
+    expect(asObj(after)).toEqual(asObj(before));
+  });
+});
+
+describe("the Patterns page's coverage report (N496)", () => {
+  const report = {
+    rows: 10,
+    days: 2,
+    first: '2024-01-02',
+    last: '2024-01-03',
+    instruments: 5,
+    tableBytes: 8192,
+    factors: [],
+    categories: [],
+  };
+
+  it('shows the companion report in companion mode, and never an older one over a newer one', async () => {
+    expect(await storedFactorCoverageReport(t.worker.db)).toBeNull();
+    // Before the first report, the store's own.
+    const cloud = await as(userA, (tx) => patternsCoverage(tx, 'companion'));
+    expect(cloud.source).toBeUndefined();
+    const newer = new Date('2026-12-02T04:00:00Z');
+    await saveFactorCoverageReport(t.worker.db, {
+      report,
+      madeAt: newer,
+      source: 'Local companion 0.2.0 (darwin-arm64)',
+    });
+    await saveFactorCoverageReport(t.worker.db, {
+      report: { ...report, rows: 1 },
+      madeAt: new Date('2026-12-02T03:00:00Z'),
+      source: 'Local companion 0.2.0 (darwin-arm64)',
+    });
+    const shown = await as(userA, (tx) => patternsCoverage(tx, 'companion'));
+    expect(shown.report.rows).toBe(10);
+    expect(shown.madeAt?.toISOString()).toBe(newer.toISOString());
+    expect(shown.source).toBe('Local companion 0.2.0 (darwin-arm64)');
+    // With research in the cloud, the store's own report.
+    expect((await as(userA, (tx) => patternsCoverage(tx, 'cloud'))).source).toBeUndefined();
   });
 });

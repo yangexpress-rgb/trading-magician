@@ -214,6 +214,8 @@ const trainerWriting =
     return { code: 0, tail: [] };
   };
 
+const mlPushes = () => pushes.filter((p) => p.kind.startsWith('ml_'));
+
 const round = (trainer: TrainerRunner, miner?: MinerRunner) => {
   const controller = new AbortController();
   return runCompanion({
@@ -256,8 +258,8 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
 
   it('mirrors the cloud’s runs and pushes only what the companion made', async () => {
     expect(await round(trainerWriting('2021-01-29'))).toEqual({ kind: 'aborted' });
-    expect(pushes.map((p) => p.kind)).toEqual(['ml_run', 'ml_evaluation', 'ml_report']);
-    const [runPush, evalPush] = pushes;
+    expect(mlPushes().map((p) => p.kind)).toEqual(['ml_run', 'ml_evaluation', 'ml_report']);
+    const [runPush, evalPush] = mlPushes();
     expect(runPush!.payload).toMatchObject({
       run: { modelKey: 'mf-ranker-ridge', predictionDate: '2021-01-29', maxLabelEnd: '2021-01-04' },
       // Sent in instrument-id order.
@@ -284,7 +286,7 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
 
   it('sends nothing twice', async () => {
     await round(trainerWriting(null));
-    expect(pushes).toHaveLength(3);
+    expect(mlPushes()).toHaveLength(3);
   });
 
   it('gives way when the cloud serves a date first', async () => {
@@ -345,6 +347,11 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
       expect(job).toEqual([{ error: null }]);
     });
     expect(fetchKinds).toContain('pattern_members');
+    // Its coverage report goes up for the Patterns page, at most once an hour (N496).
+    const coverage = pushes.filter((p) => p.kind === 'factor_coverage_report');
+    expect(coverage).toHaveLength(1);
+    expect(coverage[0]!.clientKey).toMatch(/^coverage:\d{4}-\d{2}-\d{2}T\d{2}$/);
+    expect(coverage[0]!.payload).toMatchObject({ report: { instruments: 2 } });
   });
 
   it('mines a queued scan from the cloud on the local store and sends its result once (ADR 0120)', async () => {
@@ -353,7 +360,7 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
     queuedScans.push({
       id: scanId,
       userId,
-      config: { direction: 'spike' },
+      config: { direction: 'spike', outcome: { horizon: 5 } },
       summary: 'Spikes',
       createdAt: new Date().toISOString(),
     });
@@ -393,6 +400,9 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
     // The scan's own evidence only; the live occurrence stays here.
     const [pattern] = (sent[0]!.payload as { patterns: { occurrences: unknown[][] }[] }).patterns;
     expect(pattern!.occurrences.map((o) => o[2])).toEqual(['discovery', 'holdout']);
+    // Each with its event-study path from the local factor store (N496): empty, as the store has
+    // no row on those days.
+    expect(pattern!.occurrences.map((o) => o[7])).toEqual([[], []]);
     await round(trainerWriting(null), miner);
     expect(pushes.filter((p) => p.kind === 'pattern_scan_result')).toHaveLength(1);
   });

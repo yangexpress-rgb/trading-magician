@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
+import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import {
   agentConnections,
   companionPushes,
@@ -31,6 +32,7 @@ export const COMPANION_PUSH_KINDS = [
   'ml_report',
   'pattern_scan_result',
   'pattern_decay',
+  'factor_coverage_report',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -76,6 +78,18 @@ export const MlReportPush = z.object({
 });
 export type MlReportPush = z.infer<typeof MlReportPush>;
 
+const OCCURRENCE_FIELDS = [
+  uuid,
+  day,
+  z.enum(['discovery', 'holdout']),
+  z.boolean(),
+  z.number(),
+  z.number(),
+  z.number(),
+] as const;
+/** Offsets −9 to +60 (N496). */
+const EVENT_PATH_MAX = 70;
+
 /**
  * A pattern scan the companion ran (ADR 0120): the scan's outcome and its
  * finalists with their discovery and holdout occurrences, as the miner wrote
@@ -101,17 +115,15 @@ export const PatternScanResultPush = z.object({
         rule: z.array(z.unknown()),
         stats: z.record(z.string(), z.unknown()),
         status: z.enum(['candidate', 'verified']),
-        /** [instrumentId, asOf, window, hit, maxRunup, maxDrawdown, forwardReturn] */
+        /**
+         * [instrumentId, asOf, window, hit, maxRunup, maxDrawdown, forwardReturn, path?]; the
+         * path is the occurrence's event-study returns (N496), empty when the store lacked its day.
+         */
         occurrences: z
           .array(
-            z.tuple([
-              uuid,
-              day,
-              z.enum(['discovery', 'holdout']),
-              z.boolean(),
-              z.number(),
-              z.number(),
-              z.number(),
+            z.union([
+              z.tuple([...OCCURRENCE_FIELDS]),
+              z.tuple([...OCCURRENCE_FIELDS, z.array(z.number().nullable()).max(EVENT_PATH_MAX)]),
             ]),
           )
           .max(50_000),
@@ -149,12 +161,53 @@ export const PatternDecayPush = z.object({
 });
 export type PatternDecayPush = z.infer<typeof PatternDecayPush>;
 
+/**
+ * The factor store's coverage report as the companion made it (N496), shown on
+ * the Patterns page in place of the cloud's copy while research runs there.
+ */
+export const FactorCoverageReportPush = z.object({
+  madeAt: z.iso.datetime({ offset: true }),
+  report: z.object({
+    rows: z.number().int().min(0),
+    days: z.number().int().min(0),
+    first: day.nullable(),
+    last: day.nullable(),
+    instruments: z.number().int().min(0),
+    tableBytes: z.number().min(0),
+    factors: z
+      .array(
+        z.object({
+          factor: z.string().min(1).max(80),
+          firstAny: day.nullable(),
+          firstCross: day.nullable(),
+          last: day.nullable(),
+          known: z.number().int().min(0),
+          days: z.number().int().min(0),
+        }),
+      )
+      .max(500),
+    categories: z
+      .array(
+        z.object({
+          category: z.string().min(1).max(40),
+          firstAny: day.nullable(),
+          firstCross: day.nullable(),
+          factors: z.number().int().min(0),
+          factorsWithData: z.number().int().min(0),
+        }),
+      )
+      .max(50),
+  }),
+});
+export type FactorCoverageReportPush = z.infer<typeof FactorCoverageReportPush>;
+
 export const PUSH_SCHEMAS = {
   ml_run: MlRunPush,
   ml_evaluation: MlEvaluationPush,
   ml_report: MlReportPush,
   pattern_scan_result: PatternScanResultPush,
   pattern_decay: PatternDecayPush,
+  factor_coverage_report: FactorCoverageReportPush,
 } as const;
 
 export interface PushSummary {
@@ -480,11 +533,11 @@ async function applyPatternScan(
         const chunk = p.occurrences.slice(i, i + 1000);
         await rtx.execute(sql`
           insert into pattern_occurrence (pattern_id, user_id, instrument_id, as_of, "window", hit,
-                                          max_runup, max_drawdown, forward_return)
+                                          max_runup, max_drawdown, forward_return, path)
           select ${p.id}::uuid, ${row.user_id}::uuid, o.instrument_id, o.as_of, o.window, o.hit,
-                 o.max_runup, o.max_drawdown, o.forward_return
+                 o.max_runup, o.max_drawdown, o.forward_return, o.path
           from jsonb_to_recordset(${JSON.stringify(
-            chunk.map(([instrumentId, asOf, window, hit, runup, drawdown, forward]) => ({
+            chunk.map(([instrumentId, asOf, window, hit, runup, drawdown, forward, path]) => ({
               instrument_id: instrumentId,
               as_of: asOf,
               window,
@@ -492,10 +545,11 @@ async function applyPatternScan(
               max_runup: runup,
               max_drawdown: drawdown,
               forward_return: forward,
+              path: path ?? null,
             })),
           )}::jsonb) as o(instrument_id uuid, as_of date, "window" text, hit boolean,
                           max_runup double precision, max_drawdown double precision,
-                          forward_return double precision)
+                          forward_return double precision, path real[])
           on conflict do nothing`);
       }
     }
@@ -642,6 +696,15 @@ export async function applyCompanionPushes(options: {
               options.research,
               PatternDecayPush.parse(push.payload),
             );
+          } else if (push.kind === 'factor_coverage_report') {
+            const payload = FactorCoverageReportPush.parse(push.payload);
+            const madeAt = new Date(payload.madeAt);
+            await saveFactorCoverageReport(options.research, {
+              report: payload.report as FactorCoverageReport,
+              madeAt,
+              source: await companionLabel(sp, push.connectionId),
+            });
+            applied = { coverage: payload.report.rows, madeAt: payload.madeAt };
           } else {
             throw new PushRefused(`Unknown push kind ${push.kind}`);
           }

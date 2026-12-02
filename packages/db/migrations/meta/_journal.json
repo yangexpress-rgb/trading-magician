@@ -953,6 +953,13 @@
       "when": 1796164800000,
       "tag": "0135_account_monitoring",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1796183649938,
+      "tag": "0136_event_paths_coverage_report",
+      "breakpoints": true
     }
   ]
 }

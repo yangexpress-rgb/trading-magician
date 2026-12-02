@@ -16,6 +16,7 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  real,
   smallint,
   text,
   timestamp,
@@ -3499,6 +3500,24 @@ export const factorCoverage = pgTable(
   (t) => [primaryKey({ columns: [t.factor, t.asOf] })],
 );
 
+/**
+ * The factor store's coverage report as the Local Companion made it (N496):
+ * with research on the companion the factor store lives there, so the
+ * Patterns page shows this report instead of reading the cloud's copy. One
+ * row, replaced by each push.
+ */
+export const factorCoverageReports = pgTable(
+  'factor_coverage_report',
+  {
+    id: smallint('id').primaryKey().default(1),
+    report: jsonb('report').notNull(),
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+    /** Who made it, e.g. "Local companion 0.2.0 (darwin-arm64)". */
+    source: text('source').notNull(),
+  },
+  (t) => [check('factor_coverage_report_one', sql`${t.id} = 1`)],
+);
+
 // ---------------------------------------------------------------------------
 // Agent connections (Bring your own AI agent brief, ADR 0092)
 // ---------------------------------------------------------------------------
@@ -3611,7 +3630,7 @@ export const companionPushes = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** What the payload is: `ml_run`, `ml_evaluation`, `ml_report`, `pattern_scan_result` or `pattern_decay`. */
+    /** What the payload is: `ml_run`, `ml_evaluation`, `ml_report`, `pattern_scan_result`, `pattern_decay` or `factor_coverage_report`. */
     kind: text('kind').notNull(),
     /** The companion's own id for the item, so a repeated push is a no-op. */
     clientKey: text('client_key').notNull(),
@@ -3630,7 +3649,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -3854,6 +3873,12 @@ export const patternOccurrences = pgTable(
     maxRunup: doublePrecision('max_runup').notNull(),
     maxDrawdown: doublePrecision('max_drawdown').notNull(),
     forwardReturn: doublePrecision('forward_return').notNull(),
+    /**
+     * The event study's daily returns around this occurrence (N496), from
+     * offset −9 to the scan's horizon + 5; null until filled, empty when the
+     * factor store had no row for the occurrence day.
+     */
+    path: real('path').array(),
   },
   (t) => [
     primaryKey({ columns: [t.patternId, t.instrumentId, t.asOf] }),

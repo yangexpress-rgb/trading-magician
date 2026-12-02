@@ -8,6 +8,8 @@ import {
   type Transaction,
 } from '@tm/db';
 import {
+  EVENT_PATH_BEFORE,
+  eventPathAfter,
   eventStudy,
   hitRateWords,
   outcomeWords,
@@ -36,7 +38,7 @@ export const metadata: Metadata = { title: 'Pattern · Quantitative Research' };
 export const dynamic = 'force-dynamic';
 
 const OCCURRENCE_ROWS = 200;
-const BEFORE = 10;
+const BEFORE = EVENT_PATH_BEFORE;
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(1)}%`;
@@ -75,7 +77,7 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
         if (!pattern) return null;
         const scan = await getPatternScan(tx, pattern.scanId);
         if (!scan) return null;
-        const after = Math.min(scan.config.outcome.horizon + 5, 60);
+        const after = eventPathAfter(scan.config.outcome.horizon);
         const occurrences = await listPatternOccurrences(tx, id, core);
         const holdoutPaths = await patternEventPaths(tx, id, 'holdout', BEFORE, after);
         const discoveryPaths = await patternEventPaths(tx, id, 'discovery', BEFORE, after);
