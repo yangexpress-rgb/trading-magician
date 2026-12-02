@@ -26,13 +26,16 @@ import {
 import type { Transaction } from './client';
 import { idempotencyKey, OrderError, recordOrderIntent } from './orders';
 import { LIVE_OFF_TEXT } from './live-gate';
+import { runBookEquities } from './account-monitor';
 import { runtimeTodayFigures, type RuntimeToday } from './performance-views';
+import { runStateLine } from './run-state-line';
 import {
   requestCancel,
   resumeRuntime,
   runtimeMode,
   setKillSwitch,
   WORKING_STATES,
+  type RuntimeState,
 } from './runtime';
 import {
   brokerOrders,
@@ -148,7 +151,11 @@ export interface ScheduledRow {
   dueAt: string;
 }
 
-export type OrderCounts = Record<OrderView, number>;
+/**
+ * Orders by view, plus `rejected` alone (mobile cockpit §3): `closed` lumps
+ * canceled, rejected, expired and failed together.
+ */
+export type OrderCounts = Record<OrderView, number> & { rejected: number };
 
 export interface OrderList {
   orders: OrderRow[];
@@ -415,9 +422,17 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
     .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
     .where(and(...base))
     .groupBy(brokerOrders.state);
-  const counts: OrderCounts = { all: 0, working: 0, filled: 0, closed: 0, scheduled: 0 };
+  const counts: OrderCounts = {
+    all: 0,
+    working: 0,
+    filled: 0,
+    closed: 0,
+    scheduled: 0,
+    rejected: 0,
+  };
   for (const g of grouped) {
     counts.all += g.n;
+    if (g.state === 'rejected') counts.rejected += g.n;
     for (const v of ['working', 'filled', 'closed'] as const) {
       if (VIEW_STATES[v].includes(g.state)) counts[v] += g.n;
     }
@@ -1005,6 +1020,12 @@ export interface RuntimeSummary {
   wins: number;
   /** When this run's latest cycle's Entry fired; null before its first (N304). */
   lastEntryAt: string | null;
+  /** Its state in plain words, such as "Holding" or "In Cash" (mobile cockpit §2.3). */
+  stateLabel: string;
+  /** When that state began (ISO time or session date); null when unknown. */
+  stateSince: string | null;
+  /** Its book's equity: cash plus holdings, as the account cards count it (mobile cockpit §3). */
+  equity: string;
 }
 
 /**
@@ -1086,6 +1107,9 @@ export async function getExecutionStatus(
       pauseReason: strategyRuntimes.pauseReason,
       form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
       confirmedAt: sql<string | null>`${strategyRuntimes.state} -> 'machine' ->> 'confirmedAt'`,
+      definition: strategyVersions.definition,
+      runState: strategyRuntimes.state,
+      startingCapital: strategyRuntimes.startingCapital,
       accountId: strategyRuntimes.accountId,
       accountName: tradingAccounts.nickname,
       accountMode: tradingAccounts.mode,
@@ -1120,6 +1144,27 @@ export async function getExecutionStatus(
     rows.map((r) => r.id),
     today,
   );
+  const ids = rows.map((r) => r.id);
+  const [equities, latest] = await Promise.all([
+    runBookEquities(
+      tx,
+      rows.map((r) => ({ id: r.id, startingCapital: r.startingCapital })),
+    ),
+    ids.length === 0
+      ? Promise.resolve([])
+      : tx
+          .selectDistinctOn([strategyCycles.runtimeId], {
+            runtimeId: strategyCycles.runtimeId,
+            status: strategyCycles.status,
+            entryTriggeredAt: strategyCycles.entryTriggeredAt,
+            positionOpenedAt: strategyCycles.positionOpenedAt,
+            closedAt: strategyCycles.closedAt,
+          })
+          .from(strategyCycles)
+          .where(inArray(strategyCycles.runtimeId, ids))
+          .orderBy(strategyCycles.runtimeId, desc(strategyCycles.entryTriggeredAt)),
+  ]);
+  const latestCycle = new Map(latest.map((c) => [c.runtimeId, c]));
   return {
     todaySession: today,
     incidents,
@@ -1127,40 +1172,65 @@ export async function getExecutionStatus(
     halted: control?.haltedAt
       ? { at: control.haltedAt.toISOString(), reason: control.reason }
       : null,
-    runtimes: rows.map((r) => ({
-      id: r.id,
-      strategyId: r.strategyId,
-      strategyName: r.strategyName ?? 'Deleted strategy',
-      strategyNumber: r.strategyNumber ?? null,
-      category: (r.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
-      status: r.status,
-      pauseReason: r.pauseReason,
-      awaitingConfirmation: runAwaitsConfirmation({
+    runtimes: rows.map((r) => {
+      const awaitingConfirmation = runAwaitsConfirmation({
         form: r.form,
         status: r.status,
         confirmedAt: r.confirmedAt,
-      }),
-      accountId: r.accountId,
-      accountName: r.accountName ?? 'Unknown account',
-      accountMode: r.accountMode ?? 'paper',
-      fallbackFeed: r.accountId ? (fallbackInUse(chains.get(r.accountId))?.name ?? null) : null,
-      startedAt: r.startedAt.toISOString(),
-      stoppedAt: iso(r.stoppedAt),
-      workingOrders: Number(r.workingOrders ?? 0),
-      cycles: {
-        completed: Number(r.completed ?? 0),
-        active: Number(r.active ?? 0),
-        rejected: Number(r.rejected ?? 0),
-        entering: Number(r.entering ?? 0),
-      },
-      completedToday: Number(r.completedToday ?? 0),
-      rejectedToday: Number(r.rejectedToday ?? 0),
-      today: todays.get(r.id) ?? NO_TODAY,
-      realizedPnl: r.realizedPnl ?? '0',
-      wins: Number(r.wins ?? 0),
-      // A raw aggregate comes back as text, not a Date.
-      lastEntryAt: r.lastEntryAt ? new Date(r.lastEntryAt).toISOString() : null,
-    })),
+      });
+      const cycle = latestCycle.get(r.id);
+      const runState = (r.runState ?? {}) as Pick<RuntimeState, 'machine' | 'process'>;
+      const line = runStateLine({
+        status: r.status,
+        awaitingConfirmation,
+        startedAt: r.startedAt.toISOString(),
+        stoppedAt: iso(r.stoppedAt),
+        definition: (r.definition as StrategyDefinition | null) ?? null,
+        machine: runState.machine,
+        process: runState.process,
+        latestCycle: cycle
+          ? {
+              status: cycle.status,
+              entryTriggeredAt: cycle.entryTriggeredAt.toISOString(),
+              positionOpenedAt: iso(cycle.positionOpenedAt),
+              closedAt: iso(cycle.closedAt),
+            }
+          : null,
+      });
+      return {
+        id: r.id,
+        strategyId: r.strategyId,
+        strategyName: r.strategyName ?? 'Deleted strategy',
+        strategyNumber: r.strategyNumber ?? null,
+        category: (r.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
+        status: r.status,
+        pauseReason: r.pauseReason,
+        awaitingConfirmation,
+        accountId: r.accountId,
+        accountName: r.accountName ?? 'Unknown account',
+        accountMode: r.accountMode ?? 'paper',
+        fallbackFeed: r.accountId ? (fallbackInUse(chains.get(r.accountId))?.name ?? null) : null,
+        startedAt: r.startedAt.toISOString(),
+        stoppedAt: iso(r.stoppedAt),
+        workingOrders: Number(r.workingOrders ?? 0),
+        cycles: {
+          completed: Number(r.completed ?? 0),
+          active: Number(r.active ?? 0),
+          rejected: Number(r.rejected ?? 0),
+          entering: Number(r.entering ?? 0),
+        },
+        completedToday: Number(r.completedToday ?? 0),
+        rejectedToday: Number(r.rejectedToday ?? 0),
+        today: todays.get(r.id) ?? NO_TODAY,
+        realizedPnl: r.realizedPnl ?? '0',
+        wins: Number(r.wins ?? 0),
+        // A raw aggregate comes back as text, not a Date.
+        lastEntryAt: r.lastEntryAt ? new Date(r.lastEntryAt).toISOString() : null,
+        stateLabel: line.label,
+        stateSince: line.since,
+        equity: (equities.get(r.id)?.equity ?? new Decimal(r.startingCapital)).toFixed(2),
+      };
+    }),
   };
 }
 

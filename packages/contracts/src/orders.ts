@@ -151,7 +151,8 @@ export interface ScheduledRowDto {
 export interface OrderListDto {
   orders: OrderRowDto[];
   scheduled: ScheduledRowDto[];
-  counts: Record<OrderViewDto, number>;
+  /** By view, plus `rejected` alone (mobile cockpit §3): `closed` also counts canceled, expired and failed. */
+  counts: Record<OrderViewDto, number> & { rejected: number };
 }
 
 export interface OrderDetailDto extends OrderRowDto {
@@ -262,6 +263,12 @@ export interface RuntimeSummaryDto {
   wins: number;
   /** When this run's latest cycle's Entry fired; null before its first (N304). */
   lastEntryAt: string | null;
+  /** Its state in plain words, such as "Holding" or "In Cash" (mobile cockpit §2.3). */
+  stateLabel: string;
+  /** When that state began (ISO time or session date); null when unknown. */
+  stateSince: string | null;
+  /** Its book's equity in dollars: cash plus holdings (mobile cockpit §3). */
+  equity: string;
 }
 
 /** What a figure on Strategies in execution counts, for its detail list (N305). */
