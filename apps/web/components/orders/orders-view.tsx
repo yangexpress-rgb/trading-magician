@@ -70,6 +70,7 @@ import {
   todayIn,
 } from '@/lib/execution-filters';
 import {
+  AccountButtons,
   ExecutionFilterBar,
   type BarChange,
   type BarState,
@@ -1175,6 +1176,7 @@ export function ExecutionView({
         className="!mb-4"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
             {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
             <ModeBadge mode="paper" />
             <span role="status" className="text-sm text-ink-muted">
@@ -1219,7 +1221,6 @@ export function ExecutionView({
         state={bar}
         today={today}
         onChange={change}
-        accounts={accounts}
         strategies={strategies}
         instruments={instruments}
         shownStrategyId={shownStrategyId}
