@@ -60,7 +60,11 @@ export function useOrders(
   const key = JSON.stringify({ ...filters, last24h });
   const load = useCallback(async () => {
     const ticket = ++latest.current;
-    const { page, last24h: rolling, ...f } = JSON.parse(key) as OrderFilters & {
+    const {
+      page,
+      last24h: rolling,
+      ...f
+    } = JSON.parse(key) as OrderFilters & {
       last24h: boolean;
     };
     try {

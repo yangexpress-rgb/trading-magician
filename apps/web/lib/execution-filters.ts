@@ -1,8 +1,4 @@
-import {
-  PERFORMANCE_RANGES,
-  rangeDates,
-  rangeOf,
-} from './performance-ranges';
+import { PERFORMANCE_RANGES, rangeDates, rangeOf } from './performance-ranges';
 import type { RuntimeShownStatus } from './order-text';
 import { FILTER_PARAMS } from './order-filters';
 
