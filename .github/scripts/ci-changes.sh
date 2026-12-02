@@ -8,7 +8,7 @@
 set -euo pipefail
 
 # Files every Node job depends on: the toolchain, workspace and CI itself.
-shared='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.nvmrc|tsconfig\.base\.json|turbo\.json|\.github/workflows/ci\.yml|\.github/scripts/ci-changes\.sh)$'
+shared='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.nvmrc|tsconfig\.base\.json|turbo\.json|\.github/workflows/ci\.yml|\.github/scripts/ci-changes\.sh|\.github/scripts/e2e-shard\.mjs)$'
 
 # e2e drives the web app and the worker against the database; web + worker
 # import every package under packages/ (see each package.json).

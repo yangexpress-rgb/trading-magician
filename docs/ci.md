@@ -41,7 +41,14 @@ pull request. A filter may only ever be too wide, never too narrow.
 
 ## Speed
 
-- `e2e` runs on 3 runners (`--shard=N/3`, by test file). Each shard uploads a
+- `e2e` runs on 3 runners. `.github/scripts/e2e-shard.mjs` splits the spec
+  files by measured time (throughput note v0.1 C4), longest first onto the
+  least-loaded shard, using `apps/web/e2e/shard-timings.json` (median seconds
+  per file); a new file counts as the median file until timed. The script
+  checks every file lands on exactly one shard and hands the list to
+  `playwright test --test-list`. To refresh the timings, take the
+  `✓ … (12.3s)` lines from a few green e2e job logs, sum them per file, and
+  write the medians to that file. Each shard uploads a
   blob report; when any shard fails, `e2e-report` merges them into one HTML
   report, uploaded as `playwright-report` as before.
 - The Playwright browser download is cached per Playwright version
@@ -52,12 +59,32 @@ pull request. A filter may only ever be too wide, never too narrow.
   `--no-cache` so a cached `apt-get upgrade` layer can't hide newly fixed
   packages for more than a day.
 
+## Throughput (note v0.1, 2026-12-02)
+
+- **Superseded runs are cancelled on pull requests only.** A new push to a
+  pull request cancels its earlier run. Pushes to `main`, the daily run and
+  manual runs each run in a group of their own and are never cancelled.
+- **A merge whose tree already passed isn't tested again.** When a pull
+  request's gate passes, the gate job records the tree it tested (the merge
+  with `main`) as a `ci/tested-tree` status on the pull request's head; a
+  manual run on a branch records its own commit's tree. On a push to `main`,
+  `changes` looks at the merge commit's second parent: if a `ci/tested-tree`
+  status there names exactly the pushed tree, every job is skipped and the
+  gate passes with "already passed". This is tree identity, not just "the
+  head was tested": if `main` moved on between the pull request's run and its
+  merge, the trees differ and the push run tests everything. Direct pushes,
+  squash merges, the daily run and manual runs on `main` always run
+  everything.
+- **Merge queue.** GitHub offers merge queues only for organization-owned
+  repositories; this one belongs to a user account. Branch protection keeps
+  "require branches to be up to date" off, so a pull request that is behind
+  `main` but has no conflicts merges on its own green gate without a rebase.
+
 ## Phone checks and desktop screenshots (mobile cockpit)
 
 - Playwright has a `mobile` project (Chromium at 390 × 844, touch, phone
   pointer) for files under `apps/web/e2e/mobile/`; the `chromium` project
-  skips them. The `--shard=N/3` split covers both projects, so no workflow
-  change is needed.
+  skips them. The shard split covers every spec file in both projects.
 - `e2e/mobile/no-sideways-scroll.ts` is the phone check 1 helper: it fails when
   the page or any element inside `main` (or the phone bar) scrolls sideways,
   not only when the page itself is too wide.
