@@ -66,10 +66,22 @@ export async function runFeaturePass(
  * events, options signals, bars and filings asked of the cloud. Batches are
  * smaller than the cloud's: every bar comes down over the network.
  */
+/**
+ * Batches of 10 members per factors pass (N501). Every member needs a new day
+ * after each close (about 1,570 members), so one batch every 10 minutes
+ * (1,440 a day) never caught up.
+ */
+export const FACTOR_BATCHES_PER_PASS = 4;
+
 export async function runFactorPass(
   sql: postgres.Sql,
   cloud: CloudData,
-  options: FeaturePassOptions & { batchSize?: number; maxBatches?: number } = {},
+  options: FeaturePassOptions & {
+    batchSize?: number;
+    maxBatches?: number;
+    /** Kept by the caller across passes, as the cloud's loop keeps it (N501). */
+    attempts?: Map<string, string>;
+  } = {},
 ): Promise<PatternSnapshotResult> {
   const db = localDatabase(sql);
   const log = options.log ?? (() => undefined);
@@ -88,7 +100,8 @@ export async function runFactorPass(
     now: options.now ?? (() => new Date()),
     from: found.from,
     batchSize: options.batchSize ?? 10,
-    maxBatches: options.maxBatches ?? 1,
+    maxBatches: options.maxBatches ?? FACTOR_BATCHES_PER_PASS,
+    ...(options.attempts ? { attempts: options.attempts } : {}),
     logger: {
       info: (obj, msg) => log(`${msg} ${JSON.stringify(obj)}`),
       warn: (obj, msg) => log(`${msg} ${JSON.stringify(obj)}`),
