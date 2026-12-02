@@ -1043,7 +1043,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     const why = (await stateOf(s.id)).wheel?.last?.why ?? [];
     expect(why).toContainEqual(
       expect.stringMatching(
-        /^Block 1 \(Sell put \+ Buy put\): sold 1 set of 2: cash available of \$450\.00 covers 1 at the set's reserve of \$300\.00 each$/,
+        /^Block 1 \(Sell put \+ Buy put\): sized 1 set of 2: cash available of \$450\.00 covers 1 at the set's reserve of \$300\.00 each$/,
       ),
     );
     // Tuesday: the open set still holds its $300; the credit taken doesn't cover a second.
@@ -1053,7 +1053,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect(await entries(s.id)).toHaveLength(2);
     expect((await stateOf(s.id)).wheel?.last?.why).toContainEqual(
       expect.stringMatching(
-        /: no set was sold: cash available of \$\d{3}\.\d{2} covers 0 at the set's reserve of \$300\.00 each$/,
+        /: no set sized: cash available of \$\d{3}\.\d{2} covers 0 at the set's reserve of \$300\.00 each$/,
       ),
     );
     expect((await amended(s.id)).process?.tracks).toMatchObject([
@@ -1114,5 +1114,166 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
       [WHEEL_PUT_LEG_ID, 'end', 'assigned'],
     ]);
     expect((await sharesOf(run.id)).toString()).toBe('0');
+  });
+
+  it('SF12 (check 3, N508): a failed set close buys back only the short; the wing is sold only once it has a market', async () => {
+    clock = Date.parse('2027-03-08T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 3);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 0,
+      longPut: 3,
+      dte: 3,
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'repeat' } },
+    });
+    const s = await start('Spread close fails', def, capitalFor(price));
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    // The session before expiry: the set closes, but the broker refuses the one-order close,
+    // and the wing's own market is far too wide to sell into.
+    clock = Date.parse(`${addDays(expiry, -1)}T20:05:00Z`);
+    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: true });
+    fake.setOptionQuote(longPut, { bid: '0.01', ask: '0.60', fillAtMid: true });
+    fake.setRefuseComboCloses(true);
+    try {
+      for (let i = 0; i < 4; i++) {
+        await pass();
+        await fake.tick();
+        clock += 5_000;
+      }
+      let closes = await flattens(s.id);
+      const legOut = closes.filter((r) => comboPath(r) !== 'combo');
+      // Only the short is bought back, leg by leg; the wing is never sold alone into its market.
+      expect(legOut.map(contractOf)).toEqual([shortPut]);
+      expect(legOut[0]?.state).toBe('filled');
+      expect(closes.some((r) => contractOf(r) === longPut && comboPath(r) !== 'combo')).toBe(false);
+      // Later, a market exists for the wing (its quote passes the gate): it is sold then.
+      fake.setOptionQuote(longPut, { bid: '0.04', ask: '0.05', fillAtMid: true });
+      clock += 60_000;
+      for (let i = 0; i < 2; i++) {
+        await pass();
+        await fake.tick();
+        clock += 5_000;
+      }
+      closes = await flattens(s.id);
+      expect(closes.filter((r) => comboPath(r) !== 'combo').map(contractOf)).toEqual([
+        shortPut,
+        longPut,
+      ]);
+    } finally {
+      fake.setRefuseComboCloses(false);
+    }
+  });
+
+  it("SF13 (check 2, N507; check 7): S00085 Dec 2 quotes: the set is worked on its net above the $0.40 floor, the wing's % never refuses it", async () => {
+    clock = Date.parse('2027-03-15T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 4);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    // The sold put 1.46 / 1.95 (28.7% of mid), the wing two dollars lower 0.27 / 1.74 (146.3%).
+    fake.setOptionQuote(occ(expiry, 'P', atm), { bid: '1.46', ask: '1.95', fillAtMid: true });
+    fake.setOptionQuote(occ(expiry, 'P', atm - 2), { bid: '0.27', ask: '1.74', fillAtMid: true });
+    const shape = {
+      shortPut: 0,
+      // The wing's strike exactly two dollars under the sold one's.
+      longPut: price.toNumber() - atm + 2,
+      dte: 4,
+      on: {
+        expired: { kind: 'end' as const },
+        assigned: { kind: 'end' as const },
+        closedEarly: { kind: 'end' as const },
+      },
+    };
+    const s = await start('EEM-shaped spread', soldSet(price, shape), capitalFor(price));
+    await sellAndFill();
+    const opened = await entries(s.id);
+    expect(opened.map((r) => [r.state, comboPath(r)])).toEqual([
+      ['filled', 'combo'],
+      ['filled', 'combo'],
+    ]);
+    const detail = opened[0]!.optionDetail as {
+      net?: unknown;
+      combo?: { netLimit: string; quotes?: { bid: string; ask: string; ageSec?: number }[] };
+    };
+    // $0.70 credit at the mids, at or above the floor of max($0.10, 20% x $2) = $0.40.
+    expect(detail.combo?.netLimit).toBe('-0.7');
+    expect(detail.net).toEqual({ mid: '-0.7', floor: '0.4', width: '2' });
+    // Check 7: every leg's bid, ask and age is kept with the order.
+    expect(detail.combo?.quotes?.map((q) => [q.bid, q.ask, q.ageSec])).toEqual(
+      expect.arrayContaining([
+        ['1.46', '1.95', 0],
+        ['0.27', '1.74', 0],
+      ]),
+    );
+    await stopAndClose(s.id, (await runOf(s.id)).id);
+
+    // The same wing beside a thinner sold put: a debit at the mids, refused on the net rule.
+    clock = Date.parse('2027-03-16T15:31:00Z');
+    const price2 = await ztstaPrice();
+    const atm2 = Math.round(price2.toNumber());
+    const expiry2 = addDays(nyDate(now()), 4);
+    listAndQuote(expiry2, atm2, fair(atm2), { fillAtMid: true });
+    fake.setOptionQuote(occ(expiry2, 'P', atm2), { bid: '0.80', ask: '1.00' });
+    fake.setOptionQuote(occ(expiry2, 'P', atm2 - 2), { bid: '0.27', ask: '1.74' });
+    const s2 = await start(
+      'Thin spread',
+      soldSet(price2, { ...shape, longPut: price2.toNumber() - atm2 + 2 }),
+      capitalFor(price2),
+    );
+    await pass();
+    const refused = await entries(s2.id);
+    expect(refused.map((r) => [r.state, (r.risk as { code?: string }).code])).toEqual([
+      ['rejected', 'option_net_floor'],
+      ['rejected', 'option_net_floor'],
+    ]);
+    expect((refused[0]!.risk as { checks: { value?: string }[] }).checks[0]?.value).toBe(
+      "The set wasn't sent because its net at the mids was a $0.11 debit; its floor is a $0.40 credit (the larger of $0.10 and 20% of its $2.00 width)",
+    );
+    // The net rule's own refusal has every leg priced, so it keeps its figures.
+    const priced = refused[0]!.optionDetail as { combo?: { netLimit?: string; unpriced?: string } };
+    expect(priced.combo?.netLimit).toBe('0.11');
+    expect(priced.combo?.unpriced).toBeUndefined();
+    await stopAndClose(s2.id, (await runOf(s2.id)).id);
+
+    // Q2 (2026-12-02): the wing's quote is minutes old, so the gate leaves it
+    // unpriced. The set is refused with no net, max loss or buying power worked
+    // out, and names the wing instead.
+    clock = Date.parse('2027-03-17T15:31:00Z');
+    const price3 = await ztstaPrice();
+    const atm3 = Math.round(price3.toNumber());
+    const expiry3 = addDays(nyDate(now()), 4);
+    listAndQuote(expiry3, atm3, fair(atm3), { fillAtMid: true });
+    fake.setOptionQuote(occ(expiry3, 'P', atm3), { bid: '1.46', ask: '1.95' });
+    fake.setOptionQuote(occ(expiry3, 'P', atm3 - 2), {
+      bid: '0.27',
+      ask: '1.74',
+      at: new Date(clock - 5 * 60_000).toISOString(),
+    });
+    const s3 = await start(
+      'Unpriced wing',
+      soldSet(price3, { ...shape, longPut: price3.toNumber() - atm3 + 2 }),
+      capitalFor(price3),
+    );
+    await pass();
+    const unpriced = await entries(s3.id);
+    expect(unpriced.map((r) => [r.state, (r.risk as { code?: string }).code])).toEqual([
+      ['rejected', 'option_quote_stale'],
+      ['rejected', 'option_quote_stale'],
+    ]);
+    for (const r of unpriced) {
+      const d = r.optionDetail as {
+        net?: unknown;
+        combo?: { netLimit?: string; maxLoss?: string; buyingPower?: string; unpriced?: string };
+      };
+      expect(d.net).toBeUndefined();
+      expect(d.combo?.netLimit).toBeUndefined();
+      expect(d.combo?.maxLoss).toBeUndefined();
+      expect(d.combo?.buyingPower).toBeUndefined();
+      expect(d.combo?.unpriced).toMatch(/^Buy 1 ZTSTA \d+ put, expiring /);
+    }
+    await stopAndClose(s3.id, (await runOf(s3.id)).id);
   });
 });

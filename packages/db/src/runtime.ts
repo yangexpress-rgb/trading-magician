@@ -213,7 +213,18 @@ export interface WheelRunState {
    * N480: the decision on `day` was refused for quote quality and is tried
    * again from `at` (ISO), the next 30-minute bar up to 12:00 ET.
    */
-  retry?: { day: string; at: string } | undefined;
+  retry?:
+    | {
+        day: string;
+        at: string;
+        /** N510: when this day's first read wide across the whole strike band was (ISO). */
+        wide?: string | undefined;
+        /** N506: how many times this day's decision was deferred for the options budget. */
+        deferrals?: number | undefined;
+      }
+    | undefined;
+  /** N510: the New York days this run sat out as too wide to trade (structural). */
+  sitOuts?: string[] | undefined;
   sales?: number | undefined;
   last?:
     | {
@@ -225,6 +236,8 @@ export interface WheelRunState {
         /** Contracts a process's Buy blocks bought (N421). */
         buys?: number | undefined;
         why: string[];
+        /** N512: what each order or outcome of the decision ended in, from its rows. */
+        outcome?: string[] | undefined;
       }
     | undefined;
 }
@@ -297,10 +310,20 @@ export interface OptionComboRecord {
   cycleId: string;
   underlyingId: string;
   phase: 'entry' | 'exit';
-  legs: { intentId: string; instrumentId: string; symbol: string; sign: 1 | -1; ratio: number }[];
+  legs: {
+    intentId: string;
+    instrumentId: string;
+    symbol: string;
+    sign: 1 | -1;
+    ratio: number;
+    /** N507: a protective wing, re-priced on any spread like a close. */
+    wing?: true | undefined;
+  }[];
   sets: string;
   /** Net per share of one set: positive a debit, negative a credit. */
   netLimit: string;
+  /** N507: a credit set's floor, credit per share: its one re-price never goes under it. */
+  floor?: string | undefined;
   timeInForce: 'day' | 'gtc';
   sentAt?: number | undefined;
   /** When the broker refused it outright: nothing was placed. */
@@ -1346,6 +1369,69 @@ export async function quoteRefusalsSince(
       ),
     );
   return row?.n ?? 0;
+}
+
+/**
+ * N506 to N512 (ADR 0145): what one options decision ended in, from the rows it
+ * wrote at `at` (its pass's time): each order's state and reason, its words and
+ * whether it was one leg of a combo. The decision's outcome lines and its retry
+ * are read from these, never from the plan.
+ */
+export async function decisionRowsSince(
+  tx: Transaction,
+  runtimeId: string,
+  at: Date,
+): Promise<
+  {
+    state: OrderState;
+    reason: string | null;
+    words: string | null;
+    side: string;
+    right: 'call' | 'put' | null;
+    quantity: string;
+    orderGroupId: string | null;
+    limitPrice: string | null;
+    message: string | null;
+  }[]
+> {
+  const rows = await tx
+    .select({
+      state: brokerOrders.state,
+      reason: brokerOrders.reason,
+      detail: orderIntents.optionDetail,
+      side: orderIntents.side,
+      right: instruments.optionRight,
+      quantity: orderIntents.quantity,
+      orderGroupId: orderIntents.orderGroupId,
+      limitPrice: orderIntents.limitPrice,
+      risk: orderIntents.risk,
+    })
+    .from(orderIntents)
+    .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .innerJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
+    .where(
+      and(
+        eq(orderIntents.runtimeId, runtimeId),
+        gte(orderIntents.eligibleAt, at),
+        sql`${orderIntents.optionDetail} is not null`,
+        eq(orderIntents.phase, 'entry'),
+      ),
+    )
+    .orderBy(orderIntents.createdAt, orderIntents.id);
+  return rows.map((r) => {
+    const risk = r.risk as { checks?: { passed?: boolean; value?: string }[] } | null;
+    return {
+      state: r.state,
+      reason: r.reason,
+      words: (r.detail as { words?: string } | null)?.words ?? null,
+      side: r.side,
+      right: r.right,
+      quantity: String(r.quantity),
+      orderGroupId: r.orderGroupId,
+      limitPrice: r.limitPrice,
+      message: risk?.checks?.find((c) => c.passed === false)?.value ?? null,
+    };
+  });
 }
 
 export async function recentOrderStates(

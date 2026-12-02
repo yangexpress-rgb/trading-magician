@@ -405,7 +405,7 @@ describe('units and cash (PB1 check 6)', () => {
     expect(report.sales).toHaveLength(1);
     expect(report.sales[0]?.contracts).toBe(1);
     expect(report.decisions[0]?.why[0]).toBe(
-      'Block 1 (Buy call): bought 1 of 2: cash available of $500.00 covers 1 at $300.00 each',
+      'Block 1 (Buy call): sized 1 of 2 to buy: cash available of $500.00 covers 1 at $300.00 each',
     );
   });
 });
@@ -701,7 +701,7 @@ describe('sold sets (PB2, ADR 0129 replayed)', () => {
     // The open set keeps its reserve: $700 + $300 credit − $100 paid − $500 leaves $400.
     expect(report.decisions[1]?.why[0]).toMatch(/cash available of \$400\.00 covers 0/);
     expect(report.decisions[0]?.why).toContain(
-      "Block 1 (Sell put + Buy put): sold 1 set of 2: cash available of $700.00 covers 1 at the set's reserve of $500.00 each",
+      "Block 1 (Sell put + Buy put): sized 1 set of 2: cash available of $700.00 covers 1 at the set's reserve of $500.00 each",
     );
   });
 });

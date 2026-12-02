@@ -325,3 +325,69 @@ export function accountOptionsExposure(
   for (const group of byRun.values()) total = total.plus(heldOptionsExposure(group));
   return total;
 }
+
+// ---------------------------------------------------------------------------
+// N507 (ADR 0145): a credit set judged on its net, not its wing's spread
+// ---------------------------------------------------------------------------
+
+/** The least net credit a credit set is worked at, per share. */
+export const NET_FLOOR_MIN = new Decimal('0.10');
+/** ...and the least as a share of the set's width, in percent. */
+export const NET_FLOOR_WIDTH_PCT = 20;
+
+/** A combo leg with its sign and strike, as the gate sees it. */
+export interface NetRuleLeg {
+  right: OptionRight;
+  strike: Decimal.Value;
+  /** +1 bought, −1 sold. */
+  sign: 1 | -1;
+}
+
+/**
+ * Which legs are protective wings: a bought leg further from the money than a
+ * sold leg of the same right (a put below a sold put, a call above a sold
+ * call). A wing's spread percentage no longer refuses the set on its own; it
+ * needs only a fresh two-sided quote. Every other leg keeps the per-leg test.
+ */
+export function wingLegs(legs: readonly NetRuleLeg[]): boolean[] {
+  return legs.map((l) => {
+    if (l.sign < 0) return false;
+    const k = new Decimal(l.strike);
+    return legs.some(
+      (s) =>
+        s.sign < 0 && s.right === l.right && (l.right === 'put' ? k.lt(s.strike) : k.gt(s.strike)),
+    );
+  });
+}
+
+/** The set's width per share: the widest gap between a sold leg and its wing. */
+export function setWidth(legs: readonly NetRuleLeg[]): Decimal | undefined {
+  const wings = wingLegs(legs);
+  let width: Decimal | undefined;
+  legs.forEach((w, i) => {
+    if (!wings[i]) return;
+    for (const s of legs) {
+      if (s.sign > 0 || s.right !== w.right) continue;
+      const gap = new Decimal(s.strike).minus(w.strike).abs();
+      if (
+        w.right === 'put' ? new Decimal(w.strike).lt(s.strike) : new Decimal(w.strike).gt(s.strike)
+      )
+        width = width === undefined || gap.gt(width) ? gap : width;
+    }
+  });
+  return width;
+}
+
+/**
+ * The net floor of a set with wings: max($0.10, 20% of its width) of credit
+ * per share. Undefined for a combo without a wing (a straddle, a debit
+ * spread): those keep the per-leg test on every leg and have no floor.
+ */
+export function netFloor(legs: readonly NetRuleLeg[]): Decimal | undefined {
+  const width = setWidth(legs);
+  if (width === undefined || width.lte(0)) return undefined;
+  return Decimal.max(NET_FLOOR_MIN, width.times(NET_FLOOR_WIDTH_PCT).div(100)).toDecimalPlaces(
+    2,
+    Decimal.ROUND_UP,
+  );
+}

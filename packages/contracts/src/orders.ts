@@ -74,18 +74,39 @@ export interface OrderRowDto {
   option?: {
     words: string;
     contract: string;
-    quote?: { bid: string; ask: string; at: string } | undefined;
+    quote?: { bid: string; ask: string; at: string; ageSec?: number | undefined } | undefined;
+    /** N478: a nearby strike stood in for the rule's pick. */
+    swap?:
+      | { targetStrike: string; chosenStrike: string; targetContract: string; why: string }
+      | undefined;
+    /** N509: a later expiry stood in for a target expiry wide across its band. */
+    expiryStep?: { fromExpiry: string; toExpiry: string; why: string } | undefined;
+    /** N507: a credit set's net at the mids, its floor and its width, per share. */
+    net?: { mid: string; floor: string; width: string } | undefined;
     decided?: { words: string; at: string } | undefined;
     lifecycle?: string | undefined;
     /** Phase O2: the combo in words, its net limit, max loss, buying power and close path. */
     combo?:
       | {
           legs: string[];
-          netLimit: string;
+          /** Absent when a leg was left unpriced (`unpriced` names it). */
+          netLimit?: string | undefined;
+          /** Q2: the leg the quote gate left without a price, so no net was worked out. */
+          unpriced?: string | undefined;
           sets: string;
           maxLoss?: string | undefined;
           buyingPower?: string | undefined;
           path?: 'combo' | 'legs_short_first' | undefined;
+          /** N512: each leg's quote at pricing time. */
+          quotes?:
+            | {
+                words: string;
+                bid: string;
+                ask: string;
+                at: string;
+                ageSec?: number | undefined;
+              }[]
+            | undefined;
         }
       | undefined;
     /** Phase O2: the delta rule's Greeks, the broker's or the app's own. */
@@ -392,6 +413,7 @@ export const NOTIFICATION_KINDS = [
   'option_called_away',
   'process_moved',
   'account_alert',
+  'option_sit_outs',
 ] as const;
 export type NotificationKindDto = (typeof NOTIFICATION_KINDS)[number];
 

@@ -19,7 +19,10 @@ import {
   gcd,
   legSign,
   midLimit,
+  netFloor,
   optionCombos,
+  setWidth,
+  wingLegs,
   optionQuoteProblem,
   quoteRecord,
   optionsSettings,
@@ -39,6 +42,7 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import {
+  BUDGET_DEFERRED,
   optionsState,
   placeOptionFlatten,
   resolveSpec,
@@ -227,13 +231,37 @@ async function placeComboEntry(
         listVersion: pick.listVersion,
         ...(pick.greeks ? { greeks: pick.greeks } : {}),
         ...(pick.swap ? { swap: pick.swap } : {}),
+        ...(pick.expiryStep ? { expiryStep: pick.expiryStep } : {}),
       },
     });
   }
 
-  // §8.2: each leg's quote passes the gate before anything is sent.
-  if (!problem) problem = await priceLegs(ctx, priced, true);
+  // §8.2: each leg's quote passes the gate before anything is sent. N507: a
+  // protective wing needs only a fresh two-sided quote; the set is judged on its net.
+  const ruleLegs = priced.map((p) => ({ right: p.right, strike: p.strike, sign: p.sign }));
+  const wings = wingLegs(ruleLegs);
+  if (!problem) problem = await priceLegs(ctx, priced, true, wings);
   const sets = gcd(priced.map((p) => p.units));
+  const floor = netFloor(ruleLegs);
+  const width = setWidth(ruleLegs);
+  const netMid = netOf(priced, sets);
+  if (!problem && floor && netMid.negated().lt(floor)) {
+    const credit = netMid.negated();
+    problem = {
+      code: 'option_net_floor',
+      message:
+        `The set wasn't sent because its net at the mids was ${
+          credit.gte(0)
+            ? `a $${credit.toFixed(2)} credit`
+            : `a $${credit.negated().toFixed(2)} debit`
+        }; its floor is a $${floor.toFixed(2)} credit (the larger of $0.10 and 20% of its ` +
+        `$${width?.toFixed(2) ?? '0'} width)`,
+    };
+  }
+  const netRule =
+    floor && width
+      ? { mid: netMid.toString(), floor: floor.toString(), width: width.toString() }
+      : undefined;
   if (!problem && (sets < 1 || priced.length !== combo.legs.length))
     problem = { code: 'option_contract', message: 'A combo leg has no whole contracts to trade' };
   const comboLegs: ComboLeg[] = priced.map((p) => ({
@@ -253,13 +281,25 @@ async function placeComboEntry(
   const atRisk = (perSetLoss ?? ZERO).times(sets);
   const buyingPower = (perSetReserve ?? ZERO).times(sets);
   const words = priced.map((p) => `${sideWords(p.sign, true)} ${p.units} ${p.detail.words}`);
+  // Q2 (Yong, 2026-12-02): a set refused with a leg unpriced has no net, max loss
+  // or buying power to show; the leg that failed is named instead.
+  const unpriced = unpricedLeg(priced, words);
   const comboDetail = {
     legs: words,
-    netLimit: net.toString(),
+    ...(unpriced
+      ? { unpriced }
+      : {
+          netLimit: net.toString(),
+          maxLoss: atRisk.toFixed(2),
+          buyingPower: buyingPower.toFixed(2),
+        }),
     sets: String(sets),
-    maxLoss: atRisk.toFixed(2),
-    buyingPower: buyingPower.toFixed(2),
     path: 'combo' as const,
+    // N512: every leg's quote at pricing time, so a refusal shows its evidence on each row.
+    quotes: priced.map((p, i) => ({
+      words: words[i] ?? p.detail.words,
+      ...(p.quote ? quoteRecord(p.quote, ctx.now) : { bid: '', ask: '', at: '' }),
+    })),
   };
 
   // §§7.3, 8.1: the order, exposure and account limits see the max loss; buying power the reserve.
@@ -322,6 +362,7 @@ async function placeComboEntry(
             optionDetail: {
               ...p.detail,
               ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
+              ...(netRule && !unpriced ? { net: netRule } : {}),
               combo: comboDetail,
             },
           }
@@ -334,6 +375,7 @@ async function placeComboEntry(
         symbol: p.symbol,
         sign: p.sign,
         ratio: p.units / sets,
+        ...(wings[i] ? { wing: true as const } : {}),
       });
   }
   if (!risk.ok || legs.length !== combo.legs.length) return false;
@@ -344,6 +386,7 @@ async function placeComboEntry(
     legs,
     sets: String(sets),
     netLimit: net.toString(),
+    ...(floor ? { floor: floor.toString() } : {}),
     timeInForce: (combo.legs[0]?.timeInForce ?? 'day') === 'gtc' ? 'gtc' : 'day',
   };
   state.combos = { ...state.combos, [key]: record };
@@ -471,9 +514,10 @@ async function placeComboExit(
   const sets = gcd(priced.map((p) => p.units));
   const net = netOf(priced, sets);
   const words = priced.map((p) => `${sideWords(p.sign, false)} ${p.units} ${p.detail.words}`);
+  const unpriced = unpricedLeg(priced, words);
   const comboDetail = {
     legs: words,
-    netLimit: net.toString(),
+    ...(unpriced ? { unpriced } : { netLimit: net.toString() }),
     sets: String(sets),
     path: 'combo' as const,
   };
@@ -677,23 +721,30 @@ async function priceLegs(
   ctx: OptionPassContext,
   legs: PricedLeg[],
   opening: boolean,
-  anySpread = false,
+  /** Any spread goes: every leg (a close), or the legs marked true (N507: a set's wings). */
+  anySpread: boolean | readonly boolean[] = false,
 ): Promise<{ code: string; message: string } | undefined> {
   const settings = optionsSettings();
   let first: { code: string; message: string } | undefined;
-  for (const p of legs) {
+  for (const [i, p] of legs.entries()) {
     const quote = await ctx.quotes.optionQuote(p.symbol);
+    const any = typeof anySpread === 'boolean' ? anySpread : (anySpread[i] ?? false);
     const problem = optionQuoteProblem({
       quote,
       now: ctx.now,
       marketOpen: true,
-      maxSpreadPct: anySpread ? 100_000 : settings.maxSpreadPct,
+      maxSpreadPct: any ? 100_000 : settings.maxSpreadPct,
       contract: p.detail.words,
     });
     const limit = quote ? midLimit(quote) : undefined;
     p.quote = quote;
     if (problem) {
-      first ??= { code: problem.code, message: problem.message };
+      // N506: a quote the app's own budget refused defers the decision.
+      const deferred =
+        problem.code !== 'option_spread_wide' && ctx.quotes.budget?.quoteRefused(p.symbol);
+      first ??= deferred
+        ? { code: 'option_deferred', message: BUDGET_DEFERRED }
+        : { code: problem.code, message: problem.message };
       continue;
     }
     if (!quote || !limit || (opening && limit.lte(0))) {
@@ -708,7 +759,13 @@ async function priceLegs(
   return first;
 }
 
-/** Net per share of one set, to the cent: + paid, − received. */
+/** The first leg the quote gate left without a price, in words; undefined when all are priced. */
+function unpricedLeg(legs: readonly PricedLeg[], words: readonly string[]): string | undefined {
+  const i = legs.findIndex((p) => !p.limit);
+  return i < 0 ? undefined : (words[i] ?? legs[i]?.detail.words);
+}
+
+/** Net per share of one set, to the cent: + paid, − received. A leg without a price counts 0. */
 function netOf(legs: readonly PricedLeg[], sets: number): Decimal {
   if (sets < 1) return ZERO;
   return legs
@@ -821,17 +878,21 @@ async function repriceCombo(
       quote,
       now: ctx.now,
       marketOpen: true,
-      // A close is re-priced on any spread; an opening only within the gate (§8.2).
-      maxSpreadPct: rec.phase === 'exit' ? 100_000 : optionsSettings().maxSpreadPct,
+      // A close is re-priced on any spread; an opening only within the gate (§8.2),
+      // but a set's wing on any spread (N507): the floor guards the net instead.
+      maxSpreadPct: rec.phase === 'exit' || l.wing ? 100_000 : optionsSettings().maxSpreadPct,
       contract: l.symbol,
     });
     const limit = quote && !problem ? repriceLimit(quote, l.sign > 0 ? 'buy' : 'sell') : undefined;
     if (!quote || !limit) return 'canceled';
     quotes.push({ leg: l, quote, limit });
   }
-  const net = quotes
+  let net = quotes
     .reduce((s, q) => s.plus(q.limit.times(q.leg.sign * q.leg.ratio)), ZERO)
     .toDecimalPlaces(2);
+  // N507: the re-price stops at the floor; a credit set never goes under it.
+  if (rec.floor !== undefined && net.negated().lt(rec.floor))
+    net = new Decimal(rec.floor).negated();
   try {
     const r = await replace(ctx.work.accountId, brokerOrderId, {
       limitPrice: net.toString(),
