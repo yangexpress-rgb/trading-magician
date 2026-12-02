@@ -24,6 +24,10 @@ WORKDIR /app
 COPY . .
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @tm/web build
+# pnpm bundles tar 7.5.22 for node-gyp (CVE-2026-140252, high; fixed in tar 8).
+# node-gyp only runs during `pnpm install` above, so it goes once the build is
+# done; the web, worker and release commands never extract tarballs.
+RUN rm -rf /usr/local/lib/node_modules/pnpm/dist/node_modules/tar
 
 ENV NODE_ENV=production
 EXPOSE 3000
