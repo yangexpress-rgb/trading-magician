@@ -114,6 +114,70 @@ function DateBox({
   );
 }
 
+/** The active filters as removable chips, then Clear all (brief §3.2). */
+function ActiveFilters({
+  chips,
+  onChange,
+  tab,
+}: {
+  chips: Chip[];
+  onChange: (change: BarChange) => void;
+  tab: ExecutionTab;
+}) {
+  if (chips.length === 0) return null;
+  return (
+    <ul aria-label="Active filters" className="flex flex-wrap items-center gap-2">
+      {chips.map((c) => (
+        <li key={c.key}>
+          <span
+            className={cx(
+              'inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-3 text-sm',
+            )}
+          >
+            {c.label}
+            <button
+              type="button"
+              className="rounded-full px-1.5 text-ink-muted hover:bg-surface hover:text-ink"
+              aria-label={`Remove filter: ${c.label}`}
+              onClick={() => onChange(c.clear)}
+            >
+              ×
+            </button>
+          </span>
+        </li>
+      ))}
+      <li>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            onChange({
+              filters: {
+                view: 'all',
+                strategyId: undefined,
+                runtimeId: undefined,
+                cycleId: undefined,
+                phase: undefined,
+                instrumentId: undefined,
+                accountId: undefined,
+                type: undefined,
+                from: undefined,
+                to: undefined,
+              },
+              status: undefined,
+              activeToday: false,
+              // Clear all shows everything, so the Today default stays off.
+              allTime: tab === 'orders',
+            })
+          }
+        >
+          Clear all
+        </Button>
+      </li>
+    </ul>
+  );
+}
+
 /**
  * The Account buttons. They sit in the tab row, before List / Cards, on all three
  * tabs (N486); one per account turned on, labelled PAPER-Alpaca ****4BD4 (N487). No account pressed means all accounts; clicking
@@ -251,22 +315,22 @@ export function ExecutionFilterBar({
             </Button>
           </>
         )}
-        {/* Dates, phase and instrument share the row (N486). */}
+        {/* Instrument, From, To and Phase share the row (N486, N488). */}
         {tab === 'orders' && (
           <>
-            <div role="group" aria-label="Date" className="flex flex-wrap gap-1 self-end">
-              {DATE_PRESETS.map((p) => (
-                <Button
-                  key={p.id}
-                  size="sm"
-                  variant={preset === p.id ? 'primary' : 'secondary'}
-                  aria-pressed={preset === p.id}
-                  onClick={() => pickPreset(p.id)}
-                >
-                  {p.label}
-                </Button>
+            <SelectField
+              label="Instrument"
+              name="asset"
+              value={f.instrumentId ?? ''}
+              onChange={(e) => onChange({ filters: { instrumentId: e.target.value || undefined } })}
+            >
+              <option value="">Any instrument</option>
+              {instruments.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.symbol}
+                </option>
               ))}
-            </div>
+            </SelectField>
             <DateBox
               label="From"
               name="from"
@@ -294,25 +358,13 @@ export function ExecutionFilterBar({
               <option value="exit">Exit</option>
               <option value="flatten">Close</option>
             </SelectField>
-            <SelectField
-              label="Instrument"
-              name="asset"
-              value={f.instrumentId ?? ''}
-              onChange={(e) => onChange({ filters: { instrumentId: e.target.value || undefined } })}
-            >
-              <option value="">Any instrument</option>
-              {instruments.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.symbol}
-                </option>
-              ))}
-            </SelectField>
           </>
         )}
       </div>
 
-      {tab === 'orders' && (
-        <>
+      {/* Orders: views, date presets, active filters and Clear all on one row (N488). */}
+      {tab === 'orders' ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {/* The order views with their counts are this tab's Status (brief §3.2). */}
           <nav aria-label="Order views" className="flex flex-wrap gap-2">
             {ORDER_VIEWS.map((v) => (
@@ -328,59 +380,23 @@ export function ExecutionFilterBar({
               </Button>
             ))}
           </nav>
-        </>
-      )}
-
-      {chips.length > 0 && (
-        <ul aria-label="Active filters" className="flex flex-wrap items-center gap-2">
-          {chips.map((c) => (
-            <li key={c.key}>
-              <span
-                className={cx(
-                  'inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-3 text-sm',
-                )}
+          <div role="group" aria-label="Date" className="flex flex-wrap gap-1">
+            {DATE_PRESETS.map((p) => (
+              <Button
+                key={p.id}
+                size="sm"
+                variant={preset === p.id ? 'primary' : 'secondary'}
+                aria-pressed={preset === p.id}
+                onClick={() => pickPreset(p.id)}
               >
-                {c.label}
-                <button
-                  type="button"
-                  className="rounded-full px-1.5 text-ink-muted hover:bg-surface hover:text-ink"
-                  aria-label={`Remove filter: ${c.label}`}
-                  onClick={() => onChange(c.clear)}
-                >
-                  ×
-                </button>
-              </span>
-            </li>
-          ))}
-          <li>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                onChange({
-                  filters: {
-                    view: 'all',
-                    strategyId: undefined,
-                    runtimeId: undefined,
-                    cycleId: undefined,
-                    phase: undefined,
-                    instrumentId: undefined,
-                    accountId: undefined,
-                    type: undefined,
-                    from: undefined,
-                    to: undefined,
-                  },
-                  status: undefined,
-                  activeToday: false,
-                  // Clear all shows everything, so the Today default stays off.
-                  allTime: tab === 'orders',
-                })
-              }
-            >
-              Clear all
-            </Button>
-          </li>
-        </ul>
+                {p.label}
+              </Button>
+            ))}
+          </div>
+          <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
+        </div>
+      ) : (
+        <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
       )}
     </div>
   );
