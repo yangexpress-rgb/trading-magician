@@ -59,15 +59,15 @@ test('scrolls and zooms through time, fetching older bars', async ({ page }) => 
 
   // The buttons scroll back; older bars come from the feed and the view keeps moving.
   const tools = page.getByRole('toolbar', { name: 'Move the chart' });
-  await tools.getByRole('button', { name: 'Scroll back in time' }).click();
+  await tools.getByRole('button', { name: 'Earlier: scroll back in time' }).click();
   await expect(chart).toHaveAttribute('aria-label', /daily prices from /);
   await expect(span).not.toHaveText(opening ?? '');
   for (let i = 0; i < 4; i++) {
-    await tools.getByRole('button', { name: 'Scroll back in time' }).click();
+    await tools.getByRole('button', { name: 'Earlier: scroll back in time' }).click();
   }
   await expect(span).toContainText(/\d{4}/);
   const back = await span.textContent();
-  await tools.getByRole('button', { name: 'Scroll forward in time' }).click();
+  await tools.getByRole('button', { name: 'Later: scroll forward in time' }).click();
   await expect(span).not.toHaveText(back ?? '');
 
   // Dragging the chart to the right shows earlier bars.
@@ -85,7 +85,7 @@ test('scrolls and zooms through time, fetching older bars', async ({ page }) => 
   const n = await bars();
   await tools.getByRole('button', { name: 'Zoom out: show more bars' }).click();
   await expect.poll(bars).toBeGreaterThan(n);
-  await tools.getByRole('button', { name: 'Back to the opening view' }).click();
+  await tools.getByRole('button', { name: 'Reset view: back to the opening view' }).click();
   await expect(chart).toHaveAttribute('aria-label', /daily prices over 1 month/);
   await expect(span).toHaveText(opening ?? '');
 });
@@ -123,7 +123,7 @@ test('compares other symbols on the same chart as percent changes', async ({ pag
   // Scrolling back fetches the compared symbols too.
   await page
     .getByRole('toolbar', { name: 'Move the chart' })
-    .getByRole('button', { name: 'Scroll back in time' })
+    .getByRole('button', { name: 'Earlier: scroll back in time' })
     .click();
   await expect(chart).toHaveAttribute('aria-label', /daily prices from /);
   await expect(page.getByTestId('compare-line-DEMO-A')).toBeVisible();
