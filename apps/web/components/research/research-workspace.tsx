@@ -42,8 +42,8 @@ import { Segmented } from '@/components/segmented';
 import { useChartHistory } from './use-chart-history';
 import { YearRangeLine } from './year-range-line';
 
-/** Every stock or ETF opens on its latest session: 5-minute bars, as candles (N203). */
-const OPENING_VIEW = { range: '1d', interval: '5m', style: 'candles' } as const;
+/** Every stock or ETF opens on its latest session: 5-minute bars, as a line (N497; N203 had candles). */
+const OPENING_VIEW = { range: '1d', interval: '5m', style: 'line' } as const;
 /** An index has daily bars only (CBOE end-of-day, v1.2 item 5): it opens on 5 years of them. */
 const INDEX_VIEW = { range: '5y', interval: '1d', style: 'line' } as const;
 const viewFor = (i: InstrumentOptionDto | undefined) =>
@@ -126,7 +126,7 @@ export function ResearchWorkspace({
     if (sel.instrumentId) q.set('instrument', sel.instrumentId);
     q.set('range', sel.range);
     q.set('interval', sel.interval);
-    if (sel.style !== 'candles') q.set('style', sel.style);
+    if (sel.style !== 'line') q.set('style', sel.style);
     if (sel.end) q.set('date', sel.end);
     if (sel.compare.length) q.set('compare', sel.compare.join(','));
     router.replace(`/research?${q.toString()}`, { scroll: false });

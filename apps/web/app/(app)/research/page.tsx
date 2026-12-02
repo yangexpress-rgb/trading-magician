@@ -90,8 +90,8 @@ export default async function ResearchPage({
           instrumentId,
           range,
           interval,
-          // Candles unless the address asks for a line (N203).
-          style: one(params.style) === 'line' ? 'line' : 'candles',
+          // A line unless the address asks for candles (N497; N203 had candles).
+          style: one(params.style) === 'candles' ? 'candles' : 'line',
           end,
           compare,
         }}
