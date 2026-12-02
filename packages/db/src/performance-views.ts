@@ -20,6 +20,7 @@ import { listCycleTrades, type CycleTrade } from './performance';
 import {
   accountValuations,
   bookValuations,
+  brokerConnections,
   fills,
   instruments,
   orderIntents,
@@ -97,7 +98,11 @@ async function resolveScope(tx: Transaction, f: PerformanceFilter): Promise<Scop
         .where(and(...where))
     ).map((r) => r.id);
   }
-  const accountIds = f.accountIds ? [...f.accountIds] : undefined;
+  // With no account chosen, "all accounts" means the ones with an Account
+  // button (N503): the account and its platform both on, as filterAccounts
+  // decides. An account that cannot be chosen (the built-in demo account on a
+  // deployment, a platform turned off) never adds to the combined figures.
+  const accountIds = f.accountIds ? [...f.accountIds] : await selectableAccountIds(tx);
   return {
     empty: instrumentIds?.length === 0 || runtimeIds?.length === 0 || accountIds?.length === 0,
     filtered: Boolean(
@@ -107,6 +112,16 @@ async function resolveScope(tx: Transaction, f: PerformanceFilter): Promise<Scop
     runtimeIds,
     instrumentIds,
   };
+}
+
+/** The accounts that get an Account button on Performance (N487, N503). */
+async function selectableAccountIds(tx: Transaction): Promise<string[]> {
+  const rows = await tx
+    .select({ id: tradingAccounts.id })
+    .from(tradingAccounts)
+    .innerJoin(brokerConnections, eq(brokerConnections.id, tradingAccounts.brokerConnectionId))
+    .where(and(eq(tradingAccounts.isActive, true), eq(brokerConnections.isActive, true)));
+  return rows.map((r) => r.id);
 }
 
 interface BookRow {
