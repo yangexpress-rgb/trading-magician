@@ -103,7 +103,7 @@ const VOLATILE = [
 ];
 
 /**
- * Writes the test email as person@example.test, every number on the page as 0 and every month or weekday as "Mon",
+ * Writes the test email as person@example.test, every number on the page as 0, every month or weekday as "Mon" and PM as AM,
  * and drops the sign before a number, just before a screenshot. Amounts, dates
  * and S numbers then take the same room every run and every day ("Dec 2" and
  * "Jan 12" both become "Mon 0"), so a masked box keeps the same size and only
@@ -121,7 +121,11 @@ async function steadyText(page: Page) {
         .replace(/[\w.+-]+@example\.test/g, 'person@example.test')
         .replace(/[-+\u2212](?=\$?\d)/g, '')
         .replace(/\d+/g, '0')
-        .replace(names, 'Mon');
+        .replace(names, 'Mon')
+        // AM and PM differ in width, so a run after noon ET moved the columns.
+        .replace(/\b([ap])\.?m\.?(?=\W|$)/gi, (_m, ap: string) =>
+          ap === ap.toUpperCase() ? 'AM' : 'am',
+        );
       if (next !== text) n.nodeValue = next;
     }
   });
