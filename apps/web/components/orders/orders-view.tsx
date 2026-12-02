@@ -1254,15 +1254,11 @@ export function ExecutionView({
                 className={cx(pageTabClass, active && pageTabActiveClass)}
               >
                 {t.label}
+                {/* No count beside the tab names (N495); screen readers still hear it. */}
                 {n !== undefined && (
-                  <span
-                    className={cx(
-                      'rounded-full px-1.5 text-xs tabular-nums',
-                      n > 0 ? 'bg-accent/15 text-ink' : 'bg-surface-2 text-ink-muted',
-                    )}
-                  >
-                    {n}
-                    <span className="sr-only"> {tabHints[t.id]}</span>
+                  <span className="sr-only">
+                    {' '}
+                    {n} {tabHints[t.id]}
                   </span>
                 )}
               </Link>
