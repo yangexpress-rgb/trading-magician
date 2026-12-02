@@ -4,7 +4,7 @@ import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
 import { Badge, Button, cx, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 import { accountButtonText, accountText } from '@/components/accounts/account-label';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
@@ -266,11 +266,16 @@ export function RuntimeList({
                   <StrategyTypeTag category={r.category} />
                 </Td>
                 <Td sortValue={r.accountName} className="text-xs">
-                  <span
-                    title={accountText(r.accountName, r.accountMode)}
-                    className="line-clamp-2 break-words"
-                  >
-                    {accountButtonText(r.accountName, r.accountMode)}
+                  <span title={accountText(r.accountName, r.accountMode)} className="line-clamp-2">
+                    {/* Words kept whole so the masked number is never cut off (N496). */}
+                    {accountButtonText(r.accountName, r.accountMode)
+                      .split(' ')
+                      .map((w, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && ' '}
+                          <span className="whitespace-nowrap">{w}</span>
+                        </Fragment>
+                      ))}
                   </span>
                 </Td>
                 <Td sortValue={s.label}>
