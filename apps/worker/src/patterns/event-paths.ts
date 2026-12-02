@@ -7,7 +7,7 @@ import {
 import type { Logger } from 'pino';
 
 /**
- * Stores each pattern occurrence's event-study path (N496, ADR 0143), from the
+ * Stores each pattern occurrence's event-study path (N499, ADR 0143), from the
  * factor store the Research Store holds, so the pattern pages stop reading the
  * factor store and the cloud's copy can later be dropped (on Yong's go-ahead).
  * New occurrences from the cloud's own miner are filled the same way; the

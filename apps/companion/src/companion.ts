@@ -82,7 +82,7 @@ export function companionJobs(
       run: async () => {
         try {
           const pass = await runFactorPass(store.sql, cloud);
-          // The coverage report goes up hourly (N496), so the cloud never reads a factor store.
+          // The coverage report goes up hourly (N499), so the cloud never reads a factor store.
           const coverage = await pushCoverageReport(store.sql, client);
           return {
             rows: pass.rows,

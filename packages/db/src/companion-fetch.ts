@@ -64,7 +64,7 @@ const uuid = z.uuid();
  * The research tables the data move copies to the companion, parents first
  * (ADR 0122). Back test trades and position timelines stay in the cloud (S2
  * plan, Yong 2026-11-25; ADR 0133), as does the coverage report the
- * companion itself sends up (N496).
+ * companion itself sends up (N499).
  */
 type CloudOnly = 'backtest_trade' | 'backtest_position_page' | 'factor_coverage_report';
 export const RESEARCH_EXPORT_TABLES = RESEARCH_TABLES.filter(

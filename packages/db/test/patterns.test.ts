@@ -196,7 +196,7 @@ describe('promotion (fixture 6)', () => {
   });
 });
 
-describe('event-study paths stored on each occurrence (N496)', () => {
+describe('event-study paths stored on each occurrence (N499)', () => {
   // Trading days for one instrument: weekdays from 2024-01-01, close_ret = day index / 1000.
   const days: string[] = [];
   for (let d = new Date('2024-01-01T00:00:00Z'); days.length < 80; d.setUTCDate(d.getUTCDate() + 1))
@@ -267,7 +267,7 @@ describe('event-study paths stored on each occurrence (N496)', () => {
   });
 });
 
-describe("the Patterns page's coverage report (N496)", () => {
+describe("the Patterns page's coverage report (N499)", () => {
   const report = {
     rows: 10,
     days: 2,

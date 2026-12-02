@@ -29,6 +29,8 @@ describe('worker env', () => {
       RUNTIME_POLL_MS: 1000,
       RUNTIME_PASS_EVERY_MS: 5000,
       FEED_CHECK_POLL_MS: 2000,
+      FNG_FAKE: false,
+      FNG_POLL: 'on',
       VALUATION_EVERY_SEC: 300,
       HEARTBEAT_MS: 30_000,
       BILLING_FAKE: false,

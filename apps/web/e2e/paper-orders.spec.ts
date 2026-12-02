@@ -117,8 +117,8 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   // sortable, filterable header for each column.
   const runs = page.getByRole('table', { name: 'Strategies in execution' });
   const runRow = runs.getByRole('row', {
-    // Each run names its account, PAPER or LIVE in words (N309).
-    name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER Running Just started/,
+    // Each run names its account, PAPER or LIVE in words (N309), as "PAPER-Name" (N496).
+    name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER-.+ Running Just started/,
   });
   await expect(runRow).toBeVisible();
   // Status is in the filter bar now (brief v0.3 §3.2), with a chip.

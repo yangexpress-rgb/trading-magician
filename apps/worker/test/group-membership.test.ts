@@ -110,7 +110,7 @@ describe('S&P 500 membership import (N324)', () => {
     expect(y2023.members).toBeGreaterThan(500);
     expect(y2023.unresolved + y2023.noBars).toBe(y2023.members);
 
-    // With research on the Local Companion the factor store isn't here: no years (N496).
+    // With research on the Local Companion the factor store isn't here: no years (N499).
     const away = await syncSp500Membership({
       db: t!.owner.db,
       factorStore: false,

@@ -55,6 +55,10 @@ import { OrderDrawer } from './order-drawer';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { RuntimeList } from './runtime-list';
+import { CycleCounts } from './cycle-counts';
+import { OrderCards, PositionCards, RunCards, ScheduledCards } from './phone-cards';
+import { PhoneExecutionFilters } from './phone-filters';
+import { usePhone } from '@/lib/phone';
 import {
   AccountLabel,
   accountTail,
@@ -488,6 +492,7 @@ function RuntimeViewSwitch({
 }
 
 function Runtimes({
+  phone,
   view,
   status,
   highlight,
@@ -497,6 +502,8 @@ function Runtimes({
   onPositions,
   onDetail,
 }: {
+  /** Phones show cards that open by tap (mobile cockpit §2.4). */
+  phone: boolean;
   view: RuntimeView;
   status: ExecutionStatusDto;
   highlight: string | undefined;
@@ -515,7 +522,16 @@ function Runtimes({
       <h2 id="runtimes-heading" className="sr-only">
         Strategies in execution
       </h2>
-      {view === 'list' ? (
+      {phone ? (
+        <RunCards
+          runtimes={status.runtimes}
+          highlight={highlight}
+          when={when}
+          onOrders={onOrders}
+          onPositions={onPositions}
+          onDetail={(runtime, kind, column) => onDetail({ runtime, kind, column })}
+        />
+      ) : view === 'list' ? (
         <RuntimeList
           runtimes={status.runtimes}
           highlight={highlight}
@@ -583,61 +599,6 @@ function Runtimes({
         </ul>
       )}
     </section>
-  );
-}
-
-/**
- * This run's cycles by outcome (N280): each count is a larger figure in its own colour
- * (completed green, active blue, rejected red, entering amber; a zero stays grey) above a
- * small label (N281).
- */
-function CycleCounts({ cycles }: { cycles: RuntimeSummaryDto['cycles'] }) {
-  const parts: { n: number; label: string; hint: string; tone: string }[] = [
-    {
-      n: cycles.completed,
-      label: 'completed',
-      hint: 'Entry filled and Exit closed the position',
-      tone: 'text-ok',
-    },
-    {
-      n: cycles.active,
-      label: 'active',
-      hint: 'Entry filled; the position is open or exiting',
-      tone: 'text-info',
-    },
-    {
-      n: cycles.rejected,
-      label: 'rejected',
-      hint: 'Never started: nothing filled (refused by a risk limit, rejected, canceled or expired)',
-      tone: 'text-danger',
-    },
-  ];
-  if (cycles.entering > 0)
-    parts.push({
-      n: cycles.entering,
-      label: 'entering',
-      hint: 'Entry orders still working',
-      tone: 'text-warn',
-    });
-  return (
-    <div className="mt-2">
-      <p className="text-xs font-semibold text-ink-muted">Cycles</p>
-      <dl className="mt-0.5 flex flex-wrap gap-x-5 gap-y-1" aria-label="Cycles this run">
-        {parts.map((p) => (
-          <div key={p.label} title={p.hint} className="flex flex-col">
-            <dt className="order-2 text-xs text-ink-muted">{p.label}</dt>
-            <dd
-              className={cx(
-                'order-1 text-xl font-bold leading-tight tabular-nums',
-                p.n > 0 ? p.tone : 'text-ink-muted',
-              )}
-            >
-              {p.n}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
   );
 }
 
@@ -819,10 +780,12 @@ function ScheduledTable({
 }
 
 function Positions({
+  phone,
   positions,
   when,
   onChanged,
 }: {
+  phone: boolean;
   positions: PositionDto[];
   when: (iso: string | null) => string;
   onChanged: () => void;
@@ -837,6 +800,8 @@ function Positions({
       </h2>
       {positions.length === 0 ? (
         <p className="text-sm text-ink-muted">No open positions.</p>
+      ) : phone ? (
+        <PositionCards positions={positions} when={when} onClose={setClosing} />
       ) : (
         <Table label="Positions">
           <thead>
@@ -959,6 +924,7 @@ export function ExecutionView({
   const params = useMemo(() => new URLSearchParams(query), [query]);
   const urlFilters = useMemo(() => parseOrderFilters((k) => params.get(k) ?? undefined), [params]);
   const tab = tabOf(pathname);
+  const phone = usePhone();
   const todayNow = todayIn(prefs.timeZone);
   const linkFiltered = hasLinkFilters(params);
   // Orders open on Today only when the link names no filter (brief O2). The bar shows
@@ -1213,31 +1179,42 @@ export function ExecutionView({
         label="Execution"
         className="!mb-4"
         actions={
-          <div className="flex flex-wrap items-center gap-3">
-            {tab === 'orders' && <DateRangeButtons state={bar} today={today} onChange={change} />}
-            <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
-            {tab === 'strategies' && <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />}
-            {/* Orders keeps the row to dates and accounts (N494): the feed state is read out to
-                screen readers only, and the kill switch stays on Strategies and Positions. */}
-            <span
-              role="status"
-              className={cx('text-sm text-ink-muted', tab === 'orders' && 'sr-only')}
-              title="The page refreshes on its own as orders, fills and prices change; no need to reload"
-            >
-              {data.live === 'live' ? (
-                <>
-                  {/* N487: the state in bold, highlighted. */}
-                  Live updates{' '}
-                  <strong className="rounded bg-ok-soft px-1.5 py-0.5 font-semibold text-ok">
-                    On
-                  </strong>
-                </>
-              ) : (
-                LIVE_TEXT[data.live]
-              )}
+          phone ? (
+            // Phones: dates, accounts and the rest are in the filter row and sheet below.
+            <span role="status" className="sr-only">
+              {data.live === 'live' ? 'Live updates On' : LIVE_TEXT[data.live]}
             </span>
-            {tab !== 'orders' && <KillSwitchButton status={data.status} onChanged={data.refresh} />}
-          </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              {tab === 'orders' && <DateRangeButtons state={bar} today={today} onChange={change} />}
+              <AccountButtons accounts={accounts} value={filters.accountId} onChange={change} />
+              {tab === 'strategies' && (
+                <RuntimeViewSwitch view={runtimeView} onChoose={chooseView} />
+              )}
+              {/* Orders keeps the row to dates and accounts (N494): the feed state is read out to
+                screen readers only, and the kill switch stays on Strategies and Positions. */}
+              <span
+                role="status"
+                className={cx('text-sm text-ink-muted', tab === 'orders' && 'sr-only')}
+                title="The page refreshes on its own as orders, fills and prices change; no need to reload"
+              >
+                {data.live === 'live' ? (
+                  <>
+                    {/* N487: the state in bold, highlighted. */}
+                    Live updates{' '}
+                    <strong className="rounded bg-ok-soft px-1.5 py-0.5 font-semibold text-ok">
+                      On
+                    </strong>
+                  </>
+                ) : (
+                  LIVE_TEXT[data.live]
+                )}
+              </span>
+              {tab !== 'orders' && (
+                <KillSwitchButton status={data.status} onChanged={data.refresh} />
+              )}
+            </div>
+          )
         }
       >
         {EXECUTION_TABS.map((t) => {
@@ -1266,16 +1243,36 @@ export function ExecutionView({
           );
         })}
       </PageTabs>
-      <ExecutionFilterBar
-        tab={tab}
-        state={bar}
-        onChange={change}
-        strategies={strategies}
-        instruments={instruments}
-        shownStrategyId={shownStrategyId}
-        counts={counts}
-        chips={chips}
-      />
+      {phone ? (
+        <PhoneExecutionFilters
+          tab={tab}
+          state={bar}
+          today={today}
+          onChange={change}
+          accounts={accounts}
+          strategies={strategies}
+          instruments={instruments}
+          shownStrategyId={shownStrategyId}
+          counts={counts}
+          chips={chips}
+          onBack={
+            tab === 'orders' && filters.runtimeId && window.history.length > 1
+              ? () => router.back()
+              : undefined
+          }
+        />
+      ) : (
+        <ExecutionFilterBar
+          tab={tab}
+          state={bar}
+          onChange={change}
+          strategies={strategies}
+          instruments={instruments}
+          shownStrategyId={shownStrategyId}
+          counts={counts}
+          chips={chips}
+        />
+      )}
       {/* Account monitoring (N472): a shortfall or halt, where orders are watched. */}
       <AccountStatusLine accountId={filters.accountId} />
       {data.status && (
@@ -1295,6 +1292,7 @@ export function ExecutionView({
           </EmptyState>
         ) : (
           <Runtimes
+            phone={phone}
             view={runtimeView}
             status={status}
             highlight={started}
@@ -1314,6 +1312,7 @@ export function ExecutionView({
         ))}
       {tab === 'orders' && (
         <OrdersTab
+          phone={phone}
           filters={filters}
           set={set}
           data={data}
@@ -1332,7 +1331,7 @@ export function ExecutionView({
         />
       )}
       {tab === 'positions' && positions && (
-        <Positions positions={positions} when={when} onChanged={data.refresh} />
+        <Positions phone={phone} positions={positions} when={when} onChanged={data.refresh} />
       )}
       <RunDetailDialog
         request={runDetail}
@@ -1361,7 +1360,9 @@ function OrdersTab({
   scoped,
   filtered,
   onOpen,
+  phone,
 }: {
+  phone: boolean;
   filters: OrderFilters;
   set: (patch: Partial<OrderFilters>) => void;
   data: OrdersData;
@@ -1391,7 +1392,11 @@ function OrdersTab({
               <h2 id="scheduled-heading" className="mb-2 text-sm font-semibold">
                 Waiting on timing
               </h2>
-              <ScheduledTable rows={data.list.scheduled} when={when} />
+              {phone ? (
+                <ScheduledCards rows={data.list.scheduled} when={when} />
+              ) : (
+                <ScheduledTable rows={data.list.scheduled} when={when} />
+              )}
             </section>
           )}
           {filters.view !== 'scheduled' &&
@@ -1399,12 +1404,21 @@ function OrdersTab({
               <p className="text-sm text-ink-muted">No orders match these filters.</p>
             ) : (
               <>
-                <OrdersTable
-                  orders={data.list.orders}
-                  when={when}
-                  onOpen={onOpen}
-                  onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}
-                />
+                {phone ? (
+                  <OrderCards
+                    orders={data.list.orders}
+                    when={when}
+                    onOpen={onOpen}
+                    onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}
+                  />
+                ) : (
+                  <OrdersTable
+                    orders={data.list.orders}
+                    when={when}
+                    onOpen={onOpen}
+                    onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}
+                  />
+                )}
                 <Pager
                   page={pageFrom(filters.page)}
                   total={data.list.counts[filters.view]}

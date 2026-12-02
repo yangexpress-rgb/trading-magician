@@ -43,7 +43,7 @@ export async function syncSp500Membership(options: {
   research?: Database;
   /**
    * Whether the factor store is here to report coverage from (default true). False while
-   * research runs on the Local Companion (N496): the report then leaves the years out.
+   * research runs on the Local Companion (N499): the report then leaves the years out.
    */
   factorStore?: boolean;
   /** Instruments for symbols, registering the ones the feed lists. */

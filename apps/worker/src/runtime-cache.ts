@@ -8,6 +8,7 @@ import {
 } from '@tm/backtest';
 import {
   addDays,
+  isPlatformIndex,
   nyDate,
   regularSession,
   type Bar,
@@ -49,6 +50,8 @@ export const MISSING_RETRY_MS = 30_000;
 const MISSING_RETRY_WINDOW_MS = 3 * MINUTE;
 /** A series that failed to load is asked again after this long, not every pass. */
 export const FAILED_RETRY_MS = 60_000;
+/** A platform index's stored series is read again this often (ADR 0140). */
+export const PLATFORM_RECHECK_MS = 10 * MINUTE;
 /** Series asked for in one feed call; a first load trims each chunk before the next. */
 export const FETCH_CHUNK = 100;
 /** Series no runtime has read for this long are dropped. */
@@ -227,11 +230,11 @@ export class RuntimeBarCache {
         }
         this.trim(entry, t);
         const latest = entry.bars.at(-1);
-        entry.nextCheck = nextCheckAt(
-          entry.interval,
-          t,
-          latest ? Date.parse(latest.end) : undefined,
-        );
+        entry.nextCheck = isPlatformIndex(f.request.assetClass, f.request.symbol)
+          ? // A platform index (FNG, ADR 0140) is read from the app's own table, so asking is
+            // cheap; its day lands at 18:00 or the next morning, not at the close.
+            t + PLATFORM_RECHECK_MS
+          : nextCheckAt(entry.interval, t, latest ? Date.parse(latest.end) : undefined);
       }
     }
 

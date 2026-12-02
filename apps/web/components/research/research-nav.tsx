@@ -12,6 +12,8 @@ const TOOLS = [
   { href: '/research/screener', label: 'Stock screener' },
   { href: '/research/deals', label: 'Deals' },
   { href: '/research/patterns', label: 'Patterns' },
+  // Sentiment series, CNN's Fear & Greed Index first (N498, ADR 0140).
+  { href: '/research/sentiment', label: 'Sentiment' },
 ];
 
 /**

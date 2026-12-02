@@ -347,7 +347,7 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
       expect(job).toEqual([{ error: null }]);
     });
     expect(fetchKinds).toContain('pattern_members');
-    // Its coverage report goes up for the Patterns page, at most once an hour (N496).
+    // Its coverage report goes up for the Patterns page, at most once an hour (N499).
     const coverage = pushes.filter((p) => p.kind === 'factor_coverage_report');
     expect(coverage).toHaveLength(1);
     expect(coverage[0]!.clientKey).toMatch(/^coverage:\d{4}-\d{2}-\d{2}T\d{2}$/);
@@ -400,7 +400,7 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
     // The scan's own evidence only; the live occurrence stays here.
     const [pattern] = (sent[0]!.payload as { patterns: { occurrences: unknown[][] }[] }).patterns;
     expect(pattern!.occurrences.map((o) => o[2])).toEqual(['discovery', 'holdout']);
-    // Each with its event-study path from the local factor store (N496): empty, as the store has
+    // Each with its event-study path from the local factor store (N499): empty, as the store has
     // no row on those days.
     expect(pattern!.occurrences.map((o) => o[7])).toEqual([[], []]);
     await round(trainerWriting(null), miner);

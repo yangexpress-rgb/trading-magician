@@ -1,5 +1,5 @@
 {
-  "id": "f39caf4b-f038-4d5f-9c08-66dfad5db669",
+  "id": "de42aa52-97b6-416f-85aa-8d89e055de68",
   "prevId": "492f393f-61f9-488b-b238-efba98d768fc",
   "version": "7",
   "dialect": "postgresql",
@@ -2513,7 +2513,7 @@
       "checkConstraints": {
         "companion_push_kind": {
           "name": "companion_push_kind",
-          "value": "\"companion_push\".\"kind\" in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report')"
+          "value": "\"companion_push\".\"kind\" in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay')"
         },
         "companion_push_key": {
           "name": "companion_push_key",
@@ -4360,7 +4360,7 @@
       "checkConstraints": {
         "event_scan_state_job": {
           "name": "event_scan_state_job",
-          "value": "\"event_scan_state\".\"job\" in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes')"
+          "value": "\"event_scan_state\".\"job\" in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes', 'fng_poll', 'fng_backfill')"
         },
         "event_scan_state_status": {
           "name": "event_scan_state_status",
@@ -4656,49 +4656,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.factor_coverage_report": {
-      "name": "factor_coverage_report",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "smallint",
-          "primaryKey": true,
-          "notNull": true,
-          "default": 1
-        },
-        "report": {
-          "name": "report",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "made_at": {
-          "name": "made_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "factor_coverage_report_one": {
-          "name": "factor_coverage_report_one",
-          "value": "\"factor_coverage_report\".\"id\" = 1"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.factor_snapshot": {
@@ -8400,12 +8357,6 @@
           "type": "double precision",
           "primaryKey": false,
           "notNull": true
-        },
-        "path": {
-          "name": "path",
-          "type": "real[]",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -10070,6 +10021,182 @@
           "value": "char_length(\"screen_snapshot\".\"question\") <= 4000"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.sentiment_day": {
+      "name": "sentiment_day",
+      "schema": "",
+      "columns": {
+        "series": {
+          "name": "series",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "score": {
+          "name": "score",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rating": {
+          "name": "rating",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "components": {
+          "name": "components",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "known_at": {
+          "name": "known_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fetched_at": {
+          "name": "fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "via": {
+          "name": "via",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'cnn'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "sentiment_day_series_date_pk": {
+          "name": "sentiment_day_series_date_pk",
+          "columns": ["series", "date"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sentiment_day_source": {
+          "name": "sentiment_day_source",
+          "value": "\"sentiment_day\".\"source\" = 'cnn'"
+        },
+        "sentiment_day_via": {
+          "name": "sentiment_day_via",
+          "value": "\"sentiment_day\".\"via\" in ('backfill', 'poll')"
+        },
+        "sentiment_day_score": {
+          "name": "sentiment_day_score",
+          "value": "\"sentiment_day\".\"score\" >= 0 and \"sentiment_day\".\"score\" <= 100"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sentiment_payload": {
+      "name": "sentiment_payload",
+      "schema": "",
+      "columns": {
+        "series": {
+          "name": "series",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fetched_at": {
+          "name": "fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "sentiment_payload_series_kind_pk": {
+          "name": "sentiment_payload_series_kind_pk",
+          "columns": ["series", "kind"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sentiment_payload_kind": {
+          "name": "sentiment_payload_kind",
+          "value": "\"sentiment_payload\".\"kind\" in ('good', 'failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sentiment_reading": {
+      "name": "sentiment_reading",
+      "schema": "",
+      "columns": {
+        "series": {
+          "name": "series",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "reading": {
+          "name": "reading",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fetched_at": {
+          "name": "fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.service_heartbeat": {

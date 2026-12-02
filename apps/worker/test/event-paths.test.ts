@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fillEventPathsPass } from '../src/patterns/event-paths';
 
 /**
- * The worker stores each pattern occurrence's event-study path (N496, ADR 0143)
+ * The worker stores each pattern occurrence's event-study path (N499, ADR 0143)
  * from the factor store, a time budget at a time, and says so plainly when the
  * store is gone.
  */
@@ -46,7 +46,7 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('event path fill (N496)', () => {
+describe('event path fill (N499)', () => {
   it('fills discovery and holdout paths once, and leaves live occurrences alone', async () => {
     expect(await fillEventPathsPass(t.worker.db)).toEqual({
       patterns: 1,

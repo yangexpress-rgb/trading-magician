@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cx } from './cx';
+import { PHONE_QUERY } from './phone';
 import {
   columnValues,
   nextSort,
@@ -110,10 +111,17 @@ export function Table({
   children,
   label,
   sortable = true,
+  phoneStack = false,
 }: {
   children: ReactNode;
   label: string;
   sortable?: boolean;
+  /**
+   * On phones, each row becomes a block with every cell on its own line under
+   * its column's name (mobile cockpit brief v0.2 §2.4), so nothing pans
+   * sideways. Set only after load and only on phones; the desktop is untouched.
+   */
+  phoneStack?: boolean;
 }) {
   const tableRef = useRef<HTMLTableElement>(null);
   const original = useRef(new WeakMap<HTMLTableRowElement, number>());
@@ -194,6 +202,39 @@ export function Table({
       );
     }
   }, [sort, sortable]);
+
+  // Phones: name each body cell after its column, then let CSS stack the rows.
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!table || !phoneStack) return;
+    const list = window.matchMedia(PHONE_QUERY);
+    let observer: MutationObserver | null = null;
+    const nameCells = () => {
+      const head = table.tHead?.rows[table.tHead.rows.length - 1];
+      for (const body of Array.from(table.tBodies))
+        for (const row of Array.from(body.rows))
+          for (const cell of Array.from(row.cells)) {
+            const th = head ? cellAt(head, columnOf(cell)) : null;
+            const name = th?.textContent?.trim() ?? '';
+            if (cell.dataset.label !== name) cell.dataset.label = name;
+          }
+    };
+    const apply = () => {
+      observer?.disconnect();
+      if (list.matches) {
+        nameCells();
+        table.setAttribute('data-phone-table', '');
+        observer = new MutationObserver(nameCells);
+        observer.observe(table, { childList: true, subtree: true });
+      } else table.removeAttribute('data-phone-table');
+    };
+    apply();
+    list.addEventListener('change', apply);
+    return () => {
+      list.removeEventListener('change', apply);
+      observer?.disconnect();
+    };
+  }, [phoneStack]);
 
   return (
     // Focusable so keyboard users can scroll a table wider than the screen (WCAG 2.1.1).

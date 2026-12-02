@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-02
-- **Design refs:** design v1.3 §17.4; N496. S2 cutover plan, step 5 (Yong 2026-12-02: "Yes, open a
+- **Design refs:** design v1.3 §17.4; N499. S2 cutover plan, step 5 (Yong 2026-12-02: "Yes, open a
   PR" on the code change that lets the cloud's factor copy be dropped). Builds on ADR 0115, 0119,
   0120 and 0122.
 
@@ -22,7 +22,7 @@ Dropping the copy without changing them would leave those views empty.
 
 ## Decision
 
-- **Each occurrence keeps its own path.** `pattern_occurrence.path` (`real[]`, migration 0136 and
+- **Each occurrence keeps its own path.** `pattern_occurrence.path` (`real[]`, migration 0137 and
   Research Store migration 0003) holds the occurrence's `close_ret` on each trading day from offset
   −9 to the scan's horizon + 5 (at most 60), null on a day with none. An empty array means the store
   had no row for the occurrence day, so it is not tried again. Fresh (decay) occurrences get none:

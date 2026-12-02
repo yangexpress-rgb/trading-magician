@@ -78,6 +78,9 @@ import {
 } from './short-interest/fake';
 import { finraClient } from './short-interest/finra';
 import { startShortInterestLoop, type ShortInterestLoop } from './short-interest/job';
+import { cnnClient } from './sentiment/cnn';
+import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
+import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import {
   AVAILABLE_STOCK_GROUPS,
   EVENT_HISTORY_FROM,
@@ -134,6 +137,7 @@ let optionsLoop: OptionsLoop | undefined;
 let liveChains: LiveChainLoop | undefined;
 let eventsLoop: EventsLoop | undefined;
 let shortInterest: ShortInterestLoop | undefined;
+let sentiment: SentimentLoop | undefined;
 let membership: ReturnType<typeof startMembershipSync> | undefined;
 let mlSnapshots: MlSnapshotLoop | undefined;
 let companionInbox: CompanionInboxLoop | undefined;
@@ -586,7 +590,7 @@ if (databaseUrl) {
   });
   // The Local Companion's pushes (ADR 0117): nothing to do until one is paired.
   companionInbox = startCompanionInboxLoop({ core: db, research: research.db, logger });
-  // Each pattern occurrence's event-study path (N496), so pattern pages stop reading the factor store.
+  // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
   eventPaths = startEventPathLoop({ research: research.db, logger });
   // Research jobs read bars patiently, on the feed's background budget.
   const researchHistory = (userId: string) =>
@@ -700,7 +704,7 @@ if (databaseUrl) {
     membership = startMembershipSync({
       db,
       research: research.db,
-      // With research on the Local Companion the factor store lives there (N496).
+      // With research on the Local Companion the factor store lives there (N499).
       factorStore: !companionResearch,
       logger,
       now: () => new Date(),
@@ -759,6 +763,21 @@ if (databaseUrl) {
       },
     });
     logger.info('short interest job started');
+  }
+  // CNN's Fear & Greed Index (brief v0.2, N498, ADR 0140): stored once for everyone.
+  // FNG_POLL=off is the kill switch: no request reaches CNN, stored days stay.
+  if (env.FNG_POLL === 'off') {
+    logger.info('fear & greed: switched off (FNG_POLL=off)');
+  } else {
+    const fngFake = env.FNG_FAKE ? new FakeCnn() : undefined;
+    sentiment = startSentimentLoop({
+      db,
+      client: cnnClient(
+        fngFake ? { url: FAKE_CNN_URL, fetch: fngFake.fetch } : { url: env.FNG_URL },
+      ),
+      logger,
+    });
+    logger.info('fear & greed job started');
   }
   if (env.PRICE_RANGES === 'on') {
     // 52-week lows and highs (N290, ADR 0099), through the sharing admin's feeds.
@@ -837,6 +856,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         liveChains?.stop(),
         eventsLoop?.stop(),
         shortInterest?.stop(),
+        sentiment?.stop(),
         membership?.stop(),
         mlSnapshots?.stop(),
         companionInbox?.stop(),

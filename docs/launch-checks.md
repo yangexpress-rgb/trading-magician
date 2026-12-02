@@ -96,6 +96,11 @@ Send no invite until every line is ticked.
 - [ ] Stripe in test mode (the apps refuse a live key; check Variables)
 - [ ] Cboe display terms for the VIX reviewed for a paid service, or the data licensed; then set
       `reviewed: true` in `CBOE_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`, ADR 0042)
+- [ ] **Blocking:** CNN's terms for the Fear & Greed Index read by a person before any paid or
+      member-facing display of FNG (the app fetches an unofficial endpoint that refuses plain requests;
+      Yong's call 2026-12-01: staging and his own research only, ADR 0140); then set `reviewed: true`
+      in `CNN_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). `FNG_POLL=off` on the worker
+      stops all requests to CNN.
 - [ ] Cboe's terms for the delayed options chains reviewed for a paid service (derived values are
       shown as strategy inputs and screener columns, and Research shows the app's own computed IVs
       and greeks with open interest and volume; CBOE's quotes and greeks are never shown, ADR 0048);

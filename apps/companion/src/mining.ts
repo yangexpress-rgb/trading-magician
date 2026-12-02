@@ -37,7 +37,7 @@ export interface MiningResult {
 /** Fresh occurrences in one decay push. */
 export const DECAY_PART_SIZE = 20_000;
 /**
- * Occurrences per scan-result push (N350): with each occurrence's event-study path (N496, up to
+ * Occurrences per scan-result push (N350): with each occurrence's event-study path (N499, up to
  * 70 returns), about 3 MB of JSON, under the cloud's 4 MB limit.
  */
 export const SCAN_PART_SIZE = 2_500;
@@ -81,7 +81,7 @@ export function scanParts<P extends { occurrences: readonly unknown[] }>(
 const DECAY_RESEND_DAYS = 90;
 
 /**
- * A path return as sent: six decimals keep the JSON small (N496). A day with none is null
+ * A path return as sent: six decimals keep the JSON small (N499). A day with none is null
  * (postgres.js reads a NULL inside a real[] as NaN).
  */
 const pathReturn = (r: number | null) =>
@@ -147,7 +147,7 @@ async function pushScan(
       select (config -> 'outcome' ->> 'horizon')::int as horizon from pattern_scan where id = ${scan.id}`;
     const withOccurrences = [];
     for (const p of patterns) {
-      // Each occurrence's event-study path (N496), from the local factor store, goes up with it,
+      // Each occurrence's event-study path (N499), from the local factor store, goes up with it,
       // so the cloud's pattern pages never read a factor store.
       const horizon = config?.horizon;
       if (typeof horizon === 'number') {

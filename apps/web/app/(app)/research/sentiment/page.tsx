@@ -1,0 +1,82 @@
+import {
+  getScanState,
+  latestSentimentDay,
+  listTenantInstruments,
+  loadSentimentDays,
+  loadSentimentReading,
+  sentimentCoverage,
+  withTenant,
+} from '@tm/db';
+import { CNN_DISPLAY_TERMS, FNG_SYMBOL, isFngStale, nyDate } from '@tm/domain';
+import { PageHeader } from '@tm/ui';
+import type { Metadata } from 'next';
+import { ResearchNav } from '@/components/research/research-nav';
+import {
+  SentimentView,
+  type SentimentComponents,
+  type SentimentData,
+} from '@/components/research/sentiment-view';
+import { appDb } from '@/lib/server/db';
+import { getProfile } from '@/lib/server/profile';
+import { requireTenant } from '@/lib/server/session';
+
+export const metadata: Metadata = { title: 'Sentiment · Quantitative Research' };
+export const dynamic = 'force-dynamic';
+
+/**
+ * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
+ * Fear & Greed Index from the app's stored series, never fetched live from
+ * CNN. The headline number first; history, components and plumbing below.
+ */
+export default async function SentimentPage() {
+  const tenant = await requireTenant();
+  const profile = await getProfile(tenant);
+  const now = new Date();
+  const data = await withTenant(appDb(), tenant, async (tx): Promise<SentimentData> => {
+    const [reading, cover, latest, poll, backfill, instruments] = await Promise.all([
+      loadSentimentReading(tx),
+      sentimentCoverage(tx),
+      latestSentimentDay(tx),
+      getScanState(tx, 'fng_poll'),
+      getScanState(tx, 'fng_backfill'),
+      listTenantInstruments(tx),
+    ]);
+    const days = cover.first ? await loadSentimentDays(tx, cover.first, nyDate(now)) : [];
+    const id = (symbol: string, cls: string) =>
+      instruments.find((i) => i.symbol === symbol && i.assetClass === cls)?.id ?? null;
+    return {
+      reading: reading ? { ...reading.reading, fetchedAt: reading.fetchedAt.toISOString() } : null,
+      history: days.map((d) => [d.date, Number(d.score)] as [string, number]),
+      latestDay: latest
+        ? {
+            date: latest.date,
+            score: Number(latest.score),
+            rating: latest.rating,
+            components: (latest.components ?? null) as SentimentComponents | null,
+          }
+        : null,
+      componentsSince: cover.firstWithComponents,
+      stale: isFngStale(cover.last ?? undefined, now),
+      health: {
+        pollStatus: poll?.status ?? null,
+        lastPollAt: poll?.lastRunAt?.toISOString() ?? null,
+        lastOkAt: poll?.lastOkAt?.toISOString() ?? null,
+        lastError: poll?.status === 'failed' ? (poll.lastError ?? null) : null,
+        backfillNote: backfill?.note ?? null,
+        backfillStatus: backfill?.status ?? null,
+      },
+      attribution: CNN_DISPLAY_TERMS.attribution,
+      chart: { fngId: id(FNG_SYMBOL, 'index'), spyId: id('SPY', 'etf') },
+    };
+  });
+  return (
+    <>
+      <PageHeader
+        title="Quantitative Research"
+        description="Market sentiment from the series the app stores each evening, starting with CNN's Fear & Greed Index."
+      />
+      <ResearchNav />
+      <SentimentView data={data} prefs={{ timeZone: profile.timezone, locale: profile.locale }} />
+    </>
+  );
+}

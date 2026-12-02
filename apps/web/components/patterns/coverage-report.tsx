@@ -18,7 +18,7 @@ export function CoverageReport({
   made,
 }: {
   report: FactorCoverageReport;
-  /** Set when the report came from the Local Companion (N496): when and by which. */
+  /** Set when the report came from the Local Companion (N499): when and by which. */
   made?: { at: Date; by: string } | undefined;
 }) {
   const spec = new Map(FACTOR_CATALOGUE_V1.map((f) => [f.id, f]));

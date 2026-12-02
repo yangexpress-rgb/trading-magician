@@ -1,5 +1,5 @@
 -- The cloud stops reading its copy of the factor store while research runs on
--- the Local Companion (N496, ADR 0143). Each pattern occurrence keeps its own
+-- the Local Companion (N499, ADR 0143). Each pattern occurrence keeps its own
 -- event-study path; the companion's coverage report gets a one-row home and a
 -- push kind of its own.
 CREATE TABLE "factor_coverage_report" (

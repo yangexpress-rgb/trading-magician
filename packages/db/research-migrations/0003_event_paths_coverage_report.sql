@@ -1,4 +1,4 @@
--- N496 (ADR 0143): each pattern occurrence keeps its own event-study path, and
+-- N499 (ADR 0143): each pattern occurrence keeps its own event-study path, and
 -- the Local Companion's factor coverage report has a one-row home, so the cloud
 -- stops reading its copy of the factor store while research runs on the companion.
 ALTER TABLE pattern_occurrence ADD COLUMN path real[];

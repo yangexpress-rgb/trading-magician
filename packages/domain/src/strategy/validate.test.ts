@@ -172,6 +172,31 @@ describe('expressions', () => {
     ).toEqual(['missing_feed']);
   });
 
+  it('reads FNG from the stored series, with no data feed (ADR 0140)', () => {
+    const FNG = '00000000-0000-4000-8000-0000000000f9';
+    const withIndex = (symbol: string) => {
+      const ctx = context({ hasFeed: (cls) => cls !== 'index' });
+      const instruments = new Map(ctx.instruments);
+      instruments.set(FNG, { symbol, assetClass: 'index', lotSize: '1' });
+      return { ...ctx, instruments };
+    };
+    expect(
+      check((d) => {
+        d.entry.condition.children = [
+          comparison('c', market('m', { instrumentId: FNG }), 'lt', constant('25')),
+        ];
+      }, withIndex('FNG')).errors,
+    ).not.toContain('missing_feed');
+    // The VIX still needs its feed.
+    expect(
+      check((d) => {
+        d.entry.condition.children = [
+          comparison('c', market('m', { instrumentId: FNG }), 'lt', constant('25')),
+        ];
+      }, withIndex('VIX')).errors,
+    ).toContain('missing_feed');
+  });
+
   it('checks indicators and their parameters', () => {
     const { errors } = check((d) => {
       d.entry.condition.children = [

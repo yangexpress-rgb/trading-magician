@@ -307,7 +307,7 @@ export async function factorCoverageReport(db: Db): Promise<FactorCoverageReport
   };
 }
 
-/** The coverage report as the Local Companion made it (N496), with when and by whom. */
+/** The coverage report as the Local Companion made it (N499), with when and by whom. */
 export interface StoredFactorCoverageReport {
   report: FactorCoverageReport;
   madeAt: Date;
@@ -341,7 +341,7 @@ export async function storedFactorCoverageReport(
 
 /**
  * The coverage report the Patterns page shows: with research on the Local
- * Companion, the one it last sent (N496), so the cloud's copy of the factor
+ * Companion, the one it last sent (N499), so the cloud's copy of the factor
  * store is not read; before its first report, or with research in the cloud,
  * the report from the store `db` holds.
  */
@@ -547,7 +547,7 @@ const calendarDays = (tradingDays: number) => Math.ceil(tradingDays * 1.6) + 6;
 /**
  * Each occurrence's daily returns from `before` trading days earlier to
  * `after` later (the event study, §8). An occurrence's stored path is read
- * when it has one (N496); otherwise the factor store's bar ratios are, where
+ * when it has one (N499); otherwise the factor store's bar ratios are, where
  * offsets count the instrument's own snapshot rows, which are trading days.
  * With research on the Local Companion every occurrence carries its path, so
  * the cloud's copy of the factor store is not read.
@@ -591,7 +591,7 @@ export async function patternEventPaths(
 }
 
 /**
- * Fills the stored event-study path (N496) of up to `limit` of one pattern's
+ * Fills the stored event-study path (N499) of up to `limit` of one pattern's
  * discovery and holdout occurrences that have none, from the factor store `db`
  * holds. An occurrence whose day the store lacks gets an empty path, so it is
  * not tried again. Returns how many occurrences it filled (0: none left).

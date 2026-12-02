@@ -1,0 +1,57 @@
+- link:
+  - /url:
+- complementary:
+  - text
+  - navigation:
+    - list:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+  - button
+  - link:
+    - /url:
+  - button
+  - paragraph:
+  - button
+- main:
+  - heading [level=1]
+  - navigation:
+    - list:
+      - listitem:
+        - link:
+          - /url:
+      - listitem:
+        - link:
+          - /url:
+  - group:
+    - button
+  - form:
+    - text
+    - combobox:
+  - region:
+    - heading [level=2]
+    - paragraph:
+- contentinfo:
+  - paragraph:
+  - paragraph:
+    - link:
+      - /url:
+    - text
+    - link:
+      - /url:
+- alert

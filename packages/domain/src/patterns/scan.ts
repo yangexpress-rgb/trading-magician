@@ -188,7 +188,7 @@ export function eventPathAfter(horizon: number): number {
 }
 
 /**
- * An occurrence's stored path (N496): its close_ret on each trading day from
+ * An occurrence's stored path (N499): its close_ret on each trading day from
  * offset −(EVENT_PATH_BEFORE − 1) to +after, in order, null where a day has
  * none. Null when the occurrence day itself is not among `days`. `days` are
  * the instrument's own rows in date order (rows are trading days).

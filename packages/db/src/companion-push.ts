@@ -87,7 +87,7 @@ const OCCURRENCE_FIELDS = [
   z.number(),
   z.number(),
 ] as const;
-/** Offsets −9 to +60 (N496). */
+/** Offsets −9 to +60 (N499). */
 const EVENT_PATH_MAX = 70;
 
 /**
@@ -117,7 +117,7 @@ export const PatternScanResultPush = z.object({
         status: z.enum(['candidate', 'verified']),
         /**
          * [instrumentId, asOf, window, hit, maxRunup, maxDrawdown, forwardReturn, path?]; the
-         * path is the occurrence's event-study returns (N496), empty when the store lacked its day.
+         * path is the occurrence's event-study returns (N499), empty when the store lacked its day.
          */
         occurrences: z
           .array(
@@ -162,7 +162,7 @@ export const PatternDecayPush = z.object({
 export type PatternDecayPush = z.infer<typeof PatternDecayPush>;
 
 /**
- * The factor store's coverage report as the companion made it (N496), shown on
+ * The factor store's coverage report as the companion made it (N499), shown on
  * the Patterns page in place of the cloud's copy while research runs there.
  */
 export const FactorCoverageReportPush = z.object({

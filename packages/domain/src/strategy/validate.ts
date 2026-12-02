@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import { stockGroup } from '../market/stock-groups';
 import { assertAllowedTradingMode } from '../trading-mode';
 import { DEMO_VENUE_CODE } from '../integrations/providers';
-import { isIndicatorOnlyClass } from '../market/indices';
+import { isIndicatorOnlyClass, isPlatformIndex } from '../market/indices';
 import { checkIndicatorParams, getIndicator, QUOTE_FIELDS } from './catalog';
 import {
   CROSS_STANDINGS,
@@ -947,7 +947,11 @@ function checkExpr(
           [...p, 'field'],
           e.id,
         );
-      } else if (!ctx.hasFeed(instrument.assetClass, dataType)) {
+      } else if (
+        // A platform index (FNG, ADR 0140) is served from the app's own table: no feed needed.
+        !isPlatformIndex(instrument.assetClass, instrument.symbol) &&
+        !ctx.hasFeed(instrument.assetClass, dataType)
+      ) {
         add(
           'error',
           'missing_feed',

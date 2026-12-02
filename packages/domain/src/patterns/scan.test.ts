@@ -84,7 +84,7 @@ describe('event study', () => {
   });
 });
 
-describe('stored event paths (N496)', () => {
+describe('stored event paths (N499)', () => {
   const days = Array.from({ length: 40 }, (_, i) => ({
     day: `2024-02-${String(i + 1).padStart(2, '0')}`,
     r: i === 12 ? null : i / 100,

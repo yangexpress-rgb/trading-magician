@@ -97,7 +97,7 @@ export async function runFactorPass(
 }
 
 /**
- * Sends the local factor store's coverage report up (N496), at most once an
+ * Sends the local factor store's coverage report up (N499), at most once an
  * hour, so the cloud's Patterns page shows it without reading a factor store.
  * Returns whether it sent one.
  */

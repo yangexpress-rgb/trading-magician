@@ -3,8 +3,8 @@
 import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
 import { Badge, Button, cx, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
-import { AccountLabel } from '@/components/accounts/account-label';
-import type { ReactNode } from 'react';
+import { accountButtonText, accountText } from '@/components/accounts/account-label';
+import { Fragment, type ReactNode } from 'react';
 import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
@@ -246,20 +246,37 @@ export function RuntimeList({
                 }}
               >
                 <Td className="font-mono text-xs whitespace-nowrap">{r.strategyNumber ?? '—'}</Td>
+                {/* Name and account at most two lines, then "..." (N496); the full text in the tooltip. */}
                 <Td className="min-w-[10rem]">
                   {href ? (
-                    <Link href={href} className="font-semibold underline">
+                    <Link
+                      href={href}
+                      title={r.strategyName}
+                      className="line-clamp-2 font-semibold underline"
+                    >
                       {r.strategyName}
                     </Link>
                   ) : (
-                    <span className="font-semibold">{r.strategyName}</span>
+                    <span title={r.strategyName} className="line-clamp-2 font-semibold">
+                      {r.strategyName}
+                    </span>
                   )}
                 </Td>
                 <Td sortValue={r.category} className="whitespace-nowrap">
                   <StrategyTypeTag category={r.category} />
                 </Td>
                 <Td sortValue={r.accountName} className="text-xs">
-                  <AccountLabel name={r.accountName} mode={r.accountMode} />
+                  <span title={accountText(r.accountName, r.accountMode)} className="line-clamp-2">
+                    {/* Words kept whole so the masked number is never cut off (N496). */}
+                    {accountButtonText(r.accountName, r.accountMode)
+                      .split(' ')
+                      .map((w, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && ' '}
+                          <span className="whitespace-nowrap">{w}</span>
+                        </Fragment>
+                      ))}
+                  </span>
                 </Td>
                 <Td sortValue={s.label}>
                   <span className="flex flex-wrap items-center gap-1">

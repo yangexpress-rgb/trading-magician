@@ -198,6 +198,18 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
         .enum(['true', 'false'])
         .default('false')
         .transform((v) => v === 'true'),
+      /**
+       * CNN's Fear & Greed Index (brief v0.2, ADR 0140): the kill switch, on by
+       * default. Off stops every request to CNN at once (the stored days stay).
+       */
+      FNG_POLL: z.enum(['on', 'off']).default('on'),
+      /** CNN's graphdata endpoint; CNN's own when unset. */
+      FNG_URL: z.string().url().startsWith('https://').optional(),
+      /** Tests only: CNN's endpoint comes from an in-process fake. */
+      FNG_FAKE: z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
       /** Tests only: EDGAR's filings and the calendar vendors come from an in-process fake. */
       EVENTS_FAKE: z
         .enum(['true', 'false'])

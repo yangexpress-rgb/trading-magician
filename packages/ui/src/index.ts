@@ -8,3 +8,4 @@ export * from './icons';
 export { Card, EmptyState, PageHeader, PageTabs, pageTabActiveClass, pageTabClass } from './layout';
 export { DataValue, Stat } from './data-value';
 export { Table, Td, TdNumeric, Th } from './table';
+export { PHONE_QUERY } from './phone';

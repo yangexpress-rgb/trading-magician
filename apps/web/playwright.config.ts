@@ -32,10 +32,30 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /invite\.spec\.ts$/,
+      testIgnore: [/invite\.spec\.ts$/, /\/mobile\//],
       use: {
         ...devices['Desktop Chrome'],
         // Lets a pre-installed browser be used instead of `playwright install`.
+        ...(process.env.PW_CHROMIUM_PATH
+          ? { launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } }
+          : {}),
+      },
+    },
+    {
+      // Phone checks (mobile cockpit brief v0.2 §4): an iPhone-sized screen with
+      // touch, in Chromium (devices['iPhone 13'] would switch to WebKit, which CI
+      // does not install). The --shard split in CI picks these files up too.
+      name: 'mobile',
+      testMatch: /\/mobile\/.*\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 3,
+        // An iPhone's Safari, so the server sees a phone too (where `/` leads).
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
         ...(process.env.PW_CHROMIUM_PATH
           ? { launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } }
           : {}),
