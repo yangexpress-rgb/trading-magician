@@ -16,6 +16,7 @@ import { EscapeCloses } from './escape-closes';
 import { InstallAppButton } from './install-app-button';
 import { NavLink } from './nav-link';
 import { NotificationsLink } from './notifications-link';
+import { PhoneShell } from './phone/phone-shell';
 import { SignOutButton } from './sign-out-button';
 import { AppWindowRedirect } from './tabs/app-window-redirect';
 
@@ -106,7 +107,10 @@ export function AppShell({
 }) {
   const nav: readonly NavItem[] = isAdmin ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr]">
+    // On phones (mobile cockpit brief v0.2 §2.2) the sidebar shrinks to a header
+    // with the Paper badge and a bottom bar takes the navigation; `phone:` classes
+    // apply only there, so the desktop is unchanged.
+    <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr] phone:block phone:min-h-dvh phone:pr-[env(safe-area-inset-right)] phone:pb-[calc(3.5rem+env(safe-area-inset-bottom))] phone:pl-[env(safe-area-inset-left)]">
       <EscapeCloses />
       <AppWindowRedirect />
       <a
@@ -115,12 +119,12 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <aside className="sidebar-text border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
-        <div className="flex items-center justify-between gap-2 px-4 py-4">
+      <aside className="sidebar-text border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 phone:sticky phone:top-0 phone:z-20 phone:h-auto phone:border-r-0 phone:border-b phone:pt-[env(safe-area-inset-top)]">
+        <div className="flex items-center justify-between gap-2 px-4 py-4 phone:py-2.5">
           <span className="font-semibold">Trading Magician</span>
           <ModeBadge mode="paper" />
         </div>
-        <nav aria-label="Primary" className="overflow-x-auto px-2 pb-2 md:pb-0">
+        <nav aria-label="Primary" className="overflow-x-auto px-2 pb-2 md:pb-0 phone:hidden">
           <ul className="flex gap-1 md:flex-col">
             {nav.map((item) => (
               <li key={item.href}>
@@ -144,12 +148,12 @@ export function AppShell({
             ))}
           </ul>
         </nav>
-        <div className="flex flex-wrap px-2 pb-2 md:flex-col">
+        <div className="flex flex-wrap px-2 pb-2 md:flex-col phone:hidden">
           <AskAiButton />
           <NotificationsLink />
           <InstallAppButton />
         </div>
-        <div className="hidden px-4 py-4 text-xs text-ink-muted md:absolute md:bottom-0 md:block md:w-full">
+        <div className="hidden px-4 py-4 text-xs text-ink-muted md:absolute md:bottom-0 md:block md:w-full phone:hidden">
           <p className="truncate" title={email}>
             {email}
           </p>
@@ -159,7 +163,7 @@ export function AppShell({
         </div>
       </aside>
       <div className="ask-ai-shift min-w-0">
-        <div className="flex justify-end px-4 pt-3 md:hidden">
+        <div className="flex justify-end px-4 pt-3 md:hidden phone:hidden">
           <SignOutButton />
         </div>
         <main id="main" className="px-4 py-6 md:px-8 md:py-8 2xl:px-12">
@@ -178,6 +182,7 @@ export function AppShell({
       <Suspense fallback={null}>
         <AskAiPanel agent={askAgent} />
       </Suspense>
+      <PhoneShell isAdmin={isAdmin} pendingShares={pendingShares} />
     </div>
   );
 }

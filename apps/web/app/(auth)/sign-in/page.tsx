@@ -5,19 +5,15 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { authClient } from '@/lib/auth-client';
+import { isPhone } from '@/lib/phone';
+import { nextPath } from '@/lib/sign-in-next';
 
-/**
- * Where to go after signing in: back to the agent sign-in that sent the person
- * here (N263), otherwise Strategy Lab. Only this app's own OAuth page.
- */
-function nextPath(next: string | null): string {
-  return next && next.startsWith('/oauth/authorize?') ? next : '/strategy-lab';
-}
+const forAgent = (next: string) => next.startsWith('/oauth/authorize?');
 
 function SignInForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = nextPath(params.get('next'));
+  const next = nextPath(params.get('next'), isPhone());
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
 
@@ -55,7 +51,7 @@ function SignInForm() {
         <Alert tone="ok">Password changed. Sign in with your new password.</Alert>
       )}
       {params.get('deleted') === '1' && <Alert tone="ok">Your account was deleted.</Alert>}
-      {next !== '/strategy-lab' && (
+      {forAgent(next) && (
         <Alert tone="info">Sign in to connect your AI agent to Trading Magician.</Alert>
       )}
       <TextField label="Email" name="email" type="email" autoComplete="email" required />

@@ -9,3 +9,24 @@
     margin-right: 380px;
   }
 }
+
+/*
+ * The phone variant (mobile cockpit brief v0.2 §2.1): a narrow screen, or a
+ * touch screen held sideways (an iPhone on its side is 844 px wide, above md).
+ * A desktop mouse never matches the second half, and tablets stay desktop.
+ * Keep in step with PHONE_QUERY in lib/phone.ts.
+ */
+@custom-variant phone {
+  @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+    @slot;
+  }
+}
+
+/* iOS zooms into any field set below 16 px; on phones fields are 16 px (§2.5). */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  input:not([type='checkbox'], [type='radio'], [type='range']),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}

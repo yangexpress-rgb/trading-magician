@@ -13,6 +13,7 @@ import {
   tabPath,
   tabTitle,
 } from '@/lib/app-tabs';
+import { isPhone } from '@/lib/phone';
 
 let nextId = 0;
 const newTab = (url: string): AppTab => ({ id: `t${++nextId}`, src: url, url, title: 'Loading…' });
@@ -62,7 +63,15 @@ export function TabHost({ open }: { open: string | null }) {
     stateRef.current = state;
   }, [state]);
 
-  useEffect(() => setState(initialTabs(open)), [open]);
+  useEffect(() => {
+    // Phones skip the tab host (mobile cockpit §2.1): the page itself, or Home.
+    if (isPhone()) {
+      const target = open ? tabPath(open, window.location.origin) : null;
+      window.location.replace(target ?? '/home');
+      return;
+    }
+    setState(initialTabs(open));
+  }, [open]);
 
   const openTab = useCallback((url: string, activate: boolean) => {
     setState((s) => {
