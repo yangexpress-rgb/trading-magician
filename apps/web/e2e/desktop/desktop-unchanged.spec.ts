@@ -206,7 +206,8 @@ test('main pages look as they did before the phone work, at 1280 px', async ({ p
     await steadyText(page);
     // Phone-only parts are absent on the desktop, not hidden (brief v0.2 §3).
     await expect(page.locator('[data-phone]'), `phone parts on ${p.name}`).toHaveCount(0);
-    await expect(page, `${p.name} at 1280 px`).toHaveScreenshot(`${p.name}.png`, {
+    // Soft, so one run reports (and attaches) every page that differs.
+    await expect.soft(page, `${p.name} at 1280 px`).toHaveScreenshot(`${p.name}.png`, {
       fullPage: true,
       animations: 'disabled',
       caret: 'hide',
@@ -217,6 +218,6 @@ test('main pages look as they did before the phone work, at 1280 px', async ({ p
         page.locator('main input[type="date"]'),
       ],
     });
-    expect(await roleTree(page), `${p.name} role tree`).toMatchSnapshot(`${p.name}.roles.txt`);
+    expect.soft(await roleTree(page), `${p.name} role tree`).toMatchSnapshot(`${p.name}.roles.txt`);
   }
 });
