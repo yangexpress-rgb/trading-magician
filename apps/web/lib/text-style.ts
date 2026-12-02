@@ -3,10 +3,12 @@ import { z } from 'zod';
 
 /**
  * Fonts and text sizes chosen per person (N455, ADR 0136). The app's text is
- * in five roles; each gets a font and a size. Only fonts already on the
+ * in six roles; each gets a font and a size. The sidebar (N488) follows the
+ * Interface font until it is given its own, and its size multiplies the
+ * Interface size. Only fonts already on the
  * computer are offered: the app loads no webfonts (O101).
  */
-export const TEXT_ROLES = ['ui', 'heading', 'content', 'prose', 'mono'] as const;
+export const TEXT_ROLES = ['ui', 'sidebar', 'heading', 'content', 'prose', 'mono'] as const;
 export type TextRole = (typeof TEXT_ROLES)[number];
 
 export const FONTS = {
@@ -53,6 +55,16 @@ export const ROLE_INFO: readonly RoleInfo[] = [
       'System font, 14 px (12 px for small help text), 17 px base on screens 1680 px wide or more',
     defaultFont: 'system',
     sample: 'Time zone · Save profile · Orders',
+  },
+  {
+    id: 'sidebar',
+    name: 'Sidebar',
+    usedFor:
+      'The app name, the section links, Ask AI, Notifications and your email on the left. Its size grows or shrinks the sidebar on top of the Interface size.',
+    normally:
+      'The Interface font, 14 px for the links (17 px base on screens 1680 px wide or more), sidebar 232 px wide',
+    defaultFont: 'system',
+    sample: 'Quantitative Research · Execution · Settings',
   },
   {
     id: 'heading',
@@ -123,14 +135,20 @@ export function asTextStyle(value: unknown): TextStyle {
 /** Each role's normal font. */
 export const DEFAULT_FONTS: Record<TextRole, FontId> = {
   ui: 'system',
+  sidebar: 'system',
   heading: 'system',
   content: 'system',
   prose: 'system',
   mono: 'mono',
 };
 
+/** The font a role shows when it has none of its own: the sidebar follows the Interface (N488). */
+export function normalFontFor(style: TextStyle, role: TextRole): FontId {
+  return role === 'sidebar' ? fontFor(style, 'ui') : DEFAULT_FONTS[role];
+}
+
 export function fontFor(style: TextStyle, role: TextRole): FontId {
-  return style[role]?.font ?? DEFAULT_FONTS[role];
+  return style[role]?.font ?? normalFontFor(style, role);
 }
 
 export function sizeFor(style: TextStyle, role: TextRole): Size {
@@ -146,7 +164,7 @@ export function textStyleVars(style: TextStyle): Record<string, string> {
   for (const role of TEXT_ROLES) {
     const font = style[role]?.font;
     const size = style[role]?.size;
-    if (font && font !== DEFAULT_FONTS[role]) {
+    if (font && font !== normalFontFor(style, role)) {
       vars[`--tm-font-${role}`] = FONTS[font].stack;
     }
     if (size && size !== 100) vars[`--tm-size-${role}`] = String(size / 100);

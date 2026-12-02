@@ -70,3 +70,32 @@ test('fonts and text sizes change at once, show the real size and survive a relo
   await page.reload();
   await expect(html).not.toHaveAttribute('style');
 });
+
+// The sidebar's own font and size (N488): the Interface font until given its own.
+test('the sidebar takes its own font and size', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('sidebar-text'));
+  await page.goto('/settings/profile');
+  const sidebar = page.getByRole('listitem').filter({ hasText: 'The app name, the section links' });
+  const link = page.getByRole('navigation', { name: 'Primary' }).getByRole('link', {
+    name: 'Settings',
+  });
+  const fontSize = () => link.evaluate((el) => getComputedStyle(el).fontSize);
+  await expect.poll(fontSize).toBe('14px');
+
+  await sidebar.getByLabel('Font').selectOption('georgia');
+  await sidebar.getByLabel('Size').selectOption('120');
+  await expect.poll(fontSize).toBe('16.8px');
+  await expect
+    .poll(() => link.evaluate((el) => getComputedStyle(el).fontFamily))
+    .toMatch(/Georgia/);
+  await expect(sidebar.getByText('Now: Georgia, 16.8 px')).toBeVisible();
+  // The rest of the interface is unchanged.
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
+    .toBe('16px');
+
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('style', /--tm-size-sidebar:\s*1\.2/);
+  await expect.poll(fontSize).toBe('16.8px');
+});

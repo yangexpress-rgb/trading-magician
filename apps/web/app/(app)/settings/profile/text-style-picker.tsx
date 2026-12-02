@@ -3,10 +3,10 @@
 import { Alert, Button, SelectField } from '@tm/ui';
 import { useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import {
-  DEFAULT_FONTS,
   FONT_IDS,
   FONTS,
   fontFor,
+  normalFontFor,
   ROLE_INFO,
   SIZES,
   sizeFor,
@@ -52,6 +52,8 @@ function applyTextStyle(style: TextStyle) {
 /** The role's sample line, in the role's own element so it shows the real font and size. */
 function Sample({ role, children }: { role: TextRole; children: ReactNode }) {
   switch (role) {
+    case 'sidebar':
+      return <p className="sidebar-text text-sm">{children}</p>;
     case 'heading':
       return <h3 className="text-xl font-semibold">{children}</h3>;
     case 'content':
@@ -68,6 +70,7 @@ function Sample({ role, children }: { role: TextRole; children: ReactNode }) {
 function RoleRow({
   info,
   font,
+  normalFont,
   size,
   onChange,
   styleKey,
@@ -76,6 +79,8 @@ function RoleRow({
   styleKey: string;
   info: RoleInfo;
   font: FontId;
+  /** The font marked "(normal)": the sidebar's is the Interface font (N488). */
+  normalFont: FontId;
   size: Size;
   onChange: (next: { font: FontId; size: Size }) => void;
 }) {
@@ -116,7 +121,7 @@ function RoleRow({
           {FONT_IDS.map((id) => (
             <option key={id} value={id}>
               {FONTS[id].name}
-              {id === info.defaultFont ? ' (normal)' : ''}
+              {id === normalFont ? ' (normal)' : ''}
             </option>
           ))}
         </SelectField>
@@ -159,7 +164,7 @@ export function TextStylePicker({ textStyle: saved }: { textStyle: TextStyle }) 
 
   function change(role: TextRole, value: { font: FontId; size: Size }) {
     const entry: { font?: FontId; size?: Size } = {};
-    if (value.font !== DEFAULT_FONTS[role]) entry.font = value.font;
+    if (value.font !== normalFontFor(style, role)) entry.font = value.font;
     if (value.size !== 100) entry.size = value.size;
     const next: TextStyle = Object.fromEntries(
       Object.entries(style).filter(([r]) => r !== role),
@@ -181,7 +186,7 @@ export function TextStylePicker({ textStyle: saved }: { textStyle: TextStyle }) 
         </Button>
       </div>
       <p className="text-sm text-ink-muted">
-        The app&apos;s text comes in five kinds. Each shows what it is used for, how it normally
+        The app&apos;s text comes in six kinds. Each shows what it is used for, how it normally
         looks, and a sample in your choice. Changes apply at once and are saved to your account.
         Only fonts already on your computer are offered.
       </p>
@@ -191,6 +196,7 @@ export function TextStylePicker({ textStyle: saved }: { textStyle: TextStyle }) 
             key={info.id}
             info={info}
             font={fontFor(style, info.id)}
+            normalFont={normalFontFor(style, info.id)}
             size={sizeFor(style, info.id)}
             onChange={(v) => change(info.id, v)}
             styleKey={JSON.stringify(style)}
