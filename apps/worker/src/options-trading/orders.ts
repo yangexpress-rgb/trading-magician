@@ -700,7 +700,7 @@ export async function resolveSpec(
         fromExpiry: from,
         toExpiry: step.expiry,
         why:
-          `Every strike near the target on ${words(from)} was too wide on two reads 30 minutes apart, ` +
+          `Every strike near the target on ${words(from)} was too wide or its quote too old on two reads 30 minutes apart, ` +
           `so the ${step.monthly ? 'monthly ' : ''}expiry ${words(step.expiry)} (${step.dte} days) was used`,
       };
       ctx.logger.info(

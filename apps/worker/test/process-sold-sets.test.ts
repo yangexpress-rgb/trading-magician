@@ -1232,6 +1232,48 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect((refused[0]!.risk as { checks: { value?: string }[] }).checks[0]?.value).toBe(
       "The set wasn't sent because its net at the mids was a $0.11 debit; its floor is a $0.40 credit (the larger of $0.10 and 20% of its $2.00 width)",
     );
+    // The net rule's own refusal has every leg priced, so it keeps its figures.
+    const priced = refused[0]!.optionDetail as { combo?: { netLimit?: string; unpriced?: string } };
+    expect(priced.combo?.netLimit).toBe('0.11');
+    expect(priced.combo?.unpriced).toBeUndefined();
     await stopAndClose(s2.id, (await runOf(s2.id)).id);
+
+    // Q2 (2026-12-02): the wing's quote is minutes old, so the gate leaves it
+    // unpriced. The set is refused with no net, max loss or buying power worked
+    // out, and names the wing instead.
+    clock = Date.parse('2027-03-17T15:31:00Z');
+    const price3 = await ztstaPrice();
+    const atm3 = Math.round(price3.toNumber());
+    const expiry3 = addDays(nyDate(now()), 4);
+    listAndQuote(expiry3, atm3, fair(atm3), { fillAtMid: true });
+    fake.setOptionQuote(occ(expiry3, 'P', atm3), { bid: '1.46', ask: '1.95' });
+    fake.setOptionQuote(occ(expiry3, 'P', atm3 - 2), {
+      bid: '0.27',
+      ask: '1.74',
+      at: new Date(clock - 5 * 60_000).toISOString(),
+    });
+    const s3 = await start(
+      'Unpriced wing',
+      soldSet(price3, { ...shape, longPut: price3.toNumber() - atm3 + 2 }),
+      capitalFor(price3),
+    );
+    await pass();
+    const unpriced = await entries(s3.id);
+    expect(unpriced.map((r) => [r.state, (r.risk as { code?: string }).code])).toEqual([
+      ['rejected', 'option_quote_stale'],
+      ['rejected', 'option_quote_stale'],
+    ]);
+    for (const r of unpriced) {
+      const d = r.optionDetail as {
+        net?: unknown;
+        combo?: { netLimit?: string; maxLoss?: string; buyingPower?: string; unpriced?: string };
+      };
+      expect(d.net).toBeUndefined();
+      expect(d.combo?.netLimit).toBeUndefined();
+      expect(d.combo?.maxLoss).toBeUndefined();
+      expect(d.combo?.buyingPower).toBeUndefined();
+      expect(d.combo?.unpriced).toMatch(/^Buy 1 ZTSTA \d+ put, expiring /);
+    }
+    await stopAndClose(s3.id, (await runOf(s3.id)).id);
   });
 });

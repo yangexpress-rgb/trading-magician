@@ -281,12 +281,19 @@ async function placeComboEntry(
   const atRisk = (perSetLoss ?? ZERO).times(sets);
   const buyingPower = (perSetReserve ?? ZERO).times(sets);
   const words = priced.map((p) => `${sideWords(p.sign, true)} ${p.units} ${p.detail.words}`);
+  // Q2 (Yong, 2026-12-02): a set refused with a leg unpriced has no net, max loss
+  // or buying power to show; the leg that failed is named instead.
+  const unpriced = unpricedLeg(priced, words);
   const comboDetail = {
     legs: words,
-    netLimit: net.toString(),
+    ...(unpriced
+      ? { unpriced }
+      : {
+          netLimit: net.toString(),
+          maxLoss: atRisk.toFixed(2),
+          buyingPower: buyingPower.toFixed(2),
+        }),
     sets: String(sets),
-    maxLoss: atRisk.toFixed(2),
-    buyingPower: buyingPower.toFixed(2),
     path: 'combo' as const,
     // N512: every leg's quote at pricing time, so a refusal shows its evidence on each row.
     quotes: priced.map((p, i) => ({
@@ -355,7 +362,7 @@ async function placeComboEntry(
             optionDetail: {
               ...p.detail,
               ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
-              ...(netRule ? { net: netRule } : {}),
+              ...(netRule && !unpriced ? { net: netRule } : {}),
               combo: comboDetail,
             },
           }
@@ -507,9 +514,10 @@ async function placeComboExit(
   const sets = gcd(priced.map((p) => p.units));
   const net = netOf(priced, sets);
   const words = priced.map((p) => `${sideWords(p.sign, false)} ${p.units} ${p.detail.words}`);
+  const unpriced = unpricedLeg(priced, words);
   const comboDetail = {
     legs: words,
-    netLimit: net.toString(),
+    ...(unpriced ? { unpriced } : { netLimit: net.toString() }),
     sets: String(sets),
     path: 'combo' as const,
   };
@@ -751,7 +759,13 @@ async function priceLegs(
   return first;
 }
 
-/** Net per share of one set, to the cent: + paid, − received. */
+/** The first leg the quote gate left without a price, in words; undefined when all are priced. */
+function unpricedLeg(legs: readonly PricedLeg[], words: readonly string[]): string | undefined {
+  const i = legs.findIndex((p) => !p.limit);
+  return i < 0 ? undefined : (words[i] ?? legs[i]?.detail.words);
+}
+
+/** Net per share of one set, to the cent: + paid, − received. A leg without a price counts 0. */
 function netOf(legs: readonly PricedLeg[], sets: number): Decimal {
   if (sets < 1) return ZERO;
   return legs

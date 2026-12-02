@@ -1499,7 +1499,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   let sitOuts = wstate.sitOuts;
   if (sitOut && wideLeg) {
     saleNo += 1;
-    const message = `Sat out today: every strike near the ${wideLeg.words} was too wide on two reads 30 minutes apart, and no later expiry within 21 days of the target was tradeable`;
+    const message = `Sat out today: every strike near the ${wideLeg.words} was too wide or its quote too old on two reads 30 minutes apart, and no later expiry within 21 days of the target was tradeable`;
     await recordDecisionOutcome(octx, {
       cycle: c,
       order: wideLeg.leg,

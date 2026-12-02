@@ -1188,7 +1188,7 @@ describe('liquidity-aware entry (note v0.2, N506 to N512)', () => {
     'check 5 (P3) and check 7 (P5): missing at 10:00, wide across the band at 10:30 and 11:00 is a sit-out; three notify',
     LIFECYCLE,
     async () => {
-      // Tuesday 2027-04-13, 10:01 ET: the quotes are there but stale (a transient read).
+      // Tuesday 2027-04-13, 10:01 ET: no two-sided quotes (a transient read), as S00101's 10:00.
       clock = Date.parse('2027-04-13T15:01:00Z');
       const price = await ztstaPrice();
       const atm = Math.round(price.toNumber());
@@ -1202,12 +1202,12 @@ describe('liquidity-aware entry (note v0.2, N506 to N512)', () => {
         return expiry;
       };
       let expiry = day('2027-04-13');
-      putsAt(expiry, atm, { ...WIDE, at: new Date(clock - 10 * 60_000).toISOString() });
+      putsAt(expiry, atm, { bid: '0', ask: '0' });
       const s = await start('Sit out ZTSTA', def, capitalFor(price));
       const run = await runOf(s.id);
       await pass();
       let w = await wheelOf(s.id);
-      expect((await entries(s.id)).map(codeOf)).toEqual(['option_quote_stale']);
+      expect((await entries(s.id)).map(codeOf)).toEqual(['option_quote_missing']);
       expect(w.retry).toEqual({ day: '2027-04-13', at: '2027-04-13T15:30:00.000Z' });
       // 10:30: two-sided now, but wide at every strike of the band.
       clock = Date.parse('2027-04-13T15:30:05Z');
@@ -1223,7 +1223,7 @@ describe('liquidity-aware entry (note v0.2, N506 to N512)', () => {
       await pass();
       w = await wheelOf(s.id);
       expect((await entries(s.id)).map(codeOf)).toEqual([
-        'option_quote_stale',
+        'option_quote_missing',
         'option_spread_wide',
         'option_spread_wide',
         'option_sit_out',
@@ -1246,11 +1246,16 @@ describe('liquidity-aware entry (note v0.2, N506 to N512)', () => {
       // The sit-out day never counts toward the pause.
       expect(await runStatus(run.id)).toBe('running');
       expect(await kinds('option_sit_outs')).toBe(0);
-      // Two more sit-out days: the third notifies, once.
+      // Two more sit-out days: the third notifies, once. These days' quotes are
+      // narrow but minutes old at every strike: stale counts as not tradeable (Q1).
       for (const d of ['2027-04-14', '2027-04-15']) {
         clock = Date.parse(`${d}T15:01:00Z`);
         expiry = day(d);
-        putsAt(expiry, atm, WIDE);
+        putsAt(expiry, atm, {
+          bid: '1.00',
+          ask: '1.10',
+          at: new Date(clock - 3 * 60_000).toISOString(),
+        });
         await pass();
         clock = Date.parse(`${d}T15:30:05Z`);
         await pass();

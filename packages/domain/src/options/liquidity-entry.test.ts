@@ -127,6 +127,23 @@ describe('P3 structural read (N510, check 5)', () => {
     expect(bandAllWide({ picked, candidates, quotes: oneGood, now, maxSpreadPct: 30 })).toBe(false);
   });
 
+  it('counts a stale two-sided quote as not tradeable, like a wide one (Q1, 2026-12-02)', () => {
+    // EFA at 11:30: 0.75/1.18 with the feed's own quote time 117 s old.
+    const old = { bid: '0.75', ask: '1.18', at: '2026-12-02T15:28:08Z' };
+    const fine = { bid: '1.00', ask: '1.10', at: '2026-12-02T15:28:08Z' };
+    const quotes = new Map([picked, ...candidates].map((c) => [c.symbol, old]));
+    expect(bandAllWide({ picked, candidates, quotes, now, maxSpreadPct: 30 })).toBe(true);
+    // Narrow but stale everywhere is still not tradeable.
+    const staleNarrow = new Map([picked, ...candidates].map((c) => [c.symbol, fine]));
+    expect(bandAllWide({ picked, candidates, quotes: staleNarrow, now, maxSpreadPct: 30 })).toBe(
+      true,
+    );
+    // A missing quote keeps the read transient.
+    const missing = new Map(quotes);
+    missing.delete(candidates[2]!.symbol);
+    expect(bandAllWide({ picked, candidates, quotes: missing, now, maxSpreadPct: 30 })).toBe(false);
+  });
+
   const row = (
     id: string,
     reason: string | null,

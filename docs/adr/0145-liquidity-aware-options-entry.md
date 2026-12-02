@@ -43,11 +43,14 @@ one-order set close failed legged out through the wing, selling it alone into it
    DTE, at most target + 21 days, the monthly first, then the nearest to the target. The first one
    with a tradeable strike is placed and `expiryStep` (from, to, why) is recorded on the order. A
    transient failure never steps.
-5. **P3, structural sit-outs (N510).** Transient failures (quote missing or stale, no pick, a budget
+5. **P3, structural sit-outs (N510).** Transient failures (quote missing, no pick, a budget
    deferral, the net floor) retry at the 30-minute bars until 12:00 ET as in N480; a no-pick is now
    a refused row `option_no_pick` (listed, not announced, not counted). A read is structural when
-   the pick and every strike of its band had a fresh two-sided quote that failed on its spread
-   alone. Two structural reads at least 25 minutes apart (the retry bars, 30 minutes) make the day
+   the pick and every strike of its band had a two-sided quote that was not tradeable: wider than
+   the limit or older than the age limit. (Amended 2026-12-02 at Yong's word, after S00101's Dec 2
+   11:30 and 12:00 refusals: Alpaca's indicative feed keeps an illiquid strike's quote time
+   minutes old, so a stale two-sided quote is as structural as a wide one. A missing quote stays
+   transient.) Two structural reads at least 25 minutes apart (the retry bars, 30 minutes) make the day
    a **sit-out**: an `option_sit_out` row is written, the day is decided with no more retries, and
    none of that day's quote refusals count toward the repeated-rejects pause. Each run keeps its
    sit-out days (`wheel.sitOuts`); from the third, an `option_sit_outs` notification tells the
@@ -72,3 +75,11 @@ one-order set close failed legged out through the wing, selling it alone into it
 - A plain (non-process) combo keeps its own close path (short legs first, Phase O2); the exit rule is for process sold sets,
   where the note found the problem. A broken set's own path (SS2) is unchanged.
 - New notification kind `option_sit_outs` (migration 0139). No new column.
+
+## Amendment, 2026-12-02: refused sets with an unpriced leg
+
+A set whose leg fails the quote gate is refused before a net is worked out. Its order detail now
+leaves out the net, net at the mids, max loss and buying power, and names the unpriced leg
+(`combo.unpriced`); the order drawer says "not priced: … failed the quote check". Before this, the
+missing leg counted as $0 in the net and max loss and buying power showed $0.00 (S00085's Dec 2
+"net credit of 1.71" was the sold leg's mid alone). No order was ever sent at such a figure.

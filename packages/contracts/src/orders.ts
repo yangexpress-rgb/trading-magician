@@ -89,7 +89,10 @@ export interface OrderRowDto {
     combo?:
       | {
           legs: string[];
-          netLimit: string;
+          /** Absent when a leg was left unpriced (`unpriced` names it). */
+          netLimit?: string | undefined;
+          /** Q2: the leg the quote gate left without a price, so no net was worked out. */
+          unpriced?: string | undefined;
           sets: string;
           maxLoss?: string | undefined;
           buyingPower?: string | undefined;

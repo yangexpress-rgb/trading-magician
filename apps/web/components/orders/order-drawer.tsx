@@ -410,7 +410,8 @@ function ComboLine({
 }: {
   combo: {
     legs: string[];
-    netLimit: string;
+    netLimit?: string | undefined;
+    unpriced?: string | undefined;
     maxLoss?: string | undefined;
     buyingPower?: string | undefined;
     path?: string | undefined;
@@ -418,18 +419,21 @@ function ComboLine({
   };
 }) {
   const net = Number(combo.netLimit);
+  // Q2: a set refused with a leg unpriced has no net; it names the leg instead.
+  const priced = combo.netLimit !== undefined && !combo.unpriced;
   return (
     <span className="block text-xs">
       {combo.path === 'legs_short_first'
         ? 'Closed leg by leg, short legs bought back first, after the combo close did not go'
         : 'Part of a combo: ' +
           combo.legs.join(', ') +
-          ', at a net ' +
-          (net < 0 ? 'credit' : 'debit') +
-          ' of ' +
-          Math.abs(net)}
-      {combo.maxLoss && ' · most it can lose ' + money(combo.maxLoss)}
-      {combo.buyingPower && ' · buying power set aside ' + money(combo.buyingPower)}
+          (priced
+            ? ', at a net ' + (net < 0 ? 'credit' : 'debit') + ' of ' + Math.abs(net)
+            : ', not priced: ' +
+              (combo.unpriced ?? 'a leg') +
+              ' failed the quote check, so no net was worked out')}
+      {priced && combo.maxLoss && ' · most it can lose ' + money(combo.maxLoss)}
+      {priced && combo.buyingPower && ' · buying power set aside ' + money(combo.buyingPower)}
       {combo.quotes?.map((q) => (
         <span key={q.words} className="block">
           {q.words}: {quoteWords(q)}

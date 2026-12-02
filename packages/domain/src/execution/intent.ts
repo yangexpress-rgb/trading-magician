@@ -93,8 +93,10 @@ export interface OptionOrderDetail {
     | {
         /** Every leg in words, e.g. "Sell 1 ZZZ 105 call". */
         legs: string[];
-        /** Net per share of one set: positive a debit, negative a credit. */
-        netLimit: string;
+        /** Net per share of one set: positive a debit, negative a credit. Absent when a leg was unpriced. */
+        netLimit?: string | undefined;
+        /** Q2 (2026-12-02): the leg the quote gate left without a price, so no net was worked out. */
+        unpriced?: string | undefined;
         sets: string;
         maxLoss?: string | undefined;
         buyingPower?: string | undefined;
