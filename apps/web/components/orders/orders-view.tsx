@@ -639,6 +639,26 @@ function CycleCounts({ cycles }: { cycles: RuntimeSummaryDto['cycles'] }) {
 // Tables
 // ---------------------------------------------------------------------------
 
+/** An order's strategy as its S number alone, linked, with the name on hover (N489). */
+function StrategyNumber({ order: o }: { order: OrderRowDto }) {
+  const className = cx(
+    'underline',
+    o.strategyNumber ? 'font-mono text-xs' : 'inline-block max-w-[10rem] truncate align-bottom',
+  );
+  const text = o.strategyNumber ?? o.strategyName;
+  if (!o.strategyId)
+    return (
+      <span className={className} title={strategyLabel(o)}>
+        {text}
+      </span>
+    );
+  return (
+    <Link href={`/strategy-lab/${o.strategyId}`} className={className} title={strategyLabel(o)}>
+      {text}
+    </Link>
+  );
+}
+
 function OrdersTable({
   orders,
   when,
@@ -655,7 +675,7 @@ function OrdersTable({
       <thead>
         <tr>
           <Th>Order</Th>
-          <Th>Strategy</Th>
+          <Th>Number</Th>
           <Th>Phase</Th>
           <Th>Instrument</Th>
           <Th>Side</Th>
@@ -674,30 +694,36 @@ function OrdersTable({
           const s = ORDER_STATE[o.state];
           return (
             <tr key={o.id} className="hover:bg-surface-2">
-              <Td>
-                <button
-                  type="button"
-                  className="text-left font-medium underline"
-                  onClick={() => onOpen(o.id)}
+              <Td sortValue={o.legLabel}>
+                {/* One line (N489): the full text shows on hover and in the drawer. */}
+                <div
+                  className="flex max-w-[16rem] items-baseline gap-1 whitespace-nowrap"
+                  title={[
+                    o.legLabel,
+                    o.source !== 'strategy' ? `(${SOURCE_LABELS[o.source].toLowerCase()})` : '',
+                    o.source === 'system' && o.closeReason ? o.closeReason : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  {o.legLabel}
-                  <span className="sr-only"> details</span>
-                </button>
-                {o.source !== 'strategy' && (
-                  <span className="ml-1 text-xs text-ink-muted" title={o.closeReason ?? undefined}>
-                    ({SOURCE_LABELS[o.source].toLowerCase()})
-                  </span>
-                )}
-                {o.source === 'system' && o.closeReason && (
-                  <span className="block max-w-md text-xs text-ink-muted">{o.closeReason}</span>
-                )}
+                  <button
+                    type="button"
+                    className="min-w-0 truncate text-left font-medium underline"
+                    onClick={() => onOpen(o.id)}
+                  >
+                    {o.legLabel}
+                    <span className="sr-only"> details</span>
+                  </button>
+                  {o.source !== 'strategy' && (
+                    <span className="shrink-0 text-xs text-ink-muted">
+                      ({SOURCE_LABELS[o.source].toLowerCase()})
+                    </span>
+                  )}
+                </div>
               </Td>
-              <Td>
-                <StrategyRef
-                  strategyId={o.strategyId}
-                  strategyName={o.strategyName}
-                  strategyNumber={o.strategyNumber}
-                />{' '}
+              {/* The strategy's S number only (N489); its name shows on hover. */}
+              <Td className="whitespace-nowrap" sortValue={o.strategyNumber ?? o.strategyName}>
+                <StrategyNumber order={o} />{' '}
                 <button
                   type="button"
                   className="text-xs text-ink-muted underline"
