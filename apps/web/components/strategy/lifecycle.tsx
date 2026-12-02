@@ -591,19 +591,19 @@ function StopDialog({
         )}
         <fieldset className="mb-3 space-y-2">
           <legend className="text-sm font-medium">Also, separately</legend>
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm phone:min-h-11 phone:items-center">
             <input
               type="checkbox"
-              className="mt-0.5"
+              className="mt-0.5 phone:mt-0 phone:size-5"
               checked={cancelOpenOrders}
               onChange={(e) => setCancelOpenOrders(e.target.checked)}
             />
             <span>Cancel {accountName ? 'this run' : 'this strategy'}&apos;s working orders</span>
           </label>
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm phone:min-h-11 phone:items-center">
             <input
               type="checkbox"
-              className="mt-0.5"
+              className="mt-0.5 phone:mt-0 phone:size-5"
               checked={closePositions}
               onChange={(e) => setClosePositions(e.target.checked)}
             />
