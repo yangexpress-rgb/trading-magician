@@ -161,10 +161,25 @@ export async function startLocalStore(options: LocalStoreOptions): Promise<Local
     } finally {
       await admin.end();
     }
+    // The Research Store's migrations create their tables and functions in
+    // `public`, as on the cloud. The local login is named `companion`, like
+    // the companion's own schema, so Postgres's default search path
+    // ("$user", public) would put a migration's new tables in `companion` on
+    // any store that already has that schema, and functions pinned to
+    // `search_path = public` would then not find them (N500).
+    const migrator = postgres(url, {
+      max: 1,
+      onnotice: () => undefined,
+      connection: { search_path: 'public' },
+    });
+    try {
+      await runResearchMigrations(
+        drizzle(migrator) as unknown as Parameters<typeof runResearchMigrations>[0],
+      );
+    } finally {
+      await migrator.end({ timeout: 5 });
+    }
     const sql = postgres(url, { max: 4, onnotice: () => undefined });
-    await runResearchMigrations(
-      drizzle(sql) as unknown as Parameters<typeof runResearchMigrations>[0],
-    );
     for (const statement of COMPANION_SCHEMA) await sql.unsafe(statement);
     log('Local research database is up to date.');
     return {
