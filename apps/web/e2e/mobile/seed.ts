@@ -16,12 +16,16 @@ const comparison = (id: string, instrumentId: string, operator: 'gt' | 'lt') => 
 });
 const whileTrue = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
 
-/** Starts a paper strategy that buys 20 of `symbol` at once and holds. */
+/**
+ * Starts a paper strategy that buys 20 of `symbol` at once and holds; with
+ * `units` it buys that many instead (a large number is refused by a risk limit).
+ */
 export async function startHolder(
   page: Page,
   baseURL: string,
   name: string,
   symbol = 'DEMO-A',
+  units?: string,
 ): Promise<{ strategyId: string }> {
   const headers = { origin: baseURL };
   // The rule builder is a desktop screen until PR 4 stacks it for phones, so
@@ -34,7 +38,12 @@ export async function startHolder(
       entry: {
         condition: group('eg', comparison('in', a, 'gt')),
         trigger: whileTrue,
-        orders: [leg('buy', `Buy ${symbol}`, a, account, 'buy')],
+        orders: [
+          {
+            ...leg('buy', `Buy ${symbol}`, a, account, 'buy'),
+            ...(units ? { quantity: { type: 'units', value: units, rounding: 'down' } } : {}),
+          },
+        ],
       },
       exit: {
         condition: group('xg', comparison('out', a, 'lt')),

@@ -116,7 +116,7 @@ function DateBox({
 }
 
 /** The active filters as removable chips, then Clear all (brief §3.2). */
-function ActiveFilters({
+export function ActiveFilters({
   chips,
   onChange,
   tab,
@@ -138,7 +138,7 @@ function ActiveFilters({
             {c.label}
             <button
               type="button"
-              className="rounded-full px-1.5 text-ink-muted hover:bg-surface hover:text-ink"
+              className="rounded-full px-1.5 text-ink-muted hover:bg-surface hover:text-ink phone:min-h-11 phone:min-w-11"
               aria-label={`Remove filter: ${c.label}`}
               onClick={() => onChange(c.clear)}
             >
@@ -187,10 +187,12 @@ export function DateRangeButtons({
   state,
   today,
   onChange,
+  phoneFull,
 }: {
   state: BarState;
   today: string;
   onChange: (change: BarChange) => void;
+  phoneFull?: boolean;
 }) {
   const preset = state.allTime ? 'all' : presetOf(state.filters, today);
   const pick = (p: DatePreset) =>
@@ -205,6 +207,7 @@ export function DateRangeButtons({
       value={preset === 'custom' ? undefined : preset}
       options={DATE_PRESETS.map((r) => ({ value: r.id, label: r.label, title: r.title }))}
       onChange={pick}
+      phoneFull={phoneFull}
     />
   );
 }
@@ -254,6 +257,7 @@ export function ExecutionFilterBar({
   shownStrategyId,
   counts,
   chips,
+  inSheet = false,
 }: {
   tab: ExecutionTab;
   state: BarState;
@@ -264,11 +268,18 @@ export function ExecutionFilterBar({
   shownStrategyId: string | undefined;
   counts: OrderListDto['counts'] | undefined;
   chips: Chip[];
+  /** In the phone filter sheet: one control per line, full width, no chips (§2.4). */
+  inSheet?: boolean;
 }) {
   const f = state.filters;
+  const w = (desktop: string) => (inSheet ? 'w-full' : desktop);
   return (
-    <div role="search" aria-label="Filter" className="mb-4 space-y-3">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+    <div role="search" aria-label="Filter" className={inSheet ? 'space-y-3' : 'mb-4 space-y-3'}>
+      <div
+        className={
+          inSheet ? 'flex flex-col items-stretch gap-3' : 'flex flex-wrap items-end gap-x-4 gap-y-2'
+        }
+      >
         <Toggles
           label="Type"
           options={STRATEGY_CATEGORIES.map((c) => ({
@@ -280,7 +291,7 @@ export function ExecutionFilterBar({
             onChange({ filters: { type, runtimeId: undefined, cycleId: undefined } })
           }
         />
-        <div className="w-52 max-w-full">
+        <div className={w('w-52 max-w-full')}>
           <SelectField
             label="Strategy"
             name="strategy"
@@ -307,7 +318,7 @@ export function ExecutionFilterBar({
         {/* Status and Active today share the row (N485). */}
         {tab === 'strategies' && (
           <>
-            <div className="w-40 max-w-full">
+            <div className={w('w-40 max-w-full')}>
               <SelectField
                 label="Status"
                 name="status"
@@ -341,7 +352,7 @@ export function ExecutionFilterBar({
         {tab === 'orders' && (
           <>
             {/* Narrow enough that Status stays on this row at 1780 px (N493). */}
-            <div className="w-36 max-w-full">
+            <div className={w('w-36 max-w-full')}>
               <SelectField
                 label="Instrument"
                 name="asset"
@@ -387,7 +398,7 @@ export function ExecutionFilterBar({
             </SelectField>
             {/* The order views with their counts, as one Status choice (N493); fixed width so
                 the longest view's label cannot push it onto a second line. */}
-            <div className="w-44 max-w-full">
+            <div className={w('w-44 max-w-full')}>
               <SelectField
                 label="Status"
                 name="view"
@@ -408,7 +419,9 @@ export function ExecutionFilterBar({
       </div>
 
       {/* Orders shows its filters in the controls themselves; no chips or Clear all (N494). */}
-      {tab !== 'orders' && <ActiveFilters chips={chips} onChange={onChange} tab={tab} />}
+      {tab !== 'orders' && !inSheet && (
+        <ActiveFilters chips={chips} onChange={onChange} tab={tab} />
+      )}
     </div>
   );
 }
