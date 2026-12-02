@@ -52,6 +52,25 @@ pull request. A filter may only ever be too wide, never too narrow.
   `--no-cache` so a cached `apt-get upgrade` layer can't hide newly fixed
   packages for more than a day.
 
+## Phone checks and desktop screenshots (mobile cockpit)
+
+- Playwright has a `mobile` project (Chromium at 390 × 844, touch, phone
+  pointer) for files under `apps/web/e2e/mobile/`; the `chromium` project
+  skips them. The `--shard=N/3` split covers both projects, so no workflow
+  change is needed.
+- `e2e/mobile/no-sideways-scroll.ts` is the phone check 1 helper: it fails when
+  the page or any element inside `main` (or the phone bar) scrolls sideways,
+  not only when the page itself is too wide.
+- `e2e/desktop/desktop-unchanged.spec.ts` compares nine main pages at
+  1280 × 800 with the PNGs and role trees beside it, taken before any phone
+  work. Phone-only parts carry `data-phone` and must not be on a desktop page.
+  Numbers, dates, months and the test email are written the same way every
+  run before the screenshot, and live figures are masked by box.
+- The PNGs are Linux-only and must match the CI runner's fonts. When a desktop
+  page changes on purpose, take `*-actual.png` from the failed run's
+  `blob-report-N` artifact (or the merged `playwright-report`) and commit it
+  with the reason in the PR body. Never regenerate them on a Mac.
+
 ## Guardrails
 
 - No test is deleted, skipped or quarantined to make CI faster. Filtered is
