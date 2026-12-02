@@ -40,6 +40,7 @@ import { provisionWorkspace } from '../src/provision';
 import { stopRuntime } from '../src/runtime';
 import {
   auditEvents,
+  brokerOrders,
   notifications,
   instruments,
   scheduledActions,
@@ -270,6 +271,31 @@ describe('listing orders (§8.3, §14.3)', () => {
     const f = (await asA((tx) => listOrders(tx, { view: 'filled', cycleId: cycle.cycleId })))
       .orders[0];
     expect(f).toMatchObject({ state: 'filled', filledQuantity: '10', averagePrice: '100' });
+  });
+
+  it('lists newest submitted first on every page (N504)', async () => {
+    const c = await startCycle('Newest first');
+    const first = await order(c, 'working');
+    const second = await order(c, 'working');
+    const notSent = await asA((tx) => recordOrderIntent(tx, userA, intentFor(c))).then(
+      (r) => r.intentId,
+    );
+    // The order made first was sent last, so it is the newest by Submitted.
+    const at = (iso: string, intentId: string) =>
+      t.owner.db
+        .update(brokerOrders)
+        .set({ submittedAt: new Date(iso) })
+        .where(eq(brokerOrders.intentId, intentId));
+    await at('2026-01-02T15:00:00Z', first);
+    await at('2026-01-02T14:00:00Z', second);
+    const ids = async (offset?: number, limit?: number) =>
+      (await asA((tx) => listOrders(tx, { runtimeId: c.runtimeId, offset, limit }))).orders.map(
+        (o) => o.id,
+      );
+    // Not sent yet: sorted by when it was made (now), so on top.
+    expect(await ids()).toEqual([notSent, first, second]);
+    expect(await ids(0, 2)).toEqual([notSent, first]);
+    expect(await ids(2, 2)).toEqual([second]);
   });
 
   it('filters by phase and date in the viewer time zone', async () => {

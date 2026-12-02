@@ -448,7 +448,13 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
     if (view !== 'all') where.push(inArray(brokerOrders.state, VIEW_STATES[view]));
     const rows = await orderQuery(tx)
       .where(and(...where))
-      .orderBy(desc(orderIntents.createdAt), desc(orderIntents.id))
+      // Newest submitted first (N504): page 1 starts at the latest order, on the
+      // desktop table and the phone cards alike. A leg not yet sent sorts by when it was made.
+      .orderBy(
+        desc(sql`coalesce(${brokerOrders.submittedAt}, ${orderIntents.createdAt})`),
+        desc(orderIntents.createdAt),
+        desc(orderIntents.id),
+      )
       .limit(f.limit ?? 200)
       .offset(f.offset ?? 0);
     orders = await withLastPrices(tx, rows.map(toOrderRow));

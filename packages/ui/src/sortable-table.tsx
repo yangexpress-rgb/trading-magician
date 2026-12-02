@@ -112,10 +112,19 @@ export function Table({
   label,
   sortable = true,
   phoneStack = false,
+  defaultSort,
+  remember = true,
 }: {
   children: ReactNode;
   label: string;
   sortable?: boolean;
+  /** The sort a fresh visit starts with when nothing is remembered (N504). */
+  defaultSort?: TableSort;
+  /**
+   * False: every visit starts at `defaultSort`, and a header click sorts
+   * only for this visit (Orders, newest first always, N504).
+   */
+  remember?: boolean;
   /**
    * On phones, each row becomes a block with every cell on its own line under
    * its column's name (mobile cockpit brief v0.2 §2.4), so nothing pans
@@ -125,27 +134,29 @@ export function Table({
 }) {
   const tableRef = useRef<HTMLTableElement>(null);
   const original = useRef(new WeakMap<HTMLTableRowElement, number>());
-  const [sort, setSort] = useState<TableSort | null>(null);
+  const [sort, setSort] = useState<TableSort | null>(defaultSort ?? null);
   // Whether the rows have been moved, so a return to the list order has work to do.
   const sorted = useRef(false);
   const storageKey = STORAGE_PREFIX + label;
 
   // The remembered sort, read once the page is in the browser.
   useEffect(() => {
-    if (!sortable) return;
+    if (!sortable || !remember) return;
     let saved: TableSort | null = null;
     try {
       saved = parseSort(window.localStorage.getItem(storageKey));
     } catch {
       saved = null;
     }
-    setSort(saved);
-  }, [sortable, storageKey]);
+    if (saved) setSort(saved);
+    // The default is a starting point only; later renders keep the visitor's choice.
+  }, [sortable, storageKey, remember]);
 
   const onSort = useCallback(
     (col: number) => {
       setSort((current) => {
         const next = nextSort(current, col);
+        if (!remember) return next;
         try {
           if (next) window.localStorage.setItem(storageKey, JSON.stringify(next));
           else window.localStorage.removeItem(storageKey);
@@ -155,7 +166,7 @@ export function Table({
         return next;
       });
     },
-    [storageKey],
+    [storageKey, remember],
   );
 
   // Sort now, and again whenever the rows change underneath.
