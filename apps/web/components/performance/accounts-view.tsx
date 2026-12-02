@@ -18,7 +18,7 @@ export function AccountsView({
   initial,
 }: {
   prefs: DisplayPreferences;
-  accounts: { id: string; name: string; mode: 'paper' | 'live' }[];
+  accounts: { id: string; name: string; mode: 'paper' | 'live'; on: boolean }[];
   initial: { accountId?: string | undefined; mode: 'paper' | 'live' };
 }) {
   const [accountId, setAccountId] = useState(initial.accountId);

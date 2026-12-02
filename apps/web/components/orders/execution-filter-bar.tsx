@@ -4,7 +4,7 @@ import { ORDER_VIEWS, type OrderListDto } from '@tm/contracts';
 import { STRATEGY_CATEGORIES, STRATEGY_CATEGORY_LABELS } from '@tm/domain';
 import { Button, cx, SelectField, TextField } from '@tm/ui';
 import { useEffect, useState } from 'react';
-import { accountText } from '@/components/accounts/account-label';
+import { accountButtonText, buttonAccounts } from '@/components/accounts/account-label';
 import {
   DATE_PRESETS,
   presetOf,
@@ -115,8 +115,8 @@ function DateBox({
 }
 
 /**
- * The Account buttons. They sit in the tab row, before List / Cards and the Paper
- * badge, on all three tabs (N486). No account pressed means all accounts; clicking
+ * The Account buttons. They sit in the tab row, before List / Cards, on all three
+ * tabs (N486); one per account turned on, labelled PAPER-Alpaca ****4BD4 (N487). No account pressed means all accounts; clicking
  * the pressed one goes back to all.
  */
 export function AccountButtons({
@@ -124,7 +124,7 @@ export function AccountButtons({
   value,
   onChange,
 }: {
-  accounts: { id: string; nickname: string; mode: 'paper' | 'live' }[];
+  accounts: { id: string; nickname: string; mode: 'paper' | 'live'; on: boolean }[];
   value: string | undefined;
   onChange: (change: BarChange) => void;
 }) {
@@ -132,7 +132,10 @@ export function AccountButtons({
     <Toggles
       label="Account"
       clearHint="Click again to show all accounts"
-      options={accounts.map((a) => ({ value: a.id, label: accountText(a.nickname, a.mode) }))}
+      options={buttonAccounts(accounts, value).map((a) => ({
+        value: a.id,
+        label: accountButtonText(a.nickname, a.mode),
+      }))}
       value={value}
       onChange={(accountId) =>
         onChange({ filters: { accountId, runtimeId: undefined, cycleId: undefined } })
