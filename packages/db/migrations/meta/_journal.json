@@ -967,6 +967,13 @@
       "when": 1796217882541,
       "tag": "0137_event_paths_coverage_report",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1796229546014,
+      "tag": "0138_mood_chart_adjustment",
+      "breakpoints": true
     }
   ]
 }

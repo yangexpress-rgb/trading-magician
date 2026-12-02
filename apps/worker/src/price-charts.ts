@@ -65,7 +65,7 @@ export async function runPriceCharts(options: PriceChartOptions): Promise<number
           interval: chart.interval,
           from: chart.from,
           to: chart.to,
-          adjustment: 'split_only',
+          adjustment: chart.adjustment,
           session: 'regular',
         }),
         CHARTS.timeoutMs,

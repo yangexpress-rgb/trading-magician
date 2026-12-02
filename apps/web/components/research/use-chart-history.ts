@@ -24,11 +24,12 @@ interface Window {
 }
 
 /** Asks for a chart and waits for the worker to answer it (ADR 0029). */
-async function loadChart(
+export async function loadChart(
   instrumentId: string,
   interval: ChartInterval,
   w: Window,
   stale: () => boolean,
+  adjustment?: PriceChartDto['adjustment'],
 ): Promise<PriceChartDto | null> {
   let c: PriceChartDto;
   try {
@@ -37,6 +38,7 @@ async function loadChart(
       range: w.range,
       interval,
       ...(w.end ? { end: w.end } : {}),
+      ...(adjustment ? { adjustment } : {}),
     });
   } catch (err) {
     throw new Error(err instanceof ApiError ? err.message : 'Could not load the prices.');

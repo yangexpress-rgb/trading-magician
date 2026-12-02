@@ -383,3 +383,24 @@ export function fngFreshEnough(
 ) {
   return tradingDaysBetween(valueDate, onDate) <= maxAge;
 }
+
+/** How long after the publication time the evening poll may take before F&G counts as behind. */
+export const FNG_POLL_GRACE_MS = 15 * 60_000;
+
+/** How current the stored F&G is (mood chart brief v0.2 §4, N505). */
+export type FngFreshness = 'current' | 'behind' | 'too_old' | 'none';
+
+/**
+ * The two freshness states the Sentiment tab names: Behind once an expected
+ * day is missing (the reading still shows in full colour), Too old once the
+ * newest reading is more than 3 trading days old, where strategies read FNG
+ * as unknown (it shows greyed).
+ */
+export function fngFreshness(latestStored: string | undefined, now: Date): FngFreshness {
+  if (!latestStored) return 'none';
+  if (!fngFreshEnough(latestStored, nyDate(now))) return 'too_old';
+  // The evening poll lands a minute or so after the publication time: no Behind in between.
+  return isFngStale(latestStored, new Date(now.getTime() - FNG_POLL_GRACE_MS))
+    ? 'behind'
+    : 'current';
+}
