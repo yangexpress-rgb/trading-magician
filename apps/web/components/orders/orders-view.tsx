@@ -55,7 +55,12 @@ import { OrderDrawer } from './order-drawer';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { RuntimeList } from './runtime-list';
-import { AccountLabel, accountText } from '@/components/accounts/account-label';
+import {
+  AccountLabel,
+  accountTail,
+  accountText,
+  firstWords,
+} from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { filtersToSearch, parseOrderFilters, type OrderFilters } from '@/lib/order-filters';
@@ -695,7 +700,7 @@ function OrdersTable({
           return (
             <tr key={o.id} className="hover:bg-surface-2">
               <Td sortValue={o.legLabel}>
-                {/* One line (N489): the full text shows on hover and in the drawer. */}
+                {/* One line (N489, N490): the full text shows on hover and in the drawer. */}
                 <div
                   className="flex max-w-[16rem] items-baseline gap-1 whitespace-nowrap"
                   title={[
@@ -709,10 +714,11 @@ function OrdersTable({
                   <button
                     type="button"
                     className="min-w-0 truncate text-left font-medium underline"
+                    aria-label={`${o.legLabel} details`}
                     onClick={() => onOpen(o.id)}
                   >
-                    {o.legLabel}
-                    <span className="sr-only"> details</span>
+                    {/* The first 3 words (N490); the whole name on hover. */}
+                    {firstWords(o.legLabel, 3)}
                   </button>
                   {o.source !== 'strategy' && (
                     <span className="shrink-0 text-xs text-ink-muted">
@@ -752,7 +758,13 @@ function OrdersTable({
               <Td className="whitespace-nowrap text-content">{when(o.filledAt)}</Td>
               <OrderPriceCells order={o} when={when} />
               <Td sortValue={o.accountName}>
-                <AccountLabel name={o.accountName} mode={o.accountMode} />
+                {/* One line, last 4 of the account number (N490); the full name on hover. */}
+                <span
+                  className="whitespace-nowrap"
+                  title={accountText(o.accountName, o.accountMode)}
+                >
+                  {accountTail(o.accountName)}
+                </span>
               </Td>
               <Td>{o.mode === 'paper' ? 'Paper' : 'Live'}</Td>
             </tr>
