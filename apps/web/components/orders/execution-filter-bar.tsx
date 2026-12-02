@@ -280,7 +280,7 @@ export function ExecutionFilterBar({
             onChange({ filters: { type, runtimeId: undefined, cycleId: undefined } })
           }
         />
-        <div className="w-56 max-w-full">
+        <div className="w-52 max-w-full">
           <SelectField
             label="Strategy"
             name="strategy"
@@ -385,21 +385,24 @@ export function ExecutionFilterBar({
               <option value="exit">Exit</option>
               <option value="flatten">Close</option>
             </SelectField>
-            {/* The order views with their counts, as one Status choice (N493). */}
-            <SelectField
-              label="Status"
-              name="view"
-              value={f.view}
-              onChange={(e) =>
-                onChange({ filters: { view: e.target.value as OrderFilters['view'] } })
-              }
-            >
-              {ORDER_VIEWS.map((v) => (
-                <option key={v} value={v}>
-                  {VIEW_LABELS[v]} ({counts ? counts[v] : '…'})
-                </option>
-              ))}
-            </SelectField>
+            {/* The order views with their counts, as one Status choice (N493); fixed width so
+                the longest view's label cannot push it onto a second line. */}
+            <div className="w-44 max-w-full">
+              <SelectField
+                label="Status"
+                name="view"
+                value={f.view}
+                onChange={(e) =>
+                  onChange({ filters: { view: e.target.value as OrderFilters['view'] } })
+                }
+              >
+                {ORDER_VIEWS.map((v) => (
+                  <option key={v} value={v}>
+                    {VIEW_LABELS[v]} ({counts ? counts[v] : '…'})
+                  </option>
+                ))}
+              </SelectField>
+            </div>
           </>
         )}
       </div>
