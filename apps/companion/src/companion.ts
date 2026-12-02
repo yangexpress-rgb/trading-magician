@@ -38,6 +38,9 @@ export function companionJobs(
   cloud: CloudData = new CloudData(client),
   miner?: MinerRunner,
 ): Job[] {
+  // Members whose bars stop short of the last day (delisted, halted) are tried
+  // again only once a new day has closed, not every pass (N501).
+  const factorAttempts = new Map<string, string>();
   return [
     {
       name: 'hello',
@@ -81,7 +84,7 @@ export function companionJobs(
       everyMs: FACTORS_EVERY_MS,
       run: async () => {
         try {
-          const pass = await runFactorPass(store.sql, cloud);
+          const pass = await runFactorPass(store.sql, cloud, { attempts: factorAttempts });
           // The coverage report goes up hourly (N499), so the cloud never reads a factor store.
           const coverage = await pushCoverageReport(store.sql, client);
           return {
