@@ -690,6 +690,10 @@ export interface PositionRow {
   multiplier: string;
   /** Quantity × last price × multiplier, signed like the quantity; null without a price. */
   marketValue: string | null;
+  /** Market value less what was paid (N515): positive is a gain; null without a price. */
+  unrealized: string | null;
+  /** That gain or loss as a % of what was paid; null without a price. */
+  unrealizedPct: string | null;
   /** A manual close order for it is still working. */
   closing: boolean;
 }
@@ -885,12 +889,34 @@ export async function listPositions(
         marketValue: mark
           ? mark.price.times(p.qty).times(multiplier).toDecimalPlaces(2).toFixed(2)
           : null,
+        ...unrealizedOf(
+          mark ? mark.price.times(p.qty).times(multiplier) : undefined,
+          p.cost.times(multiplier).times(p.qty.isNegative() ? -1 : 1),
+        ),
         closing: closing.has(`${p.runtimeId}:${p.instrumentId}`),
       };
     })
     .sort(
       (a, b) => a.strategyName.localeCompare(b.strategyName) || a.symbol.localeCompare(b.symbol),
     );
+}
+
+/**
+ * Gain or loss on what is held (N515): value less cost, both signed like the
+ * quantity, and as a % of what was paid. Null without a value.
+ */
+export function unrealizedOf(
+  value: Decimal | undefined,
+  cost: Decimal | undefined,
+): { unrealized: string | null; unrealizedPct: string | null } {
+  if (!value || !cost) return { unrealized: null, unrealizedPct: null };
+  const pnl = value.minus(cost);
+  return {
+    unrealized: pnl.toDecimalPlaces(2).toFixed(2),
+    unrealizedPct: cost.isZero()
+      ? null
+      : pnl.div(cost.abs()).times(100).toDecimalPlaces(2).toFixed(2),
+  };
 }
 
 /**

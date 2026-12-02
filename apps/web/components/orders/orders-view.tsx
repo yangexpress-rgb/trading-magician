@@ -67,6 +67,7 @@ import {
 } from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
+import { GainMoney, GainPct } from '@/components/gain';
 import { filtersToSearch, parseOrderFilters, type OrderFilters } from '@/lib/order-filters';
 import {
   BAR_PARAMS,
@@ -816,12 +817,15 @@ function Positions({
         <Table label="Positions">
           <thead>
             <tr>
+              <Th>Number</Th>
               <Th>Strategy</Th>
               <Th>Instrument</Th>
               <Th numeric>Position</Th>
               <Th numeric>Avg cost</Th>
               <Th numeric>Last price</Th>
               <Th numeric>Market value</Th>
+              <Th numeric>Gain $</Th>
+              <Th numeric>Gain %</Th>
               <Th numeric>Last fill</Th>
               <Th>Account</Th>
               <Th>Strategy status</Th>
@@ -833,37 +837,71 @@ function Positions({
           <tbody>
             {positions.map((p) => (
               <tr key={`${p.runtimeId}:${p.instrumentId}`}>
-                <Td>
-                  <StrategyRef
-                    strategyId={p.strategyId}
-                    strategyName={p.strategyName}
-                    strategyNumber={p.strategyNumber}
-                  />
+                {/* The strategy's S number in its own column (N516). */}
+                <Td className="whitespace-nowrap" sortValue={p.strategyNumber ?? ''}>
+                  {p.strategyNumber ? (
+                    <span className="font-mono text-xs">{p.strategyNumber}</span>
+                  ) : (
+                    <span className="text-ink-muted">—</span>
+                  )}
                 </Td>
-                <Td>{p.symbol}</Td>
+                {/* One line, "..." past the width; the whole name on hover (N516). */}
+                <Td sortValue={p.strategyName}>
+                  {p.strategyId ? (
+                    <Link
+                      href={`/strategy-lab/${p.strategyId}`}
+                      className="block max-w-[14rem] truncate underline"
+                      title={strategyLabel(p)}
+                    >
+                      {p.strategyName}
+                    </Link>
+                  ) : (
+                    <span className="block max-w-[14rem] truncate" title={strategyLabel(p)}>
+                      {p.strategyName}
+                    </span>
+                  )}
+                </Td>
+                <Td className="whitespace-nowrap">{p.symbol}</Td>
                 <Td numeric>{describeHolding(p.quantity)}</Td>
                 <Td numeric>{formatPrice(p.averageCost)}</Td>
                 <Td numeric sortValue={p.lastPrice === null ? undefined : Number(p.lastPrice)}>
-                  {formatPrice(p.lastPrice)}{' '}
                   <span
-                    className="text-xs text-ink-muted"
                     title={
-                      p.lastPriceStale ? 'This price is older than the stale limit' : undefined
+                      p.lastPriceAt
+                        ? `Price ${when(p.lastPriceAt)}${p.lastPriceStale ? ', older than the stale limit' : ''}`
+                        : 'No price yet'
                     }
                   >
-                    {p.lastPriceAt ? when(p.lastPriceAt) : 'no price yet'}
-                    {p.lastPriceStale ? ' (stale)' : ''}
+                    {formatPrice(p.lastPrice)}
+                    {p.lastPriceStale ? (
+                      <span className="text-xs text-ink-muted"> (stale)</span>
+                    ) : null}
                   </span>
                 </Td>
                 <Td numeric sortValue={p.marketValue === null ? undefined : Number(p.marketValue)}>
                   {p.marketValue === null ? '—' : formatPrice(p.marketValue)}
                 </Td>
-                <Td numeric>
-                  {formatPrice(p.lastFillPrice)}{' '}
-                  <span className="text-xs text-ink-muted">{when(p.lastFillAt)}</span>
+                {/* Gain or loss on what was paid (N515). */}
+                <Td numeric sortValue={p.unrealized === null ? undefined : Number(p.unrealized)}>
+                  <GainMoney value={p.unrealized} />
+                </Td>
+                <Td
+                  numeric
+                  sortValue={p.unrealizedPct === null ? undefined : Number(p.unrealizedPct)}
+                >
+                  <GainPct value={p.unrealizedPct} />
+                </Td>
+                <Td numeric sortValue={Date.parse(p.lastFillAt)}>
+                  <span title={when(p.lastFillAt)}>{formatPrice(p.lastFillPrice)}</span>
                 </Td>
                 <Td sortValue={p.accountName}>
-                  <AccountLabel name={p.accountName} mode={p.accountMode} />
+                  {/* One line, last 4 of the account number, as on Orders (N492, N516). */}
+                  <span
+                    className="whitespace-nowrap"
+                    title={accountText(p.accountName, p.accountMode)}
+                  >
+                    {accountTail(p.accountName)}
+                  </span>
                 </Td>
                 <Td>
                   <Badge tone={RUNTIME_STATUS[p.runtimeStatus].tone}>

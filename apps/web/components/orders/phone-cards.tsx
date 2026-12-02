@@ -22,6 +22,7 @@ import {
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { CycleCounts } from './cycle-counts';
 import { StrategyRef, strategyLabel } from './strategy-ref';
+import { GainMoney, GainPct } from '@/components/gain';
 
 /*
  * Execution's lists as cards on a phone (mobile cockpit brief v0.2 §2.4). They
@@ -165,6 +166,9 @@ export function PositionCards({
             <span className="tabular-nums">
               {p.marketValue === null ? '—' : formatPrice(p.marketValue)}
             </span>
+          </p>
+          <p className="text-content">
+            Gain <GainMoney value={p.unrealized} /> · <GainPct value={p.unrealizedPct} />
           </p>
           <p className="text-xs text-ink-muted">
             {p.lastPriceAt

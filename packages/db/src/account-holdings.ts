@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 import { eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './client';
 import { latestMarks, type LatestMark } from './latest-marks';
-import { accountPositions } from './order-views';
+import { accountPositions, unrealizedOf } from './order-views';
 import { instruments, tradingAccounts } from './schema';
 
 /**
@@ -52,6 +52,9 @@ export interface AccountHoldingRow {
   priceAt: string | null;
   /** Signed like the quantity; null without a price. */
   value: string | null;
+  /** Value less what was paid (N515), and as a % of it; null without a price or cost. */
+  unrealized: string | null;
+  unrealizedPct: string | null;
   /** Value as a % of the account's equity; null without both. */
   pctOfEquity: string | null;
   /** The app's quantity and the broker's differ. */
@@ -132,6 +135,8 @@ export function buildHoldings(input: HoldingsInput): AccountHoldings {
       price: mark ? mark.price.toString() : null,
       priceAt: mark ? mark.at.toISOString() : null,
       value: value ? money(value) : null,
+      unrealized: null,
+      unrealizedPct: null,
       pctOfEquity: value ? pct(value, equity) : null,
       differs: false,
     };
@@ -166,6 +171,10 @@ export function buildHoldings(input: HoldingsInput): AccountHoldings {
         price: price ? price.toString() : null,
         priceAt: p.price ? input.broker.at.toISOString() : mark ? mark.at.toISOString() : null,
         value: value ? money(value) : null,
+        ...unrealizedOf(
+          value,
+          p.averageCost ? new Decimal(p.averageCost).times(qty).times(multiplier) : undefined,
+        ),
         pctOfEquity: value ? pct(value, equity) : null,
         differs: !appQty.eq(qty),
       });

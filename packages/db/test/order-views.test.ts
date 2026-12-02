@@ -714,6 +714,9 @@ describe('positions at their last price (N513)', () => {
       lastPriceAt: markAt.toISOString(),
       lastPriceStale: false,
       marketValue: '1045.00',
+      // N515: 10 × (104.50 − 100) = +45.00, +4.5% of $1,000 paid.
+      unrealized: '45.00',
+      unrealizedPct: '4.50',
     });
   });
 });
