@@ -1,10 +1,10 @@
 'use client';
 
 import type {
+  AccountMonitorCardDto,
   AccountMonitorDto,
   ExecutionStatusDto,
   OrderListDto,
-  RuntimeSummaryDto,
 } from '@tm/contracts';
 import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import { Alert, Button, cx, Dialog, TextField } from '@tm/ui';
@@ -12,16 +12,18 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { accountText } from '@/components/accounts/account-label';
 import { strategyLabel } from '@/components/orders/strategy-ref';
+import { GainMoney, GainPct } from '@/components/gain';
+import { CompositionBar } from '@/components/performance/accounts-section';
 import { useExecutionStatus } from '@/components/phone/use-decisions';
 import { apiClient } from '@/lib/api-client';
-import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { formatMoney, formatPct } from '@/lib/backtest-text';
 import { decisions, type Decision } from '@/lib/decisions';
-import { INCIDENT_LABELS } from '@/lib/order-text';
+import { describeHolding, formatPrice, INCIDENT_LABELS } from '@/lib/order-text';
 import { subscribeLive } from '@/lib/live-events';
 
 /**
  * Home, the cockpit (mobile cockpit brief v0.2 §2.3): what needs a decision,
- * the accounts, today's orders, the running strategies, and the kill switch.
+ * the accounts, today's orders, each account's holdings, and the kill switch.
  * Everything is live: it reloads on every change and whenever the app comes
  * back to the front, and says when it last did.
  */
@@ -65,7 +67,7 @@ export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
       {status && <NeedsDecision status={status} when={when} onChanged={reload} />}
       <Accounts data={accounts} />
       <Today orders={today} status={status} />
-      <Running status={status} when={when} />
+      <Holdings data={accounts} />
       {status && <KillSwitch status={status} onChanged={reload} />}
     </div>
   );
@@ -382,73 +384,81 @@ function Count({ n, label, warn = false }: { n: number; label: string; warn?: bo
 }
 
 // ---------------------------------------------------------------------------
-// Running strategies
+// Holdings
 
-const DOT: Record<string, string> = {
-  running: 'bg-ok',
-  paused: 'bg-warn',
-  confirm: 'bg-info',
-};
-
-function Running({
-  status,
-  when,
-}: {
-  status: ExecutionStatusDto | null;
-  when: (iso: string) => string;
-}) {
-  if (!status) return null;
-  const runs = status.runtimes.filter((r) => r.status !== 'stopped');
+/**
+ * What each broker account holds (Yong, 2026-12-02; it replaces Running
+ * strategies here): cash against long and short, then each position with its
+ * value and gain, as on Performance › Accounts (N514, N515) in card form.
+ */
+function Holdings({ data }: { data: AccountMonitorDto | null }) {
+  if (!data) return null;
   return (
-    <Section title="Running strategies">
-      {runs.length === 0 ? (
-        <p className="text-sm text-ink-muted">No strategy is running.</p>
+    <Section title="Holdings">
+      {data.cards.length === 0 ? (
+        <p className="text-sm text-ink-muted">No broker account is connected.</p>
       ) : (
-        <ul className="space-y-2">
-          {runs.map((r) => (
-            <li key={r.id}>
-              <RunCard r={r} when={when} />
-            </li>
+        <div className="space-y-4">
+          {data.cards.map((c) => (
+            <AccountHoldings key={c.accountId} c={c} />
           ))}
-        </ul>
+        </div>
       )}
     </Section>
   );
 }
 
-function RunCard({ r, when }: { r: RuntimeSummaryDto; when: (iso: string) => string }) {
-  const dot =
-    r.status === 'paused' ? DOT.paused : r.awaitingConfirmation ? DOT.confirm : DOT.running;
-  const tone = (v: string) => (Number(v) > 0 ? 'text-ok' : Number(v) < 0 ? 'text-danger' : '');
+function AccountHoldings({ c }: { c: AccountMonitorCardDto }) {
+  const h = c.holdings;
+  const n = h.rows.length;
   return (
-    <Link href={`/strategy-lab/${r.strategyId}`} className={cx(card, 'block hover:bg-surface-2')}>
-      <p className="flex items-center gap-2 font-semibold">
-        <span aria-hidden className={cx('inline-block size-2.5 shrink-0 rounded-full', dot)} />
-        <span className="min-w-0 truncate">{strategyLabel(r)}</span>
+    <div className="space-y-2">
+      <p className="flex items-baseline justify-between gap-2">
+        <Link
+          href={`/performance/accounts?account=${c.accountId}#account-${c.accountId}`}
+          className="min-w-0 truncate font-semibold hover:underline"
+        >
+          {accountText(c.nickname, c.mode)}
+        </Link>
+        <span className="shrink-0 text-xs text-ink-muted">
+          {n} {n === 1 ? 'position' : 'positions'}
+        </span>
       </p>
-      <p className="text-sm">
-        {r.stateLabel}
-        {r.stateSince && <span className="text-ink-muted"> · since {when(r.stateSince)}</span>}
-      </p>
-      <dl className="mt-1 grid grid-cols-3 gap-2 text-sm">
-        <div>
-          <dt className="text-xs text-ink-muted">Equity</dt>
-          <dd className="tabular-nums">{formatMoney(r.equity)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Today</dt>
-          <dd className={cx('tabular-nums', tone(r.today.pnl))}>
-            {formatSignedMoney(r.today.pnl)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Realized</dt>
-          <dd className={cx('tabular-nums', tone(r.realizedPnl))}>
-            {formatSignedMoney(r.realizedPnl)}
-          </dd>
-        </div>
-      </dl>
-    </Link>
+      <CompositionBar holdings={h} />
+      {n === 0 ? (
+        <p className={cx(card, 'text-sm')}>No positions: the account is all cash.</p>
+      ) : (
+        <ul className="space-y-2" aria-label={`${c.nickname} holdings`}>
+          {h.rows.map((r) => (
+            <li key={`${r.instrumentId ?? ''}:${r.symbol}`} className={card}>
+              <p className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0 truncate font-medium" title={r.symbol}>
+                  {r.words}
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {r.value === null ? '—' : formatMoney(r.value)}
+                </span>
+              </p>
+              <p className="flex items-baseline justify-between gap-2 text-sm">
+                <span className="min-w-0 truncate text-ink-muted">
+                  {describeHolding(r.quantity)}
+                  {r.price !== null && ` @ ${formatPrice(r.price)}`}
+                </span>
+                <span className="flex shrink-0 gap-2 tabular-nums">
+                  <GainMoney value={r.unrealized} />
+                  <GainPct value={r.unrealizedPct} />
+                </span>
+              </p>
+              {r.differs && (
+                <p className="mt-1 text-xs font-medium text-warn">
+                  The app&apos;s own fills hold {describeHolding(r.appQuantity)}.
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

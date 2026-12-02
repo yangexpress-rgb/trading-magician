@@ -543,7 +543,7 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
 }
 
 /** Cash, long and short as shares of the account, side by side. */
-function CompositionBar({ holdings: h }: { holdings: AccountHoldingsDto }) {
+export function CompositionBar({ holdings: h }: { holdings: AccountHoldingsDto }) {
   const cash = Math.max(Number(h.cashPct ?? 0), 0);
   const long = Math.max(Number(h.longPct ?? 0), 0);
   const short = Math.abs(Number(h.shortPct ?? 0));
