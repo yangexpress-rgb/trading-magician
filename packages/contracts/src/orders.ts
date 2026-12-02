@@ -32,6 +32,8 @@ export const listOrdersQuery = z.object({
   type: z.enum(STRATEGY_CATEGORIES).optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
+  /** Orders created at or after this instant (N501): the 24h preset's rolling window. */
+  since: z.iso.datetime({ offset: true }).optional(),
   tz: z
     .string()
     .refine((tz) => TIME_ZONES.has(tz), 'Choose a valid time zone')

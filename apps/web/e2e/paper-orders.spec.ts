@@ -84,13 +84,21 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await signUpAndVerify(page, uniqueEmail('orders'));
 
   // Orders is now Execution, in three tabs (brief v0.3 §3.1).
-  // Orders opens on Today unless the link says otherwise (brief O2).
+  // Orders opens on the past 24 hours unless the link says otherwise (brief O2, N501).
   await page.goto('/execution/orders');
-  await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}$/);
+  await expect(page).toHaveURL(/\?date=24h$/);
   await expect(
-    page.getByRole('group', { name: 'Date range' }).getByRole('button', { name: '1D' }),
+    page.getByRole('group', { name: 'Date range' }).getByRole('button', { name: '24h' }),
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('No orders match these filters.')).toBeVisible();
+  // With live updates down (a restart), an empty list never reads as "no orders":
+  // the page says it is waiting for the connection (Yong, 2026-12-02).
+  await page.route('**/api/v1/orders/stream', (r) => r.abort());
+  await page.goto('/execution/orders?date=all');
+  await expect(page.getByText(/live updates.*Orders show once live updates are on/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No orders yet' })).toHaveCount(0);
+  await expect(page.getByLabel('Status')).toContainText('All (…)');
+  await page.unroute('**/api/v1/orders/stream');
   await page.goto('/execution/orders?date=all');
   await expect(page.getByRole('heading', { name: 'No orders yet' })).toBeVisible();
   const bar = page.getByRole('search', { name: 'Filter' });
@@ -213,6 +221,13 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.reload();
   await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
   await expect(orderRow(page, 'Buy A')).toBeVisible();
+  // A fresh load of the 24h default, a rolling window, has the order placed minutes ago
+  // (N501); Back then returns to the drill-in.
+  await page.goto('/execution/orders');
+  await expect(page).toHaveURL(/\?date=24h$/);
+  await expect(orderRow(page, 'Buy A')).toBeVisible();
+  await page.goBack();
+  await expect(bar.getByLabel('Strategy')).toHaveValue(buyer.id);
   // Back returns to Strategies; Forward to the drill-in.
   await page.goBack();
   await expect(page).toHaveURL(/\/execution\/strategies/);

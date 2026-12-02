@@ -927,34 +927,32 @@ export function ExecutionView({
   const phone = usePhone();
   const todayNow = todayIn(prefs.timeZone);
   const linkFiltered = hasLinkFilters(params);
-  // Orders open on Today only when the link names no filter (brief O2). The bar shows
-  // that date at once, not only after the address catches up with it.
-  const filters = useMemo<OrderFilters>(
-    () =>
-      tab === 'orders' && !linkFiltered
-        ? { ...urlFilters, from: todayNow, to: undefined }
-        : urlFilters,
-    [urlFilters, tab, linkFiltered, todayNow],
-  );
+  const filters = urlFilters;
+  const dateParam = params.get(BAR_PARAMS.date);
   const bar: BarState = {
     filters,
     status: strategyStatusOf(params.get(BAR_PARAMS.status)),
     activeToday: params.get(BAR_PARAMS.active) === 'today',
-    allTime: params.get(BAR_PARAMS.date) === 'all',
+    allTime: dateParam === 'all',
+    // Orders open on the past 24 hours when the link names no filter (brief O2, N501).
+    // The bar shows that range at once, not only after the address catches up with it.
+    last24h: dateParam === '24h' || (tab === 'orders' && !linkFiltered),
   };
+  // A hand-written From or To wins over the rolling window.
+  const rolling = bar.last24h && !filters.from && !filters.to;
   const started = params.get('started') ?? undefined;
   const today = todayNow;
-  // The Today default is also written into the address, so a refresh or a shared
+  // The 24h default is also written into the address, so a refresh or a shared
   // link shows the same.
   // A run filter names its strategy itself; both together would show nothing if they differed.
-  const ordersFilters = useMemo<OrderFilters>(() => {
-    const f = linkFiltered ? urlFilters : { ...urlFilters, from: today, to: undefined };
-    return f.runtimeId ? { ...f, strategyId: undefined } : f;
-  }, [urlFilters, linkFiltered, today]);
+  const ordersFilters = useMemo<OrderFilters>(
+    () => (urlFilters.runtimeId ? { ...urlFilters, strategyId: undefined } : urlFilters),
+    [urlFilters],
+  );
   const [openId, setOpenId] = useState<string | null>(null);
   const [runtimeView, chooseView] = useRuntimeView();
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
-  const data = useOrders(ordersFilters, prefs.timeZone);
+  const data = useOrders(ordersFilters, prefs.timeZone, rolling);
   const symbols = useMemo(() => new Map(instruments.map((i) => [i.id, i.symbol])), [instruments]);
 
   /** The address for these bar settings, keeping `started` (the just-started highlight). */
@@ -962,7 +960,10 @@ export function ExecutionView({
     const out = new URLSearchParams(filtersToSearch(next.filters, params).slice(1));
     if (next.status) out.set(BAR_PARAMS.status, next.status);
     if (next.activeToday) out.set(BAR_PARAMS.active, 'today');
-    if (next.allTime && !next.filters.from && !next.filters.to) out.set(BAR_PARAMS.date, 'all');
+    if (!next.filters.from && !next.filters.to) {
+      if (next.last24h) out.set(BAR_PARAMS.date, '24h');
+      else if (next.allTime) out.set(BAR_PARAMS.date, 'all');
+    }
     const qs = out.toString();
     return qs ? `?${qs}` : '';
   };
@@ -971,6 +972,7 @@ export function ExecutionView({
     status: 'status' in change ? change.status : bar.status,
     activeToday: change.activeToday ?? bar.activeToday,
     allTime: change.allTime ?? bar.allTime,
+    last24h: change.last24h ?? bar.last24h,
   });
   // Each bar change is a history entry, so Back and Forward retrace it (brief §3.2).
   // Next.js keeps its search parameters in step with the native history calls.
@@ -999,6 +1001,7 @@ export function ExecutionView({
         page: undefined,
       },
       allTime: false,
+      last24h: false,
     });
   /** The Positions row action: this strategy's positions, earlier runs' leftovers included. */
   const drillToPositions = (r: RuntimeSummaryDto) =>
@@ -1013,9 +1016,13 @@ export function ExecutionView({
       },
     });
 
-  const counts = data.list?.counts;
+  // Counts and empty states are shown only for a read that answers these filters and
+  // while live updates are on: a read still in flight, or a dropped connection (a
+  // restart), must never read as "no orders" (Yong, 2026-12-02).
+  const settled = data.current && data.live === 'live';
+  const counts = settled ? data.list?.counts : undefined;
   // A page past the end (orders moved on, or an old link) goes back to the first.
-  const pastEnd = Boolean(filters.page && data.list && data.list.orders.length === 0);
+  const pastEnd = Boolean(filters.page && settled && data.list?.orders.length === 0);
   useEffect(() => {
     if (pastEnd) {
       window.history.replaceState(
@@ -1080,7 +1087,12 @@ export function ExecutionView({
   // Each tab's count is what it would show if clicked now (brief v0.3 §3.1).
   const tabCounts: Record<ExecutionTab, number | undefined> = {
     strategies: status?.runtimes.filter((r) => runtimeShownStatus(r) === 'running').length,
-    orders: counts?.working,
+    // Every working order, whatever the dates or other filters (N501); the filtered
+    // counts stay in the Status choice.
+    orders:
+      data.live === 'live' && data.status
+        ? data.status.runtimes.reduce((n, r) => n + r.workingOrders, 0)
+        : undefined,
     positions: positions?.length,
   };
   const tabHints: Record<ExecutionTab, string> = {
@@ -1137,14 +1149,20 @@ export function ExecutionView({
         clear: { filters: { view: 'all' } },
       });
     const preset = presetOf(filters, today);
-    if (filters.from || filters.to)
+    if (rolling)
+      chips.push({
+        key: 'date',
+        label: 'Past 24 hours',
+        clear: { allTime: true, last24h: false },
+      });
+    else if (filters.from || filters.to)
       chips.push({
         key: 'date',
         label:
           preset === 'custom'
             ? `${filters.from ?? '…'} to ${filters.to ?? 'now'}`
             : (DATE_PRESETS.find((p) => p.id === preset)?.title ?? ''),
-        clear: { filters: { from: undefined, to: undefined }, allTime: true },
+        clear: { filters: { from: undefined, to: undefined }, allTime: true, last24h: false },
       });
     if (filters.phase)
       chips.push({
@@ -1319,7 +1337,9 @@ export function ExecutionView({
           data={data}
           when={when}
           scoped={Boolean(filters.runtimeId || filters.cycleId)}
+          settled={settled}
           filtered={Boolean(
+            rolling ||
             ordersFilters.from ||
             ordersFilters.to ||
             ordersFilters.accountId ||
@@ -1362,8 +1382,11 @@ function OrdersTab({
   filtered,
   onOpen,
   phone,
+  settled,
 }: {
   phone: boolean;
+  /** The list answers these filters and live updates are on (see the page). */
+  settled: boolean;
   filters: OrderFilters;
   set: (patch: Partial<OrderFilters>) => void;
   data: OrdersData;
@@ -1379,8 +1402,16 @@ function OrdersTab({
         Orders
       </h2>
       <div id="orders-table-top" />
-      {!data.list ? (
-        <p className="text-sm">Loading orders…</p>
+      {!data.list || !data.current ? (
+        <p className="text-sm" role="status">
+          Loading orders…
+        </p>
+      ) : !settled && data.list.orders.length === 0 && data.list.scheduled.length === 0 ? (
+        // The connection dropped (a restart, a network change): say so rather than
+        // "no orders" until it is back and the list has been read again.
+        <p className="text-sm" role="status">
+          {LIVE_TEXT[data.live]} Orders show once live updates are on.
+        </p>
       ) : data.list.counts.all === 0 && data.list.counts.scheduled === 0 && !scoped && !filtered ? (
         <EmptyState icon={<OrdersIcon />} title="No orders yet">
           Orders appear here once a strategy is running on paper. Build and test a strategy in the

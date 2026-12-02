@@ -305,6 +305,8 @@ jobs:
           pnpm --filter @tm/web exec playwright install --with-deps chromium ||
           pnpm --filter @tm/web exec playwright install chromium
       - run: pnpm --filter @tm/web test:e2e --shard=${{ matrix.shard }}/3 --reporter=list,blob
+        env:
+          TM_PRINT_SCREENSHOTS: '1'
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

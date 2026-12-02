@@ -26,6 +26,8 @@ export interface BarState {
   activeToday: boolean;
   /** Orders tab: All time chosen explicitly. */
   allTime: boolean;
+  /** Orders tab: the rolling past 24 hours (N501), the tab's default. */
+  last24h: boolean;
 }
 
 export interface BarChange {
@@ -33,6 +35,7 @@ export interface BarChange {
   status?: RuntimeShownStatus | undefined;
   activeToday?: boolean;
   allTime?: boolean;
+  last24h?: boolean;
 }
 
 export interface Chip {
@@ -169,6 +172,7 @@ export function ActiveFilters({
               activeToday: false,
               // Clear all shows everything, so the Today default stays off.
               allTime: tab === 'orders',
+              last24h: false,
             })
           }
         >
@@ -180,8 +184,8 @@ export function ActiveFilters({
 }
 
 /**
- * Orders' date ranges (N493): 1D 1W 1M 3M 6M YTD 1Y All, as on Performance ›
- * Results, in the tab row before the Account buttons.
+ * Orders' date ranges (N493, N501): 24h 1W 1M 3M 6M YTD 1Y All, in the tab row
+ * before the Account buttons.
  */
 export function DateRangeButtons({
   state,
@@ -194,11 +198,12 @@ export function DateRangeButtons({
   onChange: (change: BarChange) => void;
   phoneFull?: boolean;
 }) {
-  const preset = state.allTime ? 'all' : presetOf(state.filters, today);
+  const preset = state.last24h ? '24h' : state.allTime ? 'all' : presetOf(state.filters, today);
   const pick = (p: DatePreset) =>
     onChange({
       filters: { from: undefined, to: undefined, ...presetRange(p, today) },
       allTime: p === 'all',
+      last24h: p === '24h',
     });
   return (
     <Segmented
@@ -373,13 +378,13 @@ export function ExecutionFilterBar({
               label="From"
               name="from"
               value={f.from}
-              onCommit={(from) => onChange({ filters: { from }, allTime: false })}
+              onCommit={(from) => onChange({ filters: { from }, allTime: false, last24h: false })}
             />
             <DateBox
               label="To"
               name="to"
               value={f.to}
-              onCommit={(to) => onChange({ filters: { to }, allTime: false })}
+              onCommit={(to) => onChange({ filters: { to }, allTime: false, last24h: false })}
             />
             <SelectField
               label="Phase"

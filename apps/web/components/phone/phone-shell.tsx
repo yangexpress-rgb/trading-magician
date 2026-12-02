@@ -92,7 +92,7 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
         aria-label="Phone"
         data-phone=""
         data-phone-bar=""
-        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
+        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
       >
         <ul className="grid grid-cols-5 gap-1">
           {TABS.map((t) => {
