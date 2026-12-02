@@ -20,8 +20,9 @@ export function proxy(request: NextRequest) {
   // only; every protected page and action re-checks the session on the server.
   if (!isPublic && !getSessionCookie(request)) {
     const signIn = new URL('/sign-in', request.url);
-    // An AI agent's sign-in comes back to its consent screen afterwards (N263).
-    if (pathname === '/oauth/authorize') {
+    // Sign-in comes back to the page asked for (mobile cockpit §2.5), such as
+    // a notification's link, or an AI agent's consent screen (N263).
+    if (pathname !== '/') {
       signIn.searchParams.set('next', `${pathname}${request.nextUrl.search}`);
     }
     return NextResponse.redirect(signIn);

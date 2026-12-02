@@ -53,6 +53,9 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true,
         deviceScaleFactor: 3,
+        // An iPhone's Safari, so the server sees a phone too (where `/` leads).
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
         ...(process.env.PW_CHROMIUM_PATH
           ? { launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } }
           : {}),

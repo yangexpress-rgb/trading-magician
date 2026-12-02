@@ -10,9 +10,20 @@ import {
 } from './fixtures';
 import { latestLink } from './mail';
 
-test('unauthenticated visitors are sent to sign in', async ({ page }) => {
+test('unauthenticated visitors are sent to sign in, and come back after it', async ({ page }) => {
   await page.goto('/settings');
+  // Sign-in remembers the page asked for (mobile cockpit brief v0.2 §2.5).
+  await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings$/);
+  const email = uniqueEmail('return');
+  await signUpAndVerify(page, email);
+  await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
+  await page.goto('/execution/orders?date=all');
+  await expect(page).toHaveURL(/\/sign-in\?next=%2Fexecution%2Forders%3Fdate%3Dall$/);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/execution\/orders\?date=all$/);
 });
 
 test('sign up, verify email, and land in a provisioned paper workspace', async ({ page }) => {

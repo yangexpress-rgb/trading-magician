@@ -135,14 +135,4 @@ test('old Orders links redirect to Execution for good, keeping their filters', a
   await expect(page).toHaveURL(/\/execution\/strategies$/);
 });
 
-test('the navigation stays usable on a phone-width screen', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 740 });
-  await signUpAndVerify(page, uniqueEmail('mobile'));
-  const nav = page.getByRole('navigation', { name: 'Primary' });
-  await nav.getByRole('link', { name: 'Execution' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Execution' })).toBeVisible();
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-  );
-  expect(overflow).toBe(false);
-});
+// The phone-width navigation check moved to e2e/mobile/shell.spec.ts (mobile cockpit brief v0.2).

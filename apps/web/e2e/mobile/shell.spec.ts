@@ -1,0 +1,117 @@
+import { expect, type Page } from '@playwright/test';
+import { PASSWORD, signUpAndVerify, test, uniqueEmail } from '../fixtures';
+import { expectNoSidewaysScroll } from './no-sideways-scroll';
+
+/**
+ * The phone shell (mobile cockpit brief v0.2 §2.1–2.2; §4 checks 1, 2 and 5
+ * for the bar): a bottom bar replaces the sidebar strip, the installed app
+ * skips the desktop tab host, and sign-in lands on Home.
+ */
+
+const bar = (page: Page) => page.getByRole('navigation', { name: 'Phone' });
+
+async function expectTapTargets(page: Page, scope: ReturnType<Page['locator']>) {
+  for (const el of await scope.locator('a, button').all()) {
+    const box = await el.boundingBox();
+    const name = (await el.textContent())?.trim();
+    expect(box, `${name} has a box`).not.toBeNull();
+    expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(44);
+    expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(44);
+  }
+}
+
+test('a bottom bar takes the navigation, one tap to each place', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('phone-bar'));
+  // The sidebar strip is gone; its header keeps the Paper badge in view.
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeHidden();
+  await expect(page.locator('aside').getByText('Paper', { exact: true })).toBeVisible();
+  await expect(bar(page)).toBeVisible();
+  await expectTapTargets(page, bar(page));
+
+  const tabs: [string, RegExp][] = [
+    ['Home', /\/home$/],
+    ['Runs', /\/execution\/strategies$/],
+    ['Orders', /\/execution\/orders/],
+    ['Performance', /\/performance$/],
+  ];
+  for (const [name, url] of tabs) {
+    await bar(page)
+      .getByRole('link', { name: new RegExp(`^${name}`) })
+      .click();
+    await expect(page).toHaveURL(url);
+    await expect(bar(page).getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  }
+
+  // Everything else is under More, a sheet along the bottom.
+  await bar(page).getByRole('button', { name: 'More' }).click();
+  const more = page.getByRole('dialog', { name: 'More' });
+  await expect(more).toBeVisible();
+  for (const name of [
+    'Positions',
+    'Notifications',
+    'Quantitative Research',
+    'Theory Library',
+    'Sharing',
+    'Settings',
+    'Help',
+  ])
+    await expect(more.getByRole('link', { name })).toBeVisible();
+  await expect(more.getByRole('button', { name: 'Ask AI' })).toBeVisible();
+  await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expectTapTargets(page, more);
+  await more.getByRole('link', { name: 'Positions' }).click();
+  await expect(page).toHaveURL(/\/execution\/positions$/);
+  await expect(more).toBeHidden();
+
+  // Home fits the phone.
+  await bar(page).getByRole('link', { name: /^Home/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+  await expectNoSidewaysScroll(page, { label: 'Home' });
+
+  // Turned sideways (844 × 390), it is still the phone layout.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(bar(page)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeHidden();
+});
+
+test('the installed app skips the desktop tab host on a phone', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as Window & { __tmAppMode?: boolean }).__tmAppMode = true;
+  });
+  await signUpAndVerify(page, uniqueEmail('phone-app'));
+  // A page stays itself instead of moving into /tabs.
+  await page.goto('/performance');
+  await page.waitForLoadState('networkidle');
+  await expect(page).toHaveURL(/\/performance$/);
+  await expect(page.getByRole('tablist', { name: 'Open tabs' })).toHaveCount(0);
+  // The start address (/tabs) opens Home, or the page it was asked to open.
+  await page.goto('/tabs');
+  await expect(page).toHaveURL(/\/home$/);
+  await page.goto('/tabs?open=%2Fexecution%2Forders');
+  await expect(page).toHaveURL(/\/execution\/orders/);
+  await expect(bar(page)).toBeVisible();
+});
+
+test('signing in on a phone lands on Home; / leads there too', async ({ page }) => {
+  const email = uniqueEmail('phone-sign-in');
+  await signUpAndVerify(page, email);
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/home$/);
+  await bar(page).getByRole('button', { name: 'More' }).click();
+  await page
+    .getByRole('dialog', { name: 'More' })
+    .getByRole('button', { name: 'Sign out' })
+    .click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(PASSWORD);
+  // Fields are 16 px on phones, so iOS does not zoom into them (§2.5).
+  expect(
+    await page.getByLabel('Email').evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(16);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/home$/);
+});

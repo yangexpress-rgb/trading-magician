@@ -1,0 +1,214 @@
+'use client';
+
+import {
+  AdminIcon,
+  AskAiIcon,
+  Badge,
+  ChartIcon,
+  cx,
+  HelpIcon,
+  HomeIcon,
+  InfoIcon,
+  LabIcon,
+  LibraryIcon,
+  MoreIcon,
+  OrdersIcon,
+  ResearchIcon,
+  RunsIcon,
+  SettingsIcon,
+} from '@tm/ui';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ASK_AI_EVENT } from '../ask-ai/ask-ai-panel';
+import { authClient } from '@/lib/auth-client';
+import { decisions } from '@/lib/decisions';
+import { usePhone } from '@/lib/phone';
+import { Sheet } from './sheet';
+import { useExecutionStatus } from './use-decisions';
+
+/**
+ * The phone's bottom tab bar (mobile cockpit brief v0.2 §2.2): Home · Runs ·
+ * Orders · Performance · More. It mounts only while the phone variant matches,
+ * so on the desktop it is absent: no markup, no fetch, no live connection.
+ */
+export function PhoneShell({
+  isAdmin = false,
+  pendingShares = 0,
+}: {
+  isAdmin?: boolean;
+  pendingShares?: number;
+}) {
+  const phone = usePhone();
+  if (!phone) return null;
+  return <PhoneBar isAdmin={isAdmin} pendingShares={pendingShares} />;
+}
+
+const under = (pathname: string, p: string) => pathname === p || pathname.startsWith(`${p}/`);
+
+const TABS: readonly {
+  href: string;
+  label: string;
+  icon: ReactNode;
+  current: (p: string) => boolean;
+}[] = [
+  { href: '/home', label: 'Home', icon: <HomeIcon />, current: (p) => under(p, '/home') },
+  {
+    href: '/execution/strategies',
+    label: 'Runs',
+    icon: <RunsIcon />,
+    current: (p) => under(p, '/execution/strategies'),
+  },
+  {
+    href: '/execution/orders',
+    label: 'Orders',
+    icon: <OrdersIcon />,
+    current: (p) => under(p, '/execution/orders') || under(p, '/orders'),
+  },
+  {
+    href: '/performance',
+    label: 'Performance',
+    icon: <ChartIcon />,
+    current: (p) => under(p, '/performance'),
+  },
+];
+
+const tabClass =
+  'relative flex min-h-[52px] min-w-11 flex-col items-center justify-center gap-0.5 px-1 text-[11px] leading-tight text-ink-muted';
+const currentClass = 'font-semibold !text-accent';
+
+function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares: number }) {
+  const pathname = usePathname();
+  const [more, setMore] = useState(false);
+  const { status } = useExecutionStatus();
+  const waiting = status ? decisions(status).length : 0;
+  // Close the sheet when a link in it changes the page.
+  useEffect(() => setMore(false), [pathname]);
+  return (
+    <>
+      <nav
+        aria-label="Phone"
+        data-phone=""
+        data-phone-bar=""
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+      >
+        <ul className="grid grid-cols-5">
+          {TABS.map((t) => {
+            const current = t.current(pathname);
+            return (
+              <li key={t.href}>
+                <Link
+                  href={t.href}
+                  aria-current={current ? 'page' : undefined}
+                  className={cx(tabClass, current && currentClass)}
+                >
+                  <span className="text-xl" aria-hidden>
+                    {t.icon}
+                  </span>
+                  {t.label}
+                  {t.href === '/home' && waiting > 0 && (
+                    <span className="absolute top-1 left-1/2 ml-2 min-w-5 rounded-full bg-danger px-1 text-center text-[11px] leading-5 font-semibold text-white">
+                      {waiting}
+                      <span className="sr-only"> waiting for your decision</span>
+                    </span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+          <li>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={more}
+              onClick={() => setMore(true)}
+              className={cx(tabClass, 'w-full')}
+            >
+              <span className="text-xl" aria-hidden>
+                <MoreIcon />
+              </span>
+              More
+            </button>
+          </li>
+        </ul>
+      </nav>
+      <Sheet open={more} onClose={() => setMore(false)} title="More">
+        <MoreList isAdmin={isAdmin} pendingShares={pendingShares} close={() => setMore(false)} />
+      </Sheet>
+    </>
+  );
+}
+
+const rowClass =
+  'flex min-h-11 w-full items-center gap-3 rounded-md px-2 text-left text-base text-ink hover:bg-surface-2';
+
+function MoreList({
+  isAdmin,
+  pendingShares,
+  close,
+}: {
+  isAdmin: boolean;
+  pendingShares: number;
+  close: () => void;
+}) {
+  const router = useRouter();
+  const links: { href: string; label: string; icon: ReactNode; badge?: number }[] = [
+    { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
+    { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
+    { href: '/research/open', label: 'Quantitative Research', icon: <ResearchIcon /> },
+    { href: '/strategy-lab', label: 'Strategy Lab', icon: <LabIcon /> },
+    { href: '/library', label: 'Theory Library', icon: <LibraryIcon /> },
+    { href: '/sharing', label: 'Sharing', icon: <LibraryIcon />, badge: pendingShares },
+    { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
+    { href: '/help', label: 'Help', icon: <HelpIcon /> },
+    ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: <AdminIcon /> }] : []),
+  ];
+  return (
+    <ul className="divide-y divide-line">
+      {links.map((l) => (
+        <li key={l.href}>
+          <Link href={l.href} onClick={close} className={rowClass}>
+            <span aria-hidden className="text-ink-muted">
+              {l.icon}
+            </span>
+            {l.label}
+            {l.badge ? (
+              <Badge tone="info" icon={false}>
+                {l.badge}
+              </Badge>
+            ) : null}
+          </Link>
+        </li>
+      ))}
+      <li>
+        <button
+          type="button"
+          className={rowClass}
+          onClick={() => {
+            close();
+            window.dispatchEvent(new CustomEvent(ASK_AI_EVENT));
+          }}
+        >
+          <span aria-hidden className="text-ink-muted">
+            <AskAiIcon />
+          </span>
+          Ask AI
+        </button>
+      </li>
+      <li>
+        <button
+          type="button"
+          className={rowClass}
+          onClick={async () => {
+            close();
+            await authClient.signOut();
+            router.push('/sign-in');
+            router.refresh();
+          }}
+        >
+          Sign out
+        </button>
+      </li>
+    </ul>
+  );
+}
