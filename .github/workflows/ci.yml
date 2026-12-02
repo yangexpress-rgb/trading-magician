@@ -182,8 +182,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The GitHub Actions layer cache (brief v0.1 §2.5). buildx's gha cache
+      # reads the runner's cache credentials, which only actions can see;
+      # actions/github-script hands them to the steps below.
+      - name: Expose the Actions cache to buildx
+        uses: actions/github-script@v7
+        with:
+          script: |
+            for (const name of ['ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_SERVICE_V2']) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
       - name: Build the runtime image
-        run: docker build -t trading-magician:ci .
+        # Pull requests read the cache that main writes; exporting layers costs
+        # about a minute, so only main pays it. The daily and manual runs
+        # rebuild from scratch (and refresh the cache), so a cached
+        # `apt-get upgrade` layer can't hide newly fixed packages from the scan
+        # for longer than a day.
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          docker buildx create --use --driver docker-container --name ci
+          case "$EVENT" in
+            schedule|workflow_dispatch) cache='--no-cache --cache-to=type=gha,scope=runtime-image,mode=max' ;;
+            push) cache='--cache-from=type=gha,scope=runtime-image --cache-to=type=gha,scope=runtime-image,mode=max' ;;
+            *) cache='--cache-from=type=gha,scope=runtime-image' ;;
+          esac
+          docker buildx build $cache --load -t trading-magician:ci .
       - name: Vulnerabilities in the image
         # Each finding becomes an annotation on the run, so it can be read
         # without opening the log. esbuild's Go binaries are skipped: they only
@@ -214,9 +238,15 @@ jobs:
           test "$(jq '[.Results[]?.Misconfigurations[]?] | length' trivy-config.json)" -eq 0
 
   e2e:
+    # Sharded across 3 runners by test file (brief v0.1 §2.2): every test still
+    # runs, once, on exactly one shard.
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -260,14 +290,49 @@ jobs:
           DEMO_DATA: 'on'
       - run: pnpm --filter @tm/db db:setup-logins
       - run: pnpm --filter @tm/web build
+      - id: playwright
+        run: echo "version=$(pnpm --filter @tm/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      # The browser download is cached per Playwright version (brief v0.1 §2.2).
+      - id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       # The runner image already has Chromium's system libraries; when the Ubuntu
       # package mirrors can't be reached, install the browser alone.
-      - run: >-
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: >-
           pnpm --filter @tm/web exec playwright install --with-deps chromium ||
           pnpm --filter @tm/web exec playwright install chromium
-      - run: pnpm --filter @tm/web test:e2e
-      - if: failure()
+      - run: pnpm --filter @tm/web test:e2e --shard=${{ matrix.shard }}/3 --reporter=list,blob
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: apps/web/blob-report
+          retention-days: 1
+
+  e2e-report:
+    # One HTML report from the three shards, uploaded as playwright-report
+    # when any shard failed, as before sharding.
+    needs: e2e
+    if: ${{ !cancelled() && needs.e2e.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-*
+          path: apps/web/all-blob-reports
+          merge-multiple: true
+      - run: pnpm --filter @tm/web exec playwright merge-reports --reporter html ./all-blob-reports
+      - uses: actions/upload-artifact@v4
         with:
           name: playwright-report
           path: apps/web/playwright-report
