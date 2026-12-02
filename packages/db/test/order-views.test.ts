@@ -241,7 +241,14 @@ afterAll(async () => {
 describe('listing orders (§8.3, §14.3)', () => {
   it('counts each view and filters by state', async () => {
     const all = await asA((tx) => listOrders(tx, { runtimeId: cycle.runtimeId }));
-    expect(all.counts).toEqual({ all: 3, working: 1, filled: 1, closed: 1, scheduled: 0 });
+    expect(all.counts).toEqual({
+      all: 3,
+      working: 1,
+      filled: 1,
+      closed: 1,
+      scheduled: 0,
+      rejected: 1,
+    });
     expect(all.orders.map((o) => o.id).sort()).toEqual([filled, working, rejected].sort());
     expect(all.orders[0]).toMatchObject({
       mode: 'paper',

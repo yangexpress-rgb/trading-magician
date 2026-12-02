@@ -100,4 +100,29 @@ describe('decisions', () => {
     );
     expect(rows.map((r) => r.key)).toEqual(['incident:long', 'incident:loss']);
   });
+
+  it('makes all trading paused one row, not one per run', () => {
+    const rows = decisions(
+      {
+        ...status(
+          [
+            run('a', { status: 'paused', pauseReason: 'Kill switch engaged' }),
+            run('b', { status: 'paused', pauseReason: 'Kill switch engaged' }),
+          ],
+          [],
+        ),
+        halted: { at: new Date(NOW).toISOString(), reason: 'Checking the news' },
+      },
+      NOW,
+    );
+    expect(rows).toEqual([
+      {
+        kind: 'halted',
+        key: 'halted',
+        at: new Date(NOW).toISOString(),
+        reason: 'Checking the news',
+        paused: 2,
+      },
+    ]);
+  });
 });

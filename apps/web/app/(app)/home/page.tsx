@@ -1,20 +1,16 @@
 import type { Metadata } from 'next';
+import { Cockpit } from '@/components/home/cockpit';
+import { getProfile } from '@/lib/server/profile';
+import { requireTenant } from '@/lib/server/session';
 
 export const metadata: Metadata = { title: 'Home' };
 
 /**
- * Home, the cockpit (mobile cockpit brief v0.2 §2.3): where phones open. Its
- * sections arrive in the next step (PR 2); the route exists now so the phone
- * shell, sign-in and the installed app can land here.
+ * Home, the cockpit (mobile cockpit brief v0.2 §2.3): where phones open. On a
+ * desktop it is the same summary page.
  */
-export default function HomePage() {
-  return (
-    <div className="space-y-2">
-      <h1 className="text-2xl font-semibold">Home</h1>
-      <p className="text-sm text-ink-muted">
-        What needs your decision, your accounts, today’s orders and your running strategies will
-        show here.
-      </p>
-    </div>
-  );
+export default async function HomePage() {
+  const tenant = await requireTenant();
+  const profile = await getProfile(tenant);
+  return <Cockpit prefs={{ timeZone: profile.timezone, locale: profile.locale }} />;
 }

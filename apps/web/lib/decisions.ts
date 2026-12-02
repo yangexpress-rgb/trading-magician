@@ -26,7 +26,11 @@ export const FEED_GRACE_MS = 5 * 60_000;
 
 // The four account_* warnings show on their account card, never here.
 
+/** The pause reason the all-accounts kill switch gives every run it pauses. */
+export const KILL_SWITCH_REASON = 'Kill switch engaged';
+
 export type Decision =
+  | { kind: 'halted'; key: 'halted'; at: string; reason: string | null; paused: number }
   | {
       kind: 'incident';
       key: string;
@@ -41,6 +45,18 @@ export function decisions(status: ExecutionStatusDto, now: number = Date.now()):
   const out: Decision[] = [];
   const explained = new Set<string>();
   const live = status.runtimes.filter((r) => r.status !== 'stopped');
+  // All trading paused is one row, not one per run it paused.
+  if (status.halted) {
+    const held = live.filter((r) => r.status === 'paused' && r.pauseReason === KILL_SWITCH_REASON);
+    for (const r of held) explained.add(r.id);
+    out.push({
+      kind: 'halted',
+      key: 'halted',
+      at: status.halted.at,
+      reason: status.halted.reason,
+      paused: held.length,
+    });
+  }
   for (const incident of status.incidents) {
     const isDecision = DECISION_KINDS.includes(incident.kind);
     const isLongFeed =
