@@ -340,19 +340,24 @@ export function ExecutionFilterBar({
         {/* Instrument, From, To, Phase and Status share the row (N486, N488, N493). */}
         {tab === 'orders' && (
           <>
-            <SelectField
-              label="Instrument"
-              name="asset"
-              value={f.instrumentId ?? ''}
-              onChange={(e) => onChange({ filters: { instrumentId: e.target.value || undefined } })}
-            >
-              <option value="">Any instrument</option>
-              {instruments.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.symbol}
-                </option>
-              ))}
-            </SelectField>
+            {/* Narrow enough that Status stays on this row at 1780 px (N493). */}
+            <div className="w-36 max-w-full">
+              <SelectField
+                label="Instrument"
+                name="asset"
+                value={f.instrumentId ?? ''}
+                onChange={(e) =>
+                  onChange({ filters: { instrumentId: e.target.value || undefined } })
+                }
+              >
+                <option value="">Any instrument</option>
+                {instruments.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.symbol}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
             <DateBox
               label="From"
               name="from"
