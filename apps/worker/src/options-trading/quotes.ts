@@ -25,16 +25,52 @@ interface Entry {
   fetchedAt: number;
 }
 
-/** Shared by every runtime pass, keyed by OCC symbol. */
+/** A contract asked for lately, kept with the account whose key asked (N504). */
+const WATCH_MS = 10 * 60_000;
+/** Alpaca's latest-quotes request takes at most this many symbols. */
+const BATCH = 100;
+
+/**
+ * Shared by every runtime pass, keyed by OCC symbol. N504 (ADR 0144): it also
+ * remembers which contracts each account asked for in the last ten minutes,
+ * so one request asks for all of that account's contracts that are due, and
+ * the runs' 15-second marks share it instead of spending a request each.
+ */
 export class OptionQuoteCache {
   private readonly map = new Map<string, Entry>();
+  private readonly watched = new Map<string, Map<string, number>>();
   get(symbol: string): Entry | undefined {
     return this.map.get(symbol);
   }
   set(symbol: string, quote: OptionQuote, at: number) {
     this.map.set(symbol, { quote, fetchedAt: at });
   }
+  /** Notes that `account` asked for these contracts at `t`. */
+  watch(account: string, symbols: readonly string[], t: number) {
+    let m = this.watched.get(account);
+    if (!m) {
+      m = new Map();
+      this.watched.set(account, m);
+    }
+    for (const s of symbols) m.set(s, t);
+  }
+  /** The account's other contracts asked for lately whose quote is `due` at `t`. */
+  companions(account: string, t: number, due: (symbol: string) => boolean): string[] {
+    const m = this.watched.get(account);
+    if (!m) return [];
+    const out: string[] = [];
+    for (const [s, at] of m) {
+      if (t - at > WATCH_MS) m.delete(s);
+      else if (due(s)) out.push(s);
+    }
+    return out;
+  }
 }
+
+/** Whether an error is the app's own options budget refusing a request (ADR 0123). */
+export const isBudgetRefusal = (e: unknown) =>
+  e instanceof Error &&
+  (e.name === 'AlpacaOptionsBudgetError' || e.name === 'OptionsBudgetFullError');
 
 /** An options quote as the runtime's quote: last is the mid (§7.1). */
 export function asQuote(ref: QuoteRequest, q: OptionQuote, now: Date): Quote | undefined {
@@ -64,6 +100,25 @@ export interface OptionQuoteSource extends RoutedQuotes {
   optionQuote(symbol: string): Promise<OptionQuote | undefined>;
   /** Several contracts' quotes asked now in one request (N478: the strikes beside a pick). */
   optionQuotes?(symbols: readonly string[]): Promise<Map<string, OptionQuote>>;
+  /**
+   * N504: what the app's own options budget refused this pass, as `quote:SYMBOL`
+   * or `list:UNDERLYING`. A decision that met one is deferred, never ended.
+   */
+  readonly budget?: BudgetTrace | undefined;
+}
+
+/** N504: the options requests the budget refused during one pass. */
+export class BudgetTrace {
+  readonly refused = new Set<string>();
+  note(what: string) {
+    this.refused.add(what);
+  }
+  quoteRefused(symbol: string) {
+    return this.refused.has(`quote:${symbol}`);
+  }
+  get any() {
+    return this.refused.size > 0;
+  }
 }
 
 /**
@@ -86,20 +141,31 @@ export function withOptionQuotes(
   let account: string | undefined;
   const misses = new Map<string, MissReason>();
   const t = now.getTime();
+  const budget = new BudgetTrace();
 
-  const fetchSymbols = async (symbols: readonly string[]) => {
-    if (!broker?.optionQuotes || !account || symbols.length === 0) return;
-    try {
-      const got = await broker.optionQuotes(account, symbols);
-      for (const [s, q] of got) cache.set(s, q, t);
-    } catch {
-      // Budget full or broker unavailable (O221): the cached quote, if any, ages.
-      for (const s of symbols) misses.set(s, 'throttled');
-    }
-  };
   const due = (symbol: string) => {
     const e = cache.get(symbol);
     return !e || t - e.fetchedAt >= every || t < e.fetchedAt;
+  };
+  const fetchSymbols = async (symbols: readonly string[]) => {
+    if (!broker?.optionQuotes || !account || symbols.length === 0) return;
+    cache.watch(account, symbols, t);
+    // N504: the account's other contracts that are due ride along in the same request.
+    const asked = new Set(symbols);
+    const extra = cache
+      .companions(account, t, due)
+      .filter((s) => !asked.has(s))
+      .slice(0, Math.max(0, BATCH - symbols.length));
+    try {
+      const got = await broker.optionQuotes(account, [...symbols, ...extra]);
+      for (const [s, q] of got) cache.set(s, q, t);
+    } catch (e) {
+      // Budget full or broker unavailable (O221): the cached quote, if any, ages.
+      for (const s of symbols) {
+        misses.set(s, 'throttled');
+        if (isBudgetRefusal(e)) budget.note(`quote:${s}`);
+      }
+    }
   };
   const answer = async (ref: QuoteRequest, fresh: boolean) => {
     if (fresh || due(ref.symbol)) await fetchSymbols([ref.symbol]);
@@ -109,6 +175,7 @@ export function withOptionQuotes(
 
   return {
     id: base.id,
+    budget,
     get step() {
       return base.step;
     },

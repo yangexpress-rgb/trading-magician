@@ -29,6 +29,12 @@ export interface LiveChainSide {
   gamma: number | null;
   openInterest: number | null;
   volume: number | null;
+  /**
+   * N509 (ADR 0144): the quote's spread as a % of its mid, worked out by the
+   * app (no bid or ask is kept); null when the quote had no usable sides.
+   * Absent on views stored before N509.
+   */
+  spreadPct?: number | null | undefined;
 }
 
 export interface LiveChainStrike {
@@ -79,6 +85,13 @@ const gexOf = (row: DeriveRow | undefined, S: number) =>
     ? (row.gamma * row.openInterest * 100 * S * S) / 100
     : null;
 
+/** N509: a quote's spread as a % of its mid; a zero bid is a 200% spread. */
+export function spreadPctOf(bid: number | null, ask: number | null): number | null {
+  if (bid == null || ask == null || !(ask > 0) || bid < 0 || bid > ask) return null;
+  const mid = (bid + ask) / 2;
+  return Math.round(((ask - bid) / mid) * 10_000) / 100;
+}
+
 const side = (row: DeriveRow | undefined): LiveChainSide | null =>
   row
     ? {
@@ -87,6 +100,7 @@ const side = (row: DeriveRow | undefined): LiveChainSide | null =>
         gamma: row.gamma,
         openInterest: row.openInterest,
         volume: row.volume,
+        spreadPct: spreadPctOf(row.bid, row.ask),
       }
     : null;
 
@@ -203,4 +217,55 @@ export function expectedMoveCone(
   if (points.length === 0) return [];
   const first = points[0] as ConePoint;
   return [{ date: view.asOfDate, days: 0, upper: S, lower: S, iv: first.iv }, ...points];
+}
+
+/**
+ * N509 (ADR 0144): the Start check for an options process. On the expiry its
+ * rule targets (nearest `targetDte`, at least `minDte` out), the strikes
+ * nearest the rule's pick (by delta when the rule picks by delta, else the
+ * underlying's price) are read; when every one with a quote is wider than the
+ * spread limit, Start warns. A warning only: it never blocks Start.
+ */
+export const START_CHECK_STRIKES = 5;
+
+export function chainLiquidityWarning(input: {
+  view: Pick<LiveChainView, 'asOfDate' | 'underlyingPrice' | 'expiries' | 'symbol'>;
+  right: 'call' | 'put';
+  targetDte: number;
+  minDte: number;
+  /** The rule's delta target (0.3 for 30 delta), when it picks by delta. */
+  delta?: number | undefined;
+  maxSpreadPct: number;
+}): string | undefined {
+  const { view } = input;
+  const minDte = Math.max(1, input.minDte);
+  const expiry = view.expiries
+    .map((e) => ({ e, dte: daysBetween(view.asOfDate, e.expiry) }))
+    .filter((x) => x.dte >= minDte)
+    .sort(
+      (a, b) =>
+        Math.abs(a.dte - input.targetDte) - Math.abs(b.dte - input.targetDte) || a.dte - b.dte,
+    )[0]?.e;
+  if (!expiry) return undefined;
+  const sides = expiry.strikes.flatMap((s) => {
+    const x = input.right === 'call' ? s.call : s.put;
+    return x ? [{ strike: s.strike, side: x }] : [];
+  });
+  const distance = (s: { strike: number; side: LiveChainSide }) =>
+    input.delta !== undefined && s.side.delta != null
+      ? Math.abs(Math.abs(s.side.delta) - input.delta)
+      : Math.abs(s.strike - view.underlyingPrice) / view.underlyingPrice;
+  const near = [...sides].sort((a, b) => distance(a) - distance(b)).slice(0, START_CHECK_STRIKES);
+  const spreads = near.flatMap((s) =>
+    s.side.spreadPct !== null && s.side.spreadPct !== undefined ? [s.side.spreadPct] : [],
+  );
+  if (spreads.length === 0 || spreads.some((p) => p <= input.maxSpreadPct)) return undefined;
+  const lo = Math.min(...spreads);
+  const hi = Math.max(...spreads);
+  const range = lo === hi ? `${lo.toFixed(0)}%` : `${lo.toFixed(0)}% to ${hi.toFixed(0)}%`;
+  return (
+    `${view.symbol}'s options are currently wider than the spread limit: the ${input.right}s ` +
+    `near the pick on ${expiry.expiry} are ${range} of their mid (limit ${input.maxSpreadPct}%). ` +
+    'Expect frequent sit-outs. This is a warning only; you can still start.'
+  );
 }

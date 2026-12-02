@@ -1451,7 +1451,11 @@ export async function resumeRuntimeByUser(
 export interface OrderOptionView {
   words: string;
   contract: string;
-  quote?: { bid: string; ask: string; at: string } | undefined;
+  quote?: { bid: string; ask: string; at: string; ageSec?: number | undefined } | undefined;
+  /** N478, N507, N505: a nearby strike or a later expiry stood in; a credit set's net rule. */
+  swap?: OptionOrderDetail['swap'];
+  expiryStep?: OptionOrderDetail['expiryStep'];
+  net?: OptionOrderDetail['net'];
   decided?: { words: string; at: string } | undefined;
   lifecycle?: string | undefined;
   /** Phase O2: the combo in words, its max loss and buying power, and how it closed. */
@@ -1471,6 +1475,9 @@ function optionView(detail: unknown): OrderOptionView | null {
     words: d.words,
     contract: d.contract,
     ...(d.quote ? { quote: d.quote } : {}),
+    ...(d.swap ? { swap: d.swap } : {}),
+    ...(d.expiryStep ? { expiryStep: d.expiryStep } : {}),
+    ...(d.net ? { net: d.net } : {}),
     ...(d.decided ? { decided: { words: d.decided.words, at: d.decided.at } } : {}),
     ...(d.lifecycle ? { lifecycle: d.lifecycle } : {}),
     ...(d.combo ? { combo: d.combo } : {}),

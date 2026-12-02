@@ -19,8 +19,10 @@ import {
   appDelta,
   BrokerRejectedError,
   chooseExpiry,
+  bandAllWide,
   chooseLiquidStrike,
   nearbyStrikes,
+  steppedExpiries,
   quoteRecord,
   quoteMid,
   usableContracts,
@@ -61,7 +63,11 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
-import type { OptionQuoteSource } from './quotes';
+import { isBudgetRefusal, type OptionQuoteSource } from './quotes';
+
+/** N504: why a budget-deferred decision has no order yet, in words. */
+export const BUDGET_DEFERRED =
+  "The app's options request budget had no room this minute, so the decision goes again on the next pass";
 
 /** Roll attempts start here (Phase O3; rolls.ts), far above any Entry batch. */
 export const ROLL_ATTEMPT = 1000;
@@ -134,6 +140,9 @@ export function optionsState(work: RuntimeWork) {
 // §6.3 The contract list
 // ---------------------------------------------------------------------------
 
+/** N504: the narrowest strike band a contract list is read with, in % of the price. */
+const LIST_MIN_BAND_PCT = 50;
+
 /** The expiry window and strike band an Entry leg needs read (§6.3). */
 export function listWindow(
   spec: NonNullable<PlannedOrder['option']>,
@@ -143,10 +152,13 @@ export function listWindow(
   const target = spec.expiryRule.targetDte;
   const days = Math.min(730, Math.max(target * 2, target + 30));
   // A delta rule may land well out of the money: read a wider band (Phase O2).
+  // N504: every rule reads at least the delta rule's band, so a set's legs and a
+  // process's blocks on one underlying share one fetch instead of widening it leg by leg.
   const rule = spec.strikeRule;
-  const pct = new Decimal(
-    rule.type === 'moneynessPct' ? Math.abs(rule.pct) : rule.type === 'delta' ? 25 : 0,
-  ).plus(25);
+  const pct = Decimal.max(
+    new Decimal(rule.type === 'moneynessPct' ? Math.abs(rule.pct) : 0).plus(25),
+    LIST_MIN_BAND_PCT,
+  );
   return {
     expiryTo: addDays(today, days),
     strikeFrom: Decimal.max(price.times(new Decimal(100).minus(pct)).div(100), 0)
@@ -167,7 +179,9 @@ const covers = (l: CachedContractList, w: ReturnType<typeof listWindow>) =>
  * when no list of today could be had.
  */
 export async function contractListFor(
-  ctx: Pick<OptionPassContext, 'tx' | 'broker' | 'now' | 'logger' | 'work'>,
+  ctx: Pick<OptionPassContext, 'tx' | 'broker' | 'now' | 'logger' | 'work'> & {
+    quotes?: Pick<OptionQuoteSource, 'budget'> | undefined;
+  },
   underlying: { id: string; symbol: string },
   window: ReturnType<typeof listWindow>,
 ): Promise<CachedContractList | undefined> {
@@ -203,6 +217,9 @@ export async function contractListFor(
       if (!(e instanceof Error) || e.name !== 'AlpacaOptionsBudgetError') throw e;
     }
     ctx.logger.warn({ underlying: underlying.symbol, err: e }, 'options contract list not read');
+    // N504: a list the app's own budget refused defers the decision; it doesn't end it.
+    if (isBudgetRefusal(e) && !(cached && cached.fetchedOn === today && covers(cached, window)))
+      ctx.quotes?.budget?.note(`list:${underlying.symbol}`);
     // A list from today, even if narrower, is still today's; an older one is not used (§6.1.5).
     return cached && cached.fetchedOn === today ? cached : undefined;
   }
@@ -340,6 +357,7 @@ export async function placeOptionLeg(
       listVersion: pick.listVersion,
       ...(pick.greeks ? { greeks: pick.greeks } : {}),
       ...(pick.swap ? { swap: pick.swap } : {}),
+      ...(pick.expiryStep ? { expiryStep: pick.expiryStep } : {}),
       ...(decided && decided.contract !== symbol ? { decided } : {}),
       // Phase O3: an Entry leg a roll placed again.
       ...(leg.attempt > ROLL_ATTEMPT ? { roll: leg.attempt - ROLL_ATTEMPT } : {}),
@@ -384,13 +402,18 @@ export async function placeOptionLeg(
   // N479: the quote is stored whether the order goes or is refused on it.
   if (quote) detail.quote = quoteRecord(quote, now);
   if (problem || !quote || !limit || limit.lte(0)) {
-    const r = problem
-      ? refusal(
-          problem.code,
-          problem.detail.ageSec ?? problem.detail.spreadPct ?? problem.message,
-          problem.detail.limitSec ?? problem.detail.limitPct,
-        )
-      : refusal('option_quote_missing', 'no two-sided quote');
+    // N504: a quote the app's own budget refused is a deferral, not a missing quote.
+    const deferred =
+      problem?.code !== 'option_spread_wide' && ctx.quotes.budget?.quoteRefused(symbol);
+    const r = deferred
+      ? refusal('option_deferred', BUDGET_DEFERRED)
+      : problem
+        ? refusal(
+            problem.code,
+            problem.detail.ageSec ?? problem.detail.spreadPct ?? problem.message,
+            problem.detail.limitSec ?? problem.detail.limitPct,
+          )
+        : refusal('option_quote_missing', 'no two-sided quote');
     return refuse(ctx, input, key, contractId, limit ?? ZERO, r, detail);
   }
 
@@ -510,6 +533,62 @@ export async function placeOptionLeg(
   return sent;
 }
 
+/**
+ * N504 to N508 (ADR 0144): a decision outcome with no order of its own (a
+ * budget deferral, a no-pick, a sit-out day) is written as a refused row on
+ * the underlying, in the same list as order refusals, so no decision ends
+ * without a record. Its words say what happened.
+ */
+export async function recordDecisionOutcome(
+  ctx: OptionPassContext,
+  input: {
+    cycle: ActiveCycle;
+    order: PlannedOrder;
+    attempt: number;
+    code: RiskCheckResult['code'] & string;
+    message: string;
+    underlyingSymbol: string;
+  },
+): Promise<void> {
+  const { order, cycle: c, attempt } = input;
+  const key = idempotencyKey({
+    runtimeId: ctx.work.id,
+    cycleId: c.id,
+    phase: 'entry',
+    legId: order.id,
+    attempt,
+  });
+  await refuse(
+    ctx,
+    {
+      cycle: c,
+      plan: undefined as never,
+      leg: {
+        key: `entry:${order.id}:${attempt}`,
+        legId: order.id,
+        phase: 'entry',
+        attempt,
+        dueAt: ctx.now.getTime(),
+        reference: { kind: 'trigger', phase: 'entry' },
+      },
+      order: { ...order, quantity: { type: 'units', value: '1', rounding: 'down' } },
+      definition: ctx.work.definition,
+      underlying: undefined,
+      equity: ZERO,
+      gross: ZERO,
+      dailyLossHit: false,
+      drawdownHit: false,
+      activeOrders: 0,
+      triggerEventId: undefined,
+    },
+    key,
+    order.instrumentId,
+    ZERO,
+    refusal(input.code, input.message),
+    { underlying: input.underlyingSymbol, contract: '', words: input.message },
+  );
+}
+
 async function resolveFor(ctx: OptionPassContext, input: OptionLegInput, underlyingSymbol: string) {
   const spec = input.order.option;
   const price = input.underlying?.last;
@@ -538,6 +617,18 @@ export async function resolveSpec(
   strikeFloor?: Decimal,
   /** Contracts other legs of the same order already use (N478): never a stand-in. */
   exclude?: ReadonlySet<string>,
+  /**
+   * N507: the decision's earlier read was already wide across the whole band, so a
+   * band-wide target expiry may step to a later one (never with `expiry` forced).
+   */
+  opts?: {
+    stepExpiry?: boolean | undefined;
+    /**
+     * N505: a sold set's protective wing keeps the rule's strike: its own spread
+     * no longer judges it (the set's net does), so no nearby strike stands in.
+     */
+    keepPick?: boolean | undefined;
+  },
 ) {
   const today = nyDate(ctx.now);
   const list = await contractListFor(ctx, underlying, listWindow(spec, price, today));
@@ -565,18 +656,71 @@ export async function resolveSpec(
         }
       : r;
   // N478: a pick whose quote fails the gate gives way to a nearby strike that passes.
-  const liquid = regularSessionOpenAt(ctx.now.getTime())
-    ? await liquidStandIn(ctx, underlying.symbol, r.contract, contracts, {
+  const open = regularSessionOpenAt(ctx.now.getTime());
+  const band =
+    open && !opts?.keepPick
+      ? await liquidStandIn(ctx, underlying.symbol, r.contract, contracts, {
+          decisionDate: today,
+          strikeFloor,
+          exclude,
+        })
+      : undefined;
+  let liquid = band?.chosen;
+  let bandWide = band?.bandWide ?? false;
+  let expiryStep: { fromExpiry: string; toExpiry: string; why: string } | undefined;
+  // N507: a target expiry wide across its band on the second read steps to a later one.
+  if (open && bandWide && opts?.stepExpiry && expiry === undefined) {
+    const from = r.contract.expiry;
+    for (const step of steppedExpiries(spec, contracts, today, from)) {
+      const r2 = resolveContract({
+        spec,
+        underlying: underlying.symbol,
+        underlyingPrice: price,
+        decisionDate: today,
+        list: contracts,
+        expiry: step.expiry,
+        deltaOf: greeks ? (c) => greeks.get(c.symbol)?.delta : undefined,
+        strikeFloor,
+      });
+      if (!r2.ok) continue;
+      const band2 = await liquidStandIn(ctx, underlying.symbol, r2.contract, contracts, {
         decisionDate: today,
         strikeFloor,
         exclude,
-      })
-    : undefined;
+      });
+      if (band2.bandWide || (!band2.passed && !band2.chosen)) continue;
+      const words = (e: string) =>
+        new Date(`${e}T12:00:00Z`).toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          timeZone: 'UTC',
+        });
+      expiryStep = {
+        fromExpiry: from,
+        toExpiry: step.expiry,
+        why:
+          `Every strike near the target on ${words(from)} was too wide on two reads 30 minutes apart, ` +
+          `so the ${step.monthly ? 'monthly ' : ''}expiry ${words(step.expiry)} (${step.dte} days) was used`,
+      };
+      ctx.logger.info(
+        { underlying: underlying.symbol, from, to: step.expiry },
+        'options expiry stepped for a tradeable one',
+      );
+      r.contract = r2.contract;
+      r.dte = r2.dte;
+      liquid = band2.chosen;
+      bandWide = false;
+      break;
+    }
+  }
   if (liquid) r.contract = liquid.contract;
   const g = greeks?.get(r.contract.symbol);
   return {
     ...r,
     ...(liquid ? { swap: liquid.swap } : {}),
+    ...(bandWide ? { bandWide: true as const } : {}),
+    ...(expiryStep ? { expiryStep } : {}),
     listVersion: list.version,
     words: contractInWords({
       underlying: underlying.symbol,
@@ -618,7 +762,7 @@ async function liquidStandIn(
     strikeFloor?: Decimal | undefined;
     exclude?: ReadonlySet<string> | undefined;
   },
-) {
+): Promise<{ chosen?: ReturnType<typeof chooseLiquidStrike>; bandWide: boolean; passed: boolean }> {
   const maxSpreadPct = optionsSettings().maxSpreadPct;
   const own = await ctx.quotes.optionQuote(picked.symbol);
   const problem = optionQuoteProblem({
@@ -628,13 +772,18 @@ async function liquidStandIn(
     maxSpreadPct,
     contract: picked.symbol,
   });
-  if (!problem) return undefined;
+  if (!problem) return { bandWide: false, passed: true };
   const candidates = nearbyStrikes(list, picked, opts);
-  if (candidates.length === 0) return undefined;
-  const quotes = await quotesNow(
-    ctx,
-    candidates.map((c) => c.symbol),
-  );
+  const quotes =
+    candidates.length === 0
+      ? new Map<string, OptionQuote>()
+      : await quotesNow(
+          ctx,
+          candidates.map((c) => c.symbol),
+        );
+  // N508: the pick and every strike beside it two-sided but wide is a structural read.
+  const bandWide = bandAllWide({ picked, candidates, quotes, own, now: ctx.now, maxSpreadPct });
+  if (candidates.length === 0) return { bandWide, passed: false };
   const failure =
     problem.code === 'option_spread_wide'
       ? `its spread was ${problem.detail.spreadPct}% of the mid, the limit is ${problem.detail.limitPct}%`
@@ -655,7 +804,7 @@ async function liquidStandIn(
       { underlying, target: picked.symbol, chosen: chosen.contract.symbol, why: chosen.swap.why },
       'options strike swapped for a liquid one nearby',
     );
-  return chosen;
+  return { chosen, bandWide: chosen ? false : bandWide, passed: false };
 }
 
 /**
@@ -700,6 +849,8 @@ async function deltasFor(
     );
   } catch (e) {
     if (!unavailable(e)) throw e;
+    // N504: with neither delta source, a budget refusal defers the decision.
+    if (isBudgetRefusal(e) && out.size === 0) ctx.quotes.budget?.note(`greeks:${spec.right}`);
     return out;
   }
   for (const c of missing) {

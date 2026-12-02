@@ -82,6 +82,10 @@ export const RISK_CHECK_LABELS: Record<RiskCheckCode, string> = {
   option_quote_missing: 'Options quote',
   option_quote_stale: 'Options quote age',
   option_spread_wide: 'Options spread',
+  option_deferred: 'Options request budget',
+  option_no_pick: 'Options contract pick',
+  option_net_floor: 'Options net price',
+  option_sit_out: 'Options too wide today',
 };
 
 type TimelineItem = OrderDetailDto['timeline'][number];
@@ -214,6 +218,7 @@ export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; t
   option_assigned: { label: 'Put assigned', tone: 'info' },
   option_called_away: { label: 'Called away', tone: 'info' },
   process_moved: { label: 'Process moved', tone: 'info' },
+  option_sit_outs: { label: 'Days sat out', tone: 'warn' },
   account_alert: { label: 'Account', tone: 'warn' },
 };
 

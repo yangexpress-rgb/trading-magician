@@ -72,6 +72,16 @@ export interface OptionOrderDetail {
    */
   swap?:
     { targetStrike: string; chosenStrike: string; targetContract: string; why: string } | undefined;
+  /**
+   * N507: the rule's target expiry was wide across its whole strike band on two
+   * reads, so the pick stepped to a later expiry inside target + 21 days.
+   */
+  expiryStep?: { fromExpiry: string; toExpiry: string; why: string } | undefined;
+  /**
+   * N505: a credit set's net rule at pricing time: its net at the legs' mids,
+   * its floor (max $0.10, 20% of the width) and its width, all per share.
+   */
+  net?: { mid: string; floor: string; width: string } | undefined;
   /** Why the app placed it, for a lifecycle close (e.g. closed before expiry). */
   lifecycle?: string | undefined;
   /**
@@ -89,6 +99,10 @@ export interface OptionOrderDetail {
         maxLoss?: string | undefined;
         buyingPower?: string | undefined;
         path?: 'combo' | 'legs_short_first' | undefined;
+        /** N510: each leg's quote at pricing time, in the order of `legs`. */
+        quotes?:
+          | { words: string; bid: string; ask: string; at: string; ageSec?: number | undefined }[]
+          | undefined;
       }
     | undefined;
   /**

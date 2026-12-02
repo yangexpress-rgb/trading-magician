@@ -633,7 +633,7 @@ export function sizeProcess(input: {
         n = Math.min(w.wanting, fits);
         if (n < w.wanting)
           why.push(
-            `${name}: ${n === 0 ? 'no set was sold' : `sold ${n} set${n === 1 ? '' : 's'} of ${w.wanting}`}: cash available of ${money(cash)} covers ${n} at the set's reserve of ${money(each)} each`,
+            `${name}: ${n === 0 ? 'no set sized' : `sized ${n} set${n === 1 ? '' : 's'} of ${w.wanting}`}: cash available of ${money(cash)} covers ${n} at the set's reserve of ${money(each)} each`,
           );
         cash = cash.minus(each.times(n));
       }
@@ -662,7 +662,7 @@ export function sizeProcess(input: {
           `${name}: ${unitsWord(w.wanting - room)} wait${w.wanting - room === 1 ? 's' : ''}: the ${lotsHeld * m} shares held use up ${room === 0 ? 'every' : 'their'} unit's put`,
         );
       if (room > 0 && w.price === undefined)
-        why.push(`${name}: no put was sold: no put contract could be picked this time`);
+        why.push(`${name}: no put sized: no put contract could be picked this time`);
       else if (room > 0 && w.price !== undefined) {
         const each = new Decimal(w.price).times(m);
         const fits = each.gt(0) ? cash.div(each).floor().toNumber() : 0;
@@ -670,8 +670,8 @@ export function sizeProcess(input: {
         if (n < room)
           why.push(
             n === 0
-              ? `${name}: no put was sold: cash available of ${money(cash)} doesn't cover a put at strike ${new Decimal(w.price).toString()} (${money(each)} each)`
-              : `${name}: sold ${n} put${n === 1 ? '' : 's'} of the ${room} units free: cash available of ${money(cash)} covers ${n} at strike ${new Decimal(w.price).toString()} (${money(each)} each)`,
+              ? `${name}: no put sized: cash available of ${money(cash)} doesn't cover a put at strike ${new Decimal(w.price).toString()} (${money(each)} each)`
+              : `${name}: sized ${n} put${n === 1 ? '' : 's'} of the ${room} units free: cash available of ${money(cash)} covers ${n} at strike ${new Decimal(w.price).toString()} (${money(each)} each)`,
           );
         cash = cash.minus(each.times(n));
       }
@@ -679,7 +679,7 @@ export function sizeProcess(input: {
     } else {
       if (w.price === undefined)
         why.push(
-          `${name}: nothing was bought: no ${w.action.right} contract could be picked this time`,
+          `${name}: nothing sized to buy: no ${w.action.right} contract could be picked this time`,
         );
       else {
         const each = new Decimal(w.price).times(m);
@@ -687,7 +687,7 @@ export function sizeProcess(input: {
         n = Math.min(w.wanting, fits);
         if (n < w.wanting)
           why.push(
-            `${name}: ${n === 0 ? 'nothing was bought' : `bought ${n} of ${w.wanting}`}: cash available of ${money(cash)} covers ${n} at ${money(each)} each`,
+            `${name}: ${n === 0 ? 'nothing sized to buy' : `sized ${n} of ${w.wanting} to buy`}: cash available of ${money(cash)} covers ${n} at ${money(each)} each`,
           );
         cash = cash.minus(each.times(n));
       }

@@ -344,6 +344,31 @@ export function quoteRetryAt(t: number): number | undefined {
   return next <= open + QUOTE_RETRY_UNTIL_MIN * 60_000 && next < close ? next : undefined;
 }
 
+/**
+ * N504 (ADR 0144): a decision deferred because the app's own options request
+ * budget had no room goes again this soon, while the session lasts.
+ */
+export const BUDGET_RETRY_SEC = 60;
+/** ...at most this many times a day; after that the day is decided, its record kept. */
+export const BUDGET_RETRY_MAX = 20;
+
+/** N504: when a budget-deferred decision at `t` goes again, or undefined when the session is ending. */
+export function budgetRetryAt(t: number): number | undefined {
+  const session = regularSession(nyDate(new Date(t)));
+  if (!session) return undefined;
+  const next = t + BUDGET_RETRY_SEC * 1000;
+  return next < Date.parse(session.close) ? next : undefined;
+}
+
+/**
+ * N508 (ADR 0144): two band-wide reads at least this far apart make a day a
+ * structural sit-out. Retries land on 30-minute bars; a pass can run a few
+ * seconds either side of one.
+ */
+export const STRUCTURAL_READ_GAP_MIN = 25;
+/** N508: a process's structural sit-out days are told to the person once they reach this. */
+export const SIT_OUT_NOTIFY_AT = 3;
+
 // ---------------------------------------------------------------------------
 // N405 Rolls: out of the money only (C2, O270)
 // ---------------------------------------------------------------------------

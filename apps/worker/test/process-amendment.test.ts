@@ -1030,7 +1030,12 @@ describe('quote refusals retry the same morning (N480, Dec 1 10:00 replay)', () 
         wheel?: { decidedOn?: string; retry?: { day: string; at: string } };
       };
       expect(wheel.wheel?.decidedOn).toBeUndefined();
-      expect(wheel.wheel?.retry).toEqual({ day: '2027-02-02', at: '2027-02-02T16:00:00.000Z' });
+      // N508: every strike nearby was wide too, so the read is kept as the day's first wide one.
+      expect(wheel.wheel?.retry).toEqual({
+        day: '2027-02-02',
+        at: '2027-02-02T16:00:00.000Z',
+        wide: '2027-02-02T15:31:00.000Z',
+      });
       // Before 11:00 nothing is tried again.
       clock = Date.parse('2027-02-02T15:45:00Z');
       await pass();
@@ -1047,6 +1052,212 @@ describe('quote refusals retry the same morning (N480, Dec 1 10:00 replay)', () 
       expect(decided.wheel?.decidedOn).toBe('2027-02-02');
       expect(decided.wheel?.retry).toBeUndefined();
       // One refused decision is not a pause.
+      expect(await runStatus(run.id)).toBe('running');
+      await stopAndClose(s.id, run.id);
+    },
+  );
+});
+
+/**
+ * The liquidity-aware entry path (design note v0.2, ADR 0144): §4 checks 1, 4,
+ * 5 and 7 through worker passes against the fake broker. Each test has days of
+ * its own, so no other test's quotes or contracts meet it.
+ */
+describe('liquidity-aware entry (note v0.2, N504 to N510)', () => {
+  const kinds = async (kind: string) =>
+    (
+      await as((tx) =>
+        tx
+          .select({ title: schema.notifications.title, body: schema.notifications.body })
+          .from(schema.notifications)
+          .where(and(eq(schema.notifications.userId, userId), eq(schema.notifications.kind, kind))),
+      )
+    ).length;
+  const codeOf = (r: { risk: unknown }) => (r.risk as { code?: string } | null)?.code;
+  interface Decision {
+    decidedOn?: string;
+    retry?: { day: string; at: string; wide?: string; deferrals?: number };
+    sitOuts?: string[];
+    last?: { calls: number; puts: number; why: string[]; outcome?: string[] };
+  }
+  const wheelOf = async (id: string) =>
+    ((await runOf(id)).state as { wheel?: Decision }).wheel ?? {};
+  /** Every put of the expiry quoted two-sided but too wide, or stale. */
+  const putsAt = (
+    expiry: string,
+    atm: number,
+    quote: { bid: string; ask: string; at?: string },
+  ) => {
+    for (let k = -12; k <= 12; k++) fake.setOptionQuote(occ(expiry, 'P', atm + k), quote);
+  };
+  const WIDE = { bid: '0.74', ask: '1.20' };
+
+  it(
+    'check 1 (P0): a decision the options budget refuses is a recorded deferral that fires a minute later',
+    LIFECYCLE,
+    async () => {
+      // The Dec 2 10:00 cluster: other runs' requests fill the options minute first.
+      clock = Date.parse('2027-03-02T15:00:05Z');
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const expiry = addDays(nyDate(now()), 7);
+      listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+      const def = wheelOn(price, {
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 7, minDte: 1 },
+      });
+      const s = await start('Budget ZTSTA', def, capitalFor(price));
+      const run = await runOf(s.id);
+      const rejectedBefore = await kinds('order_rejected');
+      while (fakeUrls.budget.takeOptions(fake.credentials.keyId));
+      await pass();
+      const deferred = await entries(s.id);
+      // Recorded in the same list as refusals, never only in the decision lines.
+      expect(deferred.map((r) => [r.state, codeOf(r)])).toEqual([['rejected', 'option_deferred']]);
+      let w = await wheelOf(s.id);
+      expect(w.decidedOn).toBeUndefined();
+      expect(w.retry).toMatchObject({ day: '2027-03-02', deferrals: 1 });
+      expect(Date.parse(w.retry!.at)).toBe(clock + 60_000);
+      expect(w.last?.why.some((x) => x.startsWith('Trying again at 10:01 ET'))).toBe(true);
+      expect(w.last?.outcome?.[0]).toMatch(/^Deferred: The app's options request budget/);
+      expect(w.last?.puts).toBe(0);
+      // A deferral is listed, never announced, and never counts toward the pause.
+      expect(await kinds('order_rejected')).toBe(rejectedBefore);
+      // The minute has room again: the decision completes inside its window.
+      clock += 61_000;
+      await sellAndFill();
+      const after = await entries(s.id);
+      expect(after.map((r) => r.state)).toEqual(['rejected', 'filled']);
+      w = await wheelOf(s.id);
+      expect(w.decidedOn).toBe('2027-03-02');
+      expect(w.retry).toBeUndefined();
+      expect(w.last?.puts).toBe(1);
+      expect(w.last?.outcome?.[0]).toMatch(/^Sell 1 ZTSTA .* put.*: sent at \$\d+\.\d{2}$/);
+      expect(await runStatus(run.id)).toBe('running');
+      await stopAndClose(s.id, run.id);
+    },
+  );
+
+  it(
+    'check 4 (P2): a target expiry wide across its band on two reads steps once to the monthly, and records the step',
+    LIFECYCLE,
+    async () => {
+      // Monday 2027-03-01, 10:31 ET; the March monthly is Fri 2027-03-19 (18 days).
+      clock = Date.parse('2027-03-01T15:31:00Z');
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const target = addDays(nyDate(now()), 7);
+      listAndQuote(target, atm, fair(atm));
+      putsAt(target, atm, WIDE);
+      listAndQuote('2027-03-10', atm, fair(atm));
+      putsAt('2027-03-10', atm, WIDE);
+      listAndQuote('2027-03-19', atm, fair(atm), { fillAtMid: true });
+      const def = wheelOn(price, {
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 7, minDte: 1 },
+      });
+      const s = await start('Step ZTSTA', def, capitalFor(price));
+      const run = await runOf(s.id);
+      // The first wide read never steps: it could be transient.
+      await pass();
+      let rows = await entries(s.id);
+      expect(rows.map((r) => [r.state, codeOf(r)])).toEqual([['rejected', 'option_spread_wide']]);
+      expect(contractOf(rows[0]!)).toContain(target.slice(2).replace(/-/g, ''));
+      expect((await wheelOf(s.id)).retry).toMatchObject({ wide: '2027-03-01T15:31:00.000Z' });
+      // 11:00: still wide across the band: the monthly inside target + 21 stands in.
+      clock = Date.parse('2027-03-01T16:00:05Z');
+      await sellAndFill();
+      rows = await entries(s.id);
+      expect(rows.map((r) => r.state)).toEqual(['rejected', 'filled']);
+      expect(contractOf(rows[1]!)).toContain('270319P');
+      expect((rows[1]!.optionDetail as { expiryStep?: unknown }).expiryStep).toMatchObject({
+        fromExpiry: target,
+        toExpiry: '2027-03-19',
+      });
+      const w = await wheelOf(s.id);
+      expect(w.decidedOn).toBe('2027-03-01');
+      expect(w.sitOuts).toBeUndefined();
+      expect(
+        w.last?.why.some((x) => /monthly expiry Fri, Mar 19 \(18 days\) was used/.test(x)),
+      ).toBe(true);
+      await stopAndClose(s.id, run.id);
+    },
+  );
+
+  it(
+    'check 5 (P3) and check 7 (P5): missing at 10:00, wide across the band at 10:30 and 11:00 is a sit-out; three notify',
+    LIFECYCLE,
+    async () => {
+      // Tuesday 2027-04-13, 10:01 ET: the quotes are there but stale (a transient read).
+      clock = Date.parse('2027-04-13T15:01:00Z');
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const def = wheelOn(price, {
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 7, minDte: 5 },
+      });
+      const day = (d: string) => {
+        const expiry = addDays(d, 7);
+        listAndQuote(expiry, atm, fair(atm));
+        return expiry;
+      };
+      let expiry = day('2027-04-13');
+      putsAt(expiry, atm, { ...WIDE, at: new Date(clock - 10 * 60_000).toISOString() });
+      const s = await start('Sit out ZTSTA', def, capitalFor(price));
+      const run = await runOf(s.id);
+      await pass();
+      let w = await wheelOf(s.id);
+      expect((await entries(s.id)).map(codeOf)).toEqual(['option_quote_stale']);
+      expect(w.retry).toEqual({ day: '2027-04-13', at: '2027-04-13T15:30:00.000Z' });
+      // 10:30: two-sided now, but wide at every strike of the band.
+      clock = Date.parse('2027-04-13T15:30:05Z');
+      putsAt(expiry, atm, WIDE);
+      await pass();
+      w = await wheelOf(s.id);
+      expect(w.retry).toMatchObject({
+        at: '2027-04-13T16:00:00.000Z',
+        wide: '2027-04-13T15:30:05.000Z',
+      });
+      // 11:00: still wide, and no later expiry inside the cap: the day is sat out.
+      clock = Date.parse('2027-04-13T16:00:05Z');
+      await pass();
+      w = await wheelOf(s.id);
+      expect((await entries(s.id)).map(codeOf)).toEqual([
+        'option_quote_stale',
+        'option_spread_wide',
+        'option_spread_wide',
+        'option_sit_out',
+      ]);
+      expect(w.decidedOn).toBe('2027-04-13');
+      expect(w.retry).toBeUndefined();
+      expect(w.sitOuts).toEqual(['2027-04-13']);
+      // Check 7: the Sales line is the outcomes, not the plan: nothing was sold, nothing retries.
+      expect(w.last?.puts).toBe(0);
+      expect(w.last?.calls).toBe(0);
+      expect(w.last?.why.some((x) => x.startsWith('Trying again'))).toBe(false);
+      expect(w.last?.outcome?.at(-1)).toMatch(/^Sat out today: every strike near the ZTSTA/);
+      expect(w.last?.outcome?.[0]).toMatch(/refused: .*47\.42/);
+      // No 11:30 or 12:00 retry.
+      clock = Date.parse('2027-04-13T16:30:05Z');
+      await pass();
+      clock = Date.parse('2027-04-13T17:00:05Z');
+      await pass();
+      expect(await entries(s.id)).toHaveLength(4);
+      // The sit-out day never counts toward the pause.
+      expect(await runStatus(run.id)).toBe('running');
+      expect(await kinds('option_sit_outs')).toBe(0);
+      // Two more sit-out days: the third notifies, once.
+      for (const d of ['2027-04-14', '2027-04-15']) {
+        clock = Date.parse(`${d}T15:01:00Z`);
+        expiry = day(d);
+        putsAt(expiry, atm, WIDE);
+        await pass();
+        clock = Date.parse(`${d}T15:30:05Z`);
+        await pass();
+      }
+      w = await wheelOf(s.id);
+      expect(w.sitOuts).toEqual(['2027-04-13', '2027-04-14', '2027-04-15']);
+      expect(await kinds('option_sit_outs')).toBe(1);
       expect(await runStatus(run.id)).toBe('running');
       await stopAndClose(s.id, run.id);
     },

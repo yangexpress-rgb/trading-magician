@@ -29,6 +29,11 @@ export const RISK_CHECK_CODES = [
   'option_quote_missing',
   'option_quote_stale',
   'option_spread_wide',
+  // Liquidity-aware options decisions (N504 to N510, ADR 0144): outcomes, not order checks.
+  'option_deferred',
+  'option_no_pick',
+  'option_net_floor',
+  'option_sit_out',
 ] as const;
 export type RiskCheckCode = (typeof RISK_CHECK_CODES)[number];
 
@@ -411,6 +416,10 @@ export const RISK_CHECK_TEXT: Record<RiskCheckCode, string> = {
   option_quote_missing: 'Options quote',
   option_quote_stale: 'Options quote age',
   option_spread_wide: 'Options spread',
+  option_deferred: 'Options request budget',
+  option_no_pick: 'Options contract pick',
+  option_net_floor: 'Options net price',
+  option_sit_out: 'Options too wide today',
 };
 
 const DOLLAR_CHECKS: readonly RiskCheckCode[] = [

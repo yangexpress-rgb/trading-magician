@@ -2,7 +2,7 @@ import {
   idempotencyKey,
   insertCycle,
   processAssetTrades,
-  quoteRefusalsSince,
+  decisionRowsSince,
   recordOrderIntent,
   insertTransition,
   nextTransitionSeq,
@@ -66,6 +66,13 @@ import {
   wheelDecisionDue,
   nyClock,
   quoteRetryAt,
+  budgetRetryAt,
+  BUDGET_RETRY_MAX,
+  optionQuoteProblem,
+  optionsSettings,
+  QUOTE_QUALITY_CODES,
+  SIT_OUT_NOTIFY_AT,
+  STRUCTURAL_READ_GAP_MIN,
   wheelFactsLine,
   wheelRollDue,
   wheelStrikeFloor,
@@ -84,9 +91,11 @@ import type { Logger } from 'pino';
 import type { EquityLimits } from './equity-limits';
 import { closeProcessSet, placeComboLeg } from './options-trading/combos';
 import {
+  BUDGET_DEFERRED,
   optionsState,
   placeOptionFlatten,
   placeOptionLeg,
+  recordDecisionOutcome,
   resolveSpec,
   type OptionPassContext,
 } from './options-trading/orders';
@@ -670,11 +679,18 @@ async function soldSetPass(
   const combos = optionsState(work).combos ?? {};
   const busy = (id: string) => work.working.some((o) => o.intent.instrumentId === id);
   let acted = false;
-  /** Short legs first: no long leg is sold while one of the set's shorts is open. */
-  const closeLegs = async (held: readonly SetLegView[], reason: string) => {
+  /**
+   * Short legs first: no long leg is sold while one of the set's shorts is open.
+   * N506 (ADR 0144): after a failed one-order close (`keepWings`), the close path
+   * buys back only the short legs. A long wing left alone is sold only once a
+   * market exists for it (its quote passes the §8.2 gate), or on its expiry day
+   * while it has a bid, so it is never exercised; otherwise it is left to expire.
+   */
+  const closeLegs = async (held: readonly SetLegView[], reason: string, keepWings = false) => {
     const shorts = held.filter((l) => l.sign < 0);
     for (const l of shorts.length > 0 ? shorts : held) {
       if (!l.rec || busy(l.rec.instrumentId)) continue;
+      if (keepWings && l.sign > 0 && !(await wingMarket(l.rec))) continue;
       const placed = await placeOptionFlatten(octx, {
         cycle: c,
         instrumentId: l.rec.instrumentId,
@@ -684,6 +700,24 @@ async function soldSetPass(
       });
       if (placed) acted = true;
     }
+  };
+  /** N506: whether a wing left alone may be sold now, and so isn't sold at any price. */
+  const wingMarket = async (rec: WheelSaleRecord): Promise<boolean> => {
+    const ref = work.instruments.get(rec.instrumentId);
+    if (!ref?.option) return false;
+    const quote = await octx.quotes.optionQuote(ref.symbol);
+    const stage = expiryStage(ref.option.expiry, now);
+    if (stage === 'close' || stage === 'touch')
+      return quote !== undefined && new Decimal(quote.bid).gt(0);
+    return (
+      optionQuoteProblem({
+        quote,
+        now,
+        marketOpen: true,
+        maxSpreadPct: optionsSettings().maxSpreadPct,
+        contract: ref.symbol,
+      }) === null
+    );
   };
   for (const t of tracks) {
     const b = blocks.find((x) => x.block.id === t.blockId);
@@ -720,9 +754,9 @@ async function soldSetPass(
     }
     if (legs.some((l) => !l.rec) || held.some((l) => l.rec && busy(l.rec.instrumentId))) continue;
     if (open.closing) {
-      // The one-order close is working, or it failed: its legs go one by one.
+      // The one-order close is working, or it failed: its short legs go one by one (N506).
       if (combos[open.closing.key] || held.length === 0) continue;
-      await closeLegs(held, open.closing.reason);
+      await closeLegs(held, open.closing.reason, true);
       continue;
     }
     if (held.length !== legs.length) continue;
@@ -1097,6 +1131,24 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     }
   }
 
+  // N504 to N508 (ADR 0144): what the decision met that left no order of its
+  // own is written as a refused row once its orders are placed, so no
+  // decision ends without a record. A failure on a pass where the app's own
+  // options budget refused a request is a deferral, never a no-pick.
+  const prev = wstate.retry?.day === day ? wstate.retry : undefined;
+  // N507: the earlier read was wide across the whole band: a later expiry may stand in.
+  const stepExpiry =
+    prev?.wide !== undefined && t - Date.parse(prev.wide) >= STRUCTURAL_READ_GAP_MIN * 60_000;
+  const outcomes: { leg: NonNullable<BlockWithLeg['leg']>; deferred: boolean; message: string }[] =
+    [];
+  const failed = (leg: NonNullable<BlockWithLeg['leg']> | undefined, message: string) => {
+    if (!leg) return;
+    const deferred = octx.quotes.budget?.any ?? false;
+    outcomes.push({ leg, deferred, message: deferred ? BUDGET_DEFERRED : message });
+  };
+  /** The block whose pick was wide across its whole band this pass (N508). */
+  let wideLeg: { leg: NonNullable<BlockWithLeg['leg']>; words: string } | undefined;
+
   for (const b of blocks) {
     const action = blockAction(b.leg);
     const spec = b.leg?.option;
@@ -1114,8 +1166,20 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     let pick: Awaited<ReturnType<typeof resolveSpec>> | undefined;
     if (room > 0) {
       const costFloor = action.side === 'sell' && action.right === 'call' && b.block.costFloor;
-      pick = await resolveSpec(octx, spec, ref, price, undefined, costFloor ? floor : undefined);
+      pick = await resolveSpec(
+        octx,
+        spec,
+        ref,
+        price,
+        undefined,
+        costFloor ? floor : undefined,
+        undefined,
+        { stepExpiry },
+      );
       picks.set(b.block.id, pick);
+      if (pick.ok && pick.bandWide && b.leg) wideLeg ??= { leg: b.leg, words: pick.words };
+      if (pick.ok && pick.expiryStep)
+        why.push(`${blockName(def, b.block.id)}: ${pick.expiryStep.why}`);
       // A set's other legs share its first leg's expiry (A1).
       if (pick.ok && isLegSet(b)) {
         // N478: a leg's stand-in strike is never a contract another leg of the set uses.
@@ -1130,14 +1194,21 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
             pick.contract.expiry,
             undefined,
             used,
+            // N505: a sold set's wing is judged on the set's net, never swapped for its own spread.
+            { keepPick: sold && legSign(other) > 0 },
           );
           if (p2.ok) used.add(p2.contract.symbol);
           setPicks.set(other.id, p2);
-          if (!p2.ok) why.push(`${blockName(def, b.block.id)}: ${p2.message}`);
+          if (!p2.ok) {
+            why.push(`${blockName(def, b.block.id)}: ${p2.message}`);
+            failed(other, `${blockName(def, b.block.id)}: ${p2.message}`);
+          } else if (p2.bandWide) wideLeg ??= { leg: other, words: p2.words };
         }
       }
-      if (!pick.ok) why.push(`${blockName(def, b.block.id)}: ${pick.message}`);
-      else if (pick.ruleStrike)
+      if (!pick.ok) {
+        why.push(`${blockName(def, b.block.id)}: ${pick.message}`);
+        failed(b.leg, `${blockName(def, b.block.id)}: ${pick.message}`);
+      } else if (pick.ruleStrike)
         why.push(
           `Call strike raised from ${pick.ruleStrike} to ${pick.contract.strike}: the cost floor keeps it at or above the shares' average cost of ${floor?.toFixed(2)}`,
         );
@@ -1156,6 +1227,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         const mid = q ? quoteMid(q) : undefined;
         if (!mid) {
           why.push(`${blockName(def, b.block.id)}: no quote for ${p.words}`);
+          failed(leg, `${blockName(def, b.block.id)}: no two-sided quote for ${p.words}`);
           break;
         }
         priced.push({
@@ -1190,7 +1262,10 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
             break;
           }
           const q = await octx.quotes.optionQuote(lp.contract.symbol);
-          if (!q) why.push(`${blockName(def, b.block.id)}: no quote for ${lp.words}`);
+          if (!q) {
+            why.push(`${blockName(def, b.block.id)}: no quote for ${lp.words}`);
+            failed(b.leg, `${blockName(def, b.block.id)}: no two-sided quote for ${lp.words}`);
+          }
           total = q && total ? total.plus(q.ask) : undefined;
         }
         at = total?.toString();
@@ -1365,32 +1440,127 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     shortPutsOpen: book.shortPuts,
     cashAvailable: cash,
   });
-  // N480: orders refused for quote quality are tried again at the next
-  // 30-minute bar until 12:00 ET; the day is decided after that, or once
-  // nothing was refused for quote quality.
-  const quoteRefused =
-    saleNo > (wstate.sales ?? 0) ? await quoteRefusalsSince(tx, work.id, new Date(t)) : 0;
-  const retryAt = quoteRefused > 0 ? quoteRetryAt(t) : undefined;
-  if (retryAt !== undefined)
+  for (const o of outcomes) {
+    saleNo += 1;
+    await recordDecisionOutcome(octx, {
+      cycle: c,
+      order: o.leg,
+      attempt: saleNo,
+      code: o.deferred ? 'option_deferred' : 'option_no_pick',
+      message: o.message,
+      underlyingSymbol: underlying.symbol,
+    });
+  }
+  // N480, N504, N508 (ADR 0144): what the decision ended in is read from the
+  // rows it wrote, never from the plan.
+  const rows =
+    saleNo > (wstate.sales ?? 0) ? await decisionRowsSince(tx, work.id, new Date(t)) : [];
+  const codeOf = (r: (typeof rows)[number]) =>
+    r.state === 'rejected' ? r.reason?.replace(/^Risk check failed: /, '') : undefined;
+  const deferred = rows.filter((r) => codeOf(r) === 'option_deferred').length;
+  const refused = rows.filter((r) =>
+    (QUOTE_QUALITY_CODES as readonly string[]).includes(codeOf(r) ?? ''),
+  ).length;
+  const deferrals = prev?.deferrals ?? 0;
+  let retry: NonNullable<typeof wstate.retry> | undefined;
+  let sitOut = false;
+  const budgetAt = deferred > 0 && deferrals < BUDGET_RETRY_MAX ? budgetRetryAt(t) : undefined;
+  if (budgetAt !== undefined) {
+    // N504: the budget had no room: the decision goes again a minute later.
+    retry = {
+      day,
+      at: new Date(budgetAt).toISOString(),
+      ...(prev?.wide ? { wide: prev.wide } : {}),
+      deferrals: deferrals + 1,
+    };
     why.push(
-      `Tried again at ${nyClock(retryAt)} ET: ${quoteRefused} order${quoteRefused === 1 ? ' was' : 's were'} refused on the quote (spread too wide, or no fresh two-sided quote)`,
+      `Trying again at ${nyClock(budgetAt)} ET: the app's options request budget had no room for ${deferred === 1 ? 'one request' : `${deferred} requests`} this minute (${deferrals + 1} of ${BUDGET_RETRY_MAX} a day)`,
     );
-  const { retry: _retry, ...kept } = wstate;
+  } else if (refused > 0) {
+    // N508: wide across the whole band now and on a read 25+ minutes ago is structural.
+    const wideAt = wideLeg ? (prev?.wide ?? now.toISOString()) : undefined;
+    if (wideLeg && prev?.wide && t - Date.parse(prev.wide) >= STRUCTURAL_READ_GAP_MIN * 60_000)
+      sitOut = true;
+    else {
+      const retryAt = quoteRetryAt(t);
+      if (retryAt !== undefined) {
+        retry = {
+          day,
+          at: new Date(retryAt).toISOString(),
+          ...(wideAt ? { wide: wideAt } : {}),
+          ...(deferrals > 0 ? { deferrals } : {}),
+        };
+        why.push(
+          `Trying again at ${nyClock(retryAt)} ET: ${refused} order${refused === 1 ? ' was' : 's were'} refused on the quote or the pick (spread too wide, no fresh two-sided quote, or no contract)`,
+        );
+      }
+    }
+  }
+  let sitOuts = wstate.sitOuts;
+  if (sitOut && wideLeg) {
+    saleNo += 1;
+    const message = `Sat out today: every strike near the ${wideLeg.words} was too wide on two reads 30 minutes apart, and no later expiry within 21 days of the target was tradeable`;
+    await recordDecisionOutcome(octx, {
+      cycle: c,
+      order: wideLeg.leg,
+      attempt: saleNo,
+      code: 'option_sit_out',
+      message,
+      underlyingSymbol: underlying.symbol,
+    });
+    why.push(message);
+    sitOuts = [...(sitOuts ?? []).filter((d) => d !== day), day];
+    if (sitOuts.length >= SIT_OUT_NOTIFY_AT)
+      await notify(tx, {
+        userId: work.userId,
+        kind: 'option_sit_outs',
+        title: `${work.strategyName}: ${sitOuts.length} days sat out as too wide to trade`,
+        body: `${underlying.symbol} options near the target were too wide across the whole strike band on ${sitOuts.length} days (${sitOuts.slice(-5).join(', ')}). The strategy keeps running; a wider spread limit or another underlying may suit it better.`,
+        link: `/strategy-lab/${work.strategyId}`,
+        resourceType: 'strategy_runtime',
+        resourceId: work.id,
+        dedupeKey: `option_sit_outs:${work.id}:${day}`,
+      });
+  }
+  // N510: the Sales line counts the contracts actually sent, and each row says how it ended.
+  const sent = rows.filter((r) => r.state !== 'rejected');
+  const count = (pred: (r: (typeof rows)[number]) => boolean) =>
+    sent.filter(pred).reduce((n, r) => n + Number(r.quantity), 0);
+  const calls = count((r) => r.side === 'sell_short' && r.right === 'call');
+  const puts = count((r) => r.side === 'sell_short' && r.right === 'put');
+  const buys = count((r) => r.side === 'buy' && r.right !== null);
+  const outcome = rows.map((r) => {
+    const code = codeOf(r);
+    const what = r.words ?? 'An order';
+    if (code === 'option_deferred') return `Deferred: ${r.message ?? BUDGET_DEFERRED}`;
+    if (code === 'option_no_pick') return `No contract: ${r.message ?? what}`;
+    if (code === 'option_sit_out') return r.message ?? 'Sat out today';
+    if (r.state === 'rejected') return `${what}: refused: ${r.message ?? r.reason ?? 'no reason'}`;
+    const verb = r.side === 'buy' ? 'Buy' : 'Sell';
+    return `${verb} ${r.quantity} ${what}${r.orderGroupId ? ' (one leg of a set)' : ''}: sent${r.limitPrice ? ` at $${new Decimal(r.limitPrice).toFixed(2)}` : ''}`;
+  });
+  // The sit-out row is written after the rows were read: its line closes the list.
+  if (sitOut && sitOuts?.at(-1) === day) {
+    const line = why.find((x) => x.startsWith('Sat out today'));
+    if (line) outcome.push(line);
+  }
+  const { retry: _retry, sitOuts: _sitOuts, ...kept } = wstate;
   void _retry;
+  void _sitOuts;
   state.wheel = {
     ...kept,
-    ...(retryAt !== undefined
-      ? { retry: { day, at: new Date(retryAt).toISOString() } }
-      : { decidedOn: day }),
+    ...(retry !== undefined ? { retry } : { decidedOn: day }),
+    ...(sitOuts ? { sitOuts } : {}),
     sales: saleNo,
     last: {
       day,
       at: now.toISOString(),
       facts,
-      calls: sizing.calls,
-      puts: sizing.puts,
-      ...(sizing.buys > 0 ? { buys: sizing.buys } : {}),
+      calls,
+      puts,
+      ...(buys > 0 ? { buys } : {}),
       why,
+      ...(outcome.length > 0 ? { outcome } : {}),
     },
   };
   await recordAudit(tx, {
@@ -1403,9 +1573,12 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       day,
       facts,
       lotsHeld: sizing.lotsHeld,
-      calls: sizing.calls,
-      puts: sizing.puts,
-      buys: sizing.buys,
+      planned: { calls: sizing.calls, puts: sizing.puts, buys: sizing.buys },
+      calls,
+      puts,
+      buys,
+      outcome,
+      retry: retry ?? null,
       tracks: tracks.map((tr) => ({ unit: tr.unit, block: tr.blockId, open: tr.open ?? null })),
       cashAvailable: cash.toFixed(2),
       why,
@@ -1415,9 +1588,11 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     {
       runtimeId: work.id,
       day,
-      calls: sizing.calls,
-      puts: sizing.puts,
-      buys: sizing.buys,
+      calls,
+      puts,
+      buys,
+      retry: retry?.at,
+      sitOut,
       facts,
       at: nyDate(now),
     },

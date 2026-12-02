@@ -1,0 +1,74 @@
+# ADR 0144: Liquidity-aware options entry
+
+- **Status:** accepted
+- **Date:** 2026-12-02
+- **Design refs:** N504 to N510; migration 0138. Muse's design note v0.2 "Options entry path:
+  make it liquidity-aware" (2026-12-02, scope confirmed by Yong), which folds in Claude's review of
+  v0.1. Amends ADR 0123 (options budget), ADR 0129 (sold sets) and ADR 0142 (quote retries).
+
+## Context
+
+On Dec 2 two of three options failures were the app's own options request budget (40 a minute,
+refused at once when full): S00108's 10:00 "no contract list" and S00085's 10:30 retry, whose
+wing list request was refused. Neither left an order row, so the N480 retry rule found nothing and
+closed the day. S00085's EEM put spread was refused on its wing's own spread (146% of mid) although
+the set was a $0.70 credit at the mids. S00101 (EFA) was wide across every strike on successive
+reads, a structural fact that N480 would have retried, and counted, every morning. A process whose
+one-order set close failed legged out through the wing, selling it alone into its own market.
+
+## Decision
+
+1. **P0, the budget (N504).** The mechanism chosen is _sharing plus a recorded deferral_:
+   - Quotes asked by any run on an account carry, in the same request, the account's other
+     contracts asked for in the last 10 minutes whose 15-second quote is due (up to 100 a request),
+     so the runs deciding at 10:00 share requests instead of spending one each.
+   - A contract list is fetched with a band of at least 50% around the price, so every leg of a
+     set (and the next pass) reads one cached list.
+   - A request the budget refuses is noted on the pass. A decision that met one and could not
+     complete is written as a refused row `option_deferred` in the same list as refusals (never
+     announced, never counted toward the pause) and goes again on the next pass a minute later
+     (`BUDGET_RETRY_SEC` 60), at most 20 times a day, inside the session. Queueing inside the budget
+     was not chosen: an options request never waits, so one run's pass can't hold back the others'.
+2. **P1, combos on their net (N505).** A sold set's wing (a bought leg further out of the money than
+   a sold leg of the same right) needs only a fresh two-sided quote: its spread % neither refuses
+   the set nor swaps its strike (N478 no longer moves a wing). The sold legs keep the 30% test. A
+   credit set must be at least its **floor, max($0.10, 20% of its width)** credit at the mids, or it
+   is refused `option_net_floor` with the net, floor and width in words. The one re-price never
+   goes under the floor; below it the order cancels unfilled, as before.
+3. **P1, the exit rule (N506).** After a failed one-order set close, the close path buys back only
+   the short legs. A long wing left alone is sold only once its quote passes the gate, or on its
+   expiry day (from 15:00 ET) while it has a bid, so it is never exercised; otherwise it expires.
+4. **P2, the expiry step (N507).** When the earlier read of the day was wide across the whole band
+   (step 5), the pick may step to a later expiry: at most two tried, never under the rule's minimum
+   DTE, at most target + 21 days, the monthly first, then the nearest to the target. The first one
+   with a tradeable strike is placed and `expiryStep` (from, to, why) is recorded on the order. A
+   transient failure never steps.
+5. **P3, structural sit-outs (N508).** Transient failures (quote missing or stale, no pick, a budget
+   deferral, the net floor) retry at the 30-minute bars until 12:00 ET as in N480; a no-pick is now
+   a refused row `option_no_pick` (listed, not announced, not counted). A read is structural when
+   the pick and every strike of its band had a fresh two-sided quote that failed on its spread
+   alone. Two structural reads at least 25 minutes apart (the retry bars, 30 minutes) make the day
+   a **sit-out**: an `option_sit_out` row is written, the day is decided with no more retries, and
+   none of that day's quote refusals count toward the repeated-rejects pause. Each run keeps its
+   sit-out days (`wheel.sitOuts`); from the third, an `option_sit_outs` notification tells the
+   person (once a day at most).
+6. **P4, the Start warning (N509).** The live chain view keeps each contract's spread as a % of its
+   mid (no bid or ask is stored). Starting an options process asks for its underlying's chain and,
+   when every strike near the rule's pick on its target expiry is wider than the limit, the Start
+   dialog warns in plain language. A warning only; it never blocks Start.
+7. **P5, evidence and wording (N510).** Every leg's bid, ask and quote age is kept on its row and on
+   a combo's detail, and the order drawer shows them, with the spread %, a strike swap, an expiry
+   step and a set's net rule. The decision's Sales line (calls, puts, buys) counts only contracts
+   actually sent, and an outcome list says how each row ended (sent, refused with its reason,
+   deferred, sat out). The sizing lines speak as plan facts ("sized 1 put", "no put sized").
+
+## Consequences
+
+- No decision ends on the app's own budget: it ends as an order, a refusal with evidence, a
+  recorded deferral that fires a minute later, or a sit-out.
+- A structural day ends at its second wide read (11:00 for a 10:00 decision whose 10:00 and 10:30
+  reads were wide). The note's check 5 replay (missing 10:00, wide 10:30) therefore ends at the
+  11:00 read: 10:30 is the first wide read and 11:00 the second. No 11:30 or 12:00 retry follows.
+- A plain (non-process) combo keeps its own close path (short legs first, Phase O2); the exit rule is for process sold sets,
+  where the note found the problem. A broken set's own path (SS2) is unchanged.
+- New notification kind `option_sit_outs` (migration 0138). No new column.

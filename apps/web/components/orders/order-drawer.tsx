@@ -192,9 +192,15 @@ export function OrderDrawer({
               {d.option.words}
               {d.option.quote && (
                 <span className="block text-xs">
-                  Priced from a quote of {d.option.quote.bid} bid, {d.option.quote.ask} ask
+                  {d.state === 'rejected' ? 'Refused on' : 'Priced from'} a quote of{' '}
+                  {quoteWords(d.option.quote)}
                 </span>
               )}
+              {d.option.swap && <span className="block text-xs">{d.option.swap.why}</span>}
+              {d.option.expiryStep && (
+                <span className="block text-xs">{d.option.expiryStep.why}</span>
+              )}
+              {d.option.net && <NetLine net={d.option.net} />}
               {d.option.decided && (
                 <span className="block text-xs">
                   Decided while the market was closed, when the pick was {d.option.decided.words};
@@ -372,6 +378,33 @@ export function OrderDrawer({
 const money = (v: string) => '$' + v;
 
 /** An options combo leg's place in its combo (ADR 0123, Phase O2). */
+type QuoteShown = { bid: string; ask: string; at: string; ageSec?: number | undefined };
+
+/** N510: a quote as evidence: bid, ask, its spread as a % of the mid, and its age. */
+function quoteWords(q: QuoteShown): string {
+  const bid = Number(q.bid);
+  const ask = Number(q.ask);
+  const mid = (bid + ask) / 2;
+  const spread =
+    q.bid !== '' && q.ask !== '' && mid > 0
+      ? `, spread ${(((ask - bid) / mid) * 100).toFixed(1)}% of the mid`
+      : '';
+  const age = q.ageSec !== undefined ? `, ${q.ageSec}s old` : '';
+  return `${q.bid || 'no'} bid, ${q.ask || 'no'} ask${spread}${age}`;
+}
+
+/** N505: a credit set's net at the mids against its floor. */
+function NetLine({ net }: { net: { mid: string; floor: string; width: string } }) {
+  const credit = -Number(net.mid);
+  const shown = credit >= 0 ? `a $${credit.toFixed(2)} credit` : `a $${(-credit).toFixed(2)} debit`;
+  return (
+    <span className="block text-xs">
+      Net at the mids {shown}; floor a ${Number(net.floor).toFixed(2)} credit (the larger of $0.10
+      and 20% of the ${Number(net.width).toFixed(2)} width)
+    </span>
+  );
+}
+
 function ComboLine({
   combo,
 }: {
@@ -381,6 +414,7 @@ function ComboLine({
     maxLoss?: string | undefined;
     buyingPower?: string | undefined;
     path?: string | undefined;
+    quotes?: ({ words: string } & QuoteShown)[] | undefined;
   };
 }) {
   const net = Number(combo.netLimit);
@@ -396,6 +430,11 @@ function ComboLine({
           Math.abs(net)}
       {combo.maxLoss && ' · most it can lose ' + money(combo.maxLoss)}
       {combo.buyingPower && ' · buying power set aside ' + money(combo.buyingPower)}
+      {combo.quotes?.map((q) => (
+        <span key={q.words} className="block">
+          {q.words}: {quoteWords(q)}
+        </span>
+      ))}
     </span>
   );
 }

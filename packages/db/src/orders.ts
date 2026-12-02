@@ -6,6 +6,7 @@ import {
   isTerminalOrderState,
   riskRefusalText,
   transitionOrder,
+  UNCOUNTED_OPTION_CODES,
   type BrokerUpdate,
   type IdempotencyParts,
   type OrderIntent,
@@ -163,7 +164,11 @@ export async function recordOrderIntent(
     toState: state,
     payload: { kind: 'risk_check', risk: intent.risk },
   });
-  if (state === 'rejected') {
+  // N504, N508: a budget deferral, a no-pick or a sit-out day is listed, never announced.
+  if (
+    state === 'rejected' &&
+    !(UNCOUNTED_OPTION_CODES as readonly string[]).includes(intent.risk.code ?? '')
+  ) {
     // The notification gives the check that refused it, in words with its figures (N287).
     await announceOrderChange(
       tx,
