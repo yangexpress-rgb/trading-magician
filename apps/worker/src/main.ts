@@ -51,6 +51,7 @@ import { resolveOptionsAlpacaKey } from './options/app-key';
 import { startLiveChainLoop, type LiveChainLoop } from './options/live-chain';
 import { startOptionsLoop, type OptionsLoop } from './options/loop';
 import { marketInputs } from './options/market-inputs';
+import { alpacaStockVolumes } from './options/stock-volume';
 import {
   FAKE_EVENTS_DATA_URL,
   FAKE_EVENTS_EFTS_URL,
@@ -461,6 +462,7 @@ if (databaseUrl) {
         historyDays: env.OPTIONS_HISTORY_DAYS,
         chains,
         inputs,
+        stockVolumes: client ? alpacaStockVolumes(client) : undefined,
         rebuild: client
           ? {
               contracts: (q) => fetchOptionContracts(client, q),

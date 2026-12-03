@@ -2699,6 +2699,50 @@ export const optionExpirySignals = pgTable(
 );
 
 /**
+ * Each underlying's options volume for a trading day (N555, ADR 0151): the
+ * day's stored chain snapshot summed across all contracts, split into calls
+ * and puts, with the contract count and the stock's own volume that day.
+ * Capture only, for later research; nothing reads it yet. `source` is the
+ * chain feed the snapshot came from (`alpaca_indicative` is never OPRA).
+ * One row per underlying per day; a re-run replaces the day's rows, and a
+ * day is only ever taken from its own snapshot.
+ */
+export const optionVolumeDaily = pgTable(
+  'option_volume_daily',
+  {
+    underlyingId: uuid('underlying_id')
+      .notNull()
+      .references(() => instruments.id),
+    date: date('date', { mode: 'string' }).notNull(),
+    callVolume: bigint('call_volume', { mode: 'number' }).notNull(),
+    putVolume: bigint('put_volume', { mode: 'number' }).notNull(),
+    totalVolume: bigint('total_volume', { mode: 'number' }).notNull(),
+    contractCount: integer('contract_count').notNull(),
+    /** Contracts in the snapshot with no volume field at all (counted as 0 in the sums). */
+    contractsWithoutVolume: integer('contracts_without_volume').notNull(),
+    /** The stock's own volume that day; null when no daily bar was had. */
+    stockVolume: bigint('stock_volume', { mode: 'number' }),
+    /** Where the stock volume came from: Alpaca's consolidated (SIP) or IEX-only bar. */
+    stockVolumeSource: text('stock_volume_source'),
+    source: text('source').notNull(),
+    /** The snapshot's quote time and when it was fetched. */
+    chainAsOf: timestamp('chain_as_of', { withTimezone: true }).notNull(),
+    chainFetchedAt: timestamp('chain_fetched_at', { withTimezone: true }).notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.underlyingId, t.date] }),
+    index('option_volume_daily_date_idx').on(t.date),
+    check('option_volume_daily_source', sql`${t.source} in ('cboe', 'opra', 'alpaca_indicative')`),
+    check(
+      'option_volume_daily_stock_source',
+      sql`${t.stockVolumeSource} is null or ${t.stockVolumeSource} in ('alpaca_sip', 'alpaca_iex')`,
+    ),
+    check('option_volume_daily_total', sql`${t.totalVolume} = ${t.callVolume} + ${t.putVolume}`),
+  ],
+);
+
+/**
  * The live chain for Research › Options (brief §10 item 8, ADR 0048): one row
  * per symbol, kept for 15 minutes. The app asks for it through
  * `request_option_chain` (it can't write here), the worker fetches the chain,

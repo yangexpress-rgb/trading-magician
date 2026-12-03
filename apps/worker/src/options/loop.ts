@@ -10,6 +10,8 @@ import { nyDate, OPTION_SEED_SYMBOLS } from '@tm/domain';
 import type { Logger } from 'pino';
 import { rebuildUnderlying, type RebuildSource } from './rebuild';
 import { runOptionsRecording, type OptionsJobOptions, type PassState } from './recording';
+import type { StockVolumes } from './stock-volume';
+import { runOptionVolumeCapture, type VolumeCaptureState } from './volume';
 
 /**
  * The options worker loop (options data brief v2 §2, §5, ADR 0047): keeps the
@@ -26,6 +28,8 @@ export interface OptionsLoopOptions extends OptionsJobOptions {
   pollMs?: number;
   /** The underlyings recorded; defaults to the brief's seed list (ADR 0134: main adds the S&P 500). */
   seedSymbols?: readonly string[];
+  /** The stock's daily volume for the options-volume capture (N555, ADR 0151). */
+  stockVolumes?: StockVolumes | undefined;
 }
 
 /** A waiting or failed rebuild is tried again after this long. */
@@ -64,6 +68,7 @@ export function startOptionsLoop(options: OptionsLoopOptions): OptionsLoop {
   const pollMs = options.pollMs ?? 60_000;
   const now = options.now ?? (() => new Date());
   const state: PassState = { derivedAt: new Map() };
+  const volumeState: VolumeCaptureState = { failedAt: new Map() };
   const rebuildTried = new Map<string, number>();
   let seededOn: string | undefined;
   let running = true;
@@ -76,6 +81,8 @@ export function startOptionsLoop(options: OptionsLoopOptions): OptionsLoop {
       seededOn = today;
     }
     await runOptionsRecording(options, state);
+    // After the evening session: each day's options volume from its own snapshot (N555).
+    await runOptionVolumeCapture(options, volumeState);
     // One rebuild per pass, oldest waiting first; never two for the same underlying in a day.
     const universe = await listOptionUniverse(options.db);
     const due = universe.find((u) => {

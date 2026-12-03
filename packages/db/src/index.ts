@@ -116,6 +116,7 @@ export * from './admin';
 export * from './leg-accounts';
 export { bindDefinitionToAccount, legsAccount } from './strategy-accounts';
 export * from './options';
+export * from './option-volume';
 export * from './ml';
 export * from './options-live';
 export * from './library';
