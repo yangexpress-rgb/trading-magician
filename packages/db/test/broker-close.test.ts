@@ -246,6 +246,13 @@ describe('broker fees (N541)', () => {
       attributed: false,
       runs: 0,
     });
+    // Charged to the runs that sold that day (the sells' REG fee) and to every fill (CAT).
+    expect(listed.fees.find((f) => f.kind === 'reg' && f.tradeDate === '2026-10-06')).toMatchObject(
+      {
+        attributed: true,
+        runs: 2,
+      },
+    );
 
     // The ledger carries them: R1's closed lot +100 less its share of the fees.
     const { ledger } = await asA((tx) => loadLedger(tx, { accountIds: [account] }));

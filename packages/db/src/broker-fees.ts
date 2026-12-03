@@ -27,7 +27,9 @@ import {
  */
 
 /** The SQL for a fill's fee including the broker fees charged to it (N541). */
-export const fillFeeWithBrokerFees = sql<string>`(${fills.fee} + coalesce((select sum(s.amount) from broker_fee_share s where s.fill_id = ${fills.id}), 0))`;
+// The outer columns are written out in full: inside a subquery an unqualified
+// "id" would resolve to the share's own id.
+export const fillFeeWithBrokerFees = sql<string>`("fill"."fee" + coalesce((select sum(s.amount) from broker_fee_share s where s.fill_id = "fill"."id"), 0))`;
 
 interface DayFill {
   id: string;
@@ -260,7 +262,7 @@ export async function listBrokerFees(
       attributed: brokerFees.attributed,
       catchUp: brokerFees.catchUp,
       bookedAt: brokerFees.bookedAt,
-      runs: sql<number>`(select count(distinct s.runtime_id)::int from broker_fee_share s where s.fee_id = ${brokerFees.id})`,
+      runs: sql<number>`(select count(distinct s.runtime_id)::int from broker_fee_share s where s.fee_id = "broker_fee"."id")`,
     })
     .from(brokerFees)
     .where(eq(brokerFees.accountId, accountId))
