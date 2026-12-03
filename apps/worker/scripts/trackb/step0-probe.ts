@@ -165,6 +165,7 @@ let checked = 0;
 let inside = 0;
 let atOrInsideTouch = 0;
 const outsideBy = { below: 0, above: 0 };
+const touchByExchange = new Map<string, { n: number; outside: number; outsideOver1c: number }>();
 let sameInstantQuote = 0;
 let rawSum = 0;
 let prev: RawQuote | undefined;
@@ -248,9 +249,18 @@ for (;;) {
   ) {
     checked++;
     if (tr.p > prev.bp && tr.p < prev.ap) inside++;
-    if (tr.p >= prev.bp && tr.p <= prev.ap) atOrInsideTouch++;
+    const ok = tr.p >= prev.bp && tr.p <= prev.ap;
+    if (ok) atOrInsideTouch++;
     else if (tr.p < prev.bp) outsideBy.below++;
     else outsideBy.above++;
+    // By reporting venue (D = FINRA TRF, reported after the fact) and by how far outside.
+    const ex = touchByExchange.get(tr.x) ?? { n: 0, outside: 0, outsideOver1c: 0 };
+    ex.n++;
+    if (!ok) {
+      ex.outside++;
+      if (tr.p < prev.bp - 0.0101 || tr.p > prev.ap + 0.0101) ex.outsideOver1c++;
+    }
+    touchByExchange.set(tr.x, ex);
     if (quoteAges.length < 200_000) quoteAges.push(Number(tNs - prevNs) / 1e6);
     const nq = await qc.peek();
     if (nq && parseNs(nq.t) === tNs) sameInstantQuote++;
@@ -312,6 +322,7 @@ out('check2-nbbo', {
   atOrInsideTouchPct: pct(atOrInsideTouch, checked),
   outsideBelowBid: outsideBy.below,
   outsideAboveAsk: outsideBy.above,
+  touchByExchange: sortMap(touchByExchange, (v) => v.n),
   sameInstantQuoteAfterTrade: sameInstantQuote,
   spreadCentsP50: quantile(spreadCents, 0.5),
   spreadCentsP90: quantile(spreadCents, 0.9),
@@ -330,7 +341,7 @@ out('check4-timestamps', {
   quotesOutOfOrderInDelivery: quoteBackwards,
   quoteAgeMsAtTradeP50: quantile(quoteAges, 0.5),
   quoteAgeMsAtTradeP99: quantile(quoteAges, 0.99),
-  quoteAgeMsAtTradeMax: quoteAges.length ? Math.max(...quoteAges) : null,
+  quoteAgeMsAtTradeMax: quoteAges.reduce((m, x) => (x > m ? x : m), 0),
 });
 out('check5-u', { probeDay: Object.fromEntries(uVals) });
 out('tie-trial', {
