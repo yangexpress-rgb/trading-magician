@@ -13,6 +13,8 @@ import {
   type Database,
   type FetchAnswerer,
   type FetchAnswers,
+  type FetchRequest,
+  type TrackbSipAnswer,
 } from '@tm/db';
 import type { HistoricalDataProvider } from '@tm/domain';
 import type { Logger } from 'pino';
@@ -39,6 +41,10 @@ export interface CompanionFetchDeps {
   patternMembers: () => Promise<{ members: string[]; sessionMembers: string[]; from: string }>;
   /** Research runs on the companion (ADR 0121): scans it left running two days go back in the queue. */
   releaseStalledScans?: boolean;
+  /** Track B SIP pages (N559, ADR 0153) through the admin's Alpaca feed key; absent when there is none. */
+  sip?: ((request: FetchRequest<'trackb_sip'>) => Promise<TrackbSipAnswer>) | undefined;
+  /** Whether the person may use the admin's key: a platform admin. */
+  isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
 }
 
 export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer {
@@ -99,6 +105,12 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
       case 'pattern_decay_due': {
         const { today } = request as { today: string };
         return patternsDueForDecay(deps.research ?? deps.db, today);
+      }
+      case 'trackb_sip': {
+        if (!deps.sip) throw new Error('No Alpaca key is available for SIP data');
+        if (!(await deps.isAdmin?.(userId)))
+          throw new Error('Only a platform admin may ask for SIP data');
+        return deps.sip(request as FetchRequest<'trackb_sip'>);
       }
       case 'research_export':
         return exportResearchSlice(

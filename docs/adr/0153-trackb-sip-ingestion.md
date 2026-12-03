@@ -1,0 +1,45 @@
+# ADR 0153: Track B S1, SIP trades and quotes reach the Local Companion through its data channel
+
+- **Status:** accepted
+- **Date:** 2026-12-03
+- **Design refs:** N559. Track B brief v0.2 (Yong, 2026-12-03), §3.1 to §3.4; Yong's S1
+  go-ahead on 2026-12-03 ("propose the simplest route … and proceed with it", unless it needs a
+  new credential, a new paid service or a key entered anywhere). Builds on ADR 0052 (per-key
+  Alpaca budget) and ADR 0121 (research on the Local Companion).
+
+## Context
+
+Track B studies order flow from SIP trades and the NBBO for SPY, then QQQ, over 144 sampled days
+from 2025-11-03. Step 0 showed that the free Alpaca plan serves these historically and that a
+day's tape ties out exactly to Alpaca's SIP daily bar. The study runs on the Local Companion,
+which holds no Alpaca key, while the admin's key lives only in the cloud (KMS). A day is about
+3.85M quotes and 0.49M trades, about 440 pages of 10,000 rows.
+
+## Decision
+
+1. **The route: a new data-request kind, `trackb_sip`**, on the companion's existing fetch
+   channel. The worker fetches one Alpaca page (trades, quotes or the raw daily bar, `feed=sip`)
+   with the admin's key inside the key's background budget and returns the page and its next
+   token. Only an admin of the options key may ask; symbols are limited to SPY and QQQ. Answers
+   sit in Core only until the companion takes them, as with every other kind. No new credential,
+   service, bucket or paid plan; the key never leaves the cloud.
+2. **The sample is drawn once** (`tm-companion trackb-plan`): full trading days from 2025-11-03
+   to the end of the last complete month, early closes excluded, VIX terciles by rank from Cboe's
+   VIX history (a dated copy and its sha256 kept), 48 days a stratum by a seeded shuffle with at
+   most 5 a month; the rest of each shuffle, in order, are that stratum's reserves.
+3. **A day is all or nothing.** The companion fetches the day's windows into a raw folder; Python
+   (pyarrow 25.0.1, installed into the companion's own environment) writes the final tape
+   (canceled and incorrect trades removed and kept aside, corrections kept), the quotes, session
+   and auction flags, and ties the tape out to the SIP daily bar exactly (conditions M, Q and 9
+   excluded from volume, per Alpaca's daily-bar rules). A failed tie-out is retried whole up to
+   three times, never spliced, then replaced from the stratum's reserves. The raw pages are
+   deleted.
+4. **The storage checkpoint** after the first stratum projects the full study's size; above
+   60 GB the remaining strata drop to 32 days each.
+5. SIP data stays on the Mac. Nothing of it is committed or sent anywhere else.
+
+## Consequences
+
+The fetch is bounded by the channel's four open requests and the worker's poll, about a day for
+SPY. The `trackb-probe` Railway service is no longer needed for S1. `tm-companion trackb-report`
+writes the S1 report from the day manifests.

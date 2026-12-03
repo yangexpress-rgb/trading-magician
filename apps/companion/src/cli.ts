@@ -18,6 +18,9 @@ import { jobStates } from './sync';
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
  *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
  *   tm-companion flow-status                             (read only: the fill's state and the store's rows by year)
+ *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
+ *   tm-companion trackb-ingest --symbol SPY              (Track B S1: fetch, store and tie out every sample day)
+ *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -259,6 +262,57 @@ async function flowStatus(home: string): Promise<number> {
   return 0;
 }
 
+/** Track B (brief v0.2, N559): the S1 commands. They read and write only the companion's trackb folder. */
+async function trackb(command: string, args: string[], home: string): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const tb = await import('./trackb');
+  const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+  const symbol = (flag(args, 'symbol') ?? 'SPY').toUpperCase();
+  if (symbol !== 'SPY' && symbol !== 'QQQ') {
+    err('Track B studies SPY and QQQ only.');
+    return 2;
+  }
+  if (command === 'trackb-plan') {
+    const plan = await tb.makePlan(
+      home,
+      new Date().toISOString().slice(0, 10),
+      args.includes('--force'),
+    );
+    out(
+      `Pool ${plan.pool.from}..${plan.pool.to}: ${plan.pool.days} days; VIX calm ≤ ${plan.terciles.calmMax}, stressed ≥ ${plan.terciles.stressedMin}`,
+    );
+    for (const s of tb.STRATA)
+      out(`  ${s}: ${plan.picked[s].length} picked, ${plan.order[s].length} in order`);
+    return 0;
+  }
+  const python = await ensurePython(home, stamp);
+  await tb.ensurePyarrow(python, home, stamp);
+  if (command === 'trackb-ingest') {
+    const { CloudData } = await import('./cloud-data');
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    await tb.runIngest({
+      home,
+      cloud: new CloudData(client, { pollMs: 1_000 }),
+      python,
+      symbol,
+      concurrency: Number(flag(args, 'concurrency') ?? 3),
+      log: stamp,
+    });
+    out('Ingestion finished. Next: tm-companion trackb-report');
+    return 0;
+  }
+  const r = await runProcess(
+    python,
+    ['-m', 'trackb.s1_report', '--home', tb.trackbDir(home), '--symbol', symbol],
+    { cwd: TRAINER_DIR, env: { PATH: process.env.PATH, HOME: process.env.HOME }, log: out },
+  );
+  return r.code;
+}
+
 async function forget(home: string): Promise<number> {
   const { rm } = await import('node:fs/promises');
   const { configPath } = await import('./paths');
@@ -288,9 +342,13 @@ async function main(argv: string[]): Promise<number> {
       return flowReport(home);
     case 'flow-status':
       return flowStatus(home);
+    case 'trackb-plan':
+    case 'trackb-ingest':
+    case 'trackb-report':
+      return trackb(command, args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|trackb-plan|trackb-ingest|trackb-report>',
       );
       return 2;
   }

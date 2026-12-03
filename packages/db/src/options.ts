@@ -789,6 +789,14 @@ export async function optionUnderlyingOptions(db: Db): Promise<OptionUnderlyingO
  * platform admin's oldest active Alpaca feed with a stored credential, admins
  * oldest first. Worker only (tm_secrets); the caller opens the credential.
  */
+/** Whether the person is one of the platform admins whose Alpaca feed serves shared data (ADR 0050). */
+export async function isOptionsKeyAdmin(db: Database, userId: string): Promise<boolean> {
+  const admins = await db.execute<{ user_id: string }>(
+    sql`select user_id from options_key_admins()`,
+  );
+  return admins.some((a) => a.user_id === userId);
+}
+
 export async function adminAlpacaFeeds(
   db: Database,
 ): Promise<{ userId: string; feedId: string; credentialId: string }[]> {

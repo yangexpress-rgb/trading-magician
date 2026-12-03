@@ -47,6 +47,7 @@ export const COMPANION_FETCH_KINDS = [
   'pattern_scan',
   'pattern_decay_due',
   'research_export',
+  'trackb_sip',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
@@ -59,6 +60,10 @@ export const COMPANION_FETCH_KEEP_MS = 3_600_000;
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const uuid = z.uuid();
+/** An RFC 3339 UTC instant with up to nanosecond precision. */
+const rfc3339 = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/);
+/** The Track B study's symbols (brief v0.2 §2): SPY first, QQQ second. */
+export const TRACKB_SYMBOLS = ['SPY', 'QQQ'] as const;
 
 /**
  * The research tables the data move copies to the companion, parents first
@@ -126,6 +131,18 @@ export const FETCH_REQUESTS = {
     fromPage: z.number().int().min(0),
     /** Count the table's rows too (the first slice of each pass). */
     count: z.boolean().optional(),
+  }),
+  /**
+   * One page of Alpaca's consolidated (SIP) trades, quotes or daily bars for the
+   * Track B order-flow study (brief v0.2 §2, N559, ADR 0153), through the admin's
+   * Alpaca feed key. Only a platform admin's companion is answered.
+   */
+  trackb_sip: z.object({
+    symbol: z.enum(TRACKB_SYMBOLS),
+    stream: z.enum(['trades', 'quotes', 'bars']),
+    start: rfc3339,
+    end: rfc3339,
+    pageToken: z.string().min(1).max(1000).optional(),
   }),
 } as const;
 
@@ -235,6 +252,13 @@ export interface FetchAnswers {
   pattern_scan: PatternScanAnswer;
   pattern_decay_due: PatternDecayDueAnswer;
   research_export: ResearchExportAnswer;
+  trackb_sip: TrackbSipAnswer;
+}
+
+/** One SIP page as Alpaca delivered its rows (a JSON array, as text), and the next page's token. */
+export interface TrackbSipAnswer {
+  rows: string;
+  next: string | null;
 }
 
 export function encodeBars(results: readonly (BarSeries | Error)[]): BarsAnswer {

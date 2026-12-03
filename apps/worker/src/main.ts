@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import { FAKE_ALPACA_DATA_URL, FAKE_ALPACA_TRADING_URL, FakeAlpaca } from '@tm/alpaca/testing';
 import { FAKE_SEC_DATA_URL, FAKE_SEC_WWW_URL, FakeSec } from '@tm/sec/testing';
 import { StripeBilling } from '@tm/billing';
-import { createDb, researchStore } from '@tm/db';
+import { createDb, isOptionsKeyAdmin, researchStore } from '@tm/db';
 import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import { startMembershipSync } from './groups/membership-sync';
 import { resolveBuiltinUniverse, resolveStockSymbols } from './universes';
@@ -101,6 +101,7 @@ import { startMlSnapshotLoop, type MlSnapshotLoop } from './ml/loop';
 import { startCompanionInboxLoop, type CompanionInboxLoop } from './companion-inbox';
 import { startEventPathLoop, type EventPathLoop } from './patterns/event-paths';
 import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fetch';
+import { fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
@@ -233,6 +234,8 @@ if (databaseUrl) {
   });
   // Options history for options back tests (ADR 0123), set once the options data key is known.
   let optionsHistory: OptionsHistory | undefined;
+  // The admin's Alpaca key, also used for the Track B study's SIP pages (N559).
+  let sipClient: AlpacaClient | undefined;
   loop = startBacktestLoop({
     optionsHistory: () => optionsHistory,
     db,
@@ -411,6 +414,7 @@ if (databaseUrl) {
             : {}),
         })
       : undefined;
+    sipClient = client;
     if (client && optionsTradingEnabled())
       optionsHistory = {
         contracts: (q) => fetchOptionContracts(client, q),
@@ -661,6 +665,13 @@ if (databaseUrl) {
     fundamentals: companyFilings,
     members: mlMembers,
     releaseStalledScans: env.RESEARCH_MODE === 'companion',
+    sip: sipClient
+      ? (
+          (c) => (req) =>
+            fetchSipPage(c, req)
+        )(sipClient)
+      : undefined,
+    isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
     patternMembers: async () => {
       const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
       return {
