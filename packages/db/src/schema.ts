@@ -274,6 +274,13 @@ export const profiles = pgTable(
      * normal look. Checked by textStyleSchema in apps/web/lib/text-style.ts.
      */
     textStyle: jsonb('text_style').notNull().default({}),
+    /**
+     * The phone's own appearance (N546, ADR 0150), e.g. `{ theme: 'dark',
+     * textStyle: { content: { size: 120 } } }`, used only on phones; anything
+     * not set follows the computer's. Checked by phoneAppearanceSchema in
+     * apps/web/lib/phone-appearance.ts.
+     */
+    phoneAppearance: jsonb('phone_appearance').notNull().default({}),
     ...timestamps(),
     rowVersion: rowVersion(),
   },

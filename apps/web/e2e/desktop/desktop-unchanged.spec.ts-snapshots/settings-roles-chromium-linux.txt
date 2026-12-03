@@ -78,6 +78,10 @@
     - heading [level=2]
     - group:
       - text
+      - button [pressed]
+      - button
+    - group:
+      - text
       - paragraph:
       - radio [checked]
       - text
@@ -103,13 +107,6 @@
           - combobox:
           - text
           - combobox:
-        - listitem:
-          - heading [level=3]
-          - paragraph:
-          - paragraph:
-          - paragraph:
-          - text
-          - combobox:
           - text
           - combobox:
         - listitem:
@@ -130,11 +127,26 @@
           - combobox:
           - text
           - combobox:
+          - text
+          - combobox:
         - listitem:
           - heading [level=3]
           - paragraph:
           - paragraph:
           - paragraph:
+          - text
+          - combobox:
+          - text
+          - combobox:
+          - text
+          - combobox:
+        - listitem:
+          - heading [level=3]
+          - paragraph:
+          - paragraph:
+          - paragraph:
+          - text
+          - combobox:
           - text
           - combobox:
           - text

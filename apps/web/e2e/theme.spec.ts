@@ -99,3 +99,66 @@ test('the sidebar takes its own font and size', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('style', /--tm-size-sidebar:\s*1\.2/);
   await expect.poll(fontSize).toBe('16.8px');
 });
+
+// Text colours (N545, ADR 0150): a darker shade in the light themes, a lighter one in the dark.
+test('a text colour applies at once in a shade that suits the theme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await signUpAndVerify(page, uniqueEmail('text-color'));
+  await page.goto('/settings/profile');
+  const content = page.getByRole('listitem').filter({ hasText: 'Content and values' });
+  const sample = content.locator('.text-content');
+  const color = () => sample.evaluate((el) => getComputedStyle(el).color);
+  await expect.poll(color).toBe('rgb(30, 58, 95)');
+
+  await content.getByLabel('Colour').selectOption('teal');
+  await expect.poll(color).toBe('rgb(19, 78, 74)');
+  await page.getByText('Dark', { exact: true }).click();
+  await expect.poll(color).toBe('rgb(153, 246, 228)');
+
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('style', /--tm-pick-content-dark:\s*#99f6e4/);
+});
+
+// Appearance on phones (N546, ADR 0150): its own theme and text, on phones only.
+test('the phone keeps its own theme and text sizes and leaves computers alone', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signUpAndVerify(page, uniqueEmail('phone-look'));
+  await page.goto('/settings/profile');
+  const html = page.locator('html');
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const rootSize = () => page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+
+  // On a phone the Appearance card opens on the phone's settings.
+  await expect(page.getByRole('button', { name: 'Phone', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page
+    .getByRole('group', { name: 'Theme on phones' })
+    .getByText('Dark', { exact: true })
+    .click();
+  await expect(html).toHaveAttribute('data-phone-theme', 'dark');
+  await expect.poll(background).toBe('rgb(11, 14, 20)');
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Menus, tabs' })
+    .getByLabel('Size (whole app)')
+    .selectOption('120');
+  await expect.poll(rootSize).toBe('19.2px');
+
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await expect(html).toHaveAttribute('data-phone-theme', 'dark');
+  await expect.poll(background).toBe('rgb(11, 14, 20)');
+  await expect.poll(rootSize).toBe('19.2px');
+
+  // The same account on a computer screen: the normal light look, normal size.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(background).toBe('rgb(246, 247, 249)');
+  await expect.poll(rootSize).toBe('16px');
+  await expect(html).not.toHaveAttribute('data-theme');
+});

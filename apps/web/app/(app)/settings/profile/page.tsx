@@ -4,11 +4,11 @@ import type { Metadata } from 'next';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
+import { asPhoneAppearance } from '@/lib/phone-appearance';
 import { asTextStyle } from '@/lib/text-style';
 import { asTheme } from '@/lib/theme';
+import { AppearanceSettings } from './appearance-settings';
 import { ProfileForm } from './profile-form';
-import { TextStylePicker } from './text-style-picker';
-import { ThemePicker } from './theme-picker';
 
 export const metadata: Metadata = { title: 'Profile' };
 
@@ -32,13 +32,17 @@ export default async function ProfileSettingsPage() {
         )}
         <ProfileForm profile={profile} timezones={timezones} />
       </Card>
-      {/* The app's colour theme (N454) and fonts and text sizes (N455), saved as soon as picked. */}
+      {/* The app's colour theme (N454), fonts, sizes and colours (N455, N545), and the
+          phone's own (N546), saved as soon as picked. */}
       <Card aria-labelledby="appearance-heading" className="max-w-4xl space-y-6">
         <h2 id="appearance-heading" className="section-title">
           Appearance
         </h2>
-        <ThemePicker theme={asTheme(profile.theme)} />
-        <TextStylePicker textStyle={asTextStyle(profile.textStyle)} />
+        <AppearanceSettings
+          theme={asTheme(profile.theme)}
+          textStyle={asTextStyle(profile.textStyle)}
+          phone={asPhoneAppearance(profile.phoneAppearance)}
+        />
       </Card>
     </div>
   );

@@ -104,3 +104,35 @@ export function asTheme(value: unknown): Theme {
 export function themeAttribute(theme: Theme): Theme | undefined {
   return theme === 'system' ? undefined : theme;
 }
+
+const LIGHT_BAR = '#ffffff';
+const DARK_BAR = '#121722';
+
+/** The browser bar colour(s) for a theme: following the computer needs a light and a dark one. */
+function barColors(theme: Theme, media: readonly string[] | undefined) {
+  const chosen = THEME_OPTIONS.find((o) => o.id === theme)?.barColor;
+  const within = (extra: string) =>
+    media ? media.map((m) => `${m} and ${extra}`).join(', ') : extra;
+  if (chosen) return [media ? { media: media.join(', '), color: chosen } : { color: chosen }];
+  return [
+    { media: within('(prefers-color-scheme: light)'), color: LIGHT_BAR },
+    { media: within('(prefers-color-scheme: dark)'), color: DARK_BAR },
+  ];
+}
+
+/**
+ * The browser's title bar colours (N454): the phone's own theme first, on
+ * phones only (N546), then the computer's. The first that matches is used.
+ */
+export function themeColors(
+  theme: Theme,
+  phoneTheme: Theme | undefined,
+  phoneMedia: readonly string[],
+): { media?: string; color: string }[] {
+  return [...(phoneTheme ? barColors(phoneTheme, phoneMedia) : []), ...barColors(theme, undefined)];
+}
+
+/** Whether a theme is one of the dark ones (for the iPhone status bar). */
+export function isDarkTheme(theme: Theme | undefined): boolean {
+  return theme === 'dim' || theme === 'dark';
+}

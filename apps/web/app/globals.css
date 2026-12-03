@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 @import '@tm/ui/styles.css';
+/* The phone's own theme (N546): after the themes, so it wins on phones. */
+@import '@tm/ui/phone-themes.css';
 
 @source '../../../packages/ui/src';
 

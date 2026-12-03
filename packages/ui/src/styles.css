@@ -64,7 +64,7 @@
   --tm-canvas: #f6f7f9;
   --tm-surface: #ffffff;
   --tm-surface-2: #f0f2f5;
-  --tm-ink: #111827;
+  --tm-ink: var(--tm-pick-ink-light, #111827);
   --tm-ink-muted: #4b5563;
   --tm-line: #d6dae1;
   --tm-accent: #1d4ed8;
@@ -100,10 +100,19 @@
   /* Content text (brief v2.2 D1, N126): what the user entered or the app produced.
      11.5:1 on surface, 10.7:1 on canvas. Raw variable on purpose: no colour entry
      in @theme, which would generate a clashing text-content colour utility. */
-  --tm-content: #1e3a5f;
+  --tm-content: var(--tm-pick-content-light, #1e3a5f);
   /* List and report titles (N416): deep indigo, 10.4:1 on surface, with an accent bar. */
-  --tm-heading: #3730a3;
+  --tm-heading: var(--tm-pick-heading-light, #3730a3);
+  --tm-prose: var(--tm-pick-prose-light, var(--tm-content));
 }
+
+/*
+ * Text colours (N545, ADR 0150): ink, titles, content and reading text read a
+ * colour picked in Settings > Profile > Appearance from `--tm-pick-<token>-light`
+ * (Light, Warm light) or `-dark` (Dim, Dark), set on <html>, and fall back to
+ * the theme's own. Phone themes (N546) are copied from these blocks into
+ * phone-themes.css by scripts/phone-themes.mjs: run it after changing them.
+ */
 
 /*
  * Colour themes (N454, ADR 0135). With no `data-theme` on the root the app
@@ -116,7 +125,7 @@
     --tm-canvas: #0b0e14;
     --tm-surface: #121722;
     --tm-surface-2: #1a2130;
-    --tm-ink: #e6e9ef;
+    --tm-ink: var(--tm-pick-ink-dark, #e6e9ef);
     --tm-ink-muted: #a3acbb;
     --tm-line: #2c3445;
     --tm-accent: #8fb4ff;
@@ -149,9 +158,10 @@
     --tm-series-4: #c98500;
     --tm-series-5: #d55181;
     /* 10.2:1 on surface, 11.0:1 on canvas. */
-    --tm-content: #a9c6e8;
+    --tm-content: var(--tm-pick-content-dark, #a9c6e8);
     /* 11.6:1 on surface. */
-    --tm-heading: #c7d2fe;
+    --tm-heading: var(--tm-pick-heading-dark, #c7d2fe);
+    --tm-prose: var(--tm-pick-prose-dark, var(--tm-content));
   }
 }
 
@@ -160,7 +170,7 @@
   --tm-canvas: #0b0e14;
   --tm-surface: #121722;
   --tm-surface-2: #1a2130;
-  --tm-ink: #e6e9ef;
+  --tm-ink: var(--tm-pick-ink-dark, #e6e9ef);
   --tm-ink-muted: #a3acbb;
   --tm-line: #2c3445;
   --tm-accent: #8fb4ff;
@@ -193,9 +203,10 @@
   --tm-series-4: #c98500;
   --tm-series-5: #d55181;
   /* 10.2:1 on surface, 11.0:1 on canvas. */
-  --tm-content: #a9c6e8;
+  --tm-content: var(--tm-pick-content-dark, #a9c6e8);
   /* 11.6:1 on surface. */
-  --tm-heading: #c7d2fe;
+  --tm-heading: var(--tm-pick-heading-dark, #c7d2fe);
+  --tm-prose: var(--tm-pick-prose-dark, var(--tm-content));
 }
 
 /* Warm light: cream pages and warm ink; the light theme's colours otherwise. */
@@ -204,7 +215,7 @@
   --tm-canvas: #f3eee4;
   --tm-surface: #fbf8f1;
   --tm-surface-2: #eee7da;
-  --tm-ink: #241f17;
+  --tm-ink: var(--tm-pick-ink-light, #241f17);
   --tm-ink-muted: #574e40;
   --tm-line: #d9cfbd;
   --tm-ok-soft: #e4f1e6;
@@ -227,7 +238,7 @@
   --tm-canvas: #0b0e14;
   --tm-surface: #121722;
   --tm-surface-2: #1a2130;
-  --tm-ink: #e6e9ef;
+  --tm-ink: var(--tm-pick-ink-dark, #e6e9ef);
   --tm-ink-muted: #a3acbb;
   --tm-line: #2c3445;
   --tm-accent: #8fb4ff;
@@ -260,14 +271,14 @@
   --tm-series-4: #c98500;
   --tm-series-5: #d55181;
   /* 10.2:1 on surface, 11.0:1 on canvas. */
-  --tm-content: #a9c6e8;
+  --tm-content: var(--tm-pick-content-dark, #a9c6e8);
   /* 11.6:1 on surface. */
-  --tm-heading: #c7d2fe;
+  --tm-heading: var(--tm-pick-heading-dark, #c7d2fe);
 
   --tm-canvas: #22262e;
   --tm-surface: #2a2f39;
   --tm-surface-2: #333945;
-  --tm-ink: #f0f3f8;
+  --tm-ink: var(--tm-pick-ink-dark, #f0f3f8);
   --tm-ink-muted: #bfc7d3;
   --tm-line: #4a5263;
   --tm-accent-ink: #1a1d24;
@@ -280,8 +291,9 @@
   --tm-exit-soft: #3b2630;
   --tm-cond-soft: #203447;
   --tm-order-soft: #3a3020;
-  --tm-content: #bcd5f2;
-  --tm-heading: #d4dcff;
+  --tm-content: var(--tm-pick-content-dark, #bcd5f2);
+  --tm-heading: var(--tm-pick-heading-dark, #d4dcff);
+  --tm-prose: var(--tm-pick-prose-dark, var(--tm-content));
 }
 
 @layer base {
@@ -369,7 +381,7 @@
     font-variant-numeric: normal;
     font-weight: 400;
     line-height: 1.625;
-    color: var(--tm-content);
+    color: var(--tm-prose);
   }
   .text-content-strong {
     font-family: var(--tm-font-content);
