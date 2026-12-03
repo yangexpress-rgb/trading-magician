@@ -71,6 +71,15 @@ close. The diagnosis split it into $82.76 of marks and $53.26 of cash:
    ever made by the app on its own. The −$1.83 of outside-app NKE activity is recorded this way,
    effective Nov 13.
 
+## Follow-ups (2026-12-03, Yong's check on staging)
+
+- The account card lists every recorded fee (not the newest 20), with rows for the charged, outside
+  and total figures, so the rows add up to the totals. Each charged fee shows what each run paid,
+  and a by-run table gives each run's total and its catch-up part.
+- Differences also lists a close the official close restated, even when it now agrees ($0.00),
+  with every symbol's line (app quantity and price against the broker's close) and a total row.
+- The account card shows the app's own cash beside the broker's cash, from the latest valuation.
+
 ## Consequences
 
 - Each day's figures change once, the next morning, from provisional to final, and the change is

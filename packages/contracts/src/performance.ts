@@ -60,6 +60,11 @@ export interface BrokerDifferenceDto {
   /** Holdings that differ: those the app did not trade are "outside the app". */
   positions: PositionDifferenceDto[];
   /**
+   * True when the close differs; false when it is listed only because the
+   * broker's official close restated it (a day that came back to $0.00).
+   */
+  flagged: boolean;
+  /**
    * O-013 (ADR 0149): provisional from the 4:00 pm read until the broker's
    * official close makes it final (`official`); `provisional_kept` when the
    * official close was missed; `at_close` for a broker without one.
@@ -67,7 +72,13 @@ export interface BrokerDifferenceDto {
   closeStatus: 'provisional' | 'final';
   closeSource: 'official' | 'provisional_kept' | 'at_close' | null;
   /** At an official close: the 4:00 pm read it replaced. */
-  provisional: { asOf: string; appEquity: string | null; brokerEquity: string | null } | null;
+  provisional: {
+    asOf: string;
+    appEquity: string | null;
+    brokerEquity: string | null;
+    /** Broker less app at the 4:00 pm read. */
+    difference: string | null;
+  } | null;
   /** The split (N539, N540): each side's cash and the difference (broker less app). */
   cash: { app: string | null; broker: string | null; difference: string | null };
   /** Broker less app on holdings: the equity difference less the cash difference. */
@@ -391,6 +402,7 @@ export interface AccountMonitorCardDto {
   } | null;
   /** The broker's fees recorded on the account, newest first, with totals (N541). */
   fees: {
+    /** Every recorded fee: the rows add up to `total`. */
     fees: BrokerFeeDto[];
     /** Charged to the runs that traded. */
     charged: string;
@@ -398,7 +410,17 @@ export interface AccountMonitorCardDto {
     outside: string;
     /** Charged ones recorded late (the O-013 catch-up). */
     caughtUp: string;
+    /** charged + outside. */
+    total: string;
+    /** What each run was charged, and how much of it was a catch-up. */
+    byRun: (BrokerFeeChargeDto & { caughtUp: string })[];
   };
+  /**
+   * The app's own cash on the account at its latest valuation (N540): starting
+   * figure and corrections, plus realized P/L, less fees and the cost of what
+   * is held. Set beside the broker's cash.
+   */
+  appCash: { value: string; asOf: string } | null;
   /** Recorded corrections to the starting figure (N542). */
   adjustments: AccountAdjustmentDto[];
   alerts: AccountAlertDto[];
@@ -414,6 +436,14 @@ export interface BrokerFeeDto {
   catchUp: boolean;
   bookedAt: string;
   runs: number;
+  /** What each run was charged; adds up to the fee when it is charged to runs. */
+  charges: BrokerFeeChargeDto[];
+}
+
+export interface BrokerFeeChargeDto {
+  runtimeId: string;
+  label: string;
+  amount: string;
 }
 
 export interface AccountAdjustmentDto {

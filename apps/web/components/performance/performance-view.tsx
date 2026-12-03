@@ -336,6 +336,7 @@ function DataQuality({
   when: (iso: string | null) => string;
 }) {
   const q = summary.dataQuality;
+  const flaggedCount = q.differences.filter((d) => d.flagged).length;
   return (
     <Section title="Data quality and reconciliation">
       <ul className="list-disc space-y-1 pl-5 text-sm">
@@ -371,11 +372,18 @@ function DataQuality({
         <p className="text-sm">The app and the broker agreed at every close in this range.</p>
       ) : (
         <>
-          <Alert>
-            The broker&apos;s figures differ from the app&apos;s at{' '}
-            {q.differences.length === 1 ? '1 close' : `${q.differences.length} closes`}. The
-            broker&apos;s figures are the ones that count.
-          </Alert>
+          {flaggedCount > 0 ? (
+            <Alert>
+              The broker&apos;s figures differ from the app&apos;s at{' '}
+              {flaggedCount === 1 ? '1 close' : `${flaggedCount} closes`}. The broker&apos;s figures
+              are the ones that count.
+            </Alert>
+          ) : (
+            <p className="text-sm">
+              The app and the broker agree at every close in this range. The closes below were
+              restated from the broker&apos;s official close.
+            </p>
+          )}
           <Table label="Differences with the broker" phoneStack>
             <thead>
               <tr>
@@ -397,11 +405,12 @@ function DataQuality({
                   <Td numeric>{d.appEquity ? formatMoney(d.appEquity) : '—'}</Td>
                   <Td numeric>
                     {d.brokerEquity ? formatMoney(d.brokerEquity) : 'Not reported'}
-                    {d.equityDifference && Math.abs(Number(d.equityDifference)) > 1 && (
-                      <div className="text-xs">
-                        {formatSignedMoney(d.equityDifference)} against the app
-                      </div>
-                    )}
+                    {d.equityDifference &&
+                      (!d.flagged || Math.abs(Number(d.equityDifference)) > 1) && (
+                        <div className="text-xs">
+                          {formatSignedMoney(d.equityDifference)} against the app
+                        </div>
+                      )}
                   </Td>
                   <Td>
                     {d.positions.length === 0 ? (
@@ -443,35 +452,60 @@ function closeLabel(
  */
 function DifferenceSplitView({ d }: { d: BrokerDifferenceDto }) {
   if (!d.cash.app && d.lines.length === 0) return null;
+  const restated = !d.flagged;
   return (
-    <details className="mt-1 text-xs">
+    <details className="mt-1 text-xs" open={restated}>
       <summary className="cursor-pointer underline">Where the difference comes from</summary>
-      <ul className="mt-1 space-y-0.5">
-        <li>
-          Cash: app {d.cash.app ? formatMoney(d.cash.app) : '—'}, broker{' '}
-          {d.cash.broker ? formatMoney(d.cash.broker) : '—'}
-          {d.cash.difference && <> ({formatSignedMoney(d.cash.difference)})</>}
-        </li>
-        {d.lines
-          .filter((l) => Number(l.valueDifference) !== 0)
-          .map((l) => (
-            <li key={l.instrumentId}>
-              {l.symbol}: app {l.appQuantity} at {l.appPrice ? formatMoney(l.appPrice) : '—'},
-              broker {l.brokerQuantity} at {l.brokerPrice ? formatMoney(l.brokerPrice) : '—'} (
-              {formatSignedMoney(l.valueDifference)})
-            </li>
+      <table className="mt-1 w-full">
+        <thead>
+          <tr className="text-left">
+            <th className="pr-2 font-medium">Item</th>
+            <th className="pr-2 font-medium">App</th>
+            <th className="pr-2 font-medium">Broker close</th>
+            <th className="text-right font-medium">Broker less app</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td className="pr-2">Cash</td>
+            <td className="pr-2">{d.cash.app ? formatMoney(d.cash.app) : '—'}</td>
+            <td className="pr-2">{d.cash.broker ? formatMoney(d.cash.broker) : '—'}</td>
+            <td className="whitespace-nowrap text-right">
+              {d.cash.difference ? formatSignedMoney(d.cash.difference) : '—'}
+            </td>
+          </tr>
+          {d.lines.map((l) => (
+            <tr key={l.instrumentId}>
+              <td className="pr-2">{l.symbol}</td>
+              <td className="pr-2">
+                {l.appQuantity} × {l.appPrice ? formatMoney(l.appPrice) : '—'}
+              </td>
+              <td className="pr-2">
+                {l.brokerQuantity} × {l.brokerPrice ? formatMoney(l.brokerPrice) : '—'}
+              </td>
+              <td className="whitespace-nowrap text-right">
+                {formatSignedMoney(l.valueDifference)}
+              </td>
+            </tr>
           ))}
-        {d.holdingsDifference && (
-          <li>Holdings in all: {formatSignedMoney(d.holdingsDifference)}</li>
-        )}
-        {d.provisional && (
-          <li>
-            At the 4:00 pm read: app{' '}
-            {d.provisional.appEquity ? formatMoney(d.provisional.appEquity) : '—'}, broker{' '}
-            {d.provisional.brokerEquity ? formatMoney(d.provisional.brokerEquity) : '—'}
-          </li>
-        )}
-      </ul>
+          <tr className="font-medium">
+            <td className="pr-2" colSpan={3}>
+              Total{restated ? ' (restated from the broker’s official close)' : ''}
+            </td>
+            <td className="whitespace-nowrap text-right">
+              {d.equityDifference ? formatSignedMoney(d.equityDifference) : '—'}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      {d.provisional && (
+        <p className="mt-1">
+          At the 4:00 pm read: app{' '}
+          {d.provisional.appEquity ? formatMoney(d.provisional.appEquity) : '—'}, broker{' '}
+          {d.provisional.brokerEquity ? formatMoney(d.provisional.brokerEquity) : '—'}
+          {d.provisional.difference && <> ({formatSignedMoney(d.provisional.difference)})</>}.
+        </p>
+      )}
     </details>
   );
 }

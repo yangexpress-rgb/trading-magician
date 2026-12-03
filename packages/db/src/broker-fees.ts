@@ -9,7 +9,10 @@ import {
   fills,
   instruments,
   orderIntents,
+  strategies,
+  strategyRuntimes,
 } from './schema';
+import { strategyLabelOf } from './strategy-label';
 
 /**
  * Broker fees (O-013, N541, ADR 0149). Alpaca charges each account an SEC fee
@@ -233,6 +236,13 @@ export async function awaitingSellFees(
   return !fee;
 }
 
+export interface FeeCharge {
+  runtimeId: string;
+  /** The run's strategy: its S number and name. */
+  label: string;
+  amount: string;
+}
+
 export interface BrokerFeeRow {
   id: string;
   tradeDate: string;
@@ -244,14 +254,27 @@ export interface BrokerFeeRow {
   bookedAt: string;
   /** How many runs it was shared over. */
   runs: number;
+  /** What each run was charged; adds up to the fee when it is attributed. */
+  charges: FeeCharge[];
+}
+
+export interface BrokerFeeList {
+  /** Every recorded fee, newest trade date first: the rows add up to the totals. */
+  fees: BrokerFeeRow[];
+  /** Charged to the runs that traded. */
+  charged: string;
+  /** For days the app did not trade: charged to no run. */
+  outside: string;
+  /** Charged ones recorded late (the O-013 catch-up). */
+  caughtUp: string;
+  /** charged + outside: every fee the broker took. */
+  total: string;
+  /** Per run: what it was charged, and how much of that was a catch-up. */
+  byRun: (FeeCharge & { caughtUp: string })[];
 }
 
 /** An account's recorded broker fees, newest trade date first, with totals (N541). */
-export async function listBrokerFees(
-  tx: Transaction,
-  accountId: string,
-  limit = 60,
-): Promise<{ fees: BrokerFeeRow[]; charged: string; outside: string; caughtUp: string }> {
+export async function listBrokerFees(tx: Transaction, accountId: string): Promise<BrokerFeeList> {
   const rows = await tx
     .select({
       id: brokerFees.id,
@@ -262,18 +285,65 @@ export async function listBrokerFees(
       attributed: brokerFees.attributed,
       catchUp: brokerFees.catchUp,
       bookedAt: brokerFees.bookedAt,
-      runs: sql<number>`(select count(distinct s.runtime_id)::int from broker_fee_share s where s.fee_id = "broker_fee"."id")`,
     })
     .from(brokerFees)
     .where(eq(brokerFees.accountId, accountId))
     .orderBy(desc(brokerFees.tradeDate), brokerFees.kind);
+  const shares =
+    rows.length === 0
+      ? []
+      : await tx
+          .select({
+            feeId: brokerFeeShares.feeId,
+            runtimeId: brokerFeeShares.runtimeId,
+            amount: sql<string>`sum(${brokerFeeShares.amount})`,
+            name: strategies.name,
+            labNumber: strategies.labNumber,
+          })
+          .from(brokerFeeShares)
+          .innerJoin(strategyRuntimes, eq(strategyRuntimes.id, brokerFeeShares.runtimeId))
+          .innerJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+          .where(
+            inArray(
+              brokerFeeShares.feeId,
+              rows.map((r) => r.id),
+            ),
+          )
+          .groupBy(
+            brokerFeeShares.feeId,
+            brokerFeeShares.runtimeId,
+            strategies.name,
+            strategies.labNumber,
+          );
+  const charges = new Map<string, FeeCharge[]>();
+  for (const s of shares) {
+    const list = charges.get(s.feeId) ?? [];
+    list.push({
+      runtimeId: s.runtimeId,
+      label: strategyLabelOf(s),
+      amount: new Decimal(s.amount).toFixed(2),
+    });
+    charges.set(s.feeId, list);
+  }
+  for (const list of charges.values()) list.sort((a, b) => a.label.localeCompare(b.label));
   const sum = (pick: (r: (typeof rows)[number]) => boolean) =>
-    rows
-      .filter(pick)
-      .reduce((t, r) => t.plus(r.amount), new Decimal(0))
-      .toFixed(2);
+    rows.filter(pick).reduce((t, r) => t.plus(r.amount), new Decimal(0));
+  const runs = new Map<string, { label: string; amount: Decimal; caughtUp: Decimal }>();
+  for (const r of rows)
+    for (const c of charges.get(r.id) ?? []) {
+      const x = runs.get(c.runtimeId) ?? {
+        label: c.label,
+        amount: new Decimal(0),
+        caughtUp: new Decimal(0),
+      };
+      x.amount = x.amount.plus(c.amount);
+      if (r.catchUp) x.caughtUp = x.caughtUp.plus(c.amount);
+      runs.set(c.runtimeId, x);
+    }
+  const charged = sum((r) => r.attributed);
+  const outside = sum((r) => !r.attributed);
   return {
-    fees: rows.slice(0, limit).map((r) => ({
+    fees: rows.map((r) => ({
       id: r.id,
       tradeDate: r.tradeDate,
       kind: r.kind,
@@ -282,10 +352,20 @@ export async function listBrokerFees(
       attributed: r.attributed,
       catchUp: r.catchUp,
       bookedAt: r.bookedAt.toISOString(),
-      runs: Number(r.runs),
+      runs: charges.get(r.id)?.length ?? 0,
+      charges: charges.get(r.id) ?? [],
     })),
-    charged: sum((r) => r.attributed),
-    outside: sum((r) => !r.attributed),
-    caughtUp: sum((r) => r.attributed && r.catchUp),
+    charged: charged.toFixed(2),
+    outside: outside.toFixed(2),
+    caughtUp: sum((r) => r.attributed && r.catchUp).toFixed(2),
+    total: charged.plus(outside).toFixed(2),
+    byRun: [...runs.entries()]
+      .map(([runtimeId, x]) => ({
+        runtimeId,
+        label: x.label,
+        amount: x.amount.toFixed(2),
+        caughtUp: x.caughtUp.toFixed(2),
+      }))
+      .sort((a, b) => Number(b.amount) - Number(a.amount) || a.label.localeCompare(b.label)),
   };
 }
