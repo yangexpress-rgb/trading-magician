@@ -75,9 +75,11 @@ const TABS: readonly {
 
 // A floating pill (Yong, 2026-12-02): rounded, raised clear of the home indicator,
 // the current place shown as a darker pill of its own.
+// Size, colour and distance from the bottom edge are the person's phone settings
+// (N547): --tm-bar-size, --tm-bar-ink and --tm-bar-bottom, unset for the normal bar.
 const tabClass =
-  'relative flex min-h-[52px] w-full min-w-11 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[11px] leading-tight font-medium text-ink-muted';
-const currentClass = 'bg-ink/10 font-semibold !text-ink';
+  'relative flex min-h-[calc(52px*var(--tm-bar-size,1))] w-full min-w-11 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[calc(11px*var(--tm-bar-size,1))] leading-tight font-medium text-[var(--tm-bar-ink,var(--tm-ink-muted))]';
+const currentClass = 'bg-ink/10 font-semibold !text-[var(--tm-bar-ink,var(--tm-ink))]';
 
 function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares: number }) {
   const pathname = usePathname();
@@ -88,13 +90,14 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
   useEffect(() => setMore(false), [pathname]);
   return (
     <>
-      {/* About 15 pt from the screen's edge (Yong, 2026-12-02): on an iPhone with a home
-          indicator (a 34 pt inset) the bar dips into that strip, as native floating tab bars do. */}
+      {/* About 15 pt from the screen's edge (Yong, 2026-12-02), or the distance chosen in the
+          phone's Appearance (N547): on an iPhone with a home indicator (a 34 pt inset) the bar
+          dips into that strip, as native floating tab bars do. */}
       <nav
         aria-label="Phone"
         data-phone=""
         data-phone-bar=""
-        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[max(0.9375rem,calc(env(safe-area-inset-bottom)-1.1875rem))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
+        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[max(var(--tm-bar-bottom,15px),calc(env(safe-area-inset-bottom)-34px+var(--tm-bar-bottom,15px)))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
       >
         <ul className="grid grid-cols-5 gap-1">
           {TABS.map((t) => {
@@ -106,7 +109,7 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
                   aria-current={current ? 'page' : undefined}
                   className={cx(tabClass, current && currentClass)}
                 >
-                  <span className="text-xl" aria-hidden>
+                  <span className="text-[calc(1.25rem*var(--tm-bar-size,1))]" aria-hidden>
                     {t.icon}
                   </span>
                   {t.label}
@@ -128,7 +131,7 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
               onClick={() => setMore(true)}
               className={cx(tabClass, 'w-full')}
             >
-              <span className="text-xl" aria-hidden>
+              <span className="text-[calc(1.25rem*var(--tm-bar-size,1))]" aria-hidden>
                 <MoreIcon />
               </span>
               More

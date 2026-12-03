@@ -9,6 +9,7 @@ import {
 } from '../../../packages/ui/scripts/phone-themes.mjs';
 import {
   asPhoneAppearance,
+  bottomBarVars,
   phoneAppearanceCss,
   phoneAppearanceSchema,
   phoneTextVars,
@@ -94,6 +95,22 @@ describe('appearance on phones (N546)', () => {
     ).toEqual({ theme: 'warm', textStyle: { ui: { size: 120 } } });
     expect(asPhoneAppearance({ theme: 'neon' })).toEqual({ textStyle: {} });
     expect(phoneAppearanceSchema.safeParse({ theme: 'neon', textStyle: {} }).success).toBe(false);
+  });
+
+  it('styles the bottom bar only where it differs from normal (N547)', () => {
+    expect(bottomBarVars({ size: 120, color: 'teal', distance: 36 })).toEqual({
+      '--tm-bar-size': '1.2',
+      '--tm-bar-ink': 'light-dark(#134e4a, #99f6e4)',
+      '--tm-bar-bottom': '36px',
+    });
+    expect(bottomBarVars({ size: 100, color: 'normal', distance: 15 })).toEqual({});
+    expect(asPhoneAppearance({ textStyle: {}, bottomBar: { size: 100, distance: 0 } })).toEqual({
+      textStyle: {},
+      bottomBar: { distance: 0 },
+    });
+    expect(
+      phoneAppearanceSchema.safeParse({ textStyle: {}, bottomBar: { distance: 7 } }).success,
+    ).toBe(false);
   });
 
   it('gives the phone’s bar colour first, on phones only', () => {

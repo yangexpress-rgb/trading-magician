@@ -150,8 +150,21 @@ test('the phone keeps its own theme and text sizes and leaves computers alone', 
     .selectOption('120');
   await expect.poll(rootSize).toBe('19.2px');
 
+  // The bottom bar's own size, colour and distance from the edge (N547).
+  await page.getByLabel('Text and icon size').selectOption('120');
+  await page.locator('select[name="bar-color"]').selectOption('teal');
+  await page.getByLabel('Distance from bottom edge').selectOption('36');
+  const bar = page.getByRole('navigation', { name: 'Phone' });
+  const label = bar.getByRole('link', { name: 'Runs' });
+  await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).bottom)).toBe('36px');
+  await expect.poll(() => label.evaluate((el) => getComputedStyle(el).fontSize)).toBe('13.2px');
+  await expect
+    .poll(() => label.evaluate((el) => getComputedStyle(el).color))
+    .toBe('rgb(153, 246, 228)');
+
   await page.waitForLoadState('networkidle');
   await page.reload();
+  await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).bottom)).toBe('36px');
   await expect(html).toHaveAttribute('data-phone-theme', 'dark');
   await expect.poll(background).toBe('rgb(11, 14, 20)');
   await expect.poll(rootSize).toBe('19.2px');
