@@ -155,7 +155,7 @@ test('the phone keeps its own theme and text sizes and leaves computers alone', 
   await page.locator('select[name="bar-color"]').selectOption('teal');
   await page.getByLabel('Distance from bottom edge').selectOption('36');
   const bar = page.getByRole('navigation', { name: 'Phone' });
-  const label = bar.getByRole('link', { name: 'Runs' });
+  const label = bar.getByRole('link', { name: 'Sentiment' });
   await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).bottom)).toBe('36px');
   await expect.poll(() => label.evaluate((el) => getComputedStyle(el).fontSize)).toBe('13.2px');
   await expect
