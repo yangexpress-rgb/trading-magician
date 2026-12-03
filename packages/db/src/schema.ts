@@ -1220,7 +1220,7 @@ export const strategyVersions = pgTable(
      */
     category: text('category').notNull().default('stock_etf'),
     /**
-     * This version changed the strategy's initial capital (N534, ADR 0148):
+     * This version changed the strategy's initial capital (N535, ADR 0148):
      * at Start, from the editor (also while runs are live, the one change a
      * running strategy allows), or when the field was first filled in from a
      * running run. Version history marks it as a capital change.

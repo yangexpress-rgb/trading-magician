@@ -20,7 +20,7 @@ export interface SizingInput {
   /** Strategy equity, for percentage-of-equity sizing. */
   equity: Decimal;
   /**
-   * The initial capital in force, for "% of initial capital" legs (N533). Runs
+   * The initial capital in force, for "% of initial capital" legs (N534). Runs
    * and back tests bind those legs to dollars first (`bindCapital`), so this
    * is only read when an unbound leg is sized directly.
    */

@@ -181,7 +181,7 @@ export async function startBacktest(
   }
 
   // A back test runs at the version's own initial capital, whatever the request sent
-  // (N536, ADR 0148): no form or tool chooses it any more.
+  // (N537, ADR 0148): no form or tool chooses it any more.
   const atCapital = { ...inputs, initialCapital: capitalOf(stored) };
   const runInputs = machine
     ? fitMachineInputs(atCapital)

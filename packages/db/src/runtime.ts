@@ -767,7 +767,7 @@ export async function loadRuntimeWork(
   const stored = parseAnyDefinition(rt.definition);
   const machine = stored.form === 'rules' ? undefined : stored.definition;
   // "% of initial capital" legs trade as the dollars they come to at the capital
-  // the run captured at Start (N533, ADR 0148); the stored rules are not changed.
+  // the run captured at Start (N534, ADR 0148); the stored rules are not changed.
   const definition = machine
     ? machineCarrier(machine)
     : bindCapital(

@@ -17,7 +17,7 @@ import { z } from 'zod';
 export const startBacktestRequest = z.preprocess(
   (v) =>
     v && typeof v === 'object' && !Array.isArray(v)
-      ? // The capital is the version's own (N536): a request can't choose it, so any sent is dropped.
+      ? // The capital is the version's own (N537): a request can't choose it, so any sent is dropped.
         { ...DEFAULT_BACKTEST_INPUTS, ...v, initialCapital: DEFAULT_BACKTEST_INPUTS.initialCapital }
       : v,
   backtestInputsSchema,

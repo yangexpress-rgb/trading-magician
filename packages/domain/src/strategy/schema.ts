@@ -367,7 +367,7 @@ export type OrderSide = (typeof ORDER_SIDES)[number];
  * the leg's stop price, or the Entry's risk distance (ATR × multiple).
  */
 /**
- * `pct_capital` (N533, ADR 0148): a fixed share of the strategy's initial
+ * `pct_capital` (N534, ADR 0148): a fixed share of the strategy's initial
  * capital, never of current equity. Stock and ETF legs of rules strategies
  * only; a run or back test trades it as the dollar amount it comes to
  * (`bindCapital`).
@@ -896,7 +896,7 @@ export const riskProfileSchema = z.object({
   trailingStopSet: z.literal(true).optional(),
   /**
    * The person typed Maximum order size or Maximum strategy exposure
-   * themselves (D-f, N535): the figure is then pinned when the initial
+   * themselves (D-f, N536): the figure is then pinned when the initial
    * capital changes. Absent: a limit at its default share of the capital
    * follows the capital.
    */
@@ -1019,7 +1019,7 @@ export type ProcessSettings = z.infer<typeof processSchema>;
 export const strategyDefinitionSchema = z.object({
   schemaVersion: z.literal(STRATEGY_SCHEMA_VERSION),
   /**
-   * Initial capital in dollars (N532, ADR 0148), shown in What to trade.
+   * Initial capital in dollars (N533, ADR 0148), shown in What to trade.
    * Absent is the default $10,000 (`capitalOf`), so older definitions parse
    * and hash unchanged.
    */

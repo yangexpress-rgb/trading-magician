@@ -30,7 +30,7 @@ const LIMIT_NAMES = {
 
 /**
  * Initial capital (USD) in What to trade (initial capital brief v0.2 §3.1,
- * N532). The amount is applied when the field is left (or Enter), so limits
+ * N533). The amount is applied when the field is left (or Enter), so limits
  * still at their defaults rescale once, from the saved amount, never through
  * the half-typed figures in between.
  *

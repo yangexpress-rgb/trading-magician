@@ -50,7 +50,7 @@ describe('What to trade: a group (ADR 0073)', () => {
     expect(def.entry.orders[0]).toMatchObject({
       legLabel: 'Buy each pick',
       instrumentId: CONTEXT_INSTRUMENT_ID,
-      // 30% of the initial capital per pick (N533): $3,000 on the default $10,000.
+      // 30% of the initial capital per pick (N534): $3,000 on the default $10,000.
       quantity: { type: 'pct_capital', value: '30', rounding: 'down' },
     });
     expect(def.exit.orders).toHaveLength(1);
@@ -173,7 +173,7 @@ describe('What to trade: specific assets (ADR 0073)', () => {
     expect(tradedAssets(first)).toEqual([B]);
     expect(JSON.stringify(first.entry.condition)).toContain(B);
     expect(JSON.stringify(first.entry.condition)).not.toContain(A);
-    // A new leg is 10% of the initial capital, rounded down so it never buys more than its share (N533).
+    // A new leg is 10% of the initial capital, rounded down so it never buys more than its share (N534).
     expect(first.entry.orders[0]?.quantity).toEqual({
       type: 'pct_capital',
       value: '10',

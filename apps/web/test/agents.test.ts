@@ -316,7 +316,7 @@ describe('tools', () => {
       strategy: made.data.id,
       endDate: '2026-09-30',
       lookBack: '3m',
-      // The tool has no capital argument any more (N536): an old client's is ignored.
+      // The tool has no capital argument any more (N537): an old client's is ignored.
       initialCapital: '100000',
     });
     expect(run.isError).toBe(false);

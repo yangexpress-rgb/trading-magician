@@ -101,6 +101,15 @@ test('Execution shows cards, filters in a sheet, and a refused order’s reason'
   await sheet.getByLabel('Strategy').selectOption(buyer.strategyId);
   await expect(page).toHaveURL(new RegExp(`[?&]strategy=${buyer.strategyId}`));
   await tallEnough(page, sheet);
+  // Instrument narrows as you type (N532); closing it leaves the filter off.
+  const instrument = sheet.getByRole('button', { name: 'Instrument' });
+  await instrument.click();
+  const find = sheet.getByRole('searchbox', { name: 'Find instrument' });
+  await find.fill('demo-a');
+  await expect(sheet.getByRole('radio', { name: 'DEMO-A', exact: true })).toBeInViewport();
+  await expect(sheet.getByRole('radio', { name: 'DEMO-B', exact: true })).toHaveCount(0);
+  await instrument.click();
+  await expect(find).toBeHidden();
   await sheet.getByRole('button', { name: 'Show results' }).click();
   await expect(sheet).toBeHidden();
   await expect(list.getByRole('listitem')).toHaveCount(1);

@@ -5,6 +5,7 @@ import { STRATEGY_CATEGORIES, STRATEGY_CATEGORY_LABELS } from '@tm/domain';
 import { Button, cx, SelectField, TextField } from '@tm/ui';
 import { useEffect, useState } from 'react';
 import { accountButtonText, buttonAccounts } from '@/components/accounts/account-label';
+import { ChoicePill } from '@/components/filters/filter-bar';
 import { Segmented } from '@/components/segmented';
 import {
   DATE_PRESETS,
@@ -356,24 +357,19 @@ export function ExecutionFilterBar({
         {/* Instrument, From, To, Phase and Status share the row (N486, N488, N493). */}
         {tab === 'orders' && (
           <>
-            {/* Narrow enough that Status stays on this row at 1780 px (N493). */}
-            <div className={w('w-36 max-w-full')}>
-              <SelectField
-                label="Instrument"
-                name="asset"
-                value={f.instrumentId ?? ''}
-                onChange={(e) =>
-                  onChange({ filters: { instrumentId: e.target.value || undefined } })
-                }
-              >
-                <option value="">Any instrument</option>
-                {instruments.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.symbol}
-                  </option>
-                ))}
-              </SelectField>
-            </div>
+            {/* Type to narrow the list, like Strategy Lab's Asset pill (N532). */}
+            <ChoicePill
+              filter={{
+                kind: 'choice',
+                key: 'asset',
+                label: 'Instrument',
+                options: instruments.map((i) => ({ value: i.id, label: i.symbol })),
+                value: f.instrumentId ?? '',
+                searchable: true,
+              }}
+              onChoice={(v) => onChange({ filters: { instrumentId: v || undefined } })}
+              wide={inSheet}
+            />
             <DateBox
               label="From"
               name="from"

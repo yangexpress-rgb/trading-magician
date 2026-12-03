@@ -442,7 +442,7 @@ export function simulate({
   optionsData,
   onOptionBarsNeeded,
 }: SimulationInput): BacktestResult {
-  // "% of initial capital" legs trade as the dollars they come to at this run's capital (N533).
+  // "% of initial capital" legs trade as the dollars they come to at this run's capital (N534).
   const def = bindCapital(stored, inputs.initialCapital);
   const warnings = new Warnings();
   // Options (ADR 0123): contracts become instruments as the resolver picks them.

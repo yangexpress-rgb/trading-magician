@@ -249,7 +249,7 @@ export const machineDefinitionSchema = z.object({
   form: z.literal(MACHINE_FORM),
   machineVersion: z.literal(MACHINE_SCHEMA_VERSION),
   /**
-   * Initial capital in dollars (N532, ADR 0148): only the run's book and the
+   * Initial capital in dollars (N533, ADR 0148): only the run's book and the
    * back test's capital (§3.3); states keep their own % of equity. Absent is
    * the default $10,000.
    */

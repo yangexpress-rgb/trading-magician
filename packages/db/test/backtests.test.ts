@@ -48,7 +48,7 @@ let accountA: string;
 const as = <T>(userId: string, fn: (tx: Transaction) => Promise<T>) =>
   withTenant(t.app.db, { userId }, fn);
 const asA = <T>(fn: (tx: Transaction) => Promise<T>) => as(userA, fn);
-// A back test runs at the strategy's own initial capital, $10,000 by default (N536, ADR 0148).
+// A back test runs at the strategy's own initial capital, $10,000 by default (N537, ADR 0148).
 const inputs = {
   ...DEFAULT_BACKTEST_INPUTS,
   initialCapital: '10000',

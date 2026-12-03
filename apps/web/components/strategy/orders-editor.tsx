@@ -131,7 +131,7 @@ export function OrdersEditor({
       instrumentId: defaultInstrumentOf(editor),
       accountId: account?.id ?? '',
       side: phase === 'entry' ? 'buy' : 'close',
-      // A new Entry leg is a share of the initial capital (N533): 10%, the old $1,000 on
+      // A new Entry leg is a share of the initial capital (N534): 10%, the old $1,000 on
       // the default $10,000. Exit legs close what is held; an options process sizes its own.
       quantity:
         phase === 'entry' && !definition.process
@@ -256,11 +256,11 @@ export function OrdersEditor({
   );
 }
 
-/** A new Entry leg's share of the initial capital (N533). */
+/** A new Entry leg's share of the initial capital (N534). */
 export const DEFAULT_LEG_PCT_CAPITAL = '10';
 
 /**
- * Under a "% of initial capital" leg (N533): what it comes to, and that it is
+ * Under a "% of initial capital" leg (N534): what it comes to, and that it is
  * worked out from the initial capital, never from current equity.
  */
 export function pctCapitalHelp(pct: string, capital: string, currency: string): string {
@@ -315,7 +315,7 @@ function LegEditor({
   onDuplicate,
   onRemove,
 }: {
-  /** The strategy's initial capital, for "% of initial capital" legs (N533). */
+  /** The strategy's initial capital, for "% of initial capital" legs (N534). */
   capital: string;
   /** Stock and ETF legs of rules strategies only: not options legs, not an options process. */
   pctCapitalAllowed: boolean;
