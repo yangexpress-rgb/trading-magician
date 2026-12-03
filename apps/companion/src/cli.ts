@@ -281,22 +281,25 @@ async function trackb(command: string, args: string[], home: string): Promise<nu
       home,
       new Date().toISOString().slice(0, 10),
       args.includes('--force'),
+      args.includes('--top-up'),
     );
     out(
       `Pool ${plan.pool.from}..${plan.pool.to}: ${plan.pool.days} days; VIX calm ≤ ${plan.terciles.calmMax}, stressed ≥ ${plan.terciles.stressedMin}`,
     );
     for (const s of tb.STRATA)
-      out(`  ${s}: ${plan.picked[s].length} picked, ${plan.order[s].length} in order`);
+      out(
+        `  ${s}: ${plan.picked[s].length} picked, ${plan.order[s].length} in order, at most ${plan.monthCap?.[s] ?? tb.TRACKB_MONTH_CAP} a month`,
+      );
     return 0;
   }
   const python = await ensurePython(home, stamp);
   await tb.ensurePyarrow(python, home, stamp);
   if (command === 'trackb-ingest') {
-    const { CloudData } = await import('./cloud-data');
     const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const perMinute = Number(flag(args, 'calls') ?? tb.TRACKB_CALLS_PER_MINUTE);
     await tb.runIngest({
       home,
-      cloud: new CloudData(client, { pollMs: 1_000 }),
+      cloud: tb.sipPages(client, new tb.CallPacer(perMinute)),
       python,
       symbol,
       concurrency: Number(flag(args, 'concurrency') ?? 3),

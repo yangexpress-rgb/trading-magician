@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { dayWindows, drawSample, poolEnd, STRATA, TRACKB_MONTH_CAP } from './trackb';
+import { CompanionApiError } from './api';
+import {
+  CallPacer,
+  dayWindows,
+  drawSample,
+  poolEnd,
+  sipPages,
+  STRATA,
+  TRACKB_MONTH_CAP,
+} from './trackb';
 
 describe('Track B S1 (N559)', () => {
   it('ends the pool at the last complete month', () => {
@@ -47,5 +56,72 @@ describe('Track B S1 (N559)', () => {
     for (const d of a.picked.calm) expect(a.byDate[d]!.vix).toBeLessThanOrEqual(a.terciles.calmMax);
     for (const d of a.picked.stressed)
       expect(a.byDate[d]!.vix).toBeGreaterThanOrEqual(a.terciles.stressedMin);
+  });
+
+  it('tops a short stratum up under the smallest higher cap, keeping the plain picks', () => {
+    // Low VIX only from March to June: the plain cap of 5 leaves calm short.
+    const vix = new Map<string, number>();
+    for (let d = Date.parse('2025-11-03'); d <= Date.parse('2026-11-30'); d += 86_400_000) {
+      const day = new Date(d).toISOString().slice(0, 10);
+      const month = Number(day.slice(5, 7));
+      vix.set(day, day.startsWith('2026') && month >= 3 && month <= 6 ? 10 : 20 + month);
+    }
+    const opts = { vix, from: '2025-11-03', to: '2026-11-30', seed: 7, perStratum: 40 };
+    const plain = drawSample(opts);
+    const top = drawSample({ ...opts, topUp: true });
+    expect(plain.picked.calm.length).toBeLessThan(40);
+    expect(plain.monthCap?.calm).toBe(TRACKB_MONTH_CAP);
+    expect(top.picked.calm).toHaveLength(40);
+    expect(top.picked.calm.slice(0, plain.picked.calm.length)).toEqual(plain.picked.calm);
+    const cap = top.monthCap?.calm ?? 0;
+    expect(cap).toBeGreaterThan(TRACKB_MONTH_CAP);
+    const months = new Map<string, number>();
+    for (const d of top.picked.calm)
+      months.set(d.slice(0, 7), (months.get(d.slice(0, 7)) ?? 0) + 1);
+    expect(Math.max(...months.values())).toBe(cap);
+    for (const s of STRATA)
+      expect(top.picked[s].slice(0, plain.picked[s].length)).toEqual(plain.picked[s]);
+    expect(new Set(top.order.calm).size).toBe(top.order.calm.length);
+  });
+
+  it('keeps calls under the minute budget', async () => {
+    let now = 0;
+    const pacer = new CallPacer(
+      3,
+      () => now,
+      async (ms) => {
+        now += ms;
+      },
+    );
+    const at: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      await pacer.take();
+      at.push(now);
+    }
+    expect(at.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(at[3]).toBeGreaterThanOrEqual(60_000);
+    expect(at[6]).toBeGreaterThanOrEqual(120_000);
+  });
+
+  it('reads the same request after a rate limit, never asking again', async () => {
+    const calls: string[] = [];
+    let looks = 0;
+    const client = {
+      fetch: async () => {
+        calls.push('fetch');
+        if (calls.length === 1) throw new CompanionApiError(429, 'rate_limited', 'slow down', 1);
+        return 'id-1';
+      },
+      fetchState: async (id: string) => {
+        calls.push(`state ${id}`);
+        looks++;
+        if (looks === 1) throw new CompanionApiError(429, 'rate_limited', 'slow down', 1);
+        if (looks === 2) return { status: 'pending' as const };
+        return { status: 'done' as const, answer: { rows: '[]', next: null } };
+      },
+    };
+    const pages = sipPages(client, new CallPacer(100), { wait: async () => {} });
+    expect(await pages.ask({ symbol: 'SPY' })).toEqual({ rows: '[]', next: null });
+    expect(calls).toEqual(['fetch', 'fetch', 'state id-1', 'state id-1', 'state id-1']);
   });
 });

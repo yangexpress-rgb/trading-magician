@@ -43,3 +43,15 @@ which holds no Alpaca key, while the admin's key lives only in the cloud (KMS). 
 The fetch is bounded by the channel's four open requests and the worker's poll, about a day for
 SPY. The `trackb-probe` Railway service is no longer needed for S1. `tm-companion trackb-report`
 writes the S1 report from the day manifests.
+
+## Amendment (2026-12-03): pacing the page requests
+
+The first run spent most of its time refused: each page was a request plus a status read every
+second, over three lanes, against the companion's 120 calls a minute, and a refused status read
+abandoned the request and asked again, leaving unread answers holding the four open slots for up
+to an hour. The companion now paces its own calls (90 a minute by default, `--calls`), first looks
+for an answer after the worker's 3-second loop and then every 1.5 seconds, and waits out a refusal
+and reads the same request again, never re-asking. The cloud's limits are unchanged.
+
+`trackb-plan --top-up` can fill a stratum the monthly cap leaves short, raising that stratum's cap
+only as far as needed and keeping the plain picks first; it is used only on Yong's say-so.
