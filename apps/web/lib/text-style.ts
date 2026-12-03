@@ -134,7 +134,7 @@ export const ROLE_INFO: readonly RoleInfo[] = [
     normally: 'System font, 14 to 16 px regular, relaxed line spacing',
     defaultFont: 'system',
     sample: 'Buy the top ten S&P 500 names that rise 3% on their earnings day.',
-    normalColor: 'the Content and values colour',
+    normalColor: 'the same as content, until given its own',
   },
   {
     id: 'mono',
