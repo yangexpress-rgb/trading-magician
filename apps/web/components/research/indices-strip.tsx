@@ -65,6 +65,61 @@ function Range({
   );
 }
 
+/**
+ * The 52-week range as CNBC draws it (N549): low and high above a bar, green
+ * from the low to the last value and red from there to the high, with a
+ * marker under the last value.
+ */
+function RangeBar({
+  low,
+  high,
+  last,
+  locale,
+  closes,
+}: {
+  low: number | null;
+  high: number | null;
+  last: number | null;
+  locale: string;
+  closes: boolean;
+}) {
+  if (low === null || high === null) return <span>—</span>;
+  const at =
+    last === null || high <= low ? null : Math.min(1, Math.max(0, (last - low) / (high - low)));
+  const pct = at === null ? null : `${(at * 100).toFixed(1)}%`;
+  return (
+    <div className="w-44 min-w-[9rem]" data-testid="range-52" data-at={at?.toFixed(3) ?? ''}>
+      <div className="flex justify-between text-xs">
+        <span>{level(low, locale)}</span>
+        <span>
+          {level(high, locale)}
+          {closes && <span className="text-ink-muted">*</span>}
+        </span>
+      </div>
+      <div className="relative mt-0.5 h-3" aria-hidden>
+        <div className="flex h-1 overflow-hidden rounded-sm">
+          {pct === null ? (
+            <div className="h-full w-full bg-line" />
+          ) : (
+            <>
+              <div className="h-full bg-ok" style={{ width: pct }} />
+              <div className="h-full flex-1 bg-danger" />
+            </>
+          )}
+        </div>
+        {pct !== null && (
+          <span
+            className="absolute top-1 -translate-x-1/2 text-[0.6rem] leading-none"
+            style={{ left: pct }}
+          >
+            ▲
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function IndicesStrip({
   rows,
   prefs,
@@ -87,7 +142,7 @@ export function IndicesStrip({
               <th className="py-1 pr-3 text-right font-medium">Chg</th>
               <th className="py-1 pr-3 text-right font-medium">Chg %</th>
               <th className="py-1 pr-3 text-right font-medium">Day range</th>
-              <th className="py-1 pr-3 text-right font-medium">52-wk range</th>
+              <th className="py-1 pr-3 font-medium">52-wk range</th>
               <th className="py-1 font-medium">As of</th>
             </tr>
           </thead>
@@ -115,9 +170,14 @@ export function IndicesStrip({
                     note={r.dayRangeNote}
                   />
                 </td>
-                <td className="py-2 pr-3 text-right tabular-nums">
-                  <Range low={r.low52} high={r.high52} locale={prefs.locale} />
-                  {r.basis52 === 'closes' && <span className="text-ink-muted">*</span>}
+                <td className="py-2 pr-3 tabular-nums">
+                  <RangeBar
+                    low={r.low52}
+                    high={r.high52}
+                    last={r.last}
+                    locale={prefs.locale}
+                    closes={r.basis52 === 'closes'}
+                  />
                 </td>
                 <td
                   className={cx(
