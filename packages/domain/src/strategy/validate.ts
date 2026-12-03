@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { capitalOf, pctOfCapital } from './capital';
 import { stockGroup } from '../market/stock-groups';
 import { assertAllowedTradingMode } from '../trading-mode';
 import { DEMO_VENUE_CODE } from '../integrations/providers';
@@ -1621,6 +1622,36 @@ function checkQuantity(
           o.id,
         );
       break;
+    case 'pct_capital': {
+      // N534: a share of the initial capital, for stock and ETF legs of rules strategies.
+      if (q.gt(100))
+        add(
+          'error',
+          'invalid_quantity',
+          `"${o.legLabel}" can't use more than 100% of the initial capital`,
+          qPath,
+          o.id,
+        );
+      if (def.process)
+        add(
+          'error',
+          'pct_capital_process',
+          `"${o.legLabel}" is part of an options process: size it in contracts or units`,
+          [...path, 'quantity', 'type'],
+          o.id,
+        );
+      const amount = pctOfCapital(o.quantity.value, capitalOf(def));
+      if (def.risk.maxOrderNotional && new Decimal(amount).gt(def.risk.maxOrderNotional)) {
+        add(
+          'error',
+          'exceeds_max_order_notional',
+          `"${o.legLabel}" is ${o.quantity.value}% of the ${capitalOf(def)} initial capital, ${amount}: larger than the strategy's maximum order size of ${def.risk.maxOrderNotional}`,
+          qPath,
+          o.id,
+        );
+      }
+      break;
+    }
     case 'notional':
       if (def.risk.maxOrderNotional && q.gt(def.risk.maxOrderNotional)) {
         add(

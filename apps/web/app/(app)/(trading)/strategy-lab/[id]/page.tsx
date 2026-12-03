@@ -159,7 +159,8 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
               <Link href={`/strategy-lab/${strategy.id}/versions/${v.versionNo}`}>
                 Version {v.versionNo}
               </Link>
-              {v.id === strategy.currentVersion?.id && ' (current)'} ·{' '}
+              {v.id === strategy.currentVersion?.id && ' (current)'}
+              {v.capitalChange && ' · initial capital changed'} ·{' '}
               {formatDateTime(v.createdAt, prefs)}
             </li>
           ))}

@@ -1219,6 +1219,13 @@ export const strategyVersions = pgTable(
      * the version is written; versions never change, so neither does this.
      */
     category: text('category').notNull().default('stock_etf'),
+    /**
+     * This version changed the strategy's initial capital (N535, ADR 0148):
+     * at Start, from the editor (also while runs are live, the one change a
+     * running strategy allows), or when the field was first filled in from a
+     * running run. Version history marks it as a capital change.
+     */
+    capitalChange: boolean('capital_change').notNull().default(false),
     createdBy: uuid('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

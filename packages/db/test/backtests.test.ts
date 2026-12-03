@@ -48,7 +48,13 @@ let accountA: string;
 const as = <T>(userId: string, fn: (tx: Transaction) => Promise<T>) =>
   withTenant(t.app.db, { userId }, fn);
 const asA = <T>(fn: (tx: Transaction) => Promise<T>) => as(userA, fn);
-const inputs = { ...DEFAULT_BACKTEST_INPUTS, from: '2024-01-02', to: '2024-06-28' };
+// A back test runs at the strategy's own initial capital, $10,000 by default (N537, ADR 0148).
+const inputs = {
+  ...DEFAULT_BACKTEST_INPUTS,
+  initialCapital: '10000',
+  from: '2024-01-02',
+  to: '2024-06-28',
+};
 const QUEUE = { leaseSeconds: 30, maxAttempts: 2 };
 
 async function createUser(email: string): Promise<string> {

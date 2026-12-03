@@ -23,10 +23,13 @@ import {
  * explains anything left to fix.
  */
 
-/** Dollars each pick buys in a new group (the amount is per pick, ADR 0073). */
-export const DEFAULT_PICK_NOTIONAL = '3000';
-/** Dollars a new asset's Entry leg buys. */
-export const DEFAULT_ASSET_NOTIONAL = '1000';
+/**
+ * The share of the initial capital each pick buys in a new group (the amount
+ * is per pick, ADR 0073; N534): 30%, the old $3,000 on the default $10,000.
+ */
+export const DEFAULT_PICK_PCT_CAPITAL = '30';
+/** The share of the initial capital a new asset's Entry leg buys (N534): 10%, the old $1,000. */
+export const DEFAULT_ASSET_PCT_CAPITAL = '10';
 
 type GroupTrade = Extract<Trade, { kind: 'group' }>;
 
@@ -115,7 +118,8 @@ export function addAsset(
     side: first?.side ?? 'buy',
     quantity: first
       ? { ...first.quantity }
-      : { type: 'notional', value: DEFAULT_ASSET_NOTIONAL, rounding: 'up' },
+      : // Rounded down, so the leg never buys more than its share (§3.2).
+        { type: 'pct_capital', value: DEFAULT_ASSET_PCT_CAPITAL, rounding: 'down' },
     orderType: 'market',
     timeInForce: 'day',
     timing: { mode: 'immediate' },
@@ -173,7 +177,7 @@ export function toGroup(
   const quantity: PlannedOrder['quantity'] =
     first && first.quantity.type !== 'units'
       ? first.quantity
-      : { type: 'notional', value: DEFAULT_PICK_NOTIONAL, rounding: 'up' };
+      : { type: 'pct_capital', value: DEFAULT_PICK_PCT_CAPITAL, rounding: 'down' };
   const template: PlannedOrder = {
     ...(first ?? {
       id: randomId(),

@@ -89,6 +89,12 @@ export interface EditorContextValue {
    * Off, legs offer no options fields; a saved options leg still shows them.
    */
   optionsTrading?: boolean | undefined;
+  /**
+   * Saves a new initial capital at once as a new version while the strategy
+   * runs (initial capital brief v0.2 §3.5, D-e): the one change a running
+   * strategy takes. Absent outside the strategy page.
+   */
+  saveCapital?: ((capital: string) => Promise<void>) | undefined;
 }
 
 export const EditorContext = createContext<EditorContextValue | null>(null);

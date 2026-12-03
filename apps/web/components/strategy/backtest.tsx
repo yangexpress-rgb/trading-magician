@@ -18,8 +18,16 @@ import {
   type BacktestRunDto,
   type BacktestRunSummaryDto,
   type BacktestTradeDto,
+  type StartBacktestRequest,
 } from '@tm/contracts';
-import { addDays, groupMembersAsOf, nyDate, stockGroup } from '@tm/domain';
+import {
+  addDays,
+  capitalOf,
+  DEFAULT_INITIAL_CAPITAL,
+  groupMembersAsOf,
+  nyDate,
+  stockGroup,
+} from '@tm/domain';
 import {
   Alert,
   Badge,
@@ -74,7 +82,7 @@ export interface BacktestsState {
   selected: { run: BacktestRunDto; trades: BacktestTradeDto[] | null } | null;
   active: BacktestRunSummaryDto | undefined;
   select: (runId: string) => void;
-  start: (inputs: BacktestInputs) => Promise<void>;
+  start: (inputs: StartBacktestRequest) => Promise<void>;
   cancel: (runId: string) => Promise<void>;
 }
 
@@ -148,7 +156,7 @@ export function useBacktests(strategyId: string): BacktestsState {
   }, [selectedId, selectedStatus]);
 
   const start = useCallback(
-    async (inputs: BacktestInputs) => {
+    async (inputs: StartBacktestRequest) => {
       const run = await apiClient.backtests.start(strategyId, inputs);
       setRuns((list) => [run, ...(list ?? [])]);
       setSelectedId(run.id);
@@ -168,7 +176,6 @@ export function useBacktests(strategyId: string): BacktestsState {
 // Inputs
 
 type MoneyKey =
-  | 'initialCapital'
   | 'adjustment'
   | 'slippageBps'
   | 'commissionPerShare'
@@ -195,8 +202,10 @@ function defaultLookback(to: string, interval: BacktestInterval): BacktestLookba
 }
 
 function defaultValues(interval: BacktestInterval): FormValues {
-  const { interval: _bars, ...rest } = DEFAULT_BACKTEST_INPUTS;
+  // The capital is the strategy's own (N537): the form has no field for it.
+  const { interval: _bars, initialCapital: _capital, ...rest } = DEFAULT_BACKTEST_INPUTS;
   void _bars;
+  void _capital;
   const today = nyDate(new Date().toISOString());
   return {
     ...rest,
@@ -206,6 +215,14 @@ function defaultValues(interval: BacktestInterval): FormValues {
     symbols: '',
   };
 }
+
+const formatCapital = (v: string) =>
+  new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 2,
+    minimumFractionDigits: 0,
+  }).format(Number(v));
 
 /** Symbols typed for a run, upper case, in order, once each. */
 export function parseSymbols(text: string): string[] {
@@ -284,6 +301,7 @@ export function BacktestInputsForm({
   state,
   blocked,
   definition,
+  capital,
   instruments = [],
 }: {
   state: BacktestsState;
@@ -291,6 +309,8 @@ export function BacktestInputsForm({
   blocked: string | null;
   /** The rules being tested: they set the bars (N233) and the group (N235). */
   definition?: StrategyDefinition | undefined;
+  /** The saved initial capital the run starts with (N537); else the rules' own. */
+  capital?: string | undefined;
   /** Instruments the editor knows, to name a list group's members. */
   instruments?: readonly { id: string; symbol: string }[] | undefined;
 }) {
@@ -325,6 +345,7 @@ export function BacktestInputsForm({
           : null
       : null;
   const dates = runDates(values.endDate, values.lookback, today);
+  const runCapital = capital ?? (definition ? capitalOf(definition) : DEFAULT_INITIAL_CAPITAL);
 
   const runBlocked =
     blocked ??
@@ -341,7 +362,6 @@ export function BacktestInputsForm({
         to: dates.to,
         lookback: values.lookback,
         interval,
-        initialCapital: values.initialCapital,
         adjustment: values.adjustment as BacktestInputs['adjustment'],
         slippageBps: values.slippageBps,
         commissionPerShare: values.commissionPerShare,
@@ -415,7 +435,13 @@ export function BacktestInputsForm({
             </option>
           ))}
         </SelectField>
-        {field('initialCapital', 'Initial capital (USD)', { inputMode: 'decimal' })}
+        <div>
+          <p className="text-sm font-semibold">Initial capital</p>
+          <p className="mt-1 text-sm text-content">{formatCapital(runCapital)}</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            The strategy&rsquo;s own, from What to trade. To test another amount, change it there.
+          </p>
+        </div>
         <SelectField
           name="bt-adjustment"
           label="Price adjustment"

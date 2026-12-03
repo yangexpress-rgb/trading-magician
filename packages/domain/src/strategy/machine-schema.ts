@@ -1,3 +1,4 @@
+import { initialCapitalSchema } from './capital';
 import { z } from 'zod';
 import { randomId, type IdFactory } from './ids';
 import { DEFAULT_EXECUTION } from './defaults';
@@ -247,6 +248,12 @@ export type MachineRisk = z.infer<typeof machineRiskSchema>;
 export const machineDefinitionSchema = z.object({
   form: z.literal(MACHINE_FORM),
   machineVersion: z.literal(MACHINE_SCHEMA_VERSION),
+  /**
+   * Initial capital in dollars (N533, ADR 0148): only the run's book and the
+   * back test's capital (§3.3); states keep their own % of equity. Absent is
+   * the default $10,000.
+   */
+  initialCapital: initialCapitalSchema.optional(),
   trade: machineTradeSchema,
   machine: machineSchema,
   execution: machineExecutionSchema,

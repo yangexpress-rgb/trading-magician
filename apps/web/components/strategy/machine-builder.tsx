@@ -9,11 +9,14 @@ import {
   type MachineGroup,
   type MachineRow,
   type MachineState,
+  capitalOf,
+  withMachineCapital,
 } from '@tm/domain';
 import { Alert, Button, Card, cx } from '@tm/ui';
 import { useEffect, useMemo, useState } from 'react';
 import { ConditionTreeEditor, type MachineRuleScope } from './condition-editor';
 import { EditorContext, useEditor } from './editor-context';
+import { InitialCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect, RowButton } from './fields';
 import { InstrumentSelect } from './instrument-select';
 import { apiClient } from '@/lib/api-client';
@@ -166,6 +169,15 @@ export function MachineBuilder({
     }
   };
 
+  // While it runs, only the initial capital can change: saved at once as a new version (D-e).
+  const saveCapital = async (capital: string) => {
+    const next = withMachineCapital(base, capital);
+    const detail = await apiClient.strategies.update(strategyId, { rowVersion, definition: next });
+    setBase(next);
+    setDraft(next);
+    onSaved(detail);
+  };
+
   const states = draft.machine.states;
   const rows = draft.machine.rows;
   const stateName = (id: string) => states.find((s) => s.id === id)?.name;
@@ -230,6 +242,15 @@ export function MachineBuilder({
               + Add signal
             </button>
           )}
+          <InitialCapitalField
+            capital={capitalOf(draft)}
+            editable={editable}
+            running={!editable}
+            machine
+            onCommit={(capital) => set((d) => withMachineCapital(d, capital))}
+            onSaveRunning={editable ? undefined : saveCapital}
+            error={issueAt(['initialCapital'])}
+          />
         </Card>
 
         <Card aria-labelledby="machine-states-heading">

@@ -18,6 +18,7 @@ import {
   type StrategyStatus,
   DISPLAY_STATUS_LABELS,
   strategyDisplayStatus,
+  withCapital,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, ModeBadge } from '@tm/ui';
 import { useRouter } from 'next/navigation';
@@ -205,6 +206,21 @@ export function StrategyEditor({
     }
   }
 
+  // While it runs, only the initial capital can change: saved at once as a new version (D-e).
+  const saveCapital = useCallback(
+    async (capital: string) => {
+      const saved = await apiClient.strategies.update(strategyId, {
+        rowVersion,
+        definition: withCapital(definition, capital),
+      });
+      setRowVersion(saved.rowVersion);
+      setSavedJson(canonicalJson(saved.definition));
+      setDefinition(saved.definition);
+      router.refresh();
+    },
+    [strategyId, rowVersion, definition, setRowVersion, router],
+  );
+
   const slotMode = slotModeOf(definition);
   // Options legs in the rules form (N443): one warning, on the first options leg's Orders list.
   const crossUseLegId = firstCrossUseLegId(definition);
@@ -261,6 +277,7 @@ export function StrategyEditor({
       optionUnderlyings,
       mlModels,
       optionsTrading,
+      saveCapital: editable ? undefined : saveCapital,
     }),
     [
       instruments,
@@ -276,6 +293,7 @@ export function StrategyEditor({
       optionUnderlyings,
       mlModels,
       optionsTrading,
+      saveCapital,
     ],
   );
 
@@ -330,7 +348,10 @@ export function StrategyEditor({
       )}
       {!editable && (
         <div className="mb-4">
-          <Alert tone="info">This strategy is running on paper. Stop it to change its rules.</Alert>
+          <Alert tone="info">
+            This strategy is running on paper. Stop it to change its rules. Its initial capital can
+            still change, in What to trade.
+          </Alert>
         </div>
       )}
 

@@ -50,6 +50,7 @@ import {
 } from '@/lib/slot-edits';
 import { ConditionTreeEditor } from './condition-editor';
 import { defaultInstrumentOf, useEditor } from './editor-context';
+import { RulesCapitalField } from './initial-capital-field';
 import { MetricRefFields } from './expression-editor';
 import { MiniInput, MiniSelect, RowButton } from './fields';
 import { InstrumentSelect } from './instrument-select';
@@ -140,6 +141,7 @@ export function WhatToTrade({
       ) : (
         <AssetsEditor definition={definition} assets={assets} onChange={onChange} />
       )}
+      <RulesCapitalField definition={definition} onChange={onChange} />
     </Card>
   );
 }

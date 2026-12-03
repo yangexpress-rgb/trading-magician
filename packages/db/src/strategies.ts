@@ -32,6 +32,12 @@ import {
   type ValidationResult,
   optionsStartProblem,
   optionsTradingEnabled,
+  capitalOf,
+  DEFAULT_INITIAL_CAPITAL,
+  normaliseCapital,
+  sameCapital,
+  withCapital,
+  withMachineCapital,
 } from '@tm/domain';
 import { optionsAccountView, optionsUses, wheelAccountProblem } from './options-trading';
 import { runHoldings, type RunHoldings } from './run-positions';
@@ -47,7 +53,6 @@ import {
   isNotNull,
   gte,
   lt,
-  max,
   ne,
   or,
   sql,
@@ -134,6 +139,28 @@ export type StoredDefinition = StrategyDefinition | MachineDefinition;
 
 export const isMachineDefinition = (d: StoredDefinition): d is MachineDefinition =>
   (d as { form?: unknown }).form === MACHINE_FORM;
+
+/** A stored definition's initial capital; one that no longer parses reads as the default. */
+function storedCapitalOf(stored: unknown): string {
+  const v = (stored as { initialCapital?: unknown } | null)?.initialCapital;
+  return typeof v === 'string' && v !== '' ? normaliseCapital(v) : DEFAULT_INITIAL_CAPITAL;
+}
+
+/** Either form with a new initial capital (§3.5, §3.6 of the initial capital brief). */
+export function withStoredCapital(def: StoredDefinition, capital: string): StoredDefinition {
+  return isMachineDefinition(def) ? withMachineCapital(def, capital) : withCapital(def, capital);
+}
+
+/**
+ * Whether `next` is `previous` with only its initial capital changed, in the
+ * way the editor and Start change it (§3.5, D-e): the one change a running
+ * strategy allows.
+ */
+export function isCapitalOnlyChange(previous: StoredDefinition, next: StoredDefinition): boolean {
+  const capital = capitalOf(next);
+  if (sameCapital(capitalOf(previous), capital)) return false;
+  return definitionHash(withStoredCapital(previous, capital)) === definitionHash(next);
+}
 
 export function definitionHash(def: StoredDefinition): string {
   return createHash('sha256').update(canonicalJson(def)).digest('hex');
@@ -514,6 +541,8 @@ export interface StrategyVersionSummary {
   versionNo: number;
   definitionHash: string;
   createdAt: Date;
+  /** Made by changing only the initial capital (initial capital brief v0.2 §3.5). */
+  capitalChange?: boolean;
 }
 
 export type StrategyForm = 'rules' | typeof MACHINE_FORM;
@@ -605,6 +634,7 @@ export async function getStrategy(tx: Transaction, id: string): Promise<Strategy
       versionNo: strategyVersions.versionNo,
       definitionHash: strategyVersions.definitionHash,
       createdAt: strategyVersions.createdAt,
+      capitalChange: strategyVersions.capitalChange,
     })
     .from(strategyVersions)
     .where(eq(strategyVersions.strategyId, id))
@@ -833,18 +863,30 @@ export async function validateStoredStrategy(
   tx: Transaction,
   id: string,
   accountId?: string,
+  /**
+   * The initial capital the Start dialog shows, when the person changed it
+   * there: the checks then see the rules as Start would write them back
+   * (§3.5 of the initial capital brief), so a back test made at the old
+   * capital reads as out of date before the run starts, not after.
+   */
+  capital?: string,
 ): Promise<{
   validation: ValidationResult;
   definitionHash: string;
   backtest: LatestBacktest | null;
 }> {
   const row = await loadStrategyRow(tx, id);
-  const draft = parseStoredOrThrow(row.draftDefinition);
+  const saved = parseStoredOrThrow(row.draftDefinition);
+  const draft =
+    capital !== undefined && !sameCapital(capital, capitalOf(saved))
+      ? withStoredCapital(saved, capital)
+      : saved;
+  const hash = draft === saved ? row.draftHash : definitionHash(draft);
   const ctx = await loadValidationContext(tx);
   const backtest = await latestBacktestFor(tx, id);
   const full = {
     ...ctx,
-    definitionHash: row.draftHash,
+    definitionHash: hash,
     backtest: backtest && {
       definitionHash: backtest.definitionHash,
       completedAt: backtest.finishedAt,
@@ -855,7 +897,7 @@ export async function validateStoredStrategy(
     validation: isMachineDefinition(draft)
       ? await withMachineStartChecks(tx, id, draft, accountId, validateMachine(draft, full))
       : validateStrategy(accountId ? bindDefinitionToAccount(draft, accountId) : draft, full),
-    definitionHash: row.draftHash,
+    definitionHash: hash,
     backtest,
   };
 }
@@ -909,9 +951,15 @@ async function insertVersion(
   hash: string,
 ) {
   const [last] = await tx
-    .select({ n: max(strategyVersions.versionNo) })
+    .select({ n: strategyVersions.versionNo, definition: strategyVersions.definition })
     .from(strategyVersions)
-    .where(eq(strategyVersions.strategyId, strategyId));
+    .where(eq(strategyVersions.strategyId, strategyId))
+    .orderBy(desc(strategyVersions.versionNo))
+    .limit(1);
+  // A version whose initial capital differs from the one before is marked as a
+  // capital change in version history (N535, ADR 0148). A first version isn't.
+  const capitalChange =
+    last !== undefined && !sameCapital(storedCapitalOf(last.definition), capitalOf(def));
   const [version] = await tx
     .insert(strategyVersions)
     .values({
@@ -922,6 +970,7 @@ async function insertVersion(
       definition: def,
       definitionHash: hash,
       category: strategyCategory(def),
+      capitalChange,
       createdBy: userId,
     })
     .returning();
@@ -1096,8 +1145,13 @@ export async function updateStrategy(
         : optionsTrailingStopDefault(previous, next);
     hash = definitionHash(def);
     if (hash !== before.draftHash) {
-      if (before.status === 'actively_executing') {
-        throw new StrategyError('invalid_state', 'Stop this strategy before changing its rules');
+      // A running strategy's rules are locked, except its initial capital (D-e, N535): that
+      // change becomes a new version below, and its live runs stay on theirs.
+      if (before.status === 'actively_executing' && !isCapitalOnlyChange(previous, def)) {
+        throw new StrategyError(
+          'invalid_state',
+          'Stop this strategy before changing its rules. Only its initial capital can change while it runs.',
+        );
       }
       values.draftDefinition = def;
       values.draftSchemaVersion = schemaVersionOf(def);
@@ -1343,18 +1397,36 @@ async function runAccountFor(
  * gets one more run, on another account, pinned to the same version; its other runs
  * are not touched.
  */
+/** The definition hash of a strategy's current version, if it has one. */
+async function currentVersionHash(
+  tx: Transaction,
+  versionId: string | null,
+): Promise<string | undefined> {
+  if (!versionId) return undefined;
+  const [v] = await tx
+    .select({ hash: strategyVersions.definitionHash })
+    .from(strategyVersions)
+    .where(eq(strategyVersions.id, versionId));
+  return v?.hash;
+}
+
 export async function startStrategy(
   tx: Transaction,
   userId: string,
   id: string,
   input: StartStrategyInput,
 ): Promise<StrategyDetail> {
-  const row = await loadStrategyRow(tx, id);
+  let row = await loadStrategyRow(tx, id);
   if (row.archivedAt)
     throw new StrategyError('invalid_state', 'Restore this strategy before starting it');
+  // The definition's initial capital, unless the Start dialog changed it (N535, ADR 0148).
+  const savedDef = parseStoredOrThrow(row.draftDefinition);
   let startingCapital: string;
   try {
-    startingCapital = startingCapitalOf(input.startingCapital);
+    startingCapital =
+      input.startingCapital === undefined
+        ? capitalOf(savedDef)
+        : startingCapitalOf(input.startingCapital);
   } catch (error) {
     throw new StrategyError('transition_blocked', (error as Error).message, {
       reason: 'starting_capital',
@@ -1439,6 +1511,29 @@ export async function startStrategy(
       );
     }
   }
+  // A capital changed at Start overrides the definition's (§3.5, N535): the draft takes
+  // it (with any limits still at their defaults, D-f), and the version step below makes
+  // the new version the run binds. Beside a live run this is the one change allowed
+  // (D-e): those runs keep their version and their captured capital.
+  let expectedRowVersion = input.rowVersion;
+  let capitalWrittenBack = false;
+  /** The definition the new version holds: the draft, with the Start capital when it changed. */
+  let runDef: StoredDefinition = stored;
+  if (!sameCapital(startingCapital, capitalOf(savedDef))) {
+    if (adding && (await currentVersionHash(tx, row.currentVersionId)) !== row.draftHash) {
+      throw new StrategyError('invalid_state', 'Stop this strategy before changing its rules');
+    }
+    const next = withStoredCapital(savedDef, startingCapital);
+    row = await updateRow(tx, id, input.rowVersion, {
+      draftDefinition: next,
+      draftSchemaVersion: schemaVersionOf(next),
+      draftHash: definitionHash(next),
+      category: strategyCategory(next),
+    });
+    expectedRowVersion = row.rowVersion;
+    capitalWrittenBack = true;
+    runDef = next;
+  }
   const { validation, backtest } = await validateStoredStrategy(tx, id, account.id);
   const plan = planTransition({
     // Another run starts from the same checks as a first start (N308).
@@ -1471,30 +1566,26 @@ export async function startStrategy(
   if (!adding) await assertWithinLimit(tx, userId, 'activeStrategies');
 
   let versionId = row.currentVersionId;
-  const current = versionId
-    ? (
-        await tx
-          .select({ hash: strategyVersions.definitionHash })
-          .from(strategyVersions)
-          .where(eq(strategyVersions.id, versionId))
-      )[0]
-    : undefined;
-  if (current?.hash !== row.draftHash) {
-    if (adding) {
+  if ((await currentVersionHash(tx, versionId)) !== row.draftHash) {
+    if (adding && !capitalWrittenBack) {
       // Rules can't change while it runs, so this only happens with a stale draft.
       throw new StrategyError('invalid_state', 'Stop this strategy before changing its rules');
     }
-    const version = await insertVersion(tx, userId, id, stored, row.draftHash);
+    const version = await insertVersion(tx, userId, id, runDef, row.draftHash);
     versionId = version.id;
   }
   const acknowledged = [...new Set(validation.warnings.map((w) => w.code))];
 
   if (!adding) {
-    await updateRow(tx, id, input.rowVersion, {
+    await updateRow(tx, id, expectedRowVersion, {
       status: 'actively_executing',
       hasBeenActive: true,
       currentVersionId: versionId,
     });
+  } else if (versionId !== row.currentVersionId) {
+    // The capital-only version the new run binds becomes the strategy's current one;
+    // the live runs stay on theirs (D-e).
+    await tx.update(strategies).set({ currentVersionId: versionId }).where(eq(strategies.id, id));
   }
   if (!versionId) throw new StrategyError('invalid_state', 'The strategy has no version to run');
   // The worker picks the runtime up on its next poll (§8.1).
@@ -1534,6 +1625,7 @@ export async function startStrategy(
       runtimeId,
       accountId: account.id,
       startingCapital,
+      capitalWrittenBack,
     },
   });
   await notify(tx, {
@@ -1662,4 +1754,67 @@ export async function stopStrategy(
     });
   }
   return getStrategy(tx, id);
+}
+
+/**
+ * The initial capital migration (initial capital brief v0.2 §3.7, D-c, ADR
+ * 0148): a strategy with a run going (running or paused) takes that run's
+ * starting capital; every other strategy keeps the field absent, which is the
+ * default $10,000. Only the amount is written: no leg and no limit changes.
+ * When the draft is the current version, the amount is also saved as a new
+ * version marked as a capital change, and the runs going keep theirs. A draft
+ * that already names a capital is left alone, so it runs once. Requires the
+ * owner connection (it reads every tenant).
+ */
+export async function adoptRunningCapital(tx: Transaction): Promise<{ updated: number }> {
+  const runs = await tx
+    .select({
+      strategyId: strategyRuntimes.strategyId,
+      capital: strategyRuntimes.startingCapital,
+    })
+    .from(strategyRuntimes)
+    .where(ne(strategyRuntimes.status, 'stopped'))
+    .orderBy(desc(strategyRuntimes.startedAt));
+  // The latest run going decides (strategies with several runs, N396).
+  const capitalByStrategy = new Map<string, string>();
+  for (const r of runs) {
+    if (!capitalByStrategy.has(r.strategyId)) {
+      capitalByStrategy.set(r.strategyId, normaliseCapital(r.capital));
+    }
+  }
+  let updated = 0;
+  for (const [strategyId, capital] of capitalByStrategy) {
+    if (sameCapital(capital, DEFAULT_INITIAL_CAPITAL)) continue;
+    const [row] = await tx
+      .select()
+      .from(strategies)
+      .where(and(eq(strategies.id, strategyId), isNull(strategies.deletedAt)));
+    if (!row) continue;
+    const draft = row.draftDefinition as { initialCapital?: unknown } | null;
+    if (!draft || draft.initialCapital !== undefined) continue;
+    let def: StoredDefinition;
+    try {
+      def = parseStoredOrThrow(row.draftDefinition);
+    } catch {
+      continue;
+    }
+    // Only the amount: the limits and legs stay exactly as they were (§3.7).
+    const next = { ...def, initialCapital: capital } as StoredDefinition;
+    const hash = definitionHash(next);
+    const values: Partial<typeof strategies.$inferInsert> = {
+      draftDefinition: next,
+      draftSchemaVersion: schemaVersionOf(next),
+      draftHash: hash,
+    };
+    if (row.currentVersionId) {
+      const currentHash = await currentVersionHash(tx, row.currentVersionId);
+      if (currentHash === row.draftHash) {
+        const version = await insertVersion(tx, row.userId, row.id, next, hash);
+        values.currentVersionId = version.id;
+      }
+    }
+    await updateRow(tx, row.id, row.rowVersion, values);
+    updated += 1;
+  }
+  return { updated };
 }

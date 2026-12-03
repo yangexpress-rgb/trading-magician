@@ -191,11 +191,20 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
       getVersion: (id: string, versionNo: number) =>
         call<StrategyVersionDto>('GET', `/strategies/${enc(id)}/versions/${versionNo}`),
       /** With an account, the checks Start makes for a run on it (N398). */
-      validate: (id: string, accountId?: string) =>
-        call<ValidateStrategyDto>(
+      /**
+       * With `capital`, the checks see the rules at that initial capital, as a
+       * Start with that amount would write them back (N535).
+       */
+      validate: (id: string, accountId?: string, capital?: string) => {
+        const q = new URLSearchParams();
+        if (accountId) q.set('accountId', accountId);
+        if (capital) q.set('capital', capital);
+        const qs = q.toString();
+        return call<ValidateStrategyDto>(
           'POST',
-          `/strategies/${enc(id)}/validate${accountId ? `?accountId=${enc(accountId)}` : ''}`,
-        ),
+          `/strategies/${enc(id)}/validate${qs ? `?${qs}` : ''}`,
+        );
+      },
       start: (id: string, body: StartStrategyRequest) =>
         call<StrategyDetailDto>('POST', `/strategies/${enc(id)}/start`, body),
       stop: (id: string, body: StopStrategyRequest) =>

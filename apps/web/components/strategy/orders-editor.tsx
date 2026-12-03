@@ -18,6 +18,8 @@ import {
   type PlannedOrder,
   type StrategyDefinition,
   type QuantityRounding,
+  capitalOf,
+  pctOfCapital,
 } from '@tm/domain';
 import { Alert } from '@tm/ui';
 import { useState } from 'react';
@@ -129,7 +131,12 @@ export function OrdersEditor({
       instrumentId: defaultInstrumentOf(editor),
       accountId: account?.id ?? '',
       side: phase === 'entry' ? 'buy' : 'close',
-      quantity: { type: 'units', value: '1', rounding: 'up' },
+      // A new Entry leg is a share of the initial capital (N534): 10%, the old $1,000 on
+      // the default $10,000. Exit legs close what is held; an options process sizes its own.
+      quantity:
+        phase === 'entry' && !definition.process
+          ? { type: 'pct_capital', value: DEFAULT_LEG_PCT_CAPITAL, rounding: 'down' }
+          : { type: 'units', value: '1', rounding: 'up' },
       orderType: 'market',
       timeInForce: 'day',
       timing: { mode: 'immediate' },
@@ -217,6 +224,8 @@ export function OrdersEditor({
                 perInstrument={
                   template ? perInstrumentText(definition, order, baseCurrency) : undefined
                 }
+                capital={capitalOf(definition)}
+                pctCapitalAllowed={!definition.process}
                 describe={(o) => describeTiming(o, labelOf)}
                 onChange={(o) => update(i, o)}
                 onMove={(d) => move(i, d)}
@@ -247,6 +256,21 @@ export function OrdersEditor({
   );
 }
 
+/** A new Entry leg's share of the initial capital (N534). */
+export const DEFAULT_LEG_PCT_CAPITAL = '10';
+
+/**
+ * Under a "% of initial capital" leg (N534): what it comes to, and that it is
+ * worked out from the initial capital, never from current equity.
+ */
+export function pctCapitalHelp(pct: string, capital: string, currency: string): string {
+  const ok = /^\d+(\.\d+)?$/.test(pct.trim());
+  const money = (v: string) =>
+    `${currency} ${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  const amount = ok ? `${money(pctOfCapital(pct.trim(), capital))} of the ` : 'A share of the ';
+  return `${amount}${money(capital)} initial capital. Worked out from the strategy's initial capital, not its current equity, so it stays the same as the run gains or loses.`;
+}
+
 /** A group's template leg: what each pick gets (ADR 0073). */
 function perInstrumentText(
   def: StrategyDefinition,
@@ -262,7 +286,9 @@ function perInstrumentText(
       ? ' shares'
       : order.quantity.type === 'pct_equity'
         ? '% of equity'
-        : ` ${currency}`;
+        : order.quantity.type === 'pct_capital'
+          ? '% of initial capital'
+          : ` ${currency}`;
   const count = trade.ranking?.count;
   if (!trade.splitTotal || !count) return `${v.toLocaleString('en-US')}${unit} for each pick`;
   if (count.type === 'percent') return `Split equally across the top ${count.value}% of the group`;
@@ -281,12 +307,18 @@ function LegEditor({
   selection,
   locked,
   perInstrument,
+  capital,
+  pctCapitalAllowed,
   describe,
   onChange,
   onMove,
   onDuplicate,
   onRemove,
 }: {
+  /** The strategy's initial capital, for "% of initial capital" legs (N534). */
+  capital: string;
+  /** Stock and ETF legs of rules strategies only: not options legs, not an options process. */
+  pctCapitalAllowed: boolean;
   order: PlannedOrder;
   phase: PhaseName;
   number: number;
@@ -322,10 +354,13 @@ function LegEditor({
     phase === 'exit'
       ? ORDER_TYPES.filter((t) => (t !== 'stop' && t !== 'stop_limit') || t === order.orderType)
       : ORDER_TYPES;
-  const riskTypes =
-    phase === 'exit' && order.quantity.type !== 'risk'
-      ? QUANTITY_TYPES.filter((q) => q !== 'risk')
-      : QUANTITY_TYPES;
+  const riskTypes = QUANTITY_TYPES.filter(
+    (q) =>
+      q === order.quantity.type ||
+      ((phase !== 'exit' || q !== 'risk') &&
+        (q !== 'pct_capital' || (pctCapitalAllowed && !order.option))),
+  );
+  const pctCapital = order.quantity.type === 'pct_capital';
   const set = (patch: Partial<PlannedOrder>) => onChange({ ...order, ...patch });
   const priceDefault = (): Expr =>
     ({ ...newExpr('market', order.instrumentId), field: 'last' }) as Expr;
@@ -475,19 +510,32 @@ function LegEditor({
                 ? order.quantity.amountIn === 'dollars'
                   ? `Risk amount (${baseCurrency})`
                   : 'Risk (% of equity)'
-                : selection
-                  ? 'Total amount (split equally)'
-                  : 'Quantity'
+                : pctCapital
+                  ? selection
+                    ? '% of initial capital (split equally)'
+                    : '% of initial capital'
+                  : selection
+                    ? 'Total amount (split equally)'
+                    : 'Quantity'
             }
             inputMode="decimal"
             value={order.quantity.value}
             error={err('quantity', 'value')}
-            aria-describedby={perInstrument ? id('per-instrument') : undefined}
+            aria-describedby={
+              [perInstrument ? id('per-instrument') : '', pctCapital ? id('pct-capital') : '']
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             onChange={(e) => set({ quantity: { ...order.quantity, value: e.target.value.trim() } })}
           />
           {perInstrument && (
             <p id={id('per-instrument')} className="self-end pb-1 text-xs text-ink-muted">
               {perInstrument}
+            </p>
+          )}
+          {pctCapital && (
+            <p id={id('pct-capital')} className="self-end pb-1 text-xs text-ink-muted">
+              {pctCapitalHelp(order.quantity.value, capital, baseCurrency)}
             </p>
           )}
           <MiniSelect
@@ -592,6 +640,10 @@ function LegEditor({
                       orderType: 'market',
                       limitPrice: undefined,
                       stopPrice: undefined,
+                      // Options legs size in contracts or premium, never % of initial capital (D-b).
+                      ...(rest.quantity.type === 'pct_capital'
+                        ? { quantity: { type: 'units', value: '1', rounding: 'down' } }
+                        : {}),
                     }
                   : rest,
               );

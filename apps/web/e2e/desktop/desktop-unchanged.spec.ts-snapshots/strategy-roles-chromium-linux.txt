@@ -114,6 +114,9 @@
     - text
     - combobox:
     - paragraph:
+    - text
+    - text
+    - paragraph:
     - heading [level=2]
     - paragraph:
     - paragraph:
@@ -321,8 +324,9 @@
         - paragraph:
         - text
         - combobox:
-        - text
-        - text
+        - paragraph:
+        - paragraph:
+        - paragraph:
         - text
         - combobox:
       - term:

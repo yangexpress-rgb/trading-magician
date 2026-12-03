@@ -16,10 +16,14 @@ import { z } from 'zod';
 
 export const startBacktestRequest = z.preprocess(
   (v) =>
-    v && typeof v === 'object' && !Array.isArray(v) ? { ...DEFAULT_BACKTEST_INPUTS, ...v } : v,
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? // The capital is the version's own (N537): a request can't choose it, so any sent is dropped.
+        { ...DEFAULT_BACKTEST_INPUTS, ...v, initialCapital: DEFAULT_BACKTEST_INPUTS.initialCapital }
+      : v,
   backtestInputsSchema,
 );
-export type StartBacktestRequest = Partial<BacktestInputs> & Pick<BacktestInputs, 'from' | 'to'>;
+export type StartBacktestRequest = Partial<Omit<BacktestInputs, 'initialCapital'>> &
+  Pick<BacktestInputs, 'from' | 'to'>;
 
 export const BACKTEST_RUN_STATUSES = [
   'queued',

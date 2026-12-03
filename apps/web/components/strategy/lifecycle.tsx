@@ -24,6 +24,11 @@ import {
   OPTIONS_DEFAULTS,
   processBlocks,
   type LiveChainView,
+  capitalChangePreview,
+  capitalOf,
+  normaliseCapital,
+  sameCapital,
+  withCapital,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, Dialog } from '@tm/ui';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
@@ -251,12 +256,15 @@ function StartDialog({
   onConfirm,
   choices,
   initialAccountId,
+  adding = false,
 }: {
   open: boolean;
   onClose: () => void;
   strategyId: string;
   strategyName: string;
   definition: StrategyDefinition;
+  /** Another run of a strategy already running (N308): its runs keep their version. */
+  adding?: boolean;
   /** A state machine's document (ADR 0124): the summary reads its states, not Entry and Exit. */
   machine?: MachineDefinition | undefined;
   /** Accounts it can start on: those without a run of this strategy (N308). */
@@ -272,10 +280,20 @@ function StartDialog({
   onConfirm: (acknowledged: string[], account: AccountOption, startingCapital: string) => void;
 }) {
   const { instruments, baseCurrency, optionUnderlyings = [] } = useEditor();
-  // The run's own capital (N400): sizing and the strategy's limits read it, not the account.
-  const [capital, setCapital] = useState(DEFAULT_STARTING_CAPITAL);
+  // The run's capital starts as the strategy's initial capital (N535). Changed here, it
+  // overrides the definition's: Start makes a new version with it (§3.5).
+  const savedCapital = capitalOf(machine ?? definition);
+  const [capital, setCapital] = useState(savedCapital);
   const capitalFieldId = useId();
   const capitalProblem = startingCapitalProblem(capital);
+  const typedCapital = capitalProblem ? undefined : normaliseCapital(capital);
+  const capitalChanged = typedCapital !== undefined && !sameCapital(typedCapital, savedCapital);
+  // The rules as this run would start on them: at a changed capital, limits still at their
+  // defaults follow it and the ones the person set stay (D-f).
+  const startRules =
+    capitalChanged && !machine ? withCapital(definition, typedCapital) : definition;
+  const limitPreview =
+    capitalChanged && !machine ? capitalChangePreview(definition, typedCapital) : undefined;
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
   const [realMoney, setRealMoney] = useState(false);
   const [accountId, setAccountId] = useState(initialAccountId ?? choices[0]?.id ?? '');
@@ -283,27 +301,37 @@ function StartDialog({
   // The chosen account's own checks (N398): a run on it can add warnings, such as a
   // state machine sharing the account with another run's instruments.
   const [accountCheck, setAccountCheck] = useState<{
-    accountId: string;
+    key: string;
     warnings: readonly ValidationIssue[] | null;
   } | null>(null);
+  // Checked at the capital shown when it changed, as Start would write it back (N535):
+  // a back test made at the old capital then reads as out of date here.
+  const checkCapital = capitalChanged ? typedCapital : undefined;
+  const checkKey = `${accountId}|${checkCapital ?? ''}`;
   useEffect(() => {
     if (!accountId) return;
     let cancelled = false;
-    setAccountCheck({ accountId, warnings: null });
-    apiClient.strategies.validate(strategyId, accountId).then(
-      (v) => !cancelled && setAccountCheck({ accountId, warnings: v.warnings }),
-      // The server checks again at Start; a failed check falls back to the page's warnings.
-      () => !cancelled && setAccountCheck({ accountId, warnings: warnings }),
+    const key = `${accountId}|${checkCapital ?? ''}`;
+    // A typed amount is checked once typing pauses.
+    const timer = setTimeout(
+      () => {
+        setAccountCheck({ key, warnings: null });
+        apiClient.strategies.validate(strategyId, accountId, checkCapital).then(
+          (v) => !cancelled && setAccountCheck({ key, warnings: v.warnings }),
+          // The server checks again at Start; a failed check falls back to the page's warnings.
+          () => !cancelled && setAccountCheck({ key, warnings: warnings }),
+        );
+      },
+      checkCapital ? 300 : 0,
     );
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [strategyId, accountId, warnings]);
-  const checking = accountCheck?.accountId !== accountId || accountCheck.warnings === null;
+  }, [strategyId, accountId, checkCapital, warnings]);
+  const checking = accountCheck?.key !== checkKey || accountCheck.warnings === null;
   const unique = uniqueWarnings(
-    accountCheck?.accountId === accountId && accountCheck.warnings
-      ? accountCheck.warnings
-      : warnings,
+    accountCheck?.key === checkKey && accountCheck.warnings ? accountCheck.warnings : warnings,
   );
   const allAcknowledged = unique.every((w) => acknowledged.has(w.code));
   const chosen = choices.find((a) => a.id === accountId);
@@ -338,7 +366,12 @@ function StartDialog({
   const symbols = machine
     ? machineTargets(machine).map(symbolOf)
     : [...new Set(legs.map((l) => l.instrumentId))].map(symbolOf);
-  const exposure = definition.risk.maxStrategyExposure;
+  const limitText = (key: 'maxOrderNotional' | 'maxStrategyExposure') => {
+    const value = startRules.risk[key];
+    if (!value) return 'Not set';
+    const pinned = limitPreview?.limits.find((l) => l.key === key)?.pinned;
+    return `${dollars(value)}${pinned ? ' (set on the strategy; it stays at this amount)' : ''}`;
+  };
 
   const rows: [string, string][] = [
     ['Strategy', strategyName],
@@ -385,7 +418,9 @@ function StartDialog({
             'Order legs',
             `${definition.entry.orders.length} Entry, ${definition.exit.orders.length} Exit`,
           ],
-          ['Maximum exposure', exposure ? `${baseCurrency} ${exposure}` : 'Not set'],
+          // The limits in force for this run (D-f): a pinned one under a changed capital says so.
+          ['Maximum order size', limitText('maxOrderNotional')],
+          ['Maximum exposure', limitText('maxStrategyExposure')],
         ]) as [string, string][]),
     ['Existing positions', positions.summary],
     ...backtest,
@@ -448,7 +483,7 @@ function StartDialog({
         </div>
         <div className="mb-3">
           <label htmlFor={capitalFieldId} className="text-sm font-semibold">
-            Starting capital ($)
+            Initial capital ($)
           </label>
           <input
             id={capitalFieldId}
@@ -464,11 +499,26 @@ function StartDialog({
               <span className="text-danger">{capitalProblem}</span>
             ) : (
               <>
-                The money this run starts with. Its orders are sized from it, and its % of equity,
-                daily loss and drawdown limits read from it. It stays with this run.
+                The strategy&rsquo;s initial capital: the money this run starts with. Its orders are
+                sized from it, and its % of equity, daily loss and drawdown limits read from it. It
+                stays with this run.
               </>
             )}
           </p>
+          {capitalChanged && (
+            <p
+              role="note"
+              aria-label="Initial capital change"
+              className="mt-2 rounded-md border border-info/40 bg-info-soft p-2 text-sm"
+            >
+              This updates the strategy&rsquo;s initial capital to {dollars(typedCapital)}. Starting
+              makes a new version with it, and this run starts on that version.
+              {adding ? ' The runs already going keep their own version and capital.' : ''}
+              {limitPreview && limitPreview.legs.length > 0
+                ? ` ${limitPreview.legs.length === 1 ? 'One leg' : `${limitPreview.legs.length} legs`} sized as % of initial capital ${limitPreview.legs.length === 1 ? 'comes' : 'come'} to: ${limitPreview.legs.map((l) => `${l.label} ${l.pct}% = ${dollars(l.to)}`).join(', ')}.`
+                : ''}
+            </p>
+          )}
           {wheelWarning && (
             <p className="mt-2 rounded-md border border-warn/40 bg-warn-soft p-2 text-sm">
               {wheelWarning}
@@ -579,9 +629,6 @@ function StartDialog({
     </Dialog>
   );
 }
-
-/** The default starting capital for a new run (N400), as the server's `DEFAULT_STARTING_CAPITAL`. */
-const DEFAULT_STARTING_CAPITAL = '10000';
 
 /** Whole dollars when whole, cents otherwise: $10,000 or $10,000.50. */
 function dollars(value: string | number): string {
@@ -792,6 +839,7 @@ export function BackTestSection({
           state={backtests}
           blocked={blockedByChecks(dirty, validation, 'running a back test')}
           definition={definition}
+          capital={machine ? capitalOf(machine) : undefined}
           instruments={instruments}
         />
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
@@ -1267,6 +1315,7 @@ export function ExecutionSection({
           strategyName={strategyName}
           definition={definition}
           machine={machine}
+          adding={running}
           warnings={validation.result.warnings}
           backtest={[
             ['Latest back test', latestText],

@@ -46,14 +46,14 @@ test('queue a back test, let the worker run it, and read the results', async ({
   expect((await notGroup.json()).error.issues[0].path).toEqual(['symbols']);
 
   const queued = await page.request.post(`/api/v1/strategies/${created.id}/backtests`, {
-    // The strategy sets the bars (N233): a request's own bar size is replaced.
-    data: { from: '2023-01-03', to: '2023-12-29', interval: '5m' },
+    // The strategy sets the bars (N233) and the capital (N537): a request's own are replaced.
+    data: { from: '2023-01-03', to: '2023-12-29', interval: '5m', initialCapital: '100000' },
     headers,
   });
   expect(queued.status()).toBe(202);
   const run = await queued.json();
   expect(run).toMatchObject({ status: 'queued', versionNo: 1, dataSource: 'demo-history' });
-  expect(run.inputs).toMatchObject({ interval: '1d', slippageBps: '5', initialCapital: '100000' });
+  expect(run.inputs).toMatchObject({ interval: '1d', slippageBps: '5', initialCapital: '10000' });
 
   const done = (await waitForRun(page.request, run.id)) as {
     status: string;
