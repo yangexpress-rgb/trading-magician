@@ -39,8 +39,9 @@ const STRIP_ATTRIBUTION =
 /**
  * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
  * Fear & Greed Index from the app's stored series, never fetched live from
- * CNN. The headline number first; the mood chart (F&G with SPY, QQQ and the
- * VIX, mood chart brief v0.2, N505), components and plumbing below.
+ * CNN. The indices strip first, then the mood chart (F&G with SPY, QQQ and the
+ * VIX, mood chart brief v0.2, N505), then the F&G headline number (N527),
+ * components and plumbing.
  */
 export default async function SentimentPage() {
   const tenant = await requireTenant();

@@ -87,6 +87,14 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
   }
   return (
     <div className="space-y-6">
+      <MoodChart
+        fng={data.history}
+        ids={{ spyId: data.chart.spyId, qqqId: data.chart.qqqId, vixId: data.chart.vixId }}
+        freshness={data.freshness}
+        prefs={prefs}
+      />
+      <OpenInPriceCharts chart={data.chart} />
+
       <Card>
         <div className="flex flex-wrap items-center gap-8">
           <Gauge score={r.score} />
@@ -143,14 +151,6 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
         </dl>
         <p className="mt-4 text-xs text-ink-muted">{data.attribution}</p>
       </Card>
-
-      <MoodChart
-        fng={data.history}
-        ids={{ spyId: data.chart.spyId, qqqId: data.chart.qqqId, vixId: data.chart.vixId }}
-        freshness={data.freshness}
-        prefs={prefs}
-      />
-      <OpenInPriceCharts chart={data.chart} />
 
       <Card>
         <h2 className="text-base font-semibold">What goes into it</h2>
