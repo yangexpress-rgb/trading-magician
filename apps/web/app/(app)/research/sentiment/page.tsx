@@ -17,7 +17,6 @@ import {
   stripRow,
   type StripRow,
 } from '@tm/domain';
-import { PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import { IndicesStrip } from '@/components/research/indices-strip';
 import { ResearchNav } from '@/components/research/research-nav';
@@ -96,10 +95,6 @@ export default async function SentimentPage() {
   });
   return (
     <>
-      <PageHeader
-        title="Quantitative Research"
-        description="Market sentiment from the series the app stores each evening, starting with CNN's Fear & Greed Index."
-      />
       <ResearchNav />
       <div className="mb-6">
         <IndicesStrip
