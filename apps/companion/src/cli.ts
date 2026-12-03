@@ -17,6 +17,7 @@ import { jobStates } from './sync';
  *   tm-companion move-data                               (copies the cloud's research data here, then checks it)
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
  *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
+ *   tm-companion flow-status                             (read only: the fill's state and the store's rows by year)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -218,6 +219,46 @@ async function flowReport(home: string): Promise<number> {
   }
 }
 
+async function flowStatus(home: string): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    // Read only: one transaction that cannot write.
+    await store.sql.begin('read only', async (tx) => {
+      const [state] = await tx`select detail from companion.sync_state where job = 'flow-fill'`;
+      out(`flow-fill: ${JSON.stringify(state?.detail ?? null)}`);
+      const years = await tx`
+        select extract(year from as_of)::int as year, count(*)::int as rows,
+               count(close_ret)::int as with_ratios,
+               count(*) filter (where high_rel > low_rel)::int as ranged,
+               count(*) filter (where "values" ? 'close_location')::int as close_location,
+               count(*) filter (where "values" ? 'abnormal_volume')::int as abnormal_volume,
+               count(distinct instrument_id)::int as instruments
+        from factor_snapshot group by 1 order by 1`;
+      out('year rows with_ratios ranged close_location abnormal_volume instruments');
+      for (const y of years)
+        out(
+          `${y.year} ${y.rows} ${y.with_ratios} ${y.ranged} ${y.close_location} ${y.abnormal_volume} ${y.instruments}`,
+        );
+      const [cov] = await tx`
+        select count(*)::int as dates, min(as_of)::text as first, max(as_of)::text as last
+        from factor_coverage where factor = '_rows'`;
+      const [days] = await tx`
+        select count(distinct as_of)::int as dates, min(as_of)::text as first, max(as_of)::text as last
+        from factor_snapshot`;
+      out(`coverage _rows dates: ${JSON.stringify(cov)}; snapshot dates: ${JSON.stringify(days)}`);
+    });
+  } finally {
+    await store.stop();
+  }
+  return 0;
+}
+
 async function forget(home: string): Promise<number> {
   const { rm } = await import('node:fs/promises');
   const { configPath } = await import('./paths');
@@ -245,8 +286,12 @@ async function main(argv: string[]): Promise<number> {
       return markCopies(home);
     case 'flow-report':
       return flowReport(home);
+    case 'flow-status':
+      return flowStatus(home);
     default:
-      err('Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report>');
+      err(
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status>',
+      );
       return 2;
   }
 }
