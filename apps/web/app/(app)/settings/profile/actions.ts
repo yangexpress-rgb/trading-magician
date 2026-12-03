@@ -2,7 +2,7 @@
 
 import { eq, recordAudit, schema, sql, withTenant } from '@tm/db';
 import { revalidatePath } from 'next/cache';
-import { phoneAppearanceSchema } from '@/lib/phone-appearance';
+import { asPhoneAppearance, phoneAppearanceSchema } from '@/lib/phone-appearance';
 import { profileUpdateSchema } from '@/lib/profile';
 import { textStyleSchema } from '@/lib/text-style';
 import { themeSchema } from '@/lib/theme';
@@ -118,7 +118,8 @@ export async function updatePhoneAppearance(value: unknown): Promise<{ ok: boole
   // The phone has no sidebar.
   const textStyle = { ...parsed.data.textStyle };
   delete textStyle.sidebar;
-  const phoneAppearance = { ...parsed.data, textStyle };
+  // Normal bottom bar values are not stored (N547).
+  const phoneAppearance = asPhoneAppearance({ ...parsed.data, textStyle });
   await withTenant(appDb(), tenant, async (tx) => {
     await tx
       .update(schema.profiles)

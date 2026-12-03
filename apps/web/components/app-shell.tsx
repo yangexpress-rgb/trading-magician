@@ -111,7 +111,7 @@ export function AppShell({
     // On phones (mobile cockpit brief v0.2 §2.2) the sidebar shrinks to a header
     // with the Paper badge and a bottom bar takes the navigation; `phone:` classes
     // apply only there, so the desktop is unchanged.
-    <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr] phone:block phone:min-h-dvh phone:pr-[env(safe-area-inset-right)] phone:pb-[calc(5.5rem+env(safe-area-inset-bottom))] phone:pl-[env(safe-area-inset-left)]">
+    <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr] phone:block phone:min-h-dvh phone:pr-[env(safe-area-inset-right)] phone:pb-[calc(5.5rem+env(safe-area-inset-bottom)+var(--tm-bar-bottom,15px)-15px+(var(--tm-bar-size,1)-1)*4rem)] phone:pl-[env(safe-area-inset-left)]">
       <EscapeCloses />
       <AppWindowRedirect />
       <a

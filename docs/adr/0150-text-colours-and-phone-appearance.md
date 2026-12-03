@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-03
-- **Design refs:** N545, N546; migration 0145. Yong's request of 2026-12-03: add font colour
+- **Design refs:** N545 to N547; migration 0145. Yong's request of 2026-12-03: add font colour
   choices to Appearance, and Appearance settings for the phone that do not change the desktop.
   Builds on ADR 0135 (themes), ADR 0136 (text roles) and the mobile cockpit's `phone:` query.
 
@@ -31,6 +31,10 @@ query (`PHONE_QUERY`), not by the server, and everything Appearance set applied 
      inside the phone query, marked `!important` so they beat the computer's inline variables. A
      phone choice equal to the normal look is still written out (a normal colour as `initial`,
      which empties the pick so the theme's colour shows), because it must replace the computer's.
+   - Bottom bar (N547): `bottomBar { size, color, distance }` becomes `--tm-bar-size`,
+     `--tm-bar-ink` (a `light-dark()` pair, so the bar's own theme picks the shade) and
+     `--tm-bar-bottom` in the same phone style sheet; the bar and the page's bottom padding read
+     them, with today's look as the fallback.
    - The `theme-color` meta lists the phone's bar colour first, limited to the phone query; the
      iPhone status bar follows the phone theme.
 3. No script runs before paint; the server renders both, and the browser picks by media query, so
