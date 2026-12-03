@@ -11,7 +11,7 @@ import {
   parseCboeHistory,
 } from '@tm/domain';
 import { CompanionApiError } from './api';
-import type { CloudData } from './cloud-data';
+import type { CompanionClient } from './api';
 import { runProcess, TRAINER_DIR } from './python';
 
 /**
@@ -60,6 +60,8 @@ export interface TrackbPlan {
   /** Per stratum, picks first (in pick order), then the reserves a failed day is replaced from. */
   order: Record<Stratum, string[]>;
   picked: Record<Stratum, string[]>;
+  /** Per stratum, the monthly cap the picks keep: TRACKB_MONTH_CAP, or higher where topped up. */
+  monthCap?: Record<Stratum, number>;
   byDate: Record<string, PoolDay>;
 }
 
@@ -97,6 +99,8 @@ export function drawSample(options: {
   to: string;
   seed: number;
   perStratum: number;
+  /** Where the cap leaves a stratum short, raise its cap one day at a time until it is full. */
+  topUp?: boolean;
 }): Omit<TrackbPlan, 'madeAt' | 'vixSource'> {
   const days: { date: string; vix: number }[] = [];
   const excludedEarlyCloses: string[] = [];
@@ -127,6 +131,7 @@ export function drawSample(options: {
   const rand = mulberry32(options.seed);
   const order = {} as Record<Stratum, string[]>;
   const picked = {} as Record<Stratum, string[]>;
+  const monthCap = {} as Record<Stratum, number>;
   for (const s of STRATA) {
     const list = days.filter((d) => byDate[d.date]?.stratum === s).map((d) => d.date);
     for (let i = list.length - 1; i > 0; i--) {
@@ -143,8 +148,24 @@ export function drawSample(options: {
         months.set(m, (months.get(m) ?? 0) + 1);
       } else rest.push(d);
     }
+    // Top up: the cap's picks stay, and later days in the shuffle fill the gap
+    // under the smallest cap that does, so a topped-up plan holds the plain one.
+    let cap = TRACKB_MONTH_CAP;
+    while (options.topUp && first.length < options.perStratum && rest.length > 0) {
+      cap++;
+      for (let i = 0; i < rest.length && first.length < options.perStratum;) {
+        const d = rest[i] as string;
+        const m = d.slice(0, 7);
+        if ((months.get(m) ?? 0) < cap) {
+          first.push(d);
+          months.set(m, (months.get(m) ?? 0) + 1);
+          rest.splice(i, 1);
+        } else i++;
+      }
+    }
     order[s] = [...first, ...rest];
     picked[s] = first;
+    monthCap[s] = cap;
   }
   return {
     seed: options.seed,
@@ -152,11 +173,17 @@ export function drawSample(options: {
     terciles: { calmMax, stressedMin },
     order,
     picked,
+    monthCap,
     byDate,
   };
 }
 
-export async function makePlan(home: string, today: string, force = false): Promise<TrackbPlan> {
+export async function makePlan(
+  home: string,
+  today: string,
+  force = false,
+  topUp = false,
+): Promise<TrackbPlan> {
   if (!force && existsSync(planPath(home)))
     return JSON.parse(await readFile(planPath(home), 'utf8')) as TrackbPlan;
   const url = `${CBOE_HISTORY_URL}${cboeHistoryPath('VIX')}`;
@@ -180,6 +207,7 @@ export async function makePlan(home: string, today: string, force = false): Prom
       to: poolEnd(today),
       seed: TRACKB_SEED,
       perStratum: TRACKB_PER_STRATUM,
+      topUp,
     }),
   };
   await writeFile(planPath(home), JSON.stringify(plan, null, 2));
@@ -246,22 +274,99 @@ export function dayWindows(day: string): { windows: Window[]; start: string; end
 
 /* ---------- fetching ---------- */
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Asks the cloud for one SIP page, waiting out the open-request limit and retrying Alpaca hiccups. */
+/** Calls to the cloud a minute, kept under the companion's 120 so the running companion keeps room. */
+export const TRACKB_CALLS_PER_MINUTE = 90;
+/** The worker answers on a 3-second loop, so the first look waits that long. */
+const FIRST_LOOK_MS = 3_000;
+const LOOK_EVERY_MS = 1_500;
+
+/** Spaces calls so a minute never holds more than `perMinute` (a sliding window). */
+export class CallPacer {
+  private readonly times: number[] = [];
+  constructor(
+    private readonly perMinute: number,
+    private readonly now: () => number = Date.now,
+    private readonly wait: (ms: number) => Promise<void> = sleep,
+  ) {}
+
+  async take(): Promise<void> {
+    for (;;) {
+      const t = this.now();
+      while (this.times.length && (this.times[0] as number) <= t - 60_000) this.times.shift();
+      if (this.times.length < this.perMinute) {
+        this.times.push(t);
+        return;
+      }
+      await this.wait((this.times[0] as number) + 60_000 - t + 5);
+    }
+  }
+}
+
+/** The SIP pages, asked and read back through the companion's data requests. */
+export interface SipPages {
+  ask(request: Record<string, string>): Promise<TrackbSipAnswer>;
+}
+
+const isLimit = (e: unknown): e is CompanionApiError =>
+  e instanceof CompanionApiError && (e.status === 429 || e.code === 'too_many_open');
+
+/**
+ * One page: ask once, then keep reading that same request until it is
+ * answered. A refused call (rate limit, open-request limit, a network blip)
+ * is waited out and repeated, never re-asked, so no unread answer is left
+ * holding one of the companion's four open slots.
+ */
+export function sipPages(
+  client: Pick<CompanionClient, 'fetch' | 'fetchState'>,
+  pacer: CallPacer,
+  options: {
+    firstLookMs?: number;
+    lookEveryMs?: number;
+    wait?: (ms: number) => Promise<void>;
+  } = {},
+): SipPages {
+  const wait = options.wait ?? sleep;
+  const call = async <T>(fn: () => Promise<T>): Promise<T> => {
+    for (let blips = 0; ;) {
+      await pacer.take();
+      try {
+        return await fn();
+      } catch (error) {
+        if (isLimit(error)) {
+          await wait(Math.max(1, error.retryAfterSeconds ?? 2) * 1000);
+          continue;
+        }
+        if (error instanceof CompanionApiError || ++blips > 5) throw error;
+        await wait(2_000 * blips);
+      }
+    }
+  };
+  return {
+    async ask(request) {
+      const id = await call(() => client.fetch('trackb_sip', request));
+      await wait(options.firstLookMs ?? FIRST_LOOK_MS);
+      for (;;) {
+        const state = await call(() => client.fetchState(id));
+        if (state.status === 'done') return state.answer as TrackbSipAnswer;
+        if (state.status === 'failed') throw new Error(state.error);
+        await wait(options.lookEveryMs ?? LOOK_EVERY_MS);
+      }
+    },
+  };
+}
+
+/** Asks for one SIP page, retrying a failed answer (an Alpaca hiccup) a few times. */
 async function askPage(
-  cloud: CloudData,
+  cloud: SipPages,
   request: Record<string, string>,
   log: (line: string) => void,
 ): Promise<TrackbSipAnswer> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await cloud.ask<TrackbSipAnswer>('trackb_sip', request);
+      return await cloud.ask(request);
     } catch (error) {
-      if (error instanceof CompanionApiError && error.code === 'too_many_open') {
-        await sleep(2_000);
-        continue;
-      }
       if (error instanceof CompanionApiError && error.final) throw error;
       if (attempt >= 6) throw error;
       const wait = 5_000 * 2 ** attempt;
@@ -275,7 +380,7 @@ async function askPage(
 
 /** Fetches one window page by page into an NDJSON file (one row a line). */
 async function fetchWindow(
-  cloud: CloudData,
+  cloud: SipPages,
   symbol: string,
   w: Window,
   file: string,
@@ -331,7 +436,7 @@ export interface DayResult {
 /** Fetches a whole day (never spliced: a failed day is fetched again from the start) and converts it. */
 export async function ingestDay(options: {
   home: string;
-  cloud: CloudData;
+  cloud: SipPages;
   python: string;
   symbol: string;
   day: string;
@@ -449,7 +554,7 @@ export async function ensurePyarrow(python: string, home: string, log: (l: strin
  */
 export async function runIngest(options: {
   home: string;
-  cloud: CloudData;
+  cloud: SipPages;
   python: string;
   symbol: string;
   concurrency: number;
@@ -471,7 +576,7 @@ export async function runIngest(options: {
     for (const day of plan.order[s]) {
       if (ok >= want) break;
       const m = day.slice(0, 7);
-      if ((months.get(m) ?? 0) >= TRACKB_MONTH_CAP) continue;
+      if ((months.get(m) ?? 0) >= (plan.monthCap?.[s] ?? TRACKB_MONTH_CAP)) continue;
       let manifest = await readManifest(home, symbol, day);
       if (!manifest) {
         const r = await ingestDay({ ...options, day, stratum: s });

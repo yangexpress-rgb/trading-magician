@@ -141,7 +141,12 @@ def report(home: str, symbol: str) -> str:
     w(
         f"- VIX source: {src['url']}, sha256 `{src['sha256']}`, saved as `{os.path.basename(src['file'])}`."
     )
-    w(f"- Seed {plan['seed']}, at most 5 days a calendar month per stratum.\n")
+    caps = plan.get("monthCap") or {}
+    cap_text = ", ".join(f"{s} {caps.get(s, 5)}" for s in STRATA)
+    w(
+        f"- Seed {plan['seed']}. Most days a calendar month per stratum: {cap_text} "
+        "(5 per the brief; higher only where a stratum was topped up to 48).\n"
+    )
 
     w("| Stratum | Picked | Tied out | Baseline | In-sample | Out-of-sample |")
     w("|---|---|---|---|---|---|")
