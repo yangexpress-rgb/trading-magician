@@ -57,6 +57,13 @@ import { todayIn } from '@/lib/execution-filters';
 import { PERFORMANCE_RANGES, rangeDates, rangeOf } from '@/lib/performance-ranges';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
+import { ContributionCards } from '@/components/performance/contribution-cards';
+import {
+  CONTRIBUTION_VIEW_KEY,
+  CONTRIBUTION_VIEW_PHONE_KEY,
+  parseContributionView,
+  type ContributionView,
+} from '@/lib/contribution-view';
 
 /**
  * The Performance tab (Design v1.0 §10, §15.3; ADR 0021): filters, headline
@@ -110,15 +117,84 @@ function usePerformance(filters: PerformanceFilters) {
   return { data, error };
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  /** Beside the title, at the right (N548: Table / Cards). */
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   const id = useId();
+  const heading = (
+    <h2 id={id} className="section-title">
+      {title}
+    </h2>
+  );
   return (
     <section aria-labelledby={id} className="space-y-2">
-      <h2 id={id} className="section-title">
-        {title}
-      </h2>
+      {action ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {heading}
+          {action}
+        </div>
+      ) : (
+        heading
+      )}
       {children}
     </section>
+  );
+}
+
+/**
+ * Contribution by strategy as a table or as cards (N548), remembered in this
+ * browser, apart for a phone and a computer; a phone opens on cards.
+ */
+function useContributionView(phone: boolean) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const key = phone ? CONTRIBUTION_VIEW_PHONE_KEY : CONTRIBUTION_VIEW_KEY;
+  useEffect(() => {
+    try {
+      setSaved(window.localStorage.getItem(key));
+    } catch {
+      // Storage can be blocked; the default stays.
+      setSaved(null);
+    }
+  }, [key]);
+  const choose = (v: ContributionView) => {
+    setSaved(v);
+    try {
+      window.localStorage.setItem(key, v);
+    } catch {
+      // The choice still applies on this page.
+    }
+  };
+  return [parseContributionView(saved, phone), choose] as const;
+}
+
+function ContributionViewSwitch({
+  view,
+  onChoose,
+}: {
+  view: ContributionView;
+  onChoose: (v: ContributionView) => void;
+}) {
+  return (
+    <div role="group" aria-label="Show contribution by strategy as" className="flex gap-1">
+      {(['table', 'cards'] as const).map((v) => (
+        <Button
+          key={v}
+          size="sm"
+          variant={view === v ? 'primary' : 'secondary'}
+          aria-pressed={view === v}
+          onClick={() => onChoose(v)}
+        >
+          {v === 'table' ? 'Table' : 'Cards'}
+        </Button>
+      ))}
+    </div>
   );
 }
 
@@ -419,6 +495,7 @@ export function PerformanceView({
 }) {
   const [filters, setFilters] = useState<PerformanceFilters>(initialFilters);
   const phone = usePhone();
+  const [contributionView, chooseContributionView] = useContributionView(phone);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { data, error } = usePerformance(filters);
   const set = (patch: Partial<PerformanceFilters>) => setFilters((f) => ({ ...f, ...patch }));
@@ -616,9 +693,25 @@ export function PerformanceView({
           {/* Full width, one under the other (N518): no Contribution by type list. */}
           {/* One column of minmax(0, 1fr): a wide table scrolls inside its frame, not the page. */}
           <div className="grid grid-cols-1 gap-6">
-            <Section title="Contribution by strategy">
+            <Section
+              title="Contribution by strategy"
+              action={
+                summary.byStrategy.length > 0 && (
+                  <ContributionViewSwitch
+                    view={contributionView}
+                    onChoose={chooseContributionView}
+                  />
+                )
+              }
+            >
               {summary.byStrategy.length === 0 ? (
                 <p className="text-sm text-ink-muted">No strategy results in this view.</p>
+              ) : contributionView === 'cards' ? (
+                <ContributionCards
+                  rows={summary.byStrategy}
+                  currentStrategyId={filters.strategyId}
+                  onOpen={openStrategy}
+                />
               ) : (
                 <Table label="Contribution by strategy" phoneStack>
                   <thead>
@@ -720,8 +813,10 @@ export function PerformanceView({
               )}
               {summary.byStrategy.length > 1 && (
                 <p className="text-xs text-ink-muted">
-                  Double-click a strategy to see its own performance. Today is the NYSE session of{' '}
-                  {formatDay(summary.today.sessionDate)}.
+                  {contributionView === 'cards' && phone
+                    ? 'Tap Show its performance to see a strategy on its own.'
+                    : 'Double-click a strategy to see its own performance.'}{' '}
+                  Today is the NYSE session of {formatDay(summary.today.sessionDate)}.
                 </p>
               )}
             </Section>

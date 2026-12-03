@@ -100,6 +100,9 @@
   - region:
     - heading [level=2]
     - group:
+      - button [pressed]
+      - button
+    - group:
       - table:
         - rowgroup:
           - row:

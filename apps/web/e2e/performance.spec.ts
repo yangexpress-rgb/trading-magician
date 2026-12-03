@@ -176,6 +176,17 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await page.goBack();
   await expect(page).not.toHaveURL(/strategy=/);
   await expect(tiles.getByText("From the app's ledger")).toBeVisible();
+  // Cards show each strategy's row as a card (N548); Show its performance opens it.
+  await page.getByRole('button', { name: 'Cards', exact: true }).click();
+  const card = page
+    .getByRole('list', { name: 'Contribution by strategy' })
+    .getByRole('listitem', { name: /Cycler/ });
+  await expect(card.getByText('Net P/L', { exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Show its performance' }).click();
+  await expect(page).toHaveURL(new RegExp(`strategy=${cycler.id}`));
+  await page.goBack();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Contribution by strategy' })).toBeVisible();
   await expect(
     page.getByText('Charts appear once there are valuations from two or more sessions.'),
   ).toBeVisible();
