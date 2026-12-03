@@ -83,3 +83,25 @@ leaves out the net, net at the mids, max loss and buying power, and names the un
 (`combo.unpriced`); the order drawer says "not priced: … failed the quote check". Before this, the
 missing leg counted as $0 in the net and max loss and buying power showed $0.00 (S00085's Dec 2
 "net credit of 1.71" was the sold leg's mid alone). No order was ever sent at such a figure.
+
+## Amendment, 2026-12-03: the pause waits for the morning's retries (N550)
+
+The first live morning (Dec 3) paused S00101-SD and S00085-ED at their first 10:00 refusal. The
+§8.6 counter (N480) counts refused decisions, a quote-refused day as one; Dec 1 and Dec 2 were
+each one such day, so Dec 3's 10:00 refusal made three in a row and paused the run in the same
+pass. The 10:30 retry, and with it the second read of the structural test, never ran: a paused run
+plans nothing.
+
+Now the pause check leaves out a day whose quote retries are still to run (`wheel.retry` for
+today): its options quote-quality refusals and every leg of the decisions they belong to. The day
+counts only once it is decided: an entry (nothing refused), a structural sit-out (never counted),
+or the last retry refused (one rejection). Refusals of other kinds (capacity is still never
+counted, N300; risk, broker and equity refusals) count as before, the same pass. The worker suite
+replays Dec 3 for both runs (`process-amendment.test.ts`, `process-sold-sets.test.ts`); both
+paused at 10:00 before this change.
+
+Days refused before #368 were never classified, so they still count; a resume (by a person or the
+N301 retry at the open) starts the count again, as before.
+
+N551: a paused strategy's page now says what happens next: the N301 retry at the next open
+(retry n of 2), the N283 resume once an outage clears, or that only a person can resume it.

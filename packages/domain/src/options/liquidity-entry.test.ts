@@ -170,6 +170,44 @@ describe('P3 structural read (N510, check 5)', () => {
     expect(decisionStates(rows, 3)).toEqual([]);
   });
 
+  // Dec 3 (N550): S00101 refused on the quote Dec 1 and Dec 2, then at 10:00 on Dec 3.
+  const dec3 = [
+    row('d3', 'Risk check failed: option_spread_wide', '2026-12-03T15:00:03Z'),
+    row('d2b', 'Risk check failed: option_spread_wide', '2026-12-02T16:00:00Z'),
+    row('d2a', 'Risk check failed: option_spread_wide', '2026-12-02T15:00:00Z'),
+    row('d1', 'Risk check failed: option_spread_wide', '2026-12-01T15:00:00Z'),
+  ];
+
+  it('Dec 3: counts refused quote days, so the first refusal of a third such day was the third in a row', () => {
+    expect(decisionStates(dec3, 3)).toEqual(['rejected', 'rejected', 'rejected']);
+  });
+
+  it('N550: leaves out a day whose quote retries are still to run, legs of its combos too', () => {
+    expect(decisionStates(dec3, 3, '2026-12-03')).toEqual(['rejected', 'rejected']);
+    const combo = (id: string, reason: string, at: string): RejectionRow => ({
+      ...row(id, `Risk check failed: ${reason}`, at),
+      orderGroupId: 'g3',
+    });
+    const rows = [
+      combo('s', 'option_spread_wide', '2026-12-03T15:00:00Z'),
+      combo('b', 'option_quote_stale', '2026-12-03T15:00:00Z'),
+      ...dec3.slice(1),
+    ];
+    expect(decisionStates(rows, 3, '2026-12-03')).toEqual(['rejected', 'rejected']);
+    // Once the day is decided without a sit-out, it counts once.
+    expect(decisionStates(rows, 3)).toEqual(['rejected', 'rejected', 'rejected']);
+    // Equity rows and other refusals on the open day still count as before.
+    const equity: RejectionRow = {
+      ...row('e', 'Risk check failed: risk_max_daily_loss', '2026-12-03T15:10:00Z'),
+      isOption: false,
+    };
+    expect(decisionStates([equity, ...dec3], 3, '2026-12-03')).toEqual([
+      'rejected',
+      'rejected',
+      'rejected',
+    ]);
+  });
+
   it('still counts a wide day that was not a sit-out, once', () => {
     const rows = [
       row('w2', 'Risk check failed: option_spread_wide', '2026-12-02T16:00:00Z'),

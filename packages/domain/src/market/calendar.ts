@@ -198,6 +198,17 @@ export function nextTradingDay(date: string): string {
   return d;
 }
 
+/** The first regular session open after `t`, epoch ms (N301). */
+export function nextOpenAfter(t: number): number | undefined {
+  let day = nyDate(new Date(t));
+  for (let i = 0; i < 10; i++) {
+    const session = regularSession(day);
+    if (session && Date.parse(session.open) > t) return Date.parse(session.open);
+    day = nextTradingDay(day);
+  }
+  return undefined;
+}
+
 const nyDateFormat = new Intl.DateTimeFormat('en-CA', {
   timeZone: NYSE_ZONE,
   year: 'numeric',

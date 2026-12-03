@@ -35,6 +35,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
+import { pauseNextLine } from '@/lib/pause-resume';
 import { startPositions, type StartPositions } from '@/lib/start-positions';
 import { describeIssueLocation, LEG_FAILURE_LABELS, MULTI_LEG_LABELS } from '@/lib/strategy-text';
 import {
@@ -889,7 +890,8 @@ function Check({ ok, children }: { ok: boolean | 'warn'; children: ReactNode }) 
 
 /**
  * A paused run (N286): the same reason the Orders banner and the pause
- * notification give, and the same Resume the Orders page offers.
+ * notification give, and the same Resume the Orders page offers. N551: what
+ * happens next, including the worker's own resume at the open (N301).
  */
 function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRunStateDto }) {
   const router = useRouter();
@@ -899,7 +901,7 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
     <div className="mt-2">
       <Alert tone="warn">
         <span className="font-semibold">Paused on {run.accountName}.</span>{' '}
-        {run.pauseReason ?? 'No reason was recorded.'} It sends no new orders until it is resumed.
+        {run.pauseReason ?? 'No reason was recorded.'} {pauseNextLine(run.autoResume)}
         <span className="mt-2 flex flex-wrap items-center gap-3">
           <Button
             size="sm"
