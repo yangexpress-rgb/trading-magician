@@ -305,7 +305,8 @@ test('shows the indices strip with a time or date on every figure (N524)', async
     await expect(row.getByTestId('strip-as-of')).toHaveText(
       /^(15-min delayed · \d{1,2}:\d{2}\s?[AP]M|Close · \w{3}, \w{3} \d{1,2}|Quotes unavailable — last close shown · .+)$/,
     );
-    await expect(row.locator('td').nth(5)).toContainText('–');
+    // The 52-week range as a bar with the last value marked (N549).
+    await expect(row.getByTestId('range-52')).toHaveAttribute('data-at', /^[01]\.\d{3}$/);
   }
   await expect(strip.locator('thead')).not.toContainText('Volume');
 });
