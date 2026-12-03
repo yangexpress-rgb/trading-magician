@@ -57,7 +57,7 @@ export default async function SentimentPage() {
       listTenantInstruments(tx),
       loadIndexSnapshots(tx),
     ]);
-    // The indices strip (N517, ADR 0146): stored by the worker, never fetched here.
+    // The indices strip (N524, ADR 0146): stored by the worker, never fetched here.
     const bySymbol = new Map(snapshots.map((r) => [r.symbol, r.snapshot]));
     strip = stripListings().map((l) => stripRow(l, bySymbol.get(l.symbol) ?? null, now));
     const days = cover.first ? await loadSentimentDays(tx, cover.first, nyDate(now)) : [];

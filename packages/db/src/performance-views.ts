@@ -15,6 +15,7 @@ import {
 } from '@tm/domain';
 import { and, eq, inArray, lte, type SQL } from 'drizzle-orm';
 import Decimal from 'decimal.js';
+import { runBookEquities } from './account-monitor';
 import type { Transaction } from './client';
 import { listCycleTrades, type CycleTrade } from './performance';
 import {
@@ -122,6 +123,25 @@ async function selectableAccountIds(tx: Transaction): Promise<string[]> {
     .innerJoin(brokerConnections, eq(brokerConnections.id, tradingAccounts.brokerConnectionId))
     .where(and(eq(tradingAccounts.isActive, true), eq(brokerConnections.isActive, true)));
   return rows.map((r) => r.id);
+}
+
+/** A run's money now (N519), from its starting capital and its book. */
+function runFigures(
+  run: { id: string; startingCapital: string } | undefined,
+  money_: Map<string, { cash: Decimal; equity: Decimal }>,
+) {
+  if (!run) return null;
+  const initial = new Decimal(run.startingCapital);
+  const now = money_.get(run.id);
+  const cash = now?.cash ?? initial;
+  const equity = now?.equity ?? initial;
+  return {
+    initialEquity: money(initial),
+    holdingsValue: money(equity.minus(cash)),
+    cash: money(cash),
+    equity: money(equity),
+    changePct: initial.gt(0) ? pct(equity.div(initial).minus(1)) : null,
+  };
 }
 
 interface BookRow {
@@ -430,6 +450,18 @@ export interface PerformanceSummary {
     todayPct: string | null;
     /** The type of the version the run trades (N413). */
     category: StrategyCategory;
+    /**
+     * The latest run of this strategy on this account (N519), now: the capital
+     * it started with in Execution, what its holdings are worth (marked, else
+     * at cost), its cash, their sum, and the % change from the start.
+     */
+    run: {
+      initialEquity: string;
+      holdingsValue: string;
+      cash: string;
+      equity: string;
+      changePct: string | null;
+    } | null;
   }[];
   byAsset: { instrumentId: string; symbol: string; assetClass: string; net: string }[];
   /** Net P/L by strategy type, for the rows in view (N413). */
@@ -642,6 +674,30 @@ export async function performanceSummary(
     .from(tradingAccounts);
   const accountInfo = new Map(accountRows.map((a) => [a.id, a]));
 
+  // Each row's latest run, valued now (N519): what it started with and what it holds.
+  const runIds = [...new Set(books.map((b) => b.runtimeId))];
+  const runRows =
+    runIds.length === 0
+      ? []
+      : await tx
+          .select({
+            id: strategyRuntimes.id,
+            strategyId: strategyRuntimes.strategyId,
+            startedAt: strategyRuntimes.startedAt,
+            startingCapital: strategyRuntimes.startingCapital,
+          })
+          .from(strategyRuntimes)
+          .where(inArray(strategyRuntimes.id, runIds));
+  // The account a run's books are on (a stopped run may no longer name one).
+  const bookAccount = new Map(books.map((b) => [b.runtimeId, b.accountId]));
+  const latestRun = new Map<string, (typeof runRows)[number]>();
+  for (const r of runRows) {
+    const key = `${r.strategyId}|${bookAccount.get(r.id) ?? ''}`;
+    const seen = latestRun.get(key);
+    if (!seen || r.startedAt > seen.startedAt) latestRun.set(key, r);
+  }
+  const runMoney = await runBookEquities(tx, [...latestRun.values()]);
+
   const stats = tradeStats(closed.map((t) => new Decimal(t.net)));
   const byStrategy = [
     ...groupBy(books, (b) => strategyKey(b.strategyId, b.accountId)).entries(),
@@ -666,6 +722,7 @@ export async function performanceSummary(
       returnOnPeakCapitalPct: returnOn(t.net, peak),
       todayPnl: money(todayByStrategy.get(key)?.change ?? ZERO),
       todayPct: todayByStrategy.get(key)?.pct ?? null,
+      run: runFigures(latestRun.get(key), runMoney),
     };
   });
   const assetClasses = (

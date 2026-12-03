@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-02
-- **Design refs:** N517 to N519; migration 0141. Built to "Index data for SPX and NDX (a CNBC-style
+- **Design refs:** N524 to N526; migration 0142. Built to "Index data for SPX and NDX (a CNBC-style
   indices strip), brief v0.1" (2026-12-02) with the corrections of its review and step-0 spike
   (`/mnt/project-files/review/index-data-brief-v0.1-review.md`). Yong's go: 2026-12-02.
 
@@ -41,15 +41,15 @@ SPX and NDX the way CNBC lists them: last, change, day range, 52-week range. The
 4. **Quotes are display-only.** Conditions, rankings and back tests read finished daily bars only
    (ADR 0007), as they do for the VIX. The known daily-index timing gap applies to SPX and NDX too: a
    back test reads day T's close at T's close, while live paper reads T−1 until the bar is published.
-5. **The poll (N518).** One platform loop serves everyone:
+5. **The poll (N525).** One platform loop serves everyone:
    - once a minute from the open to 15 minutes after the close on NYSE trading days, plus one read
      20 minutes after the close; about 1,200 requests a trading day, none outside;
    - daily figures (last close, previous close, 52-week range) every 30 minutes, from the same
      history the bars use, finished sessions only.
-     Each index has one row in `index_snapshot` (migration 0141), replaced in place, and the job's
+     Each index has one row in `index_snapshot` (migration 0142), replaced in place, and the job's
      health is the `index_quotes` scan state. A failed read keeps the last stored figures and records
      the error.
-6. **The strip (N517).** It sits at the top of Research › Sentiment, with no volume column. Every
+6. **The strip (N524).** It sits at the top of Research › Sentiment, with no volume column. Every
    figure carries its time or date:
    - "15-min delayed · 3:00 PM" for a fresh quote;
    - "Close · Tue, Dec 1" for a daily figure. After the close, today's final quote counts as

@@ -288,7 +288,7 @@ test('scrubs by touch at phone width, the readout wrapping (check 6)', async ({ 
   await context.close();
 });
 
-test('shows the indices strip with a time or date on every figure (N517)', async ({ page }) => {
+test('shows the indices strip with a time or date on every figure (N524)', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('index-strip'));
   const strip = page.getByTestId('indices-strip');
   // The worker's first pass stores the figures from its Cboe stand-in.

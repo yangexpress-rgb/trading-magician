@@ -14,7 +14,7 @@ import {
 import type { CboeProvider, Fetch } from '../cboe';
 
 /**
- * The indices strip's poll (ADR 0146, N518), one small loop in the worker,
+ * The indices strip's poll (ADR 0146, N525), one small loop in the worker,
  * shared by everyone (not per person, as FNG):
  * - Cboe's delayed quotes for SPX, NDX and the VIX once a minute from the
  *   open to 15 minutes after the close on NYSE trading days, then one read

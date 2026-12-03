@@ -1598,6 +1598,17 @@ export const strategyTransitions = pgTable(
     rowId: text('row_id'),
     /** The winning row's checks on that close (`ConditionCheck[]` from @tm/backtest). */
     why: jsonb('why').notNull().default([]),
+    /**
+     * Start rows only (N523, ADR 0147): how the replay entered the state the run
+     * started in. The close of the replay's last switch, the state it left, the
+     * row that won and that row's checks on that close. A row of null with a
+     * date is the fallback state no switch had left yet; all null means not
+     * recorded (runs started before N523).
+     */
+    enteredOn: date('entered_on'),
+    enteredFromStateId: text('entered_from_state_id'),
+    enteredRowId: text('entered_row_id'),
+    enteredWhy: jsonb('entered_why'),
     outcome: text('outcome').notNull(),
     /** Rounds of orders placed toward the target (§2.4). */
     rounds: integer('rounds').notNull().default(0),

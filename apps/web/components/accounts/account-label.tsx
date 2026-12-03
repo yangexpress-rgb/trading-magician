@@ -45,6 +45,15 @@ export function accountTail(name: string): string {
   return firstWords(name, 1);
 }
 
+/**
+ * "••••4BD4": an account as its masked number alone (N520), for Performance's
+ * strategy list. A name without a masked number shows its first word.
+ */
+export function accountDots(name: string): string {
+  const masked = /[•*]+\s*([A-Za-z0-9]{4})\s*$/.exec(name);
+  return masked ? `••••${masked[1]}` : firstWords(name, 1);
+}
+
 /** The first `n` words of a text, then "..." when there are more (N492). */
 export function firstWords(text: string, n: number): string {
   const words = text.trim().split(/\s+/);

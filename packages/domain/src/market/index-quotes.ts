@@ -3,7 +3,7 @@ import { zonedWallTimeToIso } from '../time';
 import { INDEX_LISTINGS, type CboeDay, type IndexListing } from './indices';
 
 /**
- * The indices strip (brief v0.1 as reviewed, N517–N519, ADR 0146): SPX, NDX
+ * The indices strip (brief v0.1 as reviewed, N524–N526, ADR 0146): SPX, NDX
  * and the VIX with Cboe's 15-minute-delayed quotes during the session and
  * their daily figures otherwise. The quotes are display-only: no condition,
  * ranking or back test reads them; strategies keep reading finished daily

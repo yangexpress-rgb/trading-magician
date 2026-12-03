@@ -2,7 +2,7 @@ import { formatDateTime, type DisplayPreferences, type StripRow } from '@tm/doma
 import { Card } from '@tm/ui';
 
 /**
- * The indices strip (index brief v0.1 as reviewed, N517, ADR 0146): SPX, NDX
+ * The indices strip (index brief v0.1 as reviewed, N524, ADR 0146): SPX, NDX
  * and the VIX, top of the Sentiment tab. Every figure carries its time or
  * date: "15-min delayed · 3:00 PM" for Cboe's delayed quote, "Close · Tue Dec
  * 1" for a daily figure, "Quotes unavailable — last close shown" in the

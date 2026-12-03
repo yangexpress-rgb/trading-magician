@@ -260,6 +260,12 @@ export interface MachineRunState {
   start: { stateId: string; on: string };
   /** Every switch of the path, oldest first, the replayed ones included. */
   switches: { on: string; fromStateId: string; toStateId: string }[];
+  /**
+   * The newest switch with its deciding row and checks (N523, ADR 0147), so
+   * the Start transition can record how the replay entered its state. Only
+   * the newest is kept; older switches keep just their path entry.
+   */
+  entered?: MachineEnteredSwitch | undefined;
   /** The session date of the newest close decided. */
   lastDecidedOn?: string | undefined;
   /**
@@ -275,6 +281,14 @@ export interface MachineRunState {
   active?: MachineActiveTransition | undefined;
   /** The next transition's number. */
   nextSeq: number;
+}
+
+export interface MachineEnteredSwitch {
+  on: string;
+  fromStateId: string;
+  toStateId: string;
+  rowId: string;
+  why: unknown[];
 }
 
 export interface MachineStartProposal {

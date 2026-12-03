@@ -57,17 +57,12 @@
     - text
     - combobox:
     - text
-    - combobox [disabled]:
-    - text
     - combobox:
     - text
     - combobox:
     - text
     - combobox:
   - region:
-    - term:
-    - definition:
-    - definition:
     - term:
     - definition:
     - definition:
@@ -124,6 +119,16 @@
               - button
             - columnheader:
               - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
         - rowgroup:
           - row
             - cell
@@ -134,20 +139,8 @@
             - cell
             - cell
             - cell
-  - region:
-    - heading [level=2]
-    - group:
-      - table:
-        - rowgroup:
-          - row:
-            - columnheader:
-              - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
-        - rowgroup:
-          - row:
+            - cell
+            - cell
             - cell
             - cell
             - cell

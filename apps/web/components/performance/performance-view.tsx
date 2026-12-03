@@ -30,7 +30,8 @@ import {
 } from '@tm/ui';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
-import { LineChart } from '@/components/line-chart';
+import { DatedChart } from '@/components/performance/dated-chart';
+import { pctOf } from '@/lib/performance-chart';
 import { Sheet } from '@/components/phone/sheet';
 import { usePhone } from '@/lib/phone';
 import { Signed, TileValue } from '@/components/signed';
@@ -47,7 +48,7 @@ import {
   type PerformanceLayout,
   type PerformanceFilters,
 } from '@/lib/performance-text';
-import { AccountLabel } from '@/components/accounts/account-label';
+import { AccountLabel, accountDots } from '@/components/accounts/account-label';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { PerformanceHeader } from '@/components/performance/performance-header';
 import { Segmented } from '@/components/segmented';
@@ -76,7 +77,6 @@ function toQuery(f: PerformanceFilters): PerformanceQuery {
     to: f.to,
     accountId: f.accountId,
     strategyId: f.strategyId,
-    versionId: f.versionId,
     assetClass: f.assetClass as PerformanceQuery['assetClass'],
     type: f.type as PerformanceQuery['type'],
     mode: f.mode,
@@ -126,7 +126,13 @@ function StrategyNumberCell({ number }: { number: string | null }) {
   return <Td className="whitespace-nowrap font-mono text-xs">{number ?? '—'}</Td>;
 }
 
-function Charts({ series }: { series: PerformanceTimeseriesDto }) {
+function Charts({
+  series,
+  summary,
+}: {
+  series: PerformanceTimeseriesDto;
+  summary: PerformanceSummaryDto;
+}) {
   const points = series.points;
   if (points.length < 2) {
     return (
@@ -135,27 +141,97 @@ function Charts({ series }: { series: PerformanceTimeseriesDto }) {
       </p>
     );
   }
-  const dates = [formatDay(points[0]?.date ?? ''), formatDay(points.at(-1)?.date ?? '')];
-  const main = series.filtered
-    ? points.map((p) => Number(p.pnl))
-    : points.map((p) => Number(p.equity ?? 0));
+  const dates = points.map((p) => p.date);
+  const pnl = points.map((p) => Number(p.pnl));
+  const lastPnl = pnl.at(-1) ?? 0;
+  const worstAt = points.reduce((w, p, i) => {
+    const v = Number(series.filtered ? p.drawdown : (p.drawdownPct ?? 0));
+    const best = Number(series.filtered ? points[w]?.drawdown : (points[w]?.drawdownPct ?? 0));
+    return v > best ? i : w;
+  }, 0);
+  const worst = points[worstAt];
   const drawdown = points.map((p) => -Number(series.filtered ? p.drawdown : (p.drawdownPct ?? 0)));
-  const worst = Math.min(...drawdown);
+  const deepest = (
+    <>
+      Deepest{' '}
+      <Signed value={-Number(worst?.drawdown ?? 0)}>
+        {series.filtered
+          ? formatMoney(-Number(worst?.drawdown ?? 0))
+          : `${formatPct(-Number(worst?.drawdownPct ?? 0))} (${formatMoney(-Number(worst?.drawdown ?? 0))})`}
+      </Signed>{' '}
+      <span className="text-ink-muted">on {formatDay(worst?.date ?? '')}</span>
+    </>
+  );
+  const drawdownChart = (
+    <DatedChart
+      title="Drawdown"
+      dates={dates}
+      values={drawdown}
+      reference={drawdown.map(() => 0)}
+      format={series.filtered ? formatMoney : (v) => formatPct(v)}
+      figure={deepest}
+      summary={`Deepest drawdown ${series.filtered ? formatMoney(-(drawdown[worstAt] ?? 0)) : formatPct(-(drawdown[worstAt] ?? 0))} below the running peak, on ${formatDay(worst?.date ?? '')}`}
+    />
+  );
+
+  if (series.filtered) {
+    // Profit and loss for a strategy or a narrowed view, from zero (N521).
+    const pctText = summary.returnOnPeakCapitalPct;
+    return (
+      <div className="grid gap-3 lg:grid-cols-2">
+        <DatedChart
+          title="Profit and loss"
+          dates={dates}
+          values={pnl}
+          reference={pnl.map(() => 0)}
+          referenceLabel="Break-even"
+          format={formatMoney}
+          figure={
+            <Signed value={lastPnl}>
+              {formatSignedMoney(lastPnl)}
+              {pctText !== null && ` (${formatPct(pctText, true)} on peak capital)`}
+            </Signed>
+          }
+          summary={`Profit and loss from ${formatMoney(pnl[0] ?? 0)} to ${formatMoney(lastPnl)} over ${points.length} sessions`}
+        />
+        {drawdownChart}
+      </div>
+    );
+  }
+
+  // Equity, with the money put in as the dashed line: the starting equity,
+  // stepping up when an account joins (N521).
+  const equity = points.map((p) => Number(p.equity ?? 0));
+  const putIn = points.map((p, i) => (equity[i] ?? 0) - Number(p.pnl));
+  const end = equity.at(-1) ?? 0;
+  const base = putIn.at(-1) ?? 0;
+  const pctEnd = pctOf(end - base, base);
+  const stepped = putIn.some((v) => Math.abs(v - (putIn[0] ?? 0)) > 1);
   return (
     <div className="grid gap-3 lg:grid-cols-2">
-      <LineChart
-        title={series.filtered ? 'Profit and loss' : 'Equity'}
-        values={main}
-        times={dates}
-        summary={`${series.filtered ? 'Profit and loss' : 'Equity'} from ${formatMoney(main[0] ?? 0)} to ${formatMoney(main.at(-1) ?? 0)} over ${points.length} sessions, lowest ${formatMoney(Math.min(...main))}, highest ${formatMoney(Math.max(...main))}`}
+      <DatedChart
+        title="Equity"
+        dates={dates}
+        values={equity}
+        reference={putIn}
+        referenceLabel={
+          stepped
+            ? `Initial equity ${formatMoney(putIn[0] ?? 0)}, plus accounts added (${formatMoney(base)} in all)`
+            : `Initial equity ${formatMoney(putIn[0] ?? 0)}`
+        }
+        format={formatMoney}
+        figure={
+          <>
+            {formatMoney(end)}{' '}
+            <Signed value={pctEnd}>
+              ({formatSignedMoney(end - base)}
+              {pctEnd !== null && `, ${formatPct(pctEnd, true)}`})
+            </Signed>
+          </>
+        }
+        summary={`Equity from ${formatMoney(equity[0] ?? 0)} to ${formatMoney(end)} over ${points.length} sessions; ${formatSignedMoney(end - base)} on ${formatMoney(base)} put in`}
       />
-      <LineChart
-        title="Drawdown"
-        values={drawdown}
-        times={dates}
-        format={series.filtered ? formatMoney : (v) => formatPct(v)}
-        summary={`Deepest drawdown ${series.filtered ? formatMoney(-worst) : formatPct(-worst)} below the running peak`}
-      />
+      {drawdownChart}
     </div>
   );
 }
@@ -280,7 +356,6 @@ export function PerformanceView({
     labNumber: string | null;
     /** A state machine (ADR 0124 P3b): its view reports by state stay. */
     machine?: boolean;
-    versions: { id: string; versionNo: number }[];
   }[];
 }) {
   const [filters, setFilters] = useState<PerformanceFilters>(initialFilters);
@@ -308,7 +383,7 @@ export function PerformanceView({
   /** Double-click (or Enter on) a strategy row: that strategy's own view, as a new address (N297). */
   const openStrategy = (strategyId: string) => {
     if (filters.strategyId === strategyId) return;
-    const next: PerformanceFilters = { ...filters, strategyId, versionId: undefined };
+    const next: PerformanceFilters = { ...filters, strategyId };
     window.history.pushState(null, '', `${window.location.pathname}${performanceSearch(next)}`);
     setFilters(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -326,14 +401,12 @@ export function PerformanceView({
   // Quick date ranges (N491) count back from today in the profile's time zone.
   const today = todayIn(prefs.timeZone);
   const chosen = strategies.find((s) => s.id === filters.strategyId);
-  const versions = chosen?.versions ?? [];
   const machine = chosen?.machine === true;
   const summary = data?.summary;
   const positions = (data?.positions ?? []).filter(
     (p) =>
       (!filters.accountId || p.accountId === filters.accountId) &&
       (!filters.strategyId || p.strategyId === filters.strategyId) &&
-      (!filters.versionId || p.versionId === filters.versionId) &&
       // The type filter (N413, T4) scopes open positions as it scopes every other section.
       (!filters.type || p.category === filters.type),
   );
@@ -372,26 +445,12 @@ export function PerformanceView({
         label="Strategy"
         name="strategy"
         value={filters.strategyId ?? ''}
-        onChange={(e) => set({ strategyId: e.target.value || undefined, versionId: undefined })}
+        onChange={(e) => set({ strategyId: e.target.value || undefined })}
       >
         <option value="">All strategies</option>
         {sortByStrategyNumberDesc(strategies).map((s) => (
           <option key={s.id} value={s.id}>
             {s.labNumber ? `${s.labNumber} ${s.name}` : s.name}
-          </option>
-        ))}
-      </SelectField>
-      <SelectField
-        label="Version"
-        name="version"
-        value={filters.versionId ?? ''}
-        disabled={versions.length === 0}
-        onChange={(e) => set({ versionId: e.target.value || undefined })}
-      >
-        <option value="">All versions</option>
-        {versions.map((v) => (
-          <option key={v.id} value={v.id}>
-            Version {v.versionNo}
           </option>
         ))}
       </SelectField>
@@ -493,9 +552,11 @@ export function PerformanceView({
 
           {machine && chosen && <MachineStaysCard strategyId={chosen.id} />}
 
-          <Charts series={data.series} />
+          <Charts series={data.series} summary={summary} />
 
-          <div className="grid gap-6 lg:grid-cols-2">
+          {/* Full width, one under the other (N518): no Contribution by type list. */}
+          {/* One column of minmax(0, 1fr): a wide table scrolls inside its frame, not the page. */}
+          <div className="grid grid-cols-1 gap-6">
             <Section title="Contribution by strategy">
               {summary.byStrategy.length === 0 ? (
                 <p className="text-sm text-ink-muted">No strategy results in this view.</p>
@@ -507,6 +568,11 @@ export function PerformanceView({
                       <Th>Strategy</Th>
                       <Th>Type</Th>
                       <Th>Account</Th>
+                      <Th numeric>Initial equity</Th>
+                      <Th numeric>Holdings</Th>
+                      <Th numeric>Cash</Th>
+                      <Th numeric>Equity</Th>
+                      <Th numeric>Change</Th>
                       <Th numeric>Closed trades</Th>
                       <Th numeric>Today</Th>
                       <Th numeric>Net P/L</Th>
@@ -541,12 +607,34 @@ export function PerformanceView({
                         }}
                       >
                         <StrategyNumberCell number={s.strategyNumber} />
-                        <Td className="font-medium">{s.strategyName}</Td>
+                        <Td sortValue={s.strategyName} className="font-medium">
+                          {/* One line, cut with "..." (N520); the full name on hover. */}
+                          <span className="block max-w-[12rem] truncate" title={s.strategyName}>
+                            {s.strategyName}
+                          </span>
+                        </Td>
                         <Td sortValue={s.category}>
                           <StrategyTypeTag category={s.category} />
                         </Td>
-                        <Td sortValue={s.accountName} className="text-xs">
-                          <AccountLabel name={s.accountName} mode={s.accountMode} />
+                        <Td sortValue={s.accountName} className="whitespace-nowrap text-xs">
+                          <span title={s.accountName}>{accountDots(s.accountName)}</span>
+                        </Td>
+                        <Td numeric sortValue={Number(s.run?.initialEquity ?? 0)}>
+                          {s.run ? formatMoney(s.run.initialEquity) : '—'}
+                        </Td>
+                        <Td numeric sortValue={Number(s.run?.holdingsValue ?? 0)}>
+                          {s.run ? formatMoney(s.run.holdingsValue) : '—'}
+                        </Td>
+                        <Td numeric sortValue={Number(s.run?.cash ?? 0)}>
+                          {s.run ? formatMoney(s.run.cash) : '—'}
+                        </Td>
+                        <Td numeric sortValue={Number(s.run?.equity ?? 0)}>
+                          {s.run ? formatMoney(s.run.equity) : '—'}
+                        </Td>
+                        <Td numeric sortValue={Number(s.run?.changePct ?? 0)}>
+                          <Signed value={s.run?.changePct ?? null}>
+                            {formatPct(s.run?.changePct ?? null, true)}
+                          </Signed>
                         </Td>
                         <Td numeric>{s.closedTrades}</Td>
                         <Td numeric>
@@ -576,35 +664,6 @@ export function PerformanceView({
                   Double-click a strategy to see its own performance. Today is the NYSE session of{' '}
                   {formatDay(summary.today.sessionDate)}.
                 </p>
-              )}
-            </Section>
-            {/* Grouped by strategy type (N413); with a filter, only the set in view. */}
-            <Section title="Contribution by type">
-              {summary.byType.length === 0 ? (
-                <p className="text-sm text-ink-muted">No strategy results in this view.</p>
-              ) : (
-                <Table label="Contribution by type" phoneStack>
-                  <thead>
-                    <tr>
-                      <Th>Type</Th>
-                      <Th numeric>Strategies</Th>
-                      <Th numeric>Net P/L</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.byType.map((g) => (
-                      <tr key={g.category}>
-                        <Td sortValue={g.category}>
-                          <StrategyTypeTag category={g.category} />
-                        </Td>
-                        <Td numeric>{g.strategies}</Td>
-                        <Td numeric>
-                          <Signed value={g.net}>{formatSignedMoney(g.net)}</Signed>
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
               )}
             </Section>
             <Section title="Contribution by asset">
@@ -746,7 +805,12 @@ export function PerformanceView({
 export function HeadlineFigures({ layout }: { layout: PerformanceLayout }) {
   return (
     <div className="space-y-3">
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
+      <dl
+        className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line ${
+          // As many columns as figures, so no empty cell is left (N517).
+          layout.headline.length <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+        }`}
+      >
         {layout.headline.map((t) => (
           <div key={t.label} className="bg-surface px-3 py-2">
             <dt className="text-xs text-ink-muted">{t.label}</dt>
