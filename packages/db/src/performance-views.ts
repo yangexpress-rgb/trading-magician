@@ -494,6 +494,8 @@ export interface PerformanceSummary {
       brokerEquity: string | null;
       equityDifference: string | null;
       positions: PositionDifference[];
+      /** False for a close listed only because the official close restated it. */
+      flagged: boolean;
     } & DifferenceSplit)[];
   };
 }
@@ -508,7 +510,12 @@ export interface DifferenceSplit {
   closeStatus: 'provisional' | 'final';
   closeSource: 'official' | 'provisional_kept' | 'at_close' | null;
   /** At an official close, the 4:00 pm read it replaced. */
-  provisional: { asOf: string; appEquity: string | null; brokerEquity: string | null } | null;
+  provisional: {
+    asOf: string;
+    appEquity: string | null;
+    brokerEquity: string | null;
+    difference: string | null;
+  } | null;
   cash: { app: string | null; broker: string | null; difference: string | null };
   /** Broker less app on holdings: the equity difference less the cash difference. */
   holdingsDifference: string | null;
@@ -531,6 +538,7 @@ function differenceSplit(a: {
     asOf?: string;
     appEquity?: string | null;
     brokerEquity?: string | null;
+    difference?: string | null;
   } | null;
   const m = (v: string | null | undefined) =>
     v === null || v === undefined ? null : money(new Decimal(v));
@@ -543,7 +551,12 @@ function differenceSplit(a: {
         ? a.closeSource
         : null,
     provisional: p?.asOf
-      ? { asOf: p.asOf, appEquity: m(p.appEquity), brokerEquity: m(p.brokerEquity) }
+      ? {
+          asOf: p.asOf,
+          appEquity: m(p.appEquity),
+          brokerEquity: m(p.brokerEquity),
+          difference: m(p.difference),
+        }
       : null,
     cash: {
       app: m(a.appCash),
@@ -827,8 +840,19 @@ export async function performanceSummary(
     equity.brokerEnd = money(latest.reduce((t, a) => t.plus(a.brokerEquity ?? 0), ZERO));
   }
   const lastValuedAt = latest.reduce<Date | null>((m, a) => (!m || a.asOf > m ? a.asOf : m), null);
+  // A close the broker's official close restated (ADR 0149) is listed too, even
+  // when it now agrees, so a day that came back to $0.00 shows how.
+  const restated = (a: (typeof inScope)[number]) => {
+    const p = a.provisional as { difference?: string | null } | null;
+    return (
+      a.closeSource === 'official' &&
+      p?.difference !== null &&
+      p?.difference !== undefined &&
+      !new Decimal(p.difference).isZero()
+    );
+  };
   const differences = inScope
-    .filter((a) => a.flagged)
+    .filter((a) => a.flagged || restated(a))
     .reverse()
     .map((a) => ({
       accountId: a.accountId,
@@ -838,6 +862,7 @@ export async function performanceSummary(
       brokerEquity: a.brokerEquity === null ? null : money(new Decimal(a.brokerEquity)),
       equityDifference: a.difference === null ? null : money(new Decimal(a.difference)),
       positions: a.positionDifferences as PositionDifference[],
+      flagged: a.flagged,
       ...differenceSplit(a),
     }));
 

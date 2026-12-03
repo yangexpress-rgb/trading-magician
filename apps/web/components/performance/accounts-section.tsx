@@ -168,7 +168,16 @@ function AccountCard({
       )}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-        <Figure label="Cash" value={b.cash} />
+        <Figure label="Broker cash" value={b.cash} />
+        <Figure
+          label="App cash"
+          value={card.appCash?.value ?? null}
+          hint={
+            card.appCash
+              ? `The app's own cash from its fills, fees and corrections, ${when(card.appCash.asOf)}`
+              : 'No valuation yet'
+          }
+        />
         <Figure label="Equity" value={b.equity} />
         <Figure label="Buying power" value={b.buyingPower} hint="What the broker will accept now" />
         {b.optionsBuyingPower !== null && (
@@ -526,12 +535,64 @@ function BrokerFees({ card }: { card: AccountMonitorCardDto }) {
               </Td>
               <Td numeric>{formatMoney(x.amount)}</Td>
               <Td>
-                {x.attributed ? (x.runs === 1 ? '1 run' : `${x.runs} runs`) : 'Outside the app'}
+                {x.attributed ? (
+                  <ul>
+                    {x.charges.map((c) => (
+                      <li key={c.runtimeId} className="whitespace-nowrap">
+                        {c.label}: {formatMoney(c.amount)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  'Outside the app'
+                )}
               </Td>
             </tr>
           ))}
         </tbody>
+        <tfoot>
+          <tr>
+            <Td>Charged to runs</Td>
+            <Td>{Number(f.caughtUp) > 0 ? `${formatMoney(f.caughtUp)} of it catch-up` : ''}</Td>
+            <Td numeric>{formatMoney(f.charged)}</Td>
+            <Td />
+          </tr>
+          <tr>
+            <Td>Outside the app</Td>
+            <Td>Charged to no run</Td>
+            <Td numeric>{formatMoney(f.outside)}</Td>
+            <Td />
+          </tr>
+          <tr className="font-medium">
+            <Td>All fees</Td>
+            <Td>
+              {f.fees.length} {f.fees.length === 1 ? 'fee' : 'fees'}
+            </Td>
+            <Td numeric>{formatMoney(f.total)}</Td>
+            <Td />
+          </tr>
+        </tfoot>
       </Table>
+      {f.byRun.length > 0 && (
+        <Table label={`${card.nickname} broker fees by run`} phoneStack>
+          <thead>
+            <tr>
+              <Th>Run</Th>
+              <Th numeric>Charged</Th>
+              <Th numeric>Of which catch-up</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.byRun.map((r) => (
+              <tr key={r.runtimeId}>
+                <Td>{r.label}</Td>
+                <Td numeric>{formatMoney(r.amount)}</Td>
+                <Td numeric>{formatMoney(r.caughtUp)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
     </Detail>
   );
 }

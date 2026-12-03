@@ -314,6 +314,8 @@ export interface AccountMonitorCard {
   } | null;
   /** The broker's fees recorded on the account (N541). */
   fees: Awaited<ReturnType<typeof listBrokerFees>>;
+  /** The app's own cash at its latest valuation, beside the broker's (N540). */
+  appCash: { value: string; asOf: string } | null;
   /** Recorded corrections to the starting figure (N542). */
   adjustments: AccountAdjustment[];
   alerts: AccountAlert[];
@@ -568,7 +570,13 @@ export async function accountCard(
     )
     .orderBy(desc(accountValuations.sessionDate))
     .limit(1);
-  const fees = await listBrokerFees(tx, accountId, 20);
+  const fees = await listBrokerFees(tx, accountId);
+  const [cashNow] = await tx
+    .select({ appCash: accountValuations.appCash, asOf: accountValuations.asOf })
+    .from(accountValuations)
+    .where(and(eq(accountValuations.accountId, accountId), isNotNull(accountValuations.appCash)))
+    .orderBy(desc(accountValuations.asOf))
+    .limit(1);
   const adjustments = await listAccountAdjustments(tx, accountId);
 
   const alerts = await tx
@@ -649,6 +657,9 @@ export async function accountCard(
         }
       : null,
     fees,
+    appCash: cashNow?.appCash
+      ? { value: money(new Decimal(cashNow.appCash)), asOf: cashNow.asOf.toISOString() }
+      : null,
     adjustments,
     alerts: alerts.map((x) => ({
       id: x.id,

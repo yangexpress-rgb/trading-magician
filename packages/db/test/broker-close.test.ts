@@ -18,6 +18,7 @@ import {
   recordOrderIntent,
 } from '../src/orders';
 import { loadLedger } from '../src/performance';
+import { performanceSummary } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
 import {
   accountValuations,
@@ -254,6 +255,15 @@ describe('broker fees (N541)', () => {
       },
     );
 
+    // Every fee is listed, so the rows add up to the totals; each charged fee
+    // lists what each run paid, adding up to the fee (O-013 follow-ups 1, 2).
+    expect(listed.total).toBe('0.06');
+    expect(listed.fees.reduce((x, f) => x.plus(f.amount), d(0)).toFixed(2)).toBe(listed.total);
+    for (const f of listed.fees.filter((x) => x.attributed))
+      expect(f.charges.reduce((x, c) => x.plus(c.amount), d(0)).toFixed(2)).toBe(f.amount);
+    expect(listed.byRun.reduce((x, r) => x.plus(r.amount), d(0)).toFixed(2)).toBe(listed.charged);
+    expect(listed.byRun.every((r) => r.label.length > 0)).toBe(true);
+
     // The ledger carries them: R1's closed lot +100 less its share of the fees.
     const { ledger } = await asA((tx) => loadLedger(tx, { accountIds: [account] }));
     const fees1 = ledger.closed
@@ -398,6 +408,21 @@ describe('the close (N538, N539, N542)', () => {
     expect(held.plus(cash).toString()).toBe('5');
     const drift = await asA((tx) => tx.select().from(executionIncidents));
     expect(drift.some((i) => i.kind === 'account_drift' && i.resolvedAt === null)).toBe(true);
+  });
+
+  it('lists a restated close that came back to $0.00 beside the flagged one (follow-up 3)', async () => {
+    const s = await asA((tx) =>
+      performanceSummary(tx, { accountIds: [account], from: '2026-10-06', to: '2026-10-07' }),
+    );
+    const byDay = new Map(s.dataQuality.differences.map((x) => [x.sessionDate, x]));
+    expect(byDay.get('2026-10-06')).toMatchObject({ flagged: false, equityDifference: '0.00' });
+    expect(byDay.get('2026-10-07')).toMatchObject({ flagged: true, equityDifference: '5.00' });
+    for (const x of byDay.values()) {
+      const sum = x.lines
+        .reduce((t, l) => t.plus(l.valueDifference), d(0))
+        .plus(x.cash.difference ?? 0);
+      expect(sum.toFixed(2)).toBe(x.equityDifference);
+    }
   });
 
   it('keeps the provisional read when the official close was missed', async () => {
