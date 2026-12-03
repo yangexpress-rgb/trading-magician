@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   dailyFigures,
+  fngStripRow,
   indexQuotesDue,
   IndexQuoteShapeError,
   parseCboeQuote,
@@ -207,5 +208,34 @@ describe('strip row (review §4, §5 items 4 and 5)', () => {
       low52: null,
       state: 'close',
     });
+  });
+});
+
+describe('F&G strip row (N552)', () => {
+  it('shows the latest stored score, its change and the year of stored scores, no day range', () => {
+    const r = fngStripRow([
+      ['2025-12-01', 10],
+      ['2025-12-03', 80],
+      ['2026-11-30', 30],
+      ['2026-12-01', 40],
+      ['2026-12-02', 50],
+    ]);
+    expect(r).toMatchObject({
+      symbol: 'F&G',
+      state: 'close',
+      last: 50,
+      change: 10,
+      changePct: 25,
+      date: '2026-12-02',
+      at: '2026-12-02T23:00:00.000Z',
+      dayLow: null,
+      dayRangeNote: 'one score a day',
+      low52: 30,
+      high52: 80,
+      basis52: null,
+    });
+  });
+  it('shows dashes with nothing stored', () => {
+    expect(fngStripRow([])).toMatchObject({ last: null, date: null, low52: null });
   });
 });

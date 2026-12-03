@@ -1,6 +1,7 @@
 import { addDays, nyDate, regularSession } from './calendar';
 import { zonedWallTimeToIso } from '../time';
 import { INDEX_LISTINGS, type CboeDay, type IndexListing } from './indices';
+import { fngPublishInstant } from './sentiment';
 
 /**
  * The indices strip (brief v0.1 as reviewed, N524–N526, ADR 0146): SPX, NDX
@@ -283,4 +284,54 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
     inSession && !!session && t >= Date.parse(session.open) + INDEX_QUOTE_STALE_MS;
   if (quotesExpected) row.state = 'unavailable';
   return row;
+}
+
+/**
+ * The CNN Fear & Greed row under the VIX (N552): the app's stored daily
+ * scores, one a day, never fetched live. Last is the latest stored day,
+ * change is against the stored day before it, the year's range is over the
+ * stored scores of the 365 days to it, and the row is dated by that day's
+ * publication time. There is no day range: CNN publishes one score a day.
+ * `days` is oldest first, as `[date, score]`.
+ */
+export function fngStripRow(days: readonly (readonly [string, number])[]): StripRow {
+  const row: StripRow = {
+    symbol: 'F&G',
+    name: 'CNN Fear & Greed Index',
+    state: 'close',
+    last: null,
+    change: null,
+    changePct: null,
+    at: null,
+    date: null,
+    dayLow: null,
+    dayHigh: null,
+    dayRangeNote: 'one score a day',
+    low52: null,
+    high52: null,
+    basis52: null,
+  };
+  const last = days.at(-1);
+  if (!last) return row;
+  const [date, score] = last;
+  const prev = days.at(-2);
+  const moved = pctChange(score, prev ? prev[1] : null);
+  const from = addDays(date, -365);
+  let low = Infinity;
+  let high = -Infinity;
+  for (let i = days.length - 1; i >= 0; i--) {
+    const d = days[i] as readonly [string, number];
+    if (d[0] <= from) break;
+    low = Math.min(low, d[1]);
+    high = Math.max(high, d[1]);
+  }
+  return Object.assign(row, {
+    last: score,
+    change: moved?.change ?? null,
+    changePct: moved?.changePct ?? null,
+    date,
+    at: fngPublishInstant(date),
+    low52: low,
+    high52: high,
+  });
 }
