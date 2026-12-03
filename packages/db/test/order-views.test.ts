@@ -39,6 +39,7 @@ import {
 import { recordBrokerPositions } from '../src/account-holdings';
 import { provisionWorkspace } from '../src/provision';
 import { stopRuntime } from '../src/runtime';
+import { insertTransition } from '../src/machine-runs';
 import {
   auditEvents,
   bookValuations,
@@ -561,6 +562,8 @@ describe('order detail', () => {
     expect(d.sourceRule.trigger).toMatchObject({ mode: expect.any(String) });
     expect(d.versionNo).toBe(1);
     expect(d.idempotencyKey).toMatch(/^tm1-/);
+    // N523: a leg-based order has no machine decision; its rows stay as they were.
+    expect(d.decision).toBeNull();
   });
 
   it('opens a state-machine Rebalance order that is not sent yet (O-026)', async () => {
@@ -604,6 +607,109 @@ describe('order detail', () => {
     expect(d.brokerOrderId).toBeNull();
     expect(d.sourceRule).toEqual({ plannedOrder: null, condition: null, trigger: null });
     expect(d.legLabel).toBe('Rebalance to Normal: buy DEMO-A');
+    // No transition carries the cycle yet: the decision says so, it isn't guessed.
+    expect(d.decision).toMatchObject({ machine: { form: 'state_machine' }, transition: null });
+
+    // N523: a Start transition on the order's cycle, with how the replay entered its state.
+    const why = [{ id: 'c1', truth: true, left: '36.2', right: '35' }];
+    await asA((tx) =>
+      insertTransition(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        seq: 1,
+        kind: 'start',
+        cycleId: c.cycleId,
+        decidedOn: '2026-11-30',
+        fromStateId: null,
+        toStateId: 'NORMAL',
+        rowId: null,
+        why: [],
+        entered: { on: '2026-11-05', fromStateId: 'CASH', rowId: 'r1', why },
+        outcome: 'rebalancing',
+      }),
+    );
+    const withStart = await asA((tx) => getOrderDetail(tx, intentId));
+    expect(withStart.decision!.transition).toEqual({
+      seq: 1,
+      kind: 'start',
+      decidedOn: '2026-11-30',
+      fromStateId: null,
+      toStateId: 'NORMAL',
+      rowId: null,
+      why: [],
+      entered: { on: '2026-11-05', fromStateId: 'CASH', rowId: 'r1', why },
+      outcome: 'rebalancing',
+      rounds: 1,
+      completedOn: null,
+    });
+  });
+
+  it('gives a switch order its stored row and values, and an old Start none (N523)', async () => {
+    const machine = {
+      form: 'state_machine',
+      machineVersion: 1,
+      trade: { kind: 'signals', instrumentIds: [demoA] },
+      machine: {
+        states: [
+          { id: 'NORMAL', name: 'Normal', targets: [{ instrumentId: demoA, weightPct: '99' }] },
+          { id: 'CASH', name: 'Cash', targets: [] },
+        ],
+        rows: [{ id: 'r1', outcome: { kind: 'go', stateId: 'NORMAL' } }],
+      },
+      execution: { ...DEFAULT_MACHINE_EXECUTION },
+      risk: { ...DEFAULT_MACHINE_RISK },
+    };
+    const read = async (kind: 'start' | 'switch', attempt: number) => {
+      const c = await startCycle(`Machine ${kind}`, machine as unknown as StrategyDefinition);
+      const legId = `${attempt}:${demoA}`;
+      await asA((tx) =>
+        insertTransition(tx, {
+          userId: userA,
+          runtimeId: c.runtimeId,
+          seq: 1,
+          kind,
+          cycleId: c.cycleId,
+          decidedOn: '2026-12-01',
+          fromStateId: kind === 'start' ? null : 'CASH',
+          toStateId: 'NORMAL',
+          rowId: kind === 'start' ? null : 'r1',
+          why: kind === 'start' ? [] : [{ id: 'c1', truth: true, left: '1', right: '0' }],
+          outcome: 'rebalancing',
+        }),
+      );
+      const { intentId } = await asA((tx) =>
+        recordOrderIntent(
+          tx,
+          userA,
+          intentFor(c, {
+            plannedOrderId: legId,
+            attempt,
+            legLabel: 'Rebalance to Normal: buy DEMO-A',
+            idempotencyKey: idempotencyKey({
+              runtimeId: c.runtimeId,
+              cycleId: c.cycleId,
+              phase: 'entry',
+              legId,
+              attempt,
+            }),
+          }),
+        ),
+      );
+      return asA((tx) => getOrderDetail(tx, intentId));
+    };
+    const sw = await read('switch', 1);
+    expect(sw.decision!.transition).toMatchObject({
+      kind: 'switch',
+      fromStateId: 'CASH',
+      toStateId: 'NORMAL',
+      rowId: 'r1',
+      why: [{ id: 'c1', truth: true, left: '1', right: '0' }],
+      entered: null,
+    });
+    // A Start row written before N523 has no entering switch: null, not a guess.
+    const old = await read('start', 2);
+    expect(old.attempt).toBe(2);
+    expect(old.decision!.transition).toMatchObject({ kind: 'start', rowId: null, entered: null });
   });
 });
 

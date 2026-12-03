@@ -34,8 +34,22 @@ export interface TransitionInput {
   toStateId: string;
   rowId: string | null;
   why: unknown[];
+  /** Start rows only (N523): how the replay entered the starting state. */
+  entered?: TransitionEntered | undefined;
   outcome: TransitionOutcome;
   completedOn?: string | undefined;
+}
+
+/**
+ * How the replay entered the state a run started in (N523, ADR 0147): the
+ * close of its last switch, the state it left, the winning row and that row's
+ * checks. `rowId` null is the fallback state, which no switch had left yet.
+ */
+export interface TransitionEntered {
+  on: string;
+  fromStateId: string | null;
+  rowId: string | null;
+  why: unknown[];
 }
 
 export async function insertTransition(tx: Transaction, t: TransitionInput): Promise<string> {
@@ -52,6 +66,10 @@ export async function insertTransition(tx: Transaction, t: TransitionInput): Pro
       toStateId: t.toStateId,
       rowId: t.rowId,
       why: t.why,
+      enteredOn: t.entered?.on ?? null,
+      enteredFromStateId: t.entered?.fromStateId ?? null,
+      enteredRowId: t.entered?.rowId ?? null,
+      enteredWhy: t.entered ? t.entered.why : null,
       outcome: t.outcome,
       completedOn: t.completedOn ?? null,
       rounds: t.cycleId ? 1 : 0,
@@ -88,9 +106,27 @@ export interface TransitionRecord {
   toStateId: string;
   rowId: string | null;
   why: unknown[];
+  /** Start rows recorded since N523; null when not recorded. */
+  entered: TransitionEntered | null;
   outcome: TransitionOutcome;
   rounds: number;
   completedOn: string | null;
+}
+
+/** A transition row's entering switch, when one was recorded (N523). */
+export function enteredOf(r: {
+  enteredOn: string | null;
+  enteredFromStateId: string | null;
+  enteredRowId: string | null;
+  enteredWhy: unknown;
+}): TransitionEntered | null {
+  if (!r.enteredOn) return null;
+  return {
+    on: r.enteredOn,
+    fromStateId: r.enteredFromStateId,
+    rowId: r.enteredRowId,
+    why: Array.isArray(r.enteredWhy) ? r.enteredWhy : [],
+  };
 }
 
 /** A run's transitions, oldest first (§2.6). */
@@ -113,6 +149,7 @@ export async function listTransitions(
     toStateId: r.toStateId,
     rowId: r.rowId,
     why: r.why as unknown[],
+    entered: enteredOf(r),
     outcome: r.outcome as TransitionOutcome,
     rounds: r.rounds,
     completedOn: r.completedOn,

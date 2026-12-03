@@ -4,7 +4,7 @@ import type { MachineDefinition, MachineCondition } from '@tm/domain';
 import { Table, Td, Th } from '@tm/ui';
 import { Signed } from '@/components/signed';
 import { Truth } from '@/components/strategy/backtest-detail';
-import { formatSignedMoney } from '@/lib/backtest-text';
+import { formatDay, formatSignedMoney } from '@/lib/backtest-text';
 import { describeMachineCondition } from '@/lib/strategy-text';
 
 /**
@@ -42,6 +42,8 @@ export interface TransitionRow {
   toStateId: string;
   rowId: string | null;
   why: readonly WhyCheck[];
+  /** Paper Start rows only (N523): see `EnteredSwitch`. */
+  entered?: EnteredSwitch | null | undefined;
   outcome: string;
   attempts: number;
   completedOn?: string | null | undefined;
@@ -166,6 +168,67 @@ export function StaysTable({ stays, name }: { stays: readonly StayRow[]; name: N
   );
 }
 
+/** A row by its place in the list and its label, e.g. "row 7 (Defend: RV gate)". */
+export function rowTitle(machine: MachineDefinition | null, rowId: string | null): string {
+  const index = machine?.machine.rows.findIndex((r) => r.id === rowId) ?? -1;
+  const row = index >= 0 ? machine?.machine.rows[index] : undefined;
+  return `row ${index >= 0 ? index + 1 : '?'}${row?.label ? ` (${row.label})` : ''}`;
+}
+
+/** Whether a row has no condition, so it is always true. */
+function alwaysTrue(machine: MachineDefinition | null, rowId: string | null): boolean {
+  const row = machine?.machine.rows.find((r) => r.id === rowId);
+  return !row?.condition || row.condition.children.length === 0;
+}
+
+/** The deciding row's checks as stored: truth, the condition in words, the values compared. */
+export function CheckLines({
+  machine,
+  rowId,
+  why,
+  symbol,
+}: {
+  machine: MachineDefinition | null;
+  rowId: string | null;
+  why: readonly WhyCheck[];
+  symbol: (id: string) => string | undefined;
+}) {
+  const row = machine?.machine.rows.find((r) => r.id === rowId);
+  const stateName = (id: string) => machine?.machine.states.find((s) => s.id === id)?.name;
+  const rowName = (id: string) => {
+    const i = machine?.machine.rows.findIndex((r) => r.id === id) ?? -1;
+    return i >= 0 ? `row ${i + 1}` : '?';
+  };
+  const nodes = new Map<string, MachineCondition>();
+  const walk = (n: MachineCondition) => {
+    nodes.set(n.id, n);
+    if (n.kind === 'group') n.children.forEach(walk);
+  };
+  if (row?.condition) walk(row.condition);
+  if (why.length === 0) return null;
+  return (
+    <ul className="space-y-1">
+      {why.map((c) => {
+        const node = nodes.get(c.id);
+        const values = [c.left, c.right, c.upper].filter((v) => v !== undefined);
+        return (
+          <li key={c.id} className="flex flex-wrap items-baseline gap-2">
+            <Truth value={c.truth} />
+            <span className="text-content">
+              {node ? describeMachineCondition(node, symbol, stateName, rowName) : c.id}
+            </span>
+            {values.length > 0 && (
+              <span className="text-ink-muted">
+                ({values.map((v) => v ?? 'unknown').join(' vs ')})
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** The deciding row's checks, each with its words and the values it compared. */
 export function WhyLines({
   machine,
@@ -178,47 +241,68 @@ export function WhyLines({
   why: readonly WhyCheck[];
   symbol: (id: string) => string | undefined;
 }) {
-  const row = machine?.machine.rows.find((r) => r.id === rowId);
-  const index = machine?.machine.rows.findIndex((r) => r.id === rowId) ?? -1;
   if (!rowId) return <p className="text-sm text-ink-muted">The run's start: no row decided it.</p>;
-  const stateName = (id: string) => machine?.machine.states.find((s) => s.id === id)?.name;
-  const rowName = (id: string) => {
-    const i = machine?.machine.rows.findIndex((r) => r.id === id) ?? -1;
-    return i >= 0 ? `row ${i + 1}` : '?';
-  };
-  const nodes = new Map<string, MachineCondition>();
-  const walk = (n: MachineCondition) => {
-    nodes.set(n.id, n);
-    if (n.kind === 'group') n.children.forEach(walk);
-  };
-  if (row?.condition) walk(row.condition);
   return (
     <div className="space-y-1 text-sm">
       <p>
-        Decided by <span className="font-semibold">row {index >= 0 ? index + 1 : '?'}</span>
-        {row?.label ? ` (${row.label})` : ''}
-        {!row?.condition || row.condition.children.length === 0 ? ': always true' : ''}
+        Decided by <span className="font-semibold">{rowTitle(machine, rowId)}</span>
+        {alwaysTrue(machine, rowId) ? ': always true' : ''}
       </p>
-      {why.length > 0 && (
-        <ul className="space-y-1">
-          {why.map((c) => {
-            const node = nodes.get(c.id);
-            const values = [c.left, c.right, c.upper].filter((v) => v !== undefined);
-            return (
-              <li key={c.id} className="flex flex-wrap items-baseline gap-2">
-                <Truth value={c.truth} />
-                <span className="text-content">
-                  {node ? describeMachineCondition(node, symbol, stateName, rowName) : c.id}
-                </span>
-                {values.length > 0 && (
-                  <span className="text-ink-muted">
-                    ({values.map((v) => v ?? 'unknown').join(' vs ')})
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+      <CheckLines machine={machine} rowId={rowId} why={why} symbol={symbol} />
+    </div>
+  );
+}
+
+/**
+ * How the replay entered the state a run started in (N523, ADR 0147), as the
+ * Start transition stored it. `undefined` is a back test's Start (nothing to
+ * say); `null` is a run started before N523, whose entering row wasn't kept.
+ */
+export interface EnteredSwitch {
+  on: string;
+  fromStateId: string | null;
+  rowId: string | null;
+  why: readonly WhyCheck[];
+}
+
+export function enteredText(
+  entered: EnteredSwitch | null,
+  toStateName: string,
+  machine: MachineDefinition | null,
+  fromName: (id: string | null) => string,
+): string {
+  if (!entered)
+    return `Not recorded: the replay chose ${toStateName} before Start kept its row and values.`;
+  if (!entered.rowId)
+    return `None: ${toStateName} is the starting state; no row had switched the replay by the ${formatDay(entered.on)} close.`;
+  return `${capitalise(rowTitle(machine, entered.rowId))}: ${fromName(entered.fromStateId)} → ${toStateName} at the ${formatDay(entered.on)} close.`;
+}
+
+function capitalise(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** A Start transition's why: how the replay entered its state, with that row's checks. */
+export function StartWhyLines({
+  machine,
+  toStateId,
+  entered,
+  symbol,
+}: {
+  machine: MachineDefinition | null;
+  toStateId: string;
+  entered: EnteredSwitch | null;
+  symbol: (id: string) => string | undefined;
+}) {
+  const name = (id: string | null) =>
+    (id && machine?.machine.states.find((s) => s.id === id)?.name) || id || '?';
+  return (
+    <div className="space-y-1 text-sm">
+      <p className={entered?.rowId ? undefined : 'text-ink-muted'}>
+        {enteredText(entered, name(toStateId), machine, name)}
+      </p>
+      {entered?.rowId && (
+        <CheckLines machine={machine} rowId={entered.rowId} why={entered.why} symbol={symbol} />
       )}
     </div>
   );
@@ -263,8 +347,20 @@ export function TransitionsTable({
             </Td>
             <Td numeric>{t.attempts}</Td>
             <Td>
-              {t.kind === 'start' ? (
+              {t.kind === 'start' && t.entered === undefined ? (
                 <span className="text-sm text-ink-muted">Replayed state</span>
+              ) : t.kind === 'start' ? (
+                <details>
+                  <summary className="cursor-pointer text-sm">Why</summary>
+                  <div className="mt-1">
+                    <StartWhyLines
+                      machine={machine}
+                      toStateId={t.toStateId}
+                      entered={t.entered ?? null}
+                      symbol={symbol}
+                    />
+                  </div>
+                </details>
               ) : (
                 <details>
                   <summary className="cursor-pointer text-sm">Why</summary>

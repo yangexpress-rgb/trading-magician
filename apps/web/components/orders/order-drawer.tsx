@@ -6,6 +6,7 @@ import { Alert, Badge, Button, Drawer, ModeBadge } from '@tm/ui';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
+import { decisionRows, DecisionValues } from '@/components/orders/order-decision';
 import {
   describeEvent,
   EVENT_SOURCE_LABELS,
@@ -289,6 +290,11 @@ export function OrderDrawer({
                   ? 'Placed by you to close a position after the strategy stopped.'
                   : 'Placed automatically to close what a failed multi-leg order left open.'}
               </p>
+            ) : d.decision ? (
+              <>
+                <Pairs rows={decisionRows(d.decision, d.legLabel, d.attempt)} />
+                <DecisionValues decision={d.decision} symbol={symbol} />
+              </>
             ) : (
               <Pairs
                 rows={[
