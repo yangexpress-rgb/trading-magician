@@ -70,7 +70,7 @@ function provider(mutateAfterT: boolean, calls?: { n: number }): HistoricalDataP
             high: px(price * 1.01),
             low: px(price * 0.99),
             close: px(price),
-            volume: new Decimal(1000 + Math.round(rand() * 500)),
+            volume: new Decimal((1000 + Math.round(rand() * 500)) * bump * bump),
           });
         } else {
           // Six 5-minute bars from the open, enough for the opening factors.
@@ -215,6 +215,9 @@ describe('pattern factor snapshots', () => {
     expect(sample?.values.volatility_60).toBeTypeOf('number');
     expect(sample?.values.dist_52w_high).toBeLessThanOrEqual(0);
     expect(sample?.values.volume_ratio_60).toBeGreaterThan(0);
+    // Flow signals Phase 1 (N556): daily bars give both legs (high 1.01×, low 0.99×, close at the middle).
+    expect(sample?.values.abnormal_volume).toBeGreaterThan(0);
+    expect(sample?.values.close_location).toBeCloseTo(0.5, 3);
     expect(sample?.values.ma_distance_200).toBeTypeOf('number');
     expect(sample?.values.revenue_ttm).toBeTypeOf('number');
     expect(sample?.values.earnings_yield).toBeTypeOf('number');
