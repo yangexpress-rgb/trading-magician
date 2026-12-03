@@ -38,6 +38,7 @@ import {
 import { Button, Card } from '@tm/ui';
 import { useMemo } from 'react';
 import { useEditor } from './editor-context';
+import { RulesCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect } from './fields';
 import { OptionLegFields } from './orders-editor';
 import { ScheduleField } from './slots-editor';
@@ -132,6 +133,10 @@ export function ProcessEditor({
         expiry unless a block sets an exit; bought ones are closed from 15:00 New York time on their
         expiry day.
       </p>
+      {/* Its book and its back test capital (§3.1); its limits stay units × strike (O281). */}
+      <div className="mb-4">
+        <RulesCapitalField definition={definition} onChange={onChange} />
+      </div>
       <fieldset disabled={!editable} className="space-y-4">
         <div className="grid-fields-wide gap-2">
           <MiniSelect

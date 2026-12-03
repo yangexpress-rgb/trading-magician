@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { initialCapitalSchema } from './capital';
 import { STOCK_GROUP_IDS } from '../market/stock-groups';
 import { BAR_INTERVALS, MARKET_FIELDS, PRICE_ADJUSTMENTS, SESSIONS } from './catalog';
 
@@ -365,7 +366,13 @@ export type OrderSide = (typeof ORDER_SIDES)[number];
  * hit. The amount is dollars or a % of equity; the distance to the stop is
  * the leg's stop price, or the Entry's risk distance (ATR × multiple).
  */
-export const QUANTITY_TYPES = ['units', 'notional', 'pct_equity', 'risk'] as const;
+/**
+ * `pct_capital` (N528, ADR 0148): a fixed share of the strategy's initial
+ * capital, never of current equity. Stock and ETF legs of rules strategies
+ * only; a run or back test trades it as the dollar amount it comes to
+ * (`bindCapital`).
+ */
+export const QUANTITY_TYPES = ['units', 'notional', 'pct_equity', 'risk', 'pct_capital'] as const;
 export type QuantityType = (typeof QUANTITY_TYPES)[number];
 export const RISK_AMOUNT_UNITS = ['dollars', 'pct_equity'] as const;
 export const RISK_DISTANCES = ['stop_price', 'atr'] as const;
@@ -887,6 +894,14 @@ export const riskProfileSchema = z.object({
    * the creation default.
    */
   trailingStopSet: z.literal(true).optional(),
+  /**
+   * The person typed Maximum order size or Maximum strategy exposure
+   * themselves (D-f, N530): the figure is then pinned when the initial
+   * capital changes. Absent: a limit at its default share of the capital
+   * follows the capital.
+   */
+  maxOrderNotionalSet: z.literal(true).optional(),
+  maxStrategyExposureSet: z.literal(true).optional(),
 });
 export type RiskProfile = z.infer<typeof riskProfileSchema>;
 
@@ -1003,6 +1018,12 @@ export type ProcessSettings = z.infer<typeof processSchema>;
 
 export const strategyDefinitionSchema = z.object({
   schemaVersion: z.literal(STRATEGY_SCHEMA_VERSION),
+  /**
+   * Initial capital in dollars (N527, ADR 0148), shown in What to trade.
+   * Absent is the default $10,000 (`capitalOf`), so older definitions parse
+   * and hash unchanged.
+   */
+  initialCapital: initialCapitalSchema.optional(),
   /** What to trade (ADR 0073). */
   trade: tradeSchema,
   entry: entryPhaseSchema,

@@ -211,6 +211,7 @@ export const QUANTITY_LABELS = {
   notional: 'Amount (base currency)',
   pct_equity: '% of account equity',
   risk: 'Risk (lose at most this at the stop)',
+  pct_capital: '% of initial capital',
 } as const;
 
 export const ORDER_TYPE_LABELS = {
@@ -261,6 +262,7 @@ const QUANTITY_UNITS = {
   units: (v: string) => v,
   notional: (v: string, ccy: string) => `${ccy} ${v} of`,
   pct_equity: (v: string) => `${v}% of equity in`,
+  pct_capital: (v: string) => `${v}% of initial capital in`,
   risk: (v: string, ccy: string, q?: PlannedOrder['quantity']) =>
     q?.amountIn === 'dollars' ? `${ccy} ${v} at risk in` : `${v}% of equity at risk in`,
 } as const;

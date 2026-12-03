@@ -23,6 +23,7 @@ import {
   type StrategyTrailState,
   liveTradingEnabled,
   type ProcessTrack,
+  bindCapital,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
@@ -765,9 +766,14 @@ export async function loadRuntimeWork(
   // Every leg trades on the run's account (N308); the stored rules are not changed.
   const stored = parseAnyDefinition(rt.definition);
   const machine = stored.form === 'rules' ? undefined : stored.definition;
+  // "% of initial capital" legs trade as the dollars they come to at the capital
+  // the run captured at Start (N528, ADR 0148); the stored rules are not changed.
   const definition = machine
     ? machineCarrier(machine)
-    : bindDefinitionToAccount(stored.definition as StrategyDefinition, runAccount);
+    : bindCapital(
+        bindDefinitionToAccount(stored.definition as StrategyDefinition, runAccount),
+        rt.runtime.startingCapital,
+      );
   const raw = rt.runtime.state as Partial<RuntimeState>;
   const state: RuntimeState = { ...raw, trigger: raw.trigger ?? newRuntimeTriggerState() };
 

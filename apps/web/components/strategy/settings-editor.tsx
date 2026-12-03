@@ -10,6 +10,8 @@ import {
   type RiskProfile,
   type StrategyDefinition,
   type Trigger,
+  type CapitalLimitKey,
+  LIMIT_SET_FLAGS,
 } from '@tm/domain';
 import { Card } from '@tm/ui';
 import { useState } from 'react';
@@ -420,6 +422,8 @@ export function ExecutionAndRisk({
           the whole strategy: once it holds positions, it closes every position when the strategy
           falls more than that % of the money in its positions below its best since entry (new
           strategies start at 1%; leave it blank for none).
+          {!definition.process &&
+            ' Maximum order size and Maximum strategy exposure start at 100% and 250% of the initial capital and follow it when it changes, until you set them yourself.'}
         </p>
         <fieldset disabled={!editable} className="grid-fields-wide gap-3">
           <legend className="sr-only">Risk limits</legend>
@@ -442,8 +446,16 @@ export function ExecutionAndRisk({
                   const value_ =
                     raw === '' ? rest : { ...rest, [key]: unit === 'count' ? Number(raw) : raw };
                   // O231: a trailing stop the user sets is theirs; the options default never overrides it.
+                  const set = LIMIT_SET_FLAGS[key as CapitalLimitKey] as string | undefined;
                   const next =
-                    key === 'trailingStopPct' ? { ...value_, trailingStopSet: true } : value_;
+                    key === 'trailingStopPct'
+                      ? { ...value_, trailingStopSet: true }
+                      : // D-f: an order size or exposure the user types is pinned at that figure.
+                        set
+                        ? raw === ''
+                          ? Object.fromEntries(Object.entries(value_).filter(([k]) => k !== set))
+                          : { ...value_, [set]: true }
+                        : value_;
                   onChange({ ...definition, risk: next as RiskProfile });
                 }}
               />

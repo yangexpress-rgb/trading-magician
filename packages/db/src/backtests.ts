@@ -24,6 +24,7 @@ import {
   validateStrategy,
   type MachineDefinition,
   type StrategyDefinition,
+  capitalOf,
 } from '@tm/domain';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
@@ -179,9 +180,12 @@ export async function startBacktest(
     );
   }
 
+  // A back test runs at the version's own initial capital, whatever the request sent
+  // (N531, ADR 0148): no form or tool chooses it any more.
+  const atCapital = { ...inputs, initialCapital: capitalOf(stored) };
   const runInputs = machine
-    ? fitMachineInputs(inputs)
-    : await fitInputs(tx, rules as StrategyDefinition, inputs);
+    ? fitMachineInputs(atCapital)
+    : await fitInputs(tx, rules as StrategyDefinition, atCapital);
   // Refuse a run too big for the worker before it is queued (ADR 0081).
   const tooBig = workloadProblem(
     machine

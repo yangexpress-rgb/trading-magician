@@ -4,6 +4,7 @@ import type { Database } from './client';
 import { seedStrategyLibrary } from './library-seed';
 import { numberExistingLabStrategies } from './library-lab';
 import { renumberToTheories } from './library-theory';
+import { adoptRunningCapital } from './strategies';
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url));
 
@@ -44,6 +45,17 @@ export async function runMigrations(
   } catch (error) {
     process.stderr.write(
       `Strategy Lab: numbering existing strategies refused, nothing changed: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+  }
+  // Initial capital (ADR 0148, D-c): strategies with a run going take its
+  // capital; the rest stay at the default $10,000. Runs once; never blocks a deploy.
+  try {
+    const { updated } = await db.transaction((tx) => adoptRunningCapital(tx));
+    if (updated)
+      process.stderr.write(`Initial capital: ${updated} strategies took their run's capital.\n`);
+  } catch (error) {
+    process.stderr.write(
+      `Initial capital: adopting run capital refused, nothing changed: ${error instanceof Error ? error.message : String(error)}\n`,
     );
   }
 }

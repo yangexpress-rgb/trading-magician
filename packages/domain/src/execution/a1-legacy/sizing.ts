@@ -19,6 +19,12 @@ export interface SizingInput {
   stopPrice?: Decimal | undefined;
   /** Strategy equity, for percentage-of-equity sizing. */
   equity: Decimal;
+  /**
+   * The initial capital in force, for "% of initial capital" legs (N528). Runs
+   * and back tests bind those legs to dollars first (`bindCapital`), so this
+   * is only read when an unbound leg is sized directly.
+   */
+  capital?: Decimal | undefined;
   /** Signed quantity this strategy cycle already holds in the instrument. */
   position: Decimal;
   /** Smallest tradable quantity step (1 for whole shares). */
@@ -57,6 +63,7 @@ export function sizeOrder({
   referencePrice: ref,
   stopPrice,
   equity,
+  capital,
   position: pos,
   lotSize,
   atr,
@@ -75,6 +82,10 @@ export function sizeOrder({
       break;
     case 'pct_equity':
       qty = equity.times(v).div(100).div(ref);
+      break;
+    case 'pct_capital':
+      if (!capital) throw new Error('A "% of initial capital" leg needs the initial capital');
+      qty = capital.times(v).div(100).div(ref);
       break;
     case 'risk': {
       // One risk quantity (ADR 0049): an amount in dollars or % of equity, over

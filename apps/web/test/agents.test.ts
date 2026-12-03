@@ -316,10 +316,14 @@ describe('tools', () => {
       strategy: made.data.id,
       endDate: '2026-09-30',
       lookBack: '3m',
+      // The tool has no capital argument any more (N531): an old client's is ignored.
+      initialCapital: '100000',
     });
     expect(run.isError).toBe(false);
     expect(run.data.status).toBe('queued');
     expect(run.data.inputs).toMatchObject({ from: '2026-06-30', to: '2026-09-30', interval: '1d' });
+    // It runs at the strategy's own initial capital, the default $10,000 here.
+    expect(run.data.inputs.initialCapital).toBe('10000');
 
     const listed = await call(token, 'list_backtests', { strategy: made.data.number });
     expect(listed.data.runs.map((r: { id: string }) => r.id)).toContain(run.data.runId);

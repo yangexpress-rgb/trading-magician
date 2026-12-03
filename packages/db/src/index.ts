@@ -45,6 +45,7 @@ export {
   StrategyError,
   updateStrategy,
   validateStoredStrategy,
+  adoptRunningCapital,
   type CreateStrategyInput,
   type LatestBacktest,
   type StartStrategyInput,

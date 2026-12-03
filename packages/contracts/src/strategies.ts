@@ -236,6 +236,8 @@ export interface StrategyVersionSummaryDto {
   versionNo: number;
   definitionHash: string;
   createdAt: string;
+  /** Made by changing only the initial capital (initial capital brief v0.2 §3.5). */
+  capitalChange?: boolean;
 }
 
 export interface StrategyDetailDto {

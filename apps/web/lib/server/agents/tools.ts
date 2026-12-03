@@ -696,13 +696,12 @@ const runBacktestTool = tool({
   name: 'run_backtest',
   title: 'Run a back test',
   description:
-    "Queues a back test of a strategy's saved rules, as the Back test panel's Run does. The bar size follows the strategy. The run covers the look-back period before the end date (default: today, and the longest look-back up to 1 year the bars allow). Returns the run id at once; read the result with get_backtest until its status is completed.",
+    "Queues a back test of a strategy's saved rules, as the Back test panel's Run does. The bar size follows the strategy, and the run starts with the strategy's own initial capital (definition field initialCapital, default 10000; change it with update_strategy to test at another amount). The run covers the look-back period before the end date (default: today, and the longest look-back up to 1 year the bars allow). Returns the run id at once; read the result with get_backtest until its status is completed.",
   scope: 'operate',
   input: z.object({
     strategy: strategyRef,
     endDate: date.optional().describe('Default today; a run ending today reads up to yesterday'),
     lookBack: z.enum(BACKTEST_LOOKBACKS).optional(),
-    initialCapital: z.string().optional().describe('Default 100000'),
     slippageBps: z.string().optional().describe('Default 5'),
     commissionPerShare: z.string().optional(),
     commissionMin: z.string().optional(),
@@ -732,7 +731,6 @@ const runBacktestTool = tool({
         to: endDate,
         lookback,
         interval,
-        ...(a.initialCapital !== undefined ? { initialCapital: a.initialCapital } : {}),
         ...(a.slippageBps !== undefined ? { slippageBps: a.slippageBps } : {}),
         ...(a.commissionPerShare !== undefined ? { commissionPerShare: a.commissionPerShare } : {}),
         ...(a.commissionMin !== undefined ? { commissionMin: a.commissionMin } : {}),
