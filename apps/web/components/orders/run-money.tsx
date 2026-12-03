@@ -1,14 +1,15 @@
-import type { ReactNode } from 'react';
 import type { RuntimeSummaryDto } from '@tm/contracts';
+import type { ReactNode } from 'react';
 import { formatMoney, formatPct } from '@/lib/backtest-text';
 import { signTone } from '@/lib/sign-tone';
 
 /**
  * A run's money on its card (N543): the same Initial capital, Holdings, Cash,
- * Current equity and Gain % as the Strategies list and Performance › Results.
+ * Current equity and Gain % as the Strategies list and Performance › Results,
+ * each label right above its figure, in two rows (N544).
  */
 export function RunMoney({ run }: { run: RuntimeSummaryDto }) {
-  const rows: [string, ReactNode][] = [
+  const cells: [string, ReactNode][] = [
     ['Initial capital', formatMoney(run.startingCapital)],
     ['Holdings', formatMoney(run.holdingsValue)],
     ['Cash', formatMoney(run.cash)],
@@ -23,11 +24,11 @@ export function RunMoney({ run }: { run: RuntimeSummaryDto }) {
     ],
   ];
   return (
-    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-xs">
-      {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-ink-muted">{k}</dt>
-          <dd className="text-right tabular-nums">{v}</dd>
+    <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5">
+      {cells.map(([k, v]) => (
+        <div key={k} className="min-w-0">
+          <dt className="text-xs leading-tight text-ink-muted">{k}</dt>
+          <dd className="text-sm leading-tight font-medium whitespace-nowrap tabular-nums">{v}</dd>
         </div>
       ))}
     </dl>
