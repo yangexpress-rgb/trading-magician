@@ -353,7 +353,7 @@ async function snapshotBatch(
       const values = computeDailyFactors(
         id,
         readers.get(id) as ReturnType<typeof withFilingIndex>,
-        { close: p.close, volume: p.volume, at },
+        { close: p.close, volume: p.volume, high: p.high, low: p.low, at },
         indexes.get(id),
         nowMs,
       );

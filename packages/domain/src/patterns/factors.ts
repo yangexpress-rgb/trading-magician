@@ -165,6 +165,25 @@ export const FACTOR_CATALOGUE_V1: readonly FactorSpec[] = [
     modes: BOTH,
     scope: 'all',
   },
+  // Flow signals Phase 1 (brief v0.2 §3, N556): the two legs of the flow-confirmed proxy.
+  {
+    id: 'abnormal_volume',
+    category: 'price',
+    label: 'Abnormal volume (vs 50-day median)',
+    definition:
+      "Today's volume ÷ the median volume of the 50 trading days before (today left out; IEX volume)",
+    modes: BOTH,
+    scope: 'all',
+  },
+  {
+    id: 'close_location',
+    category: 'price',
+    label: "Close location in the day's range",
+    definition:
+      "(Close − day's low) ÷ (day's high − day's low) on the daily bar: 0 at the low, 1 at the high; unknown when high = low",
+    modes: BOTH,
+    scope: 'all',
+  },
   {
     id: 'ma_distance_50',
     category: 'price',
@@ -509,7 +528,11 @@ const num = (d: Decimal | undefined): number | undefined => {
 /** Daily bars as plain numbers, oldest first, up to and including the evaluated day. */
 export interface DailyNumbers {
   close: readonly number[];
+  /** A missing volume is NaN (or absent): unknown, never 0. */
   volume: readonly number[];
+  /** The day's high and low; without them close_location is unknown. */
+  high?: readonly number[];
+  low?: readonly number[];
   /** Index of the evaluated day's bar. */
   at: number;
 }
@@ -561,6 +584,12 @@ export function computeDailyFactors(
         if (avg > 0) set(f.id, (volume[at] as number) / avg);
         break;
       }
+      case 'abnormal_volume':
+        set(f.id, abnormalVolume(volume, at));
+        break;
+      case 'close_location':
+        set(f.id, closeLocation(close[at], daily.high?.[at], daily.low?.[at]));
+        break;
       case 'ebitda_ttm':
       case 'cash':
       case 'debt':
@@ -576,6 +605,82 @@ export function computeDailyFactors(
     }
   }
   return out;
+}
+
+/** The trading days in abnormal_volume's median window (brief v0.2 §3.1). */
+export const ABNORMAL_VOLUME_WINDOW = 50;
+
+const knownVolume = (v: number | undefined): v is number =>
+  v !== undefined && Number.isFinite(v) && v >= 0;
+
+/**
+ * The prior-volume median abnormal_volume divides by: the median of the 50
+ * most recent stored days strictly before `at` that have a volume (day `at`
+ * itself never in it). Unknown with fewer than 50 such days. Exported so the
+ * own-day exclusion is testable on its own (brief v0.2 check 2c).
+ */
+export function priorVolumeMedian(volume: readonly number[], at: number): number | undefined {
+  const window: number[] = [];
+  for (let k = at - 1; k >= 0 && window.length < ABNORMAL_VOLUME_WINDOW; k--) {
+    const v = volume[k];
+    if (knownVolume(v)) window.push(v);
+  }
+  if (window.length < ABNORMAL_VOLUME_WINDOW) return undefined;
+  window.sort((a, b) => a - b);
+  const mid = ABNORMAL_VOLUME_WINDOW / 2;
+  return ((window[mid - 1] as number) + (window[mid] as number)) / 2;
+}
+
+/**
+ * abnormal_volume (brief v0.2 §3.1): volume(T) ÷ the median of the 50 prior
+ * stored volumes. Unknown when day T's volume is missing, the window is short,
+ * or the median is 0 (no ratio exists); a stored volume of 0 on day T is 0.
+ */
+export function abnormalVolume(volume: readonly number[], at: number): number | undefined {
+  const today = volume[at];
+  if (!knownVolume(today)) return undefined;
+  const median = priorVolumeMedian(volume, at);
+  if (median === undefined || !(median > 0)) return undefined;
+  return today / median;
+}
+
+/**
+ * close_location (brief v0.2 §3.2): (close − low) ÷ (high − low) of the daily
+ * bar, in [0, 1]. Unknown when any input is missing or high = low.
+ */
+export function closeLocation(
+  close: number | undefined,
+  high: number | undefined,
+  low: number | undefined,
+): number | undefined {
+  if (close === undefined || high === undefined || low === undefined) return undefined;
+  if (![close, high, low].every(Number.isFinite) || !(high > low)) return undefined;
+  return (close - low) / (high - low);
+}
+
+const BOUNDARY_EPS = 1e-12;
+
+/** The flow-confirmed thresholds (brief v0.2 §3.3), both inclusive. */
+export const FLOW_CONFIRMED = { abnormalVolume: 1.5, closeLocation: 0.75 } as const;
+
+/**
+ * Flow-confirmed, the bar-level proxy (brief v0.2 §3.3): abnormal_volume ≥ 1.5
+ * and close_location ≥ 0.75. An unknown leg is never true. A definition only:
+ * not a stored factor and not a miner atom.
+ */
+export function flowConfirmed(values: {
+  abnormal_volume?: number | null;
+  close_location?: number | null;
+}): boolean {
+  const v = values.abnormal_volume;
+  const c = values.close_location;
+  if (v == null || c == null || !Number.isFinite(v) || !Number.isFinite(c)) return false;
+  // Inclusive, with a 1e-12 allowance so a value that is exactly on the line in
+  // decimal (2.10 ÷ 2.80) isn't lost to binary rounding (0.7499999999999998).
+  return (
+    v >= FLOW_CONFIRMED.abnormalVolume - BOUNDARY_EPS &&
+    c >= FLOW_CONFIRMED.closeLocation - BOUNDARY_EPS
+  );
 }
 
 /** Revenue (TTM) ÷ revenue (TTM) for the period a year earlier − 1; unknown when either is. */
