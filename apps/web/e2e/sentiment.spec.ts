@@ -139,6 +139,11 @@ async function openSentiment(page: Page) {
 
 /** Moves the crosshair to day `i` of the chart (the chart's own geometry: 960 wide, 52/40 margins). */
 async function hoverDay(chart: Locator, i: number) {
+  // The mouse moves in viewport coordinates: keep the chart on screen below the strip.
+  await chart.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ block: 'center' });
+  });
   const n = Number(await chart.getAttribute('data-days'));
   const box = (await chart.boundingBox()) as {
     x: number;
