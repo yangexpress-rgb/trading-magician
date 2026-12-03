@@ -143,6 +143,28 @@ export interface BrokerPosition {
   symbol?: string | undefined;
   /** The broker's current price for it, where it says (N514). */
   price?: string | undefined;
+  /**
+   * The official close of the last session the broker has closed its books
+   * for (`balanceAsOf`), per share or contract (O-013, ADR 0149): Alpaca's
+   * last-day price.
+   */
+  closePrice?: string | undefined;
+}
+
+/**
+ * A fee the broker charged the account (O-013, N541, ADR 0149), from its
+ * activity record: one per kind and trade date. Alpaca charges the SEC fee
+ * ("REG", on what sells bring in) and the CAT fee (per trade).
+ */
+export interface BrokerFeeActivity {
+  /** The broker's id for the activity. */
+  id: string;
+  /** The trade date it is for (YYYY-MM-DD, New York). */
+  date: string;
+  kind: 'reg' | 'cat' | 'taf' | 'other';
+  /** What was charged, positive. */
+  amount: string;
+  description: string;
 }
 
 /** Cash and equity as the broker reports them; the authority for performance (§10). */
@@ -170,6 +192,12 @@ export interface BrokerAccountBalance {
   initialMargin?: string | undefined;
   maintenanceMargin?: string | undefined;
   lastEquity?: string | undefined;
+  /**
+   * The session `lastEquity` and each position's `closePrice` belong to
+   * (YYYY-MM-DD), where the broker says (O-013, ADR 0149): Alpaca's
+   * `balance_asof`, which moves on when it closes its books for a session.
+   */
+  balanceAsOf?: string | undefined;
 }
 
 /**
@@ -241,6 +269,11 @@ export interface BrokerAdapter {
    * posted on or after `after` (YYYY-MM-DD), to confirm what the app inferred.
    */
   optionActivities?(accountId: string, after: string): Promise<OptionActivity[]>;
+  /**
+   * O-013 (N541, ADR 0149): the fees the broker charged for trade dates on or
+   * after `from` (YYYY-MM-DD), oldest first.
+   */
+  feeActivities?(accountId: string, from: string): Promise<BrokerFeeActivity[]>;
   /**
    * Phase O2 (§7.5): an underlying's announced cash dividends with ex-dates
    * from `from` to `to` (YYYY-MM-DD), for the dividend watch.

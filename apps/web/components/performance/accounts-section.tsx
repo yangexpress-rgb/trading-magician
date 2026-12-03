@@ -1,13 +1,14 @@
 'use client';
 
 import type {
+  AccountAdjustmentDto,
   AccountHoldingsDto,
   AccountMonitorCardDto,
   AccountMonitorDto,
   StagedSetDto,
 } from '@tm/contracts';
 import { ApiError } from '@tm/contracts';
-import { Alert, Badge, Card, Table, Td, Th } from '@tm/ui';
+import { Alert, Badge, Button, Card, Table, Td, TextField, Th } from '@tm/ui';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { AccountLabel } from '@/components/accounts/account-label';
@@ -194,6 +195,8 @@ function AccountCard({
       <Books card={card} />
       {card.reservations.items.length > 0 && <Reservations card={card} />}
       <Reconciliation card={card} when={when} />
+      <BrokerFees card={card} />
+      <Corrections card={card} when={when} />
 
       <Detail title="Broker detail">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
@@ -444,11 +447,211 @@ function Reconciliation({
     : r.explainedByOptions
       ? `At the ${r.sessionDate} close the broker's equity differed by ${formatMoney(r.difference ?? '0')}, all of it options the app values at cost for want of a price.`
       : `At the ${r.sessionDate} close the broker's figures differed from the app's${r.difference ? ` by ${formatMoney(r.difference)}` : ''}${r.positionsDiffer > 0 ? `, and ${r.positionsDiffer} ${r.positionsDiffer === 1 ? 'holding differs' : 'holdings differ'}` : ''}. The broker's figures are the ones that count.`;
+  const status =
+    r.closeStatus === 'provisional'
+      ? 'Provisional: the 4:00 pm read, made final from the broker’s official close before the next open.'
+      : r.closeSource === 'official'
+        ? 'Final: from the broker’s official close.'
+        : r.closeSource === 'provisional_kept'
+          ? 'Final: the broker’s official close was missed, so the 4:00 pm read stands.'
+          : 'Final.';
   return (
-    <p className="text-sm">
-      Reconciliation: {text}{' '}
-      <span className="text-xs text-ink-muted">(checked {when(r.asOf)})</span>
-    </p>
+    <div className="space-y-1">
+      <p className="text-sm">
+        Reconciliation: {text}{' '}
+        <span className="text-xs text-ink-muted">(checked {when(r.asOf)})</span>
+      </p>
+      <p className="text-xs text-ink-muted">
+        {status}
+        {r.appCash !== null && (
+          <>
+            {' '}
+            Cash at that close: app {formatMoney(r.appCash)}
+            {r.brokerCash !== null && <>, broker {formatMoney(r.brokerCash)}</>}.
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+const FEE_KIND: Record<string, string> = {
+  reg: 'SEC fee (REG)',
+  taf: 'FINRA fee (TAF)',
+  cat: 'CAT fee',
+  other: 'Fee',
+};
+
+/**
+ * The broker's regulatory fees on the account (N541): each one charged to the
+ * runs that traded that day, or marked outside the app; late ones marked as
+ * catch-up so none is booked silently.
+ */
+function BrokerFees({ card }: { card: AccountMonitorCardDto }) {
+  const f = card.fees;
+  if (f.fees.length === 0) return null;
+  return (
+    <Detail
+      title={`Broker fees · ${formatMoney(f.charged)} charged to runs${Number(f.outside) > 0 ? ` · ${formatMoney(f.outside)} outside the app` : ''}`}
+    >
+      <p className="text-xs text-ink-muted">
+        The broker charges an SEC fee on each day&apos;s sells and a CAT fee per trade, posted the
+        next morning. Each is charged to the runs that traded that day: the SEC fee by what each
+        sell brought in, the CAT fee evenly across the day&apos;s fills. A fee for a day the app did
+        not trade is kept here and charged to no run.
+        {Number(f.caughtUp) > 0 &&
+          ` ${formatMoney(f.caughtUp)} of them were recorded late, as a catch-up of fees the app had missed.`}
+      </p>
+      <Table label={`${card.nickname} broker fees`} phoneStack>
+        <thead>
+          <tr>
+            <Th>Trade date</Th>
+            <Th>Fee</Th>
+            <Th numeric>Amount</Th>
+            <Th>Charged to</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {f.fees.map((x) => (
+            <tr key={x.id}>
+              <Td className="whitespace-nowrap">{x.tradeDate}</Td>
+              <Td>
+                {FEE_KIND[x.kind] ?? 'Fee'}
+                {x.catchUp && (
+                  <>
+                    {' '}
+                    <Badge tone="neutral">Catch-up</Badge>
+                  </>
+                )}
+              </Td>
+              <Td numeric>{formatMoney(x.amount)}</Td>
+              <Td>
+                {x.attributed ? (x.runs === 1 ? '1 run' : `${x.runs} runs`) : 'Outside the app'}
+              </Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Detail>
+  );
+}
+
+/**
+ * Corrections to the starting figure (N542, ADR 0149): money that moved at
+ * the broker outside the app's ledger, recorded by the owner with a date and
+ * a label. Each one is listed; none is ever made silently.
+ */
+function Corrections({
+  card,
+  when,
+}: {
+  card: AccountMonitorCardDto;
+  when: (iso: string) => string;
+}) {
+  const id = useId();
+  const [added, setAdded] = useState<AccountAdjustmentDto[]>([]);
+  const [effectiveDate, setEffectiveDate] = useState('');
+  const [amount, setAmount] = useState('');
+  const [label, setLabel] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const rows = [
+    ...added.filter((a) => !card.adjustments.some((b) => b.id === a.id)),
+    ...card.adjustments,
+  ];
+  const total = rows.reduce((t, r) => t + Number(r.amount), 0);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const row = await apiClient.accounts.addAdjustment(card.accountId, {
+        effectiveDate,
+        amount: amount.trim(),
+        label,
+      });
+      setAdded((a) => [row, ...a]);
+      setEffectiveDate('');
+      setAmount('');
+      setLabel('');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'The correction could not be recorded.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Detail
+      title={`Starting-figure corrections · ${rows.length === 0 ? 'none' : `${rows.length} · ${formatMoney(total.toFixed(2))}`}`}
+    >
+      <p className="text-xs text-ink-muted">
+        When money moved at the broker outside the app (holdings the account had before the
+        app&apos;s first valuation, trades placed by hand), the app&apos;s equity and the
+        broker&apos;s part by that amount for good. A correction records it with a date and a label,
+        and counts in every close from that date on.
+      </p>
+      {rows.length > 0 && (
+        <Table label={`${card.nickname} starting-figure corrections`} phoneStack>
+          <thead>
+            <tr>
+              <Th>From</Th>
+              <Th numeric>Amount</Th>
+              <Th>What it is</Th>
+              <Th>Recorded</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <Td className="whitespace-nowrap">{r.effectiveDate}</Td>
+                <Td numeric>
+                  <GainMoney value={r.amount} />
+                </Td>
+                <Td>{r.label}</Td>
+                <Td className="whitespace-nowrap">{when(r.recordedAt)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      <form
+        className="grid gap-2 sm:grid-cols-[10rem_8rem_1fr_auto] sm:items-end"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <TextField
+          label="From session"
+          name={`${id}-date`}
+          type="date"
+          required
+          value={effectiveDate}
+          onChange={(e) => setEffectiveDate(e.target.value)}
+        />
+        <TextField
+          label="Amount ($)"
+          name={`${id}-amount`}
+          inputMode="decimal"
+          placeholder="-1.83"
+          required
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+        <TextField
+          label="What it is"
+          name={`${id}-label`}
+          required
+          minLength={3}
+          maxLength={300}
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+        <Button type="submit" disabled={busy}>
+          Record correction
+        </Button>
+      </form>
+      {error && <Alert tone="danger">{error}</Alert>}
+    </Detail>
   );
 }
 

@@ -7,8 +7,9 @@ import {
   type LotSide,
   type OpenLot,
 } from '@tm/domain';
-import { and, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, lt, type SQL } from 'drizzle-orm';
 import Decimal from 'decimal.js';
+import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
 import {
   fills,
@@ -35,6 +36,8 @@ export interface LedgerScope {
   accountIds?: readonly string[] | undefined;
   instrumentIds?: readonly string[] | undefined;
   mode?: 'paper' | 'live' | undefined;
+  /** Only fills before this instant: a session's close, valued after it (O-013, ADR 0149). */
+  filledBefore?: Date | undefined;
 }
 
 export interface FillContext {
@@ -59,6 +62,7 @@ export async function loadLedger(
   if (scope.accountIds) where.push(inArray(orderIntents.accountId, [...scope.accountIds]));
   if (scope.instrumentIds) where.push(inArray(orderIntents.instrumentId, [...scope.instrumentIds]));
   if (scope.mode) where.push(eq(orderIntents.mode, scope.mode));
+  if (scope.filledBefore) where.push(lt(fills.filledAt, scope.filledBefore));
   const empty =
     scope.strategyIds?.length === 0 ||
     scope.runtimeIds?.length === 0 ||
@@ -71,7 +75,8 @@ export async function loadLedger(
           id: fills.id,
           quantity: fills.quantity,
           price: fills.price,
-          fee: fills.fee,
+          // The broker's fees charged to the fill count with its own (N541).
+          fee: fillFeeWithBrokerFees,
           filledAt: fills.filledAt,
           runtimeId: orderIntents.runtimeId,
           accountId: orderIntents.accountId,

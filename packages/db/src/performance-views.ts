@@ -30,7 +30,7 @@ import {
   strategyVersions,
   tradingAccounts,
 } from './schema';
-import type { PositionDifference } from './valuations';
+import type { CloseLine, PositionDifference } from './valuations';
 
 /**
  * Performance views (Design v1.0 §10, §14.3; ADR 0021): summary, daily
@@ -231,6 +231,12 @@ async function loadAccounts(tx: Transaction, scope: Scope, to: string | undefine
       positionDifferences: accountValuations.positionDifferences,
       staleMarks: accountValuations.staleMarks,
       flagged: accountValuations.flagged,
+      closeStatus: accountValuations.closeStatus,
+      closeSource: accountValuations.closeSource,
+      provisional: accountValuations.provisional,
+      appCash: accountValuations.appCash,
+      brokerCash: accountValuations.brokerCash,
+      closeLines: accountValuations.closeLines,
     })
     .from(accountValuations)
     .innerJoin(tradingAccounts, eq(tradingAccounts.id, accountValuations.accountId))
@@ -480,7 +486,7 @@ export interface PerformanceSummary {
   dataQuality: {
     lastValuedAt: string | null;
     staleMarks: number;
-    differences: {
+    differences: ({
       accountId: string;
       accountName: string;
       sessionDate: string;
@@ -488,7 +494,67 @@ export interface PerformanceSummary {
       brokerEquity: string | null;
       equityDifference: string | null;
       positions: PositionDifference[];
-    }[];
+    } & DifferenceSplit)[];
+  };
+}
+
+/**
+ * How a close's difference splits (O-013, N539, N540; ADR 0149): the cash
+ * difference, and per instrument each side's quantity, price and value. A
+ * close made final from the broker's official close has the per-instrument
+ * lines; an older one only the cash part and the rest as one holdings figure.
+ */
+export interface DifferenceSplit {
+  closeStatus: 'provisional' | 'final';
+  closeSource: 'official' | 'provisional_kept' | 'at_close' | null;
+  /** At an official close, the 4:00 pm read it replaced. */
+  provisional: { asOf: string; appEquity: string | null; brokerEquity: string | null } | null;
+  cash: { app: string | null; broker: string | null; difference: string | null };
+  /** Broker less app on holdings: the equity difference less the cash difference. */
+  holdingsDifference: string | null;
+  lines: CloseLine[];
+}
+
+function differenceSplit(a: {
+  final: boolean;
+  closeStatus: string | null;
+  closeSource: string | null;
+  provisional: unknown;
+  appCash: string | null;
+  brokerCash: string | null;
+  difference: string | null;
+  closeLines: unknown;
+}): DifferenceSplit {
+  const cashDifference =
+    a.appCash !== null && a.brokerCash !== null ? new Decimal(a.brokerCash).minus(a.appCash) : null;
+  const p = a.provisional as {
+    asOf?: string;
+    appEquity?: string | null;
+    brokerEquity?: string | null;
+  } | null;
+  const m = (v: string | null | undefined) =>
+    v === null || v === undefined ? null : money(new Decimal(v));
+  return {
+    closeStatus: a.final ? 'final' : 'provisional',
+    closeSource:
+      a.closeSource === 'official' ||
+      a.closeSource === 'provisional_kept' ||
+      a.closeSource === 'at_close'
+        ? a.closeSource
+        : null,
+    provisional: p?.asOf
+      ? { asOf: p.asOf, appEquity: m(p.appEquity), brokerEquity: m(p.brokerEquity) }
+      : null,
+    cash: {
+      app: m(a.appCash),
+      broker: m(a.brokerCash),
+      difference: cashDifference ? money(cashDifference) : null,
+    },
+    holdingsDifference:
+      cashDifference && a.difference !== null
+        ? money(new Decimal(a.difference).minus(cashDifference))
+        : null,
+    lines: Array.isArray(a.closeLines) ? (a.closeLines as CloseLine[]) : [],
   };
 }
 
@@ -772,6 +838,7 @@ export async function performanceSummary(
       brokerEquity: a.brokerEquity === null ? null : money(new Decimal(a.brokerEquity)),
       equityDifference: a.difference === null ? null : money(new Decimal(a.difference)),
       positions: a.positionDifferences as PositionDifference[],
+      ...differenceSplit(a),
     }));
 
   return {

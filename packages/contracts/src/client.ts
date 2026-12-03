@@ -14,6 +14,8 @@ import type {
 } from './billing';
 import { ApiError, type ApiErrorBody } from './errors';
 import type {
+  AccountAdjustmentDto,
+  AccountAdjustmentInput,
   AccountMonitorDto,
   AccountMonitorQuery,
   PerformanceQuery,
@@ -361,6 +363,9 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
       /** The account's own data feeds and what to do when one stops (ADR 0108). */
       setFeeds: (id: string, body: AccountFeedsRequest) =>
         call<AccountDto>('PUT', `/trading-accounts/${enc(id)}/feeds`, body),
+      /** Records a dated, labelled correction to the starting figure (N542, ADR 0149). */
+      addAdjustment: (id: string, body: AccountAdjustmentInput) =>
+        call<AccountAdjustmentDto>('POST', `/trading-accounts/${enc(id)}/adjustments`, body),
     },
     instruments: {
       /** Asks the worker to find a US stock or ETF; poll `getLookup` until it settles. */

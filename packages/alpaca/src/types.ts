@@ -35,6 +35,8 @@ export interface AlpacaAccount {
   initial_margin?: string | undefined;
   maintenance_margin?: string | undefined;
   last_equity?: string | undefined;
+  /** The session `last_equity` and positions' `lastday_price` belong to (O-013, ADR 0149). */
+  balance_asof?: string | undefined;
   created_at: string;
 }
 
@@ -135,6 +137,18 @@ export interface AlpacaPosition {
   market_value: string;
   cost_basis: string;
   current_price?: string | null | undefined;
+  /** The last closed session's official close (O-013, ADR 0149). */
+  lastday_price?: string | null | undefined;
+}
+
+/** A non-trade activity (O-013): the FEE ones carry the regulatory fees. */
+export interface AlpacaNonTradeActivity {
+  id: string;
+  activity_type: string;
+  date?: string | undefined;
+  net_amount?: string | undefined;
+  description?: string | undefined;
+  status?: string | undefined;
 }
 
 export interface AlpacaTrade {

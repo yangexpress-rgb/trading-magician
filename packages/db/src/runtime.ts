@@ -30,6 +30,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNull, notInArray, or, sql } fro
 import { runtimeAccountHalt } from './account-risk';
 import { recordAudit } from './audit';
 import { pilotOf } from './live-gate';
+import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Database, Transaction } from './client';
 import { announceOrderChange, OrderError } from './orders';
 import { bindDefinitionToAccount } from './strategy-accounts';
@@ -821,7 +822,7 @@ export async function loadRuntimeWork(
           intentId: fills.intentId,
           quantity: fills.quantity,
           price: fills.price,
-          fee: fills.fee,
+          fee: fillFeeWithBrokerFees,
           filledAt: fills.filledAt,
         })
         .from(fills)

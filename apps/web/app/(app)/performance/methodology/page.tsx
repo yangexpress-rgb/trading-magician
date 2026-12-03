@@ -60,8 +60,10 @@ export default function MethodologyPage() {
             make or lose at the latest price.
           </Item>
           <Item term="Gross and net">
-            Fees are recorded per fill exactly as the broker reports them; paper fills carry none.
-            Net is gross less fees.
+            Fees are recorded per fill as the broker reports them. The broker&apos;s regulatory
+            fees, an SEC fee on each day&apos;s sells and a CAT fee per trade, are posted the next
+            morning; each is charged to the runs that traded that day (the SEC fee by what each sell
+            brought in, the CAT fee evenly over the day&apos;s fills). Net is gross less fees.
           </Item>
           <Item term="Win rate, average gain and loss, profit factor">
             Over closed trades: the share that made money, the average of the winners and of the
@@ -77,14 +79,21 @@ export default function MethodologyPage() {
           </Item>
           <Item term="When">
             Each account is valued every few minutes and kept as one figure per trading day. The
-            first valuation after the 4:00 pm New York close is final for that day and is never
-            changed.
+            first valuation after the 4:00 pm New York close is provisional, and is labelled so.
+            Before the next session opens, once the broker publishes its official close (the
+            day&apos;s closing equity and each position&apos;s closing price, after that day&apos;s
+            fees post), the day is valued again at those prices and becomes final; a final figure is
+            never changed. Weekends and market holidays have no close of their own: the final figure
+            belongs to the last trading session, so Friday&apos;s close is made final on Monday
+            morning (or the next trading day). If the broker&apos;s official close for a day is
+            never seen, the provisional read stands as that day&apos;s final figure. The built-in
+            paper account has no broker close; its 4:00 pm valuation is final.
           </Item>
           <Item term="Equity">
-            Starting equity plus realized and unrealized profit, less fees already paid on what is
-            still open. The built-in paper account starts at $100,000, the same as an Alpaca paper
-            account. Other accounts take their starting point from the broker the first time it
-            reports equity.
+            Starting equity, plus any starting-figure corrections in force, plus realized and
+            unrealized profit, less fees already paid on what is still open. The built-in paper
+            account starts at $100,000, the same as an Alpaca paper account. Other accounts take
+            their starting point from the broker the first time it reports equity.
           </Item>
           <Item term="Currency">
             All amounts are in US dollars, the currency of every supported account.
@@ -134,7 +143,19 @@ export default function MethodologyPage() {
           </Item>
           <Item term="Outside the app">
             Holdings bought or sold directly at the broker are not given to any strategy. They show
-            as differences at the close, named as outside the app.
+            as differences at the close, named as outside the app. A broker fee for a day the app
+            did not trade is kept on the account and charged to no strategy.
+          </Item>
+          <Item term="Where a difference comes from">
+            Each flagged close is split into the cash difference and, holding by holding, the
+            app&apos;s quantity and price against the broker&apos;s quantity and closing price. The
+            parts add up to the day&apos;s difference.
+          </Item>
+          <Item term="Starting-figure corrections">
+            When money moved at the broker outside the app&apos;s records, for example holdings the
+            account had before its first valuation, the account owner records a correction with a
+            date and a label. It counts in every close from that date on and is listed on the
+            account; the app never adjusts a figure silently.
           </Item>
         </Part>
       </div>

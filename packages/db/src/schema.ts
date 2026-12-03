@@ -2034,7 +2034,8 @@ export const brokerSyncs = pgTable(
 
 /**
  * Daily equity per account (Design v1.0 §10.2; ADR 0020): one row per NYSE
- * session, rewritten during it and final from its 4:00 pm close.
+ * session, rewritten during it, provisional from its 4:00 pm close and final
+ * from the broker's official close the next morning (ADR 0149).
  */
 export const accountValuations = pgTable(
   'account_valuation',
@@ -2070,6 +2071,30 @@ export const accountValuations = pgTable(
     difference: numeric('difference'),
     positionDifferences: jsonb('position_differences').notNull().default([]),
     flagged: boolean('flagged').notNull().default(false),
+    /**
+     * The close (O-013, N538, ADR 0149): null during the session; `provisional`
+     * from the first read after the 4:00 pm close; `final` once valued from the
+     * broker's official close the next morning (or kept, see `closeSource`).
+     * `final` (above) is true exactly when this is `final`.
+     */
+    closeStatus: text('close_status'),
+    /**
+     * Where a final close came from: `official` (the broker's official close:
+     * its last equity and each holding's last-day price), `provisional_kept`
+     * (the official close was missed; the provisional read stands), or
+     * `at_close` (a broker without an official close, such as the simulator).
+     */
+    closeSource: text('close_source'),
+    /** The provisional read kept once the close is final: { asOf, appEquity, brokerEquity, difference }. */
+    provisional: jsonb('provisional'),
+    /** The app's account-level cash at this valuation: app equity less what its holdings are worth (N540). */
+    appCash: numeric('app_cash'),
+    /**
+     * At an official close (N539): per instrument, the app's and the broker's
+     * quantity, close price and value, and the value difference (broker less
+     * app); with the cash difference they sum to `difference`.
+     */
+    closeLines: jsonb('close_lines').notNull().default([]),
   },
   (t) => [
     foreignKey({
@@ -2077,7 +2102,101 @@ export const accountValuations = pgTable(
       foreignColumns: [tradingAccounts.id, tradingAccounts.userId],
     }).onDelete('cascade'),
     unique('account_valuation_session_uq').on(t.accountId, t.sessionDate),
+    check(
+      'account_valuation_close_status',
+      sql`${t.closeStatus} is null or ${t.closeStatus} in ('provisional', 'final')`,
+    ),
     index('account_valuation_user_idx').on(t.userId, t.sessionDate),
+  ],
+);
+
+/**
+ * A fee the broker charged an account (O-013, N541, ADR 0149), read from its
+ * activity record: Alpaca's REG (SEC) and CAT fees, one per trade date. It is
+ * the app's when the app traded on the account that day, and is then shared
+ * out over the app's fills of that day (`broker_fee_share`); otherwise it
+ * came from trading outside the app and is kept for the record only.
+ */
+export const brokerFees = pgTable(
+  'broker_fee',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    accountId: uuid('account_id').notNull(),
+    /** The broker's id for the activity. */
+    externalId: text('external_id').notNull(),
+    /** The trade date the fee is for (New York). */
+    tradeDate: date('trade_date').notNull(),
+    /** `reg`, `cat`, `taf` or `other`. */
+    kind: text('kind').notNull(),
+    /** What was charged, positive. */
+    amount: numeric('amount').notNull(),
+    description: text('description').notNull(),
+    /** Whether it was shared out over the app's fills; false: outside the app. */
+    attributed: boolean('attributed').notNull(),
+    /** Recorded more than a trading day after its trade date (the O-013 catch-up). */
+    catchUp: boolean('catch_up').notNull().default(false),
+    bookedAt: timestamp('booked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.accountId, t.userId],
+      foreignColumns: [tradingAccounts.id, tradingAccounts.userId],
+    }).onDelete('cascade'),
+    unique('broker_fee_external_uq').on(t.accountId, t.externalId),
+    index('broker_fee_account_date_idx').on(t.accountId, t.tradeDate),
+    check('broker_fee_amount', sql`${t.amount} >= 0`),
+    check('broker_fee_kind', sql`${t.kind} in ('reg', 'cat', 'taf', 'other')`),
+  ],
+);
+
+/** A broker fee's part charged to one of the app's fills, and so to its run (N541). */
+export const brokerFeeShares = pgTable(
+  'broker_fee_share',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    feeId: uuid('fee_id')
+      .notNull()
+      .references(() => brokerFees.id, { onDelete: 'cascade' }),
+    fillId: uuid('fill_id')
+      .notNull()
+      .references(() => fills.id, { onDelete: 'cascade' }),
+    runtimeId: uuid('runtime_id').notNull(),
+    amount: numeric('amount').notNull(),
+  },
+  (t) => [
+    unique('broker_fee_share_uq').on(t.feeId, t.fillId),
+    index('broker_fee_share_fill_idx').on(t.fillId),
+    check('broker_fee_share_amount', sql`${t.amount} >= 0`),
+  ],
+);
+
+/**
+ * A recorded, dated correction to an account's starting figure (O-013, N542):
+ * money that moved at the broker outside the app's ledger, such as holdings
+ * the account had before the app's first valuation. Never silent: each one is
+ * listed with its label on the account.
+ */
+export const accountAdjustments = pgTable(
+  'account_adjustment',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    accountId: uuid('account_id').notNull(),
+    /** The session from which it counts. */
+    effectiveDate: date('effective_date').notNull(),
+    /** Signed: negative takes money off the starting figure. */
+    amount: numeric('amount').notNull(),
+    label: text('label').notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.accountId, t.userId],
+      foreignColumns: [tradingAccounts.id, tradingAccounts.userId],
+    }).onDelete('cascade'),
+    index('account_adjustment_account_idx').on(t.accountId, t.effectiveDate),
   ],
 );
 

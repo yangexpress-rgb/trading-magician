@@ -59,6 +59,34 @@ export interface BrokerDifferenceDto {
   equityDifference: string | null;
   /** Holdings that differ: those the app did not trade are "outside the app". */
   positions: PositionDifferenceDto[];
+  /**
+   * O-013 (ADR 0149): provisional from the 4:00 pm read until the broker's
+   * official close makes it final (`official`); `provisional_kept` when the
+   * official close was missed; `at_close` for a broker without one.
+   */
+  closeStatus: 'provisional' | 'final';
+  closeSource: 'official' | 'provisional_kept' | 'at_close' | null;
+  /** At an official close: the 4:00 pm read it replaced. */
+  provisional: { asOf: string; appEquity: string | null; brokerEquity: string | null } | null;
+  /** The split (N539, N540): each side's cash and the difference (broker less app). */
+  cash: { app: string | null; broker: string | null; difference: string | null };
+  /** Broker less app on holdings: the equity difference less the cash difference. */
+  holdingsDifference: string | null;
+  /** Per instrument, at an official close; empty before the new rule. */
+  lines: CloseLineDto[];
+}
+
+export interface CloseLineDto {
+  instrumentId: string;
+  symbol: string;
+  appQuantity: string;
+  appPrice: string | null;
+  appValue: string;
+  brokerQuantity: string;
+  brokerPrice: string | null;
+  brokerValue: string;
+  /** Broker less app. */
+  valueDifference: string;
 }
 
 export interface PerformanceSummaryDto {
@@ -354,9 +382,55 @@ export interface AccountMonitorCardDto {
     explainedByOptions: string | null;
     flagged: boolean;
     asOf: string;
+    /** Provisional from the 4:00 pm read until the broker's official close (ADR 0149). */
+    closeStatus: 'provisional' | 'final';
+    closeSource: string | null;
+    /** The app's account-level cash and the broker's at that close (N540). */
+    appCash: string | null;
+    brokerCash: string | null;
   } | null;
+  /** The broker's fees recorded on the account, newest first, with totals (N541). */
+  fees: {
+    fees: BrokerFeeDto[];
+    /** Charged to the runs that traded. */
+    charged: string;
+    /** For days the app did not trade: outside the app, charged to no run. */
+    outside: string;
+    /** Charged ones recorded late (the O-013 catch-up). */
+    caughtUp: string;
+  };
+  /** Recorded corrections to the starting figure (N542). */
+  adjustments: AccountAdjustmentDto[];
   alerts: AccountAlertDto[];
 }
+
+export interface BrokerFeeDto {
+  id: string;
+  tradeDate: string;
+  kind: string;
+  amount: string;
+  description: string;
+  attributed: boolean;
+  catchUp: boolean;
+  bookedAt: string;
+  runs: number;
+}
+
+export interface AccountAdjustmentDto {
+  id: string;
+  effectiveDate: string;
+  amount: string;
+  label: string;
+  recordedAt: string;
+}
+
+/** Records a correction to an account's starting figure (N542). */
+export const accountAdjustmentInput = z.object({
+  effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  amount: z.string().regex(/^-?\d{1,6}(\.\d{1,2})?$/),
+  label: z.string().trim().min(3).max(300),
+});
+export type AccountAdjustmentInput = z.infer<typeof accountAdjustmentInput>;
 
 export interface BuiltInPaperLineDto {
   accountId: string;
