@@ -5,6 +5,7 @@ import { pairCompanion, unpairCompanion } from '../src/companion';
 import {
   answerCompanionFetches,
   clearStaleCompanionFetches,
+  COMPANION_FETCH_KINDS,
   COMPANION_FETCH_OPEN_LIMIT,
   FetchRefused,
   queueCompanionFetch,
@@ -114,6 +115,27 @@ describe('Local Companion data requests (ADR 0118)', () => {
     expect(done.map((d) => d.id)).toEqual([id, sig]);
     await asUser(alice, (tx) => takeCompanionFetch(tx, aliceConn, id));
     await asUser(alice, (tx) => takeCompanionFetch(tx, aliceConn, sig));
+  });
+
+  it('stores every request kind the code knows (N559: the check must list each)', async () => {
+    const rows = await t.auth.db.execute<{ def: string }>(
+      sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'companion_fetch_kind'`,
+    );
+    const def = [...rows][0]?.def ?? '';
+    for (const kind of COMPANION_FETCH_KINDS) expect(def).toContain(`'${kind}'`);
+  });
+
+  it('takes a Track B SIP page request (N559)', async () => {
+    const { id } = await asUser(alice, (tx) =>
+      queueCompanionFetch(tx, who(), 'trackb_sip', {
+        symbol: 'SPY',
+        stream: 'trades',
+        start: '2026-01-02T05:00:00Z',
+        end: '2026-01-02T17:29:59.999999999Z',
+      }),
+    );
+    await answerCompanionFetches({ core: t.worker.db, answer });
+    await asUser(alice, (tx) => takeCompanionFetch(tx, aliceConn, id));
   });
 
   it('lets a companion have only a few requests open at once', async () => {
