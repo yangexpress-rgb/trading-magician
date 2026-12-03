@@ -337,8 +337,7 @@ out('tie-trial', {
   dailyBar: bar ?? null,
   rawTradeSum: rawSum,
   rawMinusBar: bar ? rawSum - bar.v : null,
-  canceledOrIncorrectVolume:
-    (uVals.get('canceled')?.v ?? 0) + (uVals.get('incorrect')?.v ?? 0),
+  canceledOrIncorrectVolume: (uVals.get('canceled')?.v ?? 0) + (uVals.get('incorrect')?.v ?? 0),
 });
 // The by-condition table in chunks, so no log line is too long.
 const condRows = [...condSets].sort((a, b) => b[1].v - a[1].v);
