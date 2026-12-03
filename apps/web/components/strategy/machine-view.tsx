@@ -23,6 +23,8 @@ import {
   StateTotals,
   TransitionsTable,
   WhyLines,
+  StartWhyLines,
+  type EnteredSwitch,
   type StayRow,
   type WhyCheck,
 } from '@/components/strategy/machine-report';
@@ -58,6 +60,8 @@ export interface MachineRunView {
     toStateId: string;
     rowId: string | null;
     why: WhyCheck[];
+    /** Start rows: how the replay entered the state (N523); null when not recorded. */
+    entered: EnteredSwitch | null;
     outcome: string;
     rounds: number;
     completedOn: string | null;
@@ -321,7 +325,16 @@ function MachineRunCard({
               : `${stateName(last.fromStateId)} → ${stateName(last.toStateId)}`}
           </h3>
           <div className="mt-1">
-            <WhyLines machine={machine} rowId={last.rowId} why={last.why} symbol={symbol} />
+            {last.kind === 'start' ? (
+              <StartWhyLines
+                machine={machine}
+                toStateId={last.toStateId}
+                entered={last.entered}
+                symbol={symbol}
+              />
+            ) : (
+              <WhyLines machine={machine} rowId={last.rowId} why={last.why} symbol={symbol} />
+            )}
           </div>
         </div>
       )}
@@ -344,6 +357,7 @@ function MachineRunCard({
               toStateId: t.toStateId,
               rowId: t.rowId,
               why: t.why,
+              entered: t.entered,
               outcome: t.outcome,
               attempts: t.rounds,
               completedOn: t.completedOn,

@@ -5,7 +5,9 @@ import {
   type PlannedOrder,
   type StrategyCategory,
   type StrategyDefinition,
+  type MachineDefinition,
   isProcess,
+  MACHINE_FORM,
   liveTradingEnabled,
   runAwaitsConfirmation,
   valuationSession,
@@ -31,6 +33,7 @@ import type { StoredBrokerPosition } from './account-holdings';
 import { latestMarks, type LatestMark } from './latest-marks';
 import { runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
+import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
 import {
   requestCancel,
   resumeRuntime,
@@ -51,6 +54,7 @@ import {
   strategies,
   strategyCycles,
   strategyRuntimes,
+  strategyTransitions,
   strategyVersions,
   tradingAccounts,
   triggerEvents,
@@ -503,6 +507,71 @@ export interface OrderDetail extends OrderRow {
   } | null;
   fills: { id: string; quantity: string; price: string; fee: string; filledAt: string }[];
   timeline: OrderTimelineItem[];
+  /**
+   * State-machine orders only (N523, ADR 0147): the stored decision the order
+   * came from, read from its transition record, and the machine of the
+   * order's own version to name its rows and states. Null for other orders.
+   */
+  decision: OrderDecision | null;
+}
+
+export interface OrderDecision {
+  machine: MachineDefinition;
+  /** Null when no transition record carries the order's cycle. */
+  transition: {
+    seq: number;
+    kind: 'start' | 'switch' | 'process';
+    decidedOn: string;
+    fromStateId: string | null;
+    toStateId: string;
+    rowId: string | null;
+    why: unknown[];
+    entered: TransitionEntered | null;
+    outcome: TransitionOutcome;
+    rounds: number;
+    completedOn: string | null;
+  } | null;
+}
+
+/**
+ * The decision behind a state-machine order (N523, ADR 0147): the transition
+ * whose cycle the order belongs to, as stored. Nothing is recomputed.
+ */
+async function orderDecision(
+  tx: Transaction,
+  order: OrderRow,
+  definition: unknown,
+): Promise<OrderDecision | null> {
+  const machine = definition as Partial<MachineDefinition> | null;
+  if (machine?.form !== MACHINE_FORM || order.source !== 'strategy' || order.phase === 'flatten')
+    return null;
+  const [t] = await tx
+    .select()
+    .from(strategyTransitions)
+    .where(
+      and(
+        eq(strategyTransitions.runtimeId, order.runtimeId),
+        eq(strategyTransitions.cycleId, order.cycleId),
+      ),
+    );
+  return {
+    machine: machine as MachineDefinition,
+    transition: t
+      ? {
+          seq: t.seq,
+          kind: t.kind as 'start' | 'switch' | 'process',
+          decidedOn: t.decidedOn,
+          fromStateId: t.fromStateId,
+          toStateId: t.toStateId,
+          rowId: t.rowId,
+          why: Array.isArray(t.why) ? (t.why as unknown[]) : [],
+          entered: enteredOf(t),
+          outcome: t.outcome as TransitionOutcome,
+          rounds: t.rounds,
+          completedOn: t.completedOn,
+        }
+      : null,
+  };
 }
 
 export async function getOrderDetail(tx: Transaction, intentId: string): Promise<OrderDetail> {
@@ -546,6 +615,7 @@ export async function getOrderDetail(tx: Transaction, intentId: string): Promise
     .orderBy(asc(orderEvents.seq));
 
   const order = toOrderRow(row);
+  const decision = await orderDecision(tx, order, extra.definition);
   const def = extra.definition as StrategyDefinition | null;
   const phaseRule = def && order.phase !== 'flatten' ? (def[order.phase] ?? null) : null;
   return {
@@ -583,6 +653,7 @@ export async function getOrderDetail(tx: Transaction, intentId: string): Promise
       fee: f.fee,
       filledAt: f.filledAt.toISOString(),
     })),
+    decision,
     timeline: events.map((e) => {
       const { kind, ...detail } = (e.payload ?? {}) as { kind?: string } & Record<string, unknown>;
       return {

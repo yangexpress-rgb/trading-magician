@@ -317,6 +317,18 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
     expect(o.every((x) => x.direction === 'buy' && x.state === 'ready')).toBe(true);
     const [start] = await asUser((tx) => listTransitions(tx, runtimeId));
     expect(start).toMatchObject({ seq: 1, kind: 'start', outcome: 'rebalancing' });
+    // N523: the Start row keeps how the replay entered its state, as the back
+    // test's record of that same switch has it (row and checks with values).
+    const entering = bt.machine!.transitions.filter((x) => x.kind === 'switch').at(-1)!;
+    expect(start!.rowId).toBeNull();
+    expect(start!.why).toEqual([]);
+    expect(start!.entered).toEqual({
+      on: entering.on,
+      fromStateId: entering.fromStateId,
+      rowId: entering.rowId,
+      why: JSON.parse(JSON.stringify(entering.why)),
+    });
+    expect(start!.entered!.rowId).not.toBeNull();
 
     // At the open it goes out and fills; then the transition is done.
     clock = afterOpen('2026-10-07');

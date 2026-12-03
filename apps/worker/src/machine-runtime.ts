@@ -23,6 +23,7 @@ import {
   updateTransition,
   type MachineActiveTransition,
   type MachineRunState,
+  type TransitionEntered,
   type RuntimeWork,
   type Transaction,
   type TransitionOutcome,
@@ -182,13 +183,22 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     if (decision.kind !== 'switch') continue;
     m.switches.push({ on, fromStateId: v.current, toStateId: decision.toStateId });
     const row = rows.get(decision.rowId);
+    const why = whyOf(row, { view: v, resolver: view, rows });
     decided.push({
       on,
       rowId: decision.rowId,
       fromStateId: v.current,
       toStateId: decision.toStateId,
-      why: whyOf(row, { view: v, resolver: view, rows }),
+      why,
     });
+    // N523: the newest switch keeps its row and checks for the Start record.
+    m.entered = {
+      on,
+      fromStateId: v.current,
+      toStateId: decision.toStateId,
+      rowId: decision.rowId,
+      why,
+    };
   }
   const current = m.switches.at(-1)?.toStateId ?? m.start.stateId;
 
@@ -290,6 +300,7 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
         toStateId: current,
         rowId: null,
         why: [],
+        entered: enteredFor(m, current),
         plan,
       });
     }
@@ -335,6 +346,19 @@ function stateName(def: MachineDefinition, id: string): string {
   return def.machine.states.find((s) => s.id === id)?.name ?? id;
 }
 
+/**
+ * How the replay entered the state Start adopts (N523, ADR 0147): the newest
+ * switch with its row and checks, or the fallback state when nothing switched.
+ * Undefined when the newest switch was decided before entries were kept.
+ */
+export function enteredFor(m: MachineRunState, current: string): TransitionEntered | undefined {
+  const last = m.switches.at(-1);
+  if (!last) return { on: m.start.on, fromStateId: null, rowId: null, why: [] };
+  const e = m.entered;
+  if (!e || e.on !== last.on || e.toStateId !== current) return undefined;
+  return { on: e.on, fromStateId: e.fromStateId, rowId: e.rowId, why: e.why };
+}
+
 function whyOf(
   row: MachineRow | undefined,
   env: Parameters<typeof machineConditionChecks>[1],
@@ -353,6 +377,7 @@ async function beginTransition(
     toStateId: string;
     rowId: string | null;
     why: unknown[];
+    entered?: TransitionEntered | undefined;
     plan: RebalancePlan | undefined;
   },
 ) {
@@ -370,6 +395,7 @@ async function beginTransition(
     toStateId: t.toStateId,
     rowId: t.rowId,
     why: t.why,
+    ...(t.entered ? { entered: t.entered } : {}),
   };
   // Replaced before it could trade: decided during a gap, with a newer switch after it.
   if (!t.plan) {

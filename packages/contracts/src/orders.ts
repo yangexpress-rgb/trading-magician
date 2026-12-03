@@ -4,6 +4,7 @@ import {
   type PlannedOrder,
   type StrategyCategory,
   type StrategyDefinition,
+  type MachineDefinition,
 } from '@tm/domain';
 import { z } from 'zod';
 
@@ -218,6 +219,42 @@ export interface OrderDetailDto extends OrderRowDto {
     providerAt: string | null;
     receivedAt: string;
   }[];
+  /** State-machine orders only (N523, ADR 0147): the stored decision behind it. */
+  decision: OrderDecisionDto | null;
+}
+
+/** One stored condition check of a deciding row (ConditionCheck as stored). */
+export interface DecisionCheckDto {
+  id: string;
+  truth: boolean | null;
+  left?: string | null;
+  right?: string | null;
+  upper?: string | null;
+}
+
+export interface OrderDecisionDto {
+  /** The machine of the order's own version: names its rows and states. */
+  machine: MachineDefinition;
+  /** The transition whose cycle the order belongs to; null when none was recorded. */
+  transition: {
+    seq: number;
+    kind: 'start' | 'switch' | 'process';
+    decidedOn: string;
+    fromStateId: string | null;
+    toStateId: string;
+    rowId: string | null;
+    why: DecisionCheckDto[];
+    /** Start rows recorded since N523: how the replay entered the starting state. */
+    entered: {
+      on: string;
+      fromStateId: string | null;
+      rowId: string | null;
+      why: DecisionCheckDto[];
+    } | null;
+    outcome: string;
+    rounds: number;
+    completedOn: string | null;
+  } | null;
 }
 
 export interface PositionDto {

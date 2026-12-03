@@ -404,6 +404,7 @@ async function machineRunsOf(
         toStateId: t.toStateId,
         rowId: t.rowId,
         why: t.why as MachineRunView['transitions'][number]['why'],
+        entered: t.entered as MachineRunView['transitions'][number]['entered'],
         outcome: t.outcome,
         rounds: t.rounds,
         completedOn: t.completedOn,
