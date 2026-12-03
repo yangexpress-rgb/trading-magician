@@ -141,6 +141,14 @@ export const RunsIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** The phone bar's Sentiment (N553): a mood gauge. */
+export const SentimentIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 16a9 9 0 0 1 18 0" />
+    <path d="m12 16 4-5" />
+  </Icon>
+);
+
 /** The phone bar's More. */
 export const MoreIcon = (p: IconProps) => (
   <Icon {...p}>

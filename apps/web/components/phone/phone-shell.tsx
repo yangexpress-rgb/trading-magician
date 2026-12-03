@@ -15,12 +15,14 @@ import {
   OrdersIcon,
   ResearchIcon,
   RunsIcon,
+  SentimentIcon,
   SettingsIcon,
 } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ASK_AI_EVENT } from '../ask-ai/ask-ai-panel';
+import { RESEARCH_TOOLS } from '../research/research-nav';
 import { authClient } from '@/lib/auth-client';
 import { decisions } from '@/lib/decisions';
 import { usePhone } from '@/lib/phone';
@@ -28,8 +30,9 @@ import { Sheet } from './sheet';
 import { useExecutionStatus } from './use-decisions';
 
 /**
- * The phone's bottom tab bar (mobile cockpit brief v0.2 §2.2): Home · Runs ·
- * Orders · Performance · More. It mounts only while the phone variant matches,
+ * The phone's bottom tab bar (mobile cockpit brief v0.2 §2.2): Home · Sentiment ·
+ * Orders · Performance · More. Sentiment took Runs' place (N553, Yong 2026-12-03);
+ * running strategies are under More. It mounts only while the phone variant matches,
  * so on the desktop it is absent: no markup, no fetch, no live connection.
  */
 export function PhoneShell({
@@ -54,10 +57,10 @@ const TABS: readonly {
 }[] = [
   { href: '/home', label: 'Home', icon: <HomeIcon />, current: (p) => under(p, '/home') },
   {
-    href: '/execution/strategies',
-    label: 'Runs',
-    icon: <RunsIcon />,
-    current: (p) => under(p, '/execution/strategies'),
+    href: '/research/sentiment',
+    label: 'Sentiment',
+    icon: <SentimentIcon />,
+    current: (p) => under(p, '/research/sentiment'),
   },
   {
     href: '/execution/orders',
@@ -160,11 +163,18 @@ function MoreList({
 }) {
   const router = useRouter();
   const links: { href: string; label: string; icon: ReactNode; badge?: number }[] = [
+    // Runs left the bar for Sentiment (N553).
+    { href: '/execution/strategies', label: 'Running strategies', icon: <RunsIcon /> },
     { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
     // Performance has no tab strip on phones, so its Accounts tab is reached here.
     { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
-    { href: '/research/open', label: 'Quantitative Research', icon: <ResearchIcon /> },
+    // Each Quantitative Research tool on its own row, not grouped (N553); Sentiment is on the bar.
+    ...RESEARCH_TOOLS.filter((t) => t.href !== '/research/sentiment').map((t) => ({
+      href: t.href,
+      label: t.label,
+      icon: <ResearchIcon />,
+    })),
     { href: '/strategy-lab', label: 'Strategy Lab', icon: <LabIcon /> },
     { href: '/library', label: 'Theory Library', icon: <LibraryIcon /> },
     { href: '/sharing', label: 'Sharing', icon: <LibraryIcon />, badge: pendingShares },

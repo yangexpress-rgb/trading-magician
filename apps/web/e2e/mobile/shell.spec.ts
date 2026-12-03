@@ -30,7 +30,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
 
   const tabs: [string, RegExp][] = [
     ['Home', /\/home$/],
-    ['Runs', /\/execution\/strategies$/],
+    ['Sentiment', /\/research\/sentiment$/],
     ['Orders', /\/execution\/orders/],
     ['Performance', /\/performance$/],
   ];
@@ -47,7 +47,8 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     if (name !== 'Home')
       await expect(
         page.getByRole('navigation', {
-          name: name === 'Performance' ? 'Performance' : 'Execution',
+          name:
+            name === 'Performance' ? 'Performance' : name === 'Sentiment' ? 'Tools' : 'Execution',
         }),
       ).toBeHidden();
   }
@@ -61,10 +62,16 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   const more = page.getByRole('dialog', { name: 'More' });
   await expect(more).toBeVisible();
   for (const name of [
+    'Running strategies',
     'Positions',
     'Accounts',
     'Notifications',
-    'Quantitative Research',
+    // Each Quantitative Research tool on its own row (N553); Sentiment is on the bar.
+    'Watch list',
+    'Price charts',
+    'Stock screener',
+    'Deals',
+    'Patterns',
     'Theory Library',
     'Sharing',
     'Settings',
@@ -74,6 +81,11 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await expect(more.getByRole('button', { name: 'Ask AI' })).toBeVisible();
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectTapTargets(page, more);
+  await expect(more.getByRole('link', { name: 'Quantitative Research' })).toHaveCount(0);
+  await expect(more.getByRole('link', { name: 'Sentiment' })).toHaveCount(0);
+  await more.getByRole('link', { name: 'Running strategies' }).click();
+  await expect(page).toHaveURL(/\/execution\/strategies$/);
+  await bar(page).getByRole('button', { name: 'More' }).click();
   await more.getByRole('link', { name: 'Positions' }).click();
   await expect(page).toHaveURL(/\/execution\/positions$/);
   await expect(more).toBeHidden();

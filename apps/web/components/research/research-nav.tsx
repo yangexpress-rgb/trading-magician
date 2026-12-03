@@ -6,7 +6,8 @@ import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 import { researchTabCookie, researchTabOf } from '@/lib/research-tab';
 
-const TOOLS = [
+/** Quantitative Research's tools; the phone's More lists them one by one (N553). */
+export const RESEARCH_TOOLS = [
   { href: '/research/watch-list', label: 'Watch list' },
   { href: '/research', label: 'Price charts' },
   { href: '/research/screener', label: 'Stock screener' },
@@ -14,7 +15,7 @@ const TOOLS = [
   { href: '/research/patterns', label: 'Patterns' },
   // Sentiment series, CNN's Fear & Greed Index first (N498, ADR 0140).
   { href: '/research/sentiment', label: 'Sentiment' },
-];
+] as const;
 
 /**
  * The tools of Quantitative Research (§11), one page each. The tabs are the
@@ -34,8 +35,9 @@ export function ResearchNav() {
     return () => clearInterval(timer);
   }, [pathname]);
   return (
-    <PageTabs title="Quantitative Research" label="Tools">
-      {TOOLS.map((t) => {
+    // On phones, no tab strip: the bottom bar and More name each tool (N553).
+    <PageTabs title="Quantitative Research" label="Tools" phoneHideTabs>
+      {RESEARCH_TOOLS.map((t) => {
         const active = pathname === t.href;
         return (
           <li key={t.href}>
