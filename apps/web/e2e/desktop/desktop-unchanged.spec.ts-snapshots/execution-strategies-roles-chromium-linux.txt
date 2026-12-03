@@ -106,6 +106,16 @@
               - button
             - columnheader:
               - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
               - button
             - columnheader:
               - button
@@ -139,6 +149,11 @@
               - button
             - cell
               - button
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
             - cell
               - button
             - cell
