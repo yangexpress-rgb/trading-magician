@@ -563,7 +563,7 @@ export async function runRuntimePass(
         submit: (t, intentId, request) =>
           submit(t, { broker, work: machineWork, logger, health }, intentId, request),
       });
-      if (work.status === 'running') await watchRejects(tx, work);
+      if (work.status === 'running') await watchRejects(tx, work, now);
     } else if (work.status !== 'stopped') {
       await planPass(tx, {
         work,
@@ -580,7 +580,7 @@ export async function runRuntimePass(
         caches: options.caches,
         scope: feeds.userId,
       });
-      if (work.status === 'running') await watchRejects(tx, work);
+      if (work.status === 'running') await watchRejects(tx, work, now);
     } else {
       await saveRuntimeState(tx, work.id, work.state, now);
     }
@@ -1059,9 +1059,22 @@ function watchedInstruments(
   return out;
 }
 
-/** Pauses a strategy whose last few orders were all rejected or failed (§8.6). */
-async function watchRejects(tx: Transaction, work: RuntimeWork): Promise<void> {
-  const states = await recentOrderStates(tx, work.id, work.activeSince, SAFETY.rejectsInARow);
+/**
+ * Pauses a strategy whose last few orders were all rejected or failed (§8.6).
+ * N550: runs after the pass's own decision, and leaves out a day whose options
+ * quote retries are still to run, so the morning's retries and the two-read
+ * structural test always finish before that day can count.
+ */
+async function watchRejects(tx: Transaction, work: RuntimeWork, now: Date): Promise<void> {
+  const retry = work.state.wheel?.retry;
+  const openDay = retry && retry.day === nyDate(now) ? retry.day : undefined;
+  const states = await recentOrderStates(
+    tx,
+    work.id,
+    work.activeSince,
+    SAFETY.rejectsInARow,
+    openDay,
+  );
   if (states.length < SAFETY.rejectsInARow) return;
   if (!states.every((s) => s === 'rejected' || s === 'failed')) return;
   await openIncident(tx, {
@@ -1485,6 +1498,8 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     });
     if (octx) state.options = work.state.options;
     await saveRuntimeState(tx, work.id, state, now);
+    // N550: the pause check after this pass reads whether the day's retries are still to run.
+    work.state.wheel = state.wheel;
     return;
   }
 

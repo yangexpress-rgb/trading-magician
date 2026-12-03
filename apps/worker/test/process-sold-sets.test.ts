@@ -1276,4 +1276,99 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     }
     await stopAndClose(s3.id, (await runOf(s3.id)).id);
   });
+
+  it('Dec 3 replay (N550): S00085 after two refused days: both legs wide at 10:00 and 10:30: a sit-out with both quotes kept, never a pause', async () => {
+    clock = Date.parse('2027-06-08T14:00:00Z');
+    const price = await ztstaPrice();
+    let atm = Math.round(price.toNumber());
+    const shape = {
+      shortPut: 0,
+      longPut: price.toNumber() - atm + 2,
+      dte: 7,
+      on: {
+        expired: { kind: 'end' as const },
+        assigned: { kind: 'end' as const },
+        closedEarly: { kind: 'end' as const },
+      },
+    };
+    const codeOf = (r: { risk: unknown }) => (r.risk as { code?: string } | null)?.code;
+    const wheelOf = async (id: string) =>
+      (
+        (await runOf(id)).state as {
+          wheel?: {
+            decidedOn?: string;
+            retry?: { day: string; wide?: string };
+            sitOuts?: string[];
+          };
+        }
+      ).wheel ?? {};
+    const putsAt = (expiry: string, quote: { bid: string; ask: string }) => {
+      for (let k = -12; k <= 12; k++) fake.setOptionQuote(occ(expiry, 'P', atm + k), quote);
+    };
+    const day = async (d: string) => {
+      atm = Math.round((await ztstaPrice()).toNumber());
+      const expiry = addDays(d, 7);
+      listAndQuote(expiry, atm, fair(atm));
+      return expiry;
+    };
+    // New York is on daylight time in June: 14:00Z is 10:00 there.
+    const wholeMorning = async (id: string, d: string) => {
+      for (const hm of ['14:00:00', '14:30:05', '15:00:05', '15:30:05', '16:00:05', '16:30:05']) {
+        clock = Date.parse(`${d}T${hm}Z`);
+        await pass();
+        if ((await wheelOf(id)).decidedOn === d) return;
+      }
+    };
+    /** Refused all morning, never band-wide: every put alike, so no credit over the net floor (P1). */
+    const thinSet = (expiry: string) => putsAt(expiry, { bid: '0.80', ask: '1.00' });
+    // Dec 1 and Dec 2 stand-ins: two days refused on the quote, neither structural.
+    let expiry = await day('2027-06-08');
+    thinSet(expiry);
+    const s = await start('Dec 3 spread', soldSet(price, shape), capitalFor(price));
+    const run = await runOf(s.id);
+    await wholeMorning(s.id, '2027-06-08');
+    clock = Date.parse('2027-06-09T14:00:00Z');
+    expiry = await day('2027-06-09');
+    thinSet(expiry);
+    await wholeMorning(s.id, '2027-06-09');
+    expect(await runStatus(run.id)).toBe('running');
+    const before = (await entries(s.id)).length;
+    expect(new Set((await entries(s.id)).map(codeOf))).toEqual(new Set(['option_net_floor']));
+
+    // Dec 3, 10:00: sell 59 put 1.06 / 2.14 (67.5% of mid), buy 57 put 0.49 / 1.27 (88.6%).
+    clock = Date.parse('2027-06-10T14:00:00Z');
+    expiry = await day('2027-06-10');
+    putsAt(expiry, { bid: '1.06', ask: '2.14' });
+    fake.setOptionQuote(occ(expiry, 'P', atm - 2), { bid: '0.49', ask: '1.27' });
+    await pass();
+    expect((await wheelOf(s.id)).retry).toMatchObject({
+      day: '2027-06-10',
+      wide: '2027-06-10T14:00:00.000Z',
+    });
+    expect(await runStatus(run.id)).toBe('running');
+    clock = Date.parse('2027-06-10T14:30:05Z');
+    await pass();
+    const today = (await entries(s.id)).slice(before);
+    expect(today.map(codeOf)).toEqual([
+      'option_spread_wide',
+      'option_spread_wide',
+      'option_spread_wide',
+      'option_spread_wide',
+      'option_sit_out',
+    ]);
+    // Both legs' quotes are on the record, on both reads.
+    for (const r of today.slice(0, 4)) {
+      const q = (r.optionDetail as { quote?: { bid: string; ask: string } }).quote;
+      expect([q?.bid, q?.ask]).toEqual(
+        putsOf([r])[0]?.endsWith(String((atm - 2) * 1000).padStart(8, '0'))
+          ? ['0.49', '1.27']
+          : ['1.06', '2.14'],
+      );
+    }
+    const w = await wheelOf(s.id);
+    expect(w.decidedOn).toBe('2027-06-10');
+    expect(w.sitOuts).toEqual(['2027-06-10']);
+    expect(await runStatus(run.id)).toBe('running');
+    await stopAndClose(s.id, run.id);
+  });
 });

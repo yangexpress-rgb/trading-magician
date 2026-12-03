@@ -1460,6 +1460,8 @@ export async function recentOrderStates(
   runtimeId: string,
   since: Date,
   limit: number,
+  /** N550: the New York day whose options quote retries are still to run. */
+  openDay?: string,
 ): Promise<OrderState[]> {
   const capacity = CAPACITY_RISK_CODES.map((c) => `Risk check failed: ${c}`);
   // N480: counted by decision, so a combo's legs or a morning's quote retries
@@ -1484,5 +1486,5 @@ export async function recentOrderStates(
     )
     .orderBy(desc(orderIntents.createdAt), desc(orderIntents.id))
     .limit(limit * 25);
-  return decisionStates(rows, limit);
+  return decisionStates(rows, limit, openDay);
 }

@@ -179,6 +179,17 @@ export interface StrategyRunStateDto {
   startingCapital: string;
   /** Started but still waiting on Confirm Start (N462): it has placed no orders. */
   awaitingConfirmation: boolean;
+  /**
+   * How a paused run resumes on its own (N551), or null when only a person can:
+   * repeated rejects retry at the next open (`at`, retry `attempt` of `of`); an
+   * outage or a reconciliation mismatch lifts once it clears; `gave_up` once
+   * the automatic tries are used up.
+   */
+  autoResume?:
+    | { kind: 'at_open'; at: string; attempt: number; of: number }
+    | { kind: 'when_clear'; cause: 'broker' | 'feed' | 'reconciliation' }
+    | { kind: 'gave_up'; cause: 'rejects' | 'outage' }
+    | null;
 }
 
 export interface StrategySummaryDto {

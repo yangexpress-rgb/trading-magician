@@ -12,6 +12,7 @@ import {
   machineTargets,
   MACHINE_FORM,
   MACHINE_SCHEMA_VERSION,
+  nextOpenAfter,
   nyDate,
   parseAnyDefinition,
   planTransition,
@@ -283,6 +284,57 @@ export interface StrategyRunState {
    * the worker checks before any order.
    */
   awaitingConfirmation: boolean;
+  /** How a paused run lifts itself, if it does (N551); null when only a person can resume it. */
+  autoResume: RunAutoResume | null;
+}
+
+/**
+ * How a paused run resumes on its own (N283, N301; shown since N551):
+ * - `at_open`: repeated rejects retry at the next regular open, `attempt` of `of`;
+ * - `when_clear`: a broker, throttle or price outage, or a reconciliation
+ *   mismatch, lifts once the cause has cleared;
+ * - `gave_up`: the automatic retries or resumes are used up; a person resumes it.
+ */
+export type RunAutoResume =
+  | { kind: 'at_open'; at: string; attempt: number; of: number }
+  | { kind: 'when_clear'; cause: 'broker' | 'feed' | 'reconciliation' }
+  | { kind: 'gave_up'; cause: 'rejects' | 'outage' };
+
+/** Retries after repeated rejects before a person must look; the worker's REJECT_RETRIES (N301). */
+const REJECT_RETRIES = 2;
+
+/** What the worker's own pause state says about resuming on its own (N551). */
+export function runAutoResume(
+  state: {
+    autoPause?: { kind: string; at: number; gaveUp?: boolean } | null;
+    rejectRetries?: number;
+  } | null,
+): RunAutoResume | null {
+  const pause = state?.autoPause;
+  if (!pause) return null;
+  if (pause.kind === 'repeated_rejects') {
+    const retries = state?.rejectRetries ?? 0;
+    if (pause.gaveUp || retries >= REJECT_RETRIES) return { kind: 'gave_up', cause: 'rejects' };
+    const at = nextOpenAfter(pause.at);
+    return at === undefined
+      ? null
+      : {
+          kind: 'at_open',
+          at: new Date(at).toISOString(),
+          attempt: retries + 1,
+          of: REJECT_RETRIES,
+        };
+  }
+  if (pause.gaveUp) return { kind: 'gave_up', cause: 'outage' };
+  return {
+    kind: 'when_clear',
+    cause:
+      pause.kind === 'feed_loss'
+        ? 'feed'
+        : pause.kind === 'reconciliation_mismatch'
+          ? 'reconciliation'
+          : 'broker',
+  };
 }
 
 /**
@@ -308,6 +360,12 @@ export async function activeRuns(
       startingCapital: strategyRuntimes.startingCapital,
       form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
       confirmedAt: sql<string | null>`${strategyRuntimes.state} -> 'machine' ->> 'confirmedAt'`,
+      autoPause: sql<{
+        kind: string;
+        at: number;
+        gaveUp?: boolean;
+      } | null>`${strategyRuntimes.state} -> 'autoPause'`,
+      rejectRetries: sql<number | null>`(${strategyRuntimes.state} ->> 'rejectRetries')::int`,
     })
     .from(strategyRuntimes)
     .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
@@ -338,6 +396,10 @@ export async function activeRuns(
         status: r.status,
         confirmedAt: r.confirmedAt,
       }),
+      autoResume:
+        r.status === 'paused'
+          ? runAutoResume({ autoPause: r.autoPause, rejectRetries: r.rejectRetries ?? 0 })
+          : null,
     });
     out.set(r.strategyId, list);
   }

@@ -133,6 +133,7 @@ const intents = (strategyId: string) =>
         filled: schema.brokerOrders.filledQuantity,
         averagePrice: schema.brokerOrders.averagePrice,
         risk: schema.orderIntents.risk,
+        eligibleAt: schema.orderIntents.eligibleAt,
       })
       .from(schema.orderIntents)
       .innerJoin(schema.brokerOrders, eq(schema.brokerOrders.intentId, schema.orderIntents.id))
@@ -1263,6 +1264,103 @@ describe('liquidity-aware entry (note v0.2, N506 to N512)', () => {
       w = await wheelOf(s.id);
       expect(w.sitOuts).toEqual(['2027-04-13', '2027-04-14', '2027-04-15']);
       expect(await kinds('option_sit_outs')).toBe(1);
+      expect(await runStatus(run.id)).toBe('running');
+      await stopAndClose(s.id, run.id);
+    },
+  );
+
+  it(
+    'Dec 3 replay (N550): S00101 after two refused days: 10:00 wide, the 10:30 read wide too: a sit-out, never a pause; a transient day enters on the retry',
+    LIFECYCLE,
+    async () => {
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const def = wheelOn(price, {
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 7, minDte: 5 },
+      });
+      const day = (d: string) => {
+        const expiry = addDays(d, 7);
+        listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+        return expiry;
+      };
+      /** Passes every 30 minutes from 10:00 ET until the day is decided. */
+      const wholeMorning = async (d: string) => {
+        for (const hm of ['14:00:03', '14:30:05', '15:00:05', '15:30:05', '16:00:05', '16:30:05']) {
+          clock = Date.parse(`${d}T${hm}Z`);
+          await pass();
+          if ((await wheelOf(s.id)).decidedOn === d) return;
+        }
+      };
+      // Dec 1 and Dec 2 stand-ins: no two-sided quote all morning, so no read
+      // is structural and each day ends refused: two refused decisions.
+      clock = Date.parse('2027-06-08T14:00:03Z');
+      let expiry = day('2027-06-08');
+      putsAt(expiry, atm, { bid: '0', ask: '0' });
+      const s = await start('Dec 3 ZTSTA', def, capitalFor(price));
+      const run = await runOf(s.id);
+      await wholeMorning('2027-06-08');
+      expiry = day('2027-06-09');
+      putsAt(expiry, atm, { bid: '0', ask: '0' });
+      await wholeMorning('2027-06-09');
+      expect(await runStatus(run.id)).toBe('running');
+      const before = (await entries(s.id)).length;
+
+      // Dec 3, 10:00: the EFA 99 put's quote, 0.76 / 1.26 (49.5% of mid), across the band.
+      clock = Date.parse('2027-06-10T14:00:03Z');
+      expiry = day('2027-06-10');
+      putsAt(expiry, atm, { bid: '0.76', ask: '1.26' });
+      await pass();
+      let w = await wheelOf(s.id);
+      expect(w.retry).toEqual({
+        day: '2027-06-10',
+        at: '2027-06-10T14:30:00.000Z',
+        wide: '2027-06-10T14:00:03.000Z',
+      });
+      // The defect: this was the third refused decision in a row and paused the run.
+      expect(await runStatus(run.id)).toBe('running');
+      // 10:30: the retry runs, the second read is wide across the band too: structural.
+      clock = Date.parse('2027-06-10T14:30:05Z');
+      await pass();
+      const today = (await entries(s.id)).slice(before);
+      expect(today.map(codeOf)).toEqual([
+        'option_spread_wide',
+        'option_spread_wide',
+        'option_sit_out',
+      ]);
+      // Both reads are on the record, each with its quote and age.
+      for (const r of today.slice(0, 2))
+        expect((r as { optionDetail?: { quote?: unknown } }).optionDetail?.quote).toMatchObject({
+          bid: '0.76',
+          ask: '1.26',
+          ageSec: 0,
+        });
+      expect(today.map((r) => r.eligibleAt?.toISOString().slice(11, 16))).toEqual([
+        '14:00',
+        '14:30',
+        '14:30',
+      ]);
+      w = await wheelOf(s.id);
+      expect(w.decidedOn).toBe('2027-06-10');
+      expect(w.sitOuts).toEqual(['2027-06-10']);
+      expect(w.last?.outcome?.at(-1)).toMatch(/^Sat out today/);
+      expect(await runStatus(run.id)).toBe('running');
+
+      // A transient day (S00108's): wide at 10:00, tradeable at 10:30: it enters on the retry.
+      clock = Date.parse('2027-06-11T14:00:03Z');
+      expiry = day('2027-06-11');
+      putsAt(expiry, atm, { bid: '0.76', ask: '1.26' });
+      await pass();
+      expect(await runStatus(run.id)).toBe('running');
+      clock = Date.parse('2027-06-11T14:30:05Z');
+      quoteAll(expiry, atm, fair(atm), { fillAtMid: true });
+      await sellAndFill();
+      const last = (await entries(s.id)).slice(-2);
+      expect(last.map((r) => [r.state, codeOf(r)])).toEqual([
+        ['rejected', 'option_spread_wide'],
+        ['filled', undefined],
+      ]);
+      expect((await wheelOf(s.id)).sitOuts).toEqual(['2027-06-10']);
       expect(await runStatus(run.id)).toBe('running');
       await stopAndClose(s.id, run.id);
     },

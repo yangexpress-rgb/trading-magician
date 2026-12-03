@@ -14,7 +14,9 @@
  * open, at most twice in a row without an order filling in between.
  */
 
-import { nextTradingDay, nyDate, regularSession } from '@tm/domain';
+import { nextOpenAfter, nyDate, regularSession } from '@tm/domain';
+
+export { nextOpenAfter };
 
 export const AUTO_RESUME = {
   delaysMs: [60_000, 180_000, 600_000],
@@ -81,17 +83,6 @@ export function autoResumeStep(input: {
     return { action: 'resume', count: { day: today, count: used + 1 }, attempt: used + 1 };
   }
   return { action: 'wait', pause: next };
-}
-
-/** The first regular session open after `t`, epoch ms (N301). */
-export function nextOpenAfter(t: number): number | undefined {
-  let day = nyDate(new Date(t));
-  for (let i = 0; i < 10; i++) {
-    const session = regularSession(day);
-    if (session && Date.parse(session.open) > t) return Date.parse(session.open);
-    day = nextTradingDay(day);
-  }
-  return undefined;
 }
 
 /**

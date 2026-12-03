@@ -55,6 +55,8 @@ export {
   type StrategySort,
   type StrategySummary,
   type StrategyRunState,
+  type RunAutoResume,
+  runAutoResume,
   activeRunStates,
   type StrategyVersionSummary,
   type UpdateStrategyInput,
