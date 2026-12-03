@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD COLUMN "phone_appearance" jsonb DEFAULT '{}'::jsonb NOT NULL;

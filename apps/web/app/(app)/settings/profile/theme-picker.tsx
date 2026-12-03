@@ -49,7 +49,82 @@ function Swatch({ swatch }: { swatch: ThemeSwatch }) {
   );
 }
 
-export function ThemePicker({ theme: saved }: { theme: Theme }) {
+/** "Same as computer" on the phone's theme list (N546). */
+export type ThemeChoice = Theme | 'same';
+
+/** The theme cards, one picked. With `same`, a first card follows the computer's theme. */
+export function ThemeCards({
+  name,
+  value,
+  onChoose,
+  same,
+}: {
+  name: string;
+  value: ThemeChoice;
+  onChoose: (next: ThemeChoice) => void;
+  /** The computer's theme, when offering "Same as computer". */
+  same?: Theme;
+}) {
+  const computer = same ? THEME_OPTIONS.find((o) => o.id === same) : undefined;
+  const options = [
+    ...(computer
+      ? [
+          {
+            id: 'same' as const,
+            name: 'Same as computer',
+            hint: `Follows your computer setting, now ${computer.name}.`,
+            swatches: computer.swatches,
+          },
+        ]
+      : []),
+    ...THEME_OPTIONS,
+  ];
+  return (
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
+      {options.map((option) => {
+        const selected = option.id === value;
+        return (
+          <label
+            key={option.id}
+            className={`flex cursor-pointer flex-col overflow-hidden rounded-md border bg-surface ${
+              selected ? 'border-accent ring-2 ring-accent' : 'border-line hover:border-ink-muted'
+            } has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus`}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.id}
+              checked={selected}
+              onChange={() => onChoose(option.id)}
+              className="sr-only"
+            />
+            <span className="flex h-16 border-b border-line" aria-hidden="true">
+              {option.swatches.map((s, i) => (
+                <Swatch key={i} swatch={s} />
+              ))}
+            </span>
+            <span className="px-2.5 py-2">
+              <span className="block text-sm font-semibold text-ink">
+                {option.name}
+                {selected && <span className="sr-only"> (selected)</span>}
+              </span>
+              <span className="block text-xs text-ink-muted">{option.hint}</span>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ThemePicker({
+  theme: saved,
+  onChange,
+}: {
+  theme: Theme;
+  /** Tells the phone settings which theme "Same as computer" now means. */
+  onChange?: (theme: Theme) => void;
+}) {
   const [theme, setTheme] = useState<Theme>(saved);
   const [failed, setFailed] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -57,12 +132,14 @@ export function ThemePicker({ theme: saved }: { theme: Theme }) {
   function choose(next: Theme) {
     const previous = theme;
     setTheme(next);
+    onChange?.(next);
     setFailed(false);
     applyTheme(next);
     startTransition(async () => {
       const result = await updateTheme(next).catch(() => ({ ok: false }));
       if (!result.ok) {
         setTheme(previous);
+        onChange?.(previous);
         applyTheme(previous);
         setFailed(true);
       }
@@ -75,40 +152,7 @@ export function ThemePicker({ theme: saved }: { theme: Theme }) {
       <p className="mb-3 text-sm text-ink-muted">
         Colours for this app only. Your choice is saved right away and follows you to any computer.
       </p>
-      <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
-        {THEME_OPTIONS.map((option) => {
-          const selected = option.id === theme;
-          return (
-            <label
-              key={option.id}
-              className={`flex cursor-pointer flex-col overflow-hidden rounded-md border bg-surface ${
-                selected ? 'border-accent ring-2 ring-accent' : 'border-line hover:border-ink-muted'
-              } has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus`}
-            >
-              <input
-                type="radio"
-                name="theme"
-                value={option.id}
-                checked={selected}
-                onChange={() => choose(option.id)}
-                className="sr-only"
-              />
-              <span className="flex h-16 border-b border-line" aria-hidden="true">
-                {option.swatches.map((s, i) => (
-                  <Swatch key={i} swatch={s} />
-                ))}
-              </span>
-              <span className="px-2.5 py-2">
-                <span className="block text-sm font-semibold text-ink">
-                  {option.name}
-                  {selected && <span className="sr-only"> (selected)</span>}
-                </span>
-                <span className="block text-xs text-ink-muted">{option.hint}</span>
-              </span>
-            </label>
-          );
-        })}
-      </div>
+      <ThemeCards name="theme" value={theme} onChoose={(next) => next !== 'same' && choose(next)} />
       {failed && (
         <div className="mt-3">
           <Alert tone="danger">The theme could not be saved. Try again.</Alert>

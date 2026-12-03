@@ -2,6 +2,7 @@
 
 import { eq, recordAudit, schema, sql, withTenant } from '@tm/db';
 import { revalidatePath } from 'next/cache';
+import { phoneAppearanceSchema } from '@/lib/phone-appearance';
 import { profileUpdateSchema } from '@/lib/profile';
 import { textStyleSchema } from '@/lib/text-style';
 import { themeSchema } from '@/lib/theme';
@@ -100,6 +101,36 @@ export async function updateTextStyle(textStyle: unknown): Promise<{ ok: boolean
       resourceType: 'profile',
       resourceId: tenant.userId,
       context: { changedFields: ['textStyle'] },
+    });
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+/**
+ * Saves the phone's own theme and text settings (N546) as soon as one is
+ * changed. Anything left out follows the computer's on phones.
+ */
+export async function updatePhoneAppearance(value: unknown): Promise<{ ok: boolean }> {
+  const tenant = await requireTenant();
+  const parsed = phoneAppearanceSchema.safeParse(value);
+  if (!parsed.success) return { ok: false };
+  // The phone has no sidebar.
+  const textStyle = { ...parsed.data.textStyle };
+  delete textStyle.sidebar;
+  const phoneAppearance = { ...parsed.data, textStyle };
+  await withTenant(appDb(), tenant, async (tx) => {
+    await tx
+      .update(schema.profiles)
+      .set({ phoneAppearance, rowVersion: sql`${schema.profiles.rowVersion} + 1` })
+      .where(eq(schema.profiles.userId, tenant.userId));
+    await recordAudit(tx, {
+      userId: tenant.userId,
+      actorType: 'user',
+      action: 'profile.updated',
+      resourceType: 'profile',
+      resourceId: tenant.userId,
+      context: { changedFields: ['phoneAppearance'] },
     });
   });
   revalidatePath('/', 'layout');
