@@ -105,7 +105,8 @@ export type FetchKind =
   | 'option_signals'
   | 'pattern_scan'
   | 'pattern_decay_due'
-  | 'research_export';
+  | 'research_export'
+  | 'trackb_sip';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

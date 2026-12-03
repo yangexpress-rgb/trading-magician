@@ -3942,7 +3942,7 @@ export const companionFetches = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** `members`, `bars`, `filings`, `events`, `pattern_members`, `option_signals`, `pattern_scan`, `pattern_decay_due` or `research_export`. */
+    /** `members`, `bars`, `filings`, `events`, `pattern_members`, `option_signals`, `pattern_scan`, `pattern_decay_due`, `research_export` or `trackb_sip`. */
     kind: text('kind').notNull(),
     request: jsonb('request').notNull(),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
