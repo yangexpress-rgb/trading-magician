@@ -69,6 +69,8 @@ export * from './order-views';
 export { EXECUTION_CHANNEL, listenForExecutionChanges, type ExecutionListener } from './notify';
 export * from './incidents';
 export * from './account-risk';
+export * from './account-adjustments';
+export * from './broker-fees';
 export * from './account-monitor';
 export * from './account-holdings';
 export * from './account-feeds';

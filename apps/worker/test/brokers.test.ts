@@ -358,26 +358,63 @@ describe('valuation', () => {
     clock += 5_000;
     await fake.tick();
 
-    // After the 4:00 pm close the valuation is final and names the difference.
+    // After the 4:00 pm close the read is provisional (ADR 0149): it names the
+    // difference but raises nothing until the broker's official close.
     clock = Date.parse('2026-10-06T20:05:00Z');
     await value(account.id);
+    const [provisional] = await valuations(account.id);
+    expect(provisional).toMatchObject({ final: false, closeStatus: 'provisional', flagged: true });
+    const mismatches = () =>
+      as((tx) =>
+        tx
+          .select()
+          .from(schema.notifications)
+          .where(eq(schema.notifications.kind, 'reconciliation_mismatch')),
+      );
+    expect(await mismatches()).toEqual([]);
+
+    // Later that evening the provisional read stands; Alpaca has not closed its books.
+    clock += 600_000;
+    await value(account.id);
+    expect((await valuations(account.id))[0]!.asOf).toEqual(provisional!.asOf);
+
+    // Next morning Alpaca's books are closed for Oct 6: its last equity and
+    // last-day prices make the close final, with the day's fees read first.
+    clock = Date.parse('2026-10-07T12:00:00Z');
+    const equity = (provisional!.brokerEquity ?? '0').toString();
+    fake.setAccountFigures({ balance_asof: '2026-10-06', last_equity: equity });
+    fake.setClosePrices({ ZTSTA: '10' });
+    fake.setFeeActivities([
+      {
+        id: 'cat-1006',
+        activity_type: 'FEE',
+        date: '2026-10-06',
+        net_amount: '-0.01',
+        description: 'CAT fee for proceed of 2 trades on 2026-10-06',
+      },
+    ]);
+    await value(account.id);
     const [close] = await valuations(account.id);
-    expect(close).toMatchObject({ final: true, flagged: true });
+    expect(close).toMatchObject({
+      final: true,
+      closeStatus: 'final',
+      closeSource: 'official',
+      brokerEquity: equity,
+      flagged: true,
+    });
     expect(close!.positionDifferences).toEqual([
       { instrumentId: ztsta, symbol: 'ZTSTA', app: '3', broker: '5' },
     ]);
-    const notes = await as((tx) =>
-      tx
-        .select()
-        .from(schema.notifications)
-        .where(eq(schema.notifications.kind, 'reconciliation_mismatch')),
-    );
-    expect(notes.map((n) => n.body).join(' ')).toContain('ZTSTA: app 3, broker 5');
+    expect(close!.provisional).toMatchObject({ brokerEquity: provisional!.brokerEquity });
+    const fees = await as((tx) => tx.select().from(schema.brokerFees));
+    expect(fees).toMatchObject([{ kind: 'cat', amount: '0.01', attributed: true }]);
+    expect((await mismatches()).map((n) => n.body).join(' ')).toContain('ZTSTA: app 3, broker 5');
 
     // The close is kept: valuing again later changes nothing.
     clock += 600_000;
     await value(account.id);
     expect((await valuations(account.id))[0]!.asOf).toEqual(close!.asOf);
+    fake.setAccountFigures(undefined);
   });
 
   it('values the demo account from its $100,000 start', async () => {

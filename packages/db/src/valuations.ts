@@ -1,5 +1,6 @@
 import {
   EQUITY_TOLERANCE,
+  regularSession,
   explainedByUnmarkedOptions,
   totalBooks,
   valueBooks,
@@ -11,6 +12,7 @@ import {
 } from '@tm/domain';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
+import { adjustmentsThrough } from './account-adjustments';
 import type { Database, Transaction } from './client';
 import { openIncident, resolveAccountIncidents } from './incidents';
 import {
@@ -46,6 +48,8 @@ export interface AccountToValue {
   startingEquity: string | null;
   /** Whether this session's final valuation is already recorded. */
   finalRecorded: boolean;
+  /** This session's close so far (ADR 0149): none yet, provisional or final. */
+  closeStatus: 'provisional' | 'final' | null;
 }
 
 export async function loadAccountToValue(
@@ -59,6 +63,7 @@ export async function loadAccountToValue(
       nickname: tradingAccounts.nickname,
       startingEquity: tradingAccounts.startingEquity,
       final: accountValuations.final,
+      closeStatus: accountValuations.closeStatus,
     })
     .from(tradingAccounts)
     .leftJoin(
@@ -75,6 +80,8 @@ export async function loadAccountToValue(
     nickname: row.nickname,
     startingEquity: row.startingEquity,
     finalRecorded: row.final === true,
+    closeStatus:
+      row.final === true ? 'final' : row.closeStatus === 'provisional' ? 'provisional' : null,
   };
 }
 
@@ -101,7 +108,13 @@ export interface PositionDifference {
 export interface ValuationInput {
   userId: string;
   account: AccountToValue;
+  /**
+   * `final` here means the session has closed. Such a read is the close: for
+   * a broker with an official close it is `provisional` and is made final the
+   * next morning (ADR 0149); otherwise it is `final` at once.
+   */
   session: { date: string; final: boolean };
+  closeMode?: 'provisional' | 'final' | undefined;
   now: Date;
   ledger: Ledger;
   marks: ReadonlyMap<string, Mark>;
@@ -135,6 +148,7 @@ export async function recordValuation(
   input: ValuationInput,
 ): Promise<ValuationResult> {
   const { userId, account, session, now } = input;
+  const closing = session.final ? (input.closeMode ?? 'final') : null;
   const books = valueBooks(input.ledger, input.marks);
   const totals = totalBooks(books);
   const balance = input.broker?.balance;
@@ -150,7 +164,11 @@ export async function recordValuation(
       .set({ startingEquity: str(starting) })
       .where(eq(tradingAccounts.id, account.id));
   }
-  const appEquity = starting ? starting.plus(totals.pnl) : null;
+  // Recorded corrections to the starting figure count from their date (N542).
+  const startingNow = starting
+    ? starting.plus(await adjustmentsThrough(tx, account.id, session.date))
+    : null;
+  const appEquity = startingNow ? startingNow.plus(totals.pnl) : null;
   const difference = brokerEquity && appEquity ? brokerEquity.minus(appEquity) : null;
 
   // At the close, compare what each side holds and keep both for the record.
@@ -190,8 +208,11 @@ export async function recordValuation(
 
   const changes = {
     asOf: now,
-    final: session.final,
-    startingEquity: starting ? str(starting) : null,
+    final: closing === 'final',
+    closeStatus: closing,
+    closeSource: closing === 'final' ? 'at_close' : null,
+    appCash: appEquity ? str(appEquity.minus(holdingsValue(books))) : null,
+    startingEquity: startingNow ? str(startingNow) : null,
     appEquity: appEquity ? str(appEquity) : null,
     brokerEquity: brokerEquity ? str(brokerEquity) : null,
     brokerCash: balance ? balance.cash : null,
@@ -217,8 +238,9 @@ export async function recordValuation(
     .onConflictDoUpdate({
       target: [accountValuations.accountId, accountValuations.sessionDate],
       set: changes,
-      // A final valuation is the record of that close (and a trigger guards it).
-      setWhere: eq(accountValuations.final, false),
+      // A final valuation is the record of that close (and a trigger guards it);
+      // a provisional one waits for the broker's official close (ADR 0149).
+      setWhere: sql`${accountValuations.final} = false and ${accountValuations.closeStatus} is null`,
     })
     .returning({ id: accountValuations.id });
   const result = { appEquity, brokerEquity, difference, positionDifferences, flagged, books };
@@ -245,43 +267,68 @@ export async function recordValuation(
     if (snapshots.length > 0) await tx.insert(positionSnapshots).values(snapshots);
   }
 
-  for (const b of books) {
-    const set = {
-      asOf: now,
-      quantity: str(b.quantity),
-      costBasis: str(b.costBasis),
-      mark: b.mark ? str(b.mark.price) : null,
-      markAt: b.mark?.at ?? null,
-      markStale: !b.quantity.isZero() && (!b.mark || b.mark.stale),
-      marketValue: str(b.marketValue),
-      unrealized: str(b.unrealized),
-      realized: str(b.realized),
-      realizedGross: str(b.realizedGross),
-      fees: str(b.fees),
-      openFees: str(b.openFees),
-    };
-    await tx
-      .insert(bookValuations)
-      .values({
-        userId,
-        runtimeId: b.runtimeId,
-        accountId: b.accountId,
-        instrumentId: b.instrumentId,
-        sessionDate: session.date,
-        ...set,
-      })
-      .onConflictDoUpdate({
-        target: [
-          bookValuations.runtimeId,
-          bookValuations.accountId,
-          bookValuations.instrumentId,
-          bookValuations.sessionDate,
-        ],
-        set,
-      });
+  await writeBooks(tx, userId, session.date, now, books);
+
+  if (closing === 'final') {
+    await judgeClose(tx, {
+      userId,
+      account,
+      sessionDate: session.date,
+      flagged,
+      explained,
+      equityOff,
+      difference,
+      appEquity,
+      brokerEquity,
+      positionDifferences,
+    });
   }
 
-  if (session.final) {
+  await releaseValuation(tx, account.id);
+  return { ...result, recorded: true };
+}
+
+/** What the holdings are worth: at their mark, or at cost where there is none. */
+function holdingsValue(books: readonly BookValue[]): Decimal {
+  return books.reduce(
+    (t, b) => t.plus(b.quantity.isZero() ? 0 : b.mark ? b.marketValue : b.costBasis),
+    new Decimal(0),
+  );
+}
+
+/**
+ * The close's verdict (§7.4, N469, ADR 0139; ADR 0149): an account-level
+ * incident, one open per account, resolved by the next close that agrees. It
+ * pauses nothing. Judged only on a final close.
+ */
+async function judgeClose(
+  tx: Transaction,
+  c: {
+    userId: string;
+    account: { id: string; nickname: string };
+    sessionDate: string;
+    flagged: boolean;
+    explained: Decimal | null;
+    equityOff: boolean;
+    difference: Decimal | null;
+    appEquity: Decimal | null;
+    brokerEquity: Decimal | null;
+    positionDifferences: PositionDifference[];
+  },
+): Promise<void> {
+  const {
+    userId,
+    account,
+    flagged,
+    explained,
+    equityOff,
+    difference,
+    appEquity,
+    brokerEquity,
+    positionDifferences,
+  } = c;
+  const session = { date: c.sessionDate };
+  {
     // §7.4 (N469, ADR 0139): an account-level incident, one open per account,
     // resolved by the next close that agrees. It pauses nothing.
     if (flagged && !explained) {
@@ -317,9 +364,303 @@ export async function recordValuation(
       );
     }
   }
+}
 
-  await releaseValuation(tx, account.id);
-  return { ...result, recorded: true };
+/** One row per book for the session, rewritten until the session is final. */
+async function writeBooks(
+  tx: Transaction,
+  userId: string,
+  sessionDate: string,
+  now: Date,
+  books: readonly BookValue[],
+): Promise<void> {
+  for (const b of books) {
+    const set = {
+      asOf: now,
+      quantity: str(b.quantity),
+      costBasis: str(b.costBasis),
+      mark: b.mark ? str(b.mark.price) : null,
+      markAt: b.mark?.at ?? null,
+      markStale: !b.quantity.isZero() && (!b.mark || b.mark.stale),
+      marketValue: str(b.marketValue),
+      unrealized: str(b.unrealized),
+      realized: str(b.realized),
+      realizedGross: str(b.realizedGross),
+      fees: str(b.fees),
+      openFees: str(b.openFees),
+    };
+    await tx
+      .insert(bookValuations)
+      .values({
+        userId,
+        runtimeId: b.runtimeId,
+        accountId: b.accountId,
+        instrumentId: b.instrumentId,
+        sessionDate,
+        ...set,
+      })
+      .onConflictDoUpdate({
+        target: [
+          bookValuations.runtimeId,
+          bookValuations.accountId,
+          bookValuations.instrumentId,
+          bookValuations.sessionDate,
+        ],
+        set,
+      });
+  }
+}
+
+/** The account's closes still provisional, oldest first (ADR 0149). */
+export async function provisionalCloses(
+  tx: Transaction,
+  accountId: string,
+): Promise<{ sessionDate: string }[]> {
+  return tx
+    .select({ sessionDate: accountValuations.sessionDate })
+    .from(accountValuations)
+    .where(
+      and(
+        eq(accountValuations.accountId, accountId),
+        eq(accountValuations.closeStatus, 'provisional'),
+      ),
+    )
+    .orderBy(accountValuations.sessionDate);
+}
+
+/** The broker's official close of a session (Alpaca: last equity and last-day prices). */
+export interface OfficialClose {
+  equity: Decimal;
+  /** What the broker held at that close, by instrument, with its official close price. */
+  positions: ReadonlyMap<string, { quantity: Decimal; closePrice: Decimal | null }>;
+}
+
+/** One instrument at an official close (N539): each side's quantity, price and value. */
+export interface CloseLine {
+  instrumentId: string;
+  symbol: string;
+  appQuantity: string;
+  appPrice: string | null;
+  appValue: string;
+  brokerQuantity: string;
+  brokerPrice: string | null;
+  brokerValue: string;
+  /** Broker less app. */
+  valueDifference: string;
+}
+
+export interface FinalizeInput {
+  userId: string;
+  account: { id: string; nickname: string; startingEquity: string | null };
+  sessionDate: string;
+  now: Date;
+  /**
+   * `official`: valued from the broker's official close. `provisional_kept`:
+   * the official close was missed, so the provisional read stands.
+   * `at_close`: a broker with no official close.
+   */
+  source: 'official' | 'provisional_kept' | 'at_close';
+  /** Official only: the fills up to the session's close. */
+  ledger?: Ledger | undefined;
+  official?: OfficialClose | undefined;
+  /** Official only: the feed's marks, for what the broker gives no close price. */
+  fallbackMarks?: ReadonlyMap<string, Mark> | undefined;
+}
+
+/**
+ * Makes a provisional close final (O-013, N538, ADR 0149). From the broker's
+ * official close, both sides are valued at the same official prices: the app's
+ * equity is its starting figure (with corrections) plus its ledger up to the
+ * close, its holdings at the broker's close prices; the broker's is its last
+ * equity. The broker's cash is what its equity leaves after its holdings, and
+ * the app's what its equity leaves after its own; the per-instrument value
+ * differences and the cash difference add up to the equity difference. The
+ * provisional read is kept with the row. Returns false if nothing was
+ * provisional.
+ */
+export async function finalizeValuation(tx: Transaction, input: FinalizeInput): Promise<boolean> {
+  const { userId, account, sessionDate, now } = input;
+  const [row] = await tx
+    .select()
+    .from(accountValuations)
+    .where(
+      and(
+        eq(accountValuations.accountId, account.id),
+        eq(accountValuations.sessionDate, sessionDate),
+        eq(accountValuations.closeStatus, 'provisional'),
+      ),
+    );
+  if (!row) return false;
+  const provisional = {
+    asOf: row.asOf.toISOString(),
+    appEquity: row.appEquity,
+    brokerEquity: row.brokerEquity,
+    difference: row.difference,
+  };
+  const keep = async (source: 'provisional_kept' | 'at_close') => {
+    const done = await tx
+      .update(accountValuations)
+      .set({ final: true, closeStatus: 'final', closeSource: source, provisional })
+      .where(
+        and(eq(accountValuations.id, row.id), eq(accountValuations.closeStatus, 'provisional')),
+      )
+      .returning({ id: accountValuations.id });
+    if (done.length === 0) return false;
+    const difference = row.difference === null ? null : new Decimal(row.difference);
+    const positionDifferences = (row.positionDifferences ?? []) as PositionDifference[];
+    const equityOff = difference !== null && difference.abs().gt(EQUITY_TOLERANCE);
+    await judgeClose(tx, {
+      userId,
+      account,
+      sessionDate,
+      flagged: equityOff || positionDifferences.length > 0,
+      explained: row.explainedByOptions === null ? null : new Decimal(row.explainedByOptions),
+      equityOff,
+      difference,
+      appEquity: row.appEquity === null ? null : new Decimal(row.appEquity),
+      brokerEquity: row.brokerEquity === null ? null : new Decimal(row.brokerEquity),
+      positionDifferences,
+    });
+    return true;
+  };
+  if (input.source !== 'official' || !input.ledger || !input.official) {
+    return keep(input.source === 'official' ? 'provisional_kept' : input.source);
+  }
+
+  const official = input.official;
+  const close = regularSession(sessionDate)?.close ?? now.toISOString();
+  const closeAt = new Date(close);
+  const ids = [
+    ...new Set([...input.ledger.open.map((l) => l.instrumentId), ...official.positions.keys()]),
+  ];
+  const known = ids.filter(isInstrumentId);
+  const info = new Map(
+    (known.length === 0
+      ? []
+      : await tx
+          .select({
+            id: instruments.id,
+            symbol: instruments.symbol,
+            multiplier: instruments.multiplier,
+          })
+          .from(instruments)
+          .where(inArray(instruments.id, known))
+    ).map((i) => [i.id, i]),
+  );
+  const marks = new Map<string, Mark>();
+  for (const id of ids) {
+    const price = official.positions.get(id)?.closePrice;
+    if (price) marks.set(id, { price, at: closeAt, stale: false });
+    else {
+      const fallback = input.fallbackMarks?.get(id);
+      if (fallback) marks.set(id, fallback);
+    }
+  }
+  const books = valueBooks(input.ledger, marks);
+  const totals = totalBooks(books);
+  const base = account.startingEquity ?? row.startingEquity;
+  if (base === null) return keep('provisional_kept');
+  const startingNow = new Decimal(base).plus(await adjustmentsThrough(tx, account.id, sessionDate));
+  const appEquity = startingNow.plus(totals.pnl);
+  const brokerEquity = official.equity;
+  const difference = brokerEquity.minus(appEquity);
+
+  const appSide = new Map<string, { quantity: Decimal; value: Decimal }>();
+  for (const b of books) {
+    if (b.quantity.isZero()) continue;
+    const a = appSide.get(b.instrumentId) ?? { quantity: new Decimal(0), value: new Decimal(0) };
+    a.quantity = a.quantity.plus(b.quantity);
+    a.value = a.value.plus(b.mark ? b.marketValue : b.costBasis);
+    appSide.set(b.instrumentId, a);
+  }
+  const lines: CloseLine[] = [];
+  const positionDifferences: PositionDifference[] = [];
+  let brokerHoldings = new Decimal(0);
+  let appHoldings = new Decimal(0);
+  let brokerLong = new Decimal(0);
+  let brokerShort = new Decimal(0);
+  for (const id of ids) {
+    const app = appSide.get(id) ?? { quantity: new Decimal(0), value: new Decimal(0) };
+    const broker = official.positions.get(id);
+    const brokerQuantity = broker?.quantity ?? new Decimal(0);
+    if (app.quantity.isZero() && brokerQuantity.isZero()) continue;
+    const multiplier = new Decimal(info.get(id)?.multiplier ?? 1);
+    const price = marks.get(id)?.price ?? null;
+    const brokerPrice = broker?.closePrice ?? price;
+    const brokerValue = brokerPrice
+      ? brokerQuantity.times(brokerPrice).times(multiplier)
+      : new Decimal(0);
+    const symbol = info.get(id)?.symbol ?? brokerSymbol(id);
+    brokerHoldings = brokerHoldings.plus(brokerValue);
+    appHoldings = appHoldings.plus(app.value);
+    if (brokerValue.isPositive()) brokerLong = brokerLong.plus(brokerValue);
+    else brokerShort = brokerShort.plus(brokerValue);
+    lines.push({
+      instrumentId: id,
+      symbol,
+      appQuantity: str(app.quantity),
+      appPrice: price && !app.quantity.isZero() ? str(price) : null,
+      appValue: money(app.value),
+      brokerQuantity: str(brokerQuantity),
+      brokerPrice: brokerPrice && !brokerQuantity.isZero() ? str(brokerPrice) : null,
+      brokerValue: money(brokerValue),
+      valueDifference: money(brokerValue.minus(app.value)),
+    });
+    if (!app.quantity.equals(brokerQuantity)) {
+      positionDifferences.push({
+        instrumentId: id,
+        symbol,
+        app: str(app.quantity),
+        broker: str(brokerQuantity),
+      });
+    }
+  }
+  lines.sort((a, b) => a.symbol.localeCompare(b.symbol));
+  const equityOff = difference.abs().gt(EQUITY_TOLERANCE);
+  const flagged = equityOff || positionDifferences.length > 0;
+  const done = await tx
+    .update(accountValuations)
+    .set({
+      asOf: now,
+      final: true,
+      closeStatus: 'final',
+      closeSource: 'official',
+      provisional,
+      startingEquity: str(startingNow),
+      appEquity: str(appEquity),
+      brokerEquity: str(brokerEquity),
+      brokerCash: str(brokerEquity.minus(brokerHoldings)),
+      brokerLongMarketValue: str(brokerLong),
+      brokerShortMarketValue: str(brokerShort),
+      appCash: str(appEquity.minus(appHoldings)),
+      closeLines: lines,
+      realized: str(totals.realized),
+      unrealized: str(totals.unrealized),
+      fees: str(totals.fees),
+      marketValue: str(totals.marketValue),
+      staleMarks: totals.staleMarks,
+      difference: str(difference),
+      explainedByOptions: null,
+      positionDifferences,
+      flagged,
+    })
+    .where(and(eq(accountValuations.id, row.id), eq(accountValuations.closeStatus, 'provisional')))
+    .returning({ id: accountValuations.id });
+  if (done.length === 0) return false;
+  await writeBooks(tx, userId, sessionDate, now, books);
+  await judgeClose(tx, {
+    userId,
+    account,
+    sessionDate,
+    flagged,
+    explained: null,
+    equityOff,
+    difference,
+    appEquity,
+    brokerEquity,
+    positionDifferences,
+  });
+  return true;
 }
 
 /**
@@ -435,4 +776,37 @@ export async function listAccountValuations(
     staleMarks: r.staleMarks,
     flagged: r.flagged,
   }));
+}
+
+/**
+ * What the broker held at a session's close, as it reported at that close's
+ * provisional read (the position snapshot taken with it), for an official
+ * close made final after the next session has opened (ADR 0149).
+ */
+export async function brokerQuantitiesAtClose(
+  tx: Transaction,
+  accountId: string,
+  sessionDate: string,
+): Promise<Map<string, Decimal>> {
+  const [row] = await tx
+    .select({ asOf: accountValuations.asOf })
+    .from(accountValuations)
+    .where(
+      and(
+        eq(accountValuations.accountId, accountId),
+        eq(accountValuations.sessionDate, sessionDate),
+      ),
+    );
+  if (!row) return new Map();
+  const rows = await tx
+    .select({ instrumentId: positionSnapshots.instrumentId, quantity: positionSnapshots.quantity })
+    .from(positionSnapshots)
+    .where(
+      and(
+        eq(positionSnapshots.accountId, accountId),
+        eq(positionSnapshots.source, 'broker'),
+        eq(positionSnapshots.asOf, row.asOf),
+      ),
+    );
+  return new Map(rows.map((r) => [r.instrumentId, new Decimal(r.quantity)]));
 }

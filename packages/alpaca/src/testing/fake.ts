@@ -13,6 +13,7 @@ import Decimal from 'decimal.js';
 import { isRegularSessionOpen } from '../market-data';
 import type {
   AlpacaAccount,
+  AlpacaNonTradeActivity,
   AlpacaAsset,
   AlpacaBar,
   AlpacaFillActivity,
@@ -160,6 +161,8 @@ export class FakeAlpaca {
   /** Cash moved outside fills: assignment and exercise at the strike (Phase O2). */
   private cashAdjust = new Decimal(0);
   private accountFigures: Partial<AlpacaAccount> | undefined;
+  private closePrices = new Map<string, string>();
+  private feeActivities: AlpacaNonTradeActivity[] = [];
   /** Non-trade options activities (OPASN, OPEXC, OPEXP), as Alpaca posts them the next day. */
   private readonly optionActivities: {
     id: string;
@@ -215,6 +218,19 @@ export class FakeAlpaca {
    */
   setAccountFigures(figures: Partial<AlpacaAccount> | undefined) {
     this.accountFigures = figures;
+  }
+
+  /**
+   * O-013 (ADR 0149): each symbol's official close as Alpaca reports it on its
+   * positions (`lastday_price`), until replaced.
+   */
+  setClosePrices(prices: Record<string, string>) {
+    this.closePrices = new Map(Object.entries(prices));
+  }
+
+  /** O-013 (N541): the FEE activities Alpaca reports, in full. */
+  setFeeActivities(fees: AlpacaNonTradeActivity[]) {
+    this.feeActivities = [...fees];
   }
 
   setOptionsLevel(level: number | undefined) {
@@ -464,6 +480,9 @@ export class FakeAlpaca {
       }
     }
     if (method === 'GET' && path === '/v2/positions') return json(200, await this.positions());
+    if (method === 'GET' && path === '/v2/account/activities/FEE') {
+      return json(200, this.feeActivities);
+    }
     if (method === 'GET' && path === '/v2/account/activities/FILL') {
       return json(200, this.fills(q));
     }
@@ -774,6 +793,9 @@ export class FakeAlpaca {
           side: qty.isNegative() ? 'short' : 'long',
           market_value: qty.times(cost).times(unitsOf(p.instrumentId)).toString(),
           cost_basis: qty.abs().times(cost).times(unitsOf(p.instrumentId)).toString(),
+          ...(this.closePrices.has(p.instrumentId)
+            ? { lastday_price: this.closePrices.get(p.instrumentId) }
+            : {}),
         };
       });
   }

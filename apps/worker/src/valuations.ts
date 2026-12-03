@@ -12,6 +12,14 @@ import {
   recordBrokerPositions,
   recordValuation,
   releaseValuation,
+  awaitingSellFees,
+  brokerQuantitiesAtClose,
+  feesReadFrom,
+  finalizeValuation,
+  provisionalCloses,
+  recordBrokerFees,
+  type AccountToValue,
+  type Transaction,
   withTenant,
   type Database,
   type ValuationInput,
@@ -19,9 +27,13 @@ import {
 } from '@tm/db';
 import {
   markFromQuote,
+  nextTradingDay,
+  regularSession,
   totalBooks,
   valuationSession,
+  type BrokerAccountBalance,
   type BrokerAdapter,
+  type BrokerPosition,
   type Mark,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
@@ -88,7 +100,10 @@ export async function valueAccount(
   await withTenant(options.db, { userId }, async (tx) => {
     const account = await loadAccountToValue(tx, accountId, session.date);
     if (!account) return;
-    if (account.finalRecorded) {
+    // Closes read provisionally at 4:00 pm wait for the broker's official close (ADR 0149).
+    const pending = await provisionalCloses(tx, accountId);
+    const current = account.closeStatus === null;
+    if (!current && pending.length === 0) {
       await releaseValuation(tx, accountId);
       return;
     }
@@ -115,6 +130,8 @@ export async function valueAccount(
 
     // What the broker reports. The simulator holds no cash, so only its positions count.
     let broker: ValuationInput['broker'];
+    let adapter: BrokerAdapter | undefined;
+    let brokerPositions: BrokerPosition[] = [];
     let final = session.final;
     try {
       const routing = await loadAccountRouting(tx, [accountId]);
@@ -123,7 +140,7 @@ export async function valueAccount(
         store: new DbPaperBrokerStore(tx, userId),
         now: () => now,
       });
-      const adapter: BrokerAdapter = await accountResolver({
+      adapter = await accountResolver({
         tx,
         userId,
         accounts: routing,
@@ -132,14 +149,16 @@ export async function valueAccount(
         privateKey: options.privateKey,
         now: () => now,
       })(accountId);
+      const asked = adapter;
       const [balance, positions] = await withTimeout(
         Promise.all([
-          adapter.account ? adapter.account(accountId) : Promise.resolve(undefined),
-          adapter.positions(accountId),
+          asked.account ? asked.account(accountId) : Promise.resolve(undefined),
+          asked.positions(accountId),
         ]),
         VALUATIONS.timeoutMs,
         'The broker',
       );
+      brokerPositions = positions;
       // Day trades, equity and margin, for pattern-day-trader awareness (ADR 0109).
       await recordBrokerFigures(tx, accountId, balance, now);
       // What the account holds as the broker sees it, for the Accounts card (N514).
@@ -163,10 +182,41 @@ export async function valueAccount(
       );
     }
 
+    // ADR 0149: make provisional closes final from the broker's official close.
+    for (const p of pending) {
+      try {
+        await finalizeClose(options, tx, {
+          userId,
+          account,
+          sessionDate: p.sessionDate,
+          now,
+          adapter,
+          balance: broker?.balance,
+          positions: broker ? brokerPositions : undefined,
+          marks,
+        });
+      } catch (error) {
+        options.logger.warn(
+          {
+            accountId,
+            sessionDate: p.sessionDate,
+            err: { name: (error as Error).name, message: (error as Error).message },
+          },
+          'close could not be made final',
+        );
+      }
+    }
+    if (!current) {
+      await releaseValuation(tx, accountId);
+      return;
+    }
+
     const valued = await recordValuation(tx, {
       userId,
       account,
       session: { date: session.date, final },
+      // A broker that keeps an official close is read provisionally at the close (ADR 0149).
+      closeMode: adapter?.account && broker?.balance ? 'provisional' : 'final',
       now,
       ledger,
       marks,
@@ -186,6 +236,121 @@ export async function valueAccount(
       if (loss)
         options.logger.info({ accountId, loss: loss.toFixed(2) }, 'account halted: daily loss');
     }
+  });
+}
+
+/** Wait this long before the next open for a day's REG fee before finalizing without it. */
+const FEE_WAIT_UNTIL_OPEN_MS = 10 * 60_000;
+
+/**
+ * One provisional close (O-013, N538, ADR 0149). The broker's official close
+ * of session D is ready once it says its books are closed for D (Alpaca's
+ * `balance_asof`): its last equity is then D's closing equity and each
+ * position's last-day price D's official close. The day's fees are read
+ * first, so the app's figure carries them as the broker's does. A broker
+ * without an official close is final as read at the close; a missed official
+ * close (the broker has moved on past D) keeps the provisional read.
+ */
+async function finalizeClose(
+  options: ValuationOptions,
+  tx: Transaction,
+  c: {
+    userId: string;
+    account: AccountToValue;
+    sessionDate: string;
+    now: Date;
+    adapter: BrokerAdapter | undefined;
+    balance: BrokerAccountBalance | undefined;
+    positions: BrokerPosition[] | undefined;
+    marks: ReadonlyMap<string, Mark>;
+  },
+): Promise<void> {
+  const { userId, account, sessionDate, now, adapter, balance } = c;
+  const base = { userId, account, sessionDate, now };
+  if (!adapter) return;
+  if (!adapter.account) {
+    await finalizeValuation(tx, { ...base, source: 'at_close' });
+    return;
+  }
+  if (!balance || !c.positions) return;
+  const nextOpen = regularSession(nextTradingDay(sessionDate))?.open;
+  const pastNextOpen = nextOpen !== undefined && now.getTime() >= Date.parse(nextOpen);
+  const asOf = balance.balanceAsOf?.slice(0, 10);
+  if (!asOf || !balance.lastEquity) {
+    // Without the broker's date the official close cannot be placed; once the
+    // next session has closed too, the provisional read stands.
+    const later = regularSession(nextTradingDay(sessionDate))?.close;
+    if (later && now.getTime() >= Date.parse(later)) {
+      await finalizeValuation(tx, { ...base, source: 'provisional_kept' });
+    }
+    return;
+  }
+  if (asOf < sessionDate) return;
+  if (asOf > sessionDate) {
+    await finalizeValuation(tx, { ...base, source: 'provisional_kept' });
+    return;
+  }
+
+  // The day's fees, posted the morning after, belong in the day's figure (N541).
+  if (adapter.feeActivities) {
+    const from = await feesReadFrom(tx, account.id);
+    if (from) {
+      const fees = await withTimeout(
+        adapter.feeActivities(account.id, from),
+        VALUATIONS.timeoutMs,
+        'The broker',
+      );
+      const { recorded, charged } = await recordBrokerFees(tx, {
+        userId,
+        accountId: account.id,
+        fees,
+        now,
+      });
+      if (recorded > 0) {
+        options.logger.info(
+          { accountId: account.id, recorded, charged: charged.toFixed(2) },
+          'broker fees recorded',
+        );
+      }
+    }
+    const waiting =
+      nextOpen !== undefined &&
+      now.getTime() < Date.parse(nextOpen) - FEE_WAIT_UNTIL_OPEN_MS &&
+      (await awaitingSellFees(tx, account.id, sessionDate));
+    if (waiting) return;
+  }
+
+  const close = regularSession(sessionDate)?.close;
+  if (!close) return;
+  const { ledger } = await loadLedger(tx, {
+    accountIds: [account.id],
+    filledBefore: new Date(close),
+  });
+  // What the broker held at the close: its positions now until the next open,
+  // afterwards what it reported at the provisional read.
+  const held = pastNextOpen
+    ? await brokerQuantitiesAtClose(tx, account.id, sessionDate)
+    : new Map(c.positions.map((p) => [p.instrumentId, new Decimal(p.quantity)]));
+  const prices = new Map(
+    c.positions.flatMap((p) => (p.closePrice ? [[p.instrumentId, new Decimal(p.closePrice)]] : [])),
+  );
+  const positions = new Map<string, { quantity: Decimal; closePrice: Decimal | null }>();
+  for (const [id, quantity] of held)
+    positions.set(id, { quantity, closePrice: prices.get(id) ?? null });
+  for (const l of ledger.open) {
+    if (!positions.has(l.instrumentId)) {
+      positions.set(l.instrumentId, {
+        quantity: new Decimal(0),
+        closePrice: prices.get(l.instrumentId) ?? null,
+      });
+    }
+  }
+  await finalizeValuation(tx, {
+    ...base,
+    source: 'official',
+    ledger,
+    official: { equity: new Decimal(balance.lastEquity), positions },
+    fallbackMarks: c.marks,
   });
 }
 

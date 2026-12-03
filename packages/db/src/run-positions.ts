@@ -7,6 +7,7 @@ import {
 } from '@tm/domain';
 import { desc, eq, inArray } from 'drizzle-orm';
 import Decimal from 'decimal.js';
+import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
 import { loadLedger } from './performance';
 import { bookValuations, fills, instruments, orderIntents, strategyRuntimes } from './schema';
@@ -157,7 +158,7 @@ export async function runHoldings(
       direction: orderIntents.direction,
       quantity: fills.quantity,
       price: fills.price,
-      fee: fills.fee,
+      fee: fillFeeWithBrokerFees,
       multiplier: instruments.multiplier,
     })
     .from(fills)

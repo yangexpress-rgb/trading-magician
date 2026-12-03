@@ -2,6 +2,7 @@
 
 import {
   ApiError,
+  type BrokerDifferenceDto,
   type PerformanceQuery,
   type PerformanceSummaryDto,
   type PerformanceTimeseriesDto,
@@ -280,7 +281,10 @@ function DataQuality({
             of history, so drawdown and the Sharpe ratio say little yet.
           </li>
         )}
-        <li>Amounts are in US dollars. Paper fills carry no fees.</li>
+        <li>
+          Amounts are in US dollars. The broker&apos;s regulatory fees (SEC and CAT) are charged to
+          the runs whose trades caused them.
+        </li>
         <li>
           <Link href="/performance/methodology" className="underline">
             How these figures are calculated
@@ -309,7 +313,10 @@ function DataQuality({
             <tbody>
               {q.differences.map((d) => (
                 <tr key={`${d.accountId}-${d.sessionDate}`}>
-                  <Td className="whitespace-nowrap text-content">{formatDay(d.sessionDate)}</Td>
+                  <Td className="whitespace-nowrap text-content">
+                    {formatDay(d.sessionDate)}
+                    <div className="text-xs">{closeLabel(d.closeStatus, d.closeSource)}</div>
+                  </Td>
                   <Td>{d.accountName}</Td>
                   <Td numeric>{d.appEquity ? formatMoney(d.appEquity) : '—'}</Td>
                   <Td numeric>
@@ -330,6 +337,7 @@ function DataQuality({
                         ))}
                       </ul>
                     )}
+                    <DifferenceSplitView d={d} />
                   </Td>
                 </tr>
               ))}
@@ -338,6 +346,57 @@ function DataQuality({
         </>
       )}
     </Section>
+  );
+}
+
+/** How final a close's figures are (ADR 0149). */
+function closeLabel(
+  status: BrokerDifferenceDto['closeStatus'],
+  source: BrokerDifferenceDto['closeSource'],
+): string {
+  if (status === 'provisional') return 'Provisional (4:00 pm read)';
+  if (source === 'official') return 'Final (broker close)';
+  if (source === 'provisional_kept') return 'Final (4:00 pm read kept)';
+  return 'Final';
+}
+
+/**
+ * Where a close's difference comes from (N539, N540): cash, then each
+ * holding at the app's price against the broker's close price. The lines and
+ * the cash add up to the equity difference.
+ */
+function DifferenceSplitView({ d }: { d: BrokerDifferenceDto }) {
+  if (!d.cash.app && d.lines.length === 0) return null;
+  return (
+    <details className="mt-1 text-xs">
+      <summary className="cursor-pointer underline">Where the difference comes from</summary>
+      <ul className="mt-1 space-y-0.5">
+        <li>
+          Cash: app {d.cash.app ? formatMoney(d.cash.app) : '—'}, broker{' '}
+          {d.cash.broker ? formatMoney(d.cash.broker) : '—'}
+          {d.cash.difference && <> ({formatSignedMoney(d.cash.difference)})</>}
+        </li>
+        {d.lines
+          .filter((l) => Number(l.valueDifference) !== 0)
+          .map((l) => (
+            <li key={l.instrumentId}>
+              {l.symbol}: app {l.appQuantity} at {l.appPrice ? formatMoney(l.appPrice) : '—'},
+              broker {l.brokerQuantity} at {l.brokerPrice ? formatMoney(l.brokerPrice) : '—'} (
+              {formatSignedMoney(l.valueDifference)})
+            </li>
+          ))}
+        {d.holdingsDifference && (
+          <li>Holdings in all: {formatSignedMoney(d.holdingsDifference)}</li>
+        )}
+        {d.provisional && (
+          <li>
+            At the 4:00 pm read: app{' '}
+            {d.provisional.appEquity ? formatMoney(d.provisional.appEquity) : '—'}, broker{' '}
+            {d.provisional.brokerEquity ? formatMoney(d.provisional.brokerEquity) : '—'}
+          </li>
+        )}
+      </ul>
+    </details>
   );
 }
 

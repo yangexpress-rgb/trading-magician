@@ -14,9 +14,11 @@ import {
   type QueuedOpening,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { listAccountAdjustments, type AccountAdjustment } from './account-adjustments';
 import { accountHoldings, type AccountHoldings } from './account-holdings';
 import { activeHalt, stagedOrders, type StagedOrder } from './account-risk';
+import { listBrokerFees } from './broker-fees';
 import type { Database, Transaction } from './client';
 import { openIncident, resolveAccountIncidents, type IncidentKind } from './incidents';
 import { runHoldings, type RunHolding, type RunHoldings } from './run-positions';
@@ -303,7 +305,17 @@ export interface AccountMonitorCard {
     explainedByOptions: string | null;
     flagged: boolean;
     asOf: string;
+    /** Provisional from the 4:00 pm read until the broker's official close (ADR 0149). */
+    closeStatus: 'provisional' | 'final';
+    closeSource: string | null;
+    /** The app's account-level cash and the broker's at that close (N540). */
+    appCash: string | null;
+    brokerCash: string | null;
   } | null;
+  /** The broker's fees recorded on the account (N541). */
+  fees: Awaited<ReturnType<typeof listBrokerFees>>;
+  /** Recorded corrections to the starting figure (N542). */
+  adjustments: AccountAdjustment[];
   alerts: AccountAlert[];
 }
 
@@ -547,9 +559,17 @@ export async function accountCard(
   const [rec] = await tx
     .select()
     .from(accountValuations)
-    .where(and(eq(accountValuations.accountId, accountId), eq(accountValuations.final, true)))
+    .where(
+      and(
+        eq(accountValuations.accountId, accountId),
+        // The latest close, provisional until the broker's official close (ADR 0149).
+        isNotNull(accountValuations.closeStatus),
+      ),
+    )
     .orderBy(desc(accountValuations.sessionDate))
     .limit(1);
+  const fees = await listBrokerFees(tx, accountId, 20);
+  const adjustments = await listAccountAdjustments(tx, accountId);
 
   const alerts = await tx
     .select({
@@ -622,8 +642,14 @@ export async function accountCard(
           explainedByOptions: rec.explainedByOptions,
           flagged: rec.flagged,
           asOf: rec.asOf.toISOString(),
+          closeStatus: rec.final ? 'final' : 'provisional',
+          closeSource: rec.closeSource,
+          appCash: rec.appCash === null ? null : money(new Decimal(rec.appCash)),
+          brokerCash: rec.brokerCash === null ? null : money(new Decimal(rec.brokerCash)),
         }
       : null,
+    fees,
+    adjustments,
     alerts: alerts.map((x) => ({
       id: x.id,
       kind: x.kind,

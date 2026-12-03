@@ -1,4 +1,5 @@
 import {
+  addDays,
   BrokerRejectedError,
   comboLegClientOrderId,
   gcd,
@@ -9,6 +10,7 @@ import {
   type OptionActivity,
   type OptionQuote,
   type BrokerAccountBalance,
+  type BrokerFeeActivity,
   type BrokerOpenOrder,
   type BrokerAdapter,
   type BrokerCapabilities,
@@ -22,6 +24,7 @@ import { AlpacaRequestError, type AlpacaClient } from './client';
 import type {
   AlpacaAccount,
   AlpacaFillActivity,
+  AlpacaNonTradeActivity,
   AlpacaOptionContract,
   AlpacaOptionQuote,
   AlpacaOrder,
@@ -569,6 +572,8 @@ export class AlpacaBroker implements BrokerAdapter {
       initialMargin: a.initial_margin,
       maintenanceMargin: a.maintenance_margin,
       lastEquity: a.last_equity,
+      // O-013 (ADR 0149): the session last_equity and the last-day prices belong to.
+      ...(a.balance_asof ? { balanceAsOf: a.balance_asof } : {}),
       // Read from the broker, never assumed (options brief v0.2 §5.4, ADR 0123).
       ...(typeof a.options_trading_level === 'number'
         ? { optionsLevel: a.options_trading_level }
@@ -591,6 +596,8 @@ export class AlpacaBroker implements BrokerAdapter {
         // N514: what the account holds, as the broker sees it, for the Accounts card.
         symbol: p.symbol,
         ...(p.current_price ? { price: p.current_price } : {}),
+        // O-013 (ADR 0149): the official close of the session in balance_asof.
+        ...(p.lastday_price ? { closePrice: p.lastday_price } : {}),
       });
     }
     return out;
@@ -737,6 +744,48 @@ export class AlpacaBroker implements BrokerAdapter {
     return out;
   }
 
+  /**
+   * O-013 (N541, ADR 0149): the regulatory fees Alpaca charged, for trade
+   * dates on or after `from`, oldest first. Alpaca posts one REG (SEC) and one
+   * CAT fee per trade date, the morning after.
+   */
+  async feeActivities(_accountId: string, from: string): Promise<BrokerFeeActivity[]> {
+    const out: BrokerFeeActivity[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const rows = await this.client.trading<AlpacaNonTradeActivity[]>(
+        'GET',
+        '/v2/account/activities/FEE',
+        {
+          query: {
+            after: `${addDays(from, -1)}T23:59:59Z`,
+            direction: 'asc',
+            page_size: 100,
+            ...(pageToken ? { page_token: pageToken } : {}),
+          },
+        },
+      );
+      const list = Array.isArray(rows) ? rows : [];
+      for (const r of list) {
+        const date = r.date?.slice(0, 10);
+        if (!date || date < from || !r.net_amount) continue;
+        const amount = new Decimal(r.net_amount).abs();
+        if (amount.isZero()) continue;
+        const description = r.description ?? '';
+        out.push({
+          id: r.id,
+          date,
+          kind: feeKind(description),
+          amount: amount.toString(),
+          description,
+        });
+      }
+      if (list.length < 100) break;
+      pageToken = list.at(-1)?.id;
+    }
+    return out;
+  }
+
   /** Phase O2: the broker's delta of each contract, from its options snapshot. */
   async optionDeltas(_accountId: string, symbols: readonly string[]) {
     const client = this.optionsOnly();
@@ -807,4 +856,13 @@ export class AlpacaBroker implements BrokerAdapter {
       throw e;
     }
   }
+}
+
+/** The kind of an Alpaca fee, from how its description starts ("REG fee for proceed of …"). */
+export function feeKind(description: string): BrokerFeeActivity['kind'] {
+  const head = description.trim().slice(0, 4).toUpperCase();
+  if (head.startsWith('REG')) return 'reg';
+  if (head.startsWith('CAT')) return 'cat';
+  if (head.startsWith('TAF')) return 'taf';
+  return 'other';
 }
