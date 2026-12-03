@@ -4,7 +4,7 @@
  * do not edit by hand.
  */
 
-export const SP600_AS_OF = '2026-11-11';
+export const SP600_AS_OF = '2026-12-03';
 
 export const SP600_SOURCE = 'Wikipedia, "List of S&P 600 companies"';
 

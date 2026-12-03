@@ -4,7 +4,7 @@
  * dataset at github.com/datasets/s-and-p-500-companies; do not edit by hand.
  */
 
-export const SP500_AS_OF = '2026-11-11';
+export const SP500_AS_OF = '2026-12-03';
 
 /** `[symbol, sector]`, symbols as Alpaca writes them (BRK.B). */
 export const SP500_MEMBERS: readonly (readonly [string, string])[] = [

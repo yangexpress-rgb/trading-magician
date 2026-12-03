@@ -4,7 +4,7 @@
  * do not edit by hand.
  */
 
-export const SP400_AS_OF = '2026-11-11';
+export const SP400_AS_OF = '2026-12-03';
 
 export const SP400_SOURCE = 'Wikipedia, "List of S&P 400 companies"';
 
@@ -58,7 +58,6 @@ export const SP400_MEMBERS: readonly (readonly [string, string])[] = [
   ['BILL', 'Information Technology'],
   ['BIO', 'Health Care'],
   ['BJ', 'Consumer Staples'],
-  ['BKH', 'Utilities'],
   ['BMRN', 'Health Care'],
   ['BRKR', 'Health Care'],
   ['BROS', 'Consumer Discretionary'],
@@ -87,6 +86,7 @@ export const SP400_MEMBERS: readonly (readonly [string, string])[] = [
   ['CHH', 'Consumer Discretionary'],
   ['CHRD', 'Energy'],
   ['CHWY', 'Consumer Discretionary'],
+  ['CHYM', 'Financials'],
   ['CLF', 'Materials'],
   ['CLH', 'Industrials'],
   ['CMC', 'Materials'],
@@ -195,6 +195,7 @@ export const SP400_MEMBERS: readonly (readonly [string, string])[] = [
   ['HUBS', 'Information Technology'],
   ['HWC', 'Financials'],
   ['HXL', 'Industrials'],
+  ['HZN', 'Utilities'],
   ['IBOC', 'Financials'],
   ['IDA', 'Utilities'],
   ['IDCC', 'Information Technology'],
@@ -205,6 +206,7 @@ export const SP400_MEMBERS: readonly (readonly [string, string])[] = [
   ['ITT', 'Industrials'],
   ['JAZZ', 'Health Care'],
   ['JEF', 'Financials'],
+  ['JHX', 'Materials'],
   ['JLL', 'Real Estate'],
   ['KBH', 'Consumer Discretionary'],
   ['KBR', 'Industrials'],
@@ -261,7 +263,6 @@ export const SP400_MEMBERS: readonly (readonly [string, string])[] = [
   ['NTNX', 'Information Technology'],
   ['NVST', 'Health Care'],
   ['NVT', 'Industrials'],
-  ['NWE', 'Utilities'],
   ['NXST', 'Communication Services'],
   ['NXT', 'Industrials'],
   ['NYT', 'Communication Services'],
@@ -312,7 +313,6 @@ export const SP400_MEMBERS: readonly (readonly [string, string])[] = [
   ['RMBS', 'Information Technology'],
   ['RNR', 'Financials'],
   ['ROIV', 'Health Care'],
-  ['ROKU', 'Communication Services'],
   ['RPM', 'Materials'],
   ['RRC', 'Energy'],
   ['RRX', 'Industrials'],

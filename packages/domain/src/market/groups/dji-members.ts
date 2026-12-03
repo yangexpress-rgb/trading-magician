@@ -4,7 +4,7 @@
  * do not edit by hand.
  */
 
-export const DJI_AS_OF = '2026-11-11';
+export const DJI_AS_OF = '2026-12-03';
 
 export const DJI_SOURCE = 'Wikipedia, "List of Dow Jones Industrial Average companies"';
 
