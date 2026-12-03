@@ -139,6 +139,11 @@ async function openSentiment(page: Page) {
 
 /** Moves the crosshair to day `i` of the chart (the chart's own geometry: 960 wide, 52/40 margins). */
 async function hoverDay(chart: Locator, i: number) {
+  // The mouse moves in viewport coordinates: keep the chart on screen below the strip.
+  await chart.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ block: 'center' });
+  });
   const n = Number(await chart.getAttribute('data-days'));
   const box = (await chart.boundingBox()) as {
     x: number;
@@ -305,7 +310,8 @@ test('shows the indices strip with a time or date on every figure (N524)', async
     await expect(row.getByTestId('strip-as-of')).toHaveText(
       /^(15-min delayed · \d{1,2}:\d{2}\s?[AP]M|Close · \w{3}, \w{3} \d{1,2}|Quotes unavailable — last close shown · .+)$/,
     );
-    await expect(row.locator('td').nth(5)).toContainText('–');
+    // The 52-week range as a bar with the last value marked (N549).
+    await expect(row.getByTestId('range-52')).toHaveAttribute('data-at', /^[01]\.\d{3}$/);
   }
   await expect(strip.locator('thead')).not.toContainText('Volume');
 });
