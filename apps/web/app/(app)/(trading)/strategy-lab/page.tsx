@@ -260,6 +260,7 @@ export default async function StrategyLabPage({
               pinned: true,
               value: q.instrumentId ?? '',
               options: instrumentOptions.map((i) => ({ value: i.id, label: i.symbol })),
+              searchable: true,
             },
             {
               kind: 'choice',
