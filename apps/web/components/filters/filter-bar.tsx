@@ -37,6 +37,11 @@ export interface ChoiceFilter extends FilterBase {
    * always shows its value, has no ×, and Clear leaves it alone.
    */
   setting?: boolean;
+  /**
+   * Always show the Find box, however short the list (N532): asset, instrument
+   * and symbol filters narrow as you type.
+   */
+  searchable?: boolean;
 }
 
 export interface RangeFilter extends FilterBase {
@@ -288,8 +293,11 @@ function FilterPill({
   onChoice,
   onRange,
   onRemove,
+  wide = false,
 }: {
   filter: FilterDef;
+  /** Full width with 44 px touch targets, for the phone filter sheet. */
+  wide?: boolean;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -307,10 +315,11 @@ function FilterPill({
   const on = value !== null && !setting;
 
   return (
-    <div ref={root} className="relative">
+    <div ref={root} className={cx('relative', wide && 'w-full')}>
       <div
         className={cx(
           pillBase,
+          wide && 'h-12 w-full',
           on
             ? 'border-accent bg-info-soft text-ink'
             : 'border-line bg-surface text-ink hover:bg-surface-2',
@@ -333,6 +342,7 @@ function FilterPill({
           className={cx(
             'inline-flex h-full items-center gap-1 rounded-full pl-3 disabled:cursor-not-allowed',
             on ? 'pr-1' : 'pr-2.5',
+            wide && 'flex-1 justify-between',
           )}
         >
           <span className={cx(value !== null && 'text-ink-muted')}>
@@ -350,7 +360,10 @@ function FilterPill({
             aria-label={`Remove the ${f.label} filter`}
             title="Remove"
             onClick={onRemove}
-            className="mr-1 inline-flex size-6 items-center justify-center rounded-full text-ink-muted hover:bg-surface-2 hover:text-ink"
+            className={cx(
+              'mr-1 inline-flex items-center justify-center rounded-full text-ink-muted hover:bg-surface-2 hover:text-ink',
+              wide ? 'h-full w-11' : 'size-6',
+            )}
           >
             <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
               <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.5" />
@@ -380,6 +393,42 @@ function FilterPill({
   );
 }
 
+/**
+ * One choice filter as a stand-alone pill, outside a FilterBar (N532), such as
+ * the Execution › Orders Instrument filter. Same popover, same Find box.
+ */
+export function ChoicePill({
+  filter,
+  onChoice,
+  wide = false,
+}: {
+  filter: ChoiceFilter;
+  /** Full width with 44 px touch targets, for the phone filter sheet. */
+  wide?: boolean;
+  /** The picked value; the filter's "any" value when its × is pressed. */
+  onChoice: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <FilterPill
+      filter={filter}
+      wide={wide}
+      open={open}
+      onOpen={() => setOpen(true)}
+      onClose={() => setOpen(false)}
+      onChoice={(v) => {
+        onChoice(v);
+        setOpen(false);
+      }}
+      onRange={() => {}}
+      onRemove={() => {
+        onChoice(filter.anyValue ?? '');
+        setOpen(false);
+      }}
+    />
+  );
+}
+
 export function ChoiceList({
   filter: f,
   onPick,
@@ -388,7 +437,7 @@ export function ChoiceList({
   onPick: (v: string) => void;
 }) {
   const [find, setFind] = useState('');
-  const long = f.options.length > 10;
+  const long = f.searchable === true || f.options.length > 10;
   const shown = useMemo(() => {
     const t = find.trim().toLowerCase();
     return t ? f.options.filter((o) => o.label.toLowerCase().includes(t)) : f.options;
@@ -401,10 +450,19 @@ export function ChoiceList({
         <input
           type="search"
           autoFocus
-          aria-label={`Find a ${f.label.toLowerCase()}`}
+          aria-label={`Find ${f.label.toLowerCase()}`}
           placeholder="Find…"
           value={find}
           onChange={(e) => setFind(e.target.value)}
+          // Enter picks the exact match, else the first one, so "aap" + Enter filters to AAPL.
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            const t = find.trim().toLowerCase();
+            const pick = shown.find((o) => o.label.toLowerCase() === t) ?? shown[0];
+            if (!pick) return;
+            e.preventDefault();
+            onPick(pick.value);
+          }}
           className="mb-1 block w-full rounded border border-line bg-surface px-2 py-1 text-sm text-content placeholder:text-ink-muted"
         />
       )}
