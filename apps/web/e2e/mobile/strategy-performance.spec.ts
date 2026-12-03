@@ -82,8 +82,18 @@ test('Performance tables stack on a phone; nothing scrolls sideways', async ({ p
     .toBe(1);
 
   await page.goto('/performance');
+  // A phone opens Contribution by strategy as cards (N547), the figures label over value.
+  const cards = page.getByRole('list', { name: 'Contribution by strategy' });
+  await expect(cards).toContainText(NAME, { timeout: 30_000 });
+  await expect(
+    cards.getByRole('listitem').first().getByText('Return on peak capital'),
+  ).toBeVisible();
+  await expectNoSidewaysScroll(page, { label: 'Performance cards at 390' });
+  // Table brings the stacked table back, and stays chosen.
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
   const contribution = page.getByRole('table', { name: 'Contribution by strategy' });
-  await expect(contribution).toContainText(NAME, { timeout: 30_000 });
+  await expect(contribution).toContainText(NAME);
+  await expect(cards).toHaveCount(0);
   await expect(contribution).toHaveAttribute('data-phone-table', '');
   // Each cell is led by its column's name.
   await expect(contribution.locator('tbody td[data-label="Strategy"]').first()).toBeVisible();
