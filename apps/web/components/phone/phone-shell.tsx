@@ -88,13 +88,13 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
   useEffect(() => setMore(false), [pathname]);
   return (
     <>
-      {/* About 12 pt from the screen's edge (Yong, 2026-12-02): on an iPhone with a home
+      {/* About 13 pt from the screen's edge (Yong, 2026-12-02): on an iPhone with a home
           indicator (a 34 pt inset) the bar dips into that strip, as native floating tab bars do. */}
       <nav
         aria-label="Phone"
         data-phone=""
         data-phone-bar=""
-        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)-1.375rem))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
+        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[max(0.8125rem,calc(env(safe-area-inset-bottom)-1.3125rem))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
       >
         <ul className="grid grid-cols-5 gap-1">
           {TABS.map((t) => {
