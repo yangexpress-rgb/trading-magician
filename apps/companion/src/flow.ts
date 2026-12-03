@@ -66,12 +66,16 @@ export async function runFlowFill(
     state.pending = { dates: r.pending, instruments: state.pending?.instruments ?? -1 };
   }
   if (!state.volumeDone) {
-    // The members answer carries the instruments the bar requests need.
-    await cloud.patternMembers();
+    // The members answer carries the instruments the bar requests need; asked only when needed.
+    let asked = false;
     const r = await fillAbnormalVolume({
       db,
       history: cloud.history(),
-      refs: (ids) => cloud.instrumentRefs(ids),
+      refs: async (ids) => {
+        if (!asked) await cloud.patternMembers();
+        asked = true;
+        return cloud.instrumentRefs(ids);
+      },
       after: state.volumeThrough,
       batchSize: options.batchSize ?? 10,
       maxBatches: options.maxBatches ?? 4,
