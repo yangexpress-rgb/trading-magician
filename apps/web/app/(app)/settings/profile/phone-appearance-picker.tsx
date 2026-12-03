@@ -1,14 +1,19 @@
 'use client';
 
-import { Alert, Button } from '@tm/ui';
+import { Alert, Button, SelectField } from '@tm/ui';
 import { useState, useTransition } from 'react';
 import { appDocuments } from '@/lib/app-documents';
 import {
+  BAR_DISTANCES,
+  NORMAL_BAR_DISTANCE,
   PHONE_ROLES,
   PHONE_STYLE_ID,
   phoneAppearanceCss,
+  type BarDistance,
+  type BottomBar,
   type PhoneAppearance,
 } from '@/lib/phone-appearance';
+import { COLOR_IDS, COLORS, SIZES, type ColorId, type Size } from '@/lib/text-style';
 import type { Theme } from '@/lib/theme';
 import { updatePhoneAppearance } from './actions';
 import { TextRoleList } from './text-style-picker';
@@ -70,7 +75,8 @@ export function PhoneAppearancePicker({
     });
   }
 
-  const changed = Boolean(phone.theme) || Object.keys(phone.textStyle).length > 0;
+  const changed =
+    Boolean(phone.theme) || Boolean(phone.bottomBar) || Object.keys(phone.textStyle).length > 0;
 
   return (
     <div className="space-y-6" aria-busy={pending}>
@@ -92,11 +98,21 @@ export function PhoneAppearancePicker({
           value={phone.theme ?? 'same'}
           same={computerTheme}
           onChoose={(next) => {
-            const rest: PhoneAppearance = { textStyle: phone.textStyle };
+            const rest: PhoneAppearance = { ...phone };
+            delete rest.theme;
             save(next === 'same' ? rest : { ...rest, theme: next });
           }}
         />
       </fieldset>
+      <BottomBarSettings
+        bar={phone.bottomBar ?? {}}
+        onChange={(bar) => {
+          const next: PhoneAppearance = { ...phone };
+          if (Object.keys(bar).length) next.bottomBar = bar;
+          else delete next.bottomBar;
+          save(next);
+        }}
+      />
       <section aria-labelledby="phone-text-heading">
         <h3 id="phone-text-heading" className="text-sm font-semibold text-ink">
           Fonts, text sizes and colours on phones
@@ -114,5 +130,82 @@ export function PhoneAppearancePicker({
       </section>
       {failed && <Alert tone="danger">The phone settings could not be saved. Try again.</Alert>}
     </div>
+  );
+}
+
+/**
+ * The bottom bar's text size, colour and distance from the screen's bottom
+ * edge (N547). Normal values are not stored.
+ */
+function BottomBarSettings({
+  bar,
+  onChange,
+}: {
+  bar: BottomBar;
+  onChange: (bar: BottomBar) => void;
+}) {
+  function set(change: Partial<Record<keyof BottomBar, number | string>>) {
+    const next: BottomBar = { ...bar };
+    if ('size' in change) {
+      if (change.size === 100) delete next.size;
+      else next.size = change.size as Size;
+    }
+    if ('color' in change) {
+      if (change.color === 'normal') delete next.color;
+      else next.color = change.color as ColorId;
+    }
+    if ('distance' in change) {
+      if (change.distance === NORMAL_BAR_DISTANCE) delete next.distance;
+      else next.distance = change.distance as BarDistance;
+    }
+    onChange(next);
+  }
+  return (
+    <fieldset className="min-w-0">
+      <legend className="text-sm font-semibold text-ink">Bottom bar</legend>
+      <p className="mb-3 text-sm text-ink-muted">
+        The Home, Runs, Orders, Performance and More bar. Normally its labels are 11 px with 20 px
+        icons in the Interface colours, and it floats 15 px above the bottom edge of the screen.
+      </p>
+      <div className="grid max-w-2xl gap-3 [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
+        <SelectField
+          label="Text and icon size"
+          name="bar-size"
+          value={bar.size ?? 100}
+          onChange={(e) => set({ size: Number(e.target.value) })}
+        >
+          {SIZES.map((s) => (
+            <option key={s} value={s}>
+              {s}%{s === 100 ? ' (normal)' : ''}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Colour"
+          name="bar-color"
+          value={bar.color ?? 'normal'}
+          onChange={(e) => set({ color: e.target.value })}
+        >
+          {COLOR_IDS.map((id) => (
+            <option key={id} value={id}>
+              {COLORS[id].name}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Distance from bottom edge"
+          name="bar-distance"
+          value={bar.distance ?? NORMAL_BAR_DISTANCE}
+          onChange={(e) => set({ distance: Number(e.target.value) })}
+        >
+          {BAR_DISTANCES.map((d) => (
+            <option key={d} value={d}>
+              {d === 0 ? 'Touching the edge' : `${d} px`}
+              {d === NORMAL_BAR_DISTANCE ? ' (normal)' : ''}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+    </fieldset>
   );
 }

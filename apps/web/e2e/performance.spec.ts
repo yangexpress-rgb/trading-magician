@@ -176,7 +176,7 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await page.goBack();
   await expect(page).not.toHaveURL(/strategy=/);
   await expect(tiles.getByText("From the app's ledger")).toBeVisible();
-  // Cards show each strategy's row as a card (N547); Show its performance opens it.
+  // Cards show each strategy's row as a card (N548); Show its performance opens it.
   await page.getByRole('button', { name: 'Cards', exact: true }).click();
   const card = page
     .getByRole('list', { name: 'Contribution by strategy' })

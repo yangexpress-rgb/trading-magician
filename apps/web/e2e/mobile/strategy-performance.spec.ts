@@ -82,7 +82,7 @@ test('Performance tables stack on a phone; nothing scrolls sideways', async ({ p
     .toBe(1);
 
   await page.goto('/performance');
-  // A phone opens Contribution by strategy as cards (N547), the figures label over value.
+  // A phone opens Contribution by strategy as cards (N548), the figures label over value.
   const cards = page.getByRole('list', { name: 'Contribution by strategy' });
   await expect(cards).toContainText(NAME, { timeout: 30_000 });
   await expect(

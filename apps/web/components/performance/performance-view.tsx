@@ -123,7 +123,7 @@ function Section({
   children,
 }: {
   title: string;
-  /** Beside the title, at the right (N547: Table / Cards). */
+  /** Beside the title, at the right (N548: Table / Cards). */
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -149,7 +149,7 @@ function Section({
 }
 
 /**
- * Contribution by strategy as a table or as cards (N547), remembered in this
+ * Contribution by strategy as a table or as cards (N548), remembered in this
  * browser, apart for a phone and a computer; a phone opens on cards.
  */
 function useContributionView(phone: boolean) {

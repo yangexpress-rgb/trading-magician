@@ -22,7 +22,7 @@ const row = (id: string, changePct: string | null, hasRun = true): Row => ({
     : null,
 });
 
-describe('Contribution by strategy view (N547)', () => {
+describe('Contribution by strategy view (N548)', () => {
   it('opens as cards on a phone and as the table elsewhere until one is chosen', () => {
     expect(parseContributionView(null, true)).toBe('cards');
     expect(parseContributionView(null, false)).toBe('table');

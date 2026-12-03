@@ -14,7 +14,7 @@ type Row = PerformanceSummaryDto['byStrategy'][number];
 const dash = <span className="text-ink-muted">—</span>;
 
 /**
- * "Contribution by strategy" as cards (N547): one card per row of the table,
+ * "Contribution by strategy" as cards (N548): one card per row of the table,
  * laid out like the running-strategy cards on Execution › Strategies (N543,
  * N544): name, type and account on top, then every figure of the row with its
  * label right above it, three to a row. Sorted by Change, highest first.

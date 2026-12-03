@@ -1,6 +1,6 @@
 import type { PerformanceSummaryDto } from '@tm/contracts';
 
-/** Performance › Results "Contribution by strategy" as a table or as cards (N547). */
+/** Performance › Results "Contribution by strategy" as a table or as cards (N548). */
 export type ContributionView = 'table' | 'cards';
 
 /** Remembered per browser, separately for a phone and a computer. */
