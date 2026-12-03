@@ -24,7 +24,7 @@ export default async function PerformancePage({
   // Unknown or malformed filters from the address bar are dropped, not errors.
   const filters = filtersFromSearch(one);
 
-  const { accounts, strategies, versions } = await withTenant(appDb(), tenant, async (tx) => ({
+  const { accounts, strategies } = await withTenant(appDb(), tenant, async (tx) => ({
     accounts: (await filterAccounts(tx)).map(({ nickname, ...a }) => ({ ...a, name: nickname })),
     strategies: await tx
       .select({
@@ -36,14 +36,6 @@ export default async function PerformancePage({
       .from(schema.strategies)
       .where(sql`${schema.strategies.deletedAt} is null`)
       .orderBy(asc(schema.strategies.name)),
-    versions: await tx
-      .select({
-        id: schema.strategyVersions.id,
-        strategyId: schema.strategyVersions.strategyId,
-        versionNo: schema.strategyVersions.versionNo,
-      })
-      .from(schema.strategyVersions)
-      .orderBy(asc(schema.strategyVersions.versionNo)),
   }));
 
   return (
@@ -55,7 +47,6 @@ export default async function PerformancePage({
         strategies={strategies.map(({ form, ...s }) => ({
           ...s,
           machine: form === 'state_machine',
-          versions: versions.filter((v) => v.strategyId === s.id),
         }))}
       />
     </>

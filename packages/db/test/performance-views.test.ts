@@ -250,6 +250,24 @@ describe('performanceSummary', () => {
         returnOnPeakCapitalPct: '-5.00',
       }),
     ]);
+    // Each row's latest run now (N519). These books are valued from fills held
+    // only in memory, so the runs' own fills are empty: all cash, no holdings.
+    expect(s.byStrategy.map((b) => b.run)).toEqual([
+      {
+        initialEquity: '100000.00',
+        holdingsValue: '0.00',
+        cash: '100000.00',
+        equity: '100000.00',
+        changePct: '0.00',
+      },
+      {
+        initialEquity: '100000.00',
+        holdingsValue: '0.00',
+        cash: '100000.00',
+        equity: '100000.00',
+        changePct: '0.00',
+      },
+    ]);
     expect(s.byAsset.map((a) => [a.symbol, a.assetClass, a.net])).toEqual([
       ['DEMO-A', 'stock', '200.00'],
       ['DEMO-IDX', 'etf', '-50.00'],

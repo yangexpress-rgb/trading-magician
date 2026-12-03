@@ -57,8 +57,6 @@
     - text
     - combobox:
     - text
-    - combobox [disabled]:
-    - text
     - combobox:
     - text
     - combobox:
@@ -121,8 +119,23 @@
               - button
             - columnheader:
               - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
+            - columnheader:
+              - button
         - rowgroup:
           - row
+            - cell
+            - cell
+            - cell
+            - cell
+            - cell
             - cell
             - cell
             - cell
