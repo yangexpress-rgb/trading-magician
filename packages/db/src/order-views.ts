@@ -31,7 +31,7 @@ import { LIVE_OFF_TEXT } from './live-gate';
 import { runBookEquities } from './account-monitor';
 import type { StoredBrokerPosition } from './account-holdings';
 import { latestMarks, type LatestMark } from './latest-marks';
-import { runtimeTodayFigures, type RuntimeToday } from './performance-views';
+import { runFigures, runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
 import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
 import {
@@ -1176,6 +1176,14 @@ export interface RuntimeSummary {
   stateSince: string | null;
   /** Its book's equity: cash plus holdings, as the account cards count it (mobile cockpit §3). */
   equity: string;
+  /**
+   * The run's money now (N543), as Performance's Contribution by strategy has it
+   * (N519, `runFigures`): starting capital, holdings value, cash and the % gain.
+   */
+  startingCapital: string;
+  holdingsValue: string;
+  cash: string;
+  gainPct: string | null;
 }
 
 /**
@@ -1379,8 +1387,19 @@ export async function getExecutionStatus(
         stateLabel: line.label,
         stateSince: line.since,
         equity: (equities.get(r.id)?.equity ?? new Decimal(r.startingCapital)).toFixed(2),
+        ...moneyOf(runFigures({ id: r.id, startingCapital: r.startingCapital }, equities)),
       };
     }),
+  };
+}
+
+/** The run figures as Strategies in execution names them (N543). */
+function moneyOf(f: ReturnType<typeof runFigures>) {
+  return {
+    startingCapital: f?.initialEquity ?? '0.00',
+    holdingsValue: f?.holdingsValue ?? '0.00',
+    cash: f?.cash ?? '0.00',
+    gainPct: f?.changePct ?? null,
   };
 }
 

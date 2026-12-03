@@ -43,6 +43,10 @@ function run(over: Partial<RuntimeSummaryDto> = {}): RuntimeSummaryDto {
     stateLabel: 'Holding',
     stateSince: new Date(NOW - DAY / 2).toISOString(),
     equity: '10125.50',
+    startingCapital: '10000.00',
+    holdingsValue: '0.00',
+    cash: '10125.50',
+    gainPct: '1.26',
     ...over,
   };
 }

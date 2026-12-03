@@ -56,6 +56,7 @@ import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { RuntimeList } from './runtime-list';
 import { CycleCounts } from './cycle-counts';
+import { RunMoney } from './run-money';
 import { OrderCards, PositionCards, RunCards, ScheduledCards } from './phone-cards';
 import { PhoneExecutionFilters } from './phone-filters';
 import { usePhone } from '@/lib/phone';
@@ -529,7 +530,6 @@ function Runtimes({
           highlight={highlight}
           when={when}
           onOrders={onOrders}
-          onPositions={onPositions}
           onDetail={(runtime, kind, column) => onDetail({ runtime, kind, column })}
         />
       ) : view === 'list' ? (
@@ -585,13 +585,11 @@ function Runtimes({
                       ? '1 working order'
                       : `${r.workingOrders} working orders`}
                   </p>
+                  <RunMoney run={r} />
                   <CycleCounts cycles={r.cycles} />
                   <div className="mt-1 -ml-3 flex gap-1">
                     <Button size="sm" variant="ghost" onClick={() => onOrders(r)}>
                       Show its orders
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => onPositions(r)}>
-                      Positions
                     </Button>
                   </div>
                 </li>

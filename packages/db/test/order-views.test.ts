@@ -357,6 +357,21 @@ describe('listing orders (§8.3, §14.3)', () => {
     });
   });
 
+  it('gives each run its money as Performance does (N543)', async () => {
+    const c = await startCycle('Money');
+    await order(c, 'filled');
+    const status = await asA((tx) => getExecutionStatus(tx));
+    const run = status.runtimes.find((r) => r.id === c.runtimeId);
+    expect(run).toBeDefined();
+    if (!run) return;
+    expect(Number(run.startingCapital)).toBeGreaterThan(0);
+    expect(Number(run.holdingsValue) + Number(run.cash)).toBeCloseTo(Number(run.equity), 2);
+    expect(Number(run.gainPct)).toBeCloseTo(
+      (Number(run.equity) / Number(run.startingCapital) - 1) * 100,
+      2,
+    );
+  });
+
   it("counts the run's cycles by outcome (N280)", async () => {
     const c = await startCycle('Counted');
     await asA(async (tx) => {

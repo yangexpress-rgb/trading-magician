@@ -21,6 +21,7 @@ import {
 } from '@/lib/order-text';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { CycleCounts } from './cycle-counts';
+import { RunMoney } from './run-money';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
 
@@ -215,14 +216,12 @@ export function RunCards({
   highlight,
   when,
   onOrders,
-  onPositions,
   onDetail,
 }: {
   runtimes: RuntimeSummaryDto[];
   highlight: string | undefined;
   when: (iso: string) => string;
   onOrders: (r: RuntimeSummaryDto) => void;
-  onPositions: (r: RuntimeSummaryDto) => void;
   onDetail: (r: RuntimeSummaryDto, kind: RunDetailKindDto, column: string) => void;
 }) {
   return (
@@ -269,6 +268,7 @@ export function RunCards({
                 Started {when(r.startedAt)} ·{' '}
                 {r.workingOrders === 1 ? '1 working order' : `${r.workingOrders} working orders`}
               </p>
+              <RunMoney run={r} />
               <div className="pointer-events-auto">
                 <CycleCounts
                   cycles={r.cycles}
@@ -278,9 +278,6 @@ export function RunCards({
               <div className="pointer-events-auto mt-1 flex gap-2">
                 <Button variant="secondary" onClick={() => onOrders(r)}>
                   Orders
-                </Button>
-                <Button variant="secondary" onClick={() => onPositions(r)}>
-                  Positions
                 </Button>
               </div>
             </div>

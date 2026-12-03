@@ -125,8 +125,8 @@ async function selectableAccountIds(tx: Transaction): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-/** A run's money now (N519), from its starting capital and its book. */
-function runFigures(
+/** A run's money now (N519), from its starting capital and its book; Execution shares it (N543). */
+export function runFigures(
   run: { id: string; startingCapital: string } | undefined,
   money_: Map<string, { cash: Decimal; equity: Decimal }>,
 ) {

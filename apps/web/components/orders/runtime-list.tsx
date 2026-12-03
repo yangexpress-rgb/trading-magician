@@ -7,7 +7,7 @@ import { accountButtonText, accountText } from '@/components/accounts/account-la
 import { Fragment, type ReactNode } from 'react';
 import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
-import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import { RUNTIME_STATUS, runtimeShownStatus } from '@/lib/order-text';
 import {
   countRuntimeFilters,
@@ -209,6 +209,21 @@ export function RuntimeList({
             <Th numeric filter={range('entering', 'Entering')}>
               Entering
             </Th>
+            <Th numeric>
+              <span title="The money this run started with.">Initial capital</span>
+            </Th>
+            <Th numeric>
+              <span title="What the run's holdings are worth now, at the last price (cost where no price).">
+                Holdings
+              </span>
+            </Th>
+            <Th numeric>Cash</Th>
+            <Th numeric>
+              <span title="Holdings plus cash.">Current equity</span>
+            </Th>
+            <Th numeric>
+              <span title="Current equity against the initial capital.">Gain %</span>
+            </Th>
             <Th numeric filter={range('pnl', 'Realized P/L', 'In dollars, such as -50 or 200.')}>
               Realized P/L
             </Th>
@@ -344,6 +359,29 @@ export function RuntimeList({
                   tone="text-warn"
                   open={detail('entering', 'Entering')}
                 />
+                <Td numeric sortValue={Number(r.startingCapital)} className="tabular-nums">
+                  {formatMoney(r.startingCapital)}
+                </Td>
+                <Td numeric sortValue={Number(r.holdingsValue)} className="tabular-nums">
+                  {formatMoney(r.holdingsValue)}
+                </Td>
+                <Td numeric sortValue={Number(r.cash)} className="tabular-nums">
+                  {formatMoney(r.cash)}
+                </Td>
+                <Td numeric sortValue={Number(r.equity)} className="tabular-nums">
+                  {formatMoney(r.equity)}
+                </Td>
+                <Td
+                  numeric
+                  sortValue={r.gainPct === null ? '' : Number(r.gainPct)}
+                  className="tabular-nums"
+                >
+                  {r.gainPct === null ? (
+                    <span className="text-ink-muted">—</span>
+                  ) : (
+                    <span className={signTone(r.gainPct)}>{formatPct(r.gainPct, true)}</span>
+                  )}
+                </Td>
                 <Td numeric sortValue={Number(r.realizedPnl)} className="tabular-nums">
                   <Figure
                     label={`Realized P/L ${formatSignedMoney(r.realizedPnl)}`}
@@ -392,7 +430,7 @@ export function RuntimeList({
           })}
           {shown.length === 0 && (
             <tr>
-              <td colSpan={16} className="px-3 py-4 text-sm text-ink-muted">
+              <td colSpan={21} className="px-3 py-4 text-sm text-ink-muted">
                 No strategy in execution matches these filters.
               </td>
             </tr>
