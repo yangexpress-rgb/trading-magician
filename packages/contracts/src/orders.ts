@@ -340,6 +340,11 @@ export interface RuntimeSummaryDto {
   stateSince: string | null;
   /** Its book's equity in dollars: cash plus holdings (mobile cockpit §3). */
   equity: string;
+  /** Starting capital, holdings value, cash and % gain on the capital (N543, as N519). */
+  startingCapital: string;
+  holdingsValue: string;
+  cash: string;
+  gainPct: string | null;
 }
 
 /** What a figure on Strategies in execution counts, for its detail list (N305). */
