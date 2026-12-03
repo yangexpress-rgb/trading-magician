@@ -21,7 +21,6 @@ export interface PerformanceFilters {
   to?: string | undefined;
   accountId?: string | undefined;
   strategyId?: string | undefined;
-  versionId?: string | undefined;
   assetClass?: string | undefined;
   /** Strategy type (N413): options or stock_etf. */
   type?: string | undefined;
@@ -34,7 +33,6 @@ export const PERFORMANCE_PARAMS = {
   to: 'to',
   accountId: 'account',
   strategyId: 'strategy',
-  versionId: 'version',
   assetClass: 'class',
   type: 'type',
   mode: 'mode',

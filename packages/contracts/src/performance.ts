@@ -121,6 +121,14 @@ export interface PerformanceSummaryDto {
     todayPct: string | null;
     /** The type of the version the run trades (N413). */
     category: StrategyCategory;
+    /** The latest run on this account, now (N519); null when it has none. */
+    run: {
+      initialEquity: string;
+      holdingsValue: string;
+      cash: string;
+      equity: string;
+      changePct: string | null;
+    } | null;
   }[];
   byAsset: { instrumentId: string; symbol: string; assetClass: string; net: string }[];
   /** Net P/L by strategy type, for the rows in view (N413). */
