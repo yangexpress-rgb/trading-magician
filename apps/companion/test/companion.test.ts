@@ -161,11 +161,14 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
       expect(states.map((s) => [s.job, s.error])).toEqual([
         ['factors', null],
         ['features', null],
+        // The flow factor fill (N558): nothing to fill in an empty store, and no cloud call.
+        ['flow-fill', null],
         ['hello', null],
         ['ml', null],
         ['reference', null],
       ]);
-      expect(states[4]!.detail).toEqual({ instruments: 3, periods: 2 });
+      expect(states[2]!.detail).toMatchObject({ closeDone: true, volumeDone: true });
+      expect(states[5]!.detail).toEqual({ instruments: 3, periods: 2 });
     } finally {
       await store.stop();
     }

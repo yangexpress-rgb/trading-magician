@@ -180,6 +180,7 @@ describe('A2: no lookahead in the new metrics', () => {
     ['ma_slope', { period: 20, bars: 1 }],
     ['ma_slope', { period: 50, bars: 10 }],
     ['relative_volume', { window: 60 }],
+    ['relative_volume', { window: 50, basis: 'median' } as never],
     ['ath_drawdown', {}],
     ['ath_drawdown', { window: 120 }],
   ];
@@ -201,5 +202,82 @@ describe('A2: no lookahead in the new metrics', () => {
         }
       }
     }
+  });
+});
+
+describe('flow-confirmed proxy metrics (flow signals brief v0.2 §4, N557)', () => {
+  const days = walk(200);
+  const vols = days.map((d) => d.volume);
+  const median = (xs: number[]) => {
+    const s = [...xs].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? (s[mid] as number) : ((s[mid - 1] as number) + (s[mid] as number)) / 2;
+  };
+
+  it('relative_volume with basis median divides by the median of the window before the day', () => {
+    for (const window of [50, 51, 20]) {
+      for (const t of [100, 150, 199]) {
+        const want = (vols[t] as number) / median(vols.slice(t - window, t));
+        expect(m('relative_volume', { window, basis: 'median' } as never, days, t)).toBeCloseTo(
+          want,
+          10,
+        );
+      }
+    }
+    expect(
+      m('relative_volume', { window: 50, basis: 'median' } as never, days, 49),
+    ).toBeUndefined();
+  });
+
+  it('matches the abnormal_volume factor on the same bars (median, window 50)', async () => {
+    const { abnormalVolume } = await import('../patterns/factors');
+    for (const t of [60, 120, 199])
+      expect(m('relative_volume', { window: 50, basis: 'median' } as never, days, t)).toBeCloseTo(
+        abnormalVolume(vols, t) as number,
+        12,
+      );
+  });
+
+  it('leaves the mean behaviour unchanged, by default and with basis mean (check 4)', () => {
+    for (const t of [100, 199]) {
+      const want = (vols[t] as number) / mean(vols.slice(t - 60, t));
+      expect(m('relative_volume', { window: 60 }, days, t)).toBeCloseTo(want, 10);
+      expect(m('relative_volume', { window: 60, basis: 'mean' } as never, days, t)).toBe(
+        m('relative_volume', { window: 60 }, days, t),
+      );
+    }
+    expect(checkMetricRef({ metric: 'relative_volume', params: { window: 60 } })).toEqual([]);
+    expect(
+      checkMetricRef({ metric: 'relative_volume', params: { window: 50, basis: 'median' } }),
+    ).toEqual([]);
+    expect(
+      checkMetricRef({ metric: 'relative_volume', params: { window: 50, basis: 'mode' } }),
+    ).not.toEqual([]);
+  });
+
+  it('close_location reads the daily bar: (close − low) / (high − low), none when high = low', () => {
+    const bar = (o: { close: number; high: number; low: number }) => ({
+      value(expr: MarketExpr | IndicatorExpr) {
+        return expr.kind === 'market'
+          ? new Decimal(o[expr.field as 'close' | 'high' | 'low'])
+          : undefined;
+      },
+    });
+    const at = (o: { close: number; high: number; low: number }) =>
+      computeMetric({ metric: 'close_location', params: {} }, 'X', bar(o))?.toNumber();
+    expect(at({ close: 51.6, high: 52, low: 49.5 })).toBeCloseTo(0.84, 12);
+    expect(at({ close: 29.85, high: 30, low: 28.8 })).toBeCloseTo(0.875, 12);
+    expect(at({ close: 20, high: 20, low: 20 })).toBeUndefined();
+    expect(at({ close: 19, high: 21, low: 19 })).toBe(0);
+  });
+
+  it('say proxy in their help and never call it order flow imbalance (check 10)', async () => {
+    const { getMetric } = await import('./metrics');
+    for (const id of ['relative_volume', 'close_location']) {
+      const spec = getMetric(id);
+      expect(spec?.help).toMatch(/proxy/);
+      expect(spec?.help).not.toMatch(/order.flow imbalance/i);
+    }
+    expect(getMetric('close_location')?.assetClasses).not.toContain('index');
   });
 });

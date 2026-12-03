@@ -16,6 +16,7 @@ import { jobStates } from './sync';
  *   tm-companion forget                                  (removes the local pairing only)
  *   tm-companion move-data                               (copies the cloud's research data here, then checks it)
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
+ *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -154,6 +155,69 @@ async function markCopies(home: string): Promise<number> {
   }
 }
 
+async function flowReport(home: string): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const { CloudData } = await import('./cloud-data');
+  const flow = await import('./flow');
+  const { writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const cloud = new CloudData(client);
+    stamp('fill state');
+    const fill = await flow.readFlowFillState(store.sql);
+    stamp('coverage');
+    const coverage = await flow.flowCoverage(store.sql);
+    stamp('check 6');
+    const spot = await flow.spotCheck(store.sql, cloud, [
+      { symbol: 'AAPL', asOf: '2024-08-05' },
+      { symbol: 'JPM', asOf: '2023-03-13' },
+      { symbol: 'XOM', asOf: '2025-04-04' },
+      { symbol: 'NVDA', asOf: '2026-11-20' },
+    ]);
+    stamp('check 8');
+    const split = await flow.splitCheck(store.sql, cloud, {
+      symbol: 'NVDA',
+      date: '2024-06-10',
+      ratio: 10,
+    });
+    const split2 = await flow.splitCheck(store.sql, cloud, {
+      symbol: 'AVGO',
+      date: '2024-07-15',
+      ratio: 10,
+    });
+    stamp('check 7');
+    const sample = await flow.consolidatedSample(store.sql);
+    let consolidated: unknown;
+    try {
+      consolidated = await flow.consolidatedCheck(store.sql, sample);
+    } catch (error) {
+      consolidated = { error: error instanceof Error ? error.message : String(error) };
+    }
+    const result = {
+      madeAt: new Date().toISOString(),
+      fill,
+      coverage,
+      spot,
+      split: { NVDA: split, AVGO: split2 },
+      sample,
+      consolidated,
+    };
+    const file = join(home, `flow-report-${result.madeAt.replace(/[:.]/g, '-')}.json`);
+    await writeFile(file, JSON.stringify(result, null, 2));
+    out(`Report: ${file}`);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function forget(home: string): Promise<number> {
   const { rm } = await import('node:fs/promises');
   const { configPath } = await import('./paths');
@@ -179,8 +243,10 @@ async function main(argv: string[]): Promise<number> {
       return moveData(home);
     case 'mark-cloud-copies':
       return markCopies(home);
+    case 'flow-report':
+      return flowReport(home);
     default:
-      err('Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies>');
+      err('Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report>');
       return 2;
   }
 }
