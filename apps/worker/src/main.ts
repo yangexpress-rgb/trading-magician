@@ -81,6 +81,7 @@ import { startShortInterestLoop, type ShortInterestLoop } from './short-interest
 import { cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
+import { startIndexLoop, type IndexLoop } from './indices/job';
 import {
   AVAILABLE_STOCK_GROUPS,
   EVENT_HISTORY_FROM,
@@ -138,6 +139,7 @@ let liveChains: LiveChainLoop | undefined;
 let eventsLoop: EventsLoop | undefined;
 let shortInterest: ShortInterestLoop | undefined;
 let sentiment: SentimentLoop | undefined;
+let indexStrip: IndexLoop | undefined;
 let membership: ReturnType<typeof startMembershipSync> | undefined;
 let mlSnapshots: MlSnapshotLoop | undefined;
 let companionInbox: CompanionInboxLoop | undefined;
@@ -189,15 +191,17 @@ if (databaseUrl) {
     ? fakeCustomTransport({ now: now ?? (() => new Date()) })
     : undefined;
   if (customTransport) logger.warn('Custom REST feeds reach a local fake JSON API');
+  const cboeFetch = env.CBOE_FAKE ? fakeCboeFetch(now ?? (() => new Date())) : undefined;
+  const cboe = cboeProvider({
+    fetch: cboeFetch,
+    historyUrl: env.CBOE_HISTORY_URL,
+    fredUrl: env.FRED_CSV_URL,
+  });
   const providers: ProviderRegistry = {
     demo: demoProvider(quotes, history),
     alpaca: alpacaProvider(alpacaOptions),
     custom_rest: customRestProvider({ transport: customTransport }),
-    cboe: cboeProvider({
-      fetch: env.CBOE_FAKE ? fakeCboeFetch(now ?? (() => new Date())) : undefined,
-      historyUrl: env.CBOE_HISTORY_URL,
-      fredUrl: env.FRED_CSV_URL,
-    }),
+    cboe,
   };
   if (env.CBOE_FAKE) logger.warn('CBOE index history comes from a local fake');
   const brokers = { alpaca: alpacaBrokerProvider(alpacaOptions) };
@@ -779,6 +783,17 @@ if (databaseUrl) {
     });
     logger.info('fear & greed job started');
   }
+  // The indices strip (ADR 0146): Cboe's delayed quotes for SPX, NDX and the VIX,
+  // shared by everyone. INDEX_QUOTES=off stops every quote request.
+  indexStrip = startIndexLoop({
+    db,
+    cboe,
+    quotes: env.INDEX_QUOTES === 'on',
+    fetch: cboeFetch,
+    quoteUrl: env.INDEX_QUOTE_URL,
+    logger,
+  });
+  logger.info({ quotes: env.INDEX_QUOTES }, 'index strip job started');
   if (env.PRICE_RANGES === 'on') {
     // 52-week lows and highs (N290, ADR 0099), through the sharing admin's feeds.
     let groupsResolvedOn = '';
@@ -857,6 +872,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         eventsLoop?.stop(),
         shortInterest?.stop(),
         sentiment?.stop(),
+        indexStrip?.stop(),
         membership?.stop(),
         mlSnapshots?.stop(),
         companionInbox?.stop(),

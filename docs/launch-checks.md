@@ -101,6 +101,13 @@ Send no invite until every line is ticked.
       Yong's call 2026-12-01: staging and his own research only, ADR 0140); then set `reviewed: true`
       in `CNN_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). `FNG_POLL=off` on the worker
       stops all requests to CNN.
+- [ ] **Blocking:** Cboe's terms for its delayed index quotes, and S&P Dow Jones Indices' and Nasdaq's
+      terms for showing the S&P 500 and the Nasdaq-100, read by a person before any paid or
+      member-facing display of the indices strip or of SPX/NDX (Cboe's quote files refuse plain
+      requests and the worker sends browser-like headers; Yong's call 2026-12-02: staging and his own
+      research only, ADR 0146); then set `reviewed: true` in `SPX_DISPLAY_TERMS` and
+      `NDX_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). `INDEX_QUOTES=off` on the worker
+      stops all quote requests to Cboe.
 - [ ] Cboe's terms for the delayed options chains reviewed for a paid service (derived values are
       shown as strategy inputs and screener columns, and Research shows the app's own computed IVs
       and greeks with open interest and volume; CBOE's quotes and greeks are never shown, ADR 0048);

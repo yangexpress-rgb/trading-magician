@@ -3130,6 +3130,17 @@ export const sentimentReadings = pgTable('sentiment_reading', {
 });
 
 /**
+ * The indices strip (ADR 0146): per index, the last delayed quote from Cboe and
+ * its daily figures (last close, 52-week range), one row each, replaced in place
+ * by the worker's poll. Display only: no strategy reads it.
+ */
+export const indexSnapshots = pgTable('index_snapshot', {
+  symbol: text('symbol').primaryKey(),
+  snapshot: jsonb('snapshot').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+});
+
+/**
  * The raw answer of the last good and the last failed fetch per series (brief
  * v0.2 §2), so a change in CNN's payload can be diagnosed from the database.
  */
@@ -3288,7 +3299,7 @@ export const eventScanState = pgTable(
   (t) => [
     check(
       'event_scan_state_job',
-      sql`${t.job} in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes', 'fng_poll', 'fng_backfill')`,
+      sql`${t.job} in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes', 'fng_poll', 'fng_backfill', 'index_quotes')`,
     ),
     check(
       'event_scan_state_status',

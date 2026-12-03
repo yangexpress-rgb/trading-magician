@@ -136,6 +136,7 @@ export * from './live-gate';
 export * from './options-trading';
 export * from './short-interest';
 export * from './sentiment';
+export * from './index-snapshots';
 export * from './group-membership';
 export * from './research';
 export * from './storage';

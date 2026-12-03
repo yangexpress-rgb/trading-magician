@@ -1,0 +1,103 @@
+import { getScanState, loadIndexSnapshots } from '@tm/db';
+import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
+import { CBOE_QUOTE_URL } from '@tm/domain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cboeProvider, type Fetch } from '../src/cboe';
+import { fakeCboeFetch } from '../src/cboe-fake';
+import { newIndexJobState, runIndexPass } from '../src/indices/job';
+
+/**
+ * The indices strip's poll (ADR 0146) against the Cboe stand-in: quotes in
+ * the session with browser-like headers, one read after the close, nothing
+ * outside it, the kill switch, and a refusal that keeps the stored figures.
+ */
+
+let t: TestDatabase;
+let clock = new Date('2026-12-02T20:15:40Z'); // 15:15 New York
+const now = () => clock;
+const calls: { url: string; headers: Record<string, string> }[] = [];
+let refuse = false;
+const fake = fakeCboeFetch(now);
+const fetch: Fetch = async (url, init) => {
+  calls.push({ url, headers: (init.headers ?? {}) as Record<string, string> });
+  if (refuse && url.endsWith('.json')) return new Response('challenge', { status: 403 });
+  return fake(url, init);
+};
+const logger = { info: () => undefined, warn: () => undefined };
+const cboe = cboeProvider({ fetch });
+const opts = (over: object = {}) => ({
+  db: t.worker.db,
+  cboe,
+  quotes: true,
+  fetch,
+  logger,
+  now,
+  ...over,
+});
+
+beforeAll(async () => {
+  t = await createTestDatabase();
+}, 60_000);
+
+afterAll(async () => {
+  await t?.drop();
+});
+
+const quoteCalls = () => calls.filter((c) => c.url.startsWith(CBOE_QUOTE_URL));
+
+describe('index strip poll', () => {
+  it('reads all three quotes in the session with browser-like headers, and the daily figures', async () => {
+    const state = newIndexJobState();
+    expect(await runIndexPass(opts(), state)).toBe(3);
+    expect(quoteCalls().map((c) => c.url.split('/').at(-1))).toEqual([
+      '_SPX.json',
+      '_NDX.json',
+      '_VIX.json',
+    ]);
+    expect(quoteCalls()[0]?.headers['user-agent']).toMatch(/Mozilla/);
+    expect(quoteCalls()[0]?.headers.referer).toBe('https://www.cboe.com/');
+    const rows = new Map((await loadIndexSnapshots(t.app.db)).map((r) => [r.symbol, r.snapshot]));
+    expect([...rows.keys()].sort()).toEqual(['NDX', 'SPX', 'VIX']);
+    const spx = rows.get('SPX')!;
+    expect(spx.quote?.lastTradeAt).toBe('2026-12-02T20:00:40.000Z');
+    expect(spx.daily).toMatchObject({ date: '2026-12-01', closeOnly: true, source: 'cboe' });
+    expect(spx.week52?.basis).toBe('closes');
+    expect(rows.get('NDX')?.daily?.source).toBe('fred');
+    expect(rows.get('VIX')?.week52?.basis).toBe('high_low');
+    expect((await getScanState(t.app.db, 'index_quotes'))?.status).toBe('done');
+  });
+
+  it('reads nothing outside the session, once after the close, never twice', async () => {
+    const state = newIndexJobState();
+    state.dailyAt = clock.getTime() + 3600_000;
+    clock = new Date('2026-12-02T21:18:00Z'); // 16:18: between the tail and the final read
+    calls.length = 0;
+    expect(await runIndexPass(opts(), state)).toBe(0);
+    clock = new Date('2026-12-02T21:20:30Z');
+    expect(await runIndexPass(opts(), state)).toBe(3);
+    clock = new Date('2026-12-02T21:21:30Z');
+    expect(await runIndexPass(opts(), state)).toBe(0);
+    clock = new Date('2026-12-05T16:00:00Z'); // Saturday
+    expect(await runIndexPass(opts(), state)).toBe(0);
+    expect(quoteCalls()).toHaveLength(3);
+  });
+
+  it('sends no quote request with the kill switch, and keeps figures when Cboe refuses', async () => {
+    clock = new Date('2026-12-03T17:00:00Z');
+    calls.length = 0;
+    const off = newIndexJobState();
+    expect(await runIndexPass(opts({ quotes: false }), off)).toBe(0);
+    expect(quoteCalls()).toHaveLength(0);
+    expect((await getScanState(t.app.db, 'index_quotes'))?.note).toMatch(/INDEX_QUOTES=off/);
+
+    refuse = true;
+    expect(await runIndexPass(opts(), newIndexJobState())).toBe(0);
+    refuse = false;
+    const spx = (await loadIndexSnapshots(t.app.db)).find((r) => r.symbol === 'SPX')!.snapshot;
+    expect(spx.quoteError).toMatch(/403/);
+    expect(spx.quote?.lastTradeAt).toBe('2026-12-02T21:00:00.000Z'); // the last good one stays
+    const health = await getScanState(t.app.db, 'index_quotes');
+    expect(health).toMatchObject({ status: 'failed' });
+    expect(health?.lastError).toMatch(/SPX quote: Cboe refused/);
+  });
+});

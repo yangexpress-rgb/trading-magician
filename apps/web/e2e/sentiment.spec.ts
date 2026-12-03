@@ -287,3 +287,23 @@ test('scrubs by touch at phone width, the readout wrapping (check 6)', async ({ 
   await page.screenshot({ path: 'test-results/mood-chart-phone.png', fullPage: false });
   await context.close();
 });
+
+test('shows the indices strip with a time or date on every figure (N524)', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('index-strip'));
+  const strip = page.getByTestId('indices-strip');
+  // The worker's first pass stores the figures from its Cboe stand-in.
+  await expect(async () => {
+    await page.goto('/research/sentiment');
+    await expect(strip.locator('tr[data-symbol="SPX"] td').nth(1)).not.toHaveText('—', {
+      timeout: 3_000,
+    });
+  }).toPass({ timeout: 60_000 });
+  for (const symbol of ['SPX', 'NDX', 'VIX']) {
+    const row = strip.locator(`tr[data-symbol="${symbol}"]`);
+    await expect(row.getByTestId('strip-as-of')).toHaveText(
+      /^(15-min delayed · \d{1,2}:\d{2}\s?[AP]M|Close · \w{3}, \w{3} \d{1,2}|Quotes unavailable — last close shown · .+)$/,
+    );
+    await expect(row.locator('td').nth(5)).toContainText('–');
+  }
+  await expect(strip.locator('thead')).not.toContainText('Volume');
+});

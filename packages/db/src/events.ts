@@ -1053,7 +1053,8 @@ export type EventJob =
   | 'calendar'
   | 'deal_closes'
   | 'fng_poll'
-  | 'fng_backfill';
+  | 'fng_backfill'
+  | 'index_quotes';
 
 export interface ScanState {
   job: EventJob;
