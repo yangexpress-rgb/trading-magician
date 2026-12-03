@@ -20,6 +20,8 @@ test('back test a pair strategy, read the results beside their assumptions, and 
   await expect(panel.getByLabel('Look back')).toHaveValue('1y');
   await pickRunDates(panel, '2023-12-29', '1y', 'Dec 29, 2022 to Dec 29, 2023');
   await expect(panel.getByLabel('Bars')).toHaveCount(0);
+  // The strategy's own initial capital, not a field on the form (N531).
+  await expect(panel.getByLabel('Initial capital')).toHaveCount(0);
   await expect(
     panel.getByText(/^Daily bars, set by the strategy's Check Entry, Check Exit and conditions\./),
   ).toBeVisible();
@@ -54,7 +56,7 @@ test('back test a pair strategy, read the results beside their assumptions, and 
       results.getByRole('term').filter({ hasText: new RegExp(`^${tile}$`) }),
     ).toBeVisible();
   }
-  await expect(results.getByRole('img', { name: /^Equity from \$100,000\.00 to/ })).toBeVisible();
+  await expect(results.getByRole('img', { name: /^Equity from \$10,000\.00 to/ })).toBeVisible();
   await expect(results.getByRole('img', { name: /^Gross exposure between/ })).toBeVisible();
 
   // One row per cycle (N157); opening it shows Entry beside Exit and each leg (N158, N159).
