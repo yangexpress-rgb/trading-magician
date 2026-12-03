@@ -18,7 +18,7 @@ async function addLeg(
   await row.getByLabel('Leg name').fill(leg.name);
   await selectByText(row.getByLabel('Instrument', { exact: true }), `${leg.symbol} ·`);
   await row.getByLabel('Side').selectOption({ label: leg.side });
-  // New Entry legs start as "% of initial capital" (N528); these tests size in shares.
+  // New Entry legs start as "% of initial capital" (N533); these tests size in shares.
   await row.getByLabel('Quantity in').selectOption('units');
   await row.getByLabel('Quantity', { exact: true }).fill(leg.quantity);
   return row;

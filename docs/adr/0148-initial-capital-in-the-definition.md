@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-03
-- **Design refs:** N527 to N531; migration 0143. Muse's brief "Initial capital in the strategy
+- **Design refs:** N532 to N536; migration 0143. Muse's brief "Initial capital in the strategy
   definition" v0.2 (FOR BUILD, 2026-12-03), which folds in Claude's review of v0.1 and Yong's
   decisions D-a to D-f. Builds on ADR 0125 (a starting capital per run) and ADR 0138 (dollar legs
   sized at the fill price).
@@ -18,11 +18,11 @@ definition (defaults $10,000 and $25,000), unrelated to any capital.
 
 ## Decision
 
-1. **The amount is part of the definition (N527).** `initialCapital` on both forms (rules and
+1. **The amount is part of the definition (N532).** `initialCapital` on both forms (rules and
    state machine): dollars and cents, $100 to $100,000,000. Absent reads as $10,000, so every
    definition saved before this build parses and hashes unchanged. It is set in What to trade (the
    Signals card of a state machine, the process card of an options process).
-2. **"% of initial capital" legs (N528).** A new quantity type `pct_capital`: a fixed dollar
+2. **"% of initial capital" legs (N533).** A new quantity type `pct_capital`: a fixed dollar
    amount, pct × initial capital, that never compounds with equity. Runs and back tests bind it to
    that dollar amount at the boundary (`bindCapital`: a run with the capital it captured at Start,
    a back test with the capital it runs at), so it is sized exactly like a dollar leg from there on:
@@ -33,7 +33,7 @@ definition (defaults $10,000 and $25,000), unrelated to any capital.
    process can't use it, and a state machine has no legs (its states keep their own % of equity).
    The label is "% of initial capital" and its help line says it is worked out from the initial
    capital, not current equity.
-3. **Start shows the amount and can change it (N529).** The dialog opens on the version's
+3. **Start shows the amount and can change it (N534).** The dialog opens on the version's
    capital. A changed amount is written back: the draft takes it (with the limits of rule 4), and
    the version the run binds is a new one marked `capital_change` in version history. Beside live
    runs (D-e) this is the one change allowed: the live runs keep their version and their captured
@@ -41,7 +41,7 @@ definition (defaults $10,000 and $25,000), unrelated to any capital.
    as a new version; `updateStrategy` accepts a definition on a running strategy only when it is
    the saved one with nothing but the amount changed (`isCapitalOnlyChange`). The run's
    `starting_capital` stays fixed once started (migration 0123).
-4. **Limits follow the amount at their defaults only (N530, D-f).** A rules strategy's Maximum
+4. **Limits follow the amount at their defaults only (N535, D-f).** A rules strategy's Maximum
    order size and Maximum strategy exposure default to 100% and 250% of the initial capital (the
    long-standing $10,000 and $25,000 at $10,000). A limit still exactly at its default for the old
    amount, and not marked as set by the person (`maxOrderNotionalSet`, `maxStrategyExposureSet`,
@@ -49,7 +49,7 @@ definition (defaults $10,000 and $25,000), unrelated to any capital.
    pinned. The Start dialog lists the limits in force, saying when one is pinned. An options
    process keeps its limits (U × strike × 100 plus 10%, O281); a state machine's limits are % of
    equity and are not touched.
-5. **Back tests run at the definition's amount (N531).** The back test form and the agent tool
+5. **Back tests run at the definition's amount (N536).** The back test form and the agent tool
    lose their capital field; `startBacktest` sets `initialCapital` from the pinned version and
    ignores whatever the request sent. Results keep the inputs they ran with, so the old $100,000
    runs still show $100,000.

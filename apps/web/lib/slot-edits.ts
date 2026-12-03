@@ -25,10 +25,10 @@ import {
 
 /**
  * The share of the initial capital each pick buys in a new group (the amount
- * is per pick, ADR 0073; N528): 30%, the old $3,000 on the default $10,000.
+ * is per pick, ADR 0073; N533): 30%, the old $3,000 on the default $10,000.
  */
 export const DEFAULT_PICK_PCT_CAPITAL = '30';
-/** The share of the initial capital a new asset's Entry leg buys (N528): 10%, the old $1,000. */
+/** The share of the initial capital a new asset's Entry leg buys (N533): 10%, the old $1,000. */
 export const DEFAULT_ASSET_PCT_CAPITAL = '10';
 
 type GroupTrade = Extract<Trade, { kind: 'group' }>;

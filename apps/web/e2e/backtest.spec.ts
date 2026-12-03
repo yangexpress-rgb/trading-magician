@@ -20,7 +20,7 @@ test('back test a pair strategy, read the results beside their assumptions, and 
   await expect(panel.getByLabel('Look back')).toHaveValue('1y');
   await pickRunDates(panel, '2023-12-29', '1y', 'Dec 29, 2022 to Dec 29, 2023');
   await expect(panel.getByLabel('Bars')).toHaveCount(0);
-  // The strategy's own initial capital, not a field on the form (N531).
+  // The strategy's own initial capital, not a field on the form (N536).
   await expect(panel.getByLabel('Initial capital')).toHaveCount(0);
   await expect(
     panel.getByText(/^Daily bars, set by the strategy's Check Entry, Check Exit and conditions\./),

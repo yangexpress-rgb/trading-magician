@@ -957,7 +957,7 @@ async function insertVersion(
     .orderBy(desc(strategyVersions.versionNo))
     .limit(1);
   // A version whose initial capital differs from the one before is marked as a
-  // capital change in version history (N529, ADR 0148). A first version isn't.
+  // capital change in version history (N534, ADR 0148). A first version isn't.
   const capitalChange =
     last !== undefined && !sameCapital(storedCapitalOf(last.definition), capitalOf(def));
   const [version] = await tx
@@ -1145,7 +1145,7 @@ export async function updateStrategy(
         : optionsTrailingStopDefault(previous, next);
     hash = definitionHash(def);
     if (hash !== before.draftHash) {
-      // A running strategy's rules are locked, except its initial capital (D-e, N529): that
+      // A running strategy's rules are locked, except its initial capital (D-e, N534): that
       // change becomes a new version below, and its live runs stay on theirs.
       if (before.status === 'actively_executing' && !isCapitalOnlyChange(previous, def)) {
         throw new StrategyError(
@@ -1419,7 +1419,7 @@ export async function startStrategy(
   let row = await loadStrategyRow(tx, id);
   if (row.archivedAt)
     throw new StrategyError('invalid_state', 'Restore this strategy before starting it');
-  // The definition's initial capital, unless the Start dialog changed it (N529, ADR 0148).
+  // The definition's initial capital, unless the Start dialog changed it (N534, ADR 0148).
   const savedDef = parseStoredOrThrow(row.draftDefinition);
   let startingCapital: string;
   try {
@@ -1511,7 +1511,7 @@ export async function startStrategy(
       );
     }
   }
-  // A capital changed at Start overrides the definition's (§3.5, N529): the draft takes
+  // A capital changed at Start overrides the definition's (§3.5, N534): the draft takes
   // it (with any limits still at their defaults, D-f), and the version step below makes
   // the new version the run binds. Beside a live run this is the one change allowed
   // (D-e): those runs keep their version and their captured capital.

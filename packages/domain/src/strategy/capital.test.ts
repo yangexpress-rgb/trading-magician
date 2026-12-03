@@ -38,7 +38,7 @@ function withLegs(...orders: PlannedOrder[]): StrategyDefinition {
   return strategyDefinitionSchema.parse({ ...def, entry: { ...def.entry, orders } });
 }
 
-/** Initial capital in the strategy definition (brief v0.2, N527–N531, ADR 0148). */
+/** Initial capital in the strategy definition (brief v0.2, N532–N536, ADR 0148). */
 describe('initial capital (ADR 0148)', () => {
   it('reads as $10,000 when absent, so saved definitions parse and hash unchanged', () => {
     const def = createDefinition();

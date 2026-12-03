@@ -193,7 +193,7 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
       /** With an account, the checks Start makes for a run on it (N398). */
       /**
        * With `capital`, the checks see the rules at that initial capital, as a
-       * Start with that amount would write them back (N529).
+       * Start with that amount would write them back (N534).
        */
       validate: (id: string, accountId?: string, capital?: string) => {
         const q = new URLSearchParams();

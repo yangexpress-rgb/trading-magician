@@ -4,7 +4,7 @@ import type { MachineDefinition } from './machine-schema';
 import type { PlannedOrder, RiskProfile, StrategyDefinition } from './schema';
 
 /**
- * A strategy's initial capital (initial capital brief v0.2, N527 to N531,
+ * A strategy's initial capital (initial capital brief v0.2, N532 to N536,
  * ADR 0148). It is part of the definition, so of every version: a run starts
  * on it (and captures it, ADR 0125), a back test runs at it, and the legs
  * sized as "% of initial capital" are that share of it.

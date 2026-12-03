@@ -1623,7 +1623,7 @@ function checkQuantity(
         );
       break;
     case 'pct_capital': {
-      // N528: a share of the initial capital, for stock and ETF legs of rules strategies.
+      // N533: a share of the initial capital, for stock and ETF legs of rules strategies.
       if (q.gt(100))
         add(
           'error',

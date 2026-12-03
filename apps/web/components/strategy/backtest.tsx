@@ -202,7 +202,7 @@ function defaultLookback(to: string, interval: BacktestInterval): BacktestLookba
 }
 
 function defaultValues(interval: BacktestInterval): FormValues {
-  // The capital is the strategy's own (N531): the form has no field for it.
+  // The capital is the strategy's own (N536): the form has no field for it.
   const { interval: _bars, initialCapital: _capital, ...rest } = DEFAULT_BACKTEST_INPUTS;
   void _bars;
   void _capital;
@@ -309,7 +309,7 @@ export function BacktestInputsForm({
   blocked: string | null;
   /** The rules being tested: they set the bars (N233) and the group (N235). */
   definition?: StrategyDefinition | undefined;
-  /** The saved initial capital the run starts with (N531); else the rules' own. */
+  /** The saved initial capital the run starts with (N536); else the rules' own. */
   capital?: string | undefined;
   /** Instruments the editor knows, to name a list group's members. */
   instruments?: readonly { id: string; symbol: string }[] | undefined;

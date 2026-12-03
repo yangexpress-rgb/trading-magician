@@ -280,7 +280,7 @@ function StartDialog({
   onConfirm: (acknowledged: string[], account: AccountOption, startingCapital: string) => void;
 }) {
   const { instruments, baseCurrency, optionUnderlyings = [] } = useEditor();
-  // The run's capital starts as the strategy's initial capital (N529). Changed here, it
+  // The run's capital starts as the strategy's initial capital (N534). Changed here, it
   // overrides the definition's: Start makes a new version with it (§3.5).
   const savedCapital = capitalOf(machine ?? definition);
   const [capital, setCapital] = useState(savedCapital);
@@ -304,7 +304,7 @@ function StartDialog({
     key: string;
     warnings: readonly ValidationIssue[] | null;
   } | null>(null);
-  // Checked at the capital shown when it changed, as Start would write it back (N529):
+  // Checked at the capital shown when it changed, as Start would write it back (N534):
   // a back test made at the old capital then reads as out of date here.
   const checkCapital = capitalChanged ? typedCapital : undefined;
   const checkKey = `${accountId}|${checkCapital ?? ''}`;

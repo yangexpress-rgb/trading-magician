@@ -270,8 +270,10 @@ test('scrubs by touch at phone width, the readout wrapping (check 6)', async ({ 
   const chart = page.getByTestId('mood-chart');
   const readout = page.getByTestId('mood-readout');
   const last = await readout.getAttribute('data-date');
-  // Taps land in viewport coordinates, so bring the chart on screen first.
-  await chart.scrollIntoViewIfNeeded();
+  // Taps land in viewport coordinates, so bring the chart to the middle of the
+  // screen first: near the top, the phone's sticky bar would take the tap.
+  await chart.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect.poll(async () => (await chart.boundingBox())?.y ?? -1).toBeGreaterThan(80);
   const box = (await chart.boundingBox()) as {
     x: number;
     y: number;
