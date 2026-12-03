@@ -555,7 +555,8 @@ export function PerformanceView({
           <Charts series={data.series} summary={summary} />
 
           {/* Full width, one under the other (N518): no Contribution by type list. */}
-          <div className="grid gap-6">
+          {/* One column of minmax(0, 1fr): a wide table scrolls inside its frame, not the page. */}
+          <div className="grid grid-cols-1 gap-6">
             <Section title="Contribution by strategy">
               {summary.byStrategy.length === 0 ? (
                 <p className="text-sm text-ink-muted">No strategy results in this view.</p>
@@ -608,7 +609,7 @@ export function PerformanceView({
                         <StrategyNumberCell number={s.strategyNumber} />
                         <Td sortValue={s.strategyName} className="font-medium">
                           {/* One line, cut with "..." (N520); the full name on hover. */}
-                          <span className="block max-w-[14rem] truncate" title={s.strategyName}>
+                          <span className="block max-w-[12rem] truncate" title={s.strategyName}>
                             {s.strategyName}
                           </span>
                         </Td>
