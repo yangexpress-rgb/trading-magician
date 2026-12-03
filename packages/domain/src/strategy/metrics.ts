@@ -224,6 +224,20 @@ function highestClose(instrumentId: string, window: number): IndicatorExpr {
   };
 }
 
+/** One field of the daily adjusted bar, `offset` bars back (N557). */
+function dailyBarField(instrumentId: string, field: 'high' | 'low', offset = 0): MarketExpr {
+  return {
+    kind: 'market',
+    id: `metric:bar-${field}:${instrumentId}`,
+    instrumentId,
+    field,
+    interval: '1d',
+    adjustment: 'split_and_dividend',
+    session: 'regular',
+    offset,
+  };
+}
+
 function dailyIndicator(instrumentId: string, name: string, period: number): IndicatorExpr {
   return {
     kind: 'indicator',
@@ -413,11 +427,19 @@ const PRICE_METRICS: readonly MetricSpec[] = [
     // State-machine brief v1.3 §3 (N382).
     id: 'relative_volume',
     label: 'Relative volume',
-    help: "The day's volume / the average volume of the window's bars before it (the day itself left out). 2 is twice the usual volume. On the free IEX feed volumes are only IEX's own trades, so they are understated; the ratio still compares like with like.",
+    help: "The day's volume / the average (or, with Median, the median) volume of the window's bars before it (the day itself left out). 2 is twice the usual volume. Median, window 50, at least 1.5, together with Close location at least 0.75, is the flow-confirmed proxy for heavy one-sided buying (a proxy from daily bars, not measured order flow). On the free IEX feed volumes are only IEX's own trades, so they are understated; the ratio still compares like with like.",
     category: 'price',
     unit: 'number',
     params: [
       { name: 'window', label: 'Average over (bars)', kind: 'int', min: 2, max: 500, default: 60 },
+      // Flow signals brief v0.2 §4 (N557): the median option; mean stays the default.
+      {
+        name: 'basis',
+        label: 'Average',
+        kind: 'enum',
+        options: ['mean', 'median'],
+        default: 'mean',
+      },
     ],
     // Indices come as daily closes only, without volume.
     assetClasses: YEAR_RANGE_CLASSES,
@@ -426,6 +448,22 @@ const PRICE_METRICS: readonly MetricSpec[] = [
       const n = Number(p.window ?? 60);
       const today = r.value(dailyVolume(id), barsBack);
       if (!today) return undefined;
+      if (p.basis === 'median') {
+        const window: Decimal[] = [];
+        for (let k = 1; k <= n; k++) {
+          const v = r.value(dailyVolume(id), barsBack + k);
+          if (!v) return undefined;
+          window.push(v);
+        }
+        window.sort((a, b) => a.comparedTo(b));
+        const mid = Math.floor(n / 2);
+        const median =
+          n % 2 === 1
+            ? (window[mid] as Decimal)
+            : (window[mid - 1] as Decimal).plus(window[mid] as Decimal).div(2);
+        if (median.lte(0)) return undefined;
+        return today.div(median);
+      }
       let sum = new Decimal(0);
       for (let k = 1; k <= n; k++) {
         const v = r.value(dailyVolume(id), barsBack + k);
@@ -434,6 +472,25 @@ const PRICE_METRICS: readonly MetricSpec[] = [
       }
       if (sum.lte(0)) return undefined;
       return today.div(sum.div(n));
+    },
+  },
+  {
+    // Flow signals brief v0.2 §4 (N557): the daily-bar close location, the close leg of the proxy.
+    id: 'close_location',
+    label: 'Close location',
+    help: "Where the day closed in its own range: (close − low) / (high − low) of the daily bar, 0 at the low and 1 at the high; no value when the high equals the low. At least 0.75, together with Relative volume (median, window 50) at least 1.5, is the flow-confirmed proxy for heavy one-sided buying (a proxy from daily bars, not measured order flow). On the free IEX feed the range is IEX's own trades.",
+    category: 'price',
+    unit: 'number',
+    params: [],
+    // Indices come as daily closes only, without lows and highs.
+    assetClasses: YEAR_RANGE_CLASSES,
+    requirements: (id) => [dailyClose(id), dailyBarField(id, 'high'), dailyBarField(id, 'low')],
+    compute: (id, _p, r, barsBack) => {
+      const close = r.value(dailyClose(id), barsBack);
+      const high = r.value(dailyBarField(id, 'high'), barsBack);
+      const low = r.value(dailyBarField(id, 'low'), barsBack);
+      if (!close || !high || !low || !high.gt(low)) return undefined;
+      return close.minus(low).div(high.minus(low));
     },
   },
   {

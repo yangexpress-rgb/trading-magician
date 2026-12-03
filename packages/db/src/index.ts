@@ -149,5 +149,6 @@ export * from './storage';
 export * from './research-move';
 export * from './ml-snapshot-job';
 export * from './pattern-snapshot-job';
+export * from './flow-fill';
 export * from './wheel-sales';
 export * from './process-runs';

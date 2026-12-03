@@ -6,12 +6,13 @@ import { startLocalStore, type LocalStore } from './store';
 import { pullReference, recordJob } from './sync';
 import { CloudData, type CloudDataOptions } from './cloud-data';
 import { pushCoverageReport, runFactorPass, runFeaturePass } from './features';
+import { FLOW_FILL_EVERY_MS, FLOW_FILL_JOB, runFlowFill } from './flow';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { ensurePython, runTrainer, type RunResult } from './python';
 
 /** The companion's version, sent with each hello. */
-export const COMPANION_VERSION = '0.2.0';
+export const COMPANION_VERSION = '0.3.0';
 /** The cloud counts a companion offline after 48 hours; a hello every 15 minutes keeps it current. */
 export const HELLO_EVERY_MS = 15 * 60_000;
 /** Instruments and membership change slowly; once a day, and at every start. */
@@ -93,6 +94,21 @@ export function companionJobs(
             pending: pass.pending,
             ...(coverage ? { coverageSent: true } : {}),
           };
+        } catch (error) {
+          if (error instanceof CompanionApiError && error.code === 'not_producer') {
+            return { skipped: 'not the research producer' };
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      // Flow signals Phase 1 (N558, ADR 0152): the one-time fill of the two flow factors.
+      name: FLOW_FILL_JOB,
+      everyMs: FLOW_FILL_EVERY_MS,
+      run: async () => {
+        try {
+          return { ...(await runFlowFill(store.sql, cloud)) };
         } catch (error) {
           if (error instanceof CompanionApiError && error.code === 'not_producer') {
             return { skipped: 'not the research producer' };
