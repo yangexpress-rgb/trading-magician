@@ -44,6 +44,7 @@ import {
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import {
   activeToday,
+  byGainDesc,
   emptyRuntimeFilters,
   matchesQuick,
   parseRuntimeView,
@@ -526,7 +527,7 @@ function Runtimes({
       </h2>
       {phone ? (
         <RunCards
-          runtimes={status.runtimes}
+          runtimes={[...status.runtimes].sort(byGainDesc)}
           highlight={highlight}
           when={when}
           onOrders={onOrders}
@@ -548,6 +549,7 @@ function Runtimes({
         <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {status.runtimes
             .filter((r) => matchesQuick(r, filters, status.todaySession))
+            .sort(byGainDesc)
             .map((r) => {
               const s = RUNTIME_STATUS[runtimeShownStatus(r)];
               const isNew = highlight === r.strategyId && r.status !== 'stopped';

@@ -2,6 +2,7 @@ import type { RuntimeSummaryDto } from '@tm/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   activeToday,
+  byGainDesc,
   countRuntimeFilters,
   emptyRuntimeFilters,
   matchesQuick,
@@ -178,5 +179,17 @@ describe('Strategies in execution list (N304, N415)', () => {
     expect(matchesQuick(run(), filters({ profitable: true }), today)).toBe(true);
     expect(countRuntimeFilters(filters({ type: 'options', profitable: true }))).toBe(2);
     expect(matchesRuntime(run(), filters({ profitableToday: true }), NOW, today)).toBe(false);
+  });
+});
+
+describe('byGainDesc (N544)', () => {
+  it('puts the highest Gain % first and runs without one last', () => {
+    const runs = [
+      run({ id: 'a', gainPct: '-0.90' }),
+      run({ id: 'b', gainPct: null }),
+      run({ id: 'c', gainPct: '1.26' }),
+      run({ id: 'd', gainPct: '0.00' }),
+    ];
+    expect(runs.sort(byGainDesc).map((r) => r.id)).toEqual(['c', 'd', 'a', 'b']);
   });
 });

@@ -191,3 +191,11 @@ export function matchesRuntime(
   }
   return true;
 }
+
+/** Strategy cards sort by Gain %, highest first; runs without one go last (N544). */
+export function byGainDesc(a: RuntimeSummaryDto, b: RuntimeSummaryDto): number {
+  const ga = a.gainPct === null ? -Infinity : Number(a.gainPct);
+  const gb = b.gainPct === null ? -Infinity : Number(b.gainPct);
+  if (ga === gb) return 0;
+  return gb > ga ? 1 : -1;
+}
