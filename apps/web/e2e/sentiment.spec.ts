@@ -313,5 +313,12 @@ test('shows the indices strip with a time or date on every figure (N524)', async
     // The 52-week range as a bar with the last value marked (N549).
     await expect(row.getByTestId('range-52')).toHaveAttribute('data-at', /^[01]\.\d{3}$/);
   }
+  // F&G under the VIX, from the stored daily scores (N552).
+  await expect(strip.locator('tbody tr')).toHaveCount(4);
+  await expect(strip.locator('tbody tr').nth(3)).toHaveAttribute('data-symbol', 'F&G');
+  const fng = strip.locator('tr[data-symbol="F&G"]');
+  await expect(fng.getByTestId('strip-as-of')).toHaveText(/^Close · \w{3}, \w{3} \d{1,2}$/);
+  await expect(fng.getByTestId('range-52')).toHaveAttribute('data-at', /^[01]\.\d{3}$/);
+  await expect(fng).toContainText('one score a day');
   await expect(strip.locator('thead')).not.toContainText('Volume');
 });

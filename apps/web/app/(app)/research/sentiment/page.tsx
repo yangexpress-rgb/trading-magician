@@ -12,6 +12,7 @@ import {
   CNN_DISPLAY_TERMS,
   FNG_SYMBOL,
   fngFreshness,
+  fngStripRow,
   nyDate,
   stripListings,
   stripRow,
@@ -33,7 +34,7 @@ export const metadata: Metadata = { title: 'Sentiment · Quantitative Research' 
 export const dynamic = 'force-dynamic';
 
 const STRIP_ATTRIBUTION =
-  'Delayed quotes and S&P 500 closes: Cboe Global Markets. Nasdaq-100 closes: FRED. S&P 500 index: S&P Dow Jones Indices; Nasdaq-100 index: Nasdaq, Inc.';
+  'Delayed quotes and S&P 500 closes: Cboe Global Markets. Nasdaq-100 closes: FRED. S&P 500 index: S&P Dow Jones Indices; Nasdaq-100 index: Nasdaq, Inc. Fear & Greed Index: CNN, from the app’s stored daily scores.';
 
 /**
  * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
@@ -61,11 +62,14 @@ export default async function SentimentPage() {
     const bySymbol = new Map(snapshots.map((r) => [r.symbol, r.snapshot]));
     strip = stripListings().map((l) => stripRow(l, bySymbol.get(l.symbol) ?? null, now));
     const days = cover.first ? await loadSentimentDays(tx, cover.first, nyDate(now)) : [];
+    const history = days.map((d) => [d.date, Number(d.score)] as [string, number]);
+    // F&G under the VIX (N552): the stored daily scores, one a day.
+    strip = [...strip, fngStripRow(history)];
     const id = (symbol: string, cls: string) =>
       instruments.find((i) => i.symbol === symbol && i.assetClass === cls)?.id ?? null;
     return {
       reading: reading ? { ...reading.reading, fetchedAt: reading.fetchedAt.toISOString() } : null,
-      history: days.map((d) => [d.date, Number(d.score)] as [string, number]),
+      history,
       latestDay: latest
         ? {
             date: latest.date,
