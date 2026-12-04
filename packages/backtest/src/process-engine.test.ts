@@ -887,3 +887,75 @@ describe('the position timeline (ADR 0133, N451)', () => {
     });
   });
 });
+
+describe('an undefined-risk sold set (P0a, N560, ADR 0154)', () => {
+  // A short straddle on DEMO-A at 100: the 100 put and the 100 call sold as one set.
+  const P100 = contract(E1, 'put', 100);
+  const C100 = contract(E1, 'call', 100);
+  const straddle = (allow: boolean, units = 1) =>
+    oneBlock(
+      [
+        leg('sp', 'Sell put', 'sell_short', spec('put', { type: 'atm' })),
+        leg('sc', 'Sell call', 'sell_short', spec('call', { type: 'atm' })),
+      ],
+      {
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+        ...(allow ? { allowUndefinedRisk: true } : {}),
+      },
+      units,
+    );
+  const bars = {
+    [P100.symbol]: contractBars(0, 24, () => 3),
+    [C100.symbol]: contractBars(0, 24, () => 3),
+  };
+
+  it('opens with permission, sized at its stress loss: 15% of 100 × 100 = $1,500 a set', async () => {
+    const { report } = await run(
+      straddle(true, 2),
+      underlying(25, () => 100),
+      [P100, C100],
+      bars,
+      day(5),
+      {
+        initialCapital: '2000',
+      },
+    );
+    // $2,000 covers one set's $1,500 stress loss, not two.
+    expect(report.sales.map((s) => [s.symbol, s.side, s.contracts])).toEqual([
+      [P100.symbol, 'sold', 1],
+      [C100.symbol, 'sold', 1],
+    ]);
+    expect(report.decisions[0]?.why).toContain(
+      "Block 1 (Sell put + Sell call): sized 1 set of 2: cash available of $2,000.00 covers 1 at the set's reserve of $1,500.00 each",
+    );
+  });
+
+  it('an entry the cash cannot fund is refused and recorded', async () => {
+    const { report } = await run(
+      straddle(true),
+      underlying(25, () => 100),
+      [P100, C100],
+      bars,
+      day(5),
+      {
+        initialCapital: '1000',
+      },
+    );
+    expect(report.sales).toEqual([]);
+    expect(report.decisions[0]?.why.join(' ')).toMatch(
+      /covers 0 at the set's reserve of \$1,500\.00/,
+    );
+  });
+
+  it('without permission no set is sold: its legs have no limit to their loss', async () => {
+    const { report } = await run(
+      straddle(false),
+      underlying(25, () => 100),
+      [P100, C100],
+      bars,
+      day(5),
+    );
+    expect(report.sales).toEqual([]);
+    expect(report.decisions[0]?.why.join(' ')).toMatch(/no limit to their loss/);
+  });
+});

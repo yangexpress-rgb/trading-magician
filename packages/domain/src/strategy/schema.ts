@@ -986,6 +986,14 @@ export const processBlockSchema = z.object({
    * an assigned call delivers are always bought back. Sold sets only.
    */
   assignedShares: z.enum(['sell', 'hold']).optional(),
+  /**
+   * Undefined-risk brief v0.2 §2 (N560, ADR 0154): the user's explicit
+   * permission for this set to sell more of a right than it buys. Off (absent)
+   * keeps the defined-risk rule (N431); on, the set saves and back tests with
+   * a standing warning, counts at its stress loss, and Start is refused
+   * (Alpaca accepts no uncovered short options).
+   */
+  allowUndefinedRisk: z.boolean().optional(),
   /** Optional; shown as its action in words when empty. */
   name: z.string().trim().max(60).optional(),
   /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */

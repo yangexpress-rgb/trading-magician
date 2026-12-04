@@ -23,8 +23,12 @@ import {
 } from '@tm/db';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import {
+  addBlockLeg,
   addDays,
   newWheelDefinition,
+  removeProcessBlock,
+  WHEEL_CALL_LEG_ID,
+  WHEEL_PUT_LEG_ID,
   nyDate,
   type OptionLeg,
   type StrategyDefinition,
@@ -649,6 +653,27 @@ describe('the Wheel on paper', LIFECYCLE, () => {
     await pass();
     const after = (await intents(s.id)).find((r) => r.id === shareClose!.id);
     expect(after?.state).not.toBe('ready');
+  });
+
+  it('refuses to start a set that allows undefined risk (N560, ADR 0154)', async () => {
+    clock = Date.parse('2026-11-03T14:31:00Z');
+    const price = await ztstaPrice();
+    const one = removeProcessBlock(
+      wheelOn(price, { strikeRule: { type: 'atm' } }),
+      WHEEL_CALL_LEG_ID,
+    );
+    const set = addBlockLeg(one, WHEEL_PUT_LEG_ID, 'call', () => 'naked-call', 'sell');
+    const def: StrategyDefinition = {
+      ...set,
+      process: {
+        ...set.process!,
+        blocks: set.process!.blocks.map((b) => ({ ...b, allowUndefinedRisk: true })),
+      },
+    };
+    await expect(start('Short straddle ZTSTA', def, capitalFor(price))).rejects.toMatchObject({
+      message: 'Alpaca does not accept uncovered short options.',
+      details: { reason: 'undefined_risk' },
+    });
   });
 
   it('is the only run on its account trading its stock (O276)', async () => {

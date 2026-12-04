@@ -1,3 +1,5 @@
+import Decimal from 'decimal.js';
+import { optionStressLoss, UNDEFINED_RISK_STRESS_MOVE } from '../options/reserve';
 import { randomId, type IdFactory } from './ids';
 import {
   PROCESS_MAX_BLOCKS,
@@ -374,11 +376,12 @@ function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition 
   const sold = b.legs.some((l) => l.side === 'sell_short');
   const set = b.legs.length > 1;
   const { assigned, ...on } = b.block.on;
-  const { assignedShares, costFloor, ...rest } = b.block;
+  const { assignedShares, costFloor, allowUndefinedRisk, ...rest } = b.block;
   const action = blockAction(b.leg);
   const next: ProcessBlock = {
     ...rest,
     ...(set && sold && assignedShares !== undefined ? { assignedShares } : {}),
+    ...(set && sold && allowUndefinedRisk !== undefined ? { allowUndefinedRisk } : {}),
     ...(!set && action?.side === 'sell' && action.right === 'call' && costFloor !== undefined
       ? { costFloor }
       : {}),
@@ -455,7 +458,16 @@ export function changeBlockAction(
           option: { ...structuredClone(first?.option ?? option), right: choice.right },
         };
   const repeat = { kind: 'repeat' } as const;
-  const { costFloor, exits, legs, kind: _k, assignedShares, on, ...rest } = block;
+  const {
+    costFloor,
+    exits,
+    legs,
+    kind: _k,
+    assignedShares,
+    allowUndefinedRisk,
+    on,
+    ...rest
+  } = block;
   void _k;
   const keptLegs = legs?.filter((id) => !dropped.has(id));
   const next: ProcessBlock =
@@ -469,6 +481,7 @@ export function changeBlockAction(
             : {}),
           ...(exits && block.kind !== 'asset' ? { exits } : {}),
           ...(assignedShares !== undefined ? { assignedShares } : {}),
+          ...(allowUndefinedRisk !== undefined ? { allowUndefinedRisk } : {}),
           // Assigned is kept here; `fitBlock` keeps it only where a leg is sold.
           on: {
             expired: on.expired ?? repeat,
@@ -826,6 +839,70 @@ function checkTransitions(
   }
 }
 
+/** The ±move an undefined-risk set is stressed at, in percent, for words. */
+const UNDEFINED_RISK_STRESS_PCT = new Decimal(UNDEFINED_RISK_STRESS_MOVE).times(100).toString();
+
+/** Why an undefined-risk run can't start (brief v0.2 §2; P0b decides whether it ever can). */
+export const UNDEFINED_RISK_START_REFUSAL = 'Alpaca does not accept uncovered short options.';
+
+/** A sold set that sells more of a right than it buys, with the block's permission (N560). */
+export function isUndefinedRiskSet(b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean {
+  if (!b.block.allowUndefinedRisk || b.legs.length < 2) return false;
+  const net = setShortsOverLongs(b);
+  return net.call > 0 || net.put > 0;
+}
+
+/** Whether any block of the process is an undefined-risk set (N560): Start refuses it. */
+export function hasUndefinedRisk(def: StrategyDefinition): boolean {
+  return processBlocks(def).some((b) => !isAssetBlock(b) && isUndefinedRiskSet(b));
+}
+
+/**
+ * The builder's stress estimate for an undefined-risk set before any contract
+ * is picked (N560): every leg taken at the money (strike = `price`), so one
+ * straddle on a $739 stock reads 15% × 739 × 100 = $11,085 a set. The back
+ * test and the reserve read the strikes actually picked.
+ */
+export function undefinedRiskStressEstimate(
+  b: Pick<BlockWithLeg, 'legs'>,
+  price: Decimal.Value,
+): Decimal | undefined {
+  const legs = b.legs.flatMap((l) =>
+    l.option
+      ? [
+          {
+            right: l.option.right,
+            strike: new Decimal(price),
+            quantity: l.side === 'sell_short' ? -1 : 1,
+          },
+        ]
+      : [],
+  );
+  if (legs.length === 0 || !new Decimal(price).gt(0)) return undefined;
+  return optionStressLoss(legs, price);
+}
+
+/**
+ * Suggested order and exposure limits for a process with undefined-risk sets
+ * (N560): units × the largest set's stress estimate, plus 10% for the price
+ * to move, rounded up to $1,000 (the O281 headroom), in place of the
+ * notional suggestion. Undefined when no set allows undefined risk.
+ */
+export function undefinedRiskLimits(
+  def: StrategyDefinition,
+  price: Decimal.Value,
+): string | undefined {
+  const units = def.process?.units ?? 1;
+  let worst: Decimal | undefined;
+  for (const b of processBlocks(def)) {
+    if (isAssetBlock(b) || !isUndefinedRiskSet(b)) continue;
+    const s = undefinedRiskStressEstimate(b, price);
+    if (s && (!worst || s.gt(worst))) worst = s;
+  }
+  if (!worst) return undefined;
+  return worst.times(units).times('1.1').div(1000).ceil().times(1000).toFixed(0);
+}
+
 /** A leg set (A1, N431): defined risk, on one expiry rule. */
 function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAdd) {
   const ids = blockLegIds(b.block);
@@ -838,22 +915,45 @@ function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAd
       b.block.id,
     );
   // Defined risk only (sold-set design D4, N431): for each right, a set sells
-  // no more legs than it buys, the O2 combo rule (`comboStructureProblem`).
+  // no more legs than it buys, the O2 combo rule (`comboStructureProblem`),
+  // unless the block allows undefined risk (N560): then a standing warning.
   const net = setShortsOverLongs(b);
-  if (net.call > 0)
+  if (b.block.allowUndefinedRisk && (net.call > 0 || net.put > 0)) {
+    const sides = [
+      net.call > 0 ? 'more calls than it buys, so its loss has no limit as the price rises' : '',
+      net.put > 0 ? 'more puts than it buys, so it can lose down to a price of 0' : '',
+    ].filter(Boolean);
     add(
-      'error',
-      'process_set_naked_call',
-      `Block ${b.index + 1} sells more calls than it buys, so its loss has no limit as the price rises: buy a call for each call the set sells`,
+      'warning',
+      'process_set_undefined_risk',
+      `Block ${b.index + 1} allows undefined risk: it sells ${sides.join(', and ')}. Its loss is not capped; it counts at its stress loss, the worse of a ${UNDEFINED_RISK_STRESS_PCT}% move either way. ${UNDEFINED_RISK_START_REFUSAL}`,
       [...at, 'legs'],
       b.block.id,
     );
-  if (net.put > 0)
+  } else {
+    if (net.call > 0)
+      add(
+        'error',
+        'process_set_naked_call',
+        `Block ${b.index + 1} sells more calls than it buys, so its loss has no limit as the price rises: buy a call for each call the set sells`,
+        [...at, 'legs'],
+        b.block.id,
+      );
+    if (net.put > 0)
+      add(
+        'error',
+        'process_set_naked_put',
+        `Block ${b.index + 1} sells more puts than it buys: buy a put for each put the set sells, or sell one put on its own block as a cash-secured put`,
+        [...at, 'legs'],
+        b.block.id,
+      );
+  }
+  if (b.block.allowUndefinedRisk && net.call <= 0 && net.put <= 0)
     add(
       'error',
-      'process_set_naked_put',
-      `Block ${b.index + 1} sells more puts than it buys: buy a put for each put the set sells, or sell one put on its own block as a cash-secured put`,
-      [...at, 'legs'],
+      'process_undefined_risk_unused',
+      `Block ${b.index + 1}: allow undefined risk only on a set that sells more of a right than it buys`,
+      [...at, 'allowUndefinedRisk'],
       b.block.id,
     );
   const rules = new Set(

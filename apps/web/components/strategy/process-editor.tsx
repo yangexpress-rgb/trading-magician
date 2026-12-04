@@ -11,6 +11,10 @@ import {
   checkProcess,
   isAssetBlock,
   isSoldSet,
+  isUndefinedRiskSet,
+  setShortsOverLongs,
+  undefinedRiskLimits,
+  undefinedRiskStressEstimate,
   isWheelShaped,
   moveProcessBlock,
   newProcessBlock,
@@ -105,7 +109,12 @@ export function ProcessEditor({
 
   // G7: maximum order size and strategy exposure = U × strike estimate × 100, plus 10% (O281).
   const estimate = underlying?.latestClose ? Number(underlying.latestClose) : undefined;
-  const suggested = estimate && estimate > 0 ? wheelRiskLimits(process.units, estimate) : undefined;
+  // N560: a process with an undefined-risk set suggests limits at its stress loss instead.
+  const stressLimits =
+    estimate && estimate > 0 ? undefinedRiskLimits(definition, estimate) : undefined;
+  const suggested =
+    stressLimits ??
+    (estimate && estimate > 0 ? wheelRiskLimits(process.units, estimate) : undefined);
   const risk = definition.risk;
   const limitsMatch =
     suggested !== undefined &&
@@ -206,6 +215,8 @@ export function ProcessEditor({
               count={blocks.length}
               definition={definition}
               notes={notes.get(b.block.id) ?? []}
+              price={estimate}
+              money={money}
               onBlock={(patch) => setBlock(b.block.id, patch)}
               onBoth={(legPatch, blockPatch) => {
                 const legged = {
@@ -277,9 +288,19 @@ export function ProcessEditor({
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <p>
                 {money(suggested)} for the largest order and the strategy&rsquo;s exposure:{' '}
-                {process.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, plus 10%
-                for the price to move, rounded up. There is no daily loss limit and no strategy
-                trailing stop.
+                {stressLimits ? (
+                  <>
+                    {process.units} × the set&rsquo;s stress loss, a 15% move in{' '}
+                    {underlying?.symbol} (about {money(estimate ?? 0)}) either way with every leg at
+                    the money, plus 10% for the price to move, rounded up.
+                  </>
+                ) : (
+                  <>
+                    {process.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, plus
+                    10% for the price to move, rounded up.
+                  </>
+                )}{' '}
+                There is no daily loss limit and no strategy trailing stop.
               </p>
               {!limitsMatch && (
                 <Button
@@ -329,6 +350,8 @@ function BlockCard({
   count,
   definition,
   notes,
+  price,
+  money,
   onBlock,
   onBoth,
   onAction,
@@ -343,6 +366,9 @@ function BlockCard({
   count: number;
   definition: StrategyDefinition;
   notes: { severity: 'error' | 'warning'; message: string }[];
+  /** The underlying's latest close, for the stress estimate (N560). */
+  price: number | undefined;
+  money: (v: string | number) => string;
   onBlock: (patch: (b: ProcessBlock) => ProcessBlock) => void;
   onBoth: (
     leg: (o: PlannedOrder) => PlannedOrder,
@@ -606,6 +632,42 @@ function BlockCard({
           <option value="hold">Hold the shares as the unit&rsquo;s lot</option>
         </MiniSelect>
       )}
+
+      {soldSet &&
+        (block.allowUndefinedRisk === true ||
+          setShortsOverLongs(b).call > 0 ||
+          setShortsOverLongs(b).put > 0) && (
+          <label className="mt-2 flex items-start gap-2 text-sm">
+            <input
+              id={idOf('undefined-risk')}
+              type="checkbox"
+              className="mt-1"
+              checked={block.allowUndefinedRisk === true}
+              onChange={(e) =>
+                onBlock((x) => {
+                  const { allowUndefinedRisk: _u, ...rest } = x;
+                  void _u;
+                  return e.target.checked ? { ...rest, allowUndefinedRisk: true } : rest;
+                })
+              }
+            />
+            <span>
+              Allow undefined risk
+              <span className="block text-xs text-ink-muted">
+                Lets this set sell more puts or calls than it buys, such as a short straddle. Its
+                loss is not capped. It saves and back tests, counted at its stress loss: what the
+                legs lose if the price moved 15% at once, the worse way, before any credit. Start
+                stays refused: Alpaca does not accept uncovered short options.
+              </span>
+              {isUndefinedRiskSet(b) && price !== undefined && (
+                <span className="block text-xs text-warn" data-testid="stress-estimate">
+                  Stress loss about {money(undefinedRiskStressEstimate(b, price)?.toFixed(0) ?? 0)}{' '}
+                  a set, with every leg at the money at about {money(price)}.
+                </span>
+              )}
+            </span>
+          </label>
+        )}
 
       {!set && action?.side === 'sell' && action.right === 'call' && (
         <label className="mt-2 flex items-start gap-2 text-sm">

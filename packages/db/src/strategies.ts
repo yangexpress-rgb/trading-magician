@@ -33,6 +33,8 @@ import {
   type ValidationResult,
   optionsStartProblem,
   optionsTradingEnabled,
+  hasUndefinedRisk,
+  UNDEFINED_RISK_START_REFUSAL,
   capitalOf,
   DEFAULT_INITIAL_CAPITAL,
   normaliseCapital,
@@ -1534,6 +1536,13 @@ export async function startStrategy(
   if (optionsProblem) {
     throw new StrategyError('transition_blocked', optionsProblem.message, {
       reason: optionsProblem.reason,
+      details: [],
+    });
+  }
+  // N560 (ADR 0154): an undefined-risk set can't run; Alpaca accepts no uncovered short options.
+  if (!machine && hasUndefinedRisk(stored)) {
+    throw new StrategyError('transition_blocked', UNDEFINED_RISK_START_REFUSAL, {
+      reason: 'undefined_risk',
       details: [],
     });
   }
