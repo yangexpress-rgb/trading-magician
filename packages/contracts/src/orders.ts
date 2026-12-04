@@ -445,6 +445,25 @@ export interface ExecutionStatusDto {
   recentlyClosed: ClosedIncidentDto[];
 }
 
+/** Query string for GET /execution/stopped (cycle-records brief v0.2 §3.6). */
+export const stoppedRunsQuery = z.object({
+  accountId: z.string().uuid().optional(),
+  strategyId: z.string().uuid().optional(),
+  runtimeId: z.string().uuid().optional(),
+  type: z.enum(['options', 'stock_etf']).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export type StoppedRunsQuery = z.input<typeof stoppedRunsQuery>;
+
+/** Stopped runs, newest stop first, one page (brief v0.2 §3.6). */
+export interface StoppedRunsDto {
+  todaySession: string;
+  /** Every stopped run the filters match, before the page. */
+  total: number;
+  runtimes: RuntimeSummaryDto[];
+}
+
 // ---------------------------------------------------------------------------
 // Notifications (§16.3)
 

@@ -5,6 +5,7 @@ import {
   type ExecutionStatusDto,
   type OrderListDto,
   type PositionDto,
+  type StoppedRunsDto,
 } from '@tm/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PAGE_SIZE, pageFrom } from '@/components/list/pager';
@@ -116,4 +117,48 @@ export function useOrders(
     current: loadedFor === key,
     refresh: () => void load(),
   };
+}
+
+/** What the Stopped list is read with (brief v0.2 §3.6): the bar's run filters and a page. */
+export interface StoppedRunsAsk {
+  accountId?: string | undefined;
+  strategyId?: string | undefined;
+  runtimeId?: string | undefined;
+  type?: 'options' | 'stock_etf' | undefined;
+  page: number;
+}
+
+/**
+ * Stopped runs for Execution › Strategies under the Stopped filter, read from
+ * the server a page at a time (the execution status leaves them out). `ask`
+ * null reads nothing; `version` re-reads them whenever the page refreshes.
+ */
+export function useStoppedRuns(
+  ask: StoppedRunsAsk | null,
+  version: number,
+): { data: StoppedRunsDto | null; current: boolean; error: string | null } {
+  const [data, setData] = useState<StoppedRunsDto | null>(null);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const key = ask ? JSON.stringify(ask) : null;
+  useEffect(() => {
+    if (!key) return;
+    const { page, ...f } = JSON.parse(key) as StoppedRunsAsk;
+    let live = true;
+    apiClient.execution
+      .stopped({ ...f, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        setLoadedFor(key);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (live) setError(e instanceof ApiError ? e.message : 'Could not load stopped runs.');
+      });
+    return () => {
+      live = false;
+    };
+  }, [key, version]);
+  return { data, current: key !== null && loadedFor === key, error };
 }

@@ -89,7 +89,7 @@ import {
   type Chip,
 } from './execution-filter-bar';
 import { EXECUTION_TABS, executionPath, tabOf, type ExecutionTab } from '@/lib/execution-tabs';
-import { useOrders, type LiveState, type OrdersData } from './use-orders';
+import { useOrders, useStoppedRuns, type LiveState, type OrdersData } from './use-orders';
 import { Pager, pageFrom } from '@/components/list/pager';
 
 const LIVE_TEXT: Record<LiveState, string> = {
@@ -1016,6 +1016,21 @@ export function ExecutionView({
   const [runtimeView, chooseView] = useRuntimeView();
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
   const data = useOrders(ordersFilters, prefs.timeZone, rolling);
+  // Stopped runs come from the server a page at a time (brief v0.2 §3.6): the
+  // execution status itself lists only runs that are on or still have working orders.
+  const stoppedView = tab === 'strategies' && bar.status === 'stopped';
+  const stopped = useStoppedRuns(
+    stoppedView
+      ? {
+          accountId: filters.accountId,
+          strategyId: filters.runtimeId ? undefined : filters.strategyId,
+          runtimeId: filters.runtimeId,
+          type: filters.type,
+          page: pageFrom(filters.page),
+        }
+      : null,
+    data.version,
+  );
   const symbols = useMemo(() => new Map(instruments.map((i) => [i.id, i.symbol])), [instruments]);
 
   /** The address for these bar settings, keeping `started` (the just-started highlight). */
@@ -1085,7 +1100,9 @@ export function ExecutionView({
   const settled = data.current && data.live === 'live';
   const counts = settled ? data.list?.counts : undefined;
   // A page past the end (orders moved on, or an old link) goes back to the first.
-  const pastEnd = Boolean(filters.page && settled && data.list?.orders.length === 0);
+  const pastEnd = Boolean(
+    tab === 'orders' && filters.page && settled && data.list?.orders.length === 0,
+  );
   useEffect(() => {
     if (pastEnd) {
       window.history.replaceState(
@@ -1134,17 +1151,23 @@ export function ExecutionView({
       ? r.runtimeId === filters.runtimeId
       : !filters.strategyId || r.strategyId === filters.strategyId;
   const todaySession = data.status?.todaySession ?? '';
-  const status = data.status && {
-    ...data.status,
-    runtimes: data.status.runtimes.filter(
-      (r) =>
-        inAccount(r.accountId) &&
-        ofType(r) &&
-        ofStrategy({ strategyId: r.strategyId, runtimeId: r.id }) &&
-        (!bar.status || runtimeShownStatus(r) === bar.status) &&
-        (!bar.activeToday || activeToday(r, todaySession)),
-    ),
-  };
+  const baseRuntimes = stoppedView
+    ? stopped.current
+      ? stopped.data?.runtimes
+      : undefined
+    : data.status?.runtimes;
+  const status = data.status &&
+    baseRuntimes && {
+      ...data.status,
+      runtimes: baseRuntimes.filter(
+        (r) =>
+          inAccount(r.accountId) &&
+          ofType(r) &&
+          ofStrategy({ strategyId: r.strategyId, runtimeId: r.id }) &&
+          (!bar.status || runtimeShownStatus(r) === bar.status) &&
+          (!bar.activeToday || activeToday(r, todaySession)),
+      ),
+    };
   const positions =
     data.positions?.filter((p) => inAccount(p.accountId) && ofType(p) && ofStrategy(p)) ?? null;
   // Each tab's count is what it would show if clicked now (brief v0.3 §3.1).
@@ -1365,9 +1388,18 @@ export function ExecutionView({
           <Alert>{data.error}</Alert>
         </div>
       )}
+      {stoppedView && stopped.error && (
+        <div className="mb-4">
+          <Alert>{stopped.error}</Alert>
+        </div>
+      )}
       {tab === 'strategies' &&
         status &&
-        (data.status?.runtimes.length === 0 ? (
+        (stoppedView && stopped.data?.total === 0 ? (
+          <EmptyState icon={<OrdersIcon />} title="No stopped runs">
+            No stopped run matches these filters. A run shows here once it is stopped.
+          </EmptyState>
+        ) : !stoppedView && data.status?.runtimes.length === 0 ? (
           <EmptyState icon={<OrdersIcon />} title="No strategies in execution">
             Strategies appear here once they run on paper. Build and test one in the Strategy Lab,
             then start it from its Back Test panel.
@@ -1392,6 +1424,14 @@ export function ExecutionView({
             onDetail={setRunDetail}
           />
         ))}
+      {stoppedView && stopped.current && stopped.data && (
+        <Pager
+          page={pageFrom(filters.page)}
+          total={stopped.data.total}
+          noun="stopped runs"
+          onPage={(p) => set({ page: p > 1 ? String(p) : undefined })}
+        />
+      )}
       {tab === 'orders' && (
         <OrdersTab
           phone={phone}
