@@ -419,7 +419,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       if (closingSets.has(key)) continue;
       const opening = openingSets.get(key);
       if (opening && legs.length < opening.legs.length) {
-        reserved = reserved.plus((soldSetReserve(b, opening.legs) ?? ZERO).times(opening.count));
+        reserved = reserved.plus(
+          (soldSetReserve(b, opening.legs, markClose) ?? ZERO).times(opening.count),
+        );
         continue;
       }
       const each = soldSetReserve(
@@ -430,6 +432,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           sign: x.quantity < 0 ? (-1 as const) : (1 as const),
           price: x.openPrice,
         })),
+        markClose,
       );
       reserved = reserved.plus((each ?? ZERO).times(Math.abs(legs[0]?.quantity ?? 0)));
     }
@@ -1083,6 +1086,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
               sign: x.quantity < 0 ? (-1 as const) : (1 as const),
               price: x.openPrice,
             })),
+            price,
           );
           setsReserved = setsReserved.plus((each ?? ZERO).times(Math.abs(legs[0]?.quantity ?? 0)));
         }
@@ -1210,6 +1214,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
                   const reserve = soldSetReserve(
                     b,
                     priced.map((x) => ({ ...x, price: x.price as Decimal })),
+                    price,
                   );
                   if (reserve) {
                     picks.set(b.block.id, legs);

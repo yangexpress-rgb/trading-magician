@@ -23,3 +23,31 @@ covered; the built-in paper broker trades no options.
    market; an order unfilled after a minute is cancelled. It runs only while the worker's
    `UNCOVERED_PROBE_ACCOUNT` and `UNCOVERED_PROBE_DATE` are set, and they are unset afterwards.
    No run, intent or cycle is made: it tests the broker, not a strategy.
+2. **P0a, undefined-risk sets modelled and back tested (N560).**
+   - A block carries `allowUndefinedRisk` (default off, absent). Off: the two errors
+     `process_set_naked_call` / `process_set_naked_put` stand word for word. On, on a set that
+     sells more of a right than it buys: one standing warning `process_set_undefined_risk`, shown
+     in the builder (with the stress estimate beside the setting), in the strategy's validation,
+     and in its plain-words summary. On a defined-risk set it is an error; it is dropped when the
+     block stops being a sold set.
+   - **Stress loss** (`optionStressLoss`): the legs' intrinsic payoff at S × 0.85 and S × 1.15,
+     the worse side, × 100 × sets, credit not counted, any debit added (the `optionReserve`
+     convention). One SPY straddle at 739 with SPY at 739.22: 850.103 − 739 = 111.103 a share,
+     $11,110.30 a set.
+   - `soldSetReserve` returns the stress loss for such a set at the underlying's price, so back
+     test buying power reserves it while the set is open and refuses an entry the cash can't
+     fund, with the reason recorded. The builder's suggested limits become units × the stress
+     estimate (every leg at the money) + 10%, rounded up to $1,000, in place of the notional.
+   - **Start is refused** before any other step of the plan: "Alpaca does not accept uncovered
+     short options." (`UNDEFINED_RISK_START_REFUSAL`, reason `undefined_risk`), until P0b says
+     otherwise.
+
+## Consequences
+
+- Process back tests apply no strategy-exposure limit to any process (they never did); the
+  stress loss reaches them through buying power. Account monitoring needs no change while no
+  undefined-risk position can exist at the broker; if P0b ever passes, the Accounts card's
+  per-expiry reserve (`openOptionGroups`) must read the stress loss where `optionReserve` is
+  undefined, and the paper runtime's sold-set reserve must pass the underlying's price.
+- Sold sets are never assigned in back tests (ADR 0132), so a short straddle's back test
+  closes it on the session before expiry (2% rule) or on its block's exits.

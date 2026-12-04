@@ -4,7 +4,14 @@ import {
   describeTrigger,
   type SymbolLookup,
 } from '@tm/domain/strategy-text';
-import { stockGroup, type StrategyDefinition } from '@tm/domain';
+import {
+  isAssetBlock,
+  isUndefinedRiskSet,
+  processBlocks,
+  stockGroup,
+  UNDEFINED_RISK_START_REFUSAL,
+  type StrategyDefinition,
+} from '@tm/domain';
 
 /**
  * A strategy in plain words, for `get_strategy` (brief §4): the app's own
@@ -80,5 +87,11 @@ export function strategySummary(
     r.maxInstrumentsHeld && `${r.maxInstrumentsHeld} instruments held`,
   ].filter(Boolean);
   if (risk.length > 0) lines.push(`Risk limits: ${risk.join(', ')}.`);
+  // N560: an undefined-risk set is named wherever the strategy's risk is summarised.
+  for (const b of processBlocks(def))
+    if (!isAssetBlock(b) && isUndefinedRiskSet(b))
+      lines.push(
+        `Block ${b.index + 1} allows undefined risk: its loss is not capped; it counts at its stress loss, the worse of a 15% move either way, credit not counted. ${UNDEFINED_RISK_START_REFUSAL}`,
+      );
   return lines;
 }

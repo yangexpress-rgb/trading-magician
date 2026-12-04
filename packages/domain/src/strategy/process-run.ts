@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 import { comboBuyingPower, type ComboLeg } from '../options/combo';
+import { optionStressLoss } from '../options/reserve';
 import { OPTIONS_DEFAULTS } from '../options/trading';
 import {
   assetSide,
@@ -396,7 +397,9 @@ function resolveSoldSet(
  * it: the full width plus any debit, ignoring the credit (O241). A block that
  * holds assigned shares reserves each short put's strike instead, the cash its
  * shares would take. Undefined when the legs, as picked, have no limit to
- * their loss.
+ * their loss, unless the block allows undefined risk (N560): then its stress
+ * loss at the underlying's price (`optionStressLoss`), the figure exposure and
+ * buying power count it at.
  */
 export function soldSetReserve(
   b: Pick<BlockWithLeg, 'block'>,
@@ -406,6 +409,8 @@ export function soldSetReserve(
     sign: 1 | -1;
     price: Decimal.Value;
   }[],
+  /** The underlying's price now; only an undefined-risk set reads it. */
+  underlyingPrice?: Decimal.Value,
 ): Decimal | undefined {
   const combo: ComboLeg[] = legs.map((l) => ({
     right: l.right,
@@ -413,7 +418,11 @@ export function soldSetReserve(
     quantity: l.sign,
   }));
   const debit = legs.reduce((sum, l) => sum.plus(new Decimal(l.price).times(l.sign)), ZERO);
-  const width = comboBuyingPower(combo, debit, MULTIPLIER);
+  const width =
+    comboBuyingPower(combo, debit, MULTIPLIER) ??
+    (b.block.allowUndefinedRisk && underlyingPrice !== undefined
+      ? optionStressLoss(combo, underlyingPrice, { debit, multiplier: MULTIPLIER })
+      : undefined);
   if (!width || b.block.assignedShares !== 'hold') return width;
   const strikes = legs
     .filter((l) => l.right === 'put' && l.sign < 0)
