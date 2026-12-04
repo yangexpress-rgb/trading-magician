@@ -153,6 +153,8 @@ export interface PerformanceSummaryDto {
     accountMode: 'paper' | 'live';
     net: string;
     closedTrades: number;
+    /** A state machine's row: Closed trades reads "See States" (brief v0.2 §3.5). */
+    machine: boolean;
     peakCapital: string;
     returnOnPeakCapitalPct: string | null;
     /** P/L over today's NYSE session, and its % of the capital at work then (N296). */
@@ -218,9 +220,10 @@ export interface PerformanceTradeLegDto {
   closed: string;
   averageOpen: string;
   averageClose: string | null;
-  gross: string;
-  fees: string;
-  net: string;
+  /** Realised on what the leg closed; null while none of it has. */
+  gross: string | null;
+  fees: string | null;
+  net: string | null;
 }
 
 export interface PerformanceTradeDto {
@@ -234,9 +237,12 @@ export interface PerformanceTradeDto {
   mode: 'paper' | 'live';
   openedAt: string;
   closedAt: string | null;
-  gross: string;
-  fees: string;
-  net: string;
+  /** A state machine's cycle: out of cycle counts and win rate (cycle-records brief v0.2 §3.5). */
+  machine: boolean;
+  /** Realised: the whole cycle once closed, what it closed so far while open, null if nothing (§2.6). */
+  gross: string | null;
+  fees: string | null;
+  net: string | null;
   capital: string;
   returnPct: string | null;
   legs: PerformanceTradeLegDto[];

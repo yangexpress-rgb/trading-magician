@@ -10,11 +10,12 @@ import {
   MACHINE_FORM,
   liveTradingEnabled,
   runAwaitsConfirmation,
+  nyDate,
   valuationSession,
   type OptionOrderDetail,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { and, asc, count, desc, eq, inArray, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { accountFeedChains, fallbackInUse } from './account-feeds';
 import { haltText, runtimeAccountHalt } from './account-risk';
 import { recordAudit } from './audit';
@@ -34,6 +35,7 @@ import { latestMarks, type LatestMark } from './latest-marks';
 import { runFigures, runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
 import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
+import { cycleOutcomes, returnPctOf, runCycleFigures, type CycleOutcome } from './cycle-outcomes';
 import {
   requestCancel,
   resumeRuntime,
@@ -1156,7 +1158,12 @@ export interface RuntimeSummary {
   startedAt: string;
   stoppedAt: string | null;
   workingOrders: number;
-  /** This run's cycles by outcome (N280). */
+  /**
+   * A state machine (ADR 0124): measured by its stays, so its cycle counts and
+   * win rate read "See States" (cycle-records brief v0.2 §3.5).
+   */
+  machine: boolean;
+  /** This run's cycles by outcome (N280), from the ledger (brief v0.2 §3.5). */
   cycles: CycleCounts;
   /** Cycles that completed (Exit closed them) in today's session (N326). */
   completedToday: number;
@@ -1187,7 +1194,8 @@ export interface RuntimeSummary {
 }
 
 /**
- * A run's cycles by outcome (N280): completed = Exit closed the position; active = Entry
+ * A run's cycles by outcome (N280), read from the ledger (brief v0.2 §3.5):
+ * completed = every lot the cycle opened has closed; active = Entry
  * filled and the position is still open or exiting; rejected = ended with nothing filled
  * (a refused, rejected, canceled or expired Entry); entering = Entry orders still working.
  */
@@ -1306,38 +1314,6 @@ async function runtimeSummaries(
     .where(inArray(brokerOrders.state, [...WORKING_STATES]))
     .groupBy(orderIntents.runtimeId)
     .as('working');
-  const byStatus = (st: string) =>
-    sql<number>`count(*) filter (where ${strategyCycles.status} = ${st})`.mapWith(Number);
-  const cycleCounts = tx
-    .select({
-      runtimeId: strategyCycles.runtimeId,
-      completed: byStatus('closed').as('completed'),
-      active:
-        sql<number>`count(*) filter (where ${strategyCycles.status} in ('open', 'exit_working'))`
-          .mapWith(Number)
-          .as('active'),
-      rejected: byStatus('aborted').as('rejected'),
-      completedToday:
-        sql<number>`count(*) filter (where ${strategyCycles.status} = 'closed' and ${closedOn(today)})`
-          .mapWith(Number)
-          .as('completed_today'),
-      rejectedToday:
-        sql<number>`count(*) filter (where ${strategyCycles.status} = 'aborted' and ${closedOn(today)})`
-          .mapWith(Number)
-          .as('rejected_today'),
-      entering: byStatus('entry_working').as('entering'),
-      realizedPnl:
-        sql<string>`coalesce(sum(${strategyCycles.realizedPnl}) filter (where ${strategyCycles.status} = 'closed'), 0)::text`.as(
-          'realized_pnl',
-        ),
-      wins: sql<number>`count(*) filter (where ${strategyCycles.status} = 'closed' and ${strategyCycles.realizedPnl} > 0)`
-        .mapWith(Number)
-        .as('wins'),
-      lastEntryAt: sql<Date | null>`max(${strategyCycles.entryTriggeredAt})`.as('last_entry_at'),
-    })
-    .from(strategyCycles)
-    .groupBy(strategyCycles.runtimeId)
-    .as('cycle_counts');
   const rows = await tx
     .select({
       id: strategyRuntimes.id,
@@ -1358,27 +1334,25 @@ async function runtimeSummaries(
       startedAt: strategyRuntimes.startedAt,
       stoppedAt: strategyRuntimes.stoppedAt,
       workingOrders: working.n,
-      completed: cycleCounts.completed,
-      active: cycleCounts.active,
-      rejected: cycleCounts.rejected,
-      entering: cycleCounts.entering,
-      completedToday: cycleCounts.completedToday,
-      rejectedToday: cycleCounts.rejectedToday,
-      realizedPnl: cycleCounts.realizedPnl,
-      wins: cycleCounts.wins,
-      lastEntryAt: cycleCounts.lastEntryAt,
     })
     .from(strategyRuntimes)
     .leftJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
     .leftJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
     .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
     .leftJoin(working, eq(working.runtimeId, strategyRuntimes.id))
-    .leftJoin(cycleCounts, eq(cycleCounts.runtimeId, strategyRuntimes.id))
     .where(scope.where(sql`${working.n}`))
     .orderBy(...scope.orderBy)
     .limit(scope.limit ?? 10_000)
     .offset(scope.offset ?? 0);
   const chains = await accountFeedChains(tx);
+  // Counts, Realized P/L and wins read the ledger (cycle-records brief v0.2 §3.4, §3.5).
+  const figures = runCycleFigures(
+    await cycleOutcomes(
+      tx,
+      rows.map((r) => r.id),
+    ),
+    today,
+  );
   const todays = await runtimeTodayFigures(
     tx,
     rows.map((r) => r.id),
@@ -1412,6 +1386,7 @@ async function runtimeSummaries(
       confirmedAt: r.confirmedAt,
     });
     const cycle = latestCycle.get(r.id);
+    const fig = figures.get(r.id);
     const runState = (r.runState ?? {}) as Pick<RuntimeState, 'machine' | 'process'>;
     const line = runStateLine({
       status: r.status,
@@ -1446,19 +1421,19 @@ async function runtimeSummaries(
       startedAt: r.startedAt.toISOString(),
       stoppedAt: iso(r.stoppedAt),
       workingOrders: Number(r.workingOrders ?? 0),
+      machine: r.form === MACHINE_FORM,
       cycles: {
-        completed: Number(r.completed ?? 0),
-        active: Number(r.active ?? 0),
-        rejected: Number(r.rejected ?? 0),
-        entering: Number(r.entering ?? 0),
+        completed: fig?.completed ?? 0,
+        active: fig?.active ?? 0,
+        rejected: fig?.rejected ?? 0,
+        entering: fig?.entering ?? 0,
       },
-      completedToday: Number(r.completedToday ?? 0),
-      rejectedToday: Number(r.rejectedToday ?? 0),
+      completedToday: fig?.completedToday ?? 0,
+      rejectedToday: fig?.rejectedToday ?? 0,
       today: todays.get(r.id) ?? NO_TODAY,
-      realizedPnl: r.realizedPnl ?? '0',
-      wins: Number(r.wins ?? 0),
-      // A raw aggregate comes back as text, not a Date.
-      lastEntryAt: r.lastEntryAt ? new Date(r.lastEntryAt).toISOString() : null,
+      realizedPnl: (fig?.realized ?? new Decimal(0)).toFixed(2),
+      wins: fig?.wins ?? 0,
+      lastEntryAt: fig?.lastEntryAt?.toISOString() ?? null,
       stateLabel: line.label,
       stateSince: line.since,
       equity: (equities.get(r.id)?.equity ?? new Decimal(r.startingCapital)).toFixed(2),
@@ -1493,21 +1468,7 @@ export const RUN_DETAIL_KINDS = [
 ] as const;
 export type RunDetailKind = (typeof RUN_DETAIL_KINDS)[number];
 
-/** A cycle closed in the NYSE session `day` (New York date). */
-const closedOn = (day: string) =>
-  sql`to_char(${strategyCycles.closedAt} at time zone 'America/New_York', 'YYYY-MM-DD') = ${day}`;
-
 const NO_TODAY: RuntimeToday = { pnl: '0.00', realized: '0.00', unrealized: '0.00', pct: null };
-
-const DETAIL_CYCLE_STATUSES: Record<
-  Exclude<RunDetailKind, 'working' | 'completed_today' | 'rejected_today' | 'today'>,
-  string[]
-> = {
-  completed: ['closed'],
-  active: ['open', 'exit_working'],
-  rejected: ['aborted'],
-  entering: ['entry_working'],
-};
 
 /** At most this many cycles, newest first, are listed in one detail view. */
 export const RUN_DETAIL_CYCLE_LIMIT = 300;
@@ -1516,10 +1477,17 @@ export interface RunDetailCycle {
   id: string;
   seq: number;
   status: string;
+  /** What it came to, from the ledger (brief v0.2 §3.5); null for a cycle that filled nothing. */
+  outcome: CycleOutcome | null;
   entryTriggeredAt: string;
   positionOpenedAt: string | null;
   closedAt: string | null;
+  /** Net P/L in dollars, after every fee (N541), once completed; null before (brief v0.2 §3.4). */
   realizedPnl: string | null;
+  /** The fees in that net; null until completed. */
+  fees: string | null;
+  /** Net as a % of the cycle's capital, as Performance's Trades has it; null until completed. */
+  returnPct: string | null;
   note: string | null;
   /** Whether the cycle's own fills still leave something held (shown for process runs). */
   holding: boolean;
@@ -1561,69 +1529,94 @@ export async function getRunDetail(
   const def = run.definition as StrategyDefinition | null;
   const process = def ? isProcess(def) : false;
 
-  const byKind = (): SQL | undefined => {
-    if (kind === 'completed_today')
-      return and(eq(strategyCycles.status, 'closed'), closedOn(today));
-    if (kind === 'rejected_today')
-      return and(eq(strategyCycles.status, 'aborted'), closedOn(today));
-    // Today's return: cycles closed today, and those still holding a position.
-    if (kind === 'today')
-      return or(
-        and(eq(strategyCycles.status, 'closed'), closedOn(today)),
-        inArray(strategyCycles.status, ['open', 'exit_working']),
-      );
-    return inArray(strategyCycles.status, DETAIL_CYCLE_STATUSES[kind as 'completed'] as never[]);
+  // What each cycle came to, from the ledger (cycle-records brief v0.2 §3.4, §3.5).
+  const outcomes = await cycleOutcomes(tx, [runtimeId]);
+  const outcomeById = new Map(outcomes.map((c) => [c.id, c]));
+  const closedToday = (c: (typeof outcomes)[number]) =>
+    c.closedAt !== null && nyDate(c.closedAt) === today;
+  const counted = (c: (typeof outcomes)[number]): boolean => {
+    switch (kind) {
+      case 'completed_today':
+        return c.outcome === 'completed' && closedToday(c);
+      case 'rejected_today':
+        return c.outcome === 'rejected' && closedToday(c);
+      // Today's return: cycles completed today, and those still holding a position.
+      case 'today':
+        return (c.outcome === 'completed' && closedToday(c)) || c.outcome === 'active';
+      default:
+        return c.outcome === kind;
+    }
   };
-  const cycleWhere =
-    kind === 'working'
-      ? and(
-          eq(strategyCycles.runtimeId, runtimeId),
-          sql`exists (select 1 from ${orderIntents} join ${brokerOrders} on ${brokerOrders.intentId} = ${orderIntents.id}
-            where ${orderIntents.cycleId} = ${strategyCycles.id} and ${inArray(brokerOrders.state, [...WORKING_STATES])})`,
-        )
-      : and(eq(strategyCycles.runtimeId, runtimeId), byKind());
-  const [{ n }] = (await tx.select({ n: count() }).from(strategyCycles).where(cycleWhere)) as [
-    { n: number },
-  ];
-  const rows = await tx
-    .select({
-      id: strategyCycles.id,
-      seq: strategyCycles.seq,
-      status: strategyCycles.status,
-      entryTriggeredAt: strategyCycles.entryTriggeredAt,
-      positionOpenedAt: strategyCycles.positionOpenedAt,
-      closedAt: strategyCycles.closedAt,
-      realizedPnl: strategyCycles.realizedPnl,
-      note: strategyCycles.note,
-    })
-    .from(strategyCycles)
-    .where(cycleWhere)
-    .orderBy(desc(strategyCycles.seq))
-    .limit(RUN_DETAIL_CYCLE_LIMIT);
+  let ids: string[];
+  if (kind === 'working') {
+    const working = await tx
+      .selectDistinct({ id: orderIntents.cycleId })
+      .from(orderIntents)
+      .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+      .where(
+        and(
+          eq(orderIntents.runtimeId, runtimeId),
+          inArray(brokerOrders.state, [...WORKING_STATES]),
+        ),
+      );
+    const set = new Set(working.map((w) => w.id));
+    ids = outcomes.filter((c) => set.has(c.id)).map((c) => c.id);
+  } else ids = outcomes.filter(counted).map((c) => c.id);
+  const totalCycles = ids.length;
+  const shown = ids
+    .map((id) => outcomeById.get(id) as (typeof outcomes)[number])
+    .sort((a, b) => b.seq - a.seq)
+    .slice(0, RUN_DETAIL_CYCLE_LIMIT);
+  const extra = new Map(
+    shown.length === 0
+      ? []
+      : (
+          await tx
+            .select({
+              id: strategyCycles.id,
+              positionOpenedAt: strategyCycles.positionOpenedAt,
+              note: strategyCycles.note,
+            })
+            .from(strategyCycles)
+            .where(
+              inArray(
+                strategyCycles.id,
+                shown.map((c) => c.id),
+              ),
+            )
+        ).map((c) => [c.id, c]),
+  );
   const held = new Set(
-    rows.length === 0
+    shown.length === 0
       ? []
       : (
           await holdings(tx, [
             eq(orderIntents.runtimeId, runtimeId),
             inArray(
               orderIntents.cycleId,
-              rows.map((c) => c.id),
+              shown.map((c) => c.id),
             ),
           ])
         ).map((h) => h.cycleId),
   );
-  const cycles: RunDetailCycle[] = rows.map((c) => ({
-    id: c.id,
-    seq: c.seq,
-    status: c.status,
-    entryTriggeredAt: c.entryTriggeredAt.toISOString(),
-    positionOpenedAt: iso(c.positionOpenedAt),
-    closedAt: iso(c.closedAt),
-    realizedPnl: c.realizedPnl,
-    note: c.note,
-    holding: held.has(c.id),
-  }));
+  const cycles: RunDetailCycle[] = shown.map((c) => {
+    const done = c.outcome === 'completed' ? c.result : undefined;
+    return {
+      id: c.id,
+      seq: c.seq,
+      status: c.status,
+      outcome: c.outcome,
+      entryTriggeredAt: c.entryTriggeredAt.toISOString(),
+      positionOpenedAt: iso(extra.get(c.id)?.positionOpenedAt ?? c.result?.openedAt ?? null),
+      closedAt: iso(c.closedAt),
+      // Net of every fee Performance counts, once every lot has closed; blank before.
+      realizedPnl: done ? done.net.toFixed(2) : null,
+      fees: done ? done.fees.toFixed(2) : null,
+      returnPct: done ? returnPctOf(done) : null,
+      note: extra.get(c.id)?.note ?? null,
+      holding: held.has(c.id),
+    };
+  });
 
   let orders: OrderRow[] = [];
   if (cycles.length > 0) {
@@ -1640,7 +1633,7 @@ export async function getRunDetail(
       .orderBy(desc(strategyCycles.seq), asc(orderIntents.createdAt), asc(orderIntents.id));
     orders = await withLastPrices(tx, found.map(toOrderRow));
   }
-  return { runtimeId, kind, process, totalCycles: Number(n), cycles, orders };
+  return { runtimeId, kind, process, totalCycles, cycles, orders };
 }
 
 /** Engages or releases the kill switch (§8.1) and returns the new status. */

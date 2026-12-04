@@ -12,6 +12,7 @@ const row = (id: string, changePct: string | null, hasRun = true): Row => ({
   accountMode: 'paper',
   net: '0',
   closedTrades: 0,
+  machine: false,
   peakCapital: '0',
   returnOnPeakCapitalPct: null,
   todayPnl: '0',

@@ -21,6 +21,7 @@ import {
 } from '@/lib/runtime-list';
 import { signTone } from '@/lib/sign-tone';
 import type { RunDetailRequest } from './run-detail';
+import { SeeStates } from './cycle-counts';
 
 const PERIOD_OPTIONS = [
   { value: '', label: 'Any time' },
@@ -344,11 +345,17 @@ export function RuntimeList({
                   open={detail('rejected_today', 'Rejected today')}
                 />
                 <TodayReturn today={r.today} open={detail('today', "Today's return")} />
-                <Count
-                  n={r.cycles.completed}
-                  tone="text-ok"
-                  open={detail('completed', 'Completed')}
-                />
+                {r.machine ? (
+                  <Td numeric sortValue="">
+                    <SeeStates strategyId={r.strategyId} short />
+                  </Td>
+                ) : (
+                  <Count
+                    n={r.cycles.completed}
+                    tone="text-ok"
+                    open={detail('completed', 'Completed')}
+                  />
+                )}
                 <Count
                   n={r.cycles.rejected}
                   tone="text-danger"
@@ -393,7 +400,9 @@ export function RuntimeList({
                   </Figure>
                 </Td>
                 <Td numeric sortValue={rate ?? ''} className="tabular-nums">
-                  {rate === null ? (
+                  {r.machine ? (
+                    <SeeStates strategyId={r.strategyId} short />
+                  ) : rate === null ? (
                     <span className="text-ink-muted">—</span>
                   ) : (
                     <Figure

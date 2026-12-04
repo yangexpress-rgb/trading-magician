@@ -7,6 +7,7 @@ import { AccountLabel } from '@/components/accounts/account-label';
 import { Signed } from '@/components/signed';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { SeeStates } from '@/components/orders/cycle-counts';
 import { byChangeDesc } from '@/lib/contribution-view';
 
 type Row = PerformanceSummaryDto['byStrategy'][number];
@@ -47,7 +48,10 @@ export function ContributionCards({
               <Signed value={s.run.changePct}>{formatPct(s.run.changePct, true)}</Signed>
             ),
           ],
-          ['Closed trades', s.closedTrades],
+          [
+            'Closed trades',
+            s.machine ? <SeeStates strategyId={s.strategyId} short /> : s.closedTrades,
+          ],
           [
             'Today',
             <>

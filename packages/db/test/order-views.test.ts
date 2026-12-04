@@ -41,6 +41,7 @@ import { recordBrokerPositions } from '../src/account-holdings';
 import { provisionWorkspace } from '../src/provision';
 import { stopRuntime } from '../src/runtime';
 import { insertTransition } from '../src/machine-runs';
+import { listCycleTrades } from '../src/performance';
 import {
   auditEvents,
   bookValuations,
@@ -208,6 +209,47 @@ async function order(c: Cycle, outcome: 'working' | 'filled' | 'rejected') {
     await applyBrokerUpdates(tx, intentId, updates);
     return intentId;
   });
+}
+
+/**
+ * Fills one buy and, unless `sell` is null, one sell of 10 DEMO-A on `cycleId`, so the
+ * ledger holds the cycle's lots (cycle-records brief v0.2 §3.5 reads outcomes from it).
+ */
+async function roundTrip(
+  c: Cycle,
+  cycleId: string,
+  o: { buy: string; sell: string | null; at?: string; fee?: string },
+) {
+  const legs = o.sell === null ? (['buy'] as const) : (['buy', 'sell'] as const);
+  for (const dir of legs) {
+    await asA(async (tx) => {
+      const { intentId } = await recordOrderIntent(
+        tx,
+        userA,
+        intentFor(
+          { ...c, cycleId },
+          dir === 'sell' ? { phase: 'exit', side: 'sell', direction: 'sell' } : {},
+        ),
+      );
+      await markOrderSubmitted(tx, intentId, `paper-${intentId}`);
+      // The sell a second after the buy, so the ledger matches them in that order.
+      const base = o.at ? new Date(o.at).getTime() : Date.now();
+      const at = new Date(base + (dir === 'sell' ? 1000 : 0)).toISOString();
+      await applyBrokerUpdates(tx, intentId, [
+        { ...update(`ack-${intentId}`, 'accepted'), at },
+        {
+          ...update(`fill-${intentId}`, 'fill', {
+            fill: {
+              quantity: '10',
+              price: dir === 'buy' ? o.buy : (o.sell as string),
+              fee: o.fee ?? '0',
+            },
+          }),
+          at,
+        },
+      ]);
+    });
+  }
 }
 
 async function expectOrderError(promise: Promise<unknown>, code: OrderError['code']) {
@@ -434,11 +476,21 @@ describe('listing orders (§8.3, §14.3)', () => {
         status,
         entryTriggeredAt: new Date(),
         closedAt: status === 'closed' || status === 'aborted' ? new Date() : null,
-        // Two completed cycles: one gain, one loss (N304).
-        realizedPnl: status === 'closed' ? (seq === 2 ? '12.50' : '-4.25') : null,
+        // The worker's own figure is not what Execution shows any more (brief v0.2 §3.4).
+        realizedPnl: status === 'closed' ? '999' : null,
         state: newCycleState(Date.now()),
       }));
-      await tx.insert(strategyCycles).values(rows);
+      return tx
+        .insert(strategyCycles)
+        .values(rows)
+        .returning({ id: strategyCycles.id, seq: strategyCycles.seq });
+    }).then(async (rows) => {
+      const id = (seq: number) => rows.find((r) => r.seq === seq)?.id as string;
+      // Two completed cycles from the ledger: one gain (+12.50), one loss (−4.25), net of fees.
+      await roundTrip(c, id(2), { buy: '100', sell: '101.30', fee: '0.25' });
+      await roundTrip(c, id(3), { buy: '100', sell: '99.625', fee: '0.25' });
+      // Cycle 4 holds its lots.
+      await roundTrip(c, id(4), { buy: '100', sell: null });
     });
     const status = await asA((tx) => getExecutionStatus(tx));
     const run = status.runtimes.find((r) => r.id === c.runtimeId);
@@ -451,25 +503,115 @@ describe('listing orders (§8.3, §14.3)', () => {
     });
     expect(Number(run?.realizedPnl)).toBeCloseTo(8.25);
     expect(run?.wins).toBe(1);
+    expect(run?.machine).toBe(false);
     expect(run?.lastEntryAt).not.toBeNull();
   });
 
-  it('lists the cycles and orders behind each figure of a run (N305)', async () => {
-    const c = await startCycle('Detailed');
-    const workingId = await order(c, 'working');
-    const filledId = await order(c, 'filled');
-    await asA(async (tx) => {
-      await tx.insert(strategyCycles).values([
-        {
+  it('reads completion from the ledger, not the cycle row (brief v0.2 §3.5, F1/F3)', async () => {
+    const c = await startCycle('Ledger outcome');
+    // F1: the worker left the cycle open (a stopped Wheel), but every lot has closed.
+    await asA((tx) =>
+      tx.update(strategyCycles).set({ status: 'open' }).where(eq(strategyCycles.id, c.cycleId)),
+    );
+    await roundTrip(c, c.cycleId, { buy: '15.33', sell: '14.35', fee: '0.04' });
+    // F3: the worker closed the cycle (a finished transition) while its lots are held.
+    const [held] = await asA((tx) =>
+      tx
+        .insert(strategyCycles)
+        .values({
           userId: userA,
           runtimeId: c.runtimeId,
           seq: 2,
           status: 'closed',
           entryTriggeredAt: new Date(),
           closedAt: new Date(),
-          realizedPnl: '15.25',
           state: newCycleState(Date.now()),
-        },
+        })
+        .returning({ id: strategyCycles.id }),
+    );
+    await roundTrip(c, held!.id, { buy: '43.32', sell: null });
+    const run = (await asA((tx) => getExecutionStatus(tx))).runtimes.find(
+      (r) => r.id === c.runtimeId,
+    );
+    expect(run?.cycles).toEqual({ completed: 1, active: 1, rejected: 0, entering: 0 });
+    expect(run?.realizedPnl).toBe('-9.88');
+    expect(run?.wins).toBe(0);
+    const done = await asA((tx) => getRunDetail(tx, c.runtimeId, 'completed'));
+    expect(done.cycles).toMatchObject([
+      { seq: 1, status: 'open', outcome: 'completed', realizedPnl: '-9.88' },
+    ]);
+    expect(done.cycles[0]?.closedAt).not.toBeNull();
+    const active = await asA((tx) => getRunDetail(tx, c.runtimeId, 'active'));
+    expect(active.cycles).toMatchObject([
+      { seq: 2, status: 'closed', outcome: 'active', realizedPnl: null },
+    ]);
+  });
+
+  it('gives an open trade no realised figures and flags state-machine trades (brief v0.2 §3.5, F4)', async () => {
+    const c = await startCycle('Open trade figures');
+    await roundTrip(c, c.cycleId, { buy: '50', sell: null });
+    const [trade] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [c.runtimeId] }));
+    expect(trade).toMatchObject({
+      net: null,
+      gross: null,
+      fees: null,
+      returnPct: null,
+      machine: false,
+    });
+    expect(trade?.legs[0]).toMatchObject({ net: null });
+
+    const machine = {
+      form: 'state_machine',
+      machineVersion: 1,
+      trade: { kind: 'signals', instrumentIds: [demoA] },
+      machine: {
+        states: [
+          { id: 'NORMAL', name: 'Normal', targets: [{ instrumentId: demoA, weightPct: '99' }] },
+          { id: 'CASH', name: 'Cash', targets: [] },
+        ],
+        rows: [{ id: 'r1', outcome: { kind: 'go', stateId: 'NORMAL' } }],
+      },
+      execution: { ...DEFAULT_MACHINE_EXECUTION },
+      risk: { ...DEFAULT_MACHINE_RISK },
+    };
+    const m = await startCycle('Machine trades', machine as unknown as StrategyDefinition);
+    await roundTrip(m, m.cycleId, { buy: '100', sell: '90', fee: '0' });
+    const [mt] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [m.runtimeId] }));
+    expect(mt).toMatchObject({ machine: true, net: '-100.00' });
+    const run = (await asA((tx) => getExecutionStatus(tx))).runtimes.find(
+      (r) => r.id === m.runtimeId,
+    );
+    expect(run?.machine).toBe(true);
+  });
+
+  it('lists the cycles and orders behind each figure of a run (N305)', async () => {
+    const c = await startCycle('Detailed');
+    const [two] = await asA(async (tx) =>
+      tx
+        .insert(strategyCycles)
+        .values({
+          userId: userA,
+          runtimeId: c.runtimeId,
+          seq: 2,
+          status: 'closed',
+          entryTriggeredAt: new Date(),
+          closedAt: new Date(),
+          realizedPnl: '15.75',
+          state: newCycleState(Date.now()),
+        })
+        .returning({ id: strategyCycles.id }),
+    );
+    // Net 15.25 after 0.50 of fees: the ledger's figure, not the worker's 15.75 (§3.4).
+    await roundTrip(c, two!.id, {
+      buy: '100',
+      sell: '101.575',
+      fee: '0.25',
+      at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const workingId = await order(c, 'working');
+    const filledId = await order(c, 'filled');
+    await asA(async (tx) => {
+      await tx.insert(strategyCycles).values([
         {
           userId: userA,
           runtimeId: c.runtimeId,
@@ -497,8 +639,17 @@ describe('listing orders (§8.3, §14.3)', () => {
     expect(entering.cycles[0]?.holding).toBe(true);
 
     const completed = await detail('completed');
-    expect(completed.cycles).toMatchObject([{ seq: 2, status: 'closed', realizedPnl: '15.25' }]);
-    expect(completed.orders).toEqual([]);
+    expect(completed.cycles).toMatchObject([
+      {
+        seq: 2,
+        status: 'closed',
+        outcome: 'completed',
+        realizedPnl: '15.25',
+        fees: '0.50',
+        returnPct: '1.53',
+      },
+    ]);
+    expect(completed.orders).toHaveLength(2);
     expect(completed.cycles[0]?.holding).toBe(false);
 
     const rejectedRun = await detail('rejected');
@@ -543,6 +694,22 @@ describe('listing orders (§8.3, §14.3)', () => {
         })),
       );
     });
+    // The ledger decides when each closed (§3.5): the last fill of its lots.
+    const ids = await asA((tx) =>
+      tx
+        .select({
+          id: strategyCycles.id,
+          seq: strategyCycles.seq,
+          closedAt: strategyCycles.closedAt,
+        })
+        .from(strategyCycles)
+        .where(eq(strategyCycles.runtimeId, c.runtimeId)),
+    );
+    for (const r of ids) {
+      if (r.seq >= 2 && r.seq <= 5 && r.closedAt)
+        await roundTrip(c, r.id, { buy: '100', sell: '100.5', at: r.closedAt.toISOString() });
+      if (r.seq === 6) await roundTrip(c, r.id, { buy: '100', sell: null });
+    }
     const status = await asA((tx) => getExecutionStatus(tx, today));
     expect(status.todaySession).toBe(today);
     const run = status.runtimes.find((r) => r.id === c.runtimeId);
