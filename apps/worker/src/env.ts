@@ -1,6 +1,10 @@
 import { logLevel, nodeEnv, parseEnv, pemKey } from '@tm/config';
 import { z } from 'zod';
 
+/** A blank value means unset, so a switched-off setting can be left empty. */
+const blankAsUnset = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => (v === '' ? undefined : v), schema);
+
 const pgUrl = z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgres:// URL');
 
 export function loadWorkerEnv(source: Record<string, string | undefined> = process.env) {
@@ -118,11 +122,13 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
        * paper account to try one naked SPY call on, and the only day it may go.
        * Unset after the test.
        */
-      UNCOVERED_PROBE_ACCOUNT: z.uuid().optional(),
-      UNCOVERED_PROBE_DATE: z
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/)
-        .optional(),
+      UNCOVERED_PROBE_ACCOUNT: blankAsUnset(z.uuid().optional()),
+      UNCOVERED_PROBE_DATE: blankAsUnset(
+        z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional(),
+      ),
       OPTIONS_ALPACA_KEY_ID: z.string().min(8).max(100).optional(),
       OPTIONS_ALPACA_SECRET_KEY: z.string().min(8).max(200).optional(),
       /**
