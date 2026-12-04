@@ -249,11 +249,14 @@ export function Table({
 
   return (
     // Focusable so keyboard users can scroll a table wider than the screen (WCAG 2.1.1).
+    // `relative` makes the box the containing block for absolutely placed bits in
+    // the cells (sort arrows, sr-only labels), so they scroll inside it instead of
+    // widening the whole page (N567).
     <div
       tabIndex={0}
       role="group"
       aria-label={label}
-      className="overflow-x-auto rounded-lg border border-line bg-surface"
+      className="relative overflow-x-auto rounded-lg border border-line bg-surface"
     >
       <table ref={tableRef} aria-label={label} className="w-full border-collapse text-sm">
         <Ctx.Provider value={sortable ? { sort, onSort } : null}>{children}</Ctx.Provider>

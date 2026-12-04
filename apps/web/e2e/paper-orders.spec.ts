@@ -129,6 +129,8 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     name: /S\d{5,}-[A-Z]{2} Paper buyer .+ PAPER-.+ Running Just started/,
   });
   await expect(runRow).toBeVisible();
+  // Only the table scrolls sideways; the page itself never does (N567).
+  await expectNoPageSideScroll(page);
   // Status is in the filter bar now (brief v0.3 §3.2), with a chip.
   await bar.getByLabel('Status').selectOption('paused');
   await expect(page).toHaveURL(/status=paused/);
@@ -248,6 +250,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
       .getByRole('table', { name: 'Positions' })
       .getByRole('row', { name: /Paper buyer.*DEMO-A/ }),
   ).toBeVisible();
+  await expectNoPageSideScroll(page);
   // Its Orders button does what the double-click does.
   await toTab('Strategies');
   await runs
@@ -377,3 +380,14 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(notices.getByRole('listitem', { name: 'Buy A filled' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Mark all as read' })).toHaveCount(0);
 });
+
+/** The page is no wider than the window: a wide table scrolls inside its own box (N567). */
+async function expectNoPageSideScroll(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    )
+    .toBeLessThanOrEqual(0);
+}
