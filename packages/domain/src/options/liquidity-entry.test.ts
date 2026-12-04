@@ -9,6 +9,8 @@ import {
   setWidth,
   spreadPctOf,
   steppedExpiries,
+  walkNet,
+  OPTIONS_DEFAULTS,
   wingLegs,
   type ContractListEntry,
   type LiveChainExpiry,
@@ -23,6 +25,21 @@ import { budgetRetryAt, BUDGET_RETRY_SEC } from '../strategy/wheel';
  * the pure rules behind §4's acceptance checks. The worker suite plays the
  * same checks through passes against the fake broker.
  */
+
+describe('sold-set walk to the floor (fill-mechanics note, Dec 4, N574)', () => {
+  it('steps in four equal parts from the mid to the floor, never through it', () => {
+    // S00102's Dec 4 12:00 condor: sent at a $2.36 credit, floor $2.00.
+    const at = (step: number) => walkNet({ from: '-2.36', floor: '2', step, steps: 4 }).toFixed(2);
+    expect([1, 2, 3, 4].map(at)).toEqual(['-2.27', '-2.18', '-2.09', '-2.00']);
+    expect(at(5)).toBe('-2.00');
+    expect(OPTIONS_DEFAULTS.setWalk).toEqual({ steps: 4, stepSec: 90, floorSec: 120 });
+  });
+
+  it('a set sent at its floor stays there, and rounding never goes under it', () => {
+    expect(walkNet({ from: '-2', floor: '2', step: 1, steps: 4 }).toFixed(2)).toBe('-2.00');
+    expect(walkNet({ from: '-1.03', floor: '1', step: 3, steps: 4 }).toFixed(2)).toBe('-1.01');
+  });
+});
 
 describe('net floor by set structure (note v0.1 Dec 4, N569)', () => {
   // S00102's Dec 4 condor: put spread 685/665 (20 wide), call spread 765/772 (7 wide).

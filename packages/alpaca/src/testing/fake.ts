@@ -176,6 +176,13 @@ export class FakeAlpaca {
   /** Test hooks: refuse the next combo order, or every combo close (Alpaca's uncovered-short rule). */
   private refuseNextCombo: string | undefined;
   private refuseComboCloses = false;
+  /**
+   * How a combo fills: `mid` (the default) once its net mid reaches the limit;
+   * `natural`, as Alpaca paper documents for marketable orders, only once the
+   * limit reaches the natural market (sold legs at the bid, bought at the ask),
+   * every leg filling there.
+   */
+  private comboFill: 'mid' | 'natural' = 'mid';
 
   constructor(options: FakeAlpacaOptions) {
     this.optionsLevel = options.optionsLevel;
@@ -287,6 +294,21 @@ export class FakeAlpaca {
   /** Every combo close is refused, as Alpaca refuses closes that would leave a short uncovered. */
   setRefuseComboCloses(on: boolean) {
     this.refuseComboCloses = on;
+  }
+
+  /** Fill model for combos (see `comboFill`). */
+  setComboFill(mode: 'mid' | 'natural') {
+    this.comboFill = mode;
+  }
+
+  /** Every combo order the fake has seen, newest last, with its limit and status. */
+  comboOrders() {
+    return [...this.combos.values()].map((c) => ({
+      id: c.id,
+      limitPrice: c.limitPrice.toString(),
+      status: c.status,
+      replacedBy: c.replacedBy,
+    }));
   }
 
   /**
@@ -938,11 +960,17 @@ export class FakeAlpaca {
     let net = new Decimal(0);
     for (const l of c.legs) {
       const q = this.optionQuoteMap.get(l.symbol);
-      // A leg quoted with `fillAtMid: false` holds the combo working whatever its limit.
-      if (!q || q.fillAtMid === false) return;
-      const mid = new Decimal(q.bid).plus(q.ask).div(2).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-      mids[l.symbol] = mid;
-      net = net.plus(mid.times(l.ratio).times(l.side === 'buy' ? 1 : -1));
+      if (!q) return;
+      let price: Decimal;
+      if (this.comboFill === 'natural') {
+        price = new Decimal(l.side === 'buy' ? q.ask : q.bid);
+      } else {
+        // A leg quoted with `fillAtMid: false` holds the combo working whatever its limit.
+        if (q.fillAtMid === false) return;
+        price = new Decimal(q.bid).plus(q.ask).div(2).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      }
+      mids[l.symbol] = price;
+      net = net.plus(price.times(l.ratio).times(l.side === 'buy' ? 1 : -1));
     }
     if (net.gt(c.limitPrice)) return;
     const at = this.stamp();

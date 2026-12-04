@@ -309,6 +309,9 @@ describe('several strategies on one account (N307)', () => {
     expect(appClientOrderId('tm1-abc_1_34')).toBe('tm1-abc');
     expect(appClientOrderId('tm1-abc_2')).toBe('tm1-abc');
     expect(appClientOrderId('tm1-abc')).toBe('tm1-abc');
+    // A re-price, and each step of a sold set's walk (N574).
+    expect(appClientOrderId('tm1-abc_r')).toBe('tm1-abc');
+    expect(appClientOrderId('tm1-abc_r3')).toBe('tm1-abc');
   });
 
   it('closes a strategy’s full long while another strategy is short the same symbol (Nov 19)', async () => {

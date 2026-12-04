@@ -98,8 +98,14 @@ export interface OptionQuoteSource extends RoutedQuotes {
   attach(broker: BrokerAdapter, accountId: string): void;
   /** The contract's quote asked of the broker now, past the 15-second cadence (§8.2). */
   optionQuote(symbol: string): Promise<OptionQuote | undefined>;
-  /** Several contracts' quotes asked now in one request (N478: the strikes beside a pick). */
-  optionQuotes?(symbols: readonly string[]): Promise<Map<string, OptionQuote>>;
+  /**
+   * Several contracts' quotes asked now in one request (N478: the strikes beside a pick).
+   * With `ifDue`, only those not asked in the last 15 seconds are asked (N574).
+   */
+  optionQuotes?(
+    symbols: readonly string[],
+    options?: { ifDue?: boolean },
+  ): Promise<Map<string, OptionQuote>>;
   /**
    * N506: what the app's own options budget refused this pass, as `quote:SYMBOL`
    * or `list:UNDERLYING`. A decision that met one is deferred, never ended.
@@ -187,8 +193,8 @@ export function withOptionQuotes(
       await fetchSymbols([symbol]);
       return cache.get(symbol)?.quote;
     },
-    async optionQuotes(symbols) {
-      await fetchSymbols(symbols);
+    async optionQuotes(symbols, opts) {
+      await fetchSymbols(opts?.ifDue ? symbols.filter(due) : symbols);
       const out = new Map<string, OptionQuote>();
       for (const s of symbols) {
         const q = cache.get(s)?.quote;

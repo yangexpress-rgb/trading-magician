@@ -31,6 +31,8 @@ import {
   regularSessionOpenAt,
   repriceClientOrderId,
   repriceLimit,
+  walkClientOrderId,
+  walkNet,
   type ComboLeg,
   type DefinitionCombo,
   type OptionOrderDetail,
@@ -794,7 +796,9 @@ const skipLeg = (plan: OptionLegInput['plan'], key: string): undefined => {
  * - recorded but never sent (the broker was unreachable): sent again, same key;
  * - not filled 120 s after it was sent: re-priced once, every leg a third of
  *   the way to its touch, so the net moves the same way;
- * - not filled 120 s after that: canceled.
+ * - not filled 120 s after that: canceled;
+ * - a sold set at entry instead walks to its floor: 4 equal steps 90 s apart,
+ *   canceled once the floor has worked 120 s unfilled (N574).
  * A combo close that was refused or canceled with nothing filled starts the
  * leg-by-leg close, short legs first; safety closes waiting for a short leg
  * to be bought back are placed once it is.
@@ -841,6 +845,34 @@ export async function manageCombos(ctx: OptionPassContext): Promise<void> {
     if (first.cancelRequested || !first.brokerOrderId) continue;
     const sentAt = rec.sentAt ?? t;
     if (rec.sentAt === undefined) keep[key] = { ...rec, sentAt };
+    // N574: a sold set at entry walks to its floor in equal steps instead.
+    if (rec.phase === 'entry' && rec.floor !== undefined && new Decimal(rec.netLimit).lt(0)) {
+      const w = OPTIONS_DEFAULTS.setWalk;
+      const taken = rec.walk?.steps ?? 0;
+      const since = rec.repricedAt ?? sentAt;
+      const filledAny = live.some((l) => (legState.get(l.intentId)?.filled ?? ZERO).gt(0));
+      if (taken < w.steps && !filledAny) {
+        if (t - since < w.stepSec * 1000) continue;
+        const from = rec.walk?.from ?? rec.netLimit;
+        const current = keep[key] ?? rec;
+        await walkCombo(ctx, key, current, first.brokerOrderId, from, taken + 1);
+        keep[key] = {
+          ...(state.combos?.[key] ?? current),
+          repricedAt: t,
+          walk: { from, steps: taken + 1 },
+        };
+      } else if (t - since >= (taken >= w.steps ? w.floorSec : w.stepSec) * 1000) {
+        const minutes = (w.steps * w.stepSec + w.floorSec) / 60;
+        for (const l of live)
+          await requestCancel(
+            tx,
+            l.intentId,
+            'app',
+            `Canceled: not filled at its floor, a $${new Decimal(rec.floor).toFixed(2)} credit, after ${w.steps} steps over ${minutes} minutes`,
+          );
+      }
+      continue;
+    }
     if (rec.repricedAt === undefined) {
       if (t - sentAt < timeout) continue;
       const moved = await repriceCombo(ctx, key, rec, first.brokerOrderId);
@@ -866,6 +898,57 @@ export async function manageCombos(ctx: OptionPassContext): Promise<void> {
   }
   state.combos = keep;
   await placeLegByLeg(ctx);
+}
+
+/**
+ * N574: one step of a sold set's walk to its floor: one replace of the whole
+ * order at the step's net, and at most one request for every leg's quote
+ * (none when the pass's marks asked in the last 15 s), kept with the step as
+ * evidence. The step never needs the quotes: if the budget has no
+ * room for them, it goes without.
+ */
+async function walkCombo(
+  ctx: OptionPassContext,
+  key: string,
+  rec: OptionComboRecord,
+  brokerOrderId: string,
+  from: string,
+  step: number,
+): Promise<void> {
+  const w = OPTIONS_DEFAULTS.setWalk;
+  const replace = ctx.broker.replaceOrder?.bind(ctx.broker);
+  if (!replace || rec.floor === undefined) return;
+  const net = walkNet({ from, floor: rec.floor, step, steps: w.steps });
+  // A set sent at its floor has nowhere to go: the step is only waited out.
+  if (net.eq(rec.netLimit)) return;
+  const quotes = ctx.quotes.optionQuotes
+    ? await ctx.quotes.optionQuotes(
+        rec.legs.map((l) => l.symbol),
+        { ifDue: true },
+      )
+    : new Map<string, OptionQuote>();
+  try {
+    const r = await replace(ctx.work.accountId, brokerOrderId, {
+      limitPrice: net.toString(),
+      clientOrderId: walkClientOrderId(key, step),
+    });
+    for (const l of rec.legs) {
+      const q = quotes.get(l.symbol);
+      await recordReprice(ctx.tx, l.intentId, {
+        brokerOrderId: r.brokerOrderId,
+        netLimit: net.toString(),
+        step,
+        steps: w.steps,
+        ...(q ? { quote: quoteRecord(q, ctx.now) } : {}),
+      });
+    }
+    const state = optionsState(ctx.work);
+    state.combos = { ...state.combos, [key]: { ...rec, netLimit: net.toString() } };
+  } catch (e) {
+    if (e instanceof BrokerUnavailableError) return;
+    if (!(e instanceof BrokerRejectedError)) throw e;
+    ctx.logger.info({ combo: key, step, err: e.message }, 'options set walk step refused');
+  }
 }
 
 /** §7.1 for a combo: every leg a third of the way to its touch, one replace of the whole order. */

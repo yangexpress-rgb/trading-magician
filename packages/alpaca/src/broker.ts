@@ -279,8 +279,11 @@ const isDuplicate = (e: AlpacaRequestError) =>
  */
 const PART_ONE = /^(.+)_1_(\d+(?:\.\d+)?)$/;
 const PART_TWO = /^(.+)_2$/;
-/** A re-priced options order (ADR 0123): the intent's client order id with `_r`. */
-const REPRICED = /^(.+)_r$/;
+/**
+ * A re-priced options order (ADR 0123): the intent's client order id with `_r`,
+ * or `_r` and the step for a sold set's walk (N574).
+ */
+const REPRICED = /^(.+)_r\d*$/;
 const INSUFFICIENT =
   /insufficient qty available for order \(requested: (\d+(?:\.\d+)?), available: (\d+(?:\.\d+)?)\)/i;
 /** How long part two is retried after part one filled, before the rest is given up. */
