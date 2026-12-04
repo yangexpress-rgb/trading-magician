@@ -73,6 +73,8 @@ import type {
 import type {
   ClosePositionsRequest,
   ExecutionStatusDto,
+  StoppedRunsDto,
+  StoppedRunsQuery,
   RunDetailDto,
   RunDetailKindDto,
   KillSwitchRequest,
@@ -270,6 +272,8 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
     },
     execution: {
       status: () => call<ExecutionStatusDto>('GET', '/execution'),
+      stopped: (q: StoppedRunsQuery = {}) =>
+        call<StoppedRunsDto>('GET', `/execution/stopped${query(q)}`),
       killSwitch: (body: KillSwitchRequest) =>
         call<ExecutionStatusDto>('POST', '/execution/kill-switch', body),
       resume: (runtimeId: string) =>

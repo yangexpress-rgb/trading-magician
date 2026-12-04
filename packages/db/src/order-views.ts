@@ -1215,6 +1215,90 @@ export async function getExecutionStatus(
   today: string = valuationSession(new Date()).date,
 ): Promise<ExecutionStatus> {
   const [control] = await tx.select().from(executionControls);
+  const [runtimes, incidents, recentlyClosed] = await Promise.all([
+    runtimeSummaries(tx, today, {
+      where: (working) => sql`${strategyRuntimes.status} <> 'stopped' or ${working} > 0`,
+      orderBy: [desc(strategyRuntimes.startedAt)],
+    }),
+    listOpenIncidents(tx),
+    listRecentlyClosedFeedIncidents(tx),
+  ]);
+  return {
+    todaySession: today,
+    incidents,
+    recentlyClosed,
+    halted: control?.haltedAt
+      ? { at: control.haltedAt.toISOString(), reason: control.reason }
+      : null,
+    runtimes,
+  };
+}
+
+/** What narrows the Stopped list (cycle-records brief v0.2 §3.6): the filter bar's run filters. */
+export interface StoppedRunFilters {
+  accountId?: string | undefined;
+  strategyId?: string | undefined;
+  runtimeId?: string | undefined;
+  type?: StrategyCategory | undefined;
+  limit: number;
+  offset: number;
+}
+
+export interface StoppedRuns {
+  todaySession: string;
+  /** Every stopped run the filters match, before the page. */
+  total: number;
+  /** Newest stop first. */
+  runtimes: RuntimeSummary[];
+}
+
+/**
+ * Stopped runs, newest stop first, a page at a time (brief v0.2 §3.6, D5).
+ * The execution status leaves them out unless they still have working orders,
+ * so the Stopped filter reads them here, server-side, with the bar's filters.
+ */
+export async function listStoppedRuns(
+  tx: Transaction,
+  f: StoppedRunFilters,
+  today: string = valuationSession(new Date()).date,
+): Promise<StoppedRuns> {
+  const where: SQL[] = [eq(strategyRuntimes.status, 'stopped')];
+  if (f.runtimeId) where.push(eq(strategyRuntimes.id, f.runtimeId));
+  else if (f.strategyId) where.push(eq(strategyRuntimes.strategyId, f.strategyId));
+  if (f.accountId) where.push(eq(strategyRuntimes.accountId, f.accountId));
+  if (f.type) where.push(eq(strategyVersions.category, f.type));
+  const [{ n }] = (await tx
+    .select({ n: count() })
+    .from(strategyRuntimes)
+    .leftJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
+    .where(and(...where))) as [{ n: number }];
+  const runtimes =
+    Number(n) === 0
+      ? []
+      : await runtimeSummaries(tx, today, {
+          where: () => and(...where) as SQL,
+          orderBy: [
+            sql`${strategyRuntimes.stoppedAt} desc nulls last`,
+            desc(strategyRuntimes.startedAt),
+          ],
+          limit: f.limit,
+          offset: f.offset,
+        });
+  return { todaySession: today, total: Number(n), runtimes };
+}
+
+/** Each matching run as Strategies in execution shows it. */
+async function runtimeSummaries(
+  tx: Transaction,
+  today: string,
+  scope: {
+    /** The rows to list; `working` is the run's working-order count. */
+    where: (working: SQL) => SQL;
+    orderBy: SQL[];
+    limit?: number | undefined;
+    offset?: number | undefined;
+  },
+): Promise<RuntimeSummary[]> {
   const working = tx
     .select({ runtimeId: orderIntents.runtimeId, n: count().as('n') })
     .from(orderIntents)
@@ -1290,13 +1374,11 @@ export async function getExecutionStatus(
     .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
     .leftJoin(working, eq(working.runtimeId, strategyRuntimes.id))
     .leftJoin(cycleCounts, eq(cycleCounts.runtimeId, strategyRuntimes.id))
-    .where(sql`${strategyRuntimes.status} <> 'stopped' or ${working.n} > 0`)
-    .orderBy(desc(strategyRuntimes.startedAt));
-  const [incidents, chains, recentlyClosed] = await Promise.all([
-    listOpenIncidents(tx),
-    accountFeedChains(tx),
-    listRecentlyClosedFeedIncidents(tx),
-  ]);
+    .where(scope.where(sql`${working.n}`))
+    .orderBy(...scope.orderBy)
+    .limit(scope.limit ?? 10_000)
+    .offset(scope.offset ?? 0);
+  const chains = await accountFeedChains(tx);
   const todays = await runtimeTodayFigures(
     tx,
     rows.map((r) => r.id),
@@ -1323,74 +1405,66 @@ export async function getExecutionStatus(
           .orderBy(strategyCycles.runtimeId, desc(strategyCycles.entryTriggeredAt)),
   ]);
   const latestCycle = new Map(latest.map((c) => [c.runtimeId, c]));
-  return {
-    todaySession: today,
-    incidents,
-    recentlyClosed,
-    halted: control?.haltedAt
-      ? { at: control.haltedAt.toISOString(), reason: control.reason }
-      : null,
-    runtimes: rows.map((r) => {
-      const awaitingConfirmation = runAwaitsConfirmation({
-        form: r.form,
-        status: r.status,
-        confirmedAt: r.confirmedAt,
-      });
-      const cycle = latestCycle.get(r.id);
-      const runState = (r.runState ?? {}) as Pick<RuntimeState, 'machine' | 'process'>;
-      const line = runStateLine({
-        status: r.status,
-        awaitingConfirmation,
-        startedAt: r.startedAt.toISOString(),
-        stoppedAt: iso(r.stoppedAt),
-        definition: (r.definition as StrategyDefinition | null) ?? null,
-        machine: runState.machine,
-        process: runState.process,
-        latestCycle: cycle
-          ? {
-              status: cycle.status,
-              entryTriggeredAt: cycle.entryTriggeredAt.toISOString(),
-              positionOpenedAt: iso(cycle.positionOpenedAt),
-              closedAt: iso(cycle.closedAt),
-            }
-          : null,
-      });
-      return {
-        id: r.id,
-        strategyId: r.strategyId,
-        strategyName: r.strategyName ?? 'Deleted strategy',
-        strategyNumber: r.strategyNumber ?? null,
-        category: (r.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
-        status: r.status,
-        pauseReason: r.pauseReason,
-        awaitingConfirmation,
-        accountId: r.accountId,
-        accountName: r.accountName ?? 'Unknown account',
-        accountMode: r.accountMode ?? 'paper',
-        fallbackFeed: r.accountId ? (fallbackInUse(chains.get(r.accountId))?.name ?? null) : null,
-        startedAt: r.startedAt.toISOString(),
-        stoppedAt: iso(r.stoppedAt),
-        workingOrders: Number(r.workingOrders ?? 0),
-        cycles: {
-          completed: Number(r.completed ?? 0),
-          active: Number(r.active ?? 0),
-          rejected: Number(r.rejected ?? 0),
-          entering: Number(r.entering ?? 0),
-        },
-        completedToday: Number(r.completedToday ?? 0),
-        rejectedToday: Number(r.rejectedToday ?? 0),
-        today: todays.get(r.id) ?? NO_TODAY,
-        realizedPnl: r.realizedPnl ?? '0',
-        wins: Number(r.wins ?? 0),
-        // A raw aggregate comes back as text, not a Date.
-        lastEntryAt: r.lastEntryAt ? new Date(r.lastEntryAt).toISOString() : null,
-        stateLabel: line.label,
-        stateSince: line.since,
-        equity: (equities.get(r.id)?.equity ?? new Decimal(r.startingCapital)).toFixed(2),
-        ...moneyOf(runFigures({ id: r.id, startingCapital: r.startingCapital }, equities)),
-      };
-    }),
-  };
+  return rows.map((r): RuntimeSummary => {
+    const awaitingConfirmation = runAwaitsConfirmation({
+      form: r.form,
+      status: r.status,
+      confirmedAt: r.confirmedAt,
+    });
+    const cycle = latestCycle.get(r.id);
+    const runState = (r.runState ?? {}) as Pick<RuntimeState, 'machine' | 'process'>;
+    const line = runStateLine({
+      status: r.status,
+      awaitingConfirmation,
+      startedAt: r.startedAt.toISOString(),
+      stoppedAt: iso(r.stoppedAt),
+      definition: (r.definition as StrategyDefinition | null) ?? null,
+      machine: runState.machine,
+      process: runState.process,
+      latestCycle: cycle
+        ? {
+            status: cycle.status,
+            entryTriggeredAt: cycle.entryTriggeredAt.toISOString(),
+            positionOpenedAt: iso(cycle.positionOpenedAt),
+            closedAt: iso(cycle.closedAt),
+          }
+        : null,
+    });
+    return {
+      id: r.id,
+      strategyId: r.strategyId,
+      strategyName: r.strategyName ?? 'Deleted strategy',
+      strategyNumber: r.strategyNumber ?? null,
+      category: (r.category === 'options' ? 'options' : 'stock_etf') as StrategyCategory,
+      status: r.status,
+      pauseReason: r.pauseReason,
+      awaitingConfirmation,
+      accountId: r.accountId,
+      accountName: r.accountName ?? 'Unknown account',
+      accountMode: r.accountMode ?? 'paper',
+      fallbackFeed: r.accountId ? (fallbackInUse(chains.get(r.accountId))?.name ?? null) : null,
+      startedAt: r.startedAt.toISOString(),
+      stoppedAt: iso(r.stoppedAt),
+      workingOrders: Number(r.workingOrders ?? 0),
+      cycles: {
+        completed: Number(r.completed ?? 0),
+        active: Number(r.active ?? 0),
+        rejected: Number(r.rejected ?? 0),
+        entering: Number(r.entering ?? 0),
+      },
+      completedToday: Number(r.completedToday ?? 0),
+      rejectedToday: Number(r.rejectedToday ?? 0),
+      today: todays.get(r.id) ?? NO_TODAY,
+      realizedPnl: r.realizedPnl ?? '0',
+      wins: Number(r.wins ?? 0),
+      // A raw aggregate comes back as text, not a Date.
+      lastEntryAt: r.lastEntryAt ? new Date(r.lastEntryAt).toISOString() : null,
+      stateLabel: line.label,
+      stateSince: line.since,
+      equity: (equities.get(r.id)?.equity ?? new Decimal(r.startingCapital)).toFixed(2),
+      ...moneyOf(runFigures({ id: r.id, startingCapital: r.startingCapital }, equities)),
+    };
+  });
 }
 
 /** The run figures as Strategies in execution names them (N543). */

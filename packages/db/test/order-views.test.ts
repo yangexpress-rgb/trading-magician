@@ -24,6 +24,7 @@ import {
   getRunDetail,
   listOrders,
   listPositions,
+  listStoppedRuns,
   resumeRuntimeByUser,
   setKillSwitchByUser,
   touchOrderPriceView,
@@ -370,6 +371,47 @@ describe('listing orders (§8.3, §14.3)', () => {
       (Number(run.equity) / Number(run.startingCapital) - 1) * 100,
       2,
     );
+  });
+
+  it('lists stopped runs a page at a time, newest stop first (brief v0.2 §3.6)', async () => {
+    const first = await startCycle('Stopped first');
+    const second = await startCycle('Stopped second');
+    const running = await startCycle('Still running');
+    await asA((tx) => stopRuntime(tx, userA, first.strategyId));
+    await asA((tx) =>
+      tx
+        .update(strategyRuntimes)
+        .set({ stoppedAt: new Date(Date.now() - 60_000) })
+        .where(eq(strategyRuntimes.id, first.runtimeId)),
+    );
+    await asA((tx) => stopRuntime(tx, userA, second.strategyId));
+    // The execution status still leaves them out (no working orders).
+    const status = await asA((tx) => getExecutionStatus(tx));
+    expect(status.runtimes.map((r) => r.id)).not.toContain(first.runtimeId);
+    expect(status.runtimes.map((r) => r.id)).toContain(running.runtimeId);
+
+    const all = await asA((tx) => listStoppedRuns(tx, { limit: 50, offset: 0 }));
+    const ids = all.runtimes.map((r) => r.id);
+    expect(ids).not.toContain(running.runtimeId);
+    expect(ids.indexOf(second.runtimeId)).toBeLessThan(ids.indexOf(first.runtimeId));
+    expect(all.runtimes.every((r) => r.status === 'stopped')).toBe(true);
+    expect(all.total).toBe(ids.length);
+
+    const page2 = await asA((tx) => listStoppedRuns(tx, { limit: 1, offset: 1 }));
+    expect(page2.total).toBe(all.total);
+    expect(page2.runtimes.map((r) => r.id)).toEqual([ids[1]]);
+
+    const one = await asA((tx) =>
+      listStoppedRuns(tx, { strategyId: first.strategyId, limit: 50, offset: 0 }),
+    );
+    expect(one).toMatchObject({ total: 1, runtimes: [{ id: first.runtimeId }] });
+    const options = await asA((tx) =>
+      listStoppedRuns(tx, { type: 'options', limit: 50, offset: 0 }),
+    );
+    expect(options.runtimes.map((r) => r.id)).not.toContain(first.runtimeId);
+    // Tenancy: another member sees none of A's stopped runs.
+    const other = await as(userB, (tx) => listStoppedRuns(tx, { limit: 50, offset: 0 }));
+    expect(other.runtimes.map((r) => r.id)).not.toContain(first.runtimeId);
   });
 
   it("counts the run's cycles by outcome (N280)", async () => {
