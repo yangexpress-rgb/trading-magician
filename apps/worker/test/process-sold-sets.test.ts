@@ -1649,12 +1649,16 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
           .select({ intentId: schema.orderEvents.intentId, payload: schema.orderEvents.payload })
           .from(schema.orderEvents),
       );
-      return events
-        .filter(
-          (e) =>
-            ids[0] === e.intentId && (e.payload as { kind?: string }).kind === 'option_reprice',
-        )
-        .map((e) => e.payload as { netLimit?: string; step?: number; quote?: unknown });
+      return (
+        events
+          .filter(
+            (e) =>
+              ids[0] === e.intentId && (e.payload as { kind?: string }).kind === 'option_reprice',
+          )
+          .map((e) => e.payload as { netLimit?: string; step?: number; quote?: unknown })
+          // Events come back in no set order: by step.
+          .sort((x, y) => (x.step ?? 0) - (y.step ?? 0))
+      );
     };
     /** Moves the clock in 5-second passes. */
     const wait = async (ms: number) => {
