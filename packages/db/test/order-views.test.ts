@@ -4,6 +4,7 @@ import {
   DEFAULT_MACHINE_EXECUTION,
   DEFAULT_MACHINE_RISK,
   newCycleState,
+  safetyCloseReason,
   type BrokerUpdate,
   type OrderIntent,
   type StrategyDefinition,
@@ -218,7 +219,7 @@ async function order(c: Cycle, outcome: 'working' | 'filled' | 'rejected') {
 async function roundTrip(
   c: Cycle,
   cycleId: string,
-  o: { buy: string; sell: string | null; at?: string; fee?: string },
+  o: { buy: string; sell: string | null; at?: string; fee?: string; exit?: Partial<OrderIntent> },
 ) {
   const legs = o.sell === null ? (['buy'] as const) : (['buy', 'sell'] as const);
   for (const dir of legs) {
@@ -228,7 +229,7 @@ async function roundTrip(
         userA,
         intentFor(
           { ...c, cycleId },
-          dir === 'sell' ? { phase: 'exit', side: 'sell', direction: 'sell' } : {},
+          dir === 'sell' ? { phase: 'exit', side: 'sell', direction: 'sell', ...o.exit } : {},
         ),
       );
       await markOrderSubmitted(tx, intentId, `paper-${intentId}`);
@@ -545,6 +546,42 @@ describe('listing orders (§8.3, §14.3)', () => {
     expect(active.cycles).toMatchObject([
       { seq: 2, status: 'closed', outcome: 'active', realizedPnl: null },
     ]);
+  });
+
+  it("records each closed cycle's ending from stored evidence (brief v0.2 §3.2)", async () => {
+    const ending = async (exit: Partial<OrderIntent>, exitReason?: string) => {
+      const c = await startCycle(`Ending ${exit.source ?? 'strategy'} ${exitReason ?? ''}`);
+      if (exitReason)
+        await asA((tx) =>
+          tx
+            .update(strategyCycles)
+            .set({ state: { ...newCycleState(Date.now()), exitReason } })
+            .where(eq(strategyCycles.id, c.cycleId)),
+        );
+      await roundTrip(c, c.cycleId, { buy: '100', sell: '101', fee: '0.05', exit });
+      const [trade] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [c.runtimeId] }));
+      return trade;
+    };
+    // F1: the owner's close after the stop.
+    const manual = await ending({ source: 'user' });
+    expect(manual?.ending).toMatchObject({ code: 'manual', label: 'Closed by you' });
+    expect(manual).toMatchObject({ daysHeld: expect.any(Number), net: '9.90' });
+    expect(manual?.legs[0]).toMatchObject({ cost: '1000.00', proceeds: '1010.00' });
+    expect(manual?.runStartedAt).toEqual(expect.any(String));
+    // F2: a safety close reads its reason, not its source.
+    const reason = safetyCloseReason({ kind: 'strategy_trailing_stop' });
+    const safety = await ending({ source: 'system', closeReason: reason });
+    expect(safety?.ending).toEqual({
+      code: 'strategy_trailing_stop',
+      label: 'Trailing stop (whole strategy)',
+      detail: reason,
+    });
+    // The cycle's own Exit reason, and none at all.
+    expect((await ending({}, 'time_stop'))?.ending).toMatchObject({ code: 'time_stop' });
+    expect((await ending({}))?.ending).toMatchObject({
+      code: 'not_recorded',
+      label: 'Not recorded',
+    });
   });
 
   it('gives an open trade no realised figures and flags state-machine trades (brief v0.2 §3.5, F4)', async () => {

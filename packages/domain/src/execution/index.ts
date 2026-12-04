@@ -10,3 +10,4 @@ export * from './strategy-trail';
 export * from './buying-power-refusal';
 export * from './account-monitor';
 export * from './rejections';
+export * from './cycle-ending';

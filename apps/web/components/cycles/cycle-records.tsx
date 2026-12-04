@@ -1,0 +1,393 @@
+'use client';
+
+import type { OrderRowDto, PerformanceTradeDto } from '@tm/contracts';
+import { nyDate } from '@tm/domain';
+import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
+import Link from 'next/link';
+import { useEffect, useState, type ReactNode } from 'react';
+import { AccountLabel } from '@/components/accounts/account-label';
+import { Signed } from '@/components/signed';
+import { apiClient } from '@/lib/api-client';
+import { formatDay, formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import {
+  assetText,
+  daysHeldText,
+  entryText,
+  exitText,
+  reasonText,
+  recordStatus,
+  totalCost,
+  totalProceeds,
+} from '@/lib/cycle-records';
+import { formatPrice, ORDER_STATE, PHASE_LABELS } from '@/lib/order-text';
+import { SIDE_LABELS } from '@/lib/strategy-text';
+
+/**
+ * One live cycle record per row (cycle-records brief v0.2 §3.1): what was
+ * traded, entry and exit with their fills, days held, net P/L, return and how
+ * it ended (§3.2). Used by the strategy page's Trades, Execution › Cycles and
+ * Performance › Trades, all from the same cycle-trades computation. Details
+ * opens the whole record with the cycle's own orders.
+ */
+export function CycleRecords({
+  trades,
+  when,
+  label = 'Trades',
+  showStrategy = true,
+  showRun = true,
+}: {
+  trades: PerformanceTradeDto[];
+  when: (iso: string | null) => string;
+  label?: string;
+  /** Number and strategy name columns; off on a strategy's own page. */
+  showStrategy?: boolean;
+  /** The run and account each cycle belongs to. */
+  showRun?: boolean;
+}) {
+  const [open, setOpen] = useState<PerformanceTradeDto | null>(null);
+  return (
+    <>
+      <Table label={label} phoneStack>
+        <thead>
+          <tr>
+            {showStrategy && <Th>Number</Th>}
+            <Th>{showStrategy ? 'Strategy cycle' : 'Cycle'}</Th>
+            {showRun && <Th>Run · account</Th>}
+            <Th>Asset</Th>
+            <Th>Entry</Th>
+            <Th>Exit</Th>
+            <Th numeric>Held</Th>
+            <Th numeric>Net P/L</Th>
+            <Th numeric>Return</Th>
+            <Th>Reason</Th>
+            <Th>
+              <span className="sr-only">Details</span>
+            </Th>
+          </tr>
+        </thead>
+        <tbody>
+          {trades.map((t) => (
+            <tr key={t.cycleId}>
+              {showStrategy && (
+                <Td className="whitespace-nowrap font-mono text-xs">{t.strategyNumber ?? '—'}</Td>
+              )}
+              <Td sortValue={showStrategy ? `${t.strategyName} ${t.seq}` : t.seq}>
+                {showStrategy && <div className="font-medium">{t.strategyName}</div>}
+                <div className={showStrategy ? 'text-xs text-ink-muted' : 'font-medium'}>
+                  Version {t.versionNo}, cycle {t.seq}
+                </div>
+              </Td>
+              {showRun && (
+                <Td sortValue={t.runStartedAt}>
+                  <div className="whitespace-nowrap">
+                    Run from {formatDay(nyDate(new Date(t.runStartedAt)))}
+                  </div>
+                  {t.legs[0] && (
+                    <div className="text-xs">
+                      <AccountLabel name={t.legs[0].accountName} mode={t.mode} />
+                    </div>
+                  )}
+                </Td>
+              )}
+              <Td className="text-content">{assetText(t)}</Td>
+              <Td sortValue={t.openedAt} className="text-content">
+                <ul className="space-y-0.5">
+                  {t.legs.map((l) => (
+                    <li
+                      key={`${l.legLabel}-${l.instrumentId}-${l.side}`}
+                      className="whitespace-nowrap"
+                    >
+                      {entryText(l)}
+                    </li>
+                  ))}
+                </ul>
+                <div className="whitespace-nowrap text-xs text-ink-muted">
+                  {when(t.openedAt)} · cost {formatMoney(totalCost(t))}
+                </div>
+              </Td>
+              <Td sortValue={t.closedAt ?? ''} className="text-content">
+                <ExitCell trade={t} when={when} />
+              </Td>
+              <Td numeric sortValue={t.daysHeld} className="whitespace-nowrap">
+                {daysHeldText(t.daysHeld)}
+              </Td>
+              <Td numeric sortValue={t.net === null ? '' : Number(t.net)}>
+                <NetCell trade={t} />
+              </Td>
+              <Td numeric sortValue={t.returnPct === null ? '' : Number(t.returnPct)}>
+                {t.returnPct === null ? (
+                  <span className="text-ink-muted">—</span>
+                ) : (
+                  <Signed value={t.returnPct}>{formatPct(t.returnPct, true)}</Signed>
+                )}
+              </Td>
+              <Td>{reasonText(t)}</Td>
+              <Td>
+                <button
+                  type="button"
+                  className="whitespace-nowrap text-sm underline"
+                  onClick={() => setOpen(t)}
+                >
+                  Details
+                  <span className="sr-only">
+                    {' '}
+                    of {t.strategyName} cycle {t.seq}
+                  </span>
+                </button>
+              </Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <CycleRecordDialog trade={open} when={when} onClose={() => setOpen(null)} />
+    </>
+  );
+}
+
+function ExitCell({
+  trade: t,
+  when,
+}: {
+  trade: PerformanceTradeDto;
+  when: (iso: string | null) => string;
+}) {
+  const lines = t.legs.map((l) => exitText(l)).filter((x): x is string => x !== null);
+  const proceeds = totalProceeds(t);
+  return (
+    <>
+      {t.closedAt === null && <Badge tone="info">Open</Badge>}
+      {lines.length > 0 && (
+        <ul className="space-y-0.5">
+          {lines.map((line) => (
+            <li key={line} className="whitespace-nowrap">
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
+      {proceeds !== null && (
+        <div className="whitespace-nowrap text-xs text-ink-muted">
+          {t.closedAt ? `${when(t.closedAt)} · ` : 'so far · '}proceeds {formatMoney(proceeds)}
+        </div>
+      )}
+    </>
+  );
+}
+
+function NetCell({ trade: t }: { trade: PerformanceTradeDto }) {
+  if (t.net === null) return <span className="text-ink-muted">—</span>;
+  return (
+    <>
+      <Signed value={t.net}>{formatSignedMoney(t.net)}</Signed>
+      {t.closedAt === null && <div className="text-xs text-ink-muted">realized so far</div>}
+      {t.fees !== null && Number(t.fees) > 0 && (
+        <div className="text-xs text-ink-muted">after {formatMoney(t.fees)} fees</div>
+      )}
+    </>
+  );
+}
+
+/** The whole record of one cycle, with how it ended and the cycle's own orders. */
+export function CycleRecordDialog({
+  trade,
+  when,
+  onClose,
+}: {
+  trade: PerformanceTradeDto | null;
+  when: (iso: string | null) => string;
+  onClose: () => void;
+}) {
+  const [orders, setOrders] = useState<OrderRowDto[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const cycleId = trade?.cycleId;
+
+  useEffect(() => {
+    if (!cycleId) return;
+    let live = true;
+    setOrders(null);
+    setError(null);
+    apiClient.orders.list({ view: 'all', cycleId, limit: 200 }).then(
+      (r) => live && setOrders(r.orders),
+      () => live && setError("This cycle's orders could not be loaded. Try again in a moment."),
+    );
+    return () => {
+      live = false;
+    };
+  }, [cycleId]);
+
+  const t = trade;
+  const proceeds = t ? totalProceeds(t) : null;
+  return (
+    <Dialog
+      open={t !== null}
+      onClose={onClose}
+      title={
+        t
+          ? `${t.strategyNumber ? `${t.strategyNumber} ` : ''}${t.strategyName} · cycle ${t.seq}`
+          : ''
+      }
+      description="One cycle, Entry to Exit, from its fills. Net P/L is after every fee, as in Performance."
+      size="xl"
+    >
+      {t && (
+        <div className="space-y-4">
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            <Item term="Status">
+              <Badge tone={t.closedAt ? 'neutral' : 'info'}>{recordStatus(t)}</Badge>
+            </Item>
+            <Item term="Run">
+              Run from {formatDay(nyDate(new Date(t.runStartedAt)))}, version {t.versionNo}
+              {t.legs[0] ? ` · ${t.legs[0].accountName}` : ''}
+            </Item>
+            <Item term="Asset">{assetText(t)}</Item>
+            <Item term="Held">{daysHeldText(t.daysHeld)}</Item>
+            <Item term="Entry">
+              {t.legs.map((l) => (
+                <div key={`e-${l.legLabel}-${l.instrumentId}-${l.side}`}>
+                  {l.legLabel}: {entryText(l)} = {formatMoney(l.cost)}
+                </div>
+              ))}
+              <div className="text-xs text-ink-muted">
+                First fill {when(t.openedAt)} · total cost {formatMoney(totalCost(t))}
+              </div>
+            </Item>
+            <Item term="Exit">
+              {proceeds === null ? (
+                <span className="text-ink-muted">Nothing closed yet</span>
+              ) : (
+                <>
+                  {t.legs.map((l) => {
+                    const line = exitText(l);
+                    return line ? (
+                      <div key={`x-${l.legLabel}-${l.instrumentId}-${l.side}`}>
+                        {l.legLabel}: {line} = {formatMoney(l.proceeds ?? 0)}
+                      </div>
+                    ) : null;
+                  })}
+                  <div className="text-xs text-ink-muted">
+                    {t.closedAt ? `Last fill ${when(t.closedAt)}` : 'Partly closed'} · total
+                    proceeds {formatMoney(proceeds)}
+                  </div>
+                </>
+              )}
+            </Item>
+            <Item term="Gross P/L">
+              {t.gross === null ? (
+                '—'
+              ) : (
+                <Signed value={t.gross}>{formatSignedMoney(t.gross)}</Signed>
+              )}
+            </Item>
+            <Item term="Fees">{t.fees === null ? '—' : formatMoney(t.fees)}</Item>
+            <Item term="Net P/L">
+              <NetCell trade={t} />
+            </Item>
+            <Item term="Return">
+              {t.returnPct === null ? (
+                '—'
+              ) : (
+                <>
+                  <Signed value={t.returnPct}>{formatPct(t.returnPct, true)}</Signed>
+                  <span className="text-xs text-ink-muted">
+                    {' '}
+                    of {formatMoney(t.capital)} put to work
+                  </span>
+                </>
+              )}
+            </Item>
+            <Item term="How it ended">
+              {t.closedAt === null ? (
+                <span className="text-ink-muted">Still open</span>
+              ) : (
+                <>
+                  <div>{reasonText(t)}</div>
+                  {t.ending?.detail && (
+                    <div className="text-xs text-ink-muted">{t.ending.detail}</div>
+                  )}
+                </>
+              )}
+            </Item>
+          </dl>
+
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">Orders</h3>
+            {error && <Alert>{error}</Alert>}
+            {!orders && !error && <p className="text-sm">Loading orders…</p>}
+            {orders && orders.length === 0 && (
+              <p className="text-sm text-ink-muted">No orders are stored for this cycle.</p>
+            )}
+            {orders && orders.length > 0 && (
+              <Table label={`Cycle ${t.seq} orders`} phoneStack sortable={false}>
+                <thead>
+                  <tr>
+                    <Th>Phase</Th>
+                    <Th>Order</Th>
+                    <Th>Side</Th>
+                    <Th numeric>Filled / qty</Th>
+                    <Th numeric>Average fill</Th>
+                    <Th>Status</Th>
+                    <Th>Filled</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...orders]
+                    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+                    .map((o) => {
+                      const s = ORDER_STATE[o.state];
+                      return (
+                        <tr key={o.id}>
+                          <Td>{PHASE_LABELS[o.phase]}</Td>
+                          <Td>
+                            <div className="font-medium">{o.legLabel}</div>
+                            <div className="text-xs text-ink-muted">{o.symbol}</div>
+                          </Td>
+                          <Td>{SIDE_LABELS[o.side as keyof typeof SIDE_LABELS] ?? o.side}</Td>
+                          <Td numeric>
+                            {o.filledQuantity} / {o.quantity}
+                          </Td>
+                          <Td numeric>{o.averagePrice ? formatPrice(o.averagePrice) : '—'}</Td>
+                          <Td>
+                            <Badge tone={s.tone}>{s.label}</Badge>
+                            {o.reason && (
+                              <span className="mt-0.5 block max-w-[18rem] text-xs text-ink-muted">
+                                {o.reason}
+                              </span>
+                            )}
+                          </Td>
+                          <Td className="whitespace-nowrap">
+                            {o.filledAt ? when(o.filledAt) : '—'}
+                          </Td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </Table>
+            )}
+            <p className="text-sm">
+              <Link
+                className="underline"
+                href={`/execution/orders?runtime=${t.runtimeId}&cycle=${t.cycleId}`}
+              >
+                Open these orders in Execution
+              </Link>
+            </p>
+          </div>
+        </div>
+      )}
+      <div className="mt-4 flex justify-end">
+        <Button variant="secondary" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+function Item({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{term}</dt>
+      <dd className="text-content">{children}</dd>
+    </div>
+  );
+}

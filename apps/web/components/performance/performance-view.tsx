@@ -18,7 +18,6 @@ import {
 } from '@tm/domain';
 import {
   Alert,
-  Badge,
   Button,
   Card,
   ChartIcon,
@@ -51,6 +50,7 @@ import {
 } from '@/lib/performance-text';
 import { AccountLabel, accountDots } from '@/components/accounts/account-label';
 import { SeeStates } from '@/components/orders/cycle-counts';
+import { CycleRecords } from '@/components/cycles/cycle-records';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { PerformanceHeader } from '@/components/performance/performance-header';
 import { Segmented } from '@/components/segmented';
@@ -311,26 +311,6 @@ function Charts({
       />
       {drawdownChart}
     </div>
-  );
-}
-
-function Legs({ trade }: { trade: PerformanceTradeDto }) {
-  return (
-    <ul className="space-y-0.5">
-      {trade.legs.map((l) => (
-        <li key={`${l.legLabel}-${l.instrumentId}-${l.side}`} className="whitespace-nowrap">
-          {l.legLabel}: {l.side === 'long' ? 'long' : 'short'} {l.opened} {l.symbol} at{' '}
-          {formatMoney(l.averageOpen)}
-          {l.averageClose ? `, closed ${l.closed} at ${formatMoney(l.averageClose)}` : ', open'}
-          {l.net !== null && (
-            <>
-              {' '}
-              (<Signed value={l.net}>{formatSignedMoney(l.net)}</Signed>)
-            </>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -898,61 +878,12 @@ export function PerformanceView({
             {data.trades.length === 0 ? (
               <p className="text-sm text-ink-muted">No trades in this view.</p>
             ) : (
-              <Table label="Trades" phoneStack>
-                <thead>
-                  <tr>
-                    <Th>Number</Th>
-                    <Th>Strategy cycle</Th>
-                    <Th>Opened</Th>
-                    <Th>Closed</Th>
-                    <Th>Legs</Th>
-                    <Th numeric>Net P/L</Th>
-                    <Th numeric>Return</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.trades.map((t) => (
-                    <tr key={t.cycleId}>
-                      <StrategyNumberCell number={t.strategyNumber} />
-                      <Td>
-                        <div className="font-medium">{t.strategyName}</div>
-                        <div className="text-xs text-ink-muted">
-                          Version {t.versionNo}, cycle {t.seq}
-                        </div>
-                      </Td>
-                      <Td className="whitespace-nowrap text-content">{when(t.openedAt)}</Td>
-                      <Td className="whitespace-nowrap text-content">
-                        {t.closedAt ? when(t.closedAt) : <Badge tone="info">Open</Badge>}
-                      </Td>
-                      <Td>
-                        <Legs trade={t} />
-                      </Td>
-                      <Td numeric>
-                        {t.net === null ? (
-                          <span className="text-ink-muted">—</span>
-                        ) : (
-                          <Signed value={t.net}>{formatSignedMoney(t.net)}</Signed>
-                        )}
-                        {t.closedAt === null && t.net !== null && (
-                          <div className="text-xs text-ink-muted">realized so far</div>
-                        )}
-                        {t.fees !== null && Number(t.fees) > 0 && (
-                          <div className="text-xs text-ink-muted">
-                            after {formatMoney(t.fees)} fees
-                          </div>
-                        )}
-                      </Td>
-                      <Td numeric>
-                        <Signed value={t.returnPct}>{formatPct(t.returnPct, true)}</Signed>
-                      </Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
+              <CycleRecords trades={data.trades} when={when} label="Trades" />
             )}
             <p className="text-xs text-ink-muted">
               One trade is one strategy cycle, Entry to Exit, with each leg&apos;s part. Realized
-              results only; open lots count once they close.
+              results only; open lots count once they close. Held counts NYSE trading days,
+              including the day it opened.
             </p>
           </Section>
 

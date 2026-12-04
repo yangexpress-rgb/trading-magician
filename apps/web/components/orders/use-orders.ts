@@ -4,9 +4,11 @@ import {
   ApiError,
   type ExecutionStatusDto,
   type OrderListDto,
+  type PerformanceTradeDto,
   type PositionDto,
   type StoppedRunsDto,
 } from '@tm/contracts';
+import type { StrategyCategory } from '@tm/domain';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PAGE_SIZE, pageFrom } from '@/components/list/pager';
 import { apiClient } from '@/lib/api-client';
@@ -161,4 +163,56 @@ export function useStoppedRuns(
     };
   }, [key, version]);
   return { data, current: key !== null && loadedFor === key, error };
+}
+
+/** What the Cycles tab asks for (cycle-records brief v0.2 §3.3): the shared bar's filters. */
+export interface CycleTradesAsk {
+  strategyId?: string | undefined;
+  runtimeId?: string | undefined;
+  accountId?: string | undefined;
+  type?: StrategyCategory | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  mode: 'paper' | 'live';
+}
+
+/**
+ * The cycle records the Cycles tab lists: Performance's own trades for these
+ * filters (one computation everywhere, §3.3), read again on every live change.
+ */
+export function useCycleTrades(
+  ask: CycleTradesAsk | null,
+  version: number,
+): { trades: PerformanceTradeDto[] | null; current: boolean; error: string | null } {
+  const [trades, setTrades] = useState<PerformanceTradeDto[] | null>(null);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const key = ask ? JSON.stringify(ask) : null;
+  useEffect(() => {
+    if (!key) return;
+    const { runtimeId, ...f } = JSON.parse(key) as CycleTradesAsk;
+    let live = true;
+    apiClient.performance
+      .trades({
+        mode: f.mode,
+        ...(f.strategyId ? { strategyId: [f.strategyId] } : {}),
+        ...(f.accountId ? { accountId: [f.accountId] } : {}),
+        ...(f.type ? { type: [f.type] } : {}),
+        ...(f.from ? { from: f.from } : {}),
+        ...(f.to ? { to: f.to } : {}),
+      })
+      .then((d) => {
+        if (!live) return;
+        setTrades(runtimeId ? d.trades.filter((t) => t.runtimeId === runtimeId) : d.trades);
+        setLoadedFor(key);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (live) setError(e instanceof ApiError ? e.message : 'Could not load cycles.');
+      });
+    return () => {
+      live = false;
+    };
+  }, [key, version]);
+  return { trades, current: key !== null && loadedFor === key, error };
 }

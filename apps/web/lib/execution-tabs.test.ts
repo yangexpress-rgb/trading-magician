@@ -25,6 +25,7 @@ describe('tabOf', () => {
   it('reads the tab from the path', () => {
     expect(tabOf('/execution/orders')).toBe('orders');
     expect(tabOf('/execution/positions?strategy=x')).toBe('positions');
+    expect(tabOf('/execution/cycles?strategy=x')).toBe('cycles');
     expect(tabOf('/execution')).toBe('strategies');
     expect(tabOf('/execution/nope')).toBe('strategies');
     expect(executionPath('orders', '?view=working')).toBe('/execution/orders?view=working');

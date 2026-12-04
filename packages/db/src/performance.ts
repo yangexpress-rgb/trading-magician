@@ -1,7 +1,11 @@
 import {
   buildLedger,
   cycleResults,
+  isTradingDay,
   MACHINE_FORM,
+  nyDate,
+  tradingDaysBetween,
+  type CycleEnding,
   type ClosedLot,
   type Ledger,
   type LedgerFill,
@@ -11,6 +15,7 @@ import {
 import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
+import { cycleEndings } from './cycle-endings';
 import type { Transaction } from './client';
 import {
   fills,
@@ -135,6 +140,10 @@ export interface TradeLeg {
   closed: string;
   averageOpen: string;
   averageClose: string | null;
+  /** What the leg's opening fills came to (price × quantity × multiplier), before fees. */
+  cost: string;
+  /** What its closing fills came to; null while none of it has closed. */
+  proceeds: string | null;
   /** Realised on what this leg closed; null while none of it has (brief v0.2 §2.6). */
   gross: string | null;
   fees: string | null;
@@ -150,6 +159,8 @@ export interface CycleTrade {
   strategyNumber: string | null;
   versionNo: number;
   runtimeId: string;
+  /** When the run that holds the cycle started, to name the run (brief v0.2 §3.3). */
+  runStartedAt: string;
   mode: 'paper' | 'live';
   openedAt: string;
   /** Null while any of its lots is open. */
@@ -170,6 +181,13 @@ export interface CycleTrade {
   capital: string;
   /** Net as a percentage of capital, to two places; null without capital or while open. */
   returnPct: string | null;
+  /**
+   * NYSE trading days from the first entry fill to the last close (or today
+   * while open), counting the day it opened (the N221 convention).
+   */
+  daysHeld: number;
+  /** How it ended, from stored evidence (brief v0.2 §3.2); null while open. */
+  ending: CycleEnding | null;
   legs: TradeLeg[];
 }
 
@@ -205,6 +223,7 @@ export async function listCycleTrades(
       strategyName: strategies.name,
       strategyNumber: strategies.labNumber,
       versionNo: strategyVersions.versionNo,
+      runStartedAt: strategyRuntimes.startedAt,
       form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
     })
     .from(strategyCycles)
@@ -219,6 +238,32 @@ export async function listCycleTrades(
     );
   const cycles = new Map(cycleRows.map((c) => [c.id, c]));
   const names = await lookupNames(tx, results);
+
+  // Each closed cycle's last closing fill, for its ending (§3.2), and each
+  // leg's closing proceeds (§3.1).
+  const lastClose = new Map<string, ClosedLot>();
+  const proceeds = new Map<string, Decimal>();
+  const wanted = new Set(results.map((r) => r.cycleId));
+  for (const lot of ledger.closed) {
+    if (!wanted.has(lot.cycleId)) continue;
+    const prev = lastClose.get(lot.cycleId);
+    if (!prev || lot.closedAt >= prev.closedAt) lastClose.set(lot.cycleId, lot);
+    const key = legKey(lot);
+    proceeds.set(
+      key,
+      (proceeds.get(key) ?? new Decimal(0)).plus(
+        lot.closePrice.times(lot.quantity).times(lot.multiplier),
+      ),
+    );
+  }
+  const endings = await cycleEndings(
+    tx,
+    results.flatMap((r) => {
+      const lot = r.closedAt ? lastClose.get(r.cycleId) : undefined;
+      return lot ? [{ cycleId: r.cycleId, closeFillId: lot.closeFillId }] : [];
+    }),
+  );
+  const today = nyDate(new Date());
 
   return results
     .flatMap((r): CycleTrade[] => {
@@ -236,6 +281,7 @@ export async function listCycleTrades(
           versionNo: c.versionNo,
           runtimeId: r.runtimeId,
           mode: c.mode,
+          runStartedAt: c.runStartedAt.toISOString(),
           openedAt: r.openedAt.toISOString(),
           closedAt: r.closedAt?.toISOString() ?? null,
           machine: c.form === MACHINE_FORM,
@@ -247,6 +293,8 @@ export async function listCycleTrades(
             r.closedAt === null || r.capital.isZero()
               ? null
               : r.net.div(r.capital).times(100).toFixed(2),
+          daysHeld: daysHeld(nyDate(r.openedAt), r.closedAt ? nyDate(r.closedAt) : today),
+          ending: r.closedAt ? (endings.get(r.cycleId) ?? null) : null,
           legs: r.legs.map((l) => ({
             legLabel: l.legLabel,
             accountId: l.accountId,
@@ -258,6 +306,12 @@ export async function listCycleTrades(
             closed: qty(l.closed),
             averageOpen: price(l.averageOpen),
             averageClose: l.averageClose ? price(l.averageClose) : null,
+            cost: money(
+              l.averageOpen.times(l.opened).times(names.multipliers.get(l.instrumentId) ?? 1),
+            ),
+            proceeds: l.closed.isZero()
+              ? null
+              : money(proceeds.get(legKey({ ...l, cycleId: r.cycleId })) ?? new Decimal(0)),
             gross: l.closed.isZero() ? null : money(l.gross),
             fees: l.closed.isZero() ? null : money(l.fees),
             net: l.closed.isZero() ? null : money(l.net),
@@ -266,6 +320,21 @@ export async function listCycleTrades(
       ];
     })
     .sort((a, b) => (b.closedAt ?? b.openedAt).localeCompare(a.closedAt ?? a.openedAt));
+}
+
+/** A leg's book within its cycle, as `cycleResults` groups them. */
+const legKey = (l: {
+  cycleId: string;
+  legLabel: string;
+  accountId: string;
+  instrumentId: string;
+  side: LotSide;
+}) => `${l.cycleId}|${l.legLabel}|${l.accountId}|${l.instrumentId}|${l.side}`;
+
+/** NYSE trading days from `from` to `to`, counting `from` when it is a trading day (N221). */
+function daysHeld(from: string, to: string): number {
+  if (to < from) return 0;
+  return tradingDaysBetween(from, to) + (isTradingDay(from) ? 1 : 0);
 }
 
 async function lookupNames(
@@ -285,12 +354,17 @@ async function lookupNames(
     instrumentIds.length === 0
       ? []
       : await tx
-          .select({ id: instruments.id, symbol: instruments.symbol })
+          .select({
+            id: instruments.id,
+            symbol: instruments.symbol,
+            multiplier: instruments.multiplier,
+          })
           .from(instruments)
           .where(inArray(instruments.id, instrumentIds));
   return {
     accounts: new Map(accounts.map((a) => [a.id, a.name])),
     symbols: new Map(symbols.map((s) => [s.id, s.symbol])),
+    multipliers: new Map(symbols.map((s) => [s.id, new Decimal(s.multiplier)])),
   };
 }
 

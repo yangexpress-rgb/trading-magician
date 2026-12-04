@@ -220,6 +220,10 @@ export interface PerformanceTradeLegDto {
   closed: string;
   averageOpen: string;
   averageClose: string | null;
+  /** Opening fills' value (price × quantity × multiplier), before fees. */
+  cost: string;
+  /** Closing fills' value; null while none of it has closed. */
+  proceeds: string | null;
   /** Realised on what the leg closed; null while none of it has. */
   gross: string | null;
   fees: string | null;
@@ -234,6 +238,8 @@ export interface PerformanceTradeDto {
   strategyNumber: string | null;
   versionNo: number;
   runtimeId: string;
+  /** When the run that holds it started (the Run column). */
+  runStartedAt: string;
   mode: 'paper' | 'live';
   openedAt: string;
   closedAt: string | null;
@@ -245,7 +251,19 @@ export interface PerformanceTradeDto {
   net: string | null;
   capital: string;
   returnPct: string | null;
+  /** NYSE trading days held, counting the day it opened (N221). */
+  daysHeld: number;
+  /** How it ended, from stored evidence (cycle-records brief v0.2 §3.2); null while open. */
+  ending: CycleEndingDto | null;
   legs: PerformanceTradeLegDto[];
+}
+
+export interface CycleEndingDto {
+  code: string;
+  /** A few words, e.g. "Trailing stop (whole strategy)" or "Not recorded". */
+  label: string;
+  /** The stored sentence behind it, when there is one. */
+  detail: string | null;
 }
 
 export interface PerformanceTradesDto {

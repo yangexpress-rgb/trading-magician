@@ -2,6 +2,7 @@ import {
   eq,
   getStrategy,
   getStrategyVersion,
+  listCycleTrades,
   listProcessRuns,
   listMlModels,
   listTransitions,
@@ -55,6 +56,7 @@ import { PositionsSection, type PositionsRun } from '@/components/strategy/posit
 import { ProcessSection } from '@/components/strategy/process-section';
 import { IvGateCard } from '@/components/strategy/iv-gate-card';
 import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
+import { StrategyTradesSection } from '@/components/strategy/trades-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { strategyTitle } from '@/lib/strategy-title';
 import { StrategyEditor } from './strategy-editor';
@@ -93,6 +95,8 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           positions: await runPositions(tx, r.runtimeId),
         })),
       ),
+      // Every live cycle across the strategy's runs, one record each (brief v0.2 §3.3).
+      trades: await listCycleTrades(tx, { strategyIds: [strategy.id] }),
       // A Wheel's sales and attribution (N407, N408).
       wheelSales: strategy.definition.process
         ? await listWheelSales(
@@ -303,6 +307,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         })}
         prefs={prefs}
       />
+      <StrategyTradesSection strategyId={strategy.id} trades={loaded.trades} prefs={prefs} />
       {strategy.form === 'state_machine' && strategy.machine ? (
         <MachineView
           strategyId={strategy.id}
