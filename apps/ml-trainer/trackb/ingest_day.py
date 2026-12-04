@@ -32,6 +32,46 @@ DAILY_VOLUME_EXCLUDED = frozenset({"M", "Q", "9"})
 AUCTION = frozenset({"O", "Q", "5", "6", "M"})
 # Trades no longer valid (`u`): removed from the final tape (§3.3).
 REMOVED = frozenset({"canceled", "incorrect"})
+# The Texas Stock Exchange's SIP participant ID. It began trading in July 2026, and
+# Alpaca's daily bar left its prints out until late September 2026 (S1, Yong
+# 2026-12-04): a day whose only gap is exactly its TXSE prints counts as tied out.
+TXSE = "F"
+
+
+def tie_out(conds: list, sizes: list, venues: list, bar: dict | None) -> dict:
+    """§3.4: the tape's daily volume and trade count against the SIP daily bar.
+
+    `rule` is "exact", or "bar_omits_txse" when the residual is exactly the
+    day's TXSE prints (shares and trades both), or None when it does not tie.
+    """
+    tape_v = tape_n = txse_v = txse_n = 0
+    by_cond: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for c, s, x in zip(conds, sizes, venues):
+        key = "|".join(sorted(c or [])) or "(none)"
+        by_cond[key][0] += 1
+        by_cond[key][1] += s
+        if not DAILY_VOLUME_EXCLUDED.intersection(c or ()):
+            tape_v += s
+            tape_n += 1
+            if x == TXSE:
+                txse_v += s
+                txse_n += 1
+    residual = None
+    rule = None
+    if bar is not None:
+        residual = {"v": tape_v - int(bar["v"]), "n": tape_n - int(bar.get("n", -1))}
+        if residual == {"v": 0, "n": 0}:
+            rule = "exact"
+        elif txse_n > 0 and residual == {"v": txse_v, "n": txse_n}:
+            rule = "bar_omits_txse"
+    return {
+        "tape": {"v": tape_v, "n": tape_n},
+        "txse": {"v": txse_v, "n": txse_n},
+        "residual": residual,
+        "rule": rule,
+        "by_cond": dict(by_cond),
+    }
+
 
 TRADE_SCHEMA = pa.schema(
     [
@@ -175,19 +215,9 @@ def main(argv: list[str] | None = None) -> int:
     auction = pa.array([bool(AUCTION.intersection(c or ())) for c in conds], pa.bool_())
 
     # §3.4 the tie-out against the SIP daily bar.
-    tape_v = tape_n = 0
-    by_cond: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for c, s in zip(conds, sizes):
-        key = "|".join(sorted(c or [])) or "(none)"
-        by_cond[key][0] += 1
-        by_cond[key][1] += s
-        if not DAILY_VOLUME_EXCLUDED.intersection(c or ()):
-            tape_v += s
-            tape_n += 1
-    tie = (
-        bar is not None and tape_v == int(bar["v"]) and tape_n == int(bar.get("n", -1))
-    )
-    status = "ok" if tie and not problems else "tie_failed"
+    t = tie_out(conds, sizes, final.column("x").to_pylist(), bar)
+    tape_v, tape_n, by_cond = t["tape"]["v"], t["tape"]["n"], t["by_cond"]
+    status = "ok" if t["rule"] and not problems else "tie_failed"
 
     os.makedirs(a.out, exist_ok=True)
     base = os.path.join(a.out, day)
@@ -226,9 +256,9 @@ def main(argv: list[str] | None = None) -> int:
         if bar is None
         else {"v": int(bar["v"]), "n": int(bar.get("n", -1))},
         "tape": {"v": tape_v, "n": tape_n},
-        "residual": None
-        if bar is None
-        else {"v": tape_v - int(bar["v"]), "n": tape_n - int(bar.get("n", -1))},
+        "residual": t["residual"],
+        "tie_rule": t["rule"],
+        "txse": t["txse"],
         "excluded_from_daily_volume": {
             k: v
             for k, v in by_cond.items()

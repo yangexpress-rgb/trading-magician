@@ -55,3 +55,15 @@ and reads the same request again, never re-asking. The cloud's limits are unchan
 
 `trackb-plan --top-up` can fill a stratum the monthly cap leaves short, raising that stratum's cap
 only as far as needed and keeping the plain picks first; it is used only on Yong's say-so.
+
+## Amendment (2026-12-04): days the bar left Texas Stock Exchange prints out of
+
+Four early S1 days missed the exact tie by exactly their prints on venue F, the Texas Stock
+Exchange's SIP participant ID (trading since July 2026), to the share and the trade; days with F
+prints from October on tie exactly. Alpaca's daily bar evidently left TXSE out until late
+September 2026. Yong decided (2026-12-04) that such a day counts as tied out: the tie-out passes
+when the residual is zero (`tie_rule: exact`) or equals exactly the day's counted F volume and
+trade count (`tie_rule: bar_omits_txse`). F prints stay in the tape. `python -m trackb.retie`
+re-checks stored tie_failed days from their Parquet. The S1 report lists the days under each rule
+and takes, per stratum, the first 48 ok days in plan order, so reserves fetched to replace days
+that now pass are kept but not used (`selected-<symbol>.json`).
