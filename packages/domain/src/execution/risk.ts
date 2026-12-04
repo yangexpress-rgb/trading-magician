@@ -24,6 +24,8 @@ export const RISK_CHECK_CODES = [
   'risk_collar',
   'stale_data',
   'market_closed',
+  // N577: an order whose instrument had no price from its feed for too long in the session.
+  'no_price',
   // Options orders only (options brief v0.2 §§6.1, 8.2; ADR 0123): never run on a stock or ETF order.
   'option_contract',
   'option_quote_missing',
@@ -52,6 +54,19 @@ export const CAPACITY_RISK_CODES = [
   'buying_power',
   'risk_open_positions',
 ] as const satisfies readonly RiskCheckCode[];
+
+/**
+ * N577: refusals that never count toward the rejections-in-a-row pause: the
+ * capacity checks, and a feed that gave no price (the price-age pause already
+ * watches the feed itself).
+ */
+export const UNCOUNTED_RISK_CODES = [
+  ...CAPACITY_RISK_CODES,
+  'no_price',
+] as const satisfies readonly RiskCheckCode[];
+
+/** N577: how long an order waits in the session for a price before it is refused. */
+export const NO_PRICE_WAIT_MS = 10 * 60_000;
 
 export interface RiskCheckInput {
   risk: RiskProfile;
@@ -412,6 +427,7 @@ export const RISK_CHECK_TEXT: Record<RiskCheckCode, string> = {
   risk_collar: 'Price collar',
   stale_data: 'Price age',
   market_closed: 'Market hours',
+  no_price: 'No price',
   option_contract: 'Options contract',
   option_quote_missing: 'Options quote',
   option_quote_stale: 'Options quote age',
