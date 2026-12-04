@@ -711,6 +711,14 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         [...at, 'exits'],
         b.block.id,
       );
+    if (kinds.includes('optionStop') && !isSoldSet(b))
+      add(
+        'error',
+        'process_stop_not_sold_set',
+        `Block ${b.index + 1}: the stop at a multiple of the credit is for a set that sells options`,
+        [...at, 'exits'],
+        b.block.id,
+      );
   }
   if (!blocks.some((b) => !isAssetBlock(b)))
     add(

@@ -5,6 +5,8 @@ import {
   blockName,
   blockRollDays,
   blockExitDue,
+  optionStopWords,
+  type BlockExitHit,
   completeEmptySells,
   contractInWords,
   isAssetBlock,
@@ -1458,9 +1460,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
   }
 }
 
-function exitWhy(
-  hit: { kind: 'optionTarget'; pct: string } | { kind: 'optionDte'; days: number },
-): string {
+function exitWhy(hit: BlockExitHit): string {
+  if (hit.kind === 'optionStop') {
+    const w = optionStopWords(hit);
+    return `Stop: ${w.charAt(0).toUpperCase()}${w.slice(1)}`;
+  }
   return hit.kind === 'optionTarget'
     ? `Profit target of ${hit.pct}% reached`
     : `Closed ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry`;

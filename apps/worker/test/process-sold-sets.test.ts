@@ -622,6 +622,47 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect(new Decimal((await salesOf(run.id)).attribution.total).gt(0)).toBe(true);
   });
 
+  it('P1 (N565): an iron condor stops once buying it back costs 2 × the credit: closed as one order, Closed early', async () => {
+    clock = Date.parse('2026-11-09T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 9);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      calls: { short: 2, long: 5 },
+      dte: 9,
+      exits: [{ kind: 'optionStop', id: 'p1-stop', multiple: '2' }],
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Condor stop ZTSTA', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    expect(await entries(s.id)).toHaveLength(4);
+    // Credit 1.20 a share (0.60 a side). At 1.5 × the time value the set costs 1.80: below 2.40.
+    quoteAll(expiry, atm, fair(atm, 1.5), { fillAtMid: true });
+    clock += 60_000;
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    // At 3 × it costs 3.60, past 2 × the credit: every leg closes as one order.
+    quoteAll(expiry, atm, fair(atm, 3), { fillAtMid: true });
+    clock += 60_000;
+    await pass();
+    const closes = await flattens(s.id);
+    expect(closes).toHaveLength(4);
+    expect(closes.every((r) => comboPath(r) === 'combo')).toBe(true);
+    expect(closes[0]?.closeReason).toMatch(
+      /^Closed early: Block 1 \(Sell put \+ Buy put \+ Sell call \+ Buy call\)'s stop fired: the buy-back cost reached 2 × the credit \(\$3\.60 against a credit of \$1\.20 a share; net loss \$2\.40 a share\), so the app closes every leg of the set/,
+    );
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'closed_early'],
+    ]);
+  });
+
   it('SF3: a short put assigned mid-set, Sell the shares: the set breaks, the long put and the 100 shares are sold, then Assigned', async () => {
     clock = Date.parse('2026-11-16T15:31:00Z');
     const price = await ztstaPrice();

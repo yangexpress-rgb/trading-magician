@@ -790,7 +790,15 @@ export function sizeAssets(input: {
 // ---------------------------------------------------------------------------
 
 export type BlockExitHit =
-  { kind: 'optionTarget'; pct: string } | { kind: 'optionDte'; days: number };
+  | { kind: 'optionTarget'; pct: string }
+  | { kind: 'optionDte'; days: number }
+  | {
+      kind: 'optionStop';
+      multiple: string;
+      /** Per share: the credit taken at entry, and the buy-back cost that fired. */
+      credit: string;
+      cost: string;
+    };
 
 /**
  * A leg set's combined position for its exits (A2): what its legs cost to
@@ -851,13 +859,47 @@ export function blockExitDue(input: {
       const gain = input.side === 'sell' ? open.minus(now) : now.minus(open);
       if (gain.div(open).times(100).gte(e.pct)) return { kind: 'optionTarget', pct: e.pct };
     }
+    // The credit-multiple stop (N565): a sold position whose buy-back cost has
+    // reached M x the credit, inclusive. The net loss there is (M - 1) x credit.
+    if (e.kind === 'optionStop' && input.side === 'sell' && input.priceNow !== undefined) {
+      const credit = new Decimal(input.openPrice);
+      if (!credit.gt(0)) continue;
+      const cost = new Decimal(input.priceNow);
+      if (cost.gte(credit.times(e.multiple)))
+        return {
+          kind: 'optionStop',
+          multiple: e.multiple,
+          credit: credit.toString(),
+          cost: cost.toString(),
+        };
+    }
   }
   return undefined;
+}
+
+/** The buy-back cost at which a credit-multiple stop fires, and the net loss there (N565). */
+export function optionStopLevels(
+  credit: Decimal.Value,
+  multiple: Decimal.Value,
+): { trigger: Decimal; loss: Decimal } {
+  const c = new Decimal(credit);
+  const trigger = c.times(multiple);
+  return { trigger, loss: trigger.minus(c) };
+}
+
+/** "the buy-back cost reached 2 × the credit ($12.40 against a credit of $6.20 a share; net loss $6.20 a share)". */
+export function optionStopWords(hit: Extract<BlockExitHit, { kind: 'optionStop' }>): string {
+  const credit = new Decimal(hit.credit);
+  const cost = new Decimal(hit.cost);
+  const d = (v: Decimal) => `$${v.toFixed(2)}`;
+  return `the buy-back cost reached ${new Decimal(hit.multiple).toString()} × the credit (${d(cost)} against a credit of ${d(credit)} a share; net loss ${d(cost.minus(credit))} a share)`;
 }
 
 /** "Closed early: the block's profit target of 100% was reached." */
 export function blockExitReason(hit: BlockExitHit, blockName: string, set = false): string {
   const what = set ? 'every leg of the set' : 'the contract';
+  if (hit.kind === 'optionStop')
+    return `Closed early: ${blockName}'s stop fired: ${optionStopWords(hit)}, so the app closes ${what} and the block's Closed early transition follows.`;
   return hit.kind === 'optionTarget'
     ? `Closed early: ${blockName}'s profit target of ${hit.pct}% was reached${set ? ' on the set' : ''}, so the app closes ${what} and the block's Closed early transition follows.`
     : `Closed early: ${blockName} closes ${set ? what : 'its contract'} ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry, and the block's Closed early transition follows.`;
@@ -954,6 +996,8 @@ export function processExitWords(exit: ProcessExit, set = false): string {
       return `Close ${what} ${exit.days} ${exit.days === 1 ? 'day' : 'days'} before expiry`;
     case 'optionRoll':
       return `Roll ${what} ${exit.days} ${exit.days === 1 ? 'day' : 'days'} before expiry`;
+    case 'optionStop':
+      return `Close ${what} when buying ${set ? 'them' : 'it'} back costs ${exit.multiple} × the credit (a net loss of ${new Decimal(exit.multiple).minus(1).toString()} × the credit)`;
   }
 }
 

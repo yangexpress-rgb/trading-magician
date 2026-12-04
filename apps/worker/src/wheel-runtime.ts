@@ -468,7 +468,7 @@ async function blockExits(
     if (own && isLegSet(own.b)) continue;
     const exits = own?.b.block.exits?.filter((e) => e.kind !== 'optionRoll');
     if (!own || !exits?.length) continue;
-    const quote = exits.some((e) => e.kind === 'optionTarget')
+    const quote = exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop')
       ? await octx.quotes.optionQuote(ref.symbol)
       : undefined;
     const hit = blockExitDue({
@@ -528,7 +528,7 @@ async function setExits(
     for (const r of held) {
       const ref = work.instruments.get(r.instrumentId);
       const quote =
-        ref && exits.some((e) => e.kind === 'optionTarget')
+        ref && exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop')
           ? await octx.quotes.optionQuote(ref.symbol)
           : undefined;
       legs.push({ openPrice: r.openPrice, priceNow: quote ? quoteMid(quote) : undefined });
@@ -785,7 +785,7 @@ async function soldSetPass(
       for (const l of held) {
         const ref = l.rec ? work.instruments.get(l.rec.instrumentId) : undefined;
         const quote =
-          ref && exits.some((e) => e.kind === 'optionTarget')
+          ref && exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop')
             ? await octx.quotes.optionQuote(ref.symbol)
             : undefined;
         priced.push({
