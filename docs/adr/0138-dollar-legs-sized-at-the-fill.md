@@ -83,4 +83,3 @@ Dec 3 lost their Entry to the redeploy's request burst while waiting for the ope
   since 09:31 ET, and the run paused before one came, so …") instead of dropping the leg. A
   `no_price` refusal never counts toward the rejections-in-a-row pause (`UNCOUNTED_RISK_CODES`);
   the feed watch already covers the feed itself.
-

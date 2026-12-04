@@ -2853,7 +2853,14 @@ async function awaitPrice(
   const since = plan.cycle.noPriceSince?.[leg.key] ?? t;
   plan.cycle.noPriceSince = { ...plan.cycle.noPriceSince, [leg.key]: since };
   if (t - since < NO_PRICE_WAIT_MS) return false;
-  await refuseNoPrice(tx, ctx, input, order, since, `for ${NO_PRICE_WAIT_MS / 60_000} minutes since`);
+  await refuseNoPrice(
+    tx,
+    ctx,
+    input,
+    order,
+    since,
+    `for ${NO_PRICE_WAIT_MS / 60_000} minutes since`,
+  );
   return false;
 }
 
