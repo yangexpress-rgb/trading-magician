@@ -24,7 +24,8 @@ import { jobStates } from './sync';
  *   tm-companion trackb-ingest --symbol SPY              (Track B S1: fetch, store and tie out every sample day)
  *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
  *   tm-companion study-register <file.json>              (study records: register a study and lock its bar, before the run)
- *   tm-companion study-results <file.json>               (study records: send a study's results, after the run)
+ *   tm-companion study-results <file.json>               (study records: send a study's results, after the run;
+ *                                                         a flow-eval result file becomes STUDY-1's results)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -393,6 +394,11 @@ async function studyUpload(command: string, args: string[], home: string): Promi
   out(
     `${sent.duplicate ? 'Already sent' : 'Sent'} ${kind === 'study_register' ? 'registration' : 'results'} for ${sent.key} (push ${sent.pushId}).`,
   );
+  if (sent.actuals) {
+    out('Actuals sent (as stored in the file):');
+    for (const [scope, values] of Object.entries(sent.actuals))
+      out(`  ${scope}: ${JSON.stringify(values)}`);
+  }
   // The worker applies pushes on its next pass: wait for the outcome, so a refusal is seen here.
   const { waitForPush } = await import('./study');
   const outcome = await waitForPush(client, sent.pushId);
