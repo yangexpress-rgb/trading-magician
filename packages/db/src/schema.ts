@@ -3789,6 +3789,66 @@ export const factorCoverageReports = pgTable(
   (t) => [check('factor_coverage_report_one', sql`${t.id} = 1`)],
 );
 
+/**
+ * Study records (brief v0.2, N568, ADR 0156): one permanent record per
+ * hypothesis test with a pre-registered pass bar. Written only by the two
+ * companion uploads ("register", "results"); the app only reads them. The
+ * registration (hypothesis, test, bar) and its cloud timestamp never change
+ * once written (a trigger refuses it). Cloud-resident only: never part of the
+ * companion's data move (§6.3, `STUDY_TABLES` in research.ts).
+ */
+export const studies = pgTable(
+  'study',
+  {
+    id: id(),
+    /** STUDY-n, in registration order. */
+    number: integer('number').notNull().unique('study_number_uq'),
+    /** The study's own stable name, from its register upload. */
+    key: text('key').notNull().unique('study_key_uq'),
+    title: text('title').notNull(),
+    status: text('status').notNull().default('registered'),
+    /** The register upload as accepted (locked). */
+    registration: jsonb('registration').notNull(),
+    /** The pass bar (locked), kept apart so it is the one thing the verdict reads. */
+    bar: jsonb('bar').notNull(),
+    /** The cloud's own registration time (§6.1). */
+    registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Who registered it, e.g. "Local companion 0.2.0 (darwin-arm64)". */
+    source: text('source').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('study_status', sql`${t.status} in ('registered', 'running', 'completed', 'not_run')`),
+  ],
+);
+
+/**
+ * A study's results uploads. The newest one is current; an earlier one is
+ * kept with `superseded_at` set, so a correction shows in provenance.
+ * `verdict` is the cloud's recomputation at upload (the page recomputes again).
+ */
+export const studyResults = pgTable(
+  'study_result',
+  {
+    id: id(),
+    studyId: uuid('study_id')
+      .notNull()
+      .references(() => studies.id, { onDelete: 'cascade' }),
+    payload: jsonb('payload').notNull(),
+    verdict: text('verdict'),
+    source: text('source').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('study_result_study_idx').on(t.studyId, t.receivedAt),
+    uniqueIndex('study_result_current_uq')
+      .on(t.studyId)
+      .where(sql`${t.supersededAt} is null`),
+    check('study_result_verdict', sql`${t.verdict} is null or ${t.verdict} in ('met', 'not_met')`),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Agent connections (Bring your own AI agent brief, ADR 0092)
 // ---------------------------------------------------------------------------
@@ -3920,7 +3980,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],

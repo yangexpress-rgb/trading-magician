@@ -30,3 +30,4 @@ export * from './library';
 export * from './events';
 export * from './ml';
 export * from './patterns';
+export * from './studies';

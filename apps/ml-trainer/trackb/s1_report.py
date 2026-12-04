@@ -78,6 +78,27 @@ def fmt(n) -> str:
     return "—" if n is None else f"{n:,}"
 
 
+def select(plan: dict, manifests: dict, want: int) -> dict[str, list[str]]:
+    """Per stratum, the study's days: ok days in plan order under the stratum's monthly cap."""
+    caps = plan.get("monthCap") or {}
+    out = {}
+    for s in STRATA:
+        months: dict[str, int] = {}
+        days = []
+        for d in plan["order"][s]:
+            if len(days) >= want:
+                break
+            if (manifests.get(d) or {}).get("status") != "ok":
+                continue
+            m = d[:7]
+            if months.get(m, 0) >= caps.get(s, 5):
+                continue
+            months[m] = months.get(m, 0) + 1
+            days.append(d)
+        out[s] = days
+    return out
+
+
 def report(home: str, symbol: str) -> str:
     plan = load(os.path.join(home, "plan.json"))
     if plan is None:
@@ -93,7 +114,19 @@ def report(home: str, symbol: str) -> str:
     for p in glob.glob(os.path.join(data, "*.manifest.json")):
         m = load(p)
         manifests[m["day"]] = m
-    ok = {d: m for d, m in manifests.items() if m.get("status") == "ok"}
+    want = (
+        checkpoint["perStratum"]
+        if checkpoint
+        else max(len(v) for v in plan["picked"].values())
+    )
+    selected = select(plan, manifests, want)
+    with open(os.path.join(home, f"selected-{symbol}.json"), "w") as f:
+        json.dump(selected, f, indent=2)
+    used = {d for v in selected.values() for d in v}
+    ok = {d: m for d, m in manifests.items() if d in used}
+    spare = sorted(
+        d for d, m in manifests.items() if m.get("status") == "ok" and d not in used
+    )
     bad = {d: m for d, m in manifests.items() if m.get("status") != "ok"}
     role = roles(list(ok))
     by_date = plan["byDate"]
@@ -110,10 +143,20 @@ def report(home: str, symbol: str) -> str:
     target = sum(len(v) for v in plan["picked"].values())
     if checkpoint and checkpoint.get("cut"):
         target = checkpoint["perStratum"] * len(STRATA)
-    w(f"- Days stored and tied out exactly: **{tied} of {target}**.")
+    w(f"- Days in the study, stored and tied out: **{tied} of {target}**.")
     w(f"- Days that failed and were replaced: {len(bad)}.")
     exact = sum(1 for m in ok.values() if m["residual"] == {"v": 0, "n": 0})
     w(f"- Exact tie-outs (zero residual on shares and trades): {exact} of {tied}.")
+    txse = sorted(d for d, m in ok.items() if m.get("tie_rule") == "bar_omits_txse")
+    w(
+        f"- Tied out under the TXSE rule (the bar left out exactly that day's Texas Stock Exchange "
+        f"prints, venue F; Yong 2026-12-04): {len(txse)}"
+        + (f" ({', '.join(txse)})." if txse else ".")
+    )
+    if spare:
+        w(
+            f"- Stored and tied out but not needed (a stratum was already full): {', '.join(spare)}."
+        )
     hours, first, last = run_hours(runs, symbol)
     fetch_s = sum((m.get("fetch") or {}).get("seconds", 0) for m in manifests.values())
     pages = sum((m.get("fetch") or {}).get("pages", 0) for m in manifests.values())

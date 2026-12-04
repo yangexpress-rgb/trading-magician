@@ -136,3 +136,58 @@ def test_a_one_share_difference_fails_and_is_itemised(tmp_path):
     assert m["status"] == "tie_failed"
     assert m["residual"] == {"v": -1, "n": 0}
     assert m["by_condition"][" |O"] == [1, 500]
+
+
+def _txse(row):
+    return {**row, "x": "F"}
+
+
+def test_bar_that_left_out_exactly_the_txse_prints_ties_under_the_rule(tmp_path):
+    # Two TXSE prints (100 + 70 = 170 shares) the bar did not count.
+    trades = [
+        *TRADES[:6],
+        _txse(_trade("2026-12-02T16:00:00Z", 100)),
+        _txse(_trade("2026-12-02T16:00:01Z", 70, (" ", "I"))),
+        *TRADES[6:],
+    ]
+    code, m, _ = _run(
+        tmp_path, trades, {"t": "2026-12-02T05:00:00Z", "v": 1580, "n": 5}
+    )
+    assert code == 0, m
+    assert m["status"] == "ok"
+    assert m["tie_rule"] == "bar_omits_txse"
+    assert m["txse"] == {"v": 170, "n": 2}
+    assert m["residual"] == {"v": 170, "n": 2}
+
+
+def test_a_gap_that_is_not_exactly_txse_still_fails(tmp_path):
+    trades = [*TRADES[:6], _txse(_trade("2026-12-02T16:00:00Z", 100)), *TRADES[6:]]
+    code, m, _ = _run(
+        tmp_path, trades, {"t": "2026-12-02T05:00:00Z", "v": 1579, "n": 5}
+    )
+    assert code == 3
+    assert m["tie_rule"] is None
+
+
+def test_retie_updates_a_stored_day_under_the_txse_rule(tmp_path):
+    from trackb.retie import retie
+
+    trades = [*TRADES[:6], _txse(_trade("2026-12-02T16:00:00Z", 100)), *TRADES[6:]]
+    _, m, out = _run(tmp_path, trades, {"t": "2026-12-02T05:00:00Z", "v": 1580, "n": 5})
+    # Store it as the old rule would have.
+    m.update(status="tie_failed", by_condition={"x": [1, 1]})
+    m.pop("tie_rule")
+    (out / f"{DAY}.manifest.json").write_text(json.dumps(m))
+    rows = retie(str(out))
+    assert rows == [
+        {
+            "day": DAY,
+            "status": "ok",
+            "rule": "bar_omits_txse",
+            "residual": {"v": 100, "n": 1},
+            "txse": {"v": 100, "n": 1},
+        }
+    ]
+    stored = json.loads((out / f"{DAY}.manifest.json").read_text())
+    assert stored["status"] == "ok" and stored["tie_rule"] == "bar_omits_txse"
+    assert retie(str(out)) == []

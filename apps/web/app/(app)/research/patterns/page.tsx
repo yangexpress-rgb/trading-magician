@@ -1,10 +1,11 @@
-import { listPatternScans, patternsCoverage } from '@tm/db';
+import { listPatternScans, listStudies, patternsCoverage } from '@tm/db';
 import { AVAILABLE_STOCK_GROUPS, groupMembersAsOf } from '@tm/domain';
 import { Card } from '@tm/ui';
 import type { Metadata } from 'next';
 import { CoverageReport } from '@/components/patterns/coverage-report';
 import { NewScanForm } from '@/components/patterns/new-scan-form';
 import { ScanList } from '@/components/patterns/scan-list';
+import { StudyList } from '@/components/studies/study-list';
 import { CompanionPaused, researchStorage } from '@/components/research/companion-status';
 import { ResearchNav } from '@/components/research/research-nav';
 import { readResearch, ResearchUnavailable } from '@/components/research/research-unavailable';
@@ -18,16 +19,20 @@ export const metadata: Metadata = { title: 'Patterns · Quantitative Research' }
 export const dynamic = 'force-dynamic';
 
 /**
- * Research › Patterns (pattern brief §6, §8, ADR 0091): start a scan, the
- * scans so far, and the factor store's coverage report (§3), which bounds
- * every scan's range.
+ * Research › Patterns (pattern brief §6, §8, ADR 0091): the study records
+ * (study brief v0.2 §5, N568), start a scan, the scans so far, and the factor
+ * store's coverage report (§3), which bounds every scan's range.
  */
 export default async function PatternsPage() {
   const tenant = await requireTenant();
   // Patterns and the factor store live in the Research Store (ADR 0115).
   const found = await readResearch(() =>
     researchFor(tenant)((tx) =>
-      Promise.all([patternsCoverage(tx, serverEnv().RESEARCH_MODE), listPatternScans(tx)]),
+      Promise.all([
+        patternsCoverage(tx, serverEnv().RESEARCH_MODE),
+        listPatternScans(tx),
+        listStudies(tx),
+      ]),
     ),
   );
   if (!found)
@@ -37,13 +42,27 @@ export default async function PatternsPage() {
         <ResearchUnavailable />
       </>
     );
-  const [coverage, scans] = found;
+  const [coverage, scans, studies] = found;
   const storage = await researchStorage(tenant);
   return (
     <>
       <ResearchNav />
       <CompanionPaused status={storage} />
       <div className="space-y-6">
+        <Card>
+          <section aria-labelledby="studies-heading" className="space-y-4">
+            <header className="space-y-1">
+              <h2 id="studies-heading" className="section-title">
+                Studies
+              </h2>
+              <p className="text-sm text-ink-muted">
+                Each study tests one stated hypothesis against a pass bar fixed before it ran. A
+                scan searches for patterns; a study checks one.
+              </p>
+            </header>
+            <StudyList studies={studies} />
+          </section>
+        </Card>
         <Card>
           <section aria-labelledby="new-scan-heading" className="space-y-4">
             <header className="space-y-1">
