@@ -105,3 +105,23 @@ N301 retry at the open) starts the count again, as before.
 
 N551: a paused strategy's page now says what happens next: the N301 retry at the next open
 (retry n of 2), the N283 resume once an outage clears, or that only a person can resume it.
+
+## Amendment, 2026-12-04: the net floor by set structure (N569, N570)
+
+Net floor note v0.1 (Dec 4). S00102-SD's SPY iron condor was refused three times on Dec 4 by the
+net floor alone: credits of $2.39 to $2.43 against a $4.00 floor (20% of the $20 put spread's
+width), with every leg fresh and 1 to 7% wide. A far out-of-the-money condor earns 7 to 14% of its
+width, so under the 20% rule a correctly priced condor could never enter.
+
+- **N569.** The floor keeps its form, max($0.10, percentage × width) of credit at the mids, with the
+  percentage set by the set's structure: **20%** of the width for a single spread (one wing), and
+  **10% of the widest constituent spread's width** for a set of two or more spreads (two or more
+  wings, e.g. an iron condor). The refusal text names its basis ("10% of its widest spread $20.00
+  width" or "20% of its $5.00 width"), and the order record keeps it (`net.pct`). Records from
+  before N569 have no `pct` and read as 20%. The re-price ladder, the spread gate, the budget and
+  pause accounting are unchanged.
+- **N570.** A set refused with every leg priced (the net floor, a risk check) now keeps its true max
+  loss and buying power, worked out at the mids. Before, they were only worked out for a set that
+  passed, and a refused set showed "most it can lose $0.00 · buying power set aside $0.00". The
+  order drawer reads them for a refused set as "most it could have lost" and "buying power it would
+  have needed". A set with an unpriced leg still shows none of them (Q2).

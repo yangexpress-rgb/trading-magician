@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import Decimal from 'decimal.js';
 import {
   bandAllWide,
   chainLiquidityWarning,
   netFloor,
+  netFloorBasis,
+  netFloorRule,
   setWidth,
   spreadPctOf,
   steppedExpiries,
@@ -20,6 +23,49 @@ import { budgetRetryAt, BUDGET_RETRY_SEC } from '../strategy/wheel';
  * the pure rules behind §4's acceptance checks. The worker suite plays the
  * same checks through passes against the fake broker.
  */
+
+describe('net floor by set structure (note v0.1 Dec 4, N569)', () => {
+  // S00102's Dec 4 condor: put spread 685/665 (20 wide), call spread 765/772 (7 wide).
+  const condor = [
+    { right: 'put' as const, strike: '685', sign: -1 as const },
+    { right: 'put' as const, strike: '665', sign: 1 as const },
+    { right: 'call' as const, strike: '765', sign: -1 as const },
+    { right: 'call' as const, strike: '772', sign: 1 as const },
+  ];
+
+  it('a multi-spread set floors at 10% of its widest constituent width', () => {
+    const rule = netFloorRule(condor)!;
+    expect([rule.floor.toString(), rule.width.toString(), rule.pct, rule.spreads]).toEqual([
+      '2',
+      '20',
+      10,
+      2,
+    ]);
+    expect(netFloorBasis(rule)).toBe(
+      'the larger of $0.10 and 10% of its widest spread $20.00 width',
+    );
+    // $2.39 to $2.43 clear it; $1.50 does not.
+    expect(new Decimal('2.39').gte(rule.floor)).toBe(true);
+    expect(new Decimal('1.50').lt(rule.floor)).toBe(true);
+  });
+
+  it('a single spread keeps 20%, and the $0.10 minimum holds for both', () => {
+    const single = [
+      { right: 'put' as const, strike: '100', sign: -1 as const },
+      { right: 'put' as const, strike: '95', sign: 1 as const },
+    ];
+    const rule = netFloorRule(single)!;
+    expect([rule.floor.toString(), rule.pct]).toEqual(['1', 20]);
+    expect(netFloorBasis(rule)).toBe('the larger of $0.10 and 20% of its $5.00 width');
+    const narrow = netFloorRule([
+      { right: 'put', strike: '100', sign: -1 },
+      { right: 'put', strike: '99.5', sign: 1 },
+      { right: 'call', strike: '101', sign: -1 },
+      { right: 'call', strike: '101.5', sign: 1 },
+    ])!;
+    expect(narrow.floor.toString()).toBe('0.1');
+  });
+});
 
 describe('P1 net floor (N507, check 2)', () => {
   // S00085's EEM put credit spread: sell the 59 put, buy the 57 put.
@@ -50,7 +96,7 @@ describe('P1 net floor (N507, check 2)', () => {
     ).toBe('0.1');
   });
 
-  it('gives an iron condor the floor of its wider side', () => {
+  it('gives an iron condor the floor of its wider side (10% of it since N569)', () => {
     const condor = [
       { right: 'put' as const, strike: '95', sign: -1 as const },
       { right: 'put' as const, strike: '90', sign: 1 as const },
@@ -58,7 +104,7 @@ describe('P1 net floor (N507, check 2)', () => {
       { right: 'call' as const, strike: '108', sign: 1 as const },
     ];
     expect(setWidth(condor)?.toString()).toBe('5');
-    expect(netFloor(condor)?.toString()).toBe('1');
+    expect(netFloor(condor)?.toString()).toBe('0.5');
   });
 
   it('sets no floor on a set without a wing (a straddle)', () => {

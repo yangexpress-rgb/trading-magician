@@ -332,8 +332,14 @@ export function accountOptionsExposure(
 
 /** The least net credit a credit set is worked at, per share. */
 export const NET_FLOOR_MIN = new Decimal('0.10');
-/** ...and the least as a share of the set's width, in percent. */
+/** ...and the least as a share of a single credit spread's width, in percent. */
 export const NET_FLOOR_WIDTH_PCT = 20;
+/**
+ * N569: ...and of the widest constituent width for a set of two or more
+ * spreads (an iron condor), in percent: the market pays far less of the width
+ * for a far out-of-the-money condor than for one spread.
+ */
+export const NET_FLOOR_MULTI_WIDTH_PCT = 10;
 
 /** A combo leg with its sign and strike, as the gate sees it. */
 export interface NetRuleLeg {
@@ -378,16 +384,42 @@ export function setWidth(legs: readonly NetRuleLeg[]): Decimal | undefined {
   return width;
 }
 
+/** The net floor and how it was reached: its width and its percentage of it (N569). */
+export interface NetFloorRule {
+  floor: Decimal;
+  width: Decimal;
+  /** 20 for a single spread, 10 for a set of two or more spreads. */
+  pct: number;
+  /** How many constituent spreads (wings) the set has. */
+  spreads: number;
+}
+
 /**
- * The net floor of a set with wings: max($0.10, 20% of its width) of credit
- * per share. Undefined for a combo without a wing (a straddle, a debit
- * spread): those keep the per-leg test on every leg and have no floor.
+ * The net floor of a set with wings, per share: max($0.10, 20% of its width)
+ * of credit for a single spread, max($0.10, 10% of its widest constituent
+ * width) for two or more spreads in one set (N569). Undefined for a combo
+ * without a wing (a straddle, a debit spread): those keep the per-leg test on
+ * every leg and have no floor.
  */
-export function netFloor(legs: readonly NetRuleLeg[]): Decimal | undefined {
+export function netFloorRule(legs: readonly NetRuleLeg[]): NetFloorRule | undefined {
   const width = setWidth(legs);
   if (width === undefined || width.lte(0)) return undefined;
-  return Decimal.max(NET_FLOOR_MIN, width.times(NET_FLOOR_WIDTH_PCT).div(100)).toDecimalPlaces(
+  const spreads = wingLegs(legs).filter(Boolean).length;
+  const pct = spreads >= 2 ? NET_FLOOR_MULTI_WIDTH_PCT : NET_FLOOR_WIDTH_PCT;
+  const floor = Decimal.max(NET_FLOOR_MIN, width.times(pct).div(100)).toDecimalPlaces(
     2,
     Decimal.ROUND_UP,
   );
+  return { floor, width, pct, spreads };
+}
+
+/** The net floor alone (see `netFloorRule`). */
+export function netFloor(legs: readonly NetRuleLeg[]): Decimal | undefined {
+  return netFloorRule(legs)?.floor;
+}
+
+/** The floor's basis in words, for a refusal (N569). */
+export function netFloorBasis(rule: NetFloorRule): string {
+  const of = rule.spreads >= 2 ? 'its widest spread' : 'its';
+  return `the larger of $0.10 and ${rule.pct}% of ${of} $${rule.width.toFixed(2)} width`;
 }
