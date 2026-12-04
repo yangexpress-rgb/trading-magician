@@ -147,3 +147,17 @@ day, so the single third-of-the-way re-price never reached it. Yong chose policy
   intents), recorded on every leg as `option_reprice` with the set's net and the step.
 - A placement that cancels unfilled still ends the entry day (no second try). Single-leg orders,
   debit sets and closes keep the one re-price at 120 s and the cancel 120 s after it.
+
+## Amendment, 2026-12-04: the page says when a placement has ended the day (N575)
+
+Fill-mechanics note Item 2. A process or Wheel decision that places orders ends the day's entries by
+design (Yong accepted this for the Wheel and for sets). Until now, when those orders then ended
+unfilled (canceled after the re-price or the walk), the strategy page showed only the decision, and
+the end of the day had to be inferred.
+
+- **N575.** The Sales section's latest decision now reads the decision's own entry orders as they
+  stand when the page loads. Once every order it placed has ended (canceled or expired) with nothing
+  filled, and the day is decided, it adds: "The order (or set) ended unfilled at 10:36 ET. A
+  placement ends the day's entries, so there are no more tries today; the next decision is on the
+  strategy's next scheduled day." Nothing is shown while an order works, once one fills, or when the
+  decision placed nothing (refusals keep their own retry lines).

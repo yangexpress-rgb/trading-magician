@@ -131,6 +131,10 @@ function WheelRunCard({
               ))}
             </ul>
           )}
+          {last.dayOver && (
+            // N575: a placement that ended unfilled ends the day's entries; said, not inferred.
+            <p className="mt-1">{last.dayOver.text}</p>
+          )}
           {last.why.length > 0 && (
             <ul className="mt-1 list-disc pl-5 text-ink-muted">
               {last.why.map((w) => (

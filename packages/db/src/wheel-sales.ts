@@ -1,6 +1,7 @@
 import {
   assetTradesFromFills,
   contractInWords,
+  nyClock,
   wheelAttribution,
   wheelSalesFromFills,
   type AssetTrade,
@@ -9,11 +10,18 @@ import {
   type WheelSaleRecord,
   type WheelSaleStatus,
 } from '@tm/domain';
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import type { Transaction } from './client';
 import { notify } from './notifications';
-import { fills, instruments, orderIntents, strategyRuntimes, wheelSales } from './schema';
+import {
+  brokerOrders,
+  fills,
+  instruments,
+  orderIntents,
+  strategyRuntimes,
+  wheelSales,
+} from './schema';
 
 /**
  * A Wheel run's sales (N407, N408, ADR 0126): rebuilt from its fills on every
@@ -252,6 +260,72 @@ export interface WheelDecisionView {
   why: string[];
   /** N512: what each order or outcome of the decision ended in. */
   outcome?: string[] | undefined;
+  /**
+   * N575: the decision placed orders that all ended unfilled, and a placement
+   * ends the day's entries: when the last one ended (New York clock) and the
+   * line the page shows. Absent while an order works, once one fills, or when
+   * the decision placed nothing.
+   */
+  dayOver?: { at: string; text: string } | undefined;
+}
+
+/** The decision's own entry orders now, as their rows stand (N575). */
+export async function decisionOrders(tx: Transaction, runtimeId: string, at: Date) {
+  return tx
+    .select({
+      state: brokerOrders.state,
+      filled: brokerOrders.filledQuantity,
+      terminalAt: brokerOrders.terminalAt,
+      side: orderIntents.side,
+      right: instruments.optionRight,
+      quantity: orderIntents.quantity,
+      orderGroupId: orderIntents.orderGroupId,
+      limitPrice: orderIntents.limitPrice,
+      detail: orderIntents.optionDetail,
+    })
+    .from(orderIntents)
+    .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .innerJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
+    .where(
+      and(
+        eq(orderIntents.runtimeId, runtimeId),
+        gte(orderIntents.eligibleAt, at),
+        isNotNull(orderIntents.optionDetail),
+        eq(orderIntents.phase, 'entry'),
+      ),
+    )
+    .orderBy(orderIntents.createdAt, orderIntents.id);
+}
+
+type DecisionOrder = Awaited<ReturnType<typeof decisionOrders>>[number];
+
+/**
+ * N575 (fill-mechanics note, Item 2): a placement ends the day's entries by
+ * design. Once every order the decision placed has ended with nothing filled,
+ * the page says so, instead of leaving it to be inferred.
+ */
+export function dayOverOf(
+  rows: readonly DecisionOrder[],
+  decidedToday: boolean,
+): { at: string; text: string } | undefined {
+  const placed = rows.filter((r) => r.state !== 'rejected');
+  if (!decidedToday || placed.length === 0) return undefined;
+  const ended = placed.every((r) => r.state === 'canceled' || r.state === 'expired');
+  if (!ended || placed.some((r) => new Decimal(r.filled).gt(0))) return undefined;
+  const last = placed
+    .map((r) => r.terminalAt)
+    .filter((d): d is Date => d !== null)
+    .sort((a, b) => b.getTime() - a.getTime())[0];
+  const when = last ? ` at ${nyClock(last)} ET` : '';
+  const what = placed.some((r) => r.orderGroupId)
+    ? 'The set'
+    : placed.length > 1
+      ? 'The orders'
+      : 'The order';
+  return {
+    at: last?.toISOString() ?? '',
+    text: `${what} ended unfilled${when}. A placement ends the day's entries, so there are no more tries today; the next decision is on the strategy's next scheduled day.`,
+  };
 }
 
 export interface WheelRunSales {
@@ -295,17 +369,24 @@ export async function listWheelSales(
     .innerJoin(instruments, eq(instruments.id, wheelSales.instrumentId))
     .where(inArray(wheelSales.runtimeId, [...runtimeIds]))
     .orderBy(sql`${wheelSales.openedAt} desc`);
+  type StoredWheel = { last?: WheelDecisionView & { at?: string }; decidedOn?: string };
   const states = new Map(
     (
       await tx
         .select({ id: strategyRuntimes.id, state: strategyRuntimes.state })
         .from(strategyRuntimes)
         .where(inArray(strategyRuntimes.id, [...runtimeIds]))
-    ).map((r) => [r.id, (r.state as { wheel?: { last?: WheelDecisionView } } | null)?.wheel?.last]),
+    ).map((r) => [r.id, (r.state as { wheel?: StoredWheel } | null)?.wheel]),
   );
   for (const id of runtimeIds) {
     const own = rows.filter((r) => r.runtimeId === id);
-    const last = states.get(id) ?? null;
+    const wheel = states.get(id);
+    const last = wheel?.last ?? null;
+    // N575: the decision's orders as they stand now, for whether the day is over.
+    const dayOver =
+      last?.at !== undefined
+        ? dayOverOf(await decisionOrders(tx, id, new Date(last.at)), wheel?.decidedOn === last.day)
+        : undefined;
     if (own.length === 0 && !last) continue;
     const assets = await processAssetTrades(tx, id);
     const sales = own.map((r): WheelSaleView => ({
@@ -344,6 +425,7 @@ export async function listWheelSales(
             puts: last.puts,
             ...(last.buys ? { buys: last.buys } : {}),
             why: last.why,
+            ...(dayOver ? { dayOver } : {}),
           }
         : null,
     });
