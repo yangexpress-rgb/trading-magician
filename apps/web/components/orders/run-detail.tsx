@@ -6,10 +6,10 @@ import type {
   RunDetailKindDto,
   RuntimeSummaryDto,
 } from '@tm/contracts';
-import { Alert, Badge, Button, Dialog, Table, Td, Th, type Tone } from '@tm/ui';
+import { Alert, Badge, Button, cx, Dialog, Table, Td, Th, type Tone } from '@tm/ui';
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
-import { formatSignedMoney } from '@/lib/backtest-text';
+import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import { formatPrice, ORDER_STATE, PHASE_LABELS } from '@/lib/order-text';
 import { signTone } from '@/lib/sign-tone';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
@@ -39,7 +39,7 @@ const KIND_TITLE: Record<RunDetailKindDto, string> = {
 const KIND_DESCRIPTION: Record<RunDetailKindDto, string> = {
   working: 'Orders of this run still working at the broker, with the cycle each belongs to.',
   completed:
-    'Every order of the cycles Exit closed (they make up Completed, Realized P/L and Win rate).',
+    'Every order of the cycles whose lots have all closed (they make up Completed, Realized P/L and Win rate). P/L is net of every fee, as Performance has it.',
   active: 'Every order of the cycles whose Entry filled and whose position is open or exiting.',
   rejected:
     'Every order of the cycles that ended with nothing filled: refused by a risk limit, rejected, canceled or expired.',
@@ -63,6 +63,11 @@ const PROCESS_DESCRIPTION: Partial<Record<RunDetailKindDto, string>> = {
 };
 
 function cycleStatus(c: RunDetailCycleDto, process: boolean): { label: string; tone: Tone } {
+  // Completed once every lot the cycle opened has closed (brief v0.2 §3.5), whatever the
+  // worker's own status says: a stopped Wheel's cycle stays open, a state machine's closes early.
+  if (c.outcome === 'completed') return CYCLE_STATUS.closed;
+  if (c.outcome === 'active' && c.status === 'closed')
+    return { label: 'Active, holding', tone: 'info' };
   if (process && (c.status === 'open' || c.status === 'exit_working'))
     return {
       label: c.holding ? 'Running, holding' : 'Running, no position',
@@ -159,7 +164,7 @@ function DetailBody({
   const cycles = new Map(detail.cycles.map((c) => [c.id, c]));
   const withOrders = new Set(detail.orders.map((o) => o.cycleId));
   const bare = detail.cycles.filter((c) => !withOrders.has(c.id));
-  const closed = detail.cycles.filter((c) => c.status === 'closed');
+  const closed = detail.cycles.filter((c) => c.outcome === 'completed');
   const pnl = closed.reduce((sum, c) => sum + Number(c.realizedPnl ?? 0), 0);
   const wins = closed.filter((c) => Number(c.realizedPnl ?? 0) > 0).length;
 
@@ -317,12 +322,26 @@ function CycleCells({
         )}
       </Td>
       <Td numeric sortValue={c.realizedPnl === null ? '' : Number(c.realizedPnl)}>
-        {c.realizedPnl === null ? (
-          <span className="text-ink-muted">—</span>
-        ) : (
-          <span className={signTone(c.realizedPnl)}>{formatSignedMoney(c.realizedPnl)}</span>
-        )}
+        <CyclePnl cycle={c} />
       </Td>
+    </>
+  );
+}
+
+/** A completed cycle's net P/L after fees and its return, as Performance shows them (§3.4). */
+function CyclePnl({ cycle: c }: { cycle: RunDetailCycleDto }) {
+  if (c.realizedPnl === null) return <span className="text-ink-muted">—</span>;
+  return (
+    <>
+      <span className={signTone(c.realizedPnl)}>{formatSignedMoney(c.realizedPnl)}</span>
+      {c.returnPct !== null && (
+        <span className={cx('block text-xs', signTone(c.returnPct))}>
+          {formatPct(c.returnPct, true)}
+        </span>
+      )}
+      {c.fees !== null && Number(c.fees) > 0 && (
+        <span className="block text-xs text-ink-muted">after {formatMoney(c.fees)} fees</span>
+      )}
     </>
   );
 }
@@ -355,7 +374,9 @@ function DetailCards({
               <span className="font-semibold">Cycle {c.seq}</span>
               <Badge tone={s.tone}>{s.label}</Badge>
               {c.realizedPnl !== null && (
-                <span className={signTone(c.realizedPnl)}>{formatSignedMoney(c.realizedPnl)}</span>
+                <span className="text-right">
+                  <CyclePnl cycle={c} />
+                </span>
               )}
             </div>
             <p className="text-xs text-ink-muted">

@@ -50,6 +50,7 @@ import {
   type PerformanceFilters,
 } from '@/lib/performance-text';
 import { AccountLabel, accountDots } from '@/components/accounts/account-label';
+import { SeeStates } from '@/components/orders/cycle-counts';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { PerformanceHeader } from '@/components/performance/performance-header';
 import { Segmented } from '@/components/segmented';
@@ -320,8 +321,13 @@ function Legs({ trade }: { trade: PerformanceTradeDto }) {
         <li key={`${l.legLabel}-${l.instrumentId}-${l.side}`} className="whitespace-nowrap">
           {l.legLabel}: {l.side === 'long' ? 'long' : 'short'} {l.opened} {l.symbol} at{' '}
           {formatMoney(l.averageOpen)}
-          {l.averageClose ? `, closed ${l.closed} at ${formatMoney(l.averageClose)}` : ', open'} (
-          <Signed value={l.net}>{formatSignedMoney(l.net)}</Signed>)
+          {l.averageClose ? `, closed ${l.closed} at ${formatMoney(l.averageClose)}` : ', open'}
+          {l.net !== null && (
+            <>
+              {' '}
+              (<Signed value={l.net}>{formatSignedMoney(l.net)}</Signed>)
+            </>
+          )}
         </li>
       ))}
     </ul>
@@ -822,7 +828,13 @@ export function PerformanceView({
                             {formatPct(s.run?.changePct ?? null, true)}
                           </Signed>
                         </Td>
-                        <Td numeric>{s.closedTrades}</Td>
+                        <Td numeric>
+                          {s.machine ? (
+                            <SeeStates strategyId={s.strategyId} short />
+                          ) : (
+                            s.closedTrades
+                          )}
+                        </Td>
                         <Td numeric>
                           <Signed value={s.todayPnl}>{formatSignedMoney(s.todayPnl)}</Signed>
                           <div className="text-xs">
@@ -916,8 +928,15 @@ export function PerformanceView({
                         <Legs trade={t} />
                       </Td>
                       <Td numeric>
-                        <Signed value={t.net}>{formatSignedMoney(t.net)}</Signed>
-                        {Number(t.fees) > 0 && (
+                        {t.net === null ? (
+                          <span className="text-ink-muted">—</span>
+                        ) : (
+                          <Signed value={t.net}>{formatSignedMoney(t.net)}</Signed>
+                        )}
+                        {t.closedAt === null && t.net !== null && (
+                          <div className="text-xs text-ink-muted">realized so far</div>
+                        )}
+                        {t.fees !== null && Number(t.fees) > 0 && (
                           <div className="text-xs text-ink-muted">
                             after {formatMoney(t.fees)} fees
                           </div>

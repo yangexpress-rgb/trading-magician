@@ -2,6 +2,23 @@
 
 import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
 import { cx } from '@tm/ui';
+import Link from 'next/link';
+
+/**
+ * Where a state machine's cycle figures would be (brief v0.2 §3.5): it is measured
+ * by its stays, so it points at its States in Performance instead.
+ */
+export function SeeStates({ strategyId, short = false }: { strategyId: string; short?: boolean }) {
+  return (
+    <Link
+      href={`/performance?strategy=${encodeURIComponent(strategyId)}`}
+      className="text-sm text-ink-muted underline"
+      title="A state machine is measured by its stays: days and P/L in each state since Start. Win rate and other cycle figures do not apply."
+    >
+      {short ? 'See States' : 'State machine: see States'}
+    </Link>
+  );
+}
 
 /**
  * This run's cycles by outcome (N280): each count is a larger figure in its own colour
@@ -12,16 +29,26 @@ import { cx } from '@tm/ui';
 export function CycleCounts({
   cycles,
   onOpen,
+  machine,
 }: {
   cycles: RuntimeSummaryDto['cycles'];
   onOpen?: (kind: RunDetailKindDto, column: string) => void;
+  /** A state machine's run: no cycle counts, a link to its States (brief v0.2 §3.5). */
+  machine?: { strategyId: string } | undefined;
 }) {
+  if (machine)
+    return (
+      <div className="mt-2">
+        <p className="text-xs font-semibold text-ink-muted">Cycles</p>
+        <SeeStates strategyId={machine.strategyId} />
+      </div>
+    );
   const parts: { n: number; label: string; hint: string; tone: string; kind: RunDetailKindDto }[] =
     [
       {
         n: cycles.completed,
         label: 'completed',
-        hint: 'Entry filled and Exit closed the position',
+        hint: 'Entry filled and every lot it opened has closed',
         tone: 'text-ok',
         kind: 'completed',
       },

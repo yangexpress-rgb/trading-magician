@@ -273,6 +273,7 @@ export function RunCards({
                 <CycleCounts
                   cycles={r.cycles}
                   onOpen={(kind, column) => onDetail(r, kind, column)}
+                  machine={r.machine ? { strategyId: r.strategyId } : undefined}
                 />
               </div>
               <div className="pointer-events-auto mt-1 flex gap-2">

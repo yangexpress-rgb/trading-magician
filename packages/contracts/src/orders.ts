@@ -317,8 +317,11 @@ export interface RuntimeSummaryDto {
   startedAt: string;
   stoppedAt: string | null;
   workingOrders: number;
+  /** A state machine: cycle counts and win rate read "See States" (brief v0.2 §3.5). */
+  machine: boolean;
   /**
-   * This run's cycles by outcome (N280): completed (Exit closed it), active (Entry filled,
+   * This run's cycles by outcome (N280), from the ledger (brief v0.2 §3.5): completed (every
+   * lot it opened has closed), active (Entry filled,
    * not yet exited), rejected (ended with nothing filled), entering (Entry still working).
    */
   cycles: { completed: number; active: number; rejected: number; entering: number };
@@ -373,10 +376,16 @@ export interface RunDetailCycleDto {
   id: string;
   seq: number;
   status: 'entry_working' | 'open' | 'exit_working' | 'closed' | 'aborted';
+  /** What it came to, from the ledger (brief v0.2 §3.5); null for a cycle that filled nothing. */
+  outcome: 'completed' | 'active' | 'rejected' | 'entering' | null;
   entryTriggeredAt: string;
   positionOpenedAt: string | null;
   closedAt: string | null;
+  /** Net P/L after every fee, as Performance has it, once completed; null before (§3.4). */
   realizedPnl: string | null;
+  fees: string | null;
+  /** Net as a % of the cycle's capital; null until completed. */
+  returnPct: string | null;
   note: string | null;
   /** Whether the cycle's own fills still leave something held. */
   holding: boolean;

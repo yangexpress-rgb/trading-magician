@@ -588,7 +588,10 @@ function Runtimes({
                       : `${r.workingOrders} working orders`}
                   </p>
                   <RunMoney run={r} />
-                  <CycleCounts cycles={r.cycles} />
+                  <CycleCounts
+                    cycles={r.cycles}
+                    machine={r.machine ? { strategyId: r.strategyId } : undefined}
+                  />
                   <div className="mt-1 -ml-3 flex gap-1">
                     <Button size="sm" variant="ghost" onClick={() => onOrders(r)}>
                       Show its orders

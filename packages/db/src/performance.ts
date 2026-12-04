@@ -1,13 +1,14 @@
 import {
   buildLedger,
   cycleResults,
+  MACHINE_FORM,
   type ClosedLot,
   type Ledger,
   type LedgerFill,
   type LotSide,
   type OpenLot,
 } from '@tm/domain';
-import { and, eq, inArray, lt, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
@@ -134,9 +135,10 @@ export interface TradeLeg {
   closed: string;
   averageOpen: string;
   averageClose: string | null;
-  gross: string;
-  fees: string;
-  net: string;
+  /** Realised on what this leg closed; null while none of it has (brief v0.2 §2.6). */
+  gross: string | null;
+  fees: string | null;
+  net: string | null;
 }
 
 export interface CycleTrade {
@@ -152,12 +154,21 @@ export interface CycleTrade {
   openedAt: string;
   /** Null while any of its lots is open. */
   closedAt: string | null;
-  gross: string;
-  fees: string;
-  net: string;
+  /**
+   * A state machine's cycle (ADR 0124): a transition, measured by the run's
+   * stays, so it stays out of cycle counts and win rate (brief v0.2 §3.5).
+   */
+  machine: boolean;
+  /**
+   * Realised P/L: the whole cycle once closed; while open, only what it has
+   * closed so far, and null when it has closed nothing (brief v0.2 §2.6).
+   */
+  gross: string | null;
+  fees: string | null;
+  net: string | null;
   /** Cost of everything the cycle opened. */
   capital: string;
-  /** Net as a percentage of capital, to two places; null without capital. */
+  /** Net as a percentage of capital, to two places; null without capital or while open. */
   returnPct: string | null;
   legs: TradeLeg[];
 }
@@ -194,6 +205,7 @@ export async function listCycleTrades(
       strategyName: strategies.name,
       strategyNumber: strategies.labNumber,
       versionNo: strategyVersions.versionNo,
+      form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
     })
     .from(strategyCycles)
     .innerJoin(strategyRuntimes, eq(strategyRuntimes.id, strategyCycles.runtimeId))
@@ -213,6 +225,7 @@ export async function listCycleTrades(
       const c = cycles.get(r.cycleId);
       if (!c) return [];
       if (scope.versionIds && !scope.versionIds.includes(c.versionId)) return [];
+      const realised = r.closedAt !== null || r.legs.some((l) => !l.closed.isZero());
       return [
         {
           cycleId: r.cycleId,
@@ -225,11 +238,15 @@ export async function listCycleTrades(
           mode: c.mode,
           openedAt: r.openedAt.toISOString(),
           closedAt: r.closedAt?.toISOString() ?? null,
-          gross: money(r.gross),
-          fees: money(r.fees),
-          net: money(r.net),
+          machine: c.form === MACHINE_FORM,
+          gross: realised ? money(r.gross) : null,
+          fees: realised ? money(r.fees) : null,
+          net: realised ? money(r.net) : null,
           capital: money(r.capital),
-          returnPct: r.capital.isZero() ? null : r.net.div(r.capital).times(100).toFixed(2),
+          returnPct:
+            r.closedAt === null || r.capital.isZero()
+              ? null
+              : r.net.div(r.capital).times(100).toFixed(2),
           legs: r.legs.map((l) => ({
             legLabel: l.legLabel,
             accountId: l.accountId,
@@ -241,9 +258,9 @@ export async function listCycleTrades(
             closed: qty(l.closed),
             averageOpen: price(l.averageOpen),
             averageClose: l.averageClose ? price(l.averageClose) : null,
-            gross: money(l.gross),
-            fees: money(l.fees),
-            net: money(l.net),
+            gross: l.closed.isZero() ? null : money(l.gross),
+            fees: l.closed.isZero() ? null : money(l.fees),
+            net: l.closed.isZero() ? null : money(l.net),
           })),
         },
       ];
