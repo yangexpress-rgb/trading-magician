@@ -64,6 +64,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   for (const name of [
     'Running strategies',
     'Positions',
+    'Cycles',
     'Accounts',
     'Notifications',
     // Each Quantitative Research tool on its own row (N553); Sentiment is on the bar.
@@ -90,6 +91,14 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await more.getByRole('link', { name: 'Positions' }).click();
   await expect(page).toHaveURL(/\/execution\/positions$/);
   await expect(more).toBeHidden();
+  // Cycles, one record per cycle (cycle-records brief v0.2 §3.3), is under More too.
+  await bar(page).getByRole('button', { name: 'More' }).click();
+  await more.getByRole('link', { name: 'Cycles' }).click();
+  await expect(page).toHaveURL(/\/execution\/cycles$/);
+  await expect(
+    page.getByRole('table', { name: 'Cycles' }).or(page.getByText('No cycles', { exact: true })),
+  ).toBeVisible();
+  await expectNoSidewaysScroll(page, { label: 'Cycles' });
 
   // Home fits the phone.
   await bar(page).getByRole('link', { name: /^Home/ }).click();

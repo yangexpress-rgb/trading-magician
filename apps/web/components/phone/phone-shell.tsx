@@ -166,6 +166,8 @@ function MoreList({
     // Runs left the bar for Sentiment (N553).
     { href: '/execution/strategies', label: 'Running strategies', icon: <RunsIcon /> },
     { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
+    // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3).
+    { href: '/execution/cycles', label: 'Cycles', icon: <OrdersIcon /> },
     // Performance has no tab strip on phones, so its Accounts tab is reached here.
     { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
