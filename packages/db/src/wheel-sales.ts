@@ -1,6 +1,7 @@
 import {
   assetTradesFromFills,
   contractInWords,
+  isTerminalOrderState,
   nyClock,
   wheelAttribution,
   wheelSalesFromFills,
@@ -267,6 +268,12 @@ export interface WheelDecisionView {
    * the decision placed nothing.
    */
   dayOver?: { at: string; text: string } | undefined;
+  /**
+   * N576 (fill-mechanics note, Item 3): what the decision placed and how it
+   * ended, from its orders as they stand: "Sent … ; canceled unfilled at 12:04
+   * ET", "…; working", "Sold …" only once filled, "Nothing was placed".
+   */
+  line?: string | undefined;
 }
 
 /** The decision's own entry orders now, as their rows stand (N575). */
@@ -276,6 +283,7 @@ export async function decisionOrders(tx: Transaction, runtimeId: string, at: Dat
       state: brokerOrders.state,
       filled: brokerOrders.filledQuantity,
       terminalAt: brokerOrders.terminalAt,
+      averagePrice: brokerOrders.averagePrice,
       side: orderIntents.side,
       right: instruments.optionRight,
       quantity: orderIntents.quantity,
@@ -298,6 +306,79 @@ export async function decisionOrders(tx: Transaction, runtimeId: string, at: Dat
 }
 
 type DecisionOrder = Awaited<ReturnType<typeof decisionOrders>>[number];
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const dollars = (d: Decimal) => `$${d.abs().toFixed(2)}`;
+/** A net per share in words: positive a debit, negative a credit. */
+const netWords = (net: Decimal) =>
+  net.lt(0) ? `a ${dollars(net)} credit` : `a ${dollars(net)} debit`;
+
+/**
+ * N576 (fill-mechanics note, Item 3): the latest decision's sentence, worded by
+ * how each order it placed ended, never in completed language for an order
+ * that did not fill.
+ */
+export function placedLineOf(rows: readonly DecisionOrder[]): string {
+  const placed = rows.filter((r) => r.state !== 'rejected');
+  if (placed.length === 0) return 'Nothing was placed';
+  const count = (pred: (r: DecisionOrder) => boolean) =>
+    placed.filter(pred).reduce((n, r) => n + Number(r.quantity), 0);
+  const calls = count((r) => r.side === 'sell_short' && r.right === 'call');
+  const puts = count((r) => r.side === 'sell_short' && r.right === 'put');
+  const buys = count((r) => r.side === 'buy' && r.right !== null);
+  const sold = [
+    ...(calls > 0 ? [plural(calls, 'call', 'calls')] : []),
+    ...(puts > 0 ? [plural(puts, 'put', 'puts')] : []),
+  ].join(' and ');
+  const bought = buys > 0 ? plural(buys, 'contract', 'contracts') : '';
+  const isSet = placed.some((r) => r.orderGroupId);
+  const sent = [sold && `sell ${sold}`, bought && `buy ${bought}`].filter(Boolean).join(', ');
+  // A set's net at send, per share; a single order's own limit.
+  const setNet = (placed[0]?.detail as { combo?: { netLimit?: string } } | null)?.combo?.netLimit;
+  const single = placed.length === 1 ? placed[0] : undefined;
+  const at = isSet
+    ? setNet
+      ? ` at ${netWords(new Decimal(setNet))}`
+      : ''
+    : single?.limitPrice
+      ? ` at ${dollars(new Decimal(single.limitPrice))}`
+      : '';
+  const what = isSet
+    ? `a set (${sent})`
+    : `${placed.length === 1 ? 'an order' : 'orders'} to ${sent}`;
+
+  if (placed.every((r) => r.state === 'filled')) {
+    const done = [sold && `Sold ${sold}`, bought && `${sold ? 'bought' : 'Bought'} ${bought}`]
+      .filter(Boolean)
+      .join('; ');
+    const priced = placed.every((r) => r.averagePrice !== null);
+    if (!priced) return done;
+    if (isSet) {
+      // Per set: what the sold legs took in less what the bought legs cost.
+      const sets = Decimal.min(...placed.map((r) => new Decimal(r.quantity)));
+      const net = placed
+        .reduce(
+          (sum, r) =>
+            sum.plus(
+              new Decimal(r.averagePrice ?? 0).times(r.quantity).times(r.side === 'buy' ? 1 : -1),
+            ),
+          new Decimal(0),
+        )
+        .div(sets);
+      return `${done}, for ${netWords(net)}`;
+    }
+    return single?.averagePrice ? `${done} at ${dollars(new Decimal(single.averagePrice))}` : done;
+  }
+  const verb = `Sent ${what}${at}`;
+  if (placed.some((r) => !isTerminalOrderState(r.state))) return `${verb}; working`;
+  if (placed.some((r) => new Decimal(r.filled).gt(0))) return `${verb}; partly filled`;
+  const last = placed
+    .map((r) => r.terminalAt)
+    .filter((d): d is Date => d !== null)
+    .sort((a, b) => b.getTime() - a.getTime())[0];
+  const how = placed.every((r) => r.state === 'expired') ? 'expired unfilled' : 'canceled unfilled';
+  return `${verb}; ${how}${last ? ` at ${nyClock(last)} ET` : ''}`;
+}
 
 /**
  * N575 (fill-mechanics note, Item 2): a placement ends the day's entries by
@@ -382,11 +463,10 @@ export async function listWheelSales(
     const own = rows.filter((r) => r.runtimeId === id);
     const wheel = states.get(id);
     const last = wheel?.last ?? null;
-    // N575: the decision's orders as they stand now, for whether the day is over.
-    const dayOver =
-      last?.at !== undefined
-        ? dayOverOf(await decisionOrders(tx, id, new Date(last.at)), wheel?.decidedOn === last.day)
-        : undefined;
+    // N575, N576: the decision's orders as they stand now: how each ended, and whether the day is over.
+    const orders = last?.at !== undefined ? await decisionOrders(tx, id, new Date(last.at)) : [];
+    const dayOver = last ? dayOverOf(orders, wheel?.decidedOn === last.day) : undefined;
+    const line = last?.at !== undefined ? placedLineOf(orders) : undefined;
     if (own.length === 0 && !last) continue;
     const assets = await processAssetTrades(tx, id);
     const sales = own.map((r): WheelSaleView => ({
@@ -426,6 +506,7 @@ export async function listWheelSales(
             ...(last.buys ? { buys: last.buys } : {}),
             why: last.why,
             ...(dayOver ? { dayOver } : {}),
+            ...(line ? { line } : {}),
           }
         : null,
     });

@@ -117,10 +117,12 @@ function WheelRunCard({
       {last && (
         <div className="text-sm">
           <p>
-            <span className="font-semibold">Latest decision, {last.day}:</span> {last.facts}. Sold{' '}
-            {last.calls} {last.calls === 1 ? 'call' : 'calls'} and {last.puts}{' '}
-            {last.puts === 1 ? 'put' : 'puts'}
-            {last.buys ? `; bought ${last.buys} ${last.buys === 1 ? 'contract' : 'contracts'}` : ''}
+            <span className="font-semibold">Latest decision, {last.day}:</span> {last.facts}.{' '}
+            {/* N576: worded by how each order ended; a decision from before N512 says what it sent. */}
+            {last.line ??
+              `Sent ${last.calls} ${last.calls === 1 ? 'call' : 'calls'} and ${last.puts} ${
+                last.puts === 1 ? 'put' : 'puts'
+              }${last.buys ? `; bought ${last.buys} ${last.buys === 1 ? 'contract' : 'contracts'}` : ''}`}
             .
           </p>
           {last.outcome && last.outcome.length > 0 && (
