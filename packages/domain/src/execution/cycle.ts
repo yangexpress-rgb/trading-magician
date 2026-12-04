@@ -104,6 +104,12 @@ export interface CycleState {
    * worked out, or why nothing was placed (`no_atr`, `zero_quantity`).
    */
   sizing?: Record<string, Partial<RiskSizing> & { skipped?: string }> | undefined;
+  /**
+   * N577: legs waiting for a price, by leg key: when the session first found
+   * none (epoch ms). A leg waits instead of being skipped, and is refused with
+   * a record once it has waited `NO_PRICE_WAIT_MS` in the session.
+   */
+  noPriceSince?: Record<string, number> | undefined;
 }
 
 export const legKey = (phase: LegPhase, legId: string, attempt: number) =>

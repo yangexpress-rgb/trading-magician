@@ -78,6 +78,7 @@ export const RISK_CHECK_LABELS: Record<RiskCheckCode, string> = {
   risk_collar: 'Price collar',
   stale_data: 'Price age',
   market_closed: 'Market hours',
+  no_price: 'No price',
   option_contract: 'Options contract',
   option_quote_missing: 'Options quote',
   option_quote_stale: 'Options quote age',

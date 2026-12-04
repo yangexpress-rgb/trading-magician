@@ -67,3 +67,19 @@ the open instead:
   applies only to held orders recorded before this change; new ones are checked like in-session
   orders. Limit, stop and extended-hours orders, closing orders, and the Wheel, options-process and
   state-machine runtimes are unchanged.
+
+## Amendment, 2026-12-04: a missing price waits, then is a recorded refusal (N577)
+
+Fill-mechanics note Item 4 (Yong, 2026-12-04). One failed quote ask (a throttled feed, a timeout,
+a symbol left out of a reply) skipped the leg for good with no record: S00038's cycles 10–20 on
+Dec 3 lost their Entry to the redeploy's request burst while waiting for the open.
+
+- **N577.** A leg with no price is never a silent skip. It waits for a later pass, as a leg waiting
+  for the open does. Outside the regular session it waits without limit. In the session it is
+  refused once it has had no price for 10 minutes (`NO_PRICE_WAIT_MS`), recorded as risk code
+  `no_price` ("No price for DEMO-A from its feed for 10 minutes since 09:31 ET, so the order wasn't
+  sent"). A run that pauses or stops while a leg waits (a missing price usually trips the
+  feed-loss pause after a minute) records the same refusal ("No price for DEMO-A from its feed
+  since 09:31 ET, and the run paused before one came, so …") instead of dropping the leg. A
+  `no_price` refusal never counts toward the rejections-in-a-row pause (`UNCOUNTED_RISK_CODES`);
+  the feed watch already covers the feed itself.

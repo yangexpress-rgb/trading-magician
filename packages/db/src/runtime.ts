@@ -4,7 +4,7 @@ import {
   listMembers,
   activeFromFor,
   legTimeoutStart,
-  CAPACITY_RISK_CODES,
+  UNCOUNTED_RISK_CODES,
   decisionStates,
   QUOTE_QUALITY_CODES,
   newRuntimeTriggerState,
@@ -1470,7 +1470,8 @@ export async function recentOrderStates(
   /** N550: the New York day whose options quote retries are still to run. */
   openDay?: string,
 ): Promise<OrderState[]> {
-  const capacity = CAPACITY_RISK_CODES.map((c) => `Risk check failed: ${c}`);
+  // Capacity refusals and no-price refusals (N577) never count.
+  const capacity = UNCOUNTED_RISK_CODES.map((c) => `Risk check failed: ${c}`);
   // N480: counted by decision, so a combo's legs or a morning's quote retries
   // are read together; enough rows are read for `limit` decisions of them.
   const rows = await tx
