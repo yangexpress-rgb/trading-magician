@@ -465,7 +465,7 @@ export async function consolidatedSample(
           and exists (select 1 from companion.membership_period m
             where m.group_id = ${groupId} and m.instrument_id = f.instrument_id
               and f.as_of >= m.from_date and (m.to_date is null or f.as_of < m.to_date))
-          and ${where}
+          and (${where})
         order by md5(i.symbol || f.as_of::text) limit ${perKind}`
     ).map((r) => ({ ...r, kind }));
   const av = sql`(f.values->>'abnormal_volume')::float8`;
