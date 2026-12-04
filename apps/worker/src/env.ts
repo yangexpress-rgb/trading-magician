@@ -113,6 +113,16 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
        * underlying's daily close and the history rebuild from option bars. The
        * recording is shared by every tenant, so it can't use anyone's own key.
        */
+      /**
+       * The undefined-risk brief's broker test (P0b, N561, ADR 0154): the options
+       * paper account to try one naked SPY call on, and the only day it may go.
+       * Unset after the test.
+       */
+      UNCOVERED_PROBE_ACCOUNT: z.uuid().optional(),
+      UNCOVERED_PROBE_DATE: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional(),
       OPTIONS_ALPACA_KEY_ID: z.string().min(8).max(100).optional(),
       OPTIONS_ALPACA_SECRET_KEY: z.string().min(8).max(200).optional(),
       /**

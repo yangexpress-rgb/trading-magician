@@ -18,6 +18,7 @@ import { startFeedCheckLoop, type FeedCheckLoop } from './feed-checks';
 import { startHeartbeatLoop, type HeartbeatLoop } from './heartbeat';
 import { createErrorReporter, createLogger } from './logger';
 import { alpacaBrokerProvider, alpacaProvider, type AlpacaProviderOptions } from './alpaca';
+import { runUncoveredProbe } from './options-trading/uncovered-probe';
 import { startBrokerCheckLoop, type BrokerCheckLoop } from './broker-checks';
 import { startInstrumentLookupLoop, type LookupLoop } from './instrument-lookups';
 import { startPriceChartLoop, type PriceChartLoop } from './price-charts';
@@ -318,6 +319,34 @@ if (databaseUrl) {
     customTransport,
     pollMs: env.FEED_CHECK_POLL_MS,
   });
+  // The undefined-risk brief's one broker test (P0b, N561): off unless both are set.
+  if (env.UNCOVERED_PROBE_ACCOUNT && env.UNCOVERED_PROBE_DATE) {
+    const probeState = { done: false };
+    const probeOptions = {
+      db,
+      brokers,
+      privateKey: credentialKey,
+      logger,
+      accountId: env.UNCOVERED_PROBE_ACCOUNT,
+      date: env.UNCOVERED_PROBE_DATE,
+    };
+    logger.info(
+      { accountId: env.UNCOVERED_PROBE_ACCOUNT, date: env.UNCOVERED_PROBE_DATE },
+      'uncovered probe armed',
+    );
+    let probing = false;
+    const probeTimer = setInterval(() => {
+      if (probing || probeState.done) return;
+      probing = true;
+      void runUncoveredProbe(probeOptions, probeState)
+        .catch(() => undefined)
+        .finally(() => {
+          probing = false;
+          if (probeState.done) clearInterval(probeTimer);
+        });
+    }, 30_000);
+    probeTimer.unref();
+  }
   brokerChecks = startBrokerCheckLoop({
     ...(now ? { now } : {}),
     db,
