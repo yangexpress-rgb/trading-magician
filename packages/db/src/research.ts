@@ -33,8 +33,18 @@ export const RESEARCH_TABLES = [
   'backtest_trade',
   'backtest_position_page',
   'factor_coverage_report',
+  'study',
+  'study_result',
 ] as const;
 export type ResearchTable = (typeof RESEARCH_TABLES)[number];
+
+/**
+ * Study records (brief v0.2 §6.3, N568, ADR 0156) are product data, not
+ * research data: they live with the cloud's research tables but are NEVER part
+ * of the companion's cloud→Mac data move, so a record never leaves the product.
+ * `RESEARCH_EXPORT_TABLES` (companion-fetch.ts) leaves these out by name.
+ */
+export const STUDY_TABLES = ['study', 'study_result'] as const satisfies readonly ResearchTable[];
 
 /**
  * Where research reads and writes go. `separate` is false while the Core

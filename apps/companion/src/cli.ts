@@ -14,7 +14,8 @@ import { jobStates } from './sync';
  *   tm-companion run                                     (runs until stopped)
  *   tm-companion status
  *   tm-companion forget                                  (removes the local pairing only)
- *   tm-companion move-data                               (copies the cloud's research data here, then checks it)
+ *   tm-companion move-data [--list]                      (copies the cloud's research data here, then checks it;
+ *                                                         --list only prints what it copies and what stays in the cloud)
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
  *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
  *   tm-companion flow-status                             (read only: the fill's state and the store's rows by year)
@@ -22,6 +23,8 @@ import { jobStates } from './sync';
  *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
  *   tm-companion trackb-ingest --symbol SPY              (Track B S1: fetch, store and tie out every sample day)
  *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
+ *   tm-companion study-register <file.json>              (study records: register a study and lock its bar, before the run)
+ *   tm-companion study-results <file.json>               (study records: send a study's results, after the run)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -115,7 +118,16 @@ async function status(home: string): Promise<number> {
   return 0;
 }
 
-async function moveData(home: string): Promise<number> {
+async function moveData(home: string, args: string[]): Promise<number> {
+  if (args.includes('--list')) {
+    const { dataMoveListing } = await import('./study');
+    const listing = dataMoveListing();
+    out('The data move copies these cloud tables here:');
+    for (const t of listing.copied) out(`  ${t}`);
+    out('These stay in the cloud only (never copied):');
+    for (const t of listing.cloudOnly) out(`  ${t}`);
+    return 0;
+  }
   const config = await readConfig(home);
   if (!config) {
     err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
@@ -362,6 +374,36 @@ async function forget(home: string): Promise<number> {
   return 0;
 }
 
+/** Study records (brief v0.2 §6.1, N568): the two uploads, from a study file. */
+async function studyUpload(command: string, args: string[], home: string): Promise<number> {
+  const file = args[0];
+  if (!file) {
+    err(`Usage: tm-companion ${command} <file.json>`);
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const { sendStudyUpload } = await import('./study');
+  const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+  const kind = command === 'study-register' ? 'study_register' : 'study_results';
+  const sent = await sendStudyUpload(client, kind, file);
+  out(
+    `${sent.duplicate ? 'Already sent' : 'Sent'} ${kind === 'study_register' ? 'registration' : 'results'} for ${sent.key} (push ${sent.pushId}).`,
+  );
+  // The worker applies pushes on its next pass: wait for the outcome, so a refusal is seen here.
+  const { waitForPush } = await import('./study');
+  const outcome = await waitForPush(client, sent.pushId);
+  if (outcome.state === 'refused') {
+    err(`Refused: ${outcome.error}`);
+    return 1;
+  }
+  out(outcome.state === 'applied' ? 'Applied.' : 'Still waiting to be applied; check again later.');
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -375,7 +417,7 @@ async function main(argv: string[]): Promise<number> {
     case 'forget':
       return forget(home);
     case 'move-data':
-      return moveData(home);
+      return moveData(home, args);
     case 'mark-cloud-copies':
       return markCopies(home);
     case 'flow-report':
@@ -388,9 +430,12 @@ async function main(argv: string[]): Promise<number> {
     case 'trackb-ingest':
     case 'trackb-report':
       return trackb(command, args, home);
+    case 'study-register':
+    case 'study-results':
+      return studyUpload(command, args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|study-register|study-results>',
       );
       return 2;
   }

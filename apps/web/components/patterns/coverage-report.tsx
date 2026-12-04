@@ -89,7 +89,8 @@ export function CoverageReport({
               {report.factors.map((l) => {
                 const f = spec.get(l.factor);
                 return (
-                  <tr key={l.factor}>
+                  // A study links to its factors' rows here (study records, N568).
+                  <tr key={l.factor} id={`factor-${l.factor}`} className="scroll-mt-20">
                     <Td>
                       <span className="font-medium">{f?.label ?? l.factor}</span>
                       <span className="block text-xs text-ink-muted">{f?.definition}</span>

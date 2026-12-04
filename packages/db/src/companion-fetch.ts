@@ -20,7 +20,7 @@ import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { COMPANION_OFFLINE_AFTER_MS } from './companion';
-import { RESEARCH_TABLES, type ResearchTable } from './research';
+import { RESEARCH_TABLES, STUDY_TABLES, type ResearchTable } from './research';
 import { agentConnections, companionFetches } from './schema';
 
 /**
@@ -69,12 +69,19 @@ export const TRACKB_SYMBOLS = ['SPY', 'QQQ'] as const;
  * The research tables the data move copies to the companion, parents first
  * (ADR 0122). Back test trades and position timelines stay in the cloud (S2
  * plan, Yong 2026-11-25; ADR 0133), as does the coverage report the
- * companion itself sends up (N499).
+ * companion itself sends up (N499), and so do the study records (brief v0.2
+ * §6.3, N568): `STUDY_TABLES` are cloud-resident only, by name.
  */
-type CloudOnly = 'backtest_trade' | 'backtest_position_page' | 'factor_coverage_report';
+export const CLOUD_ONLY_TABLES = [
+  'backtest_trade',
+  'backtest_position_page',
+  'factor_coverage_report',
+  ...STUDY_TABLES,
+] as const satisfies readonly ResearchTable[];
+type CloudOnly = (typeof CLOUD_ONLY_TABLES)[number];
 export const RESEARCH_EXPORT_TABLES = RESEARCH_TABLES.filter(
   (t): t is Exclude<ResearchTable, CloudOnly> =>
-    t !== 'backtest_trade' && t !== 'backtest_position_page' && t !== 'factor_coverage_report',
+    !(CLOUD_ONLY_TABLES as readonly string[]).includes(t),
 ) as [Exclude<ResearchTable, CloudOnly>, ...Exclude<ResearchTable, CloudOnly>[]];
 export type ResearchExportTable = (typeof RESEARCH_EXPORT_TABLES)[number];
 /** Heap pages in one slice: 2 MB, so an answer stays a few MB of JSON. */
