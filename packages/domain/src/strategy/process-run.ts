@@ -17,7 +17,8 @@ import {
   type BlockWithLeg,
   type ProcessOutcome,
 } from './process';
-import type { ProcessExit, StrategyDefinition } from './schema';
+import type { ProcessBlock, ProcessExit, StrategyDefinition } from './schema';
+import { IV_RANK_MIN_HISTORY, type OptionSignal } from '../options/signals';
 
 /**
  * An options process on paper (process brief v0.1 §§1–3, ADR 0127 as amended
@@ -1031,4 +1032,79 @@ export function trackWaitWords(def: StrategyDefinition, track: ProcessTrack): st
     return `${legs.join(' and ')} didn't fill; placed again at the next decision`;
   }
   return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// P2 (N566): the IV-percentile entry gate
+// ---------------------------------------------------------------------------
+
+/** What a block's IV gate read on a decision, and whether the block may open. */
+export interface IvGateReading {
+  pass: boolean;
+  /** Unknown: no stored reading in the last 5 trading days, or one still warming up. */
+  unknown: boolean;
+  percentile: number | null;
+  asOf: string | null;
+  /** Prior days of IV30 the percentile was computed over (it needs 120). */
+  historyDays: number | null;
+  /** "IV percentile 57.5 on 2026-12-03 (247 days of history) is at or above 50". */
+  words: string;
+}
+
+const pctWords = (v: number) => String(Math.round(v * 10) / 10);
+
+/**
+ * The gate on the signal visible now (`signalAt`, the existing stock-strategy
+ * rule): the latest stored day whose close has passed, at most 5 trading days
+ * old. Unknown never opens (D4).
+ */
+export function ivGateCheck(
+  gate: NonNullable<ProcessBlock['ivGate']>,
+  signal: OptionSignal | undefined,
+  symbol: string,
+): IvGateReading {
+  const p = gate.minPercentile;
+  if (!signal)
+    return {
+      pass: false,
+      unknown: true,
+      percentile: null,
+      asOf: null,
+      historyDays: null,
+      words: `sat out: ${symbol}'s IV percentile is unknown: no stored reading in the last 5 trading days (the gate needs at least ${pctWords(p)})`,
+    };
+  const v = signal.values.iv_percentile_252d;
+  const base = { asOf: signal.asOfDate, historyDays: signal.ivHistoryDays };
+  if (v === null || v === undefined)
+    return {
+      ...base,
+      pass: false,
+      unknown: true,
+      percentile: null,
+      words:
+        signal.ivHistoryDays < IV_RANK_MIN_HISTORY
+          ? `sat out: ${symbol}'s IV percentile is unknown on ${signal.asOfDate}: ${signal.ivHistoryDays} of the ${IV_RANK_MIN_HISTORY} days of IV history it needs`
+          : `sat out: ${symbol}'s IV percentile is unknown on ${signal.asOfDate}`,
+    };
+  const pass = v >= p;
+  return {
+    ...base,
+    pass,
+    unknown: false,
+    percentile: v,
+    words: pass
+      ? `${symbol}'s IV percentile ${pctWords(v)} on ${signal.asOfDate} (${signal.ivHistoryDays} days of history) is at or above ${pctWords(p)}`
+      : `sat out: ${symbol}'s IV percentile ${pctWords(v)} on ${signal.asOfDate} is below ${pctWords(p)}`,
+  };
+}
+
+/** "Enter only when the IV percentile (1 year) is 50 or more; an unknown reading sits out". */
+export function ivGateWords(gate: NonNullable<ProcessBlock['ivGate']>): string {
+  return `Enter only when the underlying's IV percentile (1 year) is ${pctWords(gate.minPercentile)} or more; an unknown reading sits the day out`;
+}
+
+/** The process's underlying when any of its blocks has an IV gate. */
+export function ivGateUnderlying(def: StrategyDefinition): string | undefined {
+  const gated = processBlocks(def).find((b) => b.block.ivGate && b.leg);
+  return gated?.leg?.instrumentId;
 }

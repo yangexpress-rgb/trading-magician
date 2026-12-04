@@ -947,6 +947,56 @@ describe('an undefined-risk sold set (P0a, N560, ADR 0154)', () => {
     );
   });
 
+  it('the IV gate (N566) sits out unknown and low readings, recorded, and opens at 50 or more', async () => {
+    const def = straddle(true);
+    def.process!.blocks[0]!.ivGate = { minPercentile: 50 };
+    const signal = (i: number, pct: number | null, history: number) => ({
+      asOfDate: day(i),
+      values: { iv_percentile_252d: pct } as never,
+      source: 'recorded' as const,
+      ivHistoryDays: history,
+    });
+    // Days 0–2 warming up, day 3 at 40, day 4 at exactly 50.
+    const data = underlying(25, () => 100);
+    data.options = new Map([
+      [
+        A,
+        [
+          signal(0, null, 117),
+          signal(1, null, 118),
+          signal(2, null, 119),
+          signal(3, 40, 120),
+          signal(4, 50, 121),
+        ],
+      ],
+    ]);
+    const { report } = await run(def, data, [P100, C100], bars, day(8), {
+      initialCapital: '2000',
+    });
+    expect(report.sales[0]?.openedOn).toBe(day(5));
+    expect(report.decisions.map((d) => [d.on, d.why])).toEqual([
+      [
+        day(0),
+        [
+          `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile is unknown on ${day(0)}: 117 of the 120 days of IV history it needs`,
+        ],
+      ],
+      [day(1), [expect.stringContaining('118 of the 120 days')]],
+      [day(2), [expect.stringContaining('119 of the 120 days')]],
+      [
+        day(3),
+        [
+          `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile 40 on ${day(3)} is below 50`,
+        ],
+      ],
+    ]);
+    expect(report.ivGate).toMatchObject({
+      unknownDays: 3,
+      belowDays: 1,
+      firstKnown: day(3),
+    });
+  });
+
   it('the credit-multiple stop (N565) closes the set once buying it back costs 2 × the credit', async () => {
     const def = straddle(true);
     const block = def.process!.blocks[0]!;

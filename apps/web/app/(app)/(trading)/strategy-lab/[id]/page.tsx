@@ -9,6 +9,7 @@ import {
   machineStays,
   listTenantInstruments,
   listWheelSales,
+  loadOptionSignals,
   optionUnderlyingOptions,
   pilotOf,
   preferredLegAccountId,
@@ -22,9 +23,12 @@ import {
 } from '@tm/db';
 import type { StrategyRunStateDto } from '@tm/contracts';
 import {
+  addDays,
   formatDateTime,
   isLabNumber,
+  ivGateUnderlying,
   nyDate,
+  signalAt,
   optionsTradingEnabled,
   STATUS_LABELS,
   tradingDaysBetween,
@@ -49,6 +53,7 @@ import { requireTenant } from '@/lib/server/session';
 import { MachineView, type MachineRunView } from '@/components/strategy/machine-view';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
 import { ProcessSection } from '@/components/strategy/process-section';
+import { IvGateCard } from '@/components/strategy/iv-gate-card';
 import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { strategyTitle } from '@/lib/strategy-title';
@@ -126,6 +131,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         .where(eq(schema.tradingAccounts.isActive, true))
         .orderBy(schema.tradingAccounts.nickname),
       preferredAccountId: await preferredLegAccountId(tx),
+      // P2 (N566): the IV gate's reading now, the one the next decision would use.
+      ivGate: await (async () => {
+        const id = ivGateUnderlying(strategy.definition);
+        if (!id) return undefined;
+        const list = (await loadOptionSignals(tx, [id], addDays(nyDate(new Date()), -14))).get(id);
+        return { id, signal: signalAt(list, Date.now(), (ms) => nyDate(new Date(ms))) };
+      })(),
     };
   }).catch((e: unknown) => {
     if (e instanceof StrategyError && e.code === 'not_found') notFound();
@@ -267,6 +279,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         })}
         prefs={prefs}
       />
+      {loaded.ivGate && (
+        <IvGateCard
+          definition={strategy.definition}
+          signal={loaded.ivGate.signal}
+          symbol={instruments.find((i) => i.id === loaded.ivGate?.id)?.symbol ?? 'the underlying'}
+        />
+      )}
       <WheelSalesSection
         runs={strategy.runs.flatMap((r) => {
           const sales = loaded.wheelSales.get(r.runtimeId);

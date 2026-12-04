@@ -465,6 +465,7 @@ export function changeBlockAction(
     kind: _k,
     assignedShares,
     allowUndefinedRisk,
+    ivGate,
     on,
     ...rest
   } = block;
@@ -482,6 +483,7 @@ export function changeBlockAction(
           ...(exits && block.kind !== 'asset' ? { exits } : {}),
           ...(assignedShares !== undefined ? { assignedShares } : {}),
           ...(allowUndefinedRisk !== undefined ? { allowUndefinedRisk } : {}),
+          ...(ivGate !== undefined ? { ivGate } : {}),
           // Assigned is kept here; `fitBlock` keeps it only where a leg is sold.
           on: {
             expired: on.expired ?? repeat,
@@ -709,6 +711,14 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         'process_exit_twice',
         `Block ${b.index + 1}: set each exit once`,
         [...at, 'exits'],
+        b.block.id,
+      );
+    if (b.block.ivGate && isAssetBlock(b))
+      add(
+        'error',
+        'process_iv_gate_asset',
+        `Block ${b.index + 1}: the IV percentile gate is for a block that trades options`,
+        [...at, 'ivGate'],
         b.block.id,
       );
     if (kinds.includes('optionStop') && !isSoldSet(b))

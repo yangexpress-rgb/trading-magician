@@ -17,6 +17,8 @@ import {
   nextTradingDay,
   normalSchedule,
   nyDate,
+  ivGateCheck,
+  signalAt,
   OPTIONS_BACKTEST_LABEL,
   optionFillPrice,
   processBlocks,
@@ -332,6 +334,15 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     }
     return { ok: false as const, code: 'option_contract' as const, message: 'No contract found' };
   };
+
+  // P2 (N566): each decision a block's IV gate sat out, and the first day it read a percentile.
+  const gateSitOuts: {
+    on: string;
+    blockId: string;
+    unknown: boolean;
+    percentile: number | null;
+  }[] = [];
+  let gateFirstKnown: string | null = null;
 
   // The book.
   let cash = initial;
@@ -1167,6 +1178,27 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           const spec = b.leg?.option;
           const n = wanting(b.block.id).length;
           if (!action || !spec || !b.leg || n === 0 || isAssetBlock(b)) continue;
+          // P2 (N566): the IV gate reads the latest stored signal at this close (D5).
+          if (b.block.ivGate) {
+            const reading = ivGateCheck(
+              b.block.ivGate,
+              signalAt(data.options?.get(underlyingId), Date.parse(String(closeAt)), (ms) =>
+                nyDate(new Date(ms)),
+              ),
+              underlyingSymbol,
+            );
+            if (!reading.unknown) gateFirstKnown ??= day;
+            if (!reading.pass) {
+              why.push(`${label(b.block.id)}: ${reading.words}`);
+              gateSitOuts.push({
+                on: day,
+                blockId: b.block.id,
+                unknown: reading.unknown,
+                percentile: reading.percentile,
+              });
+              continue;
+            }
+          }
           const title = label(b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1');
           const sold = isSoldSet(b);
           const room =
@@ -1394,6 +1426,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     lapsedOrders: lapsed,
     notApplicable: ['cycles', 'closedCycles', 'winRatePct', 'profitFactor'],
     timeline,
+    ...(blocks.some((b) => b.block.ivGate)
+      ? { ivGate: ivGateSummary(gateSitOuts, gateFirstKnown, days[0]?.day ?? inputs.from) }
+      : {}),
   };
   void lastDay;
 
@@ -1473,4 +1508,29 @@ function exitWhy(hit: BlockExitHit): string {
 /** Whether a process has a sold leg set, which back tests run from PB2. */
 export function hasSoldSet(def: StrategyDefinition): boolean {
   return processBlocks(def).some((b) => isSoldSet(b));
+}
+
+/**
+ * P2 (N566): what a run's IV gate sat out. `monthsUnknownAtStart` counts the
+ * calendar months from the run's first day until the gate first read a
+ * percentile, part months counted as the fraction of their days.
+ */
+export function ivGateSummary(
+  sitOuts: readonly { on: string; blockId: string; unknown: boolean; percentile: number | null }[],
+  firstKnown: string | null,
+  firstDay: string,
+): NonNullable<ProcessRunReport['ivGate']> {
+  const unknownDays = sitOuts.filter((s) => s.unknown).length;
+  const belowDays = sitOuts.length - unknownDays;
+  const until = firstKnown ?? sitOuts.at(-1)?.on ?? firstDay;
+  const months =
+    (Date.parse(`${until}T12:00:00Z`) - Date.parse(`${firstDay}T12:00:00Z`)) /
+    (86_400_000 * 30.4375);
+  return {
+    unknownDays,
+    belowDays,
+    firstKnown,
+    monthsUnknownAtStart: Math.max(0, Math.round(months * 10) / 10),
+    sitOuts: sitOuts.map((s) => ({ ...s })),
+  };
 }

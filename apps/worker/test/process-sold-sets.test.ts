@@ -15,6 +15,7 @@ import {
   listWheelSales,
   provisionWorkspace,
   registerInstrument,
+  saveOptionSignal,
   schema,
   startStrategy,
   stopStrategy,
@@ -32,7 +33,9 @@ import {
   WHEEL_CALL_LEG_ID,
   WHEEL_PUT_LEG_ID,
   nyDate,
+  OPTION_SIGNAL_FIELDS,
   type OptionLeg,
+  type OptionSignalValues,
   type StrategyDefinition,
 } from '@tm/domain';
 import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
@@ -661,6 +664,59 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
       [WHEEL_PUT_LEG_ID, 'end', 'closed_early'],
     ]);
+  });
+
+  it('P2 (N566): the IV gate sits a decision out on an unknown reading, recorded, and opens once it is 50 or more', async () => {
+    clock = Date.parse('2026-11-10T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 9);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const signal = (asOfDate: string, pct: number | null, history: number) =>
+      saveOptionSignal(t.worker.db, {
+        underlyingId: ztsta,
+        asOfDate,
+        values: {
+          ...Object.fromEntries(OPTION_SIGNAL_FIELDS.map((f) => [f, null])),
+          iv30: 0.2,
+          iv_percentile_252d: pct,
+        } as OptionSignalValues,
+        ivHistoryDays: history,
+        expiries: [],
+        underlyingClose: price.toNumber(),
+        riskFreeRate: 0.04,
+        dividendYield: 0,
+        source: 'recorded',
+        feed: 'alpaca_bars',
+        computedAt: new Date(clock),
+      });
+    // Monday's close: still warming up.
+    await signal('2026-11-09', null, 87);
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      calls: { short: 2, long: 5 },
+      dte: 9,
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    def.process!.blocks[0]!.ivGate = { minPercentile: 50 };
+    const s = await start('Condor gate ZTSTA', def, capitalFor(price));
+    await sellAndFill();
+    // Nothing sent: the one entry row is the recorded sit-out, refused.
+    expect((await entries(s.id)).map((r) => r.state)).toEqual(['rejected']);
+    const sat = (await stateOf(s.id)) as {
+      wheel?: { ivSitOuts?: string[]; last?: { why: string[] } };
+    };
+    expect(sat.wheel?.ivSitOuts).toEqual(['2026-11-10']);
+    expect(sat.wheel?.last?.why).toContain(
+      "Block 1 (Sell put + Buy put + Sell call + Buy call): sat out: ZTSTA's IV percentile is unknown on 2026-11-09: 87 of the 120 days of IV history it needs",
+    );
+    // Tuesday's close reads 60: Wednesday's decision opens the set.
+    await signal('2026-11-10', 60, 120);
+    clock = Date.parse('2026-11-11T15:31:00Z');
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    await sellAndFill();
+    expect((await entries(s.id)).filter((r) => r.state !== 'rejected')).toHaveLength(4);
   });
 
   it('SF3: a short put assigned mid-set, Sell the shares: the set breaks, the long put and the 100 shares are sold, then Assigned', async () => {

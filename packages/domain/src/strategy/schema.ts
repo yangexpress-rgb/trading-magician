@@ -1006,6 +1006,20 @@ export const processBlockSchema = z.object({
    * (Alpaca accepts no uncovered short options).
    */
   allowUndefinedRisk: z.boolean().optional(),
+  /**
+   * Undefined-risk brief v0.2 §5 (P2, N566, ADR 0154): the block opens only
+   * when the underlying's stored IV percentile (1 year, the
+   * `options.iv_percentile_252d` signal stock strategies read) is at or above
+   * `minPercentile`. An unknown reading sits the day out, recorded.
+   */
+  ivGate: z
+    .object({
+      minPercentile: z
+        .number()
+        .min(0, 'Use a percentile from 0 to 100')
+        .max(100, 'Use a percentile from 0 to 100'),
+    })
+    .optional(),
   /** Optional; shown as its action in words when empty. */
   name: z.string().trim().max(60).optional(),
   /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */

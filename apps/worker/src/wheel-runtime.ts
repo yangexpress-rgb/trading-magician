@@ -1,6 +1,7 @@
 import {
   idempotencyKey,
   insertCycle,
+  loadOptionSignals,
   processAssetTrades,
   decisionRowsSince,
   recordOrderIntent,
@@ -56,6 +57,9 @@ import {
   moveWords,
   newCycleState,
   nyDate,
+  ivGateCheck,
+  addDays,
+  signalAt,
   processBlocks,
   quoteMid,
   regularSessionOpenAt,
@@ -1149,11 +1153,33 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   /** The block whose pick was wide across its whole band this pass (N510). */
   let wideLeg: { leg: NonNullable<BlockWithLeg['leg']>; words: string } | undefined;
 
+  // P2 (N566): a block's IV gate reads the latest stored signal visible now
+  // (the stock-strategy rule, D5): yesterday's close during the session.
+  const gateSignal = blocks.some((b) => b.block.ivGate)
+    ? signalAt(
+        (await loadOptionSignals(tx, [underlyingId], addDays(day, -14))).get(underlyingId),
+        t,
+        (ms) => nyDate(new Date(ms)),
+      )
+    : undefined;
+  /** Blocks the gate sat out this decision, with the reading's words. */
+  const gated: { leg: NonNullable<BlockWithLeg['leg']>; message: string }[] = [];
+
   for (const b of blocks) {
     const action = blockAction(b.leg);
     const spec = b.leg?.option;
     const n = wanting(b.block.id).length;
     if (!action || !spec || n === 0 || isAssetBlock(b)) continue;
+    if (b.block.ivGate && b.leg) {
+      const reading = ivGateCheck(b.block.ivGate, gateSignal, underlying.symbol);
+      if (!reading.pass) {
+        const message = `${blockName(def, b.block.id)}: ${reading.words}`;
+        why.push(message);
+        gated.push({ leg: b.leg, message: `Sat out today: ${message}` });
+        continue;
+      }
+      why.push(`${blockName(def, b.block.id)}: ${reading.words}`);
+    }
     const title = blockName(def, b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1');
     // Nothing is looked up for a block that can't open anything (C4).
     const sold = isSoldSet(b);
@@ -1440,6 +1466,34 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     shortPutsOpen: book.shortPuts,
     cashAvailable: cash,
   });
+  // P2 (N566): each gated block's sit-out is a recorded row; the run tallies
+  // the days and tells the person at the third, as with other sit-outs.
+  let ivSitOuts = wstate.ivSitOuts;
+  for (const g of gated) {
+    saleNo += 1;
+    await recordDecisionOutcome(octx, {
+      cycle: c,
+      order: g.leg,
+      attempt: saleNo,
+      code: 'option_sit_out',
+      message: g.message,
+      underlyingSymbol: underlying.symbol,
+    });
+  }
+  if (gated.length > 0) {
+    ivSitOuts = [...(ivSitOuts ?? []).filter((d) => d !== day), day];
+    if (ivSitOuts.length >= SIT_OUT_NOTIFY_AT)
+      await notify(tx, {
+        userId: work.userId,
+        kind: 'option_sit_outs',
+        title: `${work.strategyName}: ${ivSitOuts.length} days sat out on the IV percentile gate`,
+        body: `${underlying.symbol}'s IV percentile was unknown or below the gate on ${ivSitOuts.length} days (${ivSitOuts.slice(-5).join(', ')}). The strategy keeps running and opens once the reading is at or above the gate.`,
+        link: `/strategy-lab/${work.strategyId}`,
+        resourceType: 'strategy_runtime',
+        resourceId: work.id,
+        dedupeKey: `option_iv_sit_outs:${work.id}:${day}`,
+      });
+  }
   for (const o of outcomes) {
     saleNo += 1;
     await recordDecisionOutcome(octx, {
@@ -1551,6 +1605,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     ...kept,
     ...(retry !== undefined ? { retry } : { decidedOn: day }),
     ...(sitOuts ? { sitOuts } : {}),
+    ...(ivSitOuts ? { ivSitOuts } : {}),
     sales: saleNo,
     last: {
       day,
