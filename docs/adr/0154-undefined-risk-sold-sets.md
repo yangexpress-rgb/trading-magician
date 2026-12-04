@@ -42,6 +42,20 @@ covered; the built-in paper broker trades no options.
      short options." (`UNDEFINED_RISK_START_REFUSAL`, reason `undefined_risk`), until P0b says
      otherwise.
 
+3. **P1, a credit-multiple stop on sold sets (N565).**
+   - A block exit `optionStop` with `multiple` M (above 1, up to 100), on a sold set only
+     (`process_stop_not_sold_set` otherwise). It fires when the set's buy-back cost reaches
+     M x the credit, inclusive. The net loss at the trigger is (M - 1) x the credit, and every
+     label says what the trigger is: "Close the legs when buying them back costs M x the credit
+     (a net loss of M - 1 x the credit)".
+   - The credit and the buy-back cost are the set's `setPosition` (O296): the legs' filled open
+     prices netted, against what closing every leg costs now: the mids on paper (read on the
+     profit target's cadence) and the day's closes in a back test. The close goes as one set
+     order under the existing exit path (a failed set close goes leg by leg); a back test
+     closes at the next open, as the profit target does.
+   - Fixture (brief section 4): credit $6.20, M = 2.0 fires at $12.40 and not at $12.39; the net loss
+     there is $6.20.
+
 ## Consequences
 
 - Process back tests apply no strategy-exposure limit to any process (they never did); the

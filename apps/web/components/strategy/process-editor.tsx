@@ -778,6 +778,35 @@ function BlockCard({
                 )
               }
             />
+            {soldSet && (
+              <ExitField
+                id={idOf('stop')}
+                label="Buy-back cost, × the credit"
+                checkbox="Stop when buying the set back costs a multiple of the credit"
+                min={1.1}
+                max={100}
+                step={0.1}
+                value={(() => {
+                  const s = exitOf('optionStop');
+                  return s ? Number(s.multiple) : undefined;
+                })()}
+                fallback={2}
+                hint={(() => {
+                  const s = exitOf('optionStop');
+                  if (!s) return undefined;
+                  const m = Number(s.multiple);
+                  return `Fires when buying the set back costs ${m} × the credit taken, a net loss of ${Number((m - 1).toFixed(4))} × the credit. A $6.20 credit fires at $${(6.2 * m).toFixed(2)}.`;
+                })()}
+                onChange={(v) =>
+                  setExit(
+                    'optionStop',
+                    v === undefined
+                      ? undefined
+                      : { kind: 'optionStop', id: `${block.id}-stop`, multiple: String(v) },
+                  )
+                }
+              />
+            )}
             <ExitField
               id={idOf('roll')}
               label="Days before expiry"
@@ -801,7 +830,7 @@ function BlockCard({
             />
             <p className="text-xs text-ink-muted">
               {set
-                ? 'On a set, the profit target reads the legs together: what they cost against what they are worth now. A close before expiry closes every leg, and a roll rolls the whole set.'
+                ? `On a set, the profit target reads the legs together: what they cost against what they are worth now. A close before expiry closes every leg, and a roll rolls the whole set.${soldSet ? ' The stop reads the same: what buying every leg back costs now against the credit taken.' : ''}`
                 : 'A profit target or a close before expiry ends the block as closed early. A roll keeps the block going: the new contract replaces the old one.'}
             </p>
           </div>
@@ -821,6 +850,8 @@ function ExitField({
   value,
   fallback,
   onChange,
+  step = 1,
+  hint,
 }: {
   id: string;
   label: string;
@@ -830,6 +861,10 @@ function ExitField({
   value: number | undefined;
   fallback: number;
   onChange: (v: number | undefined) => void;
+  /** The smallest change: 1 for whole numbers (the default), 0.1 for a multiple. */
+  step?: number;
+  /** A line under the field while it is on. */
+  hint?: string | undefined;
 }) {
   return (
     <div>
@@ -850,11 +885,15 @@ function ExitField({
             type="number"
             min={min}
             max={max}
+            step={step}
             value={String(value)}
-            onChange={(e) =>
-              onChange(Math.max(min, Math.min(max, Math.round(Number(e.target.value) || min))))
-            }
+            onChange={(e) => {
+              const raw = Number(e.target.value) || min;
+              const stepped = Number((Math.round(raw / step) * step).toFixed(4));
+              onChange(Math.max(min, Math.min(max, stepped)));
+            }}
           />
+          {hint && <p className="mt-1 text-xs text-ink-muted">{hint}</p>}
         </div>
       )}
     </div>

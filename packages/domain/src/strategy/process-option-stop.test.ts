@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import {
+  blockExitDue,
+  blockExitReason,
+  optionStopLevels,
+  processExitWords,
+  setPosition,
+} from './process-run';
+import { processExitSchema } from './schema';
+
+/** The credit-multiple stop on a sold set (brief v0.2 §4, P1, N565, ADR 0154). */
+describe('credit-multiple stop (N565)', () => {
+  const stop = { kind: 'optionStop', id: 's', multiple: '2' } as const;
+  const due = (priceNow: string | undefined, side: 'sell' | 'buy' = 'sell') =>
+    blockExitDue({
+      exits: [stop],
+      side,
+      openPrice: '6.20',
+      priceNow,
+      expiry: '2027-01-15',
+      today: '2026-12-04',
+    });
+
+  it('§4 fixture: credit $6.20, M = 2.0 fires at $12.40 (inclusive); net loss there $6.20', () => {
+    expect(due('12.39')).toBeUndefined();
+    expect(due('12.40')).toEqual({
+      kind: 'optionStop',
+      multiple: '2',
+      credit: '6.2',
+      cost: '12.4',
+    });
+    expect(due('15')).toMatchObject({ kind: 'optionStop' });
+    const { trigger, loss } = optionStopLevels('6.20', '2');
+    expect(trigger.toFixed(2)).toBe('12.40');
+    expect(loss.toFixed(2)).toBe('6.20');
+  });
+
+  it('reads the set as a whole: a straddle sold for 3.10 + 3.10 against both legs bought back', () => {
+    const set = setPosition([
+      { openPrice: '3.10', priceNow: '10.40', sign: -1 },
+      { openPrice: '3.10', priceNow: '2.00', sign: -1 },
+    ]);
+    expect(set.side).toBe('sell');
+    expect(set.openPrice.toString()).toBe('6.2');
+    expect(set.priceNow?.toString()).toBe('12.4');
+    expect(
+      blockExitDue({
+        exits: [stop],
+        side: set.side,
+        openPrice: set.openPrice,
+        priceNow: set.priceNow,
+        expiry: '2027-01-15',
+        today: '2026-12-04',
+      }),
+    ).toMatchObject({ kind: 'optionStop' });
+  });
+
+  it('never fires without a price now, or on a bought position', () => {
+    expect(due(undefined)).toBeUndefined();
+    expect(due('20', 'buy')).toBeUndefined();
+  });
+
+  it('says what the trigger is, and calls the loss (M − 1) × credit', () => {
+    const hit = due('12.40');
+    if (!hit) throw new Error('expected a hit');
+    expect(blockExitReason(hit, 'Block 1 (Sell put + Sell call)', true)).toBe(
+      "Closed early: Block 1 (Sell put + Sell call)'s stop fired: the buy-back cost reached 2 × the credit ($12.40 against a credit of $6.20 a share; net loss $6.20 a share), so the app closes every leg of the set and the block's Closed early transition follows.",
+    );
+    expect(processExitWords(stop, true)).toBe(
+      'Close the legs when buying them back costs 2 × the credit (a net loss of 1 × the credit)',
+    );
+  });
+
+  it('takes a multiple above 1, up to 100', () => {
+    expect(processExitSchema.safeParse({ ...stop, multiple: '1' }).success).toBe(false);
+    expect(processExitSchema.safeParse({ ...stop, multiple: '2.5' }).success).toBe(true);
+    expect(processExitSchema.safeParse({ ...stop, multiple: '101' }).success).toBe(false);
+  });
+});

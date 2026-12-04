@@ -947,6 +947,37 @@ describe('an undefined-risk sold set (P0a, N560, ADR 0154)', () => {
     );
   });
 
+  it('the credit-multiple stop (N565) closes the set once buying it back costs 2 × the credit', async () => {
+    const def = straddle(true);
+    const block = def.process!.blocks[0]!;
+    block.exits = [{ kind: 'optionStop', id: 'stop', multiple: '2' }];
+    // Sold for 3 + 3 = 6 a share; on day 8 the call closes at 9 and the put at 3: 12, the trigger.
+    const { report } = await run(
+      def,
+      underlying(25, (i) => (i >= 8 ? 106 : 100)),
+      [P100, C100],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 3),
+        [C100.symbol]: contractBars(0, 24, (i) => (i === 7 ? 8.99 : i >= 8 ? 9 : 3)),
+      },
+      day(12),
+      { initialCapital: '2000' },
+    );
+    expect(report.sales.map((s) => [s.legLabel, s.outcome, s.closeWhy])).toEqual([
+      [
+        'Sell put',
+        'closedEarly',
+        'Stop: The buy-back cost reached 2 × the credit ($12.00 against a credit of $6.00 a share; net loss $6.00 a share)',
+      ],
+      [
+        'Sell call',
+        'closedEarly',
+        'Stop: The buy-back cost reached 2 × the credit ($12.00 against a credit of $6.00 a share; net loss $6.00 a share)',
+      ],
+    ]);
+    expect(report.sales[0]?.closedOn).toBe(day(9));
+  });
+
   it('without permission no set is sold: its legs have no limit to their loss', async () => {
     const { report } = await run(
       straddle(false),

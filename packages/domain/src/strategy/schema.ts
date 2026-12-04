@@ -952,6 +952,18 @@ export const processExitSchema = z.discriminatedUnion('kind', [
     id,
     days: z.number().int().min(1, 'Roll at least 1 day before expiry').max(365),
   }),
+  /**
+   * A sold set's stop (N565, ADR 0154): close the set when buying it back
+   * costs `multiple` x the credit taken at entry or more. The net loss at the
+   * trigger is (multiple - 1) x the credit.
+   */
+  z.object({
+    kind: z.literal('optionStop'),
+    id,
+    multiple: positiveDecimalString
+      .refine((v) => Number(v) > 1, 'Use a multiple above 1')
+      .refine((v) => Number(v) <= 100, 'Use 100 or less'),
+  }),
 ]);
 export type ProcessExit = z.infer<typeof processExitSchema>;
 
