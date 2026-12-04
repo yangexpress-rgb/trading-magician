@@ -82,6 +82,8 @@ import {
   type CollarRelease,
   holdsForOpenCollar,
   regularSessionOpenAt,
+  nyClock,
+  NO_PRICE_WAIT_MS,
   sendsExtendedHours,
   BrokerRejectedError,
   BrokerUnavailableError,
@@ -2212,6 +2214,32 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     const submit = halted ? [] : plan.submit;
     if (halted && plan.submit.length > 0) {
       plan.cycle.skipped = [...plan.cycle.skipped, ...plan.submit.map((l) => l.key)];
+      // N577: a leg that was waiting for a price when the run halted ends on a
+      // recorded refusal, never a silent drop.
+      for (const leg of plan.submit) {
+        const since = plan.cycle.noPriceSince?.[leg.key];
+        const order = cycleDef[leg.phase].orders.find((o) => o.id === leg.legId);
+        if (since === undefined || !order) continue;
+        await refuseNoPrice(
+          tx,
+          ctx,
+          {
+            cycle: c,
+            plan,
+            leg,
+            triggerEventId:
+              leg.phase === 'entry'
+                ? (c.entryTriggerEventId ?? undefined)
+                : (exitEventId ?? c.exitTriggerEventId ?? undefined),
+          },
+          order,
+          since,
+          'since',
+          work.status === 'paused'
+            ? 'and the run paused before one came'
+            : 'and the run stopped placing orders before one came',
+        );
+      }
     }
 
     for (const leg of plan.scheduled) {
@@ -2556,7 +2584,13 @@ async function placeLeg(
   )
     return false;
   const quote = await input.quoteFor(order.instrumentId);
-  if (!quote) return skip(plan, leg);
+  // N577: no price is never a silent skip: the leg waits, and is refused with a record.
+  if (!quote) return awaitPrice(tx, ctx, input, order);
+  if (plan.cycle.noPriceSince?.[leg.key] !== undefined) {
+    const { [leg.key]: _priced, ...rest } = plan.cycle.noPriceSince;
+    void _priced;
+    plan.cycle.noPriceSince = Object.keys(rest).length > 0 ? rest : undefined;
+  }
   const price = (e: PlannedOrder['limitPrice']) => (e ? evaluateExpr(e, input.view) : undefined);
   const limit = price(order.limitPrice);
   const stop = price(order.stopPrice);
@@ -2796,6 +2830,111 @@ async function submitCombo(
     }
     throw e;
   }
+}
+
+/**
+ * N577 (fill-mechanics note, Item 4): a leg whose instrument has no price.
+ * One failed quote ask (a throttled feed, a timeout, a symbol left out of a
+ * reply) used to skip the leg for good, with no record: S00038's cycles 10–20
+ * on Dec 3. Now it waits for a later pass. Outside the regular session it
+ * waits without limit; in the session, once it has had no price for
+ * `NO_PRICE_WAIT_MS`, it is refused with a recorded reason, as any refusal is.
+ */
+async function awaitPrice(
+  tx: Transaction,
+  ctx: PassContext,
+  input: PlaceInput,
+  order: PlannedOrder,
+): Promise<false> {
+  const { now } = ctx;
+  const { plan, leg } = input;
+  const t = now.getTime();
+  if (!regularSessionOpenAt(t)) return false;
+  const since = plan.cycle.noPriceSince?.[leg.key] ?? t;
+  plan.cycle.noPriceSince = { ...plan.cycle.noPriceSince, [leg.key]: since };
+  if (t - since < NO_PRICE_WAIT_MS) return false;
+  await refuseNoPrice(
+    tx,
+    ctx,
+    input,
+    order,
+    since,
+    `for ${NO_PRICE_WAIT_MS / 60_000} minutes since`,
+  );
+  return false;
+}
+
+/**
+ * N577: records a leg's no-price refusal and stops its wait. `how` sits
+ * between the feed and the start time: "for 10 minutes since" when the wait ran
+ * out, or "since" when the run halted while the leg waited.
+ */
+async function refuseNoPrice(
+  tx: Transaction,
+  ctx: PassContext,
+  input: Pick<PlaceInput, 'cycle' | 'plan' | 'leg' | 'triggerEventId'>,
+  order: PlannedOrder,
+  since: number,
+  how: string,
+  after?: string,
+): Promise<void> {
+  const { work, now } = ctx;
+  const { cycle: c, plan, leg } = input;
+  const t = now.getTime();
+  const symbol = work.instruments.get(order.instrumentId)?.symbol ?? 'its instrument';
+  const amount =
+    order.quantity.type === 'notional'
+      ? `the $${new Decimal(order.quantity.value).toFixed(2)} ${order.side === 'buy' ? 'buy' : 'sell'}`
+      : 'the order';
+  const message = `No price for ${symbol} from its feed ${how} ${nyClock(since)} ET${after ? `, ${after}` : ''}, so ${amount} wasn't sent`;
+  const held = work.book.positions.get(order.instrumentId) ?? ZERO;
+  const direction = order.side === 'buy' || (order.side === 'close' && held.lt(0)) ? 'buy' : 'sell';
+  ctx.logger.info(
+    { runtimeId: work.id, leg: leg.key, symbol, since: new Date(since).toISOString() },
+    'leg refused: no price',
+  );
+  await recordOrderIntent(tx, work.userId, {
+    runtimeId: work.id,
+    strategyId: work.strategyId,
+    versionId: work.versionId,
+    cycleId: c.id,
+    phase: leg.phase,
+    plannedOrderId: order.id,
+    attempt: leg.attempt,
+    legLabel: order.legLabel,
+    triggerEventId: input.triggerEventId,
+    scheduledActionId: undefined,
+    eligibleAt: new Date(Math.max(leg.dueAt, 0) || t).toISOString(),
+    accountId: order.accountId,
+    instrumentId: order.instrumentId,
+    side: order.side,
+    direction,
+    // Nothing could be sized without a price: units as asked, else one, as the reason says.
+    quantity: order.quantity.type === 'units' ? order.quantity.value : '1',
+    orderType: order.orderType,
+    limitPrice: undefined,
+    stopPrice: undefined,
+    timeInForce: order.timeInForce,
+    extendedHours: false,
+    referencePrice: '0',
+    pricedByFeedId: undefined,
+    risk: {
+      ok: false,
+      code: 'no_price',
+      checks: [{ code: 'no_price', passed: false, value: message }],
+    },
+    idempotencyKey: idempotencyKey({
+      runtimeId: work.id,
+      cycleId: c.id,
+      phase: leg.phase,
+      legId: leg.legId,
+      attempt: leg.attempt,
+    }),
+    source: 'strategy',
+  });
+  const { [leg.key]: _done, ...rest } = plan.cycle.noPriceSince ?? {};
+  void _done;
+  plan.cycle.noPriceSince = Object.keys(rest).length > 0 ? rest : undefined;
 }
 
 function skip(plan: CyclePlan, leg: PlannedLeg): undefined {

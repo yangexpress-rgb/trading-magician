@@ -161,3 +161,17 @@ the end of the day had to be inferred.
   placement ends the day's entries, so there are no more tries today; the next decision is on the
   strategy's next scheduled day." Nothing is shown while an order works, once one fills, or when the
   decision placed nothing (refusals keep their own retry lines).
+
+## Amendment, 2026-12-04: the Sales line says how each order ended (N576)
+
+Fill-mechanics note Item 3 (O-035). The latest decision's sentence counted the orders it sent and
+called them "Sold", so S00102's Dec 4 set that never filled read "Sold 1 call and 1 put; bought 2
+contracts" beside $0.00 premium.
+
+- **N576.** The sentence is now worded from the decision's own orders as they stand when the page
+  loads: "Sent a set (sell 1 call and 1 put, buy 2 contracts) at a $2.36 credit; canceled unfilled
+  at 12:04 ET", "…; working", "…; partly filled", "Sent an order to sell 1 put at $1.10; canceled
+  unfilled at 10:36 ET". "Sold" appears only once every placed order filled, with what it got ("Sold 1
+  call and 1 put; bought 2 contracts, for a $2.24 credit"; "Sold 1 put at $1.12"). A decision that
+  placed nothing says "Nothing was placed"; its refusals and retries keep their own lines. A decision
+  stored before N512 (no decision time) says "Sent …" from its counts.

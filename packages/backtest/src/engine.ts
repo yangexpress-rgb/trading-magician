@@ -189,6 +189,7 @@ const RISK_MESSAGES: Record<RiskCheckCode, string> = {
   risk_collar: 'Limit orders were rejected by the price collar',
   stale_data: 'Orders were rejected because the price was stale',
   market_closed: 'Orders were canceled because the market was closed',
+  no_price: 'Orders were refused because their instrument had no price',
   // Options legs (ADR 0123).
   option_contract: 'Some options orders were skipped because no contract matched the rule',
   option_quote_missing: 'Some options orders were skipped because the contract had no price',

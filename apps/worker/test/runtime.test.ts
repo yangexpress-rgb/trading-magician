@@ -895,6 +895,107 @@ describe('paper runtime: orders decided while closed wait for a session price (Â
     }
   });
 
+  it('N577 (S00038, Dec 3): one throttled quote ask while waiting for the open never drops the Entry; it is sent at the open', async () => {
+    // Friday 16:05 New York: decided after the close; it waits for a session price.
+    clock = Date.parse('2026-10-16T20:05:00Z');
+    const { runtimeId } = await startPaper('Throttled while waiting', oneLeg('5'));
+    await pass();
+    expect(await orders(runtimeId)).toEqual([]);
+    // 19:32: a redeploy's burst throttles the key; the pass gets no price at all.
+    clock = Date.parse('2026-10-16T23:32:00Z');
+    quoteError = new AlpacaRateLimitError(undefined);
+    try {
+      await pass();
+    } finally {
+      quoteError = undefined;
+    }
+    // Not skipped, not aborted: nothing recorded, the cycle still waits.
+    expect(await orders(runtimeId)).toEqual([]);
+    expect((await cycles(runtimeId)).map((c) => c.status)).toEqual(['entry_working']);
+    // Monday's open: decided and sent, as if the miss never happened.
+    clock = Date.parse('2026-10-19T13:31:00Z');
+    await pass();
+    expect(await sent(runtimeId)).toBe(1);
+    await stopAll();
+  });
+
+  const noPriceReason = async (id: string) =>
+    (
+      (
+        await asUser((tx) =>
+          tx
+            .select({ risk: schema.orderIntents.risk })
+            .from(schema.orderIntents)
+            .where(eq(schema.orderIntents.id, id)),
+        )
+      )[0]!.risk as { checks: { passed: boolean; value?: string }[] }
+    ).checks.find((c) => !c.passed)?.value;
+
+  it('N577: no price for 10 minutes in the session is a recorded refusal, never a silent skip, and does not count toward the rejection pause', async () => {
+    const open = Date.parse('2026-10-19T13:31:00Z');
+    quoteHook = (q) => (q.instrumentId === demoA ? (undefined as unknown as Quote) : q);
+    // The feed-loss pause held off, standing in for misses the feed watch
+    // doesn't see (it would otherwise pause the run after a minute: next test).
+    const safety = SAFETY as { feedLossPauseMs: number };
+    const pauseMs = safety.feedLossPauseMs;
+    safety.feedLossPauseMs = 3_600_000;
+    try {
+      clock = open;
+      const { runtimeId } = await startPaper('No price', oneLeg('5'));
+      await pass();
+      // Waiting, not skipped.
+      expect(await orders(runtimeId)).toEqual([]);
+      clock = open + 9 * 60_000;
+      await pass();
+      expect(await orders(runtimeId)).toEqual([]);
+      clock = open + 10 * 60_000;
+      await pass();
+      const rows = await orders(runtimeId);
+      expect(rows.map((r) => [r.state, r.reason])).toEqual([
+        ['rejected', 'Risk check failed: no_price'],
+      ]);
+      expect(await noPriceReason(rows[0]!.id)).toBe(
+        "No price for DEMO-A from its feed for 10 minutes since 09:31 ET, so the order wasn't sent",
+      );
+      // Its cycle ends on that record, and the refusal doesn't pause the run.
+      clock += 5_000;
+      await pass();
+      expect((await cycles(runtimeId)).map((c) => c.status)).toEqual(['aborted']);
+      expect((await runtimeStatus(runtimeId))?.status).toBe('running');
+    } finally {
+      safety.feedLossPauseMs = pauseMs;
+      quoteHook = undefined;
+      await stopAll();
+    }
+  });
+
+  it('N577: a leg waiting for a price when the feed-loss pause stops the run ends on a recorded refusal', async () => {
+    const open = Date.parse('2026-10-19T13:31:00Z');
+    quoteHook = (q) => (q.instrumentId === demoA ? (undefined as unknown as Quote) : q);
+    try {
+      clock = open;
+      const { runtimeId } = await startPaper('No price, paused', oneLeg('5'));
+      await pass();
+      expect(await orders(runtimeId)).toEqual([]);
+      // Past the 60-second price-age limit: the feed watch pauses the run.
+      clock = open + 2 * 60_000;
+      await pass();
+      clock += 5_000;
+      await pass();
+      expect((await runtimeStatus(runtimeId))?.status).toBe('paused');
+      const rows = await orders(runtimeId);
+      expect(rows.map((r) => [r.state, r.reason])).toEqual([
+        ['rejected', 'Risk check failed: no_price'],
+      ]);
+      expect(await noPriceReason(rows[0]!.id)).toBe(
+        "No price for DEMO-A from its feed since 09:31 ET, and the run paused before one came, so the order wasn't sent",
+      );
+    } finally {
+      quoteHook = undefined;
+      await stopAll();
+    }
+  });
+
   it('N459: checks Maximum order size again at the open price, and refuses with the figures', async () => {
     const friday = Date.parse('2026-10-16T20:05:00Z');
     const monday = Date.parse('2026-10-19T13:30:01Z');
