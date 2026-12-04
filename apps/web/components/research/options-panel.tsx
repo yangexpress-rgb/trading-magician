@@ -1,28 +1,23 @@
 'use client';
 
-import {
-  ApiError,
-  type InstrumentOptionDto,
-  type OptionChainDto,
-  type OptionHistoryDto,
-} from '@tm/contracts';
+import { type InstrumentOptionDto, type OptionHistoryDto } from '@tm/contracts';
 import {
   ALPACA_OPTIONS_DISPLAY_TERMS,
   expectedMoveCone,
+  pricedAtText,
   type ConePoint,
   type LiveChainView,
 } from '@tm/domain';
-import { Alert, Badge, Table, Td, Th, cx } from '@tm/ui';
+import { Alert, Badge, cx } from '@tm/ui';
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import {
+  defaultChainExpiry,
   FIGURE_ROW,
   figureDetail,
   formatChainTime,
-  formatCount,
   formatExpiry,
-  formatGreek,
   formatOptionFigure,
   formatPct,
   optionFigureHelp,
@@ -30,9 +25,7 @@ import {
 } from '@/lib/options-text';
 import { MiniLine, StrikeBars } from './options-charts';
 import { ResearchSection } from './research-section';
-
-const POLL_MS = 1000;
-const GIVE_UP_MS = 90_000;
+import { useLiveChain } from './use-live-chain';
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const compactUsd = new Intl.NumberFormat('en-US', {
@@ -46,8 +39,8 @@ const compactUsd = new Intl.NumberFormat('en-US', {
  * Research › Options (options data brief v2 §7, §10 item 8; ADR 0048): how far
  * the market expects the stock to move and how options are positioned, from
  * the delayed chain priced by the app itself. Never a source quote or greek
- * (§8): the chain table shows the app's computed IV, delta and gamma, with
- * open interest and volume.
+ * (§8). The chain itself is the Option chain tool's (N563): this section
+ * links to it for the same expiry.
  */
 export function OptionsPanel({
   instrument,
@@ -60,63 +53,25 @@ export function OptionsPanel({
   /** Hands the expected-move cone to the price chart (null clears it). */
   onCone: (cone: ConePoint[] | null) => void;
 }) {
-  const [chain, setChain] = useState<OptionChainDto | null>(null);
-  const [history, setHistory] = useState<OptionHistoryDto | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [reload, setReload] = useState(0);
-  const request = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const demo = instrument.venue === 'DEMO';
   const applies = !demo && optionsFeed !== null;
-
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const { chain, view, error, loading, refresh } = useLiveChain(applies ? instrument.symbol : null);
+  const [history, setHistory] = useState<OptionHistoryDto | null>(null);
 
   useEffect(() => {
-    clearTimeout(timer.current);
-    setChain(null);
     setHistory(null);
-    setError(null);
     onCone(null);
     if (!applies) return;
-    const mine = ++request.current;
-    const stale = () => mine !== request.current;
-    const deadline = Date.now() + GIVE_UP_MS;
-    setLoading(true);
-    const settle = (c: OptionChainDto) => {
-      if (stale()) return;
-      if (c.view) setChain(c);
-      if (c.status === 'pending') {
-        if (Date.now() > deadline) {
-          setLoading(false);
-          setError('The option chain is taking longer than expected. Try again in a minute.');
-          return;
-        }
-        timer.current = setTimeout(() => {
-          apiClient.research.getOptionChain(c.symbol).then(settle, () => {
-            if (stale()) return;
-            setLoading(false);
-            setError('Could not check on the option chain. Try again.');
-          });
-        }, POLL_MS);
-        return;
-      }
-      setLoading(false);
-      setChain(c);
-      if (c.status === 'failed') setError(c.message ?? 'The option chain could not be loaded.');
-    };
-    apiClient.research.optionChain({ symbol: instrument.symbol }).then(settle, (err: unknown) => {
-      if (stale()) return;
-      setLoading(false);
-      setError(err instanceof ApiError ? err.message : 'Could not load the option chain.');
-    });
+    let stale = false;
     apiClient.research.optionHistory(instrument.symbol).then(
-      (h) => !stale() && setHistory(h),
+      (h) => !stale && setHistory(h),
       () => undefined,
     );
-  }, [applies, instrument.symbol, reload, onCone]);
+    return () => {
+      stale = true;
+    };
+  }, [applies, instrument.symbol, onCone]);
 
-  const view = chain?.view ?? null;
   useEffect(() => {
     onCone(view ? expectedMoveCone(view) : null);
   }, [view, onCone]);
@@ -132,7 +87,7 @@ export function OptionsPanel({
               type="button"
               className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-surface-2 disabled:opacity-50"
               disabled={loading || chain?.status === 'pending'}
-              onClick={() => setReload((n) => n + 1)}
+              onClick={refresh}
               title="A chain is kept for 15 minutes; after that this fetches a new one"
             >
               Refresh
@@ -165,7 +120,7 @@ export function OptionsPanel({
             {loading ? `Loading ${instrument.symbol} option chain…` : ''}
           </p>
           {error && <Alert>{error}</Alert>}
-          {view && <ChainView view={view} history={history} />}
+          {view && <ChainView view={view} history={history} instrumentId={instrument.id} />}
           {!view && !loading && history?.latest && (
             <p className="text-sm text-ink-muted">Latest recorded day: {history.latest.date}.</p>
           )}
@@ -173,11 +128,10 @@ export function OptionsPanel({
             <footer className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <Badge>{`Options from ${optionsFeed}`}</Badge>
               <span>
-                Chain at {formatChainTime(view.chainTime)} (about 15 minutes delayed), priced at $
-                {view.underlyingPrice.toFixed(2)}
-                {view.priceSource === 'close' ? ' (last close)' : ''}. IV, delta and gamma are the
-                app’s own (Black–Scholes–Merton, risk-free {formatPct(view.riskFreeRate, 2)},
-                dividend yield {formatPct(view.dividendYield, 2)}).
+                Chain at {formatChainTime(view.chainTime)} (about 15 minutes delayed), priced at{' '}
+                {pricedAtText(view)}. IV, delta and gamma are the app’s own (Black–Scholes–Merton,
+                risk-free {formatPct(view.riskFreeRate, 2)}, dividend yield{' '}
+                {formatPct(view.dividendYield, 2)}).
               </span>
               <span className="basis-full">{ALPACA_OPTIONS_DISPLAY_TERMS.attribution}.</span>
             </footer>
@@ -188,9 +142,17 @@ export function OptionsPanel({
   );
 }
 
-function ChainView({ view, history }: { view: LiveChainView; history: OptionHistoryDto | null }) {
-  const [expiry, setExpiry] = useState(() => defaultExpiry(view));
-  useEffect(() => setExpiry(defaultExpiry(view)), [view]);
+function ChainView({
+  view,
+  history,
+  instrumentId,
+}: {
+  view: LiveChainView;
+  history: OptionHistoryDto | null;
+  instrumentId: string;
+}) {
+  const [expiry, setExpiry] = useState(() => defaultChainExpiry(view));
+  useEffect(() => setExpiry(defaultChainExpiry(view)), [view]);
   const chosen = view.expiries.find((e) => e.expiry === expiry) ?? view.expiries[0];
   const [scope, setScope] = useState<'expiry' | 'all'>('expiry');
 
@@ -379,67 +341,16 @@ function ChainView({ view, history }: { view: LiveChainView; history: OptionHist
       )}
 
       {chosen && (
-        <details>
-          <summary className="cursor-pointer text-sm">
-            Chain for {chosen.expiry}: the app’s computed IV, delta and gamma
-          </summary>
-          <div className="mt-2 max-h-[28rem] overflow-auto">
-            <Table label={`${view.symbol} options expiring ${chosen.expiry}`}>
-              <thead>
-                <tr>
-                  <Th numeric>Call IV</Th>
-                  <Th numeric>Delta</Th>
-                  <Th numeric>Gamma</Th>
-                  <Th numeric>OI</Th>
-                  <Th numeric>Volume</Th>
-                  <Th numeric>Strike</Th>
-                  <Th numeric>Put IV</Th>
-                  <Th numeric>Delta</Th>
-                  <Th numeric>Gamma</Th>
-                  <Th numeric>OI</Th>
-                  <Th numeric>Volume</Th>
-                </tr>
-              </thead>
-              <tbody className="tabular-nums">
-                {chosen.strikes.map((s) => (
-                  <tr
-                    key={s.strike}
-                    className={
-                      s.strike === chosen.atmStrike ? 'bg-surface-2 font-medium' : undefined
-                    }
-                  >
-                    <Td numeric>{formatPct(s.call?.iv)}</Td>
-                    <Td numeric>{formatGreek(s.call?.delta, 2)}</Td>
-                    <Td numeric>{formatGreek(s.call?.gamma, 4)}</Td>
-                    <Td numeric>{formatCount(s.call?.openInterest)}</Td>
-                    <Td numeric>{formatCount(s.call?.volume)}</Td>
-                    <Td numeric className="font-semibold">
-                      ${s.strike}
-                      {s.strike === chosen.atmStrike && (
-                        <span className="sr-only"> (at the money)</span>
-                      )}
-                    </Td>
-                    <Td numeric>{formatPct(s.put?.iv)}</Td>
-                    <Td numeric>{formatGreek(s.put?.delta, 2)}</Td>
-                    <Td numeric>{formatGreek(s.put?.gamma, 4)}</Td>
-                    <Td numeric>{formatCount(s.put?.openInterest)}</Td>
-                    <Td numeric>{formatCount(s.put?.volume)}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
-          <p className="mt-1 text-xs text-ink-muted">
-            Strikes within 30% of the price. A dash means the contract had no usable quote (no bid,
-            or a spread wider than 40% of the mid). The shaded row is at the money.
-          </p>
-        </details>
+        // The chain table lives in the Option chain tool now (N563), opened on this expiry.
+        <p className="text-sm">
+          <Link
+            href={`/research/options?instrument=${encodeURIComponent(instrumentId)}&expiry=${chosen.expiry}`}
+            className="text-accent hover:underline"
+          >
+            Open the {view.symbol} option chain for {chosen.expiry} →
+          </Link>
+        </p>
       )}
     </div>
   );
-}
-
-/** The first expiry at least 7 days out, as a sensible opening view. */
-function defaultExpiry(view: LiveChainView): string {
-  return (view.expiries.find((e) => e.daysToExpiry >= 7) ?? view.expiries[0])?.expiry ?? '';
 }

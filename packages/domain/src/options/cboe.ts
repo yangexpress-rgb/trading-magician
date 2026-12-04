@@ -50,7 +50,9 @@ export const ALPACA_OPTIONS_DISPLAY_TERMS: IndexDataTerms = {
   note:
     "Alpaca's indicative options feed is free on the Basic plan. Its quotes are derived from OPRA " +
     'and modified, so IVs solved from them can differ from OPRA-based values. OPRA quotes need ' +
-    'the Algo Trader Plus plan.',
+    'the Algo Trader Plus plan. The Option chain tool shows its bid and ask (ADR 0155): allowed on ' +
+    'staging and for personal use; a blocking launch check requires its display terms read before ' +
+    'any member-facing display.',
 };
 
 /** One contract of the chain as the file gives it. */

@@ -48,6 +48,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     tabHome: [
       '/research',
       '/research/watch-list',
+      '/research/options',
       '/research/screener',
       '/research/deals',
       '/research/patterns',

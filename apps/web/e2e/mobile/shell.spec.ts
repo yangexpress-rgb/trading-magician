@@ -69,6 +69,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     // Each Quantitative Research tool on its own row (N553); Sentiment is on the bar.
     'Watch list',
     'Price charts',
+    'Option chain',
     'Stock screener',
     'Deals',
     'Patterns',

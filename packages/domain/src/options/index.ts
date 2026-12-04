@@ -4,6 +4,7 @@ export * from './signals';
 export * from './derive';
 export * from './cboe';
 export * from './live';
+export * from './chain-table';
 export * from './trading';
 export * from './resolver';
 export * from './quotes';

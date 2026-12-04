@@ -13,6 +13,7 @@ export const DEFAULT_RESEARCH_TAB = '/research/watch-list';
 export const RESEARCH_TABS = [
   '/research/watch-list',
   '/research',
+  '/research/options',
   '/research/screener',
   '/research/deals',
   '/research/patterns',

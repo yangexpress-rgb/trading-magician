@@ -1,4 +1,4 @@
-import { addDays } from '../market/calendar';
+import { addDays, NYSE_ZONE } from '../market/calendar';
 import { daysBetween } from './chain';
 import type { DeriveRow, ExpiryValues } from './derive';
 import { DAYS_PER_YEAR } from './pricing';
@@ -23,6 +23,29 @@ export const LIVE_CHAIN_STRIKE_RANGE = 0.3;
 export const LIVE_CHAIN_MAX_DAYS = 400;
 /** The expected-move cone runs this many calendar days ahead. */
 export const CONE_MAX_DAYS = 60;
+
+/** The stock feed a `quote` price came from: Alpaca's delayed consolidated feed, or IEX's own trades. */
+export type LiveChainPriceFeed = 'delayed_sip' | 'iex';
+
+/**
+ * What the chain was priced at, in words (N564): "$672.16 (delayed consolidated
+ * trade, 3:42 pm ET)", "$672.16 (IEX trade, 3:42 pm ET)" or "$672.16 (last close)",
+ * with the time written as the chain time is.
+ */
+export function pricedAtText(
+  view: Pick<LiveChainView, 'underlyingPrice' | 'priceSource' | 'priceTime' | 'priceFeed'>,
+): string {
+  const price = `$${view.underlyingPrice.toFixed(2)}`;
+  if (view.priceSource === 'close') return `${price} (last close)`;
+  if (view.priceSource === 'quote' && view.priceTime) {
+    const what = view.priceFeed === 'iex' ? 'IEX trade' : 'delayed consolidated trade';
+    const time = new Date(view.priceTime)
+      .toLocaleTimeString('en-US', { timeZone: NYSE_ZONE, hour: 'numeric', minute: '2-digit' })
+      .toLowerCase();
+    return `${price} (${what}, ${time} ET)`;
+  }
+  return `${price} (the chain's own price)`;
+}
 
 export interface LiveChainSide {
   /** The app's computed values; null when the contract had no usable quote. */
@@ -68,8 +91,15 @@ export interface LiveChainView {
   asOfDate: string;
   /** The price the chain was priced against. */
   underlyingPrice: number;
-  /** Where that price came from: the chain file, or the last daily close when the file has none. */
-  priceSource: 'chain' | 'close';
+  /**
+   * Where that price came from: a current delayed trade of the underlying
+   * (N564, brief v0.2 D4), the chain file's own price, or the last daily
+   * close when neither is had.
+   */
+  priceSource: 'quote' | 'chain' | 'close';
+  /** With `quote`: the trade's time (UTC ISO) and the stock feed it came from. */
+  priceTime?: string | undefined;
+  priceFeed?: LiveChainPriceFeed | undefined;
   riskFreeRate: number;
   dividendYield: number;
   /** The figures row: the daily signal fields worked out on this chain. */
@@ -123,7 +153,9 @@ export function buildLiveChainView(input: {
   chainTime: string;
   asOfDate: string;
   S: number;
-  priceSource: 'chain' | 'close';
+  priceSource: LiveChainView['priceSource'];
+  priceTime?: string | undefined;
+  priceFeed?: LiveChainPriceFeed | undefined;
   r: number;
   q: number;
   rows: readonly DeriveRow[];
@@ -177,6 +209,9 @@ export function buildLiveChainView(input: {
     asOfDate: input.asOfDate,
     underlyingPrice: S,
     priceSource: input.priceSource,
+    ...(input.priceSource === 'quote'
+      ? { priceTime: input.priceTime, priceFeed: input.priceFeed }
+      : {}),
     riskFreeRate: input.r,
     dividendYield: input.q,
     values: input.values,

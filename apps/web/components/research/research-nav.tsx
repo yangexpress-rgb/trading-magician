@@ -10,6 +10,8 @@ import { researchTabCookie, researchTabOf } from '@/lib/research-tab';
 export const RESEARCH_TOOLS = [
   { href: '/research/watch-list', label: 'Watch list' },
   { href: '/research', label: 'Price charts' },
+  // The two-sided option chain (N563, ADR 0155).
+  { href: '/research/options', label: 'Option chain' },
   { href: '/research/screener', label: 'Stock screener' },
   { href: '/research/deals', label: 'Deals' },
   { href: '/research/patterns', label: 'Patterns' },
