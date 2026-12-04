@@ -29,6 +29,13 @@
       "when": 1796183700000,
       "tag": "0003_event_paths_coverage_report",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0004_study_records",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,10 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { StudyRegisterUpload, StudyResultsUpload } from '@tm/domain';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
+import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
 import {
   agentConnections,
   companionPushes,
@@ -33,6 +35,9 @@ export const COMPANION_PUSH_KINDS = [
   'pattern_scan_result',
   'pattern_decay',
   'factor_coverage_report',
+  /** Study records (brief v0.2 §6.1, N568): before the run, and after it. */
+  'study_register',
+  'study_results',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -208,6 +213,8 @@ export const PUSH_SCHEMAS = {
   pattern_scan_result: PatternScanResultPush,
   pattern_decay: PatternDecayPush,
   factor_coverage_report: FactorCoverageReportPush,
+  study_register: StudyRegisterUpload,
+  study_results: StudyResultsUpload,
 } as const;
 
 export interface PushSummary {
@@ -705,6 +712,18 @@ export async function applyCompanionPushes(options: {
               source: await companionLabel(sp, push.connectionId),
             });
             applied = { coverage: payload.report.rows, madeAt: payload.madeAt };
+          } else if (push.kind === 'study_register') {
+            applied = await applyStudyRegister(
+              options.research,
+              StudyRegisterUpload.parse(push.payload),
+              await companionLabel(sp, push.connectionId),
+            );
+          } else if (push.kind === 'study_results') {
+            applied = await applyStudyResults(
+              options.research,
+              StudyResultsUpload.parse(push.payload),
+              await companionLabel(sp, push.connectionId),
+            );
           } else {
             throw new PushRefused(`Unknown push kind ${push.kind}`);
           }
@@ -718,7 +737,11 @@ export async function applyCompanionPushes(options: {
         return finish(result, null);
       } catch (error) {
         await tx.execute(sql`select set_config('app.user_id', '', true)`);
-        if (error instanceof PushRefused || error instanceof z.ZodError) {
+        if (
+          error instanceof PushRefused ||
+          error instanceof StudyRefused ||
+          error instanceof z.ZodError
+        ) {
           return finish(
             null,
             error instanceof z.ZodError ? 'The push is malformed' : error.message,

@@ -94,7 +94,9 @@ export type PushKind =
   | 'ml_report'
   | 'pattern_scan_result'
   | 'pattern_decay'
-  | 'factor_coverage_report';
+  | 'factor_coverage_report'
+  | 'study_register'
+  | 'study_results';
 
 export type FetchKind =
   | 'members'
