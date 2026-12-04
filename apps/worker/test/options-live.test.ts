@@ -14,8 +14,12 @@ import {
 } from '@tm/db';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import {
+  bsmPrice,
   CboeOptionsFormatError,
+  chainLiquidityWarning,
   expectedMoveCone,
+  OPTIONS_DEFAULTS,
+  type CboeOptionRow,
   OPTION_SIGNAL_FIELDS,
   screenOptionColumns,
   type Bar,
@@ -129,7 +133,7 @@ describe('the live chain', () => {
     );
   });
 
-  it('is computed by the worker and holds no source quote or greek', async () => {
+  it("is computed by the worker and keeps the feed's quote but no source greek", async () => {
     const asked = await asUser((tx) => requestLiveChain(tx, 'spy'));
     expect(asked).toMatchObject({ symbol: 'SPY', status: 'pending', view: null });
     expect(await answerLiveChains(options())).toBe(1);
@@ -146,7 +150,11 @@ describe('the live chain', () => {
     expect(view.values.expected_move_5d_pct).toBeCloseTo(view.values.iv30! * Math.sqrt(5 / 365), 9);
     const strike = view.expiries[0]!.strikes.find((s) => s.call?.iv != null)!;
     expect(strike.call!.delta).toBeGreaterThan(0);
-    expect(JSON.stringify(view)).not.toMatch(/"bid"|"ask"|"last"|"theo"|"vega"|"theta"/);
+    expect(JSON.stringify(view)).not.toMatch(/"last"|"theo"|"vega"|"theta"/);
+    // Brief v0.2 step 0: the bid and ask reach the saved view, so its spreads are known.
+    const quoted = view.expiries.flatMap((e) => e.strikes).find((s) => s.call?.bid != null)!;
+    expect(quoted.call!.ask).toBeGreaterThan(quoted.call!.bid!);
+    expect(quoted.call!.spreadPct).toBeGreaterThan(0);
     expect(expectedMoveCone(view).length).toBeGreaterThan(1);
   });
 
@@ -197,6 +205,71 @@ describe('the live chain', () => {
     await expect(asUser((tx) => requestLiveChain(tx, 'not a ticker!'))).rejects.toBeInstanceOf(
       IntegrationError,
     );
+  });
+});
+
+describe('the N511 wide-spread Start warning reads the saved chain (brief v0.2 step 0)', () => {
+  // One expiry 30 days out, strikes 570–630, priced at 20% IV around 600, quoted with a spread
+  // of `spread` × the mid: 35% (wide, still a usable quote) or 5% (tight).
+  const EXPIRY = '2026-12-06';
+  const quotedChain = (spread: number): ChainSource => ({
+    source: 'alpaca',
+    feed: 'alpaca_indicative',
+    async chain() {
+      const T = 30 / 365;
+      const rows: CboeOptionRow[] = [];
+      for (let K = 570; K <= 630; K += 5) {
+        for (const right of ['call', 'put'] as const) {
+          const mid = bsmPrice(right, { S: 600, K, T, r: 0.04, q: 0, sigma: 0.2 });
+          rows.push({
+            occSymbol: `SPY${right}${K}`,
+            expiry: EXPIRY,
+            strike: K,
+            right,
+            bid: Math.round(mid * (1 - spread / 2) * 100) / 100,
+            bidSize: 10,
+            ask: Math.round(mid * (1 + spread / 2) * 100) / 100,
+            askSize: 10,
+            last: null,
+            volume: 100,
+            openInterest: 1000,
+            iv: null,
+            delta: null,
+            gamma: null,
+            vega: null,
+            theta: null,
+            rho: null,
+            theo: null,
+          });
+        }
+      }
+      return {
+        chain: { fileTimestamp: NOW.toISOString(), rows, skipped: 0, underlyingPrice: 600 },
+        dataVersion: `fixture-${spread}`,
+      };
+    },
+  });
+  const warningFor = async (spread: number) => {
+    const view = await buildLiveChain({ ...options(), chains: quotedChain(spread) }, 'SPY');
+    if ('error' in view) throw new Error(view.error);
+    return chainLiquidityWarning({
+      view,
+      right: 'put',
+      targetDte: 30,
+      minDte: 7,
+      delta: 0.3,
+      maxSpreadPct: Number(OPTIONS_DEFAULTS.maxSpreadPct),
+    });
+  };
+
+  it('fires on a genuinely wide chain', async () => {
+    const warning = await warningFor(0.35);
+    expect(warning).toMatch(/wider than the spread limit/);
+    expect(warning).toMatch(/limit 30%/);
+  });
+
+  it('stays silent on a tight one', async () => {
+    expect(await warningFor(0.05)).toBeUndefined();
   });
 });
 

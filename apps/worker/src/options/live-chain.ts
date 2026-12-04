@@ -143,8 +143,9 @@ export async function buildLiveChain(
     priceSource,
     r,
     q,
-    // The source's quotes stop here: the view takes computed values, OI and volume only.
-    rows: rows.map((x) => ({ ...x, bid: null, ask: null })),
+    // The feed's bid and ask stay on the view (brief v0.2 step 0): the N511 spread check reads
+    // them. Blanking them here left every spread unknown, so the Start warning never fired.
+    rows,
     values: result.values,
     ivHistoryDays: result.ivHistoryDays,
     expiries: result.expiries,

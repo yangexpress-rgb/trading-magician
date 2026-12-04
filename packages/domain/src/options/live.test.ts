@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deriveSignals } from './derive';
-import { buildLiveChainView, expectedMoveCone } from './live';
+import { buildLiveChainView, expectedMoveCone, spreadPctOf } from './live';
 import { F2_AS_OF, F2_EXPIRY_1, F2_EXPIRY_2, F2_Q, F2_R, F2_ROWS, F2_S } from './test-fixtures';
 
 /** The Research live chain (brief §10 item 8): only computed values, per strike and per expiry. */
@@ -25,14 +25,20 @@ describe('the live chain view', () => {
     skipped: 0,
   });
 
-  it('keeps every expiry with its strikes in order and no source quote', () => {
+  it('keeps every expiry with its strikes in order, with the feed quote but no source greek', () => {
     expect(view.expiries.map((e) => e.expiry)).toEqual([F2_EXPIRY_1, F2_EXPIRY_2]);
     const first = view.expiries[0]!;
     expect(first.atmStrike).toBe(600);
     const strikes = first.strikes.map((s) => s.strike);
     expect(strikes).toEqual([...strikes].sort((a, b) => a - b));
     const json = JSON.stringify(view);
-    expect(json).not.toMatch(/"bid"|"ask"|"last"|"theo"/);
+    expect(json).not.toMatch(/"last"|"theo"|"vega"|"theta"/);
+    // Brief v0.2 step 0: the bid and ask stay, and the N511 spread is worked out from them.
+    const row = F2_ROWS.find((r) => r.bid != null && r.ask != null && r.ask > 0)!;
+    const side = first.strikes.find((s) => s.strike === row.strike)?.[row.right];
+    expect(side).toMatchObject({ bid: row.bid, ask: row.ask });
+    expect(side?.spreadPct).toBe(spreadPctOf(row.bid, row.ask));
+    expect(side?.spreadPct).not.toBeNull();
   });
 
   it('sums gamma exposure by strike to the figures row', () => {
