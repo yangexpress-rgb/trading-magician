@@ -18,6 +18,7 @@ import { jobStates } from './sync';
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
  *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
  *   tm-companion flow-status                             (read only: the fill's state and the store's rows by year)
+ *   tm-companion flow-eval                               (flow signals P2: the breakout evaluation; read only)
  *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
  *   tm-companion trackb-ingest --symbol SPY              (Track B S1: fetch, store and tie out every sample day)
  *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
@@ -262,6 +263,42 @@ async function flowStatus(home: string): Promise<number> {
   return 0;
 }
 
+/** Flow signals P2 (N562): the §7 evaluation. Reads the store and the cloud; writes only its report files. */
+async function flowEval(home: string): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const { CloudData } = await import('./cloud-data');
+  const run = await import('./flow-eval-run');
+  const { writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const cloud = new CloudData(client, { pollMs: 4_000 });
+    const result = await run.runFlowEvaluation({
+      sql: store.sql,
+      cloud,
+      cacheFile: join(home, 'flow-eval-bars.json'),
+      today: new Date().toISOString().slice(0, 10),
+      log: stamp,
+    });
+    const stampName = result.madeAt.replace(/[:.]/g, '-');
+    const full = join(home, `flow-eval-${stampName}.json`);
+    const short = join(home, `flow-eval-short-${stampName}.json`);
+    await writeFile(full, JSON.stringify(result, run.round6));
+    await writeFile(short, JSON.stringify(run.shortReport(result), run.round6));
+    out(`Full: ${full}`);
+    out(`Short: ${short}`);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 /** Track B (brief v0.2, N559): the S1 commands. They read and write only the companion's trackb folder. */
 async function trackb(command: string, args: string[], home: string): Promise<number> {
   const config = await readConfig(home);
@@ -345,13 +382,15 @@ async function main(argv: string[]): Promise<number> {
       return flowReport(home);
     case 'flow-status':
       return flowStatus(home);
+    case 'flow-eval':
+      return flowEval(home);
     case 'trackb-plan':
     case 'trackb-ingest':
     case 'trackb-report':
       return trackb(command, args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|trackb-plan|trackb-ingest|trackb-report>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report>',
       );
       return 2;
   }
