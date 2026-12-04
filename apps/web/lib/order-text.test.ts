@@ -32,6 +32,10 @@ describe('order timeline text', () => {
       'Cancel requested (Canceled by you)',
     );
     expect(describeEvent(event('something_new', {}, 'filled'))).toBe('Now filled');
+    // N574: a sold set's walk step names the set's net and the step.
+    expect(describeEvent(event('option_reprice', { netLimit: '-2.18', step: 2, steps: 4 }))).toBe(
+      'Set re-priced to a $2.18 credit (step 2 of 4)',
+    );
   });
 
   it('names holdings and prices without relying on colour or sign alone', () => {

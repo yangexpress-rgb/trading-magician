@@ -228,8 +228,13 @@ export async function recordReprice(
   intentId: string,
   change: {
     brokerOrderId: string;
-    limitPrice: string;
-    quote: { bid: string; ask: string; at: string };
+    /** The leg's own limit; a sold set's walk step has none, only the set's net (N574). */
+    limitPrice?: string | undefined;
+    quote?: { bid: string; ask: string; at: string } | undefined;
+    /** N574: a walk step: the set's new net limit, and which step of how many. */
+    netLimit?: string | undefined;
+    step?: number | undefined;
+    steps?: number | undefined;
   },
 ): Promise<void> {
   const [row] = await tx

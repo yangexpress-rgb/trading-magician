@@ -423,3 +423,25 @@ export function netFloorBasis(rule: NetFloorRule): string {
   const of = rule.spreads >= 2 ? 'its widest spread' : 'its';
   return `the larger of $0.10 and ${rule.pct}% of ${of} $${rule.width.toFixed(2)} width`;
 }
+
+/**
+ * N574: the net limit of a sold set's walk at step `step` of `steps`, per
+ * share (negative, a credit). Equal steps from the credit it was sent at,
+ * `from`, to its floor; the last step is the floor itself, and no step goes
+ * through it. A set sent at or under its floor stays at the floor.
+ */
+export function walkNet(input: {
+  from: Decimal.Value;
+  floor: Decimal.Value;
+  step: number;
+  steps: number;
+}): Decimal {
+  const start = new Decimal(input.from).negated();
+  const floor = new Decimal(input.floor);
+  const room = start.minus(floor);
+  if (room.lte(0) || input.step >= input.steps) return floor.negated();
+  const credit = start
+    .minus(room.times(input.step).div(input.steps))
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  return Decimal.max(credit, floor).negated();
+}

@@ -305,6 +305,13 @@ export interface BrokerAdapter {
 /** The client order id of a re-priced order (ADR 0123): the intent's own, marked. */
 export const repriceClientOrderId = (clientOrderId: string) => `${clientOrderId}_r`;
 
+/**
+ * N574: the client order id of a sold set's walk step: Alpaca wants a new one
+ * for every replace, and each still maps back to the same intent.
+ */
+export const walkClientOrderId = (clientOrderId: string, step: number) =>
+  `${clientOrderId}_r${step}`;
+
 /** The broker refused the request outright; retrying will not help. */
 export class BrokerRejectedError extends Error {
   constructor(

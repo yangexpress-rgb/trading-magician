@@ -348,6 +348,11 @@ export interface OptionComboRecord {
   refusedAt?: number | undefined;
   repricedAt?: number | undefined;
   /**
+   * N574: a sold set's walk to its floor: the net it was sent at and the steps
+   * taken so far. `repricedAt` is the last step's time.
+   */
+  walk?: { from: string; steps: number } | undefined;
+  /**
    * A process's sold set (SS2, O292): a close that fails falls back to the
    * process's own leg-by-leg close of that unit's set, never the whole
    * underlying's.

@@ -110,6 +110,15 @@ export function describeEvent(e: TimelineItem): string {
     case 'canceled_before_submit':
       return `Canceled before it was sent${reason ? ` (${reason})` : ''}`;
     case 'option_reprice':
+      // N574: a sold set's walk step names the set's net and the step.
+      if (typeof d.netLimit === 'string') {
+        const credit = -Number(d.netLimit);
+        const net =
+          credit >= 0 ? `a $${credit.toFixed(2)} credit` : `a $${(-credit).toFixed(2)} debit`;
+        return typeof d.step === 'number' && typeof d.steps === 'number'
+          ? `Set re-priced to ${net} (step ${d.step} of ${d.steps})`
+          : `Set re-priced to ${net}`;
+      }
       // Options orders are re-priced once, a third of the way to the touch (ADR 0123).
       return typeof d.limitPrice === 'string'
         ? `Re-priced to ${formatPrice(d.limitPrice)}`

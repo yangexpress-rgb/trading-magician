@@ -28,6 +28,13 @@ export const OPTIONS_DEFAULTS = {
   quoteEveryMs: 15_000,
   /** §7.4: options legs' own timeout (equity legs keep 60 s). */
   legTimeoutSec: 120,
+  /**
+   * N574 (fill-mechanics note, Dec 4): a sold set at entry walks from its net
+   * mid to its floor in `steps` equal steps, `stepSec` apart, and is canceled
+   * only after the floor itself has worked `floorSec` unfilled: 8 minutes in all.
+   * Everything else keeps the one re-price at `legTimeoutSec`, then a cancel.
+   */
+  setWalk: { steps: 4, stepSec: 90, floorSec: 120 },
   /** §8.3: expiry-day close-out starts (New York time), and moves to the touch after. */
   closeOutStart: '15:00',
   closeOutTouch: '15:20',

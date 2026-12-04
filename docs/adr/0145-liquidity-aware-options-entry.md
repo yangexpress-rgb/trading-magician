@@ -125,3 +125,25 @@ width, so under the 20% rule a correctly priced condor could never enter.
   passed, and a refused set showed "most it can lose $0.00 · buying power set aside $0.00". The
   order drawer reads them for a refused set as "most it could have lost" and "buying power it would
   have needed". A set with an unpriced leg still shows none of them (Q2).
+
+## Amendment, 2026-12-04: a sold set walks to its floor (N574)
+
+Fill-mechanics note (Dec 4) and its diagnosis: S00102-SD's condor was placed at 12:00 at a $2.36
+credit (floor $2.00), re-priced once to $2.25 and canceled at 12:04 with no fill. Alpaca paper fills a
+limit only once it reaches the market (sold legs at the bid, bought at the ask): $2.14 to $2.24 that
+day, so the single third-of-the-way re-price never reached it. Yong chose policy B.
+
+- **N574.** A credit set with a floor, at entry (a sold set: a credit spread, an iron condor), no
+  longer gets the one re-price. It walks from the net it was sent at to its floor in **4 equal steps,
+  90 seconds apart** (`OPTIONS_DEFAULTS.setWalk`), the last step being the floor itself; no step goes
+  through it. A fill at any step ends the walk. The set is canceled only after the floor has worked
+  **120 seconds** unfilled: 8 minutes in all, "Canceled: not filled at its floor, a $2.00 credit,
+  after 4 steps over 8 minutes". On Dec 4's prices: $2.36 → $2.27 → $2.18, marketable at $2.18.
+- **Request cost per placement:** each step is one Alpaca replace (`PATCH /v2/orders/:id`, a trading
+  request outside the options budget), and the cancel one more: at most 5 trading requests. Each
+  step's leg quotes are read in one request, and only when the pass's marks have not asked in the
+  last 15 seconds, so at most 4 options requests (the marks already ask every 15 s). Each step is a
+  new Alpaca order replacing the last (client order id `<key>_r<step>`, mapped back to the same
+  intents), recorded on every leg as `option_reprice` with the set's net and the step.
+- A placement that cancels unfilled still ends the entry day (no second try). Single-leg orders,
+  debit sets and closes keep the one re-price at 120 s and the cancel 120 s after it.

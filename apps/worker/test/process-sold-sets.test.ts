@@ -1588,4 +1588,178 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect(detailOf(one[0]!).combo?.maxLoss).toBe('410.00');
     await stopAndClose(s3.id, (await runOf(s3.id)).id);
   });
+
+  it('SF15 (fill-mechanics note, N574): S00102 Dec 4 12:00 condor walks to its $2.00 floor in 4 steps of 90 s, one quote request a step', async () => {
+    const ends = {
+      expired: { kind: 'end' as const },
+      assigned: { kind: 'end' as const },
+      closedEarly: { kind: 'end' as const },
+    };
+    type Leg = [string, number, number, number];
+    /** Every strike 30 either side listed and quoted tight, then each leg's own bid and ask. */
+    const quoteLegs = (expiry: string, atm: number, legs: Leg[]) => {
+      const symbols: string[] = [];
+      for (let k = -30; k <= 30; k++)
+        for (const r of ['C', 'P'] as const) symbols.push(occ(expiry, r, atm + k));
+      fake.addOptionContracts(symbols.map((symbol) => ({ symbol })));
+      for (let k = -30; k <= 30; k++)
+        for (const r of ['call', 'put'] as const) {
+          const v = fair(atm)(r, atm + k);
+          fake.setOptionQuote(occ(expiry, r === 'call' ? 'C' : 'P', atm + k), {
+            bid: (v - 0.02).toFixed(2),
+            ask: (v + 0.02).toFixed(2),
+          });
+        }
+      for (const [right, strike, bid, ask] of legs)
+        fake.setOptionQuote(occ(expiry, right as 'C' | 'P', strike), {
+          bid: bid.toFixed(2),
+          ask: ask.toFixed(2),
+        });
+    };
+    /** S00102's Dec 4 12:00 quotes: mids 4.21 / 2.63 / 2.05 / 1.27 ($2.36 credit), natural $2.24. */
+    const dec4 = (atm: number): Leg[] => [
+      ['P', atm - 5, 4.16, 4.26],
+      ['P', atm - 25, 2.59, 2.67],
+      ['C', atm + 5, 2.04, 2.06],
+      ['C', atm + 12, 1.25, 1.29],
+    ];
+    const condorOn = async (d: string, legs: (atm: number) => Leg[]) => {
+      clock = Date.parse(`${d}T14:31:00Z`);
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const p = price.toNumber();
+      const expiry = addDays(d, 9);
+      quoteLegs(expiry, atm, legs(atm));
+      const def = soldSet(price, {
+        shortPut: p - (atm - 5),
+        longPut: p - (atm - 25),
+        calls: { short: atm + 5 - p, long: atm + 12 - p },
+        dte: 9,
+        on: ends,
+      });
+      return { def, price, expiry, atm };
+    };
+    const quoteAsks = () =>
+      fake.requests.filter((r) => r.url.includes('/v1beta1/options/quotes/latest')).length;
+    const patches = () => fake.requests.filter((r) => r.method === 'PATCH').length;
+    const steps = async (strategyId: string) => {
+      const ids = (await entries(strategyId)).map((r) => r.id);
+      const events = await as((tx) =>
+        tx
+          .select({ intentId: schema.orderEvents.intentId, payload: schema.orderEvents.payload })
+          .from(schema.orderEvents),
+      );
+      return events
+        .filter(
+          (e) =>
+            ids[0] === e.intentId && (e.payload as { kind?: string }).kind === 'option_reprice',
+        )
+        .map((e) => e.payload as { netLimit?: string; step?: number; quote?: unknown });
+    };
+    /** Moves the clock in 5-second passes. */
+    const wait = async (ms: number) => {
+      for (let done = 0; done < ms; done += 5_000) {
+        clock += 5_000;
+        await fake.tick();
+        await pass();
+      }
+    };
+
+    fake.setComboFill('natural');
+    try {
+      // (a) Dec 4's quotes held: $2.27 (above the $2.24 natural) rests; $2.18 fills.
+      const a = await condorOn('2027-07-20', dec4);
+      const s1 = await start('S00102 Dec 4 walk', a.def, capitalFor(a.price, 10));
+      const patches0 = patches();
+      await pass();
+      let rows = await entries(s1.id);
+      expect(rows.map((r) => [r.state, comboPath(r)])).toEqual(
+        Array.from({ length: 4 }, () => ['submitted', 'combo']),
+      );
+      const g = (rows[0]!.optionDetail as { combo: { netLimit: string } }).combo;
+      expect(g.netLimit).toBe('-2.36');
+      // Nothing moves before 90 s.
+      await wait(85_000);
+      expect(patches() - patches0).toBe(0);
+      const asks0 = quoteAsks();
+      await wait(5_000);
+      expect(patches() - patches0).toBe(1);
+      // One options quote request in the step's pass, the four legs in one, shared with the marks.
+      expect(quoteAsks() - asks0).toBe(1);
+      expect((await steps(s1.id)).map((e) => [e.netLimit, e.step])).toEqual([['-2.27', 1]]);
+      rows = await entries(s1.id);
+      expect(rows.every((r) => r.state !== 'filled')).toBe(true);
+      // Step 2 at 180 s; the fill is heard on the next passes.
+      await wait(100_000);
+      rows = await entries(s1.id);
+      expect(
+        fake
+          .comboOrders()
+          .slice(-3)
+          .map((c) => [c.limitPrice, c.status]),
+      ).toEqual([
+        ['-2.36', 'replaced'],
+        ['-2.27', 'replaced'],
+        ['-2.18', 'filled'],
+      ]);
+      expect(rows.map((r) => r.state)).toEqual(['filled', 'filled', 'filled', 'filled']);
+      expect((await steps(s1.id)).map((e) => [e.netLimit, e.step])).toEqual([
+        ['-2.27', 1],
+        ['-2.18', 2],
+      ]);
+      // A fill stops the walk: no third step, ever.
+      await wait(200_000);
+      expect(patches() - patches0).toBe(2);
+      // Alpaca paper fills a marketable limit at the market: the sold legs at their bids
+      // (4.16, 2.04), the bought at their asks (2.67, 1.29): a $2.24 credit for a $2.18 limit.
+      expect(rows.map((r) => new Decimal(r.averagePrice!).toFixed(2)).sort()).toEqual([
+        '1.29',
+        '2.04',
+        '2.67',
+        '4.16',
+      ]);
+      await stopAndClose(s1.id, (await runOf(s1.id)).id);
+
+      // (b) The market never comes to it: four steps, the floor works 120 s, then a cancel at 8 minutes.
+      const thin = (atm: number): Leg[] => [
+        ['P', atm - 5, 4.0, 4.42],
+        ['P', atm - 25, 2.53, 2.73],
+        ['C', atm + 5, 1.95, 2.15],
+        ['C', atm + 12, 1.2, 1.34],
+      ];
+      const b = await condorOn('2027-07-21', thin);
+      const s2 = await start('Walk to the floor', b.def, capitalFor(b.price, 10));
+      const patchesB = patches();
+      await pass();
+      await wait(470_000);
+      expect((await steps(s2.id)).map((e) => [e.netLimit, e.step])).toEqual([
+        ['-2.27', 1],
+        ['-2.18', 2],
+        ['-2.09', 3],
+        ['-2', 4],
+      ]);
+      expect(patches() - patchesB).toBe(4);
+      rows = await entries(s2.id);
+      expect(rows.every((r) => r.state !== 'canceled')).toBe(true);
+      await wait(15_000);
+      rows = await entries(s2.id);
+      expect(rows.map((r) => r.state)).toEqual(['canceled', 'canceled', 'canceled', 'canceled']);
+      const reasons = await as((tx) =>
+        tx
+          .select({ payload: schema.orderEvents.payload })
+          .from(schema.orderEvents)
+          .where(eq(schema.orderEvents.intentId, rows[0]!.id)),
+      );
+      expect(
+        reasons.some(
+          (e) =>
+            (e.payload as { reason?: string }).reason ===
+            'Canceled: not filled at its floor, a $2.00 credit, after 4 steps over 8 minutes',
+        ),
+      ).toBe(true);
+      await stopAndClose(s2.id, (await runOf(s2.id)).id);
+    } finally {
+      fake.setComboFill('mid');
+    }
+  });
 });
