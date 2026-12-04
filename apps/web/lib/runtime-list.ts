@@ -119,6 +119,8 @@ export function matchesQuick(
 
 /** Share of completed cycles that closed with a gain, in percent; null before any. */
 export function winRate(r: RuntimeSummaryDto): number | null {
+  // A state machine is measured by its stays: no win rate (brief v0.2 §3.5).
+  if (r.machine) return null;
   return r.cycles.completed > 0 ? (r.wins / r.cycles.completed) * 100 : null;
 }
 

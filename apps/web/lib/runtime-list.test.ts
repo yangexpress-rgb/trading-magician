@@ -34,6 +34,7 @@ function run(over: Partial<RuntimeSummaryDto> = {}): RuntimeSummaryDto {
     startedAt: new Date(NOW - 2 * DAY).toISOString(),
     stoppedAt: null,
     workingOrders: 0,
+    machine: false,
     cycles: { completed: 4, active: 1, rejected: 2, entering: 0 },
     completedToday: 2,
     rejectedToday: 1,

@@ -449,6 +449,8 @@ export interface PerformanceSummary {
     accountMode: 'paper' | 'live';
     net: string;
     closedTrades: number;
+    /** A state machine's row: Closed trades reads "See States" (brief v0.2 §3.5). */
+    machine: boolean;
     peakCapital: string;
     returnOnPeakCapitalPct: string | null;
     /** P/L over today's session and its % (N296). */
@@ -652,7 +654,9 @@ export async function performanceSummary(
   const books = await loadBooks(tx, scope, f.to);
   const accounts = await loadAccounts(tx, scope, f.to);
   const trades = await tradesFor(tx, f, scope);
-  const closed = trades.filter((t) => t.closedAt !== null);
+  // State machines are measured by their stays, not by cycles (brief v0.2 §3.5).
+  const cycleTrades = trades.filter((t) => !t.machine);
+  const closed = cycleTrades.filter((t) => t.closedAt !== null);
   const totals = bookTotals(books, f);
   const capitalOf = (ts: readonly CycleTrade[]) =>
     ts.reduce((m, t) => Decimal.max(m, new Decimal(t.capital)), ZERO);
@@ -777,7 +781,7 @@ export async function performanceSummary(
   }
   const runMoney = await runBookEquities(tx, [...latestRun.values()]);
 
-  const stats = tradeStats(closed.map((t) => new Decimal(t.net)));
+  const stats = tradeStats(closed.map((t) => new Decimal(t.net ?? 0)));
   const byStrategy = [
     ...groupBy(books, (b) => strategyKey(b.strategyId, b.accountId)).entries(),
   ].map(([key, g]) => {
@@ -796,7 +800,8 @@ export async function performanceSummary(
       accountName: accountInfo.get(accountId)?.name ?? 'Removed account',
       accountMode: accountInfo.get(accountId)?.mode ?? 'paper',
       net: money(t.net),
-      closedTrades: own.filter((tr) => tr.closedAt !== null).length,
+      closedTrades: own.filter((tr) => tr.closedAt !== null && !tr.machine).length,
+      machine: own.length > 0 && own.every((tr) => tr.machine),
       peakCapital: money(peak),
       returnOnPeakCapitalPct: returnOn(t.net, peak),
       todayPnl: money(todayByStrategy.get(key)?.change ?? ZERO),
@@ -892,8 +897,8 @@ export async function performanceSummary(
       pctOfEquity: averageEquity?.gt(0) ? pct(traded.div(averageEquity)) : null,
     },
     trades: {
-      count: trades.length,
-      open: trades.length - closed.length,
+      count: cycleTrades.length,
+      open: cycleTrades.length - closed.length,
       closed: closed.length,
       wins: stats.wins,
       losses: stats.losses,
