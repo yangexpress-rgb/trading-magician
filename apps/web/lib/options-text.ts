@@ -1,6 +1,7 @@
 import {
   getMetric,
   optionMetricId,
+  type LiveChainView,
   type OptionSignalField,
   type OptionSignalValues,
 } from '@tm/domain';
@@ -164,4 +165,9 @@ export function formatGreek(v: number | null | undefined, digits = 3): string {
 
 export function formatCount(v: number | null | undefined): string {
   return v == null ? '—' : v.toLocaleString('en-US');
+}
+
+/** The first expiry at least 7 days out, as a sensible opening view (Research › Options, N563). */
+export function defaultChainExpiry(view: Pick<LiveChainView, 'expiries'>): string {
+  return (view.expiries.find((e) => e.daysToExpiry >= 7) ?? view.expiries[0])?.expiry ?? '';
 }

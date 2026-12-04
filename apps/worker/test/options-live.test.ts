@@ -19,6 +19,7 @@ import {
   chainLiquidityWarning,
   expectedMoveCone,
   OPTIONS_DEFAULTS,
+  pricedAtText,
   type CboeOptionRow,
   OPTION_SIGNAL_FIELDS,
   screenOptionColumns,
@@ -205,6 +206,51 @@ describe('the live chain', () => {
     await expect(asUser((tx) => requestLiveChain(tx, 'not a ticker!'))).rejects.toBeInstanceOf(
       IntegrationError,
     );
+  });
+});
+
+describe("the chain is priced at the underlying's current delayed trade (N564, brief v0.2 D4)", () => {
+  // NOW is 2026-11-06 16:30 New York; that Friday's regular session ran 14:30Z–21:00Z.
+  const priced = (spot: LiveChainOptions['spot']) => buildLiveChain({ ...options(), spot }, 'SPY');
+
+  it("uses a trade from the chain day's regular session, labelled with its feed and time", async () => {
+    const view = await priced(async () => ({
+      price: 612.34,
+      time: '2026-11-06T20:59:00.000Z',
+      feed: 'delayed_sip',
+    }));
+    if ('error' in view) throw new Error(view.error);
+    expect(view.underlyingPrice).toBe(612.34);
+    expect(view.priceSource).toBe('quote');
+    expect(view.priceTime).toBe('2026-11-06T20:59:00.000Z');
+    expect(view.priceFeed).toBe('delayed_sip');
+    expect(pricedAtText(view)).toBe('$612.34 (delayed consolidated trade, 3:59 pm ET)');
+  });
+
+  it('labels an IEX trade as IEX', async () => {
+    const view = await priced(async () => ({
+      price: 611,
+      time: '2026-11-06T18:00:00.000Z',
+      feed: 'iex',
+    }));
+    if ('error' in view) throw new Error(view.error);
+    expect(pricedAtText(view)).toBe('$611.00 (IEX trade, 1:00 pm ET)');
+  });
+
+  it('ignores an after-hours trade and a failed request, falling back to the chain price', async () => {
+    for (const spot of [
+      async () => ({ price: 640, time: '2026-11-06T21:20:00.000Z', feed: 'delayed_sip' as const }),
+      async () => {
+        throw new Error('Alpaca is down');
+      },
+      async () => undefined,
+    ]) {
+      const view = await priced(spot);
+      if ('error' in view) throw new Error(view.error);
+      expect(view.underlyingPrice).toBe(600);
+      expect(view.priceSource).toBe('chain');
+      expect(view.priceTime).toBeUndefined();
+    }
   });
 });
 

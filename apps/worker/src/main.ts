@@ -47,6 +47,7 @@ import {
 import { cboeOptionsSource } from './options/cboe-options';
 import { fakeCboeOptionsFetch } from './options/cboe-options-fake';
 import { alpacaChainSource } from './options/alpaca-chain';
+import { alpacaUnderlyingSpot } from './options/underlying-spot';
 import { optionsFeedProvider } from './options/feed';
 import { resolveOptionsAlpacaKey } from './options/app-key';
 import { startLiveChainLoop, type LiveChainLoop } from './options/live-chain';
@@ -482,7 +483,14 @@ if (databaseUrl) {
       },
     });
     // Research › Options asks for live chains whether or not the daily recording runs (ADR 0048).
-    liveChains = startLiveChainLoop({ db, chains, inputs, logger });
+    liveChains = startLiveChainLoop({
+      db,
+      chains,
+      inputs,
+      // N564 (brief v0.2 D4): Alpaca's chain has no underlying price, so ask for the stock's trade.
+      spot: useAlpaca ? alpacaUnderlyingSpot(client) : undefined,
+      logger,
+    });
     if (env.OPTIONS_RECORDING === 'on') {
       optionsLoop = startOptionsLoop({
         db,

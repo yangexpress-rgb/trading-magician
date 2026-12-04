@@ -115,3 +115,8 @@ Send no invite until every line is ticked.
       `CBOE_OPTIONS_DISPLAY_TERMS` (`packages/domain/src/options/cboe.ts`, ADR 0047)
 - [ ] Alpaca's terms checked for showing other users the options history rebuilt from the app's
       own key (ADR 0047, design v1.2 open point O36)
+- [ ] **Blocking:** Alpaca's display terms for options quotes read by a person before any paid or
+      member-facing display of the Option chain tool's Bid × Ask (option chain brief v0.2 D1, Yong
+      2026-12-03: staging and personal use only until then; the quotes arrive through the admin's
+      key, ADR 0050, ADR 0155); then set `reviewed: true` in `ALPACA_OPTIONS_DISPLAY_TERMS`
+      (`packages/domain/src/options/cboe.ts`). Nothing is ever labelled OPRA.

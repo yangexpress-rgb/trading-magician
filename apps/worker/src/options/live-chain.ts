@@ -20,6 +20,7 @@ import {
   IV_RANK_WINDOW,
   midQuote,
   nyDate,
+  regularSession,
   usableQuote,
   type Bar,
   type LiveChainView,
@@ -28,12 +29,14 @@ import type { Logger } from 'pino';
 import { permanentCboeError, type ChainSource } from './cboe-options';
 import { dividendYieldOn, type MarketInputs } from './market-inputs';
 import { realizedVol20 } from './recording';
+import type { UnderlyingSpot, UnderlyingSpotSource } from './underlying-spot';
 
 /**
  * The on-demand live chain behind Research › Options (options data brief v2
  * §10 item 8, ADR 0048). The app asks for a symbol; this loop fetches its
- * delayed chain, prices it with the app's own model against the chain's
- * underlying price, derives the figures and stores the view for 15 minutes.
+ * delayed chain, prices it with the app's own model against the underlying's
+ * current delayed trade (N564) or else the chain's own price or the last
+ * close, derives the figures and stores the view for 15 minutes.
  * Any US stock or ETF can be asked for, recorded or not.
  */
 
@@ -41,6 +44,12 @@ export interface LiveChainOptions {
   db: Database;
   chains: ChainSource;
   inputs: MarketInputs;
+  /**
+   * The underlying's current delayed trade (N564, brief v0.2 D4). Alpaca's
+   * chain has no underlying price; without this the chain is priced at the
+   * last close.
+   */
+  spot?: UnderlyingSpotSource | undefined;
   logger: Pick<Logger, 'info' | 'warn'>;
   now?: () => Date;
   pollMs?: number;
@@ -68,7 +77,14 @@ export async function buildLiveChain(
     : undefined;
 
   let S = chain.underlyingPrice;
-  let priceSource: 'chain' | 'close' = 'chain';
+  let priceSource: LiveChainView['priceSource'] = 'chain';
+  // N564 (brief v0.2 D4): price at the underlying's current delayed trade when it is from the
+  // chain's own regular session; an after-hours or older trade would not match the chain's quotes.
+  const spot = await spotFor(o, symbol, asOfDate);
+  if (spot) {
+    S = spot.price;
+    priceSource = 'quote';
+  }
   let closes: Bar[] = [];
   if (underlying) {
     closes = await o.inputs.dailyBars(
@@ -81,7 +97,9 @@ export async function buildLiveChain(
   if (!(S && S > 0)) {
     const last = closes.at(-1)?.close.toNumber();
     if (!(last && last > 0))
-      return { error: `CBOE's ${symbol} file has no underlying price and no close is stored` };
+      return {
+        error: `No price for ${symbol}: no current trade, none in the chain and no close stored`,
+      };
     S = last;
     priceSource = 'close';
   }
@@ -141,6 +159,8 @@ export async function buildLiveChain(
     asOfDate,
     S,
     priceSource,
+    priceTime: spot?.time,
+    priceFeed: spot?.feed,
     r,
     q,
     // The feed's bid and ask stay on the view (brief v0.2 step 0): the N511 spread check reads
@@ -152,6 +172,30 @@ export async function buildLiveChain(
     atmStrikes,
     skipped: chain.skipped,
   });
+}
+
+/**
+ * The underlying's delayed trade, kept only when it falls inside the regular
+ * session of the chain's own day. A failed or empty answer falls back to the
+ * chain's price or the close, logged; it never fails the chain.
+ */
+async function spotFor(
+  o: LiveChainOptions,
+  symbol: string,
+  asOfDate: string,
+): Promise<UnderlyingSpot | undefined> {
+  if (!o.spot) return undefined;
+  let spot: UnderlyingSpot | undefined;
+  try {
+    spot = await o.spot(symbol);
+  } catch (e) {
+    o.logger.warn({ symbol, err: { message: shortError(e) } }, 'live chain: no underlying quote');
+    return undefined;
+  }
+  const session = regularSession(asOfDate);
+  if (!spot || !session) return undefined;
+  const t = Date.parse(spot.time);
+  return t >= Date.parse(session.open) && t <= Date.parse(session.close) ? spot : undefined;
 }
 
 async function assetClassOf(o: LiveChainOptions, id: string) {

@@ -56,23 +56,12 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   await expect(options.getByRole('figure', { name: /IV smile/ })).toBeVisible();
   await expect(options.getByRole('figure', { name: 'Open interest by strike' })).toBeVisible();
 
-  // The chain table: computed IV, delta and gamma, never a bid or an ask.
-  await options.getByText(/^Chain for .*computed IV/).click();
-  const chain = options.getByRole('table', { name: /options expiring/ });
-  await expect(chain.getByRole('columnheader')).toHaveText([
-    'Call IV',
-    'Delta',
-    'Gamma',
-    'OI',
-    'Volume',
-    'Strike',
-    'Put IV',
-    'Delta',
-    'Gamma',
-    'OI',
-    'Volume',
-  ]);
+  // The chain table moved to the Option chain tool (N563): the section links to it.
   await expect(options).not.toContainText(/\bBid\b|\bAsk\b/);
+  const toChain = options.getByRole('link', { name: /^Open the ZTSTA option chain for / });
+  await expect(toChain).toBeVisible();
+  const chainHref = await toChain.getAttribute('href');
+  expect(chainHref).toMatch(/^\/research\/options\?instrument=.+&expiry=\d{4}-\d{2}-\d{2}$/);
 
   // The expected-move cone on daily bars.
   await page.getByRole('button', { name: 'Show it on 3 months of daily bars' }).click();
@@ -80,4 +69,59 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
 
   const scan = await new AxeBuilder({ page }).analyze();
   expect(scan.violations).toEqual([]);
+
+  // Research › Option chain (option chain brief v0.2 §2–§4, N563): the two-sided format.
+  await page.goto(chainHref!);
+  await expect(page.getByRole('heading', { name: /option chain$/, level: 2 })).toBeVisible();
+  const expiry = new URL(chainHref!, 'http://x').searchParams.get('expiry')!;
+  const table = page.getByRole('region', { name: `ZTSTA options expiring ${expiry}` });
+  await expect(table).toBeVisible({ timeout: 30_000 });
+  await expect(table.getByText(/^\d+ DTE$/)).toBeVisible();
+  const side = [
+    'Open int',
+    'Volume',
+    'Distance',
+    'Bid × Ask',
+    'Theo price',
+    'IV',
+    'Breakeven',
+    'Gamma',
+    'Delta',
+  ];
+  await expect(table.getByRole('row').nth(1).getByRole('columnheader')).toHaveText([
+    ...[...side].reverse(),
+    'Strike',
+    ...side,
+  ]);
+  // The feed's quotes appear where usable, as "bid × ask" to the cent.
+  await expect(table.getByRole('cell', { name: /^\d+\.\d\d × \d+\.\d\d$/ }).first()).toBeVisible();
+  // The spot divider names the priced-at price; in-the-money cells are marked on both sides.
+  await expect(page.getByTestId('spot-divider')).toHaveText(/^ZTSTA \d+\.\d\d USD$/);
+  await expect(table.locator('td[data-itm]').first()).toBeVisible();
+  await expect(page.getByText(/Chain at .* ET, .*priced at \$\d+\.\d\d/)).toBeVisible();
+  await expect(page.getByText('Options from Alpaca indicative options (daily)')).toBeVisible();
+
+  if (process.env.TM_PRINT_SCREENSHOTS)
+    await page.screenshot({ path: 'test-results/option-chain-desktop.png', fullPage: true });
+
+  // ±6 strikes each side of the divider by default; All shows every strike.
+  const strikeRows = table.locator('tbody th[scope="row"]');
+  expect(await strikeRows.count()).toBeLessThanOrEqual(12);
+  await page.getByRole('group', { name: 'Strikes' }).getByRole('button', { name: 'All' }).click();
+  await expect.poll(() => strikeRows.count()).toBeGreaterThan(12);
+  await expect(page).toHaveURL(/strikes=all/);
+
+  // Calls only: one side plus the strike.
+  await page
+    .getByRole('group', { name: 'Show' })
+    .getByRole('button', { name: 'Calls', exact: true })
+    .click();
+  await expect(table.getByRole('row').nth(1).getByRole('columnheader')).toHaveText([
+    ...[...side].reverse(),
+    'Strike',
+  ]);
+  await expect(page).toHaveURL(/side=calls/);
+
+  const chainScan = await new AxeBuilder({ page }).analyze();
+  expect(chainScan.violations).toEqual([]);
 });
