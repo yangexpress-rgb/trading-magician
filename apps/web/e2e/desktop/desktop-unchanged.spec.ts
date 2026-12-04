@@ -236,9 +236,7 @@ test('main pages look as they did before the phone work, at 1280 px', async ({ p
       ],
     };
     await expect.soft(page, `${p.name} at 1280 px`).toHaveScreenshot(`${p.name}.png`, shot);
-    // Temporary (N567 baselines): print every run.
-    // eslint-disable-next-line no-constant-condition
-    if (process.env.TM_PRINT_SCREENSHOTS === '1' || true)
+    if (process.env.TM_PRINT_SCREENSHOTS === '1')
       printScreenshot(p.name, await page.screenshot(shot));
     expect.soft(await roleTree(page), `${p.name} role tree`).toMatchSnapshot(`${p.name}.roles.txt`);
   }
