@@ -18,7 +18,7 @@ import type {
   HistoricalDataProvider,
   OptionSignal,
 } from '@tm/domain';
-import type { CompanionClient, FetchKind } from './api';
+import { CompanionApiError, type CompanionClient, type FetchKind } from './api';
 
 /**
  * The data the feature writer reads, asked of the cloud (ADR 0118): the
@@ -57,17 +57,30 @@ export class CloudData {
 
   /** Asks once and waits for the answer. */
   async ask<T>(kind: FetchKind, request: unknown): Promise<T> {
-    const id = await this.client.fetch(kind, request);
+    const id = await this.patient(() => this.client.fetch(kind, request));
     const deadline = Date.now() + this.timeoutMs;
     for (;;) {
       if (this.options.signal?.aborted) throw new CloudDataError('Stopped');
-      const state = await this.client.fetchState(id);
+      const state = await this.patient(() => this.client.fetchState(id));
       if (state.status === 'done') return state.answer as T;
       if (state.status === 'failed') throw new CloudDataError(state.error);
       if (Date.now() > deadline) {
         throw new CloudDataError(`Trading Magician did not answer the ${kind} request in time`);
       }
       await this.sleep(this.pollMs);
+    }
+  }
+
+  /** A call that waits out the cloud's per-minute call limit instead of failing on it (a few times at most). */
+  private async patient<T>(call: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await call();
+      } catch (error) {
+        if (!(error instanceof CompanionApiError) || error.code !== 'rate_limited' || attempt >= 5)
+          throw error;
+        await this.sleep(Math.max(error.retryAfterSeconds ?? 0, 15) * 1000);
+      }
     }
   }
 
