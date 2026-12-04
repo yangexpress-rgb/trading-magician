@@ -584,6 +584,26 @@ describe('listing orders (§8.3, §14.3)', () => {
     });
   });
 
+  it("counts a stopped run's no-fill cycle as neither Active nor Completed (Yong, 2026-12-04)", async () => {
+    // The second S00075-ED row: a Wheel run stopped before anything filled; its one cycle stays open.
+    const c = await startCycle('Stopped, nothing filled');
+    await asA((tx) =>
+      tx.update(strategyCycles).set({ status: 'open' }).where(eq(strategyCycles.id, c.cycleId)),
+    );
+    const before = (await asA((tx) => getExecutionStatus(tx))).runtimes.find(
+      (r) => r.id === c.runtimeId,
+    );
+    expect(before?.cycles).toEqual({ completed: 0, active: 1, rejected: 0, entering: 0 });
+    await asA((tx) => stopRuntime(tx, userA, c.strategyId));
+    const [run] = (
+      await asA((tx) =>
+        listStoppedRuns(tx, { runtimeId: c.runtimeId, limit: 50, offset: 0 }, '2026-12-04'),
+      )
+    ).runtimes;
+    expect(run?.cycles).toEqual({ completed: 0, active: 0, rejected: 0, entering: 0 });
+    expect(run?.realizedPnl).toBe('0.00');
+  });
+
   it('gives an open trade no realised figures and flags state-machine trades (brief v0.2 §3.5, F4)', async () => {
     const c = await startCycle('Open trade figures');
     await roundTrip(c, c.cycleId, { buy: '50', sell: null });

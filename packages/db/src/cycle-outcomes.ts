@@ -1,9 +1,9 @@
 import { cycleResults, nyDate, type CycleResult } from '@tm/domain';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type Decimal from 'decimal.js';
 import type { Transaction } from './client';
 import { loadLedger } from './performance';
-import { strategyCycles } from './schema';
+import { strategyCycles, strategyRuntimes } from './schema';
 
 /**
  * What a cycle came to, read from the ledger (cycle-records brief v0.2 §3.4,
@@ -13,7 +13,7 @@ import { strategyCycles } from './schema';
  * lots are still held). `active` while it holds something or its Entry filled
  * and the position is open or exiting; `entering` while its Entry orders still
  * work; `rejected` when it ended with nothing filled. A cycle the worker closed
- * that never filled anything has no outcome.
+ * that never filled anything, or a stopped run's cycle that filled nothing, has no outcome.
  */
 export type CycleOutcome = 'completed' | 'active' | 'rejected' | 'entering';
 
@@ -33,9 +33,14 @@ export interface CycleOutcomeRow {
 export function outcomeOf(
   status: string,
   result: Pick<CycleResult, 'closedAt'> | undefined,
+  runStopped = false,
 ): CycleOutcome | null {
   if (result?.closedAt) return 'completed';
   if (status === 'aborted') return 'rejected';
+  // A stopped run's cycle that filled nothing holds nothing and will never
+  // enter: neither Active nor Completed (Yong, 2026-12-04; a Wheel's one
+  // cycle stays open after a stop).
+  if (runStopped && !result) return null;
   if (status === 'entry_working') return 'entering';
   if (status === 'open' || status === 'exit_working' || result) return 'active';
   return null;
@@ -56,15 +61,17 @@ export async function cycleOutcomes(
         status: strategyCycles.status,
         entryTriggeredAt: strategyCycles.entryTriggeredAt,
         closedAt: strategyCycles.closedAt,
+        runStatus: strategyRuntimes.status,
       })
       .from(strategyCycles)
+      .innerJoin(strategyRuntimes, eq(strategyRuntimes.id, strategyCycles.runtimeId))
       .where(inArray(strategyCycles.runtimeId, [...runtimeIds])),
     loadLedger(tx, { runtimeIds }),
   ]);
   const results = new Map(cycleResults(ledger).map((r) => [r.cycleId, r]));
-  return rows.map((c) => {
+  return rows.map(({ runStatus, ...c }) => {
     const result = results.get(c.id);
-    const outcome = outcomeOf(c.status, result);
+    const outcome = outcomeOf(c.status, result, runStatus === 'stopped');
     return {
       ...c,
       outcome,
