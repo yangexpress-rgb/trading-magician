@@ -53,6 +53,7 @@ import {
   type RuntimeView,
 } from '@/lib/runtime-list';
 import { OrderDrawer } from './order-drawer';
+import { CyclesTab } from './cycles-tab';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { RuntimeList } from './runtime-list';
@@ -1183,11 +1184,13 @@ export function ExecutionView({
         ? data.status.runtimes.reduce((n, r) => n + r.workingOrders, 0)
         : undefined,
     positions: positions?.length,
+    cycles: undefined,
   };
   const tabHints: Record<ExecutionTab, string> = {
     strategies: 'running',
     orders: 'working',
     positions: 'open',
+    cycles: 'cycles',
   };
 
   // Every bar filter that applies to this tab, as a removable chip (brief §3.2).
@@ -1266,6 +1269,13 @@ export function ExecutionView({
         clear: { filters: { instrumentId: undefined } },
       });
   }
+
+  if (tab === 'cycles' && (filters.from || filters.to))
+    chips.push({
+      key: 'date',
+      label: `${filters.from ?? '…'} to ${filters.to ?? 'now'}`,
+      clear: { filters: { from: undefined, to: undefined } },
+    });
 
   const when = (iso: string | null) =>
     iso
@@ -1459,6 +1469,23 @@ export function ExecutionView({
       )}
       {tab === 'positions' && positions && (
         <Positions phone={phone} positions={positions} when={when} onChanged={data.refresh} />
+      )}
+      {tab === 'cycles' && (
+        <CyclesTab
+          ask={{
+            strategyId: filters.runtimeId ? undefined : filters.strategyId,
+            runtimeId: filters.runtimeId,
+            accountId: filters.accountId,
+            type: filters.type,
+            from: filters.from,
+            to: filters.to,
+            mode: account?.mode ?? 'paper',
+          }}
+          version={data.version}
+          page={pageFrom(filters.page)}
+          onPage={(p) => set({ page: p > 1 ? String(p) : undefined })}
+          when={when}
+        />
       )}
       <RunDetailDialog
         request={runDetail}

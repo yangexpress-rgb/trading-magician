@@ -149,7 +149,11 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await expect(tiles.getByText("From the app's ledger")).toBeVisible();
   const table = page.getByRole('table', { name: 'Trades' });
   await expect(table.getByRole('row')).toHaveCount(final.length + 1);
-  await expect(table.getByText(/^Buy A: long 20 DEMO-A at/).first()).toBeVisible();
+  // One cycle record per row (cycle-records brief v0.2 §3.1): entry, exit and how it ended.
+  await expect(table.getByText(/^Buy 20 DEMO-A at /).first()).toBeVisible();
+  await expect(table.getByText(/^Sell 20 at /).first()).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Reason' })).toBeVisible();
+  await expect(table.getByRole('button', { name: /^Details of / }).first()).toBeVisible();
   await expect(
     page
       .getByRole('table', { name: 'Contribution by strategy' })

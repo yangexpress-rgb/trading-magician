@@ -8,6 +8,8 @@ export const EXECUTION_TABS = [
   { id: 'strategies', label: 'Strategies' },
   { id: 'orders', label: 'Orders' },
   { id: 'positions', label: 'Positions' },
+  // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3).
+  { id: 'cycles', label: 'Cycles' },
 ] as const;
 export type ExecutionTab = (typeof EXECUTION_TABS)[number]['id'];
 

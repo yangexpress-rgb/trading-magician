@@ -90,6 +90,9 @@
             - cell
             - cell
     - paragraph:
+  - region:
+    - heading [level=2]:
+      - button
   - status:
   - navigation:
     - link:

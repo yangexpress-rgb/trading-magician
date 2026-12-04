@@ -417,6 +417,23 @@ export function ExecutionFilterBar({
             </div>
           </>
         )}
+        {/* Cycles: closed (or, while open, opened) between these dates (brief v0.2 §3.3). */}
+        {tab === 'cycles' && (
+          <>
+            <DateBox
+              label="From"
+              name="from"
+              value={f.from}
+              onCommit={(from) => onChange({ filters: { from } })}
+            />
+            <DateBox
+              label="To"
+              name="to"
+              value={f.to}
+              onCommit={(to) => onChange({ filters: { to } })}
+            />
+          </>
+        )}
       </div>
 
       {/* Orders shows its filters in the controls themselves; no chips or Clear all (N494). */}
