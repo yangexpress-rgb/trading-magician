@@ -1722,8 +1722,12 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
         '2.67',
         '4.16',
       ]);
-      // A filled placement is no day-over line (N575).
-      expect((await salesOf((await runOf(s1.id)).id)).last?.dayOver).toBeUndefined();
+      // A filled placement is no day-over line (N575), and is sold for what it got (N576).
+      const filledLast = (await salesOf((await runOf(s1.id)).id)).last;
+      expect(filledLast?.dayOver).toBeUndefined();
+      expect(filledLast?.line).toBe(
+        'Sold 1 call and 1 put; bought 2 contracts, for a $2.24 credit',
+      );
       await stopAndClose(s1.id, (await runOf(s1.id)).id);
 
       // (b) The market never comes to it: four steps, the floor works 120 s, then a cancel at 8 minutes.
@@ -1751,7 +1755,12 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
       rows = await entries(s2.id);
       expect(rows.map((r) => r.state)).toEqual(['canceled', 'canceled', 'canceled', 'canceled']);
       // N575 (Item 2): the page says the day's entries are over, at the cancel's New York time.
-      const over = (await salesOf((await runOf(s2.id)).id)).last?.dayOver;
+      const canceledLast = (await salesOf((await runOf(s2.id)).id)).last;
+      // N576 (Item 3): sent, never sold.
+      expect(canceledLast?.line).toBe(
+        'Sent a set (sell 1 call and 1 put, buy 2 contracts) at a $2.36 credit; canceled unfilled at 10:39 ET',
+      );
+      const over = canceledLast?.dayOver;
       expect(over?.text).toMatch(
         /^The set ended unfilled at 10:39 ET\. A placement ends the day's entries, so there are no more tries today; the next decision is on the strategy's next scheduled day\.$/,
       );
