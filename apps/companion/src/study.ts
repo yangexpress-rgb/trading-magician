@@ -155,7 +155,9 @@ export function studyOneFromFlowEval(file: FlowEvalFile): StudyResultsUpload {
   };
   const primary = byId('primary');
   const flags = (k: string) => {
-    const p = primary.byHorizon[k]!.pass;
+    const h = primary.byHorizon[k];
+    if (!h) throw new Error(`The result file has no ${k}-day horizon`);
+    const p = h.pass;
     return {
       materiality: p.materiality,
       direction: p.direction,
