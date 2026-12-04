@@ -10,6 +10,7 @@ import {
   processBlocks,
   stockGroup,
   UNDEFINED_RISK_START_REFUSAL,
+  ivGateWords,
   type StrategyDefinition,
 } from '@tm/domain';
 
@@ -93,5 +94,8 @@ export function strategySummary(
       lines.push(
         `Block ${b.index + 1} allows undefined risk: its loss is not capped; it counts at its stress loss, the worse of a 15% move either way, credit not counted. ${UNDEFINED_RISK_START_REFUSAL}`,
       );
+  // N566: a block's IV percentile gate.
+  for (const b of processBlocks(def))
+    if (b.block.ivGate) lines.push(`Block ${b.index + 1}: ${ivGateWords(b.block.ivGate)}.`);
   return lines;
 }

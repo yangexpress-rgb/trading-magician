@@ -56,6 +56,26 @@ covered; the built-in paper broker trades no options.
    - Fixture (brief section 4): credit $6.20, M = 2.0 fires at $12.40 and not at $12.39; the net loss
      there is $6.20.
 
+4. **P2, the IV-percentile entry gate (N566).**
+   - A block setting `ivGate.minPercentile` P (0 to 100) on any options block (an error on an
+     Asset block). The block opens only when the underlying's stored `iv_percentile_252d` is at
+     or above P. No new table or series: it is the signal stock strategies read as the metric
+     `options.iv_percentile_252d`.
+   - The reading is `signalAt`, the stock-strategy rule unchanged: the latest stored day whose
+     close has passed, at most 5 trading days old. A back test decides at the day's close and so
+     reads that day's row; paper decides during the session and reads the previous close.
+     Unknown (no row in 5 trading days, or a row still under 120 days of IV history) sits the
+     day out.
+   - A sit-out is recorded: in a back test as the decision's Why line and in the report's
+     `ivGate` (unknown and below days, the first day a percentile was read, months unknown at the
+     start); on paper as an `option_sit_out` row with the reading's words (uncounted for the
+     reject pause), tallied in `ivSitOuts`, with a notification from the third day.
+   - The strategy page shows the gate and the latest stored reading with its history depth.
+   - Differences from section 5's wording, kept on purpose: (a) a missing day reads the last stored
+     day for up to 5 trading days, not unknown, so SPY's 2026-11-20 to 27 gap (5 trading days)
+     carries 11-19's reading; (b) the percentile is the share of the prior 252 days at or below
+     today's (today not in the window), x100.
+
 ## Consequences
 
 - Process back tests apply no strategy-exposure limit to any process (they never did); the

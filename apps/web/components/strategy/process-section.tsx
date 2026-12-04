@@ -6,6 +6,7 @@ import {
   formatDateTime,
   isAssetBlock,
   isLegSet,
+  ivGateWords,
   nowOnWords,
   outcomesOf,
   outcomeWordsOf,
@@ -109,6 +110,7 @@ function ProcessRunCard({
                 {(set ||
                   isAssetBlock(b) ||
                   b.block.costFloor ||
+                  b.block.ivGate ||
                   (b.block.exits ?? []).length > 0) && (
                   <ul className="mt-1 list-disc pl-5 text-ink-muted">
                     {set && <li>{b.legs.length} legs, opened and closed together on one expiry</li>}
@@ -119,6 +121,7 @@ function ProcessRunCard({
                           : 'Buys one 100-share lot for the unit, at market'}
                       </li>
                     )}
+                    {b.block.ivGate && <li>{ivGateWords(b.block.ivGate)}</li>}
                     {b.block.costFloor && (
                       <li>Never sells a call below the shares&rsquo; average cost</li>
                     )}

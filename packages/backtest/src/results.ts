@@ -674,6 +674,18 @@ export interface ProcessRunReport {
   notApplicable: string[];
   /** The book after each transaction (N451). Absent on older runs. */
   timeline?: ProcessTimelineRow[];
+  /**
+   * P2 (N566): what the blocks' IV percentile gate sat out, when any block has
+   * one: decision days sat out unknown or below, the first day a percentile was
+   * read, and the months from the run's start until then.
+   */
+  ivGate?: {
+    unknownDays: number;
+    belowDays: number;
+    firstKnown: string | null;
+    monthsUnknownAtStart: number;
+    sitOuts: { on: string; blockId: string; unknown: boolean; percentile: number | null }[];
+  };
 }
 
 /**

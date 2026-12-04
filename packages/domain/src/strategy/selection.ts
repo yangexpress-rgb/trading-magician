@@ -615,6 +615,12 @@ export function optionInstruments(
   // Ranking a Selection group, or picking the best leg, reads every member or leg.
   if (definitionMetrics(def).some((r) => isOptionsMetric(r.metric)))
     for (const c of contexts) ids.add(c);
+  // A process block's IV gate (N566) reads its underlying's signal.
+  for (const b of def.process?.blocks ?? []) {
+    if (!b.ivGate) continue;
+    const leg = def.entry.orders.find((o) => o.id === b.id);
+    if (leg) ids.add(leg.instrumentId);
+  }
   return [...ids];
 }
 

@@ -227,6 +227,8 @@ export interface WheelRunState {
     | undefined;
   /** N510: the New York days this run sat out as too wide to trade (structural). */
   sitOuts?: string[] | undefined;
+  /** N566: the New York days a block's IV percentile gate sat out. */
+  ivSitOuts?: string[] | undefined;
   sales?: number | undefined;
   last?:
     | {
