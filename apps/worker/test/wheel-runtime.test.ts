@@ -667,7 +667,15 @@ describe('the Wheel on paper', LIFECYCLE, () => {
       ...set,
       process: {
         ...set.process!,
-        blocks: set.process!.blocks.map((b) => ({ ...b, allowUndefinedRisk: true })),
+        blocks: set.process!.blocks.map((b) => ({
+          ...b,
+          allowUndefinedRisk: true,
+          on: {
+            expired: { kind: 'repeat' as const },
+            assigned: { kind: 'repeat' as const },
+            closedEarly: { kind: 'repeat' as const },
+          },
+        })),
       },
     };
     await expect(start('Short straddle ZTSTA', def, capitalFor(price))).rejects.toMatchObject({
