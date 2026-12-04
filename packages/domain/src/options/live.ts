@@ -8,9 +8,11 @@ import type { OptionSignalValues } from './signals';
  * The live chain for Research › Options (options data brief v2 §7, §10 item
  * 8, ADR 0048). On request the worker fetches one underlying's delayed
  * chain, works out IV, delta and gamma itself and keeps this view for 15
- * minutes. The view holds only the app's computed values plus open interest
- * and volume per strike: never a bid, an ask, a last price or a greek as the
- * source reported it (brief §8).
+ * minutes. The view holds the app's computed values plus open interest and
+ * volume per strike, and the feed's bid and ask (option chain brief v0.2
+ * step 0, ADR 0048 amended): never a last price or a greek as the source
+ * reported it. The bid and ask feed the N511 spread check; showing them is
+ * gated by the display-terms launch check (brief v0.2 D1).
  */
 
 /** A view this recent is shown again instead of fetching the chain (brief §10 item 8). */
@@ -30,8 +32,14 @@ export interface LiveChainSide {
   openInterest: number | null;
   volume: number | null;
   /**
+   * The feed's quote (option chain brief v0.2 step 0); null when the feed had
+   * no such side. Absent on views stored before step 0.
+   */
+  bid?: number | null | undefined;
+  ask?: number | null | undefined;
+  /**
    * N511 (ADR 0145): the quote's spread as a % of its mid, worked out by the
-   * app (no bid or ask is kept); null when the quote had no usable sides.
+   * app from the bid and ask; null when the quote had no usable sides.
    * Absent on views stored before N511.
    */
   spreadPct?: number | null | undefined;
@@ -100,6 +108,8 @@ const side = (row: DeriveRow | undefined): LiveChainSide | null =>
         gamma: row.gamma,
         openInterest: row.openInterest,
         volume: row.volume,
+        bid: row.bid,
+        ask: row.ask,
         spreadPct: spreadPctOf(row.bid, row.ask),
       }
     : null;

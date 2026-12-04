@@ -1,6 +1,7 @@
 # ADR 0048: Options in Research, the screener and rankings
 
-- **Status:** accepted (its expected-move exit was built later, ADR 0053)
+- **Status:** accepted (its expected-move exit was built later, ADR 0053; the view keeps the feed's
+  bid and ask since option chain brief v0.2 step 0, 2026-12-04, see the amendment below)
 - **Date:** 2026-11-07
 - **Design refs:** §6.4, §6.10, §9.2, §11, §13.6, §16.4; design v1.2 rows N60 to N66, open points
   O42 to O47; options data brief v2 (Phase 2, §10 items 8 to 11). Builds on ADR 0047 (end-of-day
@@ -68,3 +69,13 @@ at entry" rule built only if it fits cleanly.
   keep request volume small.
 - An S&P 500 Selection group ranked by an options metric ranks only the recorded members; the rest
   read "no value" until the recording grows.
+
+## Amendment (2026-12-04, option chain brief v0.2 step 0)
+
+The live-chain worker blanked each contract's bid and ask before saving the view, so the N511 spread
+(ADR 0145) was always unknown and the wide-spread Start warning never fired. The saved view now keeps
+the feed's bid and ask per contract (`LiveChainSide.bid`/`ask`) and works the spread out from them.
+Last prices and the source's own IV and greeks still never enter the view. Showing the quotes on a
+screen is brief v0.2's D1: allowed on staging and for personal use, with the review of Alpaca's
+display terms on the launch gate before any member-facing display. Views saved before the change
+(at most 15 minutes old) have no quotes and read as unknown.
