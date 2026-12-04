@@ -216,7 +216,9 @@ export function OrderDrawer({
                     : "the app's own Greeks (the broker gave none)"}
                 </span>
               )}
-              {d.option.combo && <ComboLine combo={d.option.combo} />}
+              {d.option.combo && (
+                <ComboLine combo={d.option.combo} refused={d.state === 'rejected'} />
+              )}
               {d.option.sold && (
                 <span className="block text-xs">
                   {d.option.sold.kind === 'covered_call'
@@ -399,21 +401,30 @@ function quoteWords(q: QuoteShown): string {
   return `${q.bid || 'no'} bid, ${q.ask || 'no'} ask${spread}${age}`;
 }
 
-/** N507: a credit set's net at the mids against its floor. */
-function NetLine({ net }: { net: { mid: string; floor: string; width: string } }) {
+/** N507: a credit set's net at the mids against its floor; N569: on the basis it used. */
+function NetLine({
+  net,
+}: {
+  net: { mid: string; floor: string; width: string; pct?: number | undefined };
+}) {
   const credit = -Number(net.mid);
   const shown = credit >= 0 ? `a $${credit.toFixed(2)} credit` : `a $${(-credit).toFixed(2)} debit`;
+  // Records from before N569 have no pct: they were all on the 20% basis.
+  const pct = net.pct ?? 20;
+  const of = pct === 20 ? 'the' : "the widest spread's";
   return (
     <span className="block text-xs">
       Net at the mids {shown}; floor a ${Number(net.floor).toFixed(2)} credit (the larger of $0.10
-      and 20% of the ${Number(net.width).toFixed(2)} width)
+      and {pct}% of {of} ${Number(net.width).toFixed(2)} width)
     </span>
   );
 }
 
 function ComboLine({
   combo,
+  refused = false,
 }: {
+  refused?: boolean;
   combo: {
     legs: string[];
     netLimit?: string | undefined;
@@ -438,8 +449,14 @@ function ComboLine({
             : ', not priced: ' +
               (combo.unpriced ?? 'a leg') +
               ' failed the quote check, so no net was worked out')}
-      {priced && combo.maxLoss && ' · most it can lose ' + money(combo.maxLoss)}
-      {priced && combo.buyingPower && ' · buying power set aside ' + money(combo.buyingPower)}
+      {/* N570: a refused set was never placed: its figures are what it would have been. */}
+      {priced &&
+        combo.maxLoss &&
+        (refused ? ' · most it could have lost ' : ' · most it can lose ') + money(combo.maxLoss)}
+      {priced &&
+        combo.buyingPower &&
+        (refused ? ' · buying power it would have needed ' : ' · buying power set aside ') +
+          money(combo.buyingPower)}
       {combo.quotes?.map((q) => (
         <span key={q.words} className="block">
           {q.words}: {quoteWords(q)}

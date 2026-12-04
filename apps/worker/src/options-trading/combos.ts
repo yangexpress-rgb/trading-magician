@@ -19,7 +19,8 @@ import {
   gcd,
   legSign,
   midLimit,
-  netFloor,
+  netFloorBasis,
+  netFloorRule,
   optionCombos,
   setWidth,
   wingLegs,
@@ -242,25 +243,27 @@ async function placeComboEntry(
   const wings = wingLegs(ruleLegs);
   if (!problem) problem = await priceLegs(ctx, priced, true, wings);
   const sets = gcd(priced.map((p) => p.units));
-  const floor = netFloor(ruleLegs);
+  const floorRule = netFloorRule(ruleLegs);
+  const floor = floorRule?.floor;
   const width = setWidth(ruleLegs);
   const netMid = netOf(priced, sets);
-  if (!problem && floor && netMid.negated().lt(floor)) {
+  if (!problem && floorRule && floor && netMid.negated().lt(floor)) {
     const credit = netMid.negated();
     problem = {
       code: 'option_net_floor',
-      message:
-        `The set wasn't sent because its net at the mids was ${
-          credit.gte(0)
-            ? `a $${credit.toFixed(2)} credit`
-            : `a $${credit.negated().toFixed(2)} debit`
-        }; its floor is a $${floor.toFixed(2)} credit (the larger of $0.10 and 20% of its ` +
-        `$${width?.toFixed(2) ?? '0'} width)`,
+      message: `The set wasn't sent because its net at the mids was ${
+        credit.gte(0) ? `a $${credit.toFixed(2)} credit` : `a $${credit.negated().toFixed(2)} debit`
+      }; its floor is a $${floor.toFixed(2)} credit (${netFloorBasis(floorRule)})`,
     };
   }
   const netRule =
     floor && width
-      ? { mid: netMid.toString(), floor: floor.toString(), width: width.toString() }
+      ? {
+          mid: netMid.toString(),
+          floor: floor.toString(),
+          width: width.toString(),
+          ...(floorRule ? { pct: floorRule.pct } : {}),
+        }
       : undefined;
   if (!problem && (sets < 1 || priced.length !== combo.legs.length))
     problem = { code: 'option_contract', message: 'A combo leg has no whole contracts to trade' };
@@ -271,8 +274,15 @@ async function placeComboEntry(
   }));
   const net = netOf(priced, sets);
   const multiplier = OPTIONS_DEFAULTS.standardMultiplier;
-  const perSetLoss = problem ? undefined : comboMaxLoss(comboLegs, net, multiplier);
-  const perSetReserve = problem ? undefined : comboBuyingPower(comboLegs, net, multiplier);
+  const words = priced.map((p) => `${sideWords(p.sign, true)} ${p.units} ${p.detail.words}`);
+  // Q2 (Yong, 2026-12-02): a set refused with a leg unpriced has no net, max loss
+  // or buying power to show; the leg that failed is named instead.
+  const unpriced = unpricedLeg(priced, words);
+  // N570: a set refused with every leg priced (the net floor, a risk check) still
+  // shows its true max loss and reserve, worked out at the mids, never $0.00.
+  const whole = !unpriced && sets >= 1 && priced.length === combo.legs.length;
+  const perSetLoss = whole ? comboMaxLoss(comboLegs, net, multiplier) : undefined;
+  const perSetReserve = whole ? comboBuyingPower(comboLegs, net, multiplier) : undefined;
   if (!problem && (perSetLoss === undefined || perSetReserve === undefined))
     problem = {
       code: 'options_naked_call',
@@ -280,18 +290,15 @@ async function placeComboEntry(
     };
   const atRisk = (perSetLoss ?? ZERO).times(sets);
   const buyingPower = (perSetReserve ?? ZERO).times(sets);
-  const words = priced.map((p) => `${sideWords(p.sign, true)} ${p.units} ${p.detail.words}`);
-  // Q2 (Yong, 2026-12-02): a set refused with a leg unpriced has no net, max loss
-  // or buying power to show; the leg that failed is named instead.
-  const unpriced = unpricedLeg(priced, words);
   const comboDetail = {
     legs: words,
     ...(unpriced
       ? { unpriced }
       : {
           netLimit: net.toString(),
-          maxLoss: atRisk.toFixed(2),
-          buyingPower: buyingPower.toFixed(2),
+          // An unlimited-loss set (refused) has no max loss or reserve to show.
+          ...(perSetLoss !== undefined ? { maxLoss: atRisk.toFixed(2) } : {}),
+          ...(perSetReserve !== undefined ? { buyingPower: buyingPower.toFixed(2) } : {}),
         }),
     sets: String(sets),
     path: 'combo' as const,

@@ -1297,7 +1297,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     };
     // $0.70 credit at the mids, at or above the floor of max($0.10, 20% x $2) = $0.40.
     expect(detail.combo?.netLimit).toBe('-0.7');
-    expect(detail.net).toEqual({ mid: '-0.7', floor: '0.4', width: '2' });
+    expect(detail.net).toEqual({ mid: '-0.7', floor: '0.4', width: '2', pct: 20 });
     // Check 7: every leg's bid, ask and age is kept with the order.
     expect(detail.combo?.quotes?.map((q) => [q.bid, q.ask, q.ageSec])).toEqual(
       expect.arrayContaining([
@@ -1467,5 +1467,125 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect(w.sitOuts).toEqual(['2027-06-10']);
     expect(await runStatus(run.id)).toBe('running');
     await stopAndClose(s.id, run.id);
+  });
+
+  it('SF14 (net floor note v0.1, N569, N570): S00102 Dec 4 condor: 10% of the widest width for a multi-spread set; 20% for one spread; a refused set shows its true max loss', async () => {
+    type NetDetail = { mid: string; floor: string; width: string; pct?: number };
+    const detailOf = (r: { optionDetail: unknown }) =>
+      r.optionDetail as {
+        net?: NetDetail;
+        combo?: { netLimit?: string; maxLoss?: string; buyingPower?: string };
+      };
+    const messageOf = (r: { risk: unknown }) =>
+      (r.risk as { checks?: { passed?: boolean; value?: string }[] }).checks?.find(
+        (c) => c.passed === false,
+      )?.value;
+    /** Every strike 30 either side listed and quoted tight, then each leg's own quote set. */
+    const listWide = (expiry: string, atm: number, legs: [string, number, number][]) => {
+      const symbols: string[] = [];
+      for (let k = -30; k <= 30; k++)
+        for (const r of ['C', 'P'] as const) symbols.push(occ(expiry, r, atm + k));
+      fake.addOptionContracts(symbols.map((symbol) => ({ symbol })));
+      for (let k = -30; k <= 30; k++)
+        for (const r of ['call', 'put'] as const) {
+          const v = fair(atm)(r, atm + k);
+          fake.setOptionQuote(occ(expiry, r === 'call' ? 'C' : 'P', atm + k), {
+            bid: (v - 0.02).toFixed(2),
+            ask: (v + 0.02).toFixed(2),
+            fillAtMid: true,
+          });
+        }
+      for (const [right, strike, mid] of legs)
+        fake.setOptionQuote(occ(expiry, right as 'C' | 'P', strike), {
+          bid: (mid - 0.02).toFixed(2),
+          ask: (mid + 0.02).toFixed(2),
+          fillAtMid: true,
+        });
+    };
+    const ends = {
+      expired: { kind: 'end' as const },
+      assigned: { kind: 'end' as const },
+      closedEarly: { kind: 'end' as const },
+    };
+    /** A condor 20 wide on the puts and 7 on the calls, as S00102's 10:02 attempt. */
+    const condorOn = async (d: string, putMids: [number, number], callMids: [number, number]) => {
+      clock = Date.parse(`${d}T14:31:00Z`);
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      const p = price.toNumber();
+      const expiry = addDays(d, 9);
+      listWide(expiry, atm, [
+        ['P', atm - 5, putMids[0]],
+        ['P', atm - 25, putMids[1]],
+        ['C', atm + 5, callMids[0]],
+        ['C', atm + 12, callMids[1]],
+      ]);
+      const def = soldSet(price, {
+        shortPut: p - (atm - 5),
+        longPut: p - (atm - 25),
+        calls: { short: atm + 5 - p, long: atm + 12 - p },
+        dte: 9,
+        on: ends,
+      });
+      return { def, price };
+    };
+
+    // Check 1: put spread 4.40 - 2.91 = 1.49, call spread 2.21 - 1.27 = 0.94: $2.43 against a $2.00 floor.
+    const ok = await condorOn('2027-07-13', [4.4, 2.91], [2.21, 1.27]);
+    const s1 = await start('S00102-shaped condor', ok.def, capitalFor(ok.price, 10));
+    await sellAndFill();
+    const opened = await entries(s1.id);
+    expect(opened.map((r) => [r.state, comboPath(r)])).toEqual(
+      Array.from({ length: 4 }, () => ['filled', 'combo']),
+    );
+    expect(detailOf(opened[0]!).net).toEqual({ mid: '-2.43', floor: '2', width: '20', pct: 10 });
+    await stopAndClose(s1.id, (await runOf(s1.id)).id);
+
+    // Check 2: the same widths at a $1.50 credit stay refused, on the 10% basis.
+    const thin = await condorOn('2027-07-14', [4.4, 3.4], [1.77, 1.27]);
+    const s2 = await start('Thin condor', thin.def, capitalFor(thin.price, 10));
+    await pass();
+    const refused = await entries(s2.id);
+    expect(refused.map((r) => [r.state, (r.risk as { code?: string }).code])).toEqual(
+      Array.from({ length: 4 }, () => ['rejected', 'option_net_floor']),
+    );
+    expect(messageOf(refused[0]!)).toBe(
+      "The set wasn't sent because its net at the mids was a $1.50 credit; its floor is a $2.00 credit (the larger of $0.10 and 10% of its widest spread $20.00 width)",
+    );
+    // Check 4: every leg priced, so the set's true max loss is kept: (20 - 1.50) x 100.
+    const combo = detailOf(refused[0]!).combo;
+    expect(combo?.netLimit).toBe('-1.5');
+    expect(combo?.maxLoss).toBe('1850.00');
+    expect(Number(combo?.buyingPower)).toBeGreaterThan(0);
+    await stopAndClose(s2.id, (await runOf(s2.id)).id);
+
+    // Check 3: one credit spread 5 wide at $0.90 is still refused under its $1.00 floor (20%).
+    clock = Date.parse('2027-07-15T14:31:00Z');
+    const price3 = await ztstaPrice();
+    const atm3 = Math.round(price3.toNumber());
+    const p3 = price3.toNumber();
+    listWide(addDays('2027-07-15', 9), atm3, [
+      ['P', atm3 - 2, 2.0],
+      ['P', atm3 - 7, 1.1],
+    ]);
+    const single = soldSet(price3, {
+      shortPut: p3 - (atm3 - 2),
+      longPut: p3 - (atm3 - 7),
+      dte: 9,
+      on: ends,
+    });
+    const s3 = await start('Single spread', single, capitalFor(price3, 10));
+    await pass();
+    const one = await entries(s3.id);
+    expect(one.map((r) => [r.state, (r.risk as { code?: string }).code])).toEqual([
+      ['rejected', 'option_net_floor'],
+      ['rejected', 'option_net_floor'],
+    ]);
+    expect(messageOf(one[0]!)).toBe(
+      "The set wasn't sent because its net at the mids was a $0.90 credit; its floor is a $1.00 credit (the larger of $0.10 and 20% of its $5.00 width)",
+    );
+    expect(detailOf(one[0]!).net).toMatchObject({ floor: '1', width: '5', pct: 20 });
+    expect(detailOf(one[0]!).combo?.maxLoss).toBe('410.00');
+    await stopAndClose(s3.id, (await runOf(s3.id)).id);
   });
 });

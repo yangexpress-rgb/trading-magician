@@ -82,8 +82,11 @@ export interface OrderRowDto {
       | undefined;
     /** N509: a later expiry stood in for a target expiry wide across its band. */
     expiryStep?: { fromExpiry: string; toExpiry: string; why: string } | undefined;
-    /** N507: a credit set's net at the mids, its floor and its width, per share. */
-    net?: { mid: string; floor: string; width: string } | undefined;
+    /**
+     * N507: a credit set's net at the mids, its floor and its width, per share.
+     * N569: `pct` is the floor's basis, 20 for one spread, 10 for a multi-spread set.
+     */
+    net?: { mid: string; floor: string; width: string; pct?: number | undefined } | undefined;
     decided?: { words: string; at: string } | undefined;
     lifecycle?: string | undefined;
     /** Phase O2: the combo in words, its net limit, max loss, buying power and close path. */

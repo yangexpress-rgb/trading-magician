@@ -80,8 +80,10 @@ export interface OptionOrderDetail {
   /**
    * N507: a credit set's net rule at pricing time: its net at the legs' mids,
    * its floor (max $0.10, 20% of the width) and its width, all per share.
+   * N569: `pct` is the floor's basis: 20 for one spread, 10 of the widest
+   * constituent width for a set of two or more spreads (an iron condor).
    */
-  net?: { mid: string; floor: string; width: string } | undefined;
+  net?: { mid: string; floor: string; width: string; pct?: number | undefined } | undefined;
   /** Why the app placed it, for a lifecycle close (e.g. closed before expiry). */
   lifecycle?: string | undefined;
   /**
