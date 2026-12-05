@@ -511,7 +511,8 @@ describe('the queue', () => {
     const saved = await asA((tx) => listBacktestTrades(tx, run.id));
     expect(saved).toHaveLength(16_500);
     expect(saved.at(-1)?.cycle).toBe(16_500);
-  });
+    // 17 inserts and a 16,500-row read: about 5 s on a CI runner.
+  }, 30_000);
 
   it('rejects out-of-range queue arguments', async () => {
     await expect(
