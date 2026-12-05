@@ -10,6 +10,7 @@ import { Signed } from '@/components/signed';
 import { apiClient } from '@/lib/api-client';
 import { formatDay, formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import {
+  CAMPAIGN_END,
   assetText,
   daysHeldText,
   entryPrice,
@@ -386,6 +387,9 @@ export function CycleRecordDialog({
           </dl>
 
           {t.option && <OptionStorySection story={t.option} closed={t.closedAt !== null} />}
+          {t.campaigns && t.campaigns.campaigns.length > 0 && (
+            <CampaignsSection campaigns={t.campaigns} when={when} />
+          )}
 
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">Orders</h3>
@@ -458,6 +462,74 @@ export function CycleRecordDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/** A process cycle's campaigns (brief v0.2 §4.4), as the strategy page's Sales section splits them. */
+function CampaignsSection({
+  campaigns: { campaigns, unsegmented },
+  when,
+}: {
+  campaigns: NonNullable<PerformanceTradeDto['campaigns']>;
+  when: (iso: string | null) => string;
+}) {
+  const several = campaigns.some((c) => c.unit > 1);
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">Campaigns</h3>
+      <Table label="Campaigns" phoneStack sortable={false}>
+        <thead>
+          <tr>
+            <Th>Campaign</Th>
+            <Th>Started</Th>
+            <Th>Ended</Th>
+            <Th numeric>Sales</Th>
+            <Th numeric>Total</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {campaigns.map((c) => (
+            <tr key={`${c.unit}-${c.seq}`}>
+              <Td>{several ? `Unit ${c.unit} · ${c.seq}` : c.seq}</Td>
+              <Td className="whitespace-nowrap">{when(c.openedAt)}</Td>
+              <Td>
+                {c.closedAt ? (
+                  <>
+                    <span className="whitespace-nowrap">{when(c.closedAt)}</span>
+                    {c.endedBy && (
+                      <span className="block text-xs text-ink-muted">
+                        {CAMPAIGN_END[c.endedBy]}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <Badge tone="info">Running</Badge>
+                )}
+              </Td>
+              <Td numeric>{c.saleIds.length}</Td>
+              <Td numeric>
+                <Signed value={c.total}>{formatSignedMoney(c.total)}</Signed>
+              </Td>
+            </tr>
+          ))}
+          {unsegmented && (
+            <tr>
+              <Td>Unit not recorded</Td>
+              <Td>—</Td>
+              <Td>—</Td>
+              <Td numeric>{unsegmented.saleIds.length}</Td>
+              <Td numeric>
+                <Signed value={unsegmented.total}>{formatSignedMoney(unsegmented.total)}</Signed>
+              </Td>
+            </tr>
+          )}
+        </tbody>
+      </Table>
+      <p className="text-xs text-ink-muted">
+        Campaign totals are option credits kept less buy-backs, plus the share leg, bought contracts
+        and share trades. The strategy page's Sales section lists each sale.
+      </p>
+    </div>
   );
 }
 

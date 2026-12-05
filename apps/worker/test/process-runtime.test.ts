@@ -534,6 +534,15 @@ describe('options processes on paper', LIFECYCLE, () => {
       ['long', WHEEL_PUT_LEG_ID, 'expired'],
     ]);
     expect(new Decimal(sales.attribution.longLegs).eq(sales.attribution.total)).toBe(true);
+    // §3.2: each sold-early long keeps the order that closed it.
+    const closers = await as((tx) =>
+      tx
+        .select({ closeIntentId: schema.wheelSales.closeIntentId, unit: schema.wheelSales.unit })
+        .from(schema.wheelSales)
+        .where(eq(schema.wheelSales.runtimeId, run.id)),
+    );
+    expect(closers.every((r) => r.closeIntentId !== null && r.unit === 1)).toBe(true);
+    expect(sales.sales[0]?.closeReason).not.toBeNull();
   });
 
   it('PF4: three blocks: a unit walks Block 1 → 2 → 3 → 2', async () => {

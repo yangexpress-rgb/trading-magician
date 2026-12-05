@@ -10,6 +10,7 @@ import {
   eq,
   generateCredentialKeyPair,
   listPlatforms,
+  listCycleTrades,
   listWheelSales,
   provisionWorkspace,
   registerInstrument,
@@ -459,6 +460,28 @@ describe('the Wheel on paper', LIFECYCLE, () => {
     const premium = mine.sales.reduce((sum, x) => sum.plus(x.premium), new Decimal(0));
     expect(new Decimal(mine.attribution.total).eq(premium.plus(calledAway.sharePl!))).toBe(true);
     expect(mine.attribution).toMatchObject({ sales: 3, assigned: 1, calledAway: 1 });
+    // Cycle records §4.4: put → assignment → call called away is one campaign; the new put opens
+    // the second. Their totals add up to the attribution, and every sale kept its unit.
+    expect(mine.units).toBe(1);
+    expect(mine.sales.map((x) => x.unit)).toEqual([1, 1, 1]);
+    expect(
+      mine.campaigns.campaigns.map((c) => [
+        c.seq,
+        c.endedBy,
+        c.saleIds.length,
+        c.closedAt !== null,
+      ]),
+    ).toEqual([
+      [1, 'called_away', 2, true],
+      [2, null, 1, false],
+    ]);
+    expect(
+      mine.campaigns.campaigns.reduce((sum, c) => sum.plus(c.total), new Decimal(0)).toFixed(2),
+    ).toBe(mine.attribution.total);
+    expect(mine.campaigns.unsegmented).toBeNull();
+    // The cycle record (Execution › Cycles) carries the same split.
+    const [record] = await as((tx) => listCycleTrades(tx, { runtimeIds: [run.id] }));
+    expect(record?.campaigns).toEqual(mine.campaigns);
     // G9: each told once, however many passes ran since.
     clock += 60_000;
     await pass();

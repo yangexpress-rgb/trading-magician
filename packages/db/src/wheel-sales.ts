@@ -3,10 +3,14 @@ import {
   contractInWords,
   isTerminalOrderState,
   nyClock,
+  resolveCycleEnding,
   wheelAttribution,
+  wheelCampaigns,
   wheelSalesFromFills,
   type AssetTrade,
+  type CycleEnding,
   type WheelAttribution,
+  type WheelCampaigns,
   type WheelFill,
   type WheelSaleRecord,
   type WheelSaleStatus,
@@ -21,6 +25,7 @@ import {
   instruments,
   orderIntents,
   strategyRuntimes,
+  strategyVersions,
   wheelSales,
 } from './schema';
 
@@ -44,6 +49,11 @@ export interface SyncWheelSalesInput {
   strategyLabel: string;
   /** A process's leg sets (N424): the block each leg belongs to. */
   blockOf?: ((legId: string | null) => string | null) | undefined;
+  /**
+   * The unit a sale opened for (cycle-records brief v0.2 §4.4), while the
+   * runtime still knows it; null when it can't say. Kept once set.
+   */
+  unitOf?: ((sale: WheelSaleRecord) => number | null) | undefined;
 }
 
 const RANK: Record<WheelConfirmation, number> = {
@@ -169,7 +179,9 @@ export async function syncWheelSales(
       closeCost: r.closeCost,
       shareBasis: r.shareBasis,
       sharePl: r.sharePl,
+      closeIntentId: r.closeIntentId,
     };
+    const unit = input.unitOf?.(r) ?? null;
     const [row] = await tx
       .insert(wheelSales)
       .values({
@@ -177,9 +189,14 @@ export async function syncWheelSales(
         runtimeId: input.runtimeId,
         cycleId: input.cycleId,
         openIntentId: r.openIntentId,
+        unit,
         ...values,
       })
-      .onConflictDoUpdate({ target: [wheelSales.runtimeId, wheelSales.openIntentId], set: values })
+      .onConflictDoUpdate({
+        target: [wheelSales.runtimeId, wheelSales.openIntentId],
+        // A unit once known stays: the runtime forgets it when the position ends.
+        set: { ...values, unit: sql`coalesce(${wheelSales.unit}, excluded.unit)` },
+      })
       .returning({ id: wheelSales.id, notifiedAt: wheelSales.notifiedAt });
     r.status = status;
     if (!row || row.notifiedAt || !assignedLike) continue;
@@ -248,6 +265,13 @@ export interface WheelSaleView {
   closeCost: string;
   shareBasis: string | null;
   sharePl: string | null;
+  /** The process unit it opened for (§4.4); null when not recorded. */
+  unit: number | null;
+  /**
+   * Why it was bought back or sold (cycle-records brief v0.2 §3.2), from the
+   * order that closed it; null when that order isn't recorded (rows before §4.4).
+   */
+  closeReason: CycleEnding | null;
 }
 
 /** The run's latest daily decision (§5): what it held and what it sold, and why not more. */
@@ -415,6 +439,10 @@ export interface WheelRunSales {
   /** A process's Asset blocks' share fills, oldest first (N428). */
   assetTrades: AssetTrade[];
   attribution: WheelAttribution;
+  /** Its sales by campaign (§4.4), oldest first; they add up to the attribution's total. */
+  campaigns: WheelCampaigns;
+  /** The process's unit count, from the run's version. */
+  units: number;
   last: WheelDecisionView | null;
 }
 
@@ -444,24 +472,45 @@ export async function listWheelSales(
       closeCost: wheelSales.closeCost,
       shareBasis: wheelSales.shareBasis,
       sharePl: wheelSales.sharePl,
+      unit: wheelSales.unit,
+      closeSource: orderIntents.source,
+      closePhase: orderIntents.phase,
+      closeReason: orderIntents.closeReason,
+      closeLifecycle: sql<string | null>`${orderIntents.optionDetail} ->> 'lifecycle'`,
+      closeRoll: sql<boolean>`(${orderIntents.optionDetail} -> 'roll') is not null`,
+      closeIntentId: wheelSales.closeIntentId,
       underlying,
     })
     .from(wheelSales)
     .innerJoin(instruments, eq(instruments.id, wheelSales.instrumentId))
+    .leftJoin(orderIntents, eq(orderIntents.id, wheelSales.closeIntentId))
     .where(inArray(wheelSales.runtimeId, [...runtimeIds]))
     .orderBy(sql`${wheelSales.openedAt} desc`);
   type StoredWheel = { last?: WheelDecisionView & { at?: string }; decidedOn?: string };
   const states = new Map(
     (
       await tx
-        .select({ id: strategyRuntimes.id, state: strategyRuntimes.state })
+        .select({
+          id: strategyRuntimes.id,
+          state: strategyRuntimes.state,
+          units: sql<string | null>`${strategyVersions.definition} -> 'process' ->> 'units'`,
+        })
         .from(strategyRuntimes)
+        .innerJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
         .where(inArray(strategyRuntimes.id, [...runtimeIds]))
-    ).map((r) => [r.id, (r.state as { wheel?: StoredWheel } | null)?.wheel]),
+    ).map((r) => [
+      r.id,
+      {
+        wheel: (r.state as { wheel?: StoredWheel } | null)?.wheel,
+        units: Math.max(Number(r.units ?? 1) || 1, 1),
+      },
+    ]),
   );
   for (const id of runtimeIds) {
     const own = rows.filter((r) => r.runtimeId === id);
-    const wheel = states.get(id);
+    const run = states.get(id);
+    const wheel = run?.wheel;
+    const units = run?.units ?? 1;
     const last = wheel?.last ?? null;
     // N575, N576: the decision's orders as they stand now: how each ended, and whether the day is over.
     const orders = last?.at !== undefined ? await decisionOrders(tx, id, new Date(last.at)) : [];
@@ -491,12 +540,26 @@ export async function listWheelSales(
       closeCost: r.closeCost,
       shareBasis: r.shareBasis,
       sharePl: r.sharePl,
+      unit: r.unit,
+      closeReason:
+        r.closeIntentId && r.closedAt
+          ? resolveCycleEnding({
+              closingFillKind: 'trade',
+              closingSource: r.closeSource,
+              closingPhase: r.closePhase,
+              closeReason: r.closeReason,
+              lifecycle: r.closeLifecycle,
+              roll: r.closeRoll,
+            })
+          : null,
     }));
     out.set(id, {
       runtimeId: id,
       sales,
       assetTrades: assets.trades,
       attribution: wheelAttribution(sales, assets.pl),
+      campaigns: wheelCampaigns(sales, assets.trades, units),
+      units,
       last: last
         ? {
             day: last.day,
@@ -510,6 +573,69 @@ export async function listWheelSales(
           }
         : null,
     });
+  }
+  return out;
+}
+
+/**
+ * Each process cycle's campaigns (cycle-records brief v0.2 §4.4), for the
+ * cycle records outside the strategy page (Execution › Cycles): the same
+ * split as the Sales section, from the same rows. A process run keeps one
+ * cycle, so a cycle's campaigns are its run's.
+ */
+export async function campaignsByCycle(
+  tx: Transaction,
+  cycleIds: readonly string[],
+): Promise<Map<string, WheelCampaigns>> {
+  const out = new Map<string, WheelCampaigns>();
+  if (cycleIds.length === 0) return out;
+  const rows = await tx
+    .select({
+      id: wheelSales.id,
+      cycleId: wheelSales.cycleId,
+      runtimeId: wheelSales.runtimeId,
+      side: wheelSales.side,
+      right: wheelSales.optionRight,
+      contracts: wheelSales.contracts,
+      premium: wheelSales.premium,
+      closeCost: wheelSales.closeCost,
+      sharePl: wheelSales.sharePl,
+      openedAt: wheelSales.openedAt,
+      closedAt: wheelSales.closedAt,
+      status: wheelSales.status,
+      unit: wheelSales.unit,
+      units: sql<string | null>`${strategyVersions.definition} -> 'process' ->> 'units'`,
+    })
+    .from(wheelSales)
+    .innerJoin(strategyRuntimes, eq(strategyRuntimes.id, wheelSales.runtimeId))
+    .innerJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
+    .where(inArray(wheelSales.cycleId, [...cycleIds]));
+  const byCycle = new Map<string, typeof rows>();
+  for (const r of rows) byCycle.set(r.cycleId, [...(byCycle.get(r.cycleId) ?? []), r]);
+  for (const [cycleId, own] of byCycle) {
+    const first = own[0];
+    if (!first) continue;
+    const assets = await processAssetTrades(tx, first.runtimeId);
+    out.set(
+      cycleId,
+      wheelCampaigns(
+        own.map((r) => ({
+          id: r.id,
+          side: r.side as 'short' | 'long',
+          right: r.right as 'put' | 'call',
+          contracts: new Decimal(r.contracts).toString(),
+          premium: r.premium,
+          closeCost: r.closeCost,
+          sharePl: r.sharePl,
+          openedAt: r.openedAt.toISOString(),
+          closedAt: r.closedAt?.toISOString() ?? null,
+          status: r.status as WheelSaleStatus,
+          unit: r.unit,
+        })),
+        assets.trades,
+        Math.max(Number(first.units ?? 1) || 1, 1),
+      ),
+    );
   }
   return out;
 }

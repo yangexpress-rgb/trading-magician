@@ -75,6 +75,8 @@ export interface WheelSaleRecord {
   openedAt: string;
   status: WheelSaleStatus;
   closedAt: string | null;
+  /** The order whose fill closed the last of it (cycle-records brief v0.2 §3.2); null while open. */
+  closeIntentId: string | null;
   closeCost: string;
   shareBasis: string | null;
   sharePl: string | null;
@@ -189,6 +191,7 @@ export function wheelSalesFromFills(
             openedAt: f.at,
             status: 'open',
             closedAt: null,
+            closeIntentId: null,
             closeCost: '0',
             shareBasis: null,
             sharePl: null,
@@ -230,7 +233,10 @@ export function wheelSalesFromFills(
         // What the sale brought in, as a negative cost.
         b.closeCost = b.closeCost.minus(take.times(p).times(m)).plus(feeLeft);
         feeLeft = ZERO;
-        if (b.open.lte(0)) b.rec.closedAt = f.at;
+        if (b.open.lte(0)) {
+          b.rec.closedAt = f.at;
+          b.rec.closeIntentId = f.intentId;
+        }
       }
       continue;
     }
@@ -261,7 +267,10 @@ export function wheelSalesFromFills(
         b.closeCost = b.closeCost.plus(take.times(p).times(m)).plus(feeLeft);
         feeLeft = ZERO;
       }
-      if (b.open.lte(0)) b.rec.closedAt = f.at;
+      if (b.open.lte(0)) {
+        b.rec.closedAt = f.at;
+        b.rec.closeIntentId = f.intentId;
+      }
     }
   }
 
@@ -270,6 +279,7 @@ export function wheelSalesFromFills(
     // Partly closed is still open.
     status: b.open.gt(0) ? 'open' : b.rec.status,
     closedAt: b.open.gt(0) ? null : b.rec.closedAt,
+    closeIntentId: b.open.gt(0) ? null : b.rec.closeIntentId,
     contracts: b.contracts.toString(),
     open: b.open.toString(),
     openPrice: b.contracts.gt(0) ? b.gross.div(b.contracts).toString() : '0',

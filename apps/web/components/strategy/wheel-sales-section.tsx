@@ -1,4 +1,5 @@
 import type { WheelRunSales, WheelSaleView } from '@tm/db';
+import type { WheelCampaign } from '@tm/domain';
 import {
   blockName,
   formatDateTime,
@@ -11,6 +12,7 @@ import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import { AccountLabel } from '@/components/accounts/account-label';
 import { Signed } from '@/components/signed';
 import { formatMoney, formatSignedMoney } from '@/lib/backtest-text';
+import { CAMPAIGN_END } from '@/lib/cycle-records';
 import type { ReactNode } from 'react';
 
 export interface WheelSalesRun {
@@ -90,7 +92,21 @@ function WheelRunCard({
   several: boolean;
   wheel?: boolean;
 }) {
-  const { sales, attribution: a, last } = run.sales;
+  const { attribution: a, last } = run.sales;
+  // §4.4: each sale's campaign, the sales listed by campaign (newest first within it).
+  const campaigns = run.sales.campaigns?.campaigns ?? [];
+  const rest = run.sales.campaigns?.unsegmented ?? null;
+  const several_units = (run.sales.units ?? 1) > 1;
+  const campaignOf = new Map<string, WheelCampaign>();
+  for (const c of campaigns) for (const id of c.saleIds) campaignOf.set(id, c);
+  const campaignLabel = (c: WheelCampaign | undefined) =>
+    c ? (several_units ? `Unit ${c.unit} · ${c.seq}` : String(c.seq)) : 'Unit not recorded';
+  const rank = (c: WheelCampaign | undefined) => (c ? campaigns.indexOf(c) : -1);
+  const sales = [...run.sales.sales].sort(
+    (x, y) =>
+      rank(campaignOf.get(y.id)) - rank(campaignOf.get(x.id)) ||
+      y.openedAt.localeCompare(x.openedAt),
+  );
   const assetTrades = run.sales.assetTrades ?? [];
   const def = run.definition;
   const money = (v: string) => <Signed value={v}>{formatSignedMoney(v)}</Signed>;
@@ -167,10 +183,22 @@ function WheelRunCard({
         {hasAssets ? ', plus what the Asset blocks’ share sales made, net of fees' : ''}; shares
         still held are valued under Positions.
       </p>
+      {campaigns.length > 0 && (
+        <CampaignsTable
+          campaigns={campaigns}
+          rest={rest}
+          several={several_units}
+          hasLong={hasLong}
+          hasAssets={hasAssets}
+          realised={a.total}
+          prefs={prefs}
+        />
+      )}
       {sales.length > 0 && (
         <Table label={wheel ? 'Wheel sales' : 'Sales'}>
           <thead>
             <tr>
+              {campaigns.length > 0 && <Th>Campaign</Th>}
               <Th>{hasLong ? 'Opened' : 'Sold'}</Th>
               {showBlock && <Th>Block</Th>}
               <Th>Contract</Th>
@@ -183,6 +211,11 @@ function WheelRunCard({
           <tbody>
             {sales.map((s) => (
               <tr key={s.id}>
+                {campaigns.length > 0 && (
+                  <Td sortValue={rank(campaignOf.get(s.id))} className="whitespace-nowrap">
+                    {campaignLabel(campaignOf.get(s.id))}
+                  </Td>
+                )}
                 <Td sortValue={s.openedAt} className="whitespace-nowrap">
                   {formatDateTime(s.openedAt, prefs)}
                 </Td>
@@ -212,6 +245,15 @@ function WheelRunCard({
                     <span className="ml-2 text-xs text-ink-muted">
                       for {formatMoney(s.closeCost)}
                     </span>
+                  )}
+                  {(s.status === 'bought_back' || s.status === 'sold') && (
+                    // §3.2: why, from the order that closed it; older rows didn't keep it.
+                    <p
+                      className="text-xs text-ink-muted"
+                      title={s.closeReason?.detail ?? undefined}
+                    >
+                      {s.closeReason?.label ?? 'Reason not recorded'}
+                    </p>
                   )}
                   {s.side === 'long' && s.closeCost !== '0.00' && (
                     <span className="ml-2 text-xs text-ink-muted">
@@ -277,5 +319,110 @@ function WheelRunCard({
         </Table>
       )}
     </Card>
+  );
+}
+
+/** Each campaign's total (§4.4): they add up, with any remainder, to the run's Realised. */
+function CampaignsTable({
+  campaigns,
+  rest,
+  several,
+  hasLong,
+  hasAssets,
+  realised,
+  prefs,
+}: {
+  campaigns: readonly WheelCampaign[];
+  rest: NonNullable<WheelRunSales['campaigns']>['unsegmented'];
+  several: boolean;
+  hasLong: boolean;
+  hasAssets: boolean;
+  realised: string;
+  prefs: DisplayPreferences;
+}) {
+  const money = (v: string) => <Signed value={v}>{formatSignedMoney(v)}</Signed>;
+  const cost = (v: string) => money(v === '0.00' ? v : `-${v}`);
+  return (
+    <>
+      <Table label="Campaigns">
+        <thead>
+          <tr>
+            <Th>Campaign</Th>
+            <Th>Started</Th>
+            <Th>Ended</Th>
+            <Th numeric>Sales</Th>
+            <Th numeric>Credits kept</Th>
+            <Th numeric>Buy-backs</Th>
+            <Th numeric>Share leg</Th>
+            {hasLong && <Th numeric>Long legs</Th>}
+            {hasAssets && <Th numeric>Asset trades</Th>}
+            <Th numeric>Total</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...campaigns].reverse().map((c) => (
+            <tr key={`${c.unit}-${c.seq}`}>
+              <Td className="whitespace-nowrap">{several ? `Unit ${c.unit} · ${c.seq}` : c.seq}</Td>
+              <Td sortValue={c.openedAt} className="whitespace-nowrap">
+                {formatDateTime(c.openedAt, prefs)}
+              </Td>
+              <Td sortValue={c.closedAt ?? ''}>
+                {c.closedAt ? (
+                  <>
+                    <span className="whitespace-nowrap">{formatDateTime(c.closedAt, prefs)}</span>
+                    {c.endedBy && (
+                      <span className="block text-xs text-ink-muted">
+                        {CAMPAIGN_END[c.endedBy]}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <Badge tone="info" icon={false}>
+                    Running
+                  </Badge>
+                )}
+              </Td>
+              <Td numeric>{c.saleIds.length}</Td>
+              <Td numeric>{money(c.creditsKept)}</Td>
+              <Td numeric>{cost(c.buyBacks)}</Td>
+              <Td numeric>{money(c.shareLeg)}</Td>
+              {hasLong && <Td numeric>{money(c.longLegs)}</Td>}
+              {hasAssets && <Td numeric>{money(c.assetTrades)}</Td>}
+              <Td numeric sortValue={Number(c.total)} className="font-medium">
+                {money(c.total)}
+              </Td>
+            </tr>
+          ))}
+          {rest && (
+            <tr>
+              <Td>Unit not recorded</Td>
+              <Td>—</Td>
+              <Td>—</Td>
+              <Td numeric>{rest.saleIds.length}</Td>
+              <Td numeric>{money(rest.creditsKept)}</Td>
+              <Td numeric>{cost(rest.buyBacks)}</Td>
+              <Td numeric>{money(rest.shareLeg)}</Td>
+              {hasLong && <Td numeric>{money(rest.longLegs)}</Td>}
+              {hasAssets && <Td numeric>{money(rest.assetTrades)}</Td>}
+              <Td numeric className="font-medium">
+                {money(rest.total)}
+              </Td>
+            </tr>
+          )}
+        </tbody>
+      </Table>
+      <p className="text-xs text-ink-muted">
+        A campaign runs from a put sale until no shares are held and nothing is open: a call-away,
+        an Asset Sell, or a put that expires or is bought back with no shares held. Its total is
+        credits kept less buy-backs, plus the share leg
+        {hasLong ? ' and long legs' : ''}
+        {hasAssets ? ' and Asset trades' : ''}; the campaigns
+        {rest ? ' and the sales whose unit was not recorded' : ''} add up to Realised (
+        {formatSignedMoney(realised)}).
+        {rest
+          ? ' Sales from before units were kept, orders shared by several units, and share trades (which carry no unit) are not split by unit.'
+          : ''}
+      </p>
+    </>
   );
 }

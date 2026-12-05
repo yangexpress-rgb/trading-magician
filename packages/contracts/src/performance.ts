@@ -1,4 +1,9 @@
-import { STRATEGY_CATEGORIES, type OptionStory, type StrategyCategory } from '@tm/domain';
+import {
+  STRATEGY_CATEGORIES,
+  type OptionStory,
+  type StrategyCategory,
+  type WheelCampaigns,
+} from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -261,6 +266,8 @@ export interface PerformanceTradeDto {
    * the §4.3 snapshots. Null for a stock-only cycle.
    */
   option: OptionStory | null;
+  /** A process (Wheel-type) cycle's campaigns (§4.4); null for any other cycle. */
+  campaigns: WheelCampaigns | null;
   legs: PerformanceTradeLegDto[];
 }
 
