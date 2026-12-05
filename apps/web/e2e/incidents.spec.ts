@@ -151,9 +151,8 @@ test('Incidents lists open ones first, opens a detail with its history, and show
   await expect(dialog.getByRole('row')).toHaveCount(2);
   await dialog.getByLabel('What you found (optional)').fill('trying');
   await dialog.getByRole('button', { name: 'Mark resolved' }).click();
-  await expect(dialog.getByRole('alert').or(dialog.getByText(/^Still 85% invested/))).toContainText(
-    'Still 85% invested and 160% books',
-  );
+  // The refusal shows in the form; the history then holds it too.
+  await expect(dialog.getByRole('alert')).toContainText('Still 85% invested and 160% books');
   await expect(dialog.getByRole('row')).toHaveCount(3);
   await expect(dialog).toContainText('Resolve refused');
 });
