@@ -2,6 +2,7 @@
 
 import { Alert, EmptyState, OrdersIcon } from '@tm/ui';
 import type { DisplayPreferences } from '@tm/domain';
+import type { ColumnFilters } from '@/lib/list-table';
 import { CycleRecords } from '@/components/cycles/cycle-records';
 import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import { useCycleTrades, type CycleTradesAsk } from './use-orders';
@@ -19,6 +20,8 @@ export function CyclesTab({
   onPage,
   when,
   prefs,
+  columnFilters,
+  onColumnFilters,
 }: {
   ask: CycleTradesAsk;
   version: number;
@@ -26,6 +29,9 @@ export function CyclesTab({
   onPage: (page: number) => void;
   when: (iso: string | null) => string;
   prefs: DisplayPreferences;
+  /** The column filters in the address (list layouts brief v0.2 §1). */
+  columnFilters: ColumnFilters;
+  onColumnFilters: (filters: ColumnFilters) => void;
 }) {
   const { trades, current, error } = useCycleTrades(ask, version);
   if (error) return <Alert>{error}</Alert>;
@@ -46,13 +52,17 @@ export function CyclesTab({
         label="Cycles"
         page={page}
         pageSize={PAGE_SIZE}
+        filters={columnFilters}
+        onFilters={onColumnFilters}
+        columnTools
+        rememberAs="execution.cycles"
+        footer={(total) => <Pager page={page} total={total} noun="cycles" onPage={onPage} />}
       />
       <p className="text-xs text-ink-muted">
         One cycle per row, across runs, newest first: Open while anything it opened is held. A date
         range keeps cycles closed in it, or opened in it while still open. Net P/L is after every
         fee, as in Performance; Held counts NYSE trading days, including the day it opened.
       </p>
-      <Pager page={page} total={trades.length} noun="cycles" onPage={onPage} />
     </div>
   );
 }

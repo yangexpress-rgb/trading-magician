@@ -72,7 +72,13 @@ import {
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
-import { filtersToSearch, parseOrderFilters, type OrderFilters } from '@/lib/order-filters';
+import {
+  FILTER_PARAMS,
+  filtersToSearch,
+  parseOrderFilters,
+  type OrderFilters,
+} from '@/lib/order-filters';
+import { filtersFromParams, filtersToParams, type ColumnFilters } from '@/lib/list-table';
 import {
   BAR_PARAMS,
   DATE_PRESETS,
@@ -1159,6 +1165,14 @@ export function ExecutionView({
   const change = (c: BarChange) =>
     window.history.pushState(null, '', `${pathname}${searchFor(apply(c))}`);
   const set = (patch: Partial<OrderFilters>) => change({ filters: patch });
+  /** A list's column filters, in the address under `prefix.`, back on page 1 (brief v0.2 §1). */
+  const columnFilters = (prefix: string) => filtersFromParams(params, prefix);
+  const setColumnFilters = (prefix: string, next: ColumnFilters) => {
+    const out = filtersToParams(new URLSearchParams(window.location.search), prefix, next);
+    out.delete(FILTER_PARAMS.page);
+    const qs = out.toString();
+    window.history.pushState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
+  };
   useEffect(() => {
     if (tab === 'orders' && !linkFiltered) {
       window.history.replaceState(null, '', `${pathname}${searchFor(bar)}`);
@@ -1582,6 +1596,8 @@ export function ExecutionView({
           version={data.version}
           page={pageFrom(filters.page)}
           onPage={(p) => set({ page: p > 1 ? String(p) : undefined })}
+          columnFilters={columnFilters('cy')}
+          onColumnFilters={(f) => setColumnFilters('cy', f)}
           when={when}
           prefs={prefs}
         />
