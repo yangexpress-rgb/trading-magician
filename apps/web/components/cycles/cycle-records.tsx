@@ -118,7 +118,7 @@ export function CycleRecords({
                       title={t.legs[0]?.accountName}
                     >
                       {t.legs[0] ? (
-                        <AccountLabel name={t.legs[0].accountName} mode={t.mode} />
+                        <AccountLabel name={t.legs[0].accountName} mode={t.mode} oneLine />
                       ) : (
                         '—'
                       )}
