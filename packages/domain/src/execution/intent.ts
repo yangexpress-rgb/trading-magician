@@ -124,6 +124,16 @@ export interface OptionOrderDetail {
   roll?: number | undefined;
   /** Phase O2: where the delta rule's Greeks came from, when it picked the strike. */
   greeks?: { source: 'broker' | 'app'; delta: string } | undefined;
+  /**
+   * Cycle-records brief v0.2 §4.3: the underlying's price when the worker
+   * priced this order (at order time, not at the fill), and where it came from.
+   */
+  underlyingPrice?: { price: string; at: string; source: string } | undefined;
+  /**
+   * §4.3: the underlying's stored IV percentile (252 days) as it read when an
+   * Entry order was priced, with the date of the signal row it came from.
+   */
+  ivPercentile?: { value: string; asOf: string } | undefined;
 }
 
 /**

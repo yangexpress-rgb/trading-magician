@@ -354,6 +354,15 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
       quote: { bid: '2', ask: '2.2' },
     });
     expect((entry.optionDetail as { words: string }).words).toMatch(/^ZTSTA \d+ call, expiring /);
+    // Cycle-records brief v0.2 §4.3: the underlying's price at order time; no IV row exists here.
+    expect(entry.optionDetail).toMatchObject({
+      underlyingPrice: {
+        price: expect.any(String),
+        at: expect.any(String),
+        source: expect.any(String),
+      },
+    });
+    expect(entry.optionDetail).not.toHaveProperty('ivPercentile');
     // The contract became a Core instrument, priced at 100 shares a contract.
     const [inst] = await as((tx) =>
       tx.select().from(schema.instruments).where(eq(schema.instruments.symbol, chosen)),
@@ -432,7 +441,10 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
     let close = (await intents(s.id)).find((r) => r.phase === 'flatten');
     expect(close).toMatchObject({ orderType: 'limit', limitPrice: '0.5' });
     expect(['submitted', 'acknowledged']).toContain(close!.state);
-    expect(close!.optionDetail).toMatchObject({ lifecycle: 'Closed before expiry' });
+    expect(close!.optionDetail).toMatchObject({
+      lifecycle: 'Closed before expiry',
+      underlyingPrice: { price: expect.any(String) },
+    });
     expect(close!.closeReason).toMatch(/^Closed before expiry:/);
 
     // 15:21: moved to the bid once; never canceled for its timeout.

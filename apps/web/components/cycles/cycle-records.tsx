@@ -16,10 +16,12 @@ import {
   entryText,
   exitPrice,
   exitText,
+  optionReturnLines,
   reasonText,
   recordStatus,
   signedPriceText,
   singleInstrument,
+  structureText,
   totalCost,
   totalProceeds,
 } from '@/lib/cycle-records';
@@ -104,7 +106,14 @@ export function CycleRecords({
                     )}
                   </Td>
                 )}
-                <Td className="text-content">{assetText(t)}</Td>
+                <Td className="text-content">
+                  <div>{t.option?.underlying ?? assetText(t)}</div>
+                  {t.option && (
+                    <div className="whitespace-nowrap text-xs text-ink-muted">
+                      {structureText(t.option)}
+                    </div>
+                  )}
+                </Td>
                 <Td sortValue={t.openedAt} className="text-content">
                   <ul className="space-y-0.5">
                     {t.legs.map((l) => (
@@ -149,11 +158,7 @@ export function CycleRecords({
                   <NetCell trade={t} />
                 </Td>
                 <Td numeric sortValue={t.returnPct === null ? '' : Number(t.returnPct)}>
-                  {t.returnPct === null ? (
-                    <span className="text-ink-muted">—</span>
-                  ) : (
-                    <Signed value={t.returnPct}>{formatPct(t.returnPct, true)}</Signed>
-                  )}
+                  <ReturnCell trade={t} />
                 </Td>
                 <Td sortValue={reason}>
                   <div className="max-w-[14rem] truncate whitespace-nowrap" title={reason}>
@@ -216,6 +221,27 @@ function ExitCell({
 function PriceCell({ price }: { price: number | null }) {
   if (price === null) return <span className="text-ink-muted">—</span>;
   return <span className="tabular-nums">{signedPriceText(price)}</span>;
+}
+
+/** Return %, on the §4.2 bases for an options cycle (credit kept, max loss, debit paid). */
+function ReturnCell({ trade: t }: { trade: PerformanceTradeDto }) {
+  if (t.returnPct === null) return <span className="text-ink-muted">—</span>;
+  const lines = optionReturnLines(t);
+  return (
+    <>
+      <Signed value={t.returnPct}>{formatPct(t.returnPct, true)}</Signed>
+      {lines && (
+        <>
+          <div className="whitespace-nowrap text-xs text-ink-muted">{lines.basis}</div>
+          {lines.extra.map((x) => (
+            <div key={x} className="whitespace-nowrap text-xs text-ink-muted">
+              {x}
+            </div>
+          ))}
+        </>
+      )}
+    </>
+  );
 }
 
 function NetCell({ trade: t }: { trade: PerformanceTradeDto }) {
@@ -334,6 +360,8 @@ export function CycleRecordDialog({
             <Item term="Return">
               {t.returnPct === null ? (
                 '—'
+              ) : t.option ? (
+                <ReturnCell trade={t} />
               ) : (
                 <>
                   <Signed value={t.returnPct}>{formatPct(t.returnPct, true)}</Signed>
@@ -357,6 +385,8 @@ export function CycleRecordDialog({
               )}
             </Item>
           </dl>
+
+          {t.option && <OptionStorySection story={t.option} closed={t.closedAt !== null} />}
 
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">Orders</h3>
@@ -429,6 +459,86 @@ export function CycleRecordDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+const NOT_RECORDED = <span className="text-ink-muted">Not recorded</span>;
+
+/** The options trade story (brief v0.2 §§4.1, 4.3): what was traded and what it was worth when. */
+function OptionStorySection({
+  story: o,
+  closed,
+}: {
+  story: NonNullable<PerformanceTradeDto['option']>;
+  closed: boolean;
+}) {
+  const at = (p: { price: string; at: string } | null) =>
+    p ? `${formatMoney(p.price)} at order time` : null;
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">Options</h3>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+        <Item term="Structure">
+          {o.underlying ? `${o.underlying} ${o.structure}` : o.structure}
+        </Item>
+        <Item term="DTE at entry">
+          {o.dteAtEntry === null ? NOT_RECORDED : `${o.dteAtEntry} calendar days`}
+        </Item>
+        <Item term={o.kind === 'credit' ? 'Credit at entry' : 'Debit at entry'}>
+          {formatMoney(Math.abs(Number(o.entryNet)))}
+          <span className="text-xs text-ink-muted"> from the fills</span>
+        </Item>
+        <Item term="Exit cash flow">
+          {o.exitNet === null ? (
+            <span className="text-ink-muted">Nothing closed yet</span>
+          ) : (
+            <Signed value={o.exitNet}>{formatSignedMoney(o.exitNet)}</Signed>
+          )}
+        </Item>
+        <Item term="Max loss">
+          {o.maxLoss === null ? (
+            NOT_RECORDED
+          ) : (
+            <>
+              {formatMoney(o.maxLoss)}
+              <span className="text-xs text-ink-muted">
+                {' '}
+                {o.maxLossBasis === 'debit_paid' ? 'the debit paid' : 'at order time'}
+              </span>
+            </>
+          )}
+        </Item>
+        {o.cashSetAside !== null && (
+          <Item term="Cash set aside">{formatMoney(o.cashSetAside)}</Item>
+        )}
+        <Item term="Underlying at entry">{at(o.underlyingAtEntry) ?? NOT_RECORDED}</Item>
+        <Item term="Underlying at exit">
+          {closed ? (
+            (at(o.underlyingAtExit) ?? NOT_RECORDED)
+          ) : (
+            <span className="text-ink-muted">Still open</span>
+          )}
+        </Item>
+        {o.underlyingMovePct !== null && (
+          <Item term="Underlying move">
+            <Signed value={o.underlyingMovePct}>{formatPct(o.underlyingMovePct, true)}</Signed>
+          </Item>
+        )}
+        <Item term="IV percentile at entry">
+          {o.ivPercentileAtEntry ? (
+            <>
+              {formatPct(Number(o.ivPercentileAtEntry.value).toFixed(0))}
+              <span className="text-xs text-ink-muted">
+                {' '}
+                at order time (signal of {formatDay(o.ivPercentileAtEntry.asOf)})
+              </span>
+            </>
+          ) : (
+            NOT_RECORDED
+          )}
+        </Item>
+      </dl>
+    </div>
   );
 }
 

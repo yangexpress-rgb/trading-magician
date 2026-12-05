@@ -1,4 +1,4 @@
-import { STRATEGY_CATEGORIES, type StrategyCategory } from '@tm/domain';
+import { STRATEGY_CATEGORIES, type OptionStory, type StrategyCategory } from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -255,6 +255,12 @@ export interface PerformanceTradeDto {
   daysHeld: number;
   /** How it ended, from stored evidence (cycle-records brief v0.2 §3.2); null while open. */
   ending: CycleEndingDto | null;
+  /**
+   * An options cycle's trade story (cycle-records brief v0.2 §4.1): structure,
+   * DTE at entry, credit or debit from the fills, max loss at order time and
+   * the §4.3 snapshots. Null for a stock-only cycle.
+   */
+  option: OptionStory | null;
   legs: PerformanceTradeLegDto[];
 }
 

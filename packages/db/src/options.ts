@@ -7,7 +7,7 @@ import {
   type OptionSignalSource,
   type OptionSignalValues,
 } from '@tm/domain';
-import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 import { sharedFeeds } from './feed-sharing';
 import { withTenant } from './tenant';
@@ -585,6 +585,31 @@ export async function loadOptionSignals(
     out.set(r.underlyingId, list);
   }
   return out;
+}
+
+/**
+ * The underlying's IV percentile (252 days) from its latest stored signal row
+ * on or before `onOrBefore`, for an options order's record at order time
+ * (cycle-records brief v0.2 §4.3). Undefined when no row has one.
+ */
+export async function latestIvPercentile(
+  db: Db,
+  underlyingId: string,
+  onOrBefore: string,
+): Promise<{ value: string; asOf: string } | undefined> {
+  const [row] = await db
+    .select({ value: optionDailySignals.ivPercentile252d, asOf: optionDailySignals.asOfDate })
+    .from(optionDailySignals)
+    .where(
+      and(
+        eq(optionDailySignals.underlyingId, underlyingId),
+        lte(optionDailySignals.asOfDate, onOrBefore),
+        isNotNull(optionDailySignals.ivPercentile252d),
+      ),
+    )
+    .orderBy(desc(optionDailySignals.asOfDate))
+    .limit(1);
+  return row?.value == null ? undefined : { value: String(row.value), asOf: row.asOf };
 }
 
 /** The latest signal date per instrument, for the builder's picker. */

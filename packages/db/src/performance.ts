@@ -1,4 +1,5 @@
 import {
+  type OptionStory,
   buildLedger,
   cycleResults,
   isTradingDay,
@@ -16,6 +17,7 @@ import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import { cycleEndings } from './cycle-endings';
+import { cycleOptionStories } from './cycle-options';
 import type { Transaction } from './client';
 import {
   fills,
@@ -188,6 +190,8 @@ export interface CycleTrade {
   daysHeld: number;
   /** How it ended, from stored evidence (brief v0.2 §3.2); null while open. */
   ending: CycleEnding | null;
+  /** An options cycle's trade story (brief v0.2 §4.1); null for a stock-only cycle. */
+  option: OptionStory | null;
   legs: TradeLeg[];
 }
 
@@ -263,6 +267,7 @@ export async function listCycleTrades(
       return lot ? [{ cycleId: r.cycleId, closeFillId: lot.closeFillId }] : [];
     }),
   );
+  const stories = await cycleOptionStories(tx, results, ledger);
   const today = nyDate(new Date());
 
   return results
@@ -295,6 +300,7 @@ export async function listCycleTrades(
               : r.net.div(r.capital).times(100).toFixed(2),
           daysHeld: daysHeld(nyDate(r.openedAt), r.closedAt ? nyDate(r.closedAt) : today),
           ending: r.closedAt ? (endings.get(r.cycleId) ?? null) : null,
+          option: stories.get(r.cycleId) ?? null,
           legs: r.legs.map((l) => ({
             legLabel: l.legLabel,
             accountId: l.accountId,

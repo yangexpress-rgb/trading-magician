@@ -604,6 +604,105 @@ describe('listing orders (§8.3, §14.3)', () => {
     expect(run?.realizedPnl).toBe('0.00');
   });
 
+  it('tells an options cycle as a trade story from its fills and stored records (brief v0.2 §4, F1)', async () => {
+    const c = await startCycle('Options story');
+    const [opt] = await t.owner.db
+      .insert(instruments)
+      .values({
+        assetClass: 'option',
+        symbol: 'DEMOA261231P00741000',
+        venue: 'OPRA',
+        currency: 'USD',
+        displayName: 'DEMO-A 741 put',
+        tickSize: '0.01',
+        multiplier: '100',
+        underlyingId: demoA,
+        expiry: '2026-12-31',
+        strike: '741',
+        optionRight: 'put',
+      })
+      .returning();
+    const put = opt!.id;
+    const words = 'DEMO-A 741 put, expiring Thu Dec 31';
+    const steps = [
+      {
+        at: '2026-12-01T15:00:53Z',
+        price: '15.33',
+        intent: {
+          side: 'sell_short',
+          direction: 'sell',
+          optionDetail: {
+            underlying: 'DEMO-A',
+            contract: 'DEMOA261231P00741000',
+            words,
+            sold: { kind: 'cash_secured_put', maxLoss: '72570.00', buyingPower: '74100.00' },
+            underlyingPrice: { price: '700.00', at: '2026-12-01T15:00:50Z', source: 'alpaca' },
+            ivPercentile: { value: '41.2', asOf: '2026-11-30' },
+          },
+        },
+      },
+      {
+        at: '2026-12-01T18:40:05Z',
+        price: '14.35',
+        intent: {
+          phase: 'exit',
+          side: 'buy_to_cover',
+          direction: 'buy',
+          optionDetail: {
+            underlying: 'DEMO-A',
+            contract: 'DEMOA261231P00741000',
+            words,
+            underlyingPrice: { price: '707.00', at: '2026-12-01T18:40:01Z', source: 'alpaca' },
+          },
+        },
+      },
+    ] as const;
+    for (const step of steps)
+      await asA(async (tx) => {
+        const { intentId } = await recordOrderIntent(
+          tx,
+          userA,
+          intentFor(c, {
+            instrumentId: put,
+            quantity: '1',
+            ...step.intent,
+          } as Partial<OrderIntent>),
+        );
+        await markOrderSubmitted(tx, intentId, `paper-${intentId}`);
+        await applyBrokerUpdates(tx, intentId, [
+          { ...update(`ack-${intentId}`, 'accepted'), at: step.at },
+          {
+            ...update(`fill-${intentId}`, 'fill', {
+              fill: { quantity: '1', price: step.price, fee: '0.04' },
+            }),
+            at: step.at,
+          },
+        ]);
+      });
+    const [trade] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [c.runtimeId] }));
+    expect(trade).toMatchObject({ net: '97.92', returnPct: '6.39' });
+    expect(trade?.option).toEqual({
+      underlying: 'DEMO-A',
+      structure: 'Cash-secured put',
+      dteAtEntry: 30,
+      kind: 'credit',
+      entryNet: '1533.00',
+      exitNet: '-1435.00',
+      maxLoss: '72570.00',
+      maxLossBasis: 'order_time',
+      cashSetAside: '74100.00',
+      underlyingAtEntry: { price: '700.00', at: '2026-12-01T15:00:50Z', source: 'alpaca' },
+      underlyingAtExit: { price: '707.00', at: '2026-12-01T18:40:01Z', source: 'alpaca' },
+      underlyingMovePct: '1.00',
+      ivPercentileAtEntry: { value: '41.2', asOf: '2026-11-30' },
+    });
+    // A stock cycle tells no options story.
+    const s = await startCycle('Stock, no story');
+    await roundTrip(s, s.cycleId, { buy: '100', sell: '101' });
+    const [stock] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [s.runtimeId] }));
+    expect(stock?.option).toBeNull();
+  });
+
   it('gives an open trade no realised figures and flags state-machine trades (brief v0.2 §3.5, F4)', async () => {
     const c = await startCycle('Open trade figures');
     await roundTrip(c, c.cycleId, { buy: '50', sell: null });
