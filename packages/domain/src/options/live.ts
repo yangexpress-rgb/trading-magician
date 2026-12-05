@@ -24,12 +24,15 @@ export const LIVE_CHAIN_MAX_DAYS = 400;
 /** The expected-move cone runs this many calendar days ahead. */
 export const CONE_MAX_DAYS = 60;
 
-/** The stock feed a `quote` price came from: Alpaca's delayed consolidated feed, or IEX's own trades. */
-export type LiveChainPriceFeed = 'delayed_sip' | 'iex';
+/**
+ * The stock feed a `quote` price came from: Alpaca's real-time consolidated
+ * feed (`sip`, N609), its 15-minute delayed one, or IEX's own trades.
+ */
+export type LiveChainPriceFeed = 'sip' | 'delayed_sip' | 'iex';
 
 /**
  * What the chain was priced at, in words (N564): "$672.16 (delayed consolidated
- * trade, 3:42 pm ET)", "$672.16 (IEX trade, 3:42 pm ET)" or "$672.16 (last close)",
+ * trade, 3:42 pm ET)", "$672.16 (consolidated trade, 3:42 pm ET)", "$672.16 (IEX trade, 3:42 pm ET)" or "$672.16 (last close)",
  * with the time written as the chain time is.
  */
 export function pricedAtText(
@@ -38,7 +41,12 @@ export function pricedAtText(
   const price = `$${view.underlyingPrice.toFixed(2)}`;
   if (view.priceSource === 'close') return `${price} (last close)`;
   if (view.priceSource === 'quote' && view.priceTime) {
-    const what = view.priceFeed === 'iex' ? 'IEX trade' : 'delayed consolidated trade';
+    const what =
+      view.priceFeed === 'iex'
+        ? 'IEX trade'
+        : view.priceFeed === 'sip'
+          ? 'consolidated trade'
+          : 'delayed consolidated trade';
     const time = new Date(view.priceTime)
       .toLocaleTimeString('en-US', { timeZone: NYSE_ZONE, hour: 'numeric', minute: '2-digit' })
       .toLowerCase();

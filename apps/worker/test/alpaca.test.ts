@@ -228,7 +228,7 @@ describe('routing a real instrument', () => {
     });
     expect(bars).toHaveLength(21);
     expect(dataVersion).toMatch(/^alpaca-iex-/);
-    expect(warnings.join(' ')).toMatch(/IEX/);
+    expect(warnings.join(' ')).not.toMatch(/IEX/); // SIP feed (N609)
   });
 
   it('prices many instruments in one request, and bars them in one (ADR 0087)', async () => {

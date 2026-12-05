@@ -135,7 +135,8 @@ describe('stock screens', () => {
     const done = await screen(userB);
     expect(done.status).toBe('ready');
     expect(done.source).toBe('Alpaca prices');
-    expect(done.warnings.join(' ')).toMatch(/IEX/);
+    // SIP feed (N609): no IEX-only volume note.
+    expect(done.warnings.join(' ')).not.toMatch(/IEX/);
     const rows = done.rows!.map(fromScreenTuple);
     expect(rows.map((r) => r.symbol).sort()).toEqual(['ZTSTA', 'ZTSTB', 'ZTSTX']);
     const a = rows.find((r) => r.symbol === 'ZTSTA')!;

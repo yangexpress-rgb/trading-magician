@@ -9,8 +9,14 @@ export const ALPACA_PAPER_TRADING_URL = 'https://paper-api.alpaca.markets';
 export const ALPACA_LIVE_TRADING_URL = 'https://api.alpaca.markets';
 export const ALPACA_DATA_URL = 'https://data.alpaca.markets';
 
-/** The free real-time feed every Alpaca account gets: the IEX exchange only. */
-export const ALPACA_DATA_FEED = 'iex';
+/**
+ * The stock/ETF feed for snapshots, screens and bars: SIP, the consolidated
+ * tape of every US exchange, real time. The app's Alpaca key is on the
+ * Algo Trader Plus plan since 2026-12-05 (N609, ADR 0160); before that it
+ * was the free IEX feed (one exchange's trades only). A key on the free plan
+ * is refused recent SIP data (403).
+ */
+export const ALPACA_DATA_FEED = 'sip';
 
 const LIVE_TRADING_HOSTS = new Set(['api.alpaca.markets', 'broker-api.alpaca.markets']);
 

@@ -5,9 +5,10 @@ import type { LiveChainPriceFeed } from '@tm/domain';
  * The underlying's current price for the live chain (option chain brief v0.2
  * D4, N564, ADR 0155). Alpaca's option chain carries no underlying price, so
  * the live chain used to be priced at the last close all day. This asks for
- * the stock's latest trade on Alpaca's delayed consolidated feed
- * (`delayed_sip`, 15 minutes behind, the same delayed footing as the chain),
- * and on a plan that refuses it, the IEX feed, labelled as such.
+ * the stock's latest trade on Alpaca's real-time consolidated feed (`sip`,
+ * Algo Trader Plus, N609, the same real-time footing as the OPRA chain); on a
+ * plan that refuses it, the 15-minute delayed one (`delayed_sip`); and on a
+ * plan that refuses that, the IEX feed. Each is labelled as such.
  */
 
 export interface UnderlyingSpot {
@@ -41,11 +42,13 @@ async function latestTrade(
 
 export function alpacaUnderlyingSpot(client: AlpacaClient): UnderlyingSpotSource {
   return async (symbol) => {
-    try {
-      return await latestTrade(client, symbol, 'delayed_sip');
-    } catch (e) {
-      // 400/403/422: the key's plan doesn't serve the delayed SIP feed. Anything else is a real failure.
-      if (!(e instanceof AlpacaRequestError) || ![400, 403, 422].includes(e.status)) throw e;
+    for (const feed of ['sip', 'delayed_sip'] as const) {
+      try {
+        return await latestTrade(client, symbol, feed);
+      } catch (e) {
+        // 400/403/422: the key's plan doesn't serve this feed. Anything else is a real failure.
+        if (!(e instanceof AlpacaRequestError) || ![400, 403, 422].includes(e.status)) throw e;
+      }
     }
     return latestTrade(client, symbol, 'iex');
   };

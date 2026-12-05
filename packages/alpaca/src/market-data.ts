@@ -25,8 +25,10 @@ import { ALPACA_DATA_FEED } from './endpoints';
 import type { AlpacaAccount, AlpacaBar, AlpacaBarsPage, AlpacaSnapshot } from './types';
 
 /**
- * Alpaca market data (ADR 0017): live prices and historical bars from the free
- * IEX feed, behind the same contracts as the demo feed.
+ * Alpaca market data (ADR 0017): live prices and historical bars from the
+ * consolidated SIP feed (`ALPACA_DATA_FEED`), behind the same contracts as the
+ * demo feed. The provider id stays `alpaca-iex`: it is stored on quotes and
+ * data versions, so it names the provider, not the feed.
  */
 
 export const ALPACA_QUOTE_SOURCE = 'alpaca-iex';
@@ -340,7 +342,7 @@ function barsQuery(req: BarRequest, symbols: string, pageToken: string | undefin
 
 /** Alpaca's bars as the app's: regular-session bars that have ended by `cutoff`. */
 function toSeries(req: BarRequest, raw: readonly AlpacaBar[], cutoff: number): BarSeries {
-  const warnings = ['Alpaca’s free feed has IEX exchange trades only, so volumes are lower'];
+  const warnings: string[] = [];
   if (req.interval === '1h') {
     warnings.push('Hourly bars follow clock hours; the first one each day covers 9:30–10:00');
   }

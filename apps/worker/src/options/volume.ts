@@ -22,8 +22,8 @@ import type { StockVolumes } from './stock-volume';
  * - A day is only ever taken from its own snapshot (the recording stores each
  *   day's chain under that day), never filled in from a later one.
  * - Capturing a day again replaces all of that day's rows.
- * - Each row carries the chain feed it came from; Alpaca's indicative feed
- *   is labelled `alpaca_indicative`, never OPRA.
+ * - Each row carries the chain feed it came from; Alpaca's OPRA feed is
+ *   `opra` (N609); days taken from its free indicative feed stay `alpaca_indicative`.
  */
 
 export const OPTION_VOLUME = {

@@ -6,10 +6,11 @@ import type { ChainSource, FetchedChain } from './cboe-options';
 /**
  * Alpaca's option chain as the source of the daily options snapshot and the
  * live chain (ADR 0134, O-024), replacing CBOE's delayed file, which has sat
- * behind a Cloudflare block since 2026-11-20. It uses the free indicative
- * feed through the app's Alpaca key. Alpaca derives those quotes from OPRA
- * and modifies them, so every row is tagged `alpaca_indicative`, never
- * `opra`.
+ * behind a Cloudflare block since 2026-11-20. It uses the real-time OPRA
+ * feed through the app's Alpaca key (Algo Trader Plus since 2026-12-05), so
+ * every row is tagged `opra`. Rows stored before then came from the free
+ * indicative feed (derived from OPRA and modified) and keep their
+ * `alpaca_indicative` tag.
  *
  * Per underlying: the chain snapshots (quotes, last trade, daily bar), 1,000
  * contracts a page, and the listed contracts (open interest with its date),
@@ -76,7 +77,7 @@ const fin = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 export function alpacaChainSource(client: AlpacaClient): ChainSource {
   return {
     source: 'alpaca',
-    feed: 'alpaca_indicative',
+    feed: 'opra',
     async chain(symbol): Promise<FetchedChain> {
       const underlying = symbol.toUpperCase();
       const snaps = new Map<string, Snapshot>();
@@ -87,7 +88,7 @@ export function alpacaChainSource(client: AlpacaClient): ChainSource {
           snapshots?: Record<string, Snapshot> | null;
           next_page_token?: string | null;
         }>(`/v1beta1/options/snapshots/${encodeURIComponent(underlying)}`, {
-          feed: 'indicative',
+          feed: 'opra',
           limit: 1000,
           page_token: token,
         });

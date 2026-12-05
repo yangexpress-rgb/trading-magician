@@ -200,10 +200,10 @@ export function WatchList({
           ? 'Prices are not updating: the app cannot be reached. Retrying…'
           : `Updated ${new Date(list.asOf).toLocaleTimeString('en-US')}. Prices refresh every few seconds while US stocks trade (4 AM to 8 PM New York), once a minute otherwise.`}{' '}
         Chg and Chg% compare the regular session with the close before it; with Ext hours on, Pre
-        and Post prices are compared with the latest regular close. Alpaca’s free feed has IEX
-        exchange trades only. Indices are followed through the ETFs that track them (SPY, QQQ, DIA,
-        IWM), so their Chg% moves with the index. D marks a daily close, such as the VIX from Cboe’s
-        end-of-day history.
+        and Post prices are compared with the latest regular close. Prices come from Alpaca’s
+        consolidated (SIP) feed, every US exchange. Indices are followed through the ETFs that track
+        them (SPY, QQQ, DIA, IWM), so their Chg% moves with the index. D marks a daily close, such
+        as the VIX from Cboe’s end-of-day history.
       </p>
     </div>
   );

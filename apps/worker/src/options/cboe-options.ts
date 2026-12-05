@@ -52,8 +52,9 @@ export interface ChainSource {
   /** Who served the chain, stored on every row (ADR 0134). */
   source: 'cboe' | 'alpaca';
   /**
-   * Which feed the rows come from, stored on every row. Alpaca's free feed is
-   * `alpaca_indicative` (derived from OPRA and modified), never `opra`.
+   * Which feed the rows come from, stored on every row. Alpaca's OPRA feed
+   * (Algo Trader Plus, N609) is `opra`; rows from its free indicative feed
+   * (derived from OPRA and modified) were `alpaca_indicative`.
    */
   feed: 'cboe' | 'opra' | 'alpaca_indicative';
   chain(symbol: string): Promise<FetchedChain>;
