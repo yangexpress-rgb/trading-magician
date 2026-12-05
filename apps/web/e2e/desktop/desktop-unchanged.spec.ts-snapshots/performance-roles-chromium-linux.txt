@@ -104,7 +104,6 @@
       - button
     - button
     - combobox:
-    - alert:
     - group:
       - table:
         - rowgroup:
@@ -180,7 +179,6 @@
     - heading [level=2]
     - button
     - combobox:
-    - alert:
     - group:
       - table:
         - rowgroup:
