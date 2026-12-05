@@ -433,6 +433,103 @@ export function dayOverOf(
   };
 }
 
+/**
+ * A stored sale still marked open whose contracts the run's fills show closed
+ * (cycle-records brief v0.2 §4.4). The worker brings `wheel_sale` up to date
+ * only while the run is running, so a contract closed after the run stopped
+ * (Close from Execution) stays open in the stored row. The fills are the
+ * truth: read them here, never write the row from a read.
+ */
+interface ClosedSince {
+  status: WheelSaleStatus;
+  closedAt: Date | null;
+  closeCost: string;
+  shareBasis: string | null;
+  sharePl: string | null;
+  closeIntentId: string | null;
+}
+
+async function closedSince(
+  tx: Transaction,
+  runtimeId: string,
+  rows: readonly { openIntentId: string; status: string }[],
+): Promise<Map<string, ClosedSince>> {
+  const out = new Map<string, ClosedSince>();
+  const open = new Set(rows.filter((r) => r.status === 'open').map((r) => r.openIntentId));
+  if (open.size === 0) return out;
+  const { list } = await wheelFills(tx, runtimeId);
+  for (const r of wheelSalesFromFills(list)) {
+    if (r.status === 'open' || !open.has(r.openIntentId)) continue;
+    out.set(r.openIntentId, {
+      status: r.status,
+      closedAt: r.closedAt ? new Date(r.closedAt) : null,
+      closeCost: r.closeCost,
+      shareBasis: r.shareBasis,
+      sharePl: r.sharePl,
+      closeIntentId: r.closeIntentId,
+    });
+  }
+  return out;
+}
+
+/** listWheelSales' rows with closedSince applied, and the closing order's fields for those. */
+async function withClosedSince<
+  T extends {
+    openIntentId: string;
+    status: string;
+    closedAt: Date | null;
+    closeCost: string;
+    shareBasis: string | null;
+    sharePl: string | null;
+    closeIntentId: string | null;
+    closeSource: string | null;
+    closePhase: string | null;
+    closeReason: string | null;
+    closeLifecycle: string | null;
+    closeRoll: boolean;
+  },
+>(tx: Transaction, runtimeId: string, rows: readonly T[]): Promise<T[]> {
+  const since = await closedSince(tx, runtimeId, rows);
+  if (since.size === 0) return [...rows];
+  const ids = [...since.values()].flatMap((c) => (c.closeIntentId ? [c.closeIntentId] : []));
+  const intents = new Map(
+    ids.length === 0
+      ? []
+      : (
+          await tx
+            .select({
+              id: orderIntents.id,
+              source: orderIntents.source,
+              phase: orderIntents.phase,
+              closeReason: orderIntents.closeReason,
+              lifecycle: sql<string | null>`${orderIntents.optionDetail} ->> 'lifecycle'`,
+              roll: sql<boolean>`(${orderIntents.optionDetail} -> 'roll') is not null`,
+            })
+            .from(orderIntents)
+            .where(inArray(orderIntents.id, ids))
+        ).map((i) => [i.id, i]),
+  );
+  return rows.map((r) => {
+    const c = r.status === 'open' ? since.get(r.openIntentId) : undefined;
+    if (!c) return r;
+    const i = c.closeIntentId ? intents.get(c.closeIntentId) : undefined;
+    return {
+      ...r,
+      status: c.status,
+      closedAt: c.closedAt,
+      closeCost: c.closeCost,
+      shareBasis: c.shareBasis,
+      sharePl: c.sharePl,
+      closeIntentId: c.closeIntentId,
+      closeSource: i?.source ?? null,
+      closePhase: i?.phase ?? null,
+      closeReason: i?.closeReason ?? null,
+      closeLifecycle: i?.lifecycle ?? null,
+      closeRoll: i?.roll ?? false,
+    };
+  });
+}
+
 export interface WheelRunSales {
   runtimeId: string;
   sales: WheelSaleView[];
@@ -458,6 +555,7 @@ export async function listWheelSales(
     .select({
       id: wheelSales.id,
       runtimeId: wheelSales.runtimeId,
+      openIntentId: wheelSales.openIntentId,
       side: wheelSales.side,
       blockId: wheelSales.blockId,
       right: wheelSales.optionRight,
@@ -507,7 +605,11 @@ export async function listWheelSales(
     ]),
   );
   for (const id of runtimeIds) {
-    const own = rows.filter((r) => r.runtimeId === id);
+    const own = await withClosedSince(
+      tx,
+      id,
+      rows.filter((r) => r.runtimeId === id),
+    );
     const run = states.get(id);
     const wheel = run?.wheel;
     const units = run?.units ?? 1;
@@ -594,6 +696,7 @@ export async function campaignsByCycle(
       id: wheelSales.id,
       cycleId: wheelSales.cycleId,
       runtimeId: wheelSales.runtimeId,
+      openIntentId: wheelSales.openIntentId,
       side: wheelSales.side,
       right: wheelSales.optionRight,
       contracts: wheelSales.contracts,
@@ -612,9 +715,22 @@ export async function campaignsByCycle(
     .where(inArray(wheelSales.cycleId, [...cycleIds]));
   const byCycle = new Map<string, typeof rows>();
   for (const r of rows) byCycle.set(r.cycleId, [...(byCycle.get(r.cycleId) ?? []), r]);
-  for (const [cycleId, own] of byCycle) {
-    const first = own[0];
+  for (const [cycleId, stored] of byCycle) {
+    const first = stored[0];
     if (!first) continue;
+    const since = await closedSince(tx, first.runtimeId, stored);
+    const own = stored.map((r) => {
+      const c = r.status === 'open' ? since.get(r.openIntentId) : undefined;
+      return c
+        ? {
+            ...r,
+            status: c.status,
+            closedAt: c.closedAt,
+            closeCost: c.closeCost,
+            sharePl: c.sharePl,
+          }
+        : r;
+    });
     const assets = await processAssetTrades(tx, first.runtimeId);
     out.set(
       cycleId,
