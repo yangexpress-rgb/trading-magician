@@ -4,6 +4,7 @@ import type { OrderRowDto, PerformanceTradeDto } from '@tm/contracts';
 import { formatDateTime, nyDate, type DisplayPreferences } from '@tm/domain';
 import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
 import { DataTable } from '@/components/list/data-table';
+import { useListLayout } from '@/components/list/list-layouts';
 import { dayIn, type ColumnFilters, type ListColumn } from '@/lib/list-table';
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -285,6 +286,7 @@ export function CycleRecords({
   onFilters,
   columnTools = false,
   rememberAs,
+  layoutList,
 }: {
   trades: PerformanceTradeDto[];
   /** Shown a page at a time: every cycle is here, sorted and filtered as a whole first. */
@@ -307,12 +309,15 @@ export function CycleRecords({
   columnTools?: boolean;
   /** Where the sort is remembered; the label without one. */
   rememberAs?: string | undefined;
+  /** The list id saved layouts are kept under (N590); no Layout button without one. */
+  layoutList?: string | undefined;
 }) {
   const [open, setOpen] = useState<PerformanceTradeDto | null>(null);
   const columns = useMemo(
     () => cycleColumns({ showStrategy, showRun, prefs, onDetails: setOpen }),
     [showStrategy, showRun, prefs],
   );
+  const { layout, onWidth, toolbar } = useListLayout(layoutList, columns);
   return (
     <>
       <DataTable
@@ -328,6 +333,9 @@ export function CycleRecords({
         today={dayIn(new Date(), prefs.timeZone)}
         rememberAs={rememberAs}
         columnTools={columnTools}
+        layout={layout}
+        onWidth={onWidth}
+        toolbar={toolbar}
         phoneStack
       />
       <CycleRecordDialog trade={open} when={when} onClose={() => setOpen(null)} />

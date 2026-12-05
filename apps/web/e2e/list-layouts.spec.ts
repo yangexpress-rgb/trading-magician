@@ -1,6 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
 import type { PerformanceTradeDto } from '@tm/contracts';
-import { signUpAndVerify, test, uniqueEmail } from './fixtures';
+import { PASSWORD, signIn, signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
  * The column-described table on Execution › Cycles (list layouts brief v0.2):
@@ -64,6 +64,13 @@ function trades(): PerformanceTradeDto[] {
       ],
     } satisfies PerformanceTradeDto;
   });
+}
+
+/** The shown column ids, left to right. */
+async function headerIds(table: Locator): Promise<string[]> {
+  return table
+    .locator('thead th')
+    .evaluateAll((ths) => ths.map((th) => th.getAttribute('data-col') ?? ''));
 }
 
 /** One column's cells on the shown page, top to bottom. */
@@ -136,4 +143,118 @@ test('Cycles sorts and filters every cycle, and a double-click filters without r
   await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 4 });
   await page.mouse.up();
   expect((await strategy.boundingBox())!.width).toBeGreaterThan(before + 60);
+});
+
+test('Cycles layouts: hide, move, save, default on a second browser, widths, delete', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const email = uniqueEmail('layouts-saved');
+  await signUpAndVerify(page, email);
+  await page.route('**/api/v1/performance/trades**', (route) =>
+    route.fulfill({ json: { currency: 'USD', trades: trades() } }),
+  );
+  await page.goto('/execution/cycles');
+  const table = page.getByRole('table', { name: 'Cycles' });
+  await expect(table.locator('tbody tr')).toHaveCount(50);
+  const picker = page.getByRole('combobox', { name: 'Layout' });
+  await expect(picker).toBeEnabled();
+  await expect(picker.locator('option:checked')).toHaveText('System default (default)');
+  const systemOrder = await headerIds(table);
+  expect(systemOrder).toContain('fees');
+
+  // Remember a sort first (§8 check 9): Net P/L high to low.
+  const net = table.getByRole('columnheader', { name: /^Net P\/L/ });
+  await net.getByRole('button', { name: /^Net P\/L/ }).click();
+  await expect(net).toHaveAttribute('aria-sort', 'ascending');
+  await net.getByRole('button', { name: /^Net P\/L/ }).click();
+  await expect(net).toHaveAttribute('aria-sort', 'descending');
+
+  // §8 check 1: hide Fees, move Reason to the front, save as "Test".
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Layout' });
+  await panel.getByRole('checkbox', { name: 'Fees' }).uncheck();
+  const reasonAt = (await panel.getByRole('listitem').allTextContents()).findIndex((t) =>
+    t.includes('Reason'),
+  );
+  for (let i = 0; i < reasonAt; i++) {
+    await panel.getByRole('button', { name: 'Move Reason left' }).click();
+  }
+  expect((await headerIds(table))[0]).toBe('reason');
+  expect(await headerIds(table)).not.toContain('fees');
+  await expect(page.getByText('Changed, not saved')).toBeVisible();
+
+  // §8 check 9: the sort stays on Net P/L after hiding and moving other columns.
+  await expect(net).toHaveAttribute('aria-sort', 'descending');
+  expect((await column(table, 'net'))[0]).toContain('1,811.35');
+
+  // §8 check 7: with every column unticked nothing can be saved.
+  for (const box of await panel.getByRole('checkbox').all()) await box.uncheck();
+  await expect(panel.getByRole('alert')).toContainText('Tick at least one column');
+  await expect(panel.getByRole('button', { name: 'Save as new…' })).toBeDisabled();
+  await panel.getByRole('button', { name: 'Undo changes' }).click();
+
+  // Again: hide Fees, Reason first, then save as "Test".
+  await panel.getByRole('checkbox', { name: 'Fees' }).uncheck();
+  for (let i = 0; i < reasonAt; i++) {
+    await panel.getByRole('button', { name: 'Move Reason left' }).click();
+  }
+  await panel.getByRole('button', { name: 'Save as new…' }).click();
+  await panel.getByLabel('Name of the new layout').fill('Test');
+  await panel.getByRole('button', { name: 'Save layout' }).click();
+  await expect(picker.locator('option:checked')).toHaveText('Test');
+  await expect(page.getByText('Changed, not saved')).toHaveCount(0);
+
+  // §8 check 6: drag Net P/L wider and save.
+  await page.keyboard.press('Escape');
+  const handle = net.getByRole('separator', { name: 'Width of Net P/L' });
+  await handle.scrollIntoViewIfNeeded();
+  const before = (await net.boundingBox())!.width;
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const wider = (await net.boundingBox())!.width;
+  expect(wider).toBeGreaterThan(before + 60);
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Changed, not saved')).toHaveCount(0);
+
+  // §8 check 2: make "Test" the default; reload here, then a second browser.
+  await panel.getByRole('button', { name: 'Make default' }).click();
+  await expect(picker.locator('option:checked')).toHaveText('Test (default)');
+  await page.reload();
+  await expect(picker.locator('option:checked')).toHaveText('Test (default)');
+  await expect.poll(async () => (await headerIds(table))[0]).toBe('reason');
+  expect(await headerIds(table)).not.toContain('fees');
+
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await second.route('**/api/v1/performance/trades**', (route) =>
+    route.fulfill({ json: { currency: 'USD', trades: trades() } }),
+  );
+  await signIn(second, email, PASSWORD);
+  await second.waitForURL(/\/strategy-lab$/);
+  await second.goto('/execution/cycles');
+  const table2 = second.getByRole('table', { name: 'Cycles' });
+  await expect(
+    second.getByRole('combobox', { name: 'Layout' }).locator('option:checked'),
+  ).toHaveText('Test (default)');
+  await expect.poll(async () => (await headerIds(table2))[0]).toBe('reason');
+  expect(await headerIds(table2)).not.toContain('fees');
+  const net2 = table2.getByRole('columnheader', { name: /^Net P\/L/ });
+  expect(Math.abs((await net2.boundingBox())!.width - wider)).toBeLessThan(3);
+  await other.close();
+
+  // §8 check 3: delete the default; the list goes back to System default.
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await panel.getByRole('button', { name: 'Delete…' }).click();
+  await panel.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(picker.locator('option:checked')).toHaveText('System default (default)');
+  expect(await headerIds(table)).toEqual(systemOrder);
+  await page.reload();
+  await expect(picker.locator('option:checked')).toHaveText('System default (default)');
+  expect(await headerIds(table)).toEqual(systemOrder);
 });

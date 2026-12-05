@@ -4396,3 +4396,42 @@ export const watchQuotes = pgTable(
   },
   (t) => [check('watch_quote_last', sql`${t.last} > 0`)],
 );
+
+/** One column in a saved list layout: shown or not, and a width once dragged. */
+export interface ListLayoutColumn {
+  id: string;
+  visible: boolean;
+  width?: number;
+}
+
+/**
+ * A person's saved arrangement of one list (N590, list layouts brief v0.2 §4):
+ * which columns show, left to right, and their widths. Private to its owner;
+ * at most one default per (person, list, scope). `scope` is `any` now and
+ * leaves room for a phone default later without a migration. System default
+ * is not stored: it is the list's own registry.
+ */
+export const listLayouts = pgTable(
+  'list_layout',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    listId: text('list_id').notNull(),
+    name: text('name').notNull(),
+    columns: jsonb('columns').$type<ListLayoutColumn[]>().notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    scope: text('scope').notNull().default('any'),
+    ...timestamps(),
+  },
+  (t) => [
+    uniqueIndex('list_layout_name_idx').on(t.userId, t.listId, t.name),
+    uniqueIndex('list_layout_default_idx')
+      .on(t.userId, t.listId, t.scope)
+      .where(sql`${t.isDefault}`),
+    check('list_layout_name', sql`char_length(${t.name}) between 1 and 40`),
+    check('list_layout_list', sql`${t.listId} ~ '^[a-z][a-z0-9.-]{0,63}$'`),
+    check('list_layout_scope', sql`${t.scope} in ('any', 'phone', 'desktop')`),
+  ],
+);

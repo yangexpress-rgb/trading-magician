@@ -56,6 +56,7 @@ export function CyclesTab({
         onFilters={onColumnFilters}
         columnTools
         rememberAs="execution.cycles"
+        layoutList="execution.cycles"
         footer={(total) => <Pager page={page} total={total} noun="cycles" onPage={onPage} />}
       />
       <p className="text-xs text-ink-muted">
