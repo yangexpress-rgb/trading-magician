@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { chainSideFigures, chainStrikeWindow, expiryLabel } from './chain-table';
+import {
+  chainSideFigures,
+  chainStrikeWindow,
+  defaultChainStrikeWindow,
+  expiryLabel,
+} from './chain-table';
 import type { LiveChainSide } from './live';
 import { bsmPrice } from './pricing';
 
@@ -123,6 +128,19 @@ describe('the strike window and the spot divider', () => {
     const high = chainStrikeWindow(strikes, 700, 3);
     expect(high.rows.map((r) => r.strike)).toEqual([675, 680, 685]);
     expect(high.dividerAfter).toBe(2);
+  });
+
+  it('keeps strikes within $10 of the price for the dollar window (N618)', () => {
+    const w = chainStrikeWindow(strikes, 672.16, 'usd10');
+    expect(w.rows.map((r) => r.strike)).toEqual([665, 670, 671, 672, 673, 674, 675, 680]);
+    expect(w.rows[w.dividerAfter]!.strike).toBe(672);
+  });
+
+  it('opens on ±$10 over $200 and ±6 strikes otherwise (N618)', () => {
+    expect(defaultChainStrikeWindow(654.41)).toBe('usd10');
+    expect(defaultChainStrikeWindow(200)).toBe(6);
+    expect(defaultChainStrikeWindow(45)).toBe(6);
+    expect(defaultChainStrikeWindow(null)).toBe(6);
   });
 
   it('names an expiry by month and day', () => {

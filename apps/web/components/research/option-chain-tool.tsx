@@ -6,6 +6,7 @@ import {
   CHAIN_STRIKE_WINDOWS,
   chainSideFigures,
   chainStrikeWindow,
+  defaultChainStrikeWindow,
   expiryLabel,
   chainBidAskText,
   chainQuotesText,
@@ -36,7 +37,8 @@ import { useLiveChain } from './use-live-chain';
 export interface OptionChainInitial {
   instrumentId: string | null;
   expiry: string | null;
-  window: ChainStrikeWindow;
+  /** undefined: the address did not say, so the price picks it (N618). */
+  window: ChainStrikeWindow | undefined;
   /** null: the address did not say, so phones open on calls and wider screens on both. */
   side: ChainSideChoice | null;
 }
@@ -70,7 +72,13 @@ const HEAD: Record<Column, string> = {
 const money = (v: number | null) => (v === null ? '—' : v.toFixed(2));
 const DASH = '—';
 
-const WINDOW_LABELS: Record<string, string> = { '6': '±6', '12': '±12', '24': '±24', all: 'All' };
+const WINDOW_LABELS: Record<string, string> = {
+  usd10: '±$10',
+  '6': '±6',
+  '12': '±12',
+  '24': '±24',
+  all: 'All',
+};
 const windowKey = (w: ChainStrikeWindow) => (w === null ? 'all' : String(w));
 
 export function OptionChainTool({
@@ -89,7 +97,8 @@ export function OptionChainTool({
   const [instruments, setInstruments] = useState(initialInstruments);
   const [instrumentId, setInstrumentId] = useState(initial.instrumentId);
   const [expiry, setExpiry] = useState<string | null>(initial.expiry);
-  const [window, setWindow] = useState<ChainStrikeWindow>(initial.window);
+  // undefined until someone picks one: then the price decides (±$10 over $200, N618).
+  const [pickedWindow, setWindow] = useState<ChainStrikeWindow | undefined>(initial.window);
   const [side, setSide] = useState<ChainSideChoice>(initial.side ?? 'both');
   const [picking, setPicking] = useState(false);
   const pickerBox = useRef<HTMLDivElement>(null);
@@ -113,16 +122,19 @@ export function OptionChainTool({
     );
   }, [view, expiry]);
 
+  const window: ChainStrikeWindow =
+    pickedWindow !== undefined ? pickedWindow : defaultChainStrikeWindow(view?.underlyingPrice);
+
   // Keep the address in step so a view can be shared or reopened.
   useEffect(() => {
     const q = new URLSearchParams();
     if (instrumentId) q.set('instrument', instrumentId);
     if (chosen) q.set('expiry', chosen.expiry);
     else if (expiry) q.set('expiry', expiry);
-    q.set('strikes', windowKey(window));
+    if (pickedWindow !== undefined) q.set('strikes', windowKey(pickedWindow));
     q.set('side', side);
     router.replace(`/research/options?${q.toString()}`, { scroll: false });
-  }, [router, instrumentId, chosen, expiry, window, side]);
+  }, [router, instrumentId, chosen, expiry, pickedWindow, side]);
 
   useEffect(() => {
     if (!picking) return;
@@ -308,7 +320,11 @@ function Controls({
             value: windowKey(w),
             label: WINDOW_LABELS[windowKey(w)] ?? windowKey(w),
           }))}
-          onChange={(v) => onWindow(v === 'all' ? null : (Number(v) as ChainStrikeWindow))}
+          onChange={(v) =>
+            onWindow(
+              v === 'all' ? null : v === 'usd10' ? 'usd10' : (Number(v) as ChainStrikeWindow),
+            )
+          }
         />
       </div>
       <Segmented
