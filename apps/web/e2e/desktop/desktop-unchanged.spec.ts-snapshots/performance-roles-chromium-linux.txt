@@ -102,36 +102,65 @@
     - group:
       - button [pressed]
       - button
+    - button
+    - combobox:
+    - alert:
     - group:
       - table:
         - rowgroup:
           - row:
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
         - rowgroup:
           - row
             - cell
@@ -149,16 +178,25 @@
             - cell
   - region:
     - heading [level=2]
+    - button
+    - combobox:
+    - alert:
     - group:
       - table:
         - rowgroup:
           - row:
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
         - rowgroup:
           - row:
             - cell
@@ -166,51 +204,91 @@
             - cell
   - region:
     - heading [level=2]
+    - button
+    - combobox:
     - group:
       - table:
         - rowgroup:
           - row:
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
-            - columnheader
+              - button
+              - separator
+            - columnheader:
+              - text
+              - separator
         - rowgroup:
           - row:
             - cell
@@ -238,24 +316,40 @@
     - paragraph:
   - region:
     - heading [level=2]
+    - button
+    - combobox:
     - group:
       - table:
         - rowgroup:
           - row:
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
             - columnheader:
               - button
+              - button
+              - separator
         - rowgroup:
           - row:
             - cell
