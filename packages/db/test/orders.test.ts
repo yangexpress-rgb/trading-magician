@@ -27,6 +27,7 @@ import {
   dataFeedConnections,
   executionIncidents,
   fills,
+  alertRules,
   notifications,
   instruments,
   orderEvents,
@@ -751,6 +752,12 @@ describe('the account risk layer (Phase 7 P1, ADR 0107)', () => {
       tx.select().from(executionIncidents).where(eq(executionIncidents.accountId, accountB)),
     );
     expect(incident).toMatchObject({ kind: 'account_daily_loss', pausedRuntimes: 1 });
+    // It is the rule "Account daily loss limit" (inventory 2.6; N614), as a Hard error.
+    const [rule] = await asA((tx) =>
+      tx.select().from(alertRules).where(eq(alertRules.id, incident!.ruleId!)),
+    );
+    expect(rule).toMatchObject({ key: 'account_daily_loss' });
+    expect(incident).toMatchObject({ band: 'hard' });
     expect(incident!.summary).toContain('$1,100.00');
     const notes = await asA((tx) =>
       tx.select().from(notifications).where(eq(notifications.resourceId, incident!.id)),

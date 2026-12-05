@@ -26,6 +26,7 @@ export async function resolveIncidentByUser(
   const [row] = await tx
     .select({
       id: executionIncidents.id,
+      kind: executionIncidents.kind,
       ruleId: executionIncidents.ruleId,
       band: executionIncidents.band,
       accountId: executionIncidents.accountId,
@@ -36,7 +37,8 @@ export async function resolveIncidentByUser(
     .where(eq(executionIncidents.id, input.incidentId));
   if (!row || row.resolvedAt) throw new OrderError('not_found', 'This incident is not open');
   const subjectId = row.subjectId ?? row.accountId;
-  if (!row.ruleId || !row.band || !subjectId) {
+  // A safety pause's incident names its rule (N614) but resolves as before.
+  if (row.kind !== 'rule_alert' || !row.ruleId || !row.band || !subjectId) {
     await resolveIncident(tx, {
       userId: input.userId,
       incidentId: row.id,

@@ -9,6 +9,7 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
 import { IntegrationError } from './feeds';
+import { codeRule } from './alert-rules';
 import { openIncident, resolveIncident } from './incidents';
 import { notify } from './notifications';
 import {
@@ -371,6 +372,14 @@ export async function applyChainStep(
           .set({ summary, details })
           .where(eq(executionIncidents.id, open.id));
       }
+      // The rule "Every feed for an account stopped" (inventory 2.5; N614). An
+      // incident open for a switch becomes the rule's, so the pause joins it.
+      const rule = await codeRule(tx, userId, 'account_feeds_stopped');
+      if (open && rule.ruleId)
+        await tx
+          .update(executionIncidents)
+          .set({ ruleId: rule.ruleId, band: 'hard' })
+          .where(eq(executionIncidents.id, open.id));
       await openIncident(tx, {
         userId,
         kind: 'account_feed',
@@ -379,6 +388,8 @@ export async function applyChainStep(
         details,
         pause: running.map((r) => r.id),
         link,
+        ruleId: rule.ruleId,
+        band: rule.ruleId ? 'hard' : undefined,
       });
       return active;
     }

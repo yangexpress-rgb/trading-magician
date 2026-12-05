@@ -2,7 +2,7 @@ import {
   brokerFiguresStaleAfterMs,
   RULE_READING_TEXT,
   readingsUsed,
-  SEED_RULES,
+  ALL_SEED_RULES,
   seedRuleFor,
   type ReadingSource,
   type RuleScope,
@@ -69,7 +69,7 @@ export async function ensureSeedRules(tx: Transaction, userId: string): Promise<
       await tx.select({ key: alertRules.key }).from(alertRules).where(eq(alertRules.userId, userId))
     ).map((r) => r.key),
   );
-  let missing = SEED_RULES.filter((r) => !have.has(r.key));
+  let missing = ALL_SEED_RULES.filter((r) => !have.has(r.key));
   if (missing.some((r) => r.adminOnly) && !(await isPlatformAdmin(tx)))
     missing = missing.filter((r) => !r.adminOnly);
   if (missing.length === 0) return;
@@ -126,6 +126,39 @@ export async function listRules(
 export async function getRule(tx: Transaction, ruleId: string): Promise<StoredRule | undefined> {
   const [r] = await tx.select().from(alertRules).where(eq(alertRules.id, ruleId));
   return r ? toRule(r) : undefined;
+}
+
+/** A rule judged in code (group 2; N614): its id for the incident, and its "held for" time. */
+export interface CodeRule {
+  ruleId: string | undefined;
+  /** The Hard set's duration, or the seed's when the person has none yet. */
+  durationMs: number;
+}
+
+/**
+ * The person's copy of a rule the code judges (a safety pause), read on each
+ * pass: the incident it opens names the rule, and its duration is the one the
+ * person set (inventory group 2; D4, D5).
+ */
+export async function codeRule(tx: Transaction, userId: string, key: string): Promise<CodeRule> {
+  const seed = seedRuleFor(key);
+  const fallback = (seed?.definition.hard?.durationSec ?? 0) * 1000;
+  let [row] = await tx
+    .select({ id: alertRules.id, hardSet: alertRules.hardSet })
+    .from(alertRules)
+    .where(and(eq(alertRules.userId, userId), eq(alertRules.key, key)));
+  if (!row) {
+    await ensureSeedRules(tx, userId);
+    [row] = await tx
+      .select({ id: alertRules.id, hardSet: alertRules.hardSet })
+      .from(alertRules)
+      .where(and(eq(alertRules.userId, userId), eq(alertRules.key, key)));
+  }
+  const set = row?.hardSet as ConditionSet | null | undefined;
+  return {
+    ruleId: row?.id,
+    durationMs: set?.durationSec !== undefined ? set.durationSec * 1000 : fallback,
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { evaluateAccountAlerts, evaluateAccountRulesNow } from '../src/account-monitor';
-import { evaluateRules } from '../src/alert-rules';
+import { codeRule, evaluateRules } from '../src/alert-rules';
 import { accountEntryHold, entryHoldRefusal, HELD_AT_SEND, listRules } from '../src/alert-rules';
 import type { Transaction } from '../src/client';
 import { incidentLogDetail, listIncidentLog } from '../src/incident-log';
@@ -226,14 +226,21 @@ describe('the seed rule (check 1)', () => {
   it('exists once per person with exactly the §6 thresholds', async () => {
     const rules = await as((tx) => listRules(tx, userId));
     // The seed rule and, since step 5, the group 1 conversions; the system rule is the admin's only.
+    // Since group 2, the safety pauses judged in code are rules too.
     expect(rules.map((r) => r.key).sort()).toEqual([
+      'account_daily_loss',
+      'account_feeds_stopped',
       'books_over_account',
+      'broker_silent',
+      'broker_throttled',
       'connection_down',
       'drift_at_close',
       'exposure_over_2x',
       'options_sit_out_iv',
       'options_sit_out_spread',
       'orders_over_buying_power',
+      'prices_lost',
+      'prices_stale',
       'rebalance_stuck',
     ]);
     expect(rules.find((r) => r.key === 'books_over_account')).toMatchObject({
@@ -873,5 +880,91 @@ describe('group 1 conversions (step 5; N613)', () => {
         },
       }),
     );
+  });
+});
+
+describe('group 2 conversions: the safety pauses (step 5; N614)', () => {
+  const rule = async (key: string) =>
+    (await as((tx) => ruleSettings(tx, userId))).rules.find((r) => r.key === key)!;
+  const editOf = (r: Awaited<ReturnType<typeof rule>>): RuleEdit => ({
+    name: r.name,
+    description: r.description,
+    enabled: r.enabled,
+    autoClose: r.autoClose,
+    consequence: r.consequence,
+    notify: r.notify,
+    hard: r.hard,
+  });
+
+  it('reads the person’s duration, and only the duration and words change on an edit', async () => {
+    expect(await as((tx) => codeRule(tx, userId, 'broker_silent'))).toMatchObject({
+      durationMs: 60_000,
+    });
+    const before = await rule('broker_silent');
+    expect(before.codeDriven).toMatchObject({ editable: 'duration' });
+    expect(before.codeDriven!.resumeTerms).toContain('resume');
+    await as((tx) =>
+      updateRule(tx, {
+        userId,
+        ruleId: before.id,
+        now: later(1),
+        edit: {
+          ...editOf(before),
+          name: 'Broker quiet',
+          enabled: false,
+          consequence: 'hold_entries',
+          notify: { conditions: [{ reading: 'broker_silent', op: 'gte', value: '1' }] },
+          hard: { ...before.hard!, durationSec: 30 },
+        },
+      }),
+    );
+    const after = await rule('broker_silent');
+    expect(after).toMatchObject({
+      name: 'Broker quiet',
+      enabled: true,
+      consequence: before.consequence,
+      notify: before.notify,
+      hard: { ...before.hard!, durationSec: 30 },
+    });
+    expect(await as((tx) => codeRule(tx, userId, 'broker_silent'))).toMatchObject({
+      ruleId: before.id,
+      durationMs: 30_000,
+    });
+    // Out of range is refused; the stored duration stays.
+    for (const durationSec of [5, 7_200])
+      await expect(
+        as((tx) =>
+          updateRule(tx, {
+            userId,
+            ruleId: before.id,
+            edit: { ...editOf(after), hard: { ...after.hard!, durationSec } },
+          }),
+        ),
+      ).rejects.toBeInstanceOf(RuleEditError);
+    // Put it back as it was.
+    await as((tx) => updateRule(tx, { userId, ruleId: before.id, edit: { ...editOf(before) } }));
+    expect(await as((tx) => codeRule(tx, userId, 'broker_silent'))).toMatchObject({
+      durationMs: 60_000,
+    });
+  });
+
+  it('a rule without an editable threshold keeps its definition (2.6: the account’s own limit)', async () => {
+    const before = await rule('account_daily_loss');
+    expect(before.codeDriven).toMatchObject({ editable: 'none' });
+    await as((tx) =>
+      updateRule(tx, {
+        userId,
+        ruleId: before.id,
+        edit: {
+          ...editOf(before),
+          hard: { conditions: before.hard!.conditions, durationSec: 600 },
+        },
+      }),
+    );
+    expect(await rule('account_daily_loss')).toMatchObject({
+      hard: before.hard,
+      autoClose: false,
+      enabled: true,
+    });
   });
 });

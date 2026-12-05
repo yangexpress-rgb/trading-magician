@@ -3,6 +3,7 @@ import Decimal from 'decimal.js';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
+import { codeRule } from './alert-rules';
 import { openIncident, resolveIncident } from './incidents';
 import { notify } from './notifications';
 import { OrderError } from './orders';
@@ -330,10 +331,14 @@ export async function checkAccountDailyLoss(
     .where(
       and(eq(strategyRuntimes.accountId, input.accountId), eq(strategyRuntimes.status, 'running')),
     );
+  // The rule "Account daily loss limit" (inventory 2.6; N614): the limit is the account's own (D5).
+  const rule = await codeRule(tx, input.userId, 'account_daily_loss');
   await openIncident(tx, {
     userId: input.userId,
     kind: 'account_daily_loss',
     accountId: input.accountId,
+    ruleId: rule.ruleId,
+    band: rule.ruleId ? 'hard' : undefined,
     summary,
     details: {
       loss: loss.toFixed(2),

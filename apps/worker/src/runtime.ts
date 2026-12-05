@@ -10,6 +10,7 @@ import {
 } from '@tm/backtest';
 import { PaperBroker } from '@tm/broker';
 import {
+  codeRule,
   applyBrokerUpdates,
   claimRuntimes,
   DbPaperBrokerStore,
@@ -740,14 +741,22 @@ async function watchBroker(
   if (work.status !== 'running') return work;
   const silentFor = work.state.brokerDownSince === undefined ? 0 : t - work.state.brokerDownSince;
   const throttledFor = work.state.throttledSince === undefined ? 0 : t - work.state.throttledSince;
+  // The rules "Broker silent" and "Alpaca throttling" (inventory 2.1, 2.2; N614)
+  // hold the waits: the person's own, or the defaults (60 s, 5 minutes).
+  if (!health.brokerDown && !health.throttled) return work;
+  const silentRule = await codeRule(tx, work.userId, 'broker_silent');
+  const throttledRule = await codeRule(tx, work.userId, 'broker_throttled');
   let kind: AutoPauseKind;
   let summary: string;
-  if (health.brokerDown && silentFor >= SAFETY.brokerDownPauseMs) {
+  let ruleId: string | undefined;
+  if (health.brokerDown && silentFor >= silentRule.durationMs) {
     kind = 'broker_disconnected';
     summary = `The paper broker has not answered for ${Math.round(silentFor / 1000)} seconds.`;
-  } else if (health.throttled && throttledFor >= SAFETY.throttledPauseMs) {
+    ruleId = silentRule.ruleId;
+  } else if (health.throttled && throttledFor >= throttledRule.durationMs) {
     kind = 'broker_throttled';
     summary = `Alpaca has refused requests as over its limit for ${Math.round(throttledFor / 60_000)} minutes.`;
+    ruleId = throttledRule.ruleId;
   } else {
     return work;
   }
@@ -759,6 +768,8 @@ async function watchBroker(
     summary,
     pause: [work.id],
     link: `/orders?strategy=${work.strategyId}`,
+    ruleId,
+    band: ruleId ? 'hard' : undefined,
   });
   work.state.autoPause = { kind, reason: summary.slice(0, 500), at: t };
   return { ...work, status: 'paused' };
@@ -813,6 +824,8 @@ async function watchFeed(
     userId: work.userId,
     runtimeId: work.id,
     summary: feedIncidentSummary(verdict, limit),
+    // The rule "Prices stale" (inventory 2.3; N614): the threshold is the strategy's own (D5).
+    ruleId: (await codeRule(tx, work.userId, 'prices_stale')).ruleId,
     bad: verdict.bad.length > 0,
     symbols: [...verdict.problems.map((p) => p.symbol), ...verdict.silent.map((s) => s.symbol)],
     link,
@@ -821,12 +834,16 @@ async function watchFeed(
   const longest = Math.max(...verdict.lost.map((l) => l.seconds));
   const throttled = verdict.problems.some((p) => p.reason === 'throttled');
   const lostSummary = `Live prices for ${verdict.lost.map((l) => l.symbol).join(', ')} have been unavailable for ${longest} seconds${throttled ? ' (Alpaca refused the requests as over the key’s limit)' : ''}.`;
+  // The rule "Live prices lost" (inventory 2.4; N614).
+  const lostRule = await codeRule(tx, work.userId, 'prices_lost');
   await openIncident(tx, {
     userId: work.userId,
     kind: 'feed_loss',
     runtimeId: work.id,
     summary: lostSummary,
     pause: [work.id],
+    ruleId: lostRule.ruleId,
+    band: lostRule.ruleId ? 'hard' : undefined,
     link,
     // One notice per outage, naming what it paused (N328).
     notify: 'first_of_kind',
@@ -862,7 +879,8 @@ async function readFeed(
     heartbeat,
     now,
     staleDataSec: limit,
-    pauseAfterMs: SAFETY.feedLossPauseMs,
+    // How long prices may stay stale before the pause: the rule "Live prices lost" (N614).
+    pauseAfterMs: (await codeRule(tx, work.userId, 'prices_lost')).durationMs,
     staleSince: work.state.staleSinceBy ?? {},
   });
   return verdict;

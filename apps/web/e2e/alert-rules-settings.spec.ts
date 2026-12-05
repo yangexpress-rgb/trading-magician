@@ -34,6 +34,17 @@ test('the rules page lists the rule in words, saves a threshold edit and lists t
   const down = page.getByRole('region', { name: 'Broker platform or data feed not responding' });
   await expect(down).toContainText('Notify when its health check fails.');
 
+  // A safety pause judged by the app (group 2): always on, only its wait can change.
+  const silent = page.getByRole('region', { name: 'Broker silent' });
+  await expect(silent).toContainText('Safety pause');
+  await expect(silent).toContainText('Resumes on its own once the cause has been clear for 30 s');
+  await silent.getByRole('button', { name: 'Edit' }).click();
+  const silentEditor = page.getByRole('region', { name: 'Edit Broker silent' });
+  await expect(silentEditor.getByLabel('Held for at least (seconds)')).toHaveValue('60');
+  await expect(silentEditor.getByRole('group', { name: 'Hard error' })).toHaveCount(0);
+  await expect(silentEditor.getByRole('checkbox')).toHaveCount(0);
+  await silentEditor.getByRole('button', { name: 'Cancel' }).click();
+
   await card.getByRole('button', { name: 'Edit' }).click();
   const editor = page.getByRole('region', { name: 'Edit Books over the account' });
   const hard = editor.getByRole('group', { name: 'Hard error' });

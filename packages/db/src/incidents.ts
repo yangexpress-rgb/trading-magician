@@ -374,6 +374,8 @@ export async function openPriceIncident(
     bad: boolean;
     symbols: string[];
     link: string;
+    /** The rule "Prices stale" it belongs to (N614). */
+    ruleId?: string | undefined;
   },
 ): Promise<{ incidentId: string; created: boolean; notified: boolean }> {
   const [existing] = await tx
@@ -413,6 +415,8 @@ export async function openPriceIncident(
       summary: input.summary,
       details,
       link: input.link,
+      ruleId: input.ruleId,
+      band: input.ruleId ? 'notification' : undefined,
       // Told below, once per outage.
       notify: 'never',
     });

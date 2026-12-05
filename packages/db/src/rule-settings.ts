@@ -28,6 +28,38 @@ import { alertRules, executionIncidents, tradingAccounts } from './schema';
 /** An edit the rule can't take, in words (422). */
 export class RuleEditError extends Error {}
 
+/** The shortest and longest "held for" a safety pause may be given (N614). */
+export const CODE_RULE_DURATION = { minSec: 10, maxSec: 3_600 } as const;
+
+/**
+ * A rule judged in code keeps its conditions, consequence and auto-close, and
+ * stays on: only its name, description and (where the code reads it) its Hard
+ * set's duration take the edit (inventory group 2; D4, D5).
+ */
+function codeDrivenEdit(before: typeof alertRules.$inferSelect, edit: RuleEdit): RuleEdit {
+  const code = seedRuleFor(before.key)?.codeDriven;
+  if (!code) return edit;
+  const hard = (before.hardSet as ConditionSet | null) ?? null;
+  let next = hard;
+  if (code.editable === 'duration' && hard) {
+    const sec = edit.hard?.durationSec ?? hard.durationSec ?? 0;
+    if (sec < CODE_RULE_DURATION.minSec || sec > CODE_RULE_DURATION.maxSec)
+      throw new RuleEditError(
+        `Held for must be between ${CODE_RULE_DURATION.minSec} seconds and ${CODE_RULE_DURATION.maxSec / 60} minutes.`,
+      );
+    next = { ...hard, durationSec: sec };
+  }
+  return {
+    name: edit.name,
+    description: edit.description,
+    enabled: true,
+    autoClose: before.autoClose,
+    consequence: before.consequence as RuleEdit['consequence'],
+    notify: (before.notifySet as ConditionSet | null) ?? null,
+    hard: next,
+  };
+}
+
 export interface RuleSettingsRow {
   id: string;
   key: string;
@@ -35,6 +67,8 @@ export interface RuleSettingsRow {
   description: string;
   scope: StoredRule['scope'];
   watches: string;
+  /** Judged in code (a safety pause, N614): what may be edited, and its resume terms. */
+  codeDriven: { editable: 'duration' | 'none'; resumeTerms: string | null } | null;
   enabled: boolean;
   autoClose: boolean;
   consequence: 'hold_entries' | 'pause_runs';
@@ -98,6 +132,7 @@ export async function ruleSettings(tx: Transaction, userId: string): Promise<Rul
       description: r.description,
       scope: r.scope,
       watches: seedRuleFor(r.key)?.watches ?? SCOPE_WORDS[r.scope],
+      codeDriven: seedRuleFor(r.key)?.codeDriven ?? null,
       enabled: r.enabled,
       autoClose: r.definition.autoClose,
       consequence: r.definition.consequence,
@@ -129,7 +164,7 @@ export async function updateRule(
     .from(alertRules)
     .where(and(eq(alertRules.id, input.ruleId), eq(alertRules.userId, input.userId)));
   if (!before) throw new OrderError('not_found', 'No such rule');
-  const e = input.edit;
+  const e = codeDrivenEdit(before, input.edit);
   // A rule reads one source, the one it was seeded on (§5): its readings
   // arrive together on that source's clock. A system rule notifies only.
   const source = ruleSource({
