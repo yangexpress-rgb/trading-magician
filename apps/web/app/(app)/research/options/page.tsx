@@ -46,10 +46,11 @@ export default async function OptionChainPage({
     null;
   const rawExpiry = one(params.expiry);
   const rawWindow = one(params.strikes);
-  const window: ChainStrikeWindow =
+  // No window in the address: the tool picks one from the price once the chain loads (N618).
+  const window: ChainStrikeWindow | undefined =
     rawWindow === 'all'
       ? null
-      : (CHAIN_STRIKE_WINDOWS.find((w) => w !== null && String(w) === rawWindow) ?? 6);
+      : CHAIN_STRIKE_WINDOWS.find((w) => w !== null && String(w) === rawWindow);
   const rawSide = one(params.side);
   const side: ChainSideChoice | null =
     rawSide === 'calls' || rawSide === 'puts' || rawSide === 'both' ? rawSide : null;
