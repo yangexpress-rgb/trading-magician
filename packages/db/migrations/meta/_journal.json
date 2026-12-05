@@ -1086,6 +1086,13 @@
       "when": 1796490326542,
       "tag": "0154_rule_subjects",
       "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "7",
+      "when": 1796503293578,
+      "tag": "0155_machine_close_decisions",
+      "breakpoints": true
     }
   ]
 }

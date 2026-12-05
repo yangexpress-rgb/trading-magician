@@ -18,12 +18,14 @@ import {
   insertTransition,
   notify,
   recordAudit,
+  recordCloseDecisions,
   recordOrderIntent,
   requestCancel,
   saveCycle,
   saveRuntimeState,
   updateTransition,
   type MachineActiveTransition,
+  type MachineCloseDecision,
   type MachineRunState,
   type TransitionEntered,
   type RuntimeWork,
@@ -48,6 +50,7 @@ import {
   nyDate,
   planRebalance,
   regularSessionOpenAt,
+  rowTruth,
   tradingDaysBetween,
   type BrokerAdapter,
   type HistoricalDataProvider,
@@ -175,6 +178,13 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     fromStateId: string;
     why: unknown[];
   }[] = [];
+  // N619: each close's decision in full is kept, the newest KEEP_CLOSES of a pass
+  // (a pass decides one close a day; the first replays the history).
+  const pending = timeline.filter(
+    (end) => !m.lastDecidedOn || nyDate(new Date(end)) > m.lastDecidedOn,
+  ).length;
+  let seen = 0;
+  const closes: MachineCloseDecision[] = [];
   for (const end of timeline) {
     const on = nyDate(new Date(end));
     if (m.lastDecidedOn && on <= m.lastDecidedOn) continue;
@@ -182,6 +192,8 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     const v = machineView(m.start, m.switches, on, tradingDaysBetween);
     const decision = decideDay(def.machine, v, view);
     m.lastDecidedOn = on;
+    if (++seen > pending - KEEP_CLOSES)
+      closes.push(closeDecision(def.machine, { on, v, decision }, view, rows));
     if (decision.kind !== 'switch') continue;
     m.switches.push({ on, fromStateId: v.current, toStateId: decision.toStateId });
     const row = rows.get(decision.rowId);
@@ -202,6 +214,7 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
       why,
     };
   }
+  await recordCloseDecisions(tx, work.userId, work.id, closes);
   const current = m.switches.at(-1)?.toStateId ?? m.start.stateId;
 
   // Marks, equity and the halts (§2.8): paper capital plus what the run's fills made.
@@ -368,6 +381,39 @@ export function enteredFor(m: MachineRunState, current: string): TransitionEnter
   const e = m.entered;
   if (!e || e.on !== last.on || e.toStateId !== current) return undefined;
   return { on: e.on, fromStateId: e.fromStateId, rowId: e.rowId, why: e.why };
+}
+
+/** Closes a pass keeps in full (N619): the newest, so a worker gap of a week loses none. */
+export const KEEP_CLOSES = 10;
+
+/**
+ * One close's decision in full (N619): the rows tested from the top, each with
+ * its truth and checks, up to the row that decided (all of them when none was
+ * true), as `decideDay` tested them.
+ */
+export function closeDecision(
+  machine: MachineDefinition['machine'],
+  step: { on: string; v: ReturnType<typeof machineView>; decision: ReturnType<typeof decideDay> },
+  resolver: MarketView,
+  rows: ReadonlyMap<string, MachineRow>,
+): MachineCloseDecision {
+  const { on, v, decision } = step;
+  const env = { view: v, resolver, rows };
+  const tested: MachineCloseDecision['rows'] = [];
+  for (const row of machine.rows) {
+    const truth = rowTruth(row, env);
+    tested.push({ rowId: row.id, truth: truth ?? null, why: whyOf(row, env) });
+    if (row.id === decision.rowId) break;
+  }
+  return {
+    on,
+    fromStateId: v.current,
+    stateId: decision.kind === 'switch' ? decision.toStateId : v.current,
+    kind: decision.kind,
+    ...(decision.kind === 'stay' ? { reason: decision.reason } : {}),
+    rowId: decision.rowId ?? null,
+    rows: tested,
+  };
 }
 
 function whyOf(

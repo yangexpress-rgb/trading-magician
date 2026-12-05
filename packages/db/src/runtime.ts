@@ -290,6 +290,20 @@ export interface MachineRunState {
   nextSeq: number;
 }
 
+export interface MachineCloseDecision {
+  on: string;
+  /** The state held coming into the close. */
+  fromStateId: string;
+  /** The state after it. */
+  stateId: string;
+  kind: 'switch' | 'stay';
+  /** For a stay: a stay row won, the winning row names the state held, a row was unknown, or none was true. */
+  reason?: 'row' | 'same_state' | 'unknown' | 'no_row' | undefined;
+  /** The row that decided; null when no row was true. */
+  rowId: string | null;
+  rows: { rowId: string; truth: boolean | null; why: unknown[] }[];
+}
+
 export interface MachineEnteredSwitch {
   on: string;
   fromStateId: string;

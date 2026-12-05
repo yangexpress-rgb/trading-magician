@@ -15,6 +15,7 @@ import {
   getStrategy,
   listNotifications,
   listStrategies,
+  listCloseDecisions,
   listTransitions,
   machineRunState,
   pauseRuntime,
@@ -40,6 +41,7 @@ import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { processNextRun } from '../src/backtests';
+import { KEEP_CLOSES } from '../src/machine-runtime';
 import { createRuntimeCaches, runRuntimePass, type RuntimeWorkerOptions } from '../src/runtime';
 
 /**
@@ -275,6 +277,17 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
     expect(m?.lastDecidedOn).toBe('2026-10-06');
     expect(m?.proposal?.stateId).toBeDefined();
     expect(await orders(runtimeId)).toEqual([]);
+    // N619: the replay keeps its newest closes in full, newest first; each names
+    // the rows tested from the top up to the one that decided, with their checks.
+    const kept = await asUser((tx) => listCloseDecisions(tx, runtimeId));
+    expect(kept).toHaveLength(KEEP_CLOSES);
+    expect(kept[0]!.on).toBe('2026-10-06');
+    expect(kept[0]!.stateId).toBe(m!.proposal!.stateId);
+    for (const d of kept) {
+      expect(d.rows.length).toBeGreaterThan(0);
+      if (d.rowId) expect(d.rows.at(-1)!.rowId).toBe(d.rowId);
+      expect(d.rows.slice(0, -1).every((r) => r.truth === false)).toBe(true);
+    }
     const notes = await asUser((tx) => listNotifications(tx, { limit: 50 }));
     expect(notes.notifications.some((n) => n.title.includes('replay done'))).toBe(true);
 

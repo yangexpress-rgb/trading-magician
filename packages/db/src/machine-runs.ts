@@ -1,9 +1,9 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Transaction } from './client';
-import { strategyRuntimes, strategyTransitions } from './schema';
+import { machineCloseDecisions, strategyRuntimes, strategyTransitions } from './schema';
 import { addDays, tradingDaysBetween } from '@tm/domain';
 import { performanceTimeseries } from './performance-views';
-import type { MachineRunState } from './runtime';
+import type { MachineCloseDecision, MachineRunState } from './runtime';
 
 /**
  * State-machine runs (state-machine brief v1.4 §2.4, §2.6, §2.9; ADR 0124
@@ -281,4 +281,56 @@ export async function machineStays(
       ongoing: !next,
     };
   });
+}
+
+/**
+ * Keeps each close's decision (N619): one row per run and close; a close
+ * already kept is left as it was (the worker decides each close once).
+ */
+export async function recordCloseDecisions(
+  tx: Transaction,
+  userId: string,
+  runtimeId: string,
+  decisions: readonly MachineCloseDecision[],
+): Promise<void> {
+  if (decisions.length === 0) return;
+  await tx
+    .insert(machineCloseDecisions)
+    .values(
+      decisions.map((d) => ({
+        userId,
+        runtimeId,
+        decidedOn: d.on,
+        fromStateId: d.fromStateId,
+        stateId: d.stateId,
+        kind: d.kind,
+        reason: d.reason ?? null,
+        rowId: d.rowId,
+        rows: d.rows,
+      })),
+    )
+    .onConflictDoNothing({
+      target: [machineCloseDecisions.runtimeId, machineCloseDecisions.decidedOn],
+    });
+}
+
+/** A run's kept close decisions, newest close first (N619). */
+export async function listCloseDecisions(
+  tx: Transaction,
+  runtimeId: string,
+): Promise<MachineCloseDecision[]> {
+  const rows = await tx
+    .select()
+    .from(machineCloseDecisions)
+    .where(eq(machineCloseDecisions.runtimeId, runtimeId))
+    .orderBy(sql`${machineCloseDecisions.decidedOn} desc`);
+  return rows.map((r) => ({
+    on: r.decidedOn,
+    fromStateId: r.fromStateId,
+    stateId: r.stateId,
+    kind: r.kind as MachineCloseDecision['kind'],
+    reason: (r.reason ?? undefined) as MachineCloseDecision['reason'],
+    rowId: r.rowId,
+    rows: r.rows as MachineCloseDecision['rows'],
+  }));
 }
