@@ -1,10 +1,9 @@
 import { listShares, withTenant } from '@tm/db';
-import { formatDateTime } from '@tm/domain';
-import { Badge, EmptyState, Table, Td, Th } from '@tm/ui';
+import { EmptyState } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { AnswerCheckAll, AnswerCheckbox, BulkAnswer, type PendingShare } from './bulk-answer';
-import { SHARE_KIND_LABELS, SHARE_STATUS_LABELS } from '@/lib/share-text';
+import { BulkAnswer, type PendingShare } from './bulk-answer';
+import { SharingTable } from './sharing-table';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
@@ -73,65 +72,7 @@ export default async function SharingPage({
             </p>
           )}
           <BulkAnswer pending={answerable}>
-            <Table label={box === 'received' ? 'Shared with me' : 'Shared by me'}>
-              <thead>
-                <tr>
-                  {box === 'received' && (
-                    <Th sortable={false}>
-                      <AnswerCheckAll pending={answerable} />
-                    </Th>
-                  )}
-                  <Th>Theory or strategy</Th>
-                  <Th>{box === 'received' ? 'From' : 'To'}</Th>
-                  <Th>Kind</Th>
-                  <Th>Status</Th>
-                  <Th>Shared ({prefs.timeZone})</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((s) => (
-                  <tr key={s.id}>
-                    {box === 'received' && (
-                      <Td>
-                        {s.status === 'pending' && (
-                          <AnswerCheckbox
-                            share={{ id: s.id, label: `${s.sourceNumber} ${s.sourceName}` }}
-                          />
-                        )}
-                      </Td>
-                    )}
-                    <Td>
-                      <Link href={`/sharing/${s.id}`} className="font-medium">
-                        <span className="font-mono">{s.sourceNumber}</span> {s.sourceName}
-                      </Link>
-                      {s.note && <p className="mt-0.5 text-xs text-ink-muted">“{s.note}”</p>}
-                    </Td>
-                    <Td>
-                      {box === 'received' ? s.sender.label : s.recipient.label}
-                      {box === 'received' && s.sender.isAdmin && (
-                        <Badge tone="warn" icon={false} className="ml-2">
-                          Admin
-                        </Badge>
-                      )}
-                    </Td>
-                    <Td className="text-xs">{SHARE_KIND_LABELS[s.kind]}</Td>
-                    <Td>
-                      <Badge tone={SHARE_STATUS_LABELS[s.status].tone}>
-                        {SHARE_STATUS_LABELS[s.status].label}
-                      </Badge>
-                      {s.result?.number && (
-                        <p className="mt-0.5 font-mono text-xs">
-                          Copy: <Link href={`/library/${s.result.number}`}>{s.result.number}</Link>
-                        </p>
-                      )}
-                    </Td>
-                    <Td className="whitespace-nowrap text-content">
-                      {formatDateTime(s.createdAt, prefs)}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
+            <SharingTable box={box} items={items} answerable={answerable} prefs={prefs} />
           </BulkAnswer>
         </>
       )}

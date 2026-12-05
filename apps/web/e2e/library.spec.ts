@@ -16,28 +16,47 @@ test('lists the seed, registers with a previewed number, edits and retires', asy
   await expect(rows.nth(17)).toContainText('T00018-AM');
   await expect(rows.nth(30)).toContainText('T00031-FS');
 
-  // Clicking a column header sorts by it: ascending, then descending (N168).
+  // Clicking a column header sorts by it: ascending, then descending (N168); the list is
+  // on the column table (N597) and opens in number order with no header marked.
   const table = page.getByRole('table', { name: 'Theory Library entries' });
+  const sortBy = (label: string) =>
+    table
+      .getByRole('columnheader', { name: new RegExp(`^${label}`) })
+      .getByRole('button', { name: label, exact: true })
+      .click();
   const numberHeader = table.getByRole('columnheader', { name: /^Number/ });
+  await expect(numberHeader).toHaveAttribute('aria-sort', 'none');
+  await sortBy('Number');
   await expect(numberHeader).toHaveAttribute('aria-sort', 'ascending');
-  await numberHeader.getByRole('link').click();
+  await sortBy('Number');
   await expect(numberHeader).toHaveAttribute('aria-sort', 'descending');
   await expect(rows.first()).not.toContainText('T00001-SD');
   await expect(rows.last()).toContainText('T00001-SD');
-  await numberHeader.getByRole('link').click();
+  await sortBy('Number');
   await expect(rows.first()).toContainText('T00001-SD');
   const categoryHeader = table.getByRole('columnheader', { name: /^Category/ });
-  const categories = () => rows.locator('td:nth-child(6)').allInnerTexts();
+  const categories = () => rows.locator('td[data-col="category"]').allInnerTexts();
   const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
-  await categoryHeader.getByRole('link').click();
+  await sortBy('Category');
   await expect(categoryHeader).toHaveAttribute('aria-sort', 'ascending');
   await expect(numberHeader).toHaveAttribute('aria-sort', 'none');
   const up = await categories();
   expect(up).toEqual([...up].sort(byText));
-  await categoryHeader.getByRole('link').click();
+  await sortBy('Category');
   await expect(categoryHeader).toHaveAttribute('aria-sort', 'descending');
   const down = await categories();
   expect(down).toEqual([...down].sort(byText).reverse());
+  // Header filters live in the address under `tl.` (N597).
+  await table.getByRole('button', { name: 'Filter by Number' }).click();
+  const numberFilter = page.getByRole('dialog', { name: 'Filter by Number' });
+  await numberFilter.getByRole('checkbox', { name: /^T00005-SD/ }).check();
+  await numberFilter.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/[?&]tl\.number=v(%3A|:)T00005-SD/);
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('button', { name: 'Clear column filters' }).click();
+  // Back to the list's own order: sort off.
+  await sortBy('Category');
+  await expect(categoryHeader).toHaveAttribute('aria-sort', 'none');
   await page.goto('/library');
 
   // Library v2 filters (ADR 0055): one entry needs earnings consensus.
