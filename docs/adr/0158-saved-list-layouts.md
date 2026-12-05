@@ -46,3 +46,23 @@ device, and fall back to the shipped arrangement.
 - Execution › Cycles has layouts now (`execution.cycles`); the strategy page's Trades section
   draws the same registry without the Layout control until the rollout reaches it.
 - The list opens in System default for a moment until the saved layouts arrive.
+
+## Amendment 2026-12-05 (N592, migration 0151)
+
+Yong asked for the sort, and optionally the filters, to travel with a layout. Muse's staging
+check found the sort stayed per browser:
+
+- **Sort in the layout:** `list_layout.sort` keeps the first and second sort by column id
+  (Shift+click a header, or Sort by / Then by in the panel, sets the second). Opening or picking a
+  saved layout applies its sort on any browser; changing the sort marks the layout changed. On
+  System default the sort stays this browser's, as before (ADR 0157).
+- **Filters, opt-in:** `list_layout.filters` keeps the list's column filters when "Keep column
+  filters with this layout" is ticked (Yong's choice 2026-12-05: column filters only, optional per
+  layout; the top filter bar is never kept). Opening the default applies them unless the address
+  brings its own; picking a layout applies them.
+- **Save in reach:** actions sit at the top of the panel, and Save (or Save as new on System
+  default) shows beside the picker once something changed. Columns reorder with a pointer drag on
+  the handle (mouse, pen, touch) instead of the browser's own drag and drop.
+- **A save that can't reach the server** (most often a page opened before the app was updated)
+  keeps the unsaved changes for one reload and says to reload, instead of a bare "Try again".
+- The list waits for the saved layouts before drawing, so it never shows System default first.

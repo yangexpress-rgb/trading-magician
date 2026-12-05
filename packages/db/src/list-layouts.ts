@@ -1,6 +1,6 @@
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { Transaction } from './client';
-import { listLayouts, type ListLayoutColumn } from './schema';
+import { listLayouts, type ListLayoutColumn, type ListLayoutSort } from './schema';
 
 /**
  * Saved list layouts (N590, ADR 0158; list layouts brief v0.2 §4): each
@@ -22,6 +22,10 @@ const COLUMN_ID = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 /** A column as callers send it; a missing width means none was dragged. */
 export type ListLayoutColumnInput = { id: string; visible: boolean; width?: number | undefined };
 
+/** Saved column filters are kept as the list sent them, within this size. */
+export const MAX_LAYOUT_FILTERS_BYTES = 8_000;
+const MAX_SORT_KEYS = 2;
+
 export class ListLayoutError extends Error {
   constructor(message: string) {
     super(message);
@@ -34,8 +38,16 @@ export interface ListLayoutRow {
   listId: string;
   name: string;
   columns: ListLayoutColumn[];
+  sort: ListLayoutSort[];
+  filters: Record<string, unknown> | null;
   isDefault: boolean;
   updatedAt: string;
+}
+
+/** What a layout keeps besides its columns (N592): sort, and column filters when asked. */
+export interface ListLayoutExtras {
+  sort?: readonly { col: string; dir: string }[] | undefined;
+  filters?: Record<string, unknown> | null | undefined;
 }
 
 const fields = {
@@ -43,6 +55,8 @@ const fields = {
   listId: listLayouts.listId,
   name: listLayouts.name,
   columns: listLayouts.columns,
+  sort: listLayouts.sort,
+  filters: listLayouts.filters,
   isDefault: listLayouts.isDefault,
   updatedAt: listLayouts.updatedAt,
 };
@@ -52,6 +66,8 @@ function toRow(r: {
   listId: string;
   name: string;
   columns: ListLayoutColumn[];
+  sort: ListLayoutSort[];
+  filters: Record<string, unknown> | null;
   isDefault: boolean;
   updatedAt: Date;
 }): ListLayoutRow {
@@ -100,6 +116,29 @@ export function normalizeLayoutColumns(raw: readonly ListLayoutColumnInput[]): L
   return out;
 }
 
+/** First and second sort: known-shaped column ids once each, at most two. */
+export function normalizeLayoutSort(raw: ListLayoutExtras['sort']): ListLayoutSort[] {
+  const out: ListLayoutSort[] = [];
+  for (const k of raw ?? []) {
+    if (!COLUMN_ID.test(k.col) || (k.dir !== 'asc' && k.dir !== 'desc')) continue;
+    if (out.some((o) => o.col === k.col)) continue;
+    out.push({ col: k.col, dir: k.dir });
+    if (out.length === MAX_SORT_KEYS) break;
+  }
+  return out;
+}
+
+/** Column filters as given (the list reads them back), or null; refused when too large. */
+export function normalizeLayoutFilters(
+  raw: ListLayoutExtras['filters'],
+): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (JSON.stringify(raw).length > MAX_LAYOUT_FILTERS_BYTES) {
+    throw new ListLayoutError('Those filters are too long to keep with a layout.');
+  }
+  return raw;
+}
+
 /** The person's saved layouts for one list, by name. */
 export async function listListLayouts(tx: Transaction, listId: string): Promise<ListLayoutRow[]> {
   const rows = await tx
@@ -134,11 +173,13 @@ export async function createListLayout(
     name: string;
     columns: readonly ListLayoutColumnInput[];
     isDefault?: boolean;
-  },
+  } & ListLayoutExtras,
 ): Promise<ListLayoutRow> {
   const listId = checkListId(input.listId);
   const name = normalizeLayoutName(input.name);
   const columns = normalizeLayoutColumns(input.columns);
+  const sort = normalizeLayoutSort(input.sort);
+  const filters = normalizeLayoutFilters(input.filters);
   // One person saving twice at once must not slip past the cap.
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtext(${`list_layout:${userId}:${listId}`}))`,
@@ -158,21 +199,27 @@ export async function createListLayout(
   if (input.isDefault) await clearDefault(tx, listId);
   const [row] = await tx
     .insert(listLayouts)
-    .values({ userId, listId, name, columns, isDefault: input.isDefault === true })
+    .values({ userId, listId, name, columns, sort, filters, isDefault: input.isDefault === true })
     .returning(fields);
   if (!row) throw new ListLayoutError('That layout did not save.');
   return toRow(row);
 }
 
-/** "Save": replaces a saved layout's columns. */
+/** "Save": replaces a saved layout's columns, sort and kept filters. */
 export async function saveListLayout(
   tx: Transaction,
   layoutId: string,
   columns: readonly ListLayoutColumnInput[],
+  extras: ListLayoutExtras = {},
 ): Promise<ListLayoutRow> {
   const [row] = await tx
     .update(listLayouts)
-    .set({ columns: normalizeLayoutColumns(columns), updatedAt: new Date() })
+    .set({
+      columns: normalizeLayoutColumns(columns),
+      sort: normalizeLayoutSort(extras.sort),
+      filters: normalizeLayoutFilters(extras.filters),
+      updatedAt: new Date(),
+    })
     .where(eq(listLayouts.id, layoutId))
     .returning(fields);
   if (!row) throw new ListLayoutError('That layout no longer exists.');

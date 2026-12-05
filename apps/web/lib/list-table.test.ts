@@ -50,22 +50,22 @@ const rows: Row[] = Array.from({ length: 171 }, (_, i) => ({
 
 describe('the column-described table pipeline (brief v0.2 §3)', () => {
   it('sorts every row before cutting pages, by column id', () => {
-    const page1 = viewRows(rows, columns, {}, { col: 'net', dir: 'desc' }, '2026-12-05', 1, 50);
+    const page1 = viewRows(rows, columns, {}, [{ col: 'net', dir: 'desc' }], '2026-12-05', 1, 50);
     expect(page1.total).toBe(171);
     expect(page1.shown[0]!.net).toBe(1811.35);
-    const page2 = viewRows(rows, columns, {}, { col: 'net', dir: 'desc' }, '2026-12-05', 2, 50);
+    const page2 = viewRows(rows, columns, {}, [{ col: 'net', dir: 'desc' }], '2026-12-05', 2, 50);
     expect(page2.shown[0]!.net).toBeLessThan(page1.shown[49]!.net!);
   });
 
   it('filters across every page and combines columns with AND', () => {
     const f = { reason: { kind: 'values', values: ['Take profit'] } } as const;
-    const all = viewRows(rows, columns, f, null, '2026-12-05');
+    const all = viewRows(rows, columns, f, [], '2026-12-05');
     expect(all.total).toBe(57);
     const gains = viewRows(
       rows,
       columns,
       { ...f, net: { kind: 'number', sign: 'gains' } },
-      null,
+      [],
       '2026-12-05',
     );
     expect(gains.shown.every((r) => r.reason === 'Take profit' && r.net! > 0)).toBe(true);
@@ -83,26 +83,60 @@ describe('the column-described table pipeline (brief v0.2 §3)', () => {
       rows,
       columns,
       { day: { kind: 'date', from: '2026-11-27', to: '2026-11-28' } },
-      null,
+      [],
       '2026-12-05',
     );
     expect(r.shown.every((x) => x.day === '2026-11-27' || x.day === '2026-11-28')).toBe(true);
-    const week = viewRows(
-      rows,
-      columns,
-      { day: { kind: 'date', preset: '1W' } },
-      null,
-      '2026-11-28',
-    );
+    const week = viewRows(rows, columns, { day: { kind: 'date', preset: '1W' } }, [], '2026-11-28');
     expect(week.shown.every((x) => x.day! >= '2026-11-22')).toBe(true);
   });
 
   it('cycles a header low to high, high to low, then back', () => {
-    expect(nextListSort(null, 'net')).toEqual({ col: 'net', dir: 'asc' });
-    expect(nextListSort({ col: 'net', dir: 'asc' }, 'net')).toEqual({ col: 'net', dir: 'desc' });
-    expect(nextListSort({ col: 'net', dir: 'desc' }, 'net')).toBeNull();
-    expect(parseListSort('{"col":"net","dir":"desc"}')).toEqual({ col: 'net', dir: 'desc' });
-    expect(parseListSort('{"col":3,"dir":"desc"}')).toBeNull();
+    expect(nextListSort([], 'net')).toEqual([{ col: 'net', dir: 'asc' }]);
+    expect(nextListSort([{ col: 'net', dir: 'asc' }], 'net')).toEqual([
+      { col: 'net', dir: 'desc' },
+    ]);
+    expect(nextListSort([{ col: 'net', dir: 'desc' }], 'net')).toEqual([]);
+    expect(parseListSort('{"col":"net","dir":"desc"}')).toEqual([{ col: 'net', dir: 'desc' }]);
+    expect(parseListSort('{"col":3,"dir":"desc"}')).toEqual([]);
+  });
+
+  it('Shift+click sets a second sort that breaks ties', () => {
+    const first = [{ col: 'reason', dir: 'asc' as const }];
+    const both = nextListSort(first, 'net', true);
+    expect(both).toEqual([
+      { col: 'reason', dir: 'asc' },
+      { col: 'net', dir: 'asc' },
+    ]);
+    expect(nextListSort(both, 'net', true)[1]).toEqual({ col: 'net', dir: 'desc' });
+    expect(nextListSort(nextListSort(both, 'net', true), 'net', true)).toEqual(first);
+    // Flipping the first keeps the second; a plain click elsewhere starts over.
+    expect(nextListSort(both, 'reason')).toEqual([
+      { col: 'reason', dir: 'desc' },
+      { col: 'net', dir: 'asc' },
+    ]);
+    expect(nextListSort(both, 'day')).toEqual([{ col: 'day', dir: 'asc' }]);
+    // Without a first sort, Shift+click sets the first.
+    expect(nextListSort([], 'net', true)).toEqual([{ col: 'net', dir: 'asc' }]);
+    expect(parseListSort(JSON.stringify([...both, { col: 'day', dir: 'asc' }]))).toEqual(both);
+
+    const sorted = viewRows(
+      rows,
+      columns,
+      {},
+      [
+        { col: 'reason', dir: 'asc' },
+        { col: 'net', dir: 'desc' },
+      ],
+      '2026-12-05',
+    );
+    for (let i = 1; i < sorted.shown.length; i++) {
+      const a = sorted.shown[i - 1]!;
+      const b = sorted.shown[i]!;
+      if (a.reason === b.reason && a.net !== null && b.net !== null) {
+        expect(a.net).toBeGreaterThanOrEqual(b.net);
+      }
+    }
   });
 
   it('round-trips filters through the page address', () => {

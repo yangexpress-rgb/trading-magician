@@ -121,4 +121,42 @@ describe('list layouts (N590)', () => {
       createListLayout(tx, a, { listId: 'execution.orders', name: 'Eleven', columns: cols }),
     );
   });
+
+  it('keeps the first and second sort, and column filters only when asked (N592)', async () => {
+    const a = await seedUser('layout-sort@example.test');
+    const made = await as(a, (tx) =>
+      createListLayout(tx, a, {
+        listId: LIST,
+        name: 'Sorted',
+        columns: cols,
+        sort: [
+          { col: 'reason', dir: 'asc' },
+          { col: 'net', dir: 'desc' },
+          { col: 'fees', dir: 'asc' },
+          { col: 'bad id!', dir: 'asc' },
+        ],
+      }),
+    );
+    expect(made.sort).toEqual([
+      { col: 'reason', dir: 'asc' },
+      { col: 'net', dir: 'desc' },
+    ]);
+    expect(made.filters).toBeNull();
+
+    const filters = { reason: { kind: 'values', values: ['Take profit'] } };
+    const saved = await as(a, (tx) =>
+      saveListLayout(tx, made.id, cols, { sort: [{ col: 'net', dir: 'desc' }], filters }),
+    );
+    expect(saved).toMatchObject({ sort: [{ col: 'net', dir: 'desc' }], filters });
+    // Saving without filters drops them.
+    const plain = await as(a, (tx) => saveListLayout(tx, made.id, cols, { sort: [] }));
+    expect(plain).toMatchObject({ sort: [], filters: null });
+    await expect(
+      as(a, (tx) =>
+        saveListLayout(tx, made.id, cols, {
+          filters: { reason: { kind: 'values', values: ['x'.repeat(9_000)] } },
+        }),
+      ),
+    ).rejects.toThrow('too long');
+  });
 });

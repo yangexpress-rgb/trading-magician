@@ -35,6 +35,12 @@ const columns = z
     }),
   )
   .max(100);
+const sort = z
+  .array(z.object({ col: z.string().max(64), dir: z.enum(['asc', 'desc']) }))
+  .max(2)
+  .optional();
+/** Column filters as the list keeps them (read back by the list); null keeps none. */
+const filters = z.record(z.string().max(64), z.unknown()).nullable().optional();
 
 async function run(
   what: string,
@@ -47,11 +53,13 @@ async function run(
     return await withTenant(appDb(), tenant, async (tx) => {
       const savedId = await fn(tx, tenant.userId);
       const rows = await listListLayouts(tx, list);
-      const layouts = rows.map(({ id, name, columns: c, isDefault }) => ({
-        id,
-        name,
-        columns: c,
-        isDefault,
+      const layouts: SavedLayout[] = rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        columns: r.columns,
+        sort: r.sort,
+        filters: r.filters as SavedLayout['filters'],
+        isDefault: r.isDefault,
       }));
       return savedId ? { ok: true as const, layouts, savedId } : { ok: true as const, layouts };
     });
@@ -70,10 +78,18 @@ export async function createLayout(input: {
   listId: string;
   name: string;
   columns: unknown;
+  sort?: unknown;
+  filters?: unknown;
   isDefault?: boolean;
 }): Promise<LayoutResult> {
   const parsed = z
-    .object({ name: z.string().max(200), columns, isDefault: z.boolean().optional() })
+    .object({
+      name: z.string().max(200),
+      columns,
+      sort,
+      filters,
+      isDefault: z.boolean().optional(),
+    })
     .safeParse(input);
   if (!parsed.success) return { ok: false, message: 'That layout could not be saved.' };
   const { name, columns: c, isDefault } = parsed.data;
@@ -82,6 +98,8 @@ export async function createLayout(input: {
       listId: input.listId,
       name,
       columns: c,
+      sort: parsed.data.sort,
+      filters: parsed.data.filters ?? null,
       isDefault: isDefault === true,
     });
     return row.id;
@@ -92,11 +110,16 @@ export async function saveLayout(input: {
   listId: string;
   id: string;
   columns: unknown;
+  sort?: unknown;
+  filters?: unknown;
 }): Promise<LayoutResult> {
-  const parsed = z.object({ id: uuid, columns }).safeParse(input);
+  const parsed = z.object({ id: uuid, columns, sort, filters }).safeParse(input);
   if (!parsed.success) return { ok: false, message: 'That layout could not be saved.' };
   return run('save', input.listId, async (tx) => {
-    await saveListLayout(tx, parsed.data.id, parsed.data.columns);
+    await saveListLayout(tx, parsed.data.id, parsed.data.columns, {
+      sort: parsed.data.sort,
+      filters: parsed.data.filters ?? null,
+    });
     return undefined;
   });
 }
