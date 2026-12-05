@@ -3,6 +3,7 @@ import {
   getStrategyVersion,
   listCycleTrades,
   listProcessRuns,
+  listTenantInstruments,
   listWheelSales,
   runPositions,
   StrategyError,
@@ -17,6 +18,11 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { AccountLabel } from '@/components/accounts/account-label';
 import { DocumentTitle } from '@/components/document-title';
+import {
+  MachineCurrentState,
+  MachineStateTimes,
+  MachineTransitions,
+} from '@/components/execution/machine-state';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
@@ -27,6 +33,7 @@ import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { executionPath } from '@/lib/execution-tabs';
 import { appDb } from '@/lib/server/db';
+import { machineRunsOf } from '@/lib/server/machine-runs';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { strategyRunStats } from '@/lib/strategy-run-stats';
@@ -103,6 +110,12 @@ export default async function StrategyExecutionPage({
             strategy.runs.map((r) => r.runtimeId),
           )
         : new Map(),
+      // A state machine's state, stays and transitions (N616), as Strategy Lab reads them.
+      machineRuns: await machineRunsOf(tx, strategy),
+      symbols:
+        strategy.form === 'state_machine'
+          ? (await listTenantInstruments(tx)).map((i) => [i.id, i.symbol] as const)
+          : [],
       runDefinitions: strategy.definition.process
         ? await runDefinitionsOf(tx, strategy, stoppedRuns)
         : new Map<string, StrategyDefinition>(),
@@ -113,6 +126,7 @@ export default async function StrategyExecutionPage({
   });
   const { strategy, trades } = loaded;
   const stats = strategyRunStats(trades);
+  const machine = strategy.form === 'state_machine' ? strategy.machine : null;
   const title = strategy.labNumber ? `${strategy.labNumber} ${strategy.name}` : strategy.name;
 
   return (
@@ -169,7 +183,34 @@ export default async function StrategyExecutionPage({
       ) : (
         <p className="mb-4 text-sm text-ink-muted">Not running now.</p>
       )}
-      <StrategyRunStatsCard stats={stats} />
+      {machine ? (
+        // A state machine: its state and stays in place of cycle results (N616).
+        loaded.machineRuns.length > 0 ? (
+          <>
+            <MachineCurrentState
+              runs={loaded.machineRuns}
+              machine={machine}
+              symbols={loaded.symbols}
+            />
+            <MachineStateTimes
+              runs={loaded.machineRuns}
+              machine={machine}
+              symbols={loaded.symbols}
+            />
+          </>
+        ) : (
+          <section aria-labelledby="current-state-heading" className="mb-6">
+            <h2 id="current-state-heading" className="section-title">
+              Current state
+            </h2>
+            <p className="mt-2 text-sm text-ink-muted">
+              Not running, so no state now. Its stays show while it runs.
+            </p>
+          </section>
+        )
+      ) : (
+        <StrategyRunStatsCard stats={stats} />
+      )}
       {loaded.positions.length > 0 ? (
         <PositionsSection runs={loaded.positions} prefs={prefs} title="Current position" fixed />
       ) : (
@@ -234,6 +275,9 @@ export default async function StrategyExecutionPage({
           </h2>
           <p className="mt-2 text-sm text-ink-muted">No cycles yet.</p>
         </section>
+      )}
+      {machine && (
+        <MachineTransitions runs={loaded.machineRuns} machine={machine} symbols={loaded.symbols} />
       )}
     </>
   );

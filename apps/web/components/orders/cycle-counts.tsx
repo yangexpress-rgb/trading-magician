@@ -3,15 +3,29 @@
 import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
 import { cx } from '@tm/ui';
 import Link from 'next/link';
+import { strategyExecutionPath } from '@/lib/execution-tabs';
 
 /**
  * Where a state machine's cycle figures would be (brief v0.2 §3.5): it is measured
  * by its stays, so it points at its States in Performance instead.
  */
-export function SeeStates({ strategyId, short = false }: { strategyId: string; short?: boolean }) {
+export function SeeStates({
+  strategyId,
+  short = false,
+  execution = false,
+}: {
+  strategyId: string;
+  short?: boolean;
+  /** In Execution: open the strategy's execution page, its state and stays (N616). */
+  execution?: boolean;
+}) {
   return (
     <Link
-      href={`/performance?strategy=${encodeURIComponent(strategyId)}`}
+      href={
+        execution
+          ? strategyExecutionPath(strategyId)
+          : `/performance?strategy=${encodeURIComponent(strategyId)}`
+      }
       className="text-sm text-ink-muted underline"
       title="A state machine is measured by its stays: days and P/L in each state since Start. Win rate and other cycle figures do not apply."
     >
@@ -40,7 +54,7 @@ export function CycleCounts({
     return (
       <div className="mt-2">
         <p className="text-xs font-semibold text-ink-muted">Cycles</p>
-        <SeeStates strategyId={machine.strategyId} />
+        <SeeStates strategyId={machine.strategyId} execution />
       </div>
     );
   const parts: { n: number; label: string; hint: string; tone: string; kind: RunDetailKindDto }[] =

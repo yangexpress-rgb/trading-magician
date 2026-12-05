@@ -283,7 +283,7 @@ export function runtimeColumns({
       // State machines count by states, not cycles (N572).
       cell: (r) =>
         r.machine ? (
-          <SeeStates strategyId={r.strategyId} short />
+          <SeeStates strategyId={r.strategyId} short execution />
         ) : (
           <span className={r.cycles.completed > 0 ? 'text-ok' : 'text-ink-muted'}>
             <Figure label={String(r.cycles.completed)} onOpen={detail(r, 'completed', 'Completed')}>
@@ -353,7 +353,7 @@ export function runtimeColumns({
       cell: (r) => {
         const rate = winRate(r);
         return r.machine ? (
-          <SeeStates strategyId={r.strategyId} short />
+          <SeeStates strategyId={r.strategyId} short execution />
         ) : rate === null ? (
           <span className="text-ink-muted">—</span>
         ) : (

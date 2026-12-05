@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-05
-- **Design refs:** N615. Yong's request 2026-12-05. Amends ADR 0062 (strategy page in three
+- **Design refs:** N615, N616, N617 (amended the same day). Yong's request 2026-12-05. Amends ADR 0062 (strategy page in three
   sections); builds on the cycle records (N578–N587) and Positions section (N409).
 
 ## Context
@@ -28,6 +28,17 @@ number in Execution › Strategies.
    the IV gate card stays above the rules. An Execution button in the Lab page header opens the
    new page once the strategy has been started.
 4. Execution tabs are ordered Strategies, Cycles, Orders, Positions, Incidents.
+
+5. **State machines (N616).** A state machine is measured by its stays, so its page shows the
+   Current state (as Strategy Lab's State card: state, since, day N in it, last close decided,
+   what the state holds, and the last transition's readings under "Why this state?"), then Time
+   in each state since Start in place of the cycle Results, the Cycles list, and the
+   Transitions table. Both pages read `machineRunsOf`. The day count (from when the state was
+   chosen, the pre-Start replay included) and the since-Start table stay separate and labelled.
+   Execution's See States links open this page; Performance's still open Performance.
+6. **Stopped strategies (N617).** Execution › Strategies with any status adds, for each strategy
+   with no active run, its latest stopped run, so every strategy that has run is listed and its
+   number opens its page. Strategy Lab is unchanged.
 
 ## Consequences
 
