@@ -43,7 +43,7 @@ export function StrategyTradesSection({
         </Link>
         ; Held counts NYSE trading days, including the day it opened.
       </p>
-      <CycleRecords trades={trades} when={when} label="Trades" showStrategy={false} />
+      <CycleRecords trades={trades} when={when} prefs={prefs} label="Trades" showStrategy={false} />
     </CollapsibleSection>
   );
 }

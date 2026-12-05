@@ -151,7 +151,8 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await expect(table.getByRole('row')).toHaveCount(final.length + 1);
   // One cycle record per row (cycle-records brief v0.2 §3.1): entry, exit and how it ended.
   // Prices have their own columns as cash flow (Yong, 2026-12-04): a buy negative, a sell positive.
-  // Entry and Exit show just the quantity (Yong, 2026-12-04): the signed price says buy or sell.
+  // Entry and Exit show just the quantity (Yong, 2026-12-04): the signed price says buy or sell;
+  // date and time have their own columns (Yong, 2026-12-05).
   await expect(table.getByText('20', { exact: true }).first()).toBeVisible();
   for (const name of [
     'Strategy',
@@ -159,7 +160,13 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
     'Run started',
     'Account',
     'Cycle',
+    'Entry quantity',
+    'Entry date',
+    'Entry time',
     'Entry price',
+    'Exit quantity',
+    'Exit date',
+    'Exit time',
     'Exit price',
     'Fees',
     'Reason',

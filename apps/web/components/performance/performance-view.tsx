@@ -878,7 +878,7 @@ export function PerformanceView({
             {data.trades.length === 0 ? (
               <p className="text-sm text-ink-muted">No trades in this view.</p>
             ) : (
-              <CycleRecords trades={data.trades} when={when} label="Trades" />
+              <CycleRecords trades={data.trades} when={when} prefs={prefs} label="Trades" />
             )}
             <p className="text-xs text-ink-muted">
               One trade is one strategy cycle, Entry to Exit, with each leg&apos;s part. Realized
