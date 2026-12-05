@@ -457,7 +457,6 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
         userId,
         kind: 'repeated_rejects',
         runtimeId: a.runtimeId,
-        accountId: a.id,
         summary: 'Paused after three rejected orders',
         openedAt: new Date('2026-11-20T15:00:00Z'),
         resolvedAt: new Date('2026-11-20T16:00:00Z'),
@@ -488,6 +487,9 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
       scope: 'run',
       scopeName: expect.stringMatching(/Rule run/),
       strategyId: a.strategyId,
+      // A run's incident names the run's account.
+      accountId: a.id,
+      accountName: expect.stringMatching(/^Account /),
     });
 
     const detail = await as((tx) => incidentLogDetail(tx, hard!.id));
@@ -542,6 +544,23 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
     ]);
     const log = await as((tx) => listIncidentLog(tx));
     expect(log.rows.find((r) => r.id === note!.id)!.status).toBe('dismissed');
+    // A price incident the system "resolved" when prices came back closed on its own.
+    const [stale] = await t.owner.db
+      .insert(executionIncidents)
+      .values({
+        userId,
+        kind: 'stale_data',
+        runtimeId: a.runtimeId,
+        summary: 'Prices are stale',
+        resolvedAt: new Date(),
+        resolvedBy: 'system',
+      })
+      .returning();
+    await t.owner.db
+      .insert(incidentEvents)
+      .values({ userId, incidentId: stale!.id, kind: 'resolved', actor: 'system' });
+    const relisted = await as((tx) => listIncidentLog(tx));
+    expect(relisted.rows.find((r) => r.id === stale!.id)!.status).toBe('auto_closed');
     const up = log.rows.find((r) => r.id === upgraded!.id)!;
     expect(up).toMatchObject({ status: 'closed_by_upgrade', openedAt: '2026-12-05T04:12:02.000Z' });
     const d = await as((tx) => incidentLogDetail(tx, upgraded!.id));
