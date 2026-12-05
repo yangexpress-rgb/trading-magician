@@ -63,11 +63,11 @@
     - button
     - button
     - button:
+    - button
+    - combobox:
   - paragraph:
   - button [disabled]
   - text
-  - button
-  - combobox:
   - group:
     - table:
       - rowgroup:

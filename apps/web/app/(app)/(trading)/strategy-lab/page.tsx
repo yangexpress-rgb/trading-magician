@@ -26,6 +26,7 @@ import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { type CopySource, NewStrategyButton, type WheelChoices } from './new-strategy';
 import { StrategiesTable } from './strategies-table';
+import { ToolbarSlotProvider } from '@/components/list/toolbar-slot';
 import { TradingStrategyNav } from '@/components/trading/trading-strategy-nav';
 
 export const metadata: Metadata = { title: 'Strategy Lab' };
@@ -116,102 +117,108 @@ export default async function StrategyLabPage({
       {profile.guideVideoDoneAt === null && <GuideVideoCard />}
 
       {/* Filters apply as they are picked; the rarer ones wait in the Filter menu (N195). */}
-      <div className="mb-4">
-        <UrlFilterBar
-          label="Filter strategies"
-          search={{
-            param: 'q',
-            label: 'Search',
-            placeholder: 'Name, number or tag',
-            value: q.q ?? '',
-          }}
-          // The strategy's type, from its rules (N413), as one-click buttons before
-          // Status (N445); all types when neither is pressed.
-          toggles={[
-            {
-              kind: 'choice',
-              key: 'type',
-              label: 'Type',
-              value: q.type ?? '',
-              options: STRATEGY_CATEGORIES.map((c) => ({
-                value: c,
-                label: STRATEGY_CATEGORY_LABELS[c],
-              })),
-            },
-          ]}
-          filters={[
-            {
-              kind: 'choice',
-              key: 'status',
-              label: 'Status',
-              pinned: true,
-              value: q.status?.[0] ?? '',
-              options: DISPLAY_STATUSES.map((s) => ({ value: s, label: DISPLAY_STATUS_LABELS[s] })),
-            },
-            {
-              kind: 'choice',
-              key: 'asset',
-              label: 'Asset',
-              pinned: true,
-              value: q.instrumentId ?? '',
-              options: instrumentOptions.map((i) => ({ value: i.id, label: i.symbol })),
-              searchable: true,
-            },
-            {
-              kind: 'choice',
-              key: 'updated',
-              label: 'Updated',
-              pinned: true,
-              value: days ? (updated ?? '') : '',
-              options: [
-                { value: '7d', label: 'Last 7 days' },
-                { value: '30d', label: 'Last 30 days' },
-                { value: '90d', label: 'Last 90 days' },
-              ],
-            },
-            {
-              kind: 'choice',
-              key: 'archived',
-              label: 'Archived',
-              anyValue: 'exclude',
-              value: q.archived,
-              options: [
-                { value: 'only', label: 'Archived only' },
-                { value: 'include', label: 'Current and archived' },
-              ],
-            },
-            {
-              kind: 'choice',
-              key: 'shared',
-              label: 'Origin',
-              value: q.shared ? '1' : '',
-              options: [{ value: '1', label: 'Shared with me' }],
-            },
-          ]}
-        />
-      </div>
+      {/* The list's Layout controls sit on the filter row (N602). */}
+      <ToolbarSlotProvider>
+        <div className="mb-4">
+          <UrlFilterBar
+            label="Filter strategies"
+            search={{
+              param: 'q',
+              label: 'Search',
+              placeholder: 'Name, number or tag',
+              value: q.q ?? '',
+            }}
+            // The strategy's type, from its rules (N413), as one-click buttons before
+            // Status (N445); all types when neither is pressed.
+            toggles={[
+              {
+                kind: 'choice',
+                key: 'type',
+                label: 'Type',
+                value: q.type ?? '',
+                options: STRATEGY_CATEGORIES.map((c) => ({
+                  value: c,
+                  label: STRATEGY_CATEGORY_LABELS[c],
+                })),
+              },
+            ]}
+            filters={[
+              {
+                kind: 'choice',
+                key: 'status',
+                label: 'Status',
+                pinned: true,
+                value: q.status?.[0] ?? '',
+                options: DISPLAY_STATUSES.map((s) => ({
+                  value: s,
+                  label: DISPLAY_STATUS_LABELS[s],
+                })),
+              },
+              {
+                kind: 'choice',
+                key: 'asset',
+                label: 'Asset',
+                pinned: true,
+                value: q.instrumentId ?? '',
+                options: instrumentOptions.map((i) => ({ value: i.id, label: i.symbol })),
+                searchable: true,
+              },
+              {
+                kind: 'choice',
+                key: 'updated',
+                label: 'Updated',
+                pinned: true,
+                value: days ? (updated ?? '') : '',
+                options: [
+                  { value: '7d', label: 'Last 7 days' },
+                  { value: '30d', label: 'Last 30 days' },
+                  { value: '90d', label: 'Last 90 days' },
+                ],
+              },
+              {
+                kind: 'choice',
+                key: 'archived',
+                label: 'Archived',
+                anyValue: 'exclude',
+                value: q.archived,
+                options: [
+                  { value: 'only', label: 'Archived only' },
+                  { value: 'include', label: 'Current and archived' },
+                ],
+              },
+              {
+                kind: 'choice',
+                key: 'shared',
+                label: 'Origin',
+                value: q.shared ? '1' : '',
+                options: [{ value: '1', label: 'Shared with me' }],
+              },
+            ]}
+          />
+        </div>
 
-      {items.length === 0 ? (
-        <EmptyState
-          icon={<LabIcon />}
-          title={filtered ? 'No strategies match' : 'No strategies yet'}
-        >
-          {filtered
-            ? 'Try a different search or clear the filters.'
-            : 'Create a strategy to start defining entry and exit rules.'}
-        </EmptyState>
-      ) : (
-        <ShareSelection>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-ink-muted" aria-live="polite">
-              {total === 1 ? '1 strategy' : `${total} strategies`}
-            </p>
-            <ShareSelectedBar isAdmin={admin} noun="strategies" />
-          </div>
-          {/* On the column table with its own layouts (N597); the pager sits under it. */}
-          <StrategiesTable items={items} prefs={prefs} admin={admin} />
-        </ShareSelection>
-      )}
+        {items.length === 0 ? (
+          <EmptyState
+            icon={<LabIcon />}
+            title={filtered ? 'No strategies match' : 'No strategies yet'}
+          >
+            {filtered
+              ? 'Try a different search or clear the filters.'
+              : 'Create a strategy to start defining entry and exit rules.'}
+          </EmptyState>
+        ) : (
+          <ShareSelection>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-ink-muted" aria-live="polite">
+                {total === 1 ? '1 strategy' : `${total} strategies`}
+              </p>
+              <ShareSelectedBar isAdmin={admin} noun="strategies" />
+            </div>
+            {/* On the column table with its own layouts (N597); the pager sits under it. */}
+            <StrategiesTable items={items} prefs={prefs} admin={admin} />
+          </ShareSelection>
+        )}
+      </ToolbarSlotProvider>
     </>
   );
 }

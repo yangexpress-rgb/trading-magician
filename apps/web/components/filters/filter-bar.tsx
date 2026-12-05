@@ -1,6 +1,7 @@
 'use client';
 
 import { cx } from '@tm/ui';
+import { ToolbarSlot, useHasToolbarSlot } from '@/components/list/toolbar-slot';
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 /**
@@ -115,6 +116,7 @@ export function FilterBar({
   onClear,
   actions,
 }: FilterBarProps) {
+  const slot = useHasToolbarSlot();
   const [open, setOpen] = useState<string | null>(null);
   /** Filters taken from the menu this visit, kept as pills while being set. */
   const [added, setAdded] = useState<string[]>([]);
@@ -195,8 +197,10 @@ export function FilterBar({
       )}
       {trailing.length > 0 && <span className="flex-1" />}
       {trailing.map(pill)}
-      {actions && (
+      {(actions || slot) && (
         <div className={cx('flex items-center gap-2', trailing.length === 0 && 'ml-auto')}>
+          {/* A list's Layout controls, when the page puts them here (N602). */}
+          <ToolbarSlot />
           {actions}
         </div>
       )}
