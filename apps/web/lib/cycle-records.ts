@@ -62,7 +62,7 @@ export function reasonText(t: Pick<PerformanceTradeDto, 'closedAt' | 'ending'>):
 }
 
 /** Sets a multi-leg cycle traded: the largest whole count every leg's quantity divides into. */
-function setsOf(qtys: number[]): number {
+export function setsOf(qtys: number[]): number {
   const ints = qtys.map((q) => Math.round(q));
   if (ints.some((q, i) => q <= 0 || Math.abs(q - (qtys[i] ?? 0)) > 1e-9)) return 1;
   const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
@@ -151,4 +151,27 @@ export function optionReturnLines(
 /** "Cash-secured put · 30 DTE": an options cycle's structure line (§4.1). */
 export function structureText(o: NonNullable<PerformanceTradeDto['option']>): string {
   return o.dteAtEntry === null ? o.structure : `${o.structure} · ${o.dteAtEntry} DTE`;
+}
+
+/**
+ * The record's Entry and Exit cells (Yong, 2026-12-04): just the quantity,
+ * since the signed price says buy or sell. One instrument: its shares or
+ * contracts; several legs: the sets traded. Exit is null until something closed.
+ */
+export function entryQuantityText(t: Pick<PerformanceTradeDto, 'legs'>): string {
+  return quantityText(t, (l) => Number(l.opened));
+}
+
+export function exitQuantityText(t: Pick<PerformanceTradeDto, 'legs'>): string | null {
+  return t.legs.some((l) => Number(l.closed) > 0) ? quantityText(t, (l) => Number(l.closed)) : null;
+}
+
+function quantityText(
+  t: Pick<PerformanceTradeDto, 'legs'>,
+  qty: (l: PerformanceTradeLegDto) => number,
+): string {
+  const qs = t.legs.map(qty).filter((q) => q > 0);
+  if (singleInstrument(t)) return qs.reduce((s, q) => s + q, 0).toLocaleString('en-US');
+  const sets = setsOf(qs);
+  return `${sets.toLocaleString('en-US')} ${sets === 1 ? 'set' : 'sets'}`;
 }
