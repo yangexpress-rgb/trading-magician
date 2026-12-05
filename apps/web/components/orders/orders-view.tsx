@@ -48,6 +48,7 @@ import {
 } from '@/lib/runtime-list';
 import { OrderDrawer } from './order-drawer';
 import { CyclesTab } from './cycles-tab';
+import { withStoppedStrategies } from '@/lib/strategy-rows';
 import { IncidentDetailDialog, INCIDENTS_PREFIX, IncidentsTab } from './incidents-tab';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { RuntimeList, type RunPaging } from './runtime-list';
@@ -881,8 +882,10 @@ export function ExecutionView({
   // Stopped runs come from the server a page at a time (brief v0.2 §3.6): the
   // execution status itself lists only runs that are on or still have working orders.
   const stoppedView = tab === 'strategies' && bar.status === 'stopped';
+  // Any status lists every strategy that has run, stopped ones by their latest run (N617).
+  const anyStatusView = tab === 'strategies' && !bar.status;
   const stopped = useStoppedRuns(
-    stoppedView
+    stoppedView || anyStatusView
       ? {
           accountId: filters.accountId,
           strategyId: filters.runtimeId ? undefined : filters.strategyId,
@@ -1016,7 +1019,12 @@ export function ExecutionView({
     ? stopped.current
       ? stopped.data?.runtimes
       : undefined
-    : data.status?.runtimes;
+    : anyStatusView
+      ? withStoppedStrategies(
+          data.status?.runtimes,
+          stopped.current ? stopped.data?.runtimes : undefined,
+        )
+      : data.status?.runtimes;
   const status = data.status &&
     baseRuntimes && {
       ...data.status,
@@ -1251,7 +1259,7 @@ export function ExecutionView({
           <Alert>{data.error}</Alert>
         </div>
       )}
-      {stoppedView && stopped.error && (
+      {(stoppedView || anyStatusView) && stopped.error && (
         <div className="mb-4">
           <Alert>{stopped.error}</Alert>
         </div>
@@ -1262,7 +1270,7 @@ export function ExecutionView({
           <EmptyState icon={<OrdersIcon />} title="No stopped runs">
             No stopped run matches these filters. A run shows here once it is stopped.
           </EmptyState>
-        ) : !stoppedView && data.status?.runtimes.length === 0 ? (
+        ) : !stoppedView && baseRuntimes?.length === 0 ? (
           <EmptyState icon={<OrdersIcon />} title="No strategies in execution">
             Strategies appear here once they run on paper. Build and test one in the Strategy Lab,
             then start it from its Back Test panel.

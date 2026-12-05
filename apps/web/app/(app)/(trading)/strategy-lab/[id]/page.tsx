@@ -2,9 +2,6 @@ import {
   eq,
   getStrategy,
   listMlModels,
-  listTransitions,
-  machineRunState,
-  machineStays,
   listTenantInstruments,
   loadOptionSignals,
   optionUnderlyingOptions,
@@ -15,7 +12,6 @@ import {
   strategyIdByLabNumber,
   withTenant,
   type StrategyRunState,
-  type Transaction,
 } from '@tm/db';
 import type { StrategyRunStateDto } from '@tm/contracts';
 import {
@@ -27,7 +23,6 @@ import {
   signalAt,
   optionsTradingEnabled,
   STATUS_LABELS,
-  tradingDaysBetween,
 } from '@tm/domain';
 import { Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -45,7 +40,8 @@ import { isAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
-import { MachineView, type MachineRunView } from '@/components/strategy/machine-view';
+import { MachineView } from '@/components/strategy/machine-view';
+import { machineRunsOf } from '@/lib/server/machine-runs';
 import { IvGateCard } from '@/components/strategy/iv-gate-card';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { strategyTitle } from '@/lib/strategy-title';
@@ -294,56 +290,4 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
 /** A run as the client gets it: dates as ISO text (N308). */
 function runDto(r: StrategyRunState): StrategyRunStateDto {
   return { ...r, startedAt: r.startedAt.toISOString() };
-}
-
-/** Each run's machine state and transitions, for a state machine (ADR 0124 P3a). */
-async function machineRunsOf(
-  tx: Transaction,
-  strategy: Awaited<ReturnType<typeof getStrategy>>,
-): Promise<MachineRunView[]> {
-  if (strategy.form !== 'state_machine') return [];
-  const out: MachineRunView[] = [];
-  for (const r of strategy.runs) {
-    const m = await machineRunState(tx, r.runtimeId);
-    // A state machine's own transitions (an options process writes kind `process`).
-    const transitions = (await listTransitions(tx, r.runtimeId)).flatMap((t) =>
-      t.kind === 'process' ? [] : [{ ...t, kind: t.kind }],
-    );
-    const last = m?.switches.at(-1);
-    const since = m?.confirmedAt ? (last?.on ?? m.start.on) : (m?.proposal?.since ?? null);
-    const stays = await machineStays(tx, r.runtimeId, nyDate(new Date()));
-    out.push({
-      runtimeId: r.runtimeId,
-      accountName: r.accountName,
-      currentStateId: m?.confirmedAt
-        ? (last?.toStateId ?? m.start.stateId)
-        : (m?.proposal?.stateId ?? null),
-      since,
-      daysInState:
-        since && m?.lastDecidedOn ? tradingDaysBetween(since, m.lastDecidedOn) + 1 : null,
-      lastDecidedOn: m?.lastDecidedOn ?? null,
-      confirmed: m?.confirmedAt !== undefined,
-      proposal: m?.proposal
-        ? {
-            ...m.proposal,
-            legs: m.proposal.legs.map(({ symbol, side, quantity }) => ({ symbol, side, quantity })),
-          }
-        : null,
-      transitions: transitions.map((t) => ({
-        seq: t.seq,
-        kind: t.kind,
-        decidedOn: t.decidedOn,
-        fromStateId: t.fromStateId,
-        toStateId: t.toStateId,
-        rowId: t.rowId,
-        why: t.why as MachineRunView['transitions'][number]['why'],
-        entered: t.entered as MachineRunView['transitions'][number]['entered'],
-        outcome: t.outcome,
-        rounds: t.rounds,
-        completedOn: t.completedOn,
-      })),
-      stays: stays.map((x) => ({ ...x, returnPct: null })),
-    });
-  }
-  return out;
 }

@@ -409,7 +409,15 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.goto(`/strategy-lab/${buyer.id}`);
   await expect(page.getByRole('table', { name: 'Trades' })).toHaveCount(0);
   await expect(page.locator('section#positions')).toHaveCount(0);
-  await page.goto(`/execution/strategy/${buyer.id}`);
+  // A stopped strategy stays in Execution › Strategies with its status (N617), and its
+  // number still opens its execution page.
+  await page.goto('/execution/strategies');
+  const stoppedRow = page
+    .getByRole('table', { name: 'Strategies in execution' })
+    .getByRole('row', { name: /Paper buyer/ });
+  await expect(stoppedRow.getByText('Stopped', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await stoppedRow.getByRole('link', { name: /^S\d+/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/execution/strategy/${buyer.id}$`));
   await expect(page.getByRole('heading', { name: 'Current position' })).toBeVisible();
   // Its Cycles list has header filters and layouts of its own (N595).
   const trades = page.getByRole('table', { name: 'Cycles' });
