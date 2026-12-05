@@ -330,7 +330,7 @@ export function TransitionsTable({
     return index >= 0 ? String(index + 1) : '—';
   };
   return (
-    <Table label={label} sortable={false}>
+    <Table label={label} sortable={false} phoneStack={rowAndState}>
       <thead>
         <tr>
           <Th>Decided</Th>

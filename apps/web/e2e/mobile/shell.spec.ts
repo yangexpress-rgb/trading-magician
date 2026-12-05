@@ -66,8 +66,8 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await expect(more).toBeVisible();
   for (const name of [
     'Running strategies',
-    'Positions',
     'Cycles',
+    'Positions',
     'Incidents',
     'Accounts',
     'Notifications',

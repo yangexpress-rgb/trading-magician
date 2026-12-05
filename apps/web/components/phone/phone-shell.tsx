@@ -166,9 +166,9 @@ function MoreList({
   const links: { href: string; label: string; icon: ReactNode; badge?: number }[] = [
     // Runs left the bar for Sentiment (N553).
     { href: '/execution/strategies', label: 'Running strategies', icon: <RunsIcon /> },
-    { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
-    // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3).
+    // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3); after Strategies, as on desktop (N615).
     { href: '/execution/cycles', label: 'Cycles', icon: <OrdersIcon /> },
+    { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
     // Every incident with its history (error rules brief v0.2 §7, N610).
     { href: '/execution/incidents', label: 'Incidents', icon: <InfoIcon /> },
     // Performance has no tab strip on phones, so its Accounts tab is reached here.
