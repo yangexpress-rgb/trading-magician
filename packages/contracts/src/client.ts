@@ -79,6 +79,8 @@ import type {
   RunDetailKindDto,
   KillSwitchRequest,
   ListOrdersQuery,
+  OrderValuesQuery,
+  OrderValuesResponse,
   MarkNotificationsReadRequest,
   NotificationPrefsDto,
   UpdateNotificationPrefsRequest,
@@ -239,6 +241,9 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
     },
     orders: {
       list: (q: ListOrdersQuery = {}) => call<OrderListDto>('GET', `/orders${query(q)}`),
+      /** One column's values over every order the other filters keep (N594). */
+      values: (q: OrderValuesQuery) =>
+        call<OrderValuesResponse>('GET', `/orders/values${query(q)}`),
       get: (id: string) => call<OrderDetailDto>('GET', `/orders/${enc(id)}`),
       cancel: (id: string) => call<OrderDetailDto>('POST', `/orders/${enc(id)}/cancel`),
       cancelAll: () =>

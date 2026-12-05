@@ -100,7 +100,29 @@ export interface OrderFilters {
   /** The column the whole list is sorted by before paging; newest submitted first without one. */
   sort?: OrderSort | undefined;
   dir?: 'asc' | 'desc' | undefined;
+  /** The second sort, for ties in the first (N592). */
+  sort2?: OrderSort | undefined;
+  dir2?: 'asc' | 'desc' | undefined;
+  /** Header filters on the Orders columns, over every order (N594). */
+  cf?: Partial<Record<OrderSort, OrderColumnFilter>> | undefined;
 }
+
+/** A header filter on one Orders column (contracts `orderColumnFilter`). */
+export type OrderColumnFilter =
+  | { kind: 'values'; values: string[] }
+  | {
+      kind: 'number';
+      values?: number[] | undefined;
+      min?: number | undefined;
+      max?: number | undefined;
+      sign?: 'gains' | 'losses' | undefined;
+    }
+  | {
+      kind: 'date';
+      from?: string | undefined;
+      to?: string | undefined;
+      blank?: boolean | undefined;
+    };
 
 /** Columns the Orders list sorts by on the server (contracts ORDER_SORTS). */
 export type OrderSort =
@@ -143,13 +165,129 @@ const ORDER_SORT_EXPR: Record<OrderSort, SQL | AnyColumn> = {
   mode: orderIntents.mode,
 };
 
-/** The ORDER BY for a list sorted by `sort`, then newest submitted first. */
-function orderSortBy(sort: OrderSort | undefined, dir: 'asc' | 'desc' | undefined): SQL[] {
+/** The ORDER BY for a list sorted by `sort` (then `sort2`), then newest submitted first. */
+function orderSortBy(f: OrderFilters): SQL[] {
   const newest = [desc(submittedOrCreated), desc(orderIntents.createdAt), desc(orderIntents.id)];
-  if (!sort) return newest;
-  const expr = ORDER_SORT_EXPR[sort];
-  const by = dir === 'desc' ? sql`${expr} desc nulls last` : sql`${expr} asc nulls last`;
-  return [by, ...newest];
+  const by = (sort: OrderSort, dir: 'asc' | 'desc' | undefined) => {
+    const expr = ORDER_SORT_EXPR[sort];
+    return dir === 'desc' ? sql`${expr} desc nulls last` : sql`${expr} asc nulls last`;
+  };
+  if (!f.sort) return newest;
+  const second = f.sort2 && f.sort2 !== f.sort ? [by(f.sort2, f.dir2)] : [];
+  return [by(f.sort, f.dir), ...second, ...newest];
+}
+
+/**
+ * How each Orders column filters on the server (N594): its raw value (the
+ * browser shows labels), as the column shows it. Dates are by day in the
+ * viewer's zone.
+ */
+const ORDER_FILTER: Record<
+  OrderSort,
+  { kind: 'values' | 'number' | 'date'; expr: SQL | AnyColumn }
+> = {
+  order: { kind: 'values', expr: orderIntents.legLabel },
+  number: { kind: 'values', expr: strategies.labNumber },
+  phase: { kind: 'values', expr: orderIntents.phase },
+  instrument: { kind: 'values', expr: instruments.symbol },
+  side: { kind: 'values', expr: orderIntents.side },
+  filled: { kind: 'number', expr: brokerOrders.filledQuantity },
+  type: { kind: 'values', expr: orderIntents.orderType },
+  status: { kind: 'values', expr: brokerOrders.state },
+  submitted: { kind: 'date', expr: submittedOrCreated },
+  filledAt: { kind: 'date', expr: brokerOrders.filledAt },
+  entryPrice: { kind: 'number', expr: ORDER_SORT_EXPR.entryPrice },
+  exitPrice: { kind: 'number', expr: ORDER_SORT_EXPR.exitPrice },
+  account: { kind: 'values', expr: tradingAccounts.nickname },
+  mode: { kind: 'values', expr: orderIntents.mode },
+};
+
+/** The WHERE parts for the header filters, leaving out column `except` (for its own values). */
+function columnConditions(f: OrderFilters, except?: OrderSort): SQL[] {
+  const zone = f.timeZone ?? 'UTC';
+  const out: SQL[] = [];
+  for (const [col, filter] of Object.entries(f.cf ?? {}) as [OrderSort, OrderColumnFilter][]) {
+    if (col === except || !filter) continue;
+    const spec = ORDER_FILTER[col];
+    const expr = spec.expr;
+    if (filter.kind === 'values' && spec.kind !== 'date') {
+      const text = sql`(${expr})::text`;
+      const named = filter.values.filter((v) => v !== '');
+      const parts: SQL[] = [];
+      if (named.length > 0) {
+        parts.push(
+          sql`${text} in (${sql.join(
+            named.map((v) => sql`${v}`),
+            sql`, `,
+          )})`,
+        );
+      }
+      if (filter.values.includes('')) parts.push(sql`${expr} is null`);
+      if (parts.length > 0) out.push(sql`(${sql.join(parts, sql` or `)})`);
+    } else if (filter.kind === 'number' && spec.kind === 'number') {
+      const n = sql`(${expr})::numeric`;
+      if (filter.values && filter.values.length > 0) {
+        out.push(
+          sql`${n} in (${sql.join(
+            filter.values.map((v) => sql`${v}::numeric`),
+            sql`, `,
+          )})`,
+        );
+      }
+      if (filter.min !== undefined) out.push(sql`${n} >= ${filter.min}::numeric`);
+      if (filter.max !== undefined) out.push(sql`${n} <= ${filter.max}::numeric`);
+      if (filter.sign === 'gains') out.push(sql`${n} > 0`);
+      if (filter.sign === 'losses') out.push(sql`${n} < 0`);
+    } else if (filter.kind === 'date' && spec.kind === 'date') {
+      if (filter.blank) {
+        out.push(sql`${expr} is null`);
+        continue;
+      }
+      const day = sql`((${expr}) at time zone ${zone})::date`;
+      if (filter.from) out.push(sql`${day} >= ${filter.from}::date`);
+      if (filter.to) out.push(sql`${day} <= ${filter.to}::date`);
+    }
+  }
+  return out;
+}
+
+/** Most values a column's filter lists (N594). */
+export const ORDER_VALUES_LIMIT = 500;
+
+/**
+ * One Orders column's values over every order the other filters keep (N594),
+ * with how many orders have each: what its header filter offers, including
+ * values that exist only on later pages.
+ */
+export async function listOrderValues(
+  tx: Transaction,
+  f: OrderFilters,
+  column: OrderSort,
+): Promise<{ value: string; count: number }[]> {
+  const spec = ORDER_FILTER[column];
+  const value =
+    spec.kind === 'date'
+      ? sql<string | null>`(((${spec.expr}) at time zone ${f.timeZone ?? 'UTC'})::date)::text`
+      : spec.kind === 'number'
+        ? sql<string | null>`((${spec.expr})::numeric)::text`
+        : sql<string | null>`(${spec.expr})::text`;
+  const where = [...intentConditions(f), ...columnConditions(f, column)];
+  const view = f.view ?? 'all';
+  if (view !== 'all' && view !== 'scheduled') {
+    where.push(inArray(brokerOrders.state, VIEW_STATES[view]));
+  }
+  const rows = await tx
+    .select({ value, n: count() })
+    .from(orderIntents)
+    .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .leftJoin(strategies, eq(strategies.id, orderIntents.strategyId))
+    .leftJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
+    .leftJoin(tradingAccounts, eq(tradingAccounts.id, orderIntents.accountId))
+    .where(and(...where))
+    .groupBy(value)
+    .orderBy(sql`1 asc nulls first`)
+    .limit(ORDER_VALUES_LIMIT);
+  return rows.map((r) => ({ value: r.value ?? '', count: r.n }));
 }
 
 export interface OrderRow {
@@ -476,7 +614,8 @@ export async function touchOrderPriceView(tx: Transaction, userId: string): Prom
 }
 
 export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise<OrderList> {
-  const base = intentConditions(f);
+  // Header filters narrow the orders and their counts (so the pages follow), not scheduled legs.
+  const base = [...intentConditions(f), ...columnConditions(f)];
   const view = f.view ?? 'all';
 
   const scheduled = await listScheduled(tx, f);
@@ -484,6 +623,9 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
     .select({ state: brokerOrders.state, n: count() })
     .from(orderIntents)
     .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .leftJoin(strategies, eq(strategies.id, orderIntents.strategyId))
+    .leftJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
+    .leftJoin(tradingAccounts, eq(tradingAccounts.id, orderIntents.accountId))
     .where(and(...base))
     .groupBy(brokerOrders.state);
   const counts: OrderCounts = {
@@ -512,7 +654,7 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
       // Newest submitted first (N513): page 1 starts at the latest order, on the
       // desktop table and the phone cards alike. A leg not yet sent sorts by when it was made.
       // A chosen column sorts the whole list here, so every page follows it.
-      .orderBy(...orderSortBy(f.sort, f.dir))
+      .orderBy(...orderSortBy(f))
       .limit(f.limit ?? 200)
       .offset(f.offset ?? 0);
     orders = await withLastPrices(tx, rows.map(toOrderRow));

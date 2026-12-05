@@ -66,3 +66,15 @@ check found the sort stayed per browser:
 - **A save that can't reach the server** (most often a page opened before the app was updated)
   keeps the unsaved changes for one reload and says to reload, instead of a bare "Try again".
 - The list waits for the saved layouts before drawing, so it never shows System default first.
+
+## Amendment 2026-12-05 (N594): lists the server pages
+
+Orders is paged on the server (50 to a page out of thousands), so its table can't filter or sort
+the rows it holds. `DataTable` takes `server` for such a list: the rows arrive as the page to show,
+the pager reads the server's count, and a header filter's values are read from the server when
+its panel opens. The Orders sort (two levels) and header filters go with each read
+(`sort`/`dir`/`sort2`/`dir2`, `cf` as JSON); `GET /orders/values` groups one column over every
+order the other filters keep, leaving out that column's own filter. Values are the stored codes
+(a status, a side), shown in words through the column's `label`. The sort now lives in the layout
+(or this browser on System default) as on the other lists; the address's old `sort`/`dir` is no
+longer read for Orders.

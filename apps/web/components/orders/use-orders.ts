@@ -2,6 +2,7 @@
 
 import {
   ApiError,
+  type ListOrdersQuery,
   type ExecutionStatusDto,
   type OrderListDto,
   type PerformanceTradeDto,
@@ -37,6 +38,25 @@ export interface OrdersData {
   refresh: () => void;
 }
 
+/** The sort and header filters of the Orders table (N594), read on the server. */
+export interface OrdersTableAsk {
+  sort?: ListOrdersQuery['sort'];
+  dir?: ListOrdersQuery['dir'];
+  sort2?: ListOrdersQuery['sort2'];
+  dir2?: ListOrdersQuery['dir2'];
+  /** The header filters, JSON. */
+  cf?: string;
+}
+
+/** The bar's filters as an orders read asks for them, without the page. */
+export function valuesAsk(filters: OrderFilters, last24h: boolean): ListOrdersQuery {
+  const f: OrderFilters = { ...filters };
+  delete f.page;
+  delete f.sort;
+  delete f.dir;
+  return { ...f, ...(last24h ? { since: since24h() } : {}) };
+}
+
 /** A backstop in case a change notice is missed. */
 const FALLBACK_REFRESH_MS = 30_000;
 
@@ -50,6 +70,8 @@ export function useOrders(
   timeZone: string,
   /** The rolling past 24 hours (N502): the window's start is taken afresh on every read. */
   last24h = false,
+  /** The table's sort and header filters (N594); they replace the address's own sort. */
+  table: OrdersTableAsk = {},
 ): OrdersData {
   const [list, setList] = useState<OrderListDto | null>(null);
   const [positions, setPositions] = useState<PositionDto[] | null>(null);
@@ -60,16 +82,17 @@ export function useOrders(
   const latest = useRef(0);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
-  const key = JSON.stringify({ ...filters, last24h });
+  const key = JSON.stringify({ ...filters, sort: undefined, dir: undefined, ...table, last24h });
   const load = useCallback(async () => {
     const ticket = ++latest.current;
     const {
       page,
       last24h: rolling,
       ...f
-    } = JSON.parse(key) as OrderFilters & {
-      last24h: boolean;
-    };
+    } = JSON.parse(key) as OrderFilters &
+      OrdersTableAsk & {
+        last24h: boolean;
+      };
     try {
       const [l, p, s] = await Promise.all([
         apiClient.orders.list({

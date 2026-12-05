@@ -97,7 +97,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.goto('/execution/orders?date=all');
   await expect(page.getByText(/live updates.*Orders show once live updates are on/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'No orders yet' })).toHaveCount(0);
-  await expect(page.getByLabel('Status')).toContainText('All (…)');
+  await expect(page.getByLabel('Status', { exact: true })).toContainText('All (…)');
   await page.unroute('**/api/v1/orders/stream');
   await page.goto('/execution/orders?date=all');
   await expect(page.getByRole('heading', { name: 'No orders yet' })).toBeVisible();
@@ -132,7 +132,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   // Only the table scrolls sideways; the page itself never does (N567).
   await expectNoPageSideScroll(page);
   // Status is in the filter bar now (brief v0.3 §3.2), with a chip.
-  await bar.getByLabel('Status').selectOption('paused');
+  await bar.getByLabel('Status', { exact: true }).selectOption('paused');
   await expect(page).toHaveURL(/status=paused/);
   await expect(runRow).toBeHidden();
   await expect(page.getByText('No strategy in execution matches these filters.')).toBeVisible();
@@ -311,7 +311,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
 
   const bidRow = orderRow(page, 'Low bid');
   await expect(bidRow.getByText('Working', { exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.getByLabel('Status').selectOption('working');
+  await page.getByLabel('Status', { exact: true }).selectOption('working');
   await expect(orderRow(page, 'Buy A')).toHaveCount(0);
   await bidRow.getByRole('button', { name: 'Low bid details' }).click();
   const bidDrawer = page.getByRole('dialog', { name: 'Low bid · DEMO-B' });
@@ -324,7 +324,28 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     'Cancel requested (Canceled by you)',
   );
   await bidDrawer.getByRole('button', { name: 'Close details' }).click();
-  await page.getByLabel('Status').selectOption('all');
+  await page.getByLabel('Status', { exact: true }).selectOption('all');
+
+  // Orders' header filters run on the server over every order, not one page (list
+  // layouts brief v0.2 §8 check 8, N594): a column's values come from all of them.
+  const onePage = await (await page.request.get('/api/v1/orders?limit=1')).json();
+  expect(onePage.orders).toHaveLength(1);
+  const statuses = await (await page.request.get('/api/v1/orders/values?column=status')).json();
+  expect(statuses.values.map((v: { value: string }) => v.value).sort()).toEqual([
+    'canceled',
+    'filled',
+  ]);
+  // The Status funnel lists them in words; ticking one narrows the list on the server.
+  await page.getByRole('button', { name: 'Filter by Status' }).click();
+  const statusFilter = page.getByRole('dialog', { name: 'Filter by Status' });
+  await expect(statusFilter.getByRole('checkbox', { name: /^Canceled/ })).toBeVisible();
+  await statusFilter.getByRole('checkbox', { name: /^Filled/ }).check();
+  await statusFilter.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/[?&]or\.status=v(%3A|:)filled(&|$)/);
+  await expect(orderRow(page, 'Low bid')).toHaveCount(0);
+  await expect(orderRow(page, 'Buy A')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear column filters' }).click();
+  await expect(orderRow(page, 'Low bid')).toBeVisible();
 
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(
@@ -350,7 +371,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await page.goto(`/orders?strategy=${bid.id}&view=closed`);
   await expect(page).toHaveURL(/\/execution\/orders\?/);
   await expect(page.locator('select[name="strategy"]')).toHaveValue(bid.id);
-  await expect(page.getByLabel('Status')).toHaveValue('closed');
+  await expect(page.getByLabel('Status', { exact: true })).toHaveValue('closed');
   await expect(orderRow(page, 'Low bid')).toBeVisible();
   await expect(orderRow(page, 'Buy A')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`[?&]strategy=${bid.id}(&|$)`));
