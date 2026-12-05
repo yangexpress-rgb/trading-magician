@@ -314,19 +314,29 @@ export function TransitionsTable({
   machine,
   symbol,
   label = 'State transitions',
+  rowAndState = false,
 }: {
   transitions: readonly TransitionRow[];
   name: Names;
   machine: MachineDefinition | null;
   symbol: (id: string) => string | undefined;
   label?: string;
+  /** Add Row (the deciding row's number) and State (the state entered) columns (N620). */
+  rowAndState?: boolean;
 }) {
+  const rowNumber = (t: TransitionRow) => {
+    const id = t.kind === 'start' ? (t.entered?.rowId ?? null) : t.rowId;
+    const index = id ? (machine?.machine.rows.findIndex((r) => r.id === id) ?? -1) : -1;
+    return index >= 0 ? String(index + 1) : '—';
+  };
   return (
     <Table label={label} sortable={false}>
       <thead>
         <tr>
           <Th>Decided</Th>
           <Th>Change</Th>
+          {rowAndState && <Th numeric>Row</Th>}
+          {rowAndState && <Th>State</Th>}
           <Th>Outcome</Th>
           <Th numeric>Attempts</Th>
           <Th>Why</Th>
@@ -341,6 +351,8 @@ export function TransitionsTable({
                 ? `Start in ${name(t.toStateId)}`
                 : `${name(t.fromStateId)} → ${name(t.toStateId)}`}
             </Td>
+            {rowAndState && <Td numeric>{rowNumber(t)}</Td>}
+            {rowAndState && <Td>{name(t.toStateId)}</Td>}
             <Td>
               {OUTCOME_TEXT[t.outcome] ?? t.outcome}
               {t.completedOn ? ` (${t.completedOn})` : ''}

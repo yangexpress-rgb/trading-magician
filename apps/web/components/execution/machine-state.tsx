@@ -199,6 +199,7 @@ export function MachineTransitions({ runs, machine, symbols }: Props) {
           name={stateName}
           machine={machine}
           symbol={symbol}
+          rowAndState
         />
       ))}
     </section>
@@ -277,7 +278,8 @@ function CloseReadings({
         {d.kind === 'stay' && d.reason ? ` (${STAY_REASON[d.reason] ?? d.reason})` : ''}.
         <span className="text-ink-muted">
           {' '}
-          Rows are tested from the top; the first true row decides.
+          Rows are tested from the top; the first true row decides. Open a row for its conditions
+          and values.
         </span>
       </p>
       <ol className="space-y-2" aria-label={`Rows tested at the ${d.on} close`}>
@@ -291,26 +293,29 @@ function CloseReadings({
                 deciding ? 'border-accent bg-accent/5' : 'border-line',
               )}
             >
-              <p className="flex flex-wrap items-baseline gap-2">
-                <Truth value={r.truth} />
-                <span className="font-medium first-letter:uppercase">
-                  {rowTitle(machine, r.rowId)}
-                </span>
-                <span className="text-ink-muted">→ {outcome(r.rowId)}</span>
-                {deciding && <span className="text-xs font-semibold text-accent">Decided</span>}
-              </p>
-              {r.why.length > 0 ? (
-                <div className="mt-1 pl-1">
-                  <CheckLines
-                    machine={machine}
-                    rowId={r.rowId}
-                    why={r.why as Parameters<typeof CheckLines>[0]['why']}
-                    symbol={symbol}
-                  />
-                </div>
-              ) : (
-                <p className="mt-1 text-xs text-ink-muted">No condition: always true.</p>
-              )}
+              <details>
+                <summary className="flex cursor-pointer flex-wrap items-baseline gap-2">
+                  <Truth value={r.truth} />
+                  <span className="font-medium first-letter:uppercase">
+                    {rowTitle(machine, r.rowId)}
+                  </span>
+                  <span className="text-ink-muted">→ {outcome(r.rowId)}</span>
+                  {deciding && <span className="text-xs font-semibold text-accent">Decided</span>}
+                  <span className="text-xs text-ink-muted">Show conditions</span>
+                </summary>
+                {r.why.length > 0 ? (
+                  <div className="mt-1 pl-1">
+                    <CheckLines
+                      machine={machine}
+                      rowId={r.rowId}
+                      why={r.why as Parameters<typeof CheckLines>[0]['why']}
+                      symbol={symbol}
+                    />
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-ink-muted">No condition: always true.</p>
+                )}
+              </details>
             </li>
           );
         })}
