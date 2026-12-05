@@ -1,5 +1,6 @@
 'use client';
 
+import { strategyExecutionPath } from '@/lib/execution-tabs';
 import type {
   OrderRowDto,
   PositionDto,
@@ -244,7 +245,7 @@ export function RunCards({
             />
             <div className="pointer-events-none relative">
               <Link
-                href={`/strategy-lab/${r.strategyId}`}
+                href={strategyExecutionPath(r.strategyId)}
                 className="pointer-events-auto block font-semibold break-words underline"
               >
                 {strategyLabel(r)}
