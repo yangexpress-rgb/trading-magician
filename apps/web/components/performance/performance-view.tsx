@@ -51,6 +51,8 @@ import {
 import { AccountLabel, accountDots } from '@/components/accounts/account-label';
 import { SeeStates } from '@/components/orders/cycle-counts';
 import { CycleRecords } from '@/components/cycles/cycle-records';
+import { OptionsReviewStrip } from '@/components/cycles/options-review';
+import { optionsReviews } from '@/lib/options-review';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { PerformanceHeader } from '@/components/performance/performance-header';
 import { Segmented } from '@/components/segmented';
@@ -878,7 +880,13 @@ export function PerformanceView({
             {data.trades.length === 0 ? (
               <p className="text-sm text-ink-muted">No trades in this view.</p>
             ) : (
-              <CycleRecords trades={data.trades} when={when} prefs={prefs} label="Trades" />
+              <>
+                {/* §4.5: each options strategy's review strip, over the records listed. */}
+                {optionsReviews(data.trades).map((r) => (
+                  <OptionsReviewStrip key={r.strategyId} review={r} named />
+                ))}
+                <CycleRecords trades={data.trades} when={when} prefs={prefs} label="Trades" />
+              </>
             )}
             <p className="text-xs text-ink-muted">
               One trade is one strategy cycle, Entry to Exit, with each leg&apos;s part. Realized
