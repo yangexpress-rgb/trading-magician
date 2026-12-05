@@ -898,7 +898,7 @@ function OptionsFreshness({ instrumentId }: { instrumentId: string }) {
       : !u
         ? 'Not in the options recording yet: saving the strategy adds it, and data starts with the next recorded session.'
         : u.latestAsOf
-          ? `Latest options signal: ${u.latestAsOf} (end of day, from Alpaca indicative quotes).`
+          ? `Latest options signal: ${u.latestAsOf} (end of day, from Alpaca OPRA quotes).`
           : 'No options signal stored yet: data starts with the next recorded session.';
   return <p className="col-span-full text-xs text-ink-muted">{text}</p>;
 }
