@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   assetText,
   daysHeldText,
+  entryPrice,
   entryText,
+  exitPrice,
   exitText,
   reasonText,
+  signedPriceText,
+  singleInstrument,
   totalCost,
   totalProceeds,
 } from './cycle-records';
@@ -61,5 +65,95 @@ describe('cycle record words (brief v0.2 §3.1)', () => {
         ending: { code: 'manual', label: 'Closed by you', detail: null },
       }),
     ).toBe('Closed by you');
+  });
+});
+
+describe('entry and exit prices as cash flow (Yong, 2026-12-04)', () => {
+  it('signs a stock round trip: buy negative, sell positive (S00038 cycle 1)', () => {
+    const t = { legs: [leg()] };
+    expect(signedPriceText(entryPrice(t))).toBe('−111.88');
+    expect(signedPriceText(exitPrice(t))).toBe('+97.14');
+    expect(singleInstrument(t)).toBe(true);
+    expect(entryText(leg(), false)).toBe('Buy 44 COIN');
+    expect(exitText(leg(), false)).toBe('Sell 44');
+  });
+
+  it('signs a sold put bought back: sell positive, buy back negative (S00075 cycle 1)', () => {
+    const t = {
+      legs: [
+        leg({
+          side: 'short',
+          symbol: 'SPY260131P00741000',
+          opened: '1',
+          closed: '1',
+          averageOpen: '15.33',
+          averageClose: '14.35',
+        }),
+      ],
+    };
+    expect(signedPriceText(entryPrice(t))).toBe('+15.33');
+    expect(signedPriceText(exitPrice(t))).toBe('−14.35');
+  });
+
+  it('averages one instrument across legs and shows nothing for an open exit', () => {
+    const t = {
+      legs: [
+        leg({ opened: '10', averageOpen: '100', closed: '0', averageClose: null }),
+        leg({ legLabel: 'Add', opened: '30', averageOpen: '104', closed: '0', averageClose: null }),
+      ],
+    };
+    expect(entryPrice(t)).toBeCloseTo(-103);
+    expect(exitPrice(t)).toBeNull();
+    expect(signedPriceText(null)).toBe('—');
+  });
+
+  it('nets a multi-leg set per set: credit positive, debit negative', () => {
+    // 2 sets of a put credit spread: sell 2 at 3.10, buy 2 at 1.20 → +1.90 a set in;
+    // closed by buying the short back at 0.50 and selling the long at 0.10 → −0.40 a set.
+    const t = {
+      legs: [
+        leg({
+          instrumentId: 's',
+          side: 'short',
+          opened: '2',
+          closed: '2',
+          averageOpen: '3.10',
+          averageClose: '0.50',
+        }),
+        leg({
+          instrumentId: 'l',
+          side: 'long',
+          opened: '2',
+          closed: '2',
+          averageOpen: '1.20',
+          averageClose: '0.10',
+        }),
+      ],
+    };
+    expect(singleInstrument(t)).toBe(false);
+    expect(entryPrice(t)).toBeCloseTo(1.9);
+    expect(exitPrice(t)).toBeCloseTo(-0.4);
+    // A debit set: buy the near leg dearer than the far leg sold.
+    const debit = {
+      legs: [
+        leg({
+          instrumentId: 'a',
+          side: 'long',
+          opened: '1',
+          closed: '0',
+          averageOpen: '5',
+          averageClose: null,
+        }),
+        leg({
+          instrumentId: 'b',
+          side: 'short',
+          opened: '1',
+          closed: '0',
+          averageOpen: '2',
+          averageClose: null,
+        }),
+      ],
+    };
+    expect(signedPriceText(entryPrice(debit))).toBe('−3.00');
   });
 });
