@@ -24,6 +24,7 @@ import { BUILT_LABELS, codeMeaning, codeOption, versionsByLabel } from '@/lib/li
 import { isAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
+import { ToolbarSlotProvider } from '@/components/list/toolbar-slot';
 import { TradingStrategyNav } from '@/components/trading/trading-strategy-nav';
 import { LibraryTable, type TheoryRow } from './library-table';
 
@@ -131,120 +132,126 @@ export default async function LibraryPage({
       />
 
       {/* Filters apply as they are picked; most wait in the Filter menu (N195). */}
-      <div className="mb-4">
-        <UrlFilterBar
-          label="Filter the library"
-          search={{
-            param: 'q',
-            label: 'Search',
-            placeholder: 'Number, name or tag',
-            value: q.q ?? '',
-          }}
-          filters={[
-            {
-              kind: 'choice',
-              key: 'asset',
-              label: 'Asset class',
-              pinned: true,
-              value: q.asset ?? '',
-              options: current.tables.assetClass.map((c) => ({
-                value: c.code,
-                label: codeOption(c),
-              })),
-            },
-            {
-              kind: 'choice',
-              key: 'timeframe',
-              label: 'Timeframe',
-              pinned: true,
-              value: q.timeframe ?? '',
-              options: current.tables.timeframe.map((c) => ({
-                value: c.code,
-                label: codeOption(c),
-              })),
-            },
-            {
-              kind: 'choice',
-              key: 'category',
-              label: 'Category',
-              pinned: true,
-              value: q.category ?? '',
-              options: LIBRARY_CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] })),
-            },
-            {
-              kind: 'choice',
-              key: 'built',
-              label: 'Built',
-              pinned: true,
-              value: q.built ?? '',
-              options: [
-                { value: 'built', label: 'Built' },
-                { value: 'not_built', label: 'Not built' },
-              ],
-            },
-            {
-              kind: 'choice',
-              key: 'side',
-              label: 'Direction',
-              value: q.side ?? '',
-              options: LIBRARY_DIRECTIONS.map((d) => ({ value: d, label: DIRECTION_LABELS[d] })),
-            },
-            {
-              kind: 'choice',
-              key: 'maturity',
-              label: 'Maturity',
-              value: q.maturity ?? '',
-              options: LIBRARY_MATURITIES.map((m) => ({ value: m, label: MATURITY_LABELS[m] })),
-            },
-            {
-              kind: 'choice',
-              key: 'data',
-              label: 'Data needs',
-              value: q.data ?? '',
-              options: DATA_NEEDS.map((d) => ({ value: d, label: DATA_NEED_LABELS[d] })),
-            },
-            {
-              kind: 'choice',
-              key: 'status',
-              label: 'Status',
-              anyValue: 'all',
-              value: q.status,
-              options: [
-                { value: 'registered', label: 'Registered' },
-                { value: 'retired', label: 'Retired' },
-              ],
-            },
-            {
-              kind: 'choice',
-              key: 'mine',
-              label: 'Whose',
-              value: q.mine ?? '',
-              options: [
-                { value: 'registered', label: 'Registered by me' },
-                { value: 'shared', label: 'Shared with me' },
-              ],
-            },
-          ]}
-        />
-      </div>
+      {/* The list's Layout controls sit on the filter row (N602). */}
+      <ToolbarSlotProvider>
+        <div className="mb-4">
+          <UrlFilterBar
+            label="Filter the library"
+            search={{
+              param: 'q',
+              label: 'Search',
+              placeholder: 'Number, name or tag',
+              value: q.q ?? '',
+            }}
+            filters={[
+              {
+                kind: 'choice',
+                key: 'asset',
+                label: 'Asset class',
+                pinned: true,
+                value: q.asset ?? '',
+                options: current.tables.assetClass.map((c) => ({
+                  value: c.code,
+                  label: codeOption(c),
+                })),
+              },
+              {
+                kind: 'choice',
+                key: 'timeframe',
+                label: 'Timeframe',
+                pinned: true,
+                value: q.timeframe ?? '',
+                options: current.tables.timeframe.map((c) => ({
+                  value: c.code,
+                  label: codeOption(c),
+                })),
+              },
+              {
+                kind: 'choice',
+                key: 'category',
+                label: 'Category',
+                pinned: true,
+                value: q.category ?? '',
+                options: LIBRARY_CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] })),
+              },
+              {
+                kind: 'choice',
+                key: 'built',
+                label: 'Built',
+                pinned: true,
+                value: q.built ?? '',
+                options: [
+                  { value: 'built', label: 'Built' },
+                  { value: 'not_built', label: 'Not built' },
+                ],
+              },
+              {
+                kind: 'choice',
+                key: 'side',
+                label: 'Direction',
+                value: q.side ?? '',
+                options: LIBRARY_DIRECTIONS.map((d) => ({ value: d, label: DIRECTION_LABELS[d] })),
+              },
+              {
+                kind: 'choice',
+                key: 'maturity',
+                label: 'Maturity',
+                value: q.maturity ?? '',
+                options: LIBRARY_MATURITIES.map((m) => ({ value: m, label: MATURITY_LABELS[m] })),
+              },
+              {
+                kind: 'choice',
+                key: 'data',
+                label: 'Data needs',
+                value: q.data ?? '',
+                options: DATA_NEEDS.map((d) => ({ value: d, label: DATA_NEED_LABELS[d] })),
+              },
+              {
+                kind: 'choice',
+                key: 'status',
+                label: 'Status',
+                anyValue: 'all',
+                value: q.status,
+                options: [
+                  { value: 'registered', label: 'Registered' },
+                  { value: 'retired', label: 'Retired' },
+                ],
+              },
+              {
+                kind: 'choice',
+                key: 'mine',
+                label: 'Whose',
+                value: q.mine ?? '',
+                options: [
+                  { value: 'registered', label: 'Registered by me' },
+                  { value: 'shared', label: 'Shared with me' },
+                ],
+              },
+            ]}
+          />
+        </div>
 
-      {items.length === 0 ? (
-        <EmptyState icon={<LibraryIcon />} title={filtered ? 'No entries match' : 'No entries yet'}>
-          {filtered
-            ? 'Try a different search or clear the filters.'
-            : 'Register a theory to start the library.'}
-        </EmptyState>
-      ) : (
-        <ShareSelection>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-ink-muted" aria-live="polite">
-              {total === 1 ? '1 entry' : `${total} entries`}
-            </p>
-            <ShareSelectedBar isAdmin={admin} noun="theories" />
-          </div>
-          <LibraryTable rows={items} />
-        </ShareSelection>
-      )}
+        {items.length === 0 ? (
+          <EmptyState
+            icon={<LibraryIcon />}
+            title={filtered ? 'No entries match' : 'No entries yet'}
+          >
+            {filtered
+              ? 'Try a different search or clear the filters.'
+              : 'Register a theory to start the library.'}
+          </EmptyState>
+        ) : (
+          <ShareSelection>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-ink-muted" aria-live="polite">
+                {total === 1 ? '1 entry' : `${total} entries`}
+              </p>
+              <ShareSelectedBar isAdmin={admin} noun="theories" />
+            </div>
+            <LibraryTable rows={items} />
+          </ShareSelection>
+        )}
+      </ToolbarSlotProvider>
     </>
   );
 }

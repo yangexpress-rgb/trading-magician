@@ -11,7 +11,9 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { ColumnFilterPanel } from './column-filter-panel';
+import { useToolbarSlot } from './toolbar-slot';
 import {
   clampWidth,
   distinctValues,
@@ -206,6 +208,8 @@ export function DataTable<R>({
     };
   }, [openFilter, serverValues]);
   const filterCount = shown.filter((c) => isFilterSet(filters[c.id])).length;
+  // The Layout controls go on the page's filter row when it offers a place (N602).
+  const slot = useToolbarSlot(toolbar ? (rememberAs ?? label) : null);
   const hiddenFilters = columns.filter(
     (c) => isFilterSet(filters[c.id]) && !shown.some((s) => s.id === c.id),
   );
@@ -235,9 +239,10 @@ export function DataTable<R>({
 
   return (
     <div className="space-y-2">
-      {(toolbar || filterCount > 0 || hiddenFilters.length > 0) && (
+      {toolbar && slot && createPortal(toolbar, slot)}
+      {((toolbar && !slot) || filterCount > 0 || hiddenFilters.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
-          {toolbar}
+          {!slot && toolbar}
           {(filterCount > 0 || hiddenFilters.length > 0) && (
             <p role="status" className="flex flex-wrap items-center gap-2">
               <span>

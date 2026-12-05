@@ -74,6 +74,7 @@ import {
 } from '@/lib/list-table';
 import { DataTable } from '@/components/list/data-table';
 import { LayoutList } from '@/components/list/layout-list';
+import { ToolbarSlotProvider } from '@/components/list/toolbar-slot';
 import { positionColumns, scheduledColumns } from './position-columns';
 import { useListLayout } from '@/components/list/list-layouts';
 import { ORDERS_LIST, orderColumns, serverColumnFilters, serverSort } from './orders-columns';
@@ -1093,7 +1094,8 @@ export function ExecutionView({
     });
 
   return (
-    <>
+    // The list's Layout controls sit on the filter row (N602).
+    <ToolbarSlotProvider>
       {/* The three sections as tabs (brief v0.3 §3.1), standing in for the page heading
           (N484); the mode, feed and kill switch sit at the row's end. */}
       <PageTabs
@@ -1326,7 +1328,7 @@ export function ExecutionView({
         onClose={() => setOpenId(null)}
         onChanged={data.refresh}
       />
-    </>
+    </ToolbarSlotProvider>
   );
 }
 
