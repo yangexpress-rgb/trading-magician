@@ -4404,6 +4404,12 @@ export interface ListLayoutColumn {
   width?: number;
 }
 
+/** One sort key in a saved layout: a column id and a direction. */
+export interface ListLayoutSort {
+  col: string;
+  dir: 'asc' | 'desc';
+}
+
 /**
  * A person's saved arrangement of one list (N590, list layouts brief v0.2 §4):
  * which columns show, left to right, and their widths. Private to its owner;
@@ -4421,6 +4427,10 @@ export const listLayouts = pgTable(
     listId: text('list_id').notNull(),
     name: text('name').notNull(),
     columns: jsonb('columns').$type<ListLayoutColumn[]>().notNull(),
+    /** First and second sort, by column id (N592). */
+    sort: jsonb('sort').$type<ListLayoutSort[]>().notNull().default([]),
+    /** Column filters kept with the layout, or null when it keeps none (N592). */
+    filters: jsonb('filters').$type<Record<string, unknown>>(),
     isDefault: boolean('is_default').notNull().default(false),
     scope: text('scope').notNull().default('any'),
     ...timestamps(),

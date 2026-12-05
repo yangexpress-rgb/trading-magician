@@ -1,4 +1,10 @@
-import type { ListColumn } from './list-table';
+import {
+  isFilterSet,
+  type ColumnFilter,
+  type ColumnFilters,
+  type ListColumn,
+  type ListSort,
+} from './list-table';
 
 /**
  * List layouts (N590, ADR 0158; brief v0.2 §4): a layout is every column of
@@ -17,6 +23,10 @@ export interface SavedLayout {
   id: string;
   name: string;
   columns: LayoutColumn[];
+  /** First and second sort (N592). */
+  sort: ListSort[];
+  /** Column filters kept with the layout, or null (N592). */
+  filters: ColumnFilters | null;
   isDefault: boolean;
 }
 
@@ -77,3 +87,23 @@ export const sameLayout = (a: readonly LayoutColumn[], b: readonly LayoutColumn[
     const d = b[i];
     return d !== undefined && c.id === d.id && c.visible === d.visible && c.width === d.width;
   });
+
+/** Whether two sorts are the same keys in the same order. */
+export const sameSort = (a: readonly ListSort[], b: readonly ListSort[]) =>
+  a.length === b.length &&
+  a.every((k, i) => {
+    const o = b[i];
+    return o !== undefined && k.col === o.col && k.dir === o.dir;
+  });
+
+/** Whether two sets of column filters narrow the same way (unset ones ignored). */
+export function sameFilters(a: ColumnFilters, b: Readonly<Record<string, unknown>>): boolean {
+  const norm = (f: Readonly<Record<string, unknown>>) =>
+    JSON.stringify(
+      Object.keys(f)
+        .filter((k) => isFilterSet(f[k] as ColumnFilter))
+        .sort()
+        .map((k) => [k, f[k]]),
+    );
+  return norm(a) === norm(b);
+}

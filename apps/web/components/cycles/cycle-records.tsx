@@ -317,7 +317,15 @@ export function CycleRecords({
     () => cycleColumns({ showStrategy, showRun, prefs, onDetails: setOpen }),
     [showStrategy, showRun, prefs],
   );
-  const { layout, onWidth, toolbar } = useListLayout(layoutList, columns);
+  const [ownFilters, setOwnFilters] = useState<ColumnFilters>({});
+  const pageFilters = filters ?? ownFilters;
+  const setPageFilters = onFilters ?? setOwnFilters;
+  const { ready, layout, onWidth, sort, onSort, toolbar } = useListLayout(layoutList, columns, {
+    filters: pageFilters,
+    onFilters: setPageFilters,
+  });
+  // The list waits for the saved layouts, so it never opens in the wrong one first.
+  if (!ready) return <p className="text-sm text-ink-muted">Loading layout…</p>;
   return (
     <>
       <DataTable
@@ -328,13 +336,15 @@ export function CycleRecords({
         page={page}
         pageSize={pageSize}
         footer={footer}
-        filters={filters}
-        onFilters={onFilters}
+        filters={pageFilters}
+        onFilters={setPageFilters}
         today={dayIn(new Date(), prefs.timeZone)}
         rememberAs={rememberAs}
         columnTools={columnTools}
         layout={layout}
         onWidth={onWidth}
+        sort={sort}
+        onSort={onSort}
         toolbar={toolbar}
         phoneStack
       />

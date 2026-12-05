@@ -183,7 +183,7 @@ test('Cycles layouts: hide, move, save, default on a second browser, widths, del
   }
   expect((await headerIds(table))[0]).toBe('reason');
   expect(await headerIds(table)).not.toContain('fees');
-  await expect(page.getByText('Changed, not saved')).toBeVisible();
+  await expect(page.getByText('Changed, not saved', { exact: true })).toBeVisible();
 
   // §8 check 9: the sort stays on Net P/L after hiding and moving other columns.
   await expect(net).toHaveAttribute('aria-sort', 'descending');
@@ -204,7 +204,7 @@ test('Cycles layouts: hide, move, save, default on a second browser, widths, del
   await panel.getByLabel('Name of the new layout').fill('Test');
   await panel.getByRole('button', { name: 'Save layout' }).click();
   await expect(picker.locator('option:checked')).toHaveText('Test');
-  await expect(page.getByText('Changed, not saved')).toHaveCount(0);
+  await expect(page.getByText('Changed, not saved', { exact: true })).toHaveCount(0);
 
   // §8 check 6: drag Net P/L wider and save.
   await page.keyboard.press('Escape');
@@ -218,17 +218,40 @@ test('Cycles layouts: hide, move, save, default on a second browser, widths, del
   await page.mouse.up();
   const wider = (await net.boundingBox())!.width;
   expect(wider).toBeGreaterThan(before + 60);
+  // Save sits beside the picker as soon as something changed.
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Changed, not saved', { exact: true })).toHaveCount(0);
+
+  // The sort is part of the layout (N592): Shift+click Reason sorts by it second.
+  const reason = table.getByRole('columnheader', { name: /^Reason/ });
+  await reason.getByRole('button', { name: /^Reason/ }).click({ modifiers: ['Shift'] });
+  await expect(page.getByText('Changed, not saved', { exact: true })).toBeVisible();
+  await expect(net).toHaveAttribute('aria-sort', 'descending');
   await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await expect(panel.getByRole('combobox', { name: 'Sort by', exact: true })).toHaveValue('net');
+  await expect(panel.getByRole('combobox', { name: 'Then by', exact: true })).toHaveValue('reason');
+
+  // The handle drags a column to a new place (pointer drag, not the browser's own).
+  const rows = panel.getByRole('listitem');
+  const numberRow = rows.filter({ hasText: 'Number' });
+  const from = (await numberRow.locator('[data-drag-handle]').boundingBox())!;
+  const to = (await rows.first().boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, to.y + 2, { steps: 6 });
+  await page.mouse.up();
+  expect((await headerIds(table))[0]).toBe('number');
   await panel.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Changed, not saved')).toHaveCount(0);
+  await expect(page.getByText('Changed, not saved', { exact: true })).toHaveCount(0);
 
   // §8 check 2: make "Test" the default; reload here, then a second browser.
   await panel.getByRole('button', { name: 'Make default' }).click();
   await expect(picker.locator('option:checked')).toHaveText('Test (default)');
   await page.reload();
   await expect(picker.locator('option:checked')).toHaveText('Test (default)');
-  await expect.poll(async () => (await headerIds(table))[0]).toBe('reason');
+  await expect.poll(async () => (await headerIds(table))[0]).toBe('number');
   expect(await headerIds(table)).not.toContain('fees');
+  await expect(net).toHaveAttribute('aria-sort', 'descending');
 
   const other = await browser.newContext();
   const second = await other.newPage();
@@ -242,11 +265,29 @@ test('Cycles layouts: hide, move, save, default on a second browser, widths, del
   await expect(
     second.getByRole('combobox', { name: 'Layout' }).locator('option:checked'),
   ).toHaveText('Test (default)');
-  await expect.poll(async () => (await headerIds(table2))[0]).toBe('reason');
+  await expect.poll(async () => (await headerIds(table2))[0]).toBe('number');
+  expect((await headerIds(table2))[1]).toBe('reason');
   expect(await headerIds(table2)).not.toContain('fees');
   const net2 = table2.getByRole('columnheader', { name: /^Net P\/L/ });
   expect(Math.abs((await net2.boundingBox())!.width - wider)).toBeLessThan(3);
+  // The sort came with the layout from the server, not from this browser.
+  await expect(net2).toHaveAttribute('aria-sort', 'descending');
+  expect((await column(table2, 'net'))[0]).toContain('1,811.35');
   await other.close();
+
+  // Column filters stay with a layout only when it keeps them.
+  await net.getByRole('button', { name: 'Filter by Net P/L' }).click();
+  const netPanel = page.getByRole('dialog', { name: 'Filter by Net P/L' });
+  await netPanel.getByRole('button', { name: 'Gains' }).click();
+  await netPanel.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByText('Showing 1–50 of 59 cycles')).toBeVisible();
+  await expect(page.getByText('Changed, not saved', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await panel.getByRole('checkbox', { name: /Keep column filters/ }).check();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Changed, not saved', { exact: true })).toHaveCount(0);
+  await page.goto('/execution/cycles');
+  await expect(page.getByText('Showing 1–50 of 59 cycles')).toBeVisible();
 
   // §8 check 3: delete the default; the list goes back to System default.
   await page.getByRole('button', { name: 'Layout', exact: true }).click();

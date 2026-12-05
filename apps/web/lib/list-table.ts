@@ -85,23 +85,55 @@ export const clampWidth = (w: number) => Math.round(Math.min(MAX_WIDTH, Math.max
 /** "(blank)" stands for a row with no value in a values filter. */
 export const BLANK = '';
 
-/** A header click (N303's order): low to high, then high to low, then the list's own order. */
-export function nextListSort(current: ListSort | null, col: string): ListSort | null {
-  if (current?.col !== col) return { col, dir: 'asc' };
-  return current.dir === 'asc' ? { col, dir: 'desc' } : null;
+/** A list sorts by at most two columns: the first, then the second for ties. */
+export const MAX_SORT_KEYS = 2;
+
+/**
+ * A header click (N303's order): low to high, then high to low, then the
+ * list's own order. With `then` (Shift+click) the click sets the second sort,
+ * keeping the first; the second goes when the first does.
+ */
+export function nextListSort(current: readonly ListSort[], col: string, then = false): ListSort[] {
+  const [first, second] = current;
+  const cycle = (s: ListSort | undefined): ListSort | null =>
+    s?.col !== col ? { col, dir: 'asc' } : s.dir === 'asc' ? { col, dir: 'desc' } : null;
+  if (!then || !first || first.col === col) {
+    const next = cycle(first?.col === col ? first : undefined);
+    if (!next) return [];
+    // Changing the first sort keeps the second unless it is the same column.
+    return second && second.col !== col && first?.col === col ? [next, second] : [next];
+  }
+  const next = cycle(second?.col === col ? second : undefined);
+  return next ? [first, next] : [first];
 }
 
-/** A remembered sort, or null when what was stored is not one. */
-export function parseListSort(raw: string | null): ListSort | null {
-  if (!raw) return null;
+/** A remembered or saved sort (one key or a list of up to two), or none. */
+export function parseListSort(raw: string | null): ListSort[] {
+  if (!raw) return [];
   try {
-    const v = JSON.parse(raw) as Partial<ListSort>;
-    return typeof v.col === 'string' && v.col !== '' && (v.dir === 'asc' || v.dir === 'desc')
-      ? { col: v.col, dir: v.dir }
-      : null;
+    return toListSort(JSON.parse(raw));
   } catch {
-    return null;
+    return [];
   }
+}
+
+/** Keeps only well-formed sort keys, distinct columns, at most two. */
+export function toListSort(v: unknown): ListSort[] {
+  const keys = Array.isArray(v) ? v : [v];
+  const out: ListSort[] = [];
+  for (const k of keys as Partial<ListSort>[]) {
+    if (
+      k &&
+      typeof k.col === 'string' &&
+      k.col !== '' &&
+      (k.dir === 'asc' || k.dir === 'desc') &&
+      !out.some((o) => o.col === k.col)
+    ) {
+      out.push({ col: k.col, dir: k.dir });
+    }
+    if (out.length === MAX_SORT_KEYS) break;
+  }
+  return out;
 }
 
 /** Whether a filter narrows anything. */
@@ -187,18 +219,26 @@ export function filterRows<R>(
   );
 }
 
-/** The rows in `sort`'s order (stable), or as given without one. */
+/** The rows in `sort`'s order (first key, then the second; stable), or as given without one. */
 export function sortRows<R>(
   rows: readonly R[],
   columns: readonly ListColumn<R>[],
-  sort: ListSort | null,
+  sort: readonly ListSort[],
 ): R[] {
-  const col = sort ? columns.find((c) => c.id === sort.col) : undefined;
-  if (!sort || !col?.sortValue) return [...rows];
-  const by = col.sortValue;
+  const keys = sort.flatMap((k) => {
+    const by = columns.find((c) => c.id === k.col)?.sortValue;
+    return by ? [{ by, dir: k.dir }] : [];
+  });
+  if (keys.length === 0) return [...rows];
   return rows
-    .map((r, i) => ({ r, i, v: by(r) }))
-    .sort((a, b) => compareValues(a.v, b.v, sort.dir) || a.i - b.i)
+    .map((r, i) => ({ r, i, v: keys.map((k) => k.by(r)) }))
+    .sort((a, b) => {
+      for (const [k, key] of keys.entries()) {
+        const d = compareValues(a.v[k] ?? null, b.v[k] ?? null, key.dir);
+        if (d) return d;
+      }
+      return a.i - b.i;
+    })
     .map((x) => x.r);
 }
 
@@ -207,7 +247,7 @@ export function viewRows<R>(
   rows: readonly R[],
   columns: readonly ListColumn<R>[],
   filters: ColumnFilters,
-  sort: ListSort | null,
+  sort: readonly ListSort[],
   today: string,
   page?: number,
   pageSize?: number,

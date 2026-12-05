@@ -69,6 +69,8 @@ export function DataTable<R>({
   onFilters,
   today = localToday(),
   rememberAs,
+  sort: givenSort,
+  onSort,
   layout,
   onWidth,
   columnTools = false,
@@ -91,6 +93,9 @@ export function DataTable<R>({
   today?: string | undefined;
   /** The name the sort is remembered under in this browser; the label without one. */
   rememberAs?: string | undefined;
+  /** The sort, when a saved layout keeps it (N592); remembered in this browser otherwise. */
+  sort?: readonly ListSort[] | undefined;
+  onSort?: ((sort: ListSort[]) => void) | undefined;
   layout?: ShownLayout | undefined;
   /** A column's width was dragged or fitted; without it widths last for this visit. */
   onWidth?: ((id: string, width: number) => void) | undefined;
@@ -109,7 +114,8 @@ export function DataTable<R>({
   );
   const [ownWidths, setOwnWidths] = useState<Record<string, number>>({});
   const sortKey = SORT_PREFIX + (rememberAs ?? label);
-  const [sort, setSortState] = useState<ListSort | null>(null);
+  const [ownSort, setSortState] = useState<ListSort[]>([]);
+  const sort = givenSort ?? ownSort;
   const [openFilter, setOpenFilter] = useState<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
 
@@ -118,21 +124,25 @@ export function DataTable<R>({
     try {
       setSortState(parseListSort(window.localStorage.getItem(sortKey)));
     } catch {
-      setSortState(null);
+      setSortState([]);
     }
   }, [sortKey]);
 
   const setSort = useCallback(
-    (next: ListSort | null) => {
+    (next: ListSort[]) => {
+      if (onSort) {
+        onSort(next);
+        return;
+      }
       setSortState(next);
       try {
-        if (next) window.localStorage.setItem(sortKey, JSON.stringify(next));
+        if (next.length > 0) window.localStorage.setItem(sortKey, JSON.stringify(next));
         else window.localStorage.removeItem(sortKey);
       } catch {
         // Storage can be blocked; the sort still applies on this page.
       }
     },
-    [sortKey],
+    [sortKey, onSort],
   );
 
   const shown = shownColumns(columns, layout);
@@ -321,38 +331,43 @@ function HeaderCell<R>({
   width: number | undefined;
   /** The label's box: the set width, or the shipped width as a limit. */
   box: { width: number } | { maxWidth: number } | null;
-  sort: ListSort | null;
+  sort: readonly ListSort[];
   filtered: boolean;
   tools: boolean;
-  onSort: (next: ListSort | null) => void;
+  onSort: (next: ListSort[]) => void;
   onOpenFilter: () => void;
   onWidth: (width: number) => void;
   tableRef: React.RefObject<HTMLTableElement | null>;
 }) {
   const sortable = c.sortValue !== undefined;
   const filterable = tools && c.filter !== undefined;
-  const dir = sort?.col === c.id ? sort.dir : null;
+  const rank = sort.findIndex((k) => k.col === c.id);
+  const dir = sort[rank]?.dir ?? null;
+  /** The second sort is marked so it reads as "then by". */
+  const second = rank === 1;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const before = useRef<ListSort | null>(null);
+  const before = useRef<ListSort[]>([]);
   const fired = useRef(false);
   const thRef = useRef<HTMLTableCellElement>(null);
   const handleId = useId();
   useEffect(() => () => (timer.current ? clearTimeout(timer.current) : undefined), []);
 
-  const sortNow = () => onSort(nextListSort(sort, c.id));
+  /** Shift+click sets the second sort ("then by"). */
+  const sortNow = (then: boolean) => onSort(nextListSort(sort, c.id, then));
   const onLabelClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const then = e.shiftKey;
     // Keyboard (detail 0) and columns without a filter sort at once.
     if (!filterable || e.detail === 0) {
-      if (sortable) sortNow();
+      if (sortable) sortNow(then);
       return;
     }
     if (e.detail === 1) {
-      before.current = sort;
+      before.current = [...sort];
       fired.current = false;
       timer.current = setTimeout(() => {
         timer.current = null;
         fired.current = true;
-        if (sortable) sortNow();
+        if (sortable) sortNow(then);
       }, DOUBLE_CLICK_WAIT);
       return;
     }
@@ -368,10 +383,11 @@ function HeaderCell<R>({
     // Drawn by CSS, so the header's text stays its label (copying, tests, readers).
     <span
       aria-hidden
-      data-mark={dir === 'desc' ? '▼' : dir === 'asc' ? '▲' : '↕'}
+      data-mark={(dir === 'desc' ? '▼' : dir === 'asc' ? '▲' : '↕') + (second ? '2' : '')}
       className={cx(
-        'absolute top-1/2 w-2 -translate-y-1/2 text-center text-[0.65rem] before:content-[attr(data-mark)]',
-        c.numeric ? '-left-3' : '-right-3',
+        'absolute top-1/2 -translate-y-1/2 text-center text-[0.65rem] before:content-[attr(data-mark)]',
+        second ? 'w-3' : 'w-2',
+        c.numeric ? (second ? '-left-4' : '-left-3') : second ? '-right-4' : '-right-3',
         !dir && 'opacity-30',
       )}
     />
@@ -402,6 +418,7 @@ function HeaderCell<R>({
                   ? 'Sort high to low'
                   : 'Back to the list order'
               : null,
+            sortable ? 'Shift+click to sort by it second' : null,
             filterable ? 'double-click to filter' : null,
           ]
             .filter(Boolean)
