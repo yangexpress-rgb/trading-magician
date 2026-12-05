@@ -13,15 +13,25 @@ export function assetText(t: Pick<PerformanceTradeDto, 'legs'>): string {
   return [...new Set(t.legs.map((l) => l.symbol))].join(' / ') || '—';
 }
 
-/** "Buy 44 COIN at $111.88" (a long leg) or "Sell 1 SPY… at $15.33" (sold to open). */
-export function entryText(l: PerformanceTradeLegDto): string {
-  return `${l.side === 'long' ? 'Buy' : 'Sell'} ${l.opened} ${l.symbol} at ${formatMoney(l.averageOpen)}`;
+/**
+ * "Buy 44 COIN at $111.88" (a long leg) or "Sell 1 SPY… at $15.33" (sold to
+ * open). Without the price where the record's Entry price column carries it.
+ */
+export function entryText(l: PerformanceTradeLegDto, withPrice = true): string {
+  const base = `${l.side === 'long' ? 'Buy' : 'Sell'} ${l.opened} ${l.symbol}`;
+  return withPrice ? `${base} at ${formatMoney(l.averageOpen)}` : base;
 }
 
 /** "Sell 44 at $97.14", "Buy back 1 at $14.35"; null while none of the leg has closed. */
-export function exitText(l: PerformanceTradeLegDto): string | null {
+export function exitText(l: PerformanceTradeLegDto, withPrice = true): string | null {
   if (!l.averageClose || Number(l.closed) === 0) return null;
-  return `${l.side === 'long' ? 'Sell' : 'Buy back'} ${l.closed} at ${formatMoney(l.averageClose)}`;
+  const base = `${l.side === 'long' ? 'Sell' : 'Buy back'} ${l.closed}`;
+  return withPrice ? `${base} at ${formatMoney(l.averageClose)}` : base;
+}
+
+/** One instrument on one side: the Entry/Exit price columns carry its price, so the text leaves it out. */
+export function singleInstrument(t: Pick<PerformanceTradeDto, 'legs'>): boolean {
+  return new Set(t.legs.map((l) => `${l.instrumentId}|${l.side}`)).size <= 1;
 }
 
 /** What the entry fills came to, all legs, before fees. */
@@ -49,4 +59,65 @@ export function recordStatus(t: Pick<PerformanceTradeDto, 'closedAt'>): 'Open' |
 export function reasonText(t: Pick<PerformanceTradeDto, 'closedAt' | 'ending'>): string {
   if (t.closedAt === null) return '—';
   return t.ending?.label ?? 'Not recorded';
+}
+
+/** Sets a multi-leg cycle traded: the largest whole count every leg's quantity divides into. */
+function setsOf(qtys: number[]): number {
+  const ints = qtys.map((q) => Math.round(q));
+  if (ints.some((q, i) => q <= 0 || Math.abs(q - (qtys[i] ?? 0)) > 1e-9)) return 1;
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  return ints.reduce((g, q) => gcd(g, q));
+}
+
+/**
+ * A price as cash flow (Yong, 2026-12-04): money in positive, money out
+ * negative. One instrument: the average fill per share. Several legs: the net
+ * per set, a credit positive and a debit negative.
+ */
+function signedPrice(
+  legs: PerformanceTradeLegDto[],
+  pick: (l: PerformanceTradeLegDto) => { qty: number; price: number | null; inflow: boolean },
+): number | null {
+  const parts = legs.map(pick).filter((p) => p.qty > 0 && p.price !== null);
+  if (parts.length === 0) return null;
+  const instruments = new Set(
+    legs.filter((l) => pick(l).qty > 0).map((l) => `${l.instrumentId}|${l.side}`),
+  );
+  if (instruments.size === 1) {
+    // One instrument (perhaps in several legs): its quantity-weighted average.
+    const qty = parts.reduce((s, p) => s + p.qty, 0);
+    const value = parts.reduce((s, p) => s + p.qty * (p.price ?? 0), 0);
+    const avg = value / qty;
+    return parts[0]?.inflow ? avg : -avg;
+  }
+  const sets = setsOf(parts.map((p) => p.qty));
+  return parts.reduce((s, p) => s + (p.inflow ? 1 : -1) * (p.price ?? 0) * (p.qty / sets), 0);
+}
+
+/** Entry price as cash flow: a buy negative, a sell positive (per share, or net per set). */
+export function entryPrice(t: Pick<PerformanceTradeDto, 'legs'>): number | null {
+  return signedPrice(t.legs, (l) => ({
+    qty: Number(l.opened),
+    price: Number(l.averageOpen),
+    inflow: l.side === 'short',
+  }));
+}
+
+/** Exit price as cash flow: a sell positive, a buy back negative; null while nothing has closed. */
+export function exitPrice(t: Pick<PerformanceTradeDto, 'legs'>): number | null {
+  return signedPrice(t.legs, (l) => ({
+    qty: Number(l.closed),
+    price: l.averageClose === null ? null : Number(l.averageClose),
+    inflow: l.side === 'long',
+  }));
+}
+
+/** "+15.33", "−111.88": a signed price, two places, with a true minus sign. */
+export function signedPriceText(p: number | null): string {
+  if (p === null) return '—';
+  const abs = Math.abs(p).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${p > 0 ? '+' : p < 0 ? '−' : ''}${abs}`;
 }
