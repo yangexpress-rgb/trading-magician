@@ -282,44 +282,53 @@ function CloseReadings({
           and values.
         </span>
       </p>
-      <ol className="space-y-2" aria-label={`Rows tested at the ${d.on} close`}>
-        {d.rows.map((r) => {
-          const deciding = r.rowId === d.rowId;
-          return (
-            <li
-              key={r.rowId}
-              className={cx(
-                'rounded border p-2',
-                deciding ? 'border-accent bg-accent/5' : 'border-line',
-              )}
-            >
-              <details>
-                <summary className="flex cursor-pointer flex-wrap items-baseline gap-2">
-                  <Truth value={r.truth} />
-                  <span className="font-medium first-letter:uppercase">
-                    {rowTitle(machine, r.rowId)}
-                  </span>
-                  <span className="text-ink-muted">→ {outcome(r.rowId)}</span>
-                  {deciding && <span className="text-xs font-semibold text-accent">Decided</span>}
-                  <span className="text-xs text-ink-muted">Show conditions</span>
-                </summary>
-                {r.why.length > 0 ? (
-                  <div className="mt-1 pl-1">
-                    <CheckLines
-                      machine={machine}
-                      rowId={r.rowId}
-                      why={r.why as Parameters<typeof CheckLines>[0]['why']}
-                      symbol={symbol}
-                    />
-                  </div>
-                ) : (
-                  <p className="mt-1 text-xs text-ink-muted">No condition: always true.</p>
-                )}
-              </details>
-            </li>
-          );
-        })}
-      </ol>
+      <details>
+        <summary className="cursor-pointer text-sm">
+          Row by row: the {d.rows.length} rows tested
+        </summary>
+        <div className="mt-2">
+          <ol className="space-y-2" aria-label={`Rows tested at the ${d.on} close`}>
+            {d.rows.map((r) => {
+              const deciding = r.rowId === d.rowId;
+              return (
+                <li
+                  key={r.rowId}
+                  className={cx(
+                    'rounded border p-2',
+                    deciding ? 'border-accent bg-accent/5' : 'border-line',
+                  )}
+                >
+                  <details>
+                    <summary className="flex cursor-pointer flex-wrap items-baseline gap-2">
+                      <Truth value={r.truth} />
+                      <span className="font-medium first-letter:uppercase">
+                        {rowTitle(machine, r.rowId)}
+                      </span>
+                      <span className="text-ink-muted">→ {outcome(r.rowId)}</span>
+                      {deciding && (
+                        <span className="text-xs font-semibold text-accent">Decided</span>
+                      )}
+                      <span className="text-xs text-ink-muted">Show conditions</span>
+                    </summary>
+                    {r.why.length > 0 ? (
+                      <div className="mt-1 pl-1">
+                        <CheckLines
+                          machine={machine}
+                          rowId={r.rowId}
+                          why={r.why as Parameters<typeof CheckLines>[0]['why']}
+                          symbol={symbol}
+                        />
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs text-ink-muted">No condition: always true.</p>
+                    )}
+                  </details>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </details>
     </div>
   );
 }
