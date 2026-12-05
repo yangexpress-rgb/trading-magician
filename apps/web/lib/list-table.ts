@@ -22,6 +22,8 @@ export type ColumnFilterSpec<R> =
       kind: 'values';
       /** The value a row is filtered by; null rows show as "(blank)". */
       value: (row: R) => string | null;
+      /** How a value reads in the filter, when the value is a code (a status, a side). */
+      label?: (value: string) => string;
     }
   | {
       kind: 'number';

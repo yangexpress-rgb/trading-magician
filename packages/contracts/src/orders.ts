@@ -43,6 +43,46 @@ export const ORDER_SORTS = [
 ] as const;
 export type OrderSortDto = (typeof ORDER_SORTS)[number];
 
+/**
+ * A header filter on one Orders column, applied on the server to every order
+ * before paging (list layouts brief v0.2 §3, N594): ticked values (a blank
+ * value is "no value"), a number range or values or Gains/Losses, or days
+ * From/To in `tz` (the browser turns quick ranges into days) or no date.
+ */
+export const orderColumnFilter = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('values'), values: z.array(z.string().max(200)).min(1).max(200) }),
+  z.object({
+    kind: z.literal('number'),
+    values: z.array(z.number().finite()).max(200).optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    sign: z.enum(['gains', 'losses']).optional(),
+  }),
+  z.object({
+    kind: z.literal('date'),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    blank: z.boolean().optional(),
+  }),
+]);
+export type OrderColumnFilterDto = z.infer<typeof orderColumnFilter>;
+const orderColumnFilters = z.partialRecord(z.enum(ORDER_SORTS), orderColumnFilter);
+export type OrderColumnFiltersDto = z.infer<typeof orderColumnFilters>;
+
+/** `cf`: the header filters as JSON in one query value. */
+const columnFiltersParam = z
+  .string()
+  .max(8000)
+  .transform((raw, ctx) => {
+    try {
+      return JSON.parse(raw) as unknown;
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Column filters are not valid' });
+      return z.NEVER;
+    }
+  })
+  .pipe(orderColumnFilters);
+
 export const listOrdersQuery = z.object({
   view: z.enum(ORDER_VIEWS).default('all'),
   strategyId: z.uuid().optional(),
@@ -67,8 +107,21 @@ export const listOrdersQuery = z.object({
   /** The column the whole list is sorted by, before it is cut into pages. */
   sort: z.enum(ORDER_SORTS).optional(),
   dir: z.enum(['asc', 'desc']).optional(),
+  /** The second sort, for ties in the first (N592). */
+  sort2: z.enum(ORDER_SORTS).optional(),
+  dir2: z.enum(['asc', 'desc']).optional(),
+  /** Header filters (N594), JSON. */
+  cf: columnFiltersParam.optional(),
 });
 export type ListOrdersQuery = z.input<typeof listOrdersQuery>;
+
+/** GET /orders/values: one column's values over every order the other filters keep (N594). */
+export const orderValuesQuery = listOrdersQuery.extend({ column: z.enum(ORDER_SORTS) });
+export type OrderValuesQuery = z.input<typeof orderValuesQuery>;
+export interface OrderValuesResponse {
+  /** Each value with how many orders have it; '' stands for no value. At most 500. */
+  values: { value: string; count: number }[];
+}
 
 export const closePositionsRequest = z
   .object({ runtimeId: z.uuid(), instrumentId: z.uuid().optional() })

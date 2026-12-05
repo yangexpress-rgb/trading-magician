@@ -15,6 +15,8 @@ import { ColumnFilterPanel } from './column-filter-panel';
 import {
   clampWidth,
   distinctValues,
+  MAX_WIDTH,
+  MIN_WIDTH,
   isFilterSet,
   nextListSort,
   parseListSort,
@@ -23,6 +25,7 @@ import {
   type ColumnFilters,
   type ListColumn,
   type ListSort,
+  type ValueCount,
 } from '@/lib/list-table';
 
 const SORT_PREFIX = 'tm.listSort.';
@@ -52,6 +55,16 @@ export function shownColumns<R>(
 }
 
 const fixedBox = (w: number | undefined) => (w === undefined ? null : { width: w });
+
+/**
+ * A list the server filters, sorts and pages (Orders, N594): the rows arrive
+ * as the page to show, `total` is how many the filters keep, and a column's
+ * filter values are read from the server over every row, not this page.
+ */
+export interface ServerList {
+  total: number;
+  values: (col: string) => Promise<ValueCount[]>;
+}
 
 /** Today (YYYY-MM-DD) on this computer's calendar. */
 function localToday(): string {
@@ -87,6 +100,7 @@ export function DataTable<R>({
   toolbar,
   rowProps,
   empty = 'No row matches these column filters.',
+  server,
 }: {
   label: string;
   columns: readonly ListColumn<R>[];
@@ -120,6 +134,8 @@ export function DataTable<R>({
   rowProps?: ((row: R) => HTMLAttributes<HTMLTableRowElement>) | undefined;
   /** What an empty table says. */
   empty?: string;
+  /** The server filters, sorts and pages this list; `rows` is the page as it comes. */
+  server?: ServerList | undefined;
 }) {
   const [ownFilters, setOwnFilters] = useState<ColumnFilters>({});
   const filters = givenFilters ?? ownFilters;
@@ -169,9 +185,26 @@ export function DataTable<R>({
     return w !== undefined ? { width: w } : c.width !== undefined ? { maxWidth: c.width } : null;
   };
   const { shown: pageRows, total } = useMemo(
-    () => viewRows(rows, columns, filters, sort, today, page, pageSize),
-    [rows, columns, filters, sort, today, page, pageSize],
+    () =>
+      server
+        ? { shown: [...rows], total: server.total }
+        : viewRows(rows, columns, filters, sort, today, page, pageSize),
+    [rows, columns, filters, sort, today, page, pageSize, server],
   );
+  // A server list's filter values, read when its panel opens.
+  const [served, setServed] = useState<{ col: string; values: ValueCount[] } | null>(null);
+  const serverValues = server?.values;
+  useEffect(() => {
+    if (!openFilter || !serverValues) return;
+    let live = true;
+    setServed(null);
+    serverValues(openFilter)
+      .then((values) => live && setServed({ col: openFilter, values }))
+      .catch(() => live && setServed({ col: openFilter, values: [] }));
+    return () => {
+      live = false;
+    };
+  }, [openFilter, serverValues]);
   const filterCount = shown.filter((c) => isFilterSet(filters[c.id])).length;
   const hiddenFilters = columns.filter(
     (c) => isFilterSet(filters[c.id]) && !shown.some((s) => s.id === c.id),
@@ -208,7 +241,8 @@ export function DataTable<R>({
           {(filterCount > 0 || hiddenFilters.length > 0) && (
             <p role="status" className="flex flex-wrap items-center gap-2">
               <span>
-                Showing {total} of {rows.length}, filtered by{' '}
+                Showing {total}
+                {server ? '' : ` of ${rows.length}`}, filtered by{' '}
                 {[...shown, ...hiddenFilters]
                   .filter((c) => isFilterSet(filters[c.id]))
                   .map((c) => c.label)
@@ -307,7 +341,14 @@ export function DataTable<R>({
           column={open}
           anchor={tableRef.current?.querySelector<HTMLElement>(`th[data-col="${open.id}"]`) ?? null}
           filter={filters[open.id]}
-          values={distinctValues(rows, columns, filters, open.id, today)}
+          values={
+            server
+              ? served?.col === open.id
+                ? served.values
+                : []
+              : distinctValues(rows, columns, filters, open.id, today)
+          }
+          loading={server !== undefined && served?.col !== open.id}
           today={today}
           onApply={(f: ColumnFilter | undefined) => {
             const rest = Object.fromEntries(
@@ -366,6 +407,13 @@ function HeaderCell<R>({
   const thRef = useRef<HTMLTableCellElement>(null);
   const handleId = useId();
   useEffect(() => () => (timer.current ? clearTimeout(timer.current) : undefined), []);
+  // The width handle says how wide the column is, set or as drawn (a separator that
+  // takes focus must carry its value).
+  const [drawn, setDrawn] = useState<number | null>(null);
+  useEffect(() => {
+    const th = thRef.current;
+    if (th) setDrawn(clampWidth(th.getBoundingClientRect().width - 24));
+  }, [width]);
 
   /** Shift+click sets the second sort ("then by"). */
   const sortNow = (then: boolean) => onSort(nextListSort(sort, c.id, then));
@@ -538,7 +586,9 @@ function HeaderCell<R>({
           role="separator"
           aria-orientation="vertical"
           aria-label={`Width of ${c.label}`}
-          aria-valuenow={width}
+          aria-valuenow={width ?? drawn ?? MIN_WIDTH}
+          aria-valuemin={MIN_WIDTH}
+          aria-valuemax={MAX_WIDTH}
           tabIndex={0}
           title="Drag to change the width; double-click to fit"
           onPointerDown={startDrag}

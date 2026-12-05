@@ -8,6 +8,9 @@ import { OptionsReviewStrip } from '@/components/cycles/options-review';
 import { optionsReviews } from '@/lib/options-review';
 import { CollapsibleSection } from '@/components/strategy/page-sections';
 
+/** The strategy page's Trades list id for saved layouts. */
+export const STRATEGY_TRADES_LIST = 'strategy.trades';
+
 /**
  * The strategy's live cycles across all its runs, one record each
  * (cycle-records brief v0.2 §3.3): what was traded, entry, exit, days held,
@@ -48,7 +51,18 @@ export function StrategyTradesSection({
         ; Held counts NYSE trading days, including the day it opened.
       </p>
       {review && <OptionsReviewStrip review={review} />}
-      <CycleRecords trades={trades} when={when} prefs={prefs} label="Trades" showStrategy={false} />
+      {/* Layouts reach the strategy page's Trades (list layouts brief v0.2 §7 rollout, N595):
+      its own list, so a layout here doesn't change Execution › Cycles. */}
+      <CycleRecords
+        trades={trades}
+        when={when}
+        prefs={prefs}
+        label="Trades"
+        showStrategy={false}
+        columnTools
+        rememberAs={STRATEGY_TRADES_LIST}
+        layoutList={STRATEGY_TRADES_LIST}
+      />
     </CollapsibleSection>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { STRATEGY_CATEGORY_LABELS, type StrategyCategory } from '@tm/domain';
 import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
 import { Badge, Button, cx } from '@tm/ui';
 import Link from 'next/link';
@@ -140,7 +141,11 @@ export function runtimeColumns({
       cellClassName: 'whitespace-nowrap',
       cell: (r) => <StrategyTypeTag category={r.category} />,
       sortValue: (r) => r.category,
-      filter: { kind: 'values', value: (r) => r.category },
+      filter: {
+        kind: 'values',
+        value: (r) => r.category,
+        label: (v) => STRATEGY_CATEGORY_LABELS[v as StrategyCategory] ?? v,
+      },
     },
     {
       id: 'account',

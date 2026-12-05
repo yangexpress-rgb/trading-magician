@@ -23,6 +23,7 @@ import {
   getExecutionStatus,
   getOrderDetail,
   getRunDetail,
+  listOrderValues,
   listOrders,
   listPositions,
   listStoppedRuns,
@@ -369,6 +370,69 @@ describe('listing orders (§8.3, §14.3)', () => {
     expect(await page(1, 'desc')).toEqual(['200']);
     expect(await page(2, 'desc')).toEqual(['100']);
     expect(await page(0, 'asc')).toEqual(['100']);
+  });
+
+  it('filters by header columns over every order, with their values and a second sort (N594)', async () => {
+    const c = await startCycle('Header filters');
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) ids.push(await order(c, 'filled'));
+    const set = (intentId: string, p: string, state: 'filled' | 'canceled') =>
+      t.owner.db
+        .update(brokerOrders)
+        .set({ averagePrice: p, state, ...(state === 'canceled' ? { filledAt: null } : {}) })
+        .where(eq(brokerOrders.intentId, intentId));
+    await set(ids[0]!, '100', 'filled');
+    await set(ids[1]!, '300', 'filled');
+    await set(ids[2]!, '200', 'canceled');
+    await set(ids[3]!, '300', 'canceled');
+    const list = (f: Parameters<typeof listOrders>[1]) =>
+      asA((tx) => listOrders(tx, { runtimeId: c.runtimeId, ...f }));
+    // A values filter narrows the rows and the counts the pager reads.
+    const filled = await list({ cf: { status: { kind: 'values', values: ['filled'] } }, limit: 1 });
+    expect(filled.counts.all).toBe(2);
+    expect(filled.orders).toHaveLength(1);
+    // A number range on Entry price, then two sorts: price high to low, status for ties
+    // (in the order states run in: filled before canceled).
+    const ranged = await list({
+      cf: { entryPrice: { kind: 'number', min: 150 } },
+      sort: 'entryPrice',
+      dir: 'desc',
+      sort2: 'status',
+      dir2: 'asc',
+    });
+    expect(ranged.orders.map((o) => [o.averagePrice, o.state])).toEqual([
+      ['300', 'filled'],
+      ['300', 'canceled'],
+      ['200', 'canceled'],
+    ]);
+    // No fill date: the canceled ones.
+    const unfilled = await list({ cf: { filledAt: { kind: 'date', blank: true } } });
+    expect(unfilled.counts.all).toBe(2);
+    expect(unfilled.orders.every((o) => o.filledAt === null)).toBe(true);
+    // A column's values cover every order the other filters keep, not one page,
+    // and leave out the column's own filter.
+    const values = await asA((tx) =>
+      listOrderValues(
+        tx,
+        { runtimeId: c.runtimeId, cf: { status: { kind: 'values', values: ['filled'] } } },
+        'status',
+      ),
+    );
+    expect(values).toEqual([
+      { value: 'canceled', count: 2 },
+      { value: 'filled', count: 2 },
+    ]);
+    const prices = await asA((tx) =>
+      listOrderValues(
+        tx,
+        { runtimeId: c.runtimeId, cf: { status: { kind: 'values', values: ['canceled'] } } },
+        'entryPrice',
+      ),
+    );
+    expect(prices.map((v) => [Number(v.value), v.count])).toEqual([
+      [200, 1],
+      [300, 1],
+    ]);
   });
 
   it('filters by phase and date in the viewer time zone', async () => {

@@ -37,6 +37,7 @@ export function ColumnFilterPanel<R>({
   anchor,
   filter,
   values,
+  loading = false,
   onApply,
   onClose,
 }: {
@@ -44,6 +45,8 @@ export function ColumnFilterPanel<R>({
   anchor: HTMLElement | null;
   filter: ColumnFilter | undefined;
   values: ValueCount[];
+  /** The values are still on their way from the server (a list paged there, N594). */
+  loading?: boolean;
   today: string;
   onApply: (filter: ColumnFilter | undefined) => void;
   onClose: () => void;
@@ -97,7 +100,11 @@ export function ColumnFilterPanel<R>({
       className="fixed z-40 rounded-md border border-line bg-surface p-2 text-left text-sm font-normal tracking-normal text-ink normal-case shadow-lg"
     >
       <p className="mb-1 px-1 text-xs font-semibold text-ink-muted">{column.label}</p>
-      {spec.kind === 'values' || fewNumbers ? (
+      {loading && spec.kind !== 'date' ? (
+        <p role="status" className="px-1 py-2 text-ink-muted">
+          Loading values…
+        </p>
+      ) : spec.kind === 'values' || fewNumbers ? (
         <ValuesForm
           values={
             spec.kind === 'number'
@@ -112,6 +119,7 @@ export function ColumnFilterPanel<R>({
                 : []
           }
           pnl={spec.kind === 'number' && spec.pnl === true}
+          labelOf={spec.kind === 'values' ? spec.label : undefined}
           sign={filter?.kind === 'number' ? filter.sign : undefined}
           onApply={(picked, sign) =>
             onApply(
@@ -190,6 +198,7 @@ function ValuesForm({
   values,
   picked: start,
   pnl,
+  labelOf = (v) => v,
   sign: startSign,
   onApply,
   onClear,
@@ -197,6 +206,7 @@ function ValuesForm({
   values: ValueCount[];
   picked: readonly string[];
   pnl: boolean;
+  labelOf?: ((value: string) => string) | undefined;
   sign: 'gains' | 'losses' | undefined;
   onApply: (picked: string[], sign: 'gains' | 'losses' | undefined) => void;
   onClear: () => void;
@@ -205,7 +215,7 @@ function ValuesForm({
   const [sign, setSign] = useState(startSign);
   const [search, setSearch] = useState('');
   const q = search.trim().toLowerCase();
-  const shown = q ? values.filter((v) => v.value.toLowerCase().includes(q)) : values;
+  const shown = q ? values.filter((v) => labelOf(v.value).toLowerCase().includes(q)) : values;
   const toggle = (v: string) =>
     setPicked((p) => (p.includes(v) ? p.filter((x) => x !== v) : [...p, v]));
   return (
@@ -247,8 +257,15 @@ function ValuesForm({
                   setSign(undefined);
                 }}
               />
-              <span className="min-w-0 flex-1 truncate" title={v.value || '(blank)'}>
-                {v.value === BLANK ? <span className="text-ink-muted">(blank)</span> : v.value}
+              <span
+                className="min-w-0 flex-1 truncate"
+                title={v.value === BLANK ? '(blank)' : labelOf(v.value)}
+              >
+                {v.value === BLANK ? (
+                  <span className="text-ink-muted">(blank)</span>
+                ) : (
+                  labelOf(v.value)
+                )}
               </span>
               <span className="text-xs text-ink-muted tabular-nums">{v.count}</span>
             </label>

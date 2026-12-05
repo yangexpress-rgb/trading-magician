@@ -29,20 +29,18 @@ import {
 } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import {
   describeHolding,
   formatPrice,
   INCIDENT_LABELS,
-  ORDER_STATE,
   PHASE_LABELS,
   RUNTIME_STATUS,
   runtimeShownStatus,
-  SOURCE_LABELS,
   VIEW_LABELS,
 } from '@/lib/order-text';
-import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
+import { SIDE_LABELS } from '@/lib/strategy-text';
 import {
   activeToday,
   byGainDesc,
@@ -56,19 +54,13 @@ import {
 import { OrderDrawer } from './order-drawer';
 import { CyclesTab } from './cycles-tab';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
-import { OrderPriceCells } from './order-prices';
 import { RuntimeList, type RunPaging } from './runtime-list';
 import { CycleCounts } from './cycle-counts';
 import { RunMoney } from './run-money';
 import { OrderCards, PositionCards, RunCards, ScheduledCards } from './phone-cards';
 import { PhoneExecutionFilters } from './phone-filters';
 import { usePhone } from '@/lib/phone';
-import {
-  AccountLabel,
-  accountTail,
-  accountText,
-  firstWords,
-} from '@/components/accounts/account-label';
+import { AccountLabel, accountTail, accountText } from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
@@ -78,7 +70,17 @@ import {
   parseOrderFilters,
   type OrderFilters,
 } from '@/lib/order-filters';
-import { filtersFromParams, filtersToParams, type ColumnFilters } from '@/lib/list-table';
+import {
+  filtersFromParams,
+  filtersToParams,
+  isFilterSet,
+  type ColumnFilters,
+  type ListColumn,
+  type ValueCount,
+} from '@/lib/list-table';
+import { DataTable } from '@/components/list/data-table';
+import { useListLayout } from '@/components/list/list-layouts';
+import { ORDERS_LIST, orderColumns, serverColumnFilters, serverSort } from './orders-columns';
 import {
   BAR_PARAMS,
   DATE_PRESETS,
@@ -97,7 +99,13 @@ import {
   type Chip,
 } from './execution-filter-bar';
 import { EXECUTION_TABS, executionPath, tabOf, type ExecutionTab } from '@/lib/execution-tabs';
-import { useOrders, useStoppedRuns, type LiveState, type OrdersData } from './use-orders';
+import {
+  useOrders,
+  useStoppedRuns,
+  valuesAsk,
+  type LiveState,
+  type OrdersData,
+} from './use-orders';
 import { PAGE_SIZE, Pager, pageFrom } from '@/components/list/pager';
 
 const LIVE_TEXT: Record<LiveState, string> = {
@@ -646,224 +654,6 @@ function pageOf<T>(rows: T[], paging: RunPaging | undefined): T[] {
 // Tables
 // ---------------------------------------------------------------------------
 
-/** An order's strategy as its S number alone, linked, with the name on hover (N489). */
-function StrategyNumber({ order: o }: { order: OrderRowDto }) {
-  const className = cx(
-    'underline',
-    o.strategyNumber ? 'font-mono text-xs' : 'inline-block max-w-[10rem] truncate align-bottom',
-  );
-  const text = o.strategyNumber ?? o.strategyName;
-  if (!o.strategyId)
-    return (
-      <span className={className} title={strategyLabel(o)}>
-        {text}
-      </span>
-    );
-  return (
-    <Link href={`/strategy-lab/${o.strategyId}`} className={className} title={strategyLabel(o)}>
-      {text}
-    </Link>
-  );
-}
-
-/** Column 8 is Submitted; keep in step with the headers below. */
-
-/**
- * The sort a header click asks for (N303's order): first low to high, then
- * high to low, then back to the list's own order, newest submitted first.
- * That order is Submitted high to low, so Submitted starts there.
- */
-function nextOrderSort(
-  sort: OrderSortDto | undefined,
-  dir: 'asc' | 'desc' | undefined,
-  col: OrderSortDto,
-): { sort: OrderSortDto | undefined; dir: 'asc' | 'desc' | undefined } {
-  const current = sort ?? 'submitted';
-  const currentDir = sort ? (dir ?? 'asc') : 'desc';
-  if (current !== col) return { sort: col, dir: 'asc' };
-  if (currentDir === 'asc') return col === 'submitted' ? CLEAR : { sort: col, dir: 'desc' };
-  return col === 'submitted' ? { sort: col, dir: 'asc' } : CLEAR;
-}
-const CLEAR = { sort: undefined, dir: undefined };
-
-function OrdersTable({
-  orders,
-  sort,
-  dir,
-  onSort,
-  when,
-  onOpen,
-  onCycle,
-}: {
-  orders: OrderRowDto[];
-  /** The column the server sorted the whole list by; newest submitted first without one. */
-  sort: OrderSortDto | undefined;
-  dir: 'asc' | 'desc' | undefined;
-  onSort: (sort: OrderSortDto | undefined, dir: 'asc' | 'desc' | undefined) => void;
-  when: (iso: string | null) => string;
-  onOpen: (id: string) => void;
-  onCycle: (o: OrderRowDto) => void;
-}) {
-  // The server sorts every order before cutting the list into pages of 50, so
-  // a header sorts the whole list, not just this page; the rows arrive in order.
-  const shownSort = sort ?? 'submitted';
-  const shownDir = sort ? (dir ?? 'asc') : 'desc';
-  const head = (col: OrderSortDto, label: ReactNode, numeric = false, title?: string) => {
-    const active = shownSort === col;
-    const next = nextOrderSort(sort, dir, col);
-    const mark = (
-      <span
-        aria-hidden
-        data-mark={active ? (shownDir === 'asc' ? '▲' : '▼') : '↕'}
-        className={cx(
-          'absolute top-1/2 w-2 -translate-y-1/2 text-center text-[0.65rem] before:content-[attr(data-mark)]',
-          numeric ? '-left-3' : '-right-3',
-          !active && 'opacity-30',
-        )}
-      />
-    );
-    return (
-      <Th
-        numeric={numeric}
-        sort={active ? (shownDir === 'asc' ? 'ascending' : 'descending') : 'none'}
-      >
-        {/* Drawn as the shared table's sort buttons are, so the header looks the same. */}
-        <button
-          type="button"
-          onClick={() => onSort(next.sort, next.dir)}
-          title={
-            title ??
-            (next.sort === undefined
-              ? 'Back to newest first'
-              : next.dir === 'asc'
-                ? 'Sort low to high'
-                : 'Sort high to low')
-          }
-          className={cx(
-            'relative rounded font-[inherit] tracking-[inherit] [text-transform:inherit] hover:text-ink',
-            numeric ? 'text-right' : 'text-left',
-            active && 'text-ink',
-          )}
-        >
-          {numeric && mark}
-          {label}
-          {!numeric && mark}
-        </button>
-      </Th>
-    );
-  };
-  return (
-    <Table label="Orders" sortable={false}>
-      <thead>
-        <tr>
-          {head('order', 'Order')}
-          {head('number', 'Number')}
-          {head('phase', 'Phase')}
-          {head('instrument', 'Instrument')}
-          {head('side', 'Side')}
-          {head('filled', 'Filled / qty', true)}
-          {head('type', 'Type')}
-          {head('status', 'Status')}
-          {head('submitted', 'Submitted')}
-          {head('filledAt', 'Filled')}
-          {head('entryPrice', 'Entry price', true)}
-          {head('exitPrice', 'Exit price', true)}
-          {/* A live quote, not stored with the order, so the list can't sort by it. */}
-          <Th numeric>
-            <span title="The instrument's latest price, kept fresh while Orders is open">
-              Last price
-            </span>
-          </Th>
-          {head('account', 'Account')}
-          {head('mode', 'Mode')}
-        </tr>
-      </thead>
-      <tbody>
-        {orders.map((o) => {
-          const s = ORDER_STATE[o.state];
-          return (
-            <tr key={o.id} className="hover:bg-surface-2">
-              <Td sortValue={o.legLabel}>
-                {/* One line (N489, N492): the full text shows on hover and in the drawer. */}
-                <div
-                  className="flex max-w-[16rem] items-baseline gap-1 whitespace-nowrap"
-                  title={[
-                    o.legLabel,
-                    o.source !== 'strategy' ? `(${SOURCE_LABELS[o.source].toLowerCase()})` : '',
-                    o.source === 'system' && o.closeReason ? o.closeReason : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  <button
-                    type="button"
-                    className="min-w-0 truncate text-left font-medium underline"
-                    aria-label={`${o.legLabel} details`}
-                    onClick={() => onOpen(o.id)}
-                  >
-                    {/* The first 3 words (N492); the whole name on hover. */}
-                    {firstWords(o.legLabel, 3)}
-                  </button>
-                  {o.source !== 'strategy' && (
-                    <span className="shrink-0 text-xs text-ink-muted">
-                      ({SOURCE_LABELS[o.source].toLowerCase()})
-                    </span>
-                  )}
-                </div>
-              </Td>
-              {/* The strategy's S number only (N489); its name shows on hover. */}
-              <Td className="whitespace-nowrap" sortValue={o.strategyNumber ?? o.strategyName}>
-                <StrategyNumber order={o} />{' '}
-                <button
-                  type="button"
-                  className="text-xs text-ink-muted underline"
-                  onClick={() => onCycle(o)}
-                >
-                  cycle {o.cycleSeq}
-                </button>
-              </Td>
-              <Td>{PHASE_LABELS[o.phase]}</Td>
-              <Td>{o.symbol}</Td>
-              <Td>{label(SIDE_LABELS, o.side)}</Td>
-              <Td numeric>
-                {o.filledQuantity} / {o.quantity}
-              </Td>
-              <Td>
-                {label(ORDER_TYPE_LABELS, o.orderType)}
-                {o.limitPrice ? ` ${formatPrice(o.limitPrice)}` : ''}
-              </Td>
-              <Td>
-                <Badge tone={s.tone}>{s.label}</Badge>
-                {o.cancelRequested && o.state !== 'canceled' && (
-                  <span className="ml-1 text-xs text-ink-muted">cancel requested</span>
-                )}
-              </Td>
-              <Td
-                className="whitespace-nowrap text-content"
-                sortValue={Date.parse(o.submittedAt ?? o.createdAt)}
-              >
-                {when(o.submittedAt)}
-              </Td>
-              <Td className="whitespace-nowrap text-content">{when(o.filledAt)}</Td>
-              <OrderPriceCells order={o} when={when} />
-              <Td sortValue={o.accountName}>
-                {/* One line, last 4 of the account number (N492); the full name on hover. */}
-                <span
-                  className="whitespace-nowrap"
-                  title={accountText(o.accountName, o.accountMode)}
-                >
-                  {accountTail(o.accountName)}
-                </span>
-              </Td>
-              <Td>{o.mode === 'paper' ? 'Paper' : 'Live'}</Td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </Table>
-  );
-}
-
 function ScheduledTable({
   rows,
   when,
@@ -1131,7 +921,49 @@ export function ExecutionView({
   const [openId, setOpenId] = useState<string | null>(null);
   const [runtimeView, chooseView] = useRuntimeView();
   const [runDetail, setRunDetail] = useState<RunDetailRequest | null>(null);
-  const data = useOrders(ordersFilters, prefs.timeZone, rolling);
+  const when = (iso: string | null) =>
+    iso
+      ? formatDateTime(iso, prefs, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      : '—';
+  /** A list's column filters, in the address under `prefix.` (brief v0.2 §1). */
+  const columnFilters = (prefix: string) => filtersFromParams(params, prefix);
+  const setColumnFilters = (prefix: string, next: ColumnFilters) => {
+    const out = filtersToParams(new URLSearchParams(window.location.search), prefix, next);
+    // Back on page 1.
+    out.delete(FILTER_PARAMS.page);
+    const qs = out.toString();
+    window.history.pushState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
+  };
+  // Orders on the column table (N594): the server filters, sorts and pages every
+  // order, so its sort and header filters go with the read.
+  const orderFilters = columnFilters('or');
+  const orderColumnList = useMemo(
+    () =>
+      orderColumns({
+        when,
+        timeZone: prefs.timeZone,
+        onOpen: setOpenId,
+        onCycle: (o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId }),
+      }),
+    // `when` and the address helpers follow prefs and the address.
+    [prefs, query, pathname],
+  );
+  const ordersLayout = useListLayout(
+    tab === 'orders' && !phone ? ORDERS_LIST : undefined,
+    orderColumnList,
+    { filters: orderFilters, onFilters: (f) => setColumnFilters('or', f) },
+  );
+  const orderCf = serverColumnFilters(orderFilters, todayNow);
+  const data = useOrders(ordersFilters, prefs.timeZone, rolling, {
+    ...serverSort(ordersLayout.sort),
+    ...(orderCf ? { cf: JSON.stringify(orderCf) } : {}),
+  });
   // Stopped runs come from the server a page at a time (brief v0.2 §3.6): the
   // execution status itself lists only runs that are on or still have working orders.
   const stoppedView = tab === 'strategies' && bar.status === 'stopped';
@@ -1172,14 +1004,6 @@ export function ExecutionView({
   const change = (c: BarChange) =>
     window.history.pushState(null, '', `${pathname}${searchFor(apply(c))}`);
   const set = (patch: Partial<OrderFilters>) => change({ filters: patch });
-  /** A list's column filters, in the address under `prefix.`, back on page 1 (brief v0.2 §1). */
-  const columnFilters = (prefix: string) => filtersFromParams(params, prefix);
-  const setColumnFilters = (prefix: string, next: ColumnFilters) => {
-    const out = filtersToParams(new URLSearchParams(window.location.search), prefix, next);
-    out.delete(FILTER_PARAMS.page);
-    const qs = out.toString();
-    window.history.pushState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
-  };
   useEffect(() => {
     if (tab === 'orders' && !linkFiltered) {
       window.history.replaceState(null, '', `${pathname}${searchFor(bar)}`);
@@ -1396,16 +1220,6 @@ export function ExecutionView({
       clear: { filters: { from: undefined, to: undefined } },
     });
 
-  const when = (iso: string | null) =>
-    iso
-      ? formatDateTime(iso, prefs, {
-          month: 'short',
-          day: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      : '—';
   return (
     <>
       {/* The three sections as tabs (brief v0.3 §3.1), standing in for the page heading
@@ -1586,6 +1400,21 @@ export function ExecutionView({
             ordersFilters.instrumentId,
           )}
           onOpen={setOpenId}
+          columns={orderColumnList}
+          layout={ordersLayout}
+          columnFilters={orderFilters}
+          onColumnFilters={(f) => setColumnFilters('or', f)}
+          today={todayNow}
+          valuesFor={(col) =>
+            apiClient.orders
+              .values({
+                ...valuesAsk(ordersFilters, rolling),
+                tz: prefs.timeZone,
+                ...(orderCf ? { cf: JSON.stringify(orderCf) } : {}),
+                column: col as OrderSortDto,
+              })
+              .then((r) => r.values)
+          }
         />
       )}
       {tab === 'positions' && positions && (
@@ -1640,6 +1469,12 @@ function OrdersTab({
   onOpen,
   phone,
   settled,
+  columns,
+  layout,
+  columnFilters,
+  onColumnFilters,
+  today,
+  valuesFor,
 }: {
   phone: boolean;
   /** The list answers these filters and live updates are on (see the page). */
@@ -1652,14 +1487,32 @@ function OrdersTab({
   /** Any filter but the view: an empty list then means "none match", not "none yet". */
   filtered: boolean;
   onOpen: (id: string) => void;
+  /** The Orders columns (N594) and the saved layout they are shown in. */
+  columns: readonly ListColumn<OrderRowDto>[];
+  layout: ReturnType<typeof useListLayout>;
+  /** Header filters, kept in the address under `or.`. */
+  columnFilters: ColumnFilters;
+  onColumnFilters: (filters: ColumnFilters) => void;
+  today: string;
+  /** One column's values over every order the other filters keep, from the server. */
+  valuesFor: (col: string) => Promise<ValueCount[]>;
 }) {
+  const headerFiltered = Object.values(columnFilters).some(isFilterSet);
+  const total = data.list ? data.list.counts[filters.view] : 0;
+  // A stable reader for the table, so an open filter panel is not read twice.
+  const valuesNow = useRef(valuesFor);
+  valuesNow.current = valuesFor;
+  const server = useMemo(
+    () => ({ total, values: (col: string) => valuesNow.current(col) }),
+    [total],
+  );
   return (
     <section aria-labelledby="orders-heading">
       <h2 id="orders-heading" className="sr-only">
         Orders
       </h2>
       <div id="orders-table-top" />
-      {!data.list || !data.current ? (
+      {!data.list || !data.current || (!phone && !layout.ready) ? (
         <p className="text-sm" role="status">
           Loading orders…
         </p>
@@ -1669,7 +1522,11 @@ function OrdersTab({
         <p className="text-sm" role="status">
           {LIVE_TEXT[data.live]} Orders show once live updates are on.
         </p>
-      ) : data.list.counts.all === 0 && data.list.counts.scheduled === 0 && !scoped && !filtered ? (
+      ) : data.list.counts.all === 0 &&
+        data.list.counts.scheduled === 0 &&
+        !scoped &&
+        !filtered &&
+        !headerFiltered ? (
         <EmptyState icon={<OrdersIcon />} title="No orders yet">
           Orders appear here once a strategy is running on paper. Build and test a strategy in the
           Strategy Lab, then start it from its Back Test panel.
@@ -1689,7 +1546,7 @@ function OrdersTab({
             </section>
           )}
           {filters.view !== 'scheduled' &&
-            (data.list.orders.length === 0 ? (
+            (data.list.orders.length === 0 && (phone || !headerFiltered) ? (
               <p className="text-sm text-ink-muted">No orders match these filters.</p>
             ) : (
               <>
@@ -1701,19 +1558,30 @@ function OrdersTab({
                     onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}
                   />
                 ) : (
-                  <OrdersTable
-                    orders={data.list.orders}
-                    sort={filters.sort}
-                    dir={filters.dir}
-                    onSort={(sort, dir) => set({ sort, dir })}
-                    when={when}
-                    onOpen={onOpen}
-                    onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}
+                  // The server filtered, sorted and paged every order (N594): the rows
+                  // arrive as this page, and the header filters list values from all of them.
+                  <DataTable
+                    label="Orders"
+                    columns={columns}
+                    rows={data.list.orders}
+                    rowKey={(o) => o.id}
+                    filters={columnFilters}
+                    onFilters={onColumnFilters}
+                    today={today}
+                    sort={layout.sort}
+                    onSort={layout.onSort}
+                    layout={layout.layout}
+                    onWidth={layout.onWidth}
+                    toolbar={layout.toolbar}
+                    columnTools
+                    server={server}
+                    rowProps={() => ({ className: 'hover:bg-surface-2' })}
+                    empty="No order matches these column filters."
                   />
                 )}
                 <Pager
                   page={pageFrom(filters.page)}
-                  total={data.list.counts[filters.view]}
+                  total={total}
                   noun="orders"
                   onPage={(p) => {
                     set({ page: p > 1 ? String(p) : undefined });
