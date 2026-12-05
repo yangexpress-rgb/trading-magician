@@ -121,19 +121,23 @@ export function useOrders(
   };
 }
 
-/** What the Stopped list is read with (brief v0.2 §3.6): the bar's run filters and a page. */
+/** What the Stopped list is read with (brief v0.2 §3.6): the bar's run filters. */
 export interface StoppedRunsAsk {
   accountId?: string | undefined;
   strategyId?: string | undefined;
   runtimeId?: string | undefined;
   type?: 'options' | 'stock_etf' | undefined;
-  page: number;
 }
 
+/** Stopped runs read per request; the list asks until it has them all. */
+const STOPPED_BATCH = 200;
+
 /**
- * Stopped runs for Execution › Strategies under the Stopped filter, read from
- * the server a page at a time (the execution status leaves them out). `ask`
- * null reads nothing; `version` re-reads them whenever the page refreshes.
+ * Every stopped run for Execution › Strategies under the Stopped filter (the
+ * execution status leaves them out). All of them are read, in batches, so the
+ * list can sort the whole set before showing it a page at a time; sorting
+ * only the page on screen would miss runs on later pages. `ask` null reads
+ * nothing; `version` re-reads them whenever the page refreshes.
  */
 export function useStoppedRuns(
   ask: StoppedRunsAsk | null,
@@ -145,10 +149,23 @@ export function useStoppedRuns(
   const key = ask ? JSON.stringify(ask) : null;
   useEffect(() => {
     if (!key) return;
-    const { page, ...f } = JSON.parse(key) as StoppedRunsAsk;
+    const f = JSON.parse(key) as StoppedRunsAsk;
     let live = true;
-    apiClient.execution
-      .stopped({ ...f, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })
+    const readAll = async (): Promise<StoppedRunsDto> => {
+      const first = await apiClient.execution.stopped({ ...f, limit: STOPPED_BATCH, offset: 0 });
+      const runtimes = [...first.runtimes];
+      while (live && runtimes.length < first.total) {
+        const next = await apiClient.execution.stopped({
+          ...f,
+          limit: STOPPED_BATCH,
+          offset: runtimes.length,
+        });
+        if (next.runtimes.length === 0) break;
+        runtimes.push(...next.runtimes);
+      }
+      return { ...first, total: runtimes.length, runtimes };
+    };
+    readAll()
       .then((d) => {
         if (!live) return;
         setData(d);

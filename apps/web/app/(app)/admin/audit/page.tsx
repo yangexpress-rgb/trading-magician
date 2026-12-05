@@ -97,7 +97,9 @@ export default async function AdminAuditPage({
       {events.length === 0 ? (
         <EmptyState title="Nothing recorded">No audit entries match.</EmptyState>
       ) : (
-        <Table label="Audit log">
+        // Newest first, 100 at a time ("Older" reads the next 100): a header
+        // sort would order only the entries on screen, so the log keeps its order.
+        <Table label="Audit log" sortable={false}>
           <thead>
             <tr>
               <Th>When ({prefs.timeZone})</Th>

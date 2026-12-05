@@ -5,6 +5,7 @@ import {
   type ExecutionStatusDto,
   type IncidentDto,
   type OrderRowDto,
+  type OrderSortDto,
   type PositionDto,
   type RuntimeSummaryDto,
   type ScheduledRowDto,
@@ -28,7 +29,7 @@ import {
 } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { apiClient } from '@/lib/api-client';
 import {
   describeHolding,
@@ -55,8 +56,8 @@ import {
 import { OrderDrawer } from './order-drawer';
 import { CyclesTab } from './cycles-tab';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
-import { OrderPriceCells, OrderPriceHeads } from './order-prices';
-import { RuntimeList } from './runtime-list';
+import { OrderPriceCells } from './order-prices';
+import { RuntimeList, type RunPaging } from './runtime-list';
 import { CycleCounts } from './cycle-counts';
 import { RunMoney } from './run-money';
 import { OrderCards, PositionCards, RunCards, ScheduledCards } from './phone-cards';
@@ -91,7 +92,7 @@ import {
 } from './execution-filter-bar';
 import { EXECUTION_TABS, executionPath, tabOf, type ExecutionTab } from '@/lib/execution-tabs';
 import { useOrders, useStoppedRuns, type LiveState, type OrdersData } from './use-orders';
-import { Pager, pageFrom } from '@/components/list/pager';
+import { PAGE_SIZE, Pager, pageFrom } from '@/components/list/pager';
 
 const LIVE_TEXT: Record<LiveState, string> = {
   connecting: 'Connecting to live updates…',
@@ -505,9 +506,15 @@ function Runtimes({
   onOrders,
   onPositions,
   onDetail,
+  paging,
 }: {
   /** Phones show cards that open by tap (mobile cockpit §2.4). */
   phone: boolean;
+  /**
+   * The Stopped list, which can run past one page: every run is here, sorted
+   * as a whole, then shown 50 to a page.
+   */
+  paging?: RunPaging | undefined;
   view: RuntimeView;
   status: ExecutionStatusDto;
   highlight: string | undefined;
@@ -521,6 +528,9 @@ function Runtimes({
   onDetail: (request: RunDetailRequest) => void;
 }) {
   const [filters, setFilters] = useState<RuntimeListFilters>(emptyRuntimeFilters);
+  const cardCount = phone
+    ? status.runtimes.length
+    : status.runtimes.filter((r) => matchesQuick(r, filters, status.todaySession)).length;
   return (
     <section aria-labelledby="runtimes-heading">
       <h2 id="runtimes-heading" className="sr-only">
@@ -528,7 +538,7 @@ function Runtimes({
       </h2>
       {phone ? (
         <RunCards
-          runtimes={[...status.runtimes].sort(byGainDesc)}
+          runtimes={pageOf([...status.runtimes].sort(byGainDesc), paging)}
           highlight={highlight}
           when={when}
           onOrders={onOrders}
@@ -545,66 +555,78 @@ function Runtimes({
           filters={filters}
           onFilters={setFilters}
           todaySession={status.todaySession}
+          paging={paging}
         />
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {status.runtimes
-            .filter((r) => matchesQuick(r, filters, status.todaySession))
-            .sort(byGainDesc)
-            .map((r) => {
-              const s = RUNTIME_STATUS[runtimeShownStatus(r)];
-              const isNew = highlight === r.strategyId && r.status !== 'stopped';
-              return (
-                <li
-                  key={r.id}
-                  aria-label={`${strategyLabel(r)}${isNew ? ', just started' : ''}`}
-                  className={cx(
-                    'rounded-lg border bg-surface p-3 text-sm',
-                    isNew ? 'border-accent ring-2 ring-accent/40' : 'border-line',
-                  )}
-                >
-                  {/* Name on its own line, status left-aligned on the line under it (N247). */}
-                  <StrategyRef
-                    strategyId={r.strategyId}
-                    strategyName={r.strategyName}
-                    strategyNumber={r.strategyNumber}
-                    className="block font-semibold underline"
-                  />
-                  <div className="mt-1 flex flex-wrap items-center justify-start gap-2">
-                    <Badge tone={s.tone}>{s.label}</Badge>
-                    {isNew && <Badge tone="info">Just started</Badge>}
-                  </div>
-                  <p className="mt-1 text-xs">
-                    <AccountLabel name={r.accountName} mode={r.accountMode} />
+          {pageOf(
+            status.runtimes
+              .filter((r) => matchesQuick(r, filters, status.todaySession))
+              .sort(byGainDesc),
+            paging,
+          ).map((r) => {
+            const s = RUNTIME_STATUS[runtimeShownStatus(r)];
+            const isNew = highlight === r.strategyId && r.status !== 'stopped';
+            return (
+              <li
+                key={r.id}
+                aria-label={`${strategyLabel(r)}${isNew ? ', just started' : ''}`}
+                className={cx(
+                  'rounded-lg border bg-surface p-3 text-sm',
+                  isNew ? 'border-accent ring-2 ring-accent/40' : 'border-line',
+                )}
+              >
+                {/* Name on its own line, status left-aligned on the line under it (N247). */}
+                <StrategyRef
+                  strategyId={r.strategyId}
+                  strategyName={r.strategyName}
+                  strategyNumber={r.strategyNumber}
+                  className="block font-semibold underline"
+                />
+                <div className="mt-1 flex flex-wrap items-center justify-start gap-2">
+                  <Badge tone={s.tone}>{s.label}</Badge>
+                  {isNew && <Badge tone="info">Just started</Badge>}
+                </div>
+                <p className="mt-1 text-xs">
+                  <AccountLabel name={r.accountName} mode={r.accountMode} />
+                </p>
+                {r.status !== 'stopped' && r.fallbackFeed && (
+                  <p className="mt-1 text-xs text-warn">
+                    Now pricing from the fallback feed {r.fallbackFeed}
                   </p>
-                  {r.status !== 'stopped' && r.fallbackFeed && (
-                    <p className="mt-1 text-xs text-warn">
-                      Now pricing from the fallback feed {r.fallbackFeed}
-                    </p>
-                  )}
-                  <p className="mt-1 text-ink-muted">
-                    Started {when(r.startedAt)} ·{' '}
-                    {r.workingOrders === 1
-                      ? '1 working order'
-                      : `${r.workingOrders} working orders`}
-                  </p>
-                  <RunMoney run={r} />
-                  <CycleCounts
-                    cycles={r.cycles}
-                    machine={r.machine ? { strategyId: r.strategyId } : undefined}
-                  />
-                  <div className="mt-1 -ml-3 flex gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => onOrders(r)}>
-                      Show its orders
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
+                )}
+                <p className="mt-1 text-ink-muted">
+                  Started {when(r.startedAt)} ·{' '}
+                  {r.workingOrders === 1 ? '1 working order' : `${r.workingOrders} working orders`}
+                </p>
+                <RunMoney run={r} />
+                <CycleCounts
+                  cycles={r.cycles}
+                  machine={r.machine ? { strategyId: r.strategyId } : undefined}
+                />
+                <div className="mt-1 -ml-3 flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => onOrders(r)}>
+                    Show its orders
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
+      )}
+      {/* The list draws its own pager, under its filtered rows. */}
+      {paging && (phone || view !== 'list') && (
+        <Pager page={paging.page} total={cardCount} noun="stopped runs" onPage={paging.onPage} />
       )}
     </section>
   );
+}
+
+/** The runs of the page `paging` asks for, after sorting the whole list; all of them without it. */
+function pageOf<T>(rows: T[], paging: RunPaging | undefined): T[] {
+  if (!paging) return rows;
+  const start = (paging.page - 1) * PAGE_SIZE;
+  return rows.slice(start, start + PAGE_SIZE);
 }
 
 // ---------------------------------------------------------------------------
@@ -632,38 +654,115 @@ function StrategyNumber({ order: o }: { order: OrderRowDto }) {
 }
 
 /** Column 8 is Submitted; keep in step with the headers below. */
-const SUBMITTED_NEWEST_FIRST = { col: 8, dir: 'desc' } as const;
+
+/**
+ * The sort a header click asks for (N303's order): first low to high, then
+ * high to low, then back to the list's own order, newest submitted first.
+ * That order is Submitted high to low, so Submitted starts there.
+ */
+function nextOrderSort(
+  sort: OrderSortDto | undefined,
+  dir: 'asc' | 'desc' | undefined,
+  col: OrderSortDto,
+): { sort: OrderSortDto | undefined; dir: 'asc' | 'desc' | undefined } {
+  const current = sort ?? 'submitted';
+  const currentDir = sort ? (dir ?? 'asc') : 'desc';
+  if (current !== col) return { sort: col, dir: 'asc' };
+  if (currentDir === 'asc') return col === 'submitted' ? CLEAR : { sort: col, dir: 'desc' };
+  return col === 'submitted' ? { sort: col, dir: 'asc' } : CLEAR;
+}
+const CLEAR = { sort: undefined, dir: undefined };
 
 function OrdersTable({
   orders,
+  sort,
+  dir,
+  onSort,
   when,
   onOpen,
   onCycle,
 }: {
   orders: OrderRowDto[];
+  /** The column the server sorted the whole list by; newest submitted first without one. */
+  sort: OrderSortDto | undefined;
+  dir: 'asc' | 'desc' | undefined;
+  onSort: (sort: OrderSortDto | undefined, dir: 'asc' | 'desc' | undefined) => void;
   when: (iso: string | null) => string;
   onOpen: (id: string) => void;
   onCycle: (o: OrderRowDto) => void;
 }) {
+  // The server sorts every order before cutting the list into pages of 50, so
+  // a header sorts the whole list, not just this page; the rows arrive in order.
+  const shownSort = sort ?? 'submitted';
+  const shownDir = sort ? (dir ?? 'asc') : 'desc';
+  const head = (col: OrderSortDto, label: ReactNode, numeric = false, title?: string) => {
+    const active = shownSort === col;
+    const next = nextOrderSort(sort, dir, col);
+    const mark = (
+      <span
+        aria-hidden
+        data-mark={active ? (shownDir === 'asc' ? '▲' : '▼') : '↕'}
+        className={cx(
+          'absolute top-1/2 w-2 -translate-y-1/2 text-center text-[0.65rem] before:content-[attr(data-mark)]',
+          numeric ? '-left-3' : '-right-3',
+          !active && 'opacity-30',
+        )}
+      />
+    );
+    return (
+      <Th
+        numeric={numeric}
+        sort={active ? (shownDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      >
+        {/* Drawn as the shared table's sort buttons are, so the header looks the same. */}
+        <button
+          type="button"
+          onClick={() => onSort(next.sort, next.dir)}
+          title={
+            title ??
+            (next.sort === undefined
+              ? 'Back to newest first'
+              : next.dir === 'asc'
+                ? 'Sort low to high'
+                : 'Sort high to low')
+          }
+          className={cx(
+            'relative rounded font-[inherit] tracking-[inherit] [text-transform:inherit] hover:text-ink',
+            numeric ? 'text-right' : 'text-left',
+            active && 'text-ink',
+          )}
+        >
+          {numeric && mark}
+          {label}
+          {!numeric && mark}
+        </button>
+      </Th>
+    );
+  };
   return (
-    // Newest submitted first on every visit (N513), matching the server's page
-    // order, so the latest order is on top of page 1; a header click sorts this visit only.
-    <Table label="Orders" defaultSort={SUBMITTED_NEWEST_FIRST} remember={false}>
+    <Table label="Orders" sortable={false}>
       <thead>
         <tr>
-          <Th>Order</Th>
-          <Th>Number</Th>
-          <Th>Phase</Th>
-          <Th>Instrument</Th>
-          <Th>Side</Th>
-          <Th numeric>Filled / qty</Th>
-          <Th>Type</Th>
-          <Th>Status</Th>
-          <Th>Submitted</Th>
-          <Th>Filled</Th>
-          <OrderPriceHeads />
-          <Th>Account</Th>
-          <Th>Mode</Th>
+          {head('order', 'Order')}
+          {head('number', 'Number')}
+          {head('phase', 'Phase')}
+          {head('instrument', 'Instrument')}
+          {head('side', 'Side')}
+          {head('filled', 'Filled / qty', true)}
+          {head('type', 'Type')}
+          {head('status', 'Status')}
+          {head('submitted', 'Submitted')}
+          {head('filledAt', 'Filled')}
+          {head('entryPrice', 'Entry price', true)}
+          {head('exitPrice', 'Exit price', true)}
+          {/* A live quote, not stored with the order, so the list can't sort by it. */}
+          <Th numeric>
+            <span title="The instrument's latest price, kept fresh while Orders is open">
+              Last price
+            </span>
+          </Th>
+          {head('account', 'Account')}
+          {head('mode', 'Mode')}
         </tr>
       </thead>
       <tbody>
@@ -1030,7 +1129,6 @@ export function ExecutionView({
           strategyId: filters.runtimeId ? undefined : filters.strategyId,
           runtimeId: filters.runtimeId,
           type: filters.type,
-          page: pageFrom(filters.page),
         }
       : null,
     data.version,
@@ -1435,16 +1533,16 @@ export function ExecutionView({
             onOrders={drillToOrders}
             onPositions={drillToPositions}
             onDetail={setRunDetail}
+            paging={
+              stoppedView
+                ? {
+                    page: pageFrom(filters.page),
+                    onPage: (p) => set({ page: p > 1 ? String(p) : undefined }),
+                  }
+                : undefined
+            }
           />
         ))}
-      {stoppedView && stopped.current && stopped.data && (
-        <Pager
-          page={pageFrom(filters.page)}
-          total={stopped.data.total}
-          noun="stopped runs"
-          onPage={(p) => set({ page: p > 1 ? String(p) : undefined })}
-        />
-      )}
       {tab === 'orders' && (
         <OrdersTab
           phone={phone}
@@ -1579,6 +1677,9 @@ function OrdersTab({
                 ) : (
                   <OrdersTable
                     orders={data.list.orders}
+                    sort={filters.sort}
+                    dir={filters.dir}
+                    onSort={(sort, dir) => set({ sort, dir })}
                     when={when}
                     onOpen={onOpen}
                     onCycle={(o) => set({ runtimeId: o.runtimeId, cycleId: o.cycleId })}

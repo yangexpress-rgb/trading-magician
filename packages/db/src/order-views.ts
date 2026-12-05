@@ -97,6 +97,59 @@ export interface OrderFilters {
   limit?: number | undefined;
   /** Orders to skip, newest first, for numbered pages (N399). */
   offset?: number | undefined;
+  /** The column the whole list is sorted by before paging; newest submitted first without one. */
+  sort?: OrderSort | undefined;
+  dir?: 'asc' | 'desc' | undefined;
+}
+
+/** Columns the Orders list sorts by on the server (contracts ORDER_SORTS). */
+export type OrderSort =
+  | 'order'
+  | 'number'
+  | 'phase'
+  | 'instrument'
+  | 'side'
+  | 'filled'
+  | 'type'
+  | 'status'
+  | 'submitted'
+  | 'filledAt'
+  | 'entryPrice'
+  | 'exitPrice'
+  | 'account'
+  | 'mode';
+
+const submittedOrCreated = sql`coalesce(${brokerOrders.submittedAt}, ${orderIntents.createdAt})`;
+
+/**
+ * What each sortable Orders column sorts by, as the table shows it: an entry
+ * leg's fill is its Entry price, any other leg's fill its Exit price; text
+ * case-blind. Rows without a value go last either way, as in the page sort.
+ */
+const ORDER_SORT_EXPR: Record<OrderSort, SQL | AnyColumn> = {
+  order: sql`lower(${orderIntents.legLabel})`,
+  number: sql`coalesce(${strategies.labNumber}, lower(${strategies.name}))`,
+  phase: orderIntents.phase,
+  instrument: instruments.symbol,
+  side: orderIntents.side,
+  filled: brokerOrders.filledQuantity,
+  type: orderIntents.orderType,
+  status: brokerOrders.state,
+  submitted: submittedOrCreated,
+  filledAt: brokerOrders.filledAt,
+  entryPrice: sql`case when ${orderIntents.phase} = 'entry' then ${brokerOrders.averagePrice} end`,
+  exitPrice: sql`case when ${orderIntents.phase} <> 'entry' then ${brokerOrders.averagePrice} end`,
+  account: sql`lower(${tradingAccounts.nickname})`,
+  mode: orderIntents.mode,
+};
+
+/** The ORDER BY for a list sorted by `sort`, then newest submitted first. */
+function orderSortBy(sort: OrderSort | undefined, dir: 'asc' | 'desc' | undefined): SQL[] {
+  const newest = [desc(submittedOrCreated), desc(orderIntents.createdAt), desc(orderIntents.id)];
+  if (!sort) return newest;
+  const expr = ORDER_SORT_EXPR[sort];
+  const by = dir === 'desc' ? sql`${expr} desc nulls last` : sql`${expr} asc nulls last`;
+  return [by, ...newest];
 }
 
 export interface OrderRow {
@@ -458,11 +511,8 @@ export async function listOrders(tx: Transaction, f: OrderFilters = {}): Promise
       .where(and(...where))
       // Newest submitted first (N513): page 1 starts at the latest order, on the
       // desktop table and the phone cards alike. A leg not yet sent sorts by when it was made.
-      .orderBy(
-        desc(sql`coalesce(${brokerOrders.submittedAt}, ${orderIntents.createdAt})`),
-        desc(orderIntents.createdAt),
-        desc(orderIntents.id),
-      )
+      // A chosen column sorts the whole list here, so every page follows it.
+      .orderBy(...orderSortBy(f.sort, f.dir))
       .limit(f.limit ?? 200)
       .offset(f.offset ?? 0);
     orders = await withLastPrices(tx, rows.map(toOrderRow));

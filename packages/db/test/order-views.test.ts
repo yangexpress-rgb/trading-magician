@@ -345,6 +345,32 @@ describe('listing orders (§8.3, §14.3)', () => {
     expect(await ids(2, 2)).toEqual([second]);
   });
 
+  it('sorts the whole list by a column before cutting it into pages', async () => {
+    const c = await startCycle('Sorted pages');
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) ids.push(await order(c, 'filled'));
+    // Fill prices 100, 300, 200 in the order the orders were made.
+    const price = (intentId: string, p: string) =>
+      t.owner.db
+        .update(brokerOrders)
+        .set({ averagePrice: p })
+        .where(eq(brokerOrders.intentId, intentId));
+    await price(ids[0]!, '100');
+    await price(ids[1]!, '300');
+    await price(ids[2]!, '200');
+    const page = async (offset: number, dir: 'asc' | 'desc') =>
+      (
+        await asA((tx) =>
+          listOrders(tx, { runtimeId: c.runtimeId, sort: 'entryPrice', dir, offset, limit: 1 }),
+        )
+      ).orders.map((o) => o.averagePrice);
+    // Page 1 of one row holds the highest fill of all three, not of a page.
+    expect(await page(0, 'desc')).toEqual(['300']);
+    expect(await page(1, 'desc')).toEqual(['200']);
+    expect(await page(2, 'desc')).toEqual(['100']);
+    expect(await page(0, 'asc')).toEqual(['100']);
+  });
+
   it('filters by phase and date in the viewer time zone', async () => {
     const exit = await asA((tx) => listOrders(tx, { runtimeId: cycle.runtimeId, phase: 'exit' }));
     expect(exit.counts.all).toBe(0);

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -101,6 +102,21 @@ function applySort(
 }
 
 /**
+ * Shows only the body rows of page `page` (from 1), `size` to a page, counting
+ * rows in their current (sorted) order across the table's bodies. The rest
+ * get `hidden`, so a list that has every row in the page sorts all of them
+ * before it is cut into pages.
+ */
+function applyPage(table: HTMLTableElement, page: number, size: number) {
+  const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows));
+  const start = (page - 1) * size;
+  rows.forEach((row, i) => {
+    const hide = i < start || i >= start + size;
+    if (row.hidden !== hide) row.hidden = hide;
+  });
+}
+
+/**
  * A report table. Every column header sorts the rows by that column (N303):
  * the first click low to high, the next high to low, the third back to the
  * list's own order. The choice is remembered in this browser for each list.
@@ -114,9 +130,20 @@ export function Table({
   phoneStack = false,
   defaultSort,
   remember = true,
+  page,
+  pageSize,
 }: {
   children: ReactNode;
   label: string;
+  /**
+   * For a list that has all its rows here but shows them a page at a time:
+   * the page to show (from 1). Every row is rendered; the table sorts them
+   * all, then shows only this page's rows, so a sort runs over the whole list,
+   * not just the rows on screen. The list's Pager counts every row.
+   */
+  page?: number | undefined;
+  /** Rows per page, with `page`. */
+  pageSize?: number | undefined;
   sortable?: boolean;
   /** The sort a fresh visit starts with when nothing is remembered (N504). */
   defaultSort?: TableSort;
@@ -169,10 +196,12 @@ export function Table({
     [storageKey, remember],
   );
 
-  // Sort now, and again whenever the rows change underneath.
-  useEffect(() => {
+  // Sort (and cut into pages) now, and again whenever the rows change underneath.
+  // Before paint, so a paged list never shows all its rows for a moment.
+  const paged = page !== undefined && pageSize !== undefined && pageSize > 0;
+  useLayoutEffect(() => {
     const table = tableRef.current;
-    if (!table || !sortable) return;
+    if (!table || (!sortable && !paged)) return;
     let frame = 0;
     const observer = new MutationObserver(() => {
       cancelAnimationFrame(frame);
@@ -182,24 +211,28 @@ export function Table({
       observer.observe(table, { childList: true, subtree: true, characterData: true });
     function run() {
       if (!table) return;
-      if (!sort && !sorted.current) return;
-      sorted.current = sort !== null;
+      const sorting = sortable && (sort !== null || sorted.current);
+      if (!sorting && !paged) return;
       observer.disconnect();
-      // A remembered column the table no longer has is dropped.
-      const columns = table.tHead?.rows[table.tHead.rows.length - 1];
-      const width = columns
-        ? Array.from(columns.cells).reduce((n, c) => n + c.colSpan, 0)
-        : Number.MAX_SAFE_INTEGER;
-      applySort(table, sort && sort.col < width ? sort : null, original.current);
-      if (!sort) original.current = new WeakMap();
-      if (sort) watch();
+      if (sorting) {
+        sorted.current = sort !== null;
+        // A remembered column the table no longer has is dropped.
+        const columns = table.tHead?.rows[table.tHead.rows.length - 1];
+        const width = columns
+          ? Array.from(columns.cells).reduce((n, c) => n + c.colSpan, 0)
+          : Number.MAX_SAFE_INTEGER;
+        applySort(table, sort && sort.col < width ? sort : null, original.current);
+        if (!sort) original.current = new WeakMap();
+      }
+      if (page !== undefined && pageSize) applyPage(table, page, pageSize);
+      if ((sortable && sort) || paged) watch();
     }
     run();
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [sort, sortable]);
+  }, [sort, sortable, paged, page, pageSize]);
 
   // The sorted header carries aria-sort; Th leaves it to us unless the list sorts itself.
   useEffect(() => {

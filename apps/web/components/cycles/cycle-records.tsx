@@ -44,8 +44,13 @@ export function CycleRecords({
   label = 'Trades',
   showStrategy = true,
   showRun = true,
+  page,
+  pageSize,
 }: {
   trades: PerformanceTradeDto[];
+  /** Shown a page at a time: every cycle is here, sorted as a whole, then paged by the table. */
+  page?: number | undefined;
+  pageSize?: number | undefined;
   when: (iso: string | null) => string;
   label?: string;
   /** Number and strategy name columns; off on a strategy's own page. */
@@ -56,7 +61,7 @@ export function CycleRecords({
   const [open, setOpen] = useState<PerformanceTradeDto | null>(null);
   return (
     <>
-      <Table label={label} phoneStack>
+      <Table label={label} phoneStack page={page} pageSize={pageSize}>
         <thead>
           <tr>
             {showStrategy && <Th>Number</Th>}

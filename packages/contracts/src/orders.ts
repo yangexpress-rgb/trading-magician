@@ -21,6 +21,28 @@ export const ORDER_PHASES = ['entry', 'exit', 'flatten'] as const;
 const TIME_ZONES = new Set([...Intl.supportedValuesOf('timeZone'), 'UTC']);
 
 /** Query string for GET /orders. Dates are calendar days in `tz`, inclusive. */
+/**
+ * Columns the Orders list sorts by on the server, across every page (not just
+ * the 50 rows on screen). Without one the list is newest submitted first.
+ */
+export const ORDER_SORTS = [
+  'order',
+  'number',
+  'phase',
+  'instrument',
+  'side',
+  'filled',
+  'type',
+  'status',
+  'submitted',
+  'filledAt',
+  'entryPrice',
+  'exitPrice',
+  'account',
+  'mode',
+] as const;
+export type OrderSortDto = (typeof ORDER_SORTS)[number];
+
 export const listOrdersQuery = z.object({
   view: z.enum(ORDER_VIEWS).default('all'),
   strategyId: z.uuid().optional(),
@@ -42,6 +64,9 @@ export const listOrdersQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(200),
   /** Orders to skip, for numbered pages (N399). */
   offset: z.coerce.number().int().min(0).default(0),
+  /** The column the whole list is sorted by, before it is cut into pages. */
+  sort: z.enum(ORDER_SORTS).optional(),
+  dir: z.enum(['asc', 'desc']).optional(),
 });
 export type ListOrdersQuery = z.input<typeof listOrdersQuery>;
 
