@@ -60,11 +60,7 @@ import { RunMoney } from './run-money';
 import { OrderCards, PositionCards, RunCards, ScheduledCards } from './phone-cards';
 import { PhoneExecutionFilters } from './phone-filters';
 import { usePhone } from '@/lib/phone';
-import {
-  AccountLabel,
-  accountTail,
-  accountText,
-} from '@/components/accounts/account-label';
+import { AccountLabel, accountTail, accountText } from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
