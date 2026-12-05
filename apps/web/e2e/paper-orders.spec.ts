@@ -252,6 +252,18 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
       .getByRole('row', { name: /Paper buyer.*DEMO-A/ }),
   ).toBeVisible();
   await expectNoPageSideScroll(page);
+  // Its number opens the strategy's execution page (N615): what it holds, results, cycles.
+  await toTab('Strategies');
+  await runs
+    .getByRole('row', { name: /Paper buyer/ })
+    .first()
+    .getByRole('link', { name: /^S\d+/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/execution/strategy/${buyer.id}$`));
+  await expect(page.getByRole('heading', { name: 'Results' })).toBeVisible();
+  await expect(page.locator('section#positions')).toContainText('DEMO-A');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/execution\/strategies/);
   // Its Orders button does what the double-click does.
   await toTab('Strategies');
   await runs
@@ -386,11 +398,14 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await toTab('Positions');
   await expect(page.getByRole('row', { name: /Paper buyer.*DEMO-A.*Long 20/ })).toHaveCount(0);
 
-  // The strategy page's Trades has header filters and layouts of its own (N595).
+  // Positions and Trades left the Strategy Lab page for the strategy's execution page (N615).
   await page.goto(`/strategy-lab/${buyer.id}`);
-  const tradesToggle = page.getByRole('button', { name: /^Trades/, expanded: false });
-  if (await tradesToggle.count()) await tradesToggle.click();
-  const trades = page.getByRole('table', { name: 'Trades' });
+  await expect(page.getByRole('table', { name: 'Trades' })).toHaveCount(0);
+  await expect(page.locator('section#positions')).toHaveCount(0);
+  await page.goto(`/execution/strategy/${buyer.id}`);
+  await expect(page.getByRole('heading', { name: 'Current position' })).toBeVisible();
+  // Its Cycles list has header filters and layouts of its own (N595).
+  const trades = page.getByRole('table', { name: 'Cycles' });
   await expect(trades.getByRole('button', { name: 'Filter by Reason' })).toBeVisible({
     timeout: 30_000,
   });

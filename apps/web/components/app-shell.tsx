@@ -19,6 +19,7 @@ import { NotificationsLink } from './notifications-link';
 import { PhoneShell } from './phone/phone-shell';
 import { SignOutButton } from './sign-out-button';
 import { AppWindowRedirect } from './tabs/app-window-redirect';
+import { EXECUTION_TABS, executionPath } from '@/lib/execution-tabs';
 
 /**
  * Primary navigation, in the order fixed by Design v1.0 §5. Trading Strategy
@@ -70,7 +71,8 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     label: 'Execution',
     icon: <OrdersIcon />,
     also: ['/execution', '/orders'],
-    tabHome: ['/execution/*'],
+    // Its tabs, not one strategy's execution page (N615), as for Strategy Lab (N313).
+    tabHome: ['/execution', ...EXECUTION_TABS.map((t) => executionPath(t.id))],
   },
   {
     href: '/performance',

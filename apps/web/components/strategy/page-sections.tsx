@@ -155,10 +155,41 @@ export function CollapsibleSection({
   title,
   className,
   children,
+  fixed = false,
 }: {
   id: string;
   title: string;
   className?: string;
+  children: ReactNode;
+  /** Always open, a plain heading (a strategy's execution page, N615). */
+  fixed?: boolean;
+}) {
+  if (fixed) {
+    return (
+      <section id={id} aria-labelledby={`${id}-heading`} className={cx('scroll-mt-16', className)}>
+        <h2 id={`${id}-heading`} className="section-title">
+          {title}
+        </h2>
+        <div className="mt-3 space-y-3">{children}</div>
+      </section>
+    );
+  }
+  return (
+    <ToggledSection id={id} title={title} className={className}>
+      {children}
+    </ToggledSection>
+  );
+}
+
+function ToggledSection({
+  id,
+  title,
+  className,
+  children,
+}: {
+  id: string;
+  title: string;
+  className?: string | undefined;
   children: ReactNode;
 }) {
   const sectionRef = useRef<HTMLElement>(null);

@@ -21,6 +21,7 @@ import {
   type RuntimeListFilters,
 } from '@/lib/runtime-list';
 import { signTone } from '@/lib/sign-tone';
+import { strategyExecutionPath } from '@/lib/execution-tabs';
 import type { RunDetailRequest } from './run-detail';
 import { SeeStates } from './cycle-counts';
 
@@ -108,7 +109,19 @@ export function runtimeColumns({
       id: 'number',
       label: 'Number',
       cellClassName: 'font-mono text-xs whitespace-nowrap',
-      cell: (r) => r.strategyNumber ?? '—',
+      // The number opens the strategy's execution page (N615); its name opens Strategy Lab.
+      cell: (r) =>
+        r.strategyNumber && r.strategyId ? (
+          <Link
+            href={strategyExecutionPath(r.strategyId)}
+            title={`${r.strategyNumber}: positions, cycles and results`}
+            className="underline"
+          >
+            {r.strategyNumber}
+          </Link>
+        ) : (
+          (r.strategyNumber ?? '—')
+        ),
       sortValue: (r) => r.strategyNumber ?? '',
       filter: { kind: 'values', value: (r) => r.strategyNumber },
     },

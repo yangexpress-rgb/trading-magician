@@ -96,7 +96,13 @@ import {
   type BarState,
   type Chip,
 } from './execution-filter-bar';
-import { EXECUTION_TABS, executionPath, tabOf, type ExecutionTab } from '@/lib/execution-tabs';
+import {
+  EXECUTION_TABS,
+  executionPath,
+  strategyExecutionPath,
+  tabOf,
+  type ExecutionTab,
+} from '@/lib/execution-tabs';
 import {
   useOrders,
   useStoppedRuns,
@@ -613,12 +619,25 @@ function Runtimes({
                 )}
               >
                 {/* Name on its own line, status left-aligned on the line under it (N247). */}
-                <StrategyRef
-                  strategyId={r.strategyId}
-                  strategyName={r.strategyName}
-                  strategyNumber={r.strategyNumber}
-                  className="block font-semibold underline"
-                />
+                {/* The number opens its execution page (N615); the name opens Strategy Lab. */}
+                <p className="font-semibold">
+                  {r.strategyNumber && r.strategyId && (
+                    <>
+                      <Link
+                        href={strategyExecutionPath(r.strategyId)}
+                        className="whitespace-nowrap font-mono text-xs underline"
+                      >
+                        {r.strategyNumber}
+                      </Link>{' '}
+                    </>
+                  )}
+                  <StrategyRef
+                    strategyId={r.strategyId}
+                    strategyName={r.strategyName}
+                    strategyNumber={r.strategyId ? null : r.strategyNumber}
+                    className="underline"
+                  />
+                </p>
                 <div className="mt-1 flex flex-wrap items-center justify-start gap-2">
                   <Badge tone={s.tone}>{s.label}</Badge>
                   {isNew && <Badge tone="info">Just started</Badge>}
