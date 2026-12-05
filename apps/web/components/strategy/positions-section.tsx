@@ -26,13 +26,18 @@ export interface PositionsRun {
 export function PositionsSection({
   runs,
   prefs,
+  title = 'Positions',
+  fixed = false,
 }: {
   runs: readonly PositionsRun[];
   prefs: DisplayPreferences;
+  title?: string;
+  /** Always open (the strategy's execution page, N615). */
+  fixed?: boolean;
 }) {
   if (runs.length === 0) return null;
   return (
-    <CollapsibleSection id="positions" title="Positions" className="mb-6">
+    <CollapsibleSection id="positions" title={title} className="mb-6" fixed={fixed}>
       {runs.map((r) => (
         <RunPositionsCard key={r.runtimeId} run={r} prefs={prefs} several={runs.length > 1} />
       ))}

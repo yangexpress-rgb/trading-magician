@@ -21,10 +21,18 @@ export function StrategyTradesSection({
   strategyId,
   trades,
   prefs,
+  title = 'Trades',
+  fixed = false,
+  review: showReview = true,
 }: {
   strategyId: string;
   trades: PerformanceTradeDto[];
   prefs: DisplayPreferences;
+  title?: string;
+  /** Always open (the strategy's execution page, N615). */
+  fixed?: boolean;
+  /** The options review strip above the list (off where the page shows it already). */
+  review?: boolean;
 }) {
   if (trades.length === 0) return null;
   const when = (iso: string | null) =>
@@ -40,7 +48,7 @@ export function StrategyTradesSection({
   // §4.5: an options strategy's review strip, over the same records.
   const [review] = optionsReviews(trades);
   return (
-    <CollapsibleSection id="trades" title="Trades" className="mb-6">
+    <CollapsibleSection id="trades" title={title} className="mb-6" fixed={fixed}>
       <p className="text-sm text-ink-muted">
         {trades.length.toLocaleString('en-US')} {trades.length === 1 ? 'cycle' : 'cycles'} across
         this strategy&apos;s runs, {closed.toLocaleString('en-US')} closed. Net P/L is after every
@@ -50,14 +58,14 @@ export function StrategyTradesSection({
         </Link>
         ; Held counts NYSE trading days, including the day it opened.
       </p>
-      {review && <OptionsReviewStrip review={review} />}
+      {showReview && review && <OptionsReviewStrip review={review} />}
       {/* Layouts reach the strategy page's Trades (list layouts brief v0.2 §7 rollout, N595):
       its own list, so a layout here doesn't change Execution › Cycles. */}
       <CycleRecords
         trades={trades}
         when={when}
         prefs={prefs}
-        label="Trades"
+        label={title}
         showStrategy={false}
         columnTools
         rememberAs={STRATEGY_TRADES_LIST}

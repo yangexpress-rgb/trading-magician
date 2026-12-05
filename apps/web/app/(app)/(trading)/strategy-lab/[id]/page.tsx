@@ -1,20 +1,15 @@
 import {
   eq,
   getStrategy,
-  getStrategyVersion,
-  listCycleTrades,
-  listProcessRuns,
   listMlModels,
   listTransitions,
   machineRunState,
   machineStays,
   listTenantInstruments,
-  listWheelSales,
   loadOptionSignals,
   optionUnderlyingOptions,
   pilotOf,
   preferredLegAccountId,
-  runPositions,
   schema,
   StrategyError,
   strategyIdByLabNumber,
@@ -33,7 +28,6 @@ import {
   optionsTradingEnabled,
   STATUS_LABELS,
   tradingDaysBetween,
-  type StrategyDefinition,
 } from '@tm/domain';
 import { Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -52,11 +46,7 @@ import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { MachineView, type MachineRunView } from '@/components/strategy/machine-view';
-import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
-import { ProcessSection } from '@/components/strategy/process-section';
 import { IvGateCard } from '@/components/strategy/iv-gate-card';
-import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
-import { StrategyTradesSection } from '@/components/strategy/trades-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { strategyTitle } from '@/lib/strategy-title';
 import { StrategyEditor } from './strategy-editor';
@@ -82,51 +72,10 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   const prefs = { timeZone: profile.timezone, locale: profile.locale };
   const loaded = await withTenant(appDb(), tenant, async (tx) => {
     const strategy = await getStrategy(tx, id);
-    // Every live cycle across the strategy's runs, one record each (brief v0.2 §3.3).
-    const trades = await listCycleTrades(tx, { strategyIds: [strategy.id] });
-    // A process's stopped runs keep their Sales section (§4.4): the runs its records name.
-    const active = new Set(strategy.runs.map((r) => r.runtimeId));
-    const stoppedRuns = strategy.definition.process
-      ? [
-          ...new Map(
-            trades.filter((t) => !active.has(t.runtimeId)).map((t) => [t.runtimeId, t]),
-          ).values(),
-        ].map((t): StoppedSalesRun => ({
-          runtimeId: t.runtimeId,
-          accountName: t.legs[0]?.accountName ?? '',
-          accountMode: t.mode,
-          versionNo: t.versionNo,
-          startedAt: t.runStartedAt,
-        }))
-      : [];
-    const salesRunIds = [...active, ...stoppedRuns.map((r) => r.runtimeId)];
     return {
       strategy,
       machineRuns: await machineRunsOf(tx, strategy),
-      // What each started run holds (N409), for every strategy type.
-      positions: await Promise.all(
-        strategy.runs.map(async (r): Promise<PositionsRun> => ({
-          runtimeId: r.runtimeId,
-          accountName: r.accountName,
-          accountMode: r.accountMode,
-          status: r.status,
-          positions: await runPositions(tx, r.runtimeId),
-        })),
-      ),
-      trades,
-      stoppedRuns,
-      // A Wheel's sales and attribution (N407, N408), for running and stopped runs alike.
-      wheelSales: strategy.definition.process ? await listWheelSales(tx, salesRunIds) : new Map(),
-      // Each process run's units, blocks and moves (§6, P3, N429).
-      processRuns: strategy.definition.process
-        ? await listProcessRuns(
-            tx,
-            strategy.runs.map((r) => r.runtimeId),
-          )
-        : new Map(),
-      runDefinitions: strategy.definition.process
-        ? await runDefinitionsOf(tx, strategy, stoppedRuns)
-        : new Map<string, StrategyDefinition>(),
+      // Positions, Sales, Process and Trades moved to the strategy's execution page (N615).
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
       mlModels: await listMlModels(tx),
@@ -254,6 +203,15 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
             {/* Its type, from its rules (N413). */}
             <StrategyTypeTag category={strategy.category} />
             <ModeBadge mode="paper" />
+            {/* Positions, cycles and results live on its execution page (N615). */}
+            {(strategy.runs.length > 0 || strategy.versions.length > 0) && (
+              <Link
+                href={`/execution/strategy/${strategy.id}`}
+                className={buttonClasses('secondary', 'sm')}
+              >
+                Execution
+              </Link>
+            )}
             <Link
               href={`/strategy-lab?copy=${strategy.id}`}
               className={buttonClasses('secondary', 'sm')}
@@ -277,25 +235,6 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           <SharedBy sharedBy={strategy.sharedBy} prefs={prefs} />
         </div>
       )}
-      <PositionsSection runs={loaded.positions} prefs={prefs} />
-      <ProcessSection
-        runs={strategy.runs.flatMap((r) => {
-          const process = loaded.processRuns.get(r.runtimeId);
-          const definition = loaded.runDefinitions.get(r.runtimeId);
-          return process && definition?.process
-            ? [
-                {
-                  runtimeId: r.runtimeId,
-                  accountName: r.accountName,
-                  accountMode: r.accountMode,
-                  definition,
-                  process,
-                },
-              ]
-            : [];
-        })}
-        prefs={prefs}
-      />
       {loaded.ivGate && (
         <IvGateCard
           definition={strategy.definition}
@@ -303,28 +242,6 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           symbol={instruments.find((i) => i.id === loaded.ivGate?.id)?.symbol ?? 'the underlying'}
         />
       )}
-      <WheelSalesSection
-        runs={[
-          ...strategy.runs.map((r) => ({ ...r, startedAt: undefined })),
-          ...loaded.stoppedRuns,
-        ].flatMap((r) => {
-          const sales = loaded.wheelSales.get(r.runtimeId);
-          return sales
-            ? [
-                {
-                  runtimeId: r.runtimeId,
-                  accountName: r.accountName,
-                  accountMode: r.accountMode,
-                  sales,
-                  definition: loaded.runDefinitions.get(r.runtimeId),
-                  stoppedFrom: r.startedAt,
-                },
-              ]
-            : [];
-        })}
-        prefs={prefs}
-      />
-      <StrategyTradesSection strategyId={strategy.id} trades={loaded.trades} prefs={prefs} />
       {strategy.form === 'state_machine' && strategy.machine ? (
         <MachineView
           strategyId={strategy.id}
@@ -377,42 +294,6 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
 /** A run as the client gets it: dates as ISO text (N308). */
 function runDto(r: StrategyRunState): StrategyRunStateDto {
   return { ...r, startedAt: r.startedAt.toISOString() };
-}
-
-/**
- * The definition each run is pinned to (a run keeps its version's blocks
- * while the draft changes), or the strategy's own when it has no version.
- */
-/** A stopped run of a process, named by its cycle records (§4.4). */
-interface StoppedSalesRun {
-  runtimeId: string;
-  accountName: string;
-  accountMode: 'paper' | 'live';
-  versionNo: number | null;
-  startedAt: string;
-}
-
-async function runDefinitionsOf(
-  tx: Transaction,
-  strategy: Awaited<ReturnType<typeof getStrategy>>,
-  stopped: readonly StoppedSalesRun[] = [],
-): Promise<Map<string, StrategyDefinition>> {
-  const out = new Map<string, StrategyDefinition>();
-  const byVersion = new Map<number, StrategyDefinition>();
-  for (const r of [...strategy.runs, ...stopped]) {
-    let def = strategy.definition;
-    if (r.versionNo !== null) {
-      const known = byVersion.get(r.versionNo);
-      def =
-        known ??
-        (await getStrategyVersion(tx, strategy.id, r.versionNo)
-          .then((v) => v.definition)
-          .catch(() => strategy.definition));
-      byVersion.set(r.versionNo, def);
-    }
-    out.set(r.runtimeId, def);
-  }
-  return out;
 }
 
 /** Each run's machine state and transitions, for a state machine (ADR 0124 P3a). */

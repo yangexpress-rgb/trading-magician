@@ -6,10 +6,11 @@ import { FILTER_PARAMS } from './order-filters';
  */
 export const EXECUTION_TABS = [
   { id: 'strategies', label: 'Strategies' },
+  // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3);
+  // right after Strategies since N615.
+  { id: 'cycles', label: 'Cycles' },
   { id: 'orders', label: 'Orders' },
   { id: 'positions', label: 'Positions' },
-  // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3).
-  { id: 'cycles', label: 'Cycles' },
   // Every incident, open ones first, with its history (error rules brief v0.2 §7, N610).
   { id: 'incidents', label: 'Incidents' },
 ] as const;
@@ -21,6 +22,11 @@ export const DEFAULT_TAB: ExecutionTab = 'strategies';
 
 export function executionPath(tab: ExecutionTab, search = ''): string {
   return `${EXECUTION_HOME}/${tab}${search}`;
+}
+
+/** One strategy's execution page (N615): its positions, cycles and results. */
+export function strategyExecutionPath(strategyId: string): string {
+  return `${EXECUTION_HOME}/strategy/${strategyId}`;
 }
 
 /** The tab a path shows; the default for /execution itself or anything unknown. */
