@@ -196,8 +196,6 @@ test.describe('strategy library', () => {
     await expect(rowLinks).toHaveText(['Momentum A']);
     await filter({ Search: 'nothing like this' });
     await expect(page.getByRole('heading', { name: 'No strategies match' })).toBeVisible();
-    await filter({ Sort: 'Name' });
-    await expect(rowLinks).toHaveText(['Beverage pairs', 'Momentum A']);
 
     // The Type filter is two one-click buttons before Status (N445); a second click clears it.
     await page.goto('/strategy-lab');
@@ -216,29 +214,34 @@ test.describe('strategy library', () => {
     await expect(page).not.toHaveURL(/type=/);
     await expect(rowLinks).toHaveCount(2);
 
-    // Clicking a column header sorts by it: ascending first, then descending (N167).
+    // Clicking a column header sorts by it: ascending first, then descending (N167); the
+    // list is on the column table (N597), which sorts every strategy, not one page.
     await page.goto('/strategy-lab');
+    // By default the list is in strategy number order (N188), with no header marked.
     await expect(table.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(
       'aria-sort',
-      'ascending',
+      'none',
     );
+    const sortBy = (label: string) =>
+      table
+        .getByRole('columnheader', { name: new RegExp(`^${label}`) })
+        .getByRole('button', { name: label, exact: true })
+        .click();
     const nameHeader = table.getByRole('columnheader', { name: /^Name/ });
-    await nameHeader.getByRole('link').click();
+    await sortBy('Name');
     await expect(nameHeader).toHaveAttribute('aria-sort', 'ascending');
     await expect(rowLinks).toHaveText(['Beverage pairs', 'Momentum A']);
-    await nameHeader.getByRole('link').click();
+    await sortBy('Name');
     await expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
     await expect(rowLinks).toHaveText(['Momentum A', 'Beverage pairs']);
     const assetsHeader = table.getByRole('columnheader', { name: /^Assets/ });
-    await assetsHeader.getByRole('link').click();
+    await sortBy('Assets');
     await expect(assetsHeader).toHaveAttribute('aria-sort', 'ascending');
     await expect(nameHeader).toHaveAttribute('aria-sort', 'none');
     // A strategy with no assets sorts last either way.
     await expect(rowLinks).toHaveText(['Momentum A', 'Beverage pairs']);
-    await assetsHeader.getByRole('link').click();
+    await sortBy('Assets');
     await expect(rowLinks).toHaveText(['Momentum A', 'Beverage pairs']);
-    // By default the list is sorted by strategy number, ascending (N188); Number comes last
-    // here so its first click starts from another column.
     for (const label of [
       'Type',
       'Status',
@@ -250,10 +253,30 @@ test.describe('strategy library', () => {
       'Number',
     ]) {
       const header = table.getByRole('columnheader', { name: new RegExp(`^${label}`) });
-      await header.getByRole('link').click();
+      await sortBy(label);
       await expect(header).toHaveAttribute('aria-sort', 'ascending');
       await expect(rowLinks).toHaveCount(2);
     }
+    // Header filters live in the address under `sl.` (N597).
+    await table.getByRole('button', { name: 'Filter by Name' }).click();
+    const nameFilter = page.getByRole('dialog', { name: 'Filter by Name' });
+    await nameFilter.getByRole('checkbox', { name: /^Momentum A/ }).check();
+    await nameFilter.getByRole('button', { name: 'Apply' }).click();
+    await expect(page).toHaveURL(/[?&]sl\.name=v(%3A|:)Momentum/);
+    await expect(rowLinks).toHaveText(['Momentum A']);
+    await page.getByRole('button', { name: 'Clear column filters' }).click();
+    await expect(rowLinks).toHaveCount(2);
+    // Back to the list's own order for what follows: Number high to low, then off.
+    await sortBy('Number');
+    await expect(table.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    await sortBy('Number');
+    await expect(table.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(
+      'aria-sort',
+      'none',
+    );
     await page.goto('/strategy-lab');
 
     // Rename.

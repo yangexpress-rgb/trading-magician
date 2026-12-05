@@ -527,7 +527,7 @@ export async function listStrategies(
       desc(strategies.updatedAt),
       asc(strategies.id),
     )
-    .limit(Math.min(query.limit ?? 50, 200))
+    .limit(Math.min(query.limit ?? 50, 2000))
     .offset(query.offset ?? 0);
 
   const ids = rows.map((r) => r.s.id);

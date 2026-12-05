@@ -47,11 +47,7 @@ test('Strategy Lab shows each strategy’s own S number and its theory, and link
   // It refers to no theory, so the Theory column is blank.
   await expect(row.getByRole('link', { name: /^Theory / })).toHaveCount(0);
   // The list is sorted by strategy number, ascending (N188).
-  await expect(page.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(
-    'aria-sort',
-    'ascending',
-  );
-  const numbers = await page.getByRole('row').locator('td:nth-child(2)').allInnerTexts();
+  const numbers = await page.locator('tbody td[data-col="number"]').allInnerTexts();
   expect(numbers.map((n) => n.trim())).toEqual([...numbers.map((n) => n.trim())].sort());
   await page.getByLabel('Search').fill(labNumber);
   await expect(page).toHaveURL(new RegExp(`q=${labNumber}`));

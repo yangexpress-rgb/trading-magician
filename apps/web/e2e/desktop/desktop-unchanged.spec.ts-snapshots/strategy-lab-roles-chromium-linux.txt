@@ -63,47 +63,61 @@
     - button
     - button
     - button:
-    - button
   - paragraph:
   - button [disabled]
   - text
+  - button
+  - combobox:
   - group:
     - table:
       - rowgroup:
         - row:
           - columnheader:
             - checkbox
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
+            - button
+            - button
+            - separator
           - columnheader:
-            - link:
-              - /url:
-          - columnheader
+            - button
+            - button
+            - separator
+          - columnheader:
+            - text
+            - separator
       - rowgroup:
         - row
           - cell:
