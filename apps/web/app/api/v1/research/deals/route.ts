@@ -9,7 +9,10 @@ export const dynamic = 'force-dynamic';
 export const GET = api(async (request, { tx }) => {
   const all = new URL(request.url).searchParams.get('all') === '1';
   const body = await tx(async (t): Promise<DealListDto> => {
-    const [deals, states] = await Promise.all([listDeals(t, { active: !all }), listScanStates(t)]);
+    const [deals, states] = await Promise.all([
+      listDeals(t, { active: !all, limit: 2000 }),
+      listScanStates(t),
+    ]);
     // Closes come from the targets' daily bars, stored by the worker each evening (N151).
     const filings = await listDealFilings(t, deals);
     return {

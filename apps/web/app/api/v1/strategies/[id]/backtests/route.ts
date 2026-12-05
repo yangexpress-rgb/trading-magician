@@ -12,7 +12,8 @@ export const GET = api<Params>(async (_request, { tx }, { id }) =>
   Response.json(
     await tx(async (t) => {
       await loadStrategyRow(t, id);
-      return { runs: await listBacktests(t, id) };
+      // Every run up to 200, for the history list's sort and filters (N601).
+      return { runs: await listBacktests(t, id, 200) };
     }),
   ),
 );

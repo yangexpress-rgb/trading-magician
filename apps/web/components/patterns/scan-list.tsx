@@ -3,6 +3,8 @@
 import type { PatternScanRow } from '@tm/db';
 import { Badge, type Tone } from '@tm/ui';
 import Link from 'next/link';
+import { useState } from 'react';
+import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import { numberColumn, textColumn } from '@/components/list/columns';
 import { LayoutList } from '@/components/list/layout-list';
 import type { ListColumn } from '@/lib/list-table';
@@ -49,10 +51,14 @@ const SCAN_COLUMNS: ListColumn<PatternScanRow>[] = [
 
 /** Scans, newest first (brief §6): what was asked, and how many rules were tried. */
 export function ScanList({ scans }: { scans: PatternScanRow[] }) {
+  const [page, setPage] = useState(1);
   if (scans.length === 0) return <p className="text-sm text-ink-muted">No scans yet.</p>;
   return (
     <LayoutList
       listId="research.pattern-scans"
+      page={page}
+      pageSize={PAGE_SIZE}
+      footer={(total) => <Pager page={page} total={total} noun="scans" onPage={setPage} />}
       label="Pattern scans"
       columns={SCAN_COLUMNS}
       rows={scans}
