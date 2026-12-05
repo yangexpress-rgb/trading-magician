@@ -56,6 +56,9 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   const box = (await bar(page).boundingBox())!;
   expect(844 - (box.y + box.height)).toBeGreaterThanOrEqual(8);
   expect(box.x).toBeGreaterThanOrEqual(12);
+  // 10% narrower than the 390 − 24 px between the side margins, centred (2026-12-05).
+  expect(Math.round(box.width)).toBe(Math.round((390 - 24) * 0.9));
+  expect(Math.round(box.x + box.width / 2)).toBe(195);
 
   // Everything else is under More, a sheet along the bottom.
   await bar(page).getByRole('button', { name: 'More' }).click();

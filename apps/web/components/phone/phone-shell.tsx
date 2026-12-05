@@ -95,12 +95,13 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
     <>
       {/* About 15 pt from the screen's edge (Yong, 2026-12-02), or the distance chosen in the
           phone's Appearance (N547): on an iPhone with a home indicator (a 34 pt inset) the bar
-          dips into that strip, as native floating tab bars do. */}
+          dips into that strip, as native floating tab bars do. The pill is 10% narrower than the
+          space between the 0.75rem side margins, centred (Yong, 2026-12-05). */}
       <nav
         aria-label="Phone"
         data-phone=""
         data-phone-bar=""
-        className="fixed right-[calc(0.75rem+env(safe-area-inset-right))] bottom-[max(var(--tm-bar-bottom,15px),calc(env(safe-area-inset-bottom)-34px+var(--tm-bar-bottom,15px)))] left-[calc(0.75rem+env(safe-area-inset-left))] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
+        className="fixed right-[calc(0.75rem+env(safe-area-inset-right)+(100vw-1.5rem-env(safe-area-inset-left)-env(safe-area-inset-right))*0.05)] bottom-[max(var(--tm-bar-bottom,15px),calc(env(safe-area-inset-bottom)-34px+var(--tm-bar-bottom,15px)))] left-[calc(0.75rem+env(safe-area-inset-left)+(100vw-1.5rem-env(safe-area-inset-left)-env(safe-area-inset-right))*0.05)] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
       >
         <ul className="grid grid-cols-5 gap-1">
           {TABS.map((t) => {
