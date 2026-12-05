@@ -1,6 +1,16 @@
+'use client';
+
 import type { FactorCoverageReport } from '@tm/db';
 import { FACTOR_CATALOGUE_V1, FACTOR_CATEGORY_LABELS, MIN_CROSS_SECTION } from '@tm/domain';
-import { Card, Table, Td, TdNumeric, Th } from '@tm/ui';
+import { Card } from '@tm/ui';
+import { useMemo } from 'react';
+import { dayColumn, numberColumn, textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import type { ListColumn } from '@/lib/list-table';
+
+type Category = FactorCoverageReport['categories'][number];
+type Factor = FactorCoverageReport['factors'][number];
+const SPEC = new Map(FACTOR_CATALOGUE_V1.map((f) => [f.id, f]));
 
 const dash = (v: string | null) => v ?? '—';
 const count = (n: number) => n.toLocaleString('en-US');
@@ -21,7 +31,42 @@ export function CoverageReport({
   /** Set when the report came from the Local Companion (N499): when and by which. */
   made?: { at: Date; by: string } | undefined;
 }) {
-  const spec = new Map(FACTOR_CATALOGUE_V1.map((f) => [f.id, f]));
+  const categoryColumns = useMemo<ListColumn<Category>[]>(
+    () => [
+      textColumn<Category>('category', 'Category', (c) => FACTOR_CATEGORY_LABELS[c.category]),
+      numberColumn<Category>('withData', 'Factors with data', (c) => c.factorsWithData, {
+        cell: (c) => `${c.factorsWithData} of ${c.factors}`,
+      }),
+      dayColumn<Category>('firstAny', 'First day with any value', (c) => c.firstAny),
+      dayColumn<Category>(
+        'firstCross',
+        `First day with ${MIN_CROSS_SECTION}+ values`,
+        (c) => c.firstCross,
+      ),
+    ],
+    [],
+  );
+  const factorColumns = useMemo<ListColumn<Factor>[]>(() => {
+    const modes = (l: Factor) =>
+      (SPEC.get(l.factor)?.modes ?? [])
+        .map((m) => (m === 'cross' ? 'Quintiles' : 'Own history'))
+        .join(', ') || null;
+    return [
+      textColumn<Factor>('factor', 'Factor', (l) => SPEC.get(l.factor)?.label ?? l.factor, {
+        cell: (l) => (
+          <>
+            <span className="font-medium">{SPEC.get(l.factor)?.label ?? l.factor}</span>
+            <span className="block text-xs text-ink-muted">{SPEC.get(l.factor)?.definition}</span>
+          </>
+        ),
+      }),
+      textColumn<Factor>('atoms', 'Atoms', modes),
+      dayColumn<Factor>('firstAny', 'First value', (l) => l.firstAny),
+      dayColumn<Factor>('firstCross', `First ${MIN_CROSS_SECTION}+ day`, (l) => l.firstCross),
+      dayColumn<Factor>('last', 'Last value', (l) => l.last),
+      numberColumn<Factor>('values', 'Values', (l) => l.known, { cell: (l) => count(l.known) }),
+    ];
+  }, []);
   return (
     <div className="space-y-6">
       <Card>
@@ -45,28 +90,13 @@ export function CoverageReport({
                 : ''}
             </p>
           </header>
-          <Table label="Coverage by factor category">
-            <thead>
-              <tr>
-                <Th>Category</Th>
-                <Th>Factors with data</Th>
-                <Th>First day with any value</Th>
-                <Th>First day with {MIN_CROSS_SECTION}+ values</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.categories.map((c) => (
-                <tr key={c.category}>
-                  <Td>{FACTOR_CATEGORY_LABELS[c.category]}</Td>
-                  <TdNumeric>
-                    {c.factorsWithData} of {c.factors}
-                  </TdNumeric>
-                  <Td>{dash(c.firstAny)}</Td>
-                  <Td>{dash(c.firstCross)}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <LayoutList
+            listId="research.coverage-categories"
+            label="Coverage by factor category"
+            columns={categoryColumns}
+            rows={report.categories}
+            rowKey={(c) => c.category}
+          />
         </section>
       </Card>
       <Card>
@@ -74,41 +104,15 @@ export function CoverageReport({
           <h2 id="factor-heading" className="section-title">
             By factor
           </h2>
-          <Table label="Coverage by factor">
-            <thead>
-              <tr>
-                <Th>Factor</Th>
-                <Th>Atoms</Th>
-                <Th>First value</Th>
-                <Th>First {MIN_CROSS_SECTION}+ day</Th>
-                <Th>Last value</Th>
-                <Th>Values</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.factors.map((l) => {
-                const f = spec.get(l.factor);
-                return (
-                  // A study links to its factors' rows here (study records, N568).
-                  <tr key={l.factor} id={`factor-${l.factor}`} className="scroll-mt-20">
-                    <Td>
-                      <span className="font-medium">{f?.label ?? l.factor}</span>
-                      <span className="block text-xs text-ink-muted">{f?.definition}</span>
-                    </Td>
-                    <Td>
-                      {(f?.modes ?? [])
-                        .map((m) => (m === 'cross' ? 'Quintiles' : 'Own history'))
-                        .join(', ')}
-                    </Td>
-                    <Td>{dash(l.firstAny)}</Td>
-                    <Td>{dash(l.firstCross)}</Td>
-                    <Td>{dash(l.last)}</Td>
-                    <TdNumeric>{count(l.known)}</TdNumeric>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
+          <LayoutList
+            listId="research.coverage-factors"
+            label="Coverage by factor"
+            columns={factorColumns}
+            rows={report.factors}
+            rowKey={(l) => l.factor}
+            // A study links to its factors' rows here (study records, N568).
+            rowProps={(l) => ({ id: `factor-${l.factor}`, className: 'scroll-mt-20' })}
+          />
         </section>
       </Card>
     </div>

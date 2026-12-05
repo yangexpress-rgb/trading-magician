@@ -1,6 +1,11 @@
+'use client';
+
 import type { PatternScanRow } from '@tm/db';
-import { Badge, Table, Td, TdNumeric, Th, type Tone } from '@tm/ui';
+import { Badge, type Tone } from '@tm/ui';
 import Link from 'next/link';
+import { numberColumn, textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import type { ListColumn } from '@/lib/list-table';
 
 const STATUS: Record<PatternScanRow['status'], { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'neutral' },
@@ -10,43 +15,49 @@ const STATUS: Record<PatternScanRow['status'], { label: string; tone: Tone }> = 
 };
 
 const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
+const utc = (d: Date | string) => new Date(d).toISOString().slice(0, 16).replace('T', ' ');
+
+/** The scans list's columns, with its own saved layouts (N599). */
+const SCAN_COLUMNS: ListColumn<PatternScanRow>[] = [
+  textColumn<PatternScanRow>('scan', 'Scan', (s) => s.summary, {
+    cell: (s) => (
+      <Link href={`/research/patterns/scans/${s.id}`} className="text-accent hover:underline">
+        {s.summary}
+      </Link>
+    ),
+  }),
+  textColumn<PatternScanRow>('status', 'Status', (s) => STATUS[s.status].label, {
+    cell: (s) => <Badge tone={STATUS[s.status].tone}>{STATUS[s.status].label}</Badge>,
+  }),
+  numberColumn<PatternScanRow>('tested', 'Rules tested', (s) => s.candidatesTested, {
+    cell: (s) => n(s.candidatesTested),
+  }),
+  numberColumn<PatternScanRow>('finalists', 'Finalists', (s) => s.finalists, {
+    cell: (s) => n(s.finalists),
+  }),
+  numberColumn<PatternScanRow>('verified', 'Verified', (s) => s.verified, {
+    cell: (s) => n(s.verified),
+  }),
+  {
+    id: 'queued',
+    label: 'Queued',
+    sortValue: (s) => new Date(s.createdAt).getTime(),
+    filter: { kind: 'date', value: (s) => utc(s.createdAt).slice(0, 10) },
+    cell: (s) => `${utc(s.createdAt)} UTC`,
+  },
+];
 
 /** Scans, newest first (brief §6): what was asked, and how many rules were tried. */
 export function ScanList({ scans }: { scans: PatternScanRow[] }) {
   if (scans.length === 0) return <p className="text-sm text-ink-muted">No scans yet.</p>;
   return (
-    <Table label="Pattern scans">
-      <thead>
-        <tr>
-          <Th>Scan</Th>
-          <Th>Status</Th>
-          <Th numeric>Rules tested</Th>
-          <Th numeric>Finalists</Th>
-          <Th numeric>Verified</Th>
-          <Th>Queued</Th>
-        </tr>
-      </thead>
-      <tbody>
-        {scans.map((s) => (
-          <tr key={s.id}>
-            <Td>
-              <Link
-                href={`/research/patterns/scans/${s.id}`}
-                className="text-accent hover:underline"
-              >
-                {s.summary}
-              </Link>
-            </Td>
-            <Td>
-              <Badge tone={STATUS[s.status].tone}>{STATUS[s.status].label}</Badge>
-            </Td>
-            <TdNumeric>{n(s.candidatesTested)}</TdNumeric>
-            <TdNumeric>{n(s.finalists)}</TdNumeric>
-            <TdNumeric>{n(s.verified)}</TdNumeric>
-            <Td>{s.createdAt.toISOString().slice(0, 16).replace('T', ' ')} UTC</Td>
-          </tr>
-        ))}
-      </tbody>
-    </Table>
+    <LayoutList
+      listId="research.pattern-scans"
+      label="Pattern scans"
+      columns={SCAN_COLUMNS}
+      rows={scans}
+      rowKey={(s) => s.id}
+      timeZone="UTC"
+    />
   );
 }

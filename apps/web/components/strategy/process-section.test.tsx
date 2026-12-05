@@ -12,7 +12,15 @@ import {
 } from '@tm/domain';
 import { writeFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// The lists keep saved layouts (N598); a static render has no server or address.
+vi.mock('@/components/list/layout-actions', () => ({}));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+}));
 import { ProcessSection } from './process-section';
 import { WheelSalesSection } from './wheel-sales-section';
 

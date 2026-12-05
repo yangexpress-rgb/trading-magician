@@ -1,4 +1,4 @@
-import type { WheelRunSales, WheelSaleView } from '@tm/db';
+import type { WheelRunSales } from '@tm/db';
 import type { WheelCampaign } from '@tm/domain';
 import {
   blockName,
@@ -8,11 +8,11 @@ import {
   type DisplayPreferences,
   type StrategyDefinition,
 } from '@tm/domain';
-import { Badge, Card, Table, Td, Th } from '@tm/ui';
+import { Card } from '@tm/ui';
 import { AccountLabel } from '@/components/accounts/account-label';
 import { Signed } from '@/components/signed';
-import { formatMoney, formatSignedMoney } from '@/lib/backtest-text';
-import { CAMPAIGN_END } from '@/lib/cycle-records';
+import { formatSignedMoney } from '@/lib/backtest-text';
+import { CampaignsList, SalesTable, ShareTradesTable } from './wheel-sales-tables';
 import type { ReactNode } from 'react';
 
 export interface WheelSalesRun {
@@ -25,27 +25,6 @@ export interface WheelSalesRun {
   /** A stopped run's start (ISO): shown so its sales read as a past run's (§4.4). */
   stoppedFrom?: string | undefined;
 }
-
-const STATUS: Record<
-  WheelSaleView['status'],
-  { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' | 'danger' }
-> = {
-  open: { label: 'Open', tone: 'info' },
-  expired: { label: 'Expired worthless', tone: 'ok' },
-  assigned: { label: 'Assigned', tone: 'neutral' },
-  called_away: { label: 'Called away', tone: 'neutral' },
-  bought_back: { label: 'Bought back', tone: 'neutral' },
-  // A contract a process bought, sold before expiry (N421).
-  sold: { label: 'Sold early', tone: 'neutral' },
-  superseded: { label: 'Superseded', tone: 'danger' },
-};
-
-const CONFIRMATION: Record<WheelSaleView['confirmation'], string | null> = {
-  none: null,
-  awaiting: "Waiting for the broker's record",
-  confirmed: 'Confirmed by the broker',
-  superseded: "Never in the broker's record: check the account",
-};
 
 /**
  * A Wheel's sales and where its result came from (Wheel brief v0.5, G1, N407,
@@ -206,128 +185,26 @@ function WheelRunCard({
         />
       )}
       {sales.length > 0 && (
-        <Table label={wheel ? 'Wheel sales' : 'Sales'}>
-          <thead>
-            <tr>
-              {campaigns.length > 0 && <Th>Campaign</Th>}
-              <Th>{hasLong ? 'Opened' : 'Sold'}</Th>
-              {showBlock && <Th>Block</Th>}
-              <Th>Contract</Th>
-              <Th numeric>Contracts</Th>
-              <Th numeric>Premium</Th>
-              <Th>What became of it</Th>
-              <Th numeric>Share leg</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {sales.map((s) => (
-              <tr key={s.id}>
-                {campaigns.length > 0 && (
-                  <Td sortValue={rank(campaignOf.get(s.id))} className="whitespace-nowrap">
-                    {campaignLabel(campaignOf.get(s.id))}
-                  </Td>
-                )}
-                <Td sortValue={s.openedAt} className="whitespace-nowrap">
-                  {formatDateTime(s.openedAt, prefs)}
-                </Td>
-                {showBlock && <Td>{blockOf(s.blockId)}</Td>}
-                <Td>
-                  {hasLong && (
-                    <span className="mr-1 text-ink-muted">
-                      {s.side === 'long' ? 'Bought' : 'Sold'}
-                    </span>
-                  )}
-                  {s.words}
-                </Td>
-                <Td numeric>{s.contracts}</Td>
-                <Td numeric sortValue={Number(s.premium)}>
-                  {s.side === 'long' ? money(s.premium) : formatMoney(s.premium)}
-                </Td>
-                <Td>
-                  <Badge tone={STATUS[s.status].tone} icon={false}>
-                    {STATUS[s.status].label}
-                  </Badge>
-                  {s.closedAt && (
-                    <span className="ml-2 text-xs text-ink-muted">
-                      {formatDateTime(s.closedAt, prefs)}
-                    </span>
-                  )}
-                  {s.status === 'bought_back' && (
-                    <span className="ml-2 text-xs text-ink-muted">
-                      for {formatMoney(s.closeCost)}
-                    </span>
-                  )}
-                  {(s.status === 'bought_back' || s.status === 'sold') && (
-                    // §3.2: why, from the order that closed it; older rows didn't keep it.
-                    <p
-                      className="text-xs text-ink-muted"
-                      title={s.closeReason?.detail ?? undefined}
-                    >
-                      {s.closeReason?.label ?? 'Reason not recorded'}
-                    </p>
-                  )}
-                  {s.side === 'long' && s.closeCost !== '0.00' && (
-                    <span className="ml-2 text-xs text-ink-muted">
-                      for {formatMoney(String(-Number(s.closeCost)))}
-                    </span>
-                  )}
-                  {CONFIRMATION[s.confirmation] && (
-                    <p className="text-xs text-ink-muted">{CONFIRMATION[s.confirmation]}</p>
-                  )}
-                </Td>
-                <Td numeric sortValue={s.sharePl ? Number(s.sharePl) : undefined}>
-                  {s.sharePl ? (
-                    <span title={`Shares' average cost ${s.shareBasis}`}>{money(s.sharePl)}</span>
-                  ) : (
-                    <span className="text-ink-muted">—</span>
-                  )}
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
+        <SalesTable
+          sales={sales.map((x) => ({
+            ...x,
+            campaign: campaignOf.has(x.id) ? campaignLabel(campaignOf.get(x.id)) : null,
+            campaignRank: rank(campaignOf.get(x.id)),
+            block: showBlock ? blockOf(x.blockId) : null,
+          }))}
+          wheel={wheel}
+          hasLong={hasLong}
+          showBlock={showBlock}
+          showCampaign={campaigns.length > 0}
+          prefs={prefs}
+        />
       )}
       {assetTrades.length > 0 && (
-        <Table label="Share trades">
-          <thead>
-            <tr>
-              <Th>Filled</Th>
-              {showBlock && <Th>Block</Th>}
-              <Th>Trade</Th>
-              <Th numeric>Shares</Th>
-              <Th numeric>Price</Th>
-              <Th numeric>Fee</Th>
-              <Th numeric>Result</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...assetTrades].reverse().map((t) => (
-              <tr key={t.intentId}>
-                <Td sortValue={t.at} className="whitespace-nowrap">
-                  {formatDateTime(t.at, prefs)}
-                </Td>
-                {showBlock && <Td>{blockOf(t.blockId)}</Td>}
-                <Td>{t.side === 'sell' ? 'Sold shares' : 'Bought shares'}</Td>
-                <Td numeric>{t.shares}</Td>
-                <Td numeric sortValue={Number(t.price)}>
-                  {formatMoney(t.price)}
-                </Td>
-                <Td numeric sortValue={Number(t.fee)}>
-                  {formatMoney(t.fee)}
-                </Td>
-                <Td numeric sortValue={t.pl ? Number(t.pl) : undefined}>
-                  {t.pl ? (
-                    <span title={t.basis ? `Shares' average cost ${t.basis}` : undefined}>
-                      {money(t.pl)}
-                    </span>
-                  ) : (
-                    <span className="text-ink-muted">—</span>
-                  )}
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
+        <ShareTradesTable
+          trades={assetTrades.map((t) => ({ ...t, block: showBlock ? blockOf(t.blockId) : null }))}
+          showBlock={showBlock}
+          prefs={prefs}
+        />
       )}
     </Card>
   );
@@ -351,77 +228,16 @@ function CampaignsTable({
   realised: string;
   prefs: DisplayPreferences;
 }) {
-  const money = (v: string) => <Signed value={v}>{formatSignedMoney(v)}</Signed>;
-  const cost = (v: string) => money(v === '0.00' ? v : `-${v}`);
   return (
     <>
-      <Table label="Campaigns">
-        <thead>
-          <tr>
-            <Th>Campaign</Th>
-            <Th>Started</Th>
-            <Th>Ended</Th>
-            <Th numeric>Sales</Th>
-            <Th numeric>Credits kept</Th>
-            <Th numeric>Buy-backs</Th>
-            <Th numeric>Share leg</Th>
-            {hasLong && <Th numeric>Long legs</Th>}
-            {hasAssets && <Th numeric>Asset trades</Th>}
-            <Th numeric>Total</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {[...campaigns].reverse().map((c) => (
-            <tr key={`${c.unit}-${c.seq}`}>
-              <Td className="whitespace-nowrap">{several ? `Unit ${c.unit} · ${c.seq}` : c.seq}</Td>
-              <Td sortValue={c.openedAt} className="whitespace-nowrap">
-                {formatDateTime(c.openedAt, prefs)}
-              </Td>
-              <Td sortValue={c.closedAt ?? ''}>
-                {c.closedAt ? (
-                  <>
-                    <span className="whitespace-nowrap">{formatDateTime(c.closedAt, prefs)}</span>
-                    {c.endedBy && (
-                      <span className="block text-xs text-ink-muted">
-                        {CAMPAIGN_END[c.endedBy]}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <Badge tone="info" icon={false}>
-                    Running
-                  </Badge>
-                )}
-              </Td>
-              <Td numeric>{c.saleIds.length}</Td>
-              <Td numeric>{money(c.creditsKept)}</Td>
-              <Td numeric>{cost(c.buyBacks)}</Td>
-              <Td numeric>{money(c.shareLeg)}</Td>
-              {hasLong && <Td numeric>{money(c.longLegs)}</Td>}
-              {hasAssets && <Td numeric>{money(c.assetTrades)}</Td>}
-              <Td numeric sortValue={Number(c.total)} className="font-medium">
-                {money(c.total)}
-              </Td>
-            </tr>
-          ))}
-          {rest && (
-            <tr>
-              <Td>Unit not recorded</Td>
-              <Td>—</Td>
-              <Td>—</Td>
-              <Td numeric>{rest.saleIds.length}</Td>
-              <Td numeric>{money(rest.creditsKept)}</Td>
-              <Td numeric>{cost(rest.buyBacks)}</Td>
-              <Td numeric>{money(rest.shareLeg)}</Td>
-              {hasLong && <Td numeric>{money(rest.longLegs)}</Td>}
-              {hasAssets && <Td numeric>{money(rest.assetTrades)}</Td>}
-              <Td numeric className="font-medium">
-                {money(rest.total)}
-              </Td>
-            </tr>
-          )}
-        </tbody>
-      </Table>
+      <CampaignsList
+        campaigns={campaigns}
+        rest={rest}
+        several={several}
+        hasLong={hasLong}
+        hasAssets={hasAssets}
+        prefs={prefs}
+      />
       <p className="text-xs text-ink-muted">
         A campaign runs from a put sale until no shares are held and nothing is open: a call-away,
         an Asset Sell, or a put that expires or is bought back with no shares held. Its total is

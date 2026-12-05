@@ -1,8 +1,11 @@
 'use client';
 
 import { formatDateTime, type DisplayPreferences } from '@tm/domain';
-import { Badge, Button, Table, Td, Th } from '@tm/ui';
-import { useCallback, useEffect, useState } from 'react';
+import { Badge, Button } from '@tm/ui';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import { dayIn, type ListColumn } from '@/lib/list-table';
 import { authClient } from '@/lib/auth-client';
 
 interface SessionRow {
@@ -29,45 +32,57 @@ export function SessionsPanel({
     void load();
   }, [load]);
 
+  // Its own saved layouts (N600).
+  const columns = useMemo<ListColumn<SessionRow>[]>(
+    () => [
+      {
+        id: 'signedIn',
+        label: `Signed in (${prefs.timeZone})`,
+        cellClassName: 'text-content',
+        sortValue: (s) => new Date(s.createdAt).getTime(),
+        filter: { kind: 'date', value: (s) => dayIn(new Date(s.createdAt), prefs.timeZone) },
+        cell: (s) => formatDateTime(s.createdAt, prefs),
+      },
+      textColumn<SessionRow>('device', 'Device', (s) => s.userAgent ?? 'Unknown device', {
+        cellClassName: 'max-w-xs truncate',
+      }),
+      {
+        id: 'action',
+        label: 'Action',
+        header: <span className="sr-only">Action</span>,
+        cellClassName: 'text-right',
+        cell: (s) =>
+          s.id === currentSessionId ? (
+            <Badge tone="info">This device</Badge>
+          ) : (
+            <Button
+              size="sm"
+              onClick={async () => {
+                await authClient.revokeSession({ token: s.token });
+                await load();
+              }}
+            >
+              Sign out
+            </Button>
+          ),
+      },
+    ],
+    [prefs, currentSessionId, load],
+  );
+
   if (!sessions) return <p className="text-sm text-ink-muted">Loading sessions…</p>;
   const others = sessions.filter((s) => s.id !== currentSessionId);
 
   return (
     <div className="space-y-3">
-      <Table label="Active sessions">
-        <thead>
-          <tr>
-            <Th>Signed in ({prefs.timeZone})</Th>
-            <Th>Device</Th>
-            <Th>
-              <span className="sr-only">Action</span>
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
-          {sessions.map((s) => (
-            <tr key={s.id}>
-              <Td className="text-content">{formatDateTime(s.createdAt, prefs)}</Td>
-              <Td className="max-w-xs truncate">{s.userAgent ?? 'Unknown device'}</Td>
-              <Td className="text-right">
-                {s.id === currentSessionId ? (
-                  <Badge tone="info">This device</Badge>
-                ) : (
-                  <Button
-                    size="sm"
-                    onClick={async () => {
-                      await authClient.revokeSession({ token: s.token });
-                      await load();
-                    }}
-                  >
-                    Sign out
-                  </Button>
-                )}
-              </Td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
+      <LayoutList
+        listId="settings.sessions"
+        label="Active sessions"
+        columns={columns}
+        rows={sessions}
+        rowKey={(s) => s.id}
+        timeZone={prefs.timeZone}
+      />
       {others.length > 0 && (
         <Button
           onClick={async () => {
