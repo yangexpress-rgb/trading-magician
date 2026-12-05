@@ -14,8 +14,6 @@ const ZERO = new Decimal(0);
 export const EXPOSURE_WARN_MULTIPLE = new Decimal(2);
 /** O1: above 1× equity the account is on margin (a neutral badge). */
 export const EXPOSURE_MARGIN_MULTIPLE = new Decimal(1);
-/** O3: books above this share of the account's equity raise an alert. */
-export const OVERSUBSCRIBED_RATIO = new Decimal('1.25');
 
 /** One opening order the app has not sent yet (Ready), in the order it will go. */
 export interface QueuedOpening {

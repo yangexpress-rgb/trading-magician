@@ -11,6 +11,7 @@ import {
 } from '@tm/backtest';
 import {
   accountExposureBook,
+  noteStrategyLossStop,
   idempotencyKey,
   insertCycle,
   insertTransition,
@@ -230,6 +231,15 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
   });
   state.day = limits.day;
   state.peakEquity = limits.peakEquity;
+  // N608 (inventory 3.8): the run's own loss stop is logged as an incident.
+  await noteStrategyLossStop(tx, {
+    userId: work.userId,
+    runtimeId: work.id,
+    strategyId: work.strategyId,
+    strategyName: work.strategyName,
+    dailyLossHit: limits.dailyLossHit,
+    drawdownHit: limits.drawdownHit,
+  });
   const cash = new Decimal(work.startingCapital).plus(work.book.cash);
   const holdings = new Map([...work.book.positions].filter(([, q]) => !q.isZero()));
   const price = (id: string) => marks.get(id);
@@ -714,7 +724,12 @@ async function placeLegs(
 /** The account's own exposure limit (ADR 0107), checked on rebalance buys. */
 async function accountExposure(env: OrderEnv) {
   const { work } = env.ctx;
-  if (!work.accountMaxExposure && !work.accountPilot) return undefined;
+  // A Hard error holding entries (N606) refuses rebalance buys; sells still go.
+  const hold = work.entryHold
+    ? { incidentId: work.entryHold.incidentId, reason: work.entryHold.reason }
+    : undefined;
+  if (!work.accountMaxExposure && !work.accountPilot)
+    return hold ? { grossExposure: new Decimal(0), hold } : undefined;
   const book = await accountExposureBook(env.tx, work.accountId);
   let gross = book.pendingEntry;
   for (const [id, p] of book.positions) {
@@ -725,5 +740,6 @@ async function accountExposure(env: OrderEnv) {
     maxExposure: work.accountMaxExposure ?? undefined,
     grossExposure: gross,
     pilot: work.accountPilot ?? undefined,
+    ...(hold ? { hold } : {}),
   };
 }

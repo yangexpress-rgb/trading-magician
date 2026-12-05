@@ -18,7 +18,7 @@ import { useExecutionStatus } from '@/components/phone/use-decisions';
 import { apiClient } from '@/lib/api-client';
 import { formatMoney, formatPct } from '@/lib/backtest-text';
 import { decisions, type Decision } from '@/lib/decisions';
-import { describeHolding, formatPrice, INCIDENT_LABELS } from '@/lib/order-text';
+import { describeHolding, formatPrice, incidentTitle } from '@/lib/order-text';
 import { subscribeLive } from '@/lib/live-events';
 
 /**
@@ -165,7 +165,7 @@ function NeedsDecision({
             )}
             {d.kind === 'incident' && (
               <>
-                <p className="font-semibold">{INCIDENT_LABELS[d.incident.kind]}</p>
+                <p className="font-semibold">{incidentTitle(d.incident)}</p>
                 <p className="text-sm">{d.incident.summary}</p>
                 {d.paused.length > 0 && (
                   <p className="text-sm">

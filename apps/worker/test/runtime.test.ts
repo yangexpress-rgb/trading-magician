@@ -568,6 +568,69 @@ describe("paper runtime: the account's own exposure limit (ADR 0107)", () => {
   });
 });
 
+describe('paper runtime: a Hard error holds new entries, never exits (N606, ADR 0159)', () => {
+  it('makes no new Entry while held, notes it once a day, and still places the Exit', async () => {
+    // Tuesday a week on: a session day no other test trades on.
+    clock = T0 + 7 * 86_400_000;
+    const { runtimeId, strategy } = await startPaper('Held', pairDefinition());
+    const strategyId = strategy.id;
+    await pass();
+    clock += 5_000;
+    await pass();
+    expect((await orders(runtimeId)).map((o) => o.state)).toEqual(['filled', 'filled']);
+
+    // A rule's Hard error opens on the account.
+    const [hold] = await t.owner.db
+      .insert(schema.executionIncidents)
+      .values({
+        userId,
+        kind: 'rule_alert',
+        accountId: account,
+        summary: 'Paper: past the hard-error line.',
+        details: { ruleName: 'Books over the account' },
+        band: 'hard',
+        holdsEntries: true,
+      })
+      .returning();
+
+    try {
+      // The next bar: the Exit goes to the broker as usual.
+      clock += 3_600_000;
+      await pass();
+      const exits = (await orders(runtimeId)).filter((o) => o.phase === 'exit');
+      expect(exits).toHaveLength(2);
+      expect(exits.every((o) => o.state !== 'failed')).toBe(true);
+      clock += 5_000;
+      await pass();
+      expect((await cycles(runtimeId))[0]!.status).toBe('closed');
+
+      // Entry conditions hold again, but no new Entry is decided while held.
+      clock += 3_600_000;
+      await pass();
+      clock += 3_600_000;
+      await pass();
+      expect((await orders(runtimeId)).filter((o) => o.phase === 'entry')).toHaveLength(2);
+      const held = await t.owner.db
+        .select()
+        .from(schema.incidentEvents)
+        .where(eq(schema.incidentEvents.incidentId, hold!.id));
+      expect(held.filter((e) => e.kind === 'entries_held')).toHaveLength(1);
+      expect(held.find((e) => e.kind === 'entries_held')!.note).toContain('Held');
+    } finally {
+      await t.owner.db
+        .update(schema.executionIncidents)
+        .set({ resolvedAt: new Date(), resolvedBy: 'user' })
+        .where(eq(schema.executionIncidents.id, hold!.id));
+      await stopAll();
+      // Keeps the plan's strategy count where the later tests expect it.
+      await t.owner.db
+        .update(schema.strategies)
+        .set({ deletedAt: new Date() })
+        .where(eq(schema.strategies.id, strategyId));
+    }
+  });
+});
+
 describe('live gate: pilot caps on a live-flagged account (ADR 0109, A7)', () => {
   it('refuses an order above the pilot cap with the plain reason, before the broker', async () => {
     clock = T0 + 2 * 86_400_000;

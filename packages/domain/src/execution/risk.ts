@@ -36,6 +36,8 @@ export const RISK_CHECK_CODES = [
   'option_no_pick',
   'option_net_floor',
   'option_sit_out',
+  // Error & notification rules (N606, ADR 0159): a Hard error holds the account's new entries.
+  'account_hold',
 ] as const;
 export type RiskCheckCode = (typeof RISK_CHECK_CODES)[number];
 
@@ -63,6 +65,8 @@ export const CAPACITY_RISK_CODES = [
 export const UNCOUNTED_RISK_CODES = [
   ...CAPACITY_RISK_CODES,
   'no_price',
+  // N606: a hold must never pause a run through the back door.
+  'account_hold',
 ] as const satisfies readonly RiskCheckCode[];
 
 /** N577: how long an order waits in the session for a price before it is refused. */
@@ -100,6 +104,12 @@ export interface RiskCheckInput {
          * order may be worth, and the most the account may hold and have working.
          */
         pilot?: { maxOrder: string; maxExposure: string } | undefined;
+        /**
+         * An open Hard error holding the account's new entries (N606, ADR 0159):
+         * an opening order that adds exposure is refused; one that adds none
+         * (a covered call on shares held) passes.
+         */
+        hold?: { incidentId: string; reason: string } | undefined;
       }
     | undefined;
   /**
@@ -187,6 +197,10 @@ export function checkPreTradeRisk(input: RiskCheckInput): RiskCheckResult {
     // N406) can't take the strategy or account past a limit it is already at.
     // Options orders only: a stock order keeps its old check byte for byte (A1).
     const adds = input.combo === undefined || notional.gt(0);
+    // N606: a Hard error holding entries refuses what adds exposure. The passed
+    // check is recorded too, so the send guard knows this entry was judged.
+    if (input.account?.hold && !check('account_hold', !adds, undefined, input.account.hold.reason))
+      return done();
     if (
       risk.maxStrategyExposure &&
       !check(
@@ -436,6 +450,7 @@ export const RISK_CHECK_TEXT: Record<RiskCheckCode, string> = {
   option_no_pick: 'Options contract pick',
   option_net_floor: 'Options net price',
   option_sit_out: 'Options too wide today',
+  account_hold: 'Entries held',
 };
 
 const DOLLAR_CHECKS: readonly RiskCheckCode[] = [
@@ -462,7 +477,11 @@ export function riskRefusalText(
   const label = code ? (RISK_CHECK_TEXT[code] ?? code) : 'a check failed';
   const failed = result.checks.find((c) => c.code === code && !c.passed);
   // An options refusal carries its whole sentence (ADR 0123).
-  if (code?.startsWith('option_') && failed?.value && failed.limit === undefined)
+  if (
+    (code?.startsWith('option_') || code === 'account_hold') &&
+    failed?.value &&
+    failed.limit === undefined
+  )
     return `${label}: ${failed.value}`;
   if (!code || !failed || failed.limit === undefined || failed.value === undefined) return label;
   const { value, limit } = failed;

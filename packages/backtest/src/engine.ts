@@ -200,6 +200,8 @@ const RISK_MESSAGES: Record<RiskCheckCode, string> = {
   option_no_pick: 'Some options orders were skipped because no contract could be picked',
   option_net_floor: 'Some options sets were skipped because their net was under the floor',
   option_sit_out: 'Some options days were sat out because quotes were too wide',
+  // Live only (N606): rules never run in a back test.
+  account_hold: 'New entries were held by a hard error on the account',
 };
 const HUNDRED = new Decimal(100);
 

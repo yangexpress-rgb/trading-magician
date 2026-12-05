@@ -74,6 +74,7 @@ import {
 import { activeOptionsFeed, addOptionUnderlyings, listOptionUniverse } from './options';
 import { demoDataEnabled } from './demo';
 import { accountHalt, haltText } from './account-risk';
+import { accountEntryHold } from './alert-rules';
 import { liveStartProblem } from './live-gate';
 import { recordAudit } from './audit';
 import { preferredLegAccountId } from './leg-accounts';
@@ -1450,6 +1451,15 @@ async function runAccountFor(
       reason: 'account_halted',
       details: [],
     });
+  }
+  // A Hard error holding entries starts nothing new on the account (N606, ADR 0159).
+  const hold = await accountEntryHold(tx, account.id);
+  if (hold) {
+    throw new StrategyError(
+      'transition_blocked',
+      `${account.nickname} can't start new runs: ${hold.reason} Resolve it once the account is back under its line.`,
+      { reason: 'account_held', details: [] },
+    );
   }
   return { id: account.id, nickname: account.nickname, mode: account.mode };
 }

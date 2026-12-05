@@ -203,6 +203,10 @@ describe('account purge (design v1.1 D1)', () => {
       'strategy_status_change',
       'execution_control',
       'execution_incident',
+      // Rules (N605): thresholds and readings, and the incidents' history (an execution record).
+      'alert_rule',
+      'alert_rule_state',
+      'incident_event',
       'paper_order',
       'paper_position',
       'paper_update',

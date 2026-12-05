@@ -33,7 +33,7 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   process_moved: 'An options process moves a unit to another block, or ends',
   option_sit_outs: 'An options process has sat out 3 or more days as too wide to trade',
   account_alert:
-    'An account is short of buying power for orders not yet sent, the broker refuses an order for it, or strategies’ books pass 125% of the account',
+    'An account is short of buying power for orders not yet sent, the broker refuses an order for it, or a rule such as “Books over the account” raises an alert',
 };
 
 const isLocked = (kind: NotificationKindDto) =>
