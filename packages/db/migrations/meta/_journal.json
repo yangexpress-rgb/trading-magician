@@ -1079,6 +1079,13 @@
       "when": 1796478437174,
       "tag": "0153_options_feed_opra_name",
       "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1796490326542,
+      "tag": "0154_rule_subjects",
+      "breakpoints": true
     }
   ]
 }

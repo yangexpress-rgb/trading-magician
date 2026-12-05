@@ -16,7 +16,7 @@ import Decimal from 'decimal.js';
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { listAccountAdjustments, type AccountAdjustment } from './account-adjustments';
 import { accountHoldings, type AccountHoldings } from './account-holdings';
-import { accountReadings, evaluateAccountRules } from './alert-rules';
+import { accountSubject, evaluateAccountRules } from './alert-rules';
 import { activeHalt, stagedOrders, type StagedOrder } from './account-risk';
 import { listBrokerFees } from './broker-fees';
 import type { Database, Transaction } from './client';
@@ -864,11 +864,9 @@ function openOptionGroups(
 // ---------------------------------------------------------------------------
 
 /**
- * §7.1 and §7.3 on each broker-figures refresh: opens the shortfall and
- * over-subscription incidents while their condition holds, and resolves them
- * when it clears. One open per account and kind, one notification when it
- * opens; over-subscription notifies at most once per account per New York day
- * (O3). A halted account has had its orders canceled, so no shortfall is raised.
+ * On each broker-figures refresh: the account's configured rules are judged
+ * on its readings (shortfall, exposure, books over the account; N605, N613),
+ * and a buying-power refusal stays listed for the day it happened.
  */
 export async function evaluateAccountAlerts(
   tx: Transaction,
@@ -876,43 +874,9 @@ export async function evaluateAccountAlerts(
 ): Promise<AccountMonitorCard | undefined> {
   const card = await accountCard(tx, input.accountId, input.now);
   if (!card) return undefined;
-  const link = `/performance/accounts?account=${card.accountId}#account-${card.accountId}`;
-  const money0 = (v: string) =>
-    `$${new Decimal(v).toDecimalPlaces(0).toNumber().toLocaleString('en-US')}`;
-
-  if (card.coverage.verdict === 'short' && !card.halt) {
-    const names = card.coverage.tail.map((t) => t.label);
-    await openIncident(tx, {
-      userId: input.userId,
-      kind: 'account_shortfall',
-      accountId: card.accountId,
-      summary: `${card.nickname}: orders not yet sent are ${money0(card.coverage.shortBy)} more than the broker's buying power${names.length > 0 ? `; the last to go are ${names.join(', ')}` : ''}. Nothing is held back.`,
-      details: { shortBy: card.coverage.shortBy, tail: names },
-      link,
-    });
-  } else if (card.coverage.verdict !== 'unknown' || card.halt) {
-    await resolveAccountIncidents(
-      tx,
-      input.userId,
-      'account_shortfall',
-      card.accountId,
-      card.halt
-        ? 'The account is halted; its orders were canceled.'
-        : 'Orders not yet sent are covered.',
-    );
-  }
-
-  // Books over the account is a configured rule now (brief v0.2 §6; N605, ADR 0159).
-  await evaluateAccountRules(
-    tx,
-    {
-      userId: input.userId,
-      accountId: card.accountId,
-      nickname: card.nickname,
-      ...accountReadings(card, input.now),
-    },
-    input.now,
-  );
+  // Shortfall (1.2), exposure (1.3) and books over the account (1.1) are
+  // configured rules (brief v0.2 §6, §9; N605, N613).
+  await evaluateAccountRules(tx, accountSubject(card, input.userId, input.now), input.now);
 
   // A buying-power refusal (§7.2) stays listed for the day it happened.
   const [refusal] = await tx
@@ -948,16 +912,7 @@ export async function evaluateAccountRulesNow(
   const now = input.now ?? new Date();
   const card = await accountCard(tx, input.accountId, now);
   if (!card) return;
-  await evaluateAccountRules(
-    tx,
-    {
-      userId: input.userId,
-      accountId: card.accountId,
-      nickname: card.nickname,
-      ...accountReadings(card, now),
-    },
-    now,
-  );
+  await evaluateAccountRules(tx, accountSubject(card, input.userId, now), now);
 }
 
 /**

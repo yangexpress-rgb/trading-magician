@@ -10,6 +10,7 @@ import {
   type LoadedData,
 } from '@tm/backtest';
 import {
+  evaluateRules,
   accountExposureBook,
   noteStrategyLossStop,
   idempotencyKey,
@@ -488,17 +489,28 @@ async function endActive(
   });
   const cycle = { ...newCycleState(undefined), status: 'closed' as const };
   await saveCycle(tx, a.cycleId, cycle, { closedAt: ctx.now });
-  if (outcome === 'stuck') {
-    await notify(tx, {
+  // A stuck rebalance is watched by a configured run rule (inventory 2.7;
+  // N613): a stuck move opens it, a later move that finishes or supersedes closes it.
+  await evaluateRules(
+    tx,
+    {
       userId: ctx.work.userId,
-      kind: 'triggered',
-      title: `${ctx.work.strategyName}: rebalance stuck`,
-      body: `The move to ${stateName(env.def, a.toStateId)} did not finish within ${COMPLETION_DAYS} trading days. Holdings stay as they are until the next switch.`,
+      scope: 'run',
+      subjectId: ctx.work.id,
+      runtimeId: ctx.work.id,
+      accountId: ctx.work.accountId,
+      label: ctx.work.strategyName,
       link: `/orders?strategy=${ctx.work.strategyId}`,
-      resourceType: 'strategy_runtime',
-      resourceId: ctx.work.id,
-      dedupeKey: `machine_stuck:${ctx.work.id}:${a.seq}`,
-    });
+      readings: { rebalance_stuck: outcome === 'stuck' ? '1' : '0' },
+      detail:
+        outcome === 'stuck'
+          ? `The move to ${stateName(env.def, a.toStateId)} did not finish within ${COMPLETION_DAYS} trading days. Holdings stay as they are until the next switch.`
+          : undefined,
+    },
+    'run_machine',
+    ctx.now,
+  );
+  if (outcome === 'stuck') {
     await recordAudit(tx, {
       userId: ctx.work.userId,
       actorType: 'system',

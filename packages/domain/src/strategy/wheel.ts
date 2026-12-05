@@ -366,7 +366,7 @@ export function budgetRetryAt(t: number): number | undefined {
  * seconds either side of one.
  */
 export const STRUCTURAL_READ_GAP_MIN = 25;
-/** N510: a process's structural sit-out days are told to the person once they reach this. */
+/** N510: the default of the rule "Options sat out as too wide to trade" (N613: a configured rule now). */
 export const SIT_OUT_NOTIFY_AT = 3;
 
 // ---------------------------------------------------------------------------

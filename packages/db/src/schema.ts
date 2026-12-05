@@ -2392,6 +2392,11 @@ export const executionIncidents = pgTable(
     band: text('band'),
     /** An open Hard error holding its account's new entries (N606). */
     holdsEntries: boolean('holds_entries').notNull().default(false),
+    /**
+     * A rule incident's subject (N613): the account, run, platform or feed the
+     * rule judged, or the person for a system rule. Null for the built-in kinds.
+     */
+    subjectId: uuid('subject_id'),
     ...timestamps(),
   },
   (t) => [
@@ -2404,6 +2409,7 @@ export const executionIncidents = pgTable(
         sql`coalesce(${t.runtimeId}::text, '')`,
         sql`coalesce(${t.accountId}::text, '')`,
         sql`coalesce(${t.ruleId}::text, '')`,
+        sql`coalesce(${t.subjectId}::text, '')`,
       )
       .where(sql`${t.resolvedAt} is null`),
     index('execution_incident_hold_idx')

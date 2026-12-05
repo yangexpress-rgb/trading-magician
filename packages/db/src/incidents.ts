@@ -82,6 +82,10 @@ export interface OpenIncidentInput {
   title?: string | undefined;
   /** Readings recorded on the "opened" event (N607). */
   readings?: Record<string, unknown> | undefined;
+  /** A rule incident's subject (N613). */
+  subjectId?: string | undefined;
+  /** The notification's kind, in place of the incident kind's (a rule keeps its old notice's kind). */
+  notificationKind?: NotificationKind | undefined;
 }
 
 export type IncidentEventKind =
@@ -174,6 +178,7 @@ export async function openIncident(
       ruleId: input.ruleId ?? null,
       band: input.band ?? null,
       holdsEntries: input.holdsEntries ?? false,
+      subjectId: input.subjectId ?? null,
     })
     .onConflictDoNothing()
     .returning({ id: executionIncidents.id });
@@ -194,6 +199,9 @@ export async function openIncident(
           input.ruleId
             ? eq(executionIncidents.ruleId, input.ruleId)
             : isNull(executionIncidents.ruleId),
+          input.subjectId
+            ? eq(executionIncidents.subjectId, input.subjectId)
+            : isNull(executionIncidents.subjectId),
         ),
       );
     if (!existing) return { incidentId: '', created: false };
@@ -254,7 +262,7 @@ export async function openIncident(
   if (!tell) return { incidentId: row.id, created: true };
   await notify(tx, {
     userId: input.userId,
-    kind: NOTIFICATION_FOR[input.kind],
+    kind: input.notificationKind ?? NOTIFICATION_FOR[input.kind],
     title: input.title ?? INCIDENT_TITLES[input.kind],
     body:
       paused.length > 0

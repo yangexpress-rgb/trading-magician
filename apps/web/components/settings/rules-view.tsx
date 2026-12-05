@@ -8,7 +8,14 @@ import type {
   UpdateAlertRuleRequest,
 } from '@tm/contracts';
 import { ApiError } from '@tm/contracts';
-import { conditionSetText, RULE_OPS, RULE_READING_TEXT, RULE_READINGS } from '@tm/domain';
+import {
+  conditionSetText,
+  readingsLike,
+  RULE_OPS,
+  RULE_READING_TEXT,
+  type ReadingSource,
+  type RuleReading,
+} from '@tm/domain';
 import { Alert, Badge, Button, Card, SelectField, TextField } from '@tm/ui';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -42,6 +49,48 @@ const CONSEQUENCE_TEXT = {
     'A hard error holds new starts and new entries on the account until you resolve it; exits, stops and covered calls keep running.',
   pause_runs: 'A hard error pauses the account’s runs until you resolve it.',
 } as const;
+
+const RUN_CONSEQUENCE_TEXT = {
+  hold_entries:
+    'A hard error holds new starts and new entries on the run’s account until you resolve it; exits, stops and covered calls keep running.',
+  pause_runs: 'A hard error pauses the run until you resolve it.',
+} as const;
+
+const consequenceText = (rule: Pick<AlertRuleDto, 'scope' | 'consequence'>) =>
+  (rule.scope === 'run' ? RUN_CONSEQUENCE_TEXT : CONSEQUENCE_TEXT)[rule.consequence];
+
+const WHEN_TEXT: Record<ReadingSource, string> = {
+  account_figures:
+    'Judged after each broker-figures fetch (every 5 minutes in the session, every 15 outside it), and at once after a run starts or stops, a rule edit or a resolve. Figures older than 10 minutes in the session (30 outside) make a reading unknown, and an unknown reading changes nothing.',
+  account_close: 'Judged at each final close, when the app compares its figures with the broker’s.',
+  connection_health: 'Judged at each health check of a broker platform or data feed you turned on.',
+  storage: 'Judged at each storage check of the worker, every 15 minutes.',
+  run_options: 'Judged on each options decision day of the run.',
+  run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
+};
+
+const UNIT_LABEL = { pct: 'Percent', usd: 'Dollars', days: 'Days', flag: '' } as const;
+const UNIT_SUFFIX = { pct: ' (%)', usd: ' ($)', days: ' (days)', flag: '' } as const;
+
+/** A first condition on a reading, at a sensible starting threshold. */
+function conditionOn(reading: RuleReading): RuleConditionDto {
+  switch (RULE_READING_TEXT[reading].unit) {
+    case 'flag':
+      return { reading, op: 'gte', value: '1' };
+    case 'usd':
+      return { reading, op: 'gt', value: '0' };
+    case 'days':
+      return { reading, op: 'gte', value: '3' };
+    case 'pct':
+      return { reading, op: 'gt', value: '50' };
+  }
+}
+
+/** The readings this rule may use: those from the same source as its own (§5). */
+function familyOf(rule: Pick<AlertRuleDto, 'notify' | 'hard'>): RuleReading[] {
+  const first = (rule.notify ?? rule.hard)?.conditions[0]?.reading ?? 'books_pct';
+  return readingsLike(first);
+}
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -150,11 +199,11 @@ function RuleCard({ rule, onEdit }: { rule: AlertRuleDto; onEdit: () => void }) 
         </Button>
       </div>
       {rule.description && <p>{rule.description}</p>}
-      <p className="text-ink-muted">{SCOPE_TEXT[rule.scope]}</p>
+      <p className="text-ink-muted">{rule.watches}</p>
       <ul className="list-disc space-y-1 pl-5">
         {rule.notifyText && <li>Notify when {rule.notifyText}.</li>}
         {rule.hardText && <li>Hard error when {rule.hardText}.</li>}
-        {rule.hardText && <li>{CONSEQUENCE_TEXT[rule.consequence]}</li>}
+        {rule.hardText && <li>{consequenceText(rule)}</li>}
         <li>
           {rule.autoClose
             ? 'An incident closes on its own once neither line is crossed.'
@@ -184,10 +233,6 @@ interface Draft {
   hard: ConditionSetDto | null;
 }
 
-const blankSet = (): ConditionSetDto => ({
-  conditions: [{ reading: 'invested_pct', op: 'gt', value: '50' }],
-});
-
 function RuleEditor({
   rule,
   readings,
@@ -208,6 +253,8 @@ function RuleEditor({
     notify: rule.notify,
     hard: rule.hard,
   });
+  const family = familyOf(rule);
+  const blankSet = (): ConditionSetDto => ({ conditions: [conditionOn(family[0] ?? 'books_pct')] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -265,41 +312,52 @@ function RuleEditor({
                   label={i === 0 ? 'When' : 'and'}
                   name={`${rule.id}-${band}-reading-${i}`}
                   value={c.reading}
-                  onChange={(e) =>
-                    setCondition(band, i, {
-                      reading: e.target.value as RuleConditionDto['reading'],
-                    })
-                  }
+                  onChange={(e) => {
+                    const reading = e.target.value as RuleReading;
+                    const unit = RULE_READING_TEXT[reading].unit;
+                    setCondition(
+                      band,
+                      i,
+                      unit === RULE_READING_TEXT[c.reading].unit
+                        ? { reading }
+                        : conditionOn(reading),
+                    );
+                  }}
                 >
-                  {RULE_READINGS.map((r) => (
+                  {family.map((r) => (
                     <option key={r} value={r}>
-                      {cap(RULE_READING_TEXT[r].name)} %
+                      {cap(RULE_READING_TEXT[r].name)}
+                      {UNIT_SUFFIX[RULE_READING_TEXT[r].unit]}
                     </option>
                   ))}
                 </SelectField>
-                <SelectField
-                  label="Comparison"
-                  name={`${rule.id}-${band}-op-${i}`}
-                  value={c.op}
-                  onChange={(e) =>
-                    setCondition(band, i, { op: e.target.value as RuleConditionDto['op'] })
-                  }
-                >
-                  {RULE_OPS.map((o) => (
-                    <option key={o} value={o}>
-                      {OP_LABEL[o]}
-                    </option>
-                  ))}
-                </SelectField>
-                <div className="w-28">
-                  <TextField
-                    label="Percent"
-                    name={`${rule.id}-${band}-value-${i}`}
-                    inputMode="decimal"
-                    value={c.value}
-                    onChange={(e) => setCondition(band, i, { value: e.target.value })}
-                  />
-                </div>
+                {RULE_READING_TEXT[c.reading].unit !== 'flag' && (
+                  <SelectField
+                    label="Comparison"
+                    name={`${rule.id}-${band}-op-${i}`}
+                    value={c.op}
+                    onChange={(e) =>
+                      setCondition(band, i, { op: e.target.value as RuleConditionDto['op'] })
+                    }
+                  >
+                    {RULE_OPS.map((o) => (
+                      <option key={o} value={o}>
+                        {OP_LABEL[o]}
+                      </option>
+                    ))}
+                  </SelectField>
+                )}
+                {RULE_READING_TEXT[c.reading].unit !== 'flag' && (
+                  <div className="w-28">
+                    <TextField
+                      label={UNIT_LABEL[RULE_READING_TEXT[c.reading].unit]}
+                      name={`${rule.id}-${band}-value-${i}`}
+                      inputMode="decimal"
+                      value={c.value}
+                      onChange={(e) => setCondition(band, i, { value: e.target.value })}
+                    />
+                  </div>
+                )}
                 {set.conditions.length > 1 && (
                   <Button
                     size="sm"
@@ -323,10 +381,7 @@ function RuleEditor({
                 onClick={() =>
                   setBand(band, {
                     ...set,
-                    conditions: [
-                      ...set.conditions,
-                      { reading: 'books_pct', op: 'gt', value: '100' },
-                    ],
+                    conditions: [...set.conditions, conditionOn(family[0] ?? 'books_pct')],
                   })
                 }
               >
@@ -382,7 +437,7 @@ function RuleEditor({
         On (off stops new evaluations; open incidents stay until resolved)
       </label>
       {bandEditor('notify', 'Notification', 'Notify when')}
-      {bandEditor('hard', 'Hard error', 'Hard error when')}
+      {rule.scope !== 'system' && bandEditor('hard', 'Hard error', 'Hard error when')}
       {draft.hard && (
         <SelectField
           label="On a hard error"
@@ -393,7 +448,9 @@ function RuleEditor({
           }
         >
           <option value="hold_entries">Hold new starts and entries (exits keep running)</option>
-          <option value="pause_runs">Pause the account’s runs</option>
+          <option value="pause_runs">
+            {rule.scope === 'run' ? 'Pause the run' : 'Pause the account’s runs'}
+          </option>
         </SelectField>
       )}
       <label className="flex items-center gap-2">
@@ -407,14 +464,12 @@ function RuleEditor({
       <details className="rounded-md border border-line px-3 py-2">
         <summary className="cursor-pointer">Advanced: where the readings come from</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-ink-muted">
-          {readings.map((r) => (
-            <li key={r.id}>{r.detail}</li>
-          ))}
-          <li>
-            Readings come from the broker figures fetched every 5 minutes in the session and every
-            15 outside it. Figures older than 10 minutes in the session (30 outside) make a reading
-            unknown, and an unknown reading changes nothing.
-          </li>
+          {readings
+            .filter((r) => family.includes(r.id))
+            .map((r) => (
+              <li key={r.id}>{r.detail}</li>
+            ))}
+          <li>{WHEN_TEXT[RULE_READING_TEXT[family[0] ?? 'books_pct'].source]}</li>
           <li>
             Editing a rule changes the next evaluation only; open incidents keep what they say.
           </li>

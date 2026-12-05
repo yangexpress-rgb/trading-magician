@@ -3,11 +3,14 @@ import {
   conditionSetText,
   RULE_READING_TEXT,
   RULE_READINGS,
+  readingsUsed,
+  seedRuleFor,
   type ConditionSet,
+  type ReadingInfo,
 } from '@tm/domain';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { evaluateAccountRulesNow } from './account-monitor';
-import { listRules, type StoredRule } from './alert-rules';
+import { listRules, ruleSource, type StoredRule } from './alert-rules';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
 import { OrderError } from './orders';
@@ -22,12 +25,16 @@ import { alertRules, executionIncidents, tradingAccounts } from './schema';
  * the stored figures (§5).
  */
 
+/** An edit the rule can't take, in words (422). */
+export class RuleEditError extends Error {}
+
 export interface RuleSettingsRow {
   id: string;
   key: string;
   name: string;
   description: string;
   scope: StoredRule['scope'];
+  watches: string;
   enabled: boolean;
   autoClose: boolean;
   consequence: 'hold_entries' | 'pause_runs';
@@ -42,7 +49,7 @@ export interface RuleSettingsRow {
 export interface RuleSettings {
   rules: RuleSettingsRow[];
   builtIns: typeof BUILT_IN_RULES;
-  readings: { id: (typeof RULE_READINGS)[number]; name: string; detail: string }[];
+  readings: ({ id: (typeof RULE_READINGS)[number] } & ReadingInfo)[];
 }
 
 export interface RuleEdit {
@@ -64,6 +71,12 @@ function normalSet(set: ConditionSet | null): ConditionSet | null {
   };
 }
 
+const SCOPE_WORDS: Record<StoredRule['scope'], string> = {
+  account: 'Watches each of your broker accounts.',
+  run: 'Watches each running strategy.',
+  system: 'Watches the whole app.',
+};
+
 export async function ruleSettings(tx: Transaction, userId: string): Promise<RuleSettings> {
   const rules = await listRules(tx, userId);
   const open = await tx
@@ -84,6 +97,7 @@ export async function ruleSettings(tx: Transaction, userId: string): Promise<Rul
       name: r.name,
       description: r.description,
       scope: r.scope,
+      watches: seedRuleFor(r.key)?.watches ?? SCOPE_WORDS[r.scope],
       enabled: r.enabled,
       autoClose: r.definition.autoClose,
       consequence: r.definition.consequence,
@@ -116,6 +130,29 @@ export async function updateRule(
     .where(and(eq(alertRules.id, input.ruleId), eq(alertRules.userId, input.userId)));
   if (!before) throw new OrderError('not_found', 'No such rule');
   const e = input.edit;
+  // A rule reads one source, the one it was seeded on (§5): its readings
+  // arrive together on that source's clock. A system rule notifies only.
+  const source = ruleSource({
+    definition: {
+      notify: before.notifySet as ConditionSet | null,
+      hard: before.hardSet as ConditionSet | null,
+      consequence: 'hold_entries',
+      autoClose: false,
+    },
+  });
+  const used = readingsUsed({
+    notify: e.notify,
+    hard: e.hard,
+    consequence: e.consequence,
+    autoClose: false,
+  });
+  const off = used.filter((r) => RULE_READING_TEXT[r].source !== source);
+  if (off.length > 0)
+    throw new RuleEditError(
+      `${off.map((r) => RULE_READING_TEXT[r].name).join(', ')} can't be read by this rule: its readings come from another check.`,
+    );
+  if (before.scope === 'system' && e.hard)
+    throw new RuleEditError('A system rule can only notify.');
   const after = {
     name: e.name,
     description: e.description,

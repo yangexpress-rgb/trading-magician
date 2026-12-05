@@ -17,7 +17,14 @@ import { createCredential } from '../src/credentials';
 import { registerInstrument } from '../src/instruments';
 import { IntegrationError } from '../src/feeds';
 import { provisionWorkspace } from '../src/provision';
-import { entitlements, instruments, notifications, strategyRuntimes, users } from '../src/schema';
+import {
+  entitlements,
+  executionIncidents,
+  instruments,
+  notifications,
+  strategyRuntimes,
+  users,
+} from '../src/schema';
 import { generateCredentialKeyPair } from '../src/sealed';
 import {
   createStrategy,
@@ -261,10 +268,27 @@ describe('trading platforms', () => {
         error: 'The provider could not be reached',
       });
     });
-    const rows = await as(userA, (tx) =>
-      tx.select().from(notifications).where(eq(notifications.resourceId, platform.id)),
+    // Not responding is the configured rule "Broker platform or data feed not responding" (N613).
+    const [incident] = await as(userA, (tx) =>
+      tx.select().from(executionIncidents).where(eq(executionIncidents.subjectId, platform.id)),
     );
-    expect(rows.map((r) => r.title)).toEqual(['Alpaca flaky is not responding']);
+    expect(incident).toMatchObject({ kind: 'rule_alert', band: 'notification' });
+    expect(incident!.summary).toMatch(/^Alpaca flaky: not responding.*could not be reached/);
+    const rows = await as(userA, (tx) =>
+      tx.select().from(notifications).where(eq(notifications.resourceId, incident!.id)),
+    );
+    expect(rows.map((r) => [r.kind, r.title])).toEqual([
+      ['disconnect', 'Notification: Broker platform or data feed not responding'],
+    ]);
+    // Answering again closes it on its own.
+    await asWorker(userA, async (tx) => {
+      const p = await loadPlatformToCheck(tx, platform.id);
+      await recordPlatformCheck(tx, { userId: userA, platform: p!, now: new Date(), ok: true });
+    });
+    const [after] = await as(userA, (tx) =>
+      tx.select().from(executionIncidents).where(eq(executionIncidents.id, incident!.id)),
+    );
+    expect(after!.resolvedAt).not.toBeNull();
   });
 });
 

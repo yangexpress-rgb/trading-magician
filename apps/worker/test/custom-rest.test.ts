@@ -491,7 +491,7 @@ describe('routing through a custom feed', () => {
     expect(notes.notifications.map((n) => n.title)).toEqual(
       expect.arrayContaining([
         'Prices switched to Alpaca prices',
-        'Custom prices is not responding',
+        'Notification: Broker platform or data feed not responding',
       ]),
     );
     const audit =

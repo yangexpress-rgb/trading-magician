@@ -1,6 +1,11 @@
 import {
-  BOOKS_OVER_ACCOUNT,
   brokerFiguresStaleAfterMs,
+  RULE_READING_TEXT,
+  readingsUsed,
+  SEED_RULES,
+  seedRuleFor,
+  type ReadingSource,
+  type RuleScope,
   conditionSetText,
   hardStillHolds,
   readingsText,
@@ -16,9 +21,10 @@ import {
 import Decimal from 'decimal.js';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { AccountMonitorCard } from './account-monitor';
+import { isPlatformAdmin } from './admin';
 import type { Transaction } from './client';
 import { openIncident, recordIncidentEvent, resolveIncident } from './incidents';
-import { notify } from './notifications';
+import { notify, type NotificationKind } from './notifications';
 import {
   alertRuleStates,
   alertRules,
@@ -40,27 +46,48 @@ export interface StoredRule {
   key: string;
   name: string;
   description: string;
-  scope: 'account' | 'run' | 'system';
+  scope: RuleScope;
   definition: AlertRuleDefinition;
   enabled: boolean;
 }
 
-/** The seed rules, inserted once per person with the default thresholds (§2, §6). */
+/** The source a rule's readings come from; a rule reads one source (§5). */
+export function ruleSource(rule: Pick<StoredRule, 'definition'>): ReadingSource | undefined {
+  const used = readingsUsed(rule.definition);
+  const sources = new Set(used.map((r) => RULE_READING_TEXT[r].source));
+  return sources.size === 1 ? [...sources][0] : undefined;
+}
+
+/**
+ * The seed rules, inserted once per person with the default thresholds (§2,
+ * §6; step 5 adds the group 1 conversions). Only the missing ones are
+ * inserted, so a person's edits stay; system rules go to the platform admin.
+ */
 export async function ensureSeedRules(tx: Transaction, userId: string): Promise<void> {
-  const seed = BOOKS_OVER_ACCOUNT;
+  const have = new Set(
+    (
+      await tx.select({ key: alertRules.key }).from(alertRules).where(eq(alertRules.userId, userId))
+    ).map((r) => r.key),
+  );
+  let missing = SEED_RULES.filter((r) => !have.has(r.key));
+  if (missing.some((r) => r.adminOnly) && !(await isPlatformAdmin(tx)))
+    missing = missing.filter((r) => !r.adminOnly);
+  if (missing.length === 0) return;
   await tx
     .insert(alertRules)
-    .values({
-      userId,
-      key: seed.key,
-      name: seed.name,
-      description: seed.description,
-      scope: seed.scope,
-      notifySet: seed.definition.notify,
-      hardSet: seed.definition.hard,
-      consequence: seed.definition.consequence,
-      autoClose: seed.definition.autoClose,
-    })
+    .values(
+      missing.map((seed) => ({
+        userId,
+        key: seed.key,
+        name: seed.name,
+        description: seed.description,
+        scope: seed.scope,
+        notifySet: seed.definition.notify,
+        hardSet: seed.definition.hard,
+        consequence: seed.definition.consequence,
+        autoClose: seed.definition.autoClose,
+      })),
+    )
     .onConflictDoNothing();
 }
 
@@ -133,6 +160,10 @@ export function accountReadings(
   };
   if (card.exposure.multiple !== null)
     readings.invested_pct = pct(new Decimal(card.exposure.multiple));
+  // A halted account's orders were canceled: nothing is short (1.2).
+  if (card.halt) readings.shortfall_usd = '0.00';
+  else if (card.coverage.verdict !== 'unknown')
+    readings.shortfall_usd = new Decimal(card.coverage.shortBy).toFixed(2);
   return { readings };
 }
 
@@ -190,30 +221,59 @@ async function saveState(
 
 export interface RuleSubject {
   userId: string;
-  accountId: string;
-  nickname: string;
+  scope: RuleScope;
+  /** The account, run, platform or feed judged; the person for a system rule. */
+  subjectId: string;
+  /** Who it is, in words: "Alpaca paper ••••4BD4", a strategy's name. */
+  label: string;
+  /** The account the incident belongs to, and whose entries a hold would hold. */
+  accountId?: string | undefined;
+  runtimeId?: string | undefined;
+  /** Where its notification leads. */
+  link: string;
   readings: RuleReadings;
   unknownWhy?: string | undefined;
+  /** More about what was found, added to an opening summary. */
+  detail?: string | undefined;
+}
+
+/** An account as a rule subject, from its card (§2). */
+export function accountSubject(card: AccountMonitorCard, userId: string, now: Date): RuleSubject {
+  const names = card.coverage.tail.map((t) => t.label);
+  return {
+    userId,
+    scope: 'account',
+    subjectId: card.accountId,
+    label: card.nickname,
+    accountId: card.accountId,
+    link: accountLink(card.accountId),
+    detail:
+      card.coverage.verdict === 'short' && names.length > 0
+        ? `The last orders to go are ${names.join(', ')}.`
+        : undefined,
+    ...accountReadings(card, now),
+  };
 }
 
 function summaryFor(
   rule: StoredRule,
-  subject: Pick<RuleSubject, 'nickname'>,
+  subject: Pick<RuleSubject, 'label' | 'detail'>,
   band: IncidentBand,
   readings: RuleReadings,
 ): string {
   const now = readingsText(rule.definition, readings);
+  const more = subject.detail ? ` ${subject.detail}` : '';
   if (band === 'notification') {
-    return `${subject.nickname}: ${now}, past the notification line (${conditionSetText(rule.definition.notify)}). Nothing is held.`;
+    return `${subject.label}: ${now}, past the notification line (${conditionSetText(rule.definition.notify)}).${more} Nothing is held.`;
   }
   const held =
     rule.definition.consequence === 'hold_entries'
       ? 'New starts and new entries on this account are held until a person resolves it; exits, stops and covered calls keep running.'
       : 'Its runs are paused until a person resolves it.';
-  return `${subject.nickname}: ${now}, past the hard-error line (${conditionSetText(rule.definition.hard)}). ${held}`;
+  return `${subject.label}: ${now}, past the hard-error line (${conditionSetText(rule.definition.hard)}).${more} ${held}`;
 }
 
-const accountLink = (accountId: string) =>
+export const accountLink = (accountId: string) =>
   `/performance/accounts?account=${accountId}#account-${accountId}`;
 
 async function runningRunsOn(tx: Transaction, accountId: string): Promise<string[]> {
@@ -224,18 +284,36 @@ async function runningRunsOn(tx: Transaction, accountId: string): Promise<string
   return rows.map((r) => r.id);
 }
 
-/** Evaluates every enabled account rule for one account (§5). */
+/** Evaluates every enabled account rule on the broker figures for one account (§5). */
 export async function evaluateAccountRules(
   tx: Transaction,
   subject: RuleSubject,
   now: Date,
 ): Promise<{ ruleId: string; band: RuleBand | 'skipped' }[]> {
+  return evaluateRules(tx, subject, 'account_figures', now);
+}
+
+/**
+ * Evaluates the person's enabled rules of the subject's scope that read this
+ * source (§5): each source reports on its own clock, so a rule is judged when
+ * the source of its readings reports.
+ */
+export async function evaluateRules(
+  tx: Transaction,
+  subject: RuleSubject,
+  source: ReadingSource,
+  now: Date,
+): Promise<{ ruleId: string; band: RuleBand | 'skipped' }[]> {
   const out: { ruleId: string; band: RuleBand | 'skipped' }[] = [];
-  for (const rule of await listRules(tx, subject.userId, 'account')) {
-    if (!rule.enabled) continue;
+  for (const rule of await listRules(tx, subject.userId, subject.scope)) {
+    if (!rule.enabled || ruleSource(rule) !== source) continue;
     out.push({ ruleId: rule.id, band: await evaluateRule(tx, rule, subject, now) });
   }
   return out;
+}
+
+function notificationKindOf(rule: StoredRule): NotificationKind {
+  return (seedRuleFor(rule.key)?.notificationKind ?? 'account_alert') as NotificationKind;
 }
 
 async function evaluateRule(
@@ -244,8 +322,8 @@ async function evaluateRule(
   subject: RuleSubject,
   now: Date,
 ): Promise<RuleBand | 'skipped'> {
-  const key = { ruleId: rule.id, subjectId: subject.accountId, userId: subject.userId };
-  const stored = await loadState(tx, rule.id, subject.accountId);
+  const key = { ruleId: rule.id, subjectId: subject.subjectId, userId: subject.userId };
+  const stored = await loadState(tx, rule.id, subject.subjectId);
   // An incident closed by hand elsewhere (or by the upgrade) is no longer open.
   if (stored.state.open && !(await isOpen(tx, stored.state.open.incidentId)))
     stored.state.open = undefined;
@@ -262,6 +340,12 @@ async function evaluateRule(
   const readings = subject.readings;
   const holds = rule.definition.consequence === 'hold_entries';
   const details = { ruleName: rule.name, ruleKey: rule.key, readings };
+  const pauseFor = async () =>
+    subject.runtimeId
+      ? [subject.runtimeId]
+      : subject.accountId
+        ? await runningRunsOn(tx, subject.accountId)
+        : [];
   switch (action.kind) {
     case 'open': {
       const summary = summaryFor(rule, subject, action.band, readings);
@@ -269,16 +353,18 @@ async function evaluateRule(
         userId: subject.userId,
         kind: 'rule_alert',
         accountId: subject.accountId,
+        runtimeId: subject.runtimeId,
+        subjectId: subject.subjectId,
         ruleId: rule.id,
         band: action.band,
-        holdsEntries: action.band === 'hard' && holds,
+        holdsEntries: action.band === 'hard' && holds && Boolean(subject.accountId),
         summary,
         details,
         readings,
         title: `${action.band === 'hard' ? 'Hard error' : 'Notification'}: ${rule.name}`,
-        link: accountLink(subject.accountId),
-        pause:
-          action.band === 'hard' && !holds ? await runningRunsOn(tx, subject.accountId) : undefined,
+        link: subject.link,
+        notificationKind: notificationKindOf(rule),
+        pause: action.band === 'hard' && !holds ? await pauseFor() : undefined,
       });
       if (incidentId) {
         state.open = { incidentId, band: action.band };
@@ -295,7 +381,7 @@ async function evaluateRule(
           resolvedBy: null,
           resolution: null,
           band: 'hard',
-          holdsEntries: holds,
+          holdsEntries: holds && Boolean(subject.accountId),
           summary,
           details,
           updatedAt: now,
@@ -320,7 +406,13 @@ async function evaluateRule(
       const summary = summaryFor(rule, subject, 'hard', readings);
       await tx
         .update(executionIncidents)
-        .set({ band: 'hard', holdsEntries: holds, summary, details, updatedAt: now })
+        .set({
+          band: 'hard',
+          holdsEntries: holds && Boolean(subject.accountId),
+          summary,
+          details,
+          updatedAt: now,
+        })
         .where(eq(executionIncidents.id, action.incidentId));
       await recordIncidentEvent(tx, {
         userId: subject.userId,
@@ -373,10 +465,10 @@ async function tellEscalation(
 ) {
   await notify(tx, {
     userId: subject.userId,
-    kind: 'account_alert',
+    kind: notificationKindOf(rule),
     title: `Hard error: ${rule.name}`,
     body: summary,
-    link: accountLink(subject.accountId),
+    link: subject.link,
     resourceType: 'execution_incident',
     resourceId: incidentId,
     dedupeKey: `incident_hard:${incidentId}:${new Date().toISOString()}`,
@@ -401,7 +493,7 @@ export async function resolveRuleIncident(
   tx: Transaction,
   input: {
     userId: string;
-    incident: { id: string; ruleId: string; band: IncidentBand; accountId: string };
+    incident: { id: string; ruleId: string; band: IncidentBand; subjectId: string };
     note?: string | undefined;
     /** The account's readings now, from its card. */
     current: { readings: RuleReadings; unknownWhy?: string | undefined };
@@ -409,7 +501,7 @@ export async function resolveRuleIncident(
   },
 ): Promise<RuleResolveOutcome> {
   const rule = await getRule(tx, input.incident.ruleId);
-  const subjectId = input.incident.accountId;
+  const subjectId = input.incident.subjectId;
   const stored = rule ? await loadState(tx, rule.id, subjectId) : undefined;
   if (rule && input.incident.band === 'hard') {
     const readings = input.current.unknownWhy ? (stored?.readings ?? {}) : input.current.readings;
