@@ -169,7 +169,13 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
     name: /^S\d{5,}-[A-Z]{2} Paper buyer, just started$/,
   });
   await expect(card).toBeVisible();
-  const name = card.getByRole('link', { name: /^S\d{5,}-[A-Z]{2} Paper buyer$/ });
+  // Its number opens the strategy's execution page, its name Strategy Lab (N615).
+  const name = card.getByRole('link', { name: /^S\d{5,}-[A-Z]{2}$/ });
+  await expect(name).toHaveAttribute('href', `/execution/strategy/${buyer.id}`);
+  await expect(card.getByRole('link', { name: 'Paper buyer', exact: true })).toHaveAttribute(
+    'href',
+    `/strategy-lab/${buyer.id}`,
+  );
   const running = card.getByText('Running', { exact: true });
   const [nameBox, badgeBox] = [await name.boundingBox(), await running.boundingBox()];
   expect(badgeBox!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height - 1);
