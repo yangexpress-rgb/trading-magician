@@ -215,7 +215,7 @@ describe('price charts', () => {
     const c = await chart(userA, real, '1m');
     expect(c).toMatchObject({ status: 'ready', source: 'Alpaca prices' });
     expect(c.bars!.length).toBeGreaterThan(10);
-    expect(c.warnings.join(' ')).toMatch(/IEX/);
+    expect(c.warnings.join(' ')).not.toMatch(/IEX/); // SIP feed (N609)
     const day = await chart(userA, real, '1d', '5m');
     expect(day).toMatchObject({ status: 'ready', source: 'Alpaca prices' });
     expect(day.bars).toHaveLength(18);
