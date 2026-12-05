@@ -137,7 +137,7 @@ export function DataTable<R>({
 
   const shown = shownColumns(columns, layout);
   /** A width set by dragging or a layout: the column is exactly that wide. */
-  const widthOf = (c: ListColumn<R>) => ownWidths[c.id] ?? layout?.widths[c.id];
+  const widthOf = (c: ListColumn<R>) => (layout ? layout.widths[c.id] : ownWidths[c.id]);
   /** The box a cell's content sits in: a set width, else the shipped width as a limit. */
   const boxOf = (c: ListColumn<R>) => {
     const w = widthOf(c);
@@ -154,7 +154,8 @@ export function DataTable<R>({
 
   const setWidth = (id: string, w: number) => {
     const width = clampWidth(w);
-    setOwnWidths((all) => ({ ...all, [id]: width }));
+    // With a layout the width lives there (N590); otherwise for this visit.
+    if (!layout) setOwnWidths((all) => ({ ...all, [id]: width }));
     onWidth?.(id, width);
   };
 
@@ -200,73 +201,81 @@ export function DataTable<R>({
           )}
         </div>
       )}
-      {/* Focusable so keyboard users can scroll a table wider than the screen; `relative`
+      {shown.length === 0 ? (
+        <p className="rounded-lg border border-line bg-surface px-3 py-4 text-sm text-ink-muted">
+          No column is shown. Tick at least one under Layout.
+        </p>
+      ) : (
+        <>
+          {/* Focusable so keyboard users can scroll a table wider than the screen; `relative`
           keeps absolutely placed header bits inside the box (N567). */}
-      <div
-        tabIndex={0}
-        role="group"
-        aria-label={label}
-        className="relative overflow-x-auto rounded-lg border border-line bg-surface"
-      >
-        <table ref={tableRef} aria-label={label} className="w-full border-collapse text-sm">
-          <thead>
-            <tr>
-              {shown.map((c) => (
-                <HeaderCell
-                  key={c.id}
-                  column={c}
-                  width={widthOf(c)}
-                  box={fixedBox(widthOf(c))}
-                  sort={sort}
-                  filtered={isFilterSet(filters[c.id])}
-                  tools={columnTools}
-                  onSort={(next) => setSort(next)}
-                  onOpenFilter={() => setOpenFilter(c.id)}
-                  onWidth={(w) => setWidth(c.id, w)}
-                  tableRef={tableRef}
-                />
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.map((r) => (
-              <tr key={rowKey(r)}>
-                {shown.map((c) => {
-                  const box = boxOf(c);
-                  return (
-                    <td
+          <div
+            tabIndex={0}
+            role="group"
+            aria-label={label}
+            className="relative overflow-x-auto rounded-lg border border-line bg-surface"
+          >
+            <table ref={tableRef} aria-label={label} className="w-full border-collapse text-sm">
+              <thead>
+                <tr>
+                  {shown.map((c) => (
+                    <HeaderCell
                       key={c.id}
-                      data-col={c.id}
-                      data-label={phoneStack ? c.label : undefined}
-                      className={cx(
-                        'border-b border-line px-3 py-2 align-middle text-content',
-                        // A number never wraps, so a sign stays with its figure (N286).
-                        c.numeric && 'text-right whitespace-nowrap',
-                        c.cellClassName,
-                      )}
-                    >
-                      {box === null ? (
-                        c.cell(r)
-                      ) : (
-                        <div data-fit style={box} className="truncate">
-                          {c.cell(r)}
-                        </div>
-                      )}
+                      column={c}
+                      width={widthOf(c)}
+                      box={fixedBox(widthOf(c))}
+                      sort={sort}
+                      filtered={isFilterSet(filters[c.id])}
+                      tools={columnTools}
+                      onSort={(next) => setSort(next)}
+                      onOpenFilter={() => setOpenFilter(c.id)}
+                      onWidth={(w) => setWidth(c.id, w)}
+                      tableRef={tableRef}
+                    />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {pageRows.map((r) => (
+                  <tr key={rowKey(r)}>
+                    {shown.map((c) => {
+                      const box = boxOf(c);
+                      return (
+                        <td
+                          key={c.id}
+                          data-col={c.id}
+                          data-label={phoneStack ? c.label : undefined}
+                          className={cx(
+                            'border-b border-line px-3 py-2 align-middle text-content',
+                            // A number never wraps, so a sign stays with its figure (N286).
+                            c.numeric && 'text-right whitespace-nowrap',
+                            c.cellClassName,
+                          )}
+                        >
+                          {box === null ? (
+                            c.cell(r)
+                          ) : (
+                            <div data-fit style={box} className="truncate">
+                              {c.cell(r)}
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+                {pageRows.length === 0 && (
+                  <tr>
+                    <td colSpan={shown.length} className="px-3 py-4 text-sm text-ink-muted">
+                      No row matches these column filters.
                     </td>
-                  );
-                })}
-              </tr>
-            ))}
-            {pageRows.length === 0 && (
-              <tr>
-                <td colSpan={shown.length} className="px-3 py-4 text-sm text-ink-muted">
-                  No row matches these column filters.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
       {footer?.(total)}
       {open && open.filter && (
         <ColumnFilterPanel

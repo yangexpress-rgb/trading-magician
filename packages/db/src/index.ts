@@ -138,6 +138,7 @@ export * from './companion-push';
 export * from './companion-fetch';
 export * from './screen-snapshots';
 export * from './ai-assistant';
+export * from './list-layouts';
 export * from './watch-list';
 export * from './live-gate';
 export * from './options-trading';
