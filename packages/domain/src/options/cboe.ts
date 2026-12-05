@@ -45,12 +45,12 @@ export const CBOE_OPTIONS_DISPLAY_TERMS: IndexDataTerms = {
 export const ALPACA_OPTIONS_DISPLAY_TERMS: IndexDataTerms = {
   owner: 'Alpaca',
   attribution:
-    "Options data: Alpaca's indicative feed (derived from OPRA, modified, delayed); Cboe until 2026-11-19; signals computed by the app",
+    "Options data: OPRA via Alpaca (real time, from 2026-12-05; Alpaca's indicative feed before, Cboe until 2026-11-19); signals computed by the app",
   reviewed: false,
   note:
-    "Alpaca's indicative options feed is free on the Basic plan. Its quotes are derived from OPRA " +
-    'and modified, so IVs solved from them can differ from OPRA-based values. OPRA quotes need ' +
-    'the Algo Trader Plus plan. The Option chain tool shows its bid and ask (ADR 0155): allowed on ' +
+    "The app's Alpaca key is on the Algo Trader Plus plan since 2026-12-05 (N609), so chains are " +
+    "OPRA quotes; before, Alpaca's free indicative feed (derived from OPRA and modified). " +
+    'The Option chain tool shows its bid and ask (ADR 0155): allowed on ' +
     'staging and for personal use; a blocking launch check requires its display terms read before ' +
     'any member-facing display.',
 };

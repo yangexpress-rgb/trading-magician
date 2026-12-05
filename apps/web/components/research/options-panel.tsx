@@ -4,6 +4,7 @@ import { type InstrumentOptionDto, type OptionHistoryDto } from '@tm/contracts';
 import {
   ALPACA_OPTIONS_DISPLAY_TERMS,
   expectedMoveCone,
+  chainQuotesText,
   pricedAtText,
   type ConePoint,
   type LiveChainView,
@@ -107,7 +108,7 @@ export function OptionsPanel({
             by turning on the options feed.
           </p>
           <p className="mt-1 text-ink-muted">
-            Alpaca indicative options (daily) is free and needs no key:{' '}
+            Alpaca OPRA options (daily) is free and needs no key:{' '}
             <Link href="/settings/data-feeds" className="underline">
               add it under Settings › Data feeds
             </Link>
@@ -128,7 +129,7 @@ export function OptionsPanel({
             <footer className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <Badge>{`Options from ${optionsFeed}`}</Badge>
               <span>
-                Chain at {formatChainTime(view.chainTime)} (about 15 minutes delayed), priced at{' '}
+                Chain at {formatChainTime(view.chainTime)} ({chainQuotesText(view.feed)}), priced at{' '}
                 {pricedAtText(view)}. IV, delta and gamma are the app’s own (Black–Scholes–Merton,
                 risk-free {formatPct(view.riskFreeRate, 2)}, dividend yield{' '}
                 {formatPct(view.dividendYield, 2)}).

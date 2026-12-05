@@ -6,6 +6,7 @@ import { Button, cx, SelectField, TextField } from '@tm/ui';
 import { useEffect, useState } from 'react';
 import { accountButtonText, buttonAccounts } from '@/components/accounts/account-label';
 import { ChoicePill } from '@/components/filters/filter-bar';
+import { ToolbarSlot } from '@/components/list/toolbar-slot';
 import { Segmented } from '@/components/segmented';
 import {
   DATE_PRESETS,
@@ -433,6 +434,10 @@ export function ExecutionFilterBar({
               onCommit={(to) => onChange({ filters: { to } })}
             />
           </>
+        )}
+        {/* The list's Layout controls (N602); in the phone sheet they stay by the list. */}
+        {!inSheet && (
+          <ToolbarSlot className="ml-auto flex flex-wrap items-center gap-2 text-sm text-ink-muted" />
         )}
       </div>
 

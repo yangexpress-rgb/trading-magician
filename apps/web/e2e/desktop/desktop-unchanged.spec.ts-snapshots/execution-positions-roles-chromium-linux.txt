@@ -59,10 +59,10 @@
       - button
     - text
     - combobox:
-  - region:
-    - heading [level=2]
     - button
     - combobox:
+  - region:
+    - heading [level=2]
     - group:
       - table:
         - rowgroup:

@@ -7,6 +7,8 @@ import {
   chainSideFigures,
   chainStrikeWindow,
   expiryLabel,
+  chainBidAskText,
+  chainQuotesText,
   pricedAtText,
   type ChainSideChoice,
   type ChainSideFigures,
@@ -204,8 +206,8 @@ export function OptionChainTool({
         </p>
       ) : optionsFeed === null ? (
         <p className="text-sm">
-          Turn on the options feed to see option chains: Alpaca indicative options (daily) is free
-          and needs no key,{' '}
+          Turn on the options feed to see option chains: Alpaca OPRA options (daily) is free and
+          needs no key,{' '}
           <Link href="/settings/data-feeds" className="underline">
             add it under Settings › Data feeds
           </Link>
@@ -221,7 +223,7 @@ export function OptionChainTool({
             <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <Badge>{`Options from ${optionsFeed}`}</Badge>
               <span>
-                Chain at {formatChainTime(view.chainTime)} (about 15 minutes delayed), priced at{' '}
+                Chain at {formatChainTime(view.chainTime)} ({chainQuotesText(view.feed)}), priced at{' '}
                 {pricedAtText(view)}.
               </span>
             </p>
@@ -240,13 +242,12 @@ export function OptionChainTool({
               <ChainTable view={view} expiry={chosen} window={window} side={side} />
               <footer className="flex flex-col gap-1 text-xs text-ink-muted">
                 <p>
-                  Bid × Ask are the feed’s delayed quotes, never OPRA. Theo price is the app’s own
-                  Black–Scholes–Merton price at its computed IV (risk-free{' '}
-                  {(view.riskFreeRate * 100).toFixed(2)}%, dividend yield{' '}
-                  {(view.dividendYield * 100).toFixed(2)}%); on the out-of-the-money side it equals
-                  the quote’s mid by construction, because the IV was solved from that mid.
-                  Breakeven is strike + theo for calls and strike − theo for puts. Distance is how
-                  far the strike is from the priced-at price.
+                  {chainBidAskText(view.feed)} Theo price is the app’s own Black–Scholes–Merton
+                  price at its computed IV (risk-free {(view.riskFreeRate * 100).toFixed(2)}%,
+                  dividend yield {(view.dividendYield * 100).toFixed(2)}%); on the out-of-the-money
+                  side it equals the quote’s mid by construction, because the IV was solved from
+                  that mid. Breakeven is strike + theo for calls and strike − theo for puts.
+                  Distance is how far the strike is from the priced-at price.
                 </p>
                 <p>
                   A dash means no usable quote (no bid, or a spread wider than 40% of the mid) for

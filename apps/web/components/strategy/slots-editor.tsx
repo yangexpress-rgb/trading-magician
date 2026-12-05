@@ -895,7 +895,7 @@ export function ExitRulesEditor({
                     Set once, at entry: the options expected move recorded for the first Entry
                     leg&rsquo;s stock on the entry day. It exits at the next bar after a {closes}{' '}
                     close more than that many expected moves from the entry price. Needs the Alpaca
-                    indicative options feed and a recorded stock or ETF.
+                    options feed and a recorded stock or ETF.
                   </p>
                 </div>
               ) : (
