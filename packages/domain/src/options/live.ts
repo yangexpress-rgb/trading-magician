@@ -31,6 +31,22 @@ export const CONE_MAX_DAYS = 60;
 export type LiveChainPriceFeed = 'sip' | 'delayed_sip' | 'iex';
 
 /**
+ * How current the chain's quotes are, in words (N609): OPRA quotes are real
+ * time as of the chain time; the indicative and CBOE feeds were about 15
+ * minutes delayed.
+ */
+export function chainQuotesText(feed: LiveChainView['feed']): string {
+  return feed === 'opra' ? 'real-time OPRA quotes' : 'about 15 minutes delayed';
+}
+
+/** What the chain's Bid × Ask are, in words (N609). */
+export function chainBidAskText(feed: LiveChainView['feed']): string {
+  return feed === 'opra'
+    ? 'Bid × Ask are the OPRA quotes as of the chain time.'
+    : 'Bid × Ask are the feed’s delayed quotes, never OPRA.';
+}
+
+/**
  * What the chain was priced at, in words (N564): "$672.16 (delayed consolidated
  * trade, 3:42 pm ET)", "$672.16 (consolidated trade, 3:42 pm ET)", "$672.16 (IEX trade, 3:42 pm ET)" or "$672.16 (last close)",
  * with the time written as the chain time is.
@@ -122,7 +138,7 @@ export interface LiveChainView {
   /** Contracts in the file, and how many were left out as malformed. */
   contracts: number;
   skipped: number;
-  /** Which feed the chain came from (ADR 0134): never `opra` for Alpaca's indicative quotes. */
+  /** Which feed the chain came from (ADR 0134): `opra` on Alpaca Plus (N609); earlier `alpaca_indicative`. */
   feed: 'cboe' | 'opra' | 'alpaca_indicative';
 }
 

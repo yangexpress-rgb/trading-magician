@@ -131,8 +131,8 @@ export interface AlpacaCheckResult {
 
 /**
  * A light check of a key for market data: the paper account answers and is
- * active, and the data API accepts the key. IEX data is included with every
- * Alpaca account, so a working key is entitled to it.
+ * active, and the data API accepts the key. (A free-plan key passes this but
+ * is refused recent SIP data, the app's feed since N609.)
  */
 export async function checkAlpacaData(client: AlpacaClient): Promise<AlpacaCheckResult> {
   try {
