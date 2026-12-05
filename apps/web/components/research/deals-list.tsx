@@ -5,6 +5,7 @@ import { Alert, Badge, Card } from '@tm/ui';
 import { useEffect, useState } from 'react';
 import { dayColumn, numberColumn, textColumn } from '@/components/list/columns';
 import { LayoutList } from '@/components/list/layout-list';
+import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import type { ListColumn } from '@/lib/list-table';
 import { apiClient } from '@/lib/api-client';
 
@@ -93,6 +94,7 @@ const DEAL_COLUMNS: ListColumn<Deal>[] = [
  */
 export function DealsList() {
   const [all, setAll] = useState(false);
+  const [page, setPage] = useState(1);
   const [data, setData] = useState<DealListDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -136,6 +138,9 @@ export function DealsList() {
           <div className="overflow-x-auto">
             <LayoutList
               listId="research.deals"
+              page={page}
+              pageSize={PAGE_SIZE}
+              footer={(total) => <Pager page={page} total={total} noun="deals" onPage={setPage} />}
               label="Deals"
               columns={DEAL_COLUMNS}
               rows={data.deals}

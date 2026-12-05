@@ -30,7 +30,7 @@ export default async function PatternsPage() {
     researchFor(tenant)((tx) =>
       Promise.all([
         patternsCoverage(tx, serverEnv().RESEARCH_MODE),
-        listPatternScans(tx),
+        listPatternScans(tx, 500),
         listStudies(tx),
       ]),
     ),
