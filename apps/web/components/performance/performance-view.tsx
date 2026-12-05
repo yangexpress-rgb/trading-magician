@@ -690,7 +690,7 @@ export function PerformanceView({
               ) : (
                 // On the column table with its own layouts (N596); filters under `ps.`.
                 <LayoutList
-                  listId="performance.byStrategy"
+                  listId="performance.by-strategy"
                   label="Contribution by strategy"
                   columns={STRATEGY_CONTRIBUTION_COLUMNS}
                   rows={summary.byStrategy}
@@ -730,7 +730,7 @@ export function PerformanceView({
                 <p className="text-sm text-ink-muted">No asset results in this view.</p>
               ) : (
                 <LayoutList
-                  listId="performance.byAsset"
+                  listId="performance.by-asset"
                   label="Contribution by asset"
                   columns={ASSET_CONTRIBUTION_COLUMNS}
                   rows={summary.byAsset}
