@@ -1,8 +1,9 @@
-import { checkPreTradeRisk, createDefinition, newCycleState } from '@tm/domain';
+import { checkPreTradeRisk, createDefinition, newCycleState, RULE_READINGS } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { evaluateAccountAlerts, evaluateAccountRulesNow } from '../src/account-monitor';
+import { evaluateRules } from '../src/alert-rules';
 import { accountEntryHold, entryHoldRefusal, HELD_AT_SEND, listRules } from '../src/alert-rules';
 import type { Transaction } from '../src/client';
 import { incidentLogDetail, listIncidentLog } from '../src/incident-log';
@@ -11,7 +12,7 @@ import { recordBrokerFigures } from '../src/live-gate';
 import { idempotencyKey, markOrderFailed, recordOrderIntent } from '../src/orders';
 import { provisionWorkspace } from '../src/provision';
 import { recentOrderStates } from '../src/runtime';
-import { ruleSettings, updateRule, type RuleEdit } from '../src/rule-settings';
+import { RuleEditError, ruleSettings, updateRule, type RuleEdit } from '../src/rule-settings';
 import {
   alertRuleStates,
   auditEvents,
@@ -19,6 +20,7 @@ import {
   executionIncidents,
   incidentEvents,
   instruments,
+  notifications,
   strategyCycles,
   strategyRuntimes,
   tradingAccounts,
@@ -223,8 +225,18 @@ afterAll(async () => {
 describe('the seed rule (check 1)', () => {
   it('exists once per person with exactly the §6 thresholds', async () => {
     const rules = await as((tx) => listRules(tx, userId));
-    expect(rules).toHaveLength(1);
-    expect(rules[0]).toMatchObject({
+    // The seed rule and, since step 5, the group 1 conversions; the system rule is the admin's only.
+    expect(rules.map((r) => r.key).sort()).toEqual([
+      'books_over_account',
+      'connection_down',
+      'drift_at_close',
+      'exposure_over_2x',
+      'options_sit_out_iv',
+      'options_sit_out_spread',
+      'orders_over_buying_power',
+      'rebalance_stuck',
+    ]);
+    expect(rules.find((r) => r.key === 'books_over_account')).toMatchObject({
       key: 'books_over_account',
       name: 'Books over the account',
       scope: 'account',
@@ -613,11 +625,7 @@ describe('rule settings and edit (step 4: §3, check 7; N612)', () => {
     expect(seed.hardText).toBe('invested is over 80% and books are over 150%');
     expect(settings.builtIns.length).toBe(11);
     expect(settings.builtIns.every((b) => b.terms.length > 0)).toBe(true);
-    expect(settings.readings.map((r) => r.id)).toEqual([
-      'books_pct',
-      'invested_pct',
-      'reserved_pct',
-    ]);
+    expect(settings.readings.map((r) => r.id)).toEqual([...RULE_READINGS]);
   });
 
   it('an edit changes the next evaluation, is audited before/after, and leaves open incidents as they were', async () => {
@@ -712,5 +720,158 @@ describe('rule settings and edit (step 4: §3, check 7; N612)', () => {
     await expect(
       as((tx) => updateRule(tx, { userId, ruleId: '00000000-0000-4000-8000-000000000000', edit })),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
+describe('group 1 conversions (step 5; N613)', () => {
+  const subject = (a: Account, readings: Record<string, string>) => ({
+    userId,
+    scope: 'run' as const,
+    subjectId: a.runtimeId,
+    runtimeId: a.runtimeId,
+    accountId: a.id,
+    label: 'Rule run',
+    link: '/orders',
+    readings,
+  });
+  const ruleRows = async (key: string) =>
+    (await t.owner.db.select().from(executionIncidents)).filter(
+      (r) => (r.details as { ruleKey?: string }).ruleKey === key,
+    );
+
+  it('exposure above 2× opens a Notification and closes on its own (1.3)', async () => {
+    const a = await account('50000');
+    await figures(a, '250000');
+    await judge(a);
+    const [open] = (await ruleIncidents(a)).filter(
+      (r) => (r.details as { ruleKey?: string }).ruleKey === 'exposure_over_2x',
+    );
+    expect(open).toMatchObject({ band: 'notification', holdsEntries: false, resolvedAt: null });
+    expect(open!.summary).toContain(
+      '250% invested, past the notification line (invested is over 200%)',
+    );
+    await figures(a, '150000', later(1));
+    await judge(a, later(1));
+    const [closed] = (await ruleIncidents(a)).filter((r) => r.id === open!.id);
+    expect(closed!.resolvedAt).not.toBeNull();
+  });
+
+  it('a run rule opens on its run and account, sends its old notice kind, and auto-closes (1.7)', async () => {
+    const a = await account('10000');
+    await as((tx) =>
+      evaluateRules(
+        tx,
+        subject(a, { sit_out_spread_days: '2', sit_out_iv_days: '0' }),
+        'run_options',
+        now,
+      ),
+    );
+    expect(await ruleRows('options_sit_out_spread')).toHaveLength(0);
+    await as((tx) =>
+      evaluateRules(
+        tx,
+        subject(a, { sit_out_spread_days: '3', sit_out_iv_days: '0' }),
+        'run_options',
+        later(1),
+      ),
+    );
+    const [open] = await ruleRows('options_sit_out_spread');
+    expect(open).toMatchObject({
+      band: 'notification',
+      runtimeId: a.runtimeId,
+      accountId: a.id,
+      subjectId: a.runtimeId,
+    });
+    expect(open!.summary).toBe(
+      'Rule run: 3 days sat out as too wide, past the notification line (days sat out as too wide to trade are at least 3 days). Nothing is held.',
+    );
+    const [note] = await t.owner.db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.resourceId, open!.id));
+    expect(note).toMatchObject({ kind: 'option_sit_outs' });
+    // It sold: the count is back to zero and the incident closes itself.
+    await as((tx) =>
+      evaluateRules(
+        tx,
+        subject(a, { sit_out_spread_days: '0', sit_out_iv_days: '0' }),
+        'run_options',
+        later(2),
+      ),
+    );
+    const [closed] = await ruleRows('options_sit_out_spread');
+    expect(closed!.resolvedAt).not.toBeNull();
+    expect(await ruleRows('options_sit_out_iv')).toHaveLength(0);
+  });
+
+  it('one rule keeps one open incident per subject (two platforms down at once)', async () => {
+    const down = (id: string) =>
+      as((tx) =>
+        evaluateRules(
+          tx,
+          {
+            userId,
+            scope: 'account',
+            subjectId: id,
+            label: `Platform ${id.slice(-1)}`,
+            link: '/settings/accounts',
+            readings: { connection_down: '1' },
+          },
+          'connection_health',
+          now,
+        ),
+      );
+    await down('00000000-0000-4000-8000-0000000000e1');
+    await down('00000000-0000-4000-8000-0000000000e2');
+    await down('00000000-0000-4000-8000-0000000000e1');
+    const rows = (await ruleRows('connection_down')).filter((r) => r.resolvedAt === null);
+    expect(rows.map((r) => r.subjectId).sort()).toEqual([
+      '00000000-0000-4000-8000-0000000000e1',
+      '00000000-0000-4000-8000-0000000000e2',
+    ]);
+  });
+
+  it('the system rule is seeded for the platform admin only', async () => {
+    const keys = (await as((tx) => listRules(tx, userId))).map((r) => r.key);
+    expect(keys).not.toContain('storage_over_80');
+  });
+
+  it("an edit can't make a rule read another source's readings", async () => {
+    const rule = (await as((tx) => listRules(tx, userId))).find(
+      (r) => r.key === 'options_sit_out_spread',
+    )!;
+    const edit: RuleEdit = {
+      name: rule.name,
+      description: rule.description,
+      enabled: true,
+      autoClose: true,
+      consequence: 'hold_entries',
+      notify: {
+        conditions: [
+          { reading: 'sit_out_spread_days', op: 'gte', value: '3' },
+          { reading: 'books_pct', op: 'gt', value: '100' },
+        ],
+      },
+      hard: null,
+    };
+    await expect(
+      as((tx) => updateRule(tx, { userId, ruleId: rule.id, edit })),
+    ).rejects.toBeInstanceOf(RuleEditError);
+    // Its own source's readings are fine: both sit-out counts.
+    await as((tx) =>
+      updateRule(tx, {
+        userId,
+        ruleId: rule.id,
+        edit: {
+          ...edit,
+          notify: {
+            conditions: [
+              { reading: 'sit_out_spread_days', op: 'gte', value: '5' },
+              { reading: 'sit_out_iv_days', op: 'gte', value: '1' },
+            ],
+          },
+        },
+      }),
+    );
   });
 });

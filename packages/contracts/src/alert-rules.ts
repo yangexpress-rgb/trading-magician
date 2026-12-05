@@ -1,4 +1,4 @@
-import { RULE_OPS, RULE_READINGS, type BuiltInRule } from '@tm/domain';
+import { RULE_OPS, RULE_READINGS, type BuiltInRule, type ReadingInfo } from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -10,7 +10,10 @@ import { z } from 'zod';
 const threshold = z
   .string()
   .trim()
-  .regex(/^\d{1,5}(\.\d{1,2})?$/, 'A threshold is a number from 0 to 99999, up to 2 decimals');
+  .regex(
+    /^\d{1,9}(\.\d{1,2})?$/,
+    'A threshold is a number from 0 to 999,999,999, up to 2 decimals',
+  );
 
 export const ruleConditionSchema = z
   .object({
@@ -54,6 +57,8 @@ export interface AlertRuleDto {
   name: string;
   description: string;
   scope: 'account' | 'run' | 'system';
+  /** What it watches, in words. */
+  watches: string;
   enabled: boolean;
   autoClose: boolean;
   consequence: 'hold_entries' | 'pause_runs';
@@ -71,5 +76,5 @@ export interface AlertRulesDto {
   rules: AlertRuleDto[];
   builtIns: readonly BuiltInRule[];
   /** Each reading's name and where it comes from (the advanced section). */
-  readings: { id: (typeof RULE_READINGS)[number]; name: string; detail: string }[];
+  readings: ({ id: (typeof RULE_READINGS)[number] } & ReadingInfo)[];
 }

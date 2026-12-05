@@ -247,9 +247,10 @@ describe('recordValuation', () => {
     const [note] = await as(userB, (tx) =>
       tx.select().from(notifications).where(eq(notifications.kind, 'reconciliation_mismatch')),
     );
-    expect(note?.title).toBe('The account differs from the broker at the close');
+    // Drift at the close is a configured rule now (inventory 1.5; N613).
+    expect(note?.title).toBe('Notification: Account differs from the broker at the close');
     expect(note?.body).toContain(
-      'Demo paper account differs from the broker at the 2026-10-07 close',
+      'Demo paper account at the 2026-10-07 close: differs from the broker at the close',
     );
     expect(note?.body).toContain('Equity: app $50050.00, broker $50110.00 (+$60.00)');
     expect(note?.body).toContain('DEMO-A: app 5, broker 7');

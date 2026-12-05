@@ -16,6 +16,7 @@ import {
   type RouteLike,
 } from '@tm/domain';
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { evaluateRules } from './alert-rules';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import { assertCustomFeedTested, checkedCustomConfig, customCredential } from './custom-feeds';
@@ -991,6 +992,28 @@ export async function recordFeedCheck(
       ...(result.realtime === undefined ? {} : { isRealtime: result.realtime }),
     })
     .where(eq(dataFeedConnections.id, feed.id));
+  // Not responding is a configured rule (inventory 1.9; N613), judged on each check.
+  // A first check or a platform turned off is not judged as down.
+  await evaluateRules(
+    tx,
+    {
+      userId: input.userId,
+      scope: 'account',
+      subjectId: feed.id,
+      label: feed.name,
+      link: '/settings/data-feeds',
+      readings:
+        !feed.isActive || health !== 'down'
+          ? { connection_down: '0' }
+          : feed.health === 'unknown'
+            ? {}
+            : { connection_down: '1' },
+      unknownWhy: 'The first check failed',
+      detail: health === 'down' ? (result.error ?? 'Its last check failed.') : undefined,
+    },
+    'connection_health',
+    now,
+  );
   if (feed.health === health) return;
   await recordAudit(tx, {
     userId: input.userId,
@@ -1000,18 +1023,6 @@ export async function recordFeedCheck(
     resourceId: feed.id,
     context: { from: feed.health, to: health },
   });
-  if (feed.isActive && health === 'down' && feed.health !== 'unknown') {
-    await notify(tx, {
-      userId: input.userId,
-      kind: 'disconnect',
-      title: `${feed.name} is not responding`,
-      body: result.error ?? 'Its last check failed.',
-      link: '/settings/data-feeds',
-      resourceType: 'data_feed_connection',
-      resourceId: feed.id,
-      dedupeKey: `feed-down:${feed.id}:${now.toISOString().slice(0, 13)}`,
-    });
-  }
 }
 
 // ---------------------------------------------------------------------------

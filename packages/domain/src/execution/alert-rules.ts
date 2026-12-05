@@ -8,27 +8,153 @@ import Decimal from 'decimal.js';
  * rule is in, and what one evaluation does to the rule's stored state.
  */
 
-/** The readings a rule can compare (§2). */
-export const RULE_READINGS = ['books_pct', 'invested_pct', 'reserved_pct'] as const;
+/**
+ * The readings a rule can compare (§2). Each comes from one place in the app
+ * (its source), which also decides when rules on it are evaluated: a rule is
+ * judged when its source reports, on the readings that source supplies.
+ */
+export const RULE_READINGS = [
+  'books_pct',
+  'invested_pct',
+  'reserved_pct',
+  'shortfall_usd',
+  'drift_found',
+  'connection_down',
+  'storage_pct',
+  'sit_out_spread_days',
+  'sit_out_iv_days',
+  'rebalance_stuck',
+] as const;
 export type RuleReading = (typeof RULE_READINGS)[number];
 
-export const RULE_READING_TEXT: Record<RuleReading, { name: string; detail: string }> = {
+export type RuleScope = 'account' | 'run' | 'system';
+
+/** Where a reading comes from, and so when a rule on it is evaluated (§5). */
+export type ReadingSource =
+  /** After each broker-figures poll, a run start or stop, an edit or a resolve. */
+  | 'account_figures'
+  /** At each final close the app compares with the broker. */
+  | 'account_close'
+  /** At each health check of a broker platform or data feed. */
+  | 'connection_health'
+  /** At the worker's storage check (system, admin only). */
+  | 'storage'
+  /** At each options decision day of a run. */
+  | 'run_options'
+  /** At each rebalance step of a state-machine run. */
+  | 'run_machine';
+
+export type ReadingUnit = 'pct' | 'usd' | 'days' | 'flag';
+
+export interface ReadingInfo {
+  /** Short name, as in "85% invested". */
+  name: string;
+  unit: ReadingUnit;
+  source: ReadingSource;
+  /** The start of a comparison in words: "invested is", "books are". */
+  lead: string;
+  /** A flag reading's sentence when it is set ("the broker is not responding"). */
+  whenSet?: string;
+  /** A flag reading's words for a value: set and not set. */
+  shown?: [set: string, unset: string];
+  /** Where the figure comes from, for the rule's advanced section. */
+  detail: string;
+}
+
+export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
   books_pct: {
     name: 'books',
+    unit: 'pct',
+    source: 'account_figures',
+    lead: 'books are',
     detail:
       "Books %: the current book equity (cash plus holdings, marked ones at their mark) of every active run on the account (running, paused or awaiting confirmation) as a share of the broker's equity.",
   },
   invested_pct: {
     name: 'invested',
+    unit: 'pct',
+    source: 'account_figures',
+    lead: 'invested is',
     detail:
       "Invested %: the broker's long market value plus short market value as a share of its equity (the Accounts card's Exposure). Sold options count at their premium, so an account of sold puts reads lightly invested while most of its cash is spoken for.",
   },
   reserved_pct: {
     name: 'reserved',
+    unit: 'pct',
+    source: 'account_figures',
+    lead: 'reserved is',
     detail:
       "Reserved %: the app's options reserve (open and staged) as a share of the broker's equity.",
   },
+  shortfall_usd: {
+    name: 'short of buying power',
+    unit: 'usd',
+    source: 'account_figures',
+    lead: 'orders not yet sent are short of buying power by',
+    detail:
+      "Short of buying power: how much the account's Ready opening orders are more than the broker's buying power, or its options buying power after the app's reserve, whichever is more. Zero while the account is halted (its orders were canceled); unknown before the broker was first asked.",
+  },
+  drift_found: {
+    name: 'drift at the close',
+    unit: 'flag',
+    source: 'account_close',
+    lead: 'drift at the close is',
+    whenSet: 'the account differs from the broker at the close',
+    shown: ['differs from the broker at the close', 'agrees with the broker at the close'],
+    detail:
+      "Drift at the close: at each final close, the app's equity is off the broker's by more than $1.00, or a position's quantity differs, beyond what options valued at cost explain. Judged only on a final close.",
+  },
+  connection_down: {
+    name: 'not responding',
+    unit: 'flag',
+    source: 'connection_health',
+    lead: 'not responding is',
+    whenSet: 'its health check fails',
+    shown: ['not responding', 'responding'],
+    detail:
+      'Not responding: the latest health check of an active broker platform or data feed failed. A platform or feed checked for the first time, or turned off, is not judged.',
+  },
+  storage_pct: {
+    name: 'storage used',
+    unit: 'pct',
+    source: 'storage',
+    lead: 'database storage used is',
+    detail:
+      'Storage used: the fullest database (Core or Research) as a share of its volume, from the worker’s storage check.',
+  },
+  sit_out_spread_days: {
+    name: 'days sat out as too wide',
+    unit: 'days',
+    source: 'run_options',
+    lead: 'days sat out as too wide to trade are',
+    detail:
+      "Days sat out as too wide: the run's options decision days since it last sold, on which every strike near the target was too wide or its quote too old. Back to zero on a day it sells.",
+  },
+  sit_out_iv_days: {
+    name: 'days sat out on the IV gate',
+    unit: 'days',
+    source: 'run_options',
+    lead: 'days sat out on the IV percentile gate are',
+    detail:
+      "Days sat out on the IV gate: the run's options decision days since it last sold, on which the IV percentile was unknown or below its gate. Back to zero on a day it sells.",
+  },
+  rebalance_stuck: {
+    name: 'rebalance stuck',
+    unit: 'flag',
+    source: 'run_machine',
+    lead: 'rebalance stuck is',
+    whenSet: 'a move between states did not finish within 5 trading days',
+    shown: ['stuck', 'not stuck'],
+    detail:
+      "Rebalance stuck: a state-machine run's move to a new state did not finish within 5 trading days (the engine's own limit, shared with back tests), so holdings stay as they are until the next switch. Clears when a later move finishes or a newer one supersedes it.",
+  },
 };
+
+/** The readings a rule may use beside one it already uses: those from the same source. */
+export function readingsLike(reading: RuleReading): RuleReading[] {
+  const source = RULE_READING_TEXT[reading].source;
+  return RULE_READINGS.filter((r) => RULE_READING_TEXT[r].source === source);
+}
 
 export const RULE_OPS = ['gt', 'gte', 'lt', 'lte'] as const;
 export type RuleOp = (typeof RULE_OPS)[number];
@@ -63,6 +189,22 @@ export type RuleReadings = Partial<Record<RuleReading, string>>;
 /** A dismissed Notification re-arms after the band is None this many evaluations in a row (§5). */
 export const REARM_EVALUATIONS = 2;
 
+export interface SeedRule {
+  key: string;
+  name: string;
+  description: string;
+  scope: RuleScope;
+  /** What it watches, in words, for the settings list. */
+  watches: string;
+  definition: AlertRuleDefinition;
+  /** The inventory item it converts (step 0, Dec 5, 2026). */
+  inventory: string;
+  /** The notification kind its incidents send, so existing preferences still apply. */
+  notificationKind: string;
+  /** System rules belong to the platform admin only (§2). */
+  adminOnly?: boolean;
+}
+
 /** The seed rule "Books over the account" with Yong's thresholds (§6). */
 export const BOOKS_OVER_ACCOUNT = {
   key: 'books_over_account',
@@ -70,6 +212,9 @@ export const BOOKS_OVER_ACCOUNT = {
   description:
     "The strategies' books on an account are far more than the account holds while much of it is already invested, so their orders can ask for more than the broker will fill.",
   scope: 'account' as const,
+  watches: 'Watches each of your broker accounts.',
+  inventory: '1.1',
+  notificationKind: 'account_alert',
   definition: {
     notify: {
       conditions: [
@@ -86,7 +231,116 @@ export const BOOKS_OVER_ACCOUNT = {
     consequence: 'hold_entries',
     autoClose: false,
   } satisfies AlertRuleDefinition,
-};
+} satisfies SeedRule;
+
+const notifyOnly = (reading: RuleReading, op: RuleOp, value: string): AlertRuleDefinition => ({
+  notify: { conditions: [{ reading, op, value }] },
+  hard: null,
+  consequence: 'hold_entries',
+  autoClose: true,
+});
+
+/**
+ * Every seeded rule (§2): the seed rule and the group 1 conversions of the
+ * approved inventory (step 5; N613). Each is inserted once per person with
+ * these defaults; the person edits their own copy. Thresholds and words match
+ * what the code did before, so converting changes no outcome.
+ */
+export const SEED_RULES: readonly SeedRule[] = [
+  BOOKS_OVER_ACCOUNT,
+  {
+    key: 'orders_over_buying_power',
+    name: 'Orders not yet sent exceed buying power',
+    description:
+      "The account's Ready opening orders are more than the broker's buying power (or options buying power after the app's reserve), so the last of them may be refused. Nothing is held back.",
+    scope: 'account',
+    watches: 'Watches each of your broker accounts.',
+    inventory: '1.2',
+    notificationKind: 'account_alert',
+    definition: notifyOnly('shortfall_usd', 'gt', '0'),
+  },
+  {
+    key: 'exposure_over_2x',
+    name: 'Exposure above 2× equity',
+    description:
+      "The account's long and short holdings together are more than twice its equity, past what Reg T allows overnight.",
+    scope: 'account',
+    watches: 'Watches each of your broker accounts.',
+    inventory: '1.3',
+    notificationKind: 'account_alert',
+    definition: notifyOnly('invested_pct', 'gt', '200'),
+  },
+  {
+    key: 'drift_at_close',
+    name: 'Account differs from the broker at the close',
+    description:
+      "At a final close the app's equity or positions differ from the broker's beyond what options valued at cost explain. The broker's figures are the ones that count; the next close that agrees closes it.",
+    scope: 'account',
+    watches: 'Watches each of your broker accounts at each close.',
+    inventory: '1.5',
+    notificationKind: 'reconciliation_mismatch',
+    definition: notifyOnly('drift_found', 'gte', '1'),
+  },
+  {
+    key: 'storage_over_80',
+    name: 'Database storage past 80%',
+    description:
+      'A database is filling its volume. Core holds trading; Research holds research jobs. Grow the volume in Railway before it fills.',
+    scope: 'system',
+    watches: 'Watches the app’s databases (admin only).',
+    inventory: '1.6',
+    notificationKind: 'storage_alert',
+    adminOnly: true,
+    definition: notifyOnly('storage_pct', 'gte', '80'),
+  },
+  {
+    key: 'options_sit_out_spread',
+    name: 'Options sat out as too wide to trade',
+    description:
+      'An options run keeps sitting out because every strike near its target is too wide or too old to trade. It keeps running; a wider spread limit or another underlying may suit it better.',
+    scope: 'run',
+    watches: 'Watches each running options strategy.',
+    inventory: '1.7',
+    notificationKind: 'option_sit_outs',
+    definition: notifyOnly('sit_out_spread_days', 'gte', '3'),
+  },
+  {
+    key: 'options_sit_out_iv',
+    name: 'Options sat out on the IV gate',
+    description:
+      "An options run keeps sitting out because its underlying's IV percentile is unknown or below the run's gate. It keeps running and opens once the reading is at or above the gate.",
+    scope: 'run',
+    watches: 'Watches each running options strategy.',
+    inventory: '1.8',
+    notificationKind: 'option_sit_outs',
+    definition: notifyOnly('sit_out_iv_days', 'gte', '3'),
+  },
+  {
+    key: 'connection_down',
+    name: 'Broker platform or data feed not responding',
+    description:
+      'A broker platform or data feed you turned on failed its health check. Its strategies may pause on their own if the outage lasts.',
+    scope: 'account',
+    watches: 'Watches each of your broker platforms and data feeds.',
+    inventory: '1.9',
+    notificationKind: 'disconnect',
+    definition: notifyOnly('connection_down', 'gte', '1'),
+  },
+  {
+    key: 'rebalance_stuck',
+    name: 'State-machine rebalance stuck',
+    description:
+      'A move between states did not finish within 5 trading days. Holdings stay as they are until the next switch.',
+    scope: 'run',
+    watches: 'Watches each running state-machine strategy.',
+    inventory: '2.7',
+    notificationKind: 'triggered',
+    definition: notifyOnly('rebalance_stuck', 'gte', '1'),
+  },
+];
+
+export const seedRuleFor = (key: string): SeedRule | undefined =>
+  SEED_RULES.find((r) => r.key === key);
 
 function compare(value: Decimal, op: RuleOp, threshold: Decimal): boolean {
   switch (op) {
@@ -213,16 +467,46 @@ const OP_TEXT: Record<RuleOp, string> = {
   lte: 'at most',
 };
 
-const pct = (v: string) => `${new Decimal(v).toDecimalPlaces(1).toString()}%`;
+const num = (v: string) => new Decimal(v).toDecimalPlaces(2);
+const usd = (v: string) =>
+  `$${num(v).toNumber().toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+
+/** A threshold or reading in its unit: "80%", "$1,200", "3 days". */
+export function readingValueText(reading: RuleReading, v: string): string {
+  switch (RULE_READING_TEXT[reading].unit) {
+    case 'pct':
+      return `${new Decimal(v).toDecimalPlaces(1).toString()}%`;
+    case 'usd':
+      return usd(v);
+    case 'days': {
+      const n = num(v).toString();
+      return `${n} ${n === '1' ? 'day' : 'days'}`;
+    }
+    case 'flag':
+      return new Decimal(v).gte(1) ? 'yes' : 'no';
+  }
+}
+
+/** A flag condition in words: true when 1 meets it and 0 does not, and the reverse. */
+function flagText(c: RuleCondition, info: ReadingInfo): string {
+  const t = new Decimal(c.value);
+  const one = compare(new Decimal(1), c.op, t);
+  const zero = compare(new Decimal(0), c.op, t);
+  if (one && !zero) return info.whenSet ?? `${info.name}`;
+  if (zero && !one) return `not: ${info.whenSet ?? info.name}`;
+  return `${info.lead} ${OP_TEXT[c.op]} ${c.value}`;
+}
+
+function conditionText(c: RuleCondition): string {
+  const info = RULE_READING_TEXT[c.reading];
+  if (info.unit === 'flag') return flagText(c, info);
+  return `${info.lead} ${OP_TEXT[c.op]} ${readingValueText(c.reading, c.value)}`;
+}
 
 /** "invested is over 80% and books are over 150%" (§3, plain language). */
 export function conditionSetText(set: ConditionSet | null): string | null {
   if (!set || set.conditions.length === 0) return null;
-  const parts = set.conditions.map(
-    (c) =>
-      `${RULE_READING_TEXT[c.reading].name} ${c.reading === 'books_pct' ? 'are' : 'is'} ${OP_TEXT[c.op]} ${pct(c.value)}`,
-  );
-  const words = parts.join(' and ');
+  const words = set.conditions.map(conditionText).join(' and ');
   const d = set.durationSec ?? 0;
   return d > 0 ? `${words} for at least ${durationWords(d)}` : words;
 }
@@ -233,13 +517,29 @@ function durationWords(sec: number): string {
   return `${sec} s`;
 }
 
+function shownReading(r: RuleReading, v: string): string {
+  const info = RULE_READING_TEXT[r];
+  switch (info.unit) {
+    case 'pct':
+      return `${readingValueText(r, v)} ${info.name}`;
+    case 'usd':
+      return `${readingValueText(r, v)} ${info.name}`;
+    case 'days':
+      return `${readingValueText(r, v)} ${info.name.replace(/^days /, '')}`;
+    case 'flag':
+      return info.shown
+        ? info.shown[new Decimal(v).gte(1) ? 0 : 1]
+        : `${info.name}: ${readingValueText(r, v)}`;
+  }
+}
+
 /** "85% invested and 160% books" for the readings a rule uses. */
 export function readingsText(def: AlertRuleDefinition, readings: RuleReadings): string {
   return readingsUsed(def)
     .map((r) =>
       readings[r] === undefined
         ? `${RULE_READING_TEXT[r].name} unknown`
-        : `${pct(readings[r])} ${RULE_READING_TEXT[r].name}`,
+        : shownReading(r, readings[r]),
     )
     .join(' and ');
 }

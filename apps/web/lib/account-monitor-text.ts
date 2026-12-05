@@ -25,10 +25,13 @@ export function ratioText(ratio: string | null): string | null {
 
 export type StatusTone = 'neutral' | 'warn' | 'danger';
 
-/** O1: any shortfall or exposure above 2× warns; a halt comes first. */
+/**
+ * O1: a shortfall warns; a halt comes first. Exposure above 2× is the rule
+ * "Exposure above 2× equity" now and shows as its incident (D1, N613).
+ */
 export function statusTone(card: AccountMonitorCardDto): StatusTone {
   if (card.halt) return 'danger';
-  if (card.coverage.verdict === 'short' || card.exposure.level === 'warn') return 'warn';
+  if (card.coverage.verdict === 'short') return 'warn';
   return 'neutral';
 }
 
@@ -78,8 +81,6 @@ export function ordersStatusLine(card: AccountMonitorCardDto): string | null {
   if (card.halt) return `${card.nickname} is halted; its orders were canceled.`;
   if (card.coverage.verdict === 'short')
     return `${card.nickname}: orders not yet sent are ${dollars(card.coverage.shortBy)} more than the broker's buying power.`;
-  if (card.exposure.level === 'warn')
-    return `${card.nickname} holds ${multipleText(card.exposure.multiple)} its equity, above the 2× overnight margin limit.`;
   return null;
 }
 

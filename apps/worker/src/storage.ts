@@ -1,7 +1,7 @@
 import {
   expireAuditEvents,
   expireNotifications,
-  notify,
+  evaluateRules,
   researchTablesInCore,
   sharedFeedOwner,
   storageBytes,
@@ -39,6 +39,12 @@ export interface StorageVolume {
   volumeMb: number;
 }
 
+/** Each database's fixed subject id for its storage rule's state and incident (N613). */
+export const STORAGE_SUBJECT: Record<StorageVolume['name'], string> = {
+  Core: '00000000-0000-4000-8000-00000000c001',
+  Research: '00000000-0000-4000-8000-00000000c002',
+};
+
 export interface StorageCheck {
   name: StorageVolume['name'];
   usedMb: number;
@@ -63,28 +69,36 @@ export async function checkStorage(options: {
     const share = v.volumeMb > 0 ? usedMb / v.volumeMb : 0;
     const check = { name: v.name, usedMb, volumeMb: v.volumeMb, share, alert: share >= alertShare };
     out.push(check);
-    if (!check.alert) continue;
-    const pct = Math.round(share * 100);
-    options.logger.warn(
-      { store: v.name, usedMb: Math.round(usedMb), volumeMb: v.volumeMb, pct },
-      'database storage past the alert level',
-    );
+    if (check.alert) {
+      const pct = Math.round(share * 100);
+      options.logger.warn(
+        { store: v.name, usedMb: Math.round(usedMb), volumeMb: v.volumeMb, pct },
+        'database storage past the alert level',
+      );
+    }
+    // Storage past 80% is a configured system rule of the admin (inventory 1.6; N613).
     const owner = await options.core.transaction((tx) => sharedFeedOwner(tx));
     if (!owner) continue;
     await withTenant(options.core, { userId: owner }, (tx) =>
-      notify(tx, {
-        userId: owner,
-        kind: 'storage_alert',
-        title: `${v.name} database is ${pct}% full`,
-        body:
-          `The ${v.name} database uses ${Math.round(usedMb).toLocaleString('en-US')} MB of its ` +
-          `${v.volumeMb.toLocaleString('en-US')} MB volume. ` +
-          (v.name === 'Core'
-            ? 'Trading needs this database: grow its volume in Railway before it fills.'
-            : 'Trading does not use this database, but research jobs stop if it fills: grow its volume in Railway.'),
-        resourceType: 'storage',
-        dedupeKey: `storage:${v.name}:${nyDate(now)}`,
-      }),
+      evaluateRules(
+        tx,
+        {
+          userId: owner,
+          scope: 'system',
+          subjectId: STORAGE_SUBJECT[v.name],
+          label: `${v.name} database`,
+          link: '/admin',
+          readings: { storage_pct: (share * 100).toFixed(2) },
+          detail:
+            `It uses ${Math.round(usedMb).toLocaleString('en-US')} MB of its ` +
+            `${v.volumeMb.toLocaleString('en-US')} MB volume. ` +
+            (v.name === 'Core'
+              ? 'Trading needs this database: grow its volume in Railway before it fills.'
+              : 'Trading does not use this database, but research jobs stop if it fills: grow its volume in Railway.'),
+        },
+        'storage',
+        now,
+      ),
     );
   }
   return out;

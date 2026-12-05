@@ -407,7 +407,15 @@ describe('the close (N538, N539, N542)', () => {
     const cash = d(r.brokerCash!).minus(r.appCash!);
     expect(held.plus(cash).toString()).toBe('5');
     const drift = await asA((tx) => tx.select().from(executionIncidents));
-    expect(drift.some((i) => i.kind === 'account_drift' && i.resolvedAt === null)).toBe(true);
+    // Drift at the close is the configured rule "Account differs from the broker at the close" (N613).
+    expect(
+      drift.some(
+        (i) =>
+          i.kind === 'rule_alert' &&
+          (i.details as { ruleKey?: string }).ruleKey === 'drift_at_close' &&
+          i.resolvedAt === null,
+      ),
+    ).toBe(true);
   });
 
   it('lists a restated close that came back to $0.00 beside the flagged one (follow-up 3)', async () => {

@@ -1,6 +1,12 @@
 import { eq } from 'drizzle-orm';
 import { accountCard } from './account-monitor';
-import { accountReadings, resolveRuleIncident, type RuleResolveOutcome } from './alert-rules';
+import {
+  accountReadings,
+  getRule,
+  resolveRuleIncident,
+  ruleSource,
+  type RuleResolveOutcome,
+} from './alert-rules';
 import type { Transaction } from './client';
 import { resolveIncident } from './incidents';
 import { OrderError } from './orders';
@@ -23,12 +29,14 @@ export async function resolveIncidentByUser(
       ruleId: executionIncidents.ruleId,
       band: executionIncidents.band,
       accountId: executionIncidents.accountId,
+      subjectId: executionIncidents.subjectId,
       resolvedAt: executionIncidents.resolvedAt,
     })
     .from(executionIncidents)
     .where(eq(executionIncidents.id, input.incidentId));
   if (!row || row.resolvedAt) throw new OrderError('not_found', 'This incident is not open');
-  if (!row.ruleId || !row.band || !row.accountId) {
+  const subjectId = row.subjectId ?? row.accountId;
+  if (!row.ruleId || !row.band || !subjectId) {
     await resolveIncident(tx, {
       userId: input.userId,
       incidentId: row.id,
@@ -37,15 +45,23 @@ export async function resolveIncidentByUser(
     });
     return { kind: 'resolved' };
   }
-  const card = await accountCard(tx, row.accountId, now);
-  const current = card ? accountReadings(card, now) : { readings: {}, unknownWhy: 'No account' };
+  // Broker-figure rules judge the account now; other sources only report on
+  // their own clock, so their last stored readings stand.
+  const rule = await getRule(tx, row.ruleId);
+  const card =
+    rule && ruleSource(rule) === 'account_figures' && row.accountId
+      ? await accountCard(tx, row.accountId, now)
+      : undefined;
+  const current = card
+    ? accountReadings(card, now)
+    : { readings: {}, unknownWhy: 'Readings come with the next check' };
   return resolveRuleIncident(tx, {
     userId: input.userId,
     incident: {
       id: row.id,
       ruleId: row.ruleId,
       band: row.band as 'notification' | 'hard',
-      accountId: row.accountId,
+      subjectId,
     },
     note: input.note,
     current,

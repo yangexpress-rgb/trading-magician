@@ -1,4 +1,5 @@
 import {
+  evaluateRules,
   idempotencyKey,
   insertCycle,
   loadOptionSignals,
@@ -75,7 +76,6 @@ import {
   optionQuoteProblem,
   optionsSettings,
   QUOTE_QUALITY_CODES,
-  SIT_OUT_NOTIFY_AT,
   STRUCTURAL_READ_GAP_MIN,
   wheelFactsLine,
   wheelRollDue,
@@ -1493,17 +1493,6 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   }
   if (gated.length > 0) {
     ivSitOuts = [...(ivSitOuts ?? []).filter((d) => d !== day), day];
-    if (ivSitOuts.length >= SIT_OUT_NOTIFY_AT)
-      await notify(tx, {
-        userId: work.userId,
-        kind: 'option_sit_outs',
-        title: `${work.strategyName}: ${ivSitOuts.length} days sat out on the IV percentile gate`,
-        body: `${underlying.symbol}'s IV percentile was unknown or below the gate on ${ivSitOuts.length} days (${ivSitOuts.slice(-5).join(', ')}). The strategy keeps running and opens once the reading is at or above the gate.`,
-        link: `/strategy-lab/${work.strategyId}`,
-        resourceType: 'strategy_runtime',
-        resourceId: work.id,
-        dedupeKey: `option_iv_sit_outs:${work.id}:${day}`,
-      });
   }
   for (const o of outcomes) {
     saleNo += 1;
@@ -1575,17 +1564,6 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     });
     why.push(message);
     sitOuts = [...(sitOuts ?? []).filter((d) => d !== day), day];
-    if (sitOuts.length >= SIT_OUT_NOTIFY_AT)
-      await notify(tx, {
-        userId: work.userId,
-        kind: 'option_sit_outs',
-        title: `${work.strategyName}: ${sitOuts.length} days sat out as too wide to trade`,
-        body: `${underlying.symbol} options near the target were too wide across the whole strike band on ${sitOuts.length} days (${sitOuts.slice(-5).join(', ')}). The strategy keeps running; a wider spread limit or another underlying may suit it better.`,
-        link: `/strategy-lab/${work.strategyId}`,
-        resourceType: 'strategy_runtime',
-        resourceId: work.id,
-        dedupeKey: `option_sit_outs:${work.id}:${day}`,
-      });
   }
   // N512: the Sales line counts the contracts actually sent, and each row says how it ended.
   const sent = rows.filter((r) => r.state !== 'rejected');
@@ -1612,11 +1590,14 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const { retry: _retry, sitOuts: _sitOuts, ...kept } = wstate;
   void _retry;
   void _sitOuts;
+  // The day it last sold, so the sit-out readings count days since (N613).
+  const soldOn = calls + puts > 0 ? day : wstate.soldOn;
   state.wheel = {
     ...kept,
     ...(retry !== undefined ? { retry } : { decidedOn: day }),
     ...(sitOuts ? { sitOuts } : {}),
     ...(ivSitOuts ? { ivSitOuts } : {}),
+    ...(soldOn ? { soldOn } : {}),
     sales: saleNo,
     last: {
       day,
@@ -1629,6 +1610,28 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       ...(outcome.length > 0 ? { outcome } : {}),
     },
   };
+  // Sitting out is watched by configured run rules (inventory 1.7, 1.8; N613).
+  const sinceSold = (days: readonly string[] | undefined) =>
+    String((days ?? []).filter((d) => !soldOn || d > soldOn).length);
+  await evaluateRules(
+    tx,
+    {
+      userId: work.userId,
+      scope: 'run',
+      subjectId: work.id,
+      runtimeId: work.id,
+      accountId: work.accountId,
+      label: work.strategyName,
+      link: `/strategy-lab/${work.strategyId}`,
+      readings: {
+        sit_out_spread_days: sinceSold(sitOuts),
+        sit_out_iv_days: sinceSold(ivSitOuts),
+      },
+      detail: `${underlying.symbol} options; the strategy keeps running.`,
+    },
+    'run_options',
+    now,
+  );
   await recordAudit(tx, {
     userId: work.userId,
     actorType: 'system',

@@ -446,7 +446,8 @@ describe('feed checks', () => {
       health: 'down',
       lastError: 'The provider could not be reached',
     });
-    expect(await notices()).toContain('Alpaca check is not responding');
+    // Not responding is a configured rule now (inventory 1.9; N613).
+    expect(await notices()).toContain('Notification: Broker platform or data feed not responding');
     await asUser((tx) => deleteFeed(tx, { userId, id: feed.id }));
   });
 });

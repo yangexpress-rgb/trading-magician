@@ -422,7 +422,7 @@ describe('§9.7 alerts', () => {
     });
   });
 
-  it('a shortfall opens once however often the account is judged', async () => {
+  it('a shortfall opens once however often the account is judged (the rule, inventory 1.2)', async () => {
     await as((tx) =>
       recordBrokerFigures(
         tx,
@@ -433,16 +433,27 @@ describe('§9.7 alerts', () => {
     );
     for (let i = 0; i < 3; i++)
       await as((tx) => evaluateAccountAlerts(tx, { userId, accountId: account, now }));
-    expect(await open('account_shortfall')).toHaveLength(1);
+    // Shortfall is the configured rule "Orders not yet sent exceed buying power" now (N613).
+    expect(await open('account_shortfall')).toHaveLength(0);
+    const rule = async () =>
+      (await open('rule_alert')).filter(
+        (r) => (r.details as { ruleKey?: string }).ruleKey === 'orders_over_buying_power',
+      );
+    const opened = await rule();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ band: 'notification', holdsEntries: false });
+    expect(opened[0]!.summary).toMatch(/short of buying power/);
     // Books over the account is a configured rule now (N605): see alert-rules.test.ts.
     expect(await open('account_oversubscribed')).toHaveLength(0);
     const notes = await t.owner.db
       .select()
       .from(notifications)
       .where(and(eq(notifications.userId, userId), eq(notifications.kind, 'account_alert')));
-    expect(notes.filter((n) => n.title.startsWith('Orders not yet sent'))).toHaveLength(1);
+    expect(
+      notes.filter((n) => n.title === 'Notification: Orders not yet sent exceed buying power'),
+    ).toHaveLength(1);
 
-    // Covered again: the shortfall resolves itself.
+    // Covered again: the rule closes its incident on its own.
     await as((tx) =>
       recordBrokerFigures(
         tx,
@@ -452,7 +463,7 @@ describe('§9.7 alerts', () => {
       ),
     );
     await as((tx) => evaluateAccountAlerts(tx, { userId, accountId: account, now }));
-    const [shortfall] = await open('account_shortfall');
+    const [shortfall] = await rule();
     expect(shortfall!.resolvedAt).not.toBeNull();
   });
 });

@@ -230,6 +230,8 @@ export interface WheelRunState {
   sitOuts?: string[] | undefined;
   /** N566: the New York days a block's IV percentile gate sat out. */
   ivSitOuts?: string[] | undefined;
+  /** N613: the last New York day the run sold, so sit-out days count from it. */
+  soldOn?: string | undefined;
   sales?: number | undefined;
   last?:
     | {

@@ -1,3 +1,4 @@
+import { accountLink, evaluateRules } from './alert-rules';
 import {
   EQUITY_TOLERANCE,
   regularSession,
@@ -14,7 +15,6 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { adjustmentsThrough } from './account-adjustments';
 import type { Database, Transaction } from './client';
-import { openIncident, resolveAccountIncidents } from './incidents';
 import {
   accountValuations,
   bookValuations,
@@ -328,42 +328,34 @@ async function judgeClose(
     positionDifferences,
   } = c;
   const session = { date: c.sessionDate };
-  {
-    // §7.4 (N469, ADR 0139): an account-level incident, one open per account,
-    // resolved by the next close that agrees. It pauses nothing.
-    if (flagged && !explained) {
-      const parts = positionDifferences
-        .slice(0, 3)
-        .map((p) => `${p.symbol}: app ${p.app}, broker ${p.broker}`);
-      if (equityOff && difference && appEquity && brokerEquity) {
-        parts.unshift(
-          `Equity: app $${money(appEquity)}, broker $${money(brokerEquity)} (${difference.isNegative() ? '-' : '+'}$${money(difference.abs())})`,
-        );
-      }
-      await openIncident(tx, {
-        userId,
-        kind: 'account_drift',
-        accountId: account.id,
-        summary: `${account.nickname} differs from the broker at the ${session.date} close. ${parts.join('; ')}. The broker's figures are the ones that count.`,
-        details: {
-          sessionDate: session.date,
-          difference: difference ? money(difference) : null,
-          positions: positionDifferences.length,
-        },
-        link: `/performance/accounts?account=${account.id}#account-${account.id}`,
-      });
-    } else {
-      await resolveAccountIncidents(
-        tx,
-        userId,
-        'account_drift',
-        account.id,
-        explained
-          ? `The ${session.date} close differs only by options valued at cost.`
-          : `The app and the broker agreed at the ${session.date} close.`,
-      );
-    }
+  // Drift at the close is a configured rule (inventory 1.5; N613): one open
+  // per account, closed by the next close that agrees. It pauses nothing.
+  const drift = flagged && !explained;
+  const parts = positionDifferences
+    .slice(0, 3)
+    .map((p) => `${p.symbol}: app ${p.app}, broker ${p.broker}`);
+  if (drift && equityOff && difference && appEquity && brokerEquity) {
+    parts.unshift(
+      `Equity: app $${money(appEquity)}, broker $${money(brokerEquity)} (${difference.isNegative() ? '-' : '+'}$${money(difference.abs())})`,
+    );
   }
+  await evaluateRules(
+    tx,
+    {
+      userId,
+      scope: 'account',
+      subjectId: account.id,
+      accountId: account.id,
+      label: `${account.nickname} at the ${session.date} close`,
+      link: accountLink(account.id),
+      readings: { drift_found: drift ? '1' : '0' },
+      detail: drift
+        ? `${parts.join('; ')}. The broker's figures are the ones that count.`
+        : undefined,
+    },
+    'account_close',
+    new Date(),
+  );
 }
 
 /** One row per book for the session, rewritten until the session is final. */

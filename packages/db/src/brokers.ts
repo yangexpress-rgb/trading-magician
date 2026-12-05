@@ -2,13 +2,13 @@ import { isProviderId, PROVIDERS, type AccountCapabilities } from '@tm/domain';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { activeHalt, setAccountLimits } from './account-risk';
 import { assertLivePlatformAllowed, PILOT_DEFAULTS, pilotOf } from './live-gate';
+import { evaluateRules } from './alert-rules';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import { assertFeature, assertWithinLimit, hasRoomFor } from './entitlements';
 import { definitionAccounts, type Leg } from './strategy-accounts';
 import { accountFeedChains } from './account-feeds';
 import { IntegrationError } from './feeds';
-import { notify } from './notifications';
 import {
   brokerConnections,
   credentials,
@@ -787,6 +787,28 @@ export async function recordPlatformCheck(
     });
   }
 
+  // Not responding is a configured rule (inventory 1.9; N613), judged on each check.
+  // A first check or a platform turned off is not judged as down.
+  await evaluateRules(
+    tx,
+    {
+      userId: input.userId,
+      scope: 'account',
+      subjectId: platform.id,
+      label: platform.name,
+      link: '/settings/accounts',
+      readings:
+        !platform.isActive || health !== 'down'
+          ? { connection_down: '0' }
+          : platform.health === 'unknown'
+            ? {}
+            : { connection_down: '1' },
+      unknownWhy: 'The first check failed',
+      detail: health === 'down' ? (input.error ?? 'Its last check failed.') : undefined,
+    },
+    'connection_health',
+    now,
+  );
   if (platform.health === health) return;
   await recordAudit(tx, {
     userId: input.userId,
@@ -796,18 +818,6 @@ export async function recordPlatformCheck(
     resourceId: platform.id,
     context: { from: platform.health, to: health },
   });
-  if (platform.isActive && health === 'down' && platform.health !== 'unknown') {
-    await notify(tx, {
-      userId: input.userId,
-      kind: 'disconnect',
-      title: `${platform.name} is not responding`,
-      body: input.error ?? 'Its last check failed.',
-      link: '/settings/accounts',
-      resourceType: 'broker_connection',
-      resourceId: platform.id,
-      dedupeKey: `broker-down:${platform.id}:${now.toISOString().slice(0, 13)}`,
-    });
-  }
 }
 
 export interface AccountRouting {

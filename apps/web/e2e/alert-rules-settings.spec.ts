@@ -18,6 +18,22 @@ test('the rules page lists the rule in words, saves a threshold edit and lists t
   await expect(card).toContainText('Notify when invested is over 50% and books are over 200%.');
   await expect(card).toContainText('Hard error when invested is over 80% and books are over 150%.');
 
+  // Step 5 (N613): the group 1 conversions are rules too, each on its own readings.
+  const sitOut = page.getByRole('region', { name: 'Options sat out as too wide to trade' });
+  await expect(sitOut).toContainText('Watches each running options strategy.');
+  await expect(sitOut).toContainText(
+    'Notify when days sat out as too wide to trade are at least 3 days.',
+  );
+  await sitOut.getByRole('button', { name: 'Edit' }).click();
+  const sitOutEditor = page.getByRole('region', {
+    name: 'Edit Options sat out as too wide to trade',
+  });
+  await expect(sitOutEditor.getByLabel('Days')).toHaveValue('3');
+  await expect(sitOutEditor.getByRole('group', { name: 'Hard error' })).toBeVisible();
+  await sitOutEditor.getByRole('button', { name: 'Cancel' }).click();
+  const down = page.getByRole('region', { name: 'Broker platform or data feed not responding' });
+  await expect(down).toContainText('Notify when its health check fails.');
+
   await card.getByRole('button', { name: 'Edit' }).click();
   const editor = page.getByRole('region', { name: 'Edit Books over the account' });
   const hard = editor.getByRole('group', { name: 'Hard error' });

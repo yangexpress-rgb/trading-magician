@@ -138,10 +138,8 @@ function AccountCard({
       <div className="flex flex-wrap items-baseline gap-2">
         <AccountLabel name={card.nickname} mode={card.mode} className="font-semibold" />
         <span className="text-xs text-ink-muted">{card.maskedExternalId}</span>
-        {card.exposure.level === 'margin' && <Badge tone="neutral">Margin</Badge>}
-        {card.exposure.level === 'warn' && (
-          <Badge tone="warn">{multipleText(card.exposure.multiple)} equity, above 2×</Badge>
-        )}
+        {/* Above 2× is the rule "Exposure above 2× equity" now (D1, N613); Margin stays a badge. */}
+        {card.exposure.level !== 'cash' && <Badge tone="neutral">Margin</Badge>}
         <StatusBadge card={card} />
       </div>
       <p className={tone === 'neutral' ? 'text-sm' : 'text-sm font-medium'} role="status">
