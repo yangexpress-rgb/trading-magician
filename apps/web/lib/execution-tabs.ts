@@ -10,6 +10,8 @@ export const EXECUTION_TABS = [
   { id: 'positions', label: 'Positions' },
   // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3).
   { id: 'cycles', label: 'Cycles' },
+  // Every incident, open ones first, with its history (error rules brief v0.2 §7, N610).
+  { id: 'incidents', label: 'Incidents' },
 ] as const;
 export type ExecutionTab = (typeof EXECUTION_TABS)[number]['id'];
 

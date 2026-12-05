@@ -2,9 +2,10 @@ import { checkPreTradeRisk, createDefinition, newCycleState } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { evaluateAccountAlerts } from '../src/account-monitor';
+import { evaluateAccountAlerts, evaluateAccountRulesNow } from '../src/account-monitor';
 import { accountEntryHold, entryHoldRefusal, HELD_AT_SEND, listRules } from '../src/alert-rules';
 import type { Transaction } from '../src/client';
+import { incidentLogDetail, listIncidentLog } from '../src/incident-log';
 import { resolveIncidentByUser } from '../src/incident-resolve';
 import { recordBrokerFigures } from '../src/live-gate';
 import { idempotencyKey, markOrderFailed, recordOrderIntent } from '../src/orders';
@@ -437,5 +438,128 @@ describe('unknown readings (check 8)', () => {
         and(eq(executionIncidents.accountId, demo.id), eq(executionIncidents.kind, 'rule_alert')),
       );
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
+  it('lists open incidents first with status, band, scope and readings; detail has the whole history', async () => {
+    const a = await account('160000');
+    await figures(a, '85000');
+    await judge(a);
+    const [hard] = await ruleIncidents(a);
+    await as((tx) =>
+      resolveIncidentByUser(tx, { userId, incidentId: hard!.id, note: 'too soon', now: later(1) }),
+    );
+    // An older built-in incident, closed before the history existed, and one the upgrade closed.
+    const [legacy] = await t.owner.db
+      .insert(executionIncidents)
+      .values({
+        userId,
+        kind: 'repeated_rejects',
+        runtimeId: a.runtimeId,
+        accountId: a.id,
+        summary: 'Paused after three rejected orders',
+        openedAt: new Date('2026-11-20T15:00:00Z'),
+        resolvedAt: new Date('2026-11-20T16:00:00Z'),
+        resolvedBy: 'user',
+        resolution: 'Checked the broker',
+      })
+      .returning();
+
+    const log = await as((tx) => listIncidentLog(tx));
+    const firstClosed = log.rows.findIndex((r) => r.resolvedAt !== null);
+    const lastOpen = log.rows.map((r) => r.resolvedAt === null).lastIndexOf(true);
+    expect(lastOpen).toBeLessThan(firstClosed === -1 ? Infinity : firstClosed);
+    const row = log.rows.find((r) => r.id === hard!.id)!;
+    expect(row).toMatchObject({
+      title: 'Books over the account',
+      band: 'hard',
+      status: 'open',
+      scope: 'account',
+      accountName: expect.stringMatching(/^Account /),
+      readings: '85% invested and 160% books',
+      holdsEntries: true,
+    });
+    const old = log.rows.find((r) => r.id === legacy!.id)!;
+    expect(old).toMatchObject({
+      title: 'Paused after repeated rejected orders',
+      band: null,
+      status: 'resolved',
+      scope: 'run',
+      scopeName: expect.stringMatching(/Rule run/),
+      strategyId: a.strategyId,
+    });
+
+    const detail = await as((tx) => incidentLogDetail(tx, hard!.id));
+    expect(detail!.rule).toMatchObject({
+      notify: 'invested is over 50% and books are over 200%',
+      hard: 'invested is over 80% and books are over 150%',
+      autoClose: false,
+    });
+    expect(detail!.events.map((e) => [e.kind, e.actor, e.readings])).toEqual([
+      ['opened', 'system', '85% invested and 160% books'],
+      ['resolve_refused', 'user', '85% invested and 160% books'],
+    ]);
+    expect(detail!.events[1]!.note).toContain('Note: too soon');
+
+    // Resolved once below the line: the log shows it resolved, with its history.
+    await figures(a, '60000', later(2));
+    await as((tx) => resolveIncidentByUser(tx, { userId, incidentId: hard!.id, now: later(2) }));
+    const closed = await as((tx) => incidentLogDetail(tx, hard!.id));
+    expect(closed!.status).toBe('resolved');
+    expect(closed!.events.map((e) => e.kind)).toEqual(['opened', 'resolve_refused', 'resolved']);
+
+    // The older incident's steps come from its own row.
+    const oldDetail = await as((tx) => incidentLogDetail(tx, legacy!.id));
+    expect(oldDetail!.rule).toBeNull();
+    expect(oldDetail!.events.map((e) => [e.kind, e.derived, e.note])).toEqual([
+      ['opened', true, 'Paused after three rejected orders'],
+      ['resolved', true, 'Checked the broker'],
+    ]);
+  });
+
+  it('shows a dismissed Notification and an incident closed by the upgrade by their own status', async () => {
+    const a = await account('210000');
+    await figures(a, '55000');
+    await judge(a);
+    const [note] = await ruleIncidents(a);
+    await as((tx) => resolveIncidentByUser(tx, { userId, incidentId: note!.id, now: later(1) }));
+    const [upgraded] = await t.owner.db
+      .insert(executionIncidents)
+      .values({
+        userId,
+        kind: 'account_oversubscribed',
+        accountId: a.id,
+        summary: 'Books 127% of the account',
+        openedAt: new Date('2026-12-05T04:12:02Z'),
+        resolvedAt: new Date(),
+        resolvedBy: 'system',
+      })
+      .returning();
+    await t.owner.db.insert(incidentEvents).values([
+      { userId, incidentId: upgraded!.id, kind: 'opened', actor: 'system', at: upgraded!.openedAt },
+      { userId, incidentId: upgraded!.id, kind: 'closed_by_upgrade', actor: 'system' },
+    ]);
+    const log = await as((tx) => listIncidentLog(tx));
+    expect(log.rows.find((r) => r.id === note!.id)!.status).toBe('dismissed');
+    const up = log.rows.find((r) => r.id === upgraded!.id)!;
+    expect(up).toMatchObject({ status: 'closed_by_upgrade', openedAt: '2026-12-05T04:12:02.000Z' });
+    const d = await as((tx) => incidentLogDetail(tx, upgraded!.id));
+    expect(d!.events.map((e) => [e.kind, e.at])).toEqual([
+      ['opened', '2026-12-05T04:12:02.000Z'],
+      ['closed_by_upgrade', expect.any(String)],
+    ]);
+  });
+
+  it('a run starting or stopping re-evaluates the account at once (§5)', async () => {
+    const a = await account('160000');
+    const at = new Date();
+    await figures(a, '85000', at);
+    // No poll has judged it yet; the start/stop hook does, from the stored figures.
+    expect(await ruleIncidents(a)).toHaveLength(0);
+    await as((tx) => evaluateAccountRulesNow(tx, { userId, accountId: a.id, now: at }));
+    const rows = await ruleIncidents(a);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ band: 'hard', holdsEntries: true });
   });
 });

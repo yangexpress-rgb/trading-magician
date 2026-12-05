@@ -525,6 +525,84 @@ export interface ClosedIncidentDto extends IncidentDto {
   durationSec: number | null;
 }
 
+/** An incident's place in the log (brief v0.2 §7; N610). */
+export type IncidentLogStatusDto =
+  'open' | 'escalated' | 'resolved' | 'dismissed' | 'auto_closed' | 'closed_by_upgrade';
+
+/** One row of Execution › Incidents (N610): open ones first, then history. */
+export interface IncidentLogRowDto {
+  id: string;
+  kind: IncidentKindDto;
+  title: string;
+  ruleId: string | null;
+  ruleName: string | null;
+  band: 'notification' | 'hard' | null;
+  scope: 'account' | 'run' | 'system';
+  scopeName: string;
+  accountId: string | null;
+  accountName: string | null;
+  accountMode: 'paper' | 'live' | null;
+  runtimeId: string | null;
+  strategyId: string | null;
+  category: string | null;
+  openedAt: string;
+  status: IncidentLogStatusDto;
+  resolvedAt: string | null;
+  resolvedBy: 'user' | 'system' | null;
+  resolution: string | null;
+  readings: string | null;
+  summary: string;
+  holdsEntries: boolean;
+  pausedRuntimes: number;
+}
+
+export interface IncidentLogDto {
+  incidents: IncidentLogRowDto[];
+  /** Every incident stored; the list holds the newest `incidents.length`. */
+  total: number;
+}
+
+export type IncidentEventKindDto =
+  | 'opened'
+  | 'escalated'
+  | 'dismissed'
+  | 'resolve_refused'
+  | 'resolved'
+  | 'reopened'
+  | 'auto_closed'
+  | 'closed_by_upgrade'
+  | 'paused'
+  | 'auto_resumed'
+  | 'retry_scheduled'
+  | 'gave_up'
+  | 'entries_held'
+  | 'note';
+
+/** One step of an incident's history (§5), with the readings at that moment. */
+export interface IncidentEventDto {
+  id: string;
+  kind: IncidentEventKindDto;
+  actor: 'user' | 'system';
+  at: string;
+  readings: string | null;
+  note: string | null;
+  /** Taken from the incident row: it is older than the history (N607). */
+  derived: boolean;
+}
+
+/** An incident's detail (§7): the rule in sentences and the whole history. */
+export interface IncidentDetailDto extends IncidentLogRowDto {
+  rule: {
+    name: string;
+    description: string;
+    notify: string | null;
+    hard: string | null;
+    consequence: string;
+    autoClose: boolean;
+  } | null;
+  events: IncidentEventDto[];
+}
+
 export const resolveIncidentRequest = z
   .object({ note: z.string().trim().max(500).optional() })
   .strict();

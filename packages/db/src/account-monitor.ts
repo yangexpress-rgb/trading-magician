@@ -937,6 +937,30 @@ export async function evaluateAccountAlerts(
 }
 
 /**
+ * Rules evaluate at once, from the latest stored broker figures, after a run
+ * starts or stops on the account (brief v0.2 §5; N611), not only after the
+ * next poll: Books % changes the moment a run joins or leaves.
+ */
+export async function evaluateAccountRulesNow(
+  tx: Transaction,
+  input: { userId: string; accountId: string; now?: Date },
+): Promise<void> {
+  const now = input.now ?? new Date();
+  const card = await accountCard(tx, input.accountId, now);
+  if (!card) return;
+  await evaluateAccountRules(
+    tx,
+    {
+      userId: input.userId,
+      accountId: card.accountId,
+      nickname: card.nickname,
+      ...accountReadings(card, now),
+    },
+    now,
+  );
+}
+
+/**
  * §7.2 (N469): an order refused for buying power raises an account-level
  * incident naming the account, the strategy and the broker's required and
  * available figures, beside the order's own notification. One open per
