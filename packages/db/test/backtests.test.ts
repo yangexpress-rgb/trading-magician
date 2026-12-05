@@ -494,6 +494,25 @@ describe('the queue', () => {
     );
   });
 
+  it('saves a run with more trades than one statement can hold (S00039 review 6a)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    // 16,418 rows overflowed the query builder in one INSERT; 17 parameters a
+    // row also passes Postgres's 65,535 limit after 3,855 rows.
+    const trades = Array.from({ length: 16_500 }, (_, i) => ({
+      ...fakeResult().trades[0]!,
+      cycle: i + 1,
+      status: 'aborted' as const,
+    }));
+    expect(
+      await asA((tx) => completeRun(tx, userA, run.id, 'w1', { ...fakeResult(), trades })),
+    ).toBe('completed');
+    const saved = await asA((tx) => listBacktestTrades(tx, run.id));
+    expect(saved).toHaveLength(16_500);
+    expect(saved.at(-1)?.cycle).toBe(16_500);
+  });
+
   it('rejects out-of-range queue arguments', async () => {
     await expect(
       claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 0, maxAttempts: 1 }),

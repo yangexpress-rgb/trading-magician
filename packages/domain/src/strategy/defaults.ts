@@ -31,8 +31,9 @@ export const DEFAULT_RISK: RiskProfile = {
   maxActiveOrders: 10,
   dailyLossLimit: '1000',
   priceCollarPct: '5',
-  // Strategy trailing stop, Yong's default (N290, 2026-11-16).
-  trailingStopPct: '1',
+  // No strategy trailing stop by default (N591, Yong 2026-12-05; was 1% from
+  // N290/N291, 2026-11-16): a 1% whole-book stop cut multi-day strategies
+  // short (S00039 review). Strategies saved with it keep it; it stays one field away.
 };
 
 export function emptyGroup(ids: IdFactory = randomId): ConditionGroup {

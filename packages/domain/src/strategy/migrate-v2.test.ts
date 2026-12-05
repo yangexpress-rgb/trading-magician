@@ -59,7 +59,10 @@ describe('migrateV2 (schema 2 → 3)', () => {
     expect(doc.entry).not.toHaveProperty('kind');
     expect(notes.every((n) => n.effect === 'same')).toBe(true);
     const parsed = parseDefinition(v2());
-    expect(parsed).toEqual(validDefinition());
+    // Saved before schema 6, so it reads with the migrated 1% trailing stop (migrateV5),
+    // though new strategies now start without one (N591).
+    const expected = validDefinition();
+    expect(parsed).toEqual({ ...expected, risk: { ...expected.risk, trailingStopPct: '1' } });
     expect(validateStrategy(parsed, context()).errors).toEqual([]);
   });
 

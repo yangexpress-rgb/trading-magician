@@ -598,9 +598,12 @@ async function storeTrades(
   trades: BacktestResult['trades'],
 ): Promise<void> {
   await tx.delete(backtestTrades).where(eq(backtestTrades.runId, runId));
-  if (trades.length > 0) {
+  // In batches (S00039 review 6a, 2026-12-05): one INSERT of 16,418 rows
+  // overflowed the query builder's stack, and Postgres takes at most 65,535
+  // parameters a statement (17 a row). 1,000 rows is 17,000 parameters.
+  for (let i = 0; i < trades.length; i += TRADE_INSERT_BATCH) {
     await tx.insert(backtestTrades).values(
-      trades.map((t) => ({
+      trades.slice(i, i + TRADE_INSERT_BATCH).map((t) => ({
         userId,
         runId,
         cycle: t.cycle,
@@ -622,6 +625,9 @@ async function storeTrades(
     );
   }
 }
+
+/** Trade rows per INSERT when a run's trades are saved. */
+export const TRADE_INSERT_BATCH = 1000;
 
 /** Replaces a run's stored position timeline pages (ADR 0133, N452; Research Store). */
 async function storeTimeline(
