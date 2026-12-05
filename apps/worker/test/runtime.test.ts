@@ -6,6 +6,7 @@ import {
   saveOptionSignal,
   setAccountFeeds,
   createStrategy,
+  ensureSeedRules,
   eq,
   getExecutionStatus,
   getStrategy,
@@ -999,9 +1000,19 @@ describe('paper runtime: orders decided while closed wait for a session price (ย
     quoteHook = (q) => (q.instrumentId === demoA ? (undefined as unknown as Quote) : q);
     // The feed-loss pause held off, standing in for misses the feed watch
     // doesn't see (it would otherwise pause the run after a minute: next test).
-    const safety = SAFETY as { feedLossPauseMs: number };
-    const pauseMs = safety.feedLossPauseMs;
-    safety.feedLossPauseMs = 3_600_000;
+    // Since N614 the wait is the person's rule "Live prices lost": an hour here.
+    const lostFor = (durationSec: number) =>
+      t.owner.db
+        .update(schema.alertRules)
+        .set({
+          hardSet: {
+            conditions: [{ reading: 'prices_stale', op: 'gte', value: '1' }],
+            durationSec,
+          },
+        })
+        .where(and(eq(schema.alertRules.userId, userId), eq(schema.alertRules.key, 'prices_lost')));
+    await withTenant(t.app.db, { userId }, (tx) => ensureSeedRules(tx, userId));
+    await lostFor(3_600);
     try {
       clock = open;
       const { runtimeId } = await startPaper('No price', oneLeg('5'));
@@ -1026,7 +1037,7 @@ describe('paper runtime: orders decided while closed wait for a session price (ย
       expect((await cycles(runtimeId)).map((c) => c.status)).toEqual(['aborted']);
       expect((await runtimeStatus(runtimeId))?.status).toBe('running');
     } finally {
-      safety.feedLossPauseMs = pauseMs;
+      await lostFor(60);
       quoteHook = undefined;
       await stopAll();
     }
@@ -1428,6 +1439,13 @@ describe('safety: reconciliation and automatic pauses (ยง8.5, ยง8.6, ยง16.3)', (
     expect((await incidents()).map((i) => i.kind)).toEqual(['broker_disconnected']);
     expect((await runtimeStatus(runtimeId))?.status).toBe('paused');
     expect(await notificationKinds()).toContain('disconnect');
+    // It is the rule "Broker not answering" (inventory 2.1; N614), as a Hard error.
+    const [silent] = await incidents();
+    const [rule] = await t.owner.db
+      .select()
+      .from(schema.alertRules)
+      .where(and(eq(schema.alertRules.userId, userId), eq(schema.alertRules.key, 'broker_silent')));
+    expect(silent).toMatchObject({ ruleId: rule!.id, band: 'hard' });
 
     brokerDown = false;
     clock += 10_000;

@@ -46,3 +46,26 @@ were still hardcoded thresholds and notices.
 - A platform or feed is judged on every check, not only on a change of health; a first failed
   check is still not called down.
 - Drift incidents open at the next final close after the upgrade, not at once.
+
+## Group 2 (N614): the safety pauses as rules judged in code
+
+The six safety pauses of inventory group 2 are rules too, but their detection and their pause
+and resume stay in code: auto-resume (N283), the retry ladder and the incident kinds it keys on
+are unchanged. Each pause reads its rule:
+
+| Inventory | Rule                       | Band         | What can be edited                        |
+| --------- | -------------------------- | ------------ | ----------------------------------------- |
+| 2.1       | Broker silent              | Hard, pause  | name, words, wait (default 60 s)          |
+| 2.2       | Alpaca throttling          | Hard, pause  | name, words, wait (default 5 minutes)     |
+| 2.3       | Prices stale               | Notification | name, words (threshold is the strategy's) |
+| 2.4       | Live prices lost           | Hard, pause  | name, words, wait (default 60 s)          |
+| 2.5       | Every account feed stopped | Hard, pause  | name, words (60 s shared with failover)   |
+| 2.6       | Account daily loss limit   | Hard, pause  | name, words (limit is the account's, D5)  |
+
+- The code reads the person's wait through `codeRule(tx, userId, key)`; a wait must be 10 s to
+  60 minutes. Code rules are always on; conditions, consequence and auto-close keep their seed
+  values whatever an edit sends.
+- The incidents they open keep their old kinds (`broker_disconnected`, `stale_data`,
+  `feed_loss`, `account_feed`, `account_daily_loss`) and now carry the rule and band, so they list
+  under the rule and count as its open incidents. Their resolve keeps its own terms.
+- Resume terms are stated in words on the rule (D4), not editable.

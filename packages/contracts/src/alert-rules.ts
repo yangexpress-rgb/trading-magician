@@ -59,6 +59,8 @@ export interface AlertRuleDto {
   scope: 'account' | 'run' | 'system';
   /** What it watches, in words. */
   watches: string;
+  /** A safety pause judged in code (N614): only the duration may change; its resume terms (D4). */
+  codeDriven: { editable: 'duration' | 'none'; resumeTerms: string | null } | null;
   enabled: boolean;
   autoClose: boolean;
   consequence: 'hold_entries' | 'pause_runs';

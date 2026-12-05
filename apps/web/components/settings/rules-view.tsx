@@ -67,6 +67,13 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
   storage: 'Judged at each storage check of the worker, every 15 minutes.',
   run_options: 'Judged on each options decision day of the run.',
   run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
+  run_broker:
+    'Watched by each running run on every pass: how long the broker has not answered, or has answered “too many requests”.',
+  run_prices: 'Watched by each running run on every pass: how old its newest price is.',
+  account_feeds:
+    'Watched by the account’s data-feed check: whether every turned-on price feed has stopped.',
+  account_loss:
+    'Watched after each fill and figures fetch: the account’s loss today against its own daily loss limit (Accounts settings).',
 };
 
 const UNIT_LABEL = { pct: 'Percent', usd: 'Dollars', days: 'Days', flag: '' } as const;
@@ -194,6 +201,7 @@ function RuleCard({ rule, onEdit }: { rule: AlertRuleDto; onEdit: () => void }) 
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-base font-semibold">{rule.name}</h3>
         <Badge tone={rule.enabled ? 'ok' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</Badge>
+        {rule.codeDriven && <Badge tone="neutral">Safety pause</Badge>}
         <Button size="sm" className="ml-auto" onClick={onEdit}>
           Edit
         </Button>
@@ -204,11 +212,22 @@ function RuleCard({ rule, onEdit }: { rule: AlertRuleDto; onEdit: () => void }) 
         {rule.notifyText && <li>Notify when {rule.notifyText}.</li>}
         {rule.hardText && <li>Hard error when {rule.hardText}.</li>}
         {rule.hardText && <li>{consequenceText(rule)}</li>}
-        <li>
-          {rule.autoClose
-            ? 'An incident closes on its own once neither line is crossed.'
-            : 'An incident stays open until you resolve it.'}
-        </li>
+        {rule.codeDriven?.resumeTerms ? (
+          <li>{rule.codeDriven.resumeTerms}</li>
+        ) : (
+          <li>
+            {rule.autoClose
+              ? 'An incident closes on its own once neither line is crossed.'
+              : 'An incident stays open until you resolve it.'}
+          </li>
+        )}
+        {rule.codeDriven && (
+          <li>
+            {rule.codeDriven.editable === 'duration'
+              ? 'Always on. Only how long it waits can be changed.'
+              : 'Always on. Its limit comes from the strategy or account settings.'}
+          </li>
+        )}
       </ul>
       {rule.openIncidents > 0 && (
         <p>
@@ -253,6 +272,7 @@ function RuleEditor({
     notify: rule.notify,
     hard: rule.hard,
   });
+  const code = rule.codeDriven;
   const family = familyOf(rule);
   const blankSet = (): ConditionSetDto => ({ conditions: [conditionOn(family[0] ?? 'books_pct')] });
   const [busy, setBusy] = useState(false);
@@ -428,17 +448,53 @@ function RuleEditor({
         maxLength={500}
         onChange={(e) => setDraft({ ...draft, description: e.target.value })}
       />
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={draft.enabled}
-          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-        />
-        On (off stops new evaluations; open incidents stay until resolved)
-      </label>
-      {bandEditor('notify', 'Notification', 'Notify when')}
-      {rule.scope !== 'system' && bandEditor('hard', 'Hard error', 'Hard error when')}
-      {draft.hard && (
+      {code ? (
+        <>
+          <p className="text-ink-muted">
+            {[
+              rule.notifyText && `Notify when ${rule.notifyText}.`,
+              rule.hardText && `Hard error when ${rule.hardText}.`,
+            ]
+              .filter(Boolean)
+              .join(' ')}{' '}
+            This safety pause is judged by the app and is always on.
+            {code.resumeTerms ? ` ${code.resumeTerms}` : ''}
+          </p>
+          {code.editable === 'duration' && draft.hard && (
+            <div className="w-56">
+              <TextField
+                label="Held for at least (seconds)"
+                name={`${rule.id}-hard-seconds`}
+                inputMode="numeric"
+                hint="10 seconds to 60 minutes."
+                value={String(draft.hard.durationSec ?? 0)}
+                onChange={(e) => {
+                  const sec = Number(e.target.value);
+                  if (!draft.hard) return;
+                  setBand('hard', {
+                    conditions: draft.hard.conditions,
+                    ...(Number.isFinite(sec) && sec > 0 ? { durationSec: Math.round(sec) } : {}),
+                  });
+                }}
+              />
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+            />
+            On (off stops new evaluations; open incidents stay until resolved)
+          </label>
+          {bandEditor('notify', 'Notification', 'Notify when')}
+          {rule.scope !== 'system' && bandEditor('hard', 'Hard error', 'Hard error when')}
+        </>
+      )}
+      {!code && draft.hard && (
         <SelectField
           label="On a hard error"
           name={`${rule.id}-consequence`}
@@ -453,14 +509,16 @@ function RuleEditor({
           </option>
         </SelectField>
       )}
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={draft.autoClose}
-          onChange={(e) => setDraft({ ...draft, autoClose: e.target.checked })}
-        />
-        Close an incident on its own once neither line is crossed
-      </label>
+      {!code && (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={draft.autoClose}
+            onChange={(e) => setDraft({ ...draft, autoClose: e.target.checked })}
+          />
+          Close an incident on its own once neither line is crossed
+        </label>
+      )}
       <details className="rounded-md border border-line px-3 py-2">
         <summary className="cursor-pointer">Advanced: where the readings come from</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-ink-muted">

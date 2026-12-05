@@ -24,6 +24,11 @@ export const RULE_READINGS = [
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
+  'broker_silent',
+  'broker_throttled',
+  'prices_stale',
+  'feeds_stopped',
+  'daily_loss_reached',
 ] as const;
 export type RuleReading = (typeof RULE_READINGS)[number];
 
@@ -42,7 +47,13 @@ export type ReadingSource =
   /** At each options decision day of a run. */
   | 'run_options'
   /** At each rebalance step of a state-machine run. */
-  | 'run_machine';
+  | 'run_machine'
+  /** Group 2 (N614): the run's own safety checks, every pass; judged in code. */
+  | 'run_broker'
+  | 'run_prices'
+  /** Group 2 (N614): the account's feed chain and daily loss; judged in code. */
+  | 'account_feeds'
+  | 'account_loss';
 
 export type ReadingUnit = 'pct' | 'usd' | 'days' | 'flag';
 
@@ -148,6 +159,57 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     detail:
       "Rebalance stuck: a state-machine run's move to a new state did not finish within 5 trading days (the engine's own limit, shared with back tests), so holdings stay as they are until the next switch. Clears when a later move finishes or a newer one supersedes it.",
   },
+  broker_silent: {
+    name: 'broker silent',
+    unit: 'flag',
+    source: 'run_broker',
+    lead: 'broker silent is',
+    whenSet: 'the broker does not answer',
+    shown: ['the broker is not answering', 'the broker answers'],
+    detail:
+      "Broker silent: the run's calls to the broker fail as unreachable. Checked on every pass of the run.",
+  },
+  broker_throttled: {
+    name: 'throttled',
+    unit: 'flag',
+    source: 'run_broker',
+    lead: 'throttled is',
+    whenSet: 'Alpaca refuses requests as over the key’s limit',
+    shown: ['Alpaca refuses requests as over the limit', 'Alpaca accepts requests'],
+    detail:
+      'Throttled: Alpaca answers "too many requests" for the run\'s key. Checked on every pass of the run.',
+  },
+  prices_stale: {
+    name: 'prices stale',
+    unit: 'flag',
+    source: 'run_prices',
+    lead: 'prices stale is',
+    whenSet: 'a watched price is older than the strategy’s own stale-data setting',
+    shown: ['a watched price is stale', 'prices are current'],
+    detail:
+      'Prices stale: a price the run\'s rules watch is older than the strategy\'s own "stale data" seconds (Execution settings) while the market is open. A quiet stock is not stale while the feed is live. The threshold is set on each strategy, not here (D5).',
+  },
+  feeds_stopped: {
+    name: 'every feed stopped',
+    unit: 'flag',
+    source: 'account_feeds',
+    lead: 'every feed stopped is',
+    whenSet:
+      'the account’s primary feed and every fallback send no current price (older than 60 s)',
+    shown: ['every feed has stopped', 'a feed sends current prices'],
+    detail:
+      "Every feed stopped: the account's primary data feed and each fallback have no quote newer than 60 s. The 60 s is also what moves prices to a fallback (a built-in rule), so it is not set here.",
+  },
+  daily_loss_reached: {
+    name: 'daily loss limit reached',
+    unit: 'flag',
+    source: 'account_loss',
+    lead: 'daily loss reached is',
+    whenSet: 'the day’s loss reaches the account’s own daily loss limit',
+    shown: ['the daily loss limit is reached', 'within the daily loss limit'],
+    detail:
+      "Daily loss: the account's loss since the New York day began, against its own daily loss limit, set in Settings › Trading platforms and accounts (D5), not here.",
+  },
 };
 
 /** The readings a rule may use beside one it already uses: those from the same source. */
@@ -203,6 +265,13 @@ export interface SeedRule {
   notificationKind: string;
   /** System rules belong to the platform admin only (§2). */
   adminOnly?: boolean;
+  /**
+   * Group 2 (N614): judged by the code that acts on it (a pause and its
+   * resume need the run's own pass), with the rule as data. `duration` lets a
+   * person set the Hard set's "held for" time; nothing else is editable, and
+   * it can't be turned off. Its resume terms are stated in words (D4).
+   */
+  codeDriven?: { editable: 'duration' | 'none'; resumeTerms: string | null };
 }
 
 /** The seed rule "Books over the account" with Yong's thresholds (§6). */
@@ -339,8 +408,140 @@ export const SEED_RULES: readonly SeedRule[] = [
   },
 ];
 
+const AUTO_RESUME_TERMS =
+  'Resumes on its own once the cause has been clear for 30 s, waiting 1, then 3, then 10 minutes between tries, at most 3 times a New York day; after that a person resumes it.';
+
+/** Group 2 of the approved inventory (step 5; N614): the safety pauses, as rules judged in code. */
+export const CODE_RULES: readonly SeedRule[] = [
+  {
+    key: 'broker_silent',
+    name: 'Broker silent',
+    description:
+      "The broker stopped answering the run's calls. The run pauses because its orders and positions can't be checked; positions stay open.",
+    scope: 'run',
+    watches: 'Watches each running strategy, every pass.',
+    inventory: '2.1',
+    notificationKind: 'disconnect',
+    codeDriven: { editable: 'duration', resumeTerms: AUTO_RESUME_TERMS },
+    definition: {
+      notify: null,
+      hard: {
+        conditions: [{ reading: 'broker_silent', op: 'gte', value: '1' }],
+        durationSec: 60,
+      },
+      consequence: 'pause_runs',
+      autoClose: true,
+    },
+  },
+  {
+    key: 'broker_throttled',
+    name: 'Alpaca throttling',
+    description:
+      "Alpaca keeps refusing the key's requests as over its limit. The run pauses so it doesn't act on old answers; positions stay open.",
+    scope: 'run',
+    watches: 'Watches each running strategy, every pass.',
+    inventory: '2.2',
+    notificationKind: 'disconnect',
+    codeDriven: { editable: 'duration', resumeTerms: AUTO_RESUME_TERMS },
+    definition: {
+      notify: null,
+      hard: {
+        conditions: [{ reading: 'broker_throttled', op: 'gte', value: '1' }],
+        durationSec: 300,
+      },
+      consequence: 'pause_runs',
+      autoClose: true,
+    },
+  },
+  {
+    key: 'prices_stale',
+    name: 'Prices stale',
+    description:
+      "A price the run's rules watch is older than the strategy's own stale-data setting. Orders on it are refused meanwhile; nothing is paused yet.",
+    scope: 'run',
+    watches: 'Watches each running strategy, every pass.',
+    inventory: '2.3',
+    notificationKind: 'stale_data',
+    codeDriven: {
+      editable: 'none',
+      resumeTerms: 'Closes on its own once prices have been current for 30 s.',
+    },
+    definition: {
+      notify: { conditions: [{ reading: 'prices_stale', op: 'gte', value: '1' }] },
+      hard: null,
+      consequence: 'pause_runs',
+      autoClose: true,
+    },
+  },
+  {
+    key: 'prices_lost',
+    name: 'Live prices lost',
+    description:
+      "Prices the run's rules watch stayed stale past the strategy's own stale-data setting. The run pauses; positions stay open.",
+    scope: 'run',
+    watches: 'Watches each running strategy, every pass.',
+    inventory: '2.4',
+    notificationKind: 'disconnect',
+    codeDriven: { editable: 'duration', resumeTerms: AUTO_RESUME_TERMS },
+    definition: {
+      notify: null,
+      hard: {
+        conditions: [{ reading: 'prices_stale', op: 'gte', value: '1' }],
+        durationSec: 60,
+      },
+      consequence: 'pause_runs',
+      autoClose: true,
+    },
+  },
+  {
+    key: 'account_feeds_stopped',
+    name: 'Every feed for an account stopped',
+    description:
+      "The account's primary data feed and every fallback stopped sending current prices. Every running run on the account pauses; positions stay open.",
+    scope: 'account',
+    watches: 'Watches each of your broker accounts’ data feeds.',
+    inventory: '2.5',
+    notificationKind: 'disconnect',
+    codeDriven: {
+      editable: 'none',
+      resumeTerms:
+        'Closes once a feed sends current prices again; the paused runs stay paused until you resume them.',
+    },
+    definition: {
+      notify: null,
+      hard: { conditions: [{ reading: 'feeds_stopped', op: 'gte', value: '1' }] },
+      consequence: 'pause_runs',
+      autoClose: true,
+    },
+  },
+  {
+    key: 'account_daily_loss',
+    name: 'Account daily loss limit',
+    description:
+      "The account's loss today reached its own daily loss limit. The account halts for the rest of the New York day and its running runs pause; positions stay.",
+    scope: 'account',
+    watches: 'Watches each of your broker accounts with a daily loss limit.',
+    inventory: '2.6',
+    notificationKind: 'risk_pause',
+    codeDriven: {
+      editable: 'none',
+      resumeTerms:
+        'The halt ends with the New York day; the runs stay paused until a person resumes them.',
+    },
+    definition: {
+      notify: null,
+      hard: { conditions: [{ reading: 'daily_loss_reached', op: 'gte', value: '1' }] },
+      consequence: 'pause_runs',
+      autoClose: false,
+    },
+  },
+];
+
 export const seedRuleFor = (key: string): SeedRule | undefined =>
-  SEED_RULES.find((r) => r.key === key);
+  SEED_RULES.find((r) => r.key === key) ?? CODE_RULES.find((r) => r.key === key);
+
+/** Every rule a person is seeded with: the engine's and those judged in code. */
+export const ALL_SEED_RULES: readonly SeedRule[] = [...SEED_RULES, ...CODE_RULES];
 
 function compare(value: Decimal, op: RuleOp, threshold: Decimal): boolean {
   switch (op) {
