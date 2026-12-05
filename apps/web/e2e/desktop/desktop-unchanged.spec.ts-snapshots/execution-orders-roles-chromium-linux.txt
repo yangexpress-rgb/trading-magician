@@ -103,8 +103,7 @@
               - button
             - columnheader:
               - button
-            - columnheader:
-              - button
+            - columnheader
             - columnheader:
               - button
             - columnheader:
