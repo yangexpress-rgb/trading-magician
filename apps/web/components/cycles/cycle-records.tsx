@@ -3,8 +3,10 @@
 import type { OrderRowDto, PerformanceTradeDto } from '@tm/contracts';
 import { formatDateTime, nyDate, type DisplayPreferences } from '@tm/domain';
 import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
+import { DataTable } from '@/components/list/data-table';
+import { dayIn, type ColumnFilters, type ListColumn } from '@/lib/list-table';
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AccountLabel } from '@/components/accounts/account-label';
 import { Signed } from '@/components/signed';
 import { apiClient } from '@/lib/api-client';
@@ -38,6 +40,237 @@ import { SIDE_LABELS } from '@/lib/strategy-text';
  * Performance › Trades, all from the same cycle-trades computation. Details
  * opens the whole record with the cycle's own orders.
  */
+/** The Cycles registry (list layouts brief v0.2 §3): every column a cycle record can show. */
+export function cycleColumns({
+  showStrategy,
+  showRun,
+  prefs,
+  onDetails,
+}: {
+  showStrategy: boolean;
+  showRun: boolean;
+  prefs: DisplayPreferences;
+  onDetails: (t: PerformanceTradeDto) => void;
+}): ListColumn<PerformanceTradeDto>[] {
+  const ms = (iso: string | null) => (iso ? Date.parse(iso) : null);
+  const day = (iso: string | null) => (iso ? dayIn(iso, prefs.timeZone) : null);
+  const money = (v: string | null) => (v === null ? null : Number(v));
+  const all: (ListColumn<PerformanceTradeDto> | false)[] = [
+    showStrategy && {
+      id: 'number',
+      label: 'Number',
+      cellClassName: 'whitespace-nowrap font-mono text-xs',
+      cell: (t) => t.strategyNumber ?? '—',
+      sortValue: (t) => t.strategyNumber,
+      filter: { kind: 'values', value: (t) => t.strategyNumber },
+    },
+    showStrategy && {
+      id: 'strategy',
+      label: 'Strategy',
+      width: 256,
+      cellClassName: 'font-medium',
+      cell: (t) => (
+        <div className="truncate whitespace-nowrap" title={t.strategyName}>
+          {t.strategyName}
+        </div>
+      ),
+      sortValue: (t) => t.strategyName,
+      filter: { kind: 'values', value: (t) => t.strategyName },
+    },
+    {
+      id: 'version',
+      label: 'Version',
+      numeric: true,
+      cell: (t) => t.versionNo,
+      sortValue: (t) => t.versionNo,
+      filter: { kind: 'number', value: (t) => t.versionNo },
+    },
+    {
+      id: 'cycle',
+      label: 'Cycle',
+      numeric: true,
+      cell: (t) => t.seq,
+      sortValue: (t) => t.seq,
+      filter: { kind: 'number', value: (t) => t.seq },
+    },
+    showRun && {
+      id: 'runStarted',
+      label: 'Run started',
+      cellClassName: 'whitespace-nowrap',
+      cell: (t) => formatDay(nyDate(new Date(t.runStartedAt))),
+      sortValue: (t) => ms(t.runStartedAt),
+      filter: { kind: 'date', value: (t) => nyDate(new Date(t.runStartedAt)) },
+    },
+    showRun && {
+      id: 'account',
+      label: 'Account',
+      width: 224,
+      cell: (t) => (
+        <div className="truncate whitespace-nowrap" title={t.legs[0]?.accountName}>
+          {t.legs[0] ? <AccountLabel name={t.legs[0].accountName} mode={t.mode} oneLine /> : '—'}
+        </div>
+      ),
+      sortValue: (t) => t.legs[0]?.accountName ?? null,
+      filter: { kind: 'values', value: (t) => t.legs[0]?.accountName ?? null },
+    },
+    {
+      id: 'asset',
+      label: 'Asset',
+      cellClassName: 'text-content',
+      cell: (t) => (
+        <>
+          <div>{t.option?.underlying ?? assetText(t)}</div>
+          {t.option && (
+            <div className="whitespace-nowrap text-xs text-ink-muted">
+              {structureText(t.option)}
+            </div>
+          )}
+        </>
+      ),
+      sortValue: (t) => t.option?.underlying ?? assetText(t),
+      filter: { kind: 'values', value: (t) => t.option?.underlying ?? assetText(t) },
+    },
+    {
+      id: 'entryQuantity',
+      label: 'Entry quantity',
+      numeric: true,
+      cellClassName: 'text-content',
+      cell: (t) => entryQuantityText(t),
+      sortValue: (t) => entryQuantityText(t),
+    },
+    {
+      id: 'entryDate',
+      label: 'Entry date',
+      cellClassName: 'whitespace-nowrap',
+      cell: (t) => dateText(t.openedAt, prefs),
+      sortValue: (t) => ms(t.openedAt),
+      filter: { kind: 'date', value: (t) => day(t.openedAt) },
+    },
+    {
+      id: 'entryTime',
+      label: 'Entry time',
+      cellClassName: 'whitespace-nowrap',
+      cell: (t) => timeText(t.openedAt, prefs),
+      sortValue: (t) => ms(t.openedAt),
+    },
+    {
+      id: 'entryPrice',
+      label: 'Entry price',
+      numeric: true,
+      cell: (t) => <PriceCell price={entryPrice(t)} />,
+      sortValue: (t) => entryPrice(t),
+      filter: { kind: 'number', value: (t) => entryPrice(t) },
+    },
+    {
+      id: 'exitQuantity',
+      label: 'Exit quantity',
+      numeric: true,
+      cellClassName: 'text-content',
+      cell: (t) => <ExitQuantityCell trade={t} />,
+      sortValue: (t) => exitQuantityText(t),
+    },
+    {
+      id: 'exitDate',
+      label: 'Exit date',
+      cellClassName: 'whitespace-nowrap',
+      cell: (t) => dateText(t.closedAt, prefs),
+      sortValue: (t) => ms(t.closedAt),
+      filter: { kind: 'date', value: (t) => day(t.closedAt) },
+    },
+    {
+      id: 'exitTime',
+      label: 'Exit time',
+      cellClassName: 'whitespace-nowrap',
+      cell: (t) => timeText(t.closedAt, prefs),
+      sortValue: (t) => ms(t.closedAt),
+    },
+    {
+      id: 'exitPrice',
+      label: 'Exit price',
+      numeric: true,
+      cell: (t) => <PriceCell price={exitPrice(t)} />,
+      sortValue: (t) => exitPrice(t),
+      filter: { kind: 'number', value: (t) => exitPrice(t) },
+    },
+    {
+      id: 'held',
+      label: 'Held',
+      numeric: true,
+      cell: (t) => daysHeldText(t.daysHeld),
+      sortValue: (t) => t.daysHeld,
+      filter: { kind: 'number', value: (t) => t.daysHeld },
+    },
+    {
+      id: 'fees',
+      label: 'Fees',
+      numeric: true,
+      cell: (t) =>
+        t.fees === null ? <span className="text-ink-muted">—</span> : formatMoney(t.fees),
+      sortValue: (t) => money(t.fees),
+      filter: { kind: 'number', value: (t) => money(t.fees) },
+    },
+    {
+      id: 'net',
+      label: 'Net P/L',
+      numeric: true,
+      cell: (t) => <NetCell trade={t} />,
+      sortValue: (t) => money(t.net),
+      filter: { kind: 'number', value: (t) => money(t.net), pnl: true },
+    },
+    {
+      id: 'return',
+      label: 'Return',
+      numeric: true,
+      cellClassName: 'whitespace-normal',
+      cell: (t) => <ReturnCell trade={t} />,
+      sortValue: (t) => money(t.returnPct),
+      filter: { kind: 'number', value: (t) => money(t.returnPct), pnl: true },
+    },
+    {
+      id: 'reason',
+      label: 'Reason',
+      width: 224,
+      cell: (t) => {
+        const reason = reasonText(t);
+        return (
+          <div className="truncate whitespace-nowrap" title={reason}>
+            {reason}
+          </div>
+        );
+      },
+      sortValue: (t) => reasonText(t),
+      filter: { kind: 'values', value: (t) => reasonText(t) },
+    },
+    {
+      id: 'details',
+      label: 'Details',
+      header: <span className="sr-only">Details</span>,
+      cell: (t) => (
+        <button
+          type="button"
+          className="whitespace-nowrap text-sm underline"
+          onClick={() => onDetails(t)}
+        >
+          Details
+          <span className="sr-only">
+            {' '}
+            of {t.strategyName} cycle {t.seq}
+          </span>
+        </button>
+      ),
+    },
+  ];
+  return all.filter((c): c is ListColumn<PerformanceTradeDto> => c !== false);
+}
+
+/**
+ * One live cycle record per row (cycle-records brief v0.2 §3.1): what was
+ * traded, entry and exit with their fills, days held, net P/L, return and how
+ * it ended (§3.2). Used by the strategy page's Trades, Execution › Cycles and
+ * Performance › Trades, all from the same cycle-trades computation. Details
+ * opens the whole record with the cycle's own orders. Drawn from the Cycles
+ * registry: every row is filtered and sorted before the page is cut.
+ */
 export function CycleRecords({
   trades,
   when,
@@ -47,11 +280,18 @@ export function CycleRecords({
   prefs,
   page,
   pageSize,
+  footer,
+  filters,
+  onFilters,
+  columnTools = false,
+  rememberAs,
 }: {
   trades: PerformanceTradeDto[];
-  /** Shown a page at a time: every cycle is here, sorted as a whole, then paged by the table. */
+  /** Shown a page at a time: every cycle is here, sorted and filtered as a whole first. */
   page?: number | undefined;
   pageSize?: number | undefined;
+  /** Under the table, given how many cycles the column filters keep (the pager). */
+  footer?: ((total: number) => ReactNode) | undefined;
   when: (iso: string | null) => string;
   /** The viewer's zone and locale, for the Entry and Exit date and time columns. */
   prefs: DisplayPreferences;
@@ -60,162 +300,36 @@ export function CycleRecords({
   showStrategy?: boolean;
   /** The run and account each cycle belongs to. */
   showRun?: boolean;
+  /** Column filters kept by the page (its address). */
+  filters?: ColumnFilters | undefined;
+  onFilters?: ((filters: ColumnFilters) => void) | undefined;
+  /** Funnels, double-click filters and width handles (the layouts pilot: Execution › Cycles). */
+  columnTools?: boolean;
+  /** Where the sort is remembered; the label without one. */
+  rememberAs?: string | undefined;
 }) {
   const [open, setOpen] = useState<PerformanceTradeDto | null>(null);
+  const columns = useMemo(
+    () => cycleColumns({ showStrategy, showRun, prefs, onDetails: setOpen }),
+    [showStrategy, showRun, prefs],
+  );
   return (
     <>
-      <Table label={label} phoneStack page={page} pageSize={pageSize}>
-        <thead>
-          <tr>
-            {showStrategy && <Th>Number</Th>}
-            {showStrategy && <Th>Strategy</Th>}
-            <Th numeric>Version</Th>
-            <Th numeric>Cycle</Th>
-            {showRun && <Th>Run started</Th>}
-            {showRun && <Th>Account</Th>}
-            <Th>Asset</Th>
-            <Th numeric>Entry quantity</Th>
-            <Th>Entry date</Th>
-            <Th>Entry time</Th>
-            <Th numeric>Entry price</Th>
-            <Th numeric>Exit quantity</Th>
-            <Th>Exit date</Th>
-            <Th>Exit time</Th>
-            <Th numeric>Exit price</Th>
-            <Th numeric>Held</Th>
-            <Th numeric>Fees</Th>
-            <Th numeric>Net P/L</Th>
-            <Th numeric>Return</Th>
-            <Th>Reason</Th>
-            <Th>
-              <span className="sr-only">Details</span>
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
-          {trades.map((t) => {
-            const inPrice = entryPrice(t);
-            const outPrice = exitPrice(t);
-            const reason = reasonText(t);
-            return (
-              <tr key={t.cycleId}>
-                {showStrategy && (
-                  <Td className="whitespace-nowrap font-mono text-xs">{t.strategyNumber ?? '—'}</Td>
-                )}
-                {showStrategy && (
-                  <Td sortValue={t.strategyName} className="font-medium">
-                    <div
-                      className="max-w-[16rem] truncate whitespace-nowrap"
-                      title={t.strategyName}
-                    >
-                      {t.strategyName}
-                    </div>
-                  </Td>
-                )}
-                <Td numeric sortValue={t.versionNo}>
-                  {t.versionNo}
-                </Td>
-                <Td numeric sortValue={t.seq}>
-                  {t.seq}
-                </Td>
-                {showRun && (
-                  <Td sortValue={t.runStartedAt} className="whitespace-nowrap">
-                    {formatDay(nyDate(new Date(t.runStartedAt)))}
-                  </Td>
-                )}
-                {showRun && (
-                  <Td sortValue={t.legs[0]?.accountName ?? ''}>
-                    <div
-                      className="max-w-[14rem] truncate whitespace-nowrap"
-                      title={t.legs[0]?.accountName}
-                    >
-                      {t.legs[0] ? (
-                        <AccountLabel name={t.legs[0].accountName} mode={t.mode} oneLine />
-                      ) : (
-                        '—'
-                      )}
-                    </div>
-                  </Td>
-                )}
-                <Td className="text-content">
-                  <div>{t.option?.underlying ?? assetText(t)}</div>
-                  {t.option && (
-                    <div className="whitespace-nowrap text-xs text-ink-muted">
-                      {structureText(t.option)}
-                    </div>
-                  )}
-                </Td>
-                <Td numeric className="whitespace-nowrap text-content">
-                  {entryQuantityText(t)}
-                </Td>
-                <Td sortValue={t.openedAt} className="whitespace-nowrap">
-                  {dateText(t.openedAt, prefs)}
-                </Td>
-                <Td sortValue={t.openedAt} className="whitespace-nowrap">
-                  {timeText(t.openedAt, prefs)}
-                </Td>
-                <Td numeric sortValue={inPrice ?? ''} className="whitespace-nowrap">
-                  <PriceCell price={inPrice} />
-                </Td>
-                <Td numeric className="whitespace-nowrap text-content">
-                  <ExitQuantityCell trade={t} />
-                </Td>
-                <Td sortValue={t.closedAt ?? ''} className="whitespace-nowrap">
-                  {dateText(t.closedAt, prefs)}
-                </Td>
-                <Td sortValue={t.closedAt ?? ''} className="whitespace-nowrap">
-                  {timeText(t.closedAt, prefs)}
-                </Td>
-                <Td numeric sortValue={outPrice ?? ''} className="whitespace-nowrap">
-                  <PriceCell price={outPrice} />
-                </Td>
-                <Td numeric sortValue={t.daysHeld} className="whitespace-nowrap">
-                  {daysHeldText(t.daysHeld)}
-                </Td>
-                <Td
-                  numeric
-                  sortValue={t.fees === null ? '' : Number(t.fees)}
-                  className="whitespace-nowrap"
-                >
-                  {t.fees === null ? (
-                    <span className="text-ink-muted">—</span>
-                  ) : (
-                    formatMoney(t.fees)
-                  )}
-                </Td>
-                <Td
-                  numeric
-                  sortValue={t.net === null ? '' : Number(t.net)}
-                  className="whitespace-nowrap"
-                >
-                  <NetCell trade={t} />
-                </Td>
-                <Td numeric sortValue={t.returnPct === null ? '' : Number(t.returnPct)}>
-                  <ReturnCell trade={t} />
-                </Td>
-                <Td sortValue={reason}>
-                  <div className="max-w-[14rem] truncate whitespace-nowrap" title={reason}>
-                    {reason}
-                  </div>
-                </Td>
-                <Td>
-                  <button
-                    type="button"
-                    className="whitespace-nowrap text-sm underline"
-                    onClick={() => setOpen(t)}
-                  >
-                    Details
-                    <span className="sr-only">
-                      {' '}
-                      of {t.strategyName} cycle {t.seq}
-                    </span>
-                  </button>
-                </Td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </Table>
+      <DataTable
+        label={label}
+        columns={columns}
+        rows={trades}
+        rowKey={(t) => t.cycleId}
+        page={page}
+        pageSize={pageSize}
+        footer={footer}
+        filters={filters}
+        onFilters={onFilters}
+        today={dayIn(new Date(), prefs.timeZone)}
+        rememberAs={rememberAs}
+        columnTools={columnTools}
+        phoneStack
+      />
       <CycleRecordDialog trade={open} when={when} onClose={() => setOpen(null)} />
     </>
   );

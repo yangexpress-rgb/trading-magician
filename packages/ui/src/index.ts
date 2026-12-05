@@ -9,3 +9,4 @@ export { Card, EmptyState, PageHeader, PageTabs, pageTabActiveClass, pageTabClas
 export { DataValue, Stat } from './data-value';
 export { Table, Td, TdNumeric, Th } from './table';
 export { PHONE_QUERY } from './phone';
+export { compareValues, type CellValue, type SortDir } from './table-sort';

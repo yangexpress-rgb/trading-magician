@@ -47,6 +47,12 @@ export const FILTER_PARAMS = {
   dir: 'dir',
 } as const satisfies Record<keyof OrderFilters, string>;
 
+/**
+ * The address prefixes of each Execution list's column filters, one per list
+ * so a column id means one list's column: `cy.reason=v:Take%20profit`.
+ */
+export const COLUMN_FILTER_PREFIXES = ['cy', 'st', 'or'] as const;
+
 const PAGE_RE = /^[1-9]\d{0,5}$/;
 
 /**
@@ -76,6 +82,10 @@ export function filtersToSearch(f: OrderFilters, keep: URLSearchParams): string 
     const v = keep.get(key);
     if (v) params.set(key, v);
   }
+  // Column filters (list layouts brief v0.2 §1) stay while the bar changes.
+  keep.forEach((v, key) => {
+    if (COLUMN_FILTER_PREFIXES.some((p) => key.startsWith(`${p}.`))) params.set(key, v);
+  });
   for (const [key, param] of Object.entries(FILTER_PARAMS) as [keyof OrderFilters, string][]) {
     const value = f[key];
     if (value && !(key === 'view' && value === 'all')) params.set(param, value);
