@@ -92,7 +92,7 @@ export function optionStructure(
     opens?: number | undefined;
   },
 ): string {
-  if ((opts.opens ?? 1) > 1) return `${opts.opens} option sales`;
+  if ((opts.opens ?? 1) > 1) return `${opts.opens} option trades`;
   if (legs.length === 0) return 'Options';
   const [l] = legs;
   if (legs.length === 1 && l) {

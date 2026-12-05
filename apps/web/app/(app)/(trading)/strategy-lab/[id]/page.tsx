@@ -82,6 +82,24 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   const prefs = { timeZone: profile.timezone, locale: profile.locale };
   const loaded = await withTenant(appDb(), tenant, async (tx) => {
     const strategy = await getStrategy(tx, id);
+    // Every live cycle across the strategy's runs, one record each (brief v0.2 §3.3).
+    const trades = await listCycleTrades(tx, { strategyIds: [strategy.id] });
+    // A process's stopped runs keep their Sales section (§4.4): the runs its records name.
+    const active = new Set(strategy.runs.map((r) => r.runtimeId));
+    const stoppedRuns = strategy.definition.process
+      ? [
+          ...new Map(
+            trades.filter((t) => !active.has(t.runtimeId)).map((t) => [t.runtimeId, t]),
+          ).values(),
+        ].map((t): StoppedSalesRun => ({
+          runtimeId: t.runtimeId,
+          accountName: t.legs[0]?.accountName ?? '',
+          accountMode: t.mode,
+          versionNo: t.versionNo,
+          startedAt: t.runStartedAt,
+        }))
+      : [];
+    const salesRunIds = [...active, ...stoppedRuns.map((r) => r.runtimeId)];
     return {
       strategy,
       machineRuns: await machineRunsOf(tx, strategy),
@@ -95,15 +113,10 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           positions: await runPositions(tx, r.runtimeId),
         })),
       ),
-      // Every live cycle across the strategy's runs, one record each (brief v0.2 §3.3).
-      trades: await listCycleTrades(tx, { strategyIds: [strategy.id] }),
-      // A Wheel's sales and attribution (N407, N408).
-      wheelSales: strategy.definition.process
-        ? await listWheelSales(
-            tx,
-            strategy.runs.map((r) => r.runtimeId),
-          )
-        : new Map(),
+      trades,
+      stoppedRuns,
+      // A Wheel's sales and attribution (N407, N408), for running and stopped runs alike.
+      wheelSales: strategy.definition.process ? await listWheelSales(tx, salesRunIds) : new Map(),
       // Each process run's units, blocks and moves (§6, P3, N429).
       processRuns: strategy.definition.process
         ? await listProcessRuns(
@@ -112,7 +125,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           )
         : new Map(),
       runDefinitions: strategy.definition.process
-        ? await runDefinitionsOf(tx, strategy)
+        ? await runDefinitionsOf(tx, strategy, stoppedRuns)
         : new Map<string, StrategyDefinition>(),
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
@@ -291,7 +304,10 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         />
       )}
       <WheelSalesSection
-        runs={strategy.runs.flatMap((r) => {
+        runs={[
+          ...strategy.runs.map((r) => ({ ...r, startedAt: undefined })),
+          ...loaded.stoppedRuns,
+        ].flatMap((r) => {
           const sales = loaded.wheelSales.get(r.runtimeId);
           return sales
             ? [
@@ -301,6 +317,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
                   accountMode: r.accountMode,
                   sales,
                   definition: loaded.runDefinitions.get(r.runtimeId),
+                  stoppedFrom: r.startedAt,
                 },
               ]
             : [];
@@ -366,13 +383,23 @@ function runDto(r: StrategyRunState): StrategyRunStateDto {
  * The definition each run is pinned to (a run keeps its version's blocks
  * while the draft changes), or the strategy's own when it has no version.
  */
+/** A stopped run of a process, named by its cycle records (§4.4). */
+interface StoppedSalesRun {
+  runtimeId: string;
+  accountName: string;
+  accountMode: 'paper' | 'live';
+  versionNo: number | null;
+  startedAt: string;
+}
+
 async function runDefinitionsOf(
   tx: Transaction,
   strategy: Awaited<ReturnType<typeof getStrategy>>,
+  stopped: readonly StoppedSalesRun[] = [],
 ): Promise<Map<string, StrategyDefinition>> {
   const out = new Map<string, StrategyDefinition>();
   const byVersion = new Map<number, StrategyDefinition>();
-  for (const r of strategy.runs) {
+  for (const r of [...strategy.runs, ...stopped]) {
     let def = strategy.definition;
     if (r.versionNo !== null) {
       const known = byVersion.get(r.versionNo);

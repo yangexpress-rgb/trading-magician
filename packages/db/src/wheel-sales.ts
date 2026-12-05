@@ -18,6 +18,7 @@ import {
 import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import type { Transaction } from './client';
+import { fillFeeWithBrokerFees } from './broker-fees';
 import { notify } from './notifications';
 import {
   brokerOrders,
@@ -73,7 +74,8 @@ async function wheelFills(tx: Transaction, runtimeId: string) {
       side: orderIntents.side,
       quantity: fills.quantity,
       price: fills.price,
-      fee: fills.fee,
+      // Net of every fee, as on every other surface: the broker's fees charged to the fill too (N541).
+      fee: fillFeeWithBrokerFees,
       kind: fills.kind,
       filledAt: fills.filledAt,
       multiplier: instruments.multiplier,
@@ -434,50 +436,64 @@ export function dayOverOf(
 }
 
 /**
- * A stored sale still marked open whose contracts the run's fills show closed
- * (cycle-records brief v0.2 §4.4). The worker brings `wheel_sale` up to date
- * only while the run is running, so a contract closed after the run stopped
- * (Close from Execution) stays open in the stored row. The fills are the
- * truth: read them here, never write the row from a read.
+ * What the run's fills say about each stored sale (cycle-records brief v0.2
+ * §4.4). Money is always read from the fills, net of every fee including the
+ * broker's fees charged later (N541), which a stored row may predate. A row
+ * still marked open also takes how it closed: the worker brings `wheel_sale`
+ * up to date only while the run is running, so a contract closed after Stop
+ * (Close from Execution) stays open in the stored row. Read only: a read
+ * never writes the row.
  */
-interface ClosedSince {
-  status: WheelSaleStatus;
-  closedAt: Date | null;
+interface FromFills {
+  premium: string;
   closeCost: string;
-  shareBasis: string | null;
   sharePl: string | null;
-  closeIntentId: string | null;
+  /** Set only for a stored row marked open that the fills show closed. */
+  closed: {
+    status: WheelSaleStatus;
+    closedAt: Date | null;
+    shareBasis: string | null;
+    closeIntentId: string | null;
+  } | null;
 }
 
 async function closedSince(
   tx: Transaction,
   runtimeId: string,
   rows: readonly { openIntentId: string; status: string }[],
-): Promise<Map<string, ClosedSince>> {
-  const out = new Map<string, ClosedSince>();
-  const open = new Set(rows.filter((r) => r.status === 'open').map((r) => r.openIntentId));
-  if (open.size === 0) return out;
+): Promise<Map<string, FromFills>> {
+  const out = new Map<string, FromFills>();
+  if (rows.length === 0) return out;
+  const stored = new Map(rows.map((r) => [r.openIntentId, r.status]));
   const { list } = await wheelFills(tx, runtimeId);
   for (const r of wheelSalesFromFills(list)) {
-    if (r.status === 'open' || !open.has(r.openIntentId)) continue;
+    const status = stored.get(r.openIntentId);
+    if (status === undefined) continue;
     out.set(r.openIntentId, {
-      status: r.status,
-      closedAt: r.closedAt ? new Date(r.closedAt) : null,
+      premium: r.premium,
       closeCost: r.closeCost,
-      shareBasis: r.shareBasis,
       sharePl: r.sharePl,
-      closeIntentId: r.closeIntentId,
+      closed:
+        status === 'open' && r.status !== 'open'
+          ? {
+              status: r.status,
+              closedAt: r.closedAt ? new Date(r.closedAt) : null,
+              shareBasis: r.shareBasis,
+              closeIntentId: r.closeIntentId,
+            }
+          : null,
     });
   }
   return out;
 }
 
-/** listWheelSales' rows with closedSince applied, and the closing order's fields for those. */
+/** listWheelSales' rows with closedSince applied, and the closing order's fields for newly closed ones. */
 async function withClosedSince<
   T extends {
     openIntentId: string;
     status: string;
     closedAt: Date | null;
+    premium: string;
     closeCost: string;
     shareBasis: string | null;
     sharePl: string | null;
@@ -491,7 +507,9 @@ async function withClosedSince<
 >(tx: Transaction, runtimeId: string, rows: readonly T[]): Promise<T[]> {
   const since = await closedSince(tx, runtimeId, rows);
   if (since.size === 0) return [...rows];
-  const ids = [...since.values()].flatMap((c) => (c.closeIntentId ? [c.closeIntentId] : []));
+  const ids = [...since.values()].flatMap((c) =>
+    c.closed?.closeIntentId ? [c.closed.closeIntentId] : [],
+  );
   const intents = new Map(
     ids.length === 0
       ? []
@@ -510,16 +528,17 @@ async function withClosedSince<
         ).map((i) => [i.id, i]),
   );
   return rows.map((r) => {
-    const c = r.status === 'open' ? since.get(r.openIntentId) : undefined;
-    if (!c) return r;
+    const f = since.get(r.openIntentId);
+    if (!f) return r;
+    const money = { ...r, premium: f.premium, closeCost: f.closeCost, sharePl: f.sharePl };
+    const c = f.closed;
+    if (!c) return money;
     const i = c.closeIntentId ? intents.get(c.closeIntentId) : undefined;
     return {
-      ...r,
+      ...money,
       status: c.status,
       closedAt: c.closedAt,
-      closeCost: c.closeCost,
       shareBasis: c.shareBasis,
-      sharePl: c.sharePl,
       closeIntentId: c.closeIntentId,
       closeSource: i?.source ?? null,
       closePhase: i?.phase ?? null,
@@ -720,16 +739,10 @@ export async function campaignsByCycle(
     if (!first) continue;
     const since = await closedSince(tx, first.runtimeId, stored);
     const own = stored.map((r) => {
-      const c = r.status === 'open' ? since.get(r.openIntentId) : undefined;
-      return c
-        ? {
-            ...r,
-            status: c.status,
-            closedAt: c.closedAt,
-            closeCost: c.closeCost,
-            sharePl: c.sharePl,
-          }
-        : r;
+      const f = since.get(r.openIntentId);
+      if (!f) return r;
+      const money = { ...r, premium: f.premium, closeCost: f.closeCost, sharePl: f.sharePl };
+      return f.closed ? { ...money, status: f.closed.status, closedAt: f.closed.closedAt } : money;
     });
     const assets = await processAssetTrades(tx, first.runtimeId);
     out.set(

@@ -120,6 +120,10 @@ function systemClose(reason: string): CycleEnding {
   for (const [code, label] of Object.entries(SAFETY_CLOSE_LABELS)) {
     if (reason.startsWith(label)) return { code: code as CycleEndingCode, label, detail: reason };
   }
+  // A combo close that fell back to closing each leg on its own (combos.ts): a few words, the
+  // sentence in detail.
+  if (/each leg closes on its own/.test(reason))
+    return { code: 'safety_close', label: 'Closed leg by leg', detail: reason };
   const head = reason.split(':')[0]?.trim();
   return { code: 'safety_close', label: head || 'Safety close', detail: reason };
 }
