@@ -1,5 +1,5 @@
 import type { PerformanceTradeDto, PerformanceTradeLegDto } from '@tm/contracts';
-import { formatMoney } from '@/lib/backtest-text';
+import { formatMoney, formatPct } from '@/lib/backtest-text';
 
 /**
  * Words for one live cycle record (cycle-records brief v0.2 §3.1): what was
@@ -120,4 +120,35 @@ export function signedPriceText(p: number | null): string {
     maximumFractionDigits: 2,
   });
   return `${p > 0 ? '+' : p < 0 ? '−' : ''}${abs}`;
+}
+
+/**
+ * An options record's return on honest bases (cycle-records brief v0.2 §4.2).
+ * `returnPct` is net ÷ premium, so a credit trade's reads "of the credit kept"
+ * and a debit trade's "of debit paid"; a credit trade also shows net ÷ max loss
+ * (at order time), and a cash-secured put net ÷ the cash set aside. Empty for
+ * a stock cycle or while nothing has been realised.
+ */
+export function optionReturnLines(
+  t: Pick<PerformanceTradeDto, 'option' | 'net' | 'returnPct'>,
+): { basis: string; extra: string[] } | null {
+  const o = t.option;
+  if (!o || t.returnPct === null || t.net === null) return null;
+  if (o.kind === 'debit') return { basis: 'of debit paid', extra: [] };
+  const net = Number(t.net);
+  const extra: string[] = [];
+  if (o.maxLoss !== null && Number(o.maxLoss) > 0)
+    extra.push(
+      `${formatPct(((net / Number(o.maxLoss)) * 100).toFixed(2), true)} of max loss (${formatMoney(o.maxLoss)})`,
+    );
+  if (o.cashSetAside !== null && Number(o.cashSetAside) > 0)
+    extra.push(
+      `${formatPct(((net / Number(o.cashSetAside)) * 100).toFixed(2), true)} of cash set aside (${formatMoney(o.cashSetAside)})`,
+    );
+  return { basis: 'of the credit kept', extra };
+}
+
+/** "Cash-secured put · 30 DTE": an options cycle's structure line (§4.1). */
+export function structureText(o: NonNullable<PerformanceTradeDto['option']>): string {
+  return o.dteAtEntry === null ? o.structure : `${o.structure} · ${o.dteAtEntry} DTE`;
 }

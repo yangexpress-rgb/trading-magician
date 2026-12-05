@@ -2769,9 +2769,25 @@ export function waitsForSessionPrice(
 }
 
 /** The options path's view of a pass, or undefined while options trading is off. */
+/** Each pass's underlying quotes read for options orders' records (§4.3), one read per underlying. */
+const underlyingQuotes = new WeakMap<PassContext, Map<string, Promise<Quote | undefined>>>();
+
 function optionContext(tx: Transaction, ctx: PassContext): OptionPassContext | undefined {
   if (!ctx.optionQuotes) return undefined;
   return {
+    underlyingQuote: (underlyingId) => {
+      let cache = underlyingQuotes.get(ctx);
+      if (!cache) underlyingQuotes.set(ctx, (cache = new Map()));
+      let q = cache.get(underlyingId);
+      if (!q) {
+        const ref = ctx.work.instruments.get(underlyingId);
+        q = ref
+          ? ctx.quotes.latestQuote({ instrumentId: underlyingId, symbol: ref.symbol })
+          : Promise.resolve(undefined);
+        cache.set(underlyingId, q);
+      }
+      return q;
+    },
     tx,
     work: ctx.work,
     broker: ctx.broker,

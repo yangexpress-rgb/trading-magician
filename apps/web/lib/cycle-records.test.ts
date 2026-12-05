@@ -7,9 +7,11 @@ import {
   entryText,
   exitPrice,
   exitText,
+  optionReturnLines,
   reasonText,
   signedPriceText,
   singleInstrument,
+  structureText,
   totalCost,
   totalProceeds,
 } from './cycle-records';
@@ -155,5 +157,41 @@ describe('entry and exit prices as cash flow (Yong, 2026-12-04)', () => {
       ],
     };
     expect(signedPriceText(entryPrice(debit))).toBe('−3.00');
+  });
+});
+
+describe('options record return bases (brief v0.2 §4.2)', () => {
+  const story = {
+    underlying: 'SPY',
+    structure: 'Cash-secured put',
+    dteAtEntry: 30,
+    kind: 'credit' as const,
+    entryNet: '1533.00',
+    exitNet: '-1435.00',
+    maxLoss: '72570.00',
+    maxLossBasis: 'order_time' as const,
+    cashSetAside: '74100.00',
+    underlyingAtEntry: null,
+    underlyingAtExit: null,
+    underlyingMovePct: null,
+    ivPercentileAtEntry: null,
+  };
+
+  it('reads F1 as credit kept, share of max loss and of cash set aside', () => {
+    expect(optionReturnLines({ option: story, net: '97.92', returnPct: '6.39' })).toEqual({
+      basis: 'of the credit kept',
+      extra: ['+0.13% of max loss ($72,570.00)', '+0.13% of cash set aside ($74,100.00)'],
+    });
+    expect(structureText(story)).toBe('Cash-secured put · 30 DTE');
+  });
+
+  it('reads a debit trade on the debit paid, and nothing for stock or open cycles', () => {
+    const debit = { ...story, kind: 'debit' as const, maxLoss: '210.00', cashSetAside: null };
+    expect(optionReturnLines({ option: debit, net: '-50', returnPct: '-23.81' })).toEqual({
+      basis: 'of debit paid',
+      extra: [],
+    });
+    expect(optionReturnLines({ option: null, net: '5', returnPct: '1' })).toBeNull();
+    expect(optionReturnLines({ option: story, net: null, returnPct: null })).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import {
   applyBrokerUpdates,
   ensureOptionInstrument,
   idempotencyKey,
+  latestIvPercentile,
   markOrderSubmitted,
   saveCycle,
   loadContractList,
@@ -99,6 +100,38 @@ export interface OptionPassContext {
         request: MultiLegOrderRequest,
       ) => Promise<'sent' | 'refused' | 'unavailable'>)
     | undefined;
+  /** The pass's own stock quote for an underlying, for an order's record at order time (§4.3). */
+  underlyingQuote?: ((underlyingId: string) => Promise<Quote | undefined>) | undefined;
+}
+
+/**
+ * Cycle-records brief v0.2 §4.3: what an options order's record keeps of the
+ * moment it was priced. The underlying's price (the quote the pass already
+ * holds, or the pass's own read of it) on every Entry, Exit and close, and
+ * its stored IV percentile on an Entry. Nothing here can stop an order: a
+ * value the app can't read is left out, and the record says Not recorded.
+ */
+export async function orderTimeSnapshot(
+  ctx: Pick<OptionPassContext, 'tx' | 'now' | 'logger' | 'underlyingQuote'>,
+  underlyingId: string,
+  opts: { entry: boolean; quote?: Quote | undefined },
+): Promise<Pick<OptionOrderDetail, 'underlyingPrice' | 'ivPercentile'>> {
+  const out: Pick<OptionOrderDetail, 'underlyingPrice' | 'ivPercentile'> = {};
+  try {
+    const q = opts.quote ?? (await ctx.underlyingQuote?.(underlyingId));
+    if (q && q.last.gt(0))
+      out.underlyingPrice = { price: q.last.toString(), at: q.at, source: q.source };
+    if (opts.entry) {
+      // A savepoint, so a failed read can't end the pass's transaction.
+      const iv = await ctx.tx.transaction((sp) =>
+        latestIvPercentile(sp, underlyingId, nyDate(ctx.now)),
+      );
+      if (iv) out.ivPercentile = iv;
+    }
+  } catch (err) {
+    ctx.logger.warn({ underlyingId, err }, 'order-time snapshot not read');
+  }
+  return out;
 }
 
 export interface OptionLegInput {
@@ -481,6 +514,10 @@ export async function placeOptionLeg(
     account: sized.closing ? undefined : await input.account?.(),
     ...(sold ? { combo: sold } : {}),
   });
+  Object.assign(
+    detail,
+    await orderTimeSnapshot(ctx, order.instrumentId, { entry, quote: input.underlying }),
+  );
   const recorded = await recordOrderIntent(tx, work.userId, {
     runtimeId: work.id,
     strategyId: work.strategyId,
@@ -1145,6 +1182,7 @@ export async function placeOptionFlatten(
     openPositions: 0,
     instrumentHeld: true,
   });
+  Object.assign(detail, await orderTimeSnapshot(ctx, ref.option.underlyingId, { entry: false }));
   const recorded = await recordOrderIntent(tx, work.userId, {
     runtimeId: work.id,
     strategyId: work.strategyId,

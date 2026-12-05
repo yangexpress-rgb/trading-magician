@@ -51,6 +51,7 @@ import {
   resolveSpec,
   type OptionLegInput,
   type OptionPassContext,
+  orderTimeSnapshot,
 } from './orders';
 
 /**
@@ -335,6 +336,11 @@ async function placeComboEntry(
   // Every leg is recorded: all go, or all are refused with the same reason (A4).
   const legs: OptionComboRecord['legs'] = [];
   const allLegs = combo.legs.map((o, i) => priced[i] ?? undefined);
+  // §4.3: the underlying's price and IV percentile as the set was priced.
+  const snapshot = await orderTimeSnapshot(ctx, combo.underlyingId, {
+    entry: true,
+    quote: input.underlying,
+  });
   for (const [i, o] of combo.legs.entries()) {
     const p = allLegs[i];
     const legKey = comboLegClientOrderId(key, p?.symbol ?? `leg${i + 1}`);
@@ -373,6 +379,7 @@ async function placeComboEntry(
               ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
               ...(netRule && !unpriced ? { net: netRule } : {}),
               combo: comboDetail,
+              ...snapshot,
             },
           }
         : {}),
@@ -534,6 +541,10 @@ async function placeComboExit(
     ? refusal(problem.code, problem.message)
     : { ok: true, checks: [] };
   const legs: OptionComboRecord['legs'] = [];
+  const snapshot = await orderTimeSnapshot(ctx, combo.underlyingId, {
+    entry: false,
+    quote: input.underlying,
+  });
   for (const p of priced) {
     const recorded = await recordOrderIntent(tx, work.userId, {
       runtimeId: work.id,
@@ -566,6 +577,7 @@ async function placeComboExit(
         ...p.detail,
         ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
         combo: comboDetail,
+        ...snapshot,
       },
     });
     if (recorded.created && recorded.state === 'ready')
@@ -662,6 +674,7 @@ export async function closeProcessSet(
     path: 'combo' as const,
   };
   const legs: OptionComboRecord['legs'] = [];
+  const snapshot = underlyingId ? await orderTimeSnapshot(ctx, underlyingId, { entry: false }) : {};
   for (const p of priced) {
     const recorded = await recordOrderIntent(tx, work.userId, {
       runtimeId: work.id,
@@ -694,6 +707,7 @@ export async function closeProcessSet(
         ...p.detail,
         ...(p.quote ? { quote: quoteRecord(p.quote, ctx.now) } : {}),
         combo: comboDetail,
+        ...snapshot,
       },
     });
     if (recorded.created && recorded.state === 'ready')

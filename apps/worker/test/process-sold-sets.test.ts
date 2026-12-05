@@ -137,6 +137,7 @@ const intents = (strategyId: string) =>
         filled: schema.brokerOrders.filledQuantity,
         averagePrice: schema.brokerOrders.averagePrice,
         risk: schema.orderIntents.risk,
+        createdAt: schema.orderIntents.createdAt,
       })
       .from(schema.orderIntents)
       .innerJoin(schema.brokerOrders, eq(schema.brokerOrders.intentId, schema.orderIntents.id))
@@ -1445,7 +1446,18 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect(await runStatus(run.id)).toBe('running');
     clock = Date.parse('2027-06-10T14:30:05Z');
     await pass();
-    const today = (await entries(s.id)).slice(before);
+    // Rows one pass writes share its transaction's created_at, so their order is a tie:
+    // the pass's sit-out row reads after its refusals.
+    const today = (await entries(s.id))
+      .slice(before)
+      .map((r, i) => ({ r, i }))
+      .sort(
+        (a, b) =>
+          a.r.createdAt.getTime() - b.r.createdAt.getTime() ||
+          Number(codeOf(a.r) === 'option_sit_out') - Number(codeOf(b.r) === 'option_sit_out') ||
+          a.i - b.i,
+      )
+      .map(({ r }) => r);
     expect(today.map(codeOf)).toEqual([
       'option_spread_wide',
       'option_spread_wide',
