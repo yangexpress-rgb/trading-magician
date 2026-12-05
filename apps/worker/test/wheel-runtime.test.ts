@@ -510,6 +510,42 @@ describe('the Wheel on paper', LIFECYCLE, () => {
     expect(stale.campaigns).toEqual(mine.campaigns);
     const [staleRecord] = await as((tx) => listCycleTrades(tx, { runtimeIds: [run.id] }));
     expect(staleRecord?.campaigns).toEqual(mine.campaigns);
+    // Totals are net of every fee (N541): a broker fee charged to the first put's fill comes
+    // off its sale, its campaign and the attribution alike, and they still add up.
+    const [putFill] = await t.owner.db
+      .select({ id: schema.fills.id })
+      .from(schema.fills)
+      .where(eq(schema.fills.intentId, sold[0]!.id));
+    const [fee] = await t.owner.db
+      .insert(schema.brokerFees)
+      .values({
+        userId,
+        accountId,
+        externalId: 'wheel-fee-test',
+        tradeDate: '2026-10-05',
+        kind: 'reg',
+        amount: '0.08',
+        description: 'REG fee',
+        attributed: true,
+      })
+      .returning({ id: schema.brokerFees.id });
+    await t.owner.db.insert(schema.brokerFeeShares).values({
+      userId,
+      feeId: fee!.id,
+      fillId: putFill!.id,
+      runtimeId: run.id,
+      amount: '0.08',
+    });
+    const net = (await as((tx) => listWheelSales(tx, [run.id]))).get(run.id)!;
+    const less = (v: string) => new Decimal(v).minus('0.08').toFixed(2);
+    expect(net.sales[2]?.premium).toBe(less(mine.sales[2]!.premium));
+    expect(net.campaigns.campaigns[0]?.total).toBe(less(mine.campaigns.campaigns[0]!.total));
+    expect(net.attribution.total).toBe(less(mine.attribution.total));
+    expect(
+      net.campaigns.campaigns.reduce((sum, c) => sum.plus(c.total), new Decimal(0)).toFixed(2),
+    ).toBe(net.attribution.total);
+    const [netRecord] = await as((tx) => listCycleTrades(tx, { runtimeIds: [run.id] }));
+    expect(netRecord?.campaigns).toEqual(net.campaigns);
   });
 
   it('pauses the run and marks the sale superseded when the broker never records an assignment (O275, F7)', async () => {

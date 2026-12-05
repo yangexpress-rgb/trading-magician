@@ -10,6 +10,7 @@ import {
   and,
   eq,
   generateCredentialKeyPair,
+  listCycleTrades,
   listPlatforms,
   listWheelSales,
   provisionWorkspace,
@@ -524,6 +525,22 @@ describe('the process amendment on paper', LIFECYCLE, () => {
     const sum = sold.sales.reduce((a, x) => a.plus(x.premium).minus(x.closeCost), new Decimal(0));
     expect(sold.attribution.longLegs).toBe(sum.toFixed(2));
     expect(sum.gt(0)).toBe(true);
+    // Its cycle record reads the set as one bought straddle (cycle-records brief v0.2 §4.1):
+    // a process places each leg on its own, in one pass. A debit trade's max loss is the debit paid.
+    const [record] = await as((tx) => listCycleTrades(tx, { runtimeIds: [run.id] }));
+    const debit = bought
+      .reduce(
+        (a, r) => a.plus(new Decimal(r.averagePrice!).times(r.quantity).times(100)),
+        new Decimal(0),
+      )
+      .toFixed(2);
+    expect(record?.option).toMatchObject({
+      structure: 'Long straddle',
+      kind: 'debit',
+      dteAtEntry: 3,
+      maxLoss: debit,
+      maxLossBasis: 'debit_paid',
+    });
 
     // Repeat: the next decision buys the set again, and it runs to expiry.
     clock = Date.parse('2026-11-03T15:31:00Z');

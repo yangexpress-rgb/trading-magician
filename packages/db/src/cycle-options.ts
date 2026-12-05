@@ -76,7 +76,10 @@ export async function cycleOptionStories(
             fillId: fills.id,
             filledAt: fills.filledAt,
             intentId: orderIntents.id,
-            group: sql<string>`coalesce(${orderIntents.orderGroupId}, ${orderIntents.id}::text)`,
+            // One open: a combo's group, or the orders one pass placed together (a process places
+            // each block's leg on its own, so a bought straddle is two orders of one pass; rows of
+            // one pass share created_at).
+            group: sql<string>`coalesce(${orderIntents.orderGroupId}, ${orderIntents.createdAt}::text)`,
             detail: orderIntents.optionDetail,
           })
           .from(fills)
