@@ -219,7 +219,8 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await runs
     .getByRole('row', { name: /Paper buyer/ })
     .getByRole('cell')
-    .first()
+    // The Type cell: the Number and Strategy cells are links (N615).
+    .nth(2)
     .dblclick();
   await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
   await expect(page).not.toHaveURL(/from=/);
