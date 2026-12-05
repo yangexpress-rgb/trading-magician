@@ -11,8 +11,10 @@ import { recordBrokerFigures } from '../src/live-gate';
 import { idempotencyKey, markOrderFailed, recordOrderIntent } from '../src/orders';
 import { provisionWorkspace } from '../src/provision';
 import { recentOrderStates } from '../src/runtime';
+import { ruleSettings, updateRule, type RuleEdit } from '../src/rule-settings';
 import {
   alertRuleStates,
+  auditEvents,
   brokerConnections,
   executionIncidents,
   incidentEvents,
@@ -538,9 +540,24 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
         resolvedBy: 'system',
       })
       .returning();
+    // The retired 125% rule's readings, as migration 0152 copied them to both events.
+    const oldReadings = { ratio: '1.2662', books: '129422.10', equity: '102216.40' };
     await t.owner.db.insert(incidentEvents).values([
-      { userId, incidentId: upgraded!.id, kind: 'opened', actor: 'system', at: upgraded!.openedAt },
-      { userId, incidentId: upgraded!.id, kind: 'closed_by_upgrade', actor: 'system' },
+      {
+        userId,
+        incidentId: upgraded!.id,
+        kind: 'opened',
+        actor: 'system',
+        at: upgraded!.openedAt,
+        readings: oldReadings,
+      },
+      {
+        userId,
+        incidentId: upgraded!.id,
+        kind: 'closed_by_upgrade',
+        actor: 'system',
+        readings: oldReadings,
+      },
     ]);
     const log = await as((tx) => listIncidentLog(tx));
     expect(log.rows.find((r) => r.id === note!.id)!.status).toBe('dismissed');
@@ -568,6 +585,11 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
       ['opened', '2026-12-05T04:12:02.000Z'],
       ['closed_by_upgrade', expect.any(String)],
     ]);
+    // Step 4 nit: the stored readings of the retired rule render in words.
+    expect(d!.events.map((e) => e.readings)).toEqual([
+      '127% books ($129,422 of $102,216 equity)',
+      '127% books ($129,422 of $102,216 equity)',
+    ]);
   });
 
   it('a run starting or stopping re-evaluates the account at once (§5)', async () => {
@@ -580,5 +602,115 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
     const rows = await ruleIncidents(a);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ band: 'hard', holdsEntries: true });
+  });
+});
+
+describe('rule settings and edit (step 4: §3, check 7; N612)', () => {
+  it('lists the rule as sentences and the read-only built-ins', async () => {
+    const settings = await as((tx) => ruleSettings(tx, userId));
+    const seed = settings.rules.find((r) => r.key === 'books_over_account')!;
+    expect(seed.notifyText).toBe('invested is over 50% and books are over 200%');
+    expect(seed.hardText).toBe('invested is over 80% and books are over 150%');
+    expect(settings.builtIns.length).toBe(11);
+    expect(settings.builtIns.every((b) => b.terms.length > 0)).toBe(true);
+    expect(settings.readings.map((r) => r.id)).toEqual([
+      'books_pct',
+      'invested_pct',
+      'reserved_pct',
+    ]);
+  });
+
+  it('an edit changes the next evaluation, is audited before/after, and leaves open incidents as they were', async () => {
+    const seed = (await as((tx) => ruleSettings(tx, userId))).rules.find(
+      (r) => r.key === 'books_over_account',
+    )!;
+    // An open Notification on one account (books 230%, invested 55%).
+    const a = await account('230000');
+    await figures(a, '55000');
+    await judge(a);
+    const [open] = await ruleIncidents(a);
+    expect(open).toMatchObject({ band: 'notification', resolvedAt: null });
+    // A second account under both of today's lines: books 160%, invested 70%.
+    const b = await account('160000');
+    await figures(b, '70000');
+    await judge(b);
+    expect(await ruleIncidents(b)).toHaveLength(0);
+
+    const edit: RuleEdit = {
+      name: seed.name,
+      description: seed.description,
+      enabled: true,
+      autoClose: seed.autoClose,
+      consequence: seed.consequence,
+      notify: seed.notify,
+      hard: {
+        conditions: [
+          { reading: 'invested_pct', op: 'gt', value: '60' },
+          { reading: 'books_pct', op: 'gt', value: '150' },
+        ],
+      },
+    };
+    await as((tx) => updateRule(tx, { userId, ruleId: seed.id, edit, now: later(1) }));
+
+    // Account a's incident keeps its band, summary and open state.
+    const [aAfter] = await ruleIncidents(a);
+    expect(aAfter).toMatchObject({ id: open!.id, band: 'notification', summary: open!.summary });
+    expect(aAfter!.resolvedAt).toBeNull();
+    // Account b is judged at once on the new Hard line (70% > 60%): a Hard error opens.
+    const [bAfter] = await ruleIncidents(b);
+    expect(bAfter).toMatchObject({ band: 'hard', holdsEntries: true });
+
+    const [audit] = await t.owner.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.action, 'alert_rule.updated'), eq(auditEvents.resourceId, seed.id)),
+      );
+    const ctx = audit!.context as { before: { hard: unknown }; after: { hard: unknown } };
+    expect(audit!.userId).toBe(userId);
+    expect(audit!.actorType).toBe('user');
+    expect(ctx.before.hard).toEqual(seed.hard);
+    expect(ctx.after.hard).toEqual(edit.hard);
+
+    const listed = (await as((tx) => ruleSettings(tx, userId))).rules.find(
+      (r) => r.id === seed.id,
+    )!;
+    expect(listed.hardText).toBe('invested is over 60% and books are over 150%');
+
+    // Put the seed thresholds back for anything after this.
+    await as((tx) =>
+      updateRule(tx, {
+        userId,
+        ruleId: seed.id,
+        edit: { ...edit, hard: seed.hard },
+        now: later(2),
+      }),
+    );
+  });
+
+  it("refuses an unknown rule or another person's rule", async () => {
+    const [other] = await t.auth.db
+      .insert(users)
+      .values({ name: 'other', email: 'alert-rules-other@example.test' })
+      .returning({ id: users.id });
+    await provisionWorkspace(t.app.db, { userId: other!.id, displayName: 'Other' });
+    const theirs = await withTenant(t.app.db, { userId: other!.id }, (tx) =>
+      ruleSettings(tx, other!.id),
+    );
+    const edit: RuleEdit = {
+      name: 'x',
+      description: '',
+      enabled: false,
+      autoClose: false,
+      consequence: 'hold_entries',
+      notify: null,
+      hard: { conditions: [{ reading: 'books_pct', op: 'gt', value: '1' }] },
+    };
+    await expect(
+      as((tx) => updateRule(tx, { userId, ruleId: theirs.rules[0]!.id, edit })),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      as((tx) => updateRule(tx, { userId, ruleId: '00000000-0000-4000-8000-000000000000', edit })),
+    ).rejects.toMatchObject({ code: 'not_found' });
   });
 });

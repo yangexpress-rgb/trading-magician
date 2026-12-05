@@ -57,6 +57,7 @@ test('settings sections, profile formats and notification preferences', async ({
     'Profile',
     'Data feeds',
     'Trading platforms and accounts',
+    'Errors and notifications',
     'Subscription and billing',
     'AI agents',
     'Local research storage',

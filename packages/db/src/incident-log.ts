@@ -5,6 +5,7 @@ import {
   type ConditionSet,
   type RuleReadings,
 } from '@tm/domain';
+import Decimal from 'decimal.js';
 import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm';
 import type { Transaction } from './client';
 import { INCIDENT_TITLES, type IncidentEventKind, type IncidentKind } from './incidents';
@@ -112,6 +113,22 @@ type Loaded = {
   closedAs: string | null;
 };
 
+const money0 = (v: string) =>
+  `$${new Decimal(v).toDecimalPlaces(0).toNumber().toLocaleString('en-US')}`;
+
+/**
+ * Readings an event stored before rules existed (the retired 125% rule kept
+ * books ratio, books and equity): in words, so the history shows them too.
+ */
+function legacyReadingsText(readings: unknown): string | null {
+  const r = readings as { ratio?: unknown; books?: unknown; equity?: unknown } | null;
+  if (!r || typeof r.ratio !== 'string' || !Number.isFinite(Number(r.ratio))) return null;
+  const pct = `${new Decimal(r.ratio).times(100).toDecimalPlaces(0).toString()}% books`;
+  return typeof r.books === 'string' && typeof r.equity === 'string'
+    ? `${pct} (${money0(r.books)} of ${money0(r.equity)} equity)`
+    : pct;
+}
+
 const ruleDefinition = (r: Loaded): AlertRuleDefinition | null =>
   r.incident.ruleId && r.consequence
     ? {
@@ -164,7 +181,8 @@ function toRow(r: Loaded): IncidentLogRow {
     resolvedAt: i.resolvedAt ? i.resolvedAt.toISOString() : null,
     resolvedBy: (i.resolvedBy as IncidentLogRow['resolvedBy']) ?? null,
     resolution: i.resolution,
-    readings: def && detailReadings ? readingsText(def, detailReadings) : null,
+    readings:
+      def && detailReadings ? readingsText(def, detailReadings) : legacyReadingsText(i.details),
     summary: i.summary,
     holdsEntries: i.holdsEntries,
     pausedRuntimes: i.pausedRuntimes,
@@ -246,7 +264,11 @@ export async function incidentLogDetail(
     kind: e.kind as IncidentEventKind,
     actor: e.actor as IncidentLogEvent['actor'],
     at: e.at.toISOString(),
-    readings: def && e.readings ? readingsText(def, e.readings as RuleReadings) : null,
+    readings: e.readings
+      ? def
+        ? readingsText(def, e.readings as RuleReadings)
+        : legacyReadingsText(e.readings)
+      : null,
     note: e.note,
     derived: false,
   }));

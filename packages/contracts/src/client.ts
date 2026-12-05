@@ -70,6 +70,7 @@ import type {
   StockScreenDataDto,
   StockScreenDto,
 } from './research';
+import type { AlertRulesDto, UpdateAlertRuleRequest } from './alert-rules';
 import type {
   ClosePositionsRequest,
   ExecutionStatusDto,
@@ -295,6 +296,11 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
         call<IncidentDetailDto>('GET', `/execution/incidents/${enc(incidentId)}`),
       resolveIncident: (incidentId: string, body: { note?: string } = {}) =>
         call<ExecutionStatusDto>('POST', `/execution/incidents/${enc(incidentId)}/resolve`, body),
+    },
+    alertRules: {
+      list: () => call<AlertRulesDto>('GET', '/alert-rules'),
+      update: (ruleId: string, body: UpdateAlertRuleRequest) =>
+        call<AlertRulesDto>('PATCH', `/alert-rules/${enc(ruleId)}`, body),
     },
     shares: {
       list: (q: { box?: 'received' | 'sent'; status?: ShareStatusDto } = {}) =>

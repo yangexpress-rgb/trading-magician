@@ -9,3 +9,4 @@ export * from './billing';
 export * from './research';
 export * from './library';
 export * from './sharing';
+export * from './alert-rules';
