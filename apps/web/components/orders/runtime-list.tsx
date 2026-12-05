@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { accountButtonText, accountText } from '@/components/accounts/account-label';
 import { Fragment, type ReactNode } from 'react';
 import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
+import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import { RUNTIME_STATUS, runtimeShownStatus } from '@/lib/order-text';
@@ -33,6 +34,12 @@ const badBound = (t: string) => parseBound(t) === null;
 /** What keeps its own click inside a row: the drill-in ignores double-clicks on these. */
 const INTERACTIVE = 'a, button, input, select, textarea, [role="button"]';
 
+/** A list shown a page at a time on the client: the page and how to move to another. */
+export interface RunPaging {
+  page: number;
+  onPage: (page: number) => void;
+}
+
 /**
  * Strategies in execution as a list (N304, renamed N415): one row per run with its key figures.
  * Every column header sorts the rows (N303) and has a funnel that filters them.
@@ -47,6 +54,7 @@ export function RuntimeList({
   filters,
   onFilters,
   todaySession,
+  paging,
 }: {
   runtimes: RuntimeSummaryDto[];
   highlight: string | undefined;
@@ -61,6 +69,11 @@ export function RuntimeList({
   onFilters: (f: RuntimeListFilters) => void;
   /** The NYSE session "today" means (N326), as a New York date. */
   todaySession: string;
+  /**
+   * Shown a page at a time (the Stopped list): every run is in the table,
+   * which sorts them all and then shows this page.
+   */
+  paging?: RunPaging | undefined;
 }) {
   const sessionText = sessionLabel(todaySession);
   const shown = runtimes.filter((r) => matchesRuntime(r, filters, Date.now(), todaySession));
@@ -98,7 +111,11 @@ export function RuntimeList({
           </Button>
         </p>
       )}
-      <Table label="Strategies in execution">
+      <Table
+        label="Strategies in execution"
+        page={paging?.page}
+        pageSize={paging ? PAGE_SIZE : undefined}
+      >
         <thead>
           <tr>
             <Th
@@ -446,6 +463,9 @@ export function RuntimeList({
           )}
         </tbody>
       </Table>
+      {paging && (
+        <Pager page={paging.page} total={shown.length} noun="stopped runs" onPage={paging.onPage} />
+      )}
     </div>
   );
 }

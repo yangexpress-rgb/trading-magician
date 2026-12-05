@@ -1,4 +1,4 @@
-import { listOrdersQuery, type OrderViewDto } from '@tm/contracts';
+import { listOrdersQuery, type OrderSortDto, type OrderViewDto } from '@tm/contracts';
 
 /**
  * The Orders page's filters and their URL parameters.
@@ -25,6 +25,9 @@ export interface OrderFilters {
   to?: string | undefined;
   /** The page of orders, from 1, 50 to a page (N399). */
   page?: string | undefined;
+  /** The column the whole list is sorted by, on the server; newest submitted first without one. */
+  sort?: OrderSortDto | undefined;
+  dir?: 'asc' | 'desc' | undefined;
 }
 
 /** URL parameter for each filter, so a filtered view can be bookmarked and shared. */
@@ -40,6 +43,8 @@ export const FILTER_PARAMS = {
   from: 'from',
   to: 'to',
   page: 'page',
+  sort: 'sort',
+  dir: 'dir',
 } as const satisfies Record<keyof OrderFilters, string>;
 
 const PAGE_RE = /^[1-9]\d{0,5}$/;

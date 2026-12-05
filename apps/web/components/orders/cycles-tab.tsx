@@ -36,11 +36,17 @@ export function CyclesTab({
         No cycle matches these filters. A cycle shows here once its Entry has filled.
       </EmptyState>
     );
-  const start = (page - 1) * PAGE_SIZE;
-  const shown = trades.slice(start, start + PAGE_SIZE);
   return (
     <div className="space-y-3">
-      <CycleRecords trades={shown} when={when} prefs={prefs} label="Cycles" />
+      {/* Every cycle goes to the table, which sorts them all and then shows this page. */}
+      <CycleRecords
+        trades={trades}
+        when={when}
+        prefs={prefs}
+        label="Cycles"
+        page={page}
+        pageSize={PAGE_SIZE}
+      />
       <p className="text-xs text-ink-muted">
         One cycle per row, across runs, newest first: Open while anything it opened is held. A date
         range keeps cycles closed in it, or opened in it while still open. Net P/L is after every
