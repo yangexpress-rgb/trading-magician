@@ -48,6 +48,7 @@ import {
 } from '@/lib/runtime-list';
 import { OrderDrawer } from './order-drawer';
 import { CyclesTab } from './cycles-tab';
+import { IncidentDetailDialog, INCIDENTS_PREFIX, IncidentsTab } from './incidents-tab';
 import { RunDetailDialog, type RunDetailRequest } from './run-detail';
 import { RuntimeList, type RunPaging } from './runtime-list';
 import { CycleCounts } from './cycle-counts';
@@ -130,6 +131,14 @@ function durationText(seconds: number): string {
   return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`;
 }
 
+/** Execution › Incidents filtered to the open ones (brief v0.2 §7). */
+const OPEN_INCIDENTS_HREF = executionPath(
+  'incidents',
+  `?${filtersToParams(new URLSearchParams(), INCIDENTS_PREFIX, {
+    status: { kind: 'values', values: ['Open', 'Escalated'] },
+  }).toString()}`,
+);
+
 function errorText(e: unknown, fallback: string) {
   return e instanceof ApiError ? e.message : fallback;
 }
@@ -149,6 +158,7 @@ function ExecutionBanner({
 }) {
   const [dialog, setDialog] = useState<null | 'release' | 'cancel-all'>(null);
   const [resolving, setResolving] = useState<IncidentDto | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,9 +198,12 @@ function ExecutionBanner({
           className="rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm"
         >
           <h2 id="incidents-heading" className="font-semibold text-danger">
-            {status.incidents.length === 1
-              ? '1 open incident'
-              : `${status.incidents.length} open incidents`}
+            {/* The count opens the log on the open incidents (brief v0.2 §7, N610). */}
+            <Link href={OPEN_INCIDENTS_HREF} className="hover:underline">
+              {status.incidents.length === 1
+                ? '1 open incident'
+                : `${status.incidents.length} open incidents`}
+            </Link>
           </h2>
           <ul className="mt-1 space-y-2">
             {status.incidents.map((i) => (
@@ -200,6 +213,9 @@ function ExecutionBanner({
                   {i.summary}{' '}
                   <span className="text-xs text-ink-muted">Opened {when(i.openedAt)}</span>
                 </span>
+                <Button size="sm" variant="ghost" onClick={() => setDetailId(i.id)}>
+                  History
+                </Button>
                 {selfClosing(i) ? (
                   <span className="text-xs text-ink-muted">
                     Closes on its own once prices are current for 30 s
@@ -303,6 +319,12 @@ function ExecutionBanner({
         ))}
       {done && <Alert tone="ok">{done}</Alert>}
       {error && !dialog && !resolving && <Alert>{error}</Alert>}
+      <IncidentDetailDialog
+        incidentId={detailId}
+        when={(iso) => (iso ? when(iso) : '—')}
+        onClose={() => setDetailId(null)}
+        onChanged={onChanged}
+      />
       <Dialog
         open={resolving !== null}
         onClose={() => setResolving(null)}
@@ -1001,12 +1023,14 @@ export function ExecutionView({
         : undefined,
     positions: positions?.length,
     cycles: undefined,
+    incidents: data.status?.incidents.length,
   };
   const tabHints: Record<ExecutionTab, string> = {
     strategies: 'running',
     orders: 'working',
     positions: 'open',
     cycles: 'cycles',
+    incidents: 'open',
   };
 
   // Every bar filter that applies to this tab, as a removable chip (brief §3.2).
@@ -1312,6 +1336,22 @@ export function ExecutionView({
           onColumnFilters={(f) => setColumnFilters('cy', f)}
           when={when}
           prefs={prefs}
+        />
+      )}
+      {tab === 'incidents' && (
+        <IncidentsTab
+          ask={{
+            accountId: filters.accountId,
+            strategyId: filters.runtimeId ? undefined : filters.strategyId,
+            runtimeId: filters.runtimeId,
+            type: filters.type,
+          }}
+          version={data.version}
+          page={pageFrom(filters.page)}
+          onPage={(p) => set({ page: p > 1 ? String(p) : undefined })}
+          when={when}
+          timeZone={prefs.timeZone}
+          onChanged={data.refresh}
         />
       )}
       <RunDetailDialog

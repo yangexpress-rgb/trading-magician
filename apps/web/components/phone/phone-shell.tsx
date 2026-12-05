@@ -169,6 +169,8 @@ function MoreList({
     { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
     // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3).
     { href: '/execution/cycles', label: 'Cycles', icon: <OrdersIcon /> },
+    // Every incident with its history (error rules brief v0.2 §7, N610).
+    { href: '/execution/incidents', label: 'Incidents', icon: <InfoIcon /> },
     // Performance has no tab strip on phones, so its Accounts tab is reached here.
     { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },

@@ -73,6 +73,8 @@ import type {
 import type {
   ClosePositionsRequest,
   ExecutionStatusDto,
+  IncidentDetailDto,
+  IncidentLogDto,
   StoppedRunsDto,
   StoppedRunsQuery,
   RunDetailDto,
@@ -288,6 +290,9 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
           'GET',
           `/execution/runtimes/${enc(runtimeId)}/detail?kind=${encodeURIComponent(kind)}`,
         ),
+      incidents: () => call<IncidentLogDto>('GET', '/execution/incidents'),
+      incident: (incidentId: string) =>
+        call<IncidentDetailDto>('GET', `/execution/incidents/${enc(incidentId)}`),
       resolveIncident: (incidentId: string, body: { note?: string } = {}) =>
         call<ExecutionStatusDto>('POST', `/execution/incidents/${enc(incidentId)}/resolve`, body),
     },

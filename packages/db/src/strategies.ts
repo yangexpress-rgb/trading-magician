@@ -74,6 +74,7 @@ import {
 import { activeOptionsFeed, addOptionUnderlyings, listOptionUniverse } from './options';
 import { demoDataEnabled } from './demo';
 import { accountHalt, haltText } from './account-risk';
+import { evaluateAccountRulesNow } from './account-monitor';
 import { accountEntryHold } from './alert-rules';
 import { liveStartProblem } from './live-gate';
 import { recordAudit } from './audit';
@@ -1723,6 +1724,8 @@ export async function startStrategy(
     resourceId: runtimeId,
     dedupeKey: `started:${runtimeId}`,
   });
+  // The account's rules see the new run at once (brief v0.2 §5; N611).
+  await evaluateAccountRulesNow(tx, { userId, accountId: account.id });
   return getStrategy(tx, id);
 }
 
@@ -1833,6 +1836,10 @@ export async function stopStrategy(
       resourceId: runtimeId,
       dedupeKey: `stopped:${runtimeId}`,
     });
+  }
+  // The account's rules see the run gone at once (brief v0.2 §5; N611).
+  for (const accountId of new Set(stopped.map((r) => r.accountId))) {
+    if (accountId) await evaluateAccountRulesNow(tx, { userId, accountId });
   }
   return getStrategy(tx, id);
 }

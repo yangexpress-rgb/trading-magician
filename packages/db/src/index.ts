@@ -156,3 +156,4 @@ export * from './pattern-snapshot-job';
 export * from './flow-fill';
 export * from './wheel-sales';
 export * from './process-runs';
+export * from './incident-log';

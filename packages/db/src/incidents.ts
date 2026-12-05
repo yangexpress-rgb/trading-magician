@@ -38,7 +38,7 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   feed_failover: 'disconnect',
 };
 
-const TITLES: Record<IncidentKind, string> = {
+export const INCIDENT_TITLES: Record<IncidentKind, string> = {
   reconciliation_mismatch: 'Orders or positions do not match the broker',
   repeated_rejects: 'Paused after repeated rejected orders',
   stale_data: 'Prices are stale',
@@ -255,7 +255,7 @@ export async function openIncident(
   await notify(tx, {
     userId: input.userId,
     kind: NOTIFICATION_FOR[input.kind],
-    title: input.title ?? TITLES[input.kind],
+    title: input.title ?? INCIDENT_TITLES[input.kind],
     body:
       paused.length > 0
         ? `${input.summary} Paused: ${paused.map((p) => p.name).join(', ')}.`
@@ -422,7 +422,7 @@ export async function openPriceIncident(
     await notify(tx, {
       userId: input.userId,
       kind: 'stale_data',
-      title: TITLES.stale_data,
+      title: INCIDENT_TITLES.stale_data,
       body: input.summary,
       link: input.link,
       resourceType: 'execution_incident',

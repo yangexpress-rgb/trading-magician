@@ -68,6 +68,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Running strategies',
     'Positions',
     'Cycles',
+    'Incidents',
     'Accounts',
     'Notifications',
     // Each Quantitative Research tool on its own row (N553); Sentiment is on the bar.
