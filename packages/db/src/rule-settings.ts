@@ -1,0 +1,174 @@
+import {
+  BUILT_IN_RULES,
+  conditionSetText,
+  RULE_READING_TEXT,
+  RULE_READINGS,
+  type ConditionSet,
+} from '@tm/domain';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { evaluateAccountRulesNow } from './account-monitor';
+import { listRules, type StoredRule } from './alert-rules';
+import { recordAudit } from './audit';
+import type { Transaction } from './client';
+import { OrderError } from './orders';
+import { alertRules, executionIncidents, tradingAccounts } from './schema';
+
+/**
+ * Settings › Errors and notifications (error rules brief v0.2 §3, step 4;
+ * N612, ADR 0162): the person's rules with their bands as sentences, the
+ * built-ins that stay in code, and the edit. An edit changes future
+ * evaluations only (it never rewrites an open incident), is audit-logged with
+ * the rule before and after, and the person's accounts are judged at once on
+ * the stored figures (§5).
+ */
+
+export interface RuleSettingsRow {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  scope: StoredRule['scope'];
+  enabled: boolean;
+  autoClose: boolean;
+  consequence: 'hold_entries' | 'pause_runs';
+  notify: ConditionSet | null;
+  hard: ConditionSet | null;
+  notifyText: string | null;
+  hardText: string | null;
+  openIncidents: number;
+  updatedAt: string;
+}
+
+export interface RuleSettings {
+  rules: RuleSettingsRow[];
+  builtIns: typeof BUILT_IN_RULES;
+  readings: { id: (typeof RULE_READINGS)[number]; name: string; detail: string }[];
+}
+
+export interface RuleEdit {
+  name: string;
+  description: string;
+  enabled: boolean;
+  autoClose: boolean;
+  consequence: 'hold_entries' | 'pause_runs';
+  notify: ConditionSet | null;
+  hard: ConditionSet | null;
+}
+
+/** A set as stored: a zero duration is no duration. */
+function normalSet(set: ConditionSet | null): ConditionSet | null {
+  if (!set) return null;
+  return {
+    conditions: set.conditions.map((c) => ({ reading: c.reading, op: c.op, value: c.value })),
+    ...(set.durationSec ? { durationSec: set.durationSec } : {}),
+  };
+}
+
+export async function ruleSettings(tx: Transaction, userId: string): Promise<RuleSettings> {
+  const rules = await listRules(tx, userId);
+  const open = await tx
+    .select({ ruleId: executionIncidents.ruleId, n: sql<number>`count(*)::int` })
+    .from(executionIncidents)
+    .where(isNull(executionIncidents.resolvedAt))
+    .groupBy(executionIncidents.ruleId);
+  const openBy = new Map(open.map((o) => [o.ruleId, o.n]));
+  const updated = await tx
+    .select({ id: alertRules.id, updatedAt: alertRules.updatedAt })
+    .from(alertRules)
+    .where(eq(alertRules.userId, userId));
+  const updatedBy = new Map(updated.map((u) => [u.id, u.updatedAt.toISOString()]));
+  return {
+    rules: rules.map((r) => ({
+      id: r.id,
+      key: r.key,
+      name: r.name,
+      description: r.description,
+      scope: r.scope,
+      enabled: r.enabled,
+      autoClose: r.definition.autoClose,
+      consequence: r.definition.consequence,
+      notify: r.definition.notify,
+      hard: r.definition.hard,
+      notifyText: conditionSetText(r.definition.notify),
+      hardText: conditionSetText(r.definition.hard),
+      openIncidents: openBy.get(r.id) ?? 0,
+      updatedAt: updatedBy.get(r.id) ?? new Date(0).toISOString(),
+    })),
+    builtIns: BUILT_IN_RULES,
+    readings: RULE_READINGS.map((id) => ({ id, ...RULE_READING_TEXT[id] })),
+  };
+}
+
+/**
+ * Saves a person's edit of one of their rules (§3). The audit entry holds the
+ * rule before and after; open incidents keep their band and text, and the
+ * next evaluation (run at once for each of the person's accounts) judges them
+ * on the new conditions, the rule's auto-close deciding a band that no longer
+ * matches.
+ */
+export async function updateRule(
+  tx: Transaction,
+  input: { userId: string; ruleId: string; edit: RuleEdit; now?: Date },
+): Promise<void> {
+  const [before] = await tx
+    .select()
+    .from(alertRules)
+    .where(and(eq(alertRules.id, input.ruleId), eq(alertRules.userId, input.userId)));
+  if (!before) throw new OrderError('not_found', 'No such rule');
+  const e = input.edit;
+  const after = {
+    name: e.name,
+    description: e.description,
+    enabled: e.enabled,
+    autoClose: e.autoClose,
+    consequence: e.consequence,
+    notifySet: normalSet(e.notify),
+    hardSet: normalSet(e.hard),
+  };
+  await tx
+    .update(alertRules)
+    .set({ ...after, updatedAt: input.now ?? new Date() })
+    .where(eq(alertRules.id, before.id));
+  const snapshot = (r: typeof after) => ({
+    name: r.name,
+    description: r.description,
+    enabled: r.enabled,
+    autoClose: r.autoClose,
+    consequence: r.consequence,
+    notify: r.notifySet,
+    hard: r.hardSet,
+  });
+  await recordAudit(tx, {
+    userId: input.userId,
+    actorType: 'user',
+    action: 'alert_rule.updated',
+    resourceType: 'alert_rule',
+    resourceId: before.id,
+    context: {
+      key: before.key,
+      before: snapshot({
+        name: before.name,
+        description: before.description,
+        enabled: before.enabled,
+        autoClose: before.autoClose,
+        consequence: before.consequence as RuleEdit['consequence'],
+        notifySet: (before.notifySet as ConditionSet | null) ?? null,
+        hardSet: (before.hardSet as ConditionSet | null) ?? null,
+      }),
+      after: snapshot(after),
+    },
+  });
+  // §5: a rule edit is judged at once, from the latest stored broker figures.
+  if (before.scope === 'account') {
+    const accounts = await tx
+      .select({ id: tradingAccounts.id })
+      .from(tradingAccounts)
+      .where(and(eq(tradingAccounts.userId, input.userId), eq(tradingAccounts.isActive, true)));
+    for (const a of accounts)
+      await evaluateAccountRulesNow(tx, {
+        userId: input.userId,
+        accountId: a.id,
+        ...(input.now ? { now: input.now } : {}),
+      });
+  }
+}
