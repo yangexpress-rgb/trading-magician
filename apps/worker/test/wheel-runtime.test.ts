@@ -496,6 +496,20 @@ describe('the Wheel on paper', LIFECYCLE, () => {
       `called away at ${strikeOf(callContract)}`,
     );
     await stop(s.id);
+    // §4.4: a stored row left open (the worker syncs only running runs, so a contract closed
+    // after Stop stays open there) reads what the fills say, in the Sales section and the record.
+    await t.owner.db
+      .update(schema.wheelSales)
+      .set({ status: 'open', closedAt: null, closeIntentId: null, sharePl: null, shareBasis: null })
+      .where(eq(schema.wheelSales.id, calledAway.id));
+    const stale = (await as((tx) => listWheelSales(tx, [run.id]))).get(run.id)!;
+    expect(stale.sales.map((x) => [x.status, x.closedAt, x.sharePl])).toEqual(
+      mine.sales.map((x) => [x.status, x.closedAt, x.sharePl]),
+    );
+    expect(stale.sales[1]?.closeReason).toEqual(calledAway.closeReason);
+    expect(stale.campaigns).toEqual(mine.campaigns);
+    const [staleRecord] = await as((tx) => listCycleTrades(tx, { runtimeIds: [run.id] }));
+    expect(staleRecord?.campaigns).toEqual(mine.campaigns);
   });
 
   it('pauses the run and marks the sale superseded when the broker never records an assignment (O275, F7)', async () => {
