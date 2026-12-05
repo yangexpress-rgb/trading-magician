@@ -513,9 +513,14 @@ function Runtimes({
   onPositions,
   onDetail,
   paging,
+  columnFilters,
+  onColumnFilters,
 }: {
   /** Phones show cards that open by tap (mobile cockpit §2.4). */
   phone: boolean;
+  /** The list's header filters, in the page address (N593). */
+  columnFilters: ColumnFilters;
+  onColumnFilters: (filters: ColumnFilters) => void;
   /**
    * The Stopped list, which can run past one page: every run is here, sorted
    * as a whole, then shown 50 to a page.
@@ -560,6 +565,8 @@ function Runtimes({
           onDetail={onDetail}
           filters={filters}
           onFilters={setFilters}
+          columnFilters={columnFilters}
+          onColumnFilters={onColumnFilters}
           todaySession={status.todaySession}
           paging={paging}
         />
@@ -1531,6 +1538,8 @@ export function ExecutionView({
           </EmptyState>
         ) : (
           <Runtimes
+            columnFilters={columnFilters('st')}
+            onColumnFilters={(f) => setColumnFilters('st', f)}
             phone={phone}
             view={runtimeView}
             status={status}

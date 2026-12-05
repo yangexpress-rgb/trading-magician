@@ -30,7 +30,13 @@ const comparison = (id: string, instrumentId: string, operator: 'gt' | 'lt') => 
 const whileTrue = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
 
 /** Pages compared, by name. `{id}` is the paper strategy. */
-const PAGES: readonly { name: string; path: string; ready: (page: Page) => Promise<void> }[] = [
+const PAGES: readonly {
+  name: string;
+  path: string;
+  ready: (page: Page) => Promise<void>;
+  /** Pixels a page may differ by, where masked live text can move a column by a pixel. */
+  maxDiffPixels?: number;
+}[] = [
   {
     name: 'strategy-lab',
     path: '/strategy-lab',
@@ -58,6 +64,8 @@ const PAGES: readonly { name: string; path: string; ready: (page: Page) => Promi
     name: 'execution-positions',
     path: '/execution/positions',
     ready: (p) => expect(p.locator('main table').first()).toContainText('DEMO-A'),
+    // The masked Last fill time's width varies run to run and shifts the header by 1 px.
+    maxDiffPixels: 800,
   },
   {
     name: 'performance',
@@ -228,6 +236,7 @@ test('main pages look as they did before the phone work, at 1280 px', async ({ p
       fullPage: true,
       animations: 'disabled' as const,
       caret: 'hide' as const,
+      ...(p.maxDiffPixels ? { maxDiffPixels: p.maxDiffPixels } : {}),
       mask: [
         ...VOLATILE.map((s) => page.locator(s)),
         // Dates and times written into text, such as "Created · Dec 2, 2026, 5:43 AM".
