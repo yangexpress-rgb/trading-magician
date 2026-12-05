@@ -21,6 +21,7 @@ import type { Database, Transaction } from './client';
 import { assertCustomFeedTested, checkedCustomConfig, customCredential } from './custom-feeds';
 import { demoDataEnabled } from './demo';
 import { assertFeature } from './entitlements';
+import { openIncident, openIncidentOf, recordIncidentEvent, resolveIncident } from './incidents';
 import { notify } from './notifications';
 import {
   credentials,
@@ -1122,9 +1123,83 @@ export async function applyFailoverStep(
         resourceId: route.id,
         dedupeKey: `route:${route.id}:${to}:${now.toISOString()}`,
       });
+      await logFailover(tx, {
+        userId: input.userId,
+        to,
+        route,
+        from: name(from),
+        toName: name(toFeed),
+        now,
+      });
       return true;
     }
   }
+}
+
+/**
+ * Inventory 3.11 (N608, ADR 0159): prices on a backup feed are logged as one
+ * incident per person, open while any route is on its fallback and closed on
+ * its own when every route is back on its primary. The switch itself stays
+ * automatic and is told by its own notification.
+ */
+async function logFailover(
+  tx: Transaction,
+  input: {
+    userId: string;
+    to: 'fallback' | 'primary';
+    route: RouteLike;
+    from: string;
+    toName: string;
+    now: Date;
+  },
+): Promise<void> {
+  const open = await openIncidentOf(tx, 'feed_failover', {});
+  const what = `${input.route.assetClass} prices${input.route.venue ? ` (${input.route.venue})` : ''}`;
+  if (input.to === 'fallback') {
+    const note = `${input.from} stopped sending current ${what}; ${input.toName} took over.`;
+    if (open) {
+      await recordIncidentEvent(tx, {
+        userId: input.userId,
+        incidentId: open,
+        kind: 'note',
+        actor: 'system',
+        note,
+      });
+      return;
+    }
+    await openIncident(tx, {
+      userId: input.userId,
+      kind: 'feed_failover',
+      summary: `${note} Prices switch back on their own once it has been healthy for ${FAILOVER.recoverAfterMs / 60_000} minutes.`,
+      details: { routeId: input.route.id },
+      link: '/settings/data-feeds',
+      notify: 'never',
+    });
+    return;
+  }
+  if (!open) return;
+  const [still] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(dataRoutes)
+    .where(eq(dataRoutes.activeSource, 'fallback'));
+  const note = `${what} are back on ${input.toName}.`;
+  if ((still?.n ?? 0) > 0) {
+    await recordIncidentEvent(tx, {
+      userId: input.userId,
+      incidentId: open,
+      kind: 'note',
+      actor: 'system',
+      note,
+    });
+    return;
+  }
+  await resolveIncident(tx, {
+    userId: input.userId,
+    incidentId: open,
+    by: 'system',
+    event: 'auto_closed',
+    note: `${note} Every price route is on its primary feed again.`,
+  });
 }
 
 /** For tests and screens: feeds an active route currently draws on. */

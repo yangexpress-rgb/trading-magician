@@ -65,6 +65,11 @@ import {
   type CredentialKey,
   recordSafetyClose,
   accountExposureBook,
+  noteEntriesHeld,
+  noteStrategyLossStop,
+  recordIncidentEvent,
+  openIncidentOf,
+  entryHoldRefusal,
 } from '@tm/db';
 import { RuntimeBarCache, RuntimeSideData, RuntimeUniverses } from './runtime-cache';
 import {
@@ -912,8 +917,34 @@ async function autoResume(
     work.state.autoPause = step.pause;
     return work;
   }
+  // Inventory 3.2 and 3.3 (N608): the pause's own incident records each automatic step.
+  const pauseIncident = () =>
+    pause.kind === 'reconciliation_mismatch'
+      ? openIncidentOf(tx, 'reconciliation_mismatch', { accountId: work.accountId }, true)
+      : openIncidentOf(
+          tx,
+          rejects
+            ? 'repeated_rejects'
+            : pause.kind === 'feed_loss'
+              ? 'feed_loss'
+              : 'broker_disconnected',
+          { runtimeId: work.id },
+          true,
+        );
   if (step.action === 'give_up') {
     work.state.autoPause = step.pause;
+    const incidentId = await pauseIncident();
+    if (incidentId)
+      await recordIncidentEvent(tx, {
+        userId: work.userId,
+        incidentId,
+        kind: 'gave_up',
+        actor: 'system',
+        note: rejects
+          ? `${work.strategyName} stays paused: refused again after ${REJECT_RETRIES} automatic retries with nothing filled.`
+          : `${work.strategyName} stays paused: it already resumed on its own ${AUTO_RESUME.perDay} times today.`,
+        dedupeKey: `gave_up:${work.id}:${pause.at}`,
+      });
     await notify(tx, {
       userId: work.userId,
       kind: rejects ? 'risk_pause' : 'disconnect',
@@ -931,6 +962,19 @@ async function autoResume(
     return work;
   }
   if (!(await resumeRuntime(tx, work.userId, work.id))) return work;
+  {
+    const incidentId = await pauseIncident();
+    if (incidentId)
+      await recordIncidentEvent(tx, {
+        userId: work.userId,
+        incidentId,
+        kind: rejects ? 'retry_scheduled' : 'auto_resumed',
+        actor: 'system',
+        note: rejects
+          ? `${work.strategyName} retries at the market open (automatic retry ${step.attempt} of ${REJECT_RETRIES}).`
+          : `${work.strategyName} resumed on its own (automatic resume ${step.attempt} of ${AUTO_RESUME.perDay} today).`,
+      });
+  }
   if (rejects) {
     await resolveIncidentsOf(
       tx,
@@ -1444,13 +1488,38 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       dedupeKey: `${dailyLossHit ? 'daily_loss' : 'drawdown'}:${work.id}:${today}`,
     });
   }
+  // N608 (inventory 3.8): the run's own loss stop is logged as an incident too.
+  await noteStrategyLossStop(tx, {
+    userId: work.userId,
+    runtimeId: work.id,
+    strategyId: work.strategyId,
+    strategyName: work.strategyName,
+    dailyLossHit,
+    drawdownHit,
+  });
+  // N606: while a Hard error holds the account's entries, the run makes no new
+  // Entry decisions; one line a day on the hold's history says so.
+  if (work.entryHold && work.status === 'running')
+    await noteEntriesHeld(tx, {
+      userId: work.userId,
+      hold: work.entryHold,
+      runLabel: work.strategyName,
+      runtimeId: work.id,
+      day: today,
+    });
 
   // The account's own exposure limit (ADR 0107): what every run on the account
   // holds and has working, read once when an Entry is about to be checked.
   let accountGross: Decimal | undefined;
   // A live account in pilot mode is held to its pilot caps too (ADR 0109).
+  const hold = work.entryHold
+    ? { incidentId: work.entryHold.incidentId, reason: work.entryHold.reason }
+    : undefined;
   const accountExposure = async () => {
-    if (!work.accountMaxExposure && !work.accountPilot) return undefined;
+    if (!work.accountMaxExposure && !work.accountPilot) {
+      // A Hard error holding entries (N606) needs no exposure figure of its own.
+      return hold ? { grossExposure: new Decimal(0), hold } : undefined;
+    }
     if (accountGross === undefined) {
       const book = await accountExposureBook(tx, work.accountId);
       accountGross = book.pendingEntry;
@@ -1477,6 +1546,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       maxExposure: work.accountMaxExposure ?? undefined,
       grossExposure: accountGross,
       pilot: work.accountPilot ?? undefined,
+      ...(hold ? { hold } : {}),
     };
   };
 
@@ -1698,7 +1768,13 @@ async function planPass(tx: Transaction, ctx: PassContext) {
 
   // Without a mark for every holding, equity is not known: no new entries this pass.
   // While the strategy trailing stop closes everything, no new Entry either (N290).
-  const entryHalted = halted || dailyLossHit || drawdownHit || !limits.complete || trailClosing;
+  const entryHalted =
+    halted ||
+    dailyLossHit ||
+    drawdownHit ||
+    !limits.complete ||
+    trailClosing ||
+    Boolean(work.entryHold);
   const cycles: ActiveCycle[] = [...work.cycles];
   let entryTruth: { truth: Truth } | undefined;
   let entryEventId: string | undefined;
@@ -2817,6 +2893,12 @@ async function submitCombo(
     for (const id of intentIds) await markOrderFailed(tx, id, reason);
     return 'refused';
   }
+  // N606: the same entry hold as a single order's.
+  const held = await entryHoldRefusal(tx, request.accountId, intentIds);
+  if (held) {
+    for (const id of intentIds) await markOrderFailed(tx, id, held);
+    return 'refused';
+  }
   try {
     const { brokerOrderId } = await ctx.broker.submitMultiLeg(request);
     for (const id of intentIds) await markOrderSubmitted(tx, id, brokerOrderId);
@@ -2988,6 +3070,13 @@ async function submit(
       context: { runtimeId: ctx.work.id, runAccountId: ctx.work.accountId },
     });
     ctx.logger.error({ intentId, runtimeId: ctx.work.id }, 'order for another account refused');
+    return false;
+  }
+  // N606 (ADR 0159): a Hard error holding the account's entries refuses an Entry here,
+  // the one place every order goes through on its way to the broker.
+  const held = await entryHoldRefusal(tx, request.accountId, [intentId]);
+  if (held) {
+    await markOrderFailed(tx, intentId, held);
     return false;
   }
   try {

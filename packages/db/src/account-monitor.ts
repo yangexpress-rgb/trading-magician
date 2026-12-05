@@ -5,7 +5,6 @@ import {
   nyDate,
   optionReserve,
   oversubscription,
-  OVERSUBSCRIBED_RATIO,
   parseOccSymbol,
   type BrokerOpenOrder,
   type BuyingPowerRefusal,
@@ -14,9 +13,10 @@ import {
   type QueuedOpening,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { listAccountAdjustments, type AccountAdjustment } from './account-adjustments';
 import { accountHoldings, type AccountHoldings } from './account-holdings';
+import { accountReadings, evaluateAccountRules } from './alert-rules';
 import { activeHalt, stagedOrders, type StagedOrder } from './account-risk';
 import { listBrokerFees } from './broker-fees';
 import type { Database, Transaction } from './client';
@@ -257,6 +257,9 @@ export interface AccountAlert {
   kind: string;
   summary: string;
   openedAt: string;
+  /** A rule alert's band and rule name (N605). */
+  band: 'notification' | 'hard' | null;
+  details: Record<string, unknown>;
 }
 
 export interface AccountMonitorCard {
@@ -342,6 +345,8 @@ const ACCOUNT_ALERT_KINDS: IncidentKind[] = [
   'account_drift',
   'account_daily_loss',
   'account_feed',
+  // Configured rules on the account (N605, ADR 0159).
+  'rule_alert',
 ];
 
 /** Every account the filter names, for the Accounts section (N468). */
@@ -585,6 +590,8 @@ export async function accountCard(
       kind: executionIncidents.kind,
       summary: executionIncidents.summary,
       openedAt: executionIncidents.openedAt,
+      band: executionIncidents.band,
+      details: executionIncidents.details,
     })
     .from(executionIncidents)
     .where(
@@ -666,6 +673,8 @@ export async function accountCard(
       kind: x.kind,
       summary: x.summary,
       openedAt: x.openedAt.toISOString(),
+      band: x.band as AccountAlert['band'],
+      details: (x.details ?? {}) as Record<string, unknown>,
     })),
   };
 }
@@ -893,28 +902,17 @@ export async function evaluateAccountAlerts(
     );
   }
 
-  const ratio = card.books.ratio ? new Decimal(card.books.ratio) : undefined;
-  if (ratio && ratio.gt(OVERSUBSCRIBED_RATIO)) {
-    const today = nyDate(input.now);
-    const toldToday = await resolvedSince(tx, card.accountId, 'account_oversubscribed', today);
-    await openIncident(tx, {
+  // Books over the account is a configured rule now (brief v0.2 §6; N605, ADR 0159).
+  await evaluateAccountRules(
+    tx,
+    {
       userId: input.userId,
-      kind: 'account_oversubscribed',
       accountId: card.accountId,
-      summary: `${card.nickname}: the books of ${card.books.runs.length} active ${card.books.runs.length === 1 ? 'run' : 'runs'} come to ${money0(card.books.total)}, ${ratio.times(100).toFixed(0)}% of the account's ${money0(card.broker.equity ?? '0')}. Their orders can ask for more than the account holds.`,
-      details: { ratio: card.books.ratio, books: card.books.total, equity: card.broker.equity },
-      link,
-      notify: toldToday ? 'never' : 'always',
-    });
-  } else if (ratio) {
-    await resolveAccountIncidents(
-      tx,
-      input.userId,
-      'account_oversubscribed',
-      card.accountId,
-      'The books are back within 125% of the account.',
-    );
-  }
+      nickname: card.nickname,
+      ...accountReadings(card, input.now),
+    },
+    input.now,
+  );
 
   // A buying-power refusal (§7.2) stays listed for the day it happened.
   const [refusal] = await tx
@@ -936,27 +934,6 @@ export async function evaluateAccountAlerts(
       'A new day: the refusal stays in the order’s own record.',
     );
   return card;
-}
-
-/** Whether an incident of this kind on the account was resolved since the New York date began. */
-async function resolvedSince(
-  tx: Transaction,
-  accountId: string,
-  kind: IncidentKind,
-  date: string,
-): Promise<boolean> {
-  const [row] = await tx
-    .select({ n: sql<number>`1` })
-    .from(executionIncidents)
-    .where(
-      and(
-        eq(executionIncidents.accountId, accountId),
-        eq(executionIncidents.kind, kind),
-        gte(sql`(${executionIncidents.openedAt} at time zone 'America/New_York')::date`, date),
-      ),
-    )
-    .limit(1);
-  return Boolean(row);
 }
 
 /**

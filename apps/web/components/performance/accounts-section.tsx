@@ -26,7 +26,7 @@ import {
 } from '@/lib/account-monitor-text';
 import { formatMoney } from '@/lib/backtest-text';
 import { subscribeLive } from '@/lib/live-events';
-import { describeHolding, formatPrice, INCIDENT_LABELS } from '@/lib/order-text';
+import { describeHolding, formatPrice, INCIDENT_LABELS, incidentTitle } from '@/lib/order-text';
 
 /**
  * The account cards on Performance › Accounts (account monitoring brief
@@ -156,9 +156,18 @@ function AccountCard({
         <ul className="space-y-1">
           {card.alerts.map((a) => (
             <li key={a.id}>
-              <Alert tone={a.kind === 'account_daily_loss' ? 'danger' : 'warn'}>
+              <Alert
+                tone={a.kind === 'account_daily_loss' || a.band === 'hard' ? 'danger' : 'warn'}
+              >
                 <strong>
-                  {INCIDENT_LABELS[a.kind as keyof typeof INCIDENT_LABELS] ?? 'Alert'}:
+                  {a.kind in INCIDENT_LABELS
+                    ? incidentTitle({
+                        kind: a.kind as keyof typeof INCIDENT_LABELS,
+                        details: a.details,
+                        band: a.band,
+                      })
+                    : 'Alert'}
+                  :
                 </strong>{' '}
                 {a.summary}
               </Alert>

@@ -28,6 +28,7 @@ import {
 import Decimal from 'decimal.js';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { runtimeAccountHalt } from './account-risk';
+import { accountEntryHold, HELD_AT_SEND, type EntryHold } from './alert-rules';
 import { recordAudit } from './audit';
 import { pilotOf } from './live-gate';
 import { fillFeeWithBrokerFees } from './broker-fees';
@@ -728,6 +729,8 @@ export interface RuntimeWork {
   accountMaxExposure: string | null;
   /** A live account's pilot caps while it is in pilot mode (ADR 0109). */
   accountPilot: { maxOrder: string; maxExposure: string } | null;
+  /** An open Hard error holding the account's new entries (N606, ADR 0159). */
+  entryHold?: EntryHold | null | undefined;
   halted: boolean;
   cycles: ActiveCycle[];
   nextSeq: number;
@@ -1015,6 +1018,7 @@ export async function loadRuntimeWork(
     accounts: [...accounts],
     accountMaxExposure: accountLimits?.maxExposure ?? null,
     accountPilot: accountLimits ? pilotOf(accountLimits) : null,
+    entryHold: await accountEntryHold(tx, runAccount),
     halted: await isHalted(tx, rt.runtime.userId),
     cycles,
     nextSeq: (cycleRows.at(-1)?.seq ?? 0) + 1,
@@ -1489,7 +1493,14 @@ export async function recentOrderStates(
       and(
         eq(orderIntents.runtimeId, runtimeId),
         gt(orderIntents.createdAt, since),
-        or(isNull(brokerOrders.reason), notInArray(brokerOrders.reason, capacity)),
+        or(
+          isNull(brokerOrders.reason),
+          and(
+            notInArray(brokerOrders.reason, capacity),
+            // N606: an entry held at send by a Hard error never counts either.
+            sql`${brokerOrders.reason} not like ${`${HELD_AT_SEND}%`}`,
+          ),
+        ),
       ),
     )
     .orderBy(desc(orderIntents.createdAt), desc(orderIntents.id))

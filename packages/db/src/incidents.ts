@@ -4,7 +4,7 @@ import type { Transaction } from './client';
 import { notify, type NotificationKind } from './notifications';
 import { OrderError } from './orders';
 import type { INCIDENT_KINDS } from './schema';
-import { executionIncidents, strategies, strategyRuntimes } from './schema';
+import { executionIncidents, incidentEvents, strategies, strategyRuntimes } from './schema';
 import { strategyLabelSql } from './strategy-label';
 
 /**
@@ -32,6 +32,10 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   account_buying_power: 'account_alert',
   account_oversubscribed: 'account_alert',
   account_drift: 'reconciliation_mismatch',
+  // Rules (N605): every rule incident is an account alert today (account scope).
+  rule_alert: 'account_alert',
+  strategy_loss_stop: 'risk_pause',
+  feed_failover: 'disconnect',
 };
 
 const TITLES: Record<IncidentKind, string> = {
@@ -47,6 +51,9 @@ const TITLES: Record<IncidentKind, string> = {
   account_buying_power: 'The broker refused an order for buying power',
   account_oversubscribed: 'Strategies’ books are more than the account holds',
   account_drift: 'The account differs from the broker at the close',
+  rule_alert: 'A rule raised an alert',
+  strategy_loss_stop: 'A strategy reached its own loss limit',
+  feed_failover: 'Prices moved to a backup feed',
 };
 
 export interface OpenIncidentInput {
@@ -67,6 +74,87 @@ export interface OpenIncidentInput {
    * Orders page. Default `always`.
    */
   notify?: 'always' | 'first_of_kind' | 'never' | undefined;
+  /** The rule that opened it, its band and whether it holds entries (N605, N606). */
+  ruleId?: string | undefined;
+  band?: 'notification' | 'hard' | undefined;
+  holdsEntries?: boolean | undefined;
+  /** The notification's title, in place of the kind's (a rule's own name). */
+  title?: string | undefined;
+  /** Readings recorded on the "opened" event (N607). */
+  readings?: Record<string, unknown> | undefined;
+}
+
+export type IncidentEventKind =
+  | 'opened'
+  | 'escalated'
+  | 'dismissed'
+  | 'resolve_refused'
+  | 'resolved'
+  | 'reopened'
+  | 'auto_closed'
+  | 'closed_by_upgrade'
+  | 'paused'
+  | 'auto_resumed'
+  | 'retry_scheduled'
+  | 'gave_up'
+  | 'entries_held'
+  | 'note';
+
+/**
+ * One step in an incident's history (brief v0.2 §5; N607, ADR 0159), with the
+ * readings at that moment. Never changed or deleted. A dedupe key folds
+ * repeats into one line.
+ */
+export async function recordIncidentEvent(
+  tx: Transaction,
+  input: {
+    userId: string;
+    incidentId: string;
+    kind: IncidentEventKind;
+    actor: 'system' | 'user';
+    readings?: Record<string, unknown> | undefined;
+    note?: string | undefined;
+    dedupeKey?: string | undefined;
+    at?: Date | undefined;
+  },
+): Promise<void> {
+  await tx
+    .insert(incidentEvents)
+    .values({
+      userId: input.userId,
+      incidentId: input.incidentId,
+      kind: input.kind,
+      actor: input.actor,
+      readings: input.readings ?? null,
+      note: input.note ? input.note.slice(0, 500) : null,
+      dedupeKey: input.dedupeKey ?? null,
+      ...(input.at ? { at: input.at } : {}),
+    })
+    .onConflictDoNothing();
+}
+
+/** The runtime's or account's open incident of a kind, if one (N607). */
+export async function openIncidentOf(
+  tx: Transaction,
+  kind: IncidentKind,
+  subject: { runtimeId?: string; accountId?: string },
+  /** The latest one even if resolved (a resume after a clean reconcile). */
+  includeResolved = false,
+): Promise<string | undefined> {
+  const [row] = await tx
+    .select({ id: executionIncidents.id })
+    .from(executionIncidents)
+    .where(
+      and(
+        eq(executionIncidents.kind, kind),
+        includeResolved ? undefined : isNull(executionIncidents.resolvedAt),
+        subject.runtimeId ? eq(executionIncidents.runtimeId, subject.runtimeId) : undefined,
+        subject.accountId ? eq(executionIncidents.accountId, subject.accountId) : undefined,
+      ),
+    )
+    .orderBy(desc(executionIncidents.openedAt))
+    .limit(1);
+  return row?.id;
 }
 
 /** Opens an incident unless the same one is already open. */
@@ -83,6 +171,9 @@ export async function openIncident(
       accountId: input.accountId ?? null,
       summary: input.summary.slice(0, 500),
       details: input.details ?? {},
+      ruleId: input.ruleId ?? null,
+      band: input.band ?? null,
+      holdsEntries: input.holdsEntries ?? false,
     })
     .onConflictDoNothing()
     .returning({ id: executionIncidents.id });
@@ -100,6 +191,9 @@ export async function openIncident(
           input.accountId
             ? eq(executionIncidents.accountId, input.accountId)
             : isNull(executionIncidents.accountId),
+          input.ruleId
+            ? eq(executionIncidents.ruleId, input.ruleId)
+            : isNull(executionIncidents.ruleId),
         ),
       );
     if (!existing) return { incidentId: '', created: false };
@@ -110,11 +204,29 @@ export async function openIncident(
         .update(executionIncidents)
         .set({ pausedRuntimes: sql`${executionIncidents.pausedRuntimes} + ${more.length}` })
         .where(eq(executionIncidents.id, existing.id));
+      await recordIncidentEvent(tx, {
+        userId: input.userId,
+        incidentId: existing.id,
+        kind: 'paused',
+        actor: 'system',
+        note: `Also paused: ${more.map((p) => p.name).join(', ')}`,
+      });
     }
     return { incidentId: existing.id, created: false };
   }
 
   const paused = await pauseForIncident(tx, input, row.id);
+  await recordIncidentEvent(tx, {
+    userId: input.userId,
+    incidentId: row.id,
+    kind: 'opened',
+    actor: 'system',
+    readings: input.readings,
+    note:
+      paused.length > 0
+        ? `${input.summary.slice(0, 380)} Paused: ${paused.map((p) => p.name).join(', ')}`
+        : input.summary,
+  });
   const tell =
     input.notify === 'never'
       ? false
@@ -143,7 +255,7 @@ export async function openIncident(
   await notify(tx, {
     userId: input.userId,
     kind: NOTIFICATION_FOR[input.kind],
-    title: TITLES[input.kind],
+    title: input.title ?? TITLES[input.kind],
     body:
       paused.length > 0
         ? `${input.summary} Paused: ${paused.map((p) => p.name).join(', ')}.`
@@ -393,7 +505,15 @@ export async function closePriceIncident(
 /** Closes an open incident. A person's resolution can carry a note. */
 export async function resolveIncident(
   tx: Transaction,
-  input: { userId: string; incidentId: string; by: 'user' | 'system'; note?: string | undefined },
+  input: {
+    userId: string;
+    incidentId: string;
+    by: 'user' | 'system';
+    note?: string | undefined;
+    /** How the history names it (N607): resolved by default. */
+    event?: 'resolved' | 'dismissed' | 'auto_closed' | undefined;
+    readings?: Record<string, unknown> | undefined;
+  },
 ): Promise<void> {
   const rows = await tx
     .update(executionIncidents)
@@ -409,6 +529,14 @@ export async function resolveIncident(
     if (input.by === 'system') return;
     throw new OrderError('not_found', 'This incident is not open');
   }
+  await recordIncidentEvent(tx, {
+    userId: input.userId,
+    incidentId: row.id,
+    kind: input.event ?? 'resolved',
+    actor: input.by,
+    readings: input.readings,
+    note: input.note,
+  });
   await recordAudit(tx, {
     userId: input.userId,
     actorType: input.by,
@@ -451,6 +579,10 @@ export interface IncidentRow {
   details: unknown;
   pausedRuntimes: number;
   openedAt: string;
+  /** A rule incident's band, and whether it holds entries (N605, N606). */
+  band: 'notification' | 'hard' | null;
+  holdsEntries: boolean;
+  ruleId: string | null;
 }
 
 export interface ClosedIncidentRow extends IncidentRow {
@@ -491,6 +623,9 @@ export async function listRecentlyClosedFeedIncidents(
       details: r.details,
       pausedRuntimes: r.pausedRuntimes,
       openedAt: r.openedAt.toISOString(),
+      band: r.band as IncidentRow['band'],
+      holdsEntries: r.holdsEntries,
+      ruleId: r.ruleId,
       resolvedAt: (r.resolvedAt ?? r.openedAt).toISOString(),
       resolution: r.resolution,
       durationSec: typeof d.durationSec === 'number' ? d.durationSec : null,
@@ -514,6 +649,9 @@ export async function listOpenIncidents(tx: Transaction): Promise<IncidentRow[]>
     details: r.details,
     pausedRuntimes: r.pausedRuntimes,
     openedAt: r.openedAt.toISOString(),
+    band: r.band as IncidentRow['band'],
+    holdsEntries: r.holdsEntries,
+    ruleId: r.ruleId,
   }));
 }
 
@@ -604,4 +742,46 @@ export async function recordSafetyClose(tx: Transaction, input: SafetyCloseInput
     link: `/orders?strategy=${input.strategyId}`,
   });
   return incidentId;
+}
+
+/**
+ * A run's own daily loss limit or maximum drawdown stopped its entries
+ * (inventory 3.8; N608, ADR 0159). These stay strategy settings; the stop is
+ * logged as a run incident that pauses nothing and closes itself once
+ * neither is reached.
+ */
+export async function noteStrategyLossStop(
+  tx: Transaction,
+  input: {
+    userId: string;
+    runtimeId: string;
+    strategyId: string;
+    strategyName: string;
+    dailyLossHit: boolean;
+    drawdownHit: boolean;
+  },
+): Promise<void> {
+  if (!input.dailyLossHit && !input.drawdownHit) {
+    const open = await openIncidentOf(tx, 'strategy_loss_stop', { runtimeId: input.runtimeId });
+    if (open)
+      await resolveIncident(tx, {
+        userId: input.userId,
+        incidentId: open,
+        by: 'system',
+        event: 'auto_closed',
+        note: 'Neither the daily loss limit nor the maximum drawdown is reached now.',
+      });
+    return;
+  }
+  const limit = input.dailyLossHit ? 'daily loss limit' : 'maximum drawdown';
+  await openIncident(tx, {
+    userId: input.userId,
+    kind: 'strategy_loss_stop',
+    runtimeId: input.runtimeId,
+    summary: `${input.strategyName} reached its ${limit}: no new Entry orders while it is reached; Exit rules keep running.`,
+    details: { dailyLossHit: input.dailyLossHit, drawdownHit: input.drawdownHit },
+    link: `/orders?strategy=${input.strategyId}`,
+    // The run's own notice already tells the person, once a day.
+    notify: 'never',
+  });
 }

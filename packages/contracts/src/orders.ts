@@ -495,6 +495,10 @@ export const INCIDENT_KINDS = [
   'account_buying_power',
   'account_oversubscribed',
   'account_drift',
+  // Error & notification rules (N605, N608; ADR 0159).
+  'rule_alert',
+  'strategy_loss_stop',
+  'feed_failover',
 ] as const;
 export type IncidentKindDto = (typeof INCIDENT_KINDS)[number];
 
@@ -507,6 +511,11 @@ export interface IncidentDto {
   details: Record<string, unknown>;
   pausedRuntimes: number;
   openedAt: string;
+  /** A rule incident's band (N605); null for the built-in kinds. */
+  band?: 'notification' | 'hard' | null;
+  /** An open Hard error holding its account's new entries (N606). */
+  holdsEntries?: boolean;
+  ruleId?: string | null;
 }
 
 /** A price incident that closed itself, with how long it lasted (N328). */

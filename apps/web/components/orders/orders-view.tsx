@@ -30,7 +30,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import {
   describeHolding,
-  INCIDENT_LABELS,
+  incidentTitle,
   PHASE_LABELS,
   RUNTIME_STATUS,
   runtimeShownStatus,
@@ -116,7 +116,7 @@ const selfClosing = (i: IncidentDto) => i.kind === 'stale_data';
 /** A subscribed-but-silent price incident has its own label (N328). */
 function incidentLabel(i: IncidentDto) {
   const state = (i.details as { state?: unknown } | null)?.state;
-  return i.kind === 'stale_data' && state === 'silent' ? 'Silent prices' : INCIDENT_LABELS[i.kind];
+  return i.kind === 'stale_data' && state === 'silent' ? 'Silent prices' : incidentTitle(i);
 }
 
 /** "3 min 12 s", "45 s", "1 h 4 min". */
@@ -318,7 +318,7 @@ function ExecutionBanner({
                 incident.id,
                 note.trim() ? { note: note.trim() } : {},
               );
-              return `${INCIDENT_LABELS[incident.kind]} marked resolved.`;
+              return `${incidentTitle(incident)} marked resolved.`;
             });
           }}
         >

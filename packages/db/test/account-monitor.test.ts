@@ -422,7 +422,7 @@ describe('§9.7 alerts', () => {
     });
   });
 
-  it('a shortfall and over-subscription open once however often the account is judged', async () => {
+  it('a shortfall opens once however often the account is judged', async () => {
     await as((tx) =>
       recordBrokerFigures(
         tx,
@@ -434,14 +434,13 @@ describe('§9.7 alerts', () => {
     for (let i = 0; i < 3; i++)
       await as((tx) => evaluateAccountAlerts(tx, { userId, accountId: account, now }));
     expect(await open('account_shortfall')).toHaveLength(1);
-    // Ten active runs × $20,000 of books on $50,000 is 400%.
-    expect(await open('account_oversubscribed')).toHaveLength(1);
+    // Books over the account is a configured rule now (N605): see alert-rules.test.ts.
+    expect(await open('account_oversubscribed')).toHaveLength(0);
     const notes = await t.owner.db
       .select()
       .from(notifications)
       .where(and(eq(notifications.userId, userId), eq(notifications.kind, 'account_alert')));
     expect(notes.filter((n) => n.title.startsWith('Orders not yet sent'))).toHaveLength(1);
-    expect(notes.filter((n) => n.title.startsWith('Strategies’ books'))).toHaveLength(1);
 
     // Covered again: the shortfall resolves itself.
     await as((tx) =>
@@ -455,24 +454,6 @@ describe('§9.7 alerts', () => {
     await as((tx) => evaluateAccountAlerts(tx, { userId, accountId: account, now }));
     const [shortfall] = await open('account_shortfall');
     expect(shortfall!.resolvedAt).not.toBeNull();
-    const [over] = await open('account_oversubscribed');
-    expect(over!.resolvedAt).not.toBeNull();
-
-    // O3: crossing again the same New York day opens it without a second notification.
-    await as((tx) =>
-      recordBrokerFigures(
-        tx,
-        account,
-        { currency: 'USD', cash: '0', equity: '50000', buyingPower: '5000000' },
-        now,
-      ),
-    );
-    await as((tx) => evaluateAccountAlerts(tx, { userId, accountId: account, now }));
-    const again = await t.owner.db
-      .select()
-      .from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.kind, 'account_alert')));
-    expect(again.filter((n) => n.title.startsWith('Strategies’ books'))).toHaveLength(1);
   });
 });
 

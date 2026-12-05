@@ -349,6 +349,9 @@ export interface AccountAlertDto {
   kind: string;
   summary: string;
   openedAt: string;
+  /** A rule alert's band and its rule's name in details (N605). */
+  band?: 'notification' | 'hard' | null;
+  details?: Record<string, unknown>;
 }
 
 /** One position on an account's holdings list (N514). */

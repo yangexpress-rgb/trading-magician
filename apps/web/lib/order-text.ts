@@ -87,6 +87,7 @@ export const RISK_CHECK_LABELS: Record<RiskCheckCode, string> = {
   option_no_pick: 'Options contract pick',
   option_net_floor: 'Options net price',
   option_sit_out: 'Options too wide today',
+  account_hold: 'Entries held',
 };
 
 type TimelineItem = OrderDetailDto['timeline'][number];
@@ -206,7 +207,22 @@ export const INCIDENT_LABELS: Record<IncidentKindDto, string> = {
   account_buying_power: 'Buying power refusal',
   account_oversubscribed: 'Books over the account',
   account_drift: 'Account differs from the broker',
+  rule_alert: 'Rule alert',
+  strategy_loss_stop: 'Strategy loss limit reached',
+  feed_failover: 'Prices on a backup feed',
 };
+
+/** An incident's name as shown: a rule's own name, with its band (N605). */
+export function incidentTitle(i: {
+  kind: IncidentKindDto;
+  details?: unknown;
+  band?: 'notification' | 'hard' | null | undefined;
+}): string {
+  if (i.kind !== 'rule_alert') return INCIDENT_LABELS[i.kind];
+  const name = (i.details as { ruleName?: unknown } | undefined)?.ruleName;
+  const rule = typeof name === 'string' ? name : INCIDENT_LABELS.rule_alert;
+  return i.band === 'hard' ? `Hard error: ${rule}` : rule;
+}
 
 export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; tone: Tone }> = {
   strategy_started: { label: 'Started', tone: 'ok' },

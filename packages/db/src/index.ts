@@ -70,6 +70,8 @@ export { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 export * from './order-views';
 export { EXECUTION_CHANNEL, listenForExecutionChanges, type ExecutionListener } from './notify';
 export * from './incidents';
+export * from './alert-rules';
+export * from './incident-resolve';
 export * from './account-risk';
 export * from './account-adjustments';
 export * from './broker-fees';

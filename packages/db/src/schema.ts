@@ -2358,6 +2358,12 @@ export const INCIDENT_KINDS = [
   'account_buying_power',
   'account_oversubscribed',
   'account_drift',
+  // Error & notification rules (N605, ADR 0159): an incident a configured rule opened.
+  'rule_alert',
+  // N608: a run's own daily loss or drawdown stopped its entries (logged, pauses nothing).
+  'strategy_loss_stop',
+  // N608: prices moved to a backup feed; closes when they are back on the primary.
+  'feed_failover',
 ] as const;
 
 /** Something that made execution unsafe or uncertain; open until resolved. */
@@ -2380,23 +2386,37 @@ export const executionIncidents = pgTable(
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
     resolvedBy: text('resolved_by'),
     resolution: text('resolution'),
+    /** The rule that opened it (N605); null for the built-in kinds. */
+    ruleId: uuid('rule_id'),
+    /** A rule incident's band: notification or hard (N605). */
+    band: text('band'),
+    /** An open Hard error holding its account's new entries (N606). */
+    holdsEntries: boolean('holds_entries').notNull().default(false),
     ...timestamps(),
   },
   (t) => [
     unique('execution_incident_id_user_uq').on(t.id, t.userId),
-    // One open incident per kind and subject, so a recurring problem is not repeated.
+    // One open incident per kind, rule and subject, so a recurring problem is not repeated.
     uniqueIndex('execution_incident_open_uq')
       .on(
         t.userId,
         t.kind,
         sql`coalesce(${t.runtimeId}::text, '')`,
         sql`coalesce(${t.accountId}::text, '')`,
+        sql`coalesce(${t.ruleId}::text, '')`,
       )
       .where(sql`${t.resolvedAt} is null`),
+    index('execution_incident_hold_idx')
+      .on(t.accountId)
+      .where(sql`${t.holdsEntries} and ${t.resolvedAt} is null`),
+    check(
+      'execution_incident_band',
+      sql`${t.band} is null or ${t.band} in ('notification', 'hard')`,
+    ),
     index('execution_incident_user_idx').on(t.userId, t.openedAt),
     check(
       'execution_incident_kind',
-      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift')`,
+      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover')`,
     ),
     check('execution_incident_summary_length', sql`char_length(${t.summary}) <= 500`),
     check('execution_incident_resolution_length', sql`char_length(${t.resolution}) <= 500`),
@@ -2404,6 +2424,101 @@ export const executionIncidents = pgTable(
       'execution_incident_resolved',
       sql`(${t.resolvedAt} is null) = (${t.resolvedBy} is null)`,
     ),
+  ],
+);
+
+/**
+ * A configured error/notification rule (brief v0.2 §3; N605, ADR 0159): its
+ * Notification and Hard-error condition sets, consequence and auto-close.
+ * Seeded per person with the default thresholds; each person edits their own.
+ */
+export const alertRules = pgTable(
+  'alert_rule',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The seed's key, e.g. books_over_account; one rule per key per person. */
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    scope: text('scope').notNull(),
+    /** `ConditionSet` from @tm/domain, or null for a band the rule never enters. */
+    notifySet: jsonb('notify_set'),
+    hardSet: jsonb('hard_set'),
+    consequence: text('consequence').notNull().default('hold_entries'),
+    autoClose: boolean('auto_close').notNull().default(false),
+    enabled: boolean('enabled').notNull().default(true),
+    ...timestamps(),
+  },
+  (t) => [
+    uniqueIndex('alert_rule_key_uq').on(t.userId, t.key),
+    check('alert_rule_scope', sql`${t.scope} in ('account', 'run', 'system')`),
+    check('alert_rule_consequence', sql`${t.consequence} in ('hold_entries', 'pause_runs')`),
+    check('alert_rule_name', sql`char_length(${t.name}) between 1 and 80`),
+    check('alert_rule_description', sql`char_length(${t.description}) <= 500`),
+  ],
+);
+
+/** The engine's memory per rule and subject (§3): band, last readings, dismissal. */
+export const alertRuleStates = pgTable(
+  'alert_rule_state',
+  {
+    ruleId: uuid('rule_id')
+      .notNull()
+      .references(() => alertRules.id, { onDelete: 'cascade' }),
+    /** The account, run, or the person's own id for a system rule. */
+    subjectId: uuid('subject_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    band: text('band').notNull().default('none'),
+    /** `RuleState` from @tm/domain, without the band. */
+    state: jsonb('state').notNull().default({}),
+    readings: jsonb('readings').notNull().default({}),
+    evaluatedAt: timestamp('evaluated_at', { withTimezone: true }),
+    /** The last evaluation that skipped for unknown readings, and why. */
+    skippedAt: timestamp('skipped_at', { withTimezone: true }),
+    skipReason: text('skip_reason'),
+    ...timestamps(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ruleId, t.subjectId] }),
+    check('alert_rule_state_band', sql`${t.band} in ('none', 'notification', 'hard')`),
+  ],
+);
+
+/** One step in an incident's history (§5): opened, escalated, resolved, and so on. */
+export const incidentEvents = pgTable(
+  'incident_event',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    incidentId: uuid('incident_id')
+      .notNull()
+      .references(() => executionIncidents.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    actor: text('actor').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    readings: jsonb('readings'),
+    note: text('note'),
+    /** Folds repeats, e.g. one "entries held" line per run per day. */
+    dedupeKey: text('dedupe_key'),
+  },
+  (t) => [
+    index('incident_event_incident_idx').on(t.incidentId, t.at),
+    uniqueIndex('incident_event_dedupe_uq')
+      .on(t.incidentId, t.dedupeKey)
+      .where(sql`${t.dedupeKey} is not null`),
+    check('incident_event_actor', sql`${t.actor} in ('system', 'user')`),
+    check(
+      'incident_event_kind',
+      sql`${t.kind} in ('opened', 'escalated', 'dismissed', 'resolve_refused', 'resolved', 'reopened', 'auto_closed', 'closed_by_upgrade', 'paused', 'auto_resumed', 'retry_scheduled', 'gave_up', 'entries_held', 'note')`,
+    ),
+    check('incident_event_note_length', sql`char_length(${t.note}) <= 500`),
   ],
 );
 
