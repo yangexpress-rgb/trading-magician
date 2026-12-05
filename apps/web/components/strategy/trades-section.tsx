@@ -4,6 +4,8 @@ import type { PerformanceTradeDto } from '@tm/contracts';
 import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import Link from 'next/link';
 import { CycleRecords } from '@/components/cycles/cycle-records';
+import { OptionsReviewStrip } from '@/components/cycles/options-review';
+import { optionsReviews } from '@/lib/options-review';
 import { CollapsibleSection } from '@/components/strategy/page-sections';
 
 /**
@@ -32,6 +34,8 @@ export function StrategyTradesSection({
         })
       : '—';
   const closed = trades.filter((t) => t.closedAt !== null).length;
+  // §4.5: an options strategy's review strip, over the same records.
+  const [review] = optionsReviews(trades);
   return (
     <CollapsibleSection id="trades" title="Trades" className="mb-6">
       <p className="text-sm text-ink-muted">
@@ -43,6 +47,7 @@ export function StrategyTradesSection({
         </Link>
         ; Held counts NYSE trading days, including the day it opened.
       </p>
+      {review && <OptionsReviewStrip review={review} />}
       <CycleRecords trades={trades} when={when} prefs={prefs} label="Trades" showStrategy={false} />
     </CollapsibleSection>
   );
