@@ -354,7 +354,7 @@ export function FeedsView({
           <div className="rounded-lg border border-dashed border-line p-4 text-sm">
             <p className="font-medium">No options data feed yet</p>
             <p className="mt-1 text-ink-muted">
-              Add Alpaca indicative options (daily): it is free and needs no sign-up.
+              Add Alpaca OPRA options (daily): it is free and needs no sign-up.
             </p>
           </div>
         )}

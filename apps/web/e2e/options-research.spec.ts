@@ -33,7 +33,7 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   await search.press('Enter');
   const options = page.getByRole('region', { name: 'Options' });
   await openSection(page, 'Options');
-  await expect(options.getByText('Alpaca indicative options (daily) is free')).toBeVisible({
+  await expect(options.getByText('Alpaca OPRA options (daily) is free')).toBeVisible({
     timeout: 15_000,
   });
 
@@ -52,7 +52,7 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   const iv30 = options.getByTestId('options-figures').locator('div', { hasText: /^IV30/ });
   await expect(iv30.getByRole('definition')).toHaveText(/^\d+\.\d%$/);
   await expect(options.getByText(/Chain at .* ET/)).toBeVisible();
-  await expect(options.getByText('Options from Alpaca indicative options (daily)')).toBeVisible();
+  await expect(options.getByText('Options from Alpaca OPRA options (daily)')).toBeVisible();
   await expect(options.getByRole('figure', { name: /IV smile/ })).toBeVisible();
   await expect(options.getByRole('figure', { name: 'Open interest by strike' })).toBeVisible();
 
@@ -99,7 +99,7 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   await expect(page.getByTestId('spot-divider')).toHaveText(/^ZTSTA \d+\.\d\d USD$/);
   await expect(table.locator('td[data-itm]').first()).toBeVisible();
   await expect(page.getByText(/Chain at .* ET, .*priced at \$\d+\.\d\d/)).toBeVisible();
-  await expect(page.getByText('Options from Alpaca indicative options (daily)')).toBeVisible();
+  await expect(page.getByText('Options from Alpaca OPRA options (daily)')).toBeVisible();
 
   if (process.env.TM_PRINT_SCREENSHOTS)
     await page.screenshot({ path: 'test-results/option-chain-desktop.png', fullPage: true });

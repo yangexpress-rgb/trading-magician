@@ -206,8 +206,8 @@ export function OptionChainTool({
         </p>
       ) : optionsFeed === null ? (
         <p className="text-sm">
-          Turn on the options feed to see option chains: Alpaca indicative options (daily) is free
-          and needs no key,{' '}
+          Turn on the options feed to see option chains: Alpaca OPRA options (daily) is free and
+          needs no key,{' '}
           <Link href="/settings/data-feeds" className="underline">
             add it under Settings › Data feeds
           </Link>

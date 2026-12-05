@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-05
-- **Design refs:** N609. Yong subscribed the Alpaca account that owns the app's keys to Algo Trader
+- **Design refs:** N609 (migration 0153 renames the options feed to "Alpaca OPRA options (daily)"). Yong subscribed the Alpaca account that owns the app's keys to Algo Trader
   Plus on 2026-12-05 and asked for the switch. Amends ADR 0017 (free IEX feed) and ADR 0134
   (Alpaca indicative option chain).
 

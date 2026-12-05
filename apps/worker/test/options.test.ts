@@ -346,7 +346,7 @@ describe('the feed check', () => {
     const feed = await withTenant(t.app.db, { userId: user }, (tx) =>
       createFeed(tx, {
         userId: user,
-        name: 'Alpaca indicative options (daily)',
+        name: 'Alpaca OPRA options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),
