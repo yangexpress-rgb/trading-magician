@@ -56,8 +56,13 @@ const RUN_CONSEQUENCE_TEXT = {
   pause_runs: 'A hard error pauses the run until you resolve it.',
 } as const;
 
-const consequenceText = (rule: Pick<AlertRuleDto, 'scope' | 'consequence'>) =>
-  (rule.scope === 'run' ? RUN_CONSEQUENCE_TEXT : CONSEQUENCE_TEXT)[rule.consequence];
+const consequenceText = (rule: Pick<AlertRuleDto, 'scope' | 'consequence' | 'codeDriven'>) =>
+  // A safety pause states how it ends in its resume terms, on the next line.
+  rule.codeDriven
+    ? rule.scope === 'run'
+      ? 'A hard error pauses the run; positions stay open.'
+      : 'A hard error pauses the account’s runs; positions stay open.'
+    : (rule.scope === 'run' ? RUN_CONSEQUENCE_TEXT : CONSEQUENCE_TEXT)[rule.consequence];
 
 const WHEN_TEXT: Record<ReadingSource, string> = {
   account_figures:
