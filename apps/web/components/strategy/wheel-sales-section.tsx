@@ -22,6 +22,8 @@ export interface WheelSalesRun {
   sales: WheelRunSales;
   /** The definition of the version the run is pinned to: names each sale's block (P3). */
   definition?: StrategyDefinition | undefined;
+  /** A stopped run's start (ISO): shown so its sales read as a past run's (§4.4). */
+  stoppedFrom?: string | undefined;
 }
 
 const STATUS: Record<
@@ -129,7 +131,16 @@ function WheelRunCard({
   ];
   return (
     <Card className="space-y-3">
-      {several && <AccountLabel name={run.accountName} mode={run.accountMode} />}
+      {(several || run.stoppedFrom) && (
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <AccountLabel name={run.accountName} mode={run.accountMode} />
+          {run.stoppedFrom && (
+            <span className="text-sm text-ink-muted">
+              Stopped run, started {formatDateTime(run.stoppedFrom, prefs, { dateStyle: 'medium' })}
+            </span>
+          )}
+        </div>
+      )}
       {last && (
         <div className="text-sm">
           <p>

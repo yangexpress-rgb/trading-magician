@@ -140,6 +140,6 @@ describe('options trade story (cycle-records brief v0.2 §4)', () => {
       entryDetail: { sold: { kind: 'cash_secured_put', maxLoss: '1', buyingPower: '1' } },
       exitDetail: null,
     });
-    expect(s).toMatchObject({ structure: '2 option sales', dteAtEntry: null, maxLoss: null });
+    expect(s).toMatchObject({ structure: '2 option trades', dteAtEntry: null, maxLoss: null });
   });
 });

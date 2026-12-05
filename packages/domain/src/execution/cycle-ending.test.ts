@@ -24,6 +24,14 @@ describe('resolveCycleEnding (cycle-records brief v0.2 §3.2)', () => {
     });
   });
 
+  it("names a combo close's leg-by-leg fallback in a few words, the sentence as detail", () => {
+    const reason =
+      'The combo close was refused or not filled in time, so each leg closes on its own, short legs first';
+    expect(
+      resolveCycleEnding({ closingSource: 'system', closingPhase: 'flatten', closeReason: reason }),
+    ).toEqual({ code: 'safety_close', label: 'Closed leg by leg', detail: reason });
+  });
+
   it('reads a safety close by its reason, with the reason as detail (F2)', () => {
     const reason = safetyCloseReason({ kind: 'strategy_trailing_stop' });
     expect(
