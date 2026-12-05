@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, EmptyState, OrdersIcon } from '@tm/ui';
+import type { DisplayPreferences } from '@tm/domain';
 import { CycleRecords } from '@/components/cycles/cycle-records';
 import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import { useCycleTrades, type CycleTradesAsk } from './use-orders';
@@ -17,12 +18,14 @@ export function CyclesTab({
   page,
   onPage,
   when,
+  prefs,
 }: {
   ask: CycleTradesAsk;
   version: number;
   page: number;
   onPage: (page: number) => void;
   when: (iso: string | null) => string;
+  prefs: DisplayPreferences;
 }) {
   const { trades, current, error } = useCycleTrades(ask, version);
   if (error) return <Alert>{error}</Alert>;
@@ -37,7 +40,7 @@ export function CyclesTab({
   const shown = trades.slice(start, start + PAGE_SIZE);
   return (
     <div className="space-y-3">
-      <CycleRecords trades={shown} when={when} label="Cycles" />
+      <CycleRecords trades={shown} when={when} prefs={prefs} label="Cycles" />
       <p className="text-xs text-ink-muted">
         One cycle per row, across runs, newest first: Open while anything it opened is held. A date
         range keeps cycles closed in it, or opened in it while still open. Net P/L is after every
