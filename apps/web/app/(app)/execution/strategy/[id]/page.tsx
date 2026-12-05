@@ -1,6 +1,7 @@
 import {
   getStrategy,
   getStrategyVersion,
+  listCloseDecisions,
   listCycleTrades,
   listProcessRuns,
   listTenantInstruments,
@@ -112,6 +113,17 @@ export default async function StrategyExecutionPage({
         : new Map(),
       // A state machine's state, stays and transitions (N616), as Strategy Lab reads them.
       machineRuns: await machineRunsOf(tx, strategy),
+      // Each close's rows and readings (N619), newest first.
+      closes:
+        strategy.form === 'state_machine'
+          ? Object.fromEntries(
+              await Promise.all(
+                strategy.runs.map(
+                  async (r) => [r.runtimeId, await listCloseDecisions(tx, r.runtimeId)] as const,
+                ),
+              ),
+            )
+          : {},
       symbols:
         strategy.form === 'state_machine'
           ? (await listTenantInstruments(tx)).map((i) => [i.id, i.symbol] as const)
@@ -191,6 +203,7 @@ export default async function StrategyExecutionPage({
               runs={loaded.machineRuns}
               machine={machine}
               symbols={loaded.symbols}
+              closes={loaded.closes}
             />
             <MachineStateTimes
               runs={loaded.machineRuns}

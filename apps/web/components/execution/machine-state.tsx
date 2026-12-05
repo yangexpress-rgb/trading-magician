@@ -1,8 +1,13 @@
 'use client';
 
+import type { MachineCloseDecision } from '@tm/db';
 import type { MachineDefinition } from '@tm/domain';
-import { Card } from '@tm/ui';
+import { Card, cx } from '@tm/ui';
+import { useState } from 'react';
+import { Truth } from '@/components/strategy/backtest-detail';
 import {
+  CheckLines,
+  rowTitle,
   StateTotals,
   StartWhyLines,
   TransitionsTable,
@@ -16,6 +21,9 @@ interface Props {
   /** Symbols by instrument id, for the targets and the Why readings. */
   symbols: readonly (readonly [string, string])[];
 }
+
+/** Each run's kept close decisions, newest first (N619). */
+export type CloseDecisions = Record<string, readonly MachineCloseDecision[]>;
 
 function useNames(machine: MachineDefinition, symbols: Props['symbols']) {
   const bySymbol = new Map(symbols);
@@ -45,7 +53,12 @@ const several = (runs: Props['runs'], name: string) => (runs.length > 1 ? ` on $
  * the state holds, and the last transition with the row's readings. The same
  * data and words as Strategy Lab's "State on <account>" card.
  */
-export function MachineCurrentState({ runs, machine, symbols }: Props) {
+export function MachineCurrentState({
+  runs,
+  machine,
+  symbols,
+  closes = {},
+}: Props & { closes?: CloseDecisions }) {
   const { symbol, stateName, holds } = useNames(machine, symbols);
   return (
     <section aria-labelledby="current-state-heading" className="mb-6 space-y-3">
@@ -91,29 +104,42 @@ export function MachineCurrentState({ runs, machine, symbols }: Props) {
                 included. Time in each state since Start counts only days since Start.
               </p>
             )}
-            {last && (
-              <div className="mt-3 rounded-md border border-line p-3">
-                <h3 className="text-sm font-semibold">Why this state?</h3>
-                <p className="mt-1 text-sm">
-                  Last transition, {last.decidedOn}:{' '}
-                  {last.kind === 'start'
-                    ? `start in ${stateName(last.toStateId)}`
-                    : `${stateName(last.fromStateId)} → ${stateName(last.toStateId)}`}
-                </p>
-                <div className="mt-1">
-                  {last.kind === 'start' ? (
-                    <StartWhyLines
-                      machine={machine}
-                      toStateId={last.toStateId}
-                      entered={last.entered}
-                      symbol={symbol}
-                    />
-                  ) : (
-                    <WhyLines machine={machine} rowId={last.rowId} why={last.why} symbol={symbol} />
-                  )}
+            <div className="mt-3 rounded-md border border-line p-3">
+              <h3 className="text-sm font-semibold">Why this state?</h3>
+              <CloseReadings
+                closes={closes[run.runtimeId] ?? []}
+                machine={machine}
+                symbol={symbol}
+                stateName={stateName}
+              />
+              {last && (
+                <div className="mt-3 border-t border-line pt-2">
+                  <p className="text-sm">
+                    Last transition, {last.decidedOn}:{' '}
+                    {last.kind === 'start'
+                      ? `start in ${stateName(last.toStateId)}`
+                      : `${stateName(last.fromStateId)} → ${stateName(last.toStateId)}`}
+                  </p>
+                  <div className="mt-1">
+                    {last.kind === 'start' ? (
+                      <StartWhyLines
+                        machine={machine}
+                        toStateId={last.toStateId}
+                        entered={last.entered}
+                        symbol={symbol}
+                      />
+                    ) : (
+                      <WhyLines
+                        machine={machine}
+                        rowId={last.rowId}
+                        why={last.why}
+                        symbol={symbol}
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </Card>
         );
       })}
@@ -176,5 +202,119 @@ export function MachineTransitions({ runs, machine, symbols }: Props) {
         />
       ))}
     </section>
+  );
+}
+
+const STAY_REASON: Record<string, string> = {
+  row: 'a stay row was the first true row',
+  same_state: 'the first true row names the state already held',
+  unknown: 'a row could not be read, so nothing below it may decide',
+  no_row: 'no row was true',
+};
+
+/**
+ * What the worker found at each close (N619): pick a close, then every row it
+ * tested from the top, true or false, with each condition in words and the
+ * values it compared, up to the row that decided.
+ */
+function CloseReadings({
+  closes,
+  machine,
+  symbol,
+  stateName,
+}: {
+  closes: readonly MachineCloseDecision[];
+  machine: MachineDefinition;
+  symbol: (id: string) => string | undefined;
+  stateName: (id: string | null) => string;
+}) {
+  const [on, setOn] = useState(closes[0]?.on ?? '');
+  const d = closes.find((c) => c.on === on) ?? closes[0];
+  if (!d)
+    return (
+      <p className="mt-1 text-sm text-ink-muted">
+        No close has been decided since each close&apos;s readings started being kept (Dec 5, 2026).
+        The next close decided adds the first.
+      </p>
+    );
+  const rows = new Map(machine.machine.rows.map((r) => [r.id, r]));
+  const outcome = (rowId: string) => {
+    const o = rows.get(rowId)?.outcome;
+    if (!o) return '';
+    return o.kind === 'stay' ? 'stay' : `go to ${stateName(o.stateId)}`;
+  };
+  return (
+    <div className="mt-1 space-y-2 text-sm">
+      <label className="flex flex-wrap items-center gap-2">
+        <span className="text-ink-muted">Close</span>
+        <select
+          className="rounded border border-line bg-surface px-2 py-1"
+          value={d.on}
+          onChange={(e) => setOn(e.target.value)}
+        >
+          {closes.map((c) => (
+            <option key={c.on} value={c.on}>
+              {c.on}
+              {c.kind === 'switch'
+                ? ` · ${stateName(c.fromStateId)} → ${stateName(c.stateId)}`
+                : ` · ${stateName(c.stateId)}`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>
+        At the {d.on} close:{' '}
+        {d.kind === 'switch' ? (
+          <span className="font-semibold">
+            {stateName(d.fromStateId)} → {stateName(d.stateId)}
+          </span>
+        ) : (
+          <>
+            stayed in <span className="font-semibold">{stateName(d.stateId)}</span>
+          </>
+        )}
+        {d.rowId ? `, decided by ${rowTitle(machine, d.rowId)}` : ''}
+        {d.kind === 'stay' && d.reason ? ` (${STAY_REASON[d.reason] ?? d.reason})` : ''}.
+        <span className="text-ink-muted">
+          {' '}
+          Rows are tested from the top; the first true row decides.
+        </span>
+      </p>
+      <ol className="space-y-2" aria-label={`Rows tested at the ${d.on} close`}>
+        {d.rows.map((r) => {
+          const deciding = r.rowId === d.rowId;
+          return (
+            <li
+              key={r.rowId}
+              className={cx(
+                'rounded border p-2',
+                deciding ? 'border-accent bg-accent/5' : 'border-line',
+              )}
+            >
+              <p className="flex flex-wrap items-baseline gap-2">
+                <Truth value={r.truth} />
+                <span className="font-medium first-letter:uppercase">
+                  {rowTitle(machine, r.rowId)}
+                </span>
+                <span className="text-ink-muted">→ {outcome(r.rowId)}</span>
+                {deciding && <span className="text-xs font-semibold text-accent">Decided</span>}
+              </p>
+              {r.why.length > 0 ? (
+                <div className="mt-1 pl-1">
+                  <CheckLines
+                    machine={machine}
+                    rowId={r.rowId}
+                    why={r.why as Parameters<typeof CheckLines>[0]['why']}
+                    symbol={symbol}
+                  />
+                </div>
+              ) : (
+                <p className="mt-1 text-xs text-ink-muted">No condition: always true.</p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }

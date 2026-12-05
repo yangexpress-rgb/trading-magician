@@ -1651,6 +1651,43 @@ export const strategyTransitions = pgTable(
 );
 
 /**
+ * A state machine run's decision at each close (N619): the rows tested from the
+ * top, each with its truth and its checks' values (`ConditionCheck[]`), up to the
+ * row that decided. One per run and close, kept as history; the strategy's
+ * execution page shows them under "Why this state?".
+ */
+export const machineCloseDecisions = pgTable(
+  'machine_close_decision',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    runtimeId: uuid('runtime_id').notNull(),
+    /** The session date of the close. */
+    decidedOn: date('decided_on').notNull(),
+    /** The state held coming into the close. */
+    fromStateId: text('from_state_id').notNull(),
+    /** The state after it. */
+    stateId: text('state_id').notNull(),
+    kind: text('kind').notNull(),
+    /** A stay's reason: row, same_state, unknown or no_row. */
+    reason: text('reason'),
+    /** The row that decided; null when no row was true. */
+    rowId: text('row_id'),
+    /** `{ rowId, truth, why }[]` in the order tested. */
+    rows: jsonb('rows').notNull().default([]),
+    ...timestamps(),
+  },
+  (t) => [
+    unique('machine_close_decision_close_uq').on(t.runtimeId, t.decidedOn),
+    foreignKey({
+      columns: [t.runtimeId, t.userId],
+      foreignColumns: [strategyRuntimes.id, strategyRuntimes.userId],
+    }).onDelete('cascade'),
+    check('machine_close_decision_kind', sql`${t.kind} in ('switch', 'stay')`),
+  ],
+);
+
+/**
  * A Wheel's sales (Wheel brief v0.5, G1, N407, N408, ADR 0126): each put or
  * call a Wheel run sold to open, and what became of it. The run holds one
  * long-lived cycle; these rows are its history, rebuilt from the run's own
