@@ -4,8 +4,10 @@ import {
   assetText,
   daysHeldText,
   entryPrice,
+  entryQuantityText,
   entryText,
   exitPrice,
+  exitQuantityText,
   exitText,
   optionReturnLines,
   reasonText,
@@ -193,5 +195,21 @@ describe('options record return bases (brief v0.2 §4.2)', () => {
     });
     expect(optionReturnLines({ option: null, net: '5', returnPct: '1' })).toBeNull();
     expect(optionReturnLines({ option: story, net: null, returnPct: null })).toBeNull();
+  });
+});
+
+describe('Entry and Exit as quantities (Yong, 2026-12-04)', () => {
+  it('gives one instrument its quantity and a multi-leg set its sets', () => {
+    expect(entryQuantityText({ legs: [leg()] })).toBe('44');
+    expect(exitQuantityText({ legs: [leg()] })).toBe('44');
+    expect(exitQuantityText({ legs: [leg({ closed: '0', averageClose: null })] })).toBeNull();
+    const set = {
+      legs: [
+        leg({ instrumentId: 's', side: 'short', opened: '2', closed: '2' }),
+        leg({ instrumentId: 'l', side: 'long', opened: '2', closed: '0' }),
+      ],
+    };
+    expect(entryQuantityText(set)).toBe('2 sets');
+    expect(exitQuantityText(set)).toBe('2 sets');
   });
 });

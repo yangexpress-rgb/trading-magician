@@ -13,8 +13,10 @@ import {
   assetText,
   daysHeldText,
   entryPrice,
+  entryQuantityText,
   entryText,
   exitPrice,
+  exitQuantityText,
   exitText,
   optionReturnLines,
   reasonText,
@@ -60,7 +62,8 @@ export function CycleRecords({
             {showStrategy && <Th>Strategy</Th>}
             <Th numeric>Version</Th>
             <Th numeric>Cycle</Th>
-            {showRun && <Th>Run · account</Th>}
+            {showRun && <Th>Run started</Th>}
+            {showRun && <Th>Account</Th>}
             <Th>Asset</Th>
             <Th>Entry</Th>
             <Th numeric>Entry price</Th>
@@ -78,7 +81,6 @@ export function CycleRecords({
         </thead>
         <tbody>
           {trades.map((t) => {
-            const single = singleInstrument(t);
             const inPrice = entryPrice(t);
             const outPrice = exitPrice(t);
             const reason = reasonText(t);
@@ -87,7 +89,16 @@ export function CycleRecords({
                 {showStrategy && (
                   <Td className="whitespace-nowrap font-mono text-xs">{t.strategyNumber ?? '—'}</Td>
                 )}
-                {showStrategy && <Td className="font-medium">{t.strategyName}</Td>}
+                {showStrategy && (
+                  <Td sortValue={t.strategyName} className="font-medium">
+                    <div
+                      className="max-w-[16rem] truncate whitespace-nowrap"
+                      title={t.strategyName}
+                    >
+                      {t.strategyName}
+                    </div>
+                  </Td>
+                )}
                 <Td numeric sortValue={t.versionNo}>
                   {t.versionNo}
                 </Td>
@@ -95,15 +106,22 @@ export function CycleRecords({
                   {t.seq}
                 </Td>
                 {showRun && (
-                  <Td sortValue={t.runStartedAt}>
-                    <div className="whitespace-nowrap">
-                      Run from {formatDay(nyDate(new Date(t.runStartedAt)))}
-                    </div>
-                    {t.legs[0] && (
-                      <div className="text-xs">
+                  <Td sortValue={t.runStartedAt} className="whitespace-nowrap">
+                    {formatDay(nyDate(new Date(t.runStartedAt)))}
+                  </Td>
+                )}
+                {showRun && (
+                  <Td sortValue={t.legs[0]?.accountName ?? ''}>
+                    <div
+                      className="max-w-[14rem] truncate whitespace-nowrap"
+                      title={t.legs[0]?.accountName}
+                    >
+                      {t.legs[0] ? (
                         <AccountLabel name={t.legs[0].accountName} mode={t.mode} />
-                      </div>
-                    )}
+                      ) : (
+                        '—'
+                      )}
+                    </div>
                   </Td>
                 )}
                 <Td className="text-content">
@@ -114,24 +132,15 @@ export function CycleRecords({
                     </div>
                   )}
                 </Td>
-                <Td sortValue={t.openedAt} className="text-content">
-                  <ul className="space-y-0.5">
-                    {t.legs.map((l) => (
-                      <li
-                        key={`${l.legLabel}-${l.instrumentId}-${l.side}`}
-                        className="whitespace-nowrap"
-                      >
-                        {entryText(l, !single)}
-                      </li>
-                    ))}
-                  </ul>
+                <Td numeric sortValue={t.openedAt} className="text-content">
+                  <div className="whitespace-nowrap">{entryQuantityText(t)}</div>
                   <div className="whitespace-nowrap text-xs text-ink-muted">{when(t.openedAt)}</div>
                 </Td>
                 <Td numeric sortValue={inPrice ?? ''} className="whitespace-nowrap">
                   <PriceCell price={inPrice} />
                 </Td>
-                <Td sortValue={t.closedAt ?? ''} className="text-content">
-                  <ExitCell trade={t} when={when} withPrice={!single} />
+                <Td numeric sortValue={t.closedAt ?? ''} className="text-content">
+                  <ExitCell trade={t} when={when} />
                 </Td>
                 <Td numeric sortValue={outPrice ?? ''} className="whitespace-nowrap">
                   <PriceCell price={outPrice} />
@@ -191,25 +200,15 @@ export function CycleRecords({
 function ExitCell({
   trade: t,
   when,
-  withPrice,
 }: {
   trade: PerformanceTradeDto;
   when: (iso: string | null) => string;
-  withPrice: boolean;
 }) {
-  const lines = t.legs.map((l) => exitText(l, withPrice)).filter((x): x is string => x !== null);
+  const qty = exitQuantityText(t);
   return (
     <>
       {t.closedAt === null && <Badge tone="info">Open</Badge>}
-      {lines.length > 0 && (
-        <ul className="space-y-0.5">
-          {lines.map((line) => (
-            <li key={line} className="whitespace-nowrap">
-              {line}
-            </li>
-          ))}
-        </ul>
-      )}
+      {qty !== null && <div className="whitespace-nowrap">{qty}</div>}
       {t.closedAt && (
         <div className="whitespace-nowrap text-xs text-ink-muted">{when(t.closedAt)}</div>
       )}

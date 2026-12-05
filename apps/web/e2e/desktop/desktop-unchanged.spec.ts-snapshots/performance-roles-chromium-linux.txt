@@ -200,6 +200,8 @@
               - button
             - columnheader:
               - button
+            - columnheader:
+              - button
             - columnheader
         - rowgroup:
           - row:
@@ -209,10 +211,8 @@
             - cell
             - cell
             - cell
-            - cell:
-              - list:
-                - listitem:
-              - text
+            - cell
+            - cell
             - cell
             - cell
             - cell
