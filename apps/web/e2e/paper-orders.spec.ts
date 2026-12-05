@@ -386,6 +386,16 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await toTab('Positions');
   await expect(page.getByRole('row', { name: /Paper buyer.*DEMO-A.*Long 20/ })).toHaveCount(0);
 
+  // The strategy page's Trades has header filters and layouts of its own (N595).
+  await page.goto(`/strategy-lab/${buyer.id}`);
+  const tradesToggle = page.getByRole('button', { name: /^Trades/, expanded: false });
+  if (await tradesToggle.count()) await tradesToggle.click();
+  const trades = page.getByRole('table', { name: 'Trades' });
+  await expect(trades.getByRole('button', { name: 'Filter by Reason' })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole('button', { name: 'Layout', exact: true })).toBeVisible();
+
   // Each step was announced in-app (§16.3), unread until marked read.
   await page.getByRole('link', { name: /^Notifications/ }).click();
   await expect(page).toHaveURL(/\/notifications$/);
