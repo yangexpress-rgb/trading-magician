@@ -133,7 +133,11 @@ export function ColumnFilterPanel<R>({
           onApply={onApply}
         />
       ) : (
-        <DateForm filter={filter?.kind === 'date' ? filter : undefined} onApply={onApply} />
+        <DateForm
+          filter={filter?.kind === 'date' ? filter : undefined}
+          blankLabel={spec.kind === 'date' ? spec.blankLabel : undefined}
+          onApply={onApply}
+        />
       )}
     </div>,
     document.body,
@@ -350,19 +354,25 @@ function RangeForm({
 
 function DateForm({
   filter,
+  blankLabel,
   onApply,
 }: {
   filter: (ColumnFilter & { kind: 'date' }) | undefined;
+  /** Offers rows with no date, under this name. */
+  blankLabel?: string | undefined;
   onApply: (filter: ColumnFilter | undefined) => void;
 }) {
   const [preset, setPreset] = useState<DatePreset | undefined>(filter?.preset);
   const [from, setFrom] = useState(filter?.from ?? '');
   const [to, setTo] = useState(filter?.to ?? '');
+  const [blank, setBlank] = useState(filter?.blank === true);
   const apply = () =>
     onApply(
-      preset
-        ? { kind: 'date', preset }
-        : { kind: 'date', ...(from ? { from } : {}), ...(to ? { to } : {}) },
+      blank
+        ? { kind: 'date', blank: true }
+        : preset
+          ? { kind: 'date', preset }
+          : { kind: 'date', ...(from ? { from } : {}), ...(to ? { to } : {}) },
     );
   return (
     <form
@@ -381,6 +391,7 @@ function DateForm({
               setPreset(preset === p ? undefined : p);
               setFrom('');
               setTo('');
+              setBlank(false);
             }}
             className={cx(
               'rounded-full border px-2.5 py-0.5 text-xs',
@@ -394,21 +405,42 @@ function DateForm({
         ))}
         <button
           type="button"
-          aria-pressed={!preset && !from && !to}
+          aria-pressed={!preset && !from && !to && !blank}
           onClick={() => {
             setPreset(undefined);
             setFrom('');
             setTo('');
+            setBlank(false);
           }}
           className={cx(
             'rounded-full border px-2.5 py-0.5 text-xs',
-            !preset && !from && !to
+            !preset && !from && !to && !blank
               ? 'border-accent bg-accent/10 text-ink'
               : 'border-line text-ink-muted hover:text-ink',
           )}
         >
           All
         </button>
+        {blankLabel && (
+          <button
+            type="button"
+            aria-pressed={blank}
+            onClick={() => {
+              setBlank(!blank);
+              setPreset(undefined);
+              setFrom('');
+              setTo('');
+            }}
+            className={cx(
+              'rounded-full border px-2.5 py-0.5 text-xs',
+              blank
+                ? 'border-accent bg-accent/10 text-ink'
+                : 'border-line text-ink-muted hover:text-ink',
+            )}
+          >
+            {blankLabel}
+          </button>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-xs font-semibold text-ink-muted">
@@ -419,6 +451,7 @@ function DateForm({
             onChange={(e) => {
               setFrom(e.target.value);
               setPreset(undefined);
+              setBlank(false);
             }}
             className="mt-0.5 block w-full rounded border border-line bg-surface px-1 py-1 text-sm font-normal"
           />
@@ -431,6 +464,7 @@ function DateForm({
             onChange={(e) => {
               setTo(e.target.value);
               setPreset(undefined);
+              setBlank(false);
             }}
             className="mt-0.5 block w-full rounded border border-line bg-surface px-1 py-1 text-sm font-normal"
           />

@@ -138,14 +138,15 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(page.getByText('No strategy in execution matches these filters.')).toBeVisible();
   await bar.getByRole('button', { name: 'Remove filter: Paused' }).click();
   await expect(runRow).toBeVisible();
+  // Header filters (N593): values from every run, kept in the page address.
   await runs.getByRole('button', { name: 'Filter by Strategy' }).click();
-  await page
-    .getByRole('dialog', { name: 'Filter by Strategy' })
-    .getByRole('searchbox')
-    .fill('buyer');
-  await page.keyboard.press('Escape');
+  const strategyFilter = page.getByRole('dialog', { name: 'Filter by Strategy' });
+  await strategyFilter.getByRole('checkbox', { name: /Paper buyer/ }).check();
+  await strategyFilter.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/st\.strategy=/);
   await expect(runRow).toBeVisible();
-  await page.getByRole('button', { name: 'Clear filters (1)' }).click();
+  await page.getByRole('button', { name: 'Clear column filters' }).click();
+  await expect(page).not.toHaveURL(/st\.strategy=/);
   // One Type control for the whole view (brief v0.3 §3.2): a stock strategy has no Options type.
   const type = bar.getByRole('group', { name: 'Type' });
   await expect(runRow).toContainText('Stock-ETF');

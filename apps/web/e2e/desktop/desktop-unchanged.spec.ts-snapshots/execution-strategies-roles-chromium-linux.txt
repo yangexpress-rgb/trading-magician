@@ -64,6 +64,8 @@
     - button
   - region:
     - heading [level=2]
+    - button
+    - combobox:
     - group:
       - table:
         - rowgroup:
@@ -71,59 +73,90 @@
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
-            - columnheader:
-              - button
+              - separator
             - columnheader:
               - button
               - button
+              - separator
             - columnheader:
               - button
               - button
-            - columnheader
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - button
+              - button
+              - separator
+            - columnheader:
+              - text
+              - separator
         - rowgroup:
           - row
             - cell

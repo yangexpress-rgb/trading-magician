@@ -1,7 +1,16 @@
 'use client';
 
 import { cx, PHONE_QUERY } from '@tm/ui';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react';
 import { ColumnFilterPanel } from './column-filter-panel';
 import {
   clampWidth,
@@ -76,6 +85,8 @@ export function DataTable<R>({
   columnTools = false,
   phoneStack = false,
   toolbar,
+  rowProps,
+  empty = 'No row matches these column filters.',
 }: {
   label: string;
   columns: readonly ListColumn<R>[];
@@ -105,6 +116,10 @@ export function DataTable<R>({
   phoneStack?: boolean;
   /** Controls beside the list (the Layout button). */
   toolbar?: ReactNode;
+  /** Extra attributes for a row: a drill-in on double-click, a highlight. */
+  rowProps?: ((row: R) => HTMLAttributes<HTMLTableRowElement>) | undefined;
+  /** What an empty table says. */
+  empty?: string;
 }) {
   const [ownFilters, setOwnFilters] = useState<ColumnFilters>({});
   const filters = givenFilters ?? ownFilters;
@@ -247,7 +262,7 @@ export function DataTable<R>({
               </thead>
               <tbody>
                 {pageRows.map((r) => (
-                  <tr key={rowKey(r)}>
+                  <tr key={rowKey(r)} {...rowProps?.(r)}>
                     {shown.map((c) => {
                       const box = boxOf(c);
                       return (
@@ -277,7 +292,7 @@ export function DataTable<R>({
                 {pageRows.length === 0 && (
                   <tr>
                     <td colSpan={shown.length} className="px-3 py-4 text-sm text-ink-muted">
-                      No row matches these column filters.
+                      {empty}
                     </td>
                   </tr>
                 )}

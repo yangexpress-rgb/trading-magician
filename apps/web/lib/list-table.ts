@@ -33,6 +33,8 @@ export type ColumnFilterSpec<R> =
       kind: 'date';
       /** The row's calendar day (YYYY-MM-DD) in the viewer's time zone, or null. */
       value: (row: R) => string | null;
+      /** A quick choice for rows with no date, named for the list ("No entry yet"). */
+      blankLabel?: string;
     };
 
 /** One column of a list's registry. */
@@ -69,7 +71,7 @@ export type ColumnFilter =
       max?: number;
       sign?: 'gains' | 'losses';
     }
-  | { kind: 'date'; preset?: DatePreset; from?: string; to?: string };
+  | { kind: 'date'; preset?: DatePreset; from?: string; to?: string; blank?: boolean };
 
 export type ColumnFilters = Readonly<Record<string, ColumnFilter>>;
 
@@ -147,7 +149,7 @@ export function isFilterSet(f: ColumnFilter | undefined): boolean {
       f.max !== undefined ||
       f.sign !== undefined
     );
-  return f.preset !== undefined || f.from !== undefined || f.to !== undefined;
+  return f.blank === true || f.preset !== undefined || f.from !== undefined || f.to !== undefined;
 }
 
 /** YYYY-MM-DD minus whole days or months, on the calendar. */
@@ -194,6 +196,7 @@ export function passes<R>(col: ListColumn<R>, f: ColumnFilter, row: R, today: st
   }
   if (spec.kind === 'date' && f.kind === 'date') {
     const v = spec.value(row);
+    if (f.blank) return v === null;
     if (v === null) return false;
     const [from, to] = dateBounds(f, today);
     return v >= from && v <= to;
@@ -318,6 +321,7 @@ export function encodeFilter(f: ColumnFilter): string | null {
     if (f.sign) return `n:${f.sign === 'gains' ? '+' : '-'}`;
     return `n:${f.min ?? ''}..${f.max ?? ''}`;
   }
+  if (f.blank) return 'd:none';
   if (f.preset) return `d:${f.preset}`;
   return `d:${f.from ?? ''}..${f.to ?? ''}`;
 }
@@ -354,6 +358,7 @@ export function decodeFilter(raw: string): ColumnFilter | null {
       };
     }
     if (tag === 'd') {
+      if (body === 'none') return { kind: 'date', blank: true };
       if ((DATE_PRESETS as readonly string[]).includes(body))
         return { kind: 'date', preset: body as DatePreset };
       const [a, b] = body.split('..');

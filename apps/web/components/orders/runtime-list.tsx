@@ -1,38 +1,33 @@
 'use client';
 
 import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
-import { Badge, Button, cx, Table, Td, Th } from '@tm/ui';
+import { Badge, Button, cx } from '@tm/ui';
 import Link from 'next/link';
 import { accountButtonText, accountText } from '@/components/accounts/account-label';
-import { Fragment, type ReactNode } from 'react';
-import { HeaderFilter, type HeaderFilterDef } from '@/components/filters/header-filter';
+import { Fragment, useMemo, type ReactNode } from 'react';
+import { DataTable } from '@/components/list/data-table';
+import { useListLayout } from '@/components/list/list-layouts';
 import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { dayIn, type ColumnFilters, type ListColumn } from '@/lib/list-table';
 import { RUNTIME_STATUS, runtimeShownStatus } from '@/lib/order-text';
 import {
-  countRuntimeFilters,
+  countQuickFilters,
   emptyRuntimeFilters,
   matchesRuntime,
-  parseBound,
-  PERIODS,
   winRate,
-  type RangeKey,
   type RuntimeListFilters,
 } from '@/lib/runtime-list';
 import { signTone } from '@/lib/sign-tone';
 import type { RunDetailRequest } from './run-detail';
 import { SeeStates } from './cycle-counts';
 
-const PERIOD_OPTIONS = [
-  { value: '', label: 'Any time' },
-  ...PERIODS.map((p) => ({ value: p.value, label: p.label })),
-];
-
-const badBound = (t: string) => parseBound(t) === null;
-
 /** What keeps its own click inside a row: the drill-in ignores double-clicks on these. */
 const INTERACTIVE = 'a, button, input, select, textarea, [role="button"]';
+
+/** The list layouts and column filters belong to this list id (N590, N593). */
+export const STRATEGIES_LIST = 'execution.strategies';
 
 /** A list shown a page at a time on the client: the page and how to move to another. */
 export interface RunPaging {
@@ -40,9 +35,357 @@ export interface RunPaging {
   onPage: (page: number) => void;
 }
 
+const num = (s: string) => Number(s);
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 /**
- * Strategies in execution as a list (N304, renamed N415): one row per run with its key figures.
- * Every column header sorts the rows (N303) and has a funnel that filters them.
+ * The Strategies registry (list layouts brief v0.2 §7 pilot, N593): every
+ * column with its id, sort value and filter, so the list sorts and filters
+ * all its runs before the page, and layouts can hide, move and size them.
+ */
+export function runtimeColumns({
+  when,
+  sessionText,
+  highlight,
+  onOrders,
+  onPositions,
+  onDetail,
+}: {
+  when: (iso: string) => string;
+  sessionText: string;
+  highlight: string | undefined;
+  onOrders: (runtime: RuntimeSummaryDto) => void;
+  onPositions: (runtime: RuntimeSummaryDto) => void;
+  onDetail: (request: RunDetailRequest) => void;
+}): ListColumn<RuntimeSummaryDto>[] {
+  const zone = localZone();
+  const detail = (r: RuntimeSummaryDto, kind: RunDetailKindDto, column: string) => () =>
+    onDetail({ runtime: r, kind, column });
+  const count = (
+    id: string,
+    label: string,
+    value: (r: RuntimeSummaryDto) => number,
+    tone: string,
+    kind: RunDetailKindDto,
+    header?: ReactNode,
+  ): ListColumn<RuntimeSummaryDto> => ({
+    id,
+    label,
+    ...(header ? { header } : {}),
+    numeric: true,
+    cellClassName: 'font-semibold tabular-nums',
+    cell: (r) => (
+      <span className={value(r) > 0 ? tone : 'text-ink-muted'}>
+        <Figure
+          label={id === 'completedToday' ? `${value(r)} completed today` : String(value(r))}
+          onOpen={detail(r, kind, label)}
+        >
+          {value(r)}
+        </Figure>
+      </span>
+    ),
+    sortValue: value,
+    filter: { kind: 'number', value },
+  });
+  const money = (
+    id: string,
+    label: string,
+    value: (r: RuntimeSummaryDto) => string,
+    title: string | null,
+  ): ListColumn<RuntimeSummaryDto> => ({
+    id,
+    label,
+    ...(title ? { header: <span title={title}>{label}</span> } : {}),
+    numeric: true,
+    cellClassName: 'tabular-nums',
+    cell: (r) => formatMoney(value(r)),
+    sortValue: (r) => num(value(r)),
+    filter: { kind: 'number', value: (r) => num(value(r)) },
+  });
+  return [
+    {
+      id: 'number',
+      label: 'Number',
+      cellClassName: 'font-mono text-xs whitespace-nowrap',
+      cell: (r) => r.strategyNumber ?? '—',
+      sortValue: (r) => r.strategyNumber ?? '',
+      filter: { kind: 'values', value: (r) => r.strategyNumber },
+    },
+    {
+      id: 'strategy',
+      label: 'Strategy',
+      cellClassName: 'min-w-[10rem]',
+      // Name at most two lines, then "..." (N496); the full text in the tooltip.
+      cell: (r) =>
+        r.strategyId ? (
+          <Link
+            href={`/strategy-lab/${r.strategyId}`}
+            title={r.strategyName}
+            className="line-clamp-2 font-semibold underline"
+          >
+            {r.strategyName}
+          </Link>
+        ) : (
+          <span title={r.strategyName} className="line-clamp-2 font-semibold">
+            {r.strategyName}
+          </span>
+        ),
+      sortValue: (r) => r.strategyName,
+      filter: { kind: 'values', value: (r) => r.strategyName },
+    },
+    {
+      // The type of the version it trades (N413), in a column of its own (N415).
+      id: 'type',
+      label: 'Type',
+      cellClassName: 'whitespace-nowrap',
+      cell: (r) => <StrategyTypeTag category={r.category} />,
+      sortValue: (r) => r.category,
+      filter: { kind: 'values', value: (r) => r.category },
+    },
+    {
+      id: 'account',
+      label: 'Account',
+      cellClassName: 'text-xs',
+      cell: (r) => (
+        <span title={accountText(r.accountName, r.accountMode)} className="line-clamp-2">
+          {/* Words kept whole so the masked number is never cut off (N496). */}
+          {accountButtonText(r.accountName, r.accountMode)
+            .split(' ')
+            .map((w, i) => (
+              <Fragment key={i}>
+                {i > 0 && ' '}
+                <span className="whitespace-nowrap">{w}</span>
+              </Fragment>
+            ))}
+        </span>
+      ),
+      sortValue: (r) => r.accountName,
+      filter: { kind: 'values', value: (r) => accountButtonText(r.accountName, r.accountMode) },
+    },
+    {
+      id: 'status',
+      label: 'Status',
+      cell: (r) => {
+        const s = RUNTIME_STATUS[runtimeShownStatus(r)];
+        const isNew = highlight === r.strategyId && r.status !== 'stopped';
+        return (
+          <>
+            <span className="flex flex-wrap items-center gap-1">
+              <Badge tone={s.tone}>{s.label}</Badge>
+              {isNew && <Badge tone="info">Just started</Badge>}
+            </span>
+            {r.status === 'paused' && r.pauseReason && (
+              <span
+                className="mt-0.5 block max-w-[7rem] truncate text-xs text-ink-muted"
+                title={r.pauseReason}
+              >
+                {r.pauseReason}
+              </span>
+            )}
+            {r.status !== 'stopped' && r.fallbackFeed && (
+              <span className="mt-0.5 block text-xs text-warn">
+                Now pricing from the fallback feed {r.fallbackFeed}
+              </span>
+            )}
+          </>
+        );
+      },
+      sortValue: (r) => RUNTIME_STATUS[runtimeShownStatus(r)].label,
+      filter: { kind: 'values', value: (r) => RUNTIME_STATUS[runtimeShownStatus(r)].label },
+    },
+    {
+      id: 'started',
+      label: 'Started',
+      cell: (r) => <When iso={r.startedAt} text={when(r.startedAt)} />,
+      sortValue: (r) => Date.parse(r.startedAt),
+      filter: { kind: 'date', value: (r) => dayIn(r.startedAt, zone) },
+    },
+    {
+      id: 'lastEntry',
+      label: 'Last entry',
+      cell: (r) =>
+        r.lastEntryAt ? (
+          <When iso={r.lastEntryAt} text={when(r.lastEntryAt)} />
+        ) : (
+          <span className="text-ink-muted">None yet</span>
+        ),
+      sortValue: (r) => (r.lastEntryAt ? Date.parse(r.lastEntryAt) : null),
+      filter: {
+        kind: 'date',
+        value: (r) => (r.lastEntryAt ? dayIn(r.lastEntryAt, zone) : null),
+        blankLabel: 'No entry yet',
+      },
+    },
+    count(
+      'completedToday',
+      'Completed today',
+      (r) => r.completedToday,
+      'text-ok',
+      'completed_today',
+      <span
+        title={`Cycles that completed in the ${sessionText} session. Click a figure to list them with their orders.`}
+      >
+        Completed today
+      </span>,
+    ),
+    count('active', 'Active', (r) => r.cycles.active, 'text-info', 'active'),
+    count(
+      'rejectedToday',
+      'Rejected today',
+      (r) => r.rejectedToday,
+      'text-danger',
+      'rejected_today',
+      <span
+        title={`Cycles that ended with nothing filled in the ${sessionText} session. Click a figure to list them with their orders.`}
+      >
+        Rejected today
+      </span>,
+    ),
+    {
+      id: 'todayPnl',
+      label: "Today's return",
+      header: (
+        <span
+          title={`Realized plus unrealized P/L over the ${sessionText} session, in dollars and as a % of the capital at work that session.`}
+        >
+          Today&apos;s return
+        </span>
+      ),
+      numeric: true,
+      cellClassName: 'tabular-nums',
+      cell: (r) => <TodayReturn today={r.today} open={detail(r, 'today', "Today's return")} />,
+      sortValue: (r) => num(r.today.pnl),
+      filter: { kind: 'number', value: (r) => num(r.today.pnl), pnl: true },
+    },
+    {
+      id: 'completed',
+      label: 'Completed',
+      numeric: true,
+      cellClassName: 'font-semibold tabular-nums',
+      // State machines count by states, not cycles (N572).
+      cell: (r) =>
+        r.machine ? (
+          <SeeStates strategyId={r.strategyId} short />
+        ) : (
+          <span className={r.cycles.completed > 0 ? 'text-ok' : 'text-ink-muted'}>
+            <Figure label={String(r.cycles.completed)} onOpen={detail(r, 'completed', 'Completed')}>
+              {r.cycles.completed}
+            </Figure>
+          </span>
+        ),
+      sortValue: (r) => (r.machine ? null : r.cycles.completed),
+      filter: { kind: 'number', value: (r) => (r.machine ? null : r.cycles.completed) },
+    },
+    count('rejected', 'Rejected', (r) => r.cycles.rejected, 'text-danger', 'rejected'),
+    count('entering', 'Entering', (r) => r.cycles.entering, 'text-warn', 'entering'),
+    money(
+      'initialCapital',
+      'Initial capital',
+      (r) => r.startingCapital,
+      'The money this run started with.',
+    ),
+    money(
+      'holdings',
+      'Holdings',
+      (r) => r.holdingsValue,
+      "What the run's holdings are worth now, at the last price (cost where no price).",
+    ),
+    money('cash', 'Cash', (r) => r.cash, null),
+    money('equity', 'Current equity', (r) => r.equity, 'Holdings plus cash.'),
+    {
+      id: 'gainPct',
+      label: 'Gain %',
+      header: <span title="Current equity against the initial capital.">Gain %</span>,
+      numeric: true,
+      cellClassName: 'tabular-nums',
+      cell: (r) =>
+        r.gainPct === null ? (
+          <span className="text-ink-muted">—</span>
+        ) : (
+          <span className={signTone(r.gainPct)}>{formatPct(r.gainPct, true)}</span>
+        ),
+      sortValue: (r) => (r.gainPct === null ? null : num(r.gainPct)),
+      filter: {
+        kind: 'number',
+        value: (r) => (r.gainPct === null ? null : num(r.gainPct)),
+        pnl: true,
+      },
+    },
+    {
+      id: 'realizedPnl',
+      label: 'Realized P/L',
+      numeric: true,
+      cellClassName: 'tabular-nums',
+      cell: (r) => (
+        <Figure
+          label={`Realized P/L ${formatSignedMoney(r.realizedPnl)}`}
+          onOpen={detail(r, 'completed', 'Realized P/L')}
+        >
+          <span className={signTone(r.realizedPnl)}>{formatSignedMoney(r.realizedPnl)}</span>
+        </Figure>
+      ),
+      sortValue: (r) => num(r.realizedPnl),
+      filter: { kind: 'number', value: (r) => num(r.realizedPnl), pnl: true },
+    },
+    {
+      id: 'winRate',
+      label: 'Win rate',
+      numeric: true,
+      cellClassName: 'tabular-nums',
+      cell: (r) => {
+        const rate = winRate(r);
+        return r.machine ? (
+          <SeeStates strategyId={r.strategyId} short />
+        ) : rate === null ? (
+          <span className="text-ink-muted">—</span>
+        ) : (
+          <Figure
+            label={`Win rate ${rate.toFixed(0)}%`}
+            onOpen={detail(r, 'completed', 'Win rate')}
+          >
+            {formatPct(rate.toFixed(0))}
+          </Figure>
+        );
+      },
+      sortValue: (r) => (r.machine ? null : winRate(r)),
+      filter: { kind: 'number', value: (r) => (r.machine ? null : winRate(r)) },
+    },
+    {
+      id: 'actions',
+      label: 'Actions',
+      header: <span className="sr-only">Actions</span>,
+      cellClassName: 'whitespace-nowrap',
+      cell: (r) => (
+        // Shown on hover with a mouse, always on touch screens (brief §3.3).
+        <span className="flex gap-1 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Show the orders of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
+            onClick={() => onOrders(r)}
+          >
+            Orders
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Show the positions of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
+            onClick={() => onPositions(r)}
+          >
+            Positions
+          </Button>
+        </span>
+      ),
+    },
+  ];
+}
+
+/**
+ * Strategies in execution as a list (N304, renamed N415; on the column table
+ * since N593): one row per run with its key figures. Every header sorts (two
+ * levels with Shift+click) and filters by double-click or its funnel, over
+ * every run, before the page; the column filters live in the page address,
+ * and the list has saved layouts.
  */
 export function RuntimeList({
   runtimes,
@@ -53,6 +396,8 @@ export function RuntimeList({
   onDetail,
   filters,
   onFilters,
+  columnFilters,
+  onColumnFilters,
   todaySession,
   paging,
 }: {
@@ -65,8 +410,12 @@ export function RuntimeList({
   onPositions: (runtime: RuntimeSummaryDto) => void;
   /** A figure was clicked: list the orders it counts (N305, single click since brief v0.3). */
   onDetail: (request: RunDetailRequest) => void;
+  /** The quick filters beside List and Cards, and the status in the filter bar. */
   filters: RuntimeListFilters;
   onFilters: (f: RuntimeListFilters) => void;
+  /** The header filters, kept in the page address (brief v0.2 §1). */
+  columnFilters: ColumnFilters;
+  onColumnFilters: (filters: ColumnFilters) => void;
   /** The NYSE session "today" means (N326), as a New York date. */
   todaySession: string;
   /**
@@ -76,395 +425,83 @@ export function RuntimeList({
   paging?: RunPaging | undefined;
 }) {
   const sessionText = sessionLabel(todaySession);
-  const shown = runtimes.filter((r) => matchesRuntime(r, filters, Date.now(), todaySession));
-  const set = countRuntimeFilters(filters);
-  const patch = (p: Partial<RuntimeListFilters>) => onFilters({ ...filters, ...p });
-  const setRange = (key: RangeKey, end: 'min' | 'max', text: string) =>
-    patch({ ranges: { ...filters.ranges, [key]: { ...filters.ranges[key], [end]: text } } });
-
-  const range = (key: RangeKey, label: string, hint?: string) => {
-    const def: HeaderFilterDef = {
-      kind: 'range',
-      key,
-      label,
-      min: filters.ranges[key].min,
-      max: filters.ranges[key].max,
-      invalid: badBound,
-      ...(hint ? { hint } : {}),
-    };
-    return (
-      <HeaderFilter
-        filter={def}
-        onRange={(end, text) => setRange(key, end, text)}
-        onClear={() => patch({ ranges: { ...filters.ranges, [key]: { min: '', max: '' } } })}
-      />
-    );
-  };
+  const columns = useMemo(
+    () => runtimeColumns({ when, sessionText, highlight, onOrders, onPositions, onDetail }),
+    [when, sessionText, highlight, onOrders, onPositions, onDetail],
+  );
+  // The quick filters and status narrow the runs first; the header filters work on the rest.
+  const runs = useMemo(
+    () => runtimes.filter((r) => matchesRuntime(r, filters, Date.now(), todaySession)),
+    [runtimes, filters, todaySession],
+  );
+  const quick = countQuickFilters(filters) + (filters.status ? 1 : 0);
+  const { ready, layout, onWidth, sort, onSort, toolbar } = useListLayout(
+    STRATEGIES_LIST,
+    columns,
+    { filters: columnFilters, onFilters: onColumnFilters },
+  );
 
   return (
-    <div>
-      {set > 0 && (
-        <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-ink-muted" role="status">
-          Showing {shown.length} of {runtimes.length}.
+    <div className="space-y-2">
+      {quick > 0 && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-ink-muted" role="status">
+          Showing {runs.length} of {runtimes.length}.
           <Button size="sm" variant="ghost" onClick={() => onFilters(emptyRuntimeFilters())}>
-            Clear filters ({set})
+            Clear filters ({quick})
           </Button>
         </p>
       )}
-      <Table
-        label="Strategies in execution"
-        page={paging?.page}
-        pageSize={paging ? PAGE_SIZE : undefined}
-      >
-        <thead>
-          <tr>
-            <Th
-              filter={
-                <HeaderFilter
-                  filter={{
-                    kind: 'text',
-                    key: 'number',
-                    label: 'Number',
-                    value: filters.number,
-                    placeholder: 'S00041',
-                  }}
-                  onText={(number) => patch({ number })}
-                  onClear={() => patch({ number: '' })}
-                />
-              }
-            >
-              Number
-            </Th>
-            <Th
-              filter={
-                <HeaderFilter
-                  filter={{
-                    kind: 'text',
-                    key: 'strategy',
-                    label: 'Strategy',
-                    value: filters.strategy,
-                    placeholder: 'VIX',
-                  }}
-                  onText={(strategy) => patch({ strategy })}
-                  onClear={() => patch({ strategy: '' })}
-                />
-              }
-            >
-              Strategy
-            </Th>
-            {/* The type of the version it trades (N413), in a column of its own (N415). */}
-            <Th>Type</Th>
-            <Th>Account</Th>
-            {/* Status is filtered in the Execution filter bar (brief v0.3 §3.2). */}
-            <Th>Status</Th>
-            <Th
-              filter={
-                <HeaderFilter
-                  filter={{
-                    kind: 'choice',
-                    key: 'started',
-                    label: 'Started',
-                    value: filters.started,
-                    options: PERIOD_OPTIONS,
-                  }}
-                  onChoice={(v) => patch({ started: v as RuntimeListFilters['started'] })}
-                  onClear={() => patch({ started: '' })}
-                />
-              }
-            >
-              Started
-            </Th>
-            <Th
-              filter={
-                <HeaderFilter
-                  filter={{
-                    kind: 'choice',
-                    key: 'lastEntry',
-                    label: 'Last entry',
-                    value: filters.lastEntry,
-                    options: [...PERIOD_OPTIONS, { value: 'none', label: 'No entry yet' }],
-                  }}
-                  onChoice={(v) => patch({ lastEntry: v as RuntimeListFilters['lastEntry'] })}
-                  onClear={() => patch({ lastEntry: '' })}
-                />
-              }
-            >
-              Last entry
-            </Th>
-            <Th numeric filter={range('completedToday', 'Completed today')}>
-              <span
-                title={`Cycles that completed in the ${sessionText} session. Click a figure to list them with their orders.`}
-              >
-                Completed today
-              </span>
-            </Th>
-            <Th numeric filter={range('active', 'Active')}>
-              Active
-            </Th>
-            <Th numeric filter={range('rejectedToday', 'Rejected today')}>
-              <span
-                title={`Cycles that ended with nothing filled in the ${sessionText} session. Click a figure to list them with their orders.`}
-              >
-                Rejected today
-              </span>
-            </Th>
-            <Th
-              numeric
-              filter={range('todayPnl', "Today's return", 'In dollars, such as -50 or 200.')}
-            >
-              <span
-                title={`Realized plus unrealized P/L over the ${sessionText} session, in dollars and as a % of the capital at work that session.`}
-              >
-                Today&apos;s return
-              </span>
-            </Th>
-            <Th numeric filter={range('completed', 'Completed')}>
-              Completed
-            </Th>
-            <Th numeric filter={range('rejected', 'Rejected')}>
-              Rejected
-            </Th>
-            <Th numeric filter={range('entering', 'Entering')}>
-              Entering
-            </Th>
-            <Th numeric>
-              <span title="The money this run started with.">Initial capital</span>
-            </Th>
-            <Th numeric>
-              <span title="What the run's holdings are worth now, at the last price (cost where no price).">
-                Holdings
-              </span>
-            </Th>
-            <Th numeric>Cash</Th>
-            <Th numeric>
-              <span title="Holdings plus cash.">Current equity</span>
-            </Th>
-            <Th numeric>
-              <span title="Current equity against the initial capital.">Gain %</span>
-            </Th>
-            <Th numeric filter={range('pnl', 'Realized P/L', 'In dollars, such as -50 or 200.')}>
-              Realized P/L
-            </Th>
-            <Th numeric filter={range('winRate', 'Win rate', 'In percent, such as 50.')}>
-              Win rate
-            </Th>
-            <Th>
-              <span className="sr-only">Actions</span>
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((r) => {
-            const s = RUNTIME_STATUS[runtimeShownStatus(r)];
-            const isNew = highlight === r.strategyId && r.status !== 'stopped';
-            const rate = winRate(r);
-            const detail = (kind: RunDetailKindDto, column: string) => () =>
-              onDetail({ runtime: r, kind, column });
-            const href = r.strategyId ? `/strategy-lab/${r.strategyId}` : undefined;
-            return (
-              <tr
-                key={r.id}
-                tabIndex={0}
-                title="Double-click to see this run's orders"
-                className={cx('group cursor-pointer', isNew && 'bg-info-soft')}
-                // Double-click on the row itself drills in (brief §3.3); a figure, button or
-                // link inside keeps its own action.
-                onDoubleClick={(e) => {
-                  if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
-                  window.getSelection()?.removeAllRanges();
-                  onOrders(r);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.target === e.currentTarget) onOrders(r);
-                }}
-              >
-                <Td className="font-mono text-xs whitespace-nowrap">{r.strategyNumber ?? '—'}</Td>
-                {/* Name and account at most two lines, then "..." (N496); the full text in the tooltip. */}
-                <Td className="min-w-[10rem]">
-                  {href ? (
-                    <Link
-                      href={href}
-                      title={r.strategyName}
-                      className="line-clamp-2 font-semibold underline"
-                    >
-                      {r.strategyName}
-                    </Link>
-                  ) : (
-                    <span title={r.strategyName} className="line-clamp-2 font-semibold">
-                      {r.strategyName}
-                    </span>
-                  )}
-                </Td>
-                <Td sortValue={r.category} className="whitespace-nowrap">
-                  <StrategyTypeTag category={r.category} />
-                </Td>
-                <Td sortValue={r.accountName} className="text-xs">
-                  <span title={accountText(r.accountName, r.accountMode)} className="line-clamp-2">
-                    {/* Words kept whole so the masked number is never cut off (N496). */}
-                    {accountButtonText(r.accountName, r.accountMode)
-                      .split(' ')
-                      .map((w, i) => (
-                        <Fragment key={i}>
-                          {i > 0 && ' '}
-                          <span className="whitespace-nowrap">{w}</span>
-                        </Fragment>
-                      ))}
-                  </span>
-                </Td>
-                <Td sortValue={s.label}>
-                  <span className="flex flex-wrap items-center gap-1">
-                    <Badge tone={s.tone}>{s.label}</Badge>
-                    {isNew && <Badge tone="info">Just started</Badge>}
-                  </span>
-                  {r.status === 'paused' && r.pauseReason && (
-                    <span
-                      className="mt-0.5 block max-w-[7rem] truncate text-xs text-ink-muted"
-                      title={r.pauseReason}
-                    >
-                      {r.pauseReason}
-                    </span>
-                  )}
-                  {r.status !== 'stopped' && r.fallbackFeed && (
-                    <span className="mt-0.5 block text-xs text-warn">
-                      Now pricing from the fallback feed {r.fallbackFeed}
-                    </span>
-                  )}
-                </Td>
-                <Td>
-                  <When iso={r.startedAt} text={when(r.startedAt)} />
-                </Td>
-                <Td>
-                  {r.lastEntryAt ? (
-                    <When iso={r.lastEntryAt} text={when(r.lastEntryAt)} />
-                  ) : (
-                    <span className="text-ink-muted">None yet</span>
-                  )}
-                </Td>
-                <Td
-                  numeric
-                  sortValue={r.completedToday}
-                  className={cx(
-                    'font-semibold tabular-nums',
-                    r.completedToday > 0 ? 'text-ok' : 'text-ink-muted',
-                  )}
-                >
-                  <Figure
-                    label={`${r.completedToday} completed today`}
-                    onOpen={detail('completed_today', 'Completed today')}
-                  >
-                    {r.completedToday}
-                  </Figure>
-                </Td>
-                <Count n={r.cycles.active} tone="text-info" open={detail('active', 'Active')} />
-                <Count
-                  n={r.rejectedToday}
-                  tone="text-danger"
-                  open={detail('rejected_today', 'Rejected today')}
-                />
-                <TodayReturn today={r.today} open={detail('today', "Today's return")} />
-                {r.machine ? (
-                  <Td numeric sortValue="">
-                    <SeeStates strategyId={r.strategyId} short />
-                  </Td>
-                ) : (
-                  <Count
-                    n={r.cycles.completed}
-                    tone="text-ok"
-                    open={detail('completed', 'Completed')}
+      {!ready ? (
+        <p className="text-sm text-ink-muted">Loading layout…</p>
+      ) : (
+        <DataTable
+          label="Strategies in execution"
+          columns={columns}
+          rows={runs}
+          rowKey={(r) => r.id}
+          page={paging?.page}
+          pageSize={paging ? PAGE_SIZE : undefined}
+          footer={
+            paging
+              ? (total) => (
+                  <Pager
+                    page={paging.page}
+                    total={total}
+                    noun="stopped runs"
+                    onPage={paging.onPage}
                   />
-                )}
-                <Count
-                  n={r.cycles.rejected}
-                  tone="text-danger"
-                  open={detail('rejected', 'Rejected')}
-                />
-                <Count
-                  n={r.cycles.entering}
-                  tone="text-warn"
-                  open={detail('entering', 'Entering')}
-                />
-                <Td numeric sortValue={Number(r.startingCapital)} className="tabular-nums">
-                  {formatMoney(r.startingCapital)}
-                </Td>
-                <Td numeric sortValue={Number(r.holdingsValue)} className="tabular-nums">
-                  {formatMoney(r.holdingsValue)}
-                </Td>
-                <Td numeric sortValue={Number(r.cash)} className="tabular-nums">
-                  {formatMoney(r.cash)}
-                </Td>
-                <Td numeric sortValue={Number(r.equity)} className="tabular-nums">
-                  {formatMoney(r.equity)}
-                </Td>
-                <Td
-                  numeric
-                  sortValue={r.gainPct === null ? '' : Number(r.gainPct)}
-                  className="tabular-nums"
-                >
-                  {r.gainPct === null ? (
-                    <span className="text-ink-muted">—</span>
-                  ) : (
-                    <span className={signTone(r.gainPct)}>{formatPct(r.gainPct, true)}</span>
-                  )}
-                </Td>
-                <Td numeric sortValue={Number(r.realizedPnl)} className="tabular-nums">
-                  <Figure
-                    label={`Realized P/L ${formatSignedMoney(r.realizedPnl)}`}
-                    onOpen={detail('completed', 'Realized P/L')}
-                  >
-                    <span className={signTone(r.realizedPnl)}>
-                      {formatSignedMoney(r.realizedPnl)}
-                    </span>
-                  </Figure>
-                </Td>
-                <Td numeric sortValue={rate ?? ''} className="tabular-nums">
-                  {r.machine ? (
-                    <SeeStates strategyId={r.strategyId} short />
-                  ) : rate === null ? (
-                    <span className="text-ink-muted">—</span>
-                  ) : (
-                    <Figure
-                      label={`Win rate ${rate.toFixed(0)}%`}
-                      onOpen={detail('completed', 'Win rate')}
-                    >
-                      {formatPct(rate.toFixed(0))}
-                    </Figure>
-                  )}
-                </Td>
-                <Td className="whitespace-nowrap">
-                  {/* Shown on hover with a mouse, always on touch screens (brief §3.3). */}
-                  <span className="flex gap-1 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Show the orders of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
-                      onClick={() => onOrders(r)}
-                    >
-                      Orders
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Show the positions of ${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}`}
-                      onClick={() => onPositions(r)}
-                    >
-                      Positions
-                    </Button>
-                  </span>
-                </Td>
-              </tr>
-            );
+                )
+              : undefined
+          }
+          filters={columnFilters}
+          onFilters={onColumnFilters}
+          columnTools
+          rememberAs={STRATEGIES_LIST}
+          layout={layout}
+          onWidth={onWidth}
+          sort={sort}
+          onSort={onSort}
+          toolbar={toolbar}
+          empty="No strategy in execution matches these filters."
+          rowProps={(r) => ({
+            tabIndex: 0,
+            title: "Double-click to see this run's orders",
+            className: cx(
+              'group cursor-pointer',
+              highlight === r.strategyId && r.status !== 'stopped' && 'bg-info-soft',
+            ),
+            // Double-click on the row itself drills in (brief §3.3); a figure, button or
+            // link inside keeps its own action.
+            onDoubleClick: (e) => {
+              if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+              window.getSelection()?.removeAllRanges();
+              onOrders(r);
+            },
+            onKeyDown: (e) => {
+              if (e.key === 'Enter' && e.target === e.currentTarget) onOrders(r);
+            },
           })}
-          {shown.length === 0 && (
-            <tr>
-              <td colSpan={21} className="px-3 py-4 text-sm text-ink-muted">
-                No strategy in execution matches these filters.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </Table>
-      {paging && (
-        <Pager page={paging.page} total={shown.length} noun="stopped runs" onPage={paging.onPage} />
+        />
       )}
     </div>
   );
@@ -487,21 +524,6 @@ function When({ iso, text }: { iso: string; text: string }) {
         text
       )}
     </time>
-  );
-}
-
-/** A cycle count in its outcome's colour; a zero stays grey (N281). */
-function Count({ n, tone, open }: { n: number; tone: string; open: () => void }) {
-  return (
-    <Td
-      numeric
-      sortValue={n}
-      className={cx('font-semibold tabular-nums', n > 0 ? tone : 'text-ink-muted')}
-    >
-      <Figure label={String(n)} onOpen={open}>
-        {n}
-      </Figure>
-    </Td>
   );
 }
 
@@ -561,22 +583,17 @@ function sessionLabel(date: string): string {
 function TodayReturn({ today, open }: { today: RuntimeSummaryDto['today']; open: () => void }) {
   const parts = `Realized ${formatSignedMoney(today.realized)}, unrealized ${formatSignedMoney(today.unrealized)}`;
   return (
-    <Td numeric sortValue={Number(today.pnl)} className="tabular-nums">
-      <span title={parts}>
-        <Figure label={`Today's return ${formatSignedMoney(today.pnl)}`} onOpen={open}>
-          <span className={cx('font-semibold', signTone(today.pnl))}>
-            {formatSignedMoney(today.pnl)}
-          </span>
-        </Figure>
-        <span
-          className={cx(
-            'block text-xs',
-            today.pct === null ? 'text-ink-muted' : signTone(today.pct),
-          )}
-        >
-          {today.pct === null ? '—' : formatPct(today.pct, true)}
+    <span title={parts}>
+      <Figure label={`Today's return ${formatSignedMoney(today.pnl)}`} onOpen={open}>
+        <span className={cx('font-semibold', signTone(today.pnl))}>
+          {formatSignedMoney(today.pnl)}
         </span>
+      </Figure>
+      <span
+        className={cx('block text-xs', today.pct === null ? 'text-ink-muted' : signTone(today.pct))}
+      >
+        {today.pct === null ? '—' : formatPct(today.pct, true)}
       </span>
-    </Td>
+    </span>
   );
 }
