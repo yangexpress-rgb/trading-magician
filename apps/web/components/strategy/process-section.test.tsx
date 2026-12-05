@@ -4,6 +4,7 @@ import {
   changeBlockAction,
   newWheelDefinition,
   wheelAttribution,
+  wheelCampaigns,
   WHEEL_CALL_LEG_ID,
   WHEEL_DEFAULTS,
   WHEEL_PUT_LEG_ID,
@@ -195,6 +196,8 @@ describe('the Sales table (N430)', () => {
         closeCost: '-520.00',
         shareBasis: null,
         sharePl: null,
+        unit: 1,
+        closeReason: null,
       },
     ];
     const assetTrades: WheelRunSales['assetTrades'] = [
@@ -225,6 +228,8 @@ describe('the Sales table (N430)', () => {
               sales,
               assetTrades,
               attribution: wheelAttribution(sales, '1500.00'),
+              campaigns: wheelCampaigns(sales, assetTrades, 1),
+              units: 1,
               last: {
                 day: '2026-12-20',
                 facts: 'SPY: 0 shares held',
@@ -269,6 +274,8 @@ describe('the Sales table (N430)', () => {
                 sales: [],
                 assetTrades: [],
                 attribution: wheelAttribution([]),
+                campaigns: { campaigns: [], unsegmented: null },
+                units: 1,
                 last: null,
               },
             },
@@ -279,5 +286,62 @@ describe('the Sales table (N430)', () => {
     expect(t).toContain('Wheel sales');
     expect(t).not.toContain('Asset trades');
     expect(t).not.toContain('Long legs');
+  });
+});
+
+describe('Wheel campaigns in the Sales section (cycle-records brief v0.2 §4.4)', () => {
+  it('shows F1 as one campaign whose total is the run’s Realised, with the buy-back’s reason', () => {
+    const sales: WheelRunSales['sales'] = [
+      {
+        id: 'f1',
+        side: 'short',
+        blockId: WHEEL_PUT_LEG_ID,
+        right: 'put',
+        words: 'SPY 741 put, expiring Thu Dec 31',
+        strike: '741',
+        expiry: '2026-12-31',
+        contracts: '1',
+        premium: '1532.96',
+        openedAt: '2026-12-01T15:00:53Z',
+        status: 'bought_back',
+        confirmation: 'none',
+        closedAt: '2026-12-01T18:40:05Z',
+        closeCost: '1435.04',
+        shareBasis: null,
+        sharePl: null,
+        unit: null,
+        // Written before close_intent_id was kept.
+        closeReason: null,
+      },
+    ];
+    const t = text(
+      renderToStaticMarkup(
+        <WheelSalesSection
+          prefs={prefs}
+          runs={[
+            {
+              runtimeId: 'r1',
+              accountName: 'Options paper',
+              accountMode: 'paper',
+              definition: wheel(),
+              sales: {
+                runtimeId: 'r1',
+                sales,
+                assetTrades: [],
+                attribution: wheelAttribution(sales),
+                campaigns: wheelCampaigns(sales, [], 1),
+                units: 1,
+                last: null,
+              },
+            },
+          ]}
+        />,
+      ),
+    );
+    expect(t).toContain('Campaign Started Ended Sales Credits kept Buy-backs Share leg Total');
+    expect(t).toContain('Put bought back, no shares held');
+    expect(t).toMatch(/\+\$1,532\.96 −\$1,435\.04 \$0\.00 \+\$97\.92/);
+    expect(t).toContain('add up to Realised (+$97.92)');
+    expect(t).toContain('Reason not recorded');
   });
 });

@@ -1,5 +1,6 @@
 import {
   type OptionStory,
+  type WheelCampaigns,
   buildLedger,
   cycleResults,
   isTradingDay,
@@ -18,6 +19,7 @@ import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import { cycleEndings } from './cycle-endings';
 import { cycleOptionStories } from './cycle-options';
+import { campaignsByCycle } from './wheel-sales';
 import type { Transaction } from './client';
 import {
   fills,
@@ -192,6 +194,8 @@ export interface CycleTrade {
   ending: CycleEnding | null;
   /** An options cycle's trade story (brief v0.2 §4.1); null for a stock-only cycle. */
   option: OptionStory | null;
+  /** A process (Wheel-type) cycle's campaigns (§4.4); null for any other cycle. */
+  campaigns: WheelCampaigns | null;
   legs: TradeLeg[];
 }
 
@@ -268,6 +272,10 @@ export async function listCycleTrades(
     }),
   );
   const stories = await cycleOptionStories(tx, results, ledger);
+  const campaigns = await campaignsByCycle(
+    tx,
+    results.map((r) => r.cycleId),
+  );
   const today = nyDate(new Date());
 
   return results
@@ -301,6 +309,7 @@ export async function listCycleTrades(
           daysHeld: daysHeld(nyDate(r.openedAt), r.closedAt ? nyDate(r.closedAt) : today),
           ending: r.closedAt ? (endings.get(r.cycleId) ?? null) : null,
           option: stories.get(r.cycleId) ?? null,
+          campaigns: campaigns.get(r.cycleId) ?? null,
           legs: r.legs.map((l) => ({
             legLabel: l.legLabel,
             accountId: l.accountId,

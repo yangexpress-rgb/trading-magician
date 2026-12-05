@@ -65,14 +65,23 @@ export function AccountLabel({
   name,
   mode,
   className,
+  oneLine = false,
 }: {
   name: string;
   mode: 'paper' | 'live';
   className?: string;
+  /** Keep the badge on the name's line and truncate the name instead (list columns). */
+  oneLine?: boolean;
 }) {
   return (
-    <span className={cx('inline-flex flex-wrap items-baseline gap-x-1.5', className)}>
-      <span>{name}</span>
+    <span
+      className={cx(
+        'inline-flex items-baseline gap-x-1.5',
+        oneLine ? 'max-w-full flex-nowrap' : 'flex-wrap',
+        className,
+      )}
+    >
+      <span className={oneLine ? 'min-w-0 truncate' : undefined}>{name}</span>
       <span
         className={cx(
           'rounded border px-1 text-[0.65rem] font-semibold tracking-wide whitespace-nowrap',

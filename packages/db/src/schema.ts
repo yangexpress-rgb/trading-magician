@@ -1667,6 +1667,14 @@ export const wheelSales = pgTable(
     openIntentId: uuid('open_intent_id').notNull(),
     /** The process block that opened it (ADR 0127, P2); null on older rows. */
     blockId: text('block_id'),
+    /**
+     * The process unit whose position it opened (cycle-records brief v0.2
+     * §4.4), 1 to U; null on rows from before it was kept, and on an order
+     * shared by several units.
+     */
+    unit: integer('unit'),
+    /** The order whose fill closed the last of it (§3.2); null while open and on older rows. */
+    closeIntentId: uuid('close_intent_id'),
     /** `long` for a contract a process bought to open (N421). */
     side: text('side').notNull().default('short'),
     /** The contract sold. */

@@ -175,3 +175,12 @@ function quantityText(
   const sets = setsOf(qs);
   return `${sets.toLocaleString('en-US')} ${sets === 1 ? 'set' : 'sets'}`;
 }
+
+/** How a Wheel campaign ended (cycle-records brief v0.2 §4.4). */
+export const CAMPAIGN_END = {
+  called_away: 'Shares called away',
+  shares_sold: 'Shares sold',
+  put_expired: 'Put expired, no shares held',
+  put_bought_back: 'Put bought back, no shares held',
+  closed: 'Closed, nothing held',
+} as const;

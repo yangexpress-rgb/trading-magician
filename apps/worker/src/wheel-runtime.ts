@@ -845,6 +845,17 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     link: `/strategy-lab/${work.strategyId}`,
     strategyLabel: work.strategyName,
     blockOf: (legId) => blockOfLeg(def, legId),
+    // §4.4 (cycle records): the unit whose track holds the sale's order, when only one does.
+    unitOf: (sale) => {
+      if ((proc.units ?? 1) <= 1) return 1;
+      const holders = (state.process?.tracks ?? []).filter((tr) => {
+        const o = tr.open;
+        if (!o || tr.blockId !== sale.blockId || sale.attempt === null) return false;
+        const own = sale.legId ? o.legs?.[sale.legId] : undefined;
+        return (own?.attempt ?? o.attempt) === sale.attempt;
+      });
+      return holders.length === 1 ? (holders[0]?.unit ?? null) : null;
+    },
   });
   // An Asset block's fills are the run's Entry share fills (N428), and so are a
   // broken sold set's share orders (SS2).
