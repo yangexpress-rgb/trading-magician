@@ -2,8 +2,11 @@
 
 import type { AgentCallSummary, AgentConnectionSummary } from '@tm/db';
 import { formatDateTime, type DisplayPreferences } from '@tm/domain';
-import { Alert, Badge, Button, cx, SelectField, Table, Td, TextField, Th } from '@tm/ui';
-import { useActionState, useState, useTransition } from 'react';
+import { Alert, Badge, Button, cx, SelectField, TextField } from '@tm/ui';
+import { useActionState, useMemo, useState, useTransition } from 'react';
+import { textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import { dayIn, type ListColumn } from '@/lib/list-table';
 import { fillTemplate, profileName, SCOPE_TEXT, type AgentProfile } from '@/lib/agents/profiles';
 import {
   connectWithKey,
@@ -410,40 +413,58 @@ export function AgentActivity({
   calls: AgentCallSummary[];
   prefs: DisplayPreferences;
 }) {
+  // Its own saved layouts (N600).
+  const columns = useMemo<ListColumn<AgentCallSummary>[]>(() => {
+    const connection = (c: AgentCallSummary) =>
+      c.profileId ? profileName(c.profileId) : c.connectionId ? null : 'Ask AI panel';
+    return [
+      {
+        id: 'time',
+        label: `Time (${prefs.timeZone})`,
+        cellClassName: 'whitespace-nowrap text-content',
+        sortValue: (c) => new Date(c.at).getTime(),
+        filter: { kind: 'date', value: (c) => dayIn(new Date(c.at), prefs.timeZone) },
+        cell: (c) => formatDateTime(c.at, prefs, { dateStyle: 'medium', timeStyle: 'medium' }),
+      },
+      textColumn<AgentCallSummary>('connection', 'Connection', connection, {
+        cell: (c) => (
+          <>
+            {connection(c) ?? '—'}
+            {c.connectionName && <span className="block text-ink-muted">{c.connectionName}</span>}
+          </>
+        ),
+      }),
+      textColumn<AgentCallSummary>('tool', 'Tool', (c) => c.tool, {
+        cellClassName: 'font-mono text-xs text-content',
+      }),
+      {
+        id: 'arguments',
+        label: 'Arguments',
+        cellClassName: 'max-w-xs text-xs break-words text-content',
+        cell: (c) => argsText(c.args),
+      },
+      textColumn<AgentCallSummary>('outcome', 'Outcome', (c) => OUTCOME[c.outcome].label, {
+        cell: (c) => (
+          <>
+            <Badge tone={OUTCOME[c.outcome].tone}>{OUTCOME[c.outcome].label}</Badge>
+            {c.errorClass && <span className="block text-xs text-ink-muted">{c.errorClass}</span>}
+            <span className="block text-xs text-ink-muted">{c.durationMs} ms</span>
+          </>
+        ),
+      }),
+    ];
+  }, [prefs]);
   if (calls.length === 0) {
     return <p className="text-sm text-ink-muted">No agent has called Trading Magician yet.</p>;
   }
   return (
-    <Table label="Agent activity">
-      <thead>
-        <tr>
-          <Th>Time ({prefs.timeZone})</Th>
-          <Th>Connection</Th>
-          <Th>Tool</Th>
-          <Th>Arguments</Th>
-          <Th>Outcome</Th>
-        </tr>
-      </thead>
-      <tbody>
-        {calls.map((c) => (
-          <tr key={c.id}>
-            <Td className="whitespace-nowrap text-content">
-              {formatDateTime(c.at, prefs, { dateStyle: 'medium', timeStyle: 'medium' })}
-            </Td>
-            <Td>
-              {c.profileId ? profileName(c.profileId) : c.connectionId ? '—' : 'Ask AI panel'}
-              {c.connectionName && <span className="block text-ink-muted">{c.connectionName}</span>}
-            </Td>
-            <Td className="font-mono text-xs text-content">{c.tool}</Td>
-            <Td className="max-w-xs text-xs break-words text-content">{argsText(c.args)}</Td>
-            <Td>
-              <Badge tone={OUTCOME[c.outcome].tone}>{OUTCOME[c.outcome].label}</Badge>
-              {c.errorClass && <span className="block text-xs text-ink-muted">{c.errorClass}</span>}
-              <span className="block text-xs text-ink-muted">{c.durationMs} ms</span>
-            </Td>
-          </tr>
-        ))}
-      </tbody>
-    </Table>
+    <LayoutList
+      listId="settings.agent-activity"
+      label="Agent activity"
+      columns={columns}
+      rows={calls}
+      rowKey={(c) => c.id}
+      timeZone={prefs.timeZone}
+    />
   );
 }

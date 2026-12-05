@@ -1,8 +1,11 @@
 'use client';
 
 import { ApiError, type DealListDto } from '@tm/contracts';
-import { Alert, Badge, Card, Table, Td, Th } from '@tm/ui';
+import { Alert, Badge, Card } from '@tm/ui';
 import { useEffect, useState } from 'react';
+import { dayColumn, numberColumn, textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import type { ListColumn } from '@/lib/list-table';
 import { apiClient } from '@/lib/api-client';
 
 const STATUS: Record<DealListDto['deals'][number]['status'], string> = {
@@ -15,6 +18,72 @@ const STATUS: Record<DealListDto['deals'][number]['status'], string> = {
 const money = (v: number | null) => (v === null ? '—' : `$${v.toFixed(2)}`);
 const spread = (v: number | null) =>
   v === null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`;
+
+type Deal = DealListDto['deals'][number];
+
+/** The Deals list's columns, with its own saved layouts (N599). */
+const DEAL_COLUMNS: ListColumn<Deal>[] = [
+  textColumn<Deal>('deal', 'Deal', (d) => d.dealId, {
+    cell: (d) => (
+      <>
+        <a href={d.sourceFilingUrl} className="underline" target="_blank" rel="noreferrer">
+          {d.dealId}
+        </a>
+        {/* The same deal's other filings, such as the acquirer's (N152). */}
+        {d.filings.slice(1).map((f, n) => (
+          <a
+            key={f.accession}
+            href={f.url}
+            className="ml-2 text-xs text-ink-muted underline"
+            target="_blank"
+            rel="noreferrer"
+            title={`Also filed ${f.filedDate}`}
+          >
+            filing {n + 2}
+          </a>
+        ))}
+      </>
+    ),
+  }),
+  textColumn<Deal>(
+    'target',
+    'Target',
+    (d) => `${d.targetSymbol ? `${d.targetSymbol} · ` : ''}${d.targetName}`,
+  ),
+  textColumn<Deal>('acquirer', 'Acquirer', (d) => d.acquirerName ?? null),
+  dayColumn<Deal>('announced', 'Announced', (d) => d.announcedDate),
+  textColumn<Deal>('status', 'Status', (d) => STATUS[d.status]),
+  textColumn<Deal>(
+    'paidIn',
+    'Paid in',
+    (d) => (d.consideration === 'unknown' ? null : d.consideration),
+    {
+      cell: (d) => (
+        <>
+          {d.consideration === 'unknown' ? '—' : d.consideration}
+          {d.confidence === 'low' && (
+            <span title={d.parseNote ?? undefined} className="text-ink-muted">
+              {' '}
+              (low confidence)
+            </span>
+          )}
+        </>
+      ),
+    },
+  ),
+  numberColumn<Deal>('offer', 'Offer', (d) => d.offerPrice, { cell: (d) => money(d.offerPrice) }),
+  numberColumn<Deal>('close', 'Close', (d) => d.close, {
+    cell: (d) => (
+      <>
+        {money(d.close)}
+        {d.closeDate && <span className="sr-only"> on {d.closeDate}</span>}
+      </>
+    ),
+  }),
+  numberColumn<Deal>('spread', 'Spread', (d) => (d.spreadPct === null ? null : d.spreadPct * 100), {
+    cell: (d) => spread(d.spreadPct),
+  }),
+];
 
 /**
  * Research › Deals (free data feeds brief v1 §4; ADR 0058). The spread is
@@ -65,72 +134,13 @@ export function DealsList() {
         )}
         {data && data.deals.length > 0 && (
           <div className="overflow-x-auto">
-            <Table label="Deals">
-              <thead>
-                <tr>
-                  <Th>Deal</Th>
-                  <Th>Target</Th>
-                  <Th>Acquirer</Th>
-                  <Th>Announced</Th>
-                  <Th>Status</Th>
-                  <Th>Paid in</Th>
-                  <Th numeric>Offer</Th>
-                  <Th numeric>Close</Th>
-                  <Th numeric>Spread</Th>
-                </tr>
-              </thead>
-              <tbody className="tabular-nums">
-                {data.deals.map((d) => (
-                  <tr key={d.dealId}>
-                    <Td>
-                      <a
-                        href={d.sourceFilingUrl}
-                        className="underline"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {d.dealId}
-                      </a>
-                      {/* The same deal's other filings, such as the acquirer's (N152). */}
-                      {d.filings.slice(1).map((f, n) => (
-                        <a
-                          key={f.accession}
-                          href={f.url}
-                          className="ml-2 text-xs text-ink-muted underline"
-                          target="_blank"
-                          rel="noreferrer"
-                          title={`Also filed ${f.filedDate}`}
-                        >
-                          filing {n + 2}
-                        </a>
-                      ))}
-                    </Td>
-                    <Td>
-                      {d.targetSymbol ? `${d.targetSymbol} · ` : ''}
-                      {d.targetName}
-                    </Td>
-                    <Td>{d.acquirerName ?? '—'}</Td>
-                    <Td>{d.announcedDate}</Td>
-                    <Td>{STATUS[d.status]}</Td>
-                    <Td>
-                      {d.consideration === 'unknown' ? '—' : d.consideration}
-                      {d.confidence === 'low' && (
-                        <span title={d.parseNote ?? undefined} className="text-ink-muted">
-                          {' '}
-                          (low confidence)
-                        </span>
-                      )}
-                    </Td>
-                    <Td numeric>{money(d.offerPrice)}</Td>
-                    <Td numeric>
-                      {money(d.close)}
-                      {d.closeDate && <span className="sr-only"> on {d.closeDate}</span>}
-                    </Td>
-                    <Td numeric>{spread(d.spreadPct)}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
+            <LayoutList
+              listId="research.deals"
+              label="Deals"
+              columns={DEAL_COLUMNS}
+              rows={data.deals}
+              rowKey={(d) => d.dealId}
+            />
           </div>
         )}
         {data && (

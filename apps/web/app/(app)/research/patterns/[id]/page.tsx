@@ -19,12 +19,16 @@ import {
   type PatternWindowStats,
   SP500_PERIODS_THROUGH,
 } from '@tm/domain';
-import { Card, Table, Td, TdNumeric, Th } from '@tm/ui';
+import { Card } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { EventStudyChart } from '@/components/patterns/event-study-chart';
+import {
+  PatternOccurrencesTable,
+  PatternWindowsTable,
+} from '@/components/patterns/pattern-evidence-tables';
 import { PatternActionButton } from '@/components/patterns/pattern-actions';
 import { PatternChip } from '@/components/patterns/pattern-chip';
 import { ResearchNav } from '@/components/research/research-nav';
@@ -32,36 +36,19 @@ import { readResearch, ResearchUnavailable } from '@/components/research/researc
 import { appDb, researchFor } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
 import { promotePatternAction, reverifyPatternAction } from '../actions';
-import { Signed } from '@/components/signed';
 
 export const metadata: Metadata = { title: 'Pattern · Quantitative Research' };
 export const dynamic = 'force-dynamic';
 
-const OCCURRENCE_ROWS = 200;
 const BEFORE = EVENT_PATH_BEFORE;
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
-const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(1)}%`;
-const pValue = (p: number | null) => (p === null ? '—' : p < 0.0001 ? '< 0.0001' : p.toFixed(4));
 
 const WINDOW_LABEL = {
   discovery: 'Discovery',
   holdout: 'Holdout',
   fresh: 'Since verification',
 } as const;
-
-function StatsRow({ label, s }: { label: string; s: PatternWindowStats }) {
-  return (
-    <tr>
-      <Td>{label}</Td>
-      <TdNumeric>{hitRateWords(s)}</TdNumeric>
-      <TdNumeric>{pct(s.baseRate)}</TdNumeric>
-      <TdNumeric>{s.n ? `${s.lift.toFixed(2)}×` : '—'}</TdNumeric>
-      <TdNumeric>{s.n ? pct(s.wilsonLower) : '—'}</TdNumeric>
-      <TdNumeric>{pValue(s.pValue)}</TdNumeric>
-    </tr>
-  );
-}
 
 /** One pattern's evidence (brief §8): the numbers by window, the event study, every occurrence. */
 export default async function PatternPage({ params }: { params: Promise<{ id: string }> }) {
@@ -100,9 +87,10 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
   const s = pattern.stats;
   const fresh = (pattern.decayStats?.fresh ?? null) as PatternWindowStats | null;
   const chip = patternChip(pattern.status, pattern.decayState);
-  const shown = [...occurrences]
-    .sort((a, b) => (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : a.symbol.localeCompare(b.symbol)))
-    .slice(0, OCCURRENCE_ROWS);
+  // Newest first; the list pages them, 200 to a page (N599).
+  const shown = [...occurrences].sort((a, b) =>
+    a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : a.symbol.localeCompare(b.symbol),
+  );
   const reverifyAsked = Boolean(pattern.decayStats?.reverifyRequestedAt);
   const reverify = (pattern.decayStats?.reverify ?? null) as {
     stats: PatternWindowStats;
@@ -195,28 +183,21 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
             <h2 id="stats-heading" className="section-title">
               Evidence by window
             </h2>
-            <Table label="Pattern statistics by window">
-              <thead>
-                <tr>
-                  <Th>Window</Th>
-                  <Th numeric>Hit rate</Th>
-                  <Th numeric>Base rate</Th>
-                  <Th numeric>Lift</Th>
-                  <Th numeric>95% lower bound</Th>
-                  <Th numeric>p-value</Th>
-                </tr>
-              </thead>
-              <tbody>
-                <StatsRow label="Holdout (unseen days)" s={s.holdout} />
-                {fresh && (
-                  <StatsRow
-                    label={`Since verification (to ${pattern.lastScored ?? '?'})`}
-                    s={fresh}
-                  />
-                )}
-                <StatsRow label="Discovery (where the rule was found)" s={s.discovery} />
-              </tbody>
-            </Table>
+            <PatternWindowsTable
+              rows={[
+                { key: 'holdout', label: 'Holdout (unseen days)', s: s.holdout },
+                ...(fresh
+                  ? [
+                      {
+                        key: 'fresh',
+                        label: `Since verification (to ${pattern.lastScored ?? '?'})`,
+                        s: fresh,
+                      },
+                    ]
+                  : []),
+                { key: 'discovery', label: 'Discovery (where the rule was found)', s: s.discovery },
+              ]}
+            />
             {reverify && (
               <p className="text-sm">
                 Re-verification on everything after the discovery window:{' '}
@@ -258,41 +239,19 @@ export default async function PatternPage({ params }: { params: Promise<{ id: st
             <h2 id="occ-heading" className="section-title">
               Occurrences ({occurrences.length.toLocaleString('en-US')})
             </h2>
-            {occurrences.length > OCCURRENCE_ROWS && (
-              <p className="text-sm text-ink-muted">The latest {OCCURRENCE_ROWS} are shown.</p>
-            )}
-            <Table label="Pattern occurrences">
-              <thead>
-                <tr>
-                  <Th>Day</Th>
-                  <Th>Symbol</Th>
-                  <Th>Window</Th>
-                  <Th>Hit</Th>
-                  <Th numeric>Best run-up</Th>
-                  <Th numeric>Worst drawdown</Th>
-                  <Th numeric>Return at {scan.config.outcome.horizon}d</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((o) => (
-                  <tr key={`${o.instrumentId}-${o.asOf}`}>
-                    <Td>{o.asOf}</Td>
-                    <Td>{o.symbol}</Td>
-                    <Td>{WINDOW_LABEL[o.window]}</Td>
-                    <Td>{o.hit ? 'Yes' : 'No'}</Td>
-                    <TdNumeric>
-                      <Signed value={o.maxRunup}>{signed(o.maxRunup)}</Signed>
-                    </TdNumeric>
-                    <TdNumeric>
-                      <Signed value={o.maxDrawdown}>{signed(o.maxDrawdown)}</Signed>
-                    </TdNumeric>
-                    <TdNumeric>
-                      <Signed value={o.forwardReturn}>{signed(o.forwardReturn)}</Signed>
-                    </TdNumeric>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
+            <PatternOccurrencesTable
+              rows={shown.map((o) => ({
+                instrumentId: o.instrumentId,
+                asOf: o.asOf,
+                symbol: o.symbol,
+                window: WINDOW_LABEL[o.window],
+                hit: o.hit,
+                maxRunup: o.maxRunup,
+                maxDrawdown: o.maxDrawdown,
+                forwardReturn: o.forwardReturn,
+              }))}
+              horizon={scan.config.outcome.horizon}
+            />
             <p className="text-sm text-ink-muted">
               Measured from each day&rsquo;s close with daily highs and lows. The S&amp;P 500
               follows its members on each day (membership data as of {SP500_PERIODS_THROUGH}); other

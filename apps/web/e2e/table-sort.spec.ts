@@ -52,19 +52,19 @@ test('a report list sorts by a column header, both ways, and back to its own ord
   expect(before.length).toBeGreaterThanOrEqual(3);
 
   // First click: low to high.
-  await header(page, 'Person').getByRole('button').click();
+  await header(page, 'Person').getByRole('button', { name: 'Person', exact: true }).click();
   await expect(header(page, 'Person')).toHaveAttribute('aria-sort', 'ascending');
   await expect.poll(() => column(table, 0)).toEqual([...before].sort(collator.compare));
 
   // Second click: high to low.
-  await header(page, 'Person').getByRole('button').click();
+  await header(page, 'Person').getByRole('button', { name: 'Person', exact: true }).click();
   await expect(header(page, 'Person')).toHaveAttribute('aria-sort', 'descending');
   await expect
     .poll(() => column(table, 0))
     .toEqual([...before].sort((a, b) => collator.compare(b, a)));
 
   // A number column sorts by value, not as text.
-  await header(page, 'Strategies').getByRole('button').click();
+  await header(page, 'Strategies').getByRole('button', { name: 'Strategies', exact: true }).click();
   await expect(header(page, 'Person')).toHaveAttribute('aria-sort', 'none');
   await expect(header(page, 'Strategies')).toHaveAttribute('aria-sort', 'ascending');
   const counts = (await column(table, 3)).map((t) => Number.parseInt(t, 10));
@@ -74,9 +74,11 @@ test('a report list sorts by a column header, both ways, and back to its own ord
   await page.reload();
   await expect(header(page, 'Strategies')).toHaveAttribute('aria-sort', 'ascending');
 
-  // Two more clicks: high to low, then the list's own order again.
-  await header(page, 'Strategies').getByRole('button').click();
-  await header(page, 'Strategies').getByRole('button').click();
+  // Two more clicks: high to low, then the list's own order again. Each waits for the
+  // last, since two quick clicks are a double-click (the header filter, N589).
+  await header(page, 'Strategies').getByRole('button', { name: 'Strategies', exact: true }).click();
+  await expect(header(page, 'Strategies')).toHaveAttribute('aria-sort', 'descending');
+  await header(page, 'Strategies').getByRole('button', { name: 'Strategies', exact: true }).click();
   await expect(header(page, 'Strategies')).toHaveAttribute('aria-sort', 'none');
   await expect.poll(() => column(table, 0)).toEqual(before);
 

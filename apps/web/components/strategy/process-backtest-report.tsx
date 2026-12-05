@@ -1,9 +1,11 @@
 'use client';
 
 import type { ProcessRunReport } from '@tm/backtest';
-import { Table, Td, Th } from '@tm/ui';
-import { Signed } from '@/components/signed';
-import { formatMoney, formatSignedMoney } from '@/lib/backtest-text';
+import { useMemo } from 'react';
+import { dayColumn, moneyColumn, numberColumn, textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import { formatMoney } from '@/lib/backtest-text';
+import type { ListColumn } from '@/lib/list-table';
 
 /**
  * An options process's back test (ADR 0132, N448): what each unit ended on,
@@ -47,7 +49,75 @@ export function processSummary(report: ProcessRunReport): string {
   return `${where}${held.length ? `, with ${held.join(' and ')}` : ''}.${lapsed}`;
 }
 
+type Move = ProcessRunReport['moves'][number] & { i: number };
+type Sale = ProcessRunReport['sales'][number] & { i: number };
+type ShareTrade = ProcessRunReport['shareTrades'][number] & { i: number };
+
+function moveColumnsFor(units: number): ListColumn<Move>[] {
+  return [
+    dayColumn<Move>('day', 'Day', (m) => m.on),
+    ...(units > 1 ? [numberColumn<Move>('unit', 'Unit', (m) => m.unit)] : []),
+    textColumn<Move>('move', 'Move', (m) => m.text, { cellClassName: 'text-prose' }),
+  ];
+}
+
+function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
+  return [
+    ...(blocks > 1 ? [textColumn<Sale>('block', 'Block', (x) => x.block)] : []),
+    textColumn<Sale>('contract', 'Contract', (x) => x.words, {
+      cellClassName: 'whitespace-nowrap',
+    }),
+    textColumn<Sale>('side', 'Side', (x) => (x.side === 'sold' ? 'Sold' : 'Bought')),
+    numberColumn<Sale>('contracts', 'Contracts', (x) => x.contracts),
+    dayColumn<Sale>('opened', 'Opened', (x) => x.openedOn),
+    moneyColumn<Sale>('openPrice', 'Open price ($)', (x) => x.openPrice, {
+      cell: (x) => formatMoney(x.openPrice),
+    }),
+    dayColumn<Sale>('closed', 'Closed', (x) => x.closedOn, {
+      blankLabel: 'Still held',
+      cell: (x) => x.closedOn ?? 'Still held',
+    }),
+    moneyColumn<Sale>('closePrice', 'Close price ($)', (x) => x.closePrice),
+    textColumn<Sale>(
+      'ended',
+      'How it ended',
+      (x) => (x.outcome ? OUTCOME_WORDS[x.outcome] : null),
+      {
+        cell: (x) => (
+          <>
+            {x.outcome ? OUTCOME_WORDS[x.outcome] : '—'}
+            {x.closeWhy && x.closeWhy !== OUTCOME_WORDS[x.outcome ?? 'expired'] && (
+              <span className="block text-xs text-ink-muted">{x.closeWhy}</span>
+            )}
+          </>
+        ),
+      },
+    ),
+    moneyColumn<Sale>('result', 'Result ($)', (x) => x.result, { pnl: true }),
+  ];
+}
+
+const SHARE_TRADE_COLUMNS: ListColumn<ShareTrade>[] = [
+  dayColumn<ShareTrade>('day', 'Day', (t) => t.on),
+  textColumn<ShareTrade>('block', 'Block', (t) => t.block ?? null),
+  textColumn<ShareTrade>('what', 'What', (t) => SHARE_KIND_WORDS[t.kind]),
+  numberColumn<ShareTrade>('shares', 'Shares', (t) => t.shares, {
+    cell: (t) => (t.shares > 0 ? `+${t.shares}` : t.shares),
+  }),
+  moneyColumn<ShareTrade>('price', 'Price ($)', (t) => t.price),
+  moneyColumn<ShareTrade>('result', 'Result ($)', (t) => t.result, { pnl: true }),
+];
+
+/** Each list keeps its own saved layouts (list layouts rollout, N598). */
 export function ProcessBacktestReport({ report }: { report: ProcessRunReport }) {
+  const moveColumns = useMemo(() => moveColumnsFor(report.units), [report.units]);
+  const saleColumns = useMemo(() => saleColumnsFor(report.blocks.length), [report.blocks.length]);
+  const moves = useMemo(() => report.moves.map((m, i) => ({ ...m, i })), [report.moves]);
+  const sales = useMemo(() => report.sales.map((x, i) => ({ ...x, i })), [report.sales]);
+  const shareTrades = useMemo(
+    () => report.shareTrades.map((t, i) => ({ ...t, i })),
+    [report.shareTrades],
+  );
   return (
     <div className="space-y-6">
       <p className="text-sm text-content">{processSummary(report)}</p>
@@ -59,24 +129,13 @@ export function ProcessBacktestReport({ report }: { report: ProcessRunReport }) 
         {report.moves.length === 0 ? (
           <p className="text-sm text-ink-muted">No unit moved between blocks in this run.</p>
         ) : (
-          <Table label="Moves">
-            <thead>
-              <tr>
-                <Th>Day</Th>
-                {report.units > 1 && <Th numeric>Unit</Th>}
-                <Th>Move</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.moves.map((m, i) => (
-                <tr key={i}>
-                  <Td>{m.on}</Td>
-                  {report.units > 1 && <Td numeric>{m.unit}</Td>}
-                  <Td className="text-prose">{m.text}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <LayoutList
+            listId="backtest.process-moves"
+            label="Moves"
+            columns={moveColumns}
+            rows={moves}
+            rowKey={(m) => String(m.i)}
+          />
         )}
       </section>
 
@@ -87,49 +146,13 @@ export function ProcessBacktestReport({ report }: { report: ProcessRunReport }) 
         {report.sales.length === 0 ? (
           <p className="text-sm text-ink-muted">No contract was opened in this run.</p>
         ) : (
-          <Table label="Sales">
-            <thead>
-              <tr>
-                {report.blocks.length > 1 && <Th>Block</Th>}
-                <Th>Contract</Th>
-                <Th>Side</Th>
-                <Th numeric>Contracts</Th>
-                <Th>Opened</Th>
-                <Th numeric>Open price ($)</Th>
-                <Th>Closed</Th>
-                <Th numeric>Close price ($)</Th>
-                <Th>How it ended</Th>
-                <Th numeric>Result ($)</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.sales.map((s, i) => (
-                <tr key={i}>
-                  {report.blocks.length > 1 && <Td>{s.block}</Td>}
-                  <Td className="whitespace-nowrap">{s.words}</Td>
-                  <Td>{s.side === 'sold' ? 'Sold' : 'Bought'}</Td>
-                  <Td numeric>{s.contracts}</Td>
-                  <Td>{s.openedOn}</Td>
-                  <Td numeric>{formatMoney(s.openPrice)}</Td>
-                  <Td>{s.closedOn ?? 'Still held'}</Td>
-                  <Td numeric>{s.closePrice === null ? '—' : formatMoney(s.closePrice)}</Td>
-                  <Td>
-                    {s.outcome ? OUTCOME_WORDS[s.outcome] : '—'}
-                    {s.closeWhy && s.closeWhy !== OUTCOME_WORDS[s.outcome ?? 'expired'] && (
-                      <span className="block text-xs text-ink-muted">{s.closeWhy}</span>
-                    )}
-                  </Td>
-                  <Td numeric>
-                    {s.result === null ? (
-                      '—'
-                    ) : (
-                      <Signed value={s.result}>{formatSignedMoney(s.result)}</Signed>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <LayoutList
+            listId="backtest.process-sales"
+            label="Sales"
+            columns={saleColumns}
+            rows={sales}
+            rowKey={(x) => String(x.i)}
+          />
         )}
       </section>
 
@@ -138,36 +161,13 @@ export function ProcessBacktestReport({ report }: { report: ProcessRunReport }) 
           <h4 id="pbt-shares" className="text-sm font-semibold">
             Share trades
           </h4>
-          <Table label="Share trades">
-            <thead>
-              <tr>
-                <Th>Day</Th>
-                <Th>Block</Th>
-                <Th>What</Th>
-                <Th numeric>Shares</Th>
-                <Th numeric>Price ($)</Th>
-                <Th numeric>Result ($)</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.shareTrades.map((t, i) => (
-                <tr key={i}>
-                  <Td>{t.on}</Td>
-                  <Td>{t.block ?? '—'}</Td>
-                  <Td>{SHARE_KIND_WORDS[t.kind]}</Td>
-                  <Td numeric>{t.shares > 0 ? `+${t.shares}` : t.shares}</Td>
-                  <Td numeric>{formatMoney(t.price)}</Td>
-                  <Td numeric>
-                    {t.result === null ? (
-                      '—'
-                    ) : (
-                      <Signed value={t.result}>{formatSignedMoney(t.result)}</Signed>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <LayoutList
+            listId="backtest.process-share-trades"
+            label="Share trades"
+            columns={SHARE_TRADE_COLUMNS}
+            rows={shareTrades}
+            rowKey={(t) => String(t.i)}
+          />
         </section>
       )}
 

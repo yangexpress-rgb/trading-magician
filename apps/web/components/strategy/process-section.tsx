@@ -19,8 +19,9 @@ import {
   type ProcessTrack,
   type StrategyDefinition,
 } from '@tm/domain';
-import { Badge, Card, Table, Td, Th } from '@tm/ui';
+import { Badge, Card } from '@tm/ui';
 import { AccountLabel } from '@/components/accounts/account-label';
+import { ProcessMovesTable } from './process-moves-table';
 
 export interface ProcessSectionRun {
   runtimeId: string;
@@ -30,10 +31,6 @@ export interface ProcessSectionRun {
   definition: StrategyDefinition;
   process: ProcessRunView;
 }
-
-/** A NYSE day (YYYY-MM-DD) as the user's locale writes it. */
-const dayWords = (day: string, prefs: DisplayPreferences) =>
-  formatDateTime(`${day}T12:00:00Z`, { ...prefs, timeZone: 'UTC' }, { dateStyle: 'medium' });
 
 /**
  * An options process's run view (process brief v0.1 §6, ADR 0127 P3, N429):
@@ -149,26 +146,7 @@ function ProcessRunCard({
             No moves yet: every unit is still on the block it started at.
           </p>
         ) : (
-          <Table label="Process moves">
-            <thead>
-              <tr>
-                <Th>Day</Th>
-                {units > 1 && <Th numeric>Unit</Th>}
-                <Th>What happened</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...moves].reverse().map((m) => (
-                <tr key={m.seq}>
-                  <Td sortValue={m.decidedOn} className="whitespace-nowrap">
-                    {dayWords(m.decidedOn, prefs)}
-                  </Td>
-                  {units > 1 && <Td numeric>{m.unit ?? '—'}</Td>}
-                  <Td>{m.words}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <ProcessMovesTable moves={moves} units={units} prefs={prefs} />
         )}
       </div>
     </Card>

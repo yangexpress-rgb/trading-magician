@@ -54,7 +54,8 @@ export function LayoutList<R>({
 }) {
   const pathname = usePathname();
   const search = useSearchParams();
-  const query = search.toString();
+  // Outside the app (a test's static render) there are no search params.
+  const query = search?.toString() ?? '';
   const [own, setOwn] = useState<ColumnFilters>({});
   const fromAddress = useMemo(
     () => (addressPrefix ? filtersFromParams(new URLSearchParams(query), addressPrefix) : null),
@@ -76,8 +77,21 @@ export function LayoutList<R>({
     [addressPrefix, pathname],
   );
   const layout = useListLayout(listId, columns, { filters, onFilters: setFilters });
-  // The list waits for the saved layouts, so it never opens in the wrong one first.
-  if (!layout.ready) return <p className="text-sm text-ink-muted">Loading layout…</p>;
+  // The list waits for the saved layouts, so it never shows in the wrong one first: until
+  // then its rows are laid out unseen (the space is kept, and a static render has them).
+  if (!layout.ready)
+    return (
+      <div className="invisible" aria-hidden="true" data-layout-loading="">
+        <DataTable
+          label={label}
+          columns={columns}
+          rows={rows}
+          rowKey={rowKey}
+          page={page}
+          pageSize={pageSize}
+        />
+      </div>
+    );
   return (
     <DataTable
       label={label}

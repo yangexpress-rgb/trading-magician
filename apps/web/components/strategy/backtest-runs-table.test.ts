@@ -2,7 +2,14 @@ import { DEFAULT_BACKTEST_INPUTS, type BacktestMetrics } from '@tm/backtest';
 import type { BacktestRunSummaryDto } from '@tm/contracts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// The history keeps saved layouts (N598); a static render has no address.
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+}));
 import { RunHistory, type BacktestsState } from './backtest';
 
 function run(id: string, netReturnPct: string | null): BacktestRunSummaryDto {
@@ -43,10 +50,10 @@ describe('back test runs table (content and interface, N128)', () => {
   it('sets Net return right-aligned with tabular figures, its unit on the value (N284), green when up (N289)', () => {
     const html = render([run('r1', '24.93')]);
     expect(html).toMatch(
-      /<th scope="col" class="[^"]*text-right[^"]*"><button[^>]*>(<span[^>]*><\/span>)?Net return(<span[^>]*><\/span>)?<\/button><\/th>/,
+      /<th scope="col" data-col="netReturn"[^>]*class="[^"]*text-right[^"]*">(?:(?!<\/th>).)*<button[^>]*>(<span[^>]*><\/span>)?Net return/,
     );
     const cell = html.match(
-      /<td class="([^"]*)"><span class="whitespace-nowrap text-ok">\+24\.93%<\/span><\/td>/,
+      /<td data-col="netReturn" class="([^"]*)"><span class="whitespace-nowrap text-ok">\+24\.93%<\/span><\/td>/,
     );
     expect(cell, html).not.toBeNull();
     expect(cell![1]!.split(' ')).toEqual(expect.arrayContaining(['text-right', 'text-content']));
@@ -55,13 +62,13 @@ describe('back test runs table (content and interface, N128)', () => {
   it('keeps text columns left-aligned content and shows a missing return as a dash', () => {
     const html = render([run('r2', null)]);
     expect(html).toMatch(
-      /<th scope="col" class="[^"]*text-left[^"]*"><button[^>]*>(<span[^>]*><\/span>)?Run(<span[^>]*><\/span>)?<\/button><\/th>/,
+      /<th scope="col" data-col="run"[^>]*class="[^"]*text-left[^"]*">(?:(?!<\/th>).)*<button[^>]*>Run/,
     );
-    const dash = html.match(/<td class="([^"]*)">—<\/td>/);
+    const dash = html.match(/<td data-col="netReturn" class="([^"]*)">—<\/td>/);
     expect(dash, html).not.toBeNull();
     expect(dash![1]!.split(' ')).toEqual(expect.arrayContaining(['text-right', 'text-content']));
     // The Run column: content, not right-aligned.
-    const first = html.match(/<tbody><tr[^>]*><td class="([^"]*)">/);
+    const first = html.match(/<tbody><tr[^>]*><td data-col="run" class="([^"]*)">/);
     expect(first![1]!.split(' ')).toContain('text-content');
     expect(first![1]!.split(' ')).not.toContain('text-right');
   });

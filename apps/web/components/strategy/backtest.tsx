@@ -28,20 +28,12 @@ import {
   nyDate,
   stockGroup,
 } from '@tm/domain';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  cx,
-  SelectField,
-  Table,
-  Td,
-  TextField,
-  Th,
-  Stat,
-} from '@tm/ui';
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { Alert, Badge, Button, Card, cx, SelectField, TextField, Stat } from '@tm/ui';
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { moneyColumn, numberColumn, textColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import { Pager } from '@/components/list/pager';
+import { dayIn, type ListColumn } from '@/lib/list-table';
 import { LineChart } from '@/components/line-chart';
 import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
@@ -57,7 +49,6 @@ import {
   formatMarketTime,
   formatMoney,
   formatPct,
-  formatSignedMoney,
   isActive,
   membersAsOfText,
   membershipText,
@@ -631,59 +622,103 @@ export function ActiveRun({ state }: { state: BacktestsState }) {
   );
 }
 
+/** Back tests to a page of the history (it showed the latest 10 before N598). */
+const HISTORY_PAGE = 10;
+
+type HistoryRun = NonNullable<BacktestsState['runs']>[number];
+
+const netReturn = (r: HistoryRun) => (r.metrics ? Number(r.metrics.netReturnPct) : null);
+
 export function RunHistory({ state }: { state: BacktestsState }) {
   const runs = state.runs ?? [];
-  if (runs.length === 0) return null;
   const selectedId = state.selected?.run.id;
+  const [page, setPage] = useState(1);
+  const select = state.select;
+  // Every back test is in the list (N598): sorting and filters cover them all.
+  const columns = useMemo<ListColumn<HistoryRun>[]>(
+    () => [
+      {
+        id: 'run',
+        label: 'Run',
+        sortValue: (r) => new Date(r.createdAt).getTime(),
+        filter: {
+          kind: 'date',
+          value: (r) =>
+            dayIn(new Date(r.createdAt), Intl.DateTimeFormat().resolvedOptions().timeZone),
+        },
+        cell: (r) => (
+          <>
+            <div>{describeRun(r)}</div>
+            <div className="text-xs text-ink-muted">
+              Started {new Date(r.createdAt).toLocaleString('en-US')}
+            </div>
+          </>
+        ),
+      },
+      {
+        id: 'status',
+        label: 'Status',
+        sortValue: (r) => RUN_STATUS[r.status].label,
+        filter: {
+          kind: 'values',
+          value: (r) => r.status,
+          label: (v) => RUN_STATUS[v as HistoryRun['status']]?.label ?? v,
+        },
+        cell: (r) => <RunStatusBadge status={r.status} />,
+      },
+      {
+        id: 'netReturn',
+        label: 'Net return',
+        numeric: true,
+        sortValue: netReturn,
+        filter: { kind: 'number', value: netReturn, pnl: true },
+        cell: (r) =>
+          r.metrics ? (
+            <Signed value={r.metrics.netReturnPct}>
+              {formatPct(r.metrics.netReturnPct, true)}
+            </Signed>
+          ) : (
+            '—'
+          ),
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        header: <span className="sr-only">Actions</span>,
+        cellClassName: 'text-right',
+        cell: (r) => (
+          <>
+            {!isActive(r.status) && r.id !== selectedId && (
+              <Button size="sm" variant="ghost" onClick={() => select(r.id)}>
+                Show results
+              </Button>
+            )}
+            {r.id === selectedId && <span className="text-xs text-ink-muted">Showing</span>}
+          </>
+        ),
+      },
+    ],
+    [selectedId, select],
+  );
+  if (runs.length === 0) return null;
   return (
     <section aria-labelledby="bt-history-heading" className="mt-4">
       <h3 id="bt-history-heading" className="mb-2 text-sm font-semibold">
         Back test history
       </h3>
-      <Table label="Back test history">
-        <thead>
-          <tr>
-            <Th>Run</Th>
-            <Th>Status</Th>
-            <Th numeric>Net return</Th>
-            <Th>
-              <span className="sr-only">Actions</span>
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
-          {runs.slice(0, 10).map((r) => (
-            <tr key={r.id} aria-current={r.id === selectedId ? 'true' : undefined}>
-              <Td>
-                <div>{describeRun(r)}</div>
-                <div className="text-xs text-ink-muted">
-                  Started {new Date(r.createdAt).toLocaleString('en-US')}
-                </div>
-              </Td>
-              <Td>
-                <RunStatusBadge status={r.status} />
-              </Td>
-              <Td numeric>
-                {r.metrics ? (
-                  <Signed value={r.metrics.netReturnPct}>
-                    {formatPct(r.metrics.netReturnPct, true)}
-                  </Signed>
-                ) : (
-                  '—'
-                )}
-              </Td>
-              <Td className="text-right">
-                {!isActive(r.status) && r.id !== selectedId && (
-                  <Button size="sm" variant="ghost" onClick={() => state.select(r.id)}>
-                    Show results
-                  </Button>
-                )}
-                {r.id === selectedId && <span className="text-xs text-ink-muted">Showing</span>}
-              </Td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
+      <LayoutList
+        listId="strategy.backtests"
+        label="Back test history"
+        columns={columns}
+        rows={runs}
+        rowKey={(r) => r.id}
+        page={page}
+        pageSize={HISTORY_PAGE}
+        footer={(total) => (
+          <Pager page={page} total={total} size={HISTORY_PAGE} noun="back tests" onPage={setPage} />
+        )}
+        rowProps={(r) => ({ 'aria-current': r.id === selectedId ? 'true' : undefined })}
+      />
     </section>
   );
 }
@@ -934,34 +969,13 @@ export function BacktestResults({
 
               {run.result.contributions.length > 0 && (
                 <Section title="Contribution by instrument">
-                  <Table label="Contribution by instrument">
-                    <thead>
-                      <tr>
-                        <Th>Instrument</Th>
-                        <Th>Legs</Th>
-                        <Th numeric>Fills</Th>
-                        <Th numeric>Gross P/L</Th>
-                        <Th numeric>Costs</Th>
-                        <Th numeric>Net P/L</Th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {run.result.contributions.map((c) => (
-                        <tr key={c.instrumentId}>
-                          <Td className="font-medium">{c.symbol}</Td>
-                          <Td>{c.legs.join(', ') || '—'}</Td>
-                          <Td numeric>{c.fills}</Td>
-                          <Td numeric>
-                            <Signed value={c.grossPnl}>{formatSignedMoney(c.grossPnl)}</Signed>
-                          </Td>
-                          <Td numeric>{formatMoney(c.costs)}</Td>
-                          <Td numeric>
-                            <Signed value={c.netPnl}>{formatSignedMoney(c.netPnl)}</Signed>
-                          </Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
+                  <LayoutList
+                    listId="backtest.contributions"
+                    label="Contribution by instrument"
+                    columns={CONTRIBUTION_COLUMNS}
+                    rows={run.result.contributions}
+                    rowKey={(c) => c.instrumentId}
+                  />
                 </Section>
               )}
 
@@ -989,6 +1003,20 @@ export function BacktestResults({
     </Card>
   );
 }
+
+type Contribution = NonNullable<BacktestRunDto['result']>['contributions'][number];
+
+/** A back test's Contribution by instrument, with its own saved layouts (N598). */
+const CONTRIBUTION_COLUMNS: ListColumn<Contribution>[] = [
+  textColumn<Contribution>('instrument', 'Instrument', (c) => c.symbol, {
+    cellClassName: 'font-medium',
+  }),
+  textColumn<Contribution>('legs', 'Legs', (c) => c.legs.join(', ') || null),
+  numberColumn<Contribution>('fills', 'Fills', (c) => c.fills),
+  moneyColumn<Contribution>('gross', 'Gross P/L', (c) => c.grossPnl, { pnl: true }),
+  moneyColumn<Contribution>('costs', 'Costs', (c) => c.costs),
+  moneyColumn<Contribution>('net', 'Net P/L', (c) => c.netPnl, { pnl: true }),
+];
 
 function Charts({ run }: { run: BacktestRunDto }) {
   const points = thin(run.result?.equity ?? []);

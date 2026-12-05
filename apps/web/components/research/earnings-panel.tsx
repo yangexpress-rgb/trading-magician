@@ -1,8 +1,11 @@
 'use client';
 
 import { ApiError, type EarningsDto, type InstrumentOptionDto } from '@tm/contracts';
-import { Alert, Badge, Table, Td, Th } from '@tm/ui';
+import { Alert, Badge } from '@tm/ui';
 import { useEffect, useState } from 'react';
+import { dayColumn, numberColumn } from '@/components/list/columns';
+import { LayoutList } from '@/components/list/layout-list';
+import type { ListColumn } from '@/lib/list-table';
 import { apiClient } from '@/lib/api-client';
 import { ResearchSection } from './research-section';
 import { Signed } from '@/components/signed';
@@ -12,6 +15,48 @@ const eps = (v: number | null) =>
 const signed = (v: number | null, digits = 2) =>
   v === null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`;
 const pct = (v: number | null) => (v === null ? '—' : `${signed(v * 100, 1)}%`);
+
+type Release = EarningsDto['releases'][number];
+
+/** The releases list's columns, one layout set for every stock (N599). */
+const EARNINGS_COLUMNS: ListColumn<Release>[] = [
+  dayColumn<Release>('announced', 'Announced', (r) => r.announcedDate, {
+    cell: (r) => (
+      <>
+        {r.announcedDate}
+        {!r.timeKnown && <span className="text-ink-muted"> (time unknown)</span>}
+      </>
+    ),
+  }),
+  dayColumn<Release>('quarter', 'Quarter ended', (r) => r.fiscalQuarterEnd),
+  numberColumn<Release>('eps', 'EPS', (r) => r.reportedEps, { cell: (r) => eps(r.reportedEps) }),
+  numberColumn<Release>('yearAgo', 'Year-ago EPS', (r) => r.epsQMinus4, {
+    cell: (r) => eps(r.epsQMinus4),
+  }),
+  numberColumn<Release>('sue', 'SUE', (r) => r.sue, {
+    cell: (r) => (
+      <>
+        <Signed value={r.sue}>{signed(r.sue)}</Signed>
+        {r.sueSource === 'rebuilt' && <span className="sr-only"> (rebuilt)</span>}
+      </>
+    ),
+  }),
+  numberColumn<Release>(
+    'surprise',
+    'Surprise',
+    (r) => (r.surprisePct === null ? null : r.surprisePct * 100),
+    { cell: (r) => <Signed value={r.surprisePct}>{pct(r.surprisePct)}</Signed> },
+  ),
+  {
+    id: 'filing',
+    label: 'Filing',
+    cell: (r) => (
+      <a href={r.filingUrl} className="underline" target="_blank" rel="noreferrer">
+        8-K
+      </a>
+    ),
+  },
+];
 
 /**
  * Research › Earnings (free data feeds brief v1 §5; ADR 0058): the stock's
@@ -70,44 +115,13 @@ export function EarningsPanel({ instrument }: { instrument: InstrumentOptionDto 
       )}
       {data && data.releases.length > 0 && (
         <div className="overflow-x-auto">
-          <Table label={`${data.symbol} earnings releases`}>
-            <thead>
-              <tr>
-                <Th>Announced</Th>
-                <Th>Quarter ended</Th>
-                <Th numeric>EPS</Th>
-                <Th numeric>Year-ago EPS</Th>
-                <Th numeric>SUE</Th>
-                <Th numeric>Surprise</Th>
-                <Th>Filing</Th>
-              </tr>
-            </thead>
-            <tbody className="tabular-nums">
-              {data.releases.map((r) => (
-                <tr key={r.fiscalQuarterEnd}>
-                  <Td>
-                    {r.announcedDate}
-                    {!r.timeKnown && <span className="text-ink-muted"> (time unknown)</span>}
-                  </Td>
-                  <Td>{r.fiscalQuarterEnd}</Td>
-                  <Td numeric>{eps(r.reportedEps)}</Td>
-                  <Td numeric>{eps(r.epsQMinus4)}</Td>
-                  <Td numeric>
-                    <Signed value={r.sue}>{signed(r.sue)}</Signed>
-                    {r.sueSource === 'rebuilt' && <span className="sr-only"> (rebuilt)</span>}
-                  </Td>
-                  <Td numeric>
-                    <Signed value={r.surprisePct}>{pct(r.surprisePct)}</Signed>
-                  </Td>
-                  <Td>
-                    <a href={r.filingUrl} className="underline" target="_blank" rel="noreferrer">
-                      8-K
-                    </a>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <LayoutList
+            listId="research.earnings"
+            label={`${data.symbol} earnings releases`}
+            columns={EARNINGS_COLUMNS}
+            rows={data.releases}
+            rowKey={(r) => r.fiscalQuarterEnd}
+          />
         </div>
       )}
       {data && (

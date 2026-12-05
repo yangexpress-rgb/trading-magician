@@ -4,7 +4,8 @@ import { Alert, Button, TextField } from '@tm/ui';
 import { useActionState, useState, type ReactNode } from 'react';
 import type { AdminActionState } from '@/app/(app)/admin/actions';
 
-type Action = (prev: AdminActionState, form: FormData) => Promise<AdminActionState>;
+export type AdminAction = (prev: AdminActionState, form: FormData) => Promise<AdminActionState>;
+type Action = AdminAction;
 const idle: AdminActionState = { status: 'idle' };
 
 /** Codes or a password shown once, with a copy button. */
