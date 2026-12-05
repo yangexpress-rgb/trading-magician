@@ -51,7 +51,7 @@ export const FILTER_PARAMS = {
  * The address prefixes of each Execution list's column filters, one per list
  * so a column id means one list's column: `cy.reason=v:Take%20profit`.
  */
-export const COLUMN_FILTER_PREFIXES = ['cy', 'st', 'or'] as const;
+export const COLUMN_FILTER_PREFIXES = ['cy', 'st', 'or', 'po', 'sc'] as const;
 
 const PAGE_RE = /^[1-9]\d{0,5}$/;
 

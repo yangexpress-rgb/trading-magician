@@ -16,18 +16,7 @@ import {
   STRATEGY_CATEGORY_LABELS,
   type DisplayPreferences,
 } from '@tm/domain';
-import {
-  Alert,
-  Button,
-  Card,
-  ChartIcon,
-  EmptyState,
-  SelectField,
-  Table,
-  Td,
-  TextField,
-  Th,
-} from '@tm/ui';
+import { Alert, Button, Card, ChartIcon, EmptyState, SelectField, TextField } from '@tm/ui';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { DatedChart } from '@/components/performance/dated-chart';
@@ -51,6 +40,8 @@ import {
 import { AccountLabel, accountDots } from '@/components/accounts/account-label';
 import { SeeStates } from '@/components/orders/cycle-counts';
 import { CycleRecords } from '@/components/cycles/cycle-records';
+import { LayoutList } from '@/components/list/layout-list';
+import type { ListColumn } from '@/lib/list-table';
 import { OptionsReviewStrip } from '@/components/cycles/options-review';
 import { optionsReviews } from '@/lib/options-review';
 import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
@@ -202,10 +193,6 @@ function ContributionViewSwitch({
 }
 
 /** A strategy's own S number in its own column (N284); a dash when it has none. */
-function StrategyNumberCell({ number }: { number: string | null }) {
-  return <Td className="whitespace-nowrap font-mono text-xs">{number ?? '—'}</Td>;
-}
-
 function Charts({
   series,
   summary,
@@ -372,50 +359,16 @@ function DataQuality({
               restated from the broker&apos;s official close.
             </p>
           )}
-          <Table label="Differences with the broker" phoneStack>
-            <thead>
-              <tr>
-                <Th>Close</Th>
-                <Th>Account</Th>
-                <Th numeric>App equity</Th>
-                <Th numeric>Broker equity</Th>
-                <Th>Holdings</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {q.differences.map((d) => (
-                <tr key={`${d.accountId}-${d.sessionDate}`}>
-                  <Td className="whitespace-nowrap text-content">
-                    {formatDay(d.sessionDate)}
-                    <div className="text-xs">{closeLabel(d.closeStatus, d.closeSource)}</div>
-                  </Td>
-                  <Td>{d.accountName}</Td>
-                  <Td numeric>{d.appEquity ? formatMoney(d.appEquity) : '—'}</Td>
-                  <Td numeric>
-                    {d.brokerEquity ? formatMoney(d.brokerEquity) : 'Not reported'}
-                    {d.equityDifference &&
-                      (!d.flagged || Math.abs(Number(d.equityDifference)) > 1) && (
-                        <div className="text-xs">
-                          {formatSignedMoney(d.equityDifference)} against the app
-                        </div>
-                      )}
-                  </Td>
-                  <Td>
-                    {d.positions.length === 0 ? (
-                      'Agree'
-                    ) : (
-                      <ul>
-                        {d.positions.map((p) => (
-                          <li key={p.instrumentId}>{describePositionDifference(p)}</li>
-                        ))}
-                      </ul>
-                    )}
-                    <DifferenceSplitView d={d} />
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          {/* On the column table with its own layouts (N596); header filters under `pd.`. */}
+          <LayoutList
+            listId="performance.differences"
+            label="Differences with the broker"
+            columns={differenceColumns}
+            rows={q.differences}
+            rowKey={(d) => `${d.accountId}-${d.sessionDate}`}
+            addressPrefix="pd"
+            phoneStack
+          />
         </>
       )}
     </Section>
@@ -735,109 +688,33 @@ export function PerformanceView({
                   onOpen={openStrategy}
                 />
               ) : (
-                <Table label="Contribution by strategy" phoneStack>
-                  <thead>
-                    <tr>
-                      <Th>Number</Th>
-                      <Th>Strategy</Th>
-                      <Th>Type</Th>
-                      <Th>Account</Th>
-                      <Th numeric>Initial equity</Th>
-                      <Th numeric>Holdings</Th>
-                      <Th numeric>Cash</Th>
-                      <Th numeric>Equity</Th>
-                      <Th numeric>Change</Th>
-                      <Th numeric>Closed trades</Th>
-                      <Th numeric>Today</Th>
-                      <Th numeric>Net P/L</Th>
-                      <Th numeric>Return on peak capital</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.byStrategy.map((s) => (
-                      <tr
-                        key={`${s.strategyId}-${s.accountId}`}
-                        tabIndex={filters.strategyId === s.strategyId ? undefined : 0}
-                        title={
-                          filters.strategyId === s.strategyId
-                            ? undefined
-                            : "Double-click to see this strategy's performance"
+                // On the column table with its own layouts (N596); filters under `ps.`.
+                <LayoutList
+                  listId="performance.by-strategy"
+                  label="Contribution by strategy"
+                  columns={STRATEGY_CONTRIBUTION_COLUMNS}
+                  rows={summary.byStrategy}
+                  rowKey={(s) => `${s.strategyId}-${s.accountId}`}
+                  addressPrefix="ps"
+                  phoneStack
+                  rowProps={(s) =>
+                    filters.strategyId === s.strategyId
+                      ? {}
+                      : {
+                          tabIndex: 0,
+                          title: "Double-click to see this strategy's performance",
+                          'aria-label': `${s.strategyNumber ? `${s.strategyNumber} ` : ''}${s.strategyName}: double-click or press Enter to see its performance`,
+                          className:
+                            'cursor-pointer select-none hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
+                          onDoubleClick: () => openStrategy(s.strategyId),
+                          onKeyDown: (e) => {
+                            if (e.key === 'Enter' && e.target === e.currentTarget) {
+                              openStrategy(s.strategyId);
+                            }
+                          },
                         }
-                        aria-label={
-                          filters.strategyId === s.strategyId
-                            ? undefined
-                            : `${s.strategyNumber ? `${s.strategyNumber} ` : ''}${s.strategyName}: double-click or press Enter to see its performance`
-                        }
-                        className={
-                          filters.strategyId === s.strategyId
-                            ? undefined
-                            : 'cursor-pointer select-none hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
-                        }
-                        onDoubleClick={() => openStrategy(s.strategyId)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && e.target === e.currentTarget) {
-                            openStrategy(s.strategyId);
-                          }
-                        }}
-                      >
-                        <StrategyNumberCell number={s.strategyNumber} />
-                        <Td sortValue={s.strategyName} className="font-medium">
-                          {/* One line, cut with "..." (N520); the full name on hover. */}
-                          <span className="block max-w-[12rem] truncate" title={s.strategyName}>
-                            {s.strategyName}
-                          </span>
-                        </Td>
-                        <Td sortValue={s.category}>
-                          <StrategyTypeTag category={s.category} />
-                        </Td>
-                        <Td sortValue={s.accountName} className="whitespace-nowrap text-xs">
-                          <span title={s.accountName}>{accountDots(s.accountName)}</span>
-                        </Td>
-                        <Td numeric sortValue={Number(s.run?.initialEquity ?? 0)}>
-                          {s.run ? formatMoney(s.run.initialEquity) : '—'}
-                        </Td>
-                        <Td numeric sortValue={Number(s.run?.holdingsValue ?? 0)}>
-                          {s.run ? formatMoney(s.run.holdingsValue) : '—'}
-                        </Td>
-                        <Td numeric sortValue={Number(s.run?.cash ?? 0)}>
-                          {s.run ? formatMoney(s.run.cash) : '—'}
-                        </Td>
-                        <Td numeric sortValue={Number(s.run?.equity ?? 0)}>
-                          {s.run ? formatMoney(s.run.equity) : '—'}
-                        </Td>
-                        <Td numeric sortValue={Number(s.run?.changePct ?? 0)}>
-                          <Signed value={s.run?.changePct ?? null}>
-                            {formatPct(s.run?.changePct ?? null, true)}
-                          </Signed>
-                        </Td>
-                        <Td numeric>
-                          {s.machine ? (
-                            <SeeStates strategyId={s.strategyId} short />
-                          ) : (
-                            s.closedTrades
-                          )}
-                        </Td>
-                        <Td numeric>
-                          <Signed value={s.todayPnl}>{formatSignedMoney(s.todayPnl)}</Signed>
-                          <div className="text-xs">
-                            <Signed value={s.todayPct}>{formatPct(s.todayPct, true)}</Signed>
-                          </div>
-                        </Td>
-                        <Td numeric>
-                          <Signed value={s.net}>{formatSignedMoney(s.net)}</Signed>
-                        </Td>
-                        <Td numeric>
-                          <Signed value={s.returnOnPeakCapitalPct}>
-                            {formatPct(s.returnOnPeakCapitalPct, true)}
-                          </Signed>
-                          <div className="text-xs text-ink-muted">
-                            of {formatMoney(s.peakCapital)}
-                          </div>
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
+                  }
+                />
               )}
               {summary.byStrategy.length > 1 && (
                 <p className="text-xs text-ink-muted">
@@ -852,26 +729,15 @@ export function PerformanceView({
               {summary.byAsset.length === 0 ? (
                 <p className="text-sm text-ink-muted">No asset results in this view.</p>
               ) : (
-                <Table label="Contribution by asset" phoneStack>
-                  <thead>
-                    <tr>
-                      <Th>Instrument</Th>
-                      <Th>Asset class</Th>
-                      <Th numeric>Net P/L</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.byAsset.map((a) => (
-                      <tr key={a.instrumentId}>
-                        <Td className="font-medium">{a.symbol}</Td>
-                        <Td>{ASSET_CLASS_LABELS[a.assetClass] ?? a.assetClass}</Td>
-                        <Td numeric>
-                          <Signed value={a.net}>{formatSignedMoney(a.net)}</Signed>
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
+                <LayoutList
+                  listId="performance.by-asset"
+                  label="Contribution by asset"
+                  columns={ASSET_CONTRIBUTION_COLUMNS}
+                  rows={summary.byAsset}
+                  rowKey={(a) => a.instrumentId}
+                  addressPrefix="pa"
+                  phoneStack
+                />
               )}
             </Section>
           </div>
@@ -885,7 +751,16 @@ export function PerformanceView({
                 {optionsReviews(data.trades).map((r) => (
                   <OptionsReviewStrip key={r.strategyId} review={r} named />
                 ))}
-                <CycleRecords trades={data.trades} when={when} prefs={prefs} label="Trades" />
+                {/* Its own layouts, apart from Execution › Cycles (N596). */}
+                <CycleRecords
+                  trades={data.trades}
+                  when={when}
+                  prefs={prefs}
+                  label="Trades"
+                  columnTools
+                  rememberAs="performance.trades"
+                  layoutList="performance.trades"
+                />
               </>
             )}
             <p className="text-xs text-ink-muted">
@@ -899,40 +774,15 @@ export function PerformanceView({
             {positions.length === 0 ? (
               <p className="text-sm text-ink-muted">No open positions.</p>
             ) : (
-              <Table label="Open positions" phoneStack>
-                <thead>
-                  <tr>
-                    <Th>Number</Th>
-                    <Th>Strategy</Th>
-                    <Th>Instrument</Th>
-                    <Th>Account</Th>
-                    <Th numeric>Quantity</Th>
-                    <Th numeric>Average cost</Th>
-                    <Th>Strategy status</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {positions.map((p) => (
-                    <tr key={`${p.runtimeId}-${p.instrumentId}`}>
-                      <StrategyNumberCell number={p.strategyNumber} />
-                      <Td className="font-medium">{p.strategyName}</Td>
-                      <Td>{p.symbol}</Td>
-                      <Td sortValue={p.accountName}>
-                        <AccountLabel name={p.accountName} mode={p.accountMode} />
-                      </Td>
-                      <Td numeric>{p.quantity}</Td>
-                      <Td numeric>{p.averageCost ? formatMoney(p.averageCost) : '—'}</Td>
-                      <Td>
-                        {p.runtimeStatus === 'running'
-                          ? 'Running'
-                          : p.runtimeStatus === 'paused'
-                            ? 'Paused'
-                            : 'Stopped'}
-                      </Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
+              <LayoutList
+                listId="performance.positions"
+                label="Open positions"
+                columns={OPEN_POSITION_COLUMNS}
+                rows={positions}
+                rowKey={(p) => `${p.runtimeId}-${p.instrumentId}`}
+                addressPrefix="pp"
+                phoneStack
+              />
             )}
           </Section>
 
@@ -1044,3 +894,279 @@ function MachineStaysCard({ strategyId }: { strategyId: string }) {
     </Card>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Performance lists on the column table (list layouts rollout, N596)
+
+type StrategyContribution = PerformanceSummaryDto['byStrategy'][number];
+type AssetContribution = PerformanceSummaryDto['byAsset'][number];
+const numOrNull = (v: string | null | undefined) =>
+  v === null || v === undefined ? null : Number(v);
+
+const STRATEGY_CONTRIBUTION_COLUMNS: ListColumn<StrategyContribution>[] = [
+  {
+    id: 'number',
+    label: 'Number',
+    cellClassName: 'whitespace-nowrap font-mono text-xs',
+    sortValue: (s) => s.strategyNumber ?? '',
+    filter: { kind: 'values', value: (s) => s.strategyNumber },
+    cell: (s) => s.strategyNumber ?? '—',
+  },
+  {
+    // One line, cut with "..." (N520); the full name on hover.
+    id: 'strategy',
+    label: 'Strategy',
+    width: 192,
+    cellClassName: 'font-medium',
+    sortValue: (s) => s.strategyName,
+    filter: { kind: 'values', value: (s) => s.strategyName },
+    cell: (s) => <span title={s.strategyName}>{s.strategyName}</span>,
+  },
+  {
+    id: 'type',
+    label: 'Type',
+    sortValue: (s) => s.category,
+    filter: {
+      kind: 'values',
+      value: (s) => s.category,
+      label: (v) => STRATEGY_CATEGORY_LABELS[v as StrategyContribution['category']] ?? v,
+    },
+    cell: (s) => <StrategyTypeTag category={s.category} />,
+  },
+  {
+    id: 'account',
+    label: 'Account',
+    cellClassName: 'whitespace-nowrap text-xs',
+    sortValue: (s) => s.accountName,
+    filter: { kind: 'values', value: (s) => s.accountName },
+    cell: (s) => <span title={s.accountName}>{accountDots(s.accountName)}</span>,
+  },
+  ...(
+    [
+      ['initialEquity', 'Initial equity'],
+      ['holdingsValue', 'Holdings'],
+      ['cash', 'Cash'],
+      ['equity', 'Equity'],
+    ] as const
+  ).map(([key, label]): ListColumn<StrategyContribution> => ({
+    id: key,
+    label,
+    numeric: true,
+    sortValue: (s) => numOrNull(s.run?.[key]),
+    filter: { kind: 'number', value: (s) => numOrNull(s.run?.[key]) },
+    cell: (s) => (s.run ? formatMoney(s.run[key]) : '—'),
+  })),
+  {
+    id: 'change',
+    label: 'Change',
+    numeric: true,
+    sortValue: (s) => numOrNull(s.run?.changePct),
+    filter: { kind: 'number', value: (s) => numOrNull(s.run?.changePct), pnl: true },
+    cell: (s) => (
+      <Signed value={s.run?.changePct ?? null}>{formatPct(s.run?.changePct ?? null, true)}</Signed>
+    ),
+  },
+  {
+    id: 'closedTrades',
+    label: 'Closed trades',
+    numeric: true,
+    sortValue: (s) => (s.machine ? null : s.closedTrades),
+    filter: { kind: 'number', value: (s) => (s.machine ? null : s.closedTrades) },
+    cell: (s) => (s.machine ? <SeeStates strategyId={s.strategyId} short /> : s.closedTrades),
+  },
+  {
+    id: 'today',
+    label: 'Today',
+    numeric: true,
+    sortValue: (s) => numOrNull(s.todayPnl),
+    filter: { kind: 'number', value: (s) => numOrNull(s.todayPnl), pnl: true },
+    cell: (s) => (
+      <>
+        <Signed value={s.todayPnl}>{formatSignedMoney(s.todayPnl)}</Signed>
+        <div className="text-xs">
+          <Signed value={s.todayPct}>{formatPct(s.todayPct, true)}</Signed>
+        </div>
+      </>
+    ),
+  },
+  {
+    id: 'net',
+    label: 'Net P/L',
+    numeric: true,
+    sortValue: (s) => numOrNull(s.net),
+    filter: { kind: 'number', value: (s) => numOrNull(s.net), pnl: true },
+    cell: (s) => <Signed value={s.net}>{formatSignedMoney(s.net)}</Signed>,
+  },
+  {
+    id: 'returnOnPeak',
+    label: 'Return on peak capital',
+    numeric: true,
+    sortValue: (s) => numOrNull(s.returnOnPeakCapitalPct),
+    filter: { kind: 'number', value: (s) => numOrNull(s.returnOnPeakCapitalPct), pnl: true },
+    cell: (s) => (
+      <>
+        <Signed value={s.returnOnPeakCapitalPct}>
+          {formatPct(s.returnOnPeakCapitalPct, true)}
+        </Signed>
+        <div className="text-xs text-ink-muted">of {formatMoney(s.peakCapital)}</div>
+      </>
+    ),
+  },
+];
+
+const ASSET_CONTRIBUTION_COLUMNS: ListColumn<AssetContribution>[] = [
+  {
+    id: 'instrument',
+    label: 'Instrument',
+    cellClassName: 'font-medium',
+    sortValue: (a) => a.symbol,
+    filter: { kind: 'values', value: (a) => a.symbol },
+    cell: (a) => a.symbol,
+  },
+  {
+    id: 'assetClass',
+    label: 'Asset class',
+    sortValue: (a) => ASSET_CLASS_LABELS[a.assetClass] ?? a.assetClass,
+    filter: { kind: 'values', value: (a) => ASSET_CLASS_LABELS[a.assetClass] ?? a.assetClass },
+    cell: (a) => ASSET_CLASS_LABELS[a.assetClass] ?? a.assetClass,
+  },
+  {
+    id: 'net',
+    label: 'Net P/L',
+    numeric: true,
+    sortValue: (a) => Number(a.net),
+    filter: { kind: 'number', value: (a) => Number(a.net), pnl: true },
+    cell: (a) => <Signed value={a.net}>{formatSignedMoney(a.net)}</Signed>,
+  },
+];
+
+const RUN_STATUS_TEXT: Record<PositionDto['runtimeStatus'], string> = {
+  running: 'Running',
+  paused: 'Paused',
+  stopped: 'Stopped',
+};
+
+const OPEN_POSITION_COLUMNS: ListColumn<PositionDto>[] = [
+  {
+    id: 'number',
+    label: 'Number',
+    cellClassName: 'whitespace-nowrap font-mono text-xs',
+    sortValue: (p) => p.strategyNumber ?? '',
+    filter: { kind: 'values', value: (p) => p.strategyNumber },
+    cell: (p) => p.strategyNumber ?? '—',
+  },
+  {
+    id: 'strategy',
+    label: 'Strategy',
+    cellClassName: 'font-medium',
+    sortValue: (p) => p.strategyName,
+    filter: { kind: 'values', value: (p) => p.strategyName },
+    cell: (p) => p.strategyName,
+  },
+  {
+    id: 'instrument',
+    label: 'Instrument',
+    sortValue: (p) => p.symbol,
+    filter: { kind: 'values', value: (p) => p.symbol },
+    cell: (p) => p.symbol,
+  },
+  {
+    id: 'account',
+    label: 'Account',
+    sortValue: (p) => p.accountName,
+    filter: { kind: 'values', value: (p) => p.accountName },
+    cell: (p) => <AccountLabel name={p.accountName} mode={p.accountMode} />,
+  },
+  {
+    id: 'quantity',
+    label: 'Quantity',
+    numeric: true,
+    sortValue: (p) => Number(p.quantity),
+    filter: { kind: 'number', value: (p) => Number(p.quantity) },
+    cell: (p) => p.quantity,
+  },
+  {
+    id: 'averageCost',
+    label: 'Average cost',
+    numeric: true,
+    sortValue: (p) => numOrNull(p.averageCost),
+    filter: { kind: 'number', value: (p) => numOrNull(p.averageCost) },
+    cell: (p) => (p.averageCost ? formatMoney(p.averageCost) : '—'),
+  },
+  {
+    id: 'status',
+    label: 'Strategy status',
+    sortValue: (p) => RUN_STATUS_TEXT[p.runtimeStatus],
+    filter: { kind: 'values', value: (p) => RUN_STATUS_TEXT[p.runtimeStatus] },
+    cell: (p) => RUN_STATUS_TEXT[p.runtimeStatus],
+  },
+];
+
+const differenceColumns: ListColumn<BrokerDifferenceDto>[] = [
+  {
+    id: 'close',
+    label: 'Close',
+    cellClassName: 'whitespace-nowrap text-content',
+    sortValue: (d) => d.sessionDate,
+    filter: { kind: 'date', value: (d) => d.sessionDate },
+    cell: (d) => (
+      <>
+        {formatDay(d.sessionDate)}
+        <div className="text-xs">{closeLabel(d.closeStatus, d.closeSource)}</div>
+      </>
+    ),
+  },
+  {
+    id: 'account',
+    label: 'Account',
+    sortValue: (d) => d.accountName,
+    filter: { kind: 'values', value: (d) => d.accountName },
+    cell: (d) => d.accountName,
+  },
+  {
+    id: 'appEquity',
+    label: 'App equity',
+    numeric: true,
+    sortValue: (d) => numOrNull(d.appEquity),
+    filter: { kind: 'number', value: (d) => numOrNull(d.appEquity) },
+    cell: (d) => (d.appEquity ? formatMoney(d.appEquity) : '—'),
+  },
+  {
+    id: 'brokerEquity',
+    label: 'Broker equity',
+    numeric: true,
+    sortValue: (d) => numOrNull(d.brokerEquity),
+    filter: { kind: 'number', value: (d) => numOrNull(d.brokerEquity) },
+    cell: (d) => (
+      <>
+        {d.brokerEquity ? formatMoney(d.brokerEquity) : 'Not reported'}
+        {d.equityDifference && (!d.flagged || Math.abs(Number(d.equityDifference)) > 1) && (
+          <div className="text-xs">{formatSignedMoney(d.equityDifference)} against the app</div>
+        )}
+      </>
+    ),
+  },
+  {
+    id: 'holdings',
+    label: 'Holdings',
+    sortValue: (d) => d.positions.length,
+    filter: {
+      kind: 'values',
+      value: (d) => (d.positions.length === 0 ? 'Agree' : 'Differ'),
+    },
+    cell: (d) => (
+      <>
+        {d.positions.length === 0 ? (
+          'Agree'
+        ) : (
+          <ul>
+            {d.positions.map((p) => (
+              <li key={p.instrumentId}>{describePositionDifference(p)}</li>
+            ))}
+          </ul>
+        )}
+        <DifferenceSplitView d={d} />
+      </>
+    ),
+  },
+];

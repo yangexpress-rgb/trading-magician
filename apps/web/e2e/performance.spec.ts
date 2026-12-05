@@ -182,6 +182,17 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await expect(
     page.getByRole('table', { name: 'Contribution by asset' }).getByRole('row', { name: /DEMO-A/ }),
   ).toBeVisible();
+  // Performance lists have their own layouts and header filters, kept in the address (N596).
+  await expect(page.getByRole('button', { name: 'Layout', exact: true })).not.toHaveCount(0);
+  const byAsset = page.getByRole('table', { name: 'Contribution by asset' });
+  await byAsset.getByRole('button', { name: 'Filter by Instrument' }).click();
+  const instrumentFilter = page.getByRole('dialog', { name: 'Filter by Instrument' });
+  await instrumentFilter.getByRole('checkbox', { name: /^DEMO-A/ }).check();
+  await instrumentFilter.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/[?&]pa\.instrument=v(%3A|:)DEMO-A(&|$)/);
+  await expect(byAsset.getByRole('row', { name: /DEMO-A/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear column filters' }).click();
+  await expect(page).not.toHaveURL(/pa\.instrument/);
   // Today's P/L leads the figures and has a column per strategy (N296).
   await expect(tiles.getByText('Today', { exact: true })).toBeVisible();
   await expect(tiles.getByText(/^NYSE session of /)).toBeVisible();

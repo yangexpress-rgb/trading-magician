@@ -22,10 +22,7 @@ import {
   PageTabs,
   pageTabActiveClass,
   pageTabClass,
-  Table,
-  Td,
   TextField,
-  Th,
 } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -33,14 +30,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import {
   describeHolding,
-  formatPrice,
   INCIDENT_LABELS,
   PHASE_LABELS,
   RUNTIME_STATUS,
   runtimeShownStatus,
   VIEW_LABELS,
 } from '@/lib/order-text';
-import { SIDE_LABELS } from '@/lib/strategy-text';
 import {
   activeToday,
   byGainDesc,
@@ -60,10 +55,9 @@ import { RunMoney } from './run-money';
 import { OrderCards, PositionCards, RunCards, ScheduledCards } from './phone-cards';
 import { PhoneExecutionFilters } from './phone-filters';
 import { usePhone } from '@/lib/phone';
-import { AccountLabel, accountTail, accountText } from '@/components/accounts/account-label';
+import { AccountLabel, accountText } from '@/components/accounts/account-label';
 import { AccountStatusLine } from '@/components/orders/account-status-line';
 import { StrategyRef, strategyLabel } from './strategy-ref';
-import { GainMoney, GainPct } from '@/components/gain';
 import {
   FILTER_PARAMS,
   filtersToSearch,
@@ -79,6 +73,8 @@ import {
   type ValueCount,
 } from '@/lib/list-table';
 import { DataTable } from '@/components/list/data-table';
+import { LayoutList } from '@/components/list/layout-list';
+import { positionColumns, scheduledColumns } from './position-columns';
 import { useListLayout } from '@/components/list/list-layouts';
 import { ORDERS_LIST, orderColumns, serverColumnFilters, serverSort } from './orders-columns';
 import {
@@ -131,10 +127,6 @@ function durationText(seconds: number): string {
   if (m < 60) return s % 60 === 0 ? `${m} min` : `${m} min ${s % 60} s`;
   const h = Math.floor(m / 60);
   return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`;
-}
-
-function label(map: Record<string, string>, key: string) {
-  return map[key] ?? key;
 }
 
 function errorText(e: unknown, fallback: string) {
@@ -662,37 +654,15 @@ function ScheduledTable({
   when: (iso: string | null) => string;
 }) {
   return (
-    <Table label="Scheduled legs">
-      <thead>
-        <tr>
-          <Th>Leg</Th>
-          <Th>Strategy</Th>
-          <Th>Phase</Th>
-          <Th>Instrument</Th>
-          <Th>Side</Th>
-          <Th>Due</Th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.id}>
-            <Td className="font-medium">{r.legLabel}</Td>
-            <Td>
-              <StrategyRef
-                strategyId={r.strategyId}
-                strategyName={r.strategyName}
-                strategyNumber={r.strategyNumber}
-              />{' '}
-              <span className="text-xs text-ink-muted">cycle {r.cycleSeq}</span>
-            </Td>
-            <Td>{PHASE_LABELS[r.phase]}</Td>
-            <Td>{r.symbol ?? '—'}</Td>
-            <Td>{r.side ? label(SIDE_LABELS, r.side) : '—'}</Td>
-            <Td className="whitespace-nowrap text-content">{when(r.dueAt)}</Td>
-          </tr>
-        ))}
-      </tbody>
-    </Table>
+    // On the column table with its own layouts (N596); header filters under `sc.`.
+    <LayoutList
+      listId="execution.scheduled"
+      label="Scheduled legs"
+      columns={scheduledColumns(when)}
+      rows={rows}
+      rowKey={(r) => r.id}
+      addressPrefix="sc"
+    />
   );
 }
 
@@ -720,113 +690,15 @@ function Positions({
       ) : phone ? (
         <PositionCards positions={positions} when={when} onClose={setClosing} />
       ) : (
-        <Table label="Positions">
-          <thead>
-            <tr>
-              <Th>Number</Th>
-              <Th>Strategy</Th>
-              <Th>Instrument</Th>
-              <Th numeric>Position</Th>
-              <Th numeric>Avg cost</Th>
-              <Th numeric>Last price</Th>
-              <Th numeric>Market value</Th>
-              <Th numeric>Gain $</Th>
-              <Th numeric>Gain %</Th>
-              <Th numeric>Last fill</Th>
-              <Th>Account</Th>
-              <Th>Strategy status</Th>
-              <Th>
-                <span className="sr-only">Actions</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
-            {positions.map((p) => (
-              <tr key={`${p.runtimeId}:${p.instrumentId}`}>
-                {/* The strategy's S number in its own column (N516). */}
-                <Td className="whitespace-nowrap" sortValue={p.strategyNumber ?? ''}>
-                  {p.strategyNumber ? (
-                    <span className="font-mono text-xs">{p.strategyNumber}</span>
-                  ) : (
-                    <span className="text-ink-muted">—</span>
-                  )}
-                </Td>
-                {/* One line, "..." past the width; the whole name on hover (N516). */}
-                <Td sortValue={p.strategyName}>
-                  {p.strategyId ? (
-                    <Link
-                      href={`/strategy-lab/${p.strategyId}`}
-                      className="block max-w-[14rem] truncate underline"
-                      title={strategyLabel(p)}
-                    >
-                      {p.strategyName}
-                    </Link>
-                  ) : (
-                    <span className="block max-w-[14rem] truncate" title={strategyLabel(p)}>
-                      {p.strategyName}
-                    </span>
-                  )}
-                </Td>
-                <Td className="whitespace-nowrap">{p.symbol}</Td>
-                <Td numeric>{describeHolding(p.quantity)}</Td>
-                <Td numeric>{formatPrice(p.averageCost)}</Td>
-                <Td numeric sortValue={p.lastPrice === null ? undefined : Number(p.lastPrice)}>
-                  <span
-                    title={
-                      p.lastPriceAt
-                        ? `Price ${when(p.lastPriceAt)}${p.lastPriceStale ? ', older than the stale limit' : ''}`
-                        : 'No price yet'
-                    }
-                  >
-                    {formatPrice(p.lastPrice)}
-                    {p.lastPriceStale ? (
-                      <span className="text-xs text-ink-muted"> (stale)</span>
-                    ) : null}
-                  </span>
-                </Td>
-                <Td numeric sortValue={p.marketValue === null ? undefined : Number(p.marketValue)}>
-                  {p.marketValue === null ? '—' : formatPrice(p.marketValue)}
-                </Td>
-                {/* Gain or loss on what was paid (N515). */}
-                <Td numeric sortValue={p.unrealized === null ? undefined : Number(p.unrealized)}>
-                  <GainMoney value={p.unrealized} />
-                </Td>
-                <Td
-                  numeric
-                  sortValue={p.unrealizedPct === null ? undefined : Number(p.unrealizedPct)}
-                >
-                  <GainPct value={p.unrealizedPct} />
-                </Td>
-                <Td numeric sortValue={Date.parse(p.lastFillAt)}>
-                  <span title={when(p.lastFillAt)}>{formatPrice(p.lastFillPrice)}</span>
-                </Td>
-                <Td sortValue={p.accountName}>
-                  {/* One line, last 4 of the account number, as on Orders (N492, N516). */}
-                  <span
-                    className="whitespace-nowrap"
-                    title={accountText(p.accountName, p.accountMode)}
-                  >
-                    {accountTail(p.accountName)}
-                  </span>
-                </Td>
-                <Td>
-                  <Badge tone={RUNTIME_STATUS[p.runtimeStatus].tone}>
-                    {RUNTIME_STATUS[p.runtimeStatus].label}
-                  </Badge>
-                </Td>
-                <Td>
-                  {p.closing ? (
-                    <span className="text-xs text-ink-muted">Close order working</span>
-                  ) : p.runtimeStatus === 'stopped' ? (
-                    <Button size="sm" variant="danger" onClick={() => setClosing(p)}>
-                      Close {p.symbol}
-                    </Button>
-                  ) : null}
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
+        // On the column table with its own layouts (N596); header filters under `po.`.
+        <LayoutList
+          listId="execution.positions"
+          label="Positions"
+          columns={positionColumns({ when, onClose: setClosing })}
+          rows={positions}
+          rowKey={(p) => `${p.runtimeId}:${p.instrumentId}`}
+          addressPrefix="po"
+        />
       )}
       <Dialog
         open={closing !== null}
