@@ -104,6 +104,7 @@ type Loaded = {
   autoClose: boolean | null;
   accountName: string | null;
   accountMode: 'paper' | 'live' | null;
+  runAccountId: string | null;
   strategyId: string | null;
   strategyName: string | null;
   category: string | null;
@@ -127,7 +128,8 @@ function statusOf(r: Loaded): IncidentLogStatus {
   if (r.closedAs === 'closed_by_upgrade') return 'closed_by_upgrade';
   if (r.closedAs === 'dismissed') return 'dismissed';
   if (r.closedAs === 'auto_closed') return 'auto_closed';
-  if (r.closedAs === 'resolved') return 'resolved';
+  // The system "resolving" an incident (a price incident ending) is closing it on its own.
+  if (r.closedAs === 'resolved') return i.resolvedBy === 'system' ? 'auto_closed' : 'resolved';
   // Older rows: the system closed it on its own, or a person resolved it.
   return i.resolvedBy === 'system' ? 'auto_closed' : 'resolved';
 }
@@ -151,7 +153,7 @@ function toRow(r: Loaded): IncidentLogRow {
         : scope === 'account'
           ? (r.accountName ?? 'An account')
           : 'Every strategy',
-    accountId: i.accountId,
+    accountId: i.accountId ?? r.runAccountId,
     accountName: r.accountName,
     accountMode: r.accountMode,
     runtimeId: i.runtimeId,
@@ -181,6 +183,7 @@ async function load(tx: Transaction, where: SQL | undefined, limit: number) {
       autoClose: alertRules.autoClose,
       accountName: tradingAccounts.nickname,
       accountMode: tradingAccounts.mode,
+      runAccountId: strategyRuntimes.accountId,
       strategyId: strategyRuntimes.strategyId,
       strategyName: strategyLabelSql,
       category: strategies.category,
@@ -191,8 +194,15 @@ async function load(tx: Transaction, where: SQL | undefined, limit: number) {
     })
     .from(executionIncidents)
     .leftJoin(alertRules, eq(alertRules.id, executionIncidents.ruleId))
-    .leftJoin(tradingAccounts, eq(tradingAccounts.id, executionIncidents.accountId))
     .leftJoin(strategyRuntimes, eq(strategyRuntimes.id, executionIncidents.runtimeId))
+    // A run's incident is on the run's account, so the Account column and filter find it.
+    .leftJoin(
+      tradingAccounts,
+      eq(
+        tradingAccounts.id,
+        sql`coalesce(${executionIncidents.accountId}, ${strategyRuntimes.accountId})`,
+      ),
+    )
     .leftJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
     .where(where)
     // Open incidents first, then history; newest first in each (§7).
