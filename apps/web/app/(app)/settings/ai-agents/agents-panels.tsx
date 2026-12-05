@@ -6,6 +6,7 @@ import { Alert, Badge, Button, cx, SelectField, TextField } from '@tm/ui';
 import { useActionState, useMemo, useState, useTransition } from 'react';
 import { textColumn } from '@/components/list/columns';
 import { LayoutList } from '@/components/list/layout-list';
+import { PAGE_SIZE, Pager } from '@/components/list/pager';
 import { dayIn, type ListColumn } from '@/lib/list-table';
 import { fillTemplate, profileName, SCOPE_TEXT, type AgentProfile } from '@/lib/agents/profiles';
 import {
@@ -413,7 +414,8 @@ export function AgentActivity({
   calls: AgentCallSummary[];
   prefs: DisplayPreferences;
 }) {
-  // Its own saved layouts (N600).
+  // Its own saved layouts (N600), the latest 1,000 calls 50 to a page (N601).
+  const [page, setPage] = useState(1);
   const columns = useMemo<ListColumn<AgentCallSummary>[]>(() => {
     const connection = (c: AgentCallSummary) =>
       c.profileId ? profileName(c.profileId) : c.connectionId ? null : 'Ask AI panel';
@@ -460,6 +462,9 @@ export function AgentActivity({
   return (
     <LayoutList
       listId="settings.agent-activity"
+      page={page}
+      pageSize={PAGE_SIZE}
+      footer={(total) => <Pager page={page} total={total} noun="calls" onPage={setPage} />}
       label="Agent activity"
       columns={columns}
       rows={calls}

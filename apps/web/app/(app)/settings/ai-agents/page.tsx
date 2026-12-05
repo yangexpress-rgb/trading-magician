@@ -27,7 +27,7 @@ export default async function AiAgentsPage() {
     async (tx) =>
       [
         await listAgentConnections(tx),
-        await listAgentCalls(tx, { limit: 200 }),
+        await listAgentCalls(tx, { limit: 1000 }),
         await getAiAssistant(tx, tenant.userId),
       ] as const,
   );
