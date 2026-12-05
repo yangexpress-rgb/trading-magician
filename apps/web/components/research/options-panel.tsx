@@ -108,7 +108,7 @@ export function OptionsPanel({
             by turning on the options feed.
           </p>
           <p className="mt-1 text-ink-muted">
-            Alpaca indicative options (daily) is free and needs no key:{' '}
+            Alpaca OPRA options (daily) is free and needs no key:{' '}
             <Link href="/settings/data-feeds" className="underline">
               add it under Settings › Data feeds
             </Link>

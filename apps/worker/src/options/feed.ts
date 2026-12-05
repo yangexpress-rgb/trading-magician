@@ -4,7 +4,7 @@ import type { ProviderContext } from '../providers';
 
 /**
  * The options feed's health (options data brief v2 §5.1): the recording is
- * global, so a tenant's "Alpaca indicative options (daily)" feed is healthy while
+ * global, so a tenant's "Alpaca OPRA options (daily)" feed is healthy while
  * the worker keeps storing snapshots. It shows Down once no underlying has
  * been stored for 3 trading days running; one failing underlying does not
  * take it down (Settings lists it). The data is delayed, never real time.

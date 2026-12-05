@@ -127,7 +127,7 @@ describe('the live chain', () => {
     await asUser((tx) =>
       createFeed(tx, {
         userId,
-        name: 'Alpaca indicative options (daily)',
+        name: 'Alpaca OPRA options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),

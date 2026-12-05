@@ -205,12 +205,12 @@ describe('an options condition in a strategy (F5)', () => {
     expect(codes(before)).toContain('missing_options_feed');
     expect(
       before.validation.errors.find((e) => e.code === 'missing_options_feed')?.message,
-    ).toMatch(/Alpaca indicative options \(daily\)/);
+    ).toMatch(/Alpaca OPRA options \(daily\)/);
 
     await asUser((tx) =>
       createFeed(tx, {
         userId,
-        name: 'Alpaca indicative options (daily)',
+        name: 'Alpaca OPRA options (daily)',
         provider: 'cboe_options',
         assetClasses: ['stock', 'etf'],
       }),

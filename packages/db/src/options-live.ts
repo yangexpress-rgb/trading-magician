@@ -42,7 +42,7 @@ export function normaliseOptionSymbol(raw: string): string {
 }
 
 const OPTIONS_FEED_NEEDED =
-  'Add the "Alpaca indicative options (daily)" feed under Settings › Data feeds to see options data.';
+  'Add the "Alpaca OPRA options (daily)" feed under Settings › Data feeds to see options data.';
 
 /** Asks for a symbol's live chain unless a fresh or pending one exists (15-minute cache). */
 export async function requestLiveChain(tx: Transaction, raw: string): Promise<LiveChainSummary> {
