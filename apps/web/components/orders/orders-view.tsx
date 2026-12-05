@@ -1583,6 +1583,7 @@ export function ExecutionView({
           page={pageFrom(filters.page)}
           onPage={(p) => set({ page: p > 1 ? String(p) : undefined })}
           when={when}
+          prefs={prefs}
         />
       )}
       <RunDetailDialog

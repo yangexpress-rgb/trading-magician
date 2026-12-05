@@ -1,7 +1,7 @@
 'use client';
 
 import type { OrderRowDto, PerformanceTradeDto } from '@tm/contracts';
-import { nyDate } from '@tm/domain';
+import { formatDateTime, nyDate, type DisplayPreferences } from '@tm/domain';
 import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -44,6 +44,7 @@ export function CycleRecords({
   label = 'Trades',
   showStrategy = true,
   showRun = true,
+  prefs,
   page,
   pageSize,
 }: {
@@ -52,6 +53,8 @@ export function CycleRecords({
   page?: number | undefined;
   pageSize?: number | undefined;
   when: (iso: string | null) => string;
+  /** The viewer's zone and locale, for the Entry and Exit date and time columns. */
+  prefs: DisplayPreferences;
   label?: string;
   /** Number and strategy name columns; off on a strategy's own page. */
   showStrategy?: boolean;
@@ -71,9 +74,13 @@ export function CycleRecords({
             {showRun && <Th>Run started</Th>}
             {showRun && <Th>Account</Th>}
             <Th>Asset</Th>
-            <Th>Entry</Th>
+            <Th numeric>Entry quantity</Th>
+            <Th>Entry date</Th>
+            <Th>Entry time</Th>
             <Th numeric>Entry price</Th>
-            <Th>Exit</Th>
+            <Th numeric>Exit quantity</Th>
+            <Th>Exit date</Th>
+            <Th>Exit time</Th>
             <Th numeric>Exit price</Th>
             <Th numeric>Held</Th>
             <Th numeric>Fees</Th>
@@ -138,15 +145,26 @@ export function CycleRecords({
                     </div>
                   )}
                 </Td>
-                <Td numeric sortValue={t.openedAt} className="text-content">
-                  <div className="whitespace-nowrap">{entryQuantityText(t)}</div>
-                  <div className="whitespace-nowrap text-xs text-ink-muted">{when(t.openedAt)}</div>
+                <Td numeric className="whitespace-nowrap text-content">
+                  {entryQuantityText(t)}
+                </Td>
+                <Td sortValue={t.openedAt} className="whitespace-nowrap">
+                  {dateText(t.openedAt, prefs)}
+                </Td>
+                <Td sortValue={t.openedAt} className="whitespace-nowrap">
+                  {timeText(t.openedAt, prefs)}
                 </Td>
                 <Td numeric sortValue={inPrice ?? ''} className="whitespace-nowrap">
                   <PriceCell price={inPrice} />
                 </Td>
-                <Td numeric sortValue={t.closedAt ?? ''} className="text-content">
-                  <ExitCell trade={t} when={when} />
+                <Td numeric className="whitespace-nowrap text-content">
+                  <ExitQuantityCell trade={t} />
+                </Td>
+                <Td sortValue={t.closedAt ?? ''} className="whitespace-nowrap">
+                  {dateText(t.closedAt, prefs)}
+                </Td>
+                <Td sortValue={t.closedAt ?? ''} className="whitespace-nowrap">
+                  {timeText(t.closedAt, prefs)}
                 </Td>
                 <Td numeric sortValue={outPrice ?? ''} className="whitespace-nowrap">
                   <PriceCell price={outPrice} />
@@ -203,23 +221,29 @@ export function CycleRecords({
   );
 }
 
-function ExitCell({
-  trade: t,
-  when,
-}: {
-  trade: PerformanceTradeDto;
-  when: (iso: string | null) => string;
-}) {
+/** Exit quantity: what has closed so far, or Open while nothing has. */
+function ExitQuantityCell({ trade: t }: { trade: PerformanceTradeDto }) {
   const qty = exitQuantityText(t);
+  if (t.closedAt !== null) return <>{qty ?? '—'}</>;
   return (
-    <>
-      {t.closedAt === null && <Badge tone="info">Open</Badge>}
-      {qty !== null && <div className="whitespace-nowrap">{qty}</div>}
-      {t.closedAt && (
-        <div className="whitespace-nowrap text-xs text-ink-muted">{when(t.closedAt)}</div>
-      )}
-    </>
+    <span className="inline-flex items-center gap-1.5">
+      <Badge tone="info">Open</Badge>
+      {qty}
+    </span>
   );
+}
+
+/** Entry/Exit date and time in their own columns (Yong, 2026-12-05). */
+function dateText(iso: string | null, prefs: DisplayPreferences): string {
+  return iso
+    ? formatDateTime(iso, prefs, { year: 'numeric', month: 'short', day: 'numeric' })
+    : '—';
+}
+
+function timeText(iso: string | null, prefs: DisplayPreferences): string {
+  return iso
+    ? formatDateTime(iso, prefs, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+    : '—';
 }
 
 /** A price as cash flow: money in positive, money out negative. */
