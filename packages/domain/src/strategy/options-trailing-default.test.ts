@@ -22,9 +22,13 @@ const withOptionLeg = (def: StrategyDefinition): StrategyDefinition => ({
 });
 
 describe('the options trailing-stop default (O231)', () => {
+  it('new strategies start with no trailing stop (N591)', () => {
+    expect(validDefinition().risk.trailingStopPct).toBeUndefined();
+  });
   it('turns the untouched 1% default off when the first options leg arrives', () => {
+    // A strategy created before N591 kept the then-default 1%.
     const before = validDefinition();
-    expect(before.risk.trailingStopPct).toBe('1');
+    before.risk = { ...before.risk, trailingStopPct: '1' };
     const next = optionsTrailingStopDefault(before, withOptionLeg(before));
     expect(next.risk.trailingStopPct).toBeUndefined();
   });

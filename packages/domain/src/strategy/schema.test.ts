@@ -174,7 +174,6 @@ describe('strategy definition', () => {
       maxActiveOrders: 10,
       dailyLossLimit: '1000',
       priceCollarPct: '5',
-      trailingStopPct: '1',
     });
     expect(def.execution).toMatchObject({
       multiLegPolicy: 'concurrent',

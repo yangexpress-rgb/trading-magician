@@ -86,6 +86,9 @@ export function strategySummary(
     r.maxActiveOrders && `${r.maxActiveOrders} active orders`,
     r.dailyLossLimit && `${currency} ${r.dailyLossLimit} daily loss`,
     r.maxInstrumentsHeld && `${r.maxInstrumentsHeld} instruments held`,
+    // The whole-strategy trailing stop closes everything (N291): an agent must see it (S00039 review).
+    r.trailingStopPct &&
+      `${r.trailingStopPct}% trailing stop on the whole strategy (closes every position)`,
   ].filter(Boolean);
   if (risk.length > 0) lines.push(`Risk limits: ${risk.join(', ')}.`);
   // N560: an undefined-risk set is named wherever the strategy's risk is summarised.

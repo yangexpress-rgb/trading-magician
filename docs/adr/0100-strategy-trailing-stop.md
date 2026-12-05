@@ -53,3 +53,11 @@ entry, as a risk limit that every strategy has.
   it. People can widen or blank it per strategy.
 - The back-test corpus (`corpus.test.ts`) and engine fixtures drop the limit so they keep checking
   every other rule exactly as before; the stop has its own tests in domain, back test and worker.
+
+## Amendment (2026-12-05, N591)
+
+Yong reviewed S00039-SD's 59 live cycles: the 1% stop ended 48 of them, all on Nov 17–20 while
+it was still judged on live prices every pass (before ADR 0105), and a back test with the stop
+measured −11.19% net against +1.09% without it. New strategies now start with **no** trailing
+stop; it stays a Risk limits field to set on purpose. Saved strategies are unchanged, and a
+definition saved before schema 6 still reads 1% through `migrateV5`.
