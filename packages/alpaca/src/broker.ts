@@ -694,7 +694,7 @@ export class AlpacaBroker implements BrokerAdapter {
     }
   }
 
-  /** §8.2: latest contract quotes on the indicative feed, pinned explicitly. */
+  /** §8.2: latest contract quotes on the real-time OPRA feed (Algo Trader Plus), pinned explicitly. */
   async optionQuotes(_accountId: string, symbols: readonly string[]) {
     const client = this.optionsOnly();
     const out = new Map<string, OptionQuote>();
@@ -702,7 +702,7 @@ export class AlpacaBroker implements BrokerAdapter {
       const batch = symbols.slice(i, i + 100);
       const r = await client.data<{ quotes?: Record<string, AlpacaOptionQuote> | null }>(
         '/v1beta1/options/quotes/latest',
-        { symbols: batch.join(','), feed: 'indicative' },
+        { symbols: batch.join(','), feed: 'opra' },
       );
       for (const [symbol, q] of Object.entries(r.quotes ?? {}))
         out.set(symbol, { bid: String(q.bp), ask: String(q.ap), at: q.t });
@@ -797,7 +797,7 @@ export class AlpacaBroker implements BrokerAdapter {
       const batch = symbols.slice(i, i + 100);
       const r = await client.data<{
         snapshots?: Record<string, { greeks?: { delta?: number | null } | null } | null> | null;
-      }>('/v1beta1/options/snapshots', { symbols: batch.join(','), feed: 'indicative' });
+      }>('/v1beta1/options/snapshots', { symbols: batch.join(','), feed: 'opra' });
       for (const [symbol, snap] of Object.entries(r.snapshots ?? {})) {
         const d = snap?.greeks?.delta;
         if (typeof d === 'number' && Number.isFinite(d)) out.set(symbol, d);

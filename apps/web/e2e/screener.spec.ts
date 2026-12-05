@@ -111,7 +111,8 @@ test('screens every listed US stock through an Alpaca feed', async ({ page }) =>
   await expect(page).toHaveURL(/universe=all/);
   await expect(results.locator('tbody tr')).toHaveCount(3);
   await expect(page.getByText('Prices from Alpaca prices')).toBeVisible();
-  await expect(page.getByText(/IEX exchange trades only/)).toBeVisible();
+  // The SIP feed (N609) is the whole market's tape: no IEX-only volume note.
+  await expect(page.getByText(/IEX exchange trades only/)).toBeHidden();
 
   // A stock that is not registered yet is looked up, then charted.
   await results.getByRole('button', { name: 'ZTSTB' }).click();

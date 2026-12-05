@@ -7,7 +7,7 @@ import {
 } from '../src/options/alpaca-chain';
 import { permanentCboeError } from '../src/options/cboe-options';
 
-// ADR 0134: Alpaca's indicative chain as the options snapshot source.
+// ADR 0134: Alpaca's option chain as the options snapshot source; OPRA feed since N609 (ADR 0160).
 const QUOTE_T = '2026-11-30T21:00:00Z'; // 4:00 PM ET, session 2026-11-30
 
 const snap = (over: Record<string, unknown> = {}) => ({
@@ -138,7 +138,7 @@ describe('buildAlpacaChain', () => {
 });
 
 describe('alpacaChainSource', () => {
-  it('pages snapshots and contracts on the indicative feed', async () => {
+  it('pages snapshots and contracts on the OPRA feed, tagged opra', async () => {
     const dataCalls: Record<string, unknown>[] = [];
     const tradingCalls: Record<string, unknown>[] = [];
     const client = {
@@ -154,10 +154,10 @@ describe('alpacaChainSource', () => {
       },
     } as unknown as AlpacaClient;
     const source = alpacaChainSource(client);
-    expect(source).toMatchObject({ source: 'alpaca', feed: 'alpaca_indicative' });
+    expect(source).toMatchObject({ source: 'alpaca', feed: 'opra' });
     const { chain } = await source.chain('nke');
     expect(dataCalls).toHaveLength(2);
-    expect(dataCalls[0]).toMatchObject({ feed: 'indicative', limit: 1000 });
+    expect(dataCalls[0]).toMatchObject({ feed: 'opra', limit: 1000 });
     expect(tradingCalls[0]).toMatchObject({ underlying_symbols: 'NKE', status: 'active' });
     expect(chain.rows.map((r) => r.occSymbol)).toEqual([CALL, PUT]);
   });

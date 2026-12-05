@@ -178,9 +178,7 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
         historyFor(client, ctx.credential?.fields.keyId ?? '', symbols, now),
         fetchSnapshots(client, symbols, { sleep: options.sleep }),
       ]);
-      const warnings = [
-        'Alpaca’s free feed has IEX exchange trades only, so volumes are lower than the whole market’s',
-      ];
+      const warnings: string[] = [];
       const missed = Math.max(history.missed, snaps.missed);
       if (missed > 0) {
         warnings.unshift(

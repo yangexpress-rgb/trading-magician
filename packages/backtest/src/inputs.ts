@@ -81,10 +81,12 @@ export function lookbackFits(
 
 /** A stock or ETF symbol as typed for a run's instruments (N235). */
 /**
- * The first day Alpaca's free (IEX) feed has bars for (N456): runs on that
- * feed over earlier dates have nothing to trade on, so the form says so.
+ * The first day Alpaca's feed has bars for (N456): runs over earlier dates
+ * have nothing to trade on, so the form says so. The consolidated SIP feed
+ * (N609) has history from the start of 2016; the free IEX feed had it only
+ * from 2020-07-27.
  */
-export const ALPACA_IEX_FIRST_DAY = '2020-07-27';
+export const ALPACA_FIRST_DAY = '2016-01-04';
 
 export const BACKTEST_SYMBOL = /^[A-Z][A-Z0-9.-]{0,9}$/;
 /** Most instruments a run can be narrowed to (N235): the whole S&P 500 fits. */

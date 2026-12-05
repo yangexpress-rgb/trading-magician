@@ -384,8 +384,8 @@ const showDate = (day: string) => {
  * dates no loaded bar falls in has nothing to trade on, so it must fail
  * with a reason rather than "complete" at 0%; a series that starts well
  * after the first day only covers part of the run, which is said too.
- * A feed's history has a first day (Alpaca's free IEX bars start
- * 2020-07-27), and nothing else tells the person.
+ * A feed's history has a first day (Alpaca's SIP bars start in 2016;
+ * its free IEX bars started 2020-07-27), and nothing else tells the person.
  */
 export function dataCoverage(
   data: Pick<LoadedData, 'series'>,

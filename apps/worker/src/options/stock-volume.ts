@@ -4,10 +4,9 @@ import { addDays, nyDate } from '@tm/domain';
 
 /**
  * The stock's own daily volume for the options-volume capture (N555, ADR
- * 0151). The app's price feed is Alpaca's free IEX feed, whose volumes are
- * the IEX exchange's share only, so this asks for Alpaca's consolidated (SIP)
- * daily bar first, which the free plan serves once the bar is more than 15
- * minutes old. If Alpaca refuses SIP, it falls back to the IEX bar and says
+ * 0151). This asks for Alpaca's consolidated (SIP) daily bar, the app's
+ * price feed since N609 (a free-plan key is served it once the bar is more
+ * than 15 minutes old). If Alpaca refuses SIP, it falls back to the IEX bar and says
  * so on every row: an IEX volume is never presented as the consolidated one.
  */
 

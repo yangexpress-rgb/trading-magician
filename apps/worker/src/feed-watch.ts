@@ -5,9 +5,9 @@ import type { MissReason } from './quote-hub';
  * The stale-price watch's decision for one pass (§8.6, N276, ADR 0096).
  *
  * A price that has not changed for a while is not the same as a feed that has
- * stopped. The free Alpaca feed (IEX) sees a small share of the market, so a
- * quiet stock's last trade and quote can sit still for minutes while the feed
- * answers every pass. A quote the feed gave this pass is therefore current
+ * stopped. A quiet stock's last trade and quote can sit still for minutes
+ * while the feed answers every pass: on the free IEX feed (one exchange) most
+ * stocks did; on the consolidated SIP feed (N609) thinly traded ones still do. A quote the feed gave this pass is therefore current
  * when the feed is live: some price it gave this pass changed within the
  * threshold. Only when nothing it gave is fresh, or a price is missing, is a
  * price stale.
