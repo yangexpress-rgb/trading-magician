@@ -135,9 +135,31 @@ export async function valueAccount(
       decide: false,
     });
     const marks = new Map<string, Mark>();
+    const afterClose: Awaited<ReturnType<typeof instrumentsToMark>> = [];
     for (const ref of await instrumentsToMark(tx, ledger)) {
       const quote = await quotes.latestQuote(ref).catch(() => undefined);
-      if (quote) marks.set(ref.instrumentId, markFromQuote(quote, now, session.close));
+      if (!quote) continue;
+      marks.set(ref.instrumentId, markFromQuote(quote, now, session.close));
+      // A trade printed after the close (after hours, or before the next open) is
+      // not the session's price (N627).
+      if (session.final && Date.parse(quote.at) > Date.parse(session.close)) afterClose.push(ref);
+    }
+    if (afterClose.length > 0) {
+      const closes = await dailyCloses(options, tx, {
+        userId,
+        feeds,
+        refs: afterClose,
+        sessionDate: session.date,
+        now,
+      });
+      for (const [instrumentId, mark] of closes) marks.set(instrumentId, mark);
+      const unread = afterClose.filter((r) => !closes.has(r.instrumentId)).map((r) => r.symbol);
+      if (unread.length > 0) {
+        options.logger.warn(
+          { accountId, sessionDate: session.date, symbols: unread },
+          'session close could not be read; valued at the latest trade',
+        );
+      }
     }
 
     // What the broker reports. The simulator holds no cash, so only its positions count.

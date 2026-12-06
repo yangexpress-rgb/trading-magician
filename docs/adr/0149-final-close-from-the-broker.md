@@ -112,3 +112,18 @@ nothing said so. Now, on every valuation pass, an earlier session still on an in
   and the account card's reconciliation line says the close was missed.
 - Only sessions from 2026-12-07 on are caught up (`MISSED_CLOSES_FROM`); older rows left on an
   intraday valuation predate this and stay as they were. No migration: `close_source` is free text.
+
+## Amendment (2026-12-06, N627): the read after the close uses the session's close
+
+The quote behind a mark is the feed's latest trade. Under SIP (ADR 0160) that includes
+after-hours prints, so a read after 4:00 pm could value a holding at, say, QQQ's 7:59 pm trade
+(647.61 on 2026-12-04) instead of its close (654.41).
+
+- When the session has closed and a holding's latest trade is timed after the close, its mark is
+  the session's regular close: the day's daily bar through the tenant's routes (the same read as
+  the N624 catch-up). This covers the 4:00 pm provisional read, a simulator account's read (final
+  as read, `at_close`) and any read before the next open.
+- If the daily close cannot be read, the latest trade stands as before and the worker logs
+  `session close could not be read; valued at the latest trade`.
+- During the session nothing changes. The next morning's official close still replaces the
+  provisional read with Alpaca's last equity and last-day prices.

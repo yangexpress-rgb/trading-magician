@@ -538,6 +538,99 @@ describe('valuation', () => {
     expect((await missedNotes()).length).toBe(notes.length);
   });
 
+  it('reads the session’s close, not an after-hours trade, at the 4:00 pm read (N627)', async () => {
+    const account = (await as(listPlatforms)).find((p) => p.name === 'Alpaca')!.accounts[0]!;
+    const before = clock;
+    const daily = (close: string | undefined) => (): HistoricalDataProvider => ({
+      id: 'test-daily',
+      intervals: ['1d'],
+      getBars: async (r) => {
+        if (close === undefined) throw new Error('feed down');
+        return {
+          bars: [
+            {
+              start: `${r.from}T13:30:00Z`,
+              end: `${r.from}T20:00:00Z`,
+              open: new Decimal(close),
+              high: new Decimal(close),
+              low: new Decimal(close),
+              close: new Decimal(close),
+              volume: new Decimal(1000),
+            },
+          ],
+          dataVersion: 'test',
+          warnings: [],
+        };
+      },
+    });
+    const valueWith = (history: () => HistoricalDataProvider) =>
+      valueAccount(
+        {
+          db: t.worker.db,
+          providers,
+          brokers,
+          privateKey: keys.privateKey,
+          logger: quiet,
+          now,
+          history,
+        },
+        account.id,
+        userId,
+      );
+    const book = async (day: string) =>
+      (
+        await as((tx) =>
+          tx
+            .select()
+            .from(schema.bookValuations)
+            .where(
+              and(
+                eq(schema.bookValuations.accountId, account.id),
+                eq(schema.bookValuations.sessionDate, day),
+              ),
+            ),
+        )
+      )[0];
+    const row = async (day: string) =>
+      (await valuations(account.id)).find((v) => v.sessionDate === day);
+
+    // Tuesday Oct 13: the session closed at 654.41; the latest trade is a 7:59 pm
+    // print at 647.61. The provisional read takes the close.
+    clock = Date.parse('2026-10-14T00:59:30Z');
+    fake.setAccountFigures(undefined);
+    fake.setLatestTrades({ ZTSTA: { p: 647.61, t: '2026-10-14T00:59:59Z' } });
+    await valueWith(daily('654.41'));
+    expect(await row('2026-10-13')).toMatchObject({ closeStatus: 'provisional' });
+    expect(await book('2026-10-13')).toMatchObject({ mark: '654.41', markStale: false });
+
+    // Next morning Alpaca's official close replaces it, as before.
+    clock = Date.parse('2026-10-14T12:00:00Z');
+    fake.setAccountFigures({ balance_asof: '2026-10-13', last_equity: '100000' });
+    fake.setClosePrices({ ZTSTA: '654.40' });
+    fake.setFeeActivities([]);
+    await valueWith(daily('654.41'));
+    expect(await row('2026-10-13')).toMatchObject({
+      closeStatus: 'final',
+      closeSource: 'official',
+    });
+    expect(await book('2026-10-13')).toMatchObject({ mark: '654.4' });
+
+    // Wednesday Oct 14: the session's close cannot be read, so the latest trade stands.
+    clock = Date.parse('2026-10-14T20:30:00Z');
+    fake.setAccountFigures(undefined);
+    fake.setLatestTrades({ ZTSTA: { p: 650.5, t: '2026-10-14T20:29:00Z' } });
+    await valueWith(daily(undefined));
+    expect(await book('2026-10-14')).toMatchObject({ mark: '650.5' });
+
+    // During the session nothing changes: the latest trade is the price.
+    clock = Date.parse('2026-10-15T15:00:00Z');
+    fake.setLatestTrades({ ZTSTA: { p: 651, t: '2026-10-15T14:59:00Z' } });
+    await valueWith(daily('1'));
+    expect(await book('2026-10-15')).toMatchObject({ mark: '651' });
+    fake.setLatestTrades(undefined);
+    clock = before;
+  });
+
   it('values the demo account from its $100,000 start', async () => {
     const demo = (await as(listPlatforms)).find((p) => p.provider === 'demo')!.accounts[0]!;
     await value(demo.id);
