@@ -41,7 +41,6 @@ export interface InstrumentLookupSummary {
 }
 
 const SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
-const MAX_PENDING = 5;
 /** Letters, digits and the punctuation company names use. */
 const QUERY = /^[\p{L}\p{N}][\p{L}\p{N} &.,'’-]*$/u;
 
@@ -92,13 +91,8 @@ export async function requestInstrumentLookup(
     throw new IntegrationError('bad_request', 'Enter a ticker symbol or a company name');
   }
   const symbol = normalizeSymbol(query) ?? null;
-  const [pending] = await tx
-    .select({ n: sql<number>`count(*)::int` })
-    .from(instrumentLookups)
-    .where(eq(instrumentLookups.status, 'pending'));
-  if ((pending?.n ?? 0) >= MAX_PENDING) {
-    throw new IntegrationError('conflict', 'Wait for your other lookups to finish');
-  }
+  // No cap on pending lookups (N632, Yong 2026-12-06): the worker answers a few
+  // at a time and the provider's request budget (ADR 0052) paces the calls.
   const [row] = await tx
     .insert(instrumentLookups)
     .values({ userId: input.userId, symbol, query })
