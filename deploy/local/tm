@@ -1,0 +1,257 @@
+#!/bin/bash
+# Trading Magician on this Mac (live-readiness brief v0.5 §3.6, ADR 0166).
+#
+#   ./tm open      start anything that is stopped, then open the app
+#   ./tm stop      stop everything; data is kept
+#   ./tm update    fetch main, build, migrate, restart (asks first during market hours)
+#   ./tm status    what is running, the commit, the last backup
+#   ./tm setup     once: make the secrets files (.env, web.env, worker.env)
+#   ./tm backup    dump both databases now
+#   ./tm restore <core.dump> <research.dump>   load a copy (the cutover; worker stays stopped)
+#   ./tm counts [core-url research-url]        row counts per table (the parity gate)
+#   ./tm logs [service]                        follow the logs
+#
+# Written for the Mac's own bash 3.2. The desktop actions in actions/ call this.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+export PATH="/Applications/Docker.app/Contents/Resources/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+URL="http://localhost:3000"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'Trading Magician: %s\n' "$*" >&2; exit 1; }
+
+compose() {
+  TM_COMMIT="$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" \
+    docker compose --project-directory "$HERE" -f "$HERE/compose.yml" "$@"
+}
+
+need_setup() {
+  for f in .env web.env worker.env; do
+    [ -f "$HERE/$f" ] || die "this Mac isn't set up yet. Run: $HERE/tm setup"
+  done
+}
+
+# Docker Desktop must be running; start it and wait up to two minutes.
+need_docker() {
+  docker info >/dev/null 2>&1 && return 0
+  if [ "$(uname)" = Darwin ]; then
+    say "Starting Docker Desktop…"
+    open -a Docker || die "Docker Desktop isn't installed."
+  fi
+  for _ in $(seq 1 60); do
+    docker info >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  die "Docker didn't start. Open Docker Desktop, wait for it, then try again."
+}
+
+wait_for_app() {
+  say "Waiting for the app…"
+  for _ in $(seq 1 90); do
+    curl -fsS -o /dev/null "$URL/api/health" 2>/dev/null && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# Regular-session hours in New York, weekdays 9:25 to 16:05 (holidays count as open: safer).
+market_hours() {
+  local day hm
+  day=$(TZ=America/New_York date +%u)
+  hm=$(TZ=America/New_York date +%H%M)
+  [ "$day" -le 5 ] && [ "$((10#$hm))" -ge 925 ] && [ "$((10#$hm))" -le 1605 ]
+}
+
+rand() { openssl rand -hex 24; }
+
+cmd_setup() {
+  need_docker
+  local backups="${TM_BACKUP_DIR:-$HOME/SyntriForce/Trading Magician/backups/local}"
+  mkdir -p "$backups"
+  if [ ! -f "$HERE/.env" ]; then
+    umask 077
+    cat > "$HERE/.env" <<EOF
+# Database passwords for the local install (made by ./tm setup; never commit).
+TM_OWNER_PASSWORD=$(rand)
+DB_APP_LOGIN_PASSWORD=$(rand)
+DB_AUTH_LOGIN_PASSWORD=$(rand)
+DB_WORKER_LOGIN_PASSWORD=$(rand)
+TM_BACKUP_DIR=$backups
+TM_BACKUP_AT=02:30
+TM_BACKUP_KEEP_DAYS=14
+EOF
+    say "Made .env"
+  fi
+  if [ ! -f "$HERE/web.env" ] || [ ! -f "$HERE/worker.env" ]; then
+    say "Building the app (the first build takes a few minutes)…"
+    compose build migrate
+    # A credential key pair of this install's own (ADR 0015): paper keys stored on
+    # Railway are sealed under staging's key, so they are entered again here.
+    local keys public private
+    keys="$(compose run --rm --no-deps -T migrate pnpm --silent --filter @tm/db credentials:keygen)"
+    public="$(printf '%s\n' "$keys" | grep '^CREDENTIALS_PUBLIC_KEY=')"
+    private="$(printf '%s\n' "$keys" | grep '^CREDENTIALS_PRIVATE_KEY=')"
+    [ -n "$public" ] && [ -n "$private" ] || die "could not make the credential key pair"
+    umask 077
+    # The keys are one line with literal \n; sed would turn those into newlines
+    # (GNU) or into "n" (macOS), so the key lines are appended as they are.
+    {
+      grep -v -e '^BETTER_AUTH_SECRET=' -e '^CREDENTIALS_PUBLIC_KEY=' "$HERE/web.env.example"
+      printf 'BETTER_AUTH_SECRET=%s\n%s\n' "$(rand)" "$public"
+    } > "$HERE/web.env"
+    {
+      grep -v '^CREDENTIALS_PRIVATE_KEY=' "$HERE/worker.env.example"
+      printf '%s\n' "$private"
+    } > "$HERE/worker.env"
+    say "Made web.env and worker.env. Add any data-feed keys to worker.env (see the comments there)."
+  fi
+  if [ "$(uname)" = Darwin ]; then
+    for action in "$HERE"/actions/*.command; do
+      ln -sf "$action" "$HOME/Desktop/$(basename "$action")"
+    done
+    say "Put Open, Stop and Update Trading Magician on the Desktop."
+  fi
+  say "Set up. Backups go to: $backups"
+}
+
+cmd_open() {
+  need_setup
+  need_docker
+  compose up -d --wait core-db research-db
+  compose up -d
+  if wait_for_app; then
+    say "Trading Magician is running at $URL"
+    [ "$(uname)" = Darwin ] && open "$URL"
+  else
+    die "the app didn't answer in three minutes. See: $HERE/tm logs web"
+  fi
+}
+
+cmd_stop() {
+  need_docker
+  compose stop
+  say "Trading Magician stopped. Your data is kept. Paper strategies aren't checked until you open it again."
+}
+
+cmd_update() {
+  need_setup
+  need_docker
+  if market_hours && [ "${1:-}" != "--during-market-hours" ]; then
+    say "The market is open. Updating pauses paper trading for a few minutes while the app restarts."
+    printf 'Type "update" to update anyway, or press Return to cancel: '
+    local answer=""
+    read -r answer || true
+    [ "$answer" = update ] || die "update cancelled."
+  fi
+  local before after
+  before="$(git -C "$REPO" rev-parse --short=12 HEAD)"
+  [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] ||
+    die "the checkout at $REPO has local changes; update needs it clean."
+  git -C "$REPO" fetch --quiet origin main
+  git -C "$REPO" checkout --quiet main
+  git -C "$REPO" merge --quiet --ff-only origin/main
+  after="$(git -C "$REPO" rev-parse --short=12 HEAD)"
+  say "Building $after (was $before)…"
+  compose build
+  # The migrate step runs before web and worker start again (it waits for both databases).
+  compose up -d --remove-orphans
+  if wait_for_app; then
+    say "Updated to $after. Trading Magician is running at $URL"
+  else
+    die "the app didn't answer after the update. See: $HERE/tm logs web"
+  fi
+}
+
+cmd_status() {
+  need_docker
+  say "Commit: $(git -C "$REPO" rev-parse --short=12 HEAD) ($(git -C "$REPO" log -1 --format=%cd --date=short))"
+  compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+  if [ -f "$HERE/.env" ]; then
+    # shellcheck disable=SC1091
+    local dir
+    dir="$(grep '^TM_BACKUP_DIR=' "$HERE/.env" | cut -d= -f2-)"
+    say "Last backup day: $(cat "$dir/.last-backup-day" 2>/dev/null || echo none yet)"
+  fi
+}
+
+cmd_backup() {
+  need_setup
+  need_docker
+  compose exec -T backup /bin/sh /tm/backup.sh once
+}
+
+# The cutover's copy (§3.6.6): the Railway worker is stopped first, then the two
+# dumps are loaded into fresh databases. The local worker stays stopped until the
+# counts are compared; `./tm open` starts it.
+cmd_restore() {
+  need_setup
+  need_docker
+  local core="${1:-}" research="${2:-}"
+  [ -f "$core" ] && [ -f "$research" ] || die "usage: tm restore <core.dump> <research.dump>"
+  say "This replaces the local databases with the dumps. Type \"replace\" to go on: "
+  local answer=""
+  read -r answer || true
+  [ "$answer" = replace ] || die "restore cancelled."
+  compose stop web worker
+  compose up -d --wait core-db research-db
+  # The roles (tm_app, tm_worker, …) come from the migrations: run them on an empty
+  # database first, then load each dump into a fresh one without its Railway owner.
+  compose run --rm migrate >/dev/null
+  load core-db trading_magician "$core"
+  load research-db trading_magician_research "$research"
+  # Nothing to apply now (the dumps carry the migration journal); this sets the logins.
+  compose run --rm migrate
+  say "Loaded. Compare: $HERE/tm counts   (then: $HERE/tm open)"
+}
+
+load() {
+  local svc="$1" db="$2" file="$3"
+  say "Loading $(basename "$file") into $db…"
+  # Railway's dumps name its superuser in default privileges; a role of that name lets them load.
+  compose exec -T "$svc" psql -q -U tm_owner -d postgres \
+    -c "do \$\$ begin if not exists (select from pg_roles where rolname = 'postgres') then create role postgres nologin; end if; end \$\$" \
+    -c "drop database if exists $db with (force)" -c "create database $db"
+  compose exec -T "$svc" pg_restore --no-owner --role=tm_owner --exit-on-error \
+    -U tm_owner -d "$db" < "$file"
+}
+
+# Exact row counts per table: run against Railway (with its URLs) before the copy
+# and here after it; the two lists must match.
+cmd_counts() {
+  need_docker
+  local core="${1:-}" research="${2:-}"
+  local q="select format('select %L as t, count(*) from %I.%I;', table_schema || '.' || table_name, table_schema, table_name) from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema') order by 1"
+  if [ -z "$core" ]; then
+    need_setup
+    for pair in "core-db trading_magician" "research-db trading_magician_research"; do
+      set -- $pair
+      say "== $2"
+      compose exec -T "$1" sh -c "psql -At -U tm_owner -d $2 -c \"$q\" | psql -At -U tm_owner -d $2 -F ' ' "
+    done
+  else
+    for url in "$core" "$research"; do
+      say "== ${url##*/}"
+      docker run --rm -i postgres:18-alpine sh -c "psql -At '$url' -c \"$q\" | psql -At '$url' -F ' '"
+    done
+  fi
+}
+
+cmd_logs() {
+  need_docker
+  compose logs -f --tail 200 "$@"
+}
+
+case "${1:-}" in
+  open | start) cmd_open ;;
+  stop) cmd_stop ;;
+  update) shift; cmd_update "$@" ;;
+  status) cmd_status ;;
+  setup) cmd_setup ;;
+  backup) cmd_backup ;;
+  restore) shift; cmd_restore "$@" ;;
+  counts) shift; cmd_counts "$@" ;;
+  logs) shift; cmd_logs "$@" ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
