@@ -51,6 +51,8 @@ export interface BacktestRunSummaryDto {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** N634: 'iex' for runs created before the SIP switch (2026-12-05 14:46:17 UTC). */
+  dataEra: 'iex' | 'sip';
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {

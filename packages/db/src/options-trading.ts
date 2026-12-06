@@ -3,7 +3,9 @@ import {
   coveredStructures,
   hasCombo,
   isOptionLeg,
+  MACHINE_FORM,
   parseAnyDefinition,
+  type MachineDefinition,
   type ContractListEntry,
   parseOptionsLevel,
   type OptionsAccountView,
@@ -254,23 +256,38 @@ export async function recordReprice(
 }
 
 /**
- * O276 (Wheel brief v0.5 G5, ADR 0126): a Wheel infers its assignments from
- * the shares the broker holds that its book doesn't, so no other active run on
- * the same account may trade its underlying, and a Wheel can't start on an
- * underlying another active run there trades. Returns the refusal in words, or
- * undefined.
+ * O276 (Wheel brief v0.5 G5, ADR 0126, ADR 0169): a Wheel infers its
+ * assignments from the shares the broker holds that its book doesn't, so no
+ * other active run on the same account may trade its underlying, and a Wheel
+ * can't start on an underlying another active run there trades. State-machine
+ * runs count on both sides (ADR 0169): a machine trades the instruments its
+ * states hold. Returns the refusal in words, or undefined.
  */
+const isMachineDefinition = (d: StrategyDefinition | MachineDefinition): d is MachineDefinition =>
+  (d as { form?: unknown }).form === MACHINE_FORM;
+
+export function tradedInstruments(def: StrategyDefinition | MachineDefinition): Set<string> {
+  if (isMachineDefinition(def))
+    return new Set(def.machine.states.flatMap((s) => s.targets.map((t) => t.instrumentId)));
+  return new Set(
+    [def.entry, def.exit, ...(def.groups ?? []).flatMap((g) => [g.entry, g.exit])].flatMap((p) =>
+      p.orders.map((o) => o.instrumentId),
+    ),
+  );
+}
+
+const isProcess = (def: StrategyDefinition | MachineDefinition): boolean =>
+  !isMachineDefinition(def) && Boolean(def.process);
+
 export async function wheelAccountProblem(
   tx: Transaction,
-  input: { strategyId: string; accountId: string; definition: StrategyDefinition },
+  input: {
+    strategyId: string;
+    accountId: string;
+    definition: StrategyDefinition | MachineDefinition;
+  },
 ): Promise<string | undefined> {
-  const symbolsOf = (def: StrategyDefinition) =>
-    new Set(
-      [def.entry, def.exit, ...(def.groups ?? []).flatMap((g) => [g.entry, g.exit])].flatMap((p) =>
-        p.orders.map((o) => o.instrumentId),
-      ),
-    );
-  const mine = symbolsOf(input.definition);
+  const mine = tradedInstruments(input.definition);
   const others = await tx
     .select({ definition: strategyVersions.definition, name: strategies.name })
     .from(strategyRuntimes)
@@ -284,20 +301,18 @@ export async function wheelAccountProblem(
       ),
     );
   for (const o of others) {
-    let def: StrategyDefinition;
+    let def: StrategyDefinition | MachineDefinition;
     try {
-      const parsed = parseAnyDefinition(o.definition);
-      if (parsed.form !== 'rules') continue;
-      def = parsed.definition;
+      def = parseAnyDefinition(o.definition).definition;
     } catch {
       continue;
     }
-    const theirs = symbolsOf(def);
+    const theirs = tradedInstruments(def);
     const shared = [...mine].some((id) => theirs.has(id));
     if (!shared) continue;
-    if (input.definition.process)
+    if (isProcess(input.definition))
       return `"${o.name}" already trades this stock on this account, and an options process (a Wheel) must be the only run there that does: stop it or choose another account`;
-    if (def.process)
+    if (isProcess(def))
       return `The options process "${o.name}" trades this stock on this account, and must be the only run there that does: stop it or choose another account`;
   }
   return undefined;

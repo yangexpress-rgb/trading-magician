@@ -213,6 +213,8 @@ export interface StrategySummaryDto {
     status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled';
     netReturnPct: string | null;
     finishedAt: string | null;
+    /** N634: 'iex' for runs created before the SIP switch. */
+    dataEra: 'iex' | 'sip';
   } | null;
   /** A copy received by sharing (ADR 0056). */
   shared: boolean;

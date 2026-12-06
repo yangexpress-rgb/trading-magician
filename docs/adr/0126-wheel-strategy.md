@@ -1,6 +1,6 @@
 # ADR 0126: The Wheel strategy, run positions and strategy types
 
-- **Status:** accepted (W1, W2 and W3 built; A3 waits for Yong's "switch on"); amended by ADR 0127 (the Wheel is the preset of an options process)
+- **Status:** accepted (W1, W2 and W3 built; A3 waits for Yong's "switch on"); amended by ADR 0127 (the Wheel is the preset of an options process); O276 wording superseded by ADR 0169 (state machines count; "the only run trading its stock")
 - **Date:** 2026-11-29
 - **Design refs:** N409 to N413 (W1), N402 to N406 (W2), N407 and N408 (W3);
   O270 to O281;

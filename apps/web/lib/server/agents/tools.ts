@@ -1,6 +1,7 @@
 import {
   BACKTEST_LOOKBACKS,
   DEFAULT_BACKTEST_INPUTS,
+  IEX_ERA_TEXT,
   lookbackFits,
   lookbackStart,
   matchingBacktestInterval,
@@ -370,7 +371,7 @@ const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status, inputs, metrics, and its cycles (entry to exit) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. A queued or running run has no cycles yet: call again until status is completed.',
+    'A back test run: status, inputs, metrics (dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. A queued or running run has no cycles yet: call again until status is completed.',
   scope: 'read',
   input: z.object({
     runId: z.uuid(),
@@ -380,7 +381,9 @@ const getBacktestTool = tool({
   run: async (ctx, a) =>
     ctx.tx(async (t) => {
       const run = asJson<BacktestRunDto>(await getBacktest(t, a.runId));
-      const { result, ...summary } = run;
+      const { result, ...base } = run;
+      // N634: a run before the SIP switch says so in words too.
+      const summary = base.dataEra === 'iex' ? { ...base, dataNote: IEX_ERA_TEXT } : base;
       if (!result) return { ...summary, cycles: { total: 0, items: [] } };
       const trades = asJson<BacktestTradeDto[]>(await listBacktestTrades(t, a.runId, ctx.research));
       const symbols = result.symbols ?? {};

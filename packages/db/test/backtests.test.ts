@@ -407,7 +407,18 @@ describe('the queue', () => {
       status: 'completed',
       netReturnPct: '0.01',
       finishedAt: done.finishedAt,
+      dataEra: 'sip',
     });
+    // N634: a run created before the SIP switch reads as IEX-era wherever it is listed.
+    await asA((tx) =>
+      tx
+        .update(backtestRuns)
+        .set({ createdAt: new Date('2026-12-05T14:46:16Z') })
+        .where(eq(backtestRuns.id, run.id)),
+    );
+    expect((await asA((tx) => getBacktest(tx, run.id)))?.dataEra).toBe('iex');
+    expect((await asA((tx) => listBacktests(tx, s.id)))[0]?.dataEra).toBe('iex');
+    expect((await latest())?.dataEra).toBe('iex');
   });
 
   it('lets another worker take over a run whose lease lapsed, and shuts out the first', async () => {
