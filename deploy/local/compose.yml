@@ -1,0 +1,134 @@
+# The local install (live-readiness brief v0.5 §3.6, ADR 0166): staging, back tests,
+# paper trading and research on Yong's Mac, built from the same Dockerfile Railway
+# builds. Run it through ./tm (or the desktop actions), not by hand. Secrets live in
+# deploy/local/.env (database passwords, read by this file), web.env and worker.env
+# (the apps' own settings), made once by `./tm setup`; none of them is committed.
+#
+# LIVE_TRADING_ENABLED is never set here: this install is paper and research only.
+name: trading-magician-local
+
+x-app: &app
+  image: trading-magician-local:latest
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  restart: unless-stopped
+
+x-db-env: &db-env
+  # One owner password for both databases; the app's own logins get theirs from
+  # setup-logins on every start (the migrate service).
+  POSTGRES_USER: tm_owner
+  POSTGRES_PASSWORD: ${TM_OWNER_PASSWORD:?run ./tm setup first}
+
+services:
+  core-db:
+    # The same major version as Railway's databases (postgres-ssl:18), so dumps
+    # from Railway restore here and the parity gate compares like with like.
+    image: postgres:18
+    environment:
+      <<: *db-env
+      POSTGRES_DB: trading_magician
+    volumes:
+      - core-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U tm_owner -d trading_magician']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  research-db:
+    image: postgres:18
+    environment:
+      <<: *db-env
+      POSTGRES_DB: trading_magician_research
+    volumes:
+      - research-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U tm_owner -d trading_magician_research']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Railway's pre-deploy step, run before web and worker on every start:
+  # migrations (Core, then Research), the seed and the database logins. All safe to repeat.
+  migrate:
+    <<: *app
+    restart: 'no'
+    command:
+      - sh
+      - -c
+      - pnpm --filter @tm/db db:migrate && pnpm --filter @tm/db db:seed && pnpm --filter @tm/db db:setup-logins
+    environment:
+      DATABASE_URL: postgres://tm_owner:${TM_OWNER_PASSWORD}@core-db:5432/trading_magician
+      RESEARCH_DATABASE_URL: postgres://tm_owner:${TM_OWNER_PASSWORD}@research-db:5432/trading_magician_research
+      DB_APP_LOGIN_PASSWORD: ${DB_APP_LOGIN_PASSWORD:?run ./tm setup first}
+      DB_AUTH_LOGIN_PASSWORD: ${DB_AUTH_LOGIN_PASSWORD:?run ./tm setup first}
+      DB_WORKER_LOGIN_PASSWORD: ${DB_WORKER_LOGIN_PASSWORD:?run ./tm setup first}
+    depends_on:
+      core-db: { condition: service_healthy }
+      research-db: { condition: service_healthy }
+
+  web:
+    <<: *app
+    command: ['pnpm', '--filter', '@tm/web', 'start']
+    env_file: web.env
+    ports:
+      # Only this Mac can open it.
+      - '127.0.0.1:3000:3000'
+    environment:
+      DATABASE_APP_URL: postgres://tm_app_login:${DB_APP_LOGIN_PASSWORD}@core-db:5432/trading_magician
+      DATABASE_AUTH_URL: postgres://tm_auth_login:${DB_AUTH_LOGIN_PASSWORD}@core-db:5432/trading_magician
+      RESEARCH_DATABASE_APP_URL: postgres://tm_app_login:${DB_APP_LOGIN_PASSWORD}@research-db:5432/trading_magician_research
+      APP_URL: http://localhost:3000
+      # The commit this install runs, shown on the admin page (set by ./tm).
+      RAILWAY_GIT_COMMIT_SHA: ${TM_COMMIT:-}
+      SENTRY_ENVIRONMENT: local
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: ['pnpm', '--filter', '@tm/worker', 'start']
+    env_file: worker.env
+    environment:
+      DATABASE_WORKER_URL: postgres://tm_worker_login:${DB_WORKER_LOGIN_PASSWORD}@core-db:5432/trading_magician
+      RESEARCH_DATABASE_WORKER_URL: postgres://tm_worker_login:${DB_WORKER_LOGIN_PASSWORD}@research-db:5432/trading_magician_research
+      RAILWAY_GIT_COMMIT_SHA: ${TM_COMMIT:-}
+      SENTRY_ENVIRONMENT: local
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Nightly dumps of both databases to the Mac (14 days kept). Railway's backup
+  # cron did this for staging; nothing else would here.
+  backup:
+    image: postgres:18-alpine
+    command: ['/bin/sh', '/tm/backup.sh', 'loop']
+    environment:
+      TZ: America/New_York
+      CORE_URL: postgres://tm_owner:${TM_OWNER_PASSWORD}@core-db:5432/trading_magician
+      RESEARCH_URL: postgres://tm_owner:${TM_OWNER_PASSWORD}@research-db:5432/trading_magician_research
+      BACKUP_AT: ${TM_BACKUP_AT:-02:30}
+      BACKUP_KEEP_DAYS: ${TM_BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backup.sh:/tm/backup.sh:ro
+      - ${TM_BACKUP_DIR:?run ./tm setup first}:/backups
+    depends_on:
+      core-db: { condition: service_healthy }
+      research-db: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  core-data:
+  research-data:

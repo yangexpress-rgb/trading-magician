@@ -13,3 +13,6 @@
 # The Local Companion runs on people's computers, never in the cloud images
 # (it bundles its own Postgres binaries).
 apps/companion
+# The local install's secrets and backups (deploy/local, ADR 0166).
+**/.env
+deploy/local/*.env

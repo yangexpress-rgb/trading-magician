@@ -1,9 +1,17 @@
-# Deploying to Railway
+# Deploying to Railway (production)
 
-The app runs as three Railway services in one project: **Postgres**, **web** (Next.js) and
-**worker** (back tests, paper runtimes, feed and broker checks, valuations). Web and worker
-build from the same `Dockerfile`; their start commands live in `deploy/railway/web.json` and
-`deploy/railway/worker.json`.
+**Since brief v0.5 (D6, ADR 0166) Railway hosts only production.** Back tests, paper trading,
+research and trying new commits of `main` run on the local install on Yong's Mac
+([local-install.md](local-install.md)). Railway staging keeps running until the cutover and the
+§3.6 parity gate; the steps below still describe how it was built.
+
+Production runs as Railway services in one environment: **Postgres** (Core only; see
+[Production's footprint](#productions-footprint)), **web** (Next.js), **worker** (paper and live
+runtimes, broker checks, valuations) and **backup**. Web and worker build from the same
+`Dockerfile`; their start commands live in `deploy/railway/web.json` and
+`deploy/railway/worker.json`. **Production deploys from the `production` branch, never `main`**
+(ADR 0166): a merge to `main` reaches the local install first, and production only through a
+promotion PR Yong approves.
 
 Every web deploy first runs migrations, the seed (a no-op unless `DEMO_DATA=on`, which only
 the tests set and which Railway ignores; ADRs 0039, 0046) and `db:setup-logins` (the
@@ -216,29 +224,55 @@ never stop trading. Without the variables below the same tables in the main data
 
 ## Staging and production
 
-Railway environments keep two full copies apart (ADR 0025). **Staging comes first**: the steps
-above build it, and production is made from it only after staging has passed the smoke test, the
-load test (`load/README.md`) and the real-provider checks (`docs/launch-checks.md`).
+Railway environments keep two full copies apart (ADR 0025). Staging was built first with the
+steps above; after the D6 cutover it is retired and the local install takes its place.
+Production is **built from scratch**, never duplicated from staging, so no staging secret,
+variable or data reaches it.
 
-1. Build staging with the steps above in an environment named `staging` (Project Settings →
-   Environments → New Environment → **Empty**, then add Postgres, web, worker and backup to it).
-   It gets its own Postgres, its own KMS key, its own R2 prefix and Stripe in test mode. No
-   production data and no real person's credentials ever go into staging.
-2. Optional for staging only: `SIGNUP_PLAN=pro` on web, so test sign-ups skip checkout, and
-   `EMAIL_VERIFICATION=off` if staging has no mail service.
-3. Once staging passes, Project Settings → Environments → New Environment → **Duplicate**
-   `staging`, name it `production`. Railway copies the services and variable names.
-4. In production, set every random string and key again with **new** values: shared variables,
-   `BETTER_AUTH_SECRET`, a second Stripe webhook endpoint pointing at production's domain and its
-   secret, production's own KMS key ARN and IAM access key, `CREDENTIALS_PUBLIC_KEY` from that
-   key. Never share a secret between the two. Remove `SIGNUP_PLAN` and keep `SIGNUP_MODE` unset.
-5. Point staging at the branch you want to try; keep production on `main`.
-6. Check production: the home page loads over HTTPS, `/api/health/system` is 200,
-   `/api/health` answers `"liveTrading": false` (the ADR 0002 paper-only guard, a compile-time
-   constant plus database CHECK constraints; asking for live mode anywhere fails with "Live
-   trading is not enabled in this build"), and the worker log shows `credential key loaded` with
-   `source: aws-kms`. Run `pnpm --filter @tm/db db:migrate` against production's `DATABASE_URL`
-   once more and check it applies nothing.
+1. Project Settings → Environments → New Environment → **Empty**, named `production`. Add
+   Postgres (Railway's Postgres 18 image), web, worker and backup, each from this repository with
+   **branch `production`** (Settings → Source). Before that, create the `production` branch from
+   the commit to promote and protect it in GitHub (pull request required, no force-push).
+2. Set every random string and key with **new** values: the shared login passwords,
+   `BETTER_AUTH_SECRET`, production's own KMS key ARN and IAM access key and
+   `CREDENTIALS_PUBLIC_KEY` from that key ([Credential key](#credential-key-aws-kms)), Stripe's
+   production webhook. Never share a secret with staging or the local install. Leave
+   `SIGNUP_PLAN` and `SIGNUP_MODE` unset.
+3. No `RESEARCH_DATABASE_*` variables: production has no Research database, and the app falls
+   back to Core for the little research data it touches (ADR 0115). Leave `RESEARCH_MODE` unset.
+4. On the worker, switch off the research loops production does not need:
+
+   ```text
+   OPTIONS_RECORDING=off
+   ML_SNAPSHOTS=off
+   PATTERN_SNAPSHOT_ENABLED=off
+   SHORT_INTEREST_ENABLED=off
+   PRICE_RANGES=off
+   FNG_POLL=off
+   ```
+
+   Switch one back on only when a production strategy reads that data.
+
+5. Check production: the home page loads over HTTPS, `/api/health/system` is 200, the worker log
+   shows `credential key loaded` with `source: aws-kms`, and `pnpm --filter @tm/db db:migrate`
+   run once more against production's `DATABASE_URL` applies nothing.
+
+### Promoting a commit to production (ADR 0166)
+
+1. The commit has run on the local install for at least one full trading day (open to the next
+   morning's final close) with a clean worker log.
+2. Open a pull request from that commit into `production`, naming the commit, the day it ran
+   locally and any migrations. It needs Yong's own OK; auto-merge is never on for it.
+3. With a migration, merge in the evening (after 8:15 PM ET), never during market hours.
+4. Watch the web pre-deploy (migrations) and the worker's first valuation pass.
+
+### Production's footprint
+
+For the D2 pilot production holds Core only: accounts, credentials, strategies, runtimes, orders,
+fills, valuations and their notifications, plus the instruments and calendars they need. Prices
+come live from Alpaca. The pilot (QQQ state machines, ADR 0124) reads bars only, so none of the
+Research tables (option chains, patterns, factors, back test trades) belong there. The pilot's
+back test and paper twin run on production by name (brief v0.5 Option A).
 
 ### Local research companion (ADR 0116)
 
@@ -266,7 +300,7 @@ and only the platform admin's companion may publish.
 
 ### Production must not contain
 
-`CREDENTIALS_PRIVATE_KEY`, `SIGNUP_PLAN`, `SIGNUP_MODE=open`, `PAPER_CLOCK_START`, `ALPACA_FAKE`,
+`CREDENTIALS_PRIVATE_KEY`, `RESEARCH_DATABASE_URL`, `SIGNUP_PLAN`, `SIGNUP_MODE=open`, `PAPER_CLOCK_START`, `ALPACA_FAKE`,
 `SEC_FAKE`, `EVENTS_FAKE`, `CUSTOM_REST_FAKE`, `CBOE_OPTIONS_FAKE`, `BILLING_FAKE`, `FNG_FAKE`, or any Stripe key that does not start with `sk_test_`/`rk_test_`
 (the apps refuse a live Stripe key). Check the Variables tab of web and worker before inviting
 anyone.
@@ -352,6 +386,10 @@ Local development keeps using `pnpm --filter @tm/db credentials:keygen` and
 
 3. Run it once by hand (the service's Cron Runs → Run now) and check the log ends with
    `backup: done`. Then follow `docs/runbooks/backups.md` for the monthly restore test.
+
+The backup image is `postgres:18-alpine`, matching Railway's Postgres 18: an older `pg_dump`
+refuses to dump a newer server. The local install keeps its own nightly backups
+([local-install.md](local-install.md)).
 
 Retention: one dump a day at 07:30 UTC, kept 30 days (`BACKUP_KEEP_DAYS`), under
 `<environment>/tm-<time>.dump` in the bucket. Staging and production use the same bucket with

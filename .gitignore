@@ -18,3 +18,7 @@ next-env.d.ts
 # Python (apps/ml-trainer)
 __pycache__/
 .pytest_cache/
+
+# The local install's secrets (deploy/local, ADR 0166)
+deploy/local/web.env
+deploy/local/worker.env
