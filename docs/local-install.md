@@ -15,7 +15,13 @@ the same `Dockerfile` production builds, run with Docker Compose from `deploy/lo
   again; nothing is lost.
 - **Update Trading Magician**: fetches the newest `main`, rebuilds and restarts (a few minutes).
   During market hours (9:25 AM–4:05 PM New York, weekdays; market holidays count as open, to be
-  safe) it asks you to type `update` first, because running strategies pause while it restarts. Nothing updates the install by itself.
+  safe) it asks you to type `update` first, because running strategies pause while it restarts.
+- **Evening auto-update** (ADR 0170 B1, supersedes the by-hand rule of 2026-12-05; the build
+  lands after the Dec 11 cutover): every evening after 8:15 PM New York the install updates
+  itself from `main` the same way, never during market hours, and leaves a notification in the
+  app with the from and to commits and the result. A failed update leaves the previous version
+  running. `./tm auto-update off|on|status` switches it; see
+  [deploy.md](deploy.md#the-local-installs-evening-auto-update-adr-0170-b1).
 - A **backup** of both databases is made every night at 2:30 AM New York time into
   `~/SyntriForce/Trading Magician/backups/local` (kept 14 days).
 
