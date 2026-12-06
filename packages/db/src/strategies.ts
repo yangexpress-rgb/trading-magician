@@ -76,7 +76,7 @@ import { demoDataEnabled } from './demo';
 import { accountHalt, haltText } from './account-risk';
 import { evaluateAccountRulesNow } from './account-monitor';
 import { accountEntryHold } from './alert-rules';
-import { liveStartProblem } from './live-gate';
+import { liveStartProblem, versionLiveEligibility } from './live-gate';
 import { recordAudit } from './audit';
 import { preferredLegAccountId } from './leg-accounts';
 import { bindDefinitionToAccount, legsAccount } from './strategy-accounts';
@@ -1526,6 +1526,14 @@ export async function startStrategy(
     );
   }
   if (account.mode === 'live') {
+    // Only a version whose every input production has may run live (N637, ADR 0170 A4).
+    const eligibility = await versionLiveEligibility(tx, savedDef);
+    if (!eligibility.eligible) {
+      throw new StrategyError('transition_blocked', eligibility.summary, {
+        reason: 'live_ineligible',
+        details: eligibility.blocking.map((b) => b.label),
+      });
+    }
     // The live gate (ADR 0109): the server's flag, a real-time feed, its own confirmation.
     const problem = await liveStartProblem(tx, account.id, id);
     if (problem) {

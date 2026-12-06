@@ -158,3 +158,4 @@ export * from './wheel-sales';
 export * from './process-runs';
 export * from './incident-log';
 export * from './rule-settings';
+export * from './install-update';

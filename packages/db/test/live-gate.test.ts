@@ -18,6 +18,7 @@ import {
   endPilotMode,
   LIVE_OFF_TEXT,
   liveStartProblem,
+  versionLiveEligibility,
   recordLiveRefusal,
   setAccountPilot,
 } from '../src/live-gate';
@@ -422,6 +423,54 @@ describe('a live account', () => {
       .set({ status: 'paused', pauseReason: 'test' })
       .where(eq(strategyRuntimes.id, run!.id));
     expect(await asWorker(admin, (tx) => resumeRuntime(tx, admin, run!.id))).toBe(false);
+  });
+
+  it('refuses a live start of a version that reads a research-only input (N637)', async () => {
+    liveOn();
+    const def = definition(account);
+    def.entry.condition.children = [
+      {
+        kind: 'comparison',
+        id: 'ml',
+        operator: 'gt',
+        left: {
+          kind: 'metric',
+          id: 'ml-score',
+          metric: 'ml.score',
+          params: { modelKey: 'sp500-21d' },
+          instrumentId: usA,
+        },
+        right: { kind: 'constant', id: 'ml-k', value: '0.6' },
+      },
+    ];
+    let s = await as(admin, (tx) =>
+      createStrategy(tx, admin, { name: 'ML live', definition: def }),
+    );
+    s = await as(admin, (tx) =>
+      updateStrategy(tx, admin, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+    const refused = await errorOf(
+      as(admin, (tx) =>
+        startStrategy(tx, admin, s.id, {
+          rowVersion: s.rowVersion,
+          confirmed: true,
+          acknowledgedWarnings: ['no_backtest'],
+          accountId: account,
+          mode: 'live',
+          liveConfirmed: true,
+        }),
+      ),
+    );
+    expect(refused).toBeInstanceOf(StrategyError);
+    expect((refused as StrategyError).details).toMatchObject({
+      reason: 'live_ineligible',
+      details: ['ML score'],
+    });
+    expect((refused as Error).message).toMatch(/^Not eligible for live: it reads ML score/);
+    // The price-only version is eligible: only the gate's other checks apply to it.
+    expect(
+      (await as(admin, (tx) => versionLiveEligibility(tx, definition(account)))).eligible,
+    ).toBe(true);
   });
 
   it('keeps the account and its runs live in the database', async () => {

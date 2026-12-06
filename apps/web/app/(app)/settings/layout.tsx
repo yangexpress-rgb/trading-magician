@@ -1,4 +1,5 @@
 import { PageTabs, pageTabActiveClass, pageTabClass } from '@tm/ui';
+import { isProductionProfile } from '@tm/domain';
 import type { ReactNode } from 'react';
 import { NavLink } from '@/components/nav-link';
 
@@ -18,7 +19,10 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     <>
       {/* The tabs are the page heading (N484). */}
       <PageTabs title="Settings" label="Settings sections">
-        {SECTIONS.map((s) => (
+        {/* Production has no Local research storage (N636, ADR 0170 A2). */}
+        {SECTIONS.filter(
+          (s) => !(isProductionProfile() && s.href === '/settings/research-storage'),
+        ).map((s) => (
           <li key={s.href}>
             <NavLink href={s.href} className={pageTabClass} activeClassName={pageTabActiveClass}>
               {s.label}

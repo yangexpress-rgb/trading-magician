@@ -12,6 +12,7 @@ import {
   strategyIdByLabNumber,
   withTenant,
   type StrategyRunState,
+  versionLiveEligibility,
 } from '@tm/db';
 import type { StrategyRunStateDto } from '@tm/contracts';
 import {
@@ -21,6 +22,7 @@ import {
   ivGateUnderlying,
   nyDate,
   signalAt,
+  isProductionProfile,
   optionsTradingEnabled,
   STATUS_LABELS,
 } from '@tm/domain';
@@ -71,6 +73,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
     return {
       strategy,
       machineRuns: await machineRunsOf(tx, strategy),
+      // Whether the saved rules may run live (N637, ADR 0170 A4).
+      eligibility: await versionLiveEligibility(
+        tx,
+        strategy.form === 'state_machine' && strategy.machine
+          ? strategy.machine
+          : strategy.definition,
+      ),
       // Positions, Sales, Process and Trades moved to the strategy's execution page (N615).
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
@@ -114,6 +123,37 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
       pilot: pilotOf({ mode: a.mode, pilotMaxOrder, pilotMaxExposure, pilotEndedAt }),
       isDefault: a.id === loaded.preferredAccountId,
     }),
+  );
+
+  // N637: which inputs the saved rules read, and whether that lets them run live.
+  const eligibility = loaded.eligibility;
+  const eligibilityCard = (
+    <Card aria-labelledby="eligibility-heading" data-testid="live-eligibility">
+      <h2 id="eligibility-heading" className="section-title">
+        Live eligibility
+      </h2>
+      <p className="mt-1 text-sm">
+        <Badge tone={eligibility.eligible ? 'ok' : 'warn'}>
+          {eligibility.eligible ? 'Eligible for live' : 'Not eligible for live'}
+        </Badge>
+      </p>
+      <p className="mt-2 text-sm">{eligibility.summary}</p>
+      {eligibility.inputs.length > 0 && (
+        <details className="mt-2 text-sm">
+          <summary className="cursor-pointer text-ink-muted">
+            What the saved rules read ({eligibility.inputs.length})
+          </summary>
+          <ul className="mt-1 space-y-0.5">
+            {eligibility.inputs.map((i) => (
+              <li key={i.key}>
+                {i.label}: {i.source}
+                {i.availability === 'research' ? ' — research-only' : ' — in production'}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Card>
   );
 
   // Moved from the side column into the Execution section (N176).
@@ -254,8 +294,14 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           accounts={accounts}
           timeZone={profile.timezone}
           baseCurrency={profile.baseCurrency}
-          history={versionsCard}
+          history={
+            <>
+              {eligibilityCard}
+              {versionsCard}
+            </>
+          }
           initialRowVersion={strategy.rowVersion}
+          research={!isProductionProfile()}
         />
       ) : (
         <StrategyEditor
@@ -280,7 +326,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           accounts={accounts}
           timeZone={profile.timezone}
           baseCurrency={profile.baseCurrency}
-          history={versionsCard}
+          history={
+            <>
+              {eligibilityCard}
+              {versionsCard}
+            </>
+          }
+          research={!isProductionProfile()}
         />
       )}
     </RowVersionProvider>

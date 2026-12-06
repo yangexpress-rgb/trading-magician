@@ -334,6 +334,11 @@
         - /url:
     - region:
       - heading [level=2]
+      - paragraph:
+      - paragraph:
+      - group:
+    - region:
+      - heading [level=2]
       - list:
         - listitem:
           - link:

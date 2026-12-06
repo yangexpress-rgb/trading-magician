@@ -8,6 +8,7 @@ export {
   PDT_EQUITY,
   PDT_WARNING,
 } from './trading-mode';
+export * from './deploy-profile';
 export {
   formatDateTime,
   formatDateTimeWithZone,

@@ -282,10 +282,17 @@ export function PageSection({
 }
 
 /** Jump links in the sticky save bar (N172): one per section, each with its state. */
-export function SectionNav({ states }: { states: Record<PageSectionId, string> }) {
+export function SectionNav({
+  states,
+  hide = [],
+}: {
+  states: Record<PageSectionId, string>;
+  /** Sections not on this page, e.g. the back test on the production profile (N636). */
+  hide?: readonly PageSectionId[];
+}) {
   return (
     <nav aria-label="Sections" className="flex flex-wrap gap-1.5">
-      {PAGE_SECTIONS.map((s) => (
+      {PAGE_SECTIONS.filter((s) => !hide.includes(s.id)).map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}

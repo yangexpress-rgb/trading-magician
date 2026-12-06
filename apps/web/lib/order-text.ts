@@ -245,6 +245,7 @@ export const NOTIFICATION_LABELS: Record<NotificationKindDto, { label: string; t
   option_called_away: { label: 'Called away', tone: 'info' },
   process_moved: { label: 'Process moved', tone: 'info' },
   option_sit_outs: { label: 'Days sat out', tone: 'warn' },
+  install_update: { label: 'Update', tone: 'info' },
   account_alert: { label: 'Account', tone: 'warn' },
 };
 

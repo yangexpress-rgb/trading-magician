@@ -107,8 +107,14 @@ import { fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
+import { workerJobPlan } from './job-plan';
+import { assertProductionProfile } from '@tm/domain';
 
+// The production profile is Core only (N636, ADR 0170 A2): a Research database
+// or companion mode configured there stops start-up rather than being ignored.
+assertProductionProfile();
 const env = loadWorkerEnv();
+const jobs = workerJobPlan();
 const reporter = createErrorReporter({
   dsn: env.SENTRY_DSN,
   service: 'worker',
@@ -238,36 +244,39 @@ if (databaseUrl) {
   let optionsHistory: OptionsHistory | undefined;
   // The admin's Alpaca key, also used for the Track B study's SIP pages (N559).
   let sipClient: AlpacaClient | undefined;
-  loop = startBacktestLoop({
-    optionsHistory: () => optionsHistory,
-    db,
-    research,
-    provider: (userId, run) =>
-      createMemberHistory({
-        db,
-        userId,
-        now: () => new Date(),
-        providers,
-        privateKey: credentialKey,
-        patient: true,
-        background: run.background,
-      }),
-    resolveUniverse: (userId, group, range) =>
-      resolveBuiltinUniverse({
-        db,
-        userId,
-        group,
-        ...(range ? { range } : {}),
-        providers,
-        privateKey: credentialKey,
-        now: () => new Date(),
-      }),
-    fundamentals: companyFilings,
-    workerId,
-    logger,
-    pollMs: env.BACKTEST_POLL_MS,
-  });
-  logger.info({ workerId }, 'back-test queue started');
+  if (jobs.allows('backtests')) {
+    loop = startBacktestLoop({
+      optionsHistory: () => optionsHistory,
+      db,
+      research,
+      provider: (userId, run) =>
+        createMemberHistory({
+          db,
+          userId,
+          now: () => new Date(),
+          providers,
+          privateKey: credentialKey,
+          patient: true,
+          background: run.background,
+        }),
+      resolveUniverse: (userId, group, range) =>
+        resolveBuiltinUniverse({
+          db,
+          userId,
+          group,
+          ...(range ? { range } : {}),
+          providers,
+          privateKey: credentialKey,
+          now: () => new Date(),
+        }),
+      fundamentals: companyFilings,
+      workerId,
+      logger,
+      pollMs: env.BACKTEST_POLL_MS,
+    });
+    jobs.started('backtests');
+    logger.info({ workerId }, 'back-test queue started');
+  }
   runtimes = startRuntimeLoop({
     ...(now ? { now } : {}),
     db: handle.db,
@@ -303,6 +312,7 @@ if (databaseUrl) {
     { optionsTrading: optionsTradingEnabled() },
     optionsTradingEnabled() ? 'options trading is ON (paper only)' : 'options trading is off',
   );
+  jobs.started('runtimes');
   logger.info({ workerId }, 'paper strategy runtimes started');
   feedChecks = startFeedCheckLoop({
     ...(now ? { now } : {}),
@@ -320,8 +330,10 @@ if (databaseUrl) {
     customTransport,
     pollMs: env.FEED_CHECK_POLL_MS,
   });
+  jobs.started('feed_checks');
   // The undefined-risk brief's one broker test (P0b, N561): off unless both are set.
-  if (env.UNCOVERED_PROBE_ACCOUNT && env.UNCOVERED_PROBE_DATE) {
+  if (jobs.allows('uncovered_probe') && env.UNCOVERED_PROBE_ACCOUNT && env.UNCOVERED_PROBE_DATE) {
+    jobs.started('uncovered_probe');
     const probeState = { done: false };
     const probeOptions = {
       db,
@@ -356,6 +368,7 @@ if (databaseUrl) {
     logger,
     pollMs: env.FEED_CHECK_POLL_MS,
   });
+  jobs.started('broker_checks');
   valuations = startValuationLoop({
     ...(now ? { now } : {}),
     db,
@@ -366,6 +379,7 @@ if (databaseUrl) {
     pollMs: env.FEED_CHECK_POLL_MS,
     everySeconds: env.VALUATION_EVERY_SEC,
   });
+  jobs.started('valuations');
   billing = startBillingLoop({
     db,
     provider: env.STRIPE_SECRET_KEY
@@ -375,7 +389,9 @@ if (databaseUrl) {
     logger,
     pollMs: 60_000,
   });
+  jobs.started('billing');
   heartbeat = startHeartbeatLoop({ db, instance: workerId, logger, everyMs: env.HEARTBEAT_MS });
+  jobs.started('heartbeat');
   lookups = startInstrumentLookupLoop({
     db,
     providers,
@@ -383,33 +399,46 @@ if (databaseUrl) {
     logger,
     pollMs: env.FEED_CHECK_POLL_MS,
   });
-  charts = startPriceChartLoop({
-    db,
-    providers,
-    privateKey: credentialKey,
-    logger,
-    pollMs: env.BACKTEST_POLL_MS,
-  });
-  // Watch list prices (N292, ADR 0101), only while someone has their list open.
+  jobs.started('instrument_lookups');
+  if (jobs.allows('price_charts')) {
+    charts = startPriceChartLoop({
+      db,
+      providers,
+      privateKey: credentialKey,
+      logger,
+      pollMs: env.BACKTEST_POLL_MS,
+    });
+    jobs.started('price_charts');
+  }
   // What the worker asks Alpaca for, once a minute.
   trafficLog = startTrafficLog({ logger });
-  watchQuotes = startWatchQuoteLoop({
-    db,
-    providers,
-    privateKey: credentialKey,
-    logger,
-    pollMs: 1000,
-  });
-  screens = startStockScreenLoop({
-    db,
-    providers,
-    fundamentals,
-    filings: companyFilings,
-    privateKey: credentialKey,
-    logger,
-    pollMs: env.BACKTEST_POLL_MS,
-  });
-  {
+  jobs.started('traffic_log');
+  // Watch list prices (N292, ADR 0101), only while someone has their list open.
+  if (jobs.allows('watch_quotes')) {
+    watchQuotes = startWatchQuoteLoop({
+      db,
+      providers,
+      privateKey: credentialKey,
+      logger,
+      pollMs: 1000,
+    });
+    jobs.started('watch_quotes');
+  }
+  if (jobs.allows('stock_screens')) {
+    screens = startStockScreenLoop({
+      db,
+      providers,
+      fundamentals,
+      filings: companyFilings,
+      privateKey: credentialKey,
+      logger,
+      pollMs: env.BACKTEST_POLL_MS,
+    });
+    jobs.started('stock_screens');
+  }
+  // Options data, live chains and event recording: research only (N636). Production
+  // never resolves the options data key, records chains or serves Research › Options.
+  if (jobs.allows('live_chains')) {
     // Options data (ADR 0047) is recorded once for every tenant, so the closes and
     // the history rebuild go through one key: the worker's own, or else a platform
     // admin's Alpaca paper feed (ADR 0050).
@@ -491,6 +520,7 @@ if (databaseUrl) {
       spot: useAlpaca ? alpacaUnderlyingSpot(client) : undefined,
       logger,
     });
+    jobs.started('live_chains');
     if (env.OPTIONS_RECORDING === 'on') {
       optionsLoop = startOptionsLoop({
         db,
@@ -526,6 +556,7 @@ if (databaseUrl) {
             }
           : undefined,
       });
+      jobs.started('options_recording');
       logger.info('options recording started');
     }
     if (env.CBOE_OPTIONS_FAKE) logger.warn('CBOE options files come from a local fake');
@@ -617,6 +648,7 @@ if (databaseUrl) {
           : rateSeriesRefresher({ db, fredUrl: env.FRED_CSV_URL, logger }).refresh,
         logger,
       });
+      jobs.started('events_recording');
       logger.info('event data recording started');
     }
   }
@@ -635,10 +667,17 @@ if (databaseUrl) {
     ],
     logger,
   });
+  jobs.started('storage');
   // The Local Companion's pushes (ADR 0117): nothing to do until one is paired.
-  companionInbox = startCompanionInboxLoop({ core: db, research: research.db, logger });
+  if (jobs.allows('companion_inbox')) {
+    companionInbox = startCompanionInboxLoop({ core: db, research: research.db, logger });
+    jobs.started('companion_inbox');
+  }
   // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
-  eventPaths = startEventPathLoop({ research: research.db, logger });
+  if (jobs.allows('event_paths')) {
+    eventPaths = startEventPathLoop({ research: research.db, logger });
+    jobs.started('event_paths');
+  }
   // Research jobs read bars patiently, on the feed's background budget.
   const researchHistory = (userId: string) =>
     createMemberHistory({
@@ -695,36 +734,39 @@ if (databaseUrl) {
   const patternSessionMembers = async () =>
     (await listOptionUniverse(db)).map((u) => u.underlyingId);
   // The Local Companion's data requests (ADR 0118, 0119): nothing to do until one asks.
-  companionFetch = startCompanionFetchLoop({
-    db,
-    research: research.db,
-    history: researchHistory,
-    fundamentals: companyFilings,
-    members: mlMembers,
-    releaseStalledScans: env.RESEARCH_MODE === 'companion',
-    sip: sipClient
-      ? (
-          (c) => (req) =>
-            fetchSipPage(c, req)
-        )(sipClient)
-      : undefined,
-    isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
-    patternMembers: async () => {
-      const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
-      return {
-        members: await patternMembers(owner),
-        sessionMembers: await patternSessionMembers(),
-        from: env.PATTERN_SNAPSHOT_FROM,
-      };
-    },
-    logger,
-  });
+  if (jobs.allows('companion_fetch')) {
+    companionFetch = startCompanionFetchLoop({
+      db,
+      research: research.db,
+      history: researchHistory,
+      fundamentals: companyFilings,
+      members: mlMembers,
+      releaseStalledScans: env.RESEARCH_MODE === 'companion',
+      sip: sipClient
+        ? (
+            (c) => (req) =>
+              fetchSipPage(c, req)
+          )(sipClient)
+        : undefined,
+      isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
+      patternMembers: async () => {
+        const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
+        return {
+          members: await patternMembers(owner),
+          sessionMembers: await patternSessionMembers(),
+          from: env.PATTERN_SNAPSHOT_FROM,
+        };
+      },
+      logger,
+    });
+    jobs.started('companion_fetch');
+  }
   const companionResearch = env.RESEARCH_MODE === 'companion';
   if (companionResearch)
     logger.info(
       'research runs on the Local Companion (RESEARCH_MODE=companion): ML and pattern snapshot jobs off',
     );
-  if (env.ML_SNAPSHOTS === 'on' && !companionResearch) {
+  if (jobs.allows('ml_snapshots') && env.ML_SNAPSHOTS === 'on' && !companionResearch) {
     // ML feature snapshots and labels (ADR 0086), through the sharing admin's feeds.
     mlSnapshots = startMlSnapshotLoop({
       db,
@@ -735,9 +777,10 @@ if (databaseUrl) {
       logger,
       pollMs: env.ML_SNAPSHOT_POLL_MS,
     });
+    jobs.started('ml_snapshots');
     logger.info('ml snapshot job started');
   }
-  if (patternSnapshotsOn(env) && !companionResearch) {
+  if (jobs.allows('pattern_snapshots') && patternSnapshotsOn(env) && !companionResearch) {
     // Pattern discovery's factor store (ADR 0091), through the sharing admin's feeds.
     patternSnapshots = startPatternSnapshotLoop({
       db,
@@ -750,11 +793,13 @@ if (databaseUrl) {
       logger,
       pollMs: env.PATTERN_SNAPSHOT_POLL_MS,
     });
+    jobs.started('pattern_snapshots');
     logger.info({ groups: patternGroups }, 'pattern snapshot job started');
   }
   // Point-in-time S&P 500 membership (data inputs part 2, item C, N324): the imported file,
   // stored and resolved through the sharing admin's feeds; back tests read members as of each day.
-  if (env.GROUP_MEMBERSHIP_SYNC === 'on') {
+  if (jobs.allows('group_membership') && env.GROUP_MEMBERSHIP_SYNC === 'on') {
+    jobs.started('group_membership');
     membership = startMembershipSync({
       db,
       research: research.db,
@@ -777,7 +822,9 @@ if (databaseUrl) {
   // earnings calendar; without it the job logs "not configured" once and never starts.
   const shortFake = env.SHORT_INTEREST_FAKE ? new FakeFinra() : undefined;
   const shortMode = shortInterestMode(env);
-  if (shortMode === 'off') {
+  if (!jobs.allows('short_interest')) {
+    // Production profile: absent (N636).
+  } else if (shortMode === 'off') {
     logger.info('short interest: switched off (SHORT_INTEREST_ENABLED=off)');
   } else if (shortMode === 'not_configured') {
     logger.info(
@@ -816,11 +863,14 @@ if (databaseUrl) {
         return [...ids];
       },
     });
+    jobs.started('short_interest');
     logger.info('short interest job started');
   }
   // CNN's Fear & Greed Index (brief v0.2, N498, ADR 0140): stored once for everyone.
   // FNG_POLL=off is the kill switch: no request reaches CNN, stored days stay.
-  if (env.FNG_POLL === 'off') {
+  if (!jobs.allows('fear_greed')) {
+    // Production profile: absent (N636).
+  } else if (env.FNG_POLL === 'off') {
     logger.info('fear & greed: switched off (FNG_POLL=off)');
   } else {
     const fngFake = env.FNG_FAKE ? new FakeCnn() : undefined;
@@ -831,20 +881,25 @@ if (databaseUrl) {
       ),
       logger,
     });
+    jobs.started('fear_greed');
     logger.info('fear & greed job started');
   }
   // The indices strip (ADR 0146): Cboe's delayed quotes for SPX, NDX and the VIX,
   // shared by everyone. INDEX_QUOTES=off stops every quote request.
-  indexStrip = startIndexLoop({
-    db,
-    cboe,
-    quotes: env.INDEX_QUOTES === 'on',
-    fetch: cboeFetch,
-    quoteUrl: env.INDEX_QUOTE_URL,
-    logger,
-  });
-  logger.info({ quotes: env.INDEX_QUOTES }, 'index strip job started');
-  if (env.PRICE_RANGES === 'on') {
+  if (jobs.allows('index_strip')) {
+    indexStrip = startIndexLoop({
+      db,
+      cboe,
+      quotes: env.INDEX_QUOTES === 'on',
+      fetch: cboeFetch,
+      quoteUrl: env.INDEX_QUOTE_URL,
+      logger,
+    });
+    jobs.started('index_strip');
+    logger.info({ quotes: env.INDEX_QUOTES }, 'index strip job started');
+  }
+  if (jobs.allows('price_ranges') && env.PRICE_RANGES === 'on') {
+    jobs.started('price_ranges');
     // 52-week lows and highs (N290, ADR 0099), through the sharing admin's feeds.
     let groupsResolvedOn = '';
     priceRanges = startPriceRangeLoop({
@@ -882,18 +937,38 @@ if (databaseUrl) {
     });
     logger.info('52-week range job started');
   }
-  companies = startCompanyReportLoop({
-    db,
-    fundamentals,
-    privateKey: credentialKey,
-    logger,
-    pollMs: env.BACKTEST_POLL_MS,
-  });
+  if (jobs.allows('company_reports')) {
+    companies = startCompanyReportLoop({
+      db,
+      fundamentals,
+      privateKey: credentialKey,
+      logger,
+      pollMs: env.BACKTEST_POLL_MS,
+    });
+    jobs.started('company_reports');
+  }
+  // The job list (N636): what this worker runs, so the production shape can be checked.
+  const list = jobs.list();
+  logger.info(
+    {
+      profile: jobs.profile,
+      on: list.filter((j) => j.on).map((j) => j.id),
+      off: list.filter((j) => !j.on).map((j) => j.id),
+    },
+    'worker jobs',
+  );
 } else {
   logger.warn('No database URL is set; the worker runs no jobs');
 }
 
-const server = createHealthServer(loop ? 'backtests+runtimes' : 'none');
+const server = createHealthServer(runtimes ? 'backtests+runtimes' : 'none', {
+  profile: jobs.profile,
+  loops: () =>
+    jobs
+      .list()
+      .filter((j) => j.on)
+      .map((j) => j.id),
+});
 server.listen(env.WORKER_HEALTH_PORT, () => {
   logger.info({ port: env.WORKER_HEALTH_PORT }, 'worker health endpoint listening');
 });

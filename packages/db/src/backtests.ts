@@ -27,6 +27,8 @@ import {
   type MachineDefinition,
   type StrategyDefinition,
   capitalOf,
+  isProductionProfile,
+  RESEARCH_ABSENT_TEXT,
 } from '@tm/domain';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
@@ -163,6 +165,10 @@ export async function startBacktest(
   strategyId: string,
   inputs: BacktestInputs,
 ): Promise<BacktestRunDetail> {
+  // Back tests run on the local install, never on production (N636, ADR 0170 A3).
+  if (isProductionProfile()) {
+    throw new StrategyError('invalid_state', RESEARCH_ABSENT_TEXT, { reason: 'research_absent' });
+  }
   // One request at a time per user, so the limits below can't be raced.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('backtest:' || ${userId}))`);
 

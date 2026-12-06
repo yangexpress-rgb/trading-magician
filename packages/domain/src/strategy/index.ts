@@ -39,3 +39,4 @@ export * from './machine-plan';
 export * from './wheel';
 export * from './wheel-sales';
 export * from './wheel-campaigns';
+export * from './live-eligibility';

@@ -88,6 +88,8 @@ interface Props {
   baseCurrency: string;
   /** Versions and status history, rendered last in the Execution section. */
   history?: ReactNode;
+  /** False on the production profile (N636): no Back test section; back tests run locally. */
+  research?: boolean;
 }
 
 type SaveState =
@@ -128,6 +130,7 @@ export function StrategyEditor({
   timeZone,
   baseCurrency,
   history,
+  research = true,
 }: Props) {
   const router = useRouter();
   const [instruments, setInstruments] = useState(initialInstruments);
@@ -145,7 +148,7 @@ export function StrategyEditor({
   const dirty = rulesDirty;
   const issues = useMemo(() => structuralIssues(definition), [definition]);
   const { state: validation, recheck } = useValidation(strategyId, rowVersion);
-  const backtests = useBacktests(strategyId);
+  const backtests = useBacktests(strategyId, research);
   const { latestText, draftTested } = backtestStanding(backtests, validation, rulesDirty);
 
   // When a run ends, check again so validation picks up the new back test.
@@ -313,6 +316,7 @@ export function StrategyEditor({
           {stateText}
         </p>
         <SectionNav
+          hide={research ? [] : ['back-test']}
           states={{
             strategy: dirty ? 'unsaved changes' : strategyState(validation),
             'back-test': BACKTEST_STATE[draftTested],
@@ -432,20 +436,22 @@ export function StrategyEditor({
             onRecheck={recheck}
           />
         </PageSection>
-        <PageSection
-          id="back-test"
-          description="Runs the saved rules over historical data. Results are estimates, not guarantees."
-        >
-          <BackTestSection
-            backtests={backtests}
-            dirty={rulesDirty}
-            validation={validation}
-            latestText={latestText}
-            draftTested={draftTested}
-            definition={definition}
-            instruments={instruments}
-          />
-        </PageSection>
+        {research && (
+          <PageSection
+            id="back-test"
+            description="Runs the saved rules over historical data. Results are estimates, not guarantees."
+          >
+            <BackTestSection
+              backtests={backtests}
+              dirty={rulesDirty}
+              validation={validation}
+              latestText={latestText}
+              draftTested={draftTested}
+              definition={definition}
+              instruments={instruments}
+            />
+          </PageSection>
+        )}
         <PageSection
           id="execution"
           className="phone:order-first"

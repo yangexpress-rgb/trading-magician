@@ -22,3 +22,6 @@ __pycache__/
 # The local install's secrets (deploy/local, ADR 0166)
 deploy/local/web.env
 deploy/local/worker.env
+# The evening auto-update's log and day marker (N638)
+deploy/local/update.log
+deploy/local/.auto-update-day

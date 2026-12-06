@@ -4,6 +4,8 @@
 #   ./tm open      start anything that is stopped, then open the app
 #   ./tm stop      stop everything; data is kept
 #   ./tm update    fetch main, build, migrate, restart (asks first during market hours)
+#   ./tm update --auto   the evening auto-update (N638): 8:15-11:59 PM New York, once an evening
+#   ./tm auto-update on|off|status   the LaunchAgent that runs it every 15 minutes
 #   ./tm status    what is running, the commit, the last backup
 #   ./tm setup     once: make the secrets files (.env, web.env, worker.env)
 #   ./tm backup    dump both databases now
@@ -130,11 +132,20 @@ ensure_web_port() {
   web_port_bound || die "the app started without its port 3000. See: $HERE/tm logs web"
 }
 
+# The time in New York, as `date +FORMAT`. TM_TEST_NOW (GNU date only) fixes it for tests.
+ny() {
+  if [ -n "${TM_TEST_NOW:-}" ]; then
+    TZ=America/New_York date -d "$TM_TEST_NOW" "+$1"
+  else
+    TZ=America/New_York date "+$1"
+  fi
+}
+
 # Regular-session hours in New York, weekdays 9:25 to 16:05 (holidays count as open: safer).
 market_hours() {
   local day hm
-  day=$(TZ=America/New_York date +%u)
-  hm=$(TZ=America/New_York date +%H%M)
+  day=$(ny %u)
+  hm=$(ny %H%M)
   [ "$day" -le 5 ] && [ "$((10#$hm))" -ge 925 ] && [ "$((10#$hm))" -le 1605 ]
 }
 
@@ -186,6 +197,7 @@ EOF
       ln -sf "$action" "$HOME/Desktop/$(basename "$action")"
     done
     say "Put Open, Stop and Update Trading Magician on the Desktop."
+    auto_update_wanted && install_auto_update && say "Evening auto-update is on (8:15 PM New York)."
   fi
   say "Set up. Backups go to: $backups"
 }
@@ -321,15 +333,188 @@ cmd_logs() {
   compose logs -f --tail 200 "$@"
 }
 
+# --- The evening auto-update (N638, ADR 0170 B1) -----------------------------
+# A LaunchAgent runs `tm update --auto` every 15 minutes. From 8:15 PM to 11:59 PM
+# New York, once an evening, it applies main's latest commit the way `tm update`
+# does, refusing during market hours, and leaves a notification in the app with
+# the from and to commits and the result. A failure leaves the previous version
+# running. Nothing here prompts: it runs with no one watching.
+
+AGENT_LABEL="com.tradingmagician.auto-update"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+UPDATE_LOG="$HERE/update.log"
+IMAGE="trading-magician-local"
+
+log_update() { printf '%s %s\n' "$(ny '%Y-%m-%d %H:%M:%S %Z')" "$*" >> "$UPDATE_LOG"; }
+
+# The evening window in New York: 20:15 to 23:59, every day (market hours never fall in it).
+in_evening_window() {
+  local hm
+  hm=$(ny %H%M)
+  [ "$((10#$hm))" -ge 2015 ] && [ "$((10#$hm))" -le 2359 ]
+}
+
+# The in-app notification, from the image that is running now, plus a Mac
+# notification so a failure is seen even when the app can't record it.
+notify_update() {
+  local from="$1" to="$2" result="$3" step="${4:-}"
+  local args=(--from "$from" --to "$to" --result "$result" --trigger auto)
+  [ -n "$step" ] && args+=(--step "$step")
+  if compose run --rm --no-deps -T migrate pnpm --silent --filter @tm/db install:notify "${args[@]}" >> "$UPDATE_LOG" 2>&1; then
+    log_update "notification left ($result${step:+ at $step})"
+  else
+    log_update "could not leave the in-app notification ($result${step:+ at $step})"
+  fi
+  if [ "$(uname)" = Darwin ]; then
+    local text="Updated ${from:0:12} → ${to:0:12}"
+    [ "$result" = ok ] || text="Update ${from:0:12} → ${to:0:12} failed at $step; still running ${from:0:12}"
+    osascript -e "display notification \"$text\" with title \"Trading Magician\"" > /dev/null 2>&1 || true
+  fi
+}
+
+# Puts the previous commit and images back and starts them again.
+roll_back() {
+  local before="$1"
+  git -C "$REPO" reset --quiet --keep "$before" || git -C "$REPO" checkout --quiet "$before" -- . || true
+  if docker image inspect "$IMAGE:previous" > /dev/null 2>&1; then
+    docker image tag "$IMAGE:previous" "$IMAGE:latest"
+  fi
+  compose up -d --remove-orphans >> "$UPDATE_LOG" 2>&1 || true
+}
+
+cmd_update_auto() {
+  need_setup
+  local day marker="$HERE/.auto-update-day"
+  day=$(ny %F)
+  in_evening_window || return 0
+  [ "$(cat "$marker" 2>/dev/null || true)" = "$day" ] && return 0
+  # The same refusal as by hand, holidays included; it can't ask, so it refuses.
+  if market_hours; then
+    log_update "refused: market hours"
+    return 0
+  fi
+  docker info > /dev/null 2>&1 || { log_update "skipped: Docker is not running"; return 0; }
+  printf '%s\n' "$day" > "$marker"
+  local before after
+  before="$(git -C "$REPO" rev-parse HEAD)"
+  if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then
+    log_update "failed: the checkout has local changes"
+    notify_update "$before" "$before" failed "checkout (local changes)"
+    return 1
+  fi
+  if ! git -C "$REPO" fetch --quiet origin main >> "$UPDATE_LOG" 2>&1; then
+    log_update "failed: fetch"
+    notify_update "$before" "$before" failed fetch
+    return 1
+  fi
+  after="$(git -C "$REPO" rev-parse origin/main)"
+  if [ "$after" = "$before" ]; then
+    log_update "nothing new on main (${before:0:12})"
+    return 0
+  fi
+  log_update "updating ${before:0:12} -> ${after:0:12}"
+  # Keep the running images, so a failed start can go back to them.
+  docker image inspect "$IMAGE:latest" > /dev/null 2>&1 && docker image tag "$IMAGE:latest" "$IMAGE:previous"
+  if ! { git -C "$REPO" checkout --quiet main && git -C "$REPO" merge --quiet --ff-only origin/main; } >> "$UPDATE_LOG" 2>&1; then
+    git -C "$REPO" reset --quiet --keep "$before" || true
+    log_update "failed: checkout"
+    notify_update "$before" "$after" failed checkout
+    return 1
+  fi
+  # A failed build changes nothing that runs: the containers keep the previous image.
+  if ! compose build >> "$UPDATE_LOG" 2>&1; then
+    git -C "$REPO" reset --quiet --keep "$before" || true
+    log_update "failed: build; still running ${before:0:12}"
+    notify_update "$before" "$after" failed build
+    return 1
+  fi
+  if [ -n "$(port_owner)" ] || ! compose up -d --remove-orphans >> "$UPDATE_LOG" 2>&1; then
+    roll_back "$before"
+    log_update "failed: start (migrate, web or worker); back on ${before:0:12}"
+    notify_update "$before" "$after" failed start
+    return 1
+  fi
+  web_port_bound || compose up -d --no-deps --force-recreate web >> "$UPDATE_LOG" 2>&1 || true
+  if ! wait_for_app > /dev/null; then
+    roll_back "$before"
+    log_update "failed: the app did not answer; back on ${before:0:12}"
+    notify_update "$before" "$after" failed "health check"
+    return 1
+  fi
+  log_update "updated to ${after:0:12}"
+  notify_update "$before" "$after" ok
+}
+
+auto_update_wanted() { ! grep -q '^TM_AUTO_UPDATE=off' "$HERE/.env" 2>/dev/null; }
+
+# Installs (or refreshes) the LaunchAgent. macOS only; elsewhere it says so.
+install_auto_update() {
+  [ "$(uname)" = Darwin ] || { say "The evening auto-update needs macOS (launchd)."; return 0; }
+  mkdir -p "$(dirname "$AGENT_PLIST")"
+  cat > "$AGENT_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>$HERE/tm</string><string>update</string><string>--auto</string></array>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><false/>
+  <key>StandardOutPath</key><string>$UPDATE_LOG</string>
+  <key>StandardErrorPath</key><string>$UPDATE_LOG</string>
+</dict>
+</plist>
+PLIST
+  launchctl bootout "gui/$(id -u)/$AGENT_LABEL" > /dev/null 2>&1 || true
+  launchctl bootstrap "gui/$(id -u)" "$AGENT_PLIST" 2> /dev/null || launchctl load -w "$AGENT_PLIST" 2> /dev/null || true
+}
+
+# Open and Update put the LaunchAgent in place unless it was switched off.
+ensure_auto_update() {
+  [ "$(uname)" = Darwin ] || return 0
+  auto_update_wanted || return 0
+  [ -f "$AGENT_PLIST" ] && return 0
+  install_auto_update
+  say "Evening auto-update is on (8:15 PM New York; ./tm auto-update off to stop it)."
+}
+
+cmd_auto_update() {
+  case "${1:-status}" in
+    on)
+      [ -f "$HERE/.env" ] && sed -i.bak '/^TM_AUTO_UPDATE=/d' "$HERE/.env" && rm -f "$HERE/.env.bak"
+      install_auto_update
+      say "Evening auto-update is on: every evening after 8:15 PM New York." ;;
+    off)
+      if [ "$(uname)" = Darwin ]; then
+        launchctl bootout "gui/$(id -u)/$AGENT_LABEL" > /dev/null 2>&1 || launchctl unload "$AGENT_PLIST" > /dev/null 2>&1 || true
+        rm -f "$AGENT_PLIST"
+      fi
+      if [ -f "$HERE/.env" ]; then
+        sed -i.bak '/^TM_AUTO_UPDATE=/d' "$HERE/.env" && rm -f "$HERE/.env.bak"
+        printf 'TM_AUTO_UPDATE=off\n' >> "$HERE/.env"
+      fi
+      say "Evening auto-update is off. ./tm update still works by hand." ;;
+    status)
+      if [ -f "$AGENT_PLIST" ]; then say "Evening auto-update: on"; else say "Evening auto-update: off"; fi
+      say "Last evening tried: $(cat "$HERE/.auto-update-day" 2>/dev/null || echo never)"
+      [ -f "$UPDATE_LOG" ] && tail -5 "$UPDATE_LOG" ;;
+    *) die "usage: tm auto-update on|off|status" ;;
+  esac
+}
+
 case "${1:-}" in
-  open | start) cmd_open ;;
+  open | start) cmd_open; ensure_auto_update ;;
   stop) cmd_stop ;;
-  update) shift; cmd_update "$@" ;;
+  update)
+    shift
+    if [ "${1:-}" = --auto ]; then cmd_update_auto; else cmd_update "$@"; ensure_auto_update; fi ;;
+  auto-update) shift; cmd_auto_update "$@" ;;
   status) cmd_status ;;
   setup) cmd_setup ;;
   backup) cmd_backup ;;
   restore) shift; cmd_restore "$@" ;;
   counts) shift; cmd_counts "$@" ;;
   logs) shift; cmd_logs "$@" ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

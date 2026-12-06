@@ -37,14 +37,17 @@ import { useExecutionStatus } from './use-decisions';
  */
 export function PhoneShell({
   isAdmin = false,
+  research = true,
   pendingShares = 0,
 }: {
   isAdmin?: boolean;
   pendingShares?: number;
+  /** False on the production profile (N636): no research tools. */
+  research?: boolean;
 }) {
   const phone = usePhone();
   if (!phone) return null;
-  return <PhoneBar isAdmin={isAdmin} pendingShares={pendingShares} />;
+  return <PhoneBar isAdmin={isAdmin} pendingShares={pendingShares} research={research} />;
 }
 
 const under = (pathname: string, p: string) => pathname === p || pathname.startsWith(`${p}/`);
@@ -84,7 +87,26 @@ const tabClass =
   'relative flex min-h-[calc(52px*var(--tm-bar-size,1))] w-full min-w-11 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[calc(11px*var(--tm-bar-size,1))] leading-tight font-medium text-[var(--tm-bar-ink,var(--tm-ink-muted))]';
 const currentClass = 'bg-ink/10 font-semibold !text-[var(--tm-bar-ink,var(--tm-ink))]';
 
-function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares: number }) {
+// Production has no Sentiment page (N636): its bar slot goes to the running strategies.
+const PRODUCTION_SLOT = {
+  href: '/execution/strategies',
+  label: 'Strategies',
+  icon: <RunsIcon />,
+  current: (p: string) => under(p, '/execution/strategies'),
+};
+
+function PhoneBar({
+  isAdmin,
+  pendingShares,
+  research,
+}: {
+  isAdmin: boolean;
+  pendingShares: number;
+  research: boolean;
+}) {
+  const tabs = research
+    ? TABS
+    : TABS.map((t) => (t.href === '/research/sentiment' ? PRODUCTION_SLOT : t));
   const pathname = usePathname();
   const [more, setMore] = useState(false);
   const { status } = useExecutionStatus();
@@ -104,7 +126,7 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
         className="fixed right-[calc(0.75rem+env(safe-area-inset-right)+(100vw-1.5rem-env(safe-area-inset-left)-env(safe-area-inset-right))*0.0275)] bottom-[max(var(--tm-bar-bottom,15px),calc(env(safe-area-inset-bottom)-34px+var(--tm-bar-bottom,15px)))] left-[calc(0.75rem+env(safe-area-inset-left)+(100vw-1.5rem-env(safe-area-inset-left)-env(safe-area-inset-right))*0.0275)] z-30 rounded-full border border-line bg-surface/85 p-1.5 shadow-lg backdrop-blur-md"
       >
         <ul className="grid grid-cols-5 gap-1">
-          {TABS.map((t) => {
+          {tabs.map((t) => {
             const current = t.current(pathname);
             return (
               <li key={t.href}>
@@ -144,7 +166,12 @@ function PhoneBar({ isAdmin, pendingShares }: { isAdmin: boolean; pendingShares:
         </ul>
       </nav>
       <Sheet open={more} onClose={() => setMore(false)} title="More">
-        <MoreList isAdmin={isAdmin} pendingShares={pendingShares} close={() => setMore(false)} />
+        <MoreList
+          isAdmin={isAdmin}
+          pendingShares={pendingShares}
+          research={research}
+          close={() => setMore(false)}
+        />
       </Sheet>
     </>
   );
@@ -155,11 +182,13 @@ const rowClass =
 
 function MoreList({
   isAdmin,
+  research,
   pendingShares,
   close,
 }: {
   isAdmin: boolean;
   pendingShares: number;
+  research: boolean;
   close: () => void;
 }) {
   const router = useRouter();
@@ -175,7 +204,7 @@ function MoreList({
     { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
     // Each Quantitative Research tool on its own row, not grouped (N553); Sentiment is on the bar.
-    ...RESEARCH_TOOLS.filter((t) => t.href !== '/research/sentiment').map((t) => ({
+    ...RESEARCH_TOOLS.filter((t) => research && t.href !== '/research/sentiment').map((t) => ({
       href: t.href,
       label: t.label,
       icon: <ResearchIcon />,
