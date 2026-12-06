@@ -1,6 +1,7 @@
 # ADR 0166: Production deploys from a `production` branch; everything else runs on the local install
 
-- **Status:** accepted (cutover not started; its timing is Yong's call)
+- **Status:** accepted (cutover not started; its timing is Yong's call); decision 5 superseded by
+  ADR 0170 B1 (the local install updates itself every evening)
 - **Date:** 2026-12-06
 - **Design refs:** N625, N626. Live-trading readiness brief v0.5 (Yong, 2026-12-06): D6 (staging,
   back tests, paper trading and research move to a local install on Yong's Mac; Railway hosts

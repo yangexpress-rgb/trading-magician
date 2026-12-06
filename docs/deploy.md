@@ -201,6 +201,9 @@ reset passwords, create, revoke and release invite codes, and read the whole aud
 
 ### Research database (ADR 0115)
 
+For staging (until the cutover) and the local install only. Production never has one (ADR 0170
+A2); under `DEPLOY_PROFILE=production` these variables stop web and worker from starting.
+
 Research data (factor snapshots, raw option chains, pattern results, ML training data, back test
 trades) lives in a second Postgres service with its own volume, so a full research volume can
 never stop trading. Without the variables below the same tables in the main database are used.
@@ -246,43 +249,114 @@ variable or data reaches it.
    `CREDENTIALS_PUBLIC_KEY` from that key ([Credential key](#credential-key-aws-kms)), Stripe's
    production webhook. Never share a secret with staging or the local install. Leave
    `SIGNUP_PLAN` and `SIGNUP_MODE` unset.
-3. No `RESEARCH_DATABASE_*` variables: production has no Research database, and the app falls
-   back to Core for the little research data it touches (ADR 0115). Leave `RESEARCH_MODE` unset.
-4. On the worker, switch off the research loops production does not need:
-
-   ```text
-   OPTIONS_RECORDING=off
-   ML_SNAPSHOTS=off
-   PATTERN_SNAPSHOT_ENABLED=off
-   SHORT_INTEREST_ENABLED=off
-   PRICE_RANGES=off
-   FNG_POLL=off
-   ```
-
-   Switch one back on only when a production strategy reads that data.
+3. Set `DEPLOY_PROFILE=production` on **web** and **worker** (the web pre-deploy step reads web's
+   variables). This is the production profile ([below](#the-production-profile-adr-0170)). Set no
+   `RESEARCH_DATABASE_*` variable and no `RESEARCH_MODE`: under the profile web, worker and the
+   migrate step refuse to start when one is set, so a Research database can never be attached by
+   accident. Create no Research Postgres, no ml-trainer and no volume besides Core's.
+4. Nothing else to switch off: under the profile the worker starts no research loop, whatever
+   `OPTIONS_RECORDING`, `ML_SNAPSHOTS` and the other per-loop switches say. Leave them unset.
 
 5. Check production: the home page loads over HTTPS, `/api/health/system` is 200, the worker log
    shows `credential key loaded` with `source: aws-kms`, and `pnpm --filter @tm/db db:migrate`
    run once more against production's `DATABASE_URL` applies nothing.
 
-### Promoting a commit to production (ADR 0166)
+### Promoting a commit to production (ADR 0166, ADR 0170 B2 to B5)
 
-1. The commit has run on the local install for at least one full trading day (open to the next
-   morning's final close) with a clean worker log.
-2. Open a pull request from that commit into `production`, naming the commit, the day it ran
-   locally and any migrations. It needs Yong's own OK; auto-merge is never on for it.
-3. With a migration, merge in the evening (after 8:15 PM ET), never during market hours.
-4. Watch the web pre-deploy (migrations) and the worker's first valuation pass.
+A promotion is a **package** of two parts:
+
+1. **The promotion PR**, fast-forwarding `production` to a commit of `main` that the local install
+   has run for at least one full trading day (open to the next morning's final close) with a clean
+   worker log. Auto-merge is never turned on for it.
+2. **The promotion note**, one page, from [`docs/templates/promotion-note.md`](templates/promotion-note.md),
+   in the PR body: what changed, the soak evidence (which install, since when), the D4 evidence
+   (a current back test of the exact version and its paper record) and the A4 eligibility result
+   of each live strategy version, as the strategy page shows it.
+
+Yong's only acts are reading the note and merging the PR. Then:
+
+- Production deploys itself from `production` on merge (Railway auto-deploy, B3).
+- Migrations ride the promotion; a promotion with a migration is merged in the evening (after
+  8:15 PM New York), never during market hours.
+- Watch the web pre-deploy (migrations) and the worker's first valuation pass.
+- **Nothing is edited directly on production** (B5): no variable change, hand-run SQL or redeploy
+  of another commit outside a promotion. A hotfix goes `main` → local install → promotion like
+  any change; only Yong's explicit word, recorded in the note, waives the soak.
+- **Secrets stay put** (B6): live keys exist only on production and are entered there by Yong;
+  paper keys only on the local install. Keys never travel with a promotion, a dump or a document.
+
+### Rolling back production (ADR 0170 B4)
+
+Reverting `production` to its previous commit is exempt from the soak and the evening window: it
+needs only Yong's approval. Open a PR into `production` that resets it to the previous commit (or
+reverts the promotion's merge), Yong merges it, production redeploys. The promotion note's
+Rollback line and the paperwork follow afterwards. A migration that already ran is not undone by
+a rollback: the previous code must still run on the newer schema, which is why migrations are
+written to be backward compatible for one release.
 
 ### Production's footprint
 
-For the D2 pilot production holds Core only: accounts, credentials, strategies, runtimes, orders,
-fills, valuations and their notifications, plus the instruments and calendars they need. Prices
-come live from Alpaca. The pilot (QQQ state machines, ADR 0124) reads bars only, so none of the
-Research tables (option chains, patterns, factors, back test trades) belong there. The pilot's
-back test and paper twin run on production by name (brief v0.5 Option A).
+Production holds Core only (ADR 0170 A2): accounts, credentials, theories, strategies, runtimes,
+orders, fills, positions, valuations, incidents, error rules and their notifications, plus the
+instruments and calendars they need. Prices come live from the broker (Alpaca bars and quotes).
+None of the Research data (option chains, patterns, factors, ML, back test trades, companion
+data) is there, and no service, variable or volume exists for it. The pilot's paper twin runs on
+production by name (brief v0.5 Option A); its back test evidence comes from the local install in
+the promotion note.
+
+### The production profile (ADR 0170)
+
+`DEPLOY_PROFILE=production` on web and worker is the production shape (N636). The build lands after
+the Dec 11 local cutover; until then this section is the design it follows. Under the profile:
+
+**Starts with Core only.** Web, worker and the pre-deploy migrate refuse to start when
+`RESEARCH_DATABASE_URL`, `RESEARCH_DATABASE_APP_URL`, `RESEARCH_DATABASE_WORKER_URL` or
+`RESEARCH_MODE` is set. The migrate step applies Core migrations only and skips the Research
+Store migrations and the study backfill.
+
+**Worker: the research loops it never starts** (enumerated from `apps/worker/src/main.ts`):
+
+| Loop                                           | What it does                                                                    | Why it is research                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------- |
+| Back-test queue (`startBacktestLoop`)          | Runs queued back tests                                                          | Back tests run locally (A3)                 |
+| Options chain recording (`startOptionsLoop`)   | Records daily option chains, options volume, the options history rebuild        | Research recording (option chains, signals) |
+| Live chains (`startLiveChainLoop`)             | Answers Research › Options chain requests                                       | Research page                               |
+| Events recording (`startEventsLoop`)           | EDGAR earnings and deals, the FMP/Finnhub calendar, DTB3 and FRED regime series | Research recording                          |
+| Short interest (`startShortInterestLoop`)      | FINRA short interest                                                            | Research recording                          |
+| Fear & Greed (`startSentimentLoop`)            | CNN Fear & Greed                                                                | Research recording                          |
+| Index strip (`startIndexLoop`)                 | Cboe SPX, NDX and VIX delayed quotes and history                                | Research page and recording                 |
+| 52-week ranges (`startPriceRangeLoop`)         | Stored 52-week lows and highs                                                   | Screener and Price charts data              |
+| Group membership sync (`startMembershipSync`)  | Point-in-time S&P 500 membership and its factor-store bars                      | Back tests and factor store                 |
+| ML snapshots (`startMlSnapshotLoop`)           | ML feature snapshots and labels                                                 | ML                                          |
+| Pattern snapshots (`startPatternSnapshotLoop`) | The factor store                                                                | Patterns                                    |
+| Event paths (`startEventPathLoop`)             | Pattern occurrences' event-study paths                                          | Patterns                                    |
+| Companion inbox (`startCompanionInboxLoop`)    | Applies the Local Companion's pushes (ML runs, predictions, pattern results)    | Companion                                   |
+| Companion fetch (`startCompanionFetchLoop`)    | Serves the companion's data requests, incl. Track B SIP pages                   | Companion, Track B ingestion                |
+| Stock screens (`startStockScreenLoop`)         | Research › Screener                                                             | Research page                               |
+| Price charts (`startPriceChartLoop`)           | Research › Price charts                                                         | Research page                               |
+| Watch-list quotes (`startWatchQuoteLoop`)      | Research › Watch list prices                                                    | Research page                               |
+| Company reports (`startCompanyReportLoop`)     | SEC company sections                                                            | Research page                               |
+| Uncovered probe (`runUncoveredProbe`)          | The one-off P0b broker test                                                     | Paper experiment                            |
+
+The ml-trainer service is not a worker loop: it is simply not created. Track B's S2 features run on
+the Local Companion, which production never pairs.
+
+**Worker: what still runs**: paper and live runtimes (incl. state machines and options lifecycle),
+feed checks, broker checks, valuations (closes and the catch-up), billing, heartbeat, instrument
+lookups, storage upkeep on Core (retention trims and the Core 80% alert) and the Alpaca traffic
+log. On start the worker logs `worker jobs` with the profile and every loop marked on or off, and
+`/healthz` reports the same list.
+
+**Web**: the Quantitative Research section, Settings › Local research storage and every back-test
+surface (the strategy page's Back test section and the back test API) are hidden and answer
+404; the companion API (`/api/companion/*`) answers 404 and pairing a companion is refused; the AI
+agent tools that run or read back tests or screens are refused. Theories, strategies, runs,
+orders, positions, performance, incidents, error rules, accounts and data feeds work as before.
 
 ### Local research companion (ADR 0116)
+
+The companion pairs with the local install only (and with staging until the cutover). Production
+never pairs one (ADR 0170 A2): under the production profile pairing is refused.
 
 `RESEARCH_MODE` on web is `cloud` (the default): research runs in the cloud and nothing changes.
 Set it to `companion` only once the producing companion (the platform admin's) is paired in
@@ -308,10 +382,34 @@ and only the platform admin's companion may publish.
 
 ### Production must not contain
 
-`CREDENTIALS_PRIVATE_KEY`, `RESEARCH_DATABASE_URL`, `SIGNUP_PLAN`, `SIGNUP_MODE=open`, `PAPER_CLOCK_START`, `ALPACA_FAKE`,
+`CREDENTIALS_PRIVATE_KEY`, any `RESEARCH_DATABASE_*` variable, `RESEARCH_MODE`, `SIGNUP_PLAN`, `SIGNUP_MODE=open`, `PAPER_CLOCK_START`, `ALPACA_FAKE`,
 `SEC_FAKE`, `EVENTS_FAKE`, `CUSTOM_REST_FAKE`, `CBOE_OPTIONS_FAKE`, `BILLING_FAKE`, `FNG_FAKE`, or any Stripe key that does not start with `sk_test_`/`rk_test_`
-(the apps refuse a live Stripe key). Check the Variables tab of web and worker before inviting
+(the apps refuse a live Stripe key). It must contain `DEPLOY_PROFILE=production` on web and
+worker. Check the Variables tab of web and worker before inviting
 anyone.
+
+## The local install's evening auto-update (ADR 0170 B1)
+
+The local install updates itself from `main` every evening (N638). It supersedes the by-hand rule
+of 2026-12-05 (ADR 0166 decision 5, brief v0.5 §3.6). The build lands after the Dec 11 cutover;
+until then this is the design it follows.
+
+- A macOS LaunchAgent made by `./tm setup` (and by `./tm open` or `./tm update` on an install that
+  lacks it) runs `./tm update --auto` every 15 minutes; it does something only from 8:15 PM to
+  11:59 PM New York, once per evening.
+- It goes through the same path as `./tm update`: the market-hours refusal (weekdays 9:25 AM to
+  4:05 PM New York, market holidays counted as open) refuses instead of asking; then fetch `main`,
+  build, migrate and restart, and wait for the app to answer.
+- Each update that finds a new commit leaves an in-app notification for the platform admins
+  (kind `install_update`) with the from and to commits and the result, plus a line in
+  `deploy/local/update.log`. Nothing new on `main`: no notification.
+- A failure leaves the previous version running: a failed fetch or build changes nothing (the
+  checkout goes back to the previous commit and the running containers are not touched); a failed
+  start puts the previous images back and starts them again. The notification says which step
+  failed. A migration that already ran stays applied.
+- `./tm update` by hand is unchanged. `./tm auto-update off` removes the LaunchAgent (and sets
+  `TM_AUTO_UPDATE=off` in `deploy/local/.env` so Open does not put it back); `./tm auto-update on`
+  and `./tm auto-update status` do what they say.
 
 ## Credential key (AWS KMS)
 
