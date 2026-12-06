@@ -332,7 +332,7 @@ jobs:
         run: echo "version=$(pnpm --filter @tm/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       # The browser download is cached per Playwright version (brief v0.1 §2.2).
       - id: browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
