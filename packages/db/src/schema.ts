@@ -2781,6 +2781,10 @@ export const optionChainSnapshots = pgTable(
   (t) => [
     unique('option_chain_snapshot_uq').on(t.contractId, t.asOfDate),
     index('option_chain_snapshot_day_idx').on(t.underlyingId, t.asOfDate),
+    // N622: the options and volume loops ask, every minute, which days since a
+    // date have snapshots (any underlying). Leading with the date lets them read
+    // the recent days from this index alone instead of scanning the whole table.
+    index('option_chain_snapshot_date_idx').on(t.asOfDate, t.underlyingId, t.fetchedAt),
     check('option_chain_snapshot_feed', sql`${t.feed} in ('cboe', 'opra', 'alpaca_indicative')`),
   ],
 );

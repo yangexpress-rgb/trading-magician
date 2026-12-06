@@ -1,0 +1,1 @@
+CREATE INDEX "option_chain_snapshot_date_idx" ON "option_chain_snapshot" USING btree ("as_of_date","underlying_id","fetched_at");
