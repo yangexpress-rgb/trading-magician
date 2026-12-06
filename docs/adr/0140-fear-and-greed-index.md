@@ -78,4 +78,4 @@ matched the FNG listing (venue CNN, provider cnn) raised in the database every t
 claimed it and stayed pending. Migration 0157 lets an index register from CNN / cnn too. The lookup
 worker now answers each claimed lookup on its own: one that breaks unexpectedly is logged with its
 error code and message, the rest of the batch still runs, and it is marked failed once its
-attempts are spent, so no lookup can hold one of a person's five pending slots for good.
+attempts are spent. The cap of five pending lookups per person is removed (Yong 2026-12-06).
