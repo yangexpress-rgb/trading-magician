@@ -2597,6 +2597,8 @@ export const NOTIFICATION_KINDS = [
   'account_alert',
   // N510 (ADR 0145): an options process sat out its third day or more as too wide to trade.
   'option_sit_outs',
+  // The local install's evening auto-update (N638, ADR 0170 B1).
+  'install_update',
 ] as const;
 
 /** In-app notifications (§16.3). Email and push come with Phase 4 preferences. */
@@ -2627,7 +2629,7 @@ export const notifications = pgTable(
       .where(sql`${t.readAt} is null`),
     check(
       'notification_kind',
-      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert', 'option_sit_outs')`,
+      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert', 'option_sit_outs', 'install_update')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
     check('notification_body_length', sql`char_length(${t.body}) <= 1000`),

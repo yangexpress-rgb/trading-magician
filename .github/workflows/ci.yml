@@ -99,6 +99,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # The local install's evening auto-update (N638), with stand-ins for Docker.
+      - run: bash deploy/local/test/auto-update.test.sh
       - run: pnpm build
 
   integration:

@@ -663,6 +663,8 @@ export const NOTIFICATION_KINDS = [
   'process_moved',
   'account_alert',
   'option_sit_outs',
+  // The local install's evening auto-update (N638, ADR 0170 B1).
+  'install_update',
 ] as const;
 export type NotificationKindDto = (typeof NOTIFICATION_KINDS)[number];
 
