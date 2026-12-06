@@ -53,7 +53,7 @@ with prices and limits as placeholders he can change.
   shows the plans' own figures, and worker code keeps `loadEntitlement` (it cannot call
   `is_platform_admin()`). At 1,000 an admin is told "Admins can run 1,000 back tests a day. Try again
   tomorrow."
-- **Billing page names an admin's uncapped limits (amended 2026-12-06, N622).** For a platform admin,
+- **Billing page names an admin's uncapped limits (amended 2026-12-06, N623).** For a platform admin,
   `loadPersonEntitlement` also returns `adminExempt` (the `ADMIN_EXEMPT` limits), and Settings ›
   Subscription and billing shows those rows' Allowed as "No limit (admin)" with no "Full" or "Over
   the limit" badge. Non-admins' rows, and the Plans comparison, are unchanged.

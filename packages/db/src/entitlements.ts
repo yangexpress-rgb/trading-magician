@@ -143,7 +143,7 @@ export const ADMIN_ALLOWANCES: Readonly<Partial<Record<CountLimit, number>>> = {
 export interface PersonEntitlement extends Entitlement {
   /** Limits raised for this person by an admin allowance; the plan's own figure stays in `plans`. */
   adminAllowances: CountLimit[];
-  /** Limits this person, a platform admin, has no cap on at all (`ADMIN_EXEMPT`, N622). */
+  /** Limits this person, a platform admin, has no cap on at all (`ADMIN_EXEMPT`, N623). */
   adminExempt: CountLimit[];
 }
 

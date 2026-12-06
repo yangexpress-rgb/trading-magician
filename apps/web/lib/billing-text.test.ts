@@ -49,7 +49,7 @@ describe('billing text', () => {
     expect(usageRows(limits, usage).every((r) => !r.admin)).toBe(true);
   });
 
-  it('shows "No limit (admin)" for limits an admin has no cap on, never full (N622)', () => {
+  it('shows "No limit (admin)" for limits an admin has no cap on, never full (N623)', () => {
     const limits = resolveLimits({ savedStrategies: 25, activeStrategies: 5 });
     const usage = {
       savedStrategies: 105,
