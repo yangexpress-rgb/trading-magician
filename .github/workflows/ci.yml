@@ -107,7 +107,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_USER: tm_owner
           POSTGRES_PASSWORD: ci_only_password
@@ -139,7 +139,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_USER: tm_owner
           POSTGRES_PASSWORD: ci_only_password
@@ -287,7 +287,7 @@ jobs:
         shard: [1, 2, 3]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_USER: tm_owner
           POSTGRES_PASSWORD: ci_only_password
