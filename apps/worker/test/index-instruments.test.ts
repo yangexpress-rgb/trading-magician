@@ -121,3 +121,15 @@ describe('the VIX, watched but never traded', () => {
     ).rejects.toMatchObject({ cause: { constraint_name: 'instrument_index_kind' } });
   });
 });
+
+describe('the CNN Fear & Greed index (N632)', () => {
+  it('finds "FNG" as the CNN Fear & Greed index', async () => {
+    const started = await as((tx) => requestInstrumentLookup(tx, { userId: user, symbol: 'FNG' }));
+    await runInstrumentLookups({ db: t.worker.db, ...opts });
+    const found = await as((tx) => getInstrumentLookup(tx, started.id));
+    expect(found).toMatchObject({
+      status: 'found',
+      instrument: { symbol: 'FNG', assetClass: 'index', venue: 'CNN', kind: 'indicator_only' },
+    });
+  });
+});

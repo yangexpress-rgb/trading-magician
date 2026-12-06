@@ -70,3 +70,12 @@ the staging worker on 2026-12-01 found:
   not follow.
 - Follow-ups named in the brief: an FNG overlay on Price charts (v1 links to Price charts with SPY
   compared), a Watch-list row, and the miner using FNG.
+
+## Amendment 2026-12-06 (N632)
+
+`register_instrument` allowed an index only from venue CBOE / provider cboe, so a lookup that
+matched the FNG listing (venue CNN, provider cnn) raised in the database every time the worker
+claimed it and stayed pending. Migration 0157 lets an index register from CNN / cnn too. The lookup
+worker now answers each claimed lookup on its own: one that breaks unexpectedly is logged with its
+error code and message, the rest of the batch still runs, and it is marked failed once its
+attempts are spent, so no lookup can hold one of a person's five pending slots for good.
