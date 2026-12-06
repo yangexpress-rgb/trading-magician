@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { paperWorkloadProblem } from '@tm/backtest';
+import { backtestDataEra, paperWorkloadProblem, type BacktestDataEra } from '@tm/backtest';
 import {
   canonicalJson,
   collectInstrumentUses,
@@ -259,6 +259,8 @@ export interface StrategyLatestBacktest {
   /** Net return in percent, for a completed run. */
   netReturnPct: string | null;
   finishedAt: Date | null;
+  /** N634: 'iex' for runs created before the SIP switch. */
+  dataEra: BacktestDataEra;
 }
 
 /**
@@ -554,12 +556,18 @@ export async function listStrategies(
           status: backtestRuns.status,
           netReturnPct: sql<string | null>`${backtestRuns.summary} ->> 'netReturnPct'`,
           finishedAt: backtestRuns.finishedAt,
+          createdAt: backtestRuns.createdAt,
         })
         .from(backtestRuns)
         .where(inArray(backtestRuns.strategyId, ids))
         .orderBy(backtestRuns.strategyId, desc(backtestRuns.createdAt))
     : [];
-  const latestByStrategy = new Map(latestRuns.map(({ strategyId, ...run }) => [strategyId, run]));
+  const latestByStrategy = new Map(
+    latestRuns.map(({ strategyId, createdAt, ...run }) => [
+      strategyId,
+      { ...run, dataEra: backtestDataEra(createdAt) },
+    ]),
+  );
   const runs = await activeRuns(tx, ids);
   // Each run's holdings line (N410), from its own fills.
   const held = await runHoldings(
@@ -1558,9 +1566,12 @@ export async function startStrategy(
     });
   }
   // O276: a Wheel is the only run on its account trading its stock (ADR 0126).
-  const wheelProblem = machine
-    ? undefined
-    : await wheelAccountProblem(tx, { strategyId: id, accountId: account.id, definition: stored });
+  // ADR 0169: state-machine runs count on both sides of the check.
+  const wheelProblem = await wheelAccountProblem(tx, {
+    strategyId: id,
+    accountId: account.id,
+    definition: stored,
+  });
   if (wheelProblem) {
     throw new StrategyError('transition_blocked', wheelProblem, {
       reason: 'wheel_shared_stock',

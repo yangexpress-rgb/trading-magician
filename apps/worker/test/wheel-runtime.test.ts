@@ -19,6 +19,7 @@ import {
   stopStrategy,
   updateStrategy,
   validateStoredStrategy,
+  wheelAccountProblem,
   withTenant,
   type Transaction,
 } from '@tm/db';
@@ -26,11 +27,13 @@ import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import {
   addBlockLeg,
   addDays,
+  createMachineDefinition,
   newWheelDefinition,
   removeProcessBlock,
   WHEEL_CALL_LEG_ID,
   WHEEL_PUT_LEG_ID,
   nyDate,
+  type MachineDefinition,
   type OptionLeg,
   type StrategyDefinition,
 } from '@tm/domain';
@@ -768,5 +771,58 @@ describe('the Wheel on paper', LIFECYCLE, () => {
     await stop(first.id);
     const second = await start('Wheel ZTSTA three', def, capitalFor(price));
     await stop(second.id);
+  });
+  it('counts state-machine runs on both sides (ADR 0169)', async () => {
+    clock = Date.parse('2026-11-03T14:31:00Z');
+    const price = await ztstaPrice();
+    const wheel = wheelOn(price, { strikeRule: { type: 'atm' } });
+    const base = createMachineDefinition();
+    const machine: MachineDefinition = {
+      ...base,
+      trade: { kind: 'signals', instrumentIds: [ztsta] },
+      machine: {
+        ...base.machine,
+        states: base.machine.states.map((st, i) =>
+          i === 0 ? { ...st, targets: [{ instrumentId: ztsta, weightPct: '50' }] } : st,
+        ),
+      },
+    };
+    const otherId = '00000000-0000-4000-8000-000000000169';
+    // A machine can't take a running Wheel's stock.
+    const w = await start('Wheel ZTSTA vs machine', wheel, capitalFor(price));
+    const [run] = await as((tx) =>
+      tx
+        .select({ accountId: schema.strategyRuntimes.accountId })
+        .from(schema.strategyRuntimes)
+        .where(eq(schema.strategyRuntimes.strategyId, w.id)),
+    );
+    const accountId = run!.accountId!;
+    expect(
+      await as((tx) =>
+        wheelAccountProblem(tx, { strategyId: otherId, accountId, definition: machine }),
+      ),
+    ).toContain('The options process "Wheel ZTSTA vs machine"');
+    // A machine on another stock is no clash.
+    const elsewhere: MachineDefinition = {
+      ...machine,
+      machine: {
+        ...machine.machine,
+        states: machine.machine.states.map((st) => ({ ...st, targets: [] })),
+      },
+    };
+    expect(
+      await as((tx) =>
+        wheelAccountProblem(tx, { strategyId: otherId, accountId, definition: elsewhere }),
+      ),
+    ).toBeUndefined();
+    await stop(w.id);
+    // A Wheel can't take a running machine's stock.
+    const m = await start('Machine ZTSTA', machine as unknown as StrategyDefinition);
+    expect(
+      await as((tx) =>
+        wheelAccountProblem(tx, { strategyId: otherId, accountId, definition: wheel }),
+      ),
+    ).toContain('"Machine ZTSTA" already trades this stock');
+    await stop(m.id);
   });
 });
