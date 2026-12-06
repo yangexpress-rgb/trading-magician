@@ -79,3 +79,9 @@ claimed it and stayed pending. Migration 0157 lets an index register from CNN / 
 worker now answers each claimed lookup on its own: one that breaks unexpectedly is logged with its
 error code and message, the rest of the batch still runs, and it is marked failed once its
 attempts are spent. The cap of five pending lookups per person is removed (Yong 2026-12-06).
+
+## Amendment 2026-12-06 (N633)
+
+A Watch list row for FNG is priced from the stored CNN reading (score against CNN's previous
+close, the latest stored day when no reading is kept) and marked as a daily value. The stock feed
+never prices it: Alpaca answered for an unrelated ticker that trades as FNG.

@@ -1,6 +1,8 @@
 import {
   feedScope,
+  latestSentimentDay,
   loadRouting,
+  loadSentimentReading,
   openCredential,
   saveWatchQuotes,
   watchListDemand,
@@ -30,7 +32,9 @@ import {
  * otherwise. Each person's symbols go through their own price feed, or the
  * admin's shared one (N237); people on the same feed share one request per
  * 100 symbols, so the shared key's request budget (ADR 0052) is barely
- * touched. Index rows such as the VIX come from Cboe's daily history.
+ * touched. Index rows such as the VIX come from Cboe's daily history; the
+ * CNN Fear & Greed row (FNG) from the app's own stored score (N633), never from
+ * a stock feed, which would price an unrelated ticker that trades as FNG.
  */
 
 const WATCH_TIMEOUT_MS = 15_000;
@@ -86,9 +90,15 @@ export async function runWatchQuotes(
   const due = (symbol: string, ms: number) => t - (state.asked.get(symbol) ?? 0) >= ms;
 
   const indices = new Set<string>();
+  const platform = new Set<string>();
   const byUser = new Map<string, Set<string>>();
   for (const { userId, symbol } of demand) {
-    if (indexListingBySymbol(symbol)?.provider === 'cboe') {
+    const listing = indexListingBySymbol(symbol);
+    if (listing?.platform) {
+      if (due(symbol, INDEX_REFRESH_MS)) platform.add(symbol);
+      continue;
+    }
+    if (listing?.provider === 'cboe') {
       if (due(symbol, INDEX_REFRESH_MS)) indices.add(symbol);
       continue;
     }
@@ -152,7 +162,53 @@ export async function runWatchQuotes(
       );
     }
   }
+  for (const symbol of platform) {
+    state.asked.set(symbol, t);
+    try {
+      const price = await fngWatchPrice(options.db, symbol);
+      if (price) prices.push(price);
+    } catch (error) {
+      options.logger.warn(
+        { err: { name: (error as Error).name } },
+        'watch list Fear & Greed score unavailable',
+      );
+    }
+  }
   return saveWatchQuotes(options.db, prices);
+}
+
+/**
+ * The Fear & Greed row (N633): CNN's latest headline score as the app last
+ * stored it, against CNN's previous close, as the Sentiment tab shows it;
+ * the last two stored daily scores when no reading is kept.
+ */
+export async function fngWatchPrice(
+  db: Database,
+  symbol: string,
+): Promise<WatchPriceResult | undefined> {
+  const source = 'CNN Fear & Greed (stored by the app)';
+  const stored = await loadSentimentReading(db);
+  if (stored && stored.reading.score > 0) {
+    const { score, previousClose, at } = stored.reading;
+    return {
+      symbol,
+      last: score,
+      prevClose: previousClose > 0 ? previousClose : null,
+      priceAt: new Date(at),
+      daily: true,
+      source,
+    };
+  }
+  const latest = await latestSentimentDay(db);
+  if (!latest) return undefined;
+  return {
+    symbol,
+    last: Number(latest.score),
+    prevClose: null,
+    priceAt: latest.knownAt,
+    daily: true,
+    source,
+  };
 }
 
 export interface WatchQuoteLoop {

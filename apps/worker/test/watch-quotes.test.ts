@@ -8,6 +8,7 @@ import {
   generateCredentialKeyPair,
   loadWatchQuotes,
   provisionWorkspace,
+  saveSentimentReading,
   schema,
   withTenant,
   type Transaction,
@@ -102,6 +103,38 @@ describe('watch list prices', () => {
 
     // Asked again only once the refresh interval has passed.
     expect(await runWatchQuotes(opts(), state)).toBe(0);
+  });
+
+  it('prices FNG from the stored CNN Fear & Greed score, never a stock feed (N633)', async () => {
+    const user = await createUser('watch-fng@example.test');
+    await as(user, async (tx) => {
+      await ensureWatchList(tx, user);
+      const group = await addWatchGroup(tx, user, 'Mood');
+      await addWatchItem(tx, user, { groupId: group, symbol: 'FNG' });
+    });
+    await saveSentimentReading(
+      t.worker.db,
+      {
+        score: 40,
+        rating: 'fear',
+        at: '2026-12-04T22:39:00Z',
+        previousClose: 44.5,
+        previous1Week: 30,
+        previous1Month: 50,
+        previous1Year: 60,
+        components: {},
+      },
+      new Date('2026-12-04T22:40:00Z'),
+    );
+    await runWatchQuotes(opts(), newWatchQuoteState());
+    const [fng] = await as(user, (tx) => loadWatchQuotes(tx, ['FNG']));
+    expect(fng).toMatchObject({
+      symbol: 'FNG',
+      last: 40,
+      prevClose: 44.5,
+      daily: true,
+      source: 'CNN Fear & Greed (stored by the app)',
+    });
   });
 
   it('prices nothing while no list is open', async () => {
