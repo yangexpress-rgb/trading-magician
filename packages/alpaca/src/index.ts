@@ -61,6 +61,8 @@ export {
 export {
   fetchOptionBars,
   fetchOptionContracts,
+  isRequestableOptionSymbol,
+  requestableOptionSymbols,
   type AlpacaOptionContract,
   type ContractQuery,
   type OptionBar,
