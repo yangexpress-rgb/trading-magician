@@ -280,3 +280,47 @@ export function barsResolver(bars: readonly Bar[], missing: ReadonlySet<number> 
     isStale: () => false,
   });
 }
+
+/** The Zhikong machine's states (brief v0.1 Appendix A): context for its measures' tests. */
+export const Z = { ATTACK: 'ATTACK', BASE: 'BASE', OUT: 'OUT' } as const;
+
+/**
+ * Zhikong brief v0.1 Appendix A on QQQ and TQQQ, reading the three new
+ * measures (N628–N630). A test fixture for the measures only: the machine
+ * itself is built after Yong confirms its interpretation points. "Otherwise
+ * stay" is a stay row for every state, above the unconditional last row the
+ * frame needs (the run starts there).
+ */
+export function zhikongExample(): MachineDefinition {
+  const kp = (op: ComparisonOperator) =>
+    cmp(metric('double_ema_slope', { period: 13 }), op, num('0'));
+  const tx = () => cmp(metric('stochastic_trend', { window: 55 }), 'lt', num('60'));
+  const dsh = () => cmp(metric('days_since_high', { window: 500 }), 'gt', num('100'));
+  return {
+    form: 'state_machine',
+    machineVersion: 1,
+    trade: { kind: 'signals', instrumentIds: [QQQ] },
+    machine: {
+      states: [
+        { id: Z.ATTACK, name: 'Attack', targets: [{ instrumentId: TQQQ, weightPct: '99' }] },
+        { id: Z.BASE, name: 'Base', targets: [{ instrumentId: QQQ, weightPct: '99' }] },
+        { id: Z.OUT, name: 'Out', targets: [] },
+      ],
+      rows: [
+        go('z1', Z.OUT, all(below200())),
+        go('z2', Z.BASE, all(current(Z.ATTACK), kp('lt'))),
+        go('z3', Z.ATTACK, all(kp('gt'), tx())),
+        go('z4', Z.ATTACK, all(kp('gt'), dsh())),
+        go('z5', Z.BASE, all(above200())),
+        {
+          id: 'z6',
+          outcome: { kind: 'stay' },
+          condition: all(current(Z.ATTACK, Z.BASE, Z.OUT)),
+        },
+        go('z7', Z.OUT),
+      ],
+    },
+    execution: { ...DEFAULT_MACHINE_EXECUTION },
+    risk: { ...DEFAULT_MACHINE_RISK },
+  };
+}
