@@ -302,6 +302,7 @@ describe('platform admins and the saved-strategy cap (N249)', () => {
     const mine = await as(user, loadPersonEntitlement);
     expect(mine.limits.backtestRunsPerDay).toBe(1_000);
     expect(mine.adminAllowances).toEqual(['backtestRunsPerDay']);
+    expect(mine.adminExempt).toEqual(['savedStrategies', 'activeStrategies']);
     // The plan itself, and the plain entitlement the worker reads, are unchanged.
     expect((await as(user, loadEntitlement)).limits.backtestRunsPerDay).toBe(100);
   });
@@ -318,6 +319,7 @@ describe('platform admins and the saved-strategy cap (N249)', () => {
     const mine = await as(user, loadPersonEntitlement);
     expect(mine.limits.backtestRunsPerDay).toBe(100);
     expect(mine.adminAllowances).toEqual([]);
+    expect(mine.adminExempt).toEqual([]);
   });
 
   it('still holds an admin to the other limits, such as accounts', async () => {

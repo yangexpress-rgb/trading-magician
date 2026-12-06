@@ -41,11 +41,30 @@ describe('billing text', () => {
       concurrentBacktests: 0,
       connectedAccounts: 0,
     };
-    const row = usageRows(limits, usage, ['backtestRunsPerDay']).find(
+    const row = usageRows(limits, usage, { allowances: ['backtestRunsPerDay'] }).find(
       (r) => r.key === 'backtestRunsPerDay',
     );
     expect(row).toMatchObject({ used: 100, allowed: 1_000, full: false, admin: true });
+    expect(row?.allowedText).toBe('1,000');
     expect(usageRows(limits, usage).every((r) => !r.admin)).toBe(true);
+  });
+
+  it('shows "No limit (admin)" for limits an admin has no cap on, never full (N622)', () => {
+    const limits = resolveLimits({ savedStrategies: 25, activeStrategies: 5 });
+    const usage = {
+      savedStrategies: 105,
+      activeStrategies: 20,
+      backtestRunsPerDay: 0,
+      concurrentBacktests: 0,
+      connectedAccounts: 0,
+    };
+    const rows = usageRows(limits, usage, { exempt: ['savedStrategies', 'activeStrategies'] });
+    expect(rows.slice(0, 2).map((r) => [r.used, r.allowedText, r.full, r.exempt])).toEqual([
+      [105, 'No limit (admin)', false, true],
+      [20, 'No limit (admin)', false, true],
+    ]);
+    // Without the exemption the same use is over the limit.
+    expect(usageRows(limits, usage)[0]).toMatchObject({ full: true, allowedText: '25' });
   });
 
   it('never lists real-money trading', () => {
