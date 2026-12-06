@@ -32,7 +32,8 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: [/invite\.spec\.ts$/, /\/mobile\//],
+      // The production profile's spec runs with its own config (N636).
+      testIgnore: [/invite\.spec\.ts$/, /\/mobile\//, /production-profile\.spec\.ts$/],
       use: {
         ...devices['Desktop Chrome'],
         // Lets a pre-installed browser be used instead of `playwright install`.

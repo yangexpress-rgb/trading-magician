@@ -306,8 +306,8 @@ the promotion note.
 
 ### The production profile (ADR 0170)
 
-`DEPLOY_PROFILE=production` on web and worker is the production shape (N636). The build lands after
-the Dec 11 local cutover; until then this section is the design it follows. Under the profile:
+`DEPLOY_PROFILE=production` on web and worker is the production shape (N636, built; merged after
+the Dec 11 local cutover). Under the profile:
 
 **Starts with Core only.** Web, worker and the pre-deploy migrate refuse to start when
 `RESEARCH_DATABASE_URL`, `RESEARCH_DATABASE_APP_URL`, `RESEARCH_DATABASE_WORKER_URL` or
@@ -391,8 +391,7 @@ anyone.
 ## The local install's evening auto-update (ADR 0170 B1)
 
 The local install updates itself from `main` every evening (N638). It supersedes the by-hand rule
-of 2026-12-05 (ADR 0166 decision 5, brief v0.5 §3.6). The build lands after the Dec 11 cutover;
-until then this is the design it follows.
+of 2026-12-05 (ADR 0166 decision 5, brief v0.5 §3.6). Built; merged after the Dec 11 cutover.
 
 - A macOS LaunchAgent made by `./tm setup` (and by `./tm open` or `./tm update` on an install that
   lacks it) runs `./tm update --auto` every 15 minutes; it does something only from 8:15 PM to

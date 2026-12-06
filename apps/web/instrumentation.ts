@@ -11,7 +11,7 @@ export async function register() {
   try {
     assertProductionProfile();
   } catch (error) {
-    console.error((error as Error).message);
+    process.stderr.write(`${(error as Error).message}\n`);
     process.exit(1);
   }
 }
