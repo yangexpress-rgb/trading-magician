@@ -14,6 +14,7 @@ import {
   TQQQ,
   walkDates,
   workedExample,
+  zhikongExample,
   type Day,
 } from '@tm/domain/machine-fixtures';
 import Decimal from 'decimal.js';
@@ -454,5 +455,46 @@ describe('state-machine series plan', () => {
     expect(qqq?.bars).toBeGreaterThanOrEqual(5040);
     expect(tqqq?.spec.interval).toBe('1d');
     expect(plans).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Zhikong brief v0.1 §6 check 3 (N628–N630): a machine reading the three new
+// measures runs through the engine, and its Why lines carry their readings.
+
+describe('state-machine back test: the Zhikong measures', () => {
+  const splitKey = seriesKey({
+    instrumentId: QQQ,
+    interval: '1d',
+    adjustment: 'split_only',
+    session: 'regular',
+  });
+  const qqqBars = toBars(walk, walkDays);
+  const loaded = walkData();
+  // days_since_high reads split-adjusted highs, as the 52-week measures do.
+  loaded.series.set(splitKey, qqqBars);
+  const from = walkDays[600] as string;
+  const run = simulateMachine({
+    definition: zhikongExample(),
+    instruments,
+    inputs: inputs(from, walkDays.at(-1) as string),
+    data: loaded,
+  });
+  const m = report(run);
+
+  it('runs without errors and switches between its states', () => {
+    expect(m.transitions.filter((t) => t.kind === 'switch').length).toBeGreaterThan(0);
+    expect(m.finalStateId).toMatch(/^(ATTACK|BASE|OUT)$/);
+  });
+
+  it('shows the new readings in the Why lines like any measure', () => {
+    const checks = m.transitions
+      .filter((t) => t.kind === 'switch' && (t.rowId === 'z3' || t.rowId === 'z4'))
+      .flatMap((t) => t.why as { id: string; left?: string | null }[]);
+    expect(checks.length).toBeGreaterThan(0);
+    for (const c of checks.filter((x) => x.left !== undefined)) {
+      expect(c.left).not.toBeNull();
+      expect(Number.isFinite(Number(c.left))).toBe(true);
+    }
   });
 });

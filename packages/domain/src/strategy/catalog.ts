@@ -200,6 +200,29 @@ export const INDICATORS: readonly IndicatorSpec[] = [
     lookback: () => ALL_HISTORY_BARS,
   },
   {
+    // Behind the "Double-EMA slope" metric (Zhikong brief v0.1, N628); the builder offers the metric.
+    name: 'DEMA_SLOPE',
+    label: 'Double-EMA slope (per mille)',
+    params: [period(13, 250)],
+    defaultField: 'close',
+    // Two SMA-seeded EMAs, then warm-up so the seeding no longer shows (≈ (1 − 2/(n+1))^6n).
+    lookback: (p) => Number(p.period) * 8 + 1,
+  },
+  {
+    // Behind the "Stochastic trend line" metric (Zhikong brief v0.1, N629); the builder offers the metric.
+    name: 'STOCH_TREND',
+    label: 'Stochastic trend line',
+    params: [
+      { name: 'window', label: 'Window (bars)', kind: 'int', min: 2, max: 500, default: 55 },
+      { name: 'k', label: 'K smoothing', kind: 'int', min: 1, max: 50, default: 5 },
+      { name: 'd', label: 'D smoothing', kind: 'int', min: 1, max: 50, default: 3 },
+      { name: 'smooth', label: 'J line EMA', kind: 'int', min: 1, max: 50, default: 3 },
+    ],
+    defaultField: null,
+    // The window, then the K, D and EMA smoothings warmed up well past their seeds.
+    lookback: (p) => Number(p.window) + 20 * (Number(p.k) + Number(p.d) + Number(p.smooth)),
+  },
+  {
     name: 'ROC',
     label: 'Rate of change (%)',
     params: [period(10)],
@@ -225,6 +248,9 @@ export const INDICATORS_WITH_A_METRIC: ReadonlySet<string> = new Set([
   'HIGHEST_AGO',
   // The all-time-high drawdown's building block (N383).
   'HIGHEST_EVER',
+  // The Zhikong measures' building blocks (N628, N629).
+  'DEMA_SLOPE',
+  'STOCH_TREND',
 ]);
 
 /** The indicators the builder offers: those with no metric or statistic equivalent. */

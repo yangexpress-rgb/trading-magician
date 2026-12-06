@@ -543,7 +543,129 @@ const PRICE_METRICS: readonly MetricSpec[] = [
   },
   ...yearRangeMetrics('low'),
   ...yearRangeMetrics('high'),
+  ...zhikongMetrics(),
 ];
+
+// ---------------------------------------------------------------------------
+// Zhikong QQQ measures (brief v0.1, 2026-12-06, N628–N630, ADR 0167)
+
+/** A daily indicator series behind one of the Zhikong measures, keyed by its params. */
+function zhikongSeries(
+  instrumentId: string,
+  name: 'DEMA_SLOPE' | 'STOCH_TREND' | 'HIGHEST_AGO',
+  params: Record<string, number>,
+  field: 'close' | 'high',
+  adjustment: PriceAdjustment,
+): IndicatorExpr {
+  const key = Object.entries(params)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(',');
+  return {
+    kind: 'indicator',
+    id: `metric:${name}:${key}:${instrumentId}`,
+    name,
+    params,
+    instrumentId,
+    field,
+    interval: '1d',
+    adjustment,
+    session: 'regular',
+    offset: 0,
+  };
+}
+
+const intParam = (p: Record<string, number | string>, name: string, def: number) =>
+  Number(p[name] ?? def);
+
+function demaSlopeSeries(id: string, p: Record<string, number | string>) {
+  return zhikongSeries(
+    id,
+    'DEMA_SLOPE',
+    { period: intParam(p, 'period', 13) },
+    'close',
+    'split_and_dividend',
+  );
+}
+
+function stochTrendSeries(id: string, p: Record<string, number | string>) {
+  return zhikongSeries(
+    id,
+    'STOCH_TREND',
+    {
+      window: intParam(p, 'window', 55),
+      k: intParam(p, 'k', 5),
+      d: intParam(p, 'd', 3),
+      smooth: intParam(p, 'smooth', 3),
+    },
+    'close',
+    'split_and_dividend',
+  );
+}
+
+/** Split-adjusted, as the 52-week sibling (N290) and quoted highs are. */
+function daysSinceHighSeries(id: string, p: Record<string, number | string>) {
+  return zhikongSeries(
+    id,
+    'HIGHEST_AGO',
+    { period: intParam(p, 'window', 500) },
+    'high',
+    'split_only',
+  );
+}
+
+function zhikongMetrics(): MetricSpec[] {
+  return [
+    {
+      id: 'double_ema_slope',
+      label: 'Double-EMA slope',
+      help: "The day's change of the double-smoothed close, per mille: D = EMA(EMA(close, period), period) on daily closes, value 1000 × (D today − D yesterday) / D yesterday. Above 0 means the smoothed trend is rising; 2 is 0.2% a day.",
+      category: 'price',
+      unit: 'number',
+      params: [{ name: 'period', label: 'EMA period', kind: 'int', min: 2, max: 250, default: 13 }],
+      assetClasses: PRICE_CLASSES,
+      requirements: (id, p) => [demaSlopeSeries(id, p)],
+      compute: (id, p, r, barsBack) => r.value(demaSlopeSeries(id, p), barsBack),
+    },
+    {
+      id: 'stochastic_trend',
+      label: 'Stochastic trend line',
+      help: 'A smoothed stochastic J line on daily bars: RSV = (close − lowest low) / (highest high − lowest low) × 100 over the window (0 when they are equal), K = SMA(RSV, K smoothing, 1), D = SMA(K, D smoothing, 1), J = 3K − 2D, value EMA(J, J line EMA). Reads about 0 to 100 and can overshoot both ends.',
+      category: 'price',
+      unit: 'number',
+      params: [
+        { name: 'window', label: 'Window (bars)', kind: 'int', min: 2, max: 500, default: 55 },
+        { name: 'k', label: 'K smoothing', kind: 'int', min: 1, max: 50, default: 5 },
+        { name: 'd', label: 'D smoothing', kind: 'int', min: 1, max: 50, default: 3 },
+        { name: 'smooth', label: 'J line EMA', kind: 'int', min: 1, max: 50, default: 3 },
+      ],
+      // Indices come as daily closes only, without lows and highs.
+      assetClasses: YEAR_RANGE_CLASSES,
+      requirements: (id, p) => [stochTrendSeries(id, p)],
+      compute: (id, p, r, barsBack) => r.value(stochTrendSeries(id, p), barsBack),
+    },
+    {
+      id: 'days_since_high',
+      label: 'Days since high',
+      help: 'Trading days since the highest daily high of the last window bars (today included), split-adjusted: 0 when today set it; a tie counts from the latest day. No value until window bars exist. Days since 52-week high is this with a window of 252.',
+      category: 'price',
+      unit: 'number',
+      params: [
+        {
+          name: 'window',
+          label: 'Window (bars)',
+          kind: 'int',
+          min: 2,
+          max: ALL_HISTORY_BARS,
+          default: 500,
+          presets: [252, 500, 1260],
+        },
+      ],
+      assetClasses: YEAR_RANGE_CLASSES,
+      requirements: (id, p) => [daysSinceHighSeries(id, p)],
+      compute: (id, p, r, barsBack) => r.value(daysSinceHighSeries(id, p), barsBack),
+    },
+  ];
+}
 
 // ---------------------------------------------------------------------------
 // 52-week low and high (N290)

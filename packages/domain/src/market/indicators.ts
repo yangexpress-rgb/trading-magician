@@ -151,6 +151,78 @@ export function barsSinceExtreme(
   return out;
 }
 
+/** `ema()` over a series that is undefined at the start (a composed series): the defined tail is smoothed and the gap kept. */
+function emaOfSeries(xs: IndicatorValues, n: number): IndicatorValues {
+  const start = xs.findIndex((x) => x !== undefined);
+  if (start < 0) return xs.map(() => undefined);
+  const tail = xs.slice(start);
+  // Composed series here never have gaps once they start.
+  if (tail.some((x) => x === undefined)) throw new Error('emaOfSeries: gap in series');
+  return [...xs.slice(0, start).map(() => undefined), ...ema(tail as Decimal[], n)];
+}
+
+/** Wilder-form smoothing of a series that starts later (`wilder()` from its first defined value). */
+function wilderOfSeries(xs: IndicatorValues, n: number): IndicatorValues {
+  const start = xs.findIndex((x) => x !== undefined);
+  if (start < 0) return xs.map(() => undefined);
+  return wilder(
+    xs.map((x) => x ?? ZERO),
+    n,
+    start,
+  );
+}
+
+/**
+ * Slope of the double-smoothed close (Zhikong brief v0.1 §2, N628), per mille
+ * per bar: D = EMA(EMA(close, n), n) with the library `ema()`, value
+ * 1000 × (D − D one bar earlier) / D one bar earlier.
+ */
+export function doubleEmaSlope(xs: readonly Decimal[], n: number): IndicatorValues {
+  const d = emaOfSeries(ema(xs, n), n);
+  return d.map((now, i) => {
+    const before = d[i - 1];
+    if (now === undefined || before === undefined || before.isZero()) return undefined;
+    return now.minus(before).div(before).times(1000);
+  });
+}
+
+/**
+ * The stochastic trend line (Zhikong brief v0.1 §3, N629): RSV over the last
+ * `window` bars (0 when the high equals the low), K = SMA(RSV, k, 1),
+ * D = SMA(K, d, 1) (TongDaXin SMA with M = 1, the `wilder()` recursion,
+ * seeded as the library seeds it), J = 3K − 2D, value EMA(J, smooth).
+ */
+export function stochasticTrend(
+  bars: readonly Bar[],
+  window: number,
+  k: number,
+  d: number,
+  smooth: number,
+): IndicatorValues {
+  const hi = highest(
+    bars.map((b) => b.high),
+    window,
+  );
+  const lo = lowest(
+    bars.map((b) => b.low),
+    window,
+  );
+  const rsv: IndicatorValues = bars.map((b, i) => {
+    const h = hi[i];
+    const l = lo[i];
+    if (h === undefined || l === undefined) return undefined;
+    if (h.eq(l)) return ZERO;
+    return b.close.minus(l).div(h.minus(l)).times(HUNDRED);
+  });
+  const kLine = wilderOfSeries(rsv, k);
+  const dLine = wilderOfSeries(kLine, d);
+  const j: IndicatorValues = kLine.map((kv, i) => {
+    const dv = dLine[i];
+    return kv === undefined || dv === undefined ? undefined : kv.times(3).minus(dv.times(2));
+  });
+  return emaOfSeries(j, smooth);
+}
+
 /** Percentage change over `n` bars. */
 export function roc(xs: readonly Decimal[], n: number): IndicatorValues {
   return xs.map((x, i) => {
@@ -199,6 +271,10 @@ export function indicatorSeries(
       return barsSinceExtreme(xs, n, 'min');
     case 'HIGHEST_AGO':
       return barsSinceExtreme(xs, n, 'max');
+    case 'DEMA_SLOPE':
+      return doubleEmaSlope(xs, n);
+    case 'STOCH_TREND':
+      return stochasticTrend(bars, Number(p.window), Number(p.k), Number(p.d), Number(p.smooth));
     default:
       throw new Error(`No implementation for indicator ${name}`);
   }
