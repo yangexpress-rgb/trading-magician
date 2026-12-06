@@ -56,6 +56,80 @@ wait_for_app() {
   return 1
 }
 
+# Who holds port 3000, other than this install's own web container: a Docker
+# container by name, else the program listening on it. Empty when it is free.
+port_owner() {
+  local ours line
+  ours="$(compose ps -a --format '{{.Name}}' web 2>/dev/null || true)"
+  line="$(docker ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null |
+    grep -E ':3000->' | grep -v "^${ours:-none}|" | head -1 || true)"
+  if [ -n "$line" ]; then
+    printf 'the Docker container "%s"' "${line%%|*}"
+    return
+  fi
+  if [ -n "$(docker ps -q --filter "name=^${ours:-none}$" --filter publish=3000 2>/dev/null)" ]; then
+    return 0
+  fi
+  if command -v lsof > /dev/null 2>&1; then
+    line="$(lsof -nP -iTCP:3000 -sTCP:LISTEN -Fc 2>/dev/null | sed -n 's/^c//p' | head -1 || true)"
+    if [ -n "$line" ]; then printf 'the program "%s"' "$line"; fi
+  fi
+  return 0
+}
+
+# Stop with a plain message when another app holds port 3000.
+check_port() {
+  local owner
+  owner="$(port_owner)"
+  if [ -z "$owner" ]; then return 0; fi
+  case "$owner" in
+    "the Docker container"*)
+      local name="${owner#the Docker container \"}"
+      name="${name%\"}"
+      die "port 3000 is already used by $owner (another app). Stop it in Docker Desktop or with: docker stop $name — then open Trading Magician again." ;;
+    *) die "port 3000 is already used by $owner. Quit it, then open Trading Magician again." ;;
+  esac
+}
+
+# compose up -d, with a plain message instead of Docker's when a port is taken.
+# A web container left half-made by a failed start is removed, so the next try
+# makes it afresh with its port.
+compose_up() {
+  local log
+  log="$(mktemp)"
+  if compose up -d "$@" 2> >(tee "$log" >&2); then
+    rm -f "$log"
+    return 0
+  fi
+  sleep 1
+  compose rm -f -s web > /dev/null 2>&1 || true
+  if grep -qiE 'port is already allocated|address already in use|ports are not available' "$log"; then
+    rm -f "$log"
+    check_port
+    die "port 3000 was taken while starting. Close whatever uses it, then open Trading Magician again."
+  fi
+  tail -5 "$log" >&2
+  rm -f "$log"
+  die "the app didn't start (Docker's message is above)."
+}
+
+# Docker answers ":0" (or nothing) for a container without its host port.
+web_port_bound() {
+  case "$(compose port web 3000 2> /dev/null || true)" in
+    *:3000) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The web container must publish 127.0.0.1:3000. A container started without its
+# port (seen after a failed first start) is made again.
+ensure_web_port() {
+  if web_port_bound; then return 0; fi
+  say "The app's port wasn't connected; restarting the web part…"
+  compose up -d --no-deps --force-recreate web
+  web_port_bound || die "the app started without its port 3000. See: $HERE/tm logs web"
+}
+
 # Regular-session hours in New York, weekdays 9:25 to 16:05 (holidays count as open: safer).
 market_hours() {
   local day hm
@@ -119,8 +193,10 @@ EOF
 cmd_open() {
   need_setup
   need_docker
+  check_port
   compose up -d --wait core-db research-db
-  compose up -d
+  compose_up
+  ensure_web_port
   if wait_for_app; then
     say "Trading Magician is running at $URL"
     [ "$(uname)" = Darwin ] && open "$URL"
@@ -156,7 +232,9 @@ cmd_update() {
   say "Building $after (was $before)…"
   compose build
   # The migrate step runs before web and worker start again (it waits for both databases).
-  compose up -d --remove-orphans
+  check_port
+  compose_up --remove-orphans
+  ensure_web_port
   if wait_for_app; then
     say "Updated to $after. Trading Magician is running at $URL"
   else

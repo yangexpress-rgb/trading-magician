@@ -49,6 +49,10 @@ key. It does not set `FMP_API_KEY`; add it to `worker.env` by hand if wanted.
 Other commands: `./tm status`, `./tm logs [service]`, `./tm backup` (one now),
 `./tm counts` (row counts of every table), `./tm restore <core.dump> <research.dump>`.
 
+If another app already uses port 3000, Open stops and names it (a Docker container or a
+program); stop that app and Open again. If the app's web part ever starts without its port,
+Open makes it again by itself.
+
 ## Cutover from Railway staging
 
 Yong decides the evening (after 8:15 PM ET). Brief v0.5 §3.6 is the authority; these are the
