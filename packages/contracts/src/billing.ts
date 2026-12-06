@@ -24,6 +24,8 @@ export interface EntitlementDto {
   planName: string;
   limits: PlanLimits;
   usage: Record<CountLimit, number>;
+  /** Limits raised above the plan for a platform admin (N621); `limits` already holds the raised figure. */
+  adminAllowances: CountLimit[];
 }
 
 /** `details` of a `plan_limit` error. */

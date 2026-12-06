@@ -1,4 +1,10 @@
-import { getSubscription, listOfferedPlans, loadEntitlement, loadUsage, withTenant } from '@tm/db';
+import {
+  getSubscription,
+  listOfferedPlans,
+  loadPersonEntitlement,
+  loadUsage,
+  withTenant,
+} from '@tm/db';
 import { formatDateTime, LIMIT_LABELS } from '@tm/domain';
 import { Alert, Badge, Card, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -31,13 +37,13 @@ export default async function BillingPage({
     appDb(),
     tenant,
     async (tx) => ({
-      entitlement: await loadEntitlement(tx),
+      entitlement: await loadPersonEntitlement(tx),
       usage: await loadUsage(tx),
       plans: await listOfferedPlans(tx),
       subscription: await getSubscription(tx),
     }),
   );
-  const rows = usageRows(entitlement.limits, usage);
+  const rows = usageRows(entitlement.limits, usage, entitlement.adminAllowances);
   const paying = subscription.status !== null && PAYING.has(subscription.status);
   const available = billingProvider() !== undefined;
   const current = plans.find((p) => p.code === entitlement.planCode);
@@ -112,13 +118,13 @@ export default async function BillingPage({
             {rows.map((r) => (
               <tr key={r.key}>
                 <Td>
-                  {r.label}{' '}
+                  {r.label} {r.admin ? <Badge tone="info">Admin allowance</Badge> : null}{' '}
                   {r.full ? (
                     <Badge tone="warn">{r.used > r.allowed ? 'Over the limit' : 'Full'}</Badge>
                   ) : null}
                 </Td>
-                <Td numeric>{r.used}</Td>
-                <Td numeric>{r.allowed}</Td>
+                <Td numeric>{r.used.toLocaleString('en-US')}</Td>
+                <Td numeric>{r.allowed.toLocaleString('en-US')}</Td>
               </tr>
             ))}
           </tbody>

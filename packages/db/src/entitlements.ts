@@ -121,13 +121,56 @@ const FEATURE_MESSAGES: Record<FeatureLimit, (plan: string) => string> = {
  * Limits a platform admin (ADR 0037) is exempt from, so the person testing and
  * reviewing the product never has to delete or stop work to make room: the
  * saved-strategy count (N249) and how many strategies run at once (N250), on
- * Start and on Resume (ADR 0022). Back tests, accounts, every feature gate and
- * the paper risk limits still apply to admins as to anyone on their plan.
+ * Start and on Resume (ADR 0022). Accounts, every feature gate and the paper
+ * risk limits still apply to admins as to anyone on their plan.
  */
 const ADMIN_EXEMPT: ReadonlySet<CountLimit> = new Set<CountLimit>([
   'savedStrategies',
   'activeStrategies',
 ]);
+
+/**
+ * Limits a platform admin gets a larger allowance of instead of an exemption
+ * (N621, ADR 0022): a research day of refinement runs and yearly matrices
+ * passes the Pro plan's 100 back tests a day, so admins may start up to 1,000.
+ * The higher of this and the plan's own allowance applies; everyone else
+ * keeps their plan's.
+ */
+export const ADMIN_ALLOWANCES: Readonly<Partial<Record<CountLimit, number>>> = {
+  backtestRunsPerDay: 1_000,
+};
+
+export interface PersonEntitlement extends Entitlement {
+  /** Limits raised for this person by an admin allowance; the plan's own figure stays in `plans`. */
+  adminAllowances: CountLimit[];
+}
+
+/**
+ * The entitlement of the signed-in person, with a platform admin's raised
+ * allowances applied. Use on web paths only: the worker role can't call
+ * `is_platform_admin()`, so worker code keeps `loadEntitlement`.
+ */
+export async function loadPersonEntitlement(tx: Transaction): Promise<PersonEntitlement> {
+  const entitlement = await loadEntitlement(tx);
+  const raised = Object.entries(ADMIN_ALLOWANCES) as [CountLimit, number][];
+  if (raised.length === 0 || !(await isPlatformAdmin(tx))) {
+    return { ...entitlement, adminAllowances: [] };
+  }
+  const limits = { ...entitlement.limits };
+  const adminAllowances: CountLimit[] = [];
+  for (const [key, n] of raised) {
+    if (n > limits[key]) {
+      limits[key] = n;
+      adminAllowances.push(key);
+    }
+  }
+  return { ...entitlement, limits, adminAllowances };
+}
+
+const ADMIN_MESSAGES: Partial<Record<CountLimit, (n: number) => string>> = {
+  backtestRunsPerDay: (n) =>
+    `Admins can run ${n.toLocaleString('en-US')} back tests a day. Try again tomorrow.`,
+};
 
 /**
  * Throws unless the user can add `adding` more of `limit`. Takes a per-user
@@ -142,17 +185,18 @@ export async function assertWithinLimit(
 ): Promise<void> {
   if (ADMIN_EXEMPT.has(limit) && (await isPlatformAdmin(tx))) return;
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('plan-limit:' || ${userId}))`);
-  const { planCode, planName, limits } = await loadEntitlement(tx);
+  const { planCode, planName, limits, adminAllowances } =
+    ADMIN_ALLOWANCES[limit] !== undefined
+      ? await loadPersonEntitlement(tx)
+      : { ...(await loadEntitlement(tx)), adminAllowances: [] as CountLimit[] };
   const used = (await loadUsage(tx))[limit];
   const allowed = limits[limit];
   if (used + adding > allowed) {
-    throw new PlanLimitError(COUNT_MESSAGES[limit](planName, allowed), {
-      limit,
-      planCode,
-      planName,
-      allowed,
-      used,
-    });
+    const adminMessage = adminAllowances.includes(limit) ? ADMIN_MESSAGES[limit] : undefined;
+    throw new PlanLimitError(
+      adminMessage ? adminMessage(allowed) : COUNT_MESSAGES[limit](planName, allowed),
+      { limit, planCode, planName, allowed, used },
+    );
   }
 }
 

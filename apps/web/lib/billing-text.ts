@@ -28,15 +28,22 @@ export interface UsageRow {
   allowed: number;
   /** At or past the limit, as after a downgrade. */
   full: boolean;
+  /** Raised above the plan by a platform admin's allowance (N621). */
+  admin: boolean;
 }
 
-export function usageRows(limits: PlanLimits, usage: Record<CountLimit, number>): UsageRow[] {
+export function usageRows(
+  limits: PlanLimits,
+  usage: Record<CountLimit, number>,
+  adminAllowances: readonly CountLimit[] = [],
+): UsageRow[] {
   return COUNT_LIMITS.filter((k) => k !== 'concurrentBacktests').map((key) => ({
     key,
     label: LIMIT_LABELS[key],
     used: usage[key],
     allowed: limits[key],
     full: usage[key] >= limits[key],
+    admin: adminAllowances.includes(key),
   }));
 }
 
