@@ -2,26 +2,19 @@
 
 A web app for planning, testing and running multi-asset trading strategies, built from the Trading App Design Document v1.0.
 
-> **Paper trading only.** This build cannot submit real orders. Live trading is disabled in code (see `docs/adr/0002-paper-only-guard.md`).
+> **Paper trading only.** Live trading is off unless the server runs with `LIVE_TRADING_ENABLED=true`, which no deployment sets (`docs/adr/0109-live-gate.md`, which replaced the hard-coded guard of `docs/adr/0002-paper-only-guard.md`).
 
 ## Status
 
-Phase 0 (foundation) complete: M0.1–M0.4. Phase 1 (Strategy Lab) next. See `docs/traceability.md` for what is done.
-
-| Milestone | Scope                                                                   |
-| --------- | ----------------------------------------------------------------------- |
-| M0.1      | Monorepo, strict TypeScript, lint, tests, CI, env validation            |
-| M0.2      | Database, migrations, row-level security, audit log, demo seed          |
-| M0.3      | Authentication and profile                                              |
-| M0.4      | App shell and five-tab navigation                                       |
-| M1.1–M1.5 | Strategy Lab                                                            |
-| M2.1–M2.5 | Back testing: data, engine, durable runs, API, results, activation gate |
+Phases 0 to 6 of the v1.0 plan are built, followed by every later change through December 6, 2026 (rows to N633), including options trading on paper and state-machine strategies. The current specification is `docs/design/design-doc-v1.4.md`; `docs/traceability.md` is the requirement-by-requirement record and `docs/adr/README.md` indexes the ADRs.
 
 ## Layout
 
 ```text
 apps/web        Next.js UI and REST API
 apps/worker     Background worker: runs queued back tests and paper strategies (needs DATABASE_APP_URL)
+apps/ml-trainer Python batch service: ML trainer and pattern miner
+apps/companion  Local research companion (runs on the admin's own computer, ADR 0116)
 packages/config Environment validation helpers
 packages/domain Pure domain logic shared by web, backtester and runtime
 packages/market-data Demo market data: generated history and a simulated live feed
@@ -29,7 +22,9 @@ packages/backtest    The back-test engine (pure simulation, fill model, metrics)
 packages/broker      Broker adapter contract suite and the simulated paper broker
 packages/db     Drizzle schema, migrations, row-level security, tenant scoping
 packages/ui     Design tokens and accessible UI primitives (Tailwind CSS)
-docs/adr        Architecture decision records
+packages/alpaca, sec, billing, contracts, observability  Provider adapters, API contracts, logging
+docs/design     The design document (v1.4) and the v1.2 change list
+docs/adr        Architecture decision records (index in README.md)
 docs/traceability.md  Requirement-to-code matrix
 docs/ci.md      Which CI jobs run when, the required gate check, gitleaks rule
 ```
@@ -47,7 +42,7 @@ pnpm build
 
 Copy `.env.example` to `.env` and fill in values locally. Never commit `.env`.
 
-To deploy, see `docs/deploy.md` (Railway).
+To deploy production, see `docs/deploy.md` (Railway, from the `production` branch). The local install for everything that is not real trading is in `docs/local-install.md`.
 
 ### Database
 

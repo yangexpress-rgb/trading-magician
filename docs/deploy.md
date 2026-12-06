@@ -154,6 +154,14 @@ once (stored days keep working); `FNG_URL` points it at another copy of the endp
 Until CNN's terms have been read by a person, FNG is for staging and the admin's own research only
 (see the launch checks).
 
+### Market data plan (Alpaca Algo Trader Plus)
+
+The worker asks Alpaca for stock and ETF data on the consolidated `sip` feed and for option chains,
+quotes and deltas on `opra` (ADR 0160, N609). These are code settings, not variables: the Alpaca
+account whose keys the deployment's feeds use must be on **Algo Trader Plus**, or recent SIP requests
+are refused (HTTP 403) and options requests fail. The subscription is per Alpaca account (Yong's
+since 2026-12-05); a production deployment using a different Alpaca account needs its own.
+
 ### Options trading (off)
 
 Options trading stays off unless `OPTIONS_TRADING_ENABLED=true` is set on **both** web and worker
