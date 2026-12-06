@@ -228,7 +228,7 @@ def test_baseline_discipline():
 def test_s2_run_and_report(tmp_path):
     import json
 
-    import pyarrow as pa
+    pa = pytest.importorskip("pyarrow")  # on the companion; not in the CI image
     import pyarrow.parquet as pq
     from trackb import s2
 
