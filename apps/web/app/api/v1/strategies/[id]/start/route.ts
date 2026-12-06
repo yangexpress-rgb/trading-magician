@@ -5,7 +5,12 @@ import { api, readJson } from '@/lib/server/api';
 export const dynamic = 'force-dynamic';
 
 /** Refusals of the live gate are kept in the audit trail (ADR 0109, A7). */
-const LIVE_REASONS = new Set(['live_disabled', 'live_feed_delayed', 'live_unconfirmed']);
+const LIVE_REASONS = new Set([
+  'live_disabled',
+  'live_feed_delayed',
+  'live_unconfirmed',
+  'live_ineligible',
+]);
 
 /**
  * Starts the strategy as a run on one account (N308): paper, or live behind the live gate

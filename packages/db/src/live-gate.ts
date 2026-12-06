@@ -1,5 +1,9 @@
 import {
+  liveEligibility,
   liveTradingEnabled,
+  type LiveEligibility,
+  type MachineDefinition,
+  type StrategyDefinition,
   parseOptionsLevel,
   PDT_EQUITY,
   PDT_WARNING,
@@ -236,6 +240,43 @@ export async function liveStartProblem(
     realtime = feeds.some((f) => f.active && f.realtime);
   }
   return realtime ? null : { reason: 'live_feed_delayed', message: DELAYED_FEED_TEXT };
+}
+
+/**
+ * Whether a version may run live (N637, ADR 0170 A4): every input it reads
+ * must be available in production. Instruments are read for their asset
+ * class, since an index's bars are recorded, not the broker's.
+ */
+export async function versionLiveEligibility(
+  tx: Transaction,
+  definition: StrategyDefinition | MachineDefinition,
+): Promise<LiveEligibility> {
+  const ids = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (Array.isArray(value)) for (const v of value) collect(v);
+    else if (value && typeof value === 'object')
+      for (const [k, v] of Object.entries(value)) {
+        if ((k === 'instrumentId' || k === 'underlyingId') && typeof v === 'string') ids.add(v);
+        else if (k === 'instrumentIds' && Array.isArray(v))
+          for (const id of v)
+            if (typeof id === 'string') ids.add(id);
+            else collect(v);
+      }
+  };
+  collect(definition);
+  const uuids = [...ids].filter((id) => /^[0-9a-f-]{36}$/i.test(id));
+  const rows =
+    uuids.length === 0
+      ? []
+      : await tx
+          .select({
+            id: instruments.id,
+            symbol: instruments.symbol,
+            assetClass: instruments.assetClass,
+          })
+          .from(instruments)
+          .where(inArray(instruments.id, uuids));
+  return liveEligibility(definition, rows);
 }
 
 /** Records a refused live start or resume, so it shows in the audit trail (A7). */

@@ -491,7 +491,7 @@ export function contextInstruments(def: StrategyDefinition, members: readonly st
 }
 
 /** Metric references a definition ranks or fires by. */
-function definitionMetrics(def: StrategyDefinition): MetricRef[] {
+export function definitionMetrics(def: StrategyDefinition): MetricRef[] {
   const refs: MetricRef[] = [];
   const ranking = groupRanking(def);
   if (ranking) refs.push(ranking);
