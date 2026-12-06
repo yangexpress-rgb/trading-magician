@@ -162,6 +162,7 @@ export class FakeAlpaca {
   private cashAdjust = new Decimal(0);
   private accountFigures: Partial<AlpacaAccount> | undefined;
   private closePrices = new Map<string, string>();
+  private latestTrades = new Map<string, { p: number; t: string }>();
   private feeActivities: AlpacaNonTradeActivity[] = [];
   /** Non-trade options activities (OPASN, OPEXC, OPEXP), as Alpaca posts them the next day. */
   private readonly optionActivities: {
@@ -233,6 +234,11 @@ export class FakeAlpaca {
    */
   setClosePrices(prices: Record<string, string>) {
     this.closePrices = new Map(Object.entries(prices));
+  }
+
+  /** N627: a symbol's latest trade, e.g. an after-hours print (none to clear). */
+  setLatestTrades(trades: Record<string, { p: number; t: string }> | undefined) {
+    this.latestTrades = new Map(Object.entries(trades ?? {}));
   }
 
   /** O-013 (N541): the FEE activities Alpaca reports, in full. */
@@ -1186,9 +1192,9 @@ export class FakeAlpaca {
     const finished = daily.filter((b) => !todayBar || b.t < todayBar.t);
     return {
       latestTrade: {
-        t: quote.at,
+        t: this.latestTrades.get(symbol)?.t ?? quote.at,
         x: 'V',
-        p: quote.last.toNumber(),
+        p: this.latestTrades.get(symbol)?.p ?? quote.last.toNumber(),
         s: 100,
         c: ['@'],
         i: ++this.seq,
