@@ -21,6 +21,7 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { AlpacaRequestError, type AlpacaClient } from './client';
+import { requestableOptionSymbols } from './options';
 import type {
   AlpacaAccount,
   AlpacaFillActivity,
@@ -698,6 +699,8 @@ export class AlpacaBroker implements BrokerAdapter {
   async optionQuotes(_accountId: string, symbols: readonly string[]) {
     const client = this.optionsOnly();
     const out = new Map<string, OptionQuote>();
+    // N639: a symbol Alpaca can't take would fail the whole batch.
+    symbols = requestableOptionSymbols(symbols);
     for (let i = 0; i < symbols.length; i += 100) {
       const batch = symbols.slice(i, i + 100);
       const r = await client.data<{ quotes?: Record<string, AlpacaOptionQuote> | null }>(
@@ -793,6 +796,7 @@ export class AlpacaBroker implements BrokerAdapter {
   async optionDeltas(_accountId: string, symbols: readonly string[]) {
     const client = this.optionsOnly();
     const out = new Map<string, number>();
+    symbols = requestableOptionSymbols(symbols);
     for (let i = 0; i < symbols.length; i += 100) {
       const batch = symbols.slice(i, i + 100);
       const r = await client.data<{

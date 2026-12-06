@@ -99,6 +99,20 @@ export async function fetchOptionContracts(
 }
 
 /** Daily bars of option contracts, up to 100 symbols a request, keyed by symbol. */
+/**
+ * The contract symbols Alpaca's option data endpoints accept (N639): a root of
+ * one to five capital letters, then the OCC date, right and strike. An
+ * adjusted contract whose root carries a digit (such as `1SPY250117P00370010`)
+ * fails the whole request, so the batch helpers leave such symbols out.
+ */
+const REQUESTABLE_OPTION_SYMBOL = /^[A-Z]{1,5}\d{6,7}[CP]\d{8}$/;
+export const isRequestableOptionSymbol = (symbol: string) => REQUESTABLE_OPTION_SYMBOL.test(symbol);
+
+/** Only the symbols Alpaca's option data endpoints accept (N639). */
+export const requestableOptionSymbols = (symbols: readonly string[]) =>
+  symbols.filter(isRequestableOptionSymbol);
+
+/** Daily bars of `symbols`; symbols Alpaca can't take (N639) come back with none. */
 export async function fetchOptionBars(
   client: AlpacaClient,
   symbols: readonly string[],
@@ -107,6 +121,7 @@ export async function fetchOptionBars(
   options: { sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<Map<string, OptionBar[]>> {
   const out = new Map<string, OptionBar[]>();
+  symbols = requestableOptionSymbols(symbols);
   for (let i = 0; i < symbols.length; i += 100) {
     const batch = symbols.slice(i, i + 100);
     let token: string | undefined;

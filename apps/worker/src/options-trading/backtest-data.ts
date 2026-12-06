@@ -21,6 +21,7 @@ import {
   type ContractListEntry,
   type StrategyDefinition,
 } from '@tm/domain';
+import { isRequestableOptionSymbol } from '@tm/alpaca';
 import Decimal from 'decimal.js';
 
 /**
@@ -71,6 +72,39 @@ export const hasOptionLegs = (def: StrategyDefinition) =>
 /** The OCC root a standard contract of `underlying` carries (§5.3); adjusted ones differ. */
 const standardRoot = (symbol: string, underlying: string) =>
   symbol.startsWith(underlying) && /^\d{6}[CP]\d{8}$/.test(symbol.slice(underlying.length));
+
+/**
+ * N639: contract bars without the symbols Alpaca's data endpoints refuse. An
+ * adjusted contract whose root carries a digit (`1SPY250117P00370010`) would
+ * fail the whole request and with it the run; it is left out instead (it gets
+ * no bars, so it is never traded) and the run's warnings name it.
+ */
+export function skippingUnrequestable(history: OptionsHistory) {
+  const skipped = new Set<string>();
+  const bars: OptionsHistory['bars'] = async (symbols, from, to) => {
+    const ok: string[] = [];
+    for (const s of symbols) {
+      if (isRequestableOptionSymbol(s)) ok.push(s);
+      else skipped.add(s);
+    }
+    return ok.length > 0 ? history.bars(ok, from, to) : new Map();
+  };
+  return {
+    bars,
+    /** Adds the skip warning to `result`, when anything was skipped. */
+    note(result: BacktestResult): BacktestResult {
+      if (skipped.size === 0) return result;
+      const list = [...skipped].sort();
+      const shown = list.slice(0, 3).join(', ') + (list.length > 3 ? ', …' : '');
+      result.warnings.push({
+        code: 'option_symbol_skipped',
+        message: `${list.length} adjusted option contract${list.length === 1 ? ' was' : 's were'} left out (${shown}): their symbols don't follow the standard pattern, so Alpaca has no bars for them and they were never traded`,
+        count: list.length,
+      });
+      return result;
+    },
+  };
+}
 
 /** Each underlying's contracts over the run, wide enough for every leg's targets. */
 export async function loadContractLists(
@@ -141,6 +175,7 @@ export async function simulateWithOptions(
   const bars = new Map<string, Bar[]>();
   const sessionOf = (d: string) => regularSession(d);
   const settings = optionsSettings();
+  const fetch = skippingUnrequestable(history);
   let result: BacktestResult | undefined;
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const needed = new Set<string>();
@@ -150,11 +185,12 @@ export async function simulateWithOptions(
       onOptionBarsNeeded: (s) => s.forEach((x) => needed.add(x)),
     } satisfies SimulationInput & { optionsData: OptionsBacktestData });
     const missing = [...needed].filter((s) => !bars.has(s));
-    if (missing.length === 0) return result;
-    const got = await history.bars(missing, addDays(input.inputs.from, -7), input.inputs.to);
+    if (missing.length === 0) return fetch.note(result);
+    const got = await fetch.bars(missing, addDays(input.inputs.from, -7), input.inputs.to);
     for (const s of missing) bars.set(s, optionDailyBars(got.get(s) ?? [], sessionOf));
   }
   if (!result) throw new UnsupportedBarRequestError('The options back test did not run');
+  fetch.note(result);
   result.warnings.push({
     code: 'options_passes',
     message: `Contract bars were still being found after ${MAX_PASSES} passes; some options entries were skipped`,
@@ -183,15 +219,17 @@ export async function simulateProcessWithOptions(
   const bars = new Map<string, Bar[]>();
   const sessionOf = (d: string) => regularSession(d);
   const settings = optionsSettings();
-  return simulateProcess({
+  const fetch = skippingUnrequestable(history);
+  const result = await simulateProcess({
     ...input,
     contracts,
     bars,
     slippagePct: settings.fillSlippagePct,
     loadBars: async (symbols) => {
       await beforeLoad?.();
-      const got = await history.bars(symbols, addDays(input.inputs.from, -7), input.inputs.to);
+      const got = await fetch.bars(symbols, addDays(input.inputs.from, -7), input.inputs.to);
       for (const s of symbols) bars.set(s, optionDailyBars(got.get(s) ?? [], sessionOf));
     },
   });
+  return fetch.note(result);
 }

@@ -90,7 +90,7 @@ Help (the new-user guide) follows Settings; platform admins also see Admin (§5.
 Rules for later revisions:
 
 - A change is its own pull request. A change that alters a design choice adds an ADR in `docs/adr` and updates this document **in the body**, citing a new row number in the same N series; open questions continue the O series in `v1.2-deviations.md`.
-- Numbers continue from the repository head; other threads take them concurrently, so check `main` first. On 2026-12-06, after the §25 decisions, the next free numbers are **N636, O314, ADR 0170, Core migration 0158 and Research Store migration 0006**. The deployment and environment rules then took N636 to N638, ADR 0170 and Core migration 0158 (N638), so next free are **N639, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. Who took which number is recorded by the rows in `docs/traceability.md` and the ADRs, not here.
+- Numbers continue from the repository head; other threads take them concurrently, so check `main` first. On 2026-12-06, after the §25 decisions, the next free numbers are **N636, O314, ADR 0170, Core migration 0158 and Research Store migration 0006**. The deployment and environment rules then took N636 to N638, ADR 0170 and Core migration 0158 (N638), so next free are **N639, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. Adjusted-contract skipping in options back tests then took N639 (no ADR, no migration), so next free are **N640, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. Who took which number is recorded by the rows in `docs/traceability.md` and the ADRs, not here.
 - **v1.x** stays for clarifications, UX changes and backward-compatible additions. **v2.0** is for a material change to the strategy model, execution model, data architecture or scope (live trading would qualify).
 
 ---
@@ -722,6 +722,7 @@ A back test is **not required to start on paper**: a missing or out-of-date one 
 - **Options processes (ADR 0132, N447 to N450, engine `process@1`).** Each scheduled day's close decides on that day's closes and contract list, and orders fill at the next open (contracts ± the options slippage, shares ± the run's bps), never at prices the decision could not see. A contract with no bar on its fill day leaves its order waiting up to 5 trading days, then it lapses; nothing new is decided while an order waits. Exits read each day's contract closes and fill at the next open. Results show a Process section (sales, share trades, moves, undone decisions, final tracks, lapsed orders) in place of Cycles; win rate and cycle tiles read Not applicable.
 - **Assignment in back tests.** Early assignment is not simulated. On expiry day a lone sold contract (a cash-secured put, a Wheel's put or covered call) in the money by any amount on the underlying's close is assigned or called away; out of the money it expires worthless; a bought contract closes at that day's close. **A sold set is never assigned in a back test**: it closes before expiry (§8.15), so it ends Expired (closed before expiry) or Closed early, and the run's assumptions say so (`process_sold_set_never_assigned`).
 - The IV-percentile gate and the credit-multiple stop run in back tests on daily closes (N565, N566).
+- **Adjusted contracts never fail a run (N639).** Alpaca's contract list includes adjusted contracts (after a split or special dividend) whose symbol root carries a digit, such as `1SPY250117P00370010`; its data endpoints refuse such a symbol and refuse the whole request with it. Back tests (rules form and processes) leave these symbols out of every bars request: they get no bars and are never traded (the resolver already never picks a non-standard contract, §5.3), and the run's warnings name them (`option_symbol_skipped`, with the count). The same filter guards paper's quote and delta requests and the options history rebuild, which only ever needed standard contracts, so nothing else changes.
 
 ---
 
@@ -1546,6 +1547,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N628 to N630                                 | Double-EMA slope, Stochastic trend line, Days since high                                             | §8.7.1              |
 | N632, N633                                   | Instrument lookups never stuck; Watch list FNG row                                                   | §14.1a              |
 | N634, N635                                   | IEX-era marker on pre-SIP back tests; options-process exclusivity counts state machines              | §11.2, §8.15        |
+| N639                                         | Adjusted option contracts skipped in back tests, named in the warnings                               | §11.5               |
 
 N603 and N604 were not used. N618 (the Option chain's opening strike range, PR #465) has no row of its own: it is recorded inside N563's row.
 
