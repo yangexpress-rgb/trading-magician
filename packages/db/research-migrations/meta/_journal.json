@@ -36,6 +36,13 @@
       "when": 1796400000000,
       "tag": "0004_study_records",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796529600000,
+      "tag": "0005_option_chain_date_index",
+      "breakpoints": true
     }
   ]
 }

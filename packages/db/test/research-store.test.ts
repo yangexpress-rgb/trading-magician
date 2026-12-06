@@ -319,3 +319,33 @@ describe('when the Research Store is down', () => {
     expect((researchUnavailable(error) as Error).message).toMatch(/Trading is unaffected/);
   });
 });
+
+describe('the options loops read recent days from the date index (N622)', () => {
+  const plan = async (query: string) => {
+    const rows = await t.research!.ownerSql.begin(async (tx) => {
+      // An empty test table is cheapest to scan whole; turn that off so the
+      // planner shows which index it would use on a large one.
+      await tx.unsafe('set local enable_seqscan = off');
+      return tx.unsafe<{ 'QUERY PLAN': string }[]>(`explain ${query}`);
+    });
+    return rows.map((r) => r['QUERY PLAN']).join('\n');
+  };
+
+  it('has the index in Core and in Research, leading with the date', async () => {
+    for (const run of [t.ownerSql, t.research!.ownerSql]) {
+      const [row] = await run<{ def: string }[]>`
+        select indexdef as def from pg_indexes where indexname = 'option_chain_snapshot_date_idx'`;
+      expect(row?.def).toContain('(as_of_date, underlying_id, fetched_at)');
+    }
+  });
+
+  it('serves snapshotsAwaitingSignal and volumeDaysDue from it', async () => {
+    const awaiting = await plan(`select distinct s.underlying_id, s.as_of_date::text as as_of_date
+        from option_chain_snapshot s where s.as_of_date >= '2026-11-25'::date order by 2, 1`);
+    const due =
+      await plan(`select s.as_of_date::text as date, max(s.fetched_at)::text as fetched_at,
+        count(distinct s.underlying_id)::int as underlyings
+        from option_chain_snapshot s where s.as_of_date >= '2026-11-25'::date group by s.as_of_date order by 1`);
+    for (const p of [awaiting, due]) expect(p).toContain('option_chain_snapshot_date_idx');
+  });
+});
