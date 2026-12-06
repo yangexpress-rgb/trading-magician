@@ -43,7 +43,10 @@ export default async function BillingPage({
       subscription: await getSubscription(tx),
     }),
   );
-  const rows = usageRows(entitlement.limits, usage, entitlement.adminAllowances);
+  const rows = usageRows(entitlement.limits, usage, {
+    allowances: entitlement.adminAllowances,
+    exempt: entitlement.adminExempt,
+  });
   const paying = subscription.status !== null && PAYING.has(subscription.status);
   const available = billingProvider() !== undefined;
   const current = plans.find((p) => p.code === entitlement.planCode);
@@ -124,7 +127,7 @@ export default async function BillingPage({
                   ) : null}
                 </Td>
                 <Td numeric>{r.used.toLocaleString('en-US')}</Td>
-                <Td numeric>{r.allowed.toLocaleString('en-US')}</Td>
+                <Td numeric>{r.allowedText}</Td>
               </tr>
             ))}
           </tbody>

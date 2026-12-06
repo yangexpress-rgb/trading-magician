@@ -143,6 +143,8 @@ export const ADMIN_ALLOWANCES: Readonly<Partial<Record<CountLimit, number>>> = {
 export interface PersonEntitlement extends Entitlement {
   /** Limits raised for this person by an admin allowance; the plan's own figure stays in `plans`. */
   adminAllowances: CountLimit[];
+  /** Limits this person, a platform admin, has no cap on at all (`ADMIN_EXEMPT`, N623). */
+  adminExempt: CountLimit[];
 }
 
 /**
@@ -153,8 +155,8 @@ export interface PersonEntitlement extends Entitlement {
 export async function loadPersonEntitlement(tx: Transaction): Promise<PersonEntitlement> {
   const entitlement = await loadEntitlement(tx);
   const raised = Object.entries(ADMIN_ALLOWANCES) as [CountLimit, number][];
-  if (raised.length === 0 || !(await isPlatformAdmin(tx))) {
-    return { ...entitlement, adminAllowances: [] };
+  if (!(await isPlatformAdmin(tx))) {
+    return { ...entitlement, adminAllowances: [], adminExempt: [] };
   }
   const limits = { ...entitlement.limits };
   const adminAllowances: CountLimit[] = [];
@@ -164,7 +166,7 @@ export async function loadPersonEntitlement(tx: Transaction): Promise<PersonEnti
       adminAllowances.push(key);
     }
   }
-  return { ...entitlement, limits, adminAllowances };
+  return { ...entitlement, limits, adminAllowances, adminExempt: [...ADMIN_EXEMPT] };
 }
 
 const ADMIN_MESSAGES: Partial<Record<CountLimit, (n: number) => string>> = {

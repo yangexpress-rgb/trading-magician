@@ -30,20 +30,35 @@ export interface UsageRow {
   full: boolean;
   /** Raised above the plan by a platform admin's allowance (N621). */
   admin: boolean;
+  /** A platform admin has no cap on this limit (N623): shown as "No limit (admin)", never full. */
+  exempt: boolean;
+  /** What the Allowed column shows. */
+  allowedText: string;
+}
+
+export interface AdminLimits {
+  /** Limits raised by an admin allowance (N621). */
+  allowances?: readonly CountLimit[];
+  /** Limits an admin has no cap on (N623). */
+  exempt?: readonly CountLimit[];
 }
 
 export function usageRows(
   limits: PlanLimits,
   usage: Record<CountLimit, number>,
-  adminAllowances: readonly CountLimit[] = [],
+  admin: AdminLimits = {},
 ): UsageRow[] {
+  const raised = admin.allowances ?? [];
+  const exempt = admin.exempt ?? [];
   return COUNT_LIMITS.filter((k) => k !== 'concurrentBacktests').map((key) => ({
     key,
     label: LIMIT_LABELS[key],
     used: usage[key],
     allowed: limits[key],
-    full: usage[key] >= limits[key],
-    admin: adminAllowances.includes(key),
+    full: !exempt.includes(key) && usage[key] >= limits[key],
+    admin: raised.includes(key),
+    exempt: exempt.includes(key),
+    allowedText: exempt.includes(key) ? 'No limit (admin)' : limits[key].toLocaleString('en-US'),
   }));
 }
 
