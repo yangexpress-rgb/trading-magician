@@ -58,6 +58,7 @@ import {
 } from '@/lib/backtest-text';
 import { ADJUSTMENT_LABELS } from '@/lib/strategy-text';
 import { Signed, TileValue } from '@/components/signed';
+import { DataEraBadge } from '@/components/strategy/data-era-badge';
 
 /**
  * Back Test inputs, run status, history and results (Design v1.0 §7.1, §7.3).
@@ -652,6 +653,11 @@ export function RunHistory({ state }: { state: BacktestsState }) {
             <div className="text-xs text-ink-muted">
               Started {new Date(r.createdAt).toLocaleString('en-US')}
             </div>
+            {r.dataEra === 'iex' && (
+              <div className="mt-1">
+                <DataEraBadge era={r.dataEra} />
+              </div>
+            )}
           </>
         ),
       },
@@ -766,6 +772,7 @@ export function BacktestResults({
           Back test results
         </h2>
         <RunStatusBadge status={run.status} />
+        <DataEraBadge era={run.dataEra} />
         {run.status === 'completed' && (
           <a
             href={apiClient.backtests.exportUrl(run.id)}

@@ -19,6 +19,7 @@ import { HoldingsLine } from '@/components/strategy/holdings-line';
 import { PausedNote, RunStateBadge } from '@/components/strategy/run-state';
 import { StrategyNameLink } from '@/components/strategy/strategy-name';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
+import { DataEraBadge } from '@/components/strategy/data-era-badge';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { Signed } from '@/components/signed';
 import { formatPct } from '@/lib/backtest-text';
@@ -61,6 +62,11 @@ function LatestBacktest({
       {run.finishedAt && (
         <p className="mt-0.5 whitespace-nowrap text-xs text-ink-muted">
           {formatDateTime(run.finishedAt, prefs)}
+        </p>
+      )}
+      {run.dataEra === 'iex' && (
+        <p className="mt-0.5">
+          <DataEraBadge era={run.dataEra} />
         </p>
       )}
     </>

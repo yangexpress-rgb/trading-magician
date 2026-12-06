@@ -7,6 +7,8 @@ import {
   planSeries,
   strategyInstruments,
   workloadProblem,
+  backtestDataEra,
+  type BacktestDataEra,
   type BacktestInputs,
   type BacktestMetrics,
   type BacktestResult,
@@ -77,6 +79,8 @@ export interface BacktestRunSummary {
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
+  /** N634: from createdAt; the run record keeps no feed of its own. */
+  dataEra: BacktestDataEra;
 }
 
 /** What the results view needs besides the trade list. */
@@ -126,7 +130,7 @@ const summaryColumns = {
   finishedAt: backtestRuns.finishedAt,
 };
 
-type SummaryRow = Omit<BacktestRunSummary, 'inputs' | 'metrics'> & {
+type SummaryRow = Omit<BacktestRunSummary, 'inputs' | 'metrics' | 'dataEra'> & {
   inputs: unknown;
   metrics: unknown;
 };
@@ -135,6 +139,7 @@ const toSummary = (r: SummaryRow): BacktestRunSummary => ({
   ...r,
   inputs: r.inputs as BacktestInputs,
   metrics: r.metrics as BacktestMetrics | null,
+  dataEra: backtestDataEra(r.createdAt),
 });
 
 function selectRuns(tx: Transaction) {

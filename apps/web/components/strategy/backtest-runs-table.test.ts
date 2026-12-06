@@ -12,7 +12,11 @@ vi.mock('next/navigation', () => ({
 }));
 import { RunHistory, type BacktestsState } from './backtest';
 
-function run(id: string, netReturnPct: string | null): BacktestRunSummaryDto {
+function run(
+  id: string,
+  netReturnPct: string | null,
+  dataEra: BacktestRunSummaryDto['dataEra'] = 'sip',
+): BacktestRunSummaryDto {
   return {
     id,
     strategyId: 's1',
@@ -30,6 +34,7 @@ function run(id: string, netReturnPct: string | null): BacktestRunSummaryDto {
     createdAt: '2026-11-08T15:00:00Z',
     startedAt: null,
     finishedAt: null,
+    dataEra,
   };
 }
 
@@ -71,5 +76,11 @@ describe('back test runs table (content and interface, N128)', () => {
     const first = html.match(/<tbody><tr[^>]*><td data-col="run" class="([^"]*)">/);
     expect(first![1]!.split(' ')).toContain('text-content');
     expect(first![1]!.split(' ')).not.toContain('text-right');
+  });
+
+  it('marks a run from before the SIP switch "IEX-era data" (N634), and only that run', () => {
+    const html = render([run('old', '5.00', 'iex'), run('new', '6.00', 'sip')]);
+    expect(html.match(/IEX-era data<\/span>/g)?.length, html).toBe(1);
+    expect(html).toContain('title="Run before the switch to consolidated (SIP) stock data');
   });
 });
