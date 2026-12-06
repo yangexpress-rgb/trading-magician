@@ -2133,8 +2133,11 @@ export const accountValuations = pgTable(
     /**
      * Where a final close came from: `official` (the broker's official close:
      * its last equity and each holding's last-day price), `provisional_kept`
-     * (the official close was missed; the provisional read stands), or
-     * `at_close` (a broker without an official close, such as the simulator).
+     * (the official close was missed; the provisional read stands),
+     * `at_close` (a broker without an official close, such as the simulator),
+     * `caught_up` (the 4:00 pm read itself was missed; valued afterwards at the
+     * day's closing prices, N624) or `missed` (missed and no closing prices to
+     * be had: the day's last intraday valuation stands, N624).
      */
     closeSource: text('close_source'),
     /** The provisional read kept once the close is final: { asOf, appEquity, brokerEquity, difference }. */

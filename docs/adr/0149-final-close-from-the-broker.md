@@ -89,3 +89,26 @@ close. The diagnosis split it into $82.76 of marks and $53.26 of cash:
   nothing adjusted silently.
 - Account numbers and personal details stay out of the repository: the NKE correction is data
   entered in the app, not code.
+
+## Amendment (2026-12-06, N624): a missed close is caught up, never silent
+
+Under D6 of the live-readiness brief (v0.5 §3.6.4) the paper fleet runs on a computer that can
+sleep. If the worker does not run at all between a session's 4:00 pm close and the next open, the
+day's row used to keep its last intraday valuation forever: never provisional, never final, and
+nothing said so. Now, on every valuation pass, an earlier session still on an intraday valuation
+(not final, no close status) is a **missed close**:
+
+- **Caught up (`close_source = caught_up`).** The app's ledger up to that close is valued at each
+  open holding's daily close for the day, read through the tenant's bars routes (the official close
+  the feed reports). The broker's equity at that close is used where the broker still reports it
+  (Alpaca's last equity while `balance_asof` is that day); otherwise the broker side stays empty.
+  The broker's holdings at that close are no longer known, so holdings are not compared and no
+  drift verdict is judged on the day; the next close judges as usual.
+- **Missed (`close_source = missed`).** If a holding's daily close cannot be read, the catch-up is
+  tried again on later passes; once the following session has closed too, the intraday valuation
+  stands as the day's close.
+- Either way the row is final, the intraday read is kept in `provisional`, an `account_alert`
+  notification names the account and day, Performance › Differences lists the day with its label,
+  and the account card's reconciliation line says the close was missed.
+- Only sessions from 2026-12-07 on are caught up (`MISSED_CLOSES_FROM`); older rows left on an
+  intraday valuation predate this and stay as they were. No migration: `close_source` is free text.

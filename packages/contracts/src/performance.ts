@@ -72,10 +72,11 @@ export interface BrokerDifferenceDto {
   /**
    * O-013 (ADR 0149): provisional from the 4:00 pm read until the broker's
    * official close makes it final (`official`); `provisional_kept` when the
-   * official close was missed; `at_close` for a broker without one.
+   * official close was missed; `at_close` for a broker without one;
+   * `caught_up` / `missed` when the 4:00 pm read itself was missed (N624).
    */
   closeStatus: 'provisional' | 'final';
-  closeSource: 'official' | 'provisional_kept' | 'at_close' | null;
+  closeSource: 'official' | 'provisional_kept' | 'at_close' | 'caught_up' | 'missed' | null;
   /** At an official close: the 4:00 pm read it replaced. */
   provisional: {
     asOf: string;

@@ -11,9 +11,10 @@ import {
   type Mark,
   type UnmarkedGap,
 } from '@tm/domain';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { adjustmentsThrough } from './account-adjustments';
+import { notify } from './notifications';
 import type { Database, Transaction } from './client';
 import {
   accountValuations,
@@ -89,11 +90,15 @@ export async function loadAccountToValue(
 export async function instrumentsToMark(
   tx: Transaction,
   ledger: Ledger,
-): Promise<{ instrumentId: string; symbol: string }[]> {
+): Promise<{ instrumentId: string; symbol: string; assetClass: string }[]> {
   const ids = [...new Set(ledger.open.map((l) => l.instrumentId))];
   if (ids.length === 0) return [];
   return tx
-    .select({ instrumentId: instruments.id, symbol: instruments.symbol })
+    .select({
+      instrumentId: instruments.id,
+      symbol: instruments.symbol,
+      assetClass: instruments.assetClass,
+    })
     .from(instruments)
     .where(inArray(instruments.id, ids));
 }
@@ -401,6 +406,161 @@ async function writeBooks(
         set,
       });
   }
+}
+
+/**
+ * The first session a missed close is caught up for (N624): older days left on
+ * an intraday valuation predate the catch-up and stay as they were.
+ */
+export const MISSED_CLOSES_FROM = '2026-12-07';
+
+/**
+ * Sessions whose close was never read (N624, ADR 0149 amended): the row is
+ * still the intraday valuation (not final, no close status) although a later
+ * session has opened. The worker did not run between that day's 4:00 pm close
+ * and the next open, as when the computer running it was asleep.
+ */
+export async function missedCloses(
+  tx: Transaction,
+  accountId: string,
+  currentSession: string,
+  from: string = MISSED_CLOSES_FROM,
+): Promise<string[]> {
+  const rows = await tx
+    .select({ sessionDate: accountValuations.sessionDate })
+    .from(accountValuations)
+    .where(
+      and(
+        eq(accountValuations.accountId, accountId),
+        eq(accountValuations.final, false),
+        isNull(accountValuations.closeStatus),
+        lt(accountValuations.sessionDate, currentSession),
+        gte(accountValuations.sessionDate, from),
+      ),
+    )
+    .orderBy(accountValuations.sessionDate);
+  return rows.map((r) => r.sessionDate);
+}
+
+export interface MissedCloseInput {
+  userId: string;
+  account: { id: string; nickname: string; startingEquity: string | null };
+  sessionDate: string;
+  now: Date;
+  /**
+   * The ledger up to that close and each open holding's daily close for the
+   * day: the catch-up. Absent when the day's closes could not be had; the
+   * intraday valuation then stands, marked as a missed close.
+   */
+  catchUp?: { ledger: Ledger; marks: ReadonlyMap<string, Mark> } | undefined;
+  /** The broker's equity at that close, where it still reports it (Alpaca's last equity). */
+  brokerEquity?: Decimal | null | undefined;
+}
+
+/**
+ * Closes a session whose close was missed (N624, ADR 0149 amended). Caught up:
+ * the app's books are valued at each holding's daily close for the day (the
+ * official close the feed reports), and against the broker's equity at that
+ * close where the broker still reports it; source `caught_up`. Without the
+ * day's closes the intraday valuation stands, made final as source `missed`.
+ * Either way the intraday read is kept with the row, the day is final from
+ * here on, and the person is told, so a missed close is never silent. No
+ * drift verdict is judged on it: the broker's holdings at that close are not
+ * known any more. Returns the source written, or null if the row was not open.
+ */
+export async function closeMissedValuation(
+  tx: Transaction,
+  input: MissedCloseInput,
+): Promise<'caught_up' | 'missed' | null> {
+  const { userId, account, sessionDate, now } = input;
+  const [row] = await tx
+    .select()
+    .from(accountValuations)
+    .where(
+      and(
+        eq(accountValuations.accountId, account.id),
+        eq(accountValuations.sessionDate, sessionDate),
+        eq(accountValuations.final, false),
+        isNull(accountValuations.closeStatus),
+      ),
+    );
+  if (!row) return null;
+  const intraday = {
+    asOf: row.asOf.toISOString(),
+    appEquity: row.appEquity,
+    brokerEquity: row.brokerEquity,
+    difference: row.difference,
+  };
+  const base = account.startingEquity ?? row.startingEquity;
+  let source: 'caught_up' | 'missed' = 'missed';
+  let changes: Partial<typeof accountValuations.$inferInsert> = {};
+  let books: BookValue[] = [];
+  if (input.catchUp && base !== null) {
+    source = 'caught_up';
+    books = valueBooks(input.catchUp.ledger, input.catchUp.marks);
+    const totals = totalBooks(books);
+    const startingNow = new Decimal(base).plus(
+      await adjustmentsThrough(tx, account.id, sessionDate),
+    );
+    const appEquity = startingNow.plus(totals.pnl);
+    const brokerEquity = input.brokerEquity ?? null;
+    changes = {
+      startingEquity: str(startingNow),
+      appEquity: str(appEquity),
+      appCash: str(appEquity.minus(holdingsValue(books))),
+      brokerEquity: brokerEquity ? str(brokerEquity) : null,
+      // The broker's other figures were read during the day, not at the close.
+      brokerCash: null,
+      brokerBuyingPower: null,
+      brokerOptionsBuyingPower: null,
+      brokerRegtBuyingPower: null,
+      brokerLongMarketValue: null,
+      brokerShortMarketValue: null,
+      realized: str(totals.realized),
+      unrealized: str(totals.unrealized),
+      fees: str(totals.fees),
+      marketValue: str(totals.marketValue),
+      staleMarks: totals.staleMarks,
+      difference: brokerEquity ? str(brokerEquity.minus(appEquity)) : null,
+      explainedByOptions: null,
+      positionDifferences: [],
+      flagged: false,
+    };
+  }
+  const done = await tx
+    .update(accountValuations)
+    .set({
+      ...changes,
+      asOf: now,
+      final: true,
+      closeStatus: 'final',
+      closeSource: source,
+      provisional: intraday,
+    })
+    .where(
+      and(
+        eq(accountValuations.id, row.id),
+        eq(accountValuations.final, false),
+        isNull(accountValuations.closeStatus),
+      ),
+    )
+    .returning({ id: accountValuations.id });
+  if (done.length === 0) return null;
+  if (source === 'caught_up') await writeBooks(tx, userId, sessionDate, now, books);
+  await notify(tx, {
+    userId,
+    kind: 'account_alert',
+    title: `${account.nickname}: the ${sessionDate} close was missed`,
+    body:
+      source === 'caught_up'
+        ? `The app was not running between the ${sessionDate} close and the next open, so it valued the account afterwards at that day's closing prices${input.brokerEquity ? ' and the broker’s equity at that close' : ''}. Holdings at the close were not compared with the broker's.`
+        : `The app was not running between the ${sessionDate} close and the next open, and that day's closing prices could not be read afterwards, so the last valuation of the day stands as its close.`,
+    link: accountLink(account.id),
+    resourceType: 'trading_account',
+    resourceId: account.id,
+    dedupeKey: `close-missed:${account.id}:${sessionDate}`,
+  });
+  return source;
 }
 
 /** The account's closes still provisional, oldest first (ADR 0149). */

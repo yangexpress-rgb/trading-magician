@@ -383,6 +383,8 @@ function closeLabel(
   if (status === 'provisional') return 'Provisional (4:00 pm read)';
   if (source === 'official') return 'Final (broker close)';
   if (source === 'provisional_kept') return 'Final (4:00 pm read kept)';
+  if (source === 'caught_up') return 'Close missed: valued later at the day’s closing prices';
+  if (source === 'missed') return 'Close missed: last valuation of the day kept';
   return 'Final';
 }
 
