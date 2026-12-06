@@ -115,6 +115,11 @@ Send no invite until every line is ticked.
       and greeks with open interest and volume; CBOE's quotes and greeks are never shown, ADR 0048);
       then set `reviewed: true` in
       `CBOE_OPTIONS_DISPLAY_TERMS` (`packages/domain/src/options/cboe.ts`, ADR 0047)
+- [ ] **O45 (scope narrowed by Yong 2026-12-06):** whether Cboe-sourced data may be shown to
+      members. Covers Cboe-sourced displays only: the indices strip (Cboe's delayed SPX, NDX and VIX
+      quotes, item above) and any display of CBOE open interest or volume. Option chain data from
+      Alpaca on OPRA (ADRs 0134, 0160) is out of its scope; its display terms are the Alpaca options
+      check below (design v1.4 §20.4, §25).
 - [ ] Alpaca's terms checked for showing other users the options history rebuilt from the app's
       own key (ADR 0047, design v1.2 open point O36)
 - [ ] **Blocking:** Alpaca's display terms for options quotes read by a person before any paid or
