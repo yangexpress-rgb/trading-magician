@@ -12,7 +12,7 @@ import {
 } from '@tm/db';
 import { knownError, toIssues } from '../api-errors';
 import { CORS } from './oauth';
-import { AGENT_TOOLS, toolByName, toolListing, type ToolContext } from './tools';
+import { availableTools, toolByName, toolListing, type ToolContext } from './tools';
 
 /**
  * The MCP endpoint (Bring your own AI agent brief §3, ADR 0092): Model
@@ -268,7 +268,7 @@ async function handleMessage(
     case 'ping':
       return rpcResult(id, {});
     case 'tools/list':
-      return rpcResult(id, { tools: AGENT_TOOLS.map(toolListing) });
+      return rpcResult(id, { tools: availableTools().map(toolListing) });
     case 'tools/call':
       return callTool(id, m.params ?? {}, cred, ctx, deps);
     default:

@@ -90,8 +90,11 @@ export function MachineView({
   baseCurrency,
   history,
   initialRowVersion,
+  research = true,
 }: {
   initialRowVersion: number;
+  /** False on the production profile (N636): no Back test section. */
+  research?: boolean;
   strategyId: string;
   strategyName: string;
   status: StrategyStatus;
@@ -109,7 +112,7 @@ export function MachineView({
   const router = useRouter();
   const [rowVersion, setRowVersion] = useRowVersion(initialRowVersion);
   const { state: validation } = useValidation(strategyId, rowVersion);
-  const backtests = useBacktests(strategyId);
+  const backtests = useBacktests(strategyId, research);
   const { latestText, draftTested } = backtestStanding(backtests, validation, false);
   const [instruments, setInstruments] = useState<readonly InstrumentOption[]>(initialInstruments);
   // Any symbol a picker looks up joins every picker at once (N193, ADR 0069).
@@ -179,21 +182,23 @@ export function MachineView({
             </p>
           )}
         </PageSection>
-        <PageSection
-          id="back-test"
-          description="Replays the states over daily bars, at most 5 years, rebalancing at each switch. Results are estimates, not guarantees."
-        >
-          <BackTestSection
-            backtests={backtests}
-            dirty={builderDirty}
-            validation={validation}
-            latestText={latestText}
-            draftTested={draftTested}
-            definition={carrier}
-            instruments={instruments}
-            machine={machine}
-          />
-        </PageSection>
+        {research && (
+          <PageSection
+            id="back-test"
+            description="Replays the states over daily bars, at most 5 years, rebalancing at each switch. Results are estimates, not guarantees."
+          >
+            <BackTestSection
+              backtests={backtests}
+              dirty={builderDirty}
+              validation={validation}
+              latestText={latestText}
+              draftTested={draftTested}
+              definition={carrier}
+              instruments={instruments}
+              machine={machine}
+            />
+          </PageSection>
+        )}
         <PageSection
           id="execution"
           badge={<ModeBadge mode="paper" />}

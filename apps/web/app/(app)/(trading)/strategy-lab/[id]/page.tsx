@@ -21,6 +21,7 @@ import {
   ivGateUnderlying,
   nyDate,
   signalAt,
+  isProductionProfile,
   optionsTradingEnabled,
   STATUS_LABELS,
 } from '@tm/domain';
@@ -256,6 +257,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           baseCurrency={profile.baseCurrency}
           history={versionsCard}
           initialRowVersion={strategy.rowVersion}
+          research={!isProductionProfile()}
         />
       ) : (
         <StrategyEditor
@@ -281,6 +283,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           timeZone={profile.timezone}
           baseCurrency={profile.baseCurrency}
           history={versionsCard}
+          research={!isProductionProfile()}
         />
       )}
     </RowVersionProvider>

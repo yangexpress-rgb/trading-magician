@@ -3,7 +3,7 @@ import { rateLimitHit, recordAgentCall, withTenant, type AgentCallOutcome } from
 import { knownError, toIssues } from '../api-errors';
 import { appDb } from '../db';
 import { summarizeArgs } from '../agents/mcp';
-import { AGENT_TOOLS, toolByName, toolListing, type ToolContext } from '../agents/tools';
+import { availableTools, toolByName, toolListing, type ToolContext } from '../agents/tools';
 import type { ChatTools } from './chat';
 
 /** Longest tool result handed back to the agent. */
@@ -31,7 +31,7 @@ export function askAiTools(userId: string, appUrl: string): ChatTools {
     return s.length > MAX_RESULT ? `${s.slice(0, MAX_RESULT)}… (cut)` : s;
   };
   return {
-    list: AGENT_TOOLS.map((t) => {
+    list: availableTools().map((t) => {
       const l = toolListing(t);
       return { name: l.name, description: l.description, inputSchema: l.inputSchema };
     }),

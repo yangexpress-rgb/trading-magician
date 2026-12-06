@@ -78,13 +78,18 @@ export interface BacktestsState {
   cancel: (runId: string) => Promise<void>;
 }
 
-export function useBacktests(strategyId: string): BacktestsState {
+/** `enabled` false (the production profile, N636): no back test is listed, polled or started. */
+export function useBacktests(strategyId: string, enabled = true): BacktestsState {
   const [runs, setRuns] = useState<BacktestRunSummaryDto[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<BacktestsState['selected']>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      setRuns([]);
+      return;
+    }
     let cancelled = false;
     apiClient.backtests.list(strategyId).then(
       ({ runs: list }) => {
@@ -97,7 +102,7 @@ export function useBacktests(strategyId: string): BacktestsState {
     return () => {
       cancelled = true;
     };
-  }, [strategyId]);
+  }, [strategyId, enabled]);
 
   const active = runs?.find((r) => isActive(r.status));
 

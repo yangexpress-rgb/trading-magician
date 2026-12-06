@@ -1,3 +1,4 @@
+import { isProductionProfile, RESEARCH_ABSENT_TEXT } from '@tm/domain';
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import {
   createTokenConnection,
@@ -112,6 +113,8 @@ export async function companionHello(
   who: { connectionId: string; userId: string },
   input: { version: string; platform: string },
 ): Promise<{ seenAt: string }> {
+  // Production has no companion (N636): a stray token's hello is refused.
+  if (isProductionProfile()) throw new Error(RESEARCH_ABSENT_TEXT);
   const [row] = await tx
     .insert(researchCompanions)
     .values({

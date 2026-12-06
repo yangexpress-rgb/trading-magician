@@ -99,6 +99,7 @@ export function AppShell({
   isAdmin = false,
   pendingShares = 0,
   askAgent = { kind: 'none' },
+  research = true,
   children,
 }: {
   email: string;
@@ -107,9 +108,14 @@ export function AppShell({
   pendingShares?: number;
   /** The one agent the Ask AI panel talks to (N274). */
   askAgent?: AskAgent;
+  /** False on the production profile (N636, ADR 0170 A3): Quantitative Research is hidden. */
+  research?: boolean;
   children: ReactNode;
 }) {
-  const nav: readonly NavItem[] = isAdmin ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
+  const primary = research
+    ? PRIMARY_NAV
+    : PRIMARY_NAV.filter((item) => item.href !== '/research/open');
+  const nav: readonly NavItem[] = isAdmin ? [...primary, ADMIN_NAV] : primary;
   return (
     // On phones (mobile cockpit brief v0.2 §2.2) the sidebar shrinks to a header
     // with the Paper badge and a bottom bar takes the navigation; `phone:` classes
@@ -186,7 +192,7 @@ export function AppShell({
       <Suspense fallback={null}>
         <AskAiPanel agent={askAgent} />
       </Suspense>
-      <PhoneShell isAdmin={isAdmin} pendingShares={pendingShares} />
+      <PhoneShell isAdmin={isAdmin} pendingShares={pendingShares} research={research} />
     </div>
   );
 }

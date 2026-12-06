@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, desc, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { isProductionProfile } from '@tm/domain';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import {
@@ -108,6 +109,13 @@ export async function createTokenConnection(
   input: { profileId: string; name: string; scope: AgentScope; expiry: AgentTokenExpiry },
   now = new Date(),
 ): Promise<{ connection: AgentConnectionSummary; token: string }> {
+  // Production never pairs a Local Companion (N636, ADR 0170 A2).
+  if (input.scope === 'research_sync' && isProductionProfile()) {
+    throw new AgentConnectionError(
+      'bad_request',
+      'Pairing a research companion is refused on the production server: research runs on the local install.',
+    );
+  }
   const token = newAgentSecret(AGENT_TOKEN_PREFIX);
   const expiresAt = expiryDate(input.expiry, now);
   const [row] = await tx

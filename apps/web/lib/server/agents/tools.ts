@@ -54,6 +54,7 @@ import {
   type ConditionNode,
   type StrategyDefinition,
   type ValidationResult,
+  isProductionProfile,
 } from '@tm/domain';
 import {
   describeCondition,
@@ -799,7 +800,23 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   createTheoryTool,
 ];
 
-export const toolByName = (name: string) => AGENT_TOOLS.find((t) => t.name === name);
+/** Tools that run or read back tests or screens: absent on the production profile (N636). */
+export const RESEARCH_TOOL_NAMES: readonly string[] = [
+  'list_backtests',
+  'get_backtest',
+  'run_backtest',
+  'screen_stocks',
+  'get_screen_context',
+];
+
+/** The tools this server offers: all of them, less the research ones on production. */
+export function availableTools(production = isProductionProfile()): readonly AgentTool[] {
+  return production
+    ? AGENT_TOOLS.filter((t) => !RESEARCH_TOOL_NAMES.includes(t.name))
+    : AGENT_TOOLS;
+}
+
+export const toolByName = (name: string) => availableTools().find((t) => t.name === name);
 
 /** A tool as tools/list describes it (MCP 2025-06-18). */
 export function toolListing(t: AgentTool) {

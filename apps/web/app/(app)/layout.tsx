@@ -5,6 +5,7 @@ import {
   pendingShareCount,
   withTenant,
 } from '@tm/db';
+import { isProductionProfile } from '@tm/domain';
 import type { ReactNode } from 'react';
 import { AppShell } from '@/components/app-shell';
 import type { AskAgent } from '@/components/ask-ai/ask-ai-panel';
@@ -47,6 +48,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       isAdmin={await isAdmin()}
       pendingShares={pendingShares}
       askAgent={askAgent}
+      research={!isProductionProfile()}
     >
       {children}
     </AppShell>
