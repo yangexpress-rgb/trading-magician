@@ -78,14 +78,31 @@ def fmt(n) -> str:
     return "—" if n is None else f"{n:,}"
 
 
-def select(plan: dict, manifests: dict, want: int) -> dict[str, list[str]]:
-    """Per stratum, the study's days: ok days in plan order under the stratum's monthly cap."""
+LEAD = "SPY"  # the symbol whose study days the other follows (brief §3.1)
+
+
+def paired_order(home: str, plan: dict, symbol: str) -> dict[str, list[str]]:
+    """The lead follows the plan; the other symbol takes the lead's study days first."""
+    lead = load(os.path.join(home, f"selected-{LEAD}.json"))
+    if symbol == LEAD or lead is None:
+        return plan["order"]
+    return {
+        s: lead.get(s, []) + [d for d in plan["order"][s] if d not in lead.get(s, [])]
+        for s in STRATA
+    }
+
+
+def select(
+    plan: dict, manifests: dict, want: int, order: dict | None = None
+) -> dict[str, list[str]]:
+    """Per stratum, the study's days: ok days in order under the stratum's monthly cap."""
     caps = plan.get("monthCap") or {}
+    order = order or plan["order"]
     out = {}
     for s in STRATA:
         months: dict[str, int] = {}
         days = []
-        for d in plan["order"][s]:
+        for d in order[s]:
             if len(days) >= want:
                 break
             if (manifests.get(d) or {}).get("status") != "ok":
@@ -119,7 +136,9 @@ def report(home: str, symbol: str) -> str:
         if checkpoint
         else max(len(v) for v in plan["picked"].values())
     )
-    selected = select(plan, manifests, want)
+    order = paired_order(home, plan, symbol)
+    selected = select(plan, manifests, want, order)
+    lead = None if symbol == LEAD else load(os.path.join(home, f"selected-{LEAD}.json"))
     with open(os.path.join(home, f"selected-{symbol}.json"), "w") as f:
         json.dump(selected, f, indent=2)
     used = {d for v in selected.values() for d in v}
@@ -207,6 +226,23 @@ def report(home: str, symbol: str) -> str:
     if oos:
         w(f"Out-of-sample runs from {oos[0]} to {oos[-1]}.\n")
 
+    if lead is not None:
+        lead_days = {d for v in lead.values() for d in v}
+        same = len(used & lead_days)
+        w("## Pairing with " + LEAD + " (§3.1)\n")
+        w(
+            f"{symbol} took {LEAD}'s {len(lead_days)} study days first. "
+            f"{same} of {symbol}'s {len(used)} study days are the same days as {LEAD}'s."
+        )
+        only_lead = sorted(lead_days - used)
+        only_this = sorted(used - lead_days)
+        if only_lead or only_this:
+            w(
+                f"Not paired: {LEAD} only {', '.join(only_lead) or 'none'}; "
+                f"{symbol} only {', '.join(only_this) or 'none'}."
+            )
+        w("")
+
     w("## Exclusions and replacements\n")
     if not bad:
         w("None: every picked day tied out on its first stored attempt.\n")
@@ -223,9 +259,12 @@ def report(home: str, symbol: str) -> str:
             w(
                 f"| {d} | {by_date.get(d, {}).get('stratum', '?')} | {m['status']} | {detail} |"
             )
-        reserves = sorted(
-            d for d in ok if d not in {x for v in plan["picked"].values() for x in v}
+        base = (
+            {d for v in lead.values() for d in v}
+            if lead is not None
+            else {x for v in plan["picked"].values() for x in v}
         )
+        reserves = sorted(d for d in ok if d not in base)
         w(f"\nReplacements drawn from the reserves: {', '.join(reserves) or 'none'}.\n")
 
     w("## Days with few quotes\n")

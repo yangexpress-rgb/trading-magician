@@ -4,6 +4,7 @@ import {
   CallPacer,
   dayWindows,
   drawSample,
+  ingestOrder,
   poolEnd,
   sipPages,
   STRATA,
@@ -123,5 +124,27 @@ describe('Track B S1 (N559)', () => {
     const pages = sipPages(client, new CallPacer(100), { wait: async () => {} });
     expect(await pages.ask({ symbol: 'SPY' })).toEqual({ rows: '[]', next: null });
     expect(calls).toEqual(['fetch', 'fetch', 'state id-1', 'state id-1', 'state id-1']);
+  });
+
+  it("pairs the second symbol with the lead symbol's study days", async () => {
+    const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const home = await mkdtemp(join(tmpdir(), 'tb-'));
+    const plan = {
+      order: { calm: ['a', 'b', 'c'], normal: ['d', 'e'], stressed: ['f'] },
+    } as unknown as Parameters<typeof ingestOrder>[1];
+    expect(await ingestOrder(home, plan, 'QQQ')).toBe(plan.order);
+    await mkdir(join(home, 'trackb'), { recursive: true });
+    await writeFile(
+      join(home, 'trackb', 'selected-SPY.json'),
+      JSON.stringify({ calm: ['c', 'a'], normal: ['e'], stressed: ['f'] }),
+    );
+    expect(await ingestOrder(home, plan, 'SPY')).toBe(plan.order);
+    expect(await ingestOrder(home, plan, 'QQQ')).toEqual({
+      calm: ['c', 'a', 'b'],
+      normal: ['e', 'd'],
+      stressed: ['f'],
+    });
   });
 });

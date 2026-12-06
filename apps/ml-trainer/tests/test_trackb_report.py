@@ -78,3 +78,24 @@ def test_report_from_manifests(tmp_path):
     assert "**2.5 h** wall clock" in text
     assert "| 2026-01-06 | normal | error | pairing failed |" in text
     assert "Replacements drawn from the reserves: 2026-01-07." in text
+
+
+def test_second_symbol_follows_the_lead_days(tmp_path):
+    from trackb.s1_report import paired_order
+
+    plan = {
+        "order": {
+            "calm": ["a", "b", "c", "d"],
+            "normal": ["e", "f"],
+            "stressed": [],
+        }
+    }
+    (tmp_path / "selected-SPY.json").write_text(
+        json.dumps({"calm": ["c", "a"], "normal": ["f"], "stressed": []})
+    )
+    assert paired_order(str(tmp_path), plan, "SPY") == plan["order"]
+    assert paired_order(str(tmp_path), plan, "QQQ") == {
+        "calm": ["c", "a", "b", "d"],
+        "normal": ["f", "e"],
+        "stressed": [],
+    }
