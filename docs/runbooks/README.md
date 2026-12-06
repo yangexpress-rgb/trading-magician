@@ -19,3 +19,5 @@ Where to look:
   `@level:50` for errors or by a field such as `@msg:"heartbeat failed"`.
 - **Sentry**: errors from web and worker, tagged by environment and commit.
 - **Uptime monitor**: `https://<web domain>/api/health/system` (200 healthy, 503 not).
+
+Note (2026-12-06): these runbooks date from October 2026. After the D6 cutover (ADR 0166) Railway hosts production only and staging's role moves to the local install (`docs/local-install.md`); where a step names staging, use the local install. Incidents are now listed and resolved in Execution › Incidents and governed by rules (design v1.4 §12.8).

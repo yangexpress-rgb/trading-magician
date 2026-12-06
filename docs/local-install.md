@@ -14,8 +14,8 @@ the same `Dockerfile` production builds, run with Docker Compose from `deploy/lo
 - **Stop Trading Magician**: stops the app. Paper strategies stop being checked until you Open it
   again; nothing is lost.
 - **Update Trading Magician**: fetches the newest `main`, rebuilds and restarts (a few minutes).
-  During market hours (9:25 AM–4:05 PM New York, weekdays) it asks you to type `update` first,
-  because running strategies pause while it restarts. Nothing updates the install by itself.
+  During market hours (9:25 AM–4:05 PM New York, weekdays; market holidays count as open, to be
+  safe) it asks you to type `update` first, because running strategies pause while it restarts. Nothing updates the install by itself.
 - A **backup** of both databases is made every night at 2:30 AM New York time into
   `~/SyntriForce/Trading Magician/backups/local` (kept 14 days).
 

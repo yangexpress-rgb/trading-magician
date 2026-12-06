@@ -6,6 +6,8 @@ deviations D9 and D10). Each row says what was done, where, when, and the result
 
 Status on 2026-11-13: Sections 1 and 2 passed; staging runs web, worker and ml-trainer from main with auto-deploy. Everything else below waits on Yong (accounts, go-aheads or licence reviews).
 
+Note (2026-12-06, documentation refresh): since ADR 0166 production is built from scratch and deploys from the `production` branch, and after the D6 cutover staging's role moves to the local install (`docs/local-install.md`); checks below that name staging then run on the local install or on production as `docs/deploy.md` says. Market data moved to Alpaca Algo Trader Plus (SIP, OPRA) on 2026-12-05 (ADR 0160); the display-terms items below that name IEX or Cboe chains predate that.
+
 Status on 2026-11-06: code for every item is merged. Web deployment was on hold from
 2026-11-05 16:03Z and resumed 2026-11-06 00:18Z (Yong: deploy to Railway); staging now exists,
 production does not.
@@ -49,11 +51,11 @@ RPO 24 hours, RTO 4 hours: see `docs/deploy.md`, Recovery objectives. The drill 
 
 ## Section 5. Railway staging and production
 
-| Step                                                                      | Result                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Staging created, variables set, migrations current, services start        | Passed 2026-11-06: https://web-staging-737c.up.railway.app, web and worker from main; pre-deploy migrated, seeded and created the logins; `/api/health` 200 with `liveTrading: false`; `/api/health/system` 200 (database and worker ok). Mail, Sentry, KMS, Stripe and R2 not set yet. |
-| Smoke test: sign up, sign in, strategy, back test, paper run, Orders      | _pending_                                                                                                                                                                                                                                                                               |
-| Production created from staging, `/api/health` shows `liveTrading: false` | _pending_ (after 6 and 7)                                                                                                                                                                                                                                                               |
+| Step                                                                                                 | Result                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Staging created, variables set, migrations current, services start                                   | Passed 2026-11-06: https://web-staging-737c.up.railway.app, web and worker from main; pre-deploy migrated, seeded and created the logins; `/api/health` 200 with `liveTrading: false`; `/api/health/system` 200 (database and worker ok). Mail, Sentry, KMS, Stripe and R2 not set yet. |
+| Smoke test: sign up, sign in, strategy, back test, paper run, Orders                                 | _pending_                                                                                                                                                                                                                                                                               |
+| Production built from scratch (ADR 0166, not from staging), `/api/health` shows `liveTrading: false` | _pending_ (after 6 and 7)                                                                                                                                                                                                                                                               |
 
 ## Section 6. k6 load test (staging only)
 
