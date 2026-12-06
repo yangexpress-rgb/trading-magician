@@ -67,3 +67,10 @@ trade count (`tie_rule: bar_omits_txse`). F prints stay in the tape. `python -m 
 re-checks stored tie_failed days from their Parquet. The S1 report lists the days under each rule
 and takes, per stratum, the first 48 ok days in plan order, so reserves fetched to replace days
 that now pass are kept but not used (`selected-<symbol>.json`).
+
+## Amendment (2026-12-06): QQQ follows SPY's study days
+
+Yong accepted S1 for SPY and asked for QQQ to run alongside S2 under the same tie-out rule and
+same-stratum replacement. Brief §3.1 uses the same days for both symbols, so QQQ tries SPY's 144
+study days (`selected-SPY.json`) first in each stratum, then the plan's order for any day it must
+replace itself. The S1 report for QQQ lists the pairing and any day only one symbol has.

@@ -552,6 +552,31 @@ export async function ensurePyarrow(python: string, home: string, log: (l: strin
  * replaced from the same stratum's reserves, and the §3.1 storage checkpoint
  * after the first stratum.
  */
+/** The symbol whose study days the other one follows (brief §3.1: the same days for both). */
+export const TRACKB_LEAD = 'SPY';
+
+/**
+ * Per stratum, the order days are tried in. The lead symbol follows the plan.
+ * The other symbol takes the lead's study days first (selected-SPY.json, from
+ * its S1 report), so the two stay paired, then the plan's order for any
+ * replacement it needs itself.
+ */
+export async function ingestOrder(
+  home: string,
+  plan: TrackbPlan,
+  symbol: string,
+): Promise<Record<Stratum, string[]>> {
+  const lead = join(trackbDir(home), `selected-${TRACKB_LEAD}.json`);
+  if (symbol === TRACKB_LEAD || !existsSync(lead)) return plan.order;
+  const chosen = JSON.parse(await readFile(lead, 'utf8')) as Record<Stratum, string[]>;
+  const out = {} as Record<Stratum, string[]>;
+  for (const s of STRATA) {
+    const first = chosen[s] ?? [];
+    out[s] = [...first, ...plan.order[s].filter((d) => !first.includes(d))];
+  }
+  return out;
+}
+
 export async function runIngest(options: {
   home: string;
   cloud: SipPages;
@@ -562,6 +587,8 @@ export async function runIngest(options: {
 }): Promise<void> {
   const { home, symbol, log } = options;
   const plan = JSON.parse(await readFile(planPath(home), 'utf8')) as TrackbPlan;
+  const order = await ingestOrder(home, plan, symbol);
+  if (order !== plan.order) log(`${symbol} follows ${TRACKB_LEAD}'s study days first`);
   const runs = join(trackbDir(home), 'runs.jsonl');
   const started = new Date().toISOString();
   await appendFile(runs, `${JSON.stringify({ symbol, event: 'start', at: started })}\n`);
@@ -573,7 +600,7 @@ export async function runIngest(options: {
     // Picks come first in the order; a reserve is reached only once picks have failed.
     const months = new Map<string, number>();
     let ok = 0;
-    for (const day of plan.order[s]) {
+    for (const day of order[s]) {
       if (ok >= want) break;
       const m = day.slice(0, 7);
       if ((months.get(m) ?? 0) >= (plan.monthCap?.[s] ?? TRACKB_MONTH_CAP)) continue;
@@ -597,7 +624,7 @@ export async function runIngest(options: {
     if (si === 0 && !checkpoint) {
       let bytes = 0;
       let days = 0;
-      for (const day of plan.order[s]) {
+      for (const day of order[s]) {
         const mf = await readManifest(home, symbol, day);
         if (mf?.status !== 'ok') continue;
         bytes += await dayBytes(home, symbol, day);
