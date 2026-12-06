@@ -14,6 +14,7 @@ import {
   assertWithinLimit,
   listOfferedPlans,
   loadEntitlement,
+  loadPersonEntitlement,
   loadUsage,
   PlanLimitError,
 } from '../src/entitlements';
@@ -286,14 +287,47 @@ describe('platform admins and the saved-strategy cap (N249)', () => {
     );
   });
 
-  it('still holds an admin to the other limits, such as back tests a day', async () => {
+  it("gives an admin 1,000 back tests a day instead of the plan's allowance (N621)", async () => {
     const user = await createUser('cap-admin-backtests@example.test');
-    await provisionWorkspace(t.app.db, { userId: user, displayName: 'Admin' });
+    await provisionWorkspace(t.app.db, { userId: user, displayName: 'Admin', planCode: 'pro' });
     await setPlatformAdmin(t.owner.db, t.auth.db, 'cap-admin-backtests@example.test', true);
+    // Past Pro's 100: fine for an admin.
+    await as(user, (tx) => assertWithinLimit(tx, user, 'backtestRunsPerDay', 101));
+    await as(user, (tx) => assertWithinLimit(tx, user, 'backtestRunsPerDay', 1_000));
     const e = await planLimit(
-      as(user, (tx) => assertWithinLimit(tx, user, 'backtestRunsPerDay', 11)),
+      as(user, (tx) => assertWithinLimit(tx, user, 'backtestRunsPerDay', 1_001)),
     );
-    expect(e.details).toMatchObject({ limit: 'backtestRunsPerDay', allowed: 10 });
+    expect(e.details).toMatchObject({ limit: 'backtestRunsPerDay', allowed: 1_000, used: 0 });
+    expect(e.message).toBe('Admins can run 1,000 back tests a day. Try again tomorrow.');
+    const mine = await as(user, loadPersonEntitlement);
+    expect(mine.limits.backtestRunsPerDay).toBe(1_000);
+    expect(mine.adminAllowances).toEqual(['backtestRunsPerDay']);
+    // The plan itself, and the plain entitlement the worker reads, are unchanged.
+    expect((await as(user, loadEntitlement)).limits.backtestRunsPerDay).toBe(100);
+  });
+
+  it('keeps a non-admin Pro user at 100 back tests a day (N621)', async () => {
+    const user = await createUser('cap-pro-backtests@example.test');
+    await provisionWorkspace(t.app.db, { userId: user, displayName: 'Pro', planCode: 'pro' });
+    await as(user, (tx) => assertWithinLimit(tx, user, 'backtestRunsPerDay', 100));
+    const e = await planLimit(
+      as(user, (tx) => assertWithinLimit(tx, user, 'backtestRunsPerDay', 101)),
+    );
+    expect(e.details).toMatchObject({ limit: 'backtestRunsPerDay', allowed: 100 });
+    expect(e.message).toMatch(/^The Pro plan allows 100 back tests a day\./);
+    const mine = await as(user, loadPersonEntitlement);
+    expect(mine.limits.backtestRunsPerDay).toBe(100);
+    expect(mine.adminAllowances).toEqual([]);
+  });
+
+  it('still holds an admin to the other limits, such as accounts', async () => {
+    const user = await createUser('cap-admin-accounts@example.test');
+    await provisionWorkspace(t.app.db, { userId: user, displayName: 'Admin' });
+    await setPlatformAdmin(t.owner.db, t.auth.db, 'cap-admin-accounts@example.test', true);
+    const e = await planLimit(
+      as(user, (tx) => assertWithinLimit(tx, user, 'connectedAccounts', 2)),
+    );
+    expect(e.details).toMatchObject({ limit: 'connectedAccounts', allowed: 1 });
   });
 });
 

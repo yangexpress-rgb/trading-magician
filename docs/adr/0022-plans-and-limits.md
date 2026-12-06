@@ -43,6 +43,16 @@ with prices and limits as placeholders he can change.
   admin's running strategies. The paper risk limits are not plan limits and still apply. A plan change
   still pauses an admin's strategies over the new plan's limit (billing is unchanged, and the worker
   role cannot read `is_platform_admin()`); the admin can resume them.
+- **Platform admins get 1,000 back tests a day (amended 2026-12-06, N621).** A research day (a
+  refinement campaign plus a yearly matrix) passed the Pro plan's 100 a day. Back tests a day is not
+  an exemption but a raised allowance, `ADMIN_ALLOWANCES` (`backtestRunsPerDay: 1000`): an admin's
+  allowance is the higher of that and the plan's. `loadPersonEntitlement` applies it for the
+  signed-in person; `assertWithinLimit`, Settings › Subscription and billing (the usage row reads
+  "Back tests per day · Admin allowance", used of 1,000) and `GET /entitlement` (`adminAllowances`)
+  use it. Everyone else keeps their plan's allowance (Pro 100, Free 10), the plans comparison still
+  shows the plans' own figures, and worker code keeps `loadEntitlement` (it cannot call
+  `is_platform_admin()`). At 1,000 an admin is told "Admins can run 1,000 back tests a day. Try again
+  tomorrow."
 - **Lowering a limit never deletes anything.** Over-limit strategies and accounts stay; only new ones
   are refused. What a downgrade does to running strategies is ADR 0023's subject.
 - **Tests.** New workspaces can start on another plan through `SIGNUP_PLAN` (web), which end-to-end

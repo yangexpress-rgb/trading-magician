@@ -32,6 +32,22 @@ describe('billing text', () => {
     ]);
   });
 
+  it("marks a limit raised by an admin's allowance (N621)", () => {
+    const limits = { ...resolveLimits({ backtestRunsPerDay: 100 }), backtestRunsPerDay: 1_000 };
+    const usage = {
+      savedStrategies: 0,
+      activeStrategies: 0,
+      backtestRunsPerDay: 100,
+      concurrentBacktests: 0,
+      connectedAccounts: 0,
+    };
+    const row = usageRows(limits, usage, ['backtestRunsPerDay']).find(
+      (r) => r.key === 'backtestRunsPerDay',
+    );
+    expect(row).toMatchObject({ used: 100, allowed: 1_000, full: false, admin: true });
+    expect(usageRows(limits, usage).every((r) => !r.admin)).toBe(true);
+  });
+
   it('never lists real-money trading', () => {
     expect(COMPARED_LIMITS).not.toContain('realIntegrations');
     expect(limitValue(resolveLimits({ liveData: true }), 'liveData')).toBe('Included');
