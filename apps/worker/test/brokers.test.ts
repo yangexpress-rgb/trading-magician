@@ -5,6 +5,7 @@ import {
   createFeed,
   createPlatform,
   createStrategy,
+  and,
   eq,
   generateCredentialKeyPair,
   listPlatforms,
@@ -19,7 +20,13 @@ import {
   type Transaction,
 } from '@tm/db';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
-import { createDefinition, type PlannedOrder, type StrategyDefinition } from '@tm/domain';
+import {
+  createDefinition,
+  type HistoricalDataProvider,
+  type PlannedOrder,
+  type StrategyDefinition,
+} from '@tm/domain';
+import Decimal from 'decimal.js';
 import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { alpacaBrokerProvider, alpacaProvider } from '../src/alpaca';
@@ -415,6 +422,120 @@ describe('valuation', () => {
     await value(account.id);
     expect((await valuations(account.id))[0]!.asOf).toEqual(close!.asOf);
     fake.setAccountFigures(undefined);
+  });
+
+  it('catches up a close the worker missed at the day’s closing prices, and says so (N624)', async () => {
+    const account = (await as(listPlatforms)).find((p) => p.name === 'Alpaca')!.accounts[0]!;
+    const dailyBar = (day: string, close: string | undefined) => (): HistoricalDataProvider => ({
+      id: 'test-daily',
+      intervals: ['1d'],
+      getBars: async (r) => {
+        if (close === undefined) throw new Error('feed down');
+        expect(r).toMatchObject({ interval: '1d', from: day, to: day, instrumentId: ztsta });
+        return {
+          bars: [
+            {
+              start: `${day}T04:00:00Z`,
+              end: `${day}T20:00:00Z`,
+              open: new Decimal(close),
+              high: new Decimal(close),
+              low: new Decimal(close),
+              close: new Decimal(close),
+              volume: new Decimal(1000),
+            },
+          ],
+          dataVersion: 'test',
+          warnings: [],
+        };
+      },
+    });
+    const valueWith = (history: () => HistoricalDataProvider) =>
+      valueAccount(
+        {
+          db: t.worker.db,
+          providers,
+          brokers,
+          privateKey: keys.privateKey,
+          logger: quiet,
+          now,
+          history,
+          missedClosesFrom: '2026-01-01',
+        },
+        account.id,
+        userId,
+      );
+    const row = async (day: string) =>
+      (await valuations(account.id)).find((v) => v.sessionDate === day);
+    const missedNotes = () =>
+      as((tx) =>
+        tx
+          .select()
+          .from(schema.notifications)
+          .where(eq(schema.notifications.kind, 'account_alert')),
+      );
+
+    // Wednesday Oct 7 is valued during the session; then the worker stops
+    // before the close and only runs again on Thursday morning after the open.
+    clock = Date.parse('2026-10-07T15:00:00Z');
+    await valueWith(dailyBar('2026-10-07', '12.5'));
+    const intraday = await row('2026-10-07');
+    expect(intraday).toMatchObject({ final: false, closeStatus: null });
+
+    clock = Date.parse('2026-10-08T15:00:00Z');
+    fake.setAccountFigures({ balance_asof: '2026-10-07', last_equity: '100012.34' });
+    await valueWith(dailyBar('2026-10-07', '12.5'));
+    const caught = await row('2026-10-07');
+    expect(caught).toMatchObject({
+      final: true,
+      closeStatus: 'final',
+      closeSource: 'caught_up',
+      brokerEquity: '100012.34',
+      flagged: false,
+    });
+    expect(caught!.provisional).toMatchObject({ appEquity: intraday!.appEquity });
+    const [book] = await as((tx) =>
+      tx
+        .select()
+        .from(schema.bookValuations)
+        .where(
+          and(
+            eq(schema.bookValuations.accountId, account.id),
+            eq(schema.bookValuations.sessionDate, '2026-10-07'),
+          ),
+        ),
+    );
+    expect(book).toMatchObject({ mark: '12.5', markStale: false });
+    expect(
+      (await missedNotes()).some((n) => n.title.endsWith(': the 2026-10-07 close was missed')),
+    ).toBe(true);
+    // Thursday itself is valued as usual.
+    expect(await row('2026-10-08')).toMatchObject({ final: false, closeStatus: null });
+
+    // Thursday's close is missed too, and Friday the feed has no daily close:
+    // the catch-up waits, then once Friday has closed the intraday read stands.
+    clock = Date.parse('2026-10-09T15:00:00Z');
+    fake.setAccountFigures(undefined);
+    await valueWith(dailyBar('2026-10-08', undefined));
+    expect(await row('2026-10-08')).toMatchObject({ final: false, closeStatus: null });
+    const thursday = await row('2026-10-08');
+    clock = Date.parse('2026-10-09T20:30:00Z');
+    await valueWith(dailyBar('2026-10-08', undefined));
+    expect(await row('2026-10-08')).toMatchObject({
+      final: true,
+      closeStatus: 'final',
+      closeSource: 'missed',
+      appEquity: thursday!.appEquity,
+    });
+    const notes = await missedNotes();
+    const thursdayNote = notes.find((n) => n.title.includes('2026-10-08'));
+    expect(thursdayNote?.body).toContain('could not be read');
+
+    // Once closed, a missed day is left alone.
+    const kept = await row('2026-10-08');
+    clock += 600_000;
+    await valueWith(dailyBar('2026-10-08', '13'));
+    expect((await row('2026-10-08'))!.asOf).toEqual(kept!.asOf);
+    expect((await missedNotes()).length).toBe(notes.length);
   });
 
   it('values the demo account from its $100,000 start', async () => {

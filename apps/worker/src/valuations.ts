@@ -2,6 +2,8 @@ import { PaperBroker } from '@tm/broker';
 import {
   checkAccountDailyLoss,
   claimValuations,
+  closeMissedValuation,
+  missedCloses,
   DbPaperBrokerStore,
   instrumentsToMark,
   loadAccountRouting,
@@ -19,6 +21,7 @@ import {
   provisionalCloses,
   recordBrokerFees,
   type AccountToValue,
+  type FeedScope,
   type Transaction,
   withTenant,
   type Database,
@@ -28,11 +31,13 @@ import {
 import {
   markFromQuote,
   nextTradingDay,
+  nyDate,
   regularSession,
   totalBooks,
   valuationSession,
   type BrokerAccountBalance,
   type BrokerAdapter,
+  type HistoricalDataProvider,
   type BrokerPosition,
   type Mark,
 } from '@tm/domain';
@@ -43,6 +48,7 @@ import type { BrokerRegistry } from './brokers';
 import { withTimeout, type ProviderRegistry } from './providers';
 import { quotesForAccount } from './account-quotes';
 import { runBrokerFigures } from './broker-figures';
+import { createRoutedHistory } from './routed-history';
 
 /**
  * Values trading accounts (Design v1.0 §10.2; ADR 0020): every few minutes
@@ -66,6 +72,10 @@ export interface ValuationOptions {
   logger: Pick<Logger, 'info' | 'warn'>;
   now?: () => Date;
   everySeconds?: number;
+  /** Tests only: the daily bars a missed close is caught up from; defaults to the tenant's routes. */
+  history?: ((at: Date) => HistoricalDataProvider) | undefined;
+  /** Tests only: the first session a missed close is caught up for (MISSED_CLOSES_FROM). */
+  missedClosesFrom?: string | undefined;
 }
 
 export async function runValuations(options: ValuationOptions): Promise<number> {
@@ -102,8 +112,10 @@ export async function valueAccount(
     if (!account) return;
     // Closes read provisionally at 4:00 pm wait for the broker's official close (ADR 0149).
     const pending = await provisionalCloses(tx, accountId);
+    // Earlier sessions whose close was never read (N624): the worker was not running.
+    const missed = await missedCloses(tx, accountId, session.date, options.missedClosesFrom);
     const current = account.closeStatus === null;
-    if (!current && pending.length === 0) {
+    if (!current && pending.length === 0 && missed.length === 0) {
       await releaseValuation(tx, accountId);
       return;
     }
@@ -180,6 +192,31 @@ export async function valueAccount(
         { accountId, err: { name: (error as Error).name } },
         'broker could not be asked for valuation',
       );
+    }
+
+    // N624: a missed close is caught up at the day's closing prices, never left silent.
+    for (const day of missed) {
+      try {
+        const source = await catchUpClose(options, tx, {
+          userId,
+          account,
+          sessionDate: day,
+          now,
+          feeds,
+          balance: broker?.balance,
+        });
+        if (source)
+          options.logger.info({ accountId, sessionDate: day, source }, 'missed close closed');
+      } catch (error) {
+        options.logger.warn(
+          {
+            accountId,
+            sessionDate: day,
+            err: { name: (error as Error).name, message: (error as Error).message },
+          },
+          'missed close could not be caught up',
+        );
+      }
     }
 
     // ADR 0149: make provisional closes final from the broker's official close.
@@ -352,6 +389,111 @@ async function finalizeClose(
     official: { equity: new Decimal(balance.lastEquity), positions },
     fallbackMarks: c.marks,
   });
+}
+
+/**
+ * A session whose close the worker never read (N624, ADR 0149 amended): it did
+ * not run between that day's 4:00 pm close and the next open. The app's books
+ * up to the close are valued at each holding's daily close for the day (the
+ * official close, through the tenant's bars routes), and against the broker's
+ * equity at that close while the broker still reports it (Alpaca's last
+ * equity, until its books move on). If a holding's close cannot be read, the
+ * catch-up is tried again on later passes; once the following session has
+ * closed too, the intraday valuation stands, marked as a missed close.
+ */
+async function catchUpClose(
+  options: ValuationOptions,
+  tx: Transaction,
+  c: {
+    userId: string;
+    account: AccountToValue;
+    sessionDate: string;
+    now: Date;
+    feeds: FeedScope;
+    balance: BrokerAccountBalance | undefined;
+  },
+): Promise<'caught_up' | 'missed' | null> {
+  const { userId, account, sessionDate, now, feeds, balance } = c;
+  const close = regularSession(sessionDate)?.close;
+  if (!close) return null;
+  const { ledger } = await loadLedger(tx, {
+    accountIds: [account.id],
+    filledBefore: new Date(close),
+  });
+  const refs = await instrumentsToMark(tx, ledger);
+  const marks = await dailyCloses(options, tx, { userId, feeds, refs, sessionDate, now });
+  const complete = refs.every((r) => marks.has(r.instrumentId));
+  const nextClose = regularSession(nextTradingDay(sessionDate))?.close;
+  const givenUp = nextClose !== undefined && now.getTime() >= Date.parse(nextClose);
+  if (!complete && !givenUp) return null;
+  const asOf = balance?.balanceAsOf?.slice(0, 10);
+  const brokerEquity =
+    asOf === sessionDate && balance?.lastEquity ? new Decimal(balance.lastEquity) : null;
+  return closeMissedValuation(tx, {
+    userId,
+    account,
+    sessionDate,
+    now,
+    catchUp: complete ? { ledger, marks } : undefined,
+    brokerEquity,
+  });
+}
+
+/** Each instrument's daily close for one session, from the tenant's bars routes. */
+async function dailyCloses(
+  options: ValuationOptions,
+  tx: Transaction,
+  c: {
+    userId: string;
+    feeds: FeedScope;
+    refs: readonly { instrumentId: string; symbol: string; assetClass: string }[];
+    sessionDate: string;
+    now: Date;
+  },
+): Promise<Map<string, Mark>> {
+  const marks = new Map<string, Mark>();
+  if (c.refs.length === 0) return marks;
+  const close = regularSession(c.sessionDate)?.close;
+  if (!close) return marks;
+  const history =
+    options.history?.(c.now) ??
+    createRoutedHistory({
+      inTenant: c.feeds.shared ? c.feeds.inTenant : (fn) => fn(tx),
+      userId: c.feeds.userId,
+      now: () => c.now,
+      providers: options.providers,
+      privateKey: options.privateKey,
+    });
+  for (const ref of c.refs) {
+    try {
+      const series = await withTimeout(
+        history.getBars({
+          instrumentId: ref.instrumentId,
+          symbol: ref.symbol,
+          assetClass: ref.assetClass,
+          interval: '1d',
+          from: c.sessionDate,
+          to: c.sessionDate,
+          adjustment: 'none',
+          session: 'regular',
+        }),
+        VALUATIONS.timeoutMs,
+        'The price feed',
+      );
+      const bar = series.bars.find((b) => nyDate(new Date(b.start)) === c.sessionDate);
+      if (bar) marks.set(ref.instrumentId, { price: bar.close, at: new Date(close), stale: false });
+    } catch (error) {
+      options.logger.warn(
+        {
+          instrumentId: ref.instrumentId,
+          sessionDate: c.sessionDate,
+          err: { name: (error as Error).name },
+        },
+        'daily close could not be read',
+      );
+    }
+  }
+  return marks;
 }
 
 export interface ValuationLoop {

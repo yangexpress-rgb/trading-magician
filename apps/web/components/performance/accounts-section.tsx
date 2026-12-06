@@ -470,7 +470,11 @@ function Reconciliation({
         ? 'Final: from the broker’s official close.'
         : r.closeSource === 'provisional_kept'
           ? 'Final: the broker’s official close was missed, so the 4:00 pm read stands.'
-          : 'Final.';
+          : r.closeSource === 'caught_up'
+            ? 'Close missed: the app was not running at the close, so it valued the day later at its closing prices. Holdings were not compared with the broker’s.'
+            : r.closeSource === 'missed'
+              ? 'Close missed: the app was not running at the close and the day’s closing prices could not be read, so the last valuation of the day stands.'
+              : 'Final.';
   return (
     <div className="space-y-1">
       <p className="text-sm">

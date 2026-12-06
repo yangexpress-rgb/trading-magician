@@ -510,7 +510,7 @@ export interface PerformanceSummary {
  */
 export interface DifferenceSplit {
   closeStatus: 'provisional' | 'final';
-  closeSource: 'official' | 'provisional_kept' | 'at_close' | null;
+  closeSource: 'official' | 'provisional_kept' | 'at_close' | 'caught_up' | 'missed' | null;
   /** At an official close, the 4:00 pm read it replaced. */
   provisional: {
     asOf: string;
@@ -549,7 +549,9 @@ function differenceSplit(a: {
     closeSource:
       a.closeSource === 'official' ||
       a.closeSource === 'provisional_kept' ||
-      a.closeSource === 'at_close'
+      a.closeSource === 'at_close' ||
+      a.closeSource === 'caught_up' ||
+      a.closeSource === 'missed'
         ? a.closeSource
         : null,
     provisional: p?.asOf
@@ -856,8 +858,11 @@ export async function performanceSummary(
       !new Decimal(p.difference).isZero()
     );
   };
+  // A missed close (N624) is listed too, so a day closed late is never silent.
+  const missedClose = (a: (typeof inScope)[number]) =>
+    a.closeSource === 'caught_up' || a.closeSource === 'missed';
   const differences = inScope
-    .filter((a) => a.flagged || restated(a))
+    .filter((a) => a.flagged || restated(a) || missedClose(a))
     .reverse()
     .map((a) => ({
       accountId: a.accountId,
