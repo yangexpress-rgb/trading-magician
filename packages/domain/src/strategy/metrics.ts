@@ -17,6 +17,7 @@ import {
   type PriceAdjustment,
 } from './catalog';
 import type { Expr, IndicatorExpr, MarketExpr, MetricExpr, MetricRef } from './schema';
+import { atrExpr } from './risk-exits';
 import {
   DEFAULT_RANGE_MINUTES,
   MAX_RANGE_MINUTES,
@@ -188,6 +189,43 @@ function rsiSeries(instrumentId: string, p: Record<string, number | string>): In
     ...(interval !== '1d' ? { id: `metric:RSI:${interval}:${instrumentId}`, interval } : {}),
   };
 }
+
+/** The bar interval a measure's `interval` param names, daily when it names none. */
+function barsParam(p: Record<string, number | string>): BarInterval {
+  return (BAR_INTERVALS as readonly string[]).includes(String(p.interval))
+    ? (String(p.interval) as BarInterval)
+    : '1d';
+}
+
+/**
+ * The ATR series the `atr` and `atr_pct` measures read (N645, ADR 0173): the
+ * risk machinery's own `atrExpr` (ATR stop, ATR sizing, `atrs_below_entry`),
+ * on split-and-dividend-adjusted bars, at the measure's interval. The market
+ * view caches indicator values by series, name, params and field, never by
+ * id, so a daily measure reads the very values the ATR stop reads.
+ */
+function atrMeasureSeries(instrumentId: string, p: Record<string, number | string>): IndicatorExpr {
+  const period = Number(p.period ?? 14);
+  const interval = barsParam(p);
+  return {
+    ...atrExpr(instrumentId, period, 'split_and_dividend'),
+    id: `metric:ATR:${period}:${interval}:${instrumentId}`,
+    interval,
+  };
+}
+
+/** The close `atr_pct` divides by: the same bars as its ATR. */
+function atrMeasureClose(instrumentId: string, p: Record<string, number | string>): MarketExpr {
+  const interval = barsParam(p);
+  return interval === '1d'
+    ? dailyClose(instrumentId)
+    : { ...dailyClose(instrumentId), id: `metric:close:${interval}:${instrumentId}`, interval };
+}
+
+const atrParams: readonly MetricParamSpec[] = [
+  { name: 'period', label: 'Period', kind: 'int', min: 1, max: 500, default: 14 },
+  { name: 'interval', label: 'Bars', kind: 'enum', options: BAR_INTERVALS, default: '1d' },
+];
 
 /** The daily volume series of an instrument, `offset` bars back (N382). */
 function dailyVolume(instrumentId: string, offset = 0): MarketExpr {
@@ -540,6 +578,35 @@ const PRICE_METRICS: readonly MetricSpec[] = [
     assetClasses: PRICE_CLASSES,
     requirements: (id, p) => [rsiSeries(id, p)],
     compute: (id, p, r, barsBack) => r.value(rsiSeries(id, p), barsBack),
+  },
+  {
+    // ATR as a readable measure (brief v0.1, N645, ADR 0173): the one ATR in the app.
+    id: 'atr',
+    label: 'ATR',
+    help: "The average true range (Wilder's smoothing) in price points, $ per share: the same ATR the ATR stop and ATR sizing use, on daily bars unless another interval is chosen. True range = max(high − low, |high − previous close|, |low − previous close|); the first value is the average true range of bars 2 to period + 1, then (previous × (period − 1) + true range) / period. Read on split- and dividend-adjusted prices; a back test whose Price adjustment is unadjusted or split-only sizes and stops from an ATR on that basis instead, so the two can differ there.",
+    category: 'price',
+    unit: 'usd',
+    params: atrParams,
+    // Indices come as daily closes only, without lows and highs.
+    assetClasses: YEAR_RANGE_CLASSES,
+    requirements: (id, p) => [atrMeasureSeries(id, p)],
+    compute: (id, p, r, barsBack) => r.value(atrMeasureSeries(id, p), barsBack),
+  },
+  {
+    id: 'atr_pct',
+    label: 'ATR % of price',
+    help: "The ATR ÷ the close of the same bar, so ranges compare across symbols and across a symbol's own history. 0.025 is 2.5%.",
+    category: 'price',
+    unit: 'fraction',
+    params: atrParams,
+    assetClasses: YEAR_RANGE_CLASSES,
+    requirements: (id, p) => [atrMeasureSeries(id, p), atrMeasureClose(id, p)],
+    compute: (id, p, r, barsBack) => {
+      const atr = r.value(atrMeasureSeries(id, p), barsBack);
+      const close = r.value(atrMeasureClose(id, p), barsBack);
+      if (!atr || !close || close.lte(0)) return undefined;
+      return atr.div(close);
+    },
   },
   ...yearRangeMetrics('low'),
   ...yearRangeMetrics('high'),
