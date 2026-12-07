@@ -233,6 +233,7 @@ export async function rebuildUnderlying(
         underlyingClose: S,
         riskFreeRate: r,
         dividendYield: q,
+        ivBasis: result.ivBasis,
         source: 'rebuilt',
         feed: 'alpaca_bars',
         computedAt: now,

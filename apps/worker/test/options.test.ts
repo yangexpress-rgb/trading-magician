@@ -35,7 +35,9 @@ import { rebuildUnderlying, type RebuildSource } from '../src/options/rebuild';
 import {
   fetchDue,
   recordingDay,
+  deriveReady,
   recordUnderlying,
+  runOptionsRecording,
   runRetention,
   type OptionsJobOptions,
 } from '../src/options/recording';
@@ -182,26 +184,38 @@ const count = async (table: string) =>
   Number((await t.ownerSql.unsafe(`select count(*)::int as n from ${table}`))[0]?.n ?? 0);
 
 describe('the recording schedule', () => {
-  it('records after 16:45 New York until the next open', () => {
-    expect(recordingDay(new Date('2026-11-06T21:44:00Z'))).toBeUndefined(); // 16:44 Fri: not yet
-    expect(recordingDay(new Date('2026-11-06T21:45:00Z'))).toBe('2026-11-06');
+  it('records from 15:55 New York (5 minutes before the close, N651) until the next open', () => {
+    expect(recordingDay(new Date('2026-11-06T20:54:00Z'))).toBeUndefined(); // 15:54 Fri: not yet
+    expect(recordingDay(new Date('2026-11-06T20:55:00Z'))).toBe('2026-11-06');
+    expect(recordingDay(new Date('2026-11-06T21:45:00Z'))).toBe('2026-11-06'); // missed: still taken
     expect(recordingDay(new Date('2026-11-08T15:00:00Z'))).toBe('2026-11-06'); // Sunday
     expect(recordingDay(new Date('2026-11-09T14:30:00Z'))).toBeUndefined(); // Monday's open
+    // Early close (the day after Thanksgiving, 13:00): from 12:55.
+    expect(recordingDay(new Date('2026-11-27T17:54:00Z'))).toBeUndefined();
+    expect(recordingDay(new Date('2026-11-27T17:55:00Z'))).toBe('2026-11-27');
   });
 
-  it('allows one retry, 30 minutes after a failed fetch', async () => {
+  it('derives only once the close is 30 minutes old', () => {
+    expect(deriveReady('2026-11-06', new Date('2026-11-06T21:29:00Z'))).toBe(false);
+    expect(deriveReady('2026-11-06', new Date('2026-11-06T21:30:00Z'))).toBe(true);
+  });
+
+  it('allows two retries, 3 minutes after a failed fetch', async () => {
     const u = await universeRow();
     const at = (iso: string) => new Date(iso);
-    expect(fetchDue(u, '2026-11-06', at('2026-11-06T21:45:00Z'))).toBe(true);
+    expect(fetchDue(u, '2026-11-06', at('2026-11-06T20:55:00Z'))).toBe(true);
     const failed = {
       ...u,
       attemptDate: '2026-11-06',
       attemptCount: 1,
-      lastAttemptAt: at('2026-11-06T21:45:00Z'),
+      lastAttemptAt: at('2026-11-06T20:55:00Z'),
     };
-    expect(fetchDue(failed, '2026-11-06', at('2026-11-06T22:10:00Z'))).toBe(false);
-    expect(fetchDue(failed, '2026-11-06', at('2026-11-06T22:15:00Z'))).toBe(true);
-    expect(fetchDue({ ...failed, attemptCount: 2 }, '2026-11-06', at('2026-11-07T01:00:00Z'))).toBe(
+    expect(fetchDue(failed, '2026-11-06', at('2026-11-06T20:57:00Z'))).toBe(false);
+    expect(fetchDue(failed, '2026-11-06', at('2026-11-06T20:58:00Z'))).toBe(true);
+    expect(fetchDue({ ...failed, attemptCount: 2 }, '2026-11-06', at('2026-11-06T21:05:00Z'))).toBe(
+      true,
+    );
+    expect(fetchDue({ ...failed, attemptCount: 3 }, '2026-11-06', at('2026-11-07T01:00:00Z'))).toBe(
       false,
     );
   });
@@ -524,4 +538,83 @@ describe('the history rebuild (F7)', () => {
       await t.ownerSql`select distinct feed from option_daily_signal where underlying_id = ${qqq}`;
     expect(feed?.feed).toBe('alpaca_bars');
   }, 60_000);
+});
+
+describe('the 15:55 recording (N651)', () => {
+  it('takes the chain at 15:55, derives after the close with the ATM fallback marked, and logs the day’s IV30 count', async () => {
+    const day = '2026-12-02';
+    const vol = closesWithVol16(day);
+    let now = new Date('2026-12-02T20:56:00Z'); // 15:56 New York
+    const logs: { msg: string; obj: Record<string, unknown> }[] = [];
+    // The ATM strike (600) has no computed IV: the neighbours carry the reading.
+    const noAtm: NonNullable<OptionsJobOptions['greeks']> = (market, contracts) =>
+      fixtureGreeks(market, contracts).map((g, i) =>
+        contracts[i]?.strike === 600 ? { iv: undefined, delta: undefined, gamma: undefined } : g,
+      );
+    const o: OptionsJobOptions = {
+      db: t.worker.db,
+      // Each underlying in the universe gets the F2 chain under its own contract symbols.
+      chains: {
+        source: 'cboe',
+        feed: 'cboe',
+        chain: async (symbol: string) => {
+          const chain = f2Chain('2026-12-02T20:55:30Z');
+          return {
+            chain: {
+              ...chain,
+              rows: chain.rows.map((r) => ({
+                ...r,
+                occSymbol: r.occSymbol.replace(/^SPY/, symbol),
+              })),
+            },
+            dataVersion: 'cboe-test',
+          };
+        },
+      },
+      inputs: inputsFrom((d) => vol.get(d)),
+      logger: {
+        info: ((obj: Record<string, unknown>, msg: string) => logs.push({ msg, obj })) as never,
+        warn: () => undefined,
+      },
+      now: () => now,
+      greeks: noAtm,
+      ivRankMinHistory: 5,
+    };
+    const state = { derivedAt: new Map<string, number>() };
+    const first = await runOptionsRecording(o, state);
+    expect(first.day).toBe(day);
+    expect(first.recorded).toBeGreaterThan(0);
+    expect(await count(`option_chain_snapshot where as_of_date = '${day}'`)).toBeGreaterThan(0);
+    expect(await count(`option_daily_signal where as_of_date = '${day}'`)).toBe(0);
+    expect(logs.some((l) => l.msg === 'options IV30 readings')).toBe(false);
+
+    now = new Date('2026-12-02T21:31:00Z'); // 16:31: the close is final
+    await runOptionsRecording(o, state);
+    const [row] = await t.ownerSql`
+      select iv30::float as iv30, iv_basis from option_daily_signal
+       where underlying_id = ${spy} and as_of_date = ${day}`;
+    expect(row?.iv30).toBeGreaterThan(0);
+    expect(row?.iv_basis).toBe('fallback');
+    const bases = await t.ownerSql`
+      select distinct atm_iv_basis from option_expiry_signal
+       where underlying_id = ${spy} and as_of_date = ${day}`;
+    expect(bases.map((b) => b.atm_iv_basis)).toEqual(['fallback']);
+    const counted = logs.filter((l) => l.msg === 'options IV30 readings');
+    expect(counted).toHaveLength(1);
+    expect(counted[0]?.obj).toMatchObject({ day, empty: 0, emptySymbols: [] });
+    expect(counted[0]?.obj.fallback).toBe(counted[0]?.obj.rows);
+    expect(counted[0]?.obj.atmCoverage).toContainEqual({
+      symbol: 'SPY',
+      expiries: 2,
+      within90: 2,
+      primary: 0,
+      fallback: 2,
+      atmDays: [16, 41],
+    });
+
+    // Counted once a day.
+    now = new Date('2026-12-02T22:31:00Z');
+    await runOptionsRecording(o, state);
+    expect(logs.filter((l) => l.msg === 'options IV30 readings')).toHaveLength(1);
+  });
 });

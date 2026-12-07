@@ -1,6 +1,7 @@
 import {
   isOptionsProvider,
   OPTION_SIGNAL_FIELDS,
+  type AtmIvBasis,
   type ExpiryValues,
   type OptionRight,
   type OptionSignal,
@@ -467,6 +468,8 @@ export interface SignalInput {
   underlyingClose: number;
   riskFreeRate: number;
   dividendYield: number;
+  /** N651: where the ATM IVs behind IV30 came from; null without IV30. */
+  ivBasis?: AtmIvBasis | null;
   source: OptionSignalSource;
   feed: ChainFeed | 'alpaca_bars';
   computedAt: Date;
@@ -485,6 +488,7 @@ export async function saveOptionSignal(db: Database, input: SignalInput): Promis
     underlyingClose: toStr(input.underlyingClose),
     riskFreeRate: toStr(input.riskFreeRate),
     dividendYield: toStr(input.dividendYield),
+    ivBasis: input.ivBasis ?? null,
     source: input.source,
     feed: input.feed,
     computedAt: input.computedAt,
@@ -522,6 +526,7 @@ export async function saveOptionSignal(db: Database, input: SignalInput): Promis
           callVolume: e.callVolume === null ? null : Math.round(e.callVolume),
           putOi: e.putOi === null ? null : Math.round(e.putOi),
           callOi: e.callOi === null ? null : Math.round(e.callOi),
+          atmIvBasis: e.atmIvBasis ?? null,
           source: input.source,
           computedAt: input.computedAt,
         })),
@@ -844,4 +849,74 @@ export async function adminAlpacaFeeds(
       out.push({ userId, feedId: feed.id, credentialId: feed.credentialRef });
   }
   return out;
+}
+
+/**
+ * A day's recorded IV30 readings for the worker log (N651): signal rows, how
+ * many have no IV30 (with their symbols), and how many rest on the ATM
+ * fallback.
+ */
+export async function iv30ReadingCounts(db: Db, asOfDate: string) {
+  const rows = await db
+    .select({
+      symbol: instruments.symbol,
+      iv30: optionDailySignals.iv30,
+      ivBasis: optionDailySignals.ivBasis,
+    })
+    .from(optionDailySignals)
+    .innerJoin(instruments, eq(instruments.id, optionDailySignals.underlyingId))
+    .where(
+      and(eq(optionDailySignals.asOfDate, asOfDate), eq(optionDailySignals.source, 'recorded')),
+    )
+    .orderBy(asc(instruments.symbol));
+  const empty = rows.filter((r) => r.iv30 === null).map((r) => r.symbol);
+  return {
+    rows: rows.length,
+    withIv30: rows.length - empty.length,
+    empty: empty.length,
+    fallback: rows.filter((r) => r.ivBasis === 'fallback').length,
+    emptySymbols: empty.slice(0, 40),
+  };
+}
+
+/** The symbols whose ATM coverage the daily IV30 log lists (N651). */
+export const ATM_COVERAGE_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'XLF', 'AAPL', 'MSFT', 'NVDA', 'TSLA'];
+
+/**
+ * For each of `symbols`, a day's expiries and which of them have an ATM IV
+ * (primary or fallback), with the days to expiry of those that do, out to
+ * 90 days (N651): shows how many expiries an IV30 can rest on.
+ */
+export async function atmCoverage(db: Db, asOfDate: string, symbols = ATM_COVERAGE_SYMBOLS) {
+  const rows = await db
+    .select({
+      symbol: instruments.symbol,
+      days: optionExpirySignals.daysToExpiry,
+      atmIv: optionExpirySignals.atmIv,
+      basis: optionExpirySignals.atmIvBasis,
+    })
+    .from(optionExpirySignals)
+    .innerJoin(instruments, eq(instruments.id, optionExpirySignals.underlyingId))
+    .where(
+      and(
+        eq(optionExpirySignals.asOfDate, asOfDate),
+        eq(optionExpirySignals.source, 'recorded'),
+        inArray(instruments.symbol, symbols),
+      ),
+    )
+    .orderBy(asc(instruments.symbol), asc(optionExpirySignals.daysToExpiry));
+  return symbols
+    .map((symbol) => {
+      const mine = rows.filter((r) => r.symbol === symbol);
+      const near = mine.filter((r) => r.days <= 90);
+      return {
+        symbol,
+        expiries: mine.length,
+        within90: near.length,
+        primary: near.filter((r) => r.atmIv !== null && r.basis !== 'fallback').length,
+        fallback: near.filter((r) => r.atmIv !== null && r.basis === 'fallback').length,
+        atmDays: near.filter((r) => r.atmIv !== null).map((r) => r.days),
+      };
+    })
+    .filter((c) => c.expiries > 0);
 }

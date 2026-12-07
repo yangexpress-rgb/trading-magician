@@ -55,15 +55,37 @@ export interface ExpiryValues {
   callVolume: number | null;
   putOi: number | null;
   callOi: number | null;
+  /**
+   * Where `atmIv` came from (N651): `primary` is the ATM strike's own call
+   * and put; `fallback` is the smile read at the forward from the nearest
+   * strikes either side that have an IV, used only when the ATM strike has
+   * none. Null when there is no ATM IV.
+   */
+  atmIvBasis: AtmIvBasis | null;
 }
+
+/** Where an ATM IV, or a reading built on ATM IVs, came from (N651). */
+export type AtmIvBasis = 'primary' | 'fallback';
 
 export interface DeriveResult {
   values: OptionSignalValues;
   ivHistoryDays: number;
   expiries: ExpiryValues[];
+  /**
+   * `fallback` when any ATM IV that IV30 (and so rank, percentile, IV/RV and
+   * expected moves) or the term structure rests on came from the fallback;
+   * `primary` when all came from ATM strikes; null when IV30 is missing.
+   */
+  ivBasis: AtmIvBasis | null;
   /** Rows left out of gamma exposure for want of a computed gamma or an open interest. */
   gexSkipped: number;
 }
+
+/**
+ * The ATM fallback (N651) reads the smile at the forward only from strikes
+ * within this fraction of the forward on both sides; otherwise no ATM IV.
+ */
+export const ATM_FALLBACK_BAND = 0.05;
 
 /** The nearest expiry has at least this many calendar days to go (§4). */
 export const MIN_EXPIRY_DAYS = 2;
@@ -91,6 +113,7 @@ interface ExpiryGroup {
   days: number;
   rows: DeriveRow[];
   atm: number | undefined;
+  forward: number;
 }
 
 /**
@@ -119,25 +142,38 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   for (const row of input.rows) {
     const days = daysBetween(input.asOfDate, row.expiry);
     if (days < 0) continue;
-    const g = groups.get(row.expiry) ?? { expiry: row.expiry, days, rows: [], atm: undefined };
+    const g = groups.get(row.expiry) ?? {
+      expiry: row.expiry,
+      days,
+      rows: [],
+      atm: undefined,
+      forward: 0,
+    };
     g.rows.push(row);
     groups.set(row.expiry, g);
   }
   const sorted = [...groups.values()].sort((a, b) => a.days - b.days);
   for (const g of sorted) {
     const F = forwardPrice(S, g.days / DAYS_PER_YEAR, r, q);
+    g.forward = F;
     g.atm = atmStrike([...new Set(g.rows.map((x) => x.strike))], F);
   }
   const leg = (g: ExpiryGroup, strike: number | undefined, right: OptionRight) =>
     strike === undefined ? undefined : g.rows.find((x) => x.strike === strike && x.right === right);
 
-  const atmIvOf = (g: ExpiryGroup): number | null => {
+  const primaryAtmIv = (g: ExpiryGroup): number | null => {
     const c = leg(g, g.atm, 'call')?.iv;
     const p = leg(g, g.atm, 'put')?.iv;
     if (okIv(c) && okIv(p)) return (c + p) / 2;
     if (okIv(c)) return c;
     if (okIv(p)) return p;
     return null;
+  };
+  const atmOf = (g: ExpiryGroup): { iv: number; basis: AtmIvBasis } | null => {
+    const primary = primaryAtmIv(g);
+    if (primary !== null) return { iv: primary, basis: 'primary' };
+    const fallback = smileAtForward(g.rows, g.forward, ATM_FALLBACK_BAND);
+    return fallback === null ? null : { iv: fallback, basis: 'fallback' };
   };
   const delta25 = (g: ExpiryGroup, right: OptionRight): number | null => {
     const target = right === 'put' ? -0.25 : 0.25;
@@ -152,18 +188,20 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   };
 
   const expiries: ExpiryValues[] = sorted.map((g) => {
+    const atm = atmOf(g);
     const side = (right: OptionRight, pick: (x: DeriveRow) => number | null) =>
       sum(g.rows.filter((x) => x.right === right).map(pick));
     return {
       expiry: g.expiry,
       daysToExpiry: g.days,
-      atmIv: atmIvOf(g),
+      atmIv: atm?.iv ?? null,
       putIv25d: delta25(g, 'put'),
       callIv25d: delta25(g, 'call'),
       putVolume: side('put', (x) => x.volume),
       callVolume: side('call', (x) => x.volume),
       putOi: side('put', (x) => x.openInterest),
       callOi: side('call', (x) => x.openInterest),
+      atmIvBasis: atm?.basis ?? null,
     };
   });
   const byExpiry = new Map(expiries.map((e) => [e.expiry, e]));
@@ -172,18 +210,35 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   const nearest = eligible[0] ?? sorted[0];
 
   // §4.2 IV30: the expiries either side of 30 days, both at least 2 days out.
-  const interpolate30 = (pick: (e: ExpiryValues) => number | null): number | null => {
+  // `used` collects the expiries the reading rests on (for the ATM basis, N651).
+  const interpolate30 = (
+    pick: (e: ExpiryValues) => number | null,
+    used: ExpiryValues[] = [],
+  ): number | null => {
     const withValue = eligible
-      .map((g) => ({ days: g.days, v: pick(byExpiry.get(g.expiry) as ExpiryValues) }))
-      .filter((x): x is { days: number; v: number } => okIv(x.v));
+      .map((g) => {
+        const e = byExpiry.get(g.expiry) as ExpiryValues;
+        return { days: g.days, v: pick(e), e };
+      })
+      .filter((x): x is { days: number; v: number; e: ExpiryValues } => okIv(x.v));
     const below = withValue.filter((x) => x.days <= 30).at(-1);
     const above = withValue.find((x) => x.days > 30);
-    if (below && below.days === 30) return below.v;
-    if (below && above) return varianceInterpolate(below.days, below.v, above.days, above.v);
-    const n = nearest ? pick(byExpiry.get(nearest.expiry) as ExpiryValues) : null;
-    return okIv(n) ? n : null;
+    if (below && below.days === 30) {
+      used.push(below.e);
+      return below.v;
+    }
+    if (below && above) {
+      used.push(below.e, above.e);
+      return varianceInterpolate(below.days, below.v, above.days, above.v);
+    }
+    const ne = nearest ? (byExpiry.get(nearest.expiry) as ExpiryValues) : undefined;
+    const n = ne ? pick(ne) : null;
+    if (!okIv(n)) return null;
+    used.push(ne as ExpiryValues);
+    return n;
   };
-  const iv30 = S > 0 ? interpolate30((e) => e.atmIv) : null;
+  const iv30Used: ExpiryValues[] = [];
+  const iv30 = S > 0 ? interpolate30((e) => e.atmIv, iv30Used) : null;
   values.iv30 = iv30;
   values.atm_iv = nearest && S > 0 ? (byExpiry.get(nearest.expiry)?.atmIv ?? null) : null;
 
@@ -228,8 +283,18 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
 
   // §4.6 term structure.
   const near7 = sorted.find((g) => g.days >= TERM_NEAR_MIN_DAYS);
-  const near7Iv = near7 ? byExpiry.get(near7.expiry)?.atmIv : null;
-  if (okIv(near7Iv) && iv30 != null) values.term_structure = near7Iv / iv30;
+  const near7Values = near7 ? byExpiry.get(near7.expiry) : undefined;
+  const near7Iv = near7Values?.atmIv;
+  if (okIv(near7Iv) && iv30 != null) {
+    values.term_structure = near7Iv / iv30;
+    if (near7Values) iv30Used.push(near7Values);
+  }
+  const ivBasis: AtmIvBasis | null =
+    iv30 == null
+      ? null
+      : iv30Used.some((e) => e.atmIvBasis === 'fallback')
+        ? 'fallback'
+        : 'primary';
 
   // §4.7 put/call ratios at the nearest expiry.
   if (nearest) {
@@ -268,7 +333,40 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   const monthly = monthlies.find((g) => g.days >= MIN_EXPIRY_DAYS) ?? monthlies[0];
   if (monthly && S > 0) Object.assign(values, oiLevels(monthly.rows, S));
 
-  return { values, ivHistoryDays: rank.days, expiries, gexSkipped };
+  return { values, ivHistoryDays: rank.days, expiries, ivBasis, gexSkipped };
+}
+
+/**
+ * The ATM fallback (N651): the smile read at the forward, linear in strike
+ * between the nearest strike below and the nearest strike above the forward
+ * that have a computed IV (either right), both within `band` × forward. A
+ * strike exactly at the forward with an IV is used as it is. Null when
+ * either side has none in the band.
+ */
+export function smileAtForward(
+  rows: readonly Pick<DeriveRow, 'strike' | 'iv'>[],
+  forward: number,
+  band: number,
+): number | null {
+  if (!(forward > 0)) return null;
+  const byStrike = new Map<number, number[]>();
+  for (const x of rows) {
+    if (!okIv(x.iv) || Math.abs(x.strike - forward) > band * forward) continue;
+    const list = byStrike.get(x.strike) ?? [];
+    list.push(x.iv);
+    byStrike.set(x.strike, list);
+  }
+  const ivAt = (k: number) => {
+    const list = byStrike.get(k) as number[];
+    return list.reduce((a, b) => a + b, 0) / list.length;
+  };
+  const strikes = [...byStrike.keys()].sort((a, b) => a - b);
+  if (strikes.includes(forward)) return ivAt(forward);
+  const below = strikes.filter((k) => k < forward).at(-1);
+  const above = strikes.find((k) => k > forward);
+  if (below === undefined || above === undefined) return null;
+  const w = (forward - below) / (above - below);
+  return ivAt(below) * (1 - w) + ivAt(above) * w;
 }
 
 /** Call wall, put wall and max pain for one expiry's rows (§4.9). */

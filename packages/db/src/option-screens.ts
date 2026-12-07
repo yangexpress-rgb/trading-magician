@@ -1,4 +1,4 @@
-import type { IvRvScreenOutput } from '@tm/domain';
+import type { AtmIvBasis, IvRvScreenOutput } from '@tm/domain';
 import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 import { optionDailySignals, optionScreenRuns } from './schema';
@@ -19,6 +19,7 @@ export interface StoredSignalForScreen {
   ivRvRatio: number | null;
   termStructure: number | null;
   skew30d: number | null;
+  ivBasis: AtmIvBasis | null;
 }
 
 /** Every underlying's stored signal row for one day. */
@@ -34,6 +35,7 @@ export async function optionSignalsOn(
       ivRvRatio: optionDailySignals.ivRvRatio,
       termStructure: optionDailySignals.termStructure,
       skew30d: optionDailySignals.skew30d,
+      ivBasis: optionDailySignals.ivBasis,
     })
     .from(optionDailySignals)
     .where(eq(optionDailySignals.asOfDate, date));
@@ -46,6 +48,7 @@ export async function optionSignalsOn(
         ivRvRatio: num(r.ivRvRatio),
         termStructure: num(r.termStructure),
         skew30d: num(r.skew30d),
+        ivBasis: r.ivBasis === 'primary' || r.ivBasis === 'fallback' ? r.ivBasis : null,
       },
     ]),
   );

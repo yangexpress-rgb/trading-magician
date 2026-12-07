@@ -164,7 +164,7 @@ describe('runIvRvScreen', () => {
       ['DDD', ['tradeable']],
     ]);
     expect(out.unranked).toEqual([
-      { symbol: 'FFF', ivDays: { recorded: 5, rebuilt: 50 }, iv30: 0.3 },
+      { symbol: 'FFF', ivDays: { recorded: 5, rebuilt: 50 }, iv30: 0.3, ivBasis: null },
     ]);
     expect(out.noReading.map((r) => [r.symbol, r.reason])).toEqual([
       ['GGG', 'chain stored and signal row derived, but IV30 is empty'],
@@ -210,5 +210,26 @@ describe('runIvRvScreen', () => {
     expect(out.qualifierCount).toBe(30);
     expect(out.qualifiers).toHaveLength(25);
     expect(out.qualifiers[0]?.symbol).toBe('S29');
+  });
+
+  it('marks a reading that rests on the ATM fallback and counts them (N651)', () => {
+    const out = runIvRvScreen(
+      day,
+      [
+        qualifier('AAA'),
+        qualifier('FBK', { signal: { ...qualifier('x').signal!, ivBasis: 'fallback' } }),
+        qualifier('SHT', {
+          ivDays: { recorded: 5, rebuilt: 10 },
+          signal: { ...qualifier('x').signal!, ivBasis: 'fallback' },
+        }),
+      ],
+      settings,
+    );
+    expect(out.fallbackCount).toBe(2);
+    expect(out.qualifiers.map((r) => [r.symbol, r.ivBasis])).toEqual([
+      ['AAA', null],
+      ['FBK', 'fallback'],
+    ]);
+    expect(out.unranked[0]?.ivBasis).toBe('fallback');
   });
 });
