@@ -10,7 +10,7 @@ import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
 import { loadLedger } from './performance';
-import { positionPrice } from './latest-marks';
+import { latestMarks, positionPrice } from './latest-marks';
 import {
   bookValuations,
   fills,
@@ -278,33 +278,17 @@ export async function runPositions(tx: Transaction, runtimeId: string): Promise<
   const summary = (await runHoldings(tx, [runtimeId])).get(runtimeId);
   const cash = new Decimal(summary?.cash ?? startingCapital);
 
-  // The latest stored mark of each instrument the run holds, as Performance has it.
-  const valued = await tx
-    .selectDistinctOn([bookValuations.instrumentId], {
-      instrumentId: bookValuations.instrumentId,
-      mark: bookValuations.mark,
-      markAt: bookValuations.markAt,
-      markStale: bookValuations.markStale,
-      asOf: bookValuations.asOf,
-    })
+  // The latest stored mark of each instrument the run holds, read by the same
+  // rule as Execution › Positions (latestMarks, then positionPrice below).
+  const holdingIds = (summary?.holdings ?? []).map((h) => h.instrumentId);
+  const marks = new Map<string, Mark>(await latestMarks(tx, holdingIds, runtimeId));
+  const [newestValuation] = await tx
+    .select({ asOf: bookValuations.asOf })
     .from(bookValuations)
     .where(eq(bookValuations.runtimeId, runtimeId))
-    .orderBy(
-      bookValuations.instrumentId,
-      desc(bookValuations.sessionDate),
-      desc(bookValuations.asOf),
-    );
-  const marks = new Map<string, Mark>();
-  let asOf: Date | null = null;
-  for (const v of valued) {
-    if (!asOf || v.asOf > asOf) asOf = v.asOf;
-    if (v.mark === null) continue;
-    marks.set(v.instrumentId, {
-      price: new Decimal(v.mark),
-      at: v.markAt ?? v.asOf,
-      stale: v.markStale,
-    });
-  }
+    .orderBy(desc(bookValuations.asOf))
+    .limit(1);
+  const asOf: Date | null = newestValuation?.asOf ?? null;
 
   // Where the valuation has no fresh mark (options the feed doesn't price),
   // the broker's own price from its last report, as Execution › Positions

@@ -296,7 +296,11 @@ export function SetPositions({
                               </>
                             )}
                             <div className="text-xs text-ink-muted">
-                              {l.brokerPriced ? "Broker's report, " : ''}
+                              {l.brokerPriced
+                                ? "Broker's report, "
+                                : l.priceStale
+                                  ? 'Stale: last valuation price, '
+                                  : ''}
                               {dayTime(l.priceAt, prefs)}
                             </div>
                           </>

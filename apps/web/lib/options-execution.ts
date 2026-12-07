@@ -21,6 +21,8 @@ export interface HeldLeg {
   priceAt: string | null;
   /** The price is the broker's from its last position report (N513), as Execution › Positions shows it. */
   brokerPriced: boolean;
+  /** An older valuation price: the newest valuation had none and the broker gave none. */
+  priceStale: boolean;
   /** Signed market value and gain, as Execution › Positions shows them; null without a price. */
   marketValue: string | null;
   openPl: string | null;
@@ -140,6 +142,7 @@ export function heldSets(input: {
         price: l.mark,
         priceAt: l.markAt,
         brokerPriced: l.brokerPriced,
+        priceStale: l.markStale,
         marketValue: l.marketValue,
         openPl: l.unrealized,
       }))

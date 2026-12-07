@@ -20,6 +20,7 @@ import {
   recordOrderIntent,
 } from '../src/orders';
 import { listPositions } from '../src/order-views';
+import { latestMarks } from '../src/latest-marks';
 import { loadLedger } from '../src/performance';
 import { performanceSummary } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
@@ -513,5 +514,80 @@ describe('strategy type (N412, N413)', () => {
         expect(row!.c, JSON.stringify(def)).toBe(strategyCategory(def as StrategyDefinition));
       }
     });
+  });
+});
+
+describe('one price rule for every page (Yong, Dec 7: S00083)', () => {
+  it('an older price is stale once the newest valuation has none, and the broker report wins', async () => {
+    // Covering's test bought the call back: sell it again so the run holds an option.
+    await filled(r1, {
+      instrumentId: call110,
+      side: 'sell_short',
+      quantity: '1',
+      price: '2.50',
+      fee: '0.65',
+    });
+    await value({ [demoA]: '104', [call110]: '3.00' });
+    // A later session prices ZWHL but not its call: the call's newest row has no mark.
+    const date = '2026-11-30';
+    await asA(async (tx) => {
+      const { ledger } = await loadLedger(tx, { accountIds: [accountA] });
+      await recordValuation(tx, {
+        userId: userA,
+        account: (await loadAccountToValue(tx, accountA, date))!,
+        session: { date, final: false },
+        now: new Date(`${date}T18:00:00Z`),
+        ledger,
+        marks: new Map([
+          [demoA, { price: new Decimal('105'), at: new Date(`${date}T17:59:00Z`), stale: false }],
+        ]),
+        broker: undefined,
+      });
+    });
+    const marks = await asA((tx) => latestMarks(tx, [demoA, call110]));
+    expect(marks.get(demoA)).toMatchObject({ stale: false });
+    expect(marks.get(call110)).toMatchObject({ stale: true });
+    expect(marks.get(call110)?.price.toString()).toBe('3');
+
+    // No broker report: the strategy page keeps the old price, flagged stale.
+    const before = await asA((tx) => runPositions(tx, r1.runtimeId));
+    expect(before.lines.find((l) => l.option)).toMatchObject({ mark: '3', markStale: true });
+
+    // With one, both pages take the broker's price.
+    const at = new Date('2026-11-30T19:14:00Z');
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({
+        brokerPositions: [
+          {
+            instrumentId: call110,
+            symbol: 'ZWHL261218C00110000',
+            quantity: '-1',
+            averageCost: '2.5',
+            price: '4.10',
+            marketValue: '-410',
+          },
+        ],
+        brokerPositionsAt: at,
+      })
+      .where(eq(tradingAccounts.id, accountA));
+    try {
+      const after = await asA((tx) => runPositions(tx, r1.runtimeId));
+      expect(after.lines.find((l) => l.option)).toMatchObject({
+        mark: '4.1',
+        brokerPriced: true,
+        markStale: false,
+      });
+      const listed = await asA((tx) => listPositions(tx));
+      expect(listed.find((p) => p.instrumentId === call110)).toMatchObject({
+        lastPrice: '4.1',
+        lastPriceStale: false,
+      });
+    } finally {
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({ brokerPositions: null, brokerPositionsAt: null })
+        .where(eq(tradingAccounts.id, accountA));
+    }
   });
 });
