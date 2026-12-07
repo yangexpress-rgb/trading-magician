@@ -25,6 +25,22 @@ import {
  * on their timelines and the fills. Read only; `cycleTimelines` and
  * `sentOrders` in @tm/domain tell the story.
  */
+/**
+ * A failed check in words. The options checks of a set store their sentence
+ * as the value; a single leg's spread check stores the figure alone, so its
+ * sentence is written here the same way.
+ */
+function riskSentence(
+  failed: { code: string; value?: string; limit?: string } | undefined,
+  detail: OptionOrderDetail | null,
+): string | null {
+  if (!failed?.value) return null;
+  if (/[a-z]/i.test(failed.value)) return failed.value;
+  if (failed.code === 'option_spread_wide' && detail?.words)
+    return `The order for the ${detail.words} wasn't sent because its spread was ${failed.value}% of the mid${failed.limit ? ` (the limit is ${failed.limit}%)` : ''}`;
+  return null;
+}
+
 export async function loadTradeRecords(
   tx: Transaction,
   runtimeIds: readonly string[],
@@ -67,7 +83,7 @@ export async function loadTradeRecords(
     const risk = r.risk as {
       ok?: boolean;
       code?: string;
-      checks?: { code: string; value?: string; passed: boolean }[];
+      checks?: { code: string; value?: string; limit?: string; passed: boolean }[];
     } | null;
     const failed = risk?.checks?.find((c) => !c.passed);
     return {
@@ -90,7 +106,7 @@ export async function loadTradeRecords(
       riskCode: risk?.ok === false ? (risk.code ?? failed?.code ?? null) : null,
       // A failed check's value is its sentence for the options checks; a bare figure for the others.
       riskText:
-        risk?.ok === false && failed?.value && /[a-z]/i.test(failed.value) ? failed.value : null,
+        risk?.ok === false ? riskSentence(failed, r.detail as OptionOrderDetail | null) : null,
       detail: (r.detail as OptionOrderDetail | null) ?? null,
       groupId: r.groupId,
       source: r.source,
