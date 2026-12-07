@@ -70,7 +70,7 @@ function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
     textColumn<Sale>('side', 'Side', (x) => (x.side === 'sold' ? 'Sold' : 'Bought')),
     numberColumn<Sale>('contracts', 'Contracts', (x) => x.contracts),
     dayColumn<Sale>('opened', 'Opened', (x) => x.openedOn),
-    moneyColumn<Sale>('openPrice', 'Open price ($)', (x) => x.openPrice, {
+    moneyColumn<Sale>('openPrice', 'Opening price ($)', (x) => x.openPrice, {
       cell: (x) => formatMoney(x.openPrice),
     }),
     dayColumn<Sale>('closed', 'Closed', (x) => x.closedOn, {

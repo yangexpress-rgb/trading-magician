@@ -5,6 +5,7 @@ import { context, PAPER_ACCOUNT, STOCK_A } from './test-fixtures';
 import { validateStrategy } from './validate';
 import {
   newWheelDefinition,
+  nextWheelDecision,
   planWheel,
   wheelCapitalWarning,
   wheelCash,
@@ -313,5 +314,23 @@ describe('the Wheel form (N403, A2, A6)', () => {
         symbol: 'SPY',
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('nextWheelDecision (N649)', () => {
+  it('is today at the decision bar before it, the next trading day once decided', () => {
+    // Mon Dec 7 2026, 9:00 AM New York (14:00Z): first 30-minute bar ends 10:00 AM.
+    const monMorning = Date.parse('2026-12-07T14:00:00Z');
+    expect(nextWheelDecision(undefined, monMorning, undefined)).toBe('2026-12-07T15:00:00.000Z');
+    // Decided Monday: Tuesday 10:00 AM.
+    const monNoon = Date.parse('2026-12-07T17:00:00Z');
+    expect(nextWheelDecision(undefined, monNoon, '2026-12-07')).toBe('2026-12-08T15:00:00.000Z');
+    // A retry waiting today comes first.
+    expect(
+      nextWheelDecision(undefined, monNoon, undefined, {
+        day: '2026-12-07',
+        at: '2026-12-07T17:30:00Z',
+      }),
+    ).toBe('2026-12-07T17:30:00.000Z');
   });
 });

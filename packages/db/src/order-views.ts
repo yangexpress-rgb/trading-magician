@@ -105,7 +105,20 @@ export interface OrderFilters {
   dir2?: 'asc' | 'desc' | undefined;
   /** Header filters on the Orders columns, over every order (N594). */
   cf?: Partial<Record<OrderSort, OrderColumnFilter>> | undefined;
+  /**
+   * N649: attempts refused before anything reached the broker (risk-check
+   * refusals, quote refusals, options deferrals) are not orders, so the list
+   * leaves them out. True keeps them, for callers that tell the decision story.
+   */
+  includeUnsent?: boolean | undefined;
 }
+
+/**
+ * N649 (options execution clarity brief v0.1 §3 Layer 4): an attempt refused
+ * before it was sent. A rejected record the broker never got (no submit time)
+ * is a decision event, not an order.
+ */
+export const refusedBeforeSending = sql`(${brokerOrders.state} = 'rejected' and ${brokerOrders.submittedAt} is null)`;
 
 /** A header filter on one Orders column (contracts `orderColumnFilter`). */
 export type OrderColumnFilter =
@@ -390,6 +403,7 @@ function intentConditions(f: OrderFilters): SQL[] {
       sql`exists (select 1 from ${strategyVersions} where ${strategyVersions.id} = ${orderIntents.versionId} and ${strategyVersions.category} = ${f.category})`,
     );
   out.push(...rangeConditions(f, orderIntents.createdAt));
+  if (!f.includeUnsent) out.push(sql`not ${refusedBeforeSending}`);
   return out;
 }
 

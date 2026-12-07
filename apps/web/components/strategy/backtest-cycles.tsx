@@ -206,7 +206,7 @@ export function BacktestCycles({
           {chip('all', 'All', counts.all)}
           {chip('won', 'Won', counts.won)}
           {chip('lost', 'Lost', counts.lost)}
-          {counts.unfinished > 0 && chip('unfinished', 'Open or not filled', counts.unfinished)}
+          {counts.unfinished > 0 && chip('unfinished', 'Running or not filled', counts.unfinished)}
         </div>
         {reasons.length > 1 && (
           <SelectField

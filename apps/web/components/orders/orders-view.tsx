@@ -1055,7 +1055,7 @@ export function ExecutionView({
   const tabHints: Record<ExecutionTab, string> = {
     strategies: 'running',
     orders: 'working',
-    positions: 'open',
+    positions: 'held',
     cycles: 'cycles',
     incidents: 'open',
   };

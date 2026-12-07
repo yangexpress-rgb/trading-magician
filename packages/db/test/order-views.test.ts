@@ -290,15 +290,21 @@ afterAll(async () => {
 describe('listing orders (§8.3, §14.3)', () => {
   it('counts each view and filters by state', async () => {
     const all = await asA((tx) => listOrders(tx, { runtimeId: cycle.runtimeId }));
+    // N649: the risk-refused attempt never reached the broker, so it is not an order.
     expect(all.counts).toEqual({
-      all: 3,
+      all: 2,
       working: 1,
       filled: 1,
-      closed: 1,
+      closed: 0,
       scheduled: 0,
-      rejected: 1,
+      rejected: 0,
     });
-    expect(all.orders.map((o) => o.id).sort()).toEqual([filled, working, rejected].sort());
+    expect(all.orders.map((o) => o.id).sort()).toEqual([filled, working].sort());
+    const withUnsent = await asA((tx) =>
+      listOrders(tx, { runtimeId: cycle.runtimeId, includeUnsent: true }),
+    );
+    expect(withUnsent.counts).toMatchObject({ all: 3, closed: 1, rejected: 1 });
+    expect(withUnsent.orders.map((o) => o.id).sort()).toEqual([filled, working, rejected].sort());
     expect(all.orders[0]).toMatchObject({
       mode: 'paper',
       source: 'strategy',
@@ -315,7 +321,14 @@ describe('listing orders (§8.3, §14.3)', () => {
       );
     expect(await byView('working')).toEqual([working]);
     expect(await byView('filled')).toEqual([filled]);
-    expect(await byView('closed')).toEqual([rejected]);
+    expect(await byView('closed')).toEqual([]);
+    expect(
+      (
+        await asA((tx) =>
+          listOrders(tx, { runtimeId: cycle.runtimeId, view: 'closed', includeUnsent: true }),
+        )
+      ).orders.map((o) => o.id),
+    ).toEqual([rejected]);
     const f = (await asA((tx) => listOrders(tx, { view: 'filled', cycleId: cycle.cycleId })))
       .orders[0];
     expect(f).toMatchObject({ state: 'filled', filledQuantity: '10', averagePrice: '100' });
@@ -442,7 +455,7 @@ describe('listing orders (§8.3, §14.3)', () => {
     const inRange = await asA((tx) =>
       listOrders(tx, { runtimeId: cycle.runtimeId, from: today, to: today, timeZone: 'UTC' }),
     );
-    expect(inRange.counts.all).toBe(3);
+    expect(inRange.counts.all).toBe(2);
     const before = await asA((tx) =>
       listOrders(tx, { runtimeId: cycle.runtimeId, to: '2020-01-01', timeZone: 'UTC' }),
     );

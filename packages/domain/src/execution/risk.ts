@@ -437,7 +437,7 @@ export const RISK_CHECK_TEXT: Record<RiskCheckCode, string> = {
   buying_power: "Run's buying power",
   risk_daily_loss: 'Daily loss',
   risk_drawdown: 'Drawdown',
-  risk_open_positions: 'Open positions',
+  risk_open_positions: 'Positions held',
   risk_collar: 'Price collar',
   stale_data: 'Price age',
   market_closed: 'Market hours',

@@ -772,13 +772,13 @@ export function PerformanceView({
             </p>
           </Section>
 
-          <Section title="Open positions">
+          <Section title="Positions held">
             {positions.length === 0 ? (
-              <p className="text-sm text-ink-muted">No open positions.</p>
+              <p className="text-sm text-ink-muted">Nothing held.</p>
             ) : (
               <LayoutList
                 listId="performance.positions"
-                label="Open positions"
+                label="Positions held"
                 columns={OPEN_POSITION_COLUMNS}
                 rows={positions}
                 rowKey={(p) => `${p.runtimeId}-${p.instrumentId}`}

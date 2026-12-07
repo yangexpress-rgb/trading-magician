@@ -15,7 +15,7 @@ export function StrategyRunStatsCard({ stats: s }: { stats: StrategyRunStats }) 
   const figures: [string, ReactNode][] = [
     ['Cycles', s.cycles.toLocaleString('en-US')],
     ['Completed', s.completed.toLocaleString('en-US')],
-    ['Open', s.open.toLocaleString('en-US')],
+    ['Running', s.open.toLocaleString('en-US')],
     ['Win rate', s.winRatePct === null ? '—' : `${s.winRatePct}% (${s.wins} of ${s.completed})`],
     ['Wins / losses', `${s.wins} / ${s.losses}`],
     ['Net P/L (realised)', signed(s.net)],
