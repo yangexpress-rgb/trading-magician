@@ -108,7 +108,10 @@ export interface FilledLeg {
 
 export interface TradeStep {
   at: string;
-  net: NetPrice;
+  /** The set's net limit at this step; null for an older leg-by-leg re-price (no net stored). */
+  net: NetPrice | null;
+  /** For a leg-by-leg re-price: which leg and its new limit. */
+  leg: { words: string; limit: string } | null;
   step: number | null;
   steps: number | null;
 }
@@ -229,8 +232,24 @@ function orderOf(
     if (value === null) continue;
     const key = p.step !== null ? `s${p.step}` : `${p.intentId}:${p.at}`;
     if (bySteps.has(key)) continue;
-    const net = p.netLimit !== null ? netOf(p.netLimit) : legNet(first.direction, value);
-    bySteps.set(key, { at: p.at, net, step: p.step, steps: p.steps });
+    if (p.netLimit !== null) {
+      bySteps.set(key, {
+        at: p.at,
+        net: netOf(p.netLimit),
+        leg: null,
+        step: p.step,
+        steps: p.steps,
+      });
+    } else if (rows.length === 1) {
+      const net = legNet(first.direction, value);
+      bySteps.set(key, { at: p.at, net, leg: null, step: p.step, steps: p.steps });
+    } else {
+      // A set re-priced one leg at a time (before net steps were stored): its
+      // leg limit is not the set's net, so it is shown as a leg re-price.
+      const row = rows.find((r) => r.id === p.intentId) ?? first;
+      const leg = { words: contractWords(row), limit: two(new Decimal(value)) };
+      bySteps.set(key, { at: p.at, net: null, leg, step: p.step, steps: p.steps });
+    }
   }
   const own = fills.filter((f) => ids.has(f.intentId) && f.kind === 'trade');
   const filled: FilledLeg[] = rows.flatMap((r) => {
