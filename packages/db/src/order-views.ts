@@ -1479,6 +1479,20 @@ export async function listStoppedRuns(
   return { todaySession: today, total: Number(n), runtimes };
 }
 
+/**
+ * Each run's "Rejected today" figure, as Strategies in execution counts it,
+ * for the strategy page (N649: refused attempts are not orders).
+ */
+export async function runRejectedToday(
+  tx: Transaction,
+  runtimeIds: readonly string[],
+  today: string = valuationSession(new Date()).date,
+): Promise<Map<string, number>> {
+  if (runtimeIds.length === 0) return new Map();
+  const figures = runCycleFigures(await cycleOutcomes(tx, [...runtimeIds]), today);
+  return new Map(runtimeIds.map((id) => [id, figures.get(id)?.rejectedToday ?? 0]));
+}
+
 /** Each matching run as Strategies in execution shows it. */
 async function runtimeSummaries(
   tx: Transaction,

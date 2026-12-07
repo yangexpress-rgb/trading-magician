@@ -8,6 +8,7 @@ import {
   listWheelSales,
   loadTradeRecords,
   cycleHeads,
+  runRejectedToday,
   runDecisionStates,
   runPositions,
   StrategyError,
@@ -45,6 +46,7 @@ import {
   type TimelineCycle,
 } from '@/components/execution/options-execution';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
+import { RejectedToday } from '@/components/execution/rejected-today';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
 import { ProcessSection } from '@/components/strategy/process-section';
@@ -159,6 +161,14 @@ export default async function StrategyExecutionPage({
       runDefinitions: strategy.definition.process
         ? await runDefinitionsOf(tx, strategy, stoppedRuns)
         : new Map<string, StrategyDefinition>(),
+      // N649: what Execution › Strategies counts as rejected today, for each running run.
+      rejectedToday:
+        strategy.form === 'state_machine'
+          ? new Map<string, number>()
+          : await runRejectedToday(
+              tx,
+              strategy.runs.map((r) => r.runtimeId),
+            ),
       tradeRecords,
       cycleHeads: await cycleHeads(tx, tradeRecords?.intents.map((i) => i.cycleId) ?? []),
       decisionStates: strategy.definition.process
@@ -231,6 +241,17 @@ export default async function StrategyExecutionPage({
         </p>
       ) : (
         <p className="mb-4 text-sm text-ink-muted">Not running now.</p>
+      )}
+      {!machine && (
+        <RejectedToday
+          runs={strategy.runs.map((r) => ({
+            runtimeId: r.runtimeId,
+            rejectedToday: loaded.rejectedToday.get(r.runtimeId) ?? 0,
+          }))}
+          strategyName={strategy.name}
+          strategyNumber={strategy.labNumber ?? null}
+          prefs={prefs}
+        />
       )}
       {options ? (
         // N649: an options process reads answer first (options execution clarity brief v0.1).
@@ -358,6 +379,7 @@ type Loaded = {
   runDefinitions: Map<string, StrategyDefinition>;
   tradeRecords: Awaited<ReturnType<typeof loadTradeRecords>> | null;
   cycleHeads: Awaited<ReturnType<typeof cycleHeads>>;
+  rejectedToday: Map<string, number>;
   decisionStates: Awaited<ReturnType<typeof runDecisionStates>>;
   wheelSales: Awaited<ReturnType<typeof listWheelSales>>;
 };
