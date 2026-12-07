@@ -212,7 +212,7 @@ describe('runIvRvScreen', () => {
     expect(out.qualifiers[0]?.symbol).toBe('S29');
   });
 
-  it('marks a reading that rests on the ATM fallback and counts them (N645)', () => {
+  it('marks a reading that rests on the ATM fallback and counts them (N646)', () => {
     const out = runIvRvScreen(
       day,
       [

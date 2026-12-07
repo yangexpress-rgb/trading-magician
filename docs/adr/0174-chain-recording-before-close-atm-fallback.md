@@ -1,8 +1,8 @@
-# ADR 0173: Chain recording before the close; ATM IV fallback
+# ADR 0174: Chain recording before the close; ATM IV fallback
 
 - **Status:** accepted
 - **Date:** 2026-12-07
-- **Design refs:** N645; §16.2, §14.2a. Amends ADR 0047's recording time (16:45) and O33's
+- **Design refs:** N646; §16.2, §14.2a. Amends ADR 0047's recording time (16:45) and O33's
   "before the close" note. Yong's decision of 2026-12-07 on the root-cause note
   "Why recorded days miss IV30 readings".
 

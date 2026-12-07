@@ -82,7 +82,7 @@ function Liquidity({ row, limit }: { row: IvRvRow; limit: number }) {
 }
 
 /**
- * Marks an IV30 that rests on the ATM fallback (N645): the ATM strike had no
+ * Marks an IV30 that rests on the ATM fallback (N646): the ATM strike had no
  * usable quote, so the smile was read at the forward from neighbouring strikes.
  */
 function FallbackMark({ basis }: { basis: 'primary' | 'fallback' | null | undefined }) {

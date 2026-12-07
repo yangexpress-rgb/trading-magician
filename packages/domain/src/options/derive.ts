@@ -56,7 +56,7 @@ export interface ExpiryValues {
   putOi: number | null;
   callOi: number | null;
   /**
-   * Where `atmIv` came from (N645): `primary` is the ATM strike's own call
+   * Where `atmIv` came from (N646): `primary` is the ATM strike's own call
    * and put; `fallback` is the smile read at the forward from the nearest
    * strikes either side that have an IV, used only when the ATM strike has
    * none. Null when there is no ATM IV.
@@ -64,7 +64,7 @@ export interface ExpiryValues {
   atmIvBasis: AtmIvBasis | null;
 }
 
-/** Where an ATM IV, or a reading built on ATM IVs, came from (N645). */
+/** Where an ATM IV, or a reading built on ATM IVs, came from (N646). */
 export type AtmIvBasis = 'primary' | 'fallback';
 
 export interface DeriveResult {
@@ -82,7 +82,7 @@ export interface DeriveResult {
 }
 
 /**
- * The ATM fallback (N645) reads the smile at the forward only from strikes
+ * The ATM fallback (N646) reads the smile at the forward only from strikes
  * within this fraction of the forward on both sides; otherwise no ATM IV.
  */
 export const ATM_FALLBACK_BAND = 0.05;
@@ -210,7 +210,7 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   const nearest = eligible[0] ?? sorted[0];
 
   // §4.2 IV30: the expiries either side of 30 days, both at least 2 days out.
-  // `used` collects the expiries the reading rests on (for the ATM basis, N645).
+  // `used` collects the expiries the reading rests on (for the ATM basis, N646).
   const interpolate30 = (
     pick: (e: ExpiryValues) => number | null,
     used: ExpiryValues[] = [],
@@ -337,7 +337,7 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
 }
 
 /**
- * The ATM fallback (N645): the smile read at the forward, linear in strike
+ * The ATM fallback (N646): the smile read at the forward, linear in strike
  * between the nearest strike below and the nearest strike above the forward
  * that have a computed IV (either right), both within `band` × forward. A
  * strike exactly at the forward with an IV is used as it is. Null when

@@ -2829,7 +2829,7 @@ export const optionDailySignals = pgTable(
     riskFreeRate: signalValue('risk_free_rate'),
     dividendYield: signalValue('dividend_yield'),
     /**
-     * Where the ATM IVs behind IV30 and the term structure came from (N645):
+     * Where the ATM IVs behind IV30 and the term structure came from (N646):
      * 'primary' (ATM strikes) or 'fallback' (the smile at the forward from
      * neighbouring strikes); null when IV30 is missing or the row predates it.
      */
@@ -2889,7 +2889,7 @@ export const optionExpirySignals = pgTable(
     callVolume: integer('call_volume'),
     putOi: integer('put_oi'),
     callOi: integer('call_oi'),
-    /** 'primary' or 'fallback' (N645); null without an ATM IV. */
+    /** 'primary' or 'fallback' (N646); null without an ATM IV. */
     atmIvBasis: text('atm_iv_basis'),
     source: text('source').notNull(),
     computedAt: timestamp('computed_at', { withTimezone: true }).notNull(),

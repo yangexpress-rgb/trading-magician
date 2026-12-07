@@ -468,7 +468,7 @@ export interface SignalInput {
   underlyingClose: number;
   riskFreeRate: number;
   dividendYield: number;
-  /** N645: where the ATM IVs behind IV30 came from; null without IV30. */
+  /** N646: where the ATM IVs behind IV30 came from; null without IV30. */
   ivBasis?: AtmIvBasis | null;
   source: OptionSignalSource;
   feed: ChainFeed | 'alpaca_bars';
@@ -852,7 +852,7 @@ export async function adminAlpacaFeeds(
 }
 
 /**
- * A day's recorded IV30 readings for the worker log (N645): signal rows, how
+ * A day's recorded IV30 readings for the worker log (N646): signal rows, how
  * many have no IV30 (with their symbols), and how many rest on the ATM
  * fallback.
  */
@@ -879,13 +879,13 @@ export async function iv30ReadingCounts(db: Db, asOfDate: string) {
   };
 }
 
-/** The symbols whose ATM coverage the daily IV30 log lists (N645). */
+/** The symbols whose ATM coverage the daily IV30 log lists (N646). */
 export const ATM_COVERAGE_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'XLF', 'AAPL', 'MSFT', 'NVDA', 'TSLA'];
 
 /**
  * For each of `symbols`, a day's expiries and which of them have an ATM IV
  * (primary or fallback), with the days to expiry of those that do, out to
- * 90 days (N645): shows how many expiries an IV30 can rest on.
+ * 90 days (N646): shows how many expiries an IV30 can rest on.
  */
 export async function atmCoverage(db: Db, asOfDate: string, symbols = ATM_COVERAGE_SYMBOLS) {
   const rows = await db

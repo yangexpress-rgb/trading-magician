@@ -99,7 +99,7 @@ describe('derived option signals (F2)', () => {
 
 describe('missing data is unknown, never zero', () => {
   it('a zero or missing computed IV is missing', () => {
-    // Every strike near the forward has no IV, so the ATM fallback (N645) has nothing either.
+    // Every strike near the forward has no IV, so the ATM fallback (N646) has nothing either.
     const rows = F2_ROWS.map((r) => ({ ...r, iv: r.strike === 600 ? 0 : null }));
     const { values, ivBasis } = deriveSignals({
       asOfDate: F2_AS_OF,
@@ -178,7 +178,7 @@ const close = (actual: number | null, expected: number, tol: number) => {
   expect(Math.abs((actual as number) - expected)).toBeLessThan(tol);
 };
 
-describe('ATM IV fallback (N645)', () => {
+describe('ATM IV fallback (N646)', () => {
   it('ATM strikes with an IV are the primary source', () => {
     const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows: F2_ROWS });
     expect(r.ivBasis).toBe('primary');

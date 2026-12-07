@@ -41,7 +41,7 @@ import { dividendYieldOn, type MarketInputs } from './market-inputs';
  * package and derives that day's signal row and per-expiry rows. Everything
  * is global: one recording serves every tenant.
  *
- * N645 (Yong 2026-12-07): the snapshot is taken 5 minutes before the close
+ * N646 (Yong 2026-12-07): the snapshot is taken 5 minutes before the close
  * (15:55 New York, 12:55 on early-close days), while quotes are live. At
  * 16:45 most quotes had been pulled or widened, so 15–24% of symbols a day
  * had no usable ATM quote and no IV30. The derive step still waits for the
@@ -93,7 +93,7 @@ export interface OptionsJobOptions {
 
 /**
  * The trading day being recorded at `now`, if any: the latest session whose
- * close is at most 5 minutes away (N645), until the next session opens. A
+ * close is at most 5 minutes away (N646), until the next session opens. A
  * fetch missed at 15:55 (worker down) is still taken later that evening,
  * with after-close quotes, rather than not at all.
  */
@@ -110,7 +110,7 @@ export function recordingDay(now: Date): string | undefined {
   return undefined;
 }
 
-/** Whether the day's close is final enough to derive from (30 minutes after it, N645). */
+/** Whether the day's close is final enough to derive from (30 minutes after it, N646). */
 export function deriveReady(day: string, now: Date): boolean {
   const session = regularSession(day);
   if (!session) return true;
@@ -200,7 +200,7 @@ export async function recordUnderlying(
     { symbol: u.symbol, day, rows: rows.length, skipped: fetched.chain.skipped },
     'options snapshot stored',
   );
-  // Taken before the close (N645): the derive waits for the final close in a later pass.
+  // Taken before the close (N646): the derive waits for the final close in a later pass.
   if (!deriveReady(day, now)) return 'stored';
   try {
     if ((await deriveDay(o, u, day)) === 'derived')
@@ -217,7 +217,7 @@ export async function recordUnderlying(
 
 /**
  * Quotes stamped more than half an hour before the day's close: the snapshot
- * is taken at 15:55 (N645), so a chain this old means stale quotes.
+ * is taken at 15:55 (N646), so a chain this old means stale quotes.
  */
 function stampedEarly(day: string, fileTimestamp: string): boolean {
   const close = regularSession(day)?.close;
@@ -252,7 +252,7 @@ export async function deriveDay(
   u: Pick<UniverseRow, 'underlyingId' | 'symbol' | 'assetClass'>,
   day: string,
 ): Promise<DeriveOutcome> {
-  // Never price a day before its close is final (N645: the snapshot is taken at 15:55).
+  // Never price a day before its close is final (N646: the snapshot is taken at 15:55).
   if (!deriveReady(day, (o.now ?? (() => new Date()))())) return 'no_close';
   const snapshot = await loadOptionSnapshot(o.research ?? o.db, u.underlyingId, day);
   if (!snapshot) return 'no_snapshot';
@@ -362,7 +362,7 @@ export interface PassState {
   /** When each waiting day was last derived, so it isn't tried every poll. */
   derivedAt: Map<string, number>;
   retentionDate?: string;
-  /** The last day whose IV30 readings were counted in the log (N645). */
+  /** The last day whose IV30 readings were counted in the log (N646). */
   ivCountedDate?: string;
 }
 
@@ -373,7 +373,7 @@ export async function runOptionsRecording(o: OptionsJobOptions, state: PassState
   const universe = await listOptionUniverse(o.db);
   let recorded = 0;
   if (day) {
-    // A few underlyings at once (N645), so the universe is read near 15:55, not over half an hour.
+    // A few underlyings at once (N646), so the universe is read near 15:55, not over half an hour.
     const due = universe.filter((u) => fetchDue(u, day, now));
     let next = 0;
     const worker = async () => {

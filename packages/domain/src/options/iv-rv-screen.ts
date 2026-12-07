@@ -251,7 +251,7 @@ export interface IvRvSymbolInput {
     ivRvRatio: number | null;
     termStructure: number | null;
     skew30d: number | null;
-    /** N645: 'fallback' when the IV30 rests on the ATM fallback (neighbouring strikes). */
+    /** N646: 'fallback' when the IV30 rests on the ATM fallback (neighbouring strikes). */
     ivBasis?: AtmIvBasis | null;
   } | null;
   /** Days with an IV30 in the year to the scan day, by how they were made. */
@@ -296,7 +296,7 @@ export interface IvRvRow {
   put: PutPick | null;
   /** True when the put was found and its spread is within the limit. */
   liquid: boolean;
-  /** N645: where the IV30's ATM IVs came from; absent on runs before it. */
+  /** N646: where the IV30's ATM IVs came from; absent on runs before it. */
   ivBasis?: AtmIvBasis | null;
   ivDays: { recorded: number; rebuilt: number };
   /** The tests it failed (empty for a qualifier); a missing value fails its test. */
@@ -337,7 +337,7 @@ export interface IvRvScreenOutput {
   unranked: IvRvUnranked[];
   /** Symbols with no IV30 reading for the scan day: a standing section with its count. */
   noReading: IvRvNoReading[];
-  /** N645: IV30 readings that rest on the ATM fallback; absent on runs before it. */
+  /** N646: IV30 readings that rest on the ATM fallback; absent on runs before it. */
   fallbackCount?: number;
 }
 
