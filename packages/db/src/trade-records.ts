@@ -14,6 +14,7 @@ import {
   instruments,
   orderEvents,
   orderIntents,
+  strategyCycles,
   strategyRuntimes,
 } from './schema';
 
@@ -26,9 +27,11 @@ import {
  */
 export async function loadTradeRecords(
   tx: Transaction,
-  cycleIds: readonly string[],
+  runtimeIds: readonly string[],
 ): Promise<TradeRecords> {
-  if (cycleIds.length === 0) return { intents: [], reprices: [], fills: [] };
+  // By run, not by the cycle records: a cycle whose entry never filled has no
+  // cycle record, but its orders and attempts still belong on the page (Yong, Dec 7).
+  if (runtimeIds.length === 0) return { intents: [], reprices: [], fills: [] };
   const rows = await tx
     .select({
       id: orderIntents.id,
@@ -58,7 +61,7 @@ export async function loadTradeRecords(
     .from(orderIntents)
     .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
     .innerJoin(instruments, eq(instruments.id, orderIntents.instrumentId))
-    .where(inArray(orderIntents.cycleId, [...cycleIds]))
+    .where(inArray(orderIntents.runtimeId, [...runtimeIds]))
     .orderBy(asc(orderIntents.createdAt));
   const intents = rows.map((r): TradeIntentRecord => {
     const risk = r.risk as {
@@ -167,5 +170,43 @@ export async function runDecisionStates(
       const w = (r.state as { wheel?: RunDecisionState } | null)?.wheel;
       return [r.id, { decidedOn: w?.decidedOn, retry: w?.retry }];
     }),
+  );
+}
+
+/** A cycle's number and times, for cycles that have no cycle record yet (nothing filled). */
+export interface CycleHead {
+  seq: number;
+  /** When its entry was first decided. */
+  startedAt: string;
+  /** When its position opened; null while nothing has filled. */
+  positionOpenedAt: string | null;
+  closedAt: string | null;
+}
+
+export async function cycleHeads(
+  tx: Transaction,
+  cycleIds: readonly string[],
+): Promise<Map<string, CycleHead>> {
+  if (cycleIds.length === 0) return new Map();
+  const rows = await tx
+    .select({
+      id: strategyCycles.id,
+      seq: strategyCycles.seq,
+      entryTriggeredAt: strategyCycles.entryTriggeredAt,
+      positionOpenedAt: strategyCycles.positionOpenedAt,
+      closedAt: strategyCycles.closedAt,
+    })
+    .from(strategyCycles)
+    .where(inArray(strategyCycles.id, [...new Set(cycleIds)]));
+  return new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        seq: r.seq,
+        startedAt: r.entryTriggeredAt.toISOString(),
+        positionOpenedAt: r.positionOpenedAt?.toISOString() ?? null,
+        closedAt: r.closedAt?.toISOString() ?? null,
+      },
+    ]),
   );
 }

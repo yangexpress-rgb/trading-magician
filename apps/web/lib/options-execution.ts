@@ -4,9 +4,10 @@ import type { ProcessExit, TradeOrder } from '@tm/domain';
 /**
  * Options execution clarity (brief v0.1 §3 Layers 1–2, N649): what a process
  * run holds, set first. Every figure here is stored or a sum of stored ones:
- * the opening order's filled net, the legs' stored marks (when every leg has
- * one) and the max loss the opening order stored at pricing. Nothing values a
- * contract that has no stored price.
+ * the opening order's filled net, the legs' prices as Execution › Positions
+ * reads them (the valuation's mark, else the broker's last report; Yong
+ * 2026-12-07: same marks, no new marking basis) and the max loss. Nothing
+ * values a contract that has no price on either path.
  */
 
 export interface HeldLeg {
@@ -18,6 +19,11 @@ export interface HeldLeg {
   /** The latest stored mark, with its time; null when none is stored. */
   price: string | null;
   priceAt: string | null;
+  /** The price is the broker's from its last position report (N513), as Execution › Positions shows it. */
+  brokerPriced: boolean;
+  /** Signed market value and gain, as Execution › Positions shows them; null without a price. */
+  marketValue: string | null;
+  openPl: string | null;
 }
 
 export interface HeldSet {
@@ -33,9 +39,14 @@ export interface HeldSet {
   quantity: string;
   /** The opening order's filled net per share and in dollars. */
   entry: { amount: string; kind: 'credit' | 'debit'; dollars: string; at: string | null } | null;
-  /** Sum of the legs' stored market values, when every leg has one. */
+  /** Sum of the legs' market values, when every leg has a price. */
   currentValue: string | null;
   openPl: string | null;
+  /** The set's value per share as a net price: what closing it would pay (debit) or bring in (credit). */
+  closeNet: { amount: string; kind: 'credit' | 'debit' } | null;
+  /** The newest of the legs' price times, and whether any came from the broker's report. */
+  pricedAt: string | null;
+  brokerPriced: boolean;
   /** Stored at pricing (the combo's or sold order's record), with the net it was worked out on. */
   maxLossAtPricing: { dollars: string; net: string | null } | null;
   /**
@@ -48,6 +59,24 @@ export interface HeldSet {
   legs: HeldLeg[];
   /** No leg has a stored price. */
   unpriced: boolean;
+}
+
+/**
+ * A set's value as a net price per share: a negative value (a short set, a
+ * liability) costs a debit to close; a positive one brings in a credit.
+ */
+function closeNetOf(
+  value: string,
+  multiplier: number,
+  sets: number,
+): { amount: string; kind: 'credit' | 'debit' } | null {
+  const per = multiplier * sets;
+  if (!per) return null;
+  const cents = Math.round(Number(value) * 100);
+  return {
+    amount: (Math.abs(cents) / per / 100).toFixed(2),
+    kind: cents < 0 ? 'debit' : 'credit',
+  };
 }
 
 /** Calendar days from a New York date to an expiry date. */
@@ -110,6 +139,9 @@ export function heldSets(input: {
         entryPrice: l.averageCost,
         price: l.mark,
         priceAt: l.markAt,
+        brokerPriced: l.brokerPriced,
+        marketValue: l.marketValue,
+        openPl: l.unrealized,
       }))
       // Sold legs first, as the set reads ("58/55" for a put credit spread).
       .sort((a, b) => (a.side === b.side ? 0 : a.side === 'Short' ? -1 : 1));
@@ -159,6 +191,20 @@ export function heldSets(input: {
       entry,
       currentValue: marked ? sum((l) => l.marketValue) : null,
       openPl: marked ? sum((l) => l.unrealized) : null,
+      closeNet: marked
+        ? closeNetOf(
+            sum((l) => l.marketValue),
+            multiplier,
+            Number(sets),
+          )
+        : null,
+      pricedAt: marked
+        ? lines.reduce<string | null>(
+            (at, l) => (l.markAt && (!at || l.markAt > at) ? l.markAt : at),
+            null,
+          )
+        : null,
+      brokerPriced: marked && lines.some((l) => l.brokerPriced),
       maxLossAtPricing: pricing?.maxLoss ? { dollars: pricing.maxLoss, net: pricing.net } : null,
       maxLossAfterFill: afterFill,
       maxProfit: entry?.kind === 'credit' ? Math.abs(Number(entry.dollars)).toFixed(2) : null,

@@ -7,6 +7,8 @@ import {
   listTenantInstruments,
   listWheelSales,
   loadTradeRecords,
+  cycleHeads,
+  runRejectedToday,
   runDecisionStates,
   runPositions,
   StrategyError,
@@ -41,8 +43,10 @@ import {
   TradeSummary,
   TradeTimelines,
   type SummaryRun,
+  type TimelineCycle,
 } from '@/components/execution/options-execution';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
+import { RejectedToday } from '@/components/execution/rejected-today';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
 import { ProcessSection } from '@/components/strategy/process-section';
@@ -107,6 +111,13 @@ export default async function StrategyExecutionPage({
         }))
       : [];
     const salesRunIds = [...active, ...stoppedRuns.map((r) => r.runtimeId)];
+    // N649: every record behind the trade timeline and the broker record (process strategies),
+    // by run, so a cycle with no filled entry keeps its orders and story (Yong, Dec 7).
+    const tradeRecords = strategy.definition.process
+      ? await loadTradeRecords(tx, [
+          ...new Set([...strategy.runs.map((r) => r.runtimeId), ...trades.map((t) => t.runtimeId)]),
+        ])
+      : null;
     return {
       strategy,
       // What each started run holds (N409), for every strategy type.
@@ -150,13 +161,16 @@ export default async function StrategyExecutionPage({
       runDefinitions: strategy.definition.process
         ? await runDefinitionsOf(tx, strategy, stoppedRuns)
         : new Map<string, StrategyDefinition>(),
-      // N649: every record behind the trade timeline and the broker record (process strategies).
-      tradeRecords: strategy.definition.process
-        ? await loadTradeRecords(
-            tx,
-            trades.map((t) => t.cycleId),
-          )
-        : null,
+      // N649: what Execution › Strategies counts as rejected today, for each running run.
+      rejectedToday:
+        strategy.form === 'state_machine'
+          ? new Map<string, number>()
+          : await runRejectedToday(
+              tx,
+              strategy.runs.map((r) => r.runtimeId),
+            ),
+      tradeRecords,
+      cycleHeads: await cycleHeads(tx, tradeRecords?.intents.map((i) => i.cycleId) ?? []),
       decisionStates: strategy.definition.process
         ? await runDecisionStates(
             tx,
@@ -227,6 +241,17 @@ export default async function StrategyExecutionPage({
         </p>
       ) : (
         <p className="mb-4 text-sm text-ink-muted">Not running now.</p>
+      )}
+      {!machine && (
+        <RejectedToday
+          runs={strategy.runs.map((r) => ({
+            runtimeId: r.runtimeId,
+            rejectedToday: loaded.rejectedToday.get(r.runtimeId) ?? 0,
+          }))}
+          strategyName={strategy.name}
+          strategyNumber={strategy.labNumber ?? null}
+          prefs={prefs}
+        />
       )}
       {options ? (
         // N649: an options process reads answer first (options execution clarity brief v0.1).
@@ -353,6 +378,8 @@ type Loaded = {
   processRuns: Awaited<ReturnType<typeof listProcessRuns>>;
   runDefinitions: Map<string, StrategyDefinition>;
   tradeRecords: Awaited<ReturnType<typeof loadTradeRecords>> | null;
+  cycleHeads: Awaited<ReturnType<typeof cycleHeads>>;
+  rejectedToday: Map<string, number>;
   decisionStates: Awaited<ReturnType<typeof runDecisionStates>>;
   wheelSales: Awaited<ReturnType<typeof listWheelSales>>;
 };
@@ -415,19 +442,47 @@ function processView(loaded: Loaded) {
       equity: p.positions.equity,
       pnl: p.positions.pnl,
       unmarked: p.positions.unmarked,
+      brokerPriced: p.positions.brokerPriced,
       lastDecision: last?.line ?? null,
     };
   });
   const bySeq = new Map(trades.map((t) => [t.cycleId, t]));
   const cycles = cycleTimelines(records, structures)
-    .flatMap((timeline) => {
+    .flatMap((timeline): TimelineCycle[] => {
       const t = bySeq.get(timeline.cycleId);
-      return t
-        ? [{ timeline, seq: t.seq, openedAt: t.openedAt, closedAt: t.closedAt, net: t.net }]
-        : [];
+      if (t)
+        return [
+          {
+            timeline,
+            seq: t.seq,
+            openedAt: t.openedAt,
+            closedAt: t.closedAt,
+            net: t.net,
+            entered: true,
+          },
+        ];
+      // No cycle record: its entry hasn't filled, but its story still shows (Yong, Dec 7).
+      const head = loaded.cycleHeads.get(timeline.cycleId);
+      const first = timeline.events[0]?.at;
+      if (!head && !first) return [];
+      return [
+        {
+          timeline,
+          seq: head?.seq ?? 0,
+          openedAt: head?.startedAt ?? first ?? '',
+          closedAt: head?.closedAt ?? null,
+          net: null,
+          entered: false,
+        },
+      ];
     })
-    .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
+    .sort((a, b) => latestAt(b).localeCompare(latestAt(a)));
   return { summary, orders, cycles };
+}
+
+/** A cycle's latest event, so the cycle that moved most recently reads first. */
+function latestAt(c: TimelineCycle): string {
+  return c.timeline.events.at(-1)?.at ?? c.openedAt;
 }
 
 /** A stopped run of a process, named by its cycle records (§4.4). */

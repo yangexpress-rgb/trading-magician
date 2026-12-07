@@ -30,8 +30,7 @@ import type { Transaction } from './client';
 import { idempotencyKey, OrderError, recordOrderIntent } from './orders';
 import { LIVE_OFF_TEXT } from './live-gate';
 import { runBookEquities } from './account-monitor';
-import type { StoredBrokerPosition } from './account-holdings';
-import { latestMarks, type LatestMark } from './latest-marks';
+import { latestMarks, positionPrice as priceOf } from './latest-marks';
 import { runFigures, runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
 import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
@@ -1199,27 +1198,6 @@ export function unrealizedOf(
 }
 
 /**
- * A position's last price (N513): the valuation's mark while it is fresh;
- * otherwise the broker's own price for it from its last report, when it gave
- * one (options, which the feed may not price); otherwise the stale mark.
- */
-function priceOf(
-  mark: LatestMark | undefined,
-  account: { brokerPositions: unknown; brokerPositionsAt: Date | null } | undefined,
-  instrumentId: string,
-): LatestMark | undefined {
-  if (mark && !mark.stale) return mark;
-  const held = Array.isArray(account?.brokerPositions)
-    ? (account.brokerPositions as StoredBrokerPosition[]).find(
-        (b) => b.instrumentId === instrumentId,
-      )
-    : undefined;
-  if (held?.price && account?.brokerPositionsAt)
-    return { price: new Decimal(held.price), at: account.brokerPositionsAt, stale: false };
-  return mark;
-}
-
-/**
  * Market orders that close what a stopped strategy still holds (§8.1, §14.3).
  * They are the person's orders, not the strategy's: `source: 'user'`, and the
  * runtime submits them on its next pass, like any other ready order.
@@ -1499,6 +1477,20 @@ export async function listStoppedRuns(
           offset: f.offset,
         });
   return { todaySession: today, total: Number(n), runtimes };
+}
+
+/**
+ * Each run's "Rejected today" figure, as Strategies in execution counts it,
+ * for the strategy page (N649: refused attempts are not orders).
+ */
+export async function runRejectedToday(
+  tx: Transaction,
+  runtimeIds: readonly string[],
+  today: string = valuationSession(new Date()).date,
+): Promise<Map<string, number>> {
+  if (runtimeIds.length === 0) return new Map();
+  const figures = runCycleFigures(await cycleOutcomes(tx, [...runtimeIds]), today);
+  return new Map(runtimeIds.map((id) => [id, figures.get(id)?.rejectedToday ?? 0]));
 }
 
 /** Each matching run as Strategies in execution shows it. */

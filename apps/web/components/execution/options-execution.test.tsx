@@ -37,6 +37,7 @@ const line = (symbol: string, strike: string, quantity: string, cost: string): P
   markAt: null,
   markStale: false,
   unmarked: true,
+  brokerPriced: false,
   marketValue: null,
   unrealized: null,
   unrealizedPct: null,
@@ -64,8 +65,58 @@ const run = {
   equity: '10071.00',
   pnl: '71.00',
   unmarked: 2,
+  brokerPriced: 0,
   lastDecision: null,
 };
+
+describe('a set priced from the broker report, as Execution › Positions reads it (Yong, Dec 7)', () => {
+  // Execution › Positions at 12:40 PM: 58 put $2.44 (−$244, gain −$45), 55 put $0.91 ($91, gain −$37).
+  const priced = (l: PositionLine, mark: string, value: string, gain: string): PositionLine => ({
+    ...l,
+    mark,
+    markAt: '2026-12-07T17:40:00.000Z',
+    unmarked: false,
+    brokerPriced: true,
+    marketValue: value,
+    unrealized: gain,
+  });
+  const pricedSets = heldSets({
+    lines: [
+      priced(line('EEM270108P00055000', '55', '1', '1.28'), '0.91', '91.00', '-37.00'),
+      priced(line('EEM270108P00058000', '58', '-1', '1.99'), '2.44', '-244.00', '-45.00'),
+    ],
+    orders,
+    openedBy: openingOrderBySymbol(S00085_DEC7),
+    pricing: new Map([['tm1-cd51df6c', { maxLoss: '196.00', net: '-1.04', width: '3' }]]),
+    today: '2026-12-07',
+  });
+  const pricedRun = {
+    ...run,
+    sets: pricedSets,
+    equity: '9918.00',
+    pnl: '-82.00',
+    unmarked: 0,
+    brokerPriced: 2,
+  };
+
+  it('sums the legs into the set: value −$153, open P/L −$82, $1.53 debit to close', () => {
+    expect(pricedSets[0]).toMatchObject({
+      currentValue: '-153.00',
+      openPl: '-82.00',
+      closeNet: { amount: '1.53', kind: 'debit' },
+      brokerPriced: true,
+    });
+    const t = text(renderToStaticMarkup(<TradeSummary runs={[pricedRun]} prefs={prefs} />));
+    expect(t).toContain(
+      "Current value −$153.00 (closing it would take a $1.53 debit); open P/L −$82.00, at the broker's prices from Mon, Dec 7, 12:40 PM.",
+    );
+    expect(t).toContain("options at the broker's last prices");
+    const p = text(renderToStaticMarkup(<SetPositions runs={[pricedRun]} prefs={prefs} />));
+    expect(p).toContain('Last price $2.44 · −$244.00');
+    expect(p).toContain('debit $1.53 to close');
+    expect(p).not.toContain('Not priced');
+  });
+});
 
 describe('S00085-ED Dec 7 in the new structure (§5, §7)', () => {
   it('summary: the set, its credit, what closes it and the next decision', () => {
@@ -100,6 +151,7 @@ describe('S00085-ED Dec 7 in the new structure (§5, §7)', () => {
       timeline,
       seq: 1,
       openedAt: '2026-11-30T15:00:00.000Z',
+      entered: true,
       closedAt: null,
       net: null,
     }));
@@ -122,6 +174,26 @@ describe('S00085-ED Dec 7 in the new structure (§5, §7)', () => {
       from = at;
     }
     expect(t).toContain('Cycle 1 Running');
+  });
+
+  it('a cycle whose entry never filled still tells its day (Yong, Dec 7: S00108-ED)', () => {
+    const t = text(
+      renderToStaticMarkup(
+        <TradeTimelines
+          cycles={cycleTimelines(S00085_DEC7, structures).map((timeline) => ({
+            timeline,
+            seq: 1,
+            openedAt: '2026-12-07T15:00:00.000Z',
+            entered: false,
+            closedAt: null,
+            net: null,
+          }))}
+          prefs={prefs}
+        />,
+      ),
+    );
+    expect(t).toContain('Cycle 1 Not entered nothing filled; first decided Mon, Dec 7, 10:00 AM');
+    expect(t).toContain('Decision deferred');
   });
 
   it('orders: exactly one combo, Filled, with its net path; no refusals', () => {

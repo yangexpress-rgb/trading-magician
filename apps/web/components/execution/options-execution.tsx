@@ -55,17 +55,24 @@ export interface SummaryRun {
   cash: string;
   equity: string;
   pnl: string;
-  /** Holdings without a stored price: equity leaves them out. */
+  /** Holdings without a price: equity leaves them out. */
   unmarked: number;
+  /** Holdings priced from the broker's last report (N513). */
+  brokerPriced: number;
   /** The latest decision's line, when nothing is held. */
   lastDecision: string | null;
 }
 
 /** "Now worth": the stored marks' sum, or why there is none. */
-function worthText(s: HeldSet): string {
-  if (s.currentValue === null)
-    return 'Current value: not priced (no stored price for its contracts)';
-  return `Now worth ${formatSignedMoney(s.currentValue)}; open P/L ${formatSignedMoney(s.openPl ?? '0')}`;
+function worthText(s: HeldSet, prefs: DisplayPreferences): string {
+  if (s.currentValue === null) return 'Current value: not priced (no price for its contracts)';
+  const close = s.closeNet
+    ? ` (closing it would take a $${s.closeNet.amount} ${s.closeNet.kind})`
+    : '';
+  const from = s.pricedAt
+    ? `, at ${s.brokerPriced ? "the broker's prices from" : 'prices from'} ${dayTime(s.pricedAt, prefs)}`
+    : '';
+  return `Current value ${formatSignedMoney(s.currentValue)}${close}; open P/L ${formatSignedMoney(s.openPl ?? '0')}${from}`;
 }
 
 function maxLossText(s: HeldSet): string | null {
@@ -104,7 +111,8 @@ export function TradeSummary({
               <span className="text-ink-muted">
                 Cash {formatMoney(r.cash)} · Equity {formatMoney(r.equity)} (
                 <Signed value={r.pnl}>{formatSignedMoney(r.pnl)}</Signed> since Start)
-                {r.unmarked > 0 ? ', leaving out holdings with no stored price' : ''}
+                {r.brokerPriced > 0 ? ", options at the broker's last prices" : ''}
+                {r.unmarked > 0 ? ', leaving out holdings with no price' : ''}
               </span>
             </p>
             {r.sets.length === 0 ? (
@@ -118,7 +126,7 @@ export function TradeSummary({
                   {s.entry
                     ? ` — ${s.entry.kind === 'credit' ? 'sold' : 'bought'} for a $${s.entry.amount} ${s.entry.kind} (${formatSignedMoney(s.entry.dollars)})${s.entry.at ? ` on ${dayTime(s.entry.at, prefs)}` : ''}.`
                     : '.'}{' '}
-                  {worthText(s)}. {maxLossText(s) ? `${maxLossText(s)}.` : ''}
+                  {worthText(s, prefs)}. {maxLossText(s) ? `${maxLossText(s)}.` : ''}
                 </p>
               ))
             )}
@@ -225,7 +233,16 @@ export function SetPositions({
                     </Td>
                     <Td numeric>
                       {s.currentValue !== null ? (
-                        <Signed value={s.currentValue}>{formatSignedMoney(s.currentValue)}</Signed>
+                        <>
+                          <Signed value={s.currentValue}>
+                            {formatSignedMoney(s.currentValue)}
+                          </Signed>
+                          {s.closeNet && (
+                            <div className="text-xs font-normal text-ink-muted">
+                              {s.closeNet.kind} ${s.closeNet.amount} to close
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <span className="font-normal text-ink-muted">Not priced</span>
                       )}
@@ -269,8 +286,17 @@ export function SetPositions({
                       <Td numeric>
                         {l.price && l.priceAt ? (
                           <>
-                            Current price ${Number(l.price).toFixed(2)}
+                            Last price ${Number(l.price).toFixed(2)}
+                            {l.marketValue !== null && (
+                              <>
+                                {' · '}
+                                <Signed value={l.marketValue}>
+                                  {formatSignedMoney(l.marketValue)}
+                                </Signed>
+                              </>
+                            )}
                             <div className="text-xs text-ink-muted">
+                              {l.brokerPriced ? "Broker's report, " : ''}
                               {dayTime(l.priceAt, prefs)}
                             </div>
                           </>
@@ -278,7 +304,11 @@ export function SetPositions({
                           <span className="text-ink-muted">No current price</span>
                         )}
                       </Td>
-                      <Td numeric />
+                      <Td numeric>
+                        {l.openPl !== null ? (
+                          <Signed value={l.openPl}>{formatSignedMoney(l.openPl)}</Signed>
+                        ) : null}
+                      </Td>
                       <Td numeric />
                     </tr>
                   )),
@@ -287,8 +317,8 @@ export function SetPositions({
             </Table>
             {r.sets.some((s) => s.unpriced && s.expiry) && (
               <p className="text-xs text-ink-muted">
-                No stored price for these contracts yet, so the set&rsquo;s current value and open
-                P/L are not shown rather than guessed.
+                No price for these contracts yet, from the valuation or the broker&rsquo;s report,
+                so the set&rsquo;s current value and open P/L are not shown rather than guessed.
               </p>
             )}
           </Card>
@@ -390,6 +420,8 @@ export interface TimelineCycle {
   openedAt: string;
   closedAt: string | null;
   net: string | null;
+  /** False while its entry has not filled (no cycle record yet): its story still shows. */
+  entered: boolean;
 }
 
 /** Layer 3: one story per cycle, latest day open, earlier days folded (§3). */
@@ -425,11 +457,12 @@ export function TradeTimelines({
             <Card key={c.timeline.cycleId} className="space-y-2 text-sm">
               <p className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold">Cycle {c.seq}</span>
-                <Badge tone={c.closedAt ? 'neutral' : 'info'} icon={false}>
-                  {c.closedAt ? 'Closed' : 'Running'}
+                <Badge tone={c.closedAt || !c.entered ? 'neutral' : 'info'} icon={false}>
+                  {c.closedAt ? 'Closed' : c.entered ? 'Running' : 'Not entered'}
                 </Badge>
                 <span className="text-ink-muted">
-                  opened {dayTime(c.openedAt, prefs)}
+                  {c.entered ? 'opened' : 'nothing filled; first decided'}{' '}
+                  {dayTime(c.openedAt, prefs)}
                   {c.closedAt ? `, closed ${dayTime(c.closedAt, prefs)}` : ''}
                   {c.closedAt && c.net !== null ? (
                     <>
