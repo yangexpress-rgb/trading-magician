@@ -419,7 +419,7 @@ function BlockCard({
             ...(o.option ? { option: { ...o.option, right } } : {}),
           }),
           (x) => {
-            const { costFloor, ...rest } = x;
+            const { costFloor, minCredit, ...rest } = x;
             const keepFloor = side === 'sell' && right === 'call';
             // A bought contract has no credit to stop on (N640).
             if (side === 'buy' && rest.exits?.some((e) => e.kind === 'optionStop')) {
@@ -431,7 +431,13 @@ function BlockCard({
             // Only a sold option is assigned (§3).
             if (side === 'buy') delete on.assigned;
             else on.assigned ??= { kind: 'repeat' };
-            return { ...rest, ...(keepFloor && costFloor !== undefined ? { costFloor } : {}), on };
+            return {
+              ...rest,
+              ...(keepFloor && costFloor !== undefined ? { costFloor } : {}),
+              // N648: the minimum credit is a sold block's.
+              ...(side === 'sell' && minCredit !== undefined ? { minCredit } : {}),
+              on,
+            };
           },
         );
 
@@ -721,6 +727,38 @@ function BlockCard({
             </span>
           </span>
         </label>
+      )}
+
+      {!set && !asset && action?.side === 'sell' && (
+        <div className="mt-2">
+          <ExitField
+            id={idOf('min-credit')}
+            label="Minimum credit, $ a contract"
+            checkbox="Set a minimum credit"
+            min={1}
+            max={100_000}
+            value={block.minCredit !== undefined ? Number(block.minCredit) : undefined}
+            fallback={50}
+            onChange={(v) =>
+              onBlock((x) => {
+                const { minCredit: _m, ...rest } = x;
+                void _m;
+                return v === undefined ? rest : { ...rest, minCredit: String(v) };
+              })
+            }
+            hint={
+              block.minCredit !== undefined
+                ? `The entry starts at the mid and steps down to $${(Number(block.minCredit) / 100).toFixed(2)} a share, never lower; a mid under it isn't sold that day.`
+                : undefined
+            }
+          />
+          {block.minCredit === undefined && (
+            <p className="mt-1 text-xs text-ink-muted">
+              The entry starts at the mid and steps 4 times, 90 seconds apart, down to the bid when
+              it was placed, never lower.
+            </p>
+          )}
+        </div>
       )}
 
       <fieldset className="mt-3 space-y-1" aria-label={`Block ${n}: where each outcome leads`}>

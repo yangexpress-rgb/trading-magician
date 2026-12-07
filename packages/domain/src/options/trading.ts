@@ -33,6 +33,8 @@ export const OPTIONS_DEFAULTS = {
    * mid to its floor in `steps` equal steps, `stepSec` apart, and is canceled
    * only after the floor itself has worked `floorSec` unfilled: 8 minutes in all.
    * Everything else keeps the one re-price at `legTimeoutSec`, then a cancel.
+   * N648: a process's single sold option block at entry walks the same way,
+   * from its mid to its floor (its minimum credit, else the bid at placement).
    */
   setWalk: { steps: 4, stepSec: 90, floorSec: 120 },
   /** §8.3: expiry-day close-out starts (New York time), and moves to the touch after. */

@@ -26,6 +26,7 @@ import {
   closeAt,
   soldSetReserve,
   optionReserve,
+  isSingleSoldOption,
   isSoldSet,
   legSign,
   nextTradingDay,
@@ -101,6 +102,7 @@ import {
   placeOptionLeg,
   recordDecisionOutcome,
   resolveSpec,
+  type OptionLegInput,
   type OptionPassContext,
 } from './options-trading/orders';
 
@@ -1072,6 +1074,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     count: number,
     attempt: number,
     pick: Pick,
+    walk?: OptionLegInput['walk'],
   ) => {
     const leg: PlannedLeg = {
       key: legKey('entry', leg0.id, attempt),
@@ -1099,6 +1102,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       },
       triggerEventId: undefined,
       resolved: pick,
+      ...(walk ? { walk } : {}),
     });
     placed += 1;
   };
@@ -1437,7 +1441,9 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       // Every leg of a set at one attempt, each its own order (D4, O288).
       for (const leg0 of b.legs) {
         const p = leg0.id === b.block.id ? pick : setPicks.get(leg0.id);
-        if (p?.ok) await placeLeg(leg0, count, saleNo, p);
+        // N648: a single sold block's entry walks from the mid to its floor.
+        const walk = isSingleSoldOption(b) ? { minCredit: b.block.minCredit } : undefined;
+        if (p?.ok) await placeLeg(leg0, count, saleNo, p, walk);
       }
     // The block's units, in order, each take a place in the order.
     wanting(w.blockId)

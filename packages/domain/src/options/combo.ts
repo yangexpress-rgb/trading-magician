@@ -445,3 +445,38 @@ export function walkNet(input: {
     .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
   return Decimal.max(credit, floor).negated();
 }
+
+/**
+ * N648: the limit of a single sold option's walk at step `step` of `steps`,
+ * per share (a credit, positive): equal steps from the mid it was sent at,
+ * `from`, to its floor, rounded to the cent; the last step is the floor
+ * itself and no step goes under it. The same walk as a sold set's (N574).
+ */
+export function walkCredit(input: {
+  from: Decimal.Value;
+  floor: Decimal.Value;
+  step: number;
+  steps: number;
+}): Decimal {
+  return walkNet({ ...input, from: new Decimal(input.from).negated() }).negated();
+}
+
+/**
+ * N648: a single sold block's floor per share. Its minimum credit (dollars a
+ * contract) when it sets one, divided by the multiplier and rounded up to the
+ * cent, so the walk never takes less; else the bid at placement.
+ */
+export function soldLegFloor(input: {
+  minCredit?: string | undefined;
+  bid: Decimal.Value;
+  multiplier?: Decimal.Value | undefined;
+}): { floor: Decimal; basis: 'min_credit' | 'bid' } {
+  if (input.minCredit !== undefined)
+    return {
+      floor: new Decimal(input.minCredit)
+        .div(input.multiplier ?? 100)
+        .toDecimalPlaces(2, Decimal.ROUND_UP),
+      basis: 'min_credit',
+    };
+  return { floor: new Decimal(input.bid).toDecimalPlaces(2, Decimal.ROUND_UP), basis: 'bid' };
+}

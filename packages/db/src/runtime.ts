@@ -144,7 +144,17 @@ export interface RuntimeState {
    */
   options?:
     | {
-        orders?: Record<string, { sentAt: number; repricedAt?: number | undefined }> | undefined;
+        orders?:
+          | Record<
+              string,
+              {
+                sentAt: number;
+                repricedAt?: number | undefined;
+                /** N648: a single sold block's walk: the steps taken so far. */
+                walked?: number | undefined;
+              }
+            >
+          | undefined;
         picks?:
           | Record<string, { contract: string; words: string; at: string; listVersion: string }>
           | undefined;

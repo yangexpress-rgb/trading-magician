@@ -1024,6 +1024,16 @@ export const processBlockSchema = z.object({
   name: z.string().trim().max(60).optional(),
   /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */
   costFloor: z.boolean().optional(),
+  /**
+   * N648: a single Sell Put or Sell Call block's minimum credit, dollars a
+   * contract (e.g. "90" for a $0.90 premium). Its entry walks from the mid
+   * toward it and never under it; absent, the walk stops at the bid at
+   * placement. Single sold option blocks only.
+   */
+  minCredit: positiveDecimalString
+    .refine((v) => /^\d+(\.\d{1,2})?$/.test(v), 'Use dollars and cents')
+    .refine((v) => Number(v) <= 100_000, 'Use $100,000 or less')
+    .optional(),
   // One of each kind at most (process_exit_twice): target, close before expiry, roll, stop (N643).
   exits: z.array(processExitSchema).max(4, 'A block sets at most one of each exit').optional(),
   /**
