@@ -6,7 +6,18 @@ import {
   processExitWords,
   setPosition,
 } from './process-run';
-import { processExitSchema } from './schema';
+import {
+  addBlockLeg,
+  changeBlockAction,
+  isSoldBlock,
+  isSoldSet,
+  processBlocks,
+  removeProcessBlock,
+} from './process';
+import { processExitSchema, type StrategyDefinition } from './schema';
+import { context, PAPER_ACCOUNT, STOCK_A } from './test-fixtures';
+import { validateStrategy } from './validate';
+import { newWheelDefinition, WHEEL_CALL_LEG_ID, WHEEL_PUT_LEG_ID } from './wheel';
 
 /** The credit-multiple stop on a sold set (brief v0.2 §4, P1, N565, ADR 0154). */
 describe('credit-multiple stop (N565)', () => {
@@ -75,5 +86,80 @@ describe('credit-multiple stop (N565)', () => {
     expect(processExitSchema.safeParse({ ...stop, multiple: '1' }).success).toBe(false);
     expect(processExitSchema.safeParse({ ...stop, multiple: '2.5' }).success).toBe(true);
     expect(processExitSchema.safeParse({ ...stop, multiple: '101' }).success).toBe(false);
+  });
+});
+
+/** N640: the stop on any sold block, a single sold leg too; still refused on a bought one. */
+describe('credit-multiple stop on single sold legs (N640)', () => {
+  const ctx = context({ optionsTradingEnabled: true });
+  const stop = { kind: 'optionStop', id: 's', multiple: '2' } as const;
+  const withStop = (def: StrategyDefinition, only?: string): StrategyDefinition => ({
+    ...def,
+    process: {
+      ...def.process!,
+      blocks: def.process!.blocks.map((b) =>
+        only === undefined || b.id === only ? { ...b, exits: [...(b.exits ?? []), stop] } : b,
+      ),
+    },
+  });
+  const stopErrors = (def: StrategyDefinition) =>
+    validateStrategy(def, ctx).errors.filter((e) => e.code === 'process_stop_not_sold_set');
+  const wheel = () =>
+    newWheelDefinition({ underlyingId: STOCK_A, accountId: PAPER_ACCOUNT, price: 100 });
+
+  it('a cash-secured put (a single Sell Put block) takes the stop', () => {
+    const csp = removeProcessBlock(wheel(), WHEEL_CALL_LEG_ID);
+    const b = processBlocks(csp)[0]!;
+    expect(b.legs).toHaveLength(1);
+    expect(isSoldBlock(b)).toBe(true);
+    expect(isSoldSet(b)).toBe(false);
+    expect(stopErrors(withStop(csp))).toEqual([]);
+  });
+
+  it('both Wheel blocks (Sell Put, Sell Call) take the stop', () => {
+    expect(stopErrors(withStop(wheel()))).toEqual([]);
+  });
+
+  it('a sold set keeps the stop as before', () => {
+    const one = removeProcessBlock(wheel(), WHEEL_CALL_LEG_ID);
+    const spread = addBlockLeg(one, WHEEL_PUT_LEG_ID, 'put', () => 'long-put', 'buy');
+    const b = processBlocks(spread)[0]!;
+    expect(isSoldSet(b)).toBe(true);
+    expect(stopErrors(withStop(spread))).toEqual([]);
+  });
+
+  it('a bought block still refuses the stop, with the existing error', () => {
+    const csp = removeProcessBlock(wheel(), WHEEL_CALL_LEG_ID);
+    const bought = changeBlockAction(
+      csp,
+      WHEEL_PUT_LEG_ID,
+      { kind: 'option', side: 'buy', right: 'put' },
+      csp.entry.orders[0]!.option!,
+    );
+    expect(isSoldBlock(processBlocks(bought)[0]!)).toBe(false);
+    expect(stopErrors(withStop(bought)).map((e) => e.message)).toEqual([
+      'Block 1: the stop at a multiple of the credit is for a block that sells options',
+    ]);
+  });
+
+  it('a single sold put with a 2.0× stop fires at 2 × the credit, not below', () => {
+    const due = (priceNow: string) =>
+      blockExitDue({
+        exits: [stop],
+        side: 'sell',
+        openPrice: '2.00',
+        priceNow,
+        expiry: '2027-01-15',
+        today: '2026-12-04',
+      });
+    expect(due('3.99')).toBeUndefined();
+    const hit = due('4.00');
+    expect(hit).toMatchObject({ kind: 'optionStop', credit: '2', cost: '4' });
+    expect(blockExitReason(hit!, 'Block 1 (Sell put)')).toBe(
+      "Closed early: Block 1 (Sell put)'s stop fired: the buy-back cost reached 2 × the credit ($4.00 against a credit of $2.00 a share; net loss $2.00 a share), so the app closes the contract and the block's Closed early transition follows.",
+    );
+    expect(processExitWords(stop)).toBe(
+      'Close it when buying it back costs 2 × the credit (a net loss of 1 × the credit)',
+    );
   });
 });

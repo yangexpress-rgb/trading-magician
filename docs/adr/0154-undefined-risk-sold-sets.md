@@ -1,6 +1,6 @@
 # ADR 0154: Undefined-risk sold sets — modelled and back tested, a broker test, Start refused
 
-- **Status:** accepted
+- **Status:** accepted; item 3's "sold set only" scope widened by ADR 0171 (the credit-multiple stop on any sold block, single sold legs too)
 - **Date:** 2026-12-04
 - **Design refs:** N560, N561. Undefined-risk brief v0.2 (Yong, 2026-12-03), §1–§3; Claude's
   review of v0.1 (Drive 1fFlzpPOHYmFoRC4pjA6PMaNyCmLh_L4INKoLwAYPLsI) and Yong's settlements of
