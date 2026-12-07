@@ -308,7 +308,7 @@ def report(home, symbol, days, minutes, diags, audit_day) -> str:
     )
     w("| Feature | Null minutes (all days) | Null minutes (evaluation days) |")
     w("|---|---|---|")
-    for k in list(F.FEATURES) + ["z_imb", "z_ofi", "absret_median"]:
+    for k in list(F.FEATURES) + [*F.Z_OF, "absret_median"]:
         a = sum(int(np.isnan(minutes[d][k]).sum()) for d in days)
         e = sum(int(np.isnan(minutes[d][k]).sum()) for d in ev)
         w(f"| {k} | {a:,} | {e:,} |")
