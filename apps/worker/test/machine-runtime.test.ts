@@ -19,6 +19,7 @@ import {
   listTransitions,
   machineRunState,
   pauseRuntime,
+  requestCancel,
   provisionWorkspace,
   resumeRuntime,
   schema,
@@ -468,6 +469,69 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
     expect(o.every((x) => x.state === 'filled')).toBe(true);
     expect((await asUser((tx) => listTransitions(tx, runtimeId))).at(-1)!.outcome).toBe('done');
     dailyCloses.clear();
+    await stopAll();
+  }, 120_000);
+
+  it('an unfinished attempt opens an incident and a notice the same day, with holdings vs target and the next attempt (N647)', async () => {
+    clock = afterClose('2026-10-06');
+    const { runtimeId } = await startMachine('Unfinished');
+    await pass();
+    await asUser((tx) => confirmMachineStart(tx, runtimeId, new Date(clock)));
+    await pass();
+    // The Start orders, queued for the open, are canceled before they are sent.
+    const queued = await orders(runtimeId);
+    expect(queued.length).toBeGreaterThan(0);
+    const intents = await asUser((tx) =>
+      tx
+        .select({ id: schema.orderIntents.id })
+        .from(schema.orderIntents)
+        .where(eq(schema.orderIntents.runtimeId, runtimeId)),
+    );
+    for (const i of intents) await asUser((tx) => requestCancel(tx, i.id, 'user', 'test'));
+
+    const incidents = () =>
+      t.owner.db
+        .select()
+        .from(schema.executionIncidents)
+        .where(eq(schema.executionIncidents.runtimeId, runtimeId));
+    clock = afterOpen('2026-10-07');
+    for (let i = 0; i < 3; i++) {
+      await pass();
+      clock += 5_000;
+    }
+    let open = await incidents();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.resolvedAt).toBeNull();
+    expect(open[0]!.summary).toContain('Attempt 1 to move to');
+    expect(open[0]!.summary).toContain('vs target');
+    expect(open[0]!.summary).toContain(
+      'Next attempt (attempt 2): placed once the close of Wed Oct 7 is decided, sent at the open on Thu Oct 8, 9:30 AM ET.',
+    );
+    const notes = await asUser((tx) => listNotifications(tx, { limit: 100 }));
+    expect(
+      notes.notifications.filter((n) => n.title.includes('State-machine rebalance unfinished')),
+    ).toHaveLength(1);
+    expect((await asUser((tx) => listTransitions(tx, runtimeId))).at(-1)).toMatchObject({
+      outcome: 'incomplete',
+      rounds: 1,
+    });
+
+    // Attempt 2 is placed after the close and fills at the next open: the move is done
+    // and the incident closes on its own.
+    clock = afterClose('2026-10-07');
+    await pass();
+    clock = afterOpen('2026-10-08');
+    for (let i = 0; i < 4; i++) {
+      await pass();
+      clock += 5_000;
+    }
+    expect((await asUser((tx) => listTransitions(tx, runtimeId))).at(-1)).toMatchObject({
+      outcome: 'done',
+      rounds: 2,
+    });
+    open = await incidents();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.resolvedAt).not.toBeNull();
     await stopAll();
   }, 120_000);
 

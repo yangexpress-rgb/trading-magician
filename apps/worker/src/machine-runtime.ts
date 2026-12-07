@@ -37,6 +37,8 @@ import {
   legTimeoutMs,
   legTimeoutStart,
   unsentExpired,
+  marketSessionOver,
+  NOT_FILLED_BY_CLOSE_REASON,
   NOT_SENT_REASON,
   checkPreTradeRisk,
   decideDay,
@@ -47,6 +49,8 @@ import {
   machineSeries,
   machineView,
   newCycleState,
+  isTradingDay,
+  nextTradingDay,
   nyDate,
   planRebalance,
   regularSessionOpenAt,
@@ -547,7 +551,11 @@ async function endActive(
       accountId: ctx.work.accountId,
       label: ctx.work.strategyName,
       link: `/orders?strategy=${ctx.work.strategyId}`,
-      readings: { rebalance_stuck: outcome === 'stuck' ? '1' : '0' },
+      // N647: a move that ended (done, stuck or superseded) is no longer unfinished.
+      readings: {
+        rebalance_stuck: outcome === 'stuck' ? '1' : '0',
+        rebalance_unfinished: '0',
+      },
       detail:
         outcome === 'stuck'
           ? `The move to ${stateName(env.def, a.toStateId)} did not finish within ${COMPLETION_DAYS} trading days. Holdings stay as they are until the next switch.`
@@ -570,12 +578,14 @@ async function endActive(
 }
 
 /**
- * N475: which of a transition's working orders the leg timeout cancels now.
- * The clock runs from the broker's acceptance (or the send, while no acceptance
- * is known), 180 s for a market order and the strategy's `legTimeoutSec` for
- * anything else, never from the open for an order queued while the market was
- * closed. An order never sent is canceled only once the session it waited for
- * has closed ("Not sent before the close").
+ * N475, N647: which of a transition's working orders the app cancels now.
+ * A market order works the whole session it was sent into: it fills, or
+ * Alpaca expires it at the close; one still shown as working 15 minutes after
+ * that close is canceled ("Not filled by the close") so the transition can go
+ * on. Any other order keeps the leg timeout: the strategy's `legTimeoutSec`
+ * from the broker's acceptance (or the send, while no acceptance is known),
+ * never from the open. An order never sent is canceled only once the session it
+ * waited for has closed ("Not sent before the close").
  */
 export function machineLegTimeouts(
   working: readonly Pick<
@@ -594,6 +604,11 @@ export function machineLegTimeouts(
       const active = activeFromFor(o.intent.eligibleAt.getTime(), execution.marketHoursPolicy);
       if (active !== undefined && unsentExpired(active, t))
         out.push({ intentId: o.intent.id, reason: NOT_SENT_REASON });
+      continue;
+    }
+    if (o.intent.orderType === 'market') {
+      if (marketSessionOver(from, t))
+        out.push({ intentId: o.intent.id, reason: NOT_FILLED_BY_CLOSE_REASON });
       continue;
     }
     if (t - from > legTimeoutMs(o.intent.orderType, execution.legTimeoutSec))
@@ -618,8 +633,25 @@ async function stepActive(
   const { ctx } = env;
   const working = ctx.work.working.filter((o) => o.intent.cycleId === a.cycleId);
   // A leg working past its timeout is cancelled (`cancel_remaining`), and the round goes on.
-  for (const c of machineLegTimeouts(working, env.def.execution, ctx.now))
+  for (const c of machineLegTimeouts(working, env.def.execution, ctx.now)) {
+    const o = working.find((w) => w.intent.id === c.intentId);
+    const from = o ? legTimeoutStart(o) : undefined;
+    // N647: how long the order had worked when the app canceled it.
+    ctx.logger.info(
+      {
+        event: 'machine.order_cancel',
+        runtimeId: ctx.work.id,
+        intentId: c.intentId,
+        orderType: o?.intent.orderType,
+        reason: c.reason,
+        acknowledgedAt: o?.acknowledgedAt ?? undefined,
+        submittedAt: o?.submittedAt ?? undefined,
+        workedMs: from === undefined ? undefined : ctx.now.getTime() - from,
+      },
+      'state machine order canceled by the app',
+    );
     await requestCancel(env.tx, c.intentId, 'app', c.reason);
+  }
   if (working.length > 0) return;
   const plan = planFor(a.toStateId);
   if (!plan) return;
@@ -641,18 +673,155 @@ async function stepActive(
   const last = m.lastDecidedOn ?? today;
   if (last <= a.roundOn) {
     await updateTransition(env.tx, a.transitionId, { outcome: 'incomplete', rounds: a.round });
+    // N647: said the first time each attempt is seen unfinished, the same day.
+    await reportUnfinished(env, a, plan, nextCloseFor(a, today));
     return;
   }
   if (tradingDaysBetween(a.decidedOn, last) > COMPLETION_DAYS) {
     await endActive(env, m, 'stuck');
     return;
   }
+  // An attempt that ended unfinished and is retried in the same pass (its close
+  // is already decided) is still reported, with this pass's orders as the next.
+  await reportUnfinished(env, a, plan, last);
   a.round++;
   a.roundOn = last;
   a.sellsPlaced = false;
   a.buysPlaced = false;
   await updateTransition(env.tx, a.transitionId, { outcome: 'incomplete', rounds: a.round });
   await stepActive(env, m, planFor, today);
+}
+
+/**
+ * N647: the close whose decision starts an unfinished transition's next round:
+ * today's, while today is a trading day after the round began, else the next
+ * trading day's.
+ */
+export function nextCloseFor(a: Pick<MachineActiveTransition, 'roundOn'>, today: string): string {
+  return isTradingDay(today) && today > a.roundOn ? today : nextTradingDay(today);
+}
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+
+/** "Mon Dec 7" for a New York session date. */
+export function dayText(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  return `${DAY_NAMES[d.getUTCDay()]} ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+/**
+ * N647: when an unfinished transition's next attempt runs, in words: placed
+ * once the close of `closeDay` is decided, sent at the next open; or, past the
+ * 5-trading-day limit, that the move will be marked stuck instead.
+ */
+export function nextAttemptText(
+  a: Pick<MachineActiveTransition, 'decidedOn' | 'round'>,
+  closeDay: string,
+): string {
+  let lastClose = a.decidedOn;
+  for (let i = 0; i < COMPLETION_DAYS; i++) lastClose = nextTradingDay(lastClose);
+  if (tradingDaysBetween(a.decidedOn, closeDay) > COMPLETION_DAYS)
+    return `No attempts are left: the move is marked stuck after the close of ${dayText(closeDay)} (${COMPLETION_DAYS} trading days after ${dayText(a.decidedOn)}).`;
+  return `Next attempt (attempt ${a.round + 1}): placed once the close of ${dayText(closeDay)} is decided, sent at the open on ${dayText(nextTradingDay(closeDay))}, 9:30 AM ET. Attempts go on through the close of ${dayText(lastClose)}; after that the move is marked stuck.`;
+}
+
+/**
+ * N647: each holding the move still has to change, as held vs target: "SQQQ:
+ * holds 32 (30.1% of $4,998.20) vs target 80% (54 still to buy)".
+ */
+export function holdingsVsTarget(
+  def: MachineDefinition,
+  toStateId: string,
+  plan: RebalancePlan,
+  held: (instrumentId: string) => Decimal,
+  symbol: (instrumentId: string) => string,
+): string {
+  const targets = new Map(
+    (def.machine.states.find((s) => s.id === toStateId)?.targets ?? []).map((t) => [
+      t.instrumentId,
+      new Decimal(t.weightPct),
+    ]),
+  );
+  const equity = plan.equity.toDecimalPlaces(2).toNumber().toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const parts = plan.legs
+    .filter((l) => !l.quantity.isZero())
+    .map((l) => {
+      const target = targets.get(l.instrumentId) ?? new Decimal(0);
+      const nowPct = target.minus(l.fraction.times(100)).toDecimalPlaces(1);
+      const left = l.quantity.abs().toString();
+      const todo = l.quantity.isNegative() ? `${left} still to sell` : `${left} still to buy`;
+      return `${symbol(l.instrumentId)}: holds ${held(l.instrumentId).toString()} (${nowPct.toString()}% of $${equity}) vs target ${target.toString()}% (${todo})`;
+    });
+  return parts.join('; ');
+}
+
+/**
+ * N647: an attempt (round) ended with its orders done and holdings still off
+ * target. The "rebalance unfinished" run rule opens an incident and a notice on
+ * the first such attempt; each later unfinished attempt sends its own notice.
+ * The incident closes when the move ends (done, stuck or superseded).
+ */
+async function reportUnfinished(
+  env: OrderEnv,
+  a: MachineActiveTransition,
+  plan: RebalancePlan,
+  closeDay: string,
+) {
+  if (a.unfinishedRound === a.round) return;
+  const first = a.unfinishedRound === undefined;
+  a.unfinishedRound = a.round;
+  const { tx, ctx, def } = env;
+  const { work } = ctx;
+  const detail = `Attempt ${a.round} to move to ${stateName(def, a.toStateId)} (decided ${dayText(a.decidedOn)}) ended with holdings off target. ${holdingsVsTarget(
+    def,
+    a.toStateId,
+    plan,
+    (id) => work.book.positions.get(id) ?? ZERO,
+    (id) => work.instruments.get(id)?.symbol ?? '?',
+  )}. ${nextAttemptText(a, closeDay)}`;
+  ctx.logger.info(
+    {
+      event: 'machine.round_unfinished',
+      runtimeId: work.id,
+      transition: a.seq,
+      round: a.round,
+      toStateId: a.toStateId,
+      nextClose: closeDay,
+    },
+    'state machine attempt ended unfinished',
+  );
+  await evaluateRules(
+    tx,
+    {
+      userId: work.userId,
+      scope: 'run',
+      subjectId: work.id,
+      runtimeId: work.id,
+      accountId: work.accountId,
+      label: work.strategyName,
+      link: `/execution/strategy/${work.strategyId}`,
+      readings: { rebalance_unfinished: '1' },
+      detail,
+    },
+    'run_machine',
+    ctx.now,
+    { onlySupplied: true },
+  );
+  if (first) return;
+  await notify(tx, {
+    userId: work.userId,
+    kind: 'triggered',
+    title: `${work.strategyName}: attempt ${a.round} to reach ${stateName(def, a.toStateId)} unfinished`,
+    body: detail,
+    link: `/execution/strategy/${work.strategyId}`,
+    resourceType: 'strategy_runtime',
+    resourceId: work.id,
+    dedupeKey: `machine_unfinished:${work.id}:${a.seq}:${a.round}`,
+  });
 }
 
 /**

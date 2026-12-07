@@ -59,3 +59,34 @@ Nov 30).
   heard, the send time stands in.
 - Adoption of an earlier run's open cycle stays unbuilt. If it is ever wanted, it is a design
   change with its own ADR.
+
+## Amendment (2026-12-07, N647): state-machine market orders work the whole session
+
+At the Dec 7 open, S00127's Buy 64 SQQQ and S00144's Buy 86 SQQQ (Start adoption orders) were
+canceled by the 180 s market leg timeout at 09:33:35 and 09:33:37: Alpaca paper stamped acceptance
+17 s after the send and left the orders unfilled (S00144 got a 32-share partial fill) past 180 s.
+The cancel threw away orders that would very likely have filled minutes later, and the runs sat on
+the wrong allocation with no signal until the next attempt, or a "stuck" notice 5 trading days
+later. Diagnosis: Google Doc 1gVuHaxmZEZzrqbT7rtLC95LDiAA3hNLBkvLE7DklA3A. Yong chose F1 + F3 + F4.
+
+1. **No in-session timeout for a state machine's market orders (F1).** `machineLegTimeouts` skips
+   the leg timeout for market orders. A market order works the session it was sent into; it fills,
+   or the broker expires it at the close (a day order). One still shown as working 15 minutes after
+   that close (`MARKET_CLOSE_GRACE_SEC`) is canceled "Not filled by the close", so the transition can
+   go on. Limit and other orders keep `legTimeoutSec` from acceptance; ordinary strategies are
+   unchanged (they time out multi-leg phases only).
+2. **An unfinished attempt is said the same day (F3).** The first time a round ends with its orders
+   done and holdings still off target, the run rule "State-machine rebalance unfinished" (reading
+   `rebalance_unfinished`, source `run_machine`, notify only, auto-close) opens an incident and a
+   notice: each holding vs its target and when the next attempt runs (placed once the next close is
+   decided, sent at the next open, through the 5-trading-day limit). Each later unfinished attempt
+   sends its own notice; the incident closes when the move ends (done, stuck or superseded). Runs
+   whose attempt ended before this change report it on their first pass after it. `evaluateRules`
+   gained `onlySupplied` so a source can report one reading without judging the other rules.
+3. **Broker statuses in the log (F4).** The Alpaca adapter reports every order it reads
+   (`onOrderSeen`); the worker logs `order.broker_status` when an order's status or filled quantity
+   changes (with Alpaca's timestamps), and `machine.order_cancel` with how long the order worked.
+4. **Not built (F2).** No same-session retry: with the order working the whole session, a retry
+   matters only for an order that expires unfilled at the close, and the next attempt already
+   covers that; an intraday re-send while broker statuses lag risks duplicate exposure. Revisit with
+   F1 + F4 evidence of orders expiring unfilled.

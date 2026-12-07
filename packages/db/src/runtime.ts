@@ -338,6 +338,11 @@ export interface MachineActiveTransition {
   /** This round's sells, then its buys, have been placed (or had nothing to place). */
   sellsPlaced: boolean;
   buysPlaced: boolean;
+  /**
+   * N647: the round whose unfinished end has been reported (the "rebalance
+   * unfinished" rule was judged set for it). Unset on runs from before N647.
+   */
+  unfinishedRound?: number | undefined;
 }
 
 /** One options combo order a run placed (ADR 0123 Phase O2). */
