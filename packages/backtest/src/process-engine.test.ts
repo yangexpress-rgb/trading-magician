@@ -363,6 +363,58 @@ describe('a block exit before expiry (PB1 check 4)', () => {
   });
 });
 
+describe('the credit-multiple stop on a single sold put (N640)', () => {
+  it('closes once buying the put back costs 2 × the credit, and not below it', async () => {
+    const P95 = contract(E1, 'put', 95);
+    const def = oneBlock(
+      [leg('p', 'Sell put', 'sell_short', spec('put', { type: 'moneynessPct', pct: 5 }))],
+      {
+        exits: [{ kind: 'optionStop', id: 'p-stop', multiple: '2' }],
+        on: {
+          expired: { kind: 'end' },
+          assigned: { kind: 'end' },
+          closedEarly: { kind: 'end' },
+        },
+      },
+    );
+    // Sold for 2 a share at day 1's open; closes 3.99 on day 7 (below), 4 on day 8 (the trigger).
+    const { report } = await run(
+      def,
+      underlying(25, (i) => (i >= 7 ? 93 : 100)),
+      [P95],
+      { [P95.symbol]: contractBars(0, 24, (i) => (i === 7 ? 3.99 : i >= 8 ? 4 : 2)) },
+      day(24),
+    );
+    expect(report.sales).toHaveLength(1);
+    expect(report.sales[0]).toMatchObject({
+      outcome: 'closedEarly',
+      closeWhy:
+        'Stop: The buy-back cost reached 2 × the credit ($4.00 against a credit of $2.00 a share; net loss $2.00 a share)',
+      closedOn: day(9),
+    });
+  });
+
+  it('does not fire while the buy-back stays below 2 × the credit', async () => {
+    const P95 = contract(E1, 'put', 95);
+    const def = oneBlock(
+      [leg('p', 'Sell put', 'sell_short', spec('put', { type: 'moneynessPct', pct: 5 }))],
+      {
+        exits: [{ kind: 'optionStop', id: 'p-stop', multiple: '2' }],
+        on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+      },
+    );
+    const { report } = await run(
+      def,
+      underlying(25, () => 100),
+      [P95],
+      { [P95.symbol]: contractBars(0, 24, (i) => (i >= 5 && i < 23 ? 3.99 : 2)) },
+      day(24),
+    );
+    expect(report.sales[0]?.outcome).toBe('expired');
+    expect(report.sales[0]?.closeWhy ?? '').not.toMatch(/Stop/);
+  });
+});
+
 describe('End (PB1 check 5)', () => {
   it('stops deciding once every unit has ended, and names what is held', async () => {
     const P = contract(E1, 'put', 100);

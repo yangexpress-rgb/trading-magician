@@ -10,6 +10,7 @@ import {
   changeBlockAction,
   checkProcess,
   isAssetBlock,
+  isSoldBlock,
   isSoldSet,
   isUndefinedRiskSet,
   setShortsOverLongs,
@@ -402,6 +403,8 @@ function BlockCard({
     });
 
   const soldSet = isSoldSet(b);
+  // N640: the credit-multiple stop is for any sold block, a single sold leg too.
+  const soldBlock = isSoldBlock(b);
   const setSellsPut = b.legs.some((l) => l.side === 'sell_short' && l.option?.right === 'put');
   const setAction = (side: 'sell' | 'buy', right: 'put' | 'call') =>
     asset || set
@@ -416,6 +419,12 @@ function BlockCard({
           (x) => {
             const { costFloor, ...rest } = x;
             const keepFloor = side === 'sell' && right === 'call';
+            // A bought contract has no credit to stop on (N640).
+            if (side === 'buy' && rest.exits?.some((e) => e.kind === 'optionStop')) {
+              const kept = rest.exits.filter((e) => e.kind !== 'optionStop');
+              if (kept.length > 0) rest.exits = kept;
+              else delete rest.exits;
+            }
             const on = { ...x.on };
             // Only a sold option is assigned (§3).
             if (side === 'buy') delete on.assigned;
@@ -795,11 +804,15 @@ function BlockCard({
                 )
               }
             />
-            {soldSet && (
+            {(soldBlock || exitOf('optionStop')) && (
               <ExitField
                 id={idOf('stop')}
                 label="Buy-back cost, × the credit"
-                checkbox="Stop when buying the set back costs a multiple of the credit"
+                checkbox={
+                  set
+                    ? 'Stop when buying the set back costs a multiple of the credit'
+                    : 'Stop when buying it back costs a multiple of the credit'
+                }
                 min={1.1}
                 max={100}
                 step={0.1}
@@ -812,7 +825,7 @@ function BlockCard({
                   const s = exitOf('optionStop');
                   if (!s) return undefined;
                   const m = Number(s.multiple);
-                  return `Fires when buying the set back costs ${m} × the credit taken, a net loss of ${Number((m - 1).toFixed(4))} × the credit. A $6.20 credit fires at $${(6.2 * m).toFixed(2)}.`;
+                  return `Fires when buying ${set ? 'the set' : 'it'} back costs ${m} × the credit taken, a net loss of ${Number((m - 1).toFixed(4))} × the credit. A $6.20 credit fires at $${(6.2 * m).toFixed(2)}.`;
                 })()}
                 onChange={(v) =>
                   setExit(
@@ -848,7 +861,7 @@ function BlockCard({
             <p className="text-xs text-ink-muted">
               {set
                 ? `On a set, the profit target reads the legs together: what they cost against what they are worth now. A close before expiry closes every leg, and a roll rolls the whole set.${soldSet ? ' The stop reads the same: what buying every leg back costs now against the credit taken.' : ''}`
-                : 'A profit target or a close before expiry ends the block as closed early. A roll keeps the block going: the new contract replaces the old one.'}
+                : `A profit target${soldBlock ? ', a stop' : ''} or a close before expiry ends the block as closed early. A roll keeps the block going: the new contract replaces the old one.`}
             </p>
           </div>
         </details>

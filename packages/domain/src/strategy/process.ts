@@ -71,6 +71,13 @@ export const isLegSet = (b: Pick<BlockWithLeg, 'block'>): boolean =>
 export const isSoldSet = (b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean =>
   isLegSet(b) && b.legs.some((l) => l.side === 'sell_short');
 
+/**
+ * A block whose position is sold (N640): a single Sell Put or Sell Call, or a
+ * sold set. The credit-multiple stop (N565) is for these.
+ */
+export const isSoldBlock = (b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean =>
+  !isAssetBlock(b) && b.legs.some((l) => l.side === 'sell_short');
+
 /** A sold set's legs, short legs and long legs per right (N431): defined risk needs longs ≥ shorts. */
 export function setShortsOverLongs(b: Pick<BlockWithLeg, 'legs'>): { call: number; put: number } {
   const net = (right: 'put' | 'call') =>
@@ -721,11 +728,11 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         [...at, 'ivGate'],
         b.block.id,
       );
-    if (kinds.includes('optionStop') && !isSoldSet(b))
+    if (kinds.includes('optionStop') && !isSoldBlock(b))
       add(
         'error',
         'process_stop_not_sold_set',
-        `Block ${b.index + 1}: the stop at a multiple of the credit is for a set that sells options`,
+        `Block ${b.index + 1}: the stop at a multiple of the credit is for a block that sells options`,
         [...at, 'exits'],
         b.block.id,
       );
