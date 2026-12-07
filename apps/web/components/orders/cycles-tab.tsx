@@ -60,9 +60,9 @@ export function CyclesTab({
         footer={(total) => <Pager page={page} total={total} noun="cycles" onPage={onPage} />}
       />
       <p className="text-xs text-ink-muted">
-        One cycle per row, across runs, newest first: Open while anything it opened is held. A date
-        range keeps cycles closed in it, or opened in it while still open. Net P/L is after every
-        fee, as in Performance; Held counts NYSE trading days, including the day it opened.
+        One cycle per row, across runs, newest first: Running while anything it opened is held. A
+        date range keeps cycles closed in it, or opened in it while still running. Net P/L is after
+        every fee, as in Performance; Held counts NYSE trading days, including the day it opened.
       </p>
     </div>
   );
