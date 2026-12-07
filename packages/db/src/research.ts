@@ -35,6 +35,8 @@ export const RESEARCH_TABLES = [
   'factor_coverage_report',
   'study',
   'study_result',
+  // The IV/RV screen's daily output (N644, ADR 0172).
+  'option_screen_run',
 ] as const;
 export type ResearchTable = (typeof RESEARCH_TABLES)[number];
 

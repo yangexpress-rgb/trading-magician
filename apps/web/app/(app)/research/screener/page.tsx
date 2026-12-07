@@ -1,6 +1,7 @@
 import { demoDataEnabled, loadRouting, sharedFeedsInUse, withTenant } from '@tm/db';
 import { providerCoversVenue } from '@tm/domain';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { ResearchNav } from '@/components/research/research-nav';
 import { StockScreener } from '@/components/research/stock-screener';
 import { appDb } from '@/lib/server/db';
@@ -31,6 +32,12 @@ export default async function ScreenerPage({
   return (
     <>
       <ResearchNav />
+      {/* The daily IV/RV premium-selling scan over the option universe (N644, ADR 0172). */}
+      <p className="mb-3 text-sm">
+        <Link href="/research/screener/iv-rv" className="text-accent hover:underline">
+          IV/RV premium-selling screen (daily, option universe)
+        </Link>
+      </p>
       <StockScreener
         canScreenMarket={canScreenMarket}
         demoData={demoDataEnabled()}

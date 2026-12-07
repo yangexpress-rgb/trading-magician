@@ -77,6 +77,8 @@ export const CLOUD_ONLY_TABLES = [
   'backtest_position_page',
   'factor_coverage_report',
   ...STUDY_TABLES,
+  // The IV/RV screen's output (N644): read on the page, never needed on the Mac.
+  'option_screen_run',
 ] as const satisfies readonly ResearchTable[];
 type CloudOnly = (typeof CLOUD_ONLY_TABLES)[number];
 export const RESEARCH_EXPORT_TABLES = RESEARCH_TABLES.filter(
