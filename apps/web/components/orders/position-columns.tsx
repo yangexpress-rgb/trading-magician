@@ -95,7 +95,10 @@ export function positionColumns({
           }
         >
           {formatPrice(p.lastPrice)}
-          {p.lastPriceStale ? <span className="text-xs text-ink-muted"> (stale)</span> : null}
+          {p.lastPriceStale ? (
+            // An old price says so, with when it is from (N650).
+            <span className="text-xs text-ink-muted"> (stale, {when(p.lastPriceAt)})</span>
+          ) : null}
         </span>
       ),
     },
