@@ -143,6 +143,18 @@ export function ProcessEditor({
         expiry unless a block sets an exit; bought ones are closed from 15:00 New York time on their
         expiry day.
       </p>
+      {/* N642: the decision time comes first, above the blocks. */}
+      <fieldset disabled={!editable} className="mb-4">
+        <section aria-labelledby="wheel-timing-heading">
+          <h3 id="wheel-timing-heading" className="text-base font-semibold">
+            When it decides
+          </h3>
+          <p className="mb-2 text-xs text-ink-muted">
+            Once each trading day, at the Entry check time.
+          </p>
+          <ScheduleField definition={definition} onChange={onChange} />
+        </section>
+      </fieldset>
       {/* Its book and its back test capital (§3.1); its limits stay units × strike (O281). */}
       <div className="mb-4">
         <RulesCapitalField definition={definition} onChange={onChange} />
@@ -270,16 +282,6 @@ export function ProcessEditor({
             A process has at most {PROCESS_MAX_BLOCKS} blocks.
           </p>
         )}
-
-        <section aria-labelledby="wheel-timing-heading">
-          <h3 id="wheel-timing-heading" className="text-base font-semibold">
-            When it decides
-          </h3>
-          <p className="mb-2 text-xs text-ink-muted">
-            Once each trading day, at the Entry check time.
-          </p>
-          <ScheduleField definition={definition} onChange={onChange} />
-        </section>
 
         <section aria-labelledby="wheel-limits-heading">
           <h3 id="wheel-limits-heading" className="text-base font-semibold">
