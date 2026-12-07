@@ -10,7 +10,7 @@ import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
 import { loadLedger } from './performance';
-import { positionPrice } from './latest-marks';
+import { latestMarks, positionPrice } from './latest-marks';
 import {
   bookValuations,
   fills,
@@ -306,12 +306,16 @@ export async function runPositions(tx: Transaction, runtimeId: string): Promise<
     });
   }
 
-  // Where the valuation has no fresh mark (options the feed doesn't price),
-  // the broker's own price from its last report, as Execution › Positions
-  // reads it (N513, positionPrice): one price per holding across the app.
+  // Each holding's price as Execution › Positions reads it (N513, N650): the
+  // instrument's newest mark while current, else the broker's own price from
+  // its last report, else the old mark flagged stale. One price per holding.
   const brokerPriced = new Set<string>();
+  const held = await latestMarks(
+    tx,
+    (summary?.holdings ?? []).map((h) => h.instrumentId),
+  );
   for (const h of summary?.holdings ?? []) {
-    const price = positionPrice(marks.get(h.instrumentId), run, h.instrumentId);
+    const price = positionPrice(held.get(h.instrumentId), run, h.instrumentId);
     if (!price) continue;
     marks.set(h.instrumentId, { price: price.price, at: price.at, stale: price.stale });
     if (price.broker) brokerPriced.add(h.instrumentId);

@@ -105,3 +105,13 @@ each position is worth.
   per instrument (`book_valuation.mark`, `latestMarks`) and values each position at it × quantity ×
   multiplier. With no fresh mark it uses the broker's price from the stored report above, which
   prices options the valuation does not mark. No new feed requests are made for either.
+- **Amended 2026-12-07 (N650): one price read, and old prices go stale.** S00083-SD showed its
+  call at $12.80 and put at $22.03 on Execution › Positions but $9.26 and $30.67 (the broker's
+  2:14 PM report) on its strategy page. Positions took the newest _priced_ valuation row ever
+  stored, which was from an earlier session and never flagged stale, so the broker fallback never
+  ran. Both pages now read `latestMarks` + `positionPrice`: (1) the newest valuation price while
+  current: not flagged stale, no newer valuation of the held instrument went unpriced, and not
+  more than two valuation passes (10 minutes) older than the broker's latest position report;
+  (2) else the broker's price from that report; (3) else the old price, flagged stale and shown
+  with its date. The marking basis (last trade vs quote mid) is unchanged and stays parked; no
+  quote reads are added at page load.
