@@ -8,6 +8,7 @@ import {
 } from '@tm/db';
 import { nyDate, OPTION_SEED_SYMBOLS } from '@tm/domain';
 import type { Logger } from 'pino';
+import { runIvRvScan, type IvRvScanState } from './iv-rv-screen';
 import { rebuildUnderlying, type RebuildSource } from './rebuild';
 import { runOptionsRecording, type OptionsJobOptions, type PassState } from './recording';
 import type { StockVolumes } from './stock-volume';
@@ -69,6 +70,7 @@ export function startOptionsLoop(options: OptionsLoopOptions): OptionsLoop {
   const now = options.now ?? (() => new Date());
   const state: PassState = { derivedAt: new Map() };
   const volumeState: VolumeCaptureState = { failedAt: new Map() };
+  const screenState: IvRvScanState = { failedAt: new Map() };
   const rebuildTried = new Map<string, number>();
   let seededOn: string | undefined;
   let running = true;
@@ -83,6 +85,9 @@ export function startOptionsLoop(options: OptionsLoopOptions): OptionsLoop {
     await runOptionsRecording(options, state);
     // After the evening session: each day's options volume from its own snapshot (N555).
     await runOptionVolumeCapture(options, volumeState);
+    // After the evening recording: the IV/RV premium-selling screen (N644, ADR 0172).
+    // A research job; it skips itself under the production profile.
+    await runIvRvScan(options, screenState);
     // One rebuild per pass, oldest waiting first; never two for the same underlying in a day.
     const universe = await listOptionUniverse(options.db);
     const due = universe.find((u) => {

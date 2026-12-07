@@ -2842,6 +2842,29 @@ export const optionDailySignals = pgTable(
   ],
 );
 
+/**
+ * The IV/RV premium-selling screen's daily output (brief v0.1, N644, ADR 0172):
+ * one row per screen per scan day, written by the worker after the evening
+ * options recording; scanning a day again replaces its row. Research data:
+ * it lives in the Research Store, is never copied to the companion, and is
+ * absent under the production profile. The output carries the thresholds it
+ * used, the limitation lines and every list (qualifiers, near misses,
+ * unranked, no reading), so a stored day reads the same later.
+ */
+export const optionScreenRuns = pgTable(
+  'option_screen_run',
+  {
+    id: id(),
+    /** Which screen, e.g. 'iv_rv_v1'. */
+    screen: text('screen').notNull(),
+    /** The trading day scanned (its stored signal rows and snapshots). */
+    scanDate: date('scan_date', { mode: 'string' }).notNull(),
+    output: jsonb('output').notNull(),
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [unique('option_screen_run_uq').on(t.screen, t.scanDate)],
+);
+
 /** Per-expiry values behind the term-structure and skew charts (brief §3.4). */
 export const optionExpirySignals = pgTable(
   'option_expiry_signal',
