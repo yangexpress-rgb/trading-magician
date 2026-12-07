@@ -6,13 +6,24 @@ import {
   listProcessRuns,
   listTenantInstruments,
   listWheelSales,
+  loadTradeRecords,
+  runDecisionStates,
   runPositions,
   StrategyError,
   strategyIdByLabNumber,
   withTenant,
   type Transaction,
 } from '@tm/db';
-import { isLabNumber, type StrategyDefinition } from '@tm/domain';
+import {
+  cycleTimelines,
+  isLabNumber,
+  nextWheelDecision,
+  nyDate,
+  openingOrderBySymbol,
+  processBlocks,
+  sentOrders,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { Badge, buttonClasses, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -24,6 +35,13 @@ import {
   MachineStateTimes,
   MachineTransitions,
 } from '@/components/execution/machine-state';
+import {
+  BrokerOrders,
+  SetPositions,
+  TradeSummary,
+  TradeTimelines,
+  type SummaryRun,
+} from '@/components/execution/options-execution';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
@@ -33,6 +51,7 @@ import { StrategyTradesSection } from '@/components/strategy/trades-section';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { WheelSalesSection } from '@/components/strategy/wheel-sales-section';
 import { executionPath } from '@/lib/execution-tabs';
+import { exitShortWords, heldSets } from '@/lib/options-execution';
 import { appDb } from '@/lib/server/db';
 import { machineRunsOf } from '@/lib/server/machine-runs';
 import { getProfile } from '@/lib/server/profile';
@@ -131,6 +150,19 @@ export default async function StrategyExecutionPage({
       runDefinitions: strategy.definition.process
         ? await runDefinitionsOf(tx, strategy, stoppedRuns)
         : new Map<string, StrategyDefinition>(),
+      // N649: every record behind the trade timeline and the broker record (process strategies).
+      tradeRecords: strategy.definition.process
+        ? await loadTradeRecords(
+            tx,
+            trades.map((t) => t.cycleId),
+          )
+        : null,
+      decisionStates: strategy.definition.process
+        ? await runDecisionStates(
+            tx,
+            strategy.runs.map((r) => r.runtimeId),
+          )
+        : new Map(),
     };
   }).catch((e: unknown) => {
     if (e instanceof StrategyError && e.code === 'not_found') notFound();
@@ -140,6 +172,7 @@ export default async function StrategyExecutionPage({
   const stats = strategyRunStats(trades);
   const machine = strategy.form === 'state_machine' ? strategy.machine : null;
   const title = strategy.labNumber ? `${strategy.labNumber} ${strategy.name}` : strategy.name;
+  const options = processView(loaded);
 
   return (
     <>
@@ -195,7 +228,16 @@ export default async function StrategyExecutionPage({
       ) : (
         <p className="mb-4 text-sm text-ink-muted">Not running now.</p>
       )}
-      {machine ? (
+      {options ? (
+        // N649: an options process reads answer first (options execution clarity brief v0.1).
+        <>
+          <TradeSummary runs={options.summary} prefs={prefs} />
+          <SetPositions runs={options.summary} prefs={prefs} />
+          <TradeTimelines cycles={options.cycles} prefs={prefs} />
+          <BrokerOrders orders={options.orders} strategyId={strategy.id} prefs={prefs} />
+          <StrategyRunStatsCard stats={stats} />
+        </>
+      ) : machine ? (
         // A state machine: its state and stays in place of cycle results (N616).
         loaded.machineRuns.length > 0 ? (
           <>
@@ -225,7 +267,7 @@ export default async function StrategyExecutionPage({
       ) : (
         <StrategyRunStatsCard stats={stats} />
       )}
-      {loaded.positions.length > 0 ? (
+      {options ? null : loaded.positions.length > 0 ? (
         <PositionsSection runs={loaded.positions} prefs={prefs} title="Current position" fixed />
       ) : (
         <section aria-labelledby="positions-heading" className="mb-6">
@@ -253,27 +295,29 @@ export default async function StrategyExecutionPage({
         })}
         prefs={prefs}
       />
-      <WheelSalesSection
-        runs={[
-          ...strategy.runs.map((r) => ({ ...r, startedAt: undefined })),
-          ...loaded.stoppedRuns,
-        ].flatMap((r) => {
-          const sales = loaded.wheelSales.get(r.runtimeId);
-          return sales
-            ? [
-                {
-                  runtimeId: r.runtimeId,
-                  accountName: r.accountName,
-                  accountMode: r.accountMode,
-                  sales,
-                  definition: loaded.runDefinitions.get(r.runtimeId),
-                  stoppedFrom: r.startedAt,
-                },
-              ]
-            : [];
-        })}
-        prefs={prefs}
-      />
+      {!options && (
+        <WheelSalesSection
+          runs={[
+            ...strategy.runs.map((r) => ({ ...r, startedAt: undefined })),
+            ...loaded.stoppedRuns,
+          ].flatMap((r) => {
+            const sales = loaded.wheelSales.get(r.runtimeId);
+            return sales
+              ? [
+                  {
+                    runtimeId: r.runtimeId,
+                    accountName: r.accountName,
+                    accountMode: r.accountMode,
+                    sales,
+                    definition: loaded.runDefinitions.get(r.runtimeId),
+                    stoppedFrom: r.startedAt,
+                  },
+                ]
+              : [];
+          })}
+          prefs={prefs}
+        />
+      )}
       {trades.length > 0 ? (
         <StrategyTradesSection
           strategyId={strategy.id}
@@ -300,6 +344,90 @@ export default async function StrategyExecutionPage({
       )}
     </>
   );
+}
+
+type Loaded = {
+  strategy: Awaited<ReturnType<typeof getStrategy>>;
+  trades: Awaited<ReturnType<typeof listCycleTrades>>;
+  positions: PositionsRun[];
+  processRuns: Awaited<ReturnType<typeof listProcessRuns>>;
+  runDefinitions: Map<string, StrategyDefinition>;
+  tradeRecords: Awaited<ReturnType<typeof loadTradeRecords>> | null;
+  decisionStates: Awaited<ReturnType<typeof runDecisionStates>>;
+  wheelSales: Awaited<ReturnType<typeof listWheelSales>>;
+};
+
+/**
+ * N649 (options execution clarity brief v0.1 §3): an options process's four
+ * layers from stored records. Null for any other strategy, whose page is
+ * unchanged (§7.5).
+ */
+function processView(loaded: Loaded) {
+  const { strategy, trades, tradeRecords: records } = loaded;
+  if (!strategy.definition.process || !records) return null;
+  const structures = new Map(
+    trades.flatMap((t) => (t.option ? [[t.cycleId, t.option.structure] as const] : [])),
+  );
+  const orders = sentOrders(records, structures);
+  const openedBy = openingOrderBySymbol(records);
+  // The max loss each opening order stored at pricing, and the net it was worked on (P0 item 2).
+  const pricing = new Map<
+    string,
+    { maxLoss: string | null; net: string | null; width: string | null }
+  >();
+  for (const r of records.intents) {
+    if (r.submittedAt === null || r.phase !== 'entry') continue;
+    const key = r.groupId ?? `${r.cycleId}:${r.createdAt}`;
+    const maxLoss = r.detail?.combo?.maxLoss ?? r.detail?.sold?.maxLoss ?? null;
+    if (maxLoss && !pricing.has(key))
+      pricing.set(key, {
+        maxLoss,
+        net: r.detail?.combo?.netLimit ?? null,
+        width: r.detail?.net?.width ?? null,
+      });
+  }
+  const now = Date.now();
+  const today = nyDate(new Date(now));
+  const summary: SummaryRun[] = loaded.positions.map((p) => {
+    const def = loaded.runDefinitions.get(p.runtimeId) ?? strategy.definition;
+    const process = loaded.processRuns.get(p.runtimeId);
+    const blocks = processBlocks(def);
+    const onBlocks = new Set((process?.tracks ?? []).filter((t) => !t.ended).map((t) => t.blockId));
+    const closesOn = [
+      ...new Set(
+        blocks
+          .filter((b) => onBlocks.size === 0 || onBlocks.has(b.block.id))
+          .flatMap((b) => (b.block.exits ?? []).map(exitShortWords)),
+      ),
+    ];
+    const state = loaded.decisionStates.get(p.runtimeId);
+    const next = nextWheelDecision(def.entry?.schedule, now, state?.decidedOn, state?.retry);
+    const last = loaded.wheelSales.get(p.runtimeId)?.last;
+    return {
+      runtimeId: p.runtimeId,
+      accountName: p.accountName,
+      accountMode: p.accountMode,
+      status: p.status,
+      sets: heldSets({ lines: p.positions.lines, orders, openedBy, pricing, today }),
+      closesOn,
+      nextDecision: next ?? null,
+      cash: p.positions.cash,
+      equity: p.positions.equity,
+      pnl: p.positions.pnl,
+      unmarked: p.positions.unmarked,
+      lastDecision: last?.line ?? null,
+    };
+  });
+  const bySeq = new Map(trades.map((t) => [t.cycleId, t]));
+  const cycles = cycleTimelines(records, structures)
+    .flatMap((timeline) => {
+      const t = bySeq.get(timeline.cycleId);
+      return t
+        ? [{ timeline, seq: t.seq, openedAt: t.openedAt, closedAt: t.closedAt, net: t.net }]
+        : [];
+    })
+    .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
+  return { summary, orders, cycles };
 }
 
 /** A stopped run of a process, named by its cycle records (§4.4). */

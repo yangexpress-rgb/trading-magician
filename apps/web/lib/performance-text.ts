@@ -163,7 +163,7 @@ export function performanceTiles(s: PerformanceSummaryDto): MetricTile[] {
     {
       label: 'Trades',
       value: String(t.count),
-      detail: `${t.closed} closed, ${t.open} open`,
+      detail: `${t.closed} closed, ${t.open} running`,
     },
     {
       label: 'Exposure',

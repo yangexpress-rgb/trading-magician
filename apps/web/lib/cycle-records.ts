@@ -50,9 +50,24 @@ export function daysHeldText(days: number): string {
   return `${days.toLocaleString('en-US')} trading day${days === 1 ? '' : 's'}`;
 }
 
-/** The record's status: Open while any lot it opened is held. */
-export function recordStatus(t: Pick<PerformanceTradeDto, 'closedAt'>): 'Open' | 'Closed' {
-  return t.closedAt === null ? 'Open' : 'Closed';
+/**
+ * The record's status: Running while any lot it opened is held. N649: "Open"
+ * is kept for working orders only (options execution clarity brief v0.1 §4).
+ */
+export function recordStatus(t: Pick<PerformanceTradeDto, 'closedAt'>): 'Running' | 'Closed' {
+  return t.closedAt === null ? 'Running' : 'Closed';
+}
+
+/**
+ * N649 (§4): what an entry or exit price is. An options set's net is a credit
+ * when money came in and a debit when it went out; a stock price needs no kind.
+ */
+export function priceKind(
+  t: Pick<PerformanceTradeDto, 'option'>,
+  price: number | null,
+): 'credit' | 'debit' | null {
+  if (!t.option || price === null || price === 0) return null;
+  return price > 0 ? 'credit' : 'debit';
 }
 
 /** How it ended in words; an open cycle has no ending yet. */

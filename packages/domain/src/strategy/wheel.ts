@@ -323,6 +323,45 @@ export function wheelDecisionDue(
   return t >= from ? day : undefined;
 }
 
+/**
+ * N649 (options execution clarity §3 Layer 1): when the next daily decision
+ * is due, read from the same schedule rule as `wheelDecisionDue`: today's
+ * decision time if it is still ahead and today isn't decided, else the next
+ * scheduled trading day's. A retry waiting today comes first. ISO instant, or
+ * undefined when none falls in the next 60 days.
+ */
+export function nextWheelDecision(
+  schedule: Schedule | undefined,
+  t: number,
+  decidedOn: string | undefined,
+  retry?: { day: string; at: string } | undefined,
+): string | undefined {
+  const s = normalSchedule(schedule ?? WHEEL_DEFAULTS.schedule);
+  const today = nyDate(new Date(t));
+  if (retry && retry.day === today && Date.parse(retry.at) > t && decidedOn !== today)
+    return new Date(Date.parse(retry.at)).toISOString();
+  for (let i = 0; i < 60; i += 1) {
+    const day = nyDate(new Date(t + i * 86_400_000));
+    if (day === decidedOn || !isTradingDay(day) || !isPeriodEnd(s.days, day)) continue;
+    const session = regularSession(day);
+    if (!session) continue;
+    const open = Date.parse(session.open);
+    const close = Date.parse(session.close);
+    const bar = Math.min(SCHEDULE_BAR_MINUTES[s.bar], 60) * 60_000;
+    const from =
+      s.which === 'second'
+        ? open + 2 * bar
+        : s.which === 'first'
+          ? open + bar
+          : s.which === 'last'
+            ? close - bar
+            : open;
+    if (day === today && t >= close) continue;
+    return new Date(Math.max(from, day === today ? t : from)).toISOString();
+  }
+  return undefined;
+}
+
 /** N480: quote-quality refusals are tried again every this many minutes... */
 export const QUOTE_RETRY_EVERY_MIN = 30;
 /** ...until this many minutes after the open (12:00 ET on a 9:30 open). */

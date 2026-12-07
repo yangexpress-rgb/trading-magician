@@ -28,7 +28,7 @@ export type CycleStatus = 'closed' | 'open' | 'aborted' | 'pending';
 
 export const CYCLE_STATUS: Record<CycleStatus, { label: string; tone: 'ok' | 'info' | 'warn' }> = {
   closed: { label: 'Closed', tone: 'ok' },
-  open: { label: 'Open at end of test', tone: 'info' },
+  open: { label: 'Running at end of test', tone: 'info' },
   aborted: { label: 'Entry not filled', tone: 'warn' },
   pending: { label: 'Entry pending at end of test', tone: 'info' },
 };
