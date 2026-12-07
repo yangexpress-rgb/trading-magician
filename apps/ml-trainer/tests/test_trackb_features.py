@@ -122,6 +122,10 @@ def test_signing_exclusions_and_tick_fallbacks():
     assert list(r.signs) == [0, 1, 0, 1]
     assert r.minutes["total_volume"][0] == 40
     assert r.diag["excluded_share"] == 0.25 and r.diag["unsigned_share"] == 0.25
+    # Sensitivity ratio: signed +20 over 30 signable shares, vs +20/40 primary.
+    assert r.minutes["imbalance_ratio"][0] == 0.5
+    assert r.minutes["excluded_volume"][0] == 10
+    assert r.minutes["imbalance_ratio_signable"][0] == pytest.approx(20 / 30)
     # B is "bunched" (current price) on the Nasdaq tape, average-price on CTS.
     assert F.not_current(["B"], "B") and not F.not_current(["B"], "C")
     assert not F.not_current(["I", "F"], "B")  # odd lots and sweeps are signed
@@ -216,7 +220,7 @@ def test_baseline_discipline():
     # Removing a later day leaves every earlier day's z-features unchanged.
     no_last = F.add_zscores({d: dict(days[d]) for d in order[:-1]})
     for d in order[:-1]:
-        for z in ("z_imb", "z_ofi"):
+        for z in F.Z_OF:
             assert same(base[d][z], no_last[d][z])
     # Removing an earlier day changes the later baselines (and drops one day of
     # history, so the 11th day falls back under the 10-day minimum).

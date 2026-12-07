@@ -52,6 +52,8 @@ FEATURES = (
     "total_volume",
     "signed_imbalance",
     "imbalance_ratio",
+    "excluded_volume",
+    "imbalance_ratio_signable",
     "ofi",
     "ofi_depth",
     "spread_bps",
@@ -268,6 +270,16 @@ def day_features(day: str, tr: Trades, q: Quotes) -> DayResult:
     signed_imbalance = np.where(has_vol, signed, np.nan)
     with np.errstate(invalid="ignore", divide="ignore"):
         imbalance_ratio = np.where(has_vol, signed / vol, np.nan)
+    # Pre-declared sensitivity (Yong 2026-12-06), reported beside the primary in
+    # S3, never replacing it: the same ratio over signable volume only (total
+    # minus signing-excluded). Null when the minute has no signable volume.
+    excl = tr.excluded[rth]
+    ex_vol = np.bincount(m_of[excl], weights=tr.s[rth][excl], minlength=MINUTES)[
+        :MINUTES
+    ]
+    signable = vol - ex_vol
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ratio_signable = np.where(signable > 0, signed / signable, np.nan)
 
     # §4.4 OFI: each quote event in the minute against the state before it.
     e = ofi_events(q)
@@ -318,6 +330,8 @@ def day_features(day: str, tr: Trades, q: Quotes) -> DayResult:
         "total_volume": vol.astype(float),
         "signed_imbalance": signed_imbalance,
         "imbalance_ratio": imbalance_ratio,
+        "excluded_volume": ex_vol.astype(float),
+        "imbalance_ratio_signable": ratio_signable,
         "ofi": ofi,
         "ofi_depth": ofi_depth,
         "spread_bps": spread_bps,
@@ -354,12 +368,16 @@ def day_features(day: str, tr: Trades, q: Quotes) -> DayResult:
 
 # ------------------------------------------------------------------ §4.7 z-scores
 
-Z_OF = {"z_imb": "imbalance_ratio", "z_ofi": "ofi_depth"}
+Z_OF = {
+    "z_imb": "imbalance_ratio",
+    "z_ofi": "ofi_depth",
+    "z_imb_signable": "imbalance_ratio_signable",  # sensitivity, same baseline rule
+}
 MIN_BASELINE_DAYS = 10
 
 
 def add_zscores(days: dict[str, dict]) -> dict[str, dict]:
-    """Adds z_imb and z_ofi to each day's minutes, using earlier days only.
+    """Adds z_imb, z_ofi and z_imb_signable to each day's minutes, using earlier days only.
 
     `days` maps every sampled day (baseline-only included) to its minute dict.
     For day d and clock-minute c the baseline is the median and IQR (numpy's

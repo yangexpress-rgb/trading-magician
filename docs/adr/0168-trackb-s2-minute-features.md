@@ -51,3 +51,12 @@ writes nothing to the app's database.
   `--reuse` re-reports from stored features. QQQ runs the same code after its S1.
 - The fixtures of brief §8 and the three no-lookahead tests of §9 check 4 are automated in
   `apps/ml-trainer/tests/test_trackb_features.py`.
+
+## Amendment (2026-12-06): signable-volume sensitivity
+
+Yong accepted S2 and pre-declared one sensitivity measure. The brief's `imbalance_ratio` (signed
+over total volume) stays the primary measure. Beside it, each minute stores `excluded_volume`,
+`imbalance_ratio_signable` (signed over total minus signing-excluded volume; null with no
+signable volume) and `z_imb_signable` (same baseline rule as `z_imb`). S3 reports both wherever the
+primary ratio appears, with each day's signing-excluded share; a material disagreement is
+reported as a finding and never resolved by switching the primary formula.
