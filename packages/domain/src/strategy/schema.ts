@@ -1024,7 +1024,8 @@ export const processBlockSchema = z.object({
   name: z.string().trim().max(60).optional(),
   /** Sell Call blocks only: never sell a call below the shares' average cost (§2). */
   costFloor: z.boolean().optional(),
-  exits: z.array(processExitSchema).max(3).optional(),
+  // One of each kind at most (process_exit_twice): target, close before expiry, roll, stop (N643).
+  exits: z.array(processExitSchema).max(4, 'A block sets at most one of each exit').optional(),
   /**
    * Where each outcome leads (§3). `assigned` is a sold put assigned or a sold
    * call called away, so it is set on Sell blocks only. Each is required

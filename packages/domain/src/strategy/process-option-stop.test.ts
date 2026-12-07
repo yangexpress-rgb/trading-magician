@@ -14,7 +14,7 @@ import {
   processBlocks,
   removeProcessBlock,
 } from './process';
-import { processExitSchema, type StrategyDefinition } from './schema';
+import { processExitSchema, strategyDefinitionSchema, type StrategyDefinition } from './schema';
 import { context, PAPER_ACCOUNT, STOCK_A } from './test-fixtures';
 import { validateStrategy } from './validate';
 import { newWheelDefinition, WHEEL_CALL_LEG_ID, WHEEL_PUT_LEG_ID } from './wheel';
@@ -161,5 +161,22 @@ describe('credit-multiple stop on single sold legs (N640)', () => {
     expect(processExitWords(stop)).toBe(
       'Close it when buying it back costs 2 × the credit (a net loss of 1 × the credit)',
     );
+  });
+});
+
+/** N643: a block may set all four exits; the schema once capped the list at 3. */
+describe('a block with every exit (N643)', () => {
+  it('a Wheel block with target, close before expiry, roll and stop parses', () => {
+    const def = newWheelDefinition({ underlyingId: STOCK_A, accountId: PAPER_ACCOUNT, price: 100 });
+    const b = def.process!.blocks[0]!;
+    b.exits = [
+      { kind: 'optionTarget', id: 't', pct: '50' },
+      { kind: 'optionDte', id: 'd', days: 7 },
+      { kind: 'optionRoll', id: 'r', days: 10 },
+      { kind: 'optionStop', id: 's', multiple: '2' },
+    ];
+    expect(strategyDefinitionSchema.safeParse(def).success).toBe(true);
+    const errors = validateStrategy(def, context({ optionsTradingEnabled: true })).errors;
+    expect(errors.map((e) => e.code)).not.toContain('process_stop_not_sold_set');
   });
 });
