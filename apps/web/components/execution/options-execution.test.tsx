@@ -151,6 +151,7 @@ describe('S00085-ED Dec 7 in the new structure (§5, §7)', () => {
       timeline,
       seq: 1,
       openedAt: '2026-11-30T15:00:00.000Z',
+      entered: true,
       closedAt: null,
       net: null,
     }));
@@ -173,6 +174,26 @@ describe('S00085-ED Dec 7 in the new structure (§5, §7)', () => {
       from = at;
     }
     expect(t).toContain('Cycle 1 Running');
+  });
+
+  it('a cycle whose entry never filled still tells its day (Yong, Dec 7: S00108-ED)', () => {
+    const t = text(
+      renderToStaticMarkup(
+        <TradeTimelines
+          cycles={cycleTimelines(S00085_DEC7, structures).map((timeline) => ({
+            timeline,
+            seq: 1,
+            openedAt: '2026-12-07T15:00:00.000Z',
+            entered: false,
+            closedAt: null,
+            net: null,
+          }))}
+          prefs={prefs}
+        />,
+      ),
+    );
+    expect(t).toContain('Cycle 1 Not entered nothing filled; first decided Mon, Dec 7, 10:00 AM');
+    expect(t).toContain('Decision deferred');
   });
 
   it('orders: exactly one combo, Filled, with its net path; no refusals', () => {

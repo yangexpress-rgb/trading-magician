@@ -420,6 +420,8 @@ export interface TimelineCycle {
   openedAt: string;
   closedAt: string | null;
   net: string | null;
+  /** False while its entry has not filled (no cycle record yet): its story still shows. */
+  entered: boolean;
 }
 
 /** Layer 3: one story per cycle, latest day open, earlier days folded (§3). */
@@ -455,11 +457,12 @@ export function TradeTimelines({
             <Card key={c.timeline.cycleId} className="space-y-2 text-sm">
               <p className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold">Cycle {c.seq}</span>
-                <Badge tone={c.closedAt ? 'neutral' : 'info'} icon={false}>
-                  {c.closedAt ? 'Closed' : 'Running'}
+                <Badge tone={c.closedAt || !c.entered ? 'neutral' : 'info'} icon={false}>
+                  {c.closedAt ? 'Closed' : c.entered ? 'Running' : 'Not entered'}
                 </Badge>
                 <span className="text-ink-muted">
-                  opened {dayTime(c.openedAt, prefs)}
+                  {c.entered ? 'opened' : 'nothing filled; first decided'}{' '}
+                  {dayTime(c.openedAt, prefs)}
                   {c.closedAt ? `, closed ${dayTime(c.closedAt, prefs)}` : ''}
                   {c.closedAt && c.net !== null ? (
                     <>
