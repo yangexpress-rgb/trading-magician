@@ -1,4 +1,5 @@
 import {
+  atmCoverage,
   iv30ReadingCounts,
   listOptionUniverse,
   loadOptionSnapshot,
@@ -419,7 +420,10 @@ export async function runOptionsRecording(o: OptionsJobOptions, state: PassState
     );
     if (!pendingFetch && !pendingDerive) {
       const count = await iv30ReadingCounts(o.db, day);
-      o.logger.info({ day, ...count }, 'options IV30 readings');
+      o.logger.info(
+        { day, ...count, atmCoverage: await atmCoverage(o.db, day) },
+        'options IV30 readings',
+      );
       state.ivCountedDate = day;
     }
   }

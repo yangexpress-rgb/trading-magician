@@ -603,6 +603,14 @@ describe('the 15:55 recording (N645)', () => {
     expect(counted).toHaveLength(1);
     expect(counted[0]?.obj).toMatchObject({ day, empty: 0, emptySymbols: [] });
     expect(counted[0]?.obj.fallback).toBe(counted[0]?.obj.rows);
+    expect(counted[0]?.obj.atmCoverage).toContainEqual({
+      symbol: 'SPY',
+      expiries: 2,
+      within90: 2,
+      primary: 0,
+      fallback: 2,
+      atmDays: [16, 41],
+    });
 
     // Counted once a day.
     now = new Date('2026-12-02T22:31:00Z');

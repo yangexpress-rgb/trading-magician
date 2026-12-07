@@ -878,3 +878,45 @@ export async function iv30ReadingCounts(db: Db, asOfDate: string) {
     emptySymbols: empty.slice(0, 40),
   };
 }
+
+/** The symbols whose ATM coverage the daily IV30 log lists (N645). */
+export const ATM_COVERAGE_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'XLF', 'AAPL', 'MSFT', 'NVDA', 'TSLA'];
+
+/**
+ * For each of `symbols`, a day's expiries and which of them have an ATM IV
+ * (primary or fallback), with the days to expiry of those that do, out to
+ * 90 days (N645): shows how many expiries an IV30 can rest on.
+ */
+export async function atmCoverage(db: Db, asOfDate: string, symbols = ATM_COVERAGE_SYMBOLS) {
+  const rows = await db
+    .select({
+      symbol: instruments.symbol,
+      days: optionExpirySignals.daysToExpiry,
+      atmIv: optionExpirySignals.atmIv,
+      basis: optionExpirySignals.atmIvBasis,
+    })
+    .from(optionExpirySignals)
+    .innerJoin(instruments, eq(instruments.id, optionExpirySignals.underlyingId))
+    .where(
+      and(
+        eq(optionExpirySignals.asOfDate, asOfDate),
+        eq(optionExpirySignals.source, 'recorded'),
+        inArray(instruments.symbol, symbols),
+      ),
+    )
+    .orderBy(asc(instruments.symbol), asc(optionExpirySignals.daysToExpiry));
+  return symbols
+    .map((symbol) => {
+      const mine = rows.filter((r) => r.symbol === symbol);
+      const near = mine.filter((r) => r.days <= 90);
+      return {
+        symbol,
+        expiries: mine.length,
+        within90: near.length,
+        primary: near.filter((r) => r.atmIv !== null && r.basis !== 'fallback').length,
+        fallback: near.filter((r) => r.atmIv !== null && r.basis === 'fallback').length,
+        atmDays: near.filter((r) => r.atmIv !== null).map((r) => r.days),
+      };
+    })
+    .filter((c) => c.expiries > 0);
+}

@@ -37,7 +37,8 @@ are live is the fix.
    "(fallback)" and counts them.
 3. **Daily count in the log.** Once a day's chains are all stored and derived, the worker logs
    "options IV30 readings" with the day's recorded rows, how many have no IV30 (and the first
-   40 symbols) and how many rest on the fallback.
+   40 symbols), how many rest on the fallback, and for eight majors (SPY, QQQ, IWM, XLF, AAPL,
+   MSFT, NVDA, TSLA) which expiries out to 90 days have an ATM IV, primary or fallback.
 
 ## Consequences
 
