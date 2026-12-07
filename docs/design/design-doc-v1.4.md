@@ -90,7 +90,7 @@ Help (the new-user guide) follows Settings; platform admins also see Admin (§5.
 Rules for later revisions:
 
 - A change is its own pull request. A change that alters a design choice adds an ADR in `docs/adr` and updates this document **in the body**, citing a new row number in the same N series; open questions continue the O series in `v1.2-deviations.md`.
-- Numbers continue from the repository head; other threads take them concurrently, so check `main` first. On 2026-12-06, after the §25 decisions, the next free numbers are **N636, O314, ADR 0170, Core migration 0158 and Research Store migration 0006**. The deployment and environment rules then took N636 to N638, ADR 0170 and Core migration 0158 (N638), so next free are **N639, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. Adjusted-contract skipping in options back tests then took N639 (no ADR, no migration), so next free are **N640, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. The credit-multiple stop on single sold legs then took N640 and ADR 0171 (no migration), so next free are **N641, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. The IV gate's move to the block's entry settings then took N641 (no ADR, no migration), so next free are **N642, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. "When it decides" moved to the top of the process editor then took N642 (no ADR, no migration), so next free are **N643, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. Who took which number is recorded by the rows in `docs/traceability.md` and the ADRs, not here.
+- Numbers continue from the repository head; other threads take them concurrently, so check `main` first. On 2026-12-06, after the §25 decisions, the next free numbers are **N636, O314, ADR 0170, Core migration 0158 and Research Store migration 0006**. The deployment and environment rules then took N636 to N638, ADR 0170 and Core migration 0158 (N638), so next free are **N639, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. Adjusted-contract skipping in options back tests then took N639 (no ADR, no migration), so next free are **N640, O314, ADR 0171, Core migration 0159 and Research Store migration 0006**. The credit-multiple stop on single sold legs then took N640 and ADR 0171 (no migration), so next free are **N641, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. The IV gate's move to the block's entry settings then took N641 (no ADR, no migration), so next free are **N642, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. "When it decides" moved to the top of the process editor then took N642 (no ADR, no migration), so next free are **N643, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. The process-editor save fix then took N643 (no ADR, no migration), so next free are **N644, O314, ADR 0172, Core migration 0159 and Research Store migration 0006**. Who took which number is recorded by the rows in `docs/traceability.md` and the ADRs, not here.
 - **v1.x** stays for clarifications, UX changes and backward-compatible additions. **v2.0** is for a material change to the strategy model, execution model, data architecture or scope (live trading would qualify).
 
 ---
@@ -1522,35 +1522,36 @@ N228 to N230 were not used (renumbered to N233 to N235).
 
 **Rows N553 to N633 (v1.4).** Rows of the options trading build (N354 to N379, N402 to N450), Wheel and liquidity rows (N479, N507 to N511) and account alerts (N469 to N471) are placed here too, since v1.3's body did not hold them.
 
-| Rows                                         | Topic                                                                                                | Section in v1.4     |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------- |
-| N354 to N379                                 | Option legs, combos, cash-secured puts, rolls, assignment, dividends, options back tests             | §8.15, §11.5        |
-| N402 to N450                                 | The Wheel, options processes, leg sets, Asset blocks, sold sets, process back tests                  | §8.15, §11.5, §12.9 |
-| N469 to N471                                 | Account alerts, the option reserve, Run's buying power                                               | §8.15, §12.8        |
-| N479, N507 to N511, N569, N570, N574 to N577 | Options refusals, liquidity-aware entry, net floor, sold-set walk, placement wording, no-price waits | §8.15               |
-| N553, N554                                   | Phone bottom bar, indices strip on phones                                                            | §5.1                |
-| N555, N563, N564, N618                       | Daily options volume, Option chain page                                                              | §14.4               |
-| N556 to N558, N562                           | Flow-signal factors, metrics, fill, P2 evaluation                                                    | §8.7.1, §17.4       |
-| N559, N631                                   | Track B S1 and S2                                                                                    | §17.4               |
-| N560, N561, N565, N566                       | Undefined-risk sets, broker probe, credit-multiple stop, IV-percentile gate                          | §8.15, §11.5        |
-| N567, N588 to N602                           | Table scroll, whole-list sort, column registry, saved layouts, rollout                               | §5.7                |
-| N568                                         | Study records                                                                                        | §14.7               |
-| N571 to N587                                 | Stopped runs, ledger counts, cycle records, options trade story, campaigns, review strip             | §12.9               |
-| N591                                         | No default strategy trailing stop; back test trade rows in batches                                   | §8.11, §11.2        |
-| N605 to N608, N610 to N614                   | Error and notification rules, entry hold, incident history, Incidents, rule settings, conversions    | §12.8               |
-| N609                                         | Alpaca Algo Trader Plus (SIP, OPRA)                                                                  | §16.8, §14.4, §16.2 |
-| N615 to N617, N619, N620                     | Strategy execution page; state machines' current state, close readings                               | §12.9, §8.14        |
-| N621, N623                                   | Admin back test allowance; admin limits shown as No limit                                            | §11.2, §4.4         |
-| N622                                         | Date-first chain index                                                                               | §16.2               |
-| N624, N627                                   | Missed-close catch-up; after-hours prints never mark a close                                         | §13                 |
-| N625, N626                                   | Local install; production branch                                                                     | §17.5, §22.2        |
-| N628 to N630                                 | Double-EMA slope, Stochastic trend line, Days since high                                             | §8.7.1              |
-| N632, N633                                   | Instrument lookups never stuck; Watch list FNG row                                                   | §14.1a              |
-| N634, N635                                   | IEX-era marker on pre-SIP back tests; options-process exclusivity counts state machines              | §11.2, §8.15        |
-| N639                                         | Adjusted option contracts skipped in back tests, named in the warnings                               | §11.5               |
-| N640                                         | Credit-multiple stop on single sold legs as well as sold sets                                        | §8.15, §11.5        |
-| N641                                         | IV gate with the block's entry settings; the editor's exit section titled "Exits"                    | §8.15               |
-| N642                                         | "When it decides" first in the options process editor                                                | §8.15               |
+| Rows                                         | Topic                                                                                                        | Section in v1.4     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------- |
+| N354 to N379                                 | Option legs, combos, cash-secured puts, rolls, assignment, dividends, options back tests                     | §8.15, §11.5        |
+| N402 to N450                                 | The Wheel, options processes, leg sets, Asset blocks, sold sets, process back tests                          | §8.15, §11.5, §12.9 |
+| N469 to N471                                 | Account alerts, the option reserve, Run's buying power                                                       | §8.15, §12.8        |
+| N479, N507 to N511, N569, N570, N574 to N577 | Options refusals, liquidity-aware entry, net floor, sold-set walk, placement wording, no-price waits         | §8.15               |
+| N553, N554                                   | Phone bottom bar, indices strip on phones                                                                    | §5.1                |
+| N555, N563, N564, N618                       | Daily options volume, Option chain page                                                                      | §14.4               |
+| N556 to N558, N562                           | Flow-signal factors, metrics, fill, P2 evaluation                                                            | §8.7.1, §17.4       |
+| N559, N631                                   | Track B S1 and S2                                                                                            | §17.4               |
+| N560, N561, N565, N566                       | Undefined-risk sets, broker probe, credit-multiple stop, IV-percentile gate                                  | §8.15, §11.5        |
+| N567, N588 to N602                           | Table scroll, whole-list sort, column registry, saved layouts, rollout                                       | §5.7                |
+| N568                                         | Study records                                                                                                | §14.7               |
+| N571 to N587                                 | Stopped runs, ledger counts, cycle records, options trade story, campaigns, review strip                     | §12.9               |
+| N591                                         | No default strategy trailing stop; back test trade rows in batches                                           | §8.11, §11.2        |
+| N605 to N608, N610 to N614                   | Error and notification rules, entry hold, incident history, Incidents, rule settings, conversions            | §12.8               |
+| N609                                         | Alpaca Algo Trader Plus (SIP, OPRA)                                                                          | §16.8, §14.4, §16.2 |
+| N615 to N617, N619, N620                     | Strategy execution page; state machines' current state, close readings                                       | §12.9, §8.14        |
+| N621, N623                                   | Admin back test allowance; admin limits shown as No limit                                                    | §11.2, §4.4         |
+| N622                                         | Date-first chain index                                                                                       | §16.2               |
+| N624, N627                                   | Missed-close catch-up; after-hours prints never mark a close                                                 | §13                 |
+| N625, N626                                   | Local install; production branch                                                                             | §17.5, §22.2        |
+| N628 to N630                                 | Double-EMA slope, Stochastic trend line, Days since high                                                     | §8.7.1              |
+| N632, N633                                   | Instrument lookups never stuck; Watch list FNG row                                                           | §14.1a              |
+| N634, N635                                   | IEX-era marker on pre-SIP back tests; options-process exclusivity counts state machines                      | §11.2, §8.15        |
+| N639                                         | Adjusted option contracts skipped in back tests, named in the warnings                                       | §11.5               |
+| N640                                         | Credit-multiple stop on single sold legs as well as sold sets                                                | §8.15, §11.5        |
+| N641                                         | IV gate with the block's entry settings; the editor's exit section titled "Exits"                            | §8.15               |
+| N642                                         | "When it decides" first in the options process editor                                                        | §8.15               |
+| N643                                         | A block takes all four exits; the save banner names every problem; no daily loss limit required on a process | §8.15, §5           |
 
 N603 and N604 were not used. N618 (the Option chain's opening strike range, PR #465) has no row of its own: it is recorded inside N563's row.
 

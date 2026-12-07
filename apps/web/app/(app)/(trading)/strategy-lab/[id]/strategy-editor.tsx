@@ -47,6 +47,7 @@ import { PageSection, SectionNav } from '@/components/strategy/page-sections';
 import { useRowVersion } from '@/components/strategy/row-version';
 import { OrdersEditor } from '@/components/strategy/orders-editor';
 import { ProcessEditor } from '@/components/strategy/process-editor';
+import { issueWhere } from '@/components/strategy/issue-where';
 import {
   ExitRulesEditor,
   ExitScheduleField,
@@ -177,7 +178,12 @@ export function StrategyEditor({
 
   async function onSave() {
     if (issues.size > 0) {
-      setSave({ kind: 'error', message: 'Fix the highlighted fields before saving.' });
+      // Name every problem, so one the page cannot highlight is still found (N643).
+      const list = [...issues].map(([key, message]) => `${issueWhere(key)}: ${message}`);
+      setSave({
+        kind: 'error',
+        message: `Fix the highlighted fields before saving. ${list.join('; ')}.`,
+      });
       return;
     }
     setSave({ kind: 'saving' });

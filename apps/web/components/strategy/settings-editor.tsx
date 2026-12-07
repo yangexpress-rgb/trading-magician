@@ -155,7 +155,10 @@ export function ExecutionAndRisk({
   const setEx = (patch: Partial<ExecutionPolicy>) =>
     onChange({ ...definition, execution: { ...ex, ...patch } });
   const legs = [...definition.entry.orders, ...definition.exit.orders];
-  const required = new Set<string>(REQUIRED_RISK_LIMITS);
+  // An options process sets no daily loss limit by default (G7, wheelSkips): optional there (N643).
+  const required = new Set<string>(
+    REQUIRED_RISK_LIMITS.filter((k) => !(definition.process && k === 'dailyLossLimit')),
+  );
   // The leg timeout applies only when a phase sends several legs (ADR 0049).
   const phases = [definition, ...(definition.groups ?? [])];
   const multiLeg =
