@@ -2828,12 +2828,19 @@ export const optionDailySignals = pgTable(
     underlyingClose: signalValue('underlying_close'),
     riskFreeRate: signalValue('risk_free_rate'),
     dividendYield: signalValue('dividend_yield'),
+    /**
+     * Where the ATM IVs behind IV30 and the term structure came from (N645):
+     * 'primary' (ATM strikes) or 'fallback' (the smile at the forward from
+     * neighbouring strikes); null when IV30 is missing or the row predates it.
+     */
+    ivBasis: text('iv_basis'),
     source: text('source').notNull(),
     feed: text('feed').notNull(),
     computedAt: timestamp('computed_at', { withTimezone: true }).notNull(),
   },
   (t) => [
     unique('option_daily_signal_uq').on(t.underlyingId, t.asOfDate),
+    check('option_daily_signal_iv_basis', sql`${t.ivBasis} in ('primary', 'fallback')`),
     check('option_daily_signal_source', sql`${t.source} in ('recorded', 'rebuilt')`),
     check(
       'option_daily_signal_feed',
@@ -2882,10 +2889,13 @@ export const optionExpirySignals = pgTable(
     callVolume: integer('call_volume'),
     putOi: integer('put_oi'),
     callOi: integer('call_oi'),
+    /** 'primary' or 'fallback' (N645); null without an ATM IV. */
+    atmIvBasis: text('atm_iv_basis'),
     source: text('source').notNull(),
     computedAt: timestamp('computed_at', { withTimezone: true }).notNull(),
   },
   (t) => [
+    check('option_expiry_signal_atm_iv_basis', sql`${t.atmIvBasis} in ('primary', 'fallback')`),
     primaryKey({
       name: 'option_expiry_signal_pk',
       columns: [t.underlyingId, t.asOfDate, t.expiry],

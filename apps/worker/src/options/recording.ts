@@ -1,4 +1,5 @@
 import {
+  iv30ReadingCounts,
   listOptionUniverse,
   loadOptionSnapshot,
   priorIv30,
@@ -33,19 +34,29 @@ import { permanentCboeError, type ChainSource } from './cboe-options';
 import { dividendYieldOn, type MarketInputs } from './market-inputs';
 
 /**
- * The daily options recording (options data brief v2 §5.1, ADR 0047). After
- * each NYSE session the worker takes one CBOE snapshot per underlying in the
+ * The daily options recording (options data brief v2 §5.1, ADR 0047). Each
+ * NYSE session the worker takes one chain snapshot per underlying in the
  * universe, stores the chain, works out IV, delta and gamma with the pricing
  * package and derives that day's signal row and per-expiry rows. Everything
  * is global: one recording serves every tenant.
+ *
+ * N645 (Yong 2026-12-07): the snapshot is taken 5 minutes before the close
+ * (15:55 New York, 12:55 on early-close days), while quotes are live. At
+ * 16:45 most quotes had been pulled or widened, so 15–24% of symbols a day
+ * had no usable ATM quote and no IV30. The derive step still waits for the
+ * day's final close (30 minutes after it) before it prices the snapshot.
  */
 
 export const OPTIONS_RECORDING = {
-  /** Minutes after the close: the feed is ~15 minutes delayed, so 16:45 reflects ~16:30. */
-  afterCloseMinutes: 45,
-  /** One retry, half an hour after a failed fetch. */
-  retryAfterMinutes: 30,
-  maxAttempts: 2,
+  /** Minutes before the close the day's snapshots are taken (15:55 New York). */
+  beforeCloseMinutes: 5,
+  /** Underlyings fetched at once, so the whole universe is read in a few minutes. */
+  concurrency: 8,
+  /** A failed fetch is retried 3 minutes later, twice, still close to the close. */
+  retryAfterMinutes: 3,
+  maxAttempts: 3,
+  /** The derive step waits this long after the close, so the day's close is final. */
+  deriveAfterCloseMinutes: 30,
   /** A snapshot waiting for its close is derived again at most this often. */
   deriveRetryMinutes: 15,
   /** How far back days without a signal are still derived. */
@@ -81,14 +92,15 @@ export interface OptionsJobOptions {
 
 /**
  * The trading day being recorded at `now`, if any: the latest session whose
- * close was at least 45 minutes ago, until the next session opens. Outside
- * that window the file no longer describes that day's close.
+ * close is at most 5 minutes away (N645), until the next session opens. A
+ * fetch missed at 15:55 (worker down) is still taken later that evening,
+ * with after-close quotes, rather than not at all.
  */
 export function recordingDay(now: Date): string | undefined {
   for (let i = 0, d = nyDate(now); i < 10; i++, d = addDays(d, -1)) {
     const session = regularSession(d);
     if (!session) continue;
-    const from = Date.parse(session.close) + OPTIONS_RECORDING.afterCloseMinutes * 60_000;
+    const from = Date.parse(session.close) - OPTIONS_RECORDING.beforeCloseMinutes * 60_000;
     if (now.getTime() < from) continue;
     const next = regularSession(nextTradingDay(d));
     if (next && now.getTime() >= Date.parse(next.open)) return undefined;
@@ -97,7 +109,16 @@ export function recordingDay(now: Date): string | undefined {
   return undefined;
 }
 
-/** Whether an underlying is due a fetch for `day` (first try, or the one retry 30 minutes on). */
+/** Whether the day's close is final enough to derive from (30 minutes after it, N645). */
+export function deriveReady(day: string, now: Date): boolean {
+  const session = regularSession(day);
+  if (!session) return true;
+  return (
+    now.getTime() >= Date.parse(session.close) + OPTIONS_RECORDING.deriveAfterCloseMinutes * 60_000
+  );
+}
+
+/** Whether an underlying is due a fetch for `day` (first try, or a retry 3 minutes on). */
 export function fetchDue(u: UniverseRow, day: string, now: Date): boolean {
   if (u.lastSnapshotDate !== null && u.lastSnapshotDate >= day) return false;
   const tries = u.attemptDate === day ? u.attemptCount : 0;
@@ -170,14 +191,16 @@ export async function recordUnderlying(
     attemptDate: day,
     attemptCount: tries,
     lastSkipped: fetched.chain.skipped,
-    lastError: fresh.beforeClose
-      ? `The ${day} chain was stamped ${fetched.chain.fileTimestamp}, before that day's close`
+    lastError: stampedEarly(day, fetched.chain.fileTimestamp)
+      ? `The ${day} chain was stamped ${fetched.chain.fileTimestamp}, over half an hour before that day's close`
       : null,
   });
   o.logger.info(
     { symbol: u.symbol, day, rows: rows.length, skipped: fetched.chain.skipped },
     'options snapshot stored',
   );
+  // Taken before the close (N645): the derive waits for the final close in a later pass.
+  if (!deriveReady(day, now)) return 'stored';
   try {
     if ((await deriveDay(o, u, day)) === 'derived')
       await updateUniverse(o.db, u.underlyingId, { lastSignalDate: day });
@@ -189,6 +212,16 @@ export async function recordUnderlying(
     );
   }
   return 'stored';
+}
+
+/**
+ * Quotes stamped more than half an hour before the day's close: the snapshot
+ * is taken at 15:55 (N645), so a chain this old means stale quotes.
+ */
+function stampedEarly(day: string, fileTimestamp: string): boolean {
+  const close = regularSession(day)?.close;
+  const t = Date.parse(fileTimestamp);
+  return close !== undefined && t < Date.parse(close) - 30 * 60_000 && nyDate(fileTimestamp) <= day;
 }
 
 export type DeriveOutcome = 'derived' | 'no_snapshot' | 'no_close' | 'no_rate';
@@ -218,6 +251,8 @@ export async function deriveDay(
   u: Pick<UniverseRow, 'underlyingId' | 'symbol' | 'assetClass'>,
   day: string,
 ): Promise<DeriveOutcome> {
+  // Never price a day before its close is final (N645: the snapshot is taken at 15:55).
+  if (!deriveReady(day, (o.now ?? (() => new Date()))())) return 'no_close';
   const snapshot = await loadOptionSnapshot(o.research ?? o.db, u.underlyingId, day);
   if (!snapshot) return 'no_snapshot';
   const underlying = { id: u.underlyingId, symbol: u.symbol, assetClass: u.assetClass };
@@ -289,6 +324,7 @@ export async function deriveDay(
     underlyingClose: close,
     riskFreeRate: r,
     dividendYield: q,
+    ivBasis: result.ivBasis,
     source: 'recorded',
     feed: snapshot.feed,
     computedAt: (o.now ?? (() => new Date()))(),
@@ -325,6 +361,8 @@ export interface PassState {
   /** When each waiting day was last derived, so it isn't tried every poll. */
   derivedAt: Map<string, number>;
   retentionDate?: string;
+  /** The last day whose IV30 readings were counted in the log (N645). */
+  ivCountedDate?: string;
 }
 
 /** One pass of the loop: record the day's due underlyings, derive waiting days, prune once a day. */
@@ -334,12 +372,20 @@ export async function runOptionsRecording(o: OptionsJobOptions, state: PassState
   const universe = await listOptionUniverse(o.db);
   let recorded = 0;
   if (day) {
-    // One underlying at a time (§5.1 pacing).
-    for (const u of universe) {
-      if (!fetchDue(u, day, now)) continue;
-      await recordUnderlying(o, u, day);
-      recorded++;
-    }
+    // A few underlyings at once (N645), so the universe is read near 15:55, not over half an hour.
+    const due = universe.filter((u) => fetchDue(u, day, now));
+    let next = 0;
+    const worker = async () => {
+      while (next < due.length) {
+        const u = due[next++] as UniverseRow;
+        await recordUnderlying(o, u, day);
+        recorded++;
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(OPTIONS_RECORDING.concurrency, due.length) }, worker),
+    );
+    if (due.length > 0) o.logger.info({ day, recorded }, 'options recording pass done');
   }
   const byId = new Map(universe.map((u) => [u.underlyingId, u]));
   const waiting = await snapshotsAwaitingSignal(
@@ -363,6 +409,18 @@ export async function runOptionsRecording(o: OptionsJobOptions, state: PassState
     if (outcome === 'derived') {
       state.derivedAt.delete(key);
       await updateUniverse(o.db, u.underlyingId, { lastSignalDate: w.asOfDate });
+    }
+  }
+  if (day && state.ivCountedDate !== day && deriveReady(day, now)) {
+    const latest = await listOptionUniverse(o.db);
+    const pendingFetch = latest.some((u) => fetchDue(u, day, now));
+    const pendingDerive = (await snapshotsAwaitingSignal(o.research ?? o.db, o.db, day)).some(
+      (w) => w.asOfDate === day,
+    );
+    if (!pendingFetch && !pendingDerive) {
+      const count = await iv30ReadingCounts(o.db, day);
+      o.logger.info({ day, ...count }, 'options IV30 readings');
+      state.ivCountedDate = day;
     }
   }
   const today = nyDate(now);

@@ -81,6 +81,22 @@ function Liquidity({ row, limit }: { row: IvRvRow; limit: number }) {
   );
 }
 
+/**
+ * Marks an IV30 that rests on the ATM fallback (N645): the ATM strike had no
+ * usable quote, so the smile was read at the forward from neighbouring strikes.
+ */
+function FallbackMark({ basis }: { basis: 'primary' | 'fallback' | null | undefined }) {
+  if (basis !== 'fallback') return null;
+  return (
+    <span
+      className="ml-1 text-xs text-warn"
+      title="ATM fallback: the at-the-money strike had no usable quote, so IV was read from neighbouring strikes"
+    >
+      (fallback)
+    </span>
+  );
+}
+
 function RowsTable({
   label,
   rows,
@@ -116,7 +132,10 @@ function RowsTable({
           <tr key={r.symbol}>
             <Td>{r.symbol}</Td>
             {failing && <Td>{r.failed.map((f) => IV_RV_TEST_LABELS[f]).join(', ')}</Td>}
-            <TdNumeric>{pct(r.iv30)}</TdNumeric>
+            <TdNumeric>
+              {pct(r.iv30)}
+              <FallbackMark basis={r.ivBasis} />
+            </TdNumeric>
             <TdNumeric>{num(r.ivPercentile, 1)}</TdNumeric>
             <TdNumeric>{num(r.ivRvRatio)}</TdNumeric>
             <TdNumeric>{pct(r.rv20)}</TdNumeric>
@@ -170,6 +189,9 @@ export function IvRvScreenView({
               ['Qualify', output.qualifierCount],
               ['Near misses', output.nearMisses.length],
               ['Unranked (short IV history)', output.unranked.length],
+              ...(output.fallbackCount === undefined
+                ? []
+                : [['IV30 from ATM fallback', output.fallbackCount]]),
             ].map(([label, value]) => (
               <div key={label as string}>
                 <dt className="text-xs text-ink-muted">{label}</dt>
@@ -183,6 +205,12 @@ export function IvRvScreenView({
               </dd>
             </div>
           </dl>
+          {output.fallbackCount !== undefined && output.fallbackCount > 0 && (
+            <p className="max-w-prose text-sm text-ink-muted">
+              “(fallback)” after an IV30 means the at-the-money strike had no usable quote, so the
+              IV was read at the forward from the nearest strikes either side.
+            </p>
+          )}
           <div className="space-y-1">
             <h2 className="text-sm font-semibold">Thresholds used</h2>
             <ul className="list-disc space-y-0.5 pl-5 text-sm text-prose">
@@ -316,7 +344,10 @@ export function IvRvScreenView({
                     {r.ivDays.recorded + r.ivDays.rebuilt} ({r.ivDays.recorded} / {r.ivDays.rebuilt}
                     )
                   </Td>
-                  <TdNumeric>{pct(r.iv30)}</TdNumeric>
+                  <TdNumeric>
+                    {pct(r.iv30)}
+                    <FallbackMark basis={r.ivBasis} />
+                  </TdNumeric>
                 </tr>
               ))}
             </tbody>

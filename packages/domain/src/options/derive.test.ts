@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveSignals, varianceInterpolate } from './derive';
+import { deriveSignals, smileAtForward, varianceInterpolate } from './derive';
 import { isMonthlyExpiry, ivRankPercentile, signalAt, type OptionSignal } from './signals';
 import { nyDate, tradingDaysBetween } from '../market/calendar';
 import {
@@ -99,8 +99,16 @@ describe('derived option signals (F2)', () => {
 
 describe('missing data is unknown, never zero', () => {
   it('a zero or missing computed IV is missing', () => {
-    const rows = F2_ROWS.map((r) => ({ ...r, iv: r.strike === 600 ? 0 : r.iv }));
-    const { values } = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows });
+    // Every strike near the forward has no IV, so the ATM fallback (N645) has nothing either.
+    const rows = F2_ROWS.map((r) => ({ ...r, iv: r.strike === 600 ? 0 : null }));
+    const { values, ivBasis } = deriveSignals({
+      asOfDate: F2_AS_OF,
+      S: F2_S,
+      r: F2_R,
+      q: F2_Q,
+      rows,
+    });
+    expect(ivBasis).toBeNull();
     expect(values.iv30).toBeNull();
     expect(values.atm_iv).toBeNull();
     expect(values.expected_move_5d_pct).toBeNull();
@@ -162,5 +170,69 @@ describe('point in time (brief §5.3)', () => {
     expect(tradingDaysBetween('2026-11-03', '2026-11-10')).toBe(5);
     expect(at('2026-11-10T21:00:00Z')?.asOfDate).toBe('2026-11-03');
     expect(at('2026-11-11T21:00:00Z')).toBeUndefined();
+  });
+});
+
+const close = (actual: number | null, expected: number, tol: number) => {
+  expect(actual).not.toBeNull();
+  expect(Math.abs((actual as number) - expected)).toBeLessThan(tol);
+};
+
+describe('ATM IV fallback (N645)', () => {
+  it('ATM strikes with an IV are the primary source', () => {
+    const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows: F2_ROWS });
+    expect(r.ivBasis).toBe('primary');
+    expect(r.expiries.map((e) => e.atmIvBasis)).toEqual(['primary', 'primary']);
+    close(r.expiries[0]?.atmIv ?? null, 0.185, 1e-9);
+  });
+
+  it('an ATM strike without an IV reads the smile at the forward from its neighbours, marked fallback', () => {
+    const rows = F2_ROWS.map((r) => ({ ...r, iv: r.strike === 600 ? null : r.iv }));
+    const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows });
+    expect(r.expiries.map((e) => e.atmIvBasis)).toEqual(['fallback', 'fallback']);
+    // 590 and 610 both average 0.185 (20 days) and 0.205 (45 days) across the two rights.
+    close(r.expiries[0]?.atmIv ?? null, 0.185, 1e-9);
+    close(r.expiries[1]?.atmIv ?? null, 0.205, 1e-9);
+    close(
+      r.values.iv30,
+      Math.sqrt((20 * 0.185 ** 2 + (45 * 0.205 ** 2 - 20 * 0.185 ** 2) * 0.4) / 30),
+      1e-9,
+    );
+    expect(r.ivBasis).toBe('fallback');
+  });
+
+  it('one fallback expiry under IV30 makes the reading fallback', () => {
+    const rows = F2_ROWS.map((r) =>
+      r.expiry === F2_ROWS[F2_ROWS.length - 1]?.expiry && r.strike === 600 ? { ...r, iv: null } : r,
+    );
+    const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows });
+    expect(r.expiries.map((e) => e.atmIvBasis)).toEqual(['primary', 'fallback']);
+    expect(r.ivBasis).toBe('fallback');
+  });
+});
+
+describe('smileAtForward', () => {
+  const rows = [
+    { strike: 95, iv: 0.3 },
+    { strike: 105, iv: 0.2 },
+    { strike: 120, iv: 0.1 },
+  ];
+  it('interpolates linearly in strike between the nearest IVs either side', () => {
+    close(smileAtForward(rows, 100, 0.05), 0.25, 1e-12);
+    close(smileAtForward(rows, 102.5, 0.1), 0.225, 1e-12);
+  });
+  it('needs a strike with an IV on both sides inside the band', () => {
+    expect(smileAtForward(rows, 100, 0.04)).toBeNull();
+    expect(smileAtForward([{ strike: 95, iv: 0.3 }], 100, 0.05)).toBeNull();
+    expect(
+      smileAtForward(
+        [
+          { strike: 95, iv: 0.3 },
+          { strike: 105, iv: 0 },
+        ],
+        100,
+        0.05,
+      ),
+    ).toBeNull();
   });
 });

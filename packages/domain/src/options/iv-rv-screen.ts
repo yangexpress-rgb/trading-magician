@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { computeMetric, type MetricReader } from '../strategy/metrics';
 import { daysBetween } from './chain';
+import type { AtmIvBasis } from './derive';
 import { IV_RANK_MIN_HISTORY } from './signals';
 import { optionsSettings } from './trading';
 
@@ -250,6 +251,8 @@ export interface IvRvSymbolInput {
     ivRvRatio: number | null;
     termStructure: number | null;
     skew30d: number | null;
+    /** N645: 'fallback' when the IV30 rests on the ATM fallback (neighbouring strikes). */
+    ivBasis?: AtmIvBasis | null;
   } | null;
   /** Days with an IV30 in the year to the scan day, by how they were made. */
   ivDays: { recorded: number; rebuilt: number };
@@ -293,6 +296,8 @@ export interface IvRvRow {
   put: PutPick | null;
   /** True when the put was found and its spread is within the limit. */
   liquid: boolean;
+  /** N645: where the IV30's ATM IVs came from; absent on runs before it. */
+  ivBasis?: AtmIvBasis | null;
   ivDays: { recorded: number; rebuilt: number };
   /** The tests it failed (empty for a qualifier); a missing value fails its test. */
   failed: IvRvTest[];
@@ -302,6 +307,7 @@ export interface IvRvUnranked {
   symbol: string;
   ivDays: { recorded: number; rebuilt: number };
   iv30: number;
+  ivBasis?: AtmIvBasis | null;
 }
 
 export interface IvRvNoReading {
@@ -331,6 +337,8 @@ export interface IvRvScreenOutput {
   unranked: IvRvUnranked[];
   /** Symbols with no IV30 reading for the scan day: a standing section with its count. */
   noReading: IvRvNoReading[];
+  /** N645: IV30 readings that rest on the ATM fallback; absent on runs before it. */
+  fallbackCount?: number;
 }
 
 const ivDaysTotal = (d: { recorded: number; rebuilt: number }) => d.recorded + d.rebuilt;
@@ -361,7 +369,12 @@ export function runIvRvScreen(
     }
     const pct = x.signal?.ivPercentile;
     if (ivDaysTotal(x.ivDays) < settings.minIvHistoryDays || pct == null) {
-      unranked.push({ symbol: x.symbol, ivDays: x.ivDays, iv30 });
+      unranked.push({
+        symbol: x.symbol,
+        ivDays: x.ivDays,
+        iv30,
+        ivBasis: x.signal?.ivBasis ?? null,
+      });
       continue;
     }
     const s = x.signal;
@@ -386,6 +399,7 @@ export function runIvRvScreen(
       skew30d: s?.skew30d ?? null,
       put: x.put,
       liquid,
+      ivBasis: s?.ivBasis ?? null,
       ivDays: x.ivDays,
       failed: IV_RV_TESTS.filter((k) => !pass[k]),
     });
@@ -412,5 +426,7 @@ export function runIvRvScreen(
       (a, b) => ivDaysTotal(b.ivDays) - ivDaysTotal(a.ivDays) || a.symbol.localeCompare(b.symbol),
     ),
     noReading: noReading.sort((a, b) => a.symbol.localeCompare(b.symbol)),
+    fallbackCount: inputs.filter((x) => x.signal?.iv30 != null && x.signal.ivBasis === 'fallback')
+      .length,
   };
 }
