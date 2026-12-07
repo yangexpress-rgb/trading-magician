@@ -336,10 +336,20 @@ export async function evaluateRules(
   subject: RuleSubject,
   source: ReadingSource,
   now: Date,
+  /**
+   * N647: judge only the rules whose every reading is supplied, leaving the
+   * others untouched (a source that reports one reading at a time).
+   */
+  opts: { onlySupplied?: boolean } = {},
 ): Promise<{ ruleId: string; band: RuleBand | 'skipped' }[]> {
   const out: { ruleId: string; band: RuleBand | 'skipped' }[] = [];
   for (const rule of await listRules(tx, subject.userId, subject.scope)) {
     if (!rule.enabled || ruleSource(rule) !== source) continue;
+    if (
+      opts.onlySupplied &&
+      readingsUsed(rule.definition).some((r) => subject.readings[r] === undefined)
+    )
+      continue;
     out.push({ ruleId: rule.id, band: await evaluateRule(tx, rule, subject, now) });
   }
   return out;

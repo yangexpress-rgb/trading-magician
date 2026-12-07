@@ -1,6 +1,12 @@
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
-import { machineLegTimeouts } from './machine-runtime';
+import {
+  dayText,
+  holdingsVsTarget,
+  machineLegTimeouts,
+  nextAttemptText,
+  nextCloseFor,
+} from './machine-runtime';
 import { logHeldWait, releaseHeldOrder } from './runtime';
 
 /**
@@ -40,14 +46,9 @@ describe('state machine leg timeouts on the Dec 1 open (N475)', () => {
       expect(machineLegTimeouts([s107, s069, s096, s099], exec, at(now))).toEqual([]);
   });
 
-  it('cancels a market order still unfilled 180 s after acceptance', () => {
-    expect(machineLegTimeouts([s107, s069], exec, at('14:33:04.700'))).toEqual([]);
-    expect(machineLegTimeouts([s107, s069], exec, at('14:33:04.800'))).toEqual([
-      { intentId: 'S00107', reason: 'Leg timeout' },
-    ]);
-    expect(machineLegTimeouts([sentOnly], exec, at('14:33:21.900'))).toEqual([
-      { intentId: 'sent', reason: 'Leg timeout' },
-    ]);
+  it('no longer cancels a market order during its session (N647)', () => {
+    expect(machineLegTimeouts([s107, s069, sentOnly], exec, at('14:33:04.800'))).toEqual([]);
+    expect(machineLegTimeouts([s107, s069, sentOnly], exec, at('20:59:59'))).toEqual([]);
   });
 
   it('times a limit order 60 s from acceptance', () => {
@@ -133,5 +134,101 @@ describe('held order release at the open (N476)', () => {
       sinceOpenMs: 1000,
     });
     expect(logs[1]!.o).toMatchObject({ sincePrevPassMs: 41_000, noPassFor: 'runtime_got_no_pass' });
+  });
+});
+
+/**
+ * N647, replayed on the Dec 7, 2026 open: S00127's Buy 64 SQQQ (accepted
+ * 09:30:31) and S00144's Buy 86 SQQQ (accepted 09:30:34) were canceled by the
+ * 180 s market leg timeout. A state machine's market order now works the whole
+ * session; only one still shown as working 15 minutes after the close is ended.
+ */
+describe('state machine market orders work the whole session (N647)', () => {
+  const dec7 = (hms: string) => new Date(`2026-12-07T${hms}Z`);
+  const mk = (id: string, sent: string, acked: string) => ({
+    intent: { id, eligibleAt: new Date('2026-12-05T22:53:00Z'), orderType: 'market' } as never,
+    cancelRequested: false,
+    submittedAt: dec7(sent),
+    acknowledgedAt: dec7(acked),
+  });
+  const s127 = mk('S00127', '14:30:14', '14:30:31');
+  const s144 = mk('S00144', '14:30:17', '14:30:34');
+
+  it('keeps both orders working past 180 s and up to the close', () => {
+    for (const now of ['14:33:35', '14:33:37', '15:30:00', '20:59:59', '21:14:59'])
+      expect(machineLegTimeouts([s127, s144], exec, dec7(now))).toEqual([]);
+  });
+
+  it('ends one still shown as working 15 minutes after the close', () => {
+    expect(machineLegTimeouts([s127, s144], exec, dec7('21:15:00'))).toEqual([
+      { intentId: 'S00127', reason: 'Not filled by the close' },
+      { intentId: 'S00144', reason: 'Not filled by the close' },
+    ]);
+  });
+
+  it('still times a limit order from acceptance', () => {
+    const limit = { ...s127, intent: { ...(s127.intent as object), orderType: 'limit' } as never };
+    expect(machineLegTimeouts([limit], exec, dec7('14:31:31'))).toEqual([]);
+    expect(machineLegTimeouts([limit], exec, dec7('14:31:31.001'))).toEqual([
+      { intentId: 'S00127', reason: 'Leg timeout' },
+    ]);
+  });
+});
+
+describe('an unfinished attempt says holdings vs target and the next attempt (N647)', () => {
+  it('names the next attempt after a Monday morning cancel: Monday close, Tuesday open', () => {
+    const a = { roundOn: '2026-12-04', decidedOn: '2026-12-04', round: 1 };
+    expect(nextCloseFor(a, '2026-12-07')).toBe('2026-12-07');
+    expect(dayText('2026-12-07')).toBe('Mon Dec 7');
+    expect(nextAttemptText(a, '2026-12-07')).toBe(
+      'Next attempt (attempt 2): placed once the close of Mon Dec 7 is decided, sent at the open on Tue Dec 8, 9:30 AM ET. Attempts go on through the close of Fri Dec 11; after that the move is marked stuck.',
+    );
+  });
+
+  it('on a weekend or the round day itself, waits for the next trading close', () => {
+    expect(nextCloseFor({ roundOn: '2026-12-04' }, '2026-12-05')).toBe('2026-12-07');
+    expect(nextCloseFor({ roundOn: '2026-12-07' }, '2026-12-07')).toBe('2026-12-08');
+  });
+
+  it('past the 5-trading-day limit, says the move will be marked stuck', () => {
+    const a = { decidedOn: '2026-12-04', round: 6 };
+    expect(nextAttemptText(a, '2026-12-14')).toBe(
+      'No attempts are left: the move is marked stuck after the close of Mon Dec 14 (5 trading days after Fri Dec 4).',
+    );
+  });
+
+  it("states S00144's holding vs its BEAR target", () => {
+    const def = {
+      machine: {
+        states: [
+          { id: 'bear', name: 'BEAR', targets: [{ instrumentId: 'sqqq', weightPct: '80' }] },
+        ],
+      },
+    } as never;
+    // $5,000 equity, 32 SQQQ at $46.98 held ($1,503.36, 30.1%), target 80% ($4,000).
+    const equity = new Decimal('5000');
+    const difference = new Decimal('4000').minus(new Decimal('1503.36'));
+    const plan = {
+      equity,
+      done: false,
+      underSwitchBand: false,
+      legs: [
+        {
+          instrumentId: 'sqqq',
+          difference,
+          fraction: difference.div(equity),
+          quantity: new Decimal(53),
+        },
+      ],
+    };
+    expect(
+      holdingsVsTarget(
+        def,
+        'bear',
+        plan,
+        () => new Decimal(32),
+        () => 'SQQQ',
+      ),
+    ).toBe('SQQQ: holds 32 (30.1% of $5,000.00) vs target 80% (53 still to buy)');
   });
 });

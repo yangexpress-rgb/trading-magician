@@ -18,6 +18,7 @@ import { startFeedCheckLoop, type FeedCheckLoop } from './feed-checks';
 import { startHeartbeatLoop, type HeartbeatLoop } from './heartbeat';
 import { createErrorReporter, createLogger } from './logger';
 import { alpacaBrokerProvider, alpacaProvider, type AlpacaProviderOptions } from './alpaca';
+import { orderStatusLog } from './order-status-log';
 import { runUncoveredProbe } from './options-trading/uncovered-probe';
 import { startBrokerCheckLoop, type BrokerCheckLoop } from './broker-checks';
 import { startInstrumentLookupLoop, type LookupLoop } from './instrument-lookups';
@@ -208,7 +209,10 @@ if (databaseUrl) {
     cboe,
   };
   if (env.CBOE_FAKE) logger.warn('CBOE index history comes from a local fake');
-  const brokers = { alpaca: alpacaBrokerProvider(alpacaOptions) };
+  // N647: Alpaca's own order statuses, logged when they change.
+  const brokers = {
+    alpaca: alpacaBrokerProvider({ ...alpacaOptions, onOrderSeen: orderStatusLog(logger) }),
+  };
   let secOptions: SecProviderOptions = {};
   if (env.SEC_FAKE) {
     const fake = new FakeSec({ now: now ?? (() => new Date()) });

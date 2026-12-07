@@ -68,4 +68,4 @@ export {
   type OptionBar,
   type OptionContractRef,
 } from './options';
-export type { AlpacaSnapshot } from './types';
+export type { AlpacaOrder, AlpacaSnapshot } from './types';

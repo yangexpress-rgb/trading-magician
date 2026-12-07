@@ -1,5 +1,6 @@
 import {
   AlpacaBroker,
+  type AlpacaBrokerOptions,
   AlpacaClient,
   type AlpacaRequestBudget,
   alpacaCapabilities,
@@ -48,6 +49,8 @@ export interface AlpacaProviderOptions {
   sleep?: ((ms: number) => Promise<void>) | undefined;
   /** Tests only: a request budget of their own, e.g. on the test's clock. */
   budget?: AlpacaRequestBudget | undefined;
+  /** N647: told of every order the broker adapter reads, for the status-change log. */
+  onOrderSeen?: AlpacaBrokerOptions['onOrderSeen'];
 }
 
 function clientFactory(options: AlpacaProviderOptions) {
@@ -198,6 +201,7 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
 /** Alpaca as a trading platform: one account per key, paper or live (ADR 0018, ADR 0109). */
 export function alpacaBrokerProvider(options: AlpacaProviderOptions = {}): BrokerProvider {
   const clientFor = clientFactory(options);
+  const { onOrderSeen } = options;
   return {
     needsCredential: true,
     async discover(ctx) {
@@ -236,6 +240,7 @@ export function alpacaBrokerProvider(options: AlpacaProviderOptions = {}): Broke
           ...(options ? { options: true, optionCombos: true } : {}),
         },
         instrumentIdFor,
+        onOrderSeen,
         ...(options ? { optionsClient: clientFor({ ...ctx, optionsQuotes: true }) } : {}),
       });
     },

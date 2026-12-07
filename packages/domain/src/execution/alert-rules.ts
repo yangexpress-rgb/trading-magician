@@ -24,6 +24,7 @@ export const RULE_READINGS = [
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
+  'rebalance_unfinished',
   'broker_silent',
   'broker_throttled',
   'prices_stale',
@@ -148,6 +149,16 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'days sat out on the IV percentile gate are',
     detail:
       "Days sat out on the IV gate: the run's options decision days since it last sold, on which the IV percentile was unknown or below its gate. Back to zero on a day it sells.",
+  },
+  rebalance_unfinished: {
+    name: 'rebalance unfinished',
+    unit: 'flag',
+    source: 'run_machine',
+    lead: 'rebalance unfinished is',
+    whenSet: 'an attempt to move to a new state ended with holdings off target',
+    shown: ['unfinished', 'finished or retrying'],
+    detail:
+      "Rebalance unfinished (N647): a state-machine run's attempt (round) at moving to a state ended with its orders done but holdings still off the target, so the run waits for its next attempt. Set from the first unfinished attempt; clears when the next attempt's orders are placed, the move finishes, or a newer switch supersedes it.",
   },
   rebalance_stuck: {
     name: 'rebalance stuck',
@@ -405,6 +416,17 @@ export const SEED_RULES: readonly SeedRule[] = [
     inventory: '2.7',
     notificationKind: 'triggered',
     definition: notifyOnly('rebalance_stuck', 'gte', '1'),
+  },
+  {
+    key: 'rebalance_unfinished',
+    name: 'State-machine rebalance unfinished',
+    description:
+      'An attempt to move to a new state ended with holdings still off target (an order expired or filled only in part). Names the holding vs the target and when the next attempt runs. Opens on the first unfinished attempt.',
+    scope: 'run',
+    watches: 'Watches each running state-machine strategy.',
+    inventory: 'N647',
+    notificationKind: 'triggered',
+    definition: notifyOnly('rebalance_unfinished', 'gte', '1'),
   },
 ];
 
