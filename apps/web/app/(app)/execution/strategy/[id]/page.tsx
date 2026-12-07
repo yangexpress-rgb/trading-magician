@@ -415,6 +415,7 @@ function processView(loaded: Loaded) {
       equity: p.positions.equity,
       pnl: p.positions.pnl,
       unmarked: p.positions.unmarked,
+      brokerPriced: p.positions.brokerPriced,
       lastDecision: last?.line ?? null,
     };
   });

@@ -354,6 +354,45 @@ describe('the Positions section (N409, P2 to P4)', () => {
     expect(p.cash).toBe('8750.00');
     expect(p.equity).toBe('9790.00');
   });
+  it('without a valuation mark, takes the broker report’s price as Execution › Positions does (N513)', async () => {
+    const at = new Date('2026-12-07T17:40:00Z');
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({
+        brokerPositions: [
+          {
+            instrumentId: demoB,
+            symbol: 'DEMO-B',
+            quantity: '5',
+            averageCost: '50',
+            price: '52',
+            marketValue: '260',
+          },
+        ],
+        brokerPositionsAt: at,
+      })
+      .where(eq(tradingAccounts.id, accountA));
+    try {
+      const p = await asA((tx) => runPositions(tx, r2.runtimeId));
+      const b = p.lines.find((l) => l.short === 'DEMO-B')!;
+      expect(b).toMatchObject({
+        unmarked: false,
+        brokerPriced: true,
+        mark: '52',
+        markAt: at.toISOString(),
+        marketValue: '260.00',
+        unrealized: '10.00',
+      });
+      // The valuation's own fresh mark still wins where it has one.
+      expect(p.lines.find((l) => l.short !== 'DEMO-B')).toMatchObject({ brokerPriced: false });
+      expect(p).toMatchObject({ unmarked: 0, brokerPriced: 1, equity: '10050.00' });
+    } finally {
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({ brokerPositions: null, brokerPositionsAt: null })
+        .where(eq(tradingAccounts.id, accountA));
+    }
+  });
 });
 
 describe('Covering (N411, P5)', () => {

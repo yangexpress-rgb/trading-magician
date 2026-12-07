@@ -1,5 +1,6 @@
 import { and, desc, inArray, isNotNull } from 'drizzle-orm';
 import Decimal from 'decimal.js';
+import type { StoredBrokerPosition } from './account-holdings';
 import type { Transaction } from './client';
 import { bookValuations } from './schema';
 
@@ -48,4 +49,31 @@ export async function latestMarks(
     });
   }
   return out;
+}
+
+/**
+ * A position's last price (N513): the valuation's mark while it is fresh;
+ * otherwise the broker's own price for it from its last report, when it gave
+ * one (options, which the feed may not price); otherwise the stale mark.
+ * Execution › Positions and the strategy page both read prices this way.
+ */
+export function positionPrice(
+  mark: LatestMark | undefined,
+  account: { brokerPositions: unknown; brokerPositionsAt: Date | null } | undefined,
+  instrumentId: string,
+): (LatestMark & { broker?: true }) | undefined {
+  if (mark && !mark.stale) return mark;
+  const held = Array.isArray(account?.brokerPositions)
+    ? (account.brokerPositions as StoredBrokerPosition[]).find(
+        (b) => b.instrumentId === instrumentId,
+      )
+    : undefined;
+  if (held?.price && account?.brokerPositionsAt)
+    return {
+      price: new Decimal(held.price),
+      at: account.brokerPositionsAt,
+      stale: false,
+      broker: true,
+    };
+  return mark;
 }

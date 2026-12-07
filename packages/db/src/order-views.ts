@@ -30,8 +30,7 @@ import type { Transaction } from './client';
 import { idempotencyKey, OrderError, recordOrderIntent } from './orders';
 import { LIVE_OFF_TEXT } from './live-gate';
 import { runBookEquities } from './account-monitor';
-import type { StoredBrokerPosition } from './account-holdings';
-import { latestMarks, type LatestMark } from './latest-marks';
+import { latestMarks, positionPrice as priceOf } from './latest-marks';
 import { runFigures, runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
 import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
@@ -1196,27 +1195,6 @@ export function unrealizedOf(
       ? null
       : pnl.div(cost.abs()).times(100).toDecimalPlaces(2).toFixed(2),
   };
-}
-
-/**
- * A position's last price (N513): the valuation's mark while it is fresh;
- * otherwise the broker's own price for it from its last report, when it gave
- * one (options, which the feed may not price); otherwise the stale mark.
- */
-function priceOf(
-  mark: LatestMark | undefined,
-  account: { brokerPositions: unknown; brokerPositionsAt: Date | null } | undefined,
-  instrumentId: string,
-): LatestMark | undefined {
-  if (mark && !mark.stale) return mark;
-  const held = Array.isArray(account?.brokerPositions)
-    ? (account.brokerPositions as StoredBrokerPosition[]).find(
-        (b) => b.instrumentId === instrumentId,
-      )
-    : undefined;
-  if (held?.price && account?.brokerPositionsAt)
-    return { price: new Decimal(held.price), at: account.brokerPositionsAt, stale: false };
-  return mark;
 }
 
 /**
