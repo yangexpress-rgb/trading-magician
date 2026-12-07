@@ -326,8 +326,10 @@ function OrderLife({ order: o, prefs }: { order: TradeOrder; prefs: DisplayPrefe
       </li>
       {o.steps.map((s) => (
         <li key={s.at}>
-          <span className="tabular-nums text-ink-muted">{time(s.at, prefs)}</span> — Stepped to{' '}
-          {netPriceText(s.net)}
+          <span className="tabular-nums text-ink-muted">{time(s.at, prefs)}</span> —{' '}
+          {s.net
+            ? `Stepped to ${netPriceText(s.net)}`
+            : `Re-priced the ${s.leg?.words ?? 'leg'} leg to $${s.leg?.limit ?? '—'}`}
           {s.step !== null && s.steps !== null ? ` (step ${s.step} of ${s.steps})` : ''}.
         </li>
       ))}
@@ -427,7 +429,7 @@ export function TradeTimelines({
                   {c.closedAt ? 'Closed' : 'Running'}
                 </Badge>
                 <span className="text-ink-muted">
-                  started {dayTime(c.openedAt, prefs)}
+                  opened {dayTime(c.openedAt, prefs)}
                   {c.closedAt ? `, closed ${dayTime(c.closedAt, prefs)}` : ''}
                   {c.closedAt && c.net !== null ? (
                     <>
@@ -539,10 +541,17 @@ export function BrokerOrders({
                   </Td>
                   <Td className="tabular-nums">
                     {o.placedNet
-                      ? [o.placedNet, ...o.steps.map((s) => s.net)]
+                      ? [o.placedNet, ...o.steps.flatMap((s) => (s.net ? [s.net] : []))]
                           .map((n) => `$${n.amount}`)
                           .join(' → ') + ` ${o.placedNet.kind}`
                       : '—'}
+                    {o.steps.some((s) => !s.net) && (
+                      <div className="text-xs text-ink-muted">
+                        {o.steps.filter((s) => !s.net).length === 1
+                          ? 'then 1 leg re-priced on its own'
+                          : `then ${o.steps.filter((s) => !s.net).length} legs re-priced on their own`}
+                      </div>
+                    )}
                   </Td>
                   <Td>
                     <Badge tone={ORDER_TONE[o.status]}>{o.status}</Badge>

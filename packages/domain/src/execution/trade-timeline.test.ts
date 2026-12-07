@@ -5,6 +5,7 @@ import {
   openingOrderBySymbol,
   sentOrders,
 } from './trade-timeline';
+import type { TradeRecords } from './trade-timeline';
 import { S00085_CYCLE, S00085_DEC7, S00085_REFUSAL } from './trade-timeline-fixtures';
 
 describe('cycle timeline (brief §5, S00085-ED Dec 7)', () => {
@@ -35,7 +36,7 @@ describe('cycle timeline (brief §5, S00085-ED Dec 7)', () => {
     expect(e.priced).toContain('Set priced at the mids: net credit $1.04; floor $0.60.');
     expect(e.order.placedAt).toBe('2026-12-07T15:30:08.152Z');
     expect(e.order.placedNet).toEqual({ amount: '1.04', kind: 'credit' });
-    expect(e.order.steps.map((s) => [s.at, s.net.amount, s.net.kind])).toEqual([
+    expect(e.order.steps.map((s) => [s.at, s.net?.amount, s.net?.kind])).toEqual([
       ['2026-12-07T15:31:40.903Z', '0.93', 'credit'],
       ['2026-12-07T15:33:12.815Z', '0.82', 'credit'],
       ['2026-12-07T15:34:46.467Z', '0.71', 'credit'],
@@ -78,5 +79,51 @@ describe('held legs by the order that opened them (brief §3 Layer 2)', () => {
     const m = openingOrderBySymbol(S00085_DEC7);
     expect(m.get('EEM270108P00058000')).toBe('tm1-cd51df6c');
     expect(m.get('EEM270108P00055000')).toBe('tm1-cd51df6c');
+  });
+});
+
+describe('an older set re-priced one leg at a time (S00085-ED Dec 4)', () => {
+  const legs: TradeRecords['intents'] = S00085_DEC7.intents
+    .filter((r) => r.groupId === 'tm1-cd51df6c')
+    .map((r) => ({
+      ...r,
+      id: `${r.id}-dec4`,
+      groupId: 'tm1-dec4',
+      state: 'canceled',
+      filledAt: null,
+      averagePrice: null,
+      filledQuantity: '0',
+      detail: r.detail?.combo
+        ? { ...r.detail, combo: { ...r.detail.combo, netLimit: '-0.69' } }
+        : r.detail,
+    }));
+  const sell = legs.find((r) => r.direction === 'sell');
+  const records: TradeRecords = {
+    intents: legs,
+    reprices: [
+      {
+        intentId: sell?.id ?? '',
+        at: '2026-12-04T15:32:28.177Z',
+        step: null,
+        steps: null,
+        netLimit: null,
+        limitPrice: '1.86',
+      },
+    ],
+    fills: [],
+  };
+
+  it('keeps the net path to stored nets and names the leg re-price', () => {
+    const [o] = sentOrders(records);
+    expect(o?.placedNet).toEqual({ amount: '0.69', kind: 'credit' });
+    expect(o?.steps).toEqual([
+      {
+        at: '2026-12-04T15:32:28.177Z',
+        net: null,
+        leg: { words: 'EEM 58 put, expiring Fri Jan 8', limit: '1.86' },
+        step: null,
+        steps: null,
+      },
+    ]);
   });
 });
