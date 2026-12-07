@@ -1,9 +1,10 @@
 'use client';
 
 import type { MachineCloseDecision } from '@tm/db';
-import type { MachineDefinition } from '@tm/domain';
+import type { DisplayPreferences, MachineDefinition } from '@tm/domain';
 import { Card, cx } from '@tm/ui';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { OrderDrawer } from '@/components/orders/order-drawer';
 import { Truth } from '@/components/strategy/backtest-detail';
 import {
   CheckLines,
@@ -14,6 +15,7 @@ import {
   WhyLines,
 } from '@/components/strategy/machine-report';
 import type { MachineRunView } from '@/components/strategy/machine-view';
+import { TransitionOrders } from './transition-orders';
 
 interface Props {
   runs: readonly MachineRunView[];
@@ -21,6 +23,39 @@ interface Props {
   /** Symbols by instrument id, for the targets and the Why readings. */
   symbols: readonly (readonly [string, string])[];
 }
+
+/** For the orders under a transition (N646): open one in the same Order details as Orders. */
+interface OrderProps {
+  prefs: DisplayPreferences;
+}
+
+/** The order a transition's list opened, in the Orders tab's own Order details. */
+function useOrderDetails(prefs: DisplayPreferences, symbols: Props['symbols']) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const bySymbol = useMemo(() => new Map(symbols), [symbols]);
+  return {
+    open: setOpenId,
+    drawer: (
+      <OrderDrawer
+        orderId={openId}
+        version={version}
+        prefs={prefs}
+        symbols={bySymbol}
+        onClose={() => setOpenId(null)}
+        onChanged={() => setVersion((v) => v + 1)}
+      />
+    ),
+  };
+}
+
+const changeText = (
+  t: { kind: 'start' | 'switch'; fromStateId: string | null; toStateId: string },
+  stateName: (id: string | null) => string,
+) =>
+  t.kind === 'start'
+    ? `start in ${stateName(t.toStateId)}`
+    : `${stateName(t.fromStateId)} → ${stateName(t.toStateId)}`;
 
 /** Each run's kept close decisions, newest first (N619). */
 export type CloseDecisions = Record<string, readonly MachineCloseDecision[]>;
@@ -58,8 +93,10 @@ export function MachineCurrentState({
   machine,
   symbols,
   closes = {},
-}: Props & { closes?: CloseDecisions }) {
+  prefs,
+}: Props & OrderProps & { closes?: CloseDecisions }) {
   const { symbol, stateName, holds } = useNames(machine, symbols);
+  const details = useOrderDetails(prefs, symbols);
   return (
     <section aria-labelledby="current-state-heading" className="mb-6 space-y-3">
       <h2 id="current-state-heading" className="section-title">
@@ -115,10 +152,7 @@ export function MachineCurrentState({
               {last && (
                 <div className="mt-3 border-t border-line pt-2">
                   <p className="text-sm">
-                    Last transition, {last.decidedOn}:{' '}
-                    {last.kind === 'start'
-                      ? `start in ${stateName(last.toStateId)}`
-                      : `${stateName(last.fromStateId)} → ${stateName(last.toStateId)}`}
+                    Last transition, {last.decidedOn}: {changeText(last, stateName)}
                   </p>
                   <div className="mt-1">
                     {last.kind === 'start' ? (
@@ -137,12 +171,21 @@ export function MachineCurrentState({
                       />
                     )}
                   </div>
+                  <div className="mt-2">
+                    <p className="text-xs text-ink-muted">Orders</p>
+                    <TransitionOrders
+                      transition={last}
+                      label={`Orders of the last transition${several(runs, run.accountName)}`}
+                      onOpen={details.open}
+                    />
+                  </div>
                 </div>
               )}
             </div>
           </Card>
         );
       })}
+      {details.drawer}
     </section>
   );
 }
@@ -170,8 +213,9 @@ export function MachineStateTimes({ runs, machine, symbols }: Props) {
 }
 
 /** Every transition of each run (N616), as Strategy Lab lists them. */
-export function MachineTransitions({ runs, machine, symbols }: Props) {
+export function MachineTransitions({ runs, machine, symbols, prefs }: Props & OrderProps) {
   const { symbol, stateName } = useNames(machine, symbols);
+  const details = useOrderDetails(prefs, symbols);
   const shown = runs.filter((r) => r.transitions.length > 0);
   if (shown.length === 0) return null;
   return (
@@ -200,8 +244,19 @@ export function MachineTransitions({ runs, machine, symbols }: Props) {
           machine={machine}
           symbol={symbol}
           rowAndState
+          below={(row) => {
+            const t = run.transitions.find((x) => x.seq === row.key);
+            return t ? (
+              <TransitionOrders
+                transition={t}
+                label={`Orders of ${row.on}: ${changeText(t, stateName)}`}
+                onOpen={details.open}
+              />
+            ) : null;
+          }}
         />
       ))}
+      {details.drawer}
     </section>
   );
 }
