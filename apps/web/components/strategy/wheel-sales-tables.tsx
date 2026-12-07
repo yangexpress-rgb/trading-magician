@@ -21,7 +21,7 @@ const STATUS: Record<
   WheelSaleView['status'],
   { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' | 'danger' }
 > = {
-  open: { label: 'Open', tone: 'info' },
+  open: { label: 'Held', tone: 'info' },
   expired: { label: 'Expired worthless', tone: 'ok' },
   assigned: { label: 'Assigned', tone: 'neutral' },
   called_away: { label: 'Called away', tone: 'neutral' },

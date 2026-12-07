@@ -8,7 +8,7 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { registerInstrument } from '../src/instruments';
@@ -25,6 +25,7 @@ import { performanceSummary } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
 import { runHoldings, runPositions } from '../src/run-positions';
 import {
+  bookValuations,
   instruments,
   strategies,
   strategyCycles,
@@ -353,6 +354,132 @@ describe('the Positions section (N409, P2 to P4)', () => {
     // 10,000 − 1,000 − 250 = 8,750 cash, + 1,040 of ZWHL; DEMO-B is not counted.
     expect(p.cash).toBe('8750.00');
     expect(p.equity).toBe('9790.00');
+  });
+  it('without a valuation mark, takes the broker report’s price as Execution › Positions does (N513)', async () => {
+    const at = new Date('2026-12-07T17:40:00Z');
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({
+        brokerPositions: [
+          {
+            instrumentId: demoB,
+            symbol: 'DEMO-B',
+            quantity: '5',
+            averageCost: '50',
+            price: '52',
+            marketValue: '260',
+          },
+        ],
+        brokerPositionsAt: at,
+      })
+      .where(eq(tradingAccounts.id, accountA));
+    try {
+      const p = await asA((tx) => runPositions(tx, r2.runtimeId));
+      const b = p.lines.find((l) => l.short === 'DEMO-B')!;
+      expect(b).toMatchObject({
+        unmarked: false,
+        brokerPriced: true,
+        mark: '52',
+        markAt: at.toISOString(),
+        marketValue: '260.00',
+        unrealized: '10.00',
+      });
+      // A holding the report gave no price for keeps its mark, flagged stale:
+      // it is from Nov 27, older than the report (N650).
+      expect(p.lines.find((l) => l.short !== 'DEMO-B')).toMatchObject({
+        brokerPriced: false,
+        markStale: true,
+      });
+      expect(p).toMatchObject({ unmarked: 0, brokerPriced: 1, equity: '10050.00' });
+    } finally {
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({ brokerPositions: null, brokerPositionsAt: null })
+        .where(eq(tradingAccounts.id, accountA));
+    }
+  });
+});
+
+describe('one price read for Execution › Positions and the strategy page (N650, S00083)', () => {
+  // S00083, Dec 7: the newest valuation got no price for the option, so
+  // Positions kept an earlier session's price as current while the strategy
+  // page took the broker's. Both now read one rule.
+  const dec7 = new Date('2026-12-07T19:14:00Z');
+  it('a newer unpriced valuation makes the old price stale, with its date, on both pages', async () => {
+    const [old] = await t.owner.db
+      .select()
+      .from(bookValuations)
+      .where(
+        and(eq(bookValuations.runtimeId, r1.runtimeId), eq(bookValuations.instrumentId, call110)),
+      );
+    const row: Partial<typeof old> = { ...old! };
+    delete row.id;
+    await t.owner.db.insert(bookValuations).values({
+      ...(row as Omit<NonNullable<typeof old>, 'id'>),
+      sessionDate: '2026-12-07',
+      asOf: dec7,
+      mark: null,
+      markAt: null,
+      markStale: true,
+    });
+    try {
+      const page = (await asA((tx) => runPositions(tx, r1.runtimeId))).lines.find(
+        (l) => l.instrumentId === call110,
+      )!;
+      const list = (await asA((tx) => listPositions(tx))).find(
+        (p) => p.runtimeId === r1.runtimeId && p.instrumentId === call110,
+      )!;
+      expect(page).toMatchObject({
+        markStale: true,
+        brokerPriced: false,
+        markAt: old!.markAt!.toISOString(),
+      });
+      expect(list).toMatchObject({
+        lastPriceStale: true,
+        lastPrice: page.mark,
+        lastPriceAt: page.markAt,
+      });
+
+      // The broker's report then prices it, the same on both pages.
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({
+          brokerPositions: [
+            {
+              instrumentId: call110,
+              symbol: 'ZWHL261218C00110000',
+              quantity: '-1',
+              averageCost: '2',
+              price: '9.26',
+              marketValue: '-926',
+            },
+          ],
+          brokerPositionsAt: dec7,
+        })
+        .where(eq(tradingAccounts.id, accountA));
+      const page2 = (await asA((tx) => runPositions(tx, r1.runtimeId))).lines.find(
+        (l) => l.instrumentId === call110,
+      )!;
+      const list2 = (await asA((tx) => listPositions(tx))).find(
+        (p) => p.runtimeId === r1.runtimeId && p.instrumentId === call110,
+      )!;
+      expect(page2).toMatchObject({ mark: '9.26', brokerPriced: true, markStale: false });
+      expect(list2).toMatchObject({ lastPrice: '9.26', lastPriceStale: false });
+      expect(list2.marketValue).toBe(page2.marketValue);
+    } finally {
+      await t.owner.db
+        .delete(bookValuations)
+        .where(
+          and(
+            eq(bookValuations.instrumentId, call110),
+            eq(bookValuations.sessionDate, '2026-12-07'),
+          ),
+        );
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({ brokerPositions: null, brokerPositionsAt: null })
+        .where(eq(tradingAccounts.id, accountA));
+    }
   });
 });
 

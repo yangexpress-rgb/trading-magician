@@ -184,7 +184,7 @@ const count = async (table: string) =>
   Number((await t.ownerSql.unsafe(`select count(*)::int as n from ${table}`))[0]?.n ?? 0);
 
 describe('the recording schedule', () => {
-  it('records from 15:55 New York (5 minutes before the close, N646) until the next open', () => {
+  it('records from 15:55 New York (5 minutes before the close, N651) until the next open', () => {
     expect(recordingDay(new Date('2026-11-06T20:54:00Z'))).toBeUndefined(); // 15:54 Fri: not yet
     expect(recordingDay(new Date('2026-11-06T20:55:00Z'))).toBe('2026-11-06');
     expect(recordingDay(new Date('2026-11-06T21:45:00Z'))).toBe('2026-11-06'); // missed: still taken
@@ -540,7 +540,7 @@ describe('the history rebuild (F7)', () => {
   }, 60_000);
 });
 
-describe('the 15:55 recording (N646)', () => {
+describe('the 15:55 recording (N651)', () => {
   it('takes the chain at 15:55, derives after the close with the ATM fallback marked, and logs the day’s IV30 count', async () => {
     const day = '2026-12-02';
     const vol = closesWithVol16(day);

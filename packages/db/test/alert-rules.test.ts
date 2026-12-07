@@ -242,6 +242,7 @@ describe('the seed rule (check 1)', () => {
       'prices_lost',
       'prices_stale',
       'rebalance_stuck',
+      'rebalance_unfinished',
     ]);
     expect(rules.find((r) => r.key === 'books_over_account')).toMatchObject({
       key: 'books_over_account',

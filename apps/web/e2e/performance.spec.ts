@@ -144,7 +144,7 @@ test('shows a paper strategy’s cycles, figures and data quality', async ({ pag
   await expect(
     tiles.getByText(signed(Number(summary.pnl.net)), { exact: true }).first(),
   ).toBeVisible();
-  await expect(tiles.getByText(`${final.length} closed, 0 open`)).toBeVisible();
+  await expect(tiles.getByText(`${final.length} closed, 0 running`)).toBeVisible();
   // The simulator reports no equity, so the figure is the app's own.
   await expect(tiles.getByText("From the app's ledger")).toBeVisible();
   const table = page.getByRole('table', { name: 'Trades' });

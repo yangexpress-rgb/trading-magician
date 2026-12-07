@@ -337,6 +337,28 @@ export function unsentExpired(activeFrom: number, now: number): boolean {
   return !!session && now >= Date.parse(session.close);
 }
 
+/** N647: why a state machine's market order still working after its session was canceled. */
+export const NOT_FILLED_BY_CLOSE_REASON = 'Not filled by the close';
+
+/**
+ * N647: how long after the close a state machine's market order may still show
+ * as working before the app cancels it. Alpaca expires a day order at the close
+ * itself; this only frees a transition whose broker never reported the expiry.
+ */
+export const MARKET_CLOSE_GRACE_SEC = 15 * 60;
+
+/**
+ * N647: whether a market order sent at `sentAt` has outlived the regular
+ * session it was sent into (or, sent while closed, the next one), plus the
+ * grace. A state machine's market order is never timed out during the session.
+ */
+export function marketSessionOver(sentAt: number, now: number): boolean {
+  const active = activeFromFor(sentAt, 'queue');
+  if (active === undefined) return false;
+  const session = regularSession(nyDate(new Date(active)));
+  return !!session && now >= Date.parse(session.close) + MARKET_CLOSE_GRACE_SEC * 1000;
+}
+
 /** When an order placed at `t` can first trade, under the market-hours policy. */
 export function activeFromFor(
   t: number,

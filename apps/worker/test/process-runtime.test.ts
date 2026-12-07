@@ -854,3 +854,156 @@ describe('options processes on paper', LIFECYCLE, () => {
     await stop(s.id);
   });
 });
+
+// ---------------------------------------------------------------------------
+// N648 (Yong, 2026-12-07): a single sold option block's entry walks from the
+// mid to its floor in 4 steps 90 s apart, as a sold set does (N574). The floor
+// is the block's minimum credit, else the bid at placement.
+// ---------------------------------------------------------------------------
+
+describe('single sold block entry walks to its floor (N648)', LIFECYCLE, () => {
+  /** The order's walk steps, by step, and its app cancel reason. */
+  const walkOf = async (intentId: string) => {
+    const events = await as((tx) =>
+      tx
+        .select({ payload: schema.orderEvents.payload })
+        .from(schema.orderEvents)
+        .where(eq(schema.orderEvents.intentId, intentId)),
+    );
+    const payloads = events.map((e) => e.payload as Record<string, unknown>);
+    return {
+      steps: payloads
+        .filter((p) => p.kind === 'option_reprice')
+        .map((p) => [p.limitPrice, p.step, p.steps] as const)
+        .sort((x, y) => Number(x[1]) - Number(y[1])),
+      cancel: payloads.find((p) => p.kind === 'cancel_requested')?.reason,
+    };
+  };
+  /** Moves the clock in 5-second passes. */
+  const wait = async (ms: number) => {
+    for (let done = 0; done < ms; done += 5_000) {
+      clock += 5_000;
+      await fake.tick();
+      await pass();
+    }
+  };
+  const patches = () => fake.requests.filter((r) => r.method === 'PATCH').length;
+  /** A Wheel whose Sell Put sells the at-the-money put, quoted `bid`/`ask` and resting. */
+  const setUp = async (day: string, bid: string, ask: string, minCredit?: string) => {
+    clock = Date.parse(`${day}T15:31:00Z`);
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 10);
+    listAndQuote(expiry, atm, fair(atm));
+    const put = occ(expiry, 'P', atm);
+    fake.setOptionQuote(put, { bid, ask });
+    const def = processOf(
+      wheelOn(
+        price,
+        { strikeRule: { type: 'atm' }, expiryRule: { targetDte: 10, minDte: 1 } },
+        { expiryRule: { targetDte: 10, minDte: 1 } },
+      ),
+      minCredit ? { [WHEEL_PUT_LEG_ID]: (b) => ({ ...b, minCredit }) } : {},
+    );
+    return { def, price, put };
+  };
+
+  it('SW1: XLF Dec 7 quote 0.87 / 1.08, no minimum credit: mid $0.98 steps to the $0.87 bid and fills there', async () => {
+    const { def, price, put } = await setUp('2027-01-12', '0.87', '1.08');
+    const s = await start('Walk to the bid', def, capitalFor(price));
+    const patches0 = patches();
+    await pass();
+    const [row] = await entries(s.id);
+    expect(contractOf(row!)).toBe(put);
+    expect(row).toMatchObject({ state: 'submitted', limitPrice: '0.98' });
+    expect((row!.optionDetail as { walk?: unknown }).walk).toEqual({
+      from: '0.98',
+      floor: '0.87',
+      basis: 'bid',
+      steps: 4,
+      stepSec: 90,
+      floorSec: 120,
+    });
+    // Nothing moves before 90 s; the one re-price at 120 s is gone.
+    await wait(85_000);
+    expect(patches() - patches0).toBe(0);
+    await wait(5_000);
+    expect(patches() - patches0).toBe(1);
+    // Steps 2 to 4 at 180, 270 and 360 s; the floor, the bid, fills.
+    await wait(270_000);
+    const w = await walkOf(row!.id);
+    expect(w.steps).toEqual([
+      ['0.95', 1, 4],
+      ['0.93', 2, 4],
+      ['0.9', 3, 4],
+      ['0.87', 4, 4],
+    ]);
+    // Never under the floor: no step after the fourth, however long it waits.
+    await wait(300_000);
+    expect(patches() - patches0).toBe(4);
+    expect((await entries(s.id))[0]).toMatchObject({ state: 'filled', averagePrice: '0.87' });
+    expect(w.cancel).toBeUndefined();
+    await stop(s.id);
+  });
+
+  it('SW2: a fill at step 2 stops the walk', async () => {
+    const { def, price, put } = await setUp('2027-01-13', '0.87', '1.08');
+    const s = await start('Walk stops at a fill', def, capitalFor(price));
+    const patches0 = patches();
+    await pass();
+    const [row] = await entries(s.id);
+    await wait(90_000);
+    // The bid comes up to $0.93: step 2's limit trades.
+    fake.setOptionQuote(put, { bid: '0.93', ask: '1.08' });
+    await wait(90_000);
+    await wait(30_000);
+    expect((await entries(s.id))[0]).toMatchObject({ state: 'filled' });
+    await wait(360_000);
+    expect(patches() - patches0).toBe(2);
+    const w = await walkOf(row!.id);
+    expect(w.steps.map((x) => x[0])).toEqual(['0.95', '0.93']);
+    expect(w.cancel).toBeUndefined();
+    await stop(s.id);
+  });
+
+  it('SW3: a $90 minimum credit is the floor: never stepped through though the bid is $0.87; canceled at the end of the walk', async () => {
+    const { def, price } = await setUp('2027-01-14', '0.87', '1.08', '90');
+    const s = await start('Walk to the minimum credit', def, capitalFor(price));
+    const patches0 = patches();
+    await pass();
+    const [row] = await entries(s.id);
+    expect((row!.optionDetail as { walk?: unknown }).walk).toMatchObject({
+      from: '0.98',
+      floor: '0.9',
+      basis: 'min_credit',
+      minCredit: '90',
+    });
+    // 4 steps over 6 minutes, then the floor works 2 more minutes, then the cancel.
+    await wait(475_000);
+    let w = await walkOf(row!.id);
+    expect(w.steps.map((x) => x[0])).toEqual(['0.96', '0.94', '0.92', '0.9']);
+    expect(w.cancel).toBeUndefined();
+    await wait(15_000);
+    w = await walkOf(row!.id);
+    expect(w.cancel).toBe(
+      "Canceled: not filled at its floor, $0.90 (the block's minimum credit of $90.00 a contract), after 4 steps over 8 minutes",
+    );
+    expect(patches() - patches0).toBe(4);
+    await wait(30_000);
+    expect((await entries(s.id))[0]).toMatchObject({ state: 'canceled' });
+    // The day is over: nothing else is sold today.
+    await wait(600_000);
+    expect(await entries(s.id)).toHaveLength(1);
+    await stop(s.id);
+  });
+
+  it('SW4: a mid under the minimum credit is not sold', async () => {
+    const { def, price } = await setUp('2027-01-15', '0.87', '1.08', '120');
+    const s = await start('Mid under the minimum credit', def, capitalFor(price));
+    await pass();
+    const [row] = await entries(s.id);
+    expect(row).toMatchObject({ state: 'rejected' });
+    expect((row!.risk as { code?: string }).code).toBe('option_net_floor');
+    await stop(s.id);
+  });
+});

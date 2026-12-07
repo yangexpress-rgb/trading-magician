@@ -24,6 +24,7 @@ import {
   exitText,
   optionReturnLines,
   reasonText,
+  priceKind,
   recordStatus,
   signedPriceText,
   singleInstrument,
@@ -158,7 +159,7 @@ export function cycleColumns({
       id: 'entryPrice',
       label: 'Entry price',
       numeric: true,
-      cell: (t) => <PriceCell price={entryPrice(t)} />,
+      cell: (t) => <PriceCell price={entryPrice(t)} kind={priceKind(t, entryPrice(t))} />,
       sortValue: (t) => entryPrice(t),
       filter: { kind: 'number', value: (t) => entryPrice(t) },
     },
@@ -189,7 +190,7 @@ export function cycleColumns({
       id: 'exitPrice',
       label: 'Exit price',
       numeric: true,
-      cell: (t) => <PriceCell price={exitPrice(t)} />,
+      cell: (t) => <PriceCell price={exitPrice(t)} kind={priceKind(t, exitPrice(t))} />,
       sortValue: (t) => exitPrice(t),
       filter: { kind: 'number', value: (t) => exitPrice(t) },
     },
@@ -353,13 +354,25 @@ export function CycleRecords({
   );
 }
 
-/** Exit quantity: what has closed so far, or Open while nothing has. */
+/** N649: "Entry credit" / "Entry debit" for an options set, "Entry price" otherwise. */
+function entryPriceTerm(t: PerformanceTradeDto): string {
+  const k = priceKind(t, entryPrice(t));
+  return k ? `Entry ${k}` : 'Entry price';
+}
+
+/** N649: "Exit credit" / "Exit debit" for an options set, "Exit price" otherwise. */
+function exitPriceTerm(t: PerformanceTradeDto): string {
+  const k = priceKind(t, exitPrice(t));
+  return k ? `Exit ${k}` : 'Exit price';
+}
+
+/** Exit quantity: what has closed so far, or Running while nothing has (N649). */
 function ExitQuantityCell({ trade: t }: { trade: PerformanceTradeDto }) {
   const qty = exitQuantityText(t);
   if (t.closedAt !== null) return <>{qty ?? '—'}</>;
   return (
     <span className="inline-flex items-center gap-1.5">
-      <Badge tone="info">Open</Badge>
+      <Badge tone="info">Running</Badge>
       {qty}
     </span>
   );
@@ -379,9 +392,15 @@ function timeText(iso: string | null, prefs: DisplayPreferences): string {
 }
 
 /** A price as cash flow: money in positive, money out negative. */
-function PriceCell({ price }: { price: number | null }) {
+function PriceCell({ price, kind }: { price: number | null; kind?: 'credit' | 'debit' | null }) {
   if (price === null) return <span className="text-ink-muted">—</span>;
-  return <span className="tabular-nums">{signedPriceText(price)}</span>;
+  return (
+    <span className="tabular-nums">
+      {signedPriceText(price)}
+      {/* N649: an options set's net says what it is, never a bare price. */}
+      {kind && <span className="ml-1 text-xs text-ink-muted">{kind}</span>}
+    </span>
+  );
 }
 
 /** Return %, on the §4.2 bases for an options cycle (credit kept, max loss, debit paid). */
@@ -499,14 +518,14 @@ export function CycleRecordDialog({
                 </>
               )}
             </Item>
-            <Item term="Entry price">
+            <Item term={entryPriceTerm(t)}>
               {signedPriceText(entryPrice(t))}
               <span className="text-xs text-ink-muted">
                 {' '}
                 {singleInstrument(t) ? 'per share' : 'net per set'}, as cash flow
               </span>
             </Item>
-            <Item term="Exit price">{signedPriceText(exitPrice(t))}</Item>
+            <Item term={exitPriceTerm(t)}>{signedPriceText(exitPrice(t))}</Item>
             <Item term="Gross P/L">
               {t.gross === null ? (
                 '—'

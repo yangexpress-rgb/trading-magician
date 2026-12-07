@@ -5,8 +5,8 @@ import { startHolder } from './seed';
 
 /**
  * Execution on a phone (mobile cockpit brief v0.2 §2.4; §4 checks 1 and 4):
- * cards in place of the tables (never both), a filled order and a refused
- * order with its full reason readable from their cards, filters in a sheet
+ * cards in place of the tables (never both), a filled order readable from
+ * its card (a refused attempt is not an order and stays off Orders, N649), filters in a sheet
  * driven by the same address, and run cards that open by tap.
  */
 
@@ -20,8 +20,10 @@ interface Row {
   strategyId: string;
 }
 
-async function orders(page: Page): Promise<Row[]> {
-  return (await (await page.request.get('/api/v1/orders')).json()).orders;
+/** Every order record; `unsent` keeps attempts refused before sending (N649). */
+async function orders(page: Page, unsent = false): Promise<Row[]> {
+  return (await (await page.request.get(`/api/v1/orders${unsent ? '?unsent=1' : ''}`)).json())
+    .orders;
 }
 
 async function tallEnough(page: Page, scope: ReturnType<Page['locator']>) {
@@ -32,7 +34,7 @@ async function tallEnough(page: Page, scope: ReturnType<Page['locator']>) {
   }
 }
 
-test('Execution shows cards, filters in a sheet, and a refused order’s reason', async ({
+test('Execution shows cards, filters in a sheet, and keeps refused attempts off Orders', async ({
   page,
   baseURL,
 }) => {
@@ -43,7 +45,7 @@ test('Execution shows cards, filters in a sheet, and a refused order’s reason'
   await expect
     .poll(
       async () => {
-        const rows = await orders(page);
+        const rows = await orders(page, true);
         return [
           rows.some((o) => o.strategyId === buyer.strategyId && o.state === 'filled'),
           rows.some((o) => o.strategyId !== buyer.strategyId && o.reason),
@@ -52,19 +54,21 @@ test('Execution shows cards, filters in a sheet, and a refused order’s reason'
       { timeout: 90_000 },
     )
     .toEqual([true, true]);
-  const refused = (await orders(page)).find((o) => o.strategyId !== buyer.strategyId && o.reason)!;
+  const refused = (await orders(page, true)).find(
+    (o) => o.strategyId !== buyer.strategyId && o.reason,
+  )!;
+  // N649: an attempt refused before sending is not an order, so Orders leaves it out.
+  expect((await orders(page)).some((o) => o.strategyId !== buyer.strategyId)).toBe(false);
 
-  // Check 4: both orders are readable from their cards; no table is drawn.
+  // Check 4: the filled order is readable from its card; no table is drawn.
   await page.goto('/execution/orders?date=all');
   const list = page.getByRole('list', { name: 'Orders' });
-  await expect(list.getByRole('listitem')).toHaveCount(2);
+  await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect(page.locator('main table')).toHaveCount(0);
   const filled = list.getByRole('listitem').filter({ hasText: 'Filled at' });
   await expect(filled).toContainText('DEMO-A');
   await expect(filled).toContainText('Buy');
-  const refusedCard = list.getByRole('listitem').filter({ hasText: refused.reason! });
-  await expect(refusedCard).toBeVisible();
-  await expect(refusedCard.getByText(refused.reason!)).toBeInViewport();
+  await expect(list.getByRole('listitem').filter({ hasText: refused.reason! })).toHaveCount(0);
   // The order's full details are one tap away.
   await filled.getByRole('button', { name: /details$/ }).click();
   await expect(page.getByRole('dialog')).toBeVisible();

@@ -78,7 +78,7 @@ function cycleStatus(c: RunDetailCycleDto, process: boolean): { label: string; t
 
 const CYCLE_STATUS: Record<RunDetailCycleDto['status'], { label: string; tone: Tone }> = {
   closed: { label: 'Completed', tone: 'ok' },
-  open: { label: 'Active, open', tone: 'info' },
+  open: { label: 'Active, holding', tone: 'info' },
   exit_working: { label: 'Active, exiting', tone: 'info' },
   aborted: { label: 'Rejected', tone: 'danger' },
   entry_working: { label: 'Entering', tone: 'warn' },

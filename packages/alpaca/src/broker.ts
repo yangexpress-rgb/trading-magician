@@ -56,6 +56,11 @@ export interface AlpacaBrokerOptions {
    * server's options switch is on, with `capabilities.options` true.
    */
   optionsClient?: AlpacaClient | undefined;
+  /**
+   * N647: told of every order the adapter reads from Alpaca (the order list
+   * each poll, and single-order reads), so the worker can log status changes.
+   */
+  onOrderSeen?: ((order: AlpacaOrder) => void) | undefined;
 }
 
 type AlpacaContract = AlpacaOptionContract;
@@ -475,6 +480,7 @@ export class AlpacaBroker implements BrokerAdapter {
     const owners = comboOwners(orders);
     let s = c.s;
     for (const o of orders) {
+      this.options.onOrderSeen?.(o);
       const key = timestampKey(o.updated_at);
       // A combo leg listed on its own is reported through its combo.
       if (owners.has(o.id)) {
@@ -519,6 +525,7 @@ export class AlpacaBroker implements BrokerAdapter {
       }
       throw e;
     }
+    this.options.onOrderSeen?.(o);
     if (o.order_class === 'mleg' && o.legs?.length) {
       const owners = comboOwners([o]);
       const legFills = await Promise.all(o.legs.map((l) => this.fillsOf(l as AlpacaOrder, owners)));

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-07
-- **Design refs:** N646; §16.2, §14.2a. Amends ADR 0047's recording time (16:45) and O33's
+- **Design refs:** N651; §16.2, §14.2a. Amends ADR 0047's recording time (16:45) and O33's
   "before the close" note. Yong's decision of 2026-12-07 on the root-cause note
   "Why recorded days miss IV30 readings".
 

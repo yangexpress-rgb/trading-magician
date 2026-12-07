@@ -34,6 +34,8 @@ import {
   effectivePrice,
   expiryStage,
   midLimit,
+  soldLegFloor,
+  walkCredit,
   safetyCloseReason,
   nyDate,
   optionQuoteProblem,
@@ -46,6 +48,7 @@ import {
   resolveContract,
   sizeOrder,
   soldOptionRisk,
+  walkClientOrderId,
   type BrokerAdapter,
   type BrokerOrderRequest,
   type MultiLegOrderRequest,
@@ -154,6 +157,12 @@ export interface OptionLegInput {
    * this sale, so the leg sells the strike the planner sized on.
    */
   resolved?: Awaited<ReturnType<typeof resolveSpec>> | undefined;
+  /**
+   * N648: a process's single sold option block at entry: the order walks from
+   * the mid to its floor, the block's minimum credit (dollars a contract) or
+   * else the bid at placement.
+   */
+  walk?: { minCredit?: string | undefined } | undefined;
   /** A process's sold set (SS2): each leg's contract, by leg id, as the planner sized it. */
   resolvedLegs?: ReadonlyMap<string, Awaited<ReturnType<typeof resolveSpec>>> | undefined;
 }
@@ -453,6 +462,34 @@ export async function placeOptionLeg(
   // §5.1: contracts, or a premium budget in dollars; always rounded down.
   const multiplier =
     work.instruments.get(contractId)?.multiplier ?? String(OPTIONS_DEFAULTS.standardMultiplier);
+  // N648: a single sold block's entry walks from the mid to its floor; a
+  // minimum credit above the mid is never sent under, so the order isn't sent.
+  if (entry && input.walk && order.side === 'sell_short') {
+    const w = OPTIONS_DEFAULTS.setWalk;
+    const f = soldLegFloor({ minCredit: input.walk.minCredit, bid: quote.bid, multiplier });
+    detail.walk = {
+      from: limit.toString(),
+      floor: f.floor.toString(),
+      basis: f.basis,
+      ...(input.walk.minCredit !== undefined ? { minCredit: input.walk.minCredit } : {}),
+      steps: w.steps,
+      stepSec: w.stepSec,
+      floorSec: w.floorSec,
+    };
+    if (f.basis === 'min_credit' && limit.lt(f.floor))
+      return refuse(
+        ctx,
+        input,
+        key,
+        contractId,
+        limit,
+        refusal(
+          'option_net_floor',
+          `${detail.words} wasn't sold because its mid was $${limit.toFixed(2)}; the block's minimum credit is $${new Decimal(input.walk.minCredit ?? '0').toFixed(2)} a contract ($${f.floor.toFixed(2)} a share)`,
+        ),
+        detail,
+      );
+  }
   const sized = sizeOrder({
     order: { side: order.side, quantity: { ...order.quantity, rounding: 'down' } },
     referencePrice: limit,
@@ -990,6 +1027,11 @@ export async function manageOptionOrders(ctx: OptionPassContext): Promise<void> 
       await replaceAt(ctx, o, touch, quote, rec);
       continue;
     }
+    // N648: a single sold block's entry walks to its floor instead (as a sold set does, N574).
+    if (detail.walk && o.intent.phase === 'entry') {
+      await walkOrder(ctx, o, detail.walk, rec);
+      continue;
+    }
     if (rec.repricedAt === undefined) {
       if (t - rec.sentAt < timeout) continue;
       const quote = await ctx.quotes.optionQuote(o.symbol);
@@ -1023,6 +1065,85 @@ export async function manageOptionOrders(ctx: OptionPassContext): Promise<void> 
   // Orders that ended are forgotten.
   if (state.orders)
     state.orders = Object.fromEntries(Object.entries(state.orders).filter(([id]) => live.has(id)));
+}
+
+type WalkRec = { sentAt: number; repricedAt?: number | undefined; walked?: number | undefined };
+
+/**
+ * N648: a single sold option block's entry, each pass: 4 equal steps 90 s
+ * apart from the mid it was sent at to its floor (the last step is the floor
+ * itself, never under it), then canceled once the floor has worked 120 s
+ * unfilled: 8 minutes in all, the sold set's walk (N574). A fill, whole or
+ * part, stops the steps; the rest is canceled when the step's time is up.
+ * Each step is one replace, recorded with its price, step and the contract's
+ * quote when the pass's marks didn't just ask for it.
+ */
+async function walkOrder(
+  ctx: OptionPassContext,
+  o: RuntimeWork['working'][number],
+  walk: NonNullable<OptionOrderDetail['walk']>,
+  rec: WalkRec,
+): Promise<void> {
+  const state = optionsState(ctx.work);
+  const t = ctx.now.getTime();
+  const taken = rec.walked ?? 0;
+  const since = rec.repricedAt ?? rec.sentAt;
+  const filledAny = o.state === 'partially_filled';
+  if (taken < walk.steps && !filledAny) {
+    if (t - since < walk.stepSec * 1000) return;
+    const step = taken + 1;
+    const limit = walkCredit({ from: walk.from, floor: walk.floor, step, steps: walk.steps });
+    const done = { ...rec, repricedAt: t, walked: step };
+    const replace = ctx.broker.replaceOrder?.bind(ctx.broker);
+    // An order sent at its floor has nowhere to go: the step is only waited out.
+    const prev =
+      taken === 0
+        ? new Decimal(walk.from)
+        : walkCredit({ from: walk.from, floor: walk.floor, step: taken, steps: walk.steps });
+    if (!replace || !o.brokerOrderId || limit.eq(prev)) {
+      state.orders = { ...state.orders, [o.intent.id]: done };
+      return;
+    }
+    const quotes = ctx.quotes.optionQuotes
+      ? await ctx.quotes.optionQuotes([o.symbol], { ifDue: true })
+      : new Map<string, OptionQuote>();
+    const q = quotes.get(o.symbol);
+    try {
+      const r = await replace(ctx.work.accountId, o.brokerOrderId, {
+        limitPrice: limit.toString(),
+        clientOrderId: walkClientOrderId(o.intent.idempotencyKey, step),
+      });
+      await recordReprice(ctx.tx, o.intent.id, {
+        brokerOrderId: r.brokerOrderId,
+        limitPrice: limit.toString(),
+        step,
+        steps: walk.steps,
+        ...(q ? { quote: quoteRecord(q, ctx.now) } : {}),
+      });
+    } catch (e) {
+      if (e instanceof BrokerUnavailableError) return;
+      if (!(e instanceof BrokerRejectedError)) throw e;
+      // Filled or ended at the broker meanwhile: the next sync says which.
+      ctx.logger.info({ intentId: o.intent.id, step, err: e.message }, 'options walk step refused');
+    }
+    state.orders = { ...state.orders, [o.intent.id]: done };
+    return;
+  }
+  if (t - since < (taken >= walk.steps ? walk.floorSec : walk.stepSec) * 1000) return;
+  const minutes = (walk.steps * walk.stepSec + walk.floorSec) / 60;
+  const floor = `$${new Decimal(walk.floor).toFixed(2)}`;
+  const basis =
+    walk.basis === 'min_credit'
+      ? `the block's minimum credit of $${new Decimal(walk.minCredit ?? '0').toFixed(2)} a contract`
+      : 'the bid when it was placed';
+  await requestCancel(
+    ctx.tx,
+    o.intent.id,
+    'app',
+    filledAny
+      ? `Canceled the rest: part filled while stepping to its floor, ${floor} (${basis})`
+      : `Canceled: not filled at its floor, ${floor} (${basis}), after ${walk.steps} steps over ${minutes} minutes`,
+  );
 }
 
 const quoteDetail = (q: OptionQuote) => ({ bid: String(q.bid), ask: String(q.ask), at: q.at });

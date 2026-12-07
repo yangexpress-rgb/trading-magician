@@ -188,7 +188,7 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
   await expect(buyRow.getByText('Filled', { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(buyRow).toContainText('Paper');
   await expect(buyRow).toContainText('20 / 20');
-  await expect(tabsNav.getByRole('link', { name: /^Positions/ })).toHaveText(/1 open/);
+  await expect(tabsNav.getByRole('link', { name: /^Positions/ })).toHaveText(/1 held/);
   await expect(tabsNav.getByRole('link', { name: /^Strategies/ })).toHaveText(/1 running/);
   await toTab('Positions');
   const positions = page.getByRole('table', { name: 'Positions' });

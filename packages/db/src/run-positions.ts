@@ -10,7 +10,15 @@ import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
 import { loadLedger } from './performance';
-import { bookValuations, fills, instruments, orderIntents, strategyRuntimes } from './schema';
+import { latestMarks, positionPrice } from './latest-marks';
+import {
+  bookValuations,
+  fills,
+  instruments,
+  orderIntents,
+  strategyRuntimes,
+  tradingAccounts,
+} from './schema';
 
 /**
  * What a run holds, in plain sight (Wheel brief v0.5 §11, N409 to N411, ADR 0126),
@@ -228,6 +236,8 @@ export interface PositionLine extends RunHolding {
   markStale: boolean;
   /** No current price: shown flagged and left out of the total (P4). */
   unmarked: boolean;
+  /** Priced from the broker's last position report, not the valuation (N513). */
+  brokerPriced: boolean;
   /** Signed: a short holding is a liability, so its value is negative. */
   marketValue: string | null;
   unrealized: string | null;
@@ -247,6 +257,8 @@ export interface RunPositions {
   pnl: string;
   /** Holdings left out of the total for want of a price. */
   unmarked: number;
+  /** Holdings priced from the broker's report; Performance does not count these yet. */
+  brokerPriced: number;
   /** When the marks are from: the run's latest valuation; null before its first. */
   asOf: string | null;
 }
@@ -254,8 +266,13 @@ export interface RunPositions {
 /** The Positions section of one run (N409). */
 export async function runPositions(tx: Transaction, runtimeId: string): Promise<RunPositions> {
   const [run] = await tx
-    .select({ startingCapital: strategyRuntimes.startingCapital })
+    .select({
+      startingCapital: strategyRuntimes.startingCapital,
+      brokerPositions: tradingAccounts.brokerPositions,
+      brokerPositionsAt: tradingAccounts.brokerPositionsAt,
+    })
     .from(strategyRuntimes)
+    .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
     .where(eq(strategyRuntimes.id, runtimeId));
   const startingCapital = new Decimal(run?.startingCapital ?? 0);
   const summary = (await runHoldings(tx, [runtimeId])).get(runtimeId);
@@ -289,6 +306,21 @@ export async function runPositions(tx: Transaction, runtimeId: string): Promise<
     });
   }
 
+  // Each holding's price as Execution › Positions reads it (N513, N650): the
+  // instrument's newest mark while current, else the broker's own price from
+  // its last report, else the old mark flagged stale. One price per holding.
+  const brokerPriced = new Set<string>();
+  const held = await latestMarks(
+    tx,
+    (summary?.holdings ?? []).map((h) => h.instrumentId),
+  );
+  for (const h of summary?.holdings ?? []) {
+    const price = positionPrice(held.get(h.instrumentId), run, h.instrumentId);
+    if (!price) continue;
+    marks.set(h.instrumentId, { price: price.price, at: price.at, stale: price.stale });
+    if (price.broker) brokerPriced.add(h.instrumentId);
+  }
+
   const { ledger } = await loadLedger(tx, { runtimeIds: [runtimeId] });
   const books = new Map<string, BookValue>(
     valueBooks(ledger, marks).map((b) => [b.instrumentId, b]),
@@ -313,6 +345,7 @@ export async function runPositions(tx: Transaction, runtimeId: string): Promise<
       markAt: marked && b?.mark ? b.mark.at.toISOString() : null,
       markStale: (marked && b?.mark?.stale) || false,
       unmarked: !marked,
+      brokerPriced: marked && brokerPriced.has(h.instrumentId),
       marketValue: mv ? money(mv) : null,
       unrealized: marked && b ? money(b.unrealized) : null,
       unrealizedPct:
@@ -332,6 +365,7 @@ export async function runPositions(tx: Transaction, runtimeId: string): Promise<
     equity: money(equity),
     pnl: money(equity.minus(startingCapital)),
     unmarked: lines.filter((l) => l.unmarked).length,
+    brokerPriced: lines.filter((l) => l.brokerPriced).length,
     asOf: asOf ? asOf.toISOString() : null,
   };
 }

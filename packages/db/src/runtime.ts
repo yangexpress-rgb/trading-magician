@@ -144,7 +144,17 @@ export interface RuntimeState {
    */
   options?:
     | {
-        orders?: Record<string, { sentAt: number; repricedAt?: number | undefined }> | undefined;
+        orders?:
+          | Record<
+              string,
+              {
+                sentAt: number;
+                repricedAt?: number | undefined;
+                /** N648: a single sold block's walk: the steps taken so far. */
+                walked?: number | undefined;
+              }
+            >
+          | undefined;
         picks?:
           | Record<string, { contract: string; words: string; at: string; listVersion: string }>
           | undefined;
@@ -338,6 +348,11 @@ export interface MachineActiveTransition {
   /** This round's sells, then its buys, have been placed (or had nothing to place). */
   sellsPlaced: boolean;
   buysPlaced: boolean;
+  /**
+   * N647: the round whose unfinished end has been reported (the "rebalance
+   * unfinished" rule was judged set for it). Unset on runs from before N647.
+   */
+  unfinishedRound?: number | undefined;
 }
 
 /** One options combo order a run placed (ADR 0123 Phase O2). */

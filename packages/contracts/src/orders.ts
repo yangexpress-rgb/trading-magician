@@ -112,6 +112,14 @@ export const listOrdersQuery = z.object({
   dir2: z.enum(['asc', 'desc']).optional(),
   /** Header filters (N594), JSON. */
   cf: columnFiltersParam.optional(),
+  /**
+   * N649: `1` keeps attempts refused before they reached the broker. The
+   * Orders list leaves them out: they are decision events, not orders.
+   */
+  unsent: z
+    .enum(['0', '1'])
+    .optional()
+    .transform((v) => v === '1'),
 });
 export type ListOrdersQuery = z.input<typeof listOrdersQuery>;
 

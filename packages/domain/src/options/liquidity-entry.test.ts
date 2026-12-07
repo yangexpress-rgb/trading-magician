@@ -10,6 +10,8 @@ import {
   spreadPctOf,
   steppedExpiries,
   walkNet,
+  walkCredit,
+  soldLegFloor,
   OPTIONS_DEFAULTS,
   wingLegs,
   type ContractListEntry,
@@ -25,6 +27,36 @@ import { budgetRetryAt, BUDGET_RETRY_SEC } from '../strategy/wheel';
  * the pure rules behind §4's acceptance checks. The worker suite plays the
  * same checks through passes against the fake broker.
  */
+
+describe('single sold option walk to its floor (Yong, Dec 7, N648)', () => {
+  const at = (from: string, floor: string) => (step: number) =>
+    walkCredit({ from, floor, step, steps: 4 }).toFixed(2);
+
+  it('static quote, bid B under mid M: four equal steps from M to B, the last one B', () => {
+    // S00101 XLF 56P, Dec 7: 0.87 / 1.08, sent at $0.98.
+    expect([1, 2, 3, 4].map(at('0.98', '0.87'))).toEqual(['0.95', '0.93', '0.90', '0.87']);
+    // S00108 XLE 63.5P, Dec 7: 1.86 / 2.26, sent at $2.06.
+    expect([1, 2, 3, 4].map(at('2.06', '1.86'))).toEqual(['2.01', '1.96', '1.91', '1.86']);
+  });
+
+  it('never goes under the floor: past the last step, or sent at or under it', () => {
+    expect(at('0.98', '0.87')(5)).toBe('0.87');
+    expect(at('0.87', '0.87')(1)).toBe('0.87');
+    expect(at('0.85', '0.87')(1)).toBe('0.87');
+    for (let step = 1; step <= 6; step++)
+      expect(Number(at('1.03', '1.00')(step))).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the floor is the minimum credit, dollars a contract, when set; else the bid', () => {
+    expect(soldLegFloor({ minCredit: '90', bid: '0.87' })).toEqual({
+      floor: new Decimal('0.9'),
+      basis: 'min_credit',
+    });
+    // Never stepped through, even with the bid lower; a part cent rounds up.
+    expect(soldLegFloor({ minCredit: '90.5', bid: '0.87' }).floor.toFixed(2)).toBe('0.91');
+    expect(soldLegFloor({ bid: '0.87' })).toEqual({ floor: new Decimal('0.87'), basis: 'bid' });
+  });
+});
 
 describe('sold-set walk to the floor (fill-mechanics note, Dec 4, N574)', () => {
   it('steps in four equal parts from the mid to the floor, never through it', () => {
