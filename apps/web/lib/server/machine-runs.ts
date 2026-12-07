@@ -42,6 +42,7 @@ export async function machineRunsOf(
       transitions: transitions.map((t) => ({
         seq: t.seq,
         kind: t.kind,
+        cycleId: t.cycleId,
         decidedOn: t.decidedOn,
         fromStateId: t.fromStateId,
         toStateId: t.toStateId,

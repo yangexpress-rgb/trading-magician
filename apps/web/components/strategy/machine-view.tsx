@@ -55,6 +55,8 @@ export interface MachineRunView {
   transitions: {
     seq: number;
     kind: 'start' | 'switch';
+    /** The cycle its orders belong to (N646); null when it opened none. */
+    cycleId: string | null;
     decidedOn: string;
     fromStateId: string | null;
     toStateId: string;

@@ -258,6 +258,8 @@ export function Table({
       for (const body of Array.from(table.tBodies))
         for (const row of Array.from(body.rows))
           for (const cell of Array.from(row.cells)) {
+            // A cell across the row (`data-own-label`) names itself, not a column.
+            if (cell.hasAttribute('data-own-label')) continue;
             const th = head ? cellAt(head, columnOf(cell)) : null;
             const name = th?.textContent?.trim() ?? '';
             if (cell.dataset.label !== name) cell.dataset.label = name;

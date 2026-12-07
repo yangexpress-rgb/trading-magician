@@ -204,6 +204,7 @@ export default async function StrategyExecutionPage({
               machine={machine}
               symbols={loaded.symbols}
               closes={loaded.closes}
+              prefs={prefs}
             />
             <MachineStateTimes
               runs={loaded.machineRuns}
@@ -290,7 +291,12 @@ export default async function StrategyExecutionPage({
         </section>
       )}
       {machine && (
-        <MachineTransitions runs={loaded.machineRuns} machine={machine} symbols={loaded.symbols} />
+        <MachineTransitions
+          runs={loaded.machineRuns}
+          machine={machine}
+          symbols={loaded.symbols}
+          prefs={prefs}
+        />
       )}
     </>
   );

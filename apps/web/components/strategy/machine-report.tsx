@@ -2,6 +2,7 @@
 
 import type { MachineDefinition, MachineCondition } from '@tm/domain';
 import { Table, Td, Th } from '@tm/ui';
+import { Fragment, type ReactNode } from 'react';
 import { Signed } from '@/components/signed';
 import { Truth } from '@/components/strategy/backtest-detail';
 import { formatDay, formatSignedMoney } from '@/lib/backtest-text';
@@ -315,6 +316,7 @@ export function TransitionsTable({
   symbol,
   label = 'State transitions',
   rowAndState = false,
+  below,
 }: {
   transitions: readonly TransitionRow[];
   name: Names;
@@ -323,7 +325,10 @@ export function TransitionsTable({
   label?: string;
   /** Add Row (the deciding row's number) and State (the state entered) columns (N620). */
   rowAndState?: boolean;
+  /** Shown on its own line under each transition, across the table (N646: its orders). */
+  below?: ((t: TransitionRow) => ReactNode) | undefined;
 }) {
+  const columns = rowAndState ? 7 : 5;
   const rowNumber = (t: TransitionRow) => {
     const id = t.kind === 'start' ? (t.entered?.rowId ?? null) : t.rowId;
     const index = id ? (machine?.machine.rows.findIndex((r) => r.id === id) ?? -1) : -1;
@@ -344,45 +349,62 @@ export function TransitionsTable({
       </thead>
       <tbody>
         {[...transitions].reverse().map((t) => (
-          <tr key={t.key}>
-            <Td>{t.on}</Td>
-            <Td>
-              {t.kind === 'start'
-                ? `Start in ${name(t.toStateId)}`
-                : `${name(t.fromStateId)} → ${name(t.toStateId)}`}
-            </Td>
-            {rowAndState && <Td numeric>{rowNumber(t)}</Td>}
-            {rowAndState && <Td>{name(t.toStateId)}</Td>}
-            <Td>
-              {OUTCOME_TEXT[t.outcome] ?? t.outcome}
-              {t.completedOn ? ` (${t.completedOn})` : ''}
-            </Td>
-            <Td numeric>{t.attempts}</Td>
-            <Td>
-              {t.kind === 'start' && t.entered === undefined ? (
-                <span className="text-sm text-ink-muted">Replayed state</span>
-              ) : t.kind === 'start' ? (
-                <details>
-                  <summary className="cursor-pointer text-sm">Why</summary>
-                  <div className="mt-1">
-                    <StartWhyLines
-                      machine={machine}
-                      toStateId={t.toStateId}
-                      entered={t.entered ?? null}
-                      symbol={symbol}
-                    />
+          <Fragment key={t.key}>
+            <tr className={below ? '[&>td]:border-b-0' : undefined}>
+              <Td>{t.on}</Td>
+              <Td>
+                {t.kind === 'start'
+                  ? `Start in ${name(t.toStateId)}`
+                  : `${name(t.fromStateId)} → ${name(t.toStateId)}`}
+              </Td>
+              {rowAndState && <Td numeric>{rowNumber(t)}</Td>}
+              {rowAndState && <Td>{name(t.toStateId)}</Td>}
+              <Td>
+                {OUTCOME_TEXT[t.outcome] ?? t.outcome}
+                {t.completedOn ? ` (${t.completedOn})` : ''}
+              </Td>
+              <Td numeric>{t.attempts}</Td>
+              <Td>
+                {t.kind === 'start' && t.entered === undefined ? (
+                  <span className="text-sm text-ink-muted">Replayed state</span>
+                ) : t.kind === 'start' ? (
+                  <details>
+                    <summary className="cursor-pointer text-sm">Why</summary>
+                    <div className="mt-1">
+                      <StartWhyLines
+                        machine={machine}
+                        toStateId={t.toStateId}
+                        entered={t.entered ?? null}
+                        symbol={symbol}
+                      />
+                    </div>
+                  </details>
+                ) : (
+                  <details>
+                    <summary className="cursor-pointer text-sm">Why</summary>
+                    <div className="mt-1">
+                      <WhyLines machine={machine} rowId={t.rowId} why={t.why} symbol={symbol} />
+                    </div>
+                  </details>
+                )}
+              </Td>
+            </tr>
+            {below && (
+              <tr>
+                <td
+                  colSpan={columns}
+                  data-label=""
+                  data-own-label
+                  className="border-b border-line px-3 pb-2 pt-0"
+                >
+                  <div className="pl-3 border-l-2 border-line">
+                    <p className="text-xs text-ink-muted">Orders</p>
+                    {below(t)}
                   </div>
-                </details>
-              ) : (
-                <details>
-                  <summary className="cursor-pointer text-sm">Why</summary>
-                  <div className="mt-1">
-                    <WhyLines machine={machine} rowId={t.rowId} why={t.why} symbol={symbol} />
-                  </div>
-                </details>
-              )}
-            </Td>
-          </tr>
+                </td>
+              </tr>
+            )}
+          </Fragment>
         ))}
       </tbody>
     </Table>
