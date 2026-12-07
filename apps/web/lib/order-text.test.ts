@@ -36,6 +36,10 @@ describe('order timeline text', () => {
     expect(describeEvent(event('option_reprice', { netLimit: '-2.18', step: 2, steps: 4 }))).toBe(
       'Set re-priced to a $2.18 credit (step 2 of 4)',
     );
+    // N648: a single sold option's walk step names its price and the step.
+    expect(describeEvent(event('option_reprice', { limitPrice: '0.93', step: 2, steps: 4 }))).toBe(
+      'Re-priced to $0.93 (step 2 of 4)',
+    );
   });
 
   it('names holdings and prices without relying on colour or sign alone', () => {

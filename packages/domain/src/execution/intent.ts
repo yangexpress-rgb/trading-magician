@@ -84,6 +84,23 @@ export interface OptionOrderDetail {
    * constituent width for a set of two or more spreads (an iron condor).
    */
   net?: { mid: string; floor: string; width: string; pct?: number | undefined } | undefined;
+  /**
+   * N648: a single sold option block's entry walks from its mid (`from`) to
+   * its floor in `steps` equal steps `stepSec` apart, and is canceled once the
+   * floor has worked `floorSec` unfilled. The floor, per share, is the block's
+   * minimum credit (`minCredit`, dollars a contract) or else the bid at placement.
+   */
+  walk?:
+    | {
+        from: string;
+        floor: string;
+        basis: 'min_credit' | 'bid';
+        minCredit?: string | undefined;
+        steps: number;
+        stepSec: number;
+        floorSec: number;
+      }
+    | undefined;
   /** Why the app placed it, for a lifecycle close (e.g. closed before expiry). */
   lifecycle?: string | undefined;
   /**

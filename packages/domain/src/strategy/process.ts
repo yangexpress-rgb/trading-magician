@@ -78,6 +78,14 @@ export const isSoldSet = (b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean =>
 export const isSoldBlock = (b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean =>
   !isAssetBlock(b) && b.legs.some((l) => l.side === 'sell_short');
 
+/**
+ * N648: a block that sells one option on its own, a single Sell Put or Sell
+ * Call (not a set, not an Asset block). Its entry walks to its floor, its
+ * minimum credit or the bid.
+ */
+export const isSingleSoldOption = (b: Pick<BlockWithLeg, 'block' | 'legs'>): boolean =>
+  !isAssetBlock(b) && !isLegSet(b) && b.legs.length === 1 && b.legs[0]?.side === 'sell_short';
+
 /** A sold set's legs, short legs and long legs per right (N431): defined risk needs longs ≥ shorts. */
 export function setShortsOverLongs(b: Pick<BlockWithLeg, 'legs'>): { call: number; put: number } {
   const net = (right: 'put' | 'call') =>
@@ -374,7 +382,8 @@ export function setLegSide(
 /**
  * Keeps an options block's settings to what its legs allow (N431): Assigned
  * wherever a leg is sold (it repeats the block until chosen), the put shares'
- * choice on a sold set only, the cost floor on a single Sell Call only.
+ * choice on a sold set only, the cost floor on a single Sell Call only, the
+ * minimum credit on a single sold block only (N648).
  */
 function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition {
   const p = def.process;
@@ -383,7 +392,7 @@ function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition 
   const sold = b.legs.some((l) => l.side === 'sell_short');
   const set = b.legs.length > 1;
   const { assigned, ...on } = b.block.on;
-  const { assignedShares, costFloor, allowUndefinedRisk, ...rest } = b.block;
+  const { assignedShares, costFloor, allowUndefinedRisk, minCredit, ...rest } = b.block;
   const action = blockAction(b.leg);
   const next: ProcessBlock = {
     ...rest,
@@ -392,6 +401,8 @@ function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition 
     ...(!set && action?.side === 'sell' && action.right === 'call' && costFloor !== undefined
       ? { costFloor }
       : {}),
+    // N648: the minimum credit on a single sold block only.
+    ...(!set && action?.side === 'sell' && minCredit !== undefined ? { minCredit } : {}),
     on: { ...on, ...(sold ? { assigned: assigned ?? { kind: 'repeat' } } : {}) },
   };
   return {
@@ -473,6 +484,7 @@ export function changeBlockAction(
     assignedShares,
     allowUndefinedRisk,
     ivGate,
+    minCredit,
     on,
     ...rest
   } = block;
@@ -491,6 +503,7 @@ export function changeBlockAction(
           ...(assignedShares !== undefined ? { assignedShares } : {}),
           ...(allowUndefinedRisk !== undefined ? { allowUndefinedRisk } : {}),
           ...(ivGate !== undefined ? { ivGate } : {}),
+          ...(minCredit !== undefined ? { minCredit } : {}),
           // Assigned is kept here; `fitBlock` keeps it only where a leg is sold.
           on: {
             expired: on.expired ?? repeat,
@@ -709,6 +722,14 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         'process_cost_floor',
         `Block ${b.index + 1}: the cost floor is for a block that sells calls`,
         [...at, 'costFloor'],
+        b.block.id,
+      );
+    if (b.block.minCredit !== undefined && !isSingleSoldOption(b))
+      add(
+        'error',
+        'process_min_credit',
+        `Block ${b.index + 1}: the minimum credit is for a single block that sells a put or call`,
+        [...at, 'minCredit'],
         b.block.id,
       );
     const kinds = (b.block.exits ?? []).map((e) => e.kind);

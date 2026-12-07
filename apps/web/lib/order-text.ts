@@ -121,6 +121,13 @@ export function describeEvent(e: TimelineItem): string {
           ? `Set re-priced to ${net} (step ${d.step} of ${d.steps})`
           : `Set re-priced to ${net}`;
       }
+      // N648: a single sold option's walk step names its price and the step.
+      if (
+        typeof d.limitPrice === 'string' &&
+        typeof d.step === 'number' &&
+        typeof d.steps === 'number'
+      )
+        return `Re-priced to ${formatPrice(d.limitPrice)} (step ${d.step} of ${d.steps})`;
       // Options orders are re-priced once, a third of the way to the touch (ADR 0123).
       return typeof d.limitPrice === 'string'
         ? `Re-priced to ${formatPrice(d.limitPrice)}`

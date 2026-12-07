@@ -175,3 +175,26 @@ contracts" beside $0.00 premium.
   call and 1 put; bought 2 contracts, for a $2.24 credit"; "Sold 1 put at $1.12"). A decision that
   placed nothing says "Nothing was placed"; its refusals and retries keep their own lines. A decision
   stored before N512 (no decision time) says "Sent …" from its counts.
+
+## Amendment, 2026-12-07: single sold options walk to their floor (N648)
+
+Yong, Dec 7. S00101's XLF 56P (0.87 / 1.08, sent at $0.98) and S00108's XLE 63.5P (1.86 / 2.26,
+sent at $2.06) were each re-priced once, a third of the way to the bid, and canceled 120 s later,
+while the morning's two sold sets filled under the walk (N574). Non-fill after one re-price was the
+binding constraint on single sold entries.
+
+- **N648.** A process block that sells one option on its own (a single Sell Put or Sell Call) walks
+  its entry exactly as a sold set does: sent at the mid, 4 equal steps 90 s apart to its floor, the
+  last step the floor and never under it, a fill (whole or part) stops the steps, canceled once the
+  floor has worked 120 s unfilled, the day then over (N575). The floor is the block's new
+  `minCredit` (dollars a contract, rounded up to the cent a share) when set, never stepped through
+  even with the bid lower, and a mid under it is refused `option_net_floor` like a set under its
+  floor; without it, the bid at placement. Each step is one replace, recorded with its price, step
+  and the contract's quote. The walk is kept on the order's detail (`walk`), so a restart
+  continues it from the runtime's `options.orders` record (`walked`).
+- **Unchanged.** Sets, bought blocks, rolls, assignment, closes and exits keep their paths;
+  ordinary (non-process) strategies' options legs keep the one re-price. Back tests keep the single
+  fill at the mid less slippage.
+- **Bought legs later.** The walk lives in `manageOptionOrders` beside the one re-price, keyed by
+  the order's `walk` detail, so a bought single leg could use it by giving `walkCredit` a mirror
+  (mid up to a ceiling: a maximum debit, else the ask). Not built.
