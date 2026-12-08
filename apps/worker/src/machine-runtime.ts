@@ -25,6 +25,7 @@ import {
   saveRuntimeState,
   updateTransition,
   type MachineActiveTransition,
+  type CloseProvenance,
   type MachineCloseDecision,
   type MachineRunState,
   type TransitionEntered,
@@ -64,9 +65,11 @@ import {
   type Quote,
   type RebalancePlan,
 } from '@tm/domain';
+import { ALPACA_DATA_FEED } from '@tm/alpaca';
 import Decimal from 'decimal.js';
 import { equityLimits } from './equity-limits';
 import { effectivePriceAgeSec } from './feed-watch';
+import type { BarFeed } from './routed-history';
 import type { RuntimeCaches } from './runtime';
 
 /**
@@ -98,6 +101,8 @@ export interface MachinePassContext {
   health: { feedLive?: boolean | undefined };
   caches?: RuntimeCaches | undefined;
   scope: string;
+  /** Which feed gives an instrument's bars, for each close reading's source line (N652). */
+  feedOf?: ((instrumentId: string, symbol: string) => Promise<BarFeed | undefined>) | undefined;
   /** The usual send path (`submit` in runtime.ts): account check, broker, audit. */
   submit: (
     tx: Transaction,
@@ -197,7 +202,10 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     const decision = decideDay(def.machine, v, view);
     m.lastDecidedOn = on;
     if (++seen > pending - KEEP_CLOSES)
-      closes.push(closeDecision(def.machine, { on, v, decision }, view, rows));
+      closes.push({
+        ...closeDecision(def.machine, { on, v, decision }, view, rows),
+        provenance: { decidedAt: now.toISOString(), series: barsRead(def, work, data, end) },
+      });
     if (decision.kind !== 'switch') continue;
     m.switches.push({ on, fromStateId: v.current, toStateId: decision.toStateId });
     const row = rows.get(decision.rowId);
@@ -218,6 +226,7 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
       why,
     };
   }
+  if (closes.length > 0) await nameFeeds(closes, work, ctx.feedOf);
   await recordCloseDecisions(tx, work.userId, work.id, closes);
   const current = m.switches.at(-1)?.toStateId ?? m.start.stateId;
 
@@ -418,6 +427,58 @@ export function closeDecision(
     rowId: decision.rowId ?? null,
     rows: tested,
   };
+}
+
+/**
+ * Each bar series the rows read and the newest bar of it at a close's end
+ * (N652): the bars the reading's values came from. Feeds are named after.
+ */
+function barsRead(
+  def: MachineDefinition,
+  work: RuntimeWork,
+  data: LoadedData,
+  end: number,
+): CloseProvenance['series'] {
+  const read = new Map(machineSeries(def).map((e) => [seriesKey(e), e]));
+  return [...read.entries()].map(([key, e]) => {
+    const bar = (data.series.get(key) ?? []).findLast((b) => Date.parse(b.end) <= end);
+    return {
+      instrumentId: e.instrumentId,
+      symbol: work.instruments.get(e.instrumentId)?.symbol ?? '?',
+      interval: e.interval,
+      adjustment: e.adjustment,
+      session: e.session,
+      feed: null,
+      bar: bar ? { start: bar.start, end: bar.end } : null,
+    };
+  });
+}
+
+/** Names the feed of each series a reading read (N652), as the routes give it now, at decision time. */
+async function nameFeeds(
+  closes: MachineCloseDecision[],
+  work: RuntimeWork,
+  feedOf: MachinePassContext['feedOf'],
+): Promise<void> {
+  if (!feedOf) return;
+  const feeds = new Map<string, CloseProvenance['series'][number]['feed']>();
+  for (const c of closes)
+    for (const s of c.provenance?.series ?? []) {
+      if (!feeds.has(s.instrumentId)) {
+        const f = await feedOf(s.instrumentId, work.instruments.get(s.instrumentId)?.symbol ?? '');
+        feeds.set(
+          s.instrumentId,
+          f
+            ? {
+                name: f.name,
+                provider: f.provider,
+                ...(f.provider === 'alpaca' ? { dataFeed: ALPACA_DATA_FEED } : {}),
+              }
+            : null,
+        );
+      }
+      s.feed = feeds.get(s.instrumentId) ?? null;
+    }
 }
 
 function whyOf(

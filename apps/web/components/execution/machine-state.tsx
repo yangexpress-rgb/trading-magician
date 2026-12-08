@@ -1,7 +1,12 @@
 'use client';
 
-import type { MachineCloseDecision } from '@tm/db';
-import type { DisplayPreferences, MachineDefinition } from '@tm/domain';
+import type { CloseProvenance, KeptCloseDecision } from '@tm/db';
+import {
+  formatDateTimeWithZone,
+  machineSeries,
+  type DisplayPreferences,
+  type MachineDefinition,
+} from '@tm/domain';
 import { Card, cx } from '@tm/ui';
 import { useMemo, useState } from 'react';
 import { OrderDrawer } from '@/components/orders/order-drawer';
@@ -58,7 +63,7 @@ const changeText = (
     : `${stateName(t.fromStateId)} → ${stateName(t.toStateId)}`;
 
 /** Each run's kept close decisions, newest first (N619). */
-export type CloseDecisions = Record<string, readonly MachineCloseDecision[]>;
+export type CloseDecisions = Record<string, readonly KeptCloseDecision[]>;
 
 function useNames(machine: MachineDefinition, symbols: Props['symbols']) {
   const bySymbol = new Map(symbols);
@@ -148,6 +153,7 @@ export function MachineCurrentState({
                 machine={machine}
                 symbol={symbol}
                 stateName={stateName}
+                prefs={prefs}
               />
               {last && (
                 <div className="mt-3 border-t border-line pt-2">
@@ -278,11 +284,13 @@ function CloseReadings({
   machine,
   symbol,
   stateName,
+  prefs,
 }: {
-  closes: readonly MachineCloseDecision[];
+  closes: readonly KeptCloseDecision[];
   machine: MachineDefinition;
   symbol: (id: string) => string | undefined;
   stateName: (id: string | null) => string;
+  prefs: DisplayPreferences;
 }) {
   const [on, setOn] = useState(closes[0]?.on ?? '');
   const d = closes.find((c) => c.on === on) ?? closes[0];
@@ -337,6 +345,7 @@ function CloseReadings({
           and values.
         </span>
       </p>
+      <CloseSource decision={d} machine={machine} symbol={symbol} prefs={prefs} />
       <details>
         <summary className="cursor-pointer text-sm">
           Row by row: the {d.rows.length} rows tested
@@ -385,5 +394,85 @@ function CloseReadings({
         </div>
       </details>
     </div>
+  );
+}
+
+const INTERVAL_WORDS: Record<string, string> = {
+  '1m': '1-minute',
+  '5m': '5-minute',
+  '15m': '15-minute',
+  '30m': '30-minute',
+  '1h': 'hourly',
+  '4h': '4-hour',
+  '1d': 'daily',
+  '1w': 'weekly',
+};
+const ADJUSTMENT_WORDS: Record<string, string> = {
+  split_and_dividend: 'split- and dividend-adjusted',
+  split_only: 'split-adjusted',
+  none: 'unadjusted',
+};
+const SESSION_WORDS: Record<string, string> = {
+  regular: 'regular session',
+  extended: 'extended hours',
+};
+
+/** "daily bars, split- and dividend-adjusted, regular session". */
+const basisText = (s: { interval: string; adjustment: string; session: string }) =>
+  `${INTERVAL_WORDS[s.interval] ?? s.interval} bars, ${ADJUSTMENT_WORDS[s.adjustment] ?? s.adjustment}, ${SESSION_WORDS[s.session] ?? s.session}`;
+
+/** "Alpaca (SIP feed)": the feed's name, and the provider's own feed where it has one. */
+const feedText = (f: CloseProvenance['series'][number]['feed']) =>
+  f ? `${f.name}${f.dataFeed ? ` (${f.dataFeed.toUpperCase()} feed)` : ''}` : 'a feed not named';
+
+/**
+ * Where a close reading's values came from (N652): the feed and bars the
+ * worker read, kept with the reading at decision time. A reading kept before
+ * then says so, with the bars its rows read and when it was kept.
+ */
+export function CloseSource({
+  decision,
+  machine,
+  symbol,
+  prefs,
+}: {
+  decision: KeptCloseDecision;
+  machine: MachineDefinition;
+  symbol: (id: string) => string | undefined;
+  prefs: DisplayPreferences;
+}) {
+  const p = decision.provenance;
+  const when = (iso: string) => formatDateTimeWithZone(iso, prefs);
+  if (!p) {
+    const read = new Map<string, string>();
+    for (const e of machineSeries(machine))
+      read.set(
+        `${e.instrumentId}|${e.interval}|${e.adjustment}|${e.session}`,
+        `${symbol(e.instrumentId) ?? '?'} ${basisText(e)}`,
+      );
+    return (
+      <p className="text-xs text-ink-muted" aria-label="Source of this reading">
+        <span className="font-medium text-ink">Source:</span> not recorded with this reading
+        (readings kept before Dec 8, 2026 did not store their feed). Decided and kept{' '}
+        {when(decision.keptAt)}. The rows read {[...read.values()].join('; ')}.
+      </p>
+    );
+  }
+  // One clause per feed and bar basis, naming the symbols and the last bar read.
+  const groups = new Map<string, { head: string; parts: string[] }>();
+  for (const s of p.series) {
+    const key = `${feedText(s.feed)}|${basisText(s)}`;
+    const g = groups.get(key) ?? { head: `${feedText(s.feed)}, ${basisText(s)}`, parts: [] };
+    g.parts.push(
+      s.bar ? `${s.symbol} bar ending ${when(s.bar.end)}` : `${s.symbol}: no bar at this close`,
+    );
+    groups.set(key, g);
+  }
+  return (
+    <p className="text-xs text-ink-muted" aria-label="Source of this reading">
+      <span className="font-medium text-ink">Source:</span>{' '}
+      {[...groups.values()].map((g) => `${g.head}: ${g.parts.join(', ')}`).join('; ')}. Decided{' '}
+      {when(p.decidedAt)}; values are as stored then.
+    </p>
   );
 }

@@ -153,6 +153,26 @@ function computeSession(date: string): TradingSession | undefined {
   };
 }
 
+/**
+ * The time prices were last made in the regular session as of `t` (N653):
+ * `t` itself while a session is open, else the close of the latest session
+ * that closed at or before `t`. Undefined only with no session in 15 days.
+ */
+export function lastRegularPriceTime(t: number): number | undefined {
+  let date = nyDate(new Date(t));
+  for (let i = 0; i < 15; i++) {
+    const s = regularSession(date);
+    if (s) {
+      const open = Date.parse(s.open);
+      const close = Date.parse(s.close);
+      if (t >= open && t < close) return t;
+      if (t >= close) return close;
+    }
+    date = addDays(date, -1);
+  }
+  return undefined;
+}
+
 const DAY_MS = 86_400_000;
 /** Days since 1970-01-01 for a calendar date. */
 const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY_MS);

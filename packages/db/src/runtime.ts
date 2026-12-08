@@ -312,6 +312,31 @@ export interface MachineCloseDecision {
   /** The row that decided; null when no row was true. */
   rowId: string | null;
   rows: { rowId: string; truth: boolean | null; why: unknown[] }[];
+  /** Where the values came from, kept at decision time (N652); null for closes kept before. */
+  provenance?: CloseProvenance | null | undefined;
+}
+
+/**
+ * A close reading's source (N652, ADR 0176): when the worker decided the close
+ * and, for each bar series the rows read, the feed that gave it and the last
+ * bar read. Kept with the reading, never looked up again.
+ */
+export interface CloseProvenance {
+  /** When the worker decided the close (UTC ISO). */
+  decidedAt: string;
+  series: CloseSeriesSource[];
+}
+
+export interface CloseSeriesSource {
+  instrumentId: string;
+  symbol: string;
+  interval: string;
+  adjustment: string;
+  session: string;
+  /** The feed's name and provider; `dataFeed` is the provider's own feed, e.g. Alpaca's `sip`. */
+  feed: { name: string; provider: string; dataFeed?: string | undefined } | null;
+  /** The newest bar read for the close; null when the series had none. */
+  bar: { start: string; end: string } | null;
 }
 
 export interface MachineEnteredSwitch {

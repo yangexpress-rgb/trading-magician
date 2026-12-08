@@ -568,6 +568,7 @@ export async function runRuntimePass(
         health,
         caches: options.caches,
         scope: feeds.userId,
+        feedOf: (id, symbol) => history.feedOf(id, symbol),
         submit: (t, intentId, request) =>
           submit(t, { broker, work: machineWork, logger, health }, intentId, request),
       });

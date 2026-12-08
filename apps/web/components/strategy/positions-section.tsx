@@ -115,6 +115,11 @@ function RunPositionsCard({
                       (price from {l.markAt ? formatDateTime(l.markAt, prefs) : 'earlier'})
                     </span>
                   )}
+                  {l.brokerPriced && !l.markStale && l.markAt && (
+                    <span className="ml-2 text-xs text-ink-muted">
+                      (broker&apos;s price, {formatDateTime(l.markAt, prefs)})
+                    </span>
+                  )}
                 </Td>
                 <Td numeric>{formatQuantity(l.quantity)}</Td>
                 <Td numeric>{l.averageCost ? formatMoney(l.averageCost) : '—'}</Td>

@@ -50,3 +50,35 @@ describe('positionPrice (N650)', () => {
     expect(positionPrice(undefined, undefined, 'call')).toBeUndefined();
   });
 });
+
+// S00096 on Dec 7 2026 after the close: the label read "Prices as of 4:00 PM"
+// while SQQQ moved $47.10, $46.92, $46.90 between loads: the broker's
+// after-hours price replaced the close's mark once the report ran ahead of it.
+describe('positionPrice after the close (N653)', () => {
+  const closeMark = mark('47.27', '2026-12-07T20:59:00Z');
+  const evening = (at: string) => ({
+    brokerPositions: [
+      { instrumentId: 'sqqq', symbol: 'SQQQ', quantity: '94', averageCost: '43', price: '46.92' },
+    ],
+    brokerPositionsAt: new Date(at),
+  });
+  it("the session's last mark stays the price through the evening", () => {
+    for (const at of ['2026-12-07T21:30:00Z', '2026-12-08T00:10:00Z', '2026-12-08T13:00:00Z']) {
+      const p = positionPrice(closeMark, evening(at), 'sqqq');
+      expect(p?.broker).toBeUndefined();
+      expect(p?.price.toString()).toBe('47.27');
+    }
+  });
+  it('once the next session opens, a mark from the last close gives way to the report', () => {
+    const p = positionPrice(closeMark, evening('2026-12-08T14:45:00Z'), 'sqqq');
+    expect(p?.broker).toBe(true);
+  });
+  it('a mark from an earlier session still gives way to an evening report', () => {
+    const p = positionPrice(
+      mark('45.00', '2026-12-04T20:59:00Z'),
+      evening('2026-12-08T00:10:00Z'),
+      'sqqq',
+    );
+    expect(p?.broker).toBe(true);
+  });
+});

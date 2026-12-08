@@ -288,6 +288,16 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
       expect(d.rows.length).toBeGreaterThan(0);
       if (d.rowId) expect(d.rows.at(-1)!.rowId).toBe(d.rowId);
       expect(d.rows.slice(0, -1).every((r) => r.truth === false)).toBe(true);
+      // N652: each reading keeps its source: when it was decided, and for each
+      // series the rows read, the feed that gave it and the last bar read.
+      expect(d.provenance?.decidedAt).toBe(new Date(clock).toISOString());
+      expect(d.provenance?.series.length).toBeGreaterThan(0);
+      for (const s of d.provenance!.series) {
+        expect(s.symbol).toBe('DEMO-A');
+        expect(s.interval).toBe('1d');
+        expect(s.feed?.name).toBeTruthy();
+        expect(s.bar?.end.slice(0, 10)).toBe(d.on);
+      }
     }
     const notes = await asUser((tx) => listNotifications(tx, { limit: 50 }));
     expect(notes.notifications.some((n) => n.title.includes('replay done'))).toBe(true);

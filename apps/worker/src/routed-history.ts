@@ -18,6 +18,20 @@ import {
 import type { ProviderRegistry } from './providers';
 import { isPlatformRequest, PLATFORM_FEED, platformBars } from './sentiment/history';
 
+/** A bars feed as the routes name it (N652): the feed's own name and its provider. */
+export interface BarFeed {
+  name: string;
+  provider: string;
+}
+
+/**
+ * Bars through the tenant's routes, and which feed gives an instrument's bars:
+ * the one that answered it in this pass, else its route's primary (N652).
+ */
+export interface RoutedHistory extends HistoricalDataProvider {
+  feedOf(instrumentId: string, symbol: string): Promise<BarFeed | undefined>;
+}
+
 /**
  * Historical bars through the tenant's routes (§9.2; ADR 0017): each
  * instrument resolves to its bars route, and that route's feed answers,
@@ -37,11 +51,17 @@ export function createRoutedHistory(options: {
   background?: boolean;
   /** Told which feed answers each instrument, e.g. to name the source on a chart. */
   onFeed?: (instrumentId: string, feed: { id: string; name: string; provider: string }) => void;
-}): HistoricalDataProvider {
+}): RoutedHistory {
   const sources = new Map<string, HistoricalDataProvider | undefined>();
   let routing: Routing | undefined;
 
   type Candidate = { feedId: string; name: string; provider: string };
+  /** The feed that last answered each instrument here (N652). */
+  const answered = new Map<string, BarFeed>();
+  const tell = (instrumentId: string, feed: { id: string; name: string; provider: string }) => {
+    answered.set(instrumentId, { name: feed.name, provider: feed.provider });
+    options.onFeed?.(instrumentId, feed);
+  };
 
   /** The route's active feeds in order: the primary, then its fallback. */
   async function candidatesFor(instrumentId: string, symbol: string): Promise<Candidate[]> {
@@ -99,8 +119,18 @@ export function createRoutedHistory(options: {
     });
   }
 
-  const routed: HistoricalDataProvider = {
+  const routed: RoutedHistory = {
     id: 'routed',
+    async feedOf(instrumentId, symbol) {
+      const seen = answered.get(instrumentId);
+      if (seen) return seen;
+      try {
+        const first = (await candidatesFor(instrumentId, symbol))[0];
+        return first ? { name: first.name, provider: first.provider } : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     intervals: ['5m', '1h', '1d'],
     /**
      * The primary feed answers; when it cannot (it is unreachable, over its
@@ -112,7 +142,7 @@ export function createRoutedHistory(options: {
       // A platform index (FNG) is served from the app's own table for everyone (ADR 0140).
       if (isPlatformRequest(request)) {
         const series = await platformBars(options.inTenant, request, options.now());
-        options.onFeed?.(request.instrumentId, PLATFORM_FEED);
+        tell(request.instrumentId, PLATFORM_FEED);
         return series;
       }
       const candidates = await candidatesFor(request.instrumentId, request.symbol);
@@ -122,7 +152,7 @@ export function createRoutedHistory(options: {
         if (!source) continue;
         try {
           const series = await source.getBars(request);
-          options.onFeed?.(request.instrumentId, {
+          tell(request.instrumentId, {
             id: c.feedId,
             name: c.name,
             provider: c.provider,
@@ -190,7 +220,7 @@ export function createRoutedHistory(options: {
             out[i] = r;
             if (feed) {
               const request = requests[i] as BarRequest;
-              options.onFeed?.(request.instrumentId, {
+              tell(request.instrumentId, {
                 id: feedId,
                 name: feed.name,
                 provider: feed.provider,
