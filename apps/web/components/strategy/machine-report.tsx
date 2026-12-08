@@ -183,16 +183,27 @@ function alwaysTrue(machine: MachineDefinition | null, rowId: string | null): bo
 }
 
 /** The deciding row's checks as stored: truth, the condition in words, the values compared. */
+/** A row's reading at the same close, for a rule that refers to it (N654). */
+export interface RowReading {
+  truth: boolean | null;
+  why: readonly WhyCheck[];
+}
+
 export function CheckLines({
   machine,
   rowId,
   why,
   symbol,
+  refs,
+  depth = 0,
 }: {
   machine: MachineDefinition | null;
   rowId: string | null;
   why: readonly WhyCheck[];
   symbol: (id: string) => string | undefined;
+  /** Readings of the rows a rule refers to: each reference shows that row's checks under it. */
+  refs?: ReadonlyMap<string, RowReading> | undefined;
+  depth?: number;
 }) {
   const row = machine?.machine.rows.find((r) => r.id === rowId);
   const stateName = (id: string) => machine?.machine.states.find((s) => s.id === id)?.name;
@@ -223,10 +234,66 @@ export function CheckLines({
                 ({values.map((v) => v ?? 'unknown').join(' vs ')})
               </span>
             )}
+            {node?.kind === 'row_ref' && refs && (
+              <RefLines
+                machine={machine}
+                refRowId={node.rowId}
+                reading={refs.get(node.rowId)}
+                symbol={symbol}
+                refs={refs}
+                depth={depth}
+              />
+            )}
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * Under a rule that refers to another row (N654): that row's own conditions
+ * and values at the same close, so the reference's truth can be checked where
+ * it is read. Nested references go three deep, then point to the row.
+ */
+function RefLines({
+  machine,
+  refRowId,
+  reading,
+  symbol,
+  refs,
+  depth,
+}: {
+  machine: MachineDefinition | null;
+  refRowId: string;
+  reading: RowReading | undefined;
+  symbol: (id: string) => string | undefined;
+  refs: ReadonlyMap<string, RowReading>;
+  depth: number;
+}) {
+  const name = capitalise(rowTitle(machine, refRowId).replace(/ \(.*\)$/, ''));
+  if (!reading)
+    return (
+      <div className="w-full pl-6 text-xs text-ink-muted">{name} was not read at this close.</div>
+    );
+  if (depth >= 3 || reading.why.length === 0)
+    return (
+      <div className="w-full pl-6 text-xs text-ink-muted">
+        {reading.why.length === 0 ? `${name} has no condition: always true.` : `See ${name}.`}
+      </div>
+    );
+  return (
+    <div className="w-full border-l border-line pl-4" aria-label={`Conditions of ${name}`}>
+      <p className="text-xs text-ink-muted">{name}&apos;s conditions at this close:</p>
+      <CheckLines
+        machine={machine}
+        rowId={refRowId}
+        why={reading.why}
+        symbol={symbol}
+        refs={refs}
+        depth={depth + 1}
+      />
+    </div>
   );
 }
 

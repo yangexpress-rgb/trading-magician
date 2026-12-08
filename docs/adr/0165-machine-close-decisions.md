@@ -32,3 +32,11 @@ strategy is in its state today.
 
 Readings exist only for closes decided after this ships; earlier closes stay unrecorded. Rows
 grow by one per run per session (small jsonb). No change to decisions or orders.
+
+## Amendment (2026-12-08, N654)
+
+A reading also keeps, after the rows tested in order, every row that a tested row's rule refers
+to and that was not itself tested (`rows[].ref: true`), read at the same close. The display shows
+the referenced row's conditions and values under each "rule of row N" line (nested up to three
+deep), so a row's verdict can be reproduced from the lines under it. Yong's Dec 7 note found rows 8
+to 10 of S00099-AD decided by such references while their numeric comparisons were True.
