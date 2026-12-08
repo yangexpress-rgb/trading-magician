@@ -23,6 +23,9 @@ import { jobStates } from './sync';
  *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
  *   tm-companion trackb-ingest --symbol SPY              (Track B S1: fetch, store and tie out every sample day)
  *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
+ *   tm-companion exthours-mornings --symbol SPY [--now]   (Extended-hours study: fetch missing T+1 mornings + bars)
+ *   tm-companion exthours-run --symbol SPY               (Extended-hours study: per-day table, summary, verify)
+ *   tm-companion exthours-study <register|results> <file.json>  (Extended-hours study: write the STUDY record file)
  *   tm-companion study-register <file.json>              (study records: register a study and lock its bar, before the run)
  *   tm-companion study-results <file.json>               (study records: send a study's results, after the run;
  *                                                         a flow-eval result file becomes STUDY-1's results)
@@ -366,6 +369,64 @@ async function trackb(command: string, args: string[], home: string): Promise<nu
   return r.code;
 }
 
+/** The extended-hours entry study (brief v0.1, N655): research only, reads and writes the trackb folder. */
+async function exthours(command: string, args: string[], home: string): Promise<number> {
+  const tb = await import('./trackb');
+  const ex = await import('./exthours');
+  const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+  const python = await ensurePython(home, stamp);
+  await tb.ensurePyarrow(python, home, stamp);
+  const py = (pyArgs: string[]) =>
+    runProcess(python, ['-m', 'trackb.exthours', ...pyArgs], {
+      cwd: TRAINER_DIR,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      log: out,
+    });
+  if (command === 'exthours-study') {
+    const [kind, file] = args;
+    if ((kind !== 'register' && kind !== 'results') || !file) {
+      err('Usage: tm-companion exthours-study <register|results> <file.json>');
+      return 2;
+    }
+    const r = await py([kind, '--home', tb.trackbDir(home), '--out', file]);
+    if (r.code === 0)
+      out(`Next: tm-companion study-${kind === 'register' ? 'register' : 'results'} ${file}`);
+    return r.code;
+  }
+  const symbol = (flag(args, 'symbol') ?? 'SPY').toUpperCase();
+  if (symbol !== 'SPY' && symbol !== 'QQQ') {
+    err('The extended-hours study covers SPY and QQQ only (brief §5).');
+    return 2;
+  }
+  if (command === 'exthours-mornings') {
+    const config = await readConfig(home);
+    if (!config) {
+      err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+      return 2;
+    }
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const perMinute = Number(flag(args, 'calls') ?? tb.TRACKB_CALLS_PER_MINUTE);
+    const r = await ex.runMornings({
+      home,
+      cloud: tb.sipPages(client, new tb.CallPacer(perMinute)),
+      python,
+      symbol,
+      concurrency: Number(flag(args, 'concurrency') ?? 3),
+      now: args.includes('--now'),
+      log: stamp,
+    });
+    out(`${symbol}: ${r.fetched} mornings fetched; failed: ${r.failed.join(', ') || 'none'}`);
+    return r.failed.length ? 1 : 0;
+  }
+  const pairs = await ex.writePairs(home, symbol);
+  const missing = pairs.filter((p) => p.source === null).length;
+  if (missing)
+    out(`${symbol}: ${missing} study days have no T+1 morning yet (counted as no data).`);
+  const run = await py(['run', '--home', tb.trackbDir(home), '--symbol', symbol]);
+  if (run.code !== 0) return run.code;
+  return (await py(['verify', '--home', tb.trackbDir(home), '--symbol', symbol])).code;
+}
+
 async function forget(home: string): Promise<number> {
   const { rm } = await import('node:fs/promises');
   const { configPath } = await import('./paths');
@@ -436,12 +497,16 @@ async function main(argv: string[]): Promise<number> {
     case 'trackb-ingest':
     case 'trackb-report':
       return trackb(command, args, home);
+    case 'exthours-mornings':
+    case 'exthours-run':
+    case 'exthours-study':
+      return exthours(command, args, home);
     case 'study-register':
     case 'study-results':
       return studyUpload(command, args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|study-register|study-results>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-mornings|exthours-run|exthours-study|study-register|study-results>',
       );
       return 2;
   }

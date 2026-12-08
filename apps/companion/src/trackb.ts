@@ -358,7 +358,7 @@ export function sipPages(
 }
 
 /** Asks for one SIP page, retrying a failed answer (an Alpaca hiccup) a few times. */
-async function askPage(
+export async function askPage(
   cloud: SipPages,
   request: Record<string, string>,
   log: (line: string) => void,
@@ -379,7 +379,7 @@ async function askPage(
 }
 
 /** Fetches one window page by page into an NDJSON file (one row a line). */
-async function fetchWindow(
+export async function fetchWindow(
   cloud: SipPages,
   symbol: string,
   w: Window,
@@ -412,7 +412,11 @@ async function fetchWindow(
 }
 
 /** Runs tasks with at most `limit` at once. */
-async function pool<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+export async function pool<T, R>(
+  items: T[],
+  limit: number,
+  fn: (t: T) => Promise<R>,
+): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(
