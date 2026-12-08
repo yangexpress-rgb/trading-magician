@@ -311,7 +311,11 @@ export interface MachineCloseDecision {
   reason?: 'row' | 'same_state' | 'unknown' | 'no_row' | undefined;
   /** The row that decided; null when no row was true. */
   rowId: string | null;
-  rows: { rowId: string; truth: boolean | null; why: unknown[] }[];
+  /**
+   * The rows tested from the top, then (`ref: true`) each row a tested row's
+   * rule refers to that was not itself tested, read at the same close (N654).
+   */
+  rows: { rowId: string; truth: boolean | null; why: unknown[]; ref?: true }[];
   /** Where the values came from, kept at decision time (N652); null for closes kept before. */
   provenance?: CloseProvenance | null | undefined;
 }

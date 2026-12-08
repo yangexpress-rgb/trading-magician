@@ -57,6 +57,7 @@ import {
   regularSessionOpenAt,
   rowTruth,
   tradingDaysBetween,
+  walkMachineConditions,
   type BrokerAdapter,
   type HistoricalDataProvider,
   type LiveQuoteProvider,
@@ -417,6 +418,28 @@ export function closeDecision(
     const truth = rowTruth(row, env);
     tested.push({ rowId: row.id, truth: truth ?? null, why: whyOf(row, env) });
     if (row.id === decision.rowId) break;
+  }
+  // N654: a row read by reference ("row 13 is true") below the deciding row
+  // was not tested in order; its reading is kept too, so the reference shows
+  // its conditions and values.
+  const kept = new Set(tested.map((r) => r.rowId));
+  const queue = [...tested.map((r) => r.rowId)];
+  while (queue.length > 0) {
+    const row = rows.get(queue.shift() as string);
+    if (!row?.condition) continue;
+    for (const n of walkMachineConditions(row.condition)) {
+      if (n.kind !== 'row_ref' || kept.has(n.rowId)) continue;
+      const target = rows.get(n.rowId);
+      if (!target) continue;
+      kept.add(n.rowId);
+      queue.push(n.rowId);
+      tested.push({
+        rowId: n.rowId,
+        truth: rowTruth(target, env) ?? null,
+        why: whyOf(target, env),
+        ref: true,
+      });
+    }
   }
   return {
     on,

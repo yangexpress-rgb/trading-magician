@@ -14,6 +14,7 @@ import { Truth } from '@/components/strategy/backtest-detail';
 import {
   CheckLines,
   rowTitle,
+  type RowReading,
   StateTotals,
   StartWhyLines,
   TransitionsTable,
@@ -302,6 +303,11 @@ function CloseReadings({
       </p>
     );
   const rows = new Map(machine.machine.rows.map((r) => [r.id, r]));
+  // Rows tested in order; rows kept only because a rule refers to them (N654) are not listed.
+  const tested = d.rows.filter((r) => !r.ref);
+  const refs = new Map(
+    d.rows.map((r) => [r.rowId, { truth: r.truth, why: r.why as RowReading['why'] }]),
+  );
   const outcome = (rowId: string) => {
     const o = rows.get(rowId)?.outcome;
     if (!o) return '';
@@ -348,11 +354,11 @@ function CloseReadings({
       <CloseSource decision={d} machine={machine} symbol={symbol} prefs={prefs} />
       <details>
         <summary className="cursor-pointer text-sm">
-          Row by row: the {d.rows.length} rows tested
+          Row by row: the {tested.length} rows tested
         </summary>
         <div className="mt-2">
           <ol className="space-y-2" aria-label={`Rows tested at the ${d.on} close`}>
-            {d.rows.map((r) => {
+            {tested.map((r) => {
               const deciding = r.rowId === d.rowId;
               return (
                 <li
@@ -381,6 +387,7 @@ function CloseReadings({
                           rowId={r.rowId}
                           why={r.why as Parameters<typeof CheckLines>[0]['why']}
                           symbol={symbol}
+                          refs={refs}
                         />
                       </div>
                     ) : (
