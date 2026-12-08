@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isEarlyClose,
   isTradingDay,
+  lastRegularPriceTime,
   nextTradingDay,
   nyDate,
   nyseHolidays,
@@ -60,5 +61,16 @@ describe('NYSE calendar', () => {
     expect(tradingDays('2025-01-01', '2025-12-31')).toHaveLength(250);
     expect(nextTradingDay('2025-12-24')).toBe('2025-12-26');
     expect(nyDate('2025-12-24T03:00:00Z')).toBe('2025-12-23');
+  });
+});
+
+describe('lastRegularPriceTime (N653)', () => {
+  const at = (iso: string) => lastRegularPriceTime(Date.parse(iso));
+  it('is the moment itself in session, the last close outside it', () => {
+    expect(at('2026-12-07T18:00:00Z')).toBe(Date.parse('2026-12-07T18:00:00Z'));
+    expect(at('2026-12-08T00:10:00Z')).toBe(Date.parse('2026-12-07T21:00:00Z'));
+    expect(at('2026-12-08T13:00:00Z')).toBe(Date.parse('2026-12-07T21:00:00Z'));
+    // A weekend reads Friday's close.
+    expect(at('2026-12-06T15:00:00Z')).toBe(Date.parse('2026-12-04T21:00:00Z'));
   });
 });

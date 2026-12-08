@@ -1675,6 +1675,11 @@ export const machineCloseDecisions = pgTable(
     rowId: text('row_id'),
     /** `{ rowId, truth, why }[]` in the order tested. */
     rows: jsonb('rows').notNull().default([]),
+    /**
+     * Where the readings came from (N652): `CloseProvenance`, kept at decision
+     * time. Null for closes kept before it was recorded.
+     */
+    provenance: jsonb('provenance'),
     ...timestamps(),
   },
   (t) => [

@@ -307,6 +307,7 @@ export async function recordCloseDecisions(
         reason: d.reason ?? null,
         rowId: d.rowId,
         rows: d.rows,
+        provenance: d.provenance ?? null,
       })),
     )
     .onConflictDoNothing({
@@ -314,11 +315,14 @@ export async function recordCloseDecisions(
     });
 }
 
+/** A kept close decision and when it was kept (the worker's decision time for older ones). */
+export type KeptCloseDecision = MachineCloseDecision & { keptAt: string };
+
 /** A run's kept close decisions, newest close first (N619). */
 export async function listCloseDecisions(
   tx: Transaction,
   runtimeId: string,
-): Promise<MachineCloseDecision[]> {
+): Promise<KeptCloseDecision[]> {
   const rows = await tx
     .select()
     .from(machineCloseDecisions)
@@ -332,5 +336,7 @@ export async function listCloseDecisions(
     reason: (r.reason ?? undefined) as MachineCloseDecision['reason'],
     rowId: r.rowId,
     rows: r.rows as MachineCloseDecision['rows'],
+    provenance: (r.provenance ?? null) as MachineCloseDecision['provenance'],
+    keptAt: r.createdAt.toISOString(),
   }));
 }

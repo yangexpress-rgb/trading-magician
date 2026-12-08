@@ -1,4 +1,5 @@
 import { and, desc, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { lastRegularPriceTime } from '@tm/domain';
 import Decimal from 'decimal.js';
 import type { StoredBrokerPosition } from './account-holdings';
 import type { Transaction } from './client';
@@ -94,10 +95,14 @@ export function positionPrice(
   instrumentId: string,
 ): (LatestMark & { broker?: true }) | undefined {
   const reportAt = account?.brokerPositionsAt ?? null;
+  // N653: a report made after the close is measured from that close, so the
+  // session's last mark stays the price overnight; the broker's after-hours
+  // price never stands in under the close's time.
+  const reportPriceAt = reportAt ? (lastRegularPriceTime(reportAt.getTime()) ?? 0) : null;
   const behind =
     mark !== undefined &&
-    reportAt !== null &&
-    reportAt.getTime() - mark.at.getTime() > MARK_BEHIND_REPORT_MS;
+    reportPriceAt !== null &&
+    reportPriceAt - mark.at.getTime() > MARK_BEHIND_REPORT_MS;
   if (mark && !mark.stale && !behind) return mark;
   const held = Array.isArray(account?.brokerPositions)
     ? (account.brokerPositions as StoredBrokerPosition[]).find(
