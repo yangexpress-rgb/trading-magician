@@ -627,6 +627,20 @@ describe('valuation', () => {
     fake.setLatestTrades({ ZTSTA: { p: 651, t: '2026-10-15T14:59:00Z' } });
     await valueWith(daily('1'));
     expect(await book('2026-10-15')).toMatchObject({ mark: '651' });
+
+    // N661: just after the bell the close is not read yet: the day's bar may
+    // still lack the closing auction.
+    clock = Date.parse('2026-10-15T20:01:00Z');
+    fake.setLatestTrades({ ZTSTA: { p: 650.9, t: '2026-10-15T19:59:58Z' } });
+    await valueWith(daily('651.2'));
+    expect(await row('2026-10-15')).toMatchObject({ closeStatus: null });
+    expect(await book('2026-10-15')).toMatchObject({ mark: '651' });
+    // Five minutes after it, a stock is marked at the daily bar's close (the
+    // auction), not the last trade before the bell.
+    clock = Date.parse('2026-10-15T20:06:00Z');
+    await valueWith(daily('651.2'));
+    expect((await row('2026-10-15'))!.closeStatus).not.toBeNull();
+    expect(await book('2026-10-15')).toMatchObject({ mark: '651.2', markStale: false });
     fake.setLatestTrades(undefined);
     clock = before;
   });
