@@ -9,6 +9,7 @@ export {
 } from './endpoints';
 export {
   AlpacaRequestBudget,
+  dataBucket,
   OptionsBudgetFullError,
   sharedAlpacaBudget,
   type RequestClass,

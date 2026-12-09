@@ -13,7 +13,25 @@
  * `optionsPerMinute` of them, and stand aside after a throttle like background
  * work, so options traffic can never take an equity request's slot. Equity
  * requests are never made to wait by anything.
+ *
+ * A key's limit follows its plan (N658, ADR 0178). Alpaca reports each key's
+ * limit on every reply (`X-RateLimit-Limit`); the market-data limit is 200 a
+ * minute on the free plan and 10,000 on Algo Trader Plus, while the trading
+ * API stays at 200 on every plan. So market data and trading count in two
+ * separate minutes (`dataBucket`), and when a key reports a limit above the
+ * default every share of its minute (background, options, the reserves) grows
+ * in proportion, kept to 90% of what Alpaca reported. A key that reports
+ * nothing, or the free plan's 200, keeps the defaults. The limit never shrinks
+ * below the defaults.
  */
+
+/** The market-data minute of a key: counted apart from its trading minute (ADR 0178). */
+export function dataBucket(keyId: string): string {
+  return `${keyId}#data`;
+}
+
+/** Share of a reported limit the budget plans to use (ADR 0178). */
+const REPORTED_LIMIT_SHARE = 0.9;
 
 /** An options request found no room in the minute; it was not sent (ADR 0123). */
 export class OptionsBudgetFullError extends Error {
@@ -52,6 +70,19 @@ interface KeyState {
   /** When each request of the last minute went, and whether it was background. */
   sent: { at: number; background: boolean; options?: true }[];
   pausedUntil: number;
+  /** How many times the defaults this key may send (1 unless Alpaca reported more; ADR 0178). */
+  scale: number;
+  /** The limit Alpaca last reported for this key, if any. */
+  reported?: number;
+}
+
+interface Limits {
+  perMinute: number;
+  backgroundPerMinute: number;
+  reserve: number;
+  backgroundFloor: number;
+  optionsPerMinute: number;
+  optionsReserve: number;
 }
 
 const MINUTE = 60_000;
@@ -81,6 +112,8 @@ export interface KeyTraffic {
   slowestMs: number;
   /** Requests per route, busiest first (top 8). */
   routes: { route: string; n: number; throttled: number }[];
+  /** The market-data limit a minute Alpaca reported for this key, when it did (ADR 0178). */
+  dataLimit?: number;
 }
 
 interface TrafficState {
@@ -135,12 +168,48 @@ export class AlpacaRequestBudget {
   private state(key: string): KeyState {
     let s = this.keys.get(key);
     if (!s) {
-      s = { sent: [], pausedUntil: 0 };
+      s = { sent: [], pausedUntil: 0, scale: 1 };
       this.keys.set(key, s);
     }
     const since = this.now() - MINUTE;
     while ((s.sent[0]?.at ?? Infinity) <= since) s.sent.shift();
     return s;
+  }
+
+  /** This key's shares of the minute: the defaults, grown by its reported limit (ADR 0178). */
+  private limits(s: KeyState): Limits {
+    const f = s.scale;
+    const grow = (n: number) => Math.floor(n * f);
+    return {
+      perMinute: grow(this.perMinute),
+      backgroundPerMinute: grow(this.backgroundPerMinute),
+      reserve: grow(this.reserve),
+      backgroundFloor: grow(this.backgroundFloor),
+      optionsPerMinute: grow(this.optionsPerMinute),
+      optionsReserve: grow(this.optionsReserve),
+    };
+  }
+
+  /**
+   * Alpaca reported this key's limit a minute (`X-RateLimit-Limit`). Above the
+   * default, the key's shares grow to fit 90% of it; anything else keeps the
+   * defaults (ADR 0178).
+   */
+  learnLimit(key: string, reported: number): void {
+    if (!Number.isFinite(reported) || reported <= 0) return;
+    const s = this.state(key);
+    s.reported = reported;
+    s.scale = Math.max(1, (reported * REPORTED_LIMIT_SHARE) / this.perMinute);
+  }
+
+  /** The limit Alpaca last reported for this key, if any (tests and the traffic log). */
+  reportedLimit(key: string): number | undefined {
+    return this.keys.get(key)?.reported;
+  }
+
+  /** Tests: the most requests of each class this key may send a minute now. */
+  limitsFor(key: string): Limits {
+    return this.limits(this.state(key));
   }
 
   /**
@@ -175,14 +244,15 @@ export class AlpacaRequestBudget {
       const oldest = list.length >= over ? list[list.length - over] : undefined;
       return oldest ? oldest.at + MINUTE - now + 1 : 0;
     };
+    const l = this.limits(s);
     const bg = s.sent.filter((r) => r.background);
     // A few background requests a minute always go while the key is under
     // Alpaca's limit: foreground traffic that keeps the minute past the reserve
     // (running strategies) would otherwise hold a back test's bars forever.
-    if (bg.length < this.backgroundFloor && s.sent.length < this.perMinute - 1) return 0;
+    if (bg.length < l.backgroundFloor && s.sent.length < l.perMinute - 1) return 0;
     return Math.max(
-      until(s.sent, Math.max(1, this.perMinute - this.reserve)),
-      until(bg, Math.max(1, this.backgroundPerMinute)),
+      until(s.sent, Math.max(1, l.perMinute - l.reserve)),
+      until(bg, Math.max(1, l.backgroundPerMinute)),
     );
   }
 
@@ -206,10 +276,11 @@ export class AlpacaRequestBudget {
       const oldest = list.length >= over ? list[list.length - over] : undefined;
       return oldest ? oldest.at + MINUTE - now + 1 : 0;
     };
+    const l = this.limits(s);
     const opts = s.sent.filter((r) => r.options);
     return Math.max(
-      until(s.sent, Math.max(1, this.perMinute - this.optionsReserve)),
-      until(opts, Math.max(1, this.optionsPerMinute)),
+      until(s.sent, Math.max(1, l.perMinute - l.optionsReserve)),
+      until(opts, Math.max(1, l.optionsPerMinute)),
     );
   }
 
@@ -258,21 +329,29 @@ export class AlpacaRequestBudget {
           .map(([route, r]) => ({ route, ...r }))
           .sort((a, b) => b.n - a.n)
           .slice(0, 8),
+        ...dataLimitOf(this.reportedLimit(dataBucket(key))),
       });
     }
     this.traffic = new Map();
     return out;
   }
 
-  /** Tests: how many options requests the key sent in the last minute. */
+  /** Tests: how many options requests the key sent in the last minute (trading + data). */
   optionsLastMinute(key: string): number {
-    return this.state(key).sent.filter((r) => r.options).length;
+    return [key, dataBucket(key)].reduce(
+      (n, k) => n + this.state(k).sent.filter((r) => r.options).length,
+      0,
+    );
   }
 
-  /** Tests: how many requests the key sent in the last minute. */
+  /** Tests: how many requests the key sent in the last minute (trading + data). */
   sentLastMinute(key: string): number {
-    return this.state(key).sent.length;
+    return [key, dataBucket(key)].reduce((n, k) => n + this.state(k).sent.length, 0);
   }
+}
+
+function dataLimitOf(limit: number | undefined): { dataLimit?: number } {
+  return limit === undefined ? {} : { dataLimit: limit };
 }
 
 /** The budget every Alpaca client in this process shares, per key. */

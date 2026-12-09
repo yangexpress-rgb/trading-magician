@@ -7,6 +7,7 @@ import {
   assertTradingUrl,
 } from './endpoints';
 import {
+  dataBucket,
   OptionsBudgetFullError,
   sharedAlpacaBudget,
   type AlpacaRequestBudget,
@@ -75,7 +76,7 @@ export class AlpacaUnavailableError extends BrokerUnavailableError {
 
 /**
  * Alpaca is throttling this key (HTTP 429; the free plan allows 200 requests a
- * minute). `retryAfterMs` is when it says to try again, if it said.
+ * minute, Algo Trader Plus 10,000 for market data). `retryAfterMs` is when it says to try again, if it said.
  */
 export class AlpacaRateLimitError extends AlpacaUnavailableError {
   constructor(readonly retryAfterMs: number | undefined) {
@@ -170,8 +171,11 @@ export class AlpacaClient {
     for (const [k, v] of Object.entries(options.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
+    // Market data and trading count in separate minutes: Alpaca limits them
+    // apart, and only market data grows with the plan (ADR 0178).
+    const bucket = base === this.dataUrl ? dataBucket(this.keyId) : this.keyId;
     try {
-      await this.budget.take(this.keyId, this.requestClass);
+      await this.budget.take(bucket, this.requestClass);
     } catch (e) {
       // An options request with no room this minute is not sent (ADR 0123).
       if (e instanceof OptionsBudgetFullError) throw new AlpacaOptionsBudgetError();
@@ -208,6 +212,8 @@ export class AlpacaClient {
       clearTimeout(timer);
     }
     record(response.status);
+    const limit = Number(response.headers.get('x-ratelimit-limit'));
+    if (Number.isFinite(limit) && limit > 0) this.budget.learnLimit(bucket, limit);
     if (response.status === 204) return undefined as T;
     const text = await response.text().catch(() => '');
     if (response.ok) {
@@ -220,7 +226,7 @@ export class AlpacaClient {
     if (response.status === 401) throw new AlpacaAuthError();
     if (response.status === 429) {
       const after = retryAfter(response, Date.now());
-      this.budget.throttled(this.keyId, after);
+      this.budget.throttled(bucket, after);
       throw new AlpacaRateLimitError(after);
     }
     if (response.status >= 500) throw new AlpacaUnavailableError();

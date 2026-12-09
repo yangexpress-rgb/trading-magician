@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AlpacaRequestBudget } from './budget';
+import { AlpacaRequestBudget, dataBucket } from './budget';
 import { AlpacaClient, AlpacaRateLimitError, routeOf } from './client';
 
 /** A key's request budget (ADR 0052): background work yields to everything else. */
@@ -247,5 +247,85 @@ describe('the options budget class (A8 traffic fixture)', () => {
     await expect(client.data('/v1beta1/options/snapshots')).rejects.toThrow(/No room/);
     expect(calls).toBe(1);
     expect(c.slept).toEqual([]);
+  });
+});
+
+/**
+ * A key's limit follows its plan (N658, ADR 0178): Alpaca reports it on every
+ * reply, market data and trading count apart, and only a reported limit above
+ * the default grows the key's shares.
+ */
+describe('the budget follows the limit Alpaca reports', () => {
+  it('grows every share of a Plus key to 90% of its reported 10,000', () => {
+    const budget = new AlpacaRequestBudget();
+    budget.learnLimit('k', 10_000);
+    expect(budget.limitsFor('k')).toEqual({
+      perMinute: 9_000,
+      backgroundPerMinute: 2_700,
+      reserve: 3_600,
+      backgroundFloor: 450,
+      optionsPerMinute: 1_800,
+      optionsReserve: 1_800,
+    });
+  });
+
+  it('keeps the defaults for the free plan, a lower report or nonsense', () => {
+    const budget = new AlpacaRequestBudget();
+    const defaults = budget.limitsFor('fresh');
+    budget.learnLimit('free', 200);
+    budget.learnLimit('low', 50);
+    budget.learnLimit('bad', Number.NaN);
+    expect(budget.limitsFor('free')).toEqual(defaults);
+    expect(budget.limitsFor('low')).toEqual(defaults);
+    expect(budget.limitsFor('bad')).toEqual(defaults);
+    expect(defaults.perMinute).toBe(200);
+  });
+
+  it('lets a Plus key send far more background requests without waiting', async () => {
+    const c = clock();
+    const budget = new AlpacaRequestBudget({ now: c.now, sleep: c.sleep });
+    budget.learnLimit('k', 10_000);
+    for (let i = 0; i < 1_000; i++) await budget.take('k', true);
+    expect(c.slept).toEqual([]);
+    for (let i = 0; i < 1_000; i++) expect(budget.takeOptions('k')).toBe(true);
+  });
+
+  it('a client learns the data limit from replies and keeps trading at the default', async () => {
+    const c = clock();
+    const budget = new AlpacaRequestBudget({ now: c.now, sleep: c.sleep });
+    const fetch = async (url: string) =>
+      new Response('{}', {
+        status: 200,
+        headers: { 'x-ratelimit-limit': url.includes('data.alpaca') ? '10000' : '200' },
+      });
+    const client = new AlpacaClient({
+      credentials: { keyId: 'KEY', secretKey: 'S' },
+      fetch,
+      budget,
+      background: true,
+    });
+    await client.data('/v2/stocks/bars');
+    await client.trading('GET', '/v2/options/contracts');
+    expect(budget.reportedLimit(dataBucket('KEY'))).toBe(10_000);
+    expect(budget.limitsFor(dataBucket('KEY')).perMinute).toBe(9_000);
+    expect(budget.limitsFor('KEY').perMinute).toBe(200);
+    // Background data requests now go well past the free plan's 60 a minute.
+    for (let i = 0; i < 300; i++) await client.data('/v2/stocks/bars');
+    expect(c.slept).toEqual([]);
+    // Background trading requests still stop at 60 a minute.
+    for (let i = 0; i < 60; i++) await client.trading('GET', '/v2/options/contracts');
+    expect(c.slept.length).toBeGreaterThan(0);
+    const [k] = budget.drainTraffic();
+    expect(k?.dataLimit).toBe(10_000);
+  });
+
+  it('a 429 on market data holds back only market data', async () => {
+    const c = clock();
+    const budget = new AlpacaRequestBudget({ now: c.now, sleep: c.sleep });
+    budget.throttled(dataBucket('k'), 5_000);
+    await budget.take('k', true);
+    expect(c.slept).toEqual([]);
+    await budget.take(dataBucket('k'), true);
+    expect(c.slept).toEqual([5_000]);
   });
 });
