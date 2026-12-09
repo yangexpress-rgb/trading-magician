@@ -39,6 +39,11 @@ export interface ProviderContext {
    * work, keeping room for strategies and charts (ADR 0052, ADR 0063).
    */
   background?: boolean | undefined;
+  /**
+   * Back tests (N663, ADR 0182): each day's first bar opens at the official
+   * opening auction price where the provider has one.
+   */
+  openingAuctions?: boolean | undefined;
 }
 
 /** What a provider found for a symbol, before it is registered. */

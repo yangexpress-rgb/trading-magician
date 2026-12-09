@@ -217,7 +217,11 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
         : rest;
     },
     history: (ctx) =>
-      createAlpacaHistory(clientFor(ctx), { now: ctx.now, patient: ctx.patient ?? false }),
+      createAlpacaHistory(clientFor(ctx), {
+        now: ctx.now,
+        patient: ctx.patient ?? false,
+        openingAuctions: ctx.openingAuctions ?? false,
+      }),
     check: (ctx) => checkAlpacaData(clientFor(ctx)),
     lookup: async (ctx, symbol) => {
       const found = await lookupAlpacaAsset(clientFor(ctx), symbol);
