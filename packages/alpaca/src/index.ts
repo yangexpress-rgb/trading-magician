@@ -70,3 +70,12 @@ export {
   type OptionContractRef,
 } from './options';
 export type { AlpacaOrder, AlpacaSnapshot } from './types';
+export {
+  ALPACA_STREAM_URL,
+  AlpacaStockStream,
+  withStream,
+  type AlpacaStockStreamOptions,
+  type SocketFactory,
+  type StreamLogger,
+  type StreamSocket,
+} from './stream';

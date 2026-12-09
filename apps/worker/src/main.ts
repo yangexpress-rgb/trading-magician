@@ -17,7 +17,12 @@ import { loadCredentialKey } from './credential-key';
 import { startFeedCheckLoop, type FeedCheckLoop } from './feed-checks';
 import { startHeartbeatLoop, type HeartbeatLoop } from './heartbeat';
 import { createErrorReporter, createLogger } from './logger';
-import { alpacaBrokerProvider, alpacaProvider, type AlpacaProviderOptions } from './alpaca';
+import {
+  alpacaBrokerProvider,
+  alpacaProvider,
+  AlpacaStreams,
+  type AlpacaProviderOptions,
+} from './alpaca';
 import { orderStatusLog } from './order-status-log';
 import { runUncoveredProbe } from './options-trading/uncovered-probe';
 import { startBrokerCheckLoop, type BrokerCheckLoop } from './broker-checks';
@@ -136,6 +141,7 @@ let charts: PriceChartLoop | undefined;
 let screens: StockScreenLoop | undefined;
 let watchQuotes: WatchQuoteLoop | undefined;
 let trafficLog: TrafficLog | undefined;
+let alpacaStreams: AlpacaStreams | undefined;
 let companies: CompanyReportLoop | undefined;
 let brokerChecks: BrokerCheckLoop | undefined;
 let valuations: ValuationLoop | undefined;
@@ -191,6 +197,13 @@ if (databaseUrl) {
     // The fake's simulated market works resting orders as time passes.
     fakeTicker = setInterval(() => void fake.tick().catch(() => undefined), 500);
     logger.warn('Alpaca calls go to a local fake');
+  }
+  // N660: live prices from Alpaca's stream for keys on a paid plan (not with the fake).
+  if (env.ALPACA_STREAM === 'on' && !env.ALPACA_FAKE) {
+    alpacaStreams = new AlpacaStreams({ logger });
+    alpacaOptions = { ...alpacaOptions, streams: alpacaStreams };
+  } else if (env.ALPACA_STREAM === 'off') {
+    logger.warn('Alpaca stream switched off (ALPACA_STREAM=off): prices from REST only');
   }
   const customTransport = env.CUSTOM_REST_FAKE
     ? fakeCustomTransport({ now: now ?? (() => new Date()) })
@@ -396,7 +409,7 @@ if (databaseUrl) {
   });
   // Watch list prices (N292, ADR 0101), only while someone has their list open.
   // What the worker asks Alpaca for, once a minute.
-  trafficLog = startTrafficLog({ logger });
+  trafficLog = startTrafficLog({ logger, streams: alpacaStreams });
   watchQuotes = startWatchQuoteLoop({
     db,
     providers,
@@ -908,6 +921,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     // Log the last part-minute of Alpaca traffic before the process goes.
     trafficLog?.flush();
     trafficLog?.stop();
+    alpacaStreams?.stop();
     // Finish the current run (or give up its lease to lapse), then exit.
     void (async () => {
       await Promise.all([

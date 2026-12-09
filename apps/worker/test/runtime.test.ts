@@ -901,6 +901,30 @@ describe('paper runtime: orders decided while closed wait for a session price (Â
     await stopAll();
   });
 
+  it('N660: holds an order while its stock is halted and sends it once trading resumes', async () => {
+    clock = Date.parse('2026-10-20T14:00:00Z');
+    quoteHook = (q) =>
+      q.instrumentId === demoA ? { ...q, halted: true, tradingStatus: 'Trading Halt' } : q;
+    try {
+      const { runtimeId } = await startPaper('Halted', oneLeg('5'));
+      await pass();
+      expect(await sent(runtimeId)).toBe(0);
+      clock += 60_000;
+      await pass();
+      expect(await sent(runtimeId)).toBe(0);
+      // Trading resumes: the order goes.
+      quoteHook = (q) => (q.instrumentId === demoA ? { ...q, halted: false } : q);
+      clock += 60_000;
+      await pass();
+      expect(await sent(runtimeId)).toBe(1);
+    } finally {
+      quoteHook = undefined;
+      await stopAll();
+      // Keeps the file's user under the plan's 50 saved strategies.
+      await t.ownerSql`update strategy set deleted_at = now() where name = 'Halted'`;
+    }
+  });
+
   it('A1/N459: decided Friday 16:05 at $48.19, sent Monday at the $51.15 open price (+6.1%)', async () => {
     // The S00046 incident's shape (it was Fri 2026-11-20 â†’ Mon 2026-11-23): Friday
     // 2026-10-16 16:05 New York, after the close; Monday 9:30:01.
