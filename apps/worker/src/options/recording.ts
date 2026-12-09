@@ -19,6 +19,8 @@ import {
   computeChain,
   computeMetric,
   deriveSignals,
+  diagnoseAtm,
+  diagnosisText,
   IV_RANK_WINDOW,
   midQuote,
   nextTradingDay,
@@ -292,26 +294,27 @@ export async function deriveDay(
   );
   const closes = adjusted.filter((b) => barDate(b) <= day).map((b) => b.close.toNumber());
   const prior = await priorIv30(o.db, u.underlyingId, day, addDays(day, -366), IV_RANK_WINDOW);
+  const deriveRows = snapshot.rows.map((x) => {
+    const c = calc.get(x.contractId);
+    return {
+      expiry: x.expiry,
+      strike: x.strike,
+      right: x.right,
+      bid: x.bid,
+      ask: x.ask,
+      volume: x.volume,
+      openInterest: x.openInterest,
+      iv: c?.iv ?? null,
+      delta: c?.delta ?? null,
+      gamma: c?.gamma ?? null,
+    };
+  });
   const result = deriveSignals({
     asOfDate: day,
     S: close,
     r,
     q,
-    rows: snapshot.rows.map((x) => {
-      const c = calc.get(x.contractId);
-      return {
-        expiry: x.expiry,
-        strike: x.strike,
-        right: x.right,
-        bid: x.bid,
-        ask: x.ask,
-        volume: x.volume,
-        openInterest: x.openInterest,
-        iv: c?.iv ?? null,
-        delta: c?.delta ?? null,
-        gamma: c?.gamma ?? null,
-      };
-    }),
+    rows: deriveRows,
     realizedVol20: realizedVol20(closes),
     priorIv30: prior,
     minHistory: o.ivRankMinHistory,
@@ -330,6 +333,22 @@ export async function deriveDay(
     feed: snapshot.feed,
     computedAt: (o.now ?? (() => new Date()))(),
   });
+  // N656: why IV30 is empty, read from the same rows; changes no reading.
+  if (result.values.iv30 == null)
+    o.logger.info(
+      {
+        symbol: u.symbol,
+        day,
+        fetchedAt: snapshot.fetchedAt,
+        fileTimestamp: snapshot.fileTimestamp,
+        S: close,
+        contracts: snapshot.rows.length,
+        expiries: diagnoseAtm({ asOfDate: day, S: close, r, q, rows: deriveRows }).map(
+          diagnosisText,
+        ),
+      },
+      'options IV30 empty',
+    );
   if (result.gexSkipped > 0)
     o.logger.info(
       { symbol: u.symbol, day, skipped: result.gexSkipped },
@@ -373,6 +392,7 @@ export async function runOptionsRecording(o: OptionsJobOptions, state: PassState
   const universe = await listOptionUniverse(o.db);
   let recorded = 0;
   if (day) {
+    const started = Date.now();
     // A few underlyings at once (N651), so the universe is read near 15:55, not over half an hour.
     const due = universe.filter((u) => fetchDue(u, day, now));
     let next = 0;
@@ -386,7 +406,17 @@ export async function runOptionsRecording(o: OptionsJobOptions, state: PassState
     await Promise.all(
       Array.from({ length: Math.min(OPTIONS_RECORDING.concurrency, due.length) }, worker),
     );
-    if (due.length > 0) o.logger.info({ day, recorded }, 'options recording pass done');
+    // N656: how long the pass took, to see how far the request budget spreads the 15:55 read.
+    if (due.length > 0)
+      o.logger.info(
+        {
+          day,
+          recorded,
+          due: due.length,
+          seconds: Math.round((Date.now() - started) / 1000),
+        },
+        'options recording pass done',
+      );
   }
   const byId = new Map(universe.map((u) => [u.underlyingId, u]));
   const waiting = await snapshotsAwaitingSignal(

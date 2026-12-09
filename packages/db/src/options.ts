@@ -293,6 +293,9 @@ export interface StoredSnapshotRow extends SnapshotRowInput {
 export interface StoredSnapshot {
   underlyingClose: number | null;
   feed: ChainFeed;
+  /** When the chain was fetched and its quotes' latest time (N656: the empty-IV30 reasons log). */
+  fetchedAt: Date;
+  fileTimestamp: Date;
   rows: StoredSnapshotRow[];
 }
 
@@ -311,6 +314,8 @@ export async function loadOptionSnapshot(
       right: optionContracts.right,
       underlyingClose: optionChainSnapshots.underlyingClose,
       feed: optionChainSnapshots.feed,
+      fetchedAt: optionChainSnapshots.fetchedAt,
+      fileTimestamp: optionChainSnapshots.fileTimestamp,
       bid: optionChainSnapshots.bid,
       ask: optionChainSnapshots.ask,
       last: optionChainSnapshots.last,
@@ -340,6 +345,8 @@ export async function loadOptionSnapshot(
   return {
     underlyingClose: toNum(first.underlyingClose),
     feed: first.feed as ChainFeed,
+    fetchedAt: first.fetchedAt,
+    fileTimestamp: first.fileTimestamp,
     rows: rows.map((r) => ({
       contractId: r.contractId,
       occSymbol: r.occSymbol,
