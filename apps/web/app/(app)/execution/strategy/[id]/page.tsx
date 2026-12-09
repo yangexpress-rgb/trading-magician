@@ -30,7 +30,6 @@ import { Badge, buttonClasses, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { AccountLabel } from '@/components/accounts/account-label';
 import { DocumentTitle } from '@/components/document-title';
 import {
   MachineCurrentState,
@@ -47,6 +46,7 @@ import {
 } from '@/components/execution/options-execution';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
 import { RejectedToday } from '@/components/execution/rejected-today';
+import { RunStrip } from '@/components/execution/run-strip';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
 import { ProcessSection } from '@/components/strategy/process-section';
@@ -225,23 +225,21 @@ export default async function StrategyExecutionPage({
           </>
         }
       />
-      {strategy.runs.length > 0 ? (
-        <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span className="text-ink-muted">
-            {strategy.runs.length === 1 ? 'Running on' : 'Runs on'}
-          </span>
-          {strategy.runs.map((r) => (
-            <span key={r.runtimeId} className="flex items-center gap-1.5">
-              <AccountLabel name={r.accountName} mode={r.accountMode} oneLine />
-              <Badge tone={r.status === 'paused' ? 'warn' : 'ok'}>
-                {r.status === 'paused' ? 'Paused' : 'Running'}
-              </Badge>
-            </span>
-          ))}
-        </p>
-      ) : (
-        <p className="mb-4 text-sm text-ink-muted">Not running now.</p>
-      )}
+      {/* N666: each active run with its own Stop execution, above the fold. */}
+      <RunStrip
+        strategyId={strategy.id}
+        rowVersion={strategy.rowVersion}
+        displayStatus={strategy.displayStatus}
+        wheel={strategy.definition.process !== undefined}
+        runs={strategy.runs.map((r) => ({
+          runtimeId: r.runtimeId,
+          accountName: r.accountName,
+          accountMode: r.accountMode,
+          status: r.status,
+          awaitingConfirmation: r.awaitingConfirmation,
+          startedAt: r.startedAt.toISOString(),
+        }))}
+      />
       {!machine && (
         <RejectedToday
           runs={strategy.runs.map((r) => ({
