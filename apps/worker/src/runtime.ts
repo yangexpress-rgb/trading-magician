@@ -182,6 +182,7 @@ import {
   isIndicatorOnlyClass,
   type BuiltinUniverse,
   type RiskCheckInput,
+  wheelDecisionDue,
 } from '@tm/domain';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
@@ -547,7 +548,7 @@ export async function runRuntimePass(
     work = await watchBroker(tx, work, now, health);
     if (work.status === 'running')
       work = await watchFeed(tx, work, quotes, now, new Set(members), health);
-    else if (work.status === 'paused') {
+    else if (work.status === 'paused' && !work.pausedByHand) {
       // A mismatch or repeated-rejects pause can lift itself too (N301).
       if (!work.state.autoPause) await adoptPause(tx, work, now);
       // A pause for a passing outage lifts itself once the cause has cleared (N283).
@@ -556,7 +557,12 @@ export async function runRuntimePass(
     }
     if (work.status === 'running' && work.state.autoPause) work.state.autoPause = undefined;
 
-    if (work.status !== 'stopped' && work.machine) {
+    if (work.pausedByHand) {
+      // N671 (ADR 0185): paused by a person. Broker updates above are still
+      // read, but no decision is made and nothing is placed, re-priced or
+      // replaced; no state moves. Unpausing skips what fell inside the pause.
+      await saveRuntimeState(tx, work.id, work.state, now);
+    } else if (work.status !== 'stopped' && work.machine) {
       // A state machine plans its own passes (ADR 0124 P3a); the plumbing above is shared.
       const machineWork = work;
       await planMachinePass(tx, {
@@ -1492,7 +1498,10 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   const { equity, gross, dailyLossHit, drawdownHit } = limits;
   state.day = limits.day;
   state.peakEquity = limits.peakEquity;
-  const halted = work.halted || work.status !== 'running';
+  // N671: on the first pass after a person unpauses, legs that were due before
+  // the pause (waiting for a price, or the next leg of a plan) are dropped, not sent late.
+  const halted = work.halted || work.status !== 'running' || state.dropDueLegs === true;
+  state.dropDueLegs = undefined;
   if (dailyLossHit || drawdownHit) {
     // Entries stop for the day or until reviewed; Exit orders still run (§8.6).
     const limit = dailyLossHit ? 'daily loss limit' : 'maximum drawdown';
@@ -1574,6 +1583,17 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   // the rules form's Entry, Exit, expiry close, dividend watch or trailing stop
   // runs for it.
   if (def.process) {
+    // N671: a daily decision that fell inside a person's pause is skipped, not made late.
+    if (state.skipThrough !== undefined) {
+      const w = state.wheel;
+      const day = wheelDecisionDue(def.entry.schedule, state.skipThrough, w?.decidedOn, w?.retry);
+      if (day !== undefined) {
+        const { retry: _retry, ...kept } = w ?? {};
+        void _retry;
+        state.wheel = { ...kept, decidedOn: day };
+      }
+      state.skipThrough = undefined;
+    }
     await planProcessPass({
       tx,
       work,
@@ -1616,14 +1636,63 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         optional: new Set(members),
       })
     : await loadData(ctx.history, plans, work.instruments, undefined, new Set(members));
-  let dataTime = 0;
   const watchOnly = watchOnlyInstruments(work.instruments);
-  for (const e of seriesExprs(def, members)) {
-    // An index's bar never counts as new data: FNG's lands at 18:00, after the close (ADR 0140).
-    if (watchOnly.has(e.instrumentId)) continue;
-    const bars = data.series.get(`${e.instrumentId}|${e.interval}|${e.adjustment}|${e.session}`);
-    const last = bars?.findLast((b) => Date.parse(b.end) <= t);
-    if (last) dataTime = Math.max(dataTime, Date.parse(last.end));
+  /** End of the newest bar the rules read that had ended by `until`. */
+  const dataTimeAt = (until: number): number => {
+    let end = 0;
+    for (const e of seriesExprs(def, members)) {
+      // An index's bar never counts as new data: FNG's lands at 18:00, after the close (ADR 0140).
+      if (watchOnly.has(e.instrumentId)) continue;
+      const bars = data.series.get(`${e.instrumentId}|${e.interval}|${e.adjustment}|${e.session}`);
+      const last = bars?.findLast((b) => Date.parse(b.end) <= until);
+      if (last) end = Math.max(end, Date.parse(last.end));
+    }
+    return end;
+  };
+  const dataTime = dataTimeAt(t);
+  // Intraday rules wait for their bar; daily rules let the clock decide (N184).
+  const intraday = seriesExprs(def, members).some(
+    (e) => e.interval !== '1d' && e.interval !== '1w',
+  );
+  /** The schedule period due at time `at` with bars up to `dt` (`newBar`: a bar not yet judged). */
+  const dueAt = (
+    schedule: Schedule,
+    last: string | undefined,
+    at: number,
+    dt: number,
+    newBar: boolean,
+  ): string | undefined => {
+    const s = normalSchedule(schedule);
+    if (s.which === 'beforeOpen') return dt > 0 ? scheduledPeriod(s, at, last, at) : undefined;
+    if ((s.which === 'first' || s.which === 'second') && s.bar !== '1d') {
+      if (dt <= 0 || (intraday && !newBar)) return undefined;
+      return scheduledPeriod(s, at, last, intraday ? dt : at);
+    }
+    return newBar ? scheduledPeriod(s, at, last, dt) : undefined;
+  };
+  // N671 (ADR 0185): the first passes after a person unpauses the run mark every
+  // decision moment that fell inside the pause as decided, without acting on
+  // it: skipped, not queued. The run acts from its next moment after the unpause.
+  const skipThrough = state.skipThrough;
+  if (skipThrough !== undefined) {
+    const pausedData = Math.min(dataTimeAt(skipThrough), dataTime);
+    const pausedNew = pausedData > 0 && pausedData > (state.lastDataTime ?? 0);
+    const entryP = dueAt(
+      scheduleOf(def),
+      state.lastSchedulePeriod,
+      skipThrough,
+      pausedData,
+      pausedNew,
+    );
+    if (entryP !== undefined) state.lastSchedulePeriod = entryP;
+    const exitS = exitScheduleOf(def);
+    if (exitS) {
+      const exitP = dueAt(exitS, state.lastExitSchedulePeriod, skipThrough, pausedData, pausedNew);
+      if (exitP !== undefined) state.lastExitSchedulePeriod = exitP;
+    }
+    if (pausedNew) state.lastDataTime = pausedData;
+    // Once a bar from after the unpause is in, nothing left can have fallen inside the pause.
+    if (dataTime > skipThrough) state.skipThrough = undefined;
   }
   const newData = dataTime > 0 && dataTime > (state.lastDataTime ?? 0);
   const side = ctx.caches
@@ -1649,9 +1718,6 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   // Rules on intraday bars wait for that bar; rules on daily bars only have
   // yesterday's close, so the clock decides. Before the open is clock-driven:
   // one bar (at most an hour) before the scheduled day's open.
-  const intraday = seriesExprs(def, members).some(
-    (e) => e.interval !== '1d' && e.interval !== '1w',
-  );
   // Strategy trailing stop (N291, ADR 0100): measured on the whole strategy,
   // only when every holding has a mark; once fired, every cycle closes.
   // It is judged on the strategy's own bars, as the back test does (N306,
@@ -1707,15 +1773,8 @@ async function planPass(tx: Transaction, ctx: PassContext) {
                 ? { kind: 'dividend_risk', detail: assignedText }
                 : { kind: 'leg_failed' },
     );
-  const due = (schedule: Schedule, last: string | undefined): string | undefined => {
-    const s = normalSchedule(schedule);
-    if (s.which === 'beforeOpen') return dataTime > 0 ? scheduledPeriod(s, t, last, t) : undefined;
-    if ((s.which === 'first' || s.which === 'second') && s.bar !== '1d') {
-      if (dataTime <= 0 || (intraday && !newData)) return undefined;
-      return scheduledPeriod(s, t, last, intraday ? dataTime : t);
-    }
-    return newData ? scheduledPeriod(s, t, last, dataTime) : undefined;
-  };
+  const due = (schedule: Schedule, last: string | undefined): string | undefined =>
+    dueAt(schedule, last, t, dataTime, newData);
   const schedule = scheduleOf(def);
   const period = due(schedule, state.lastSchedulePeriod);
   const entryDue = period !== undefined;

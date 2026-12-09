@@ -117,6 +117,11 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   );
 
   // Moved from the side column into the Execution section (N176).
+  // N671: status changes and a person's Pause/Unpause, newest first.
+  const history = [
+    ...strategy.statusHistory.map((h) => ({ kind: 'status' as const, at: h.changedAt, h })),
+    ...strategy.pauseHistory.map((p) => ({ kind: 'pause' as const, at: p.at, p })),
+  ].sort((a, b) => b.at.getTime() - a.at.getTime());
   const versionsCard = (
     <Card aria-labelledby="versions-heading">
       <h2 id="versions-heading" className="section-title">
@@ -145,20 +150,36 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           The draft has changes since the current version.
         </p>
       )}
-      {strategy.statusHistory.length > 0 && (
+      {history.length > 0 && (
         <>
           <h3 className="mt-4 text-sm font-semibold">Status history</h3>
           <ul className="mt-1 space-y-1 text-sm">
-            {strategy.statusHistory.map((h) => (
-              <li key={`${h.changedAt.toISOString()}-${h.toStatus}`}>
-                {STATUS_LABELS[h.fromStatus]} → {STATUS_LABELS[h.toStatus]}
-                {h.versionNo !== null && h.toStatus === 'actively_executing'
-                  ? ` (version ${h.versionNo})`
-                  : ''}{' '}
-                · {formatDateTime(h.changedAt, prefs)}
-                {h.reason && <span className="block text-ink-muted">{h.reason}</span>}
-              </li>
-            ))}
+            {history.map((e) =>
+              e.kind === 'status' ? (
+                <li key={`${e.h.changedAt.toISOString()}-${e.h.toStatus}`}>
+                  {STATUS_LABELS[e.h.fromStatus]} → {STATUS_LABELS[e.h.toStatus]}
+                  {e.h.versionNo !== null && e.h.toStatus === 'actively_executing'
+                    ? ` (version ${e.h.versionNo})`
+                    : ''}{' '}
+                  · {formatDateTime(e.h.changedAt, prefs)}
+                  {e.h.reason && <span className="block text-ink-muted">{e.h.reason}</span>}
+                </li>
+              ) : (
+                // N671: a person's Pause and Unpause, with the actor shown.
+                <li key={`${e.p.at.toISOString()}-${e.p.kind}`}>
+                  {e.p.kind === 'paused' ? 'Paused' : 'Unpaused'}
+                  {e.p.accountName ? ` on ${e.p.accountName}` : ''} · by You ·{' '}
+                  {formatDateTime(e.p.at, prefs)}
+                  {e.p.kind === 'paused' && e.p.canceledOrders !== null && (
+                    <span className="block text-ink-muted">
+                      {e.p.canceledOrders === 0
+                        ? 'No working orders to cancel; positions left as they are.'
+                        : `${e.p.canceledOrders} working order${e.p.canceledOrders === 1 ? '' : 's'} canceled; positions left as they are.`}
+                    </span>
+                  )}
+                </li>
+              ),
+            )}
           </ul>
         </>
       )}
@@ -289,5 +310,9 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
 
 /** A run as the client gets it: dates as ISO text (N308). */
 function runDto(r: StrategyRunState): StrategyRunStateDto {
-  return { ...r, startedAt: r.startedAt.toISOString() };
+  return {
+    ...r,
+    startedAt: r.startedAt.toISOString(),
+    pausedByYouAt: r.pausedByYouAt?.toISOString() ?? null,
+  };
 }

@@ -1532,6 +1532,13 @@ export const strategyRuntimes = pgTable(
     mode: tradingMode('mode').notNull().default('paper'),
     status: runtimeStatus('status').notNull().default('running'),
     pauseReason: text('pause_reason'),
+    /**
+     * N671 (ADR 0185): who paused the run by hand, and when. Set only by a
+     * person's Pause; such a pause never resumes on its own. Null for the
+     * app's own pauses and for running or stopped runs.
+     */
+    pausedBy: uuid('paused_by'),
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
     /** Trigger state and day-start equity carried between passes (`RuntimeState` in db/runtime.ts). */
     state: jsonb('state').notNull().default({}),
     leaseOwner: text('lease_owner'),
@@ -1586,6 +1593,11 @@ export const strategyRuntimes = pgTable(
       sql`(${t.status} = 'stopped') = (${t.stoppedAt} is not null)`,
     ),
     check('strategy_runtime_pause_reason_length', sql`char_length(${t.pauseReason}) <= 500`),
+    // N671: a hand pause belongs to a paused run, with its time.
+    check(
+      'strategy_runtime_paused_by',
+      sql`${t.pausedBy} is null or (${t.status} = 'paused' and ${t.pausedAt} is not null)`,
+    ),
     check('strategy_runtime_starting_capital', sql`${t.startingCapital} > 0`),
   ],
 );

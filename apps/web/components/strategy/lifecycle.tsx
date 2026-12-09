@@ -47,6 +47,7 @@ import {
 } from './backtest';
 import { accountText, AccountLabel, groupAccounts } from '@/components/accounts/account-label';
 import { useEditor, type AccountOption } from './editor-context';
+import { PauseButton, PauseStatus, type PauseRun } from './pause-control';
 import { StopDialog } from './stop-dialog';
 
 export type ValidationState =
@@ -834,6 +835,17 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
   );
 }
 
+/** A run as the Pause control reads it (N671). */
+function pauseRunOf(r: StrategyRunStateDto): PauseRun {
+  return {
+    runtimeId: r.runtimeId,
+    status: r.status,
+    pausedByYouAt: r.pausedByYouAt ?? null,
+    pauseReason: r.pauseReason,
+    autoResumes: !!r.autoResume && r.autoResume.kind !== 'gave_up',
+  };
+}
+
 /** The strategy's runs, one per account (N308): where, how, since when, and Stop for each. */
 function RunList({
   runs,
@@ -853,38 +865,40 @@ function RunList({
         <li key={r.runtimeId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
           <AccountLabel name={r.accountName} mode={r.accountMode} className="font-medium" />
           {/* A run still waiting on Confirm Start has placed no orders (N462). */}
-          <span
-            className={
-              r.status === 'paused'
-                ? 'font-medium text-warn'
+          {/* N671: a pause by hand reads in full below, as "Paused by you". */}
+          {!r.pausedByYouAt && (
+            <span
+              className={
+                r.status === 'paused'
+                  ? 'font-medium text-warn'
+                  : r.awaitingConfirmation
+                    ? 'font-medium text-info'
+                    : 'text-ok'
+              }
+            >
+              {r.status === 'paused'
+                ? 'Paused'
                 : r.awaitingConfirmation
-                  ? 'font-medium text-info'
-                  : 'text-ok'
-            }
-          >
-            {r.status === 'paused'
-              ? 'Paused'
-              : r.awaitingConfirmation
-                ? DISPLAY_STATUS_LABELS.awaiting_confirmation
-                : 'Running'}
-          </span>
+                  ? DISPLAY_STATUS_LABELS.awaiting_confirmation
+                  : 'Running'}
+            </span>
+          )}
           <span className="text-ink-muted">
-            since{' '}
+            {r.pausedByYouAt ? 'started ' : 'since '}
             {new Date(r.startedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
             {r.versionNo !== null && ` · version ${r.versionNo}`}
             {` · ${dollars(r.startingCapital)} starting capital`}
           </span>
-          {runs.length > 1 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="ml-auto"
-              disabled={busy}
-              onClick={() => onStop(r)}
-            >
-              Stop this run
-            </Button>
-          )}
+          {/* N671: Pause / Unpause per run, next to Stop. */}
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            {!r.awaitingConfirmation && <PauseButton run={pauseRunOf(r)} />}
+            {runs.length > 1 && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onStop(r)}>
+                Stop this run
+              </Button>
+            )}
+          </span>
+          {r.pausedByYouAt && <PauseStatus run={pauseRunOf(r)} />}
         </li>
       ))}
     </ul>
@@ -1031,7 +1045,8 @@ export function ExecutionSection({
             />
           )}
           {runs
-            .filter((r) => r.status === 'paused')
+            // N671: a pause by hand reads on its run's line; the app's own keeps its panel.
+            .filter((r) => r.status === 'paused' && !r.pausedByYouAt)
             .map((r) => (
               <PausedPanel key={r.runtimeId} strategyId={strategyId} run={r} />
             ))}

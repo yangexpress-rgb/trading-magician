@@ -87,6 +87,7 @@ import { cancelWorkingOrders, closePositions, listPositions } from './order-view
 import { createRuntime, startingCapitalOf, stopRuntime } from './runtime';
 import type { Transaction } from './client';
 import {
+  auditEvents,
   brokerConnections,
   backtestRuns,
   dataFeedConnections,
@@ -292,6 +293,8 @@ export interface StrategyRunState {
   awaitingConfirmation: boolean;
   /** How a paused run lifts itself, if it does (N551); null when only a person can resume it. */
   autoResume: RunAutoResume | null;
+  /** N671: when a person paused it by hand, or null; such a pause never lifts itself. */
+  pausedByYouAt: Date | null;
 }
 
 /**
@@ -358,6 +361,8 @@ export async function activeRuns(
       runtimeId: strategyRuntimes.id,
       status: strategyRuntimes.status,
       pauseReason: strategyRuntimes.pauseReason,
+      pausedBy: strategyRuntimes.pausedBy,
+      pausedAt: strategyRuntimes.pausedAt,
       accountId: strategyRuntimes.accountId,
       accountName: tradingAccounts.nickname,
       accountMode: tradingAccounts.mode,
@@ -403,9 +408,10 @@ export async function activeRuns(
         confirmedAt: r.confirmedAt,
       }),
       autoResume:
-        r.status === 'paused'
+        r.status === 'paused' && !r.pausedBy
           ? runAutoResume({ autoPause: r.autoPause, rejectRetries: r.rejectRetries ?? 0 })
           : null,
+      pausedByYouAt: r.status === 'paused' && r.pausedBy ? r.pausedAt : null,
     });
     out.set(r.strategyId, list);
   }
@@ -681,6 +687,8 @@ export interface StrategyDetail {
     acknowledgedWarnings: string[];
     changedAt: Date;
   }[];
+  /** N671: a person's Pause and Unpause of a run, newest first (from the audit log). */
+  pauseHistory: PauseHistoryEntry[];
   baseCurrency: string;
   timezone: string;
   defaultAccountId: string | null;
@@ -689,6 +697,48 @@ export interface StrategyDetail {
   createdAt: Date;
   updatedAt: Date;
   rowVersion: number;
+}
+
+/** N671: one Pause or Unpause a person made. */
+export interface PauseHistoryEntry {
+  kind: 'paused' | 'unpaused';
+  actor: 'user';
+  accountName: string | null;
+  canceledOrders: number | null;
+  at: Date;
+}
+
+/** A strategy's Pause and Unpause events by a person (N671), newest first. */
+export async function pauseHistoryOf(
+  tx: Transaction,
+  strategyId: string,
+): Promise<PauseHistoryEntry[]> {
+  const rows = await tx
+    .select({
+      action: auditEvents.action,
+      context: auditEvents.context,
+      at: auditEvents.occurredAt,
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.resourceType, 'strategy'),
+        eq(auditEvents.resourceId, strategyId),
+        inArray(auditEvents.action, ['strategy.run_paused', 'strategy.run_unpaused']),
+      ),
+    )
+    .orderBy(desc(auditEvents.occurredAt))
+    .limit(100);
+  return rows.map((r) => {
+    const c = (r.context ?? {}) as { accountName?: unknown; canceledOrders?: unknown };
+    return {
+      kind: r.action === 'strategy.run_paused' ? 'paused' : 'unpaused',
+      actor: 'user',
+      accountName: typeof c.accountName === 'string' ? c.accountName : null,
+      canceledOrders: typeof c.canceledOrders === 'number' ? c.canceledOrders : null,
+      at: r.at,
+    };
+  });
 }
 
 export async function loadStrategyRow(tx: Transaction, id: string) {
@@ -749,6 +799,7 @@ export async function getStrategy(tx: Transaction, id: string): Promise<Strategy
     hasUnpublishedChanges: current?.definitionHash !== row.draftHash,
     versions,
     statusHistory: history,
+    pauseHistory: await pauseHistoryOf(tx, row.id),
     baseCurrency: row.baseCurrency,
     timezone: row.timezone,
     defaultAccountId: row.defaultAccountId,

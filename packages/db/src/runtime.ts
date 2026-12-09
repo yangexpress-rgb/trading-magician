@@ -92,6 +92,14 @@ export interface RuntimeState {
   peakEquity?: string | undefined;
   /** The strategy trailing stop's best and invested amount while holding (N290, ADR 0099). */
   strategyTrail?: StrategyTrailState | undefined;
+  /**
+   * N671: when a person unpaused the run, epoch ms. Decision moments at or
+   * before it fell inside the pause: the engines mark them decided without
+   * acting (skipped, not queued), then clear it.
+   */
+  skipThrough?: number | undefined;
+  /** N671: the first pass after an unpause sends no leg that was due before it. */
+  dropDueLegs?: boolean | undefined;
   /** Since when the broker has not answered, epoch ms (§8.6 automatic pause). */
   brokerDownSince?: number | undefined;
   /** Since when a price used by the rules has been stale or missing, epoch ms. */
@@ -500,6 +508,9 @@ export async function stopRuntime(
       status: 'stopped',
       stoppedAt: new Date(),
       stoppedBy: userId,
+      // N671: Stop stays available while paused by hand; the stopped run keeps no pause.
+      pausedBy: null,
+      pausedAt: null,
       rowVersion: sql`${strategyRuntimes.rowVersion} + 1`,
     })
     .where(
@@ -685,7 +696,6 @@ export async function filledSince(
   return !!row;
 }
 
-/** Resumes a paused runtime, unless the kill switch is still engaged. */
 /** Paper or live: the run's own mode, set from its account at start (ADR 0109). */
 export async function runtimeMode(
   tx: Transaction,
@@ -698,22 +708,85 @@ export async function runtimeMode(
   return row?.mode;
 }
 
+/**
+ * Resumes a paused runtime, unless the kill switch is still engaged. A pause a
+ * person made by hand (N671) lifts only when `byPerson` is set: the worker's
+ * automatic resumes never touch it. Lifting a hand pause records the moment so
+ * the run's next pass skips every decision moment that fell inside the pause
+ * (`RuntimeState.skipThrough`): no catch-up orders.
+ */
 export async function resumeRuntime(
   tx: Transaction,
   userId: string,
   runtimeId: string,
+  options: { byPerson?: boolean; now?: Date } = {},
 ): Promise<boolean> {
   if (await isHalted(tx, userId)) return false;
   // A run on a halted account stays paused until the halt ends (ADR 0107).
   if (await runtimeAccountHalt(tx, runtimeId)) return false;
   // A live run resumes only while the server's live-trading flag is on (ADR 0109).
   if (!liveTradingEnabled() && (await runtimeMode(tx, runtimeId)) === 'live') return false;
+  const now = options.now ?? new Date();
   const rows = await tx
     .update(strategyRuntimes)
-    .set({ status: 'running', pauseReason: null, resumedAt: new Date() })
-    .where(and(eq(strategyRuntimes.id, runtimeId), eq(strategyRuntimes.status, 'paused')))
+    .set({
+      status: 'running',
+      pauseReason: null,
+      resumedAt: now,
+      pausedBy: null,
+      pausedAt: null,
+      // N671: only a hand pause leaves decision moments undecided; mark them skipped.
+      state: sql`case when ${strategyRuntimes.pausedBy} is null then ${strategyRuntimes.state}
+        else ${strategyRuntimes.state} || jsonb_build_object('skipThrough', ${now.getTime()}::bigint, 'dropDueLegs', true) end`,
+    })
+    .where(
+      and(
+        eq(strategyRuntimes.id, runtimeId),
+        eq(strategyRuntimes.status, 'paused'),
+        options.byPerson ? undefined : isNull(strategyRuntimes.pausedBy),
+      ),
+    )
     .returning({ id: strategyRuntimes.id });
   return rows.length > 0;
+}
+
+/**
+ * A person's Pause (N671, ADR 0185): the run stops generating orders of any
+ * kind and makes no decisions until a person unpauses it; it never resumes on
+ * its own. Its queued legs (market-closed queue) are dropped here; its working
+ * orders are canceled by the caller. Positions are not touched. A run the app
+ * paused can be paused by hand too, which ends its automatic resume.
+ */
+export async function pauseRuntimeByHand(
+  tx: Transaction,
+  userId: string,
+  runtimeId: string,
+): Promise<boolean> {
+  const now = new Date();
+  const rows = await tx
+    .update(strategyRuntimes)
+    .set({
+      status: 'paused',
+      pauseReason: 'Paused by you',
+      pausedBy: userId,
+      pausedAt: now,
+      // An automatic pause it replaces no longer resumes on its own.
+      state: sql`${strategyRuntimes.state} - 'autoPause' - 'skipThrough' - 'dropDueLegs'`,
+    })
+    .where(
+      and(
+        eq(strategyRuntimes.id, runtimeId),
+        inArray(strategyRuntimes.status, ['running', 'paused']),
+        isNull(strategyRuntimes.pausedBy),
+      ),
+    )
+    .returning({ id: strategyRuntimes.id });
+  if (rows.length === 0) return false;
+  await tx
+    .update(scheduledActions)
+    .set({ status: 'canceled', doneAt: now })
+    .where(and(eq(scheduledActions.runtimeId, runtimeId), eq(scheduledActions.status, 'pending')));
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -776,6 +849,11 @@ export interface RuntimeWork {
   strategyName: string;
   versionId: string;
   status: 'running' | 'paused' | 'stopped';
+  /**
+   * N671: a person paused it. No decision of any kind is made and nothing is
+   * placed; only broker updates are read. Never resumes on its own.
+   */
+  pausedByHand?: boolean | undefined;
   /** Start or last resume; automatic pauses only look at what happened since. */
   activeSince: Date;
   state: RuntimeState;
@@ -1075,6 +1153,7 @@ export async function loadRuntimeWork(
     strategyName: rt.strategyName ?? 'A strategy',
     versionId: rt.runtime.versionId,
     status: rt.runtime.status,
+    pausedByHand: rt.runtime.status === 'paused' && rt.runtime.pausedBy !== null,
     activeSince: rt.runtime.resumedAt ?? rt.runtime.startedAt,
     state,
     definition,
