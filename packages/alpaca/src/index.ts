@@ -82,4 +82,19 @@ export {
   type StreamLogger,
   type StreamSocket,
 } from './stream';
+export {
+  fetchMostActives,
+  fetchMovers,
+  MARKET_LIST_KINDS,
+  type MarketList,
+  type MarketListKind,
+  type MarketListRow,
+} from './movers';
+export {
+  CORPORATE_ACTION_KINDS,
+  describeCorporateAction,
+  fetchCorporateActions,
+  type CorporateAction,
+  type CorporateActionKind,
+} from './corporate-actions';
 export { AUCTION_BATCH, fetchOpeningAuctions, officialOpen, type AuctionPrint } from './auctions';

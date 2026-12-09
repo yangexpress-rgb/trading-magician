@@ -32,6 +32,8 @@ describe('worker env', () => {
       FNG_FAKE: false,
       FNG_POLL: 'on',
       ALPACA_STREAM: 'on',
+      MARKET_LISTS: 'on',
+      CORPORATE_ACTIONS: 'on',
       INDEX_QUOTES: 'on',
       VALUATION_EVERY_SEC: 300,
       HEARTBEAT_MS: 30_000,

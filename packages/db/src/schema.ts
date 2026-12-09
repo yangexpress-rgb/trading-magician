@@ -2641,6 +2641,8 @@ export const NOTIFICATION_KINDS = [
   'account_alert',
   // N510 (ADR 0145): an options process sat out its third day or more as too wide to trade.
   'option_sit_outs',
+  // N662 (ADR 0181): a split, merger, spin-off or other corporate action on a symbol the member holds.
+  'corporate_action',
 ] as const;
 
 /** In-app notifications (§16.3). Email and push come with Phase 4 preferences. */
@@ -2671,7 +2673,7 @@ export const notifications = pgTable(
       .where(sql`${t.readAt} is null`),
     check(
       'notification_kind',
-      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert', 'option_sit_outs')`,
+      sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert', 'option_sit_outs', 'corporate_action')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
     check('notification_body_length', sql`char_length(${t.body}) <= 1000`),
@@ -3561,6 +3563,58 @@ export const sentimentReadings = pgTable('sentiment_reading', {
  * its daily figures (last close, 52-week range), one row each, replaced in place
  * by the worker's poll. Display only: no strategy reads it.
  */
+/**
+ * Alpaca's screener lists (N665, ADR 0181): the day's most active stocks by
+ * volume and by trades, and the top gainers and losers. One row per list,
+ * replaced in place by the worker during the session; the app only reads.
+ */
+export const marketLists = pgTable(
+  'market_list',
+  {
+    kind: text('kind').primaryKey(),
+    rows: jsonb('rows').notNull(),
+    /** When Alpaca last updated the list. */
+    asOf: timestamp('as_of', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check(
+      'market_list_kind',
+      sql`${t.kind} in ('most_active_volume', 'most_active_trades', 'gainers', 'losers')`,
+    ),
+  ],
+);
+
+/**
+ * Alpaca's corporate actions beyond cash dividends (N662, ADR 0181) for the
+ * symbols members hold: splits, spin-offs, mergers, redemptions, name changes
+ * and delistings. Public data kept once for everyone; the worker writes it
+ * and tells each holder once per action.
+ */
+export const corporateActions = pgTable(
+  'corporate_action',
+  {
+    /** Alpaca's id for the action. */
+    id: text('id').primaryKey(),
+    kind: text('kind').notNull(),
+    symbol: text('symbol').notNull(),
+    otherSymbol: text('other_symbol'),
+    processDate: date('process_date', { mode: 'string' }),
+    effectiveDate: date('effective_date', { mode: 'string' }),
+    oldRate: numeric('old_rate'),
+    newRate: numeric('new_rate'),
+    cashRate: numeric('cash_rate'),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index('corporate_action_symbol_idx').on(t.symbol, t.processDate),
+    check(
+      'corporate_action_kind',
+      sql`${t.kind} in ('forward_split', 'reverse_split', 'unit_split', 'spin_off', 'cash_merger', 'stock_merger', 'stock_and_cash_merger', 'redemption', 'name_change', 'worthless_removal')`,
+    ),
+  ],
+);
+
 export const indexSnapshots = pgTable('index_snapshot', {
   symbol: text('symbol').primaryKey(),
   snapshot: jsonb('snapshot').notNull(),
@@ -3726,7 +3780,7 @@ export const eventScanState = pgTable(
   (t) => [
     check(
       'event_scan_state_job',
-      sql`${t.job} in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes', 'fng_poll', 'fng_backfill', 'index_quotes')`,
+      sql`${t.job} in ('earnings_scan', 'earnings_rebuild', 'earnings_backfill', 'deals_scan', 'deals_rebuild', 'calendar', 'deal_closes', 'fng_poll', 'fng_backfill', 'index_quotes', 'market_lists', 'corporate_actions')`,
     ),
     check(
       'event_scan_state_status',

@@ -92,6 +92,11 @@ import { cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
+import { startMarketListLoop, type MarketListLoop } from './market-lists/job';
+import {
+  startCorporateActionLoop,
+  type CorporateActionLoop,
+} from './market-lists/corporate-actions-job';
 import {
   AVAILABLE_STOCK_GROUPS,
   EVENT_HISTORY_FROM,
@@ -143,6 +148,8 @@ let screens: StockScreenLoop | undefined;
 let watchQuotes: WatchQuoteLoop | undefined;
 let trafficLog: TrafficLog | undefined;
 let alpacaStreams: AlpacaStreams | undefined;
+let marketLists: MarketListLoop | undefined;
+let corporateActionsLoop: CorporateActionLoop | undefined;
 let companies: CompanyReportLoop | undefined;
 let news: NewsReportLoop | undefined;
 let brokerChecks: BrokerCheckLoop | undefined;
@@ -466,6 +473,16 @@ if (databaseUrl) {
         })
       : undefined;
     sipClient = client;
+    // N665: Alpaca's most-active and movers lists, read with the app's key (not with the fake).
+    if (appKey && !env.ALPACA_FAKE && env.MARKET_LISTS === 'on') {
+      marketLists = startMarketListLoop({ db, credentials: appKey, logger });
+      logger.info('market lists job started');
+    }
+    // N662: corporate actions on held symbols, once a New York day, with the app's key.
+    if (appKey && !env.ALPACA_FAKE && env.CORPORATE_ACTIONS === 'on') {
+      corporateActionsLoop = startCorporateActionLoop({ db, credentials: appKey, logger });
+      logger.info('corporate actions job started');
+    }
     if (client && optionsTradingEnabled())
       optionsHistory = {
         contracts: (q) => fetchOptionContracts(client, q),
@@ -954,6 +971,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         shortInterest?.stop(),
         sentiment?.stop(),
         indexStrip?.stop(),
+        marketLists?.stop(),
+        corporateActionsLoop?.stop(),
         membership?.stop(),
         mlSnapshots?.stop(),
         companionInbox?.stop(),

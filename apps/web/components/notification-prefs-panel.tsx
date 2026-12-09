@@ -32,6 +32,8 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   option_called_away: "A Wheel's call is assigned and its shares are called away",
   process_moved: 'An options process moves a unit to another block, or ends',
   option_sit_outs: 'An options process has sat out 3 or more days as too wide to trade',
+  corporate_action:
+    'A stock you hold has a split, merger, spin-off, name change or delisting coming up',
   account_alert:
     'An account is short of buying power for orders not yet sent, the broker refuses an order for it, or a rule such as “Books over the account” raises an alert',
 };
