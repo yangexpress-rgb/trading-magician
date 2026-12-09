@@ -48,6 +48,7 @@ import {
   AlpacaClient,
   createAlpacaHistory,
   fetchOptionBars,
+  fetchOptionOpeningVwap,
   fetchOptionContracts,
   lookupAlpacaAsset,
 } from '@tm/alpaca';
@@ -103,6 +104,7 @@ import {
   isStockGroupId,
   stockGroupSymbols,
   nyDate,
+  regularSession,
   OPTION_SEED_SYMBOLS,
   optionsTradingEnabled,
   type BuiltinUniverse,
@@ -487,6 +489,9 @@ if (databaseUrl) {
       optionsHistory = {
         contracts: (q) => fetchOptionContracts(client, q),
         bars: (symbols, from, to) => fetchOptionBars(client, symbols, from, to),
+        // N664: options back tests fill at the first 30 minutes' OPRA trade VWAP.
+        openingVwap: (symbols, from, to) =>
+          fetchOptionOpeningVwap(client, symbols, from, to, (d) => regularSession(d)?.open),
       };
     if (!appKey) {
       logger.warn(

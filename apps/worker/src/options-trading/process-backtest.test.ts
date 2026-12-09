@@ -214,3 +214,70 @@ describe('skippingUnrequestable', () => {
     ]);
   });
 });
+
+describe('fills at the first 30 minutes of trades (N664)', () => {
+  it('opens at the early VWAP, waits a day without an early trade, and labels the run', async () => {
+    const def = newWheelDefinition({ underlyingId: SPY, accountId: 'acct' });
+    def.entry.orders = def.entry.orders.map((o) => ({
+      ...o,
+      option: {
+        ...o.option!,
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 30, minDte: 1 },
+      },
+    }));
+    const series = new Map([
+      [
+        seriesKey({
+          instrumentId: SPY,
+          interval: '1d',
+          adjustment: 'split_only',
+          session: 'regular',
+        }),
+        days.map((d) => bar(d, 500)),
+      ],
+    ]);
+    const data: LoadedData = { series, dataVersions: ['test@1'], warnings: [] };
+    const history: OptionsHistory = {
+      contracts: async () => [
+        { symbol: 'SPY240405P00500000', expiry: '2024-04-05', right: 'put', strike: 500 },
+      ],
+      bars: async (symbols) =>
+        new Map(
+          symbols.map((s) => [
+            s,
+            days.slice(0, 26).map((d) => ({ t: `${d}T04:00:00Z`, o: 5, h: 7, l: 4, c: 5, v: 10 })),
+          ]),
+        ),
+      // No trade in the first 30 minutes on the first fill day; 6.00 on the next.
+      openingVwap: async (symbols) =>
+        new Map(symbols.map((s) => [s, new Map(days.slice(2, 26).map((d) => [d, 6]))])),
+    };
+    const instruments = new Map([[SPY, { symbol: 'SPY', assetClass: 'etf', lotSize: '1' }]]);
+    const inputs = {
+      from: '2024-03-01',
+      to: '2024-04-30',
+      interval: '1d' as const,
+      adjustment: 'split_and_dividend' as const,
+      slippageBps: '0',
+      maxVolumePct: '10',
+      borrowRatePct: '1',
+      commissionMin: '0',
+      initialCapital: '100000',
+      commissionPerShare: '0',
+    };
+    const contracts = await loadContractLists(def, instruments, data, inputs, history);
+    const result = await simulateProcessWithOptions(
+      { definition: def, instruments, inputs, data },
+      contracts,
+      history,
+    );
+    // 6.00 less 5% slippage, a day later than the first open after the decision.
+    expect(result.process?.sales[0]).toMatchObject({
+      symbol: 'SPY240405P00500000',
+      openPrice: '5.7',
+    });
+    expect(result.process?.sales[0]?.openedOn).toBe(days[2]);
+    expect(result.warnings.map((w) => w.code)).toContain('options_opening_vwap');
+  });
+});

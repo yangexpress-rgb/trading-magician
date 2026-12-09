@@ -63,6 +63,8 @@ export {
 } from './screen';
 export {
   fetchOptionBars,
+  fetchOptionOpeningVwap,
+  OPENING_WINDOW_MINUTES,
   fetchOptionContracts,
   isRequestableOptionSymbol,
   requestableOptionSymbols,

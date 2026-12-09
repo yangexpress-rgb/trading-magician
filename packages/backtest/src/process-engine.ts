@@ -244,6 +244,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     }
     return byDay.get(day);
   };
+  /** A bar an order can fill on: N664, none when the first 30 minutes had no trade. */
+  const fillBarOn = (symbol: string, day: string): Bar | undefined => {
+    const b = barOn(symbol, day);
+    return b && b.openTraded !== false ? b : undefined;
+  };
   const lastClose = (symbol: string, day: string): Decimal | undefined => {
     let close: Decimal | undefined;
     for (const b of bars.get(symbol) ?? []) {
@@ -652,10 +657,10 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     for (const o of pending) {
       if (o.kind === 'open') {
         const b = blockOf(o.blockId);
-        if (b && isSoldSet(b) && !barOn(o.contract.symbol, day))
+        if (b && isSoldSet(b) && !fillBarOn(o.contract.symbol, day))
           waitingSets.add(setKey(o.blockId, o.attempt));
       } else if (o.kind === 'close' && soldSetOf(o.holding)) {
-        if (!barOn(o.holding.contract.symbol, day))
+        if (!fillBarOn(o.holding.contract.symbol, day))
           waitingSets.add(`close:${setKey(o.holding.sale.blockId, o.holding.sale.attempt)}`);
       }
     }
@@ -664,12 +669,12 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     for (const o of pending) {
       if (o.kind === 'close' && soldSetOf(o.holding) && o.holding.quantity !== 0) {
         const key = setKey(o.holding.sale.blockId, o.holding.sale.attempt);
-        if (!waitingSets.has(`close:${key}`) && barOn(o.holding.contract.symbol, day))
+        if (!waitingSets.has(`close:${key}`) && fillBarOn(o.holding.contract.symbol, day))
           closingSets.add(key);
       }
       if (o.kind !== 'open') continue;
       const b = blockOf(o.blockId);
-      const bar = barOn(o.contract.symbol, day);
+      const bar = fillBarOn(o.contract.symbol, day);
       const key = setKey(o.blockId, o.attempt);
       if (!b || !isSoldSet(b) || !bar || waitingSets.has(key)) continue;
       const sold = o.leg.side === 'sell_short';
@@ -710,7 +715,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         const together = waitingSets.has(
           `close:${setKey(o.holding.sale.blockId, o.holding.sale.attempt)}`,
         );
-        const b = together ? undefined : barOn(o.holding.contract.symbol, day);
+        const b = together ? undefined : fillBarOn(o.holding.contract.symbol, day);
         if (o.holding.quantity === 0) continue;
         if (!b) {
           still.push(o);
@@ -730,7 +735,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       }
       const b = waitingSets.has(setKey(o.blockId, o.attempt))
         ? undefined
-        : barOn(o.contract.symbol, day);
+        : fillBarOn(o.contract.symbol, day);
       if (!b) {
         o.tried += 1;
         if (o.tried >= ORDER_WAIT_DAYS) {
