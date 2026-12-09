@@ -646,6 +646,33 @@ export interface StoppedRunsDto {
   runtimes: RuntimeSummaryDto[];
 }
 
+/** One recorded check of a cycle's Exit when (N657), as the runtime stored it. */
+export interface CycleExitCheckDto {
+  id: string;
+  /** End of the newest bar the check read: for a daily rule, the close it judged. */
+  dataTime: string;
+  evaluatedAt: string;
+  /** 'true', 'false' or 'unknown' (a value it needed was missing or stale). */
+  result: string;
+  /** The rule held and its trigger let it fire, so the Exit was placed. */
+  fired: boolean;
+  /** Leaf values by expression id, as stored with the check. */
+  values: Record<string, string | null>;
+}
+
+/** A cycle's Exit when checks, newest first (N657). */
+export interface CycleExitChecksDto {
+  cycleId: string;
+  /** The Exit when the run's version checks; null for runs without one. */
+  condition: StrategyDefinition['exit']['condition'] | null;
+  /** The instrument "this instrument" stands for in a group pick's cycle. */
+  contextInstrumentId: string | null;
+  symbols: Record<string, string>;
+  checks: CycleExitCheckDto[];
+  /** More checks are stored than the list holds. */
+  more: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Notifications (§16.3)
 

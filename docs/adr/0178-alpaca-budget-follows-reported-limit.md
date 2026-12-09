@@ -4,7 +4,7 @@
 - **Date:** 2026-12-09
 - **Design refs:** Yong's ask 2026-12-09 ("check any data we can get from alpaca but we haven't
   leveraged yet", then "yes please start"); review "Alpaca Plus data not yet used" (Drive,
-  2026-12-09), item 1; N657. Amends ADR 0052 and ADR 0123; follows ADR 0160 (Algo Trader Plus).
+  2026-12-09), item 1; N658. Amends ADR 0052 and ADR 0123; follows ADR 0160 (Algo Trader Plus).
 
 ## Context
 

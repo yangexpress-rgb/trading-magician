@@ -251,7 +251,7 @@ describe('the options budget class (A8 traffic fixture)', () => {
 });
 
 /**
- * A key's limit follows its plan (N657, ADR 0178): Alpaca reports it on every
+ * A key's limit follows its plan (N658, ADR 0178): Alpaca reports it on every
  * reply, market data and trading count apart, and only a reported limit above
  * the default grows the key's shares.
  */
