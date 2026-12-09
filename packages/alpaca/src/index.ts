@@ -31,6 +31,8 @@ export {
 } from './client';
 export {
   ALPACA_QUOTE_SOURCE,
+  AUCTION_OPENS_MISSING_WARNING,
+  AUCTION_OPENS_WARNING,
   checkAlpacaData,
   createAlpacaHistory,
   withAlpacaRetries,
@@ -97,3 +99,4 @@ export {
   type CorporateAction,
   type CorporateActionKind,
 } from './corporate-actions';
+export { AUCTION_BATCH, fetchOpeningAuctions, officialOpen, type AuctionPrint } from './auctions';

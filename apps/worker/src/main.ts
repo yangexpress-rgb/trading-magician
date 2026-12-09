@@ -279,6 +279,8 @@ if (databaseUrl) {
         privateKey: credentialKey,
         patient: true,
         background: run.background,
+        // N663: at-the-open fills use the official opening auction price.
+        openingAuctions: true,
       }),
     resolveUniverse: (userId, group, range) =>
       resolveBuiltinUniverse({
