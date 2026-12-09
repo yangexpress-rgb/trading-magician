@@ -617,4 +617,61 @@ describe('the 15:55 recording (N651)', () => {
     await runOptionsRecording(o, state);
     expect(logs.filter((l) => l.msg === 'options IV30 readings')).toHaveLength(1);
   });
+
+  it('logs why each empty IV30 is empty (N656) and how long the pass took', async () => {
+    const day = '2026-12-03';
+    const vol = closesWithVol16(day);
+    let now = new Date('2026-12-03T20:56:00Z');
+    const logs: { msg: string; obj: Record<string, unknown> }[] = [];
+    const o: OptionsJobOptions = {
+      db: t.worker.db,
+      chains: {
+        source: 'cboe',
+        feed: 'cboe',
+        chain: async (symbol: string) => {
+          const chain = f2Chain('2026-12-03T20:55:30Z');
+          return {
+            chain: {
+              ...chain,
+              rows: chain.rows.map((r) => ({
+                ...r,
+                occSymbol: r.occSymbol.replace(/^SPY/, symbol),
+              })),
+            },
+            dataVersion: 'cboe-test',
+          };
+        },
+      },
+      inputs: inputsFrom((d) => vol.get(d)),
+      logger: {
+        info: ((obj: Record<string, unknown>, msg: string) => logs.push({ msg, obj })) as never,
+        warn: () => undefined,
+      },
+      now: () => now,
+      // No contract solves: every IV30 is empty.
+      greeks: (_market, contracts) =>
+        contracts.map(() => ({ iv: undefined, delta: undefined, gamma: undefined })),
+      ivRankMinHistory: 5,
+    };
+    const state = { derivedAt: new Map<string, number>() };
+    await runOptionsRecording(o, state);
+    const pass = logs.find((l) => l.msg === 'options recording pass done');
+    expect(pass?.obj).toMatchObject({ day });
+    expect(typeof pass?.obj.seconds).toBe('number');
+
+    now = new Date('2026-12-03T21:31:00Z');
+    await runOptionsRecording(o, state);
+    const empty = logs.filter((l) => l.msg === 'options IV30 empty');
+    const spyLine = empty.find((l) => l.obj.symbol === 'SPY');
+    expect(spyLine?.obj).toMatchObject({ day });
+    expect(spyLine?.obj.fetchedAt).toBeInstanceOf(Date);
+    const lines = spyLine?.obj.expiries as string[];
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2} \d+d atm [\d.]+ F [\d.]+: C \w+/);
+    expect(lines.join(' ')).not.toMatch(/ C iv | P iv /);
+    // Nothing about the stored reading changes.
+    const [row] = await t.ownerSql`
+      select iv30 from option_daily_signal where underlying_id = ${spy} and as_of_date = ${day}`;
+    expect(row?.iv30).toBeNull();
+  });
 });

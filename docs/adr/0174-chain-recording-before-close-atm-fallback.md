@@ -49,3 +49,12 @@ are live is the fix.
   from the change on. Open interest is unaffected.
 - Quotes are about 5 minutes older than the close they are priced against.
 - Rows before the change have no basis (null).
+
+## Amendment (N656, 2026-12-09)
+
+After the first 15:55 day (2026-12-08: 133 empty IV30 against Monday's 126 at 16:45) Yong chose a
+read-only log: for each symbol whose IV30 is empty the worker logs "options IV30 empty" with the
+chain's fetch time, the close, and for up to four expiries nearest 30 days the ATM call and put
+quotes, why each gave no IV (no quote, no bid, no ask, crossed, wide, no solve) and how many
+strikes in the 5% fallback band had one. "options recording pass done" now gives its seconds, to
+show how far the request budget spreads the 15:55 read. No reading changes.
