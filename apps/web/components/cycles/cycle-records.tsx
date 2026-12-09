@@ -1,7 +1,13 @@
 'use client';
 
-import type { OrderRowDto, PerformanceTradeDto } from '@tm/contracts';
-import { formatDateTime, nyDate, type DisplayPreferences } from '@tm/domain';
+import type { CycleExitChecksDto, OrderRowDto, PerformanceTradeDto } from '@tm/contracts';
+import {
+  CONTEXT_INSTRUMENT_ID,
+  formatDateTime,
+  nyDate,
+  type ConditionNode,
+  type DisplayPreferences,
+} from '@tm/domain';
 import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
 import { DataTable } from '@/components/list/data-table';
 import { useListLayout } from '@/components/list/list-layouts';
@@ -33,7 +39,7 @@ import {
   totalProceeds,
 } from '@/lib/cycle-records';
 import { formatPrice, ORDER_STATE, PHASE_LABELS } from '@/lib/order-text';
-import { SIDE_LABELS } from '@/lib/strategy-text';
+import { conditionCheckLines, SIDE_LABELS } from '@/lib/strategy-text';
 
 /**
  * One live cycle record per row (cycle-records brief v0.2 §3.1): what was
@@ -571,6 +577,8 @@ export function CycleRecordDialog({
             <CampaignsSection campaigns={t.campaigns} when={when} />
           )}
 
+          {t.cycleId && <ExitChecksSection cycleId={t.cycleId} when={when} />}
+
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">Orders</h3>
             {error && <Alert>{error}</Alert>}
@@ -791,6 +799,150 @@ function OptionStorySection({
       </dl>
     </div>
   );
+}
+
+const EXIT_CHECKS_SHOWN = 10;
+
+/**
+ * The cycle's Exit when checks, newest first (N657): each close the rule was
+ * read at, what each reading was and whether the Exit was placed. Display
+ * only; the checks are the ones the worker already stores.
+ */
+function ExitChecksSection({
+  cycleId,
+  when,
+}: {
+  cycleId: string;
+  when: (iso: string | null) => string;
+}) {
+  const [data, setData] = useState<CycleExitChecksDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    setData(null);
+    setError(null);
+    setAll(false);
+    apiClient.execution.cycleExitChecks(cycleId).then(
+      (r) => live && setData(r),
+      () =>
+        live && setError("This cycle's exit checks could not be loaded. Try again in a moment."),
+    );
+    return () => {
+      live = false;
+    };
+  }, [cycleId]);
+
+  return (
+    <ExitChecksView
+      data={data}
+      error={error}
+      all={all}
+      onShowAll={() => setAll(true)}
+      when={when}
+    />
+  );
+}
+
+/** The Exit checks list for loaded checks (or the loading / error line). */
+export function ExitChecksView({
+  data,
+  error,
+  all,
+  onShowAll,
+  when,
+}: {
+  data: CycleExitChecksDto | null;
+  error: string | null;
+  all: boolean;
+  onShowAll: () => void;
+  when: (iso: string | null) => string;
+}) {
+  // "this instrument" in a group pick's cycle reads as the pick's symbol.
+  const condition = useMemo((): ConditionNode | null => {
+    if (!data?.condition) return null;
+    const ctx = data.contextInstrumentId;
+    if (!ctx) return data.condition as ConditionNode;
+    return JSON.parse(
+      JSON.stringify(data.condition).replaceAll(CONTEXT_INSTRUMENT_ID, ctx),
+    ) as ConditionNode;
+  }, [data]);
+
+  if (data && !condition && data.checks.length === 0) return null;
+  const symbol = (id: string) => data?.symbols[id];
+  const shown = data ? (all ? data.checks : data.checks.slice(0, EXIT_CHECKS_SHOWN)) : [];
+
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">Exit checks</h3>
+      <p className="text-sm text-ink-muted">
+        Exit when is checked each time a new close is in. A check that holds places the Exit, which
+        fills at the next open.
+      </p>
+      {error && <Alert>{error}</Alert>}
+      {!data && !error && <p className="text-sm">Loading exit checks…</p>}
+      {data && data.checks.length === 0 && (
+        <p className="text-sm text-ink-muted">No exit checks are stored for this cycle yet.</p>
+      )}
+      {data && data.checks.length > 0 && (
+        <Table label="Exit checks" phoneStack sortable={false}>
+          <thead>
+            <tr>
+              <Th>Close</Th>
+              <Th>Readings</Th>
+              <Th>Result</Th>
+              <Th>Checked</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((c) => {
+              const lines = condition ? conditionCheckLines(condition, c.values, symbol) : [];
+              return (
+                <tr key={c.id}>
+                  <Td className="whitespace-nowrap">{formatDay(nyDate(new Date(c.dataTime)))}</Td>
+                  <Td>
+                    {lines.length === 0 && <span className="text-ink-muted">—</span>}
+                    {lines.map((l, i) => (
+                      <div key={i} className="text-sm">
+                        {l.text}
+                        <span className="text-ink-muted">
+                          {' · read '}
+                          {l.value ?? 'missing'}
+                          {l.met === true ? ' · yes' : l.met === false ? ' · no' : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </Td>
+                  <Td>
+                    <ExitCheckResult result={c.result} fired={c.fired} />
+                  </Td>
+                  <Td className="whitespace-nowrap">{when(c.evaluatedAt)}</Td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      )}
+      {data && !all && data.checks.length > EXIT_CHECKS_SHOWN && (
+        <Button variant="secondary" onClick={onShowAll}>
+          Show all {data.checks.length} checks
+        </Button>
+      )}
+      {data?.more && (all || data.checks.length <= EXIT_CHECKS_SHOWN) && (
+        <p className="text-xs text-ink-muted">
+          Only the newest {data.checks.length} checks are listed.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ExitCheckResult({ result, fired }: { result: string; fired: boolean }) {
+  if (fired) return <Badge tone="ok">Exit placed</Badge>;
+  if (result === 'true') return <Badge tone="warn">Held, not placed</Badge>;
+  if (result === 'unknown') return <Badge tone="warn">Unknown: data missing</Badge>;
+  return <Badge tone="neutral">Not due</Badge>;
 }
 
 function Item({ term, children }: { term: string; children: ReactNode }) {

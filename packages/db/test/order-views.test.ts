@@ -13,6 +13,8 @@ import Decimal from 'decimal.js';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
+import { listCycleExitChecks } from '../src/cycle-exit-checks';
+import { recordTriggerEvent } from '../src/runtime';
 import { listOpenIncidents, openIncident, resolveIncident } from '../src/incidents';
 import { issueLabNumber } from '../src/library-lab';
 import { listenForExecutionChanges } from '../src/notify';
@@ -1429,5 +1431,54 @@ describe('incidents (§8.5, §8.6)', () => {
       tx.select().from(auditEvents).where(eq(auditEvents.resourceId, first.incidentId)),
     );
     expect(audit.map((a) => a.action).sort()).toEqual(['incident.opened', 'incident.resolved']);
+  });
+});
+
+describe('cycle exit checks (N657)', () => {
+  it("lists a cycle's stored Exit when checks newest first, with the rule they read", async () => {
+    const c = await startCycle('Exit checks');
+    const day = (d: string) => new Date(`${d}T21:00:00Z`);
+    await asA(async (tx) => {
+      for (const [d, result, qualified] of [
+        ['2026-12-07', false, false],
+        ['2026-12-08', true, true],
+      ] as const) {
+        await recordTriggerEvent(tx, {
+          userId: userA,
+          runtimeId: c.runtimeId,
+          cycleId: c.cycleId,
+          phase: 'exit',
+          dataTime: day(d),
+          evaluatedAt: new Date(day(d).getTime() + 5 * 60_000),
+          result,
+          qualified,
+          values: { gain: d === '2026-12-07' ? '7.87' : '8.006' },
+        });
+      }
+      // An entry check of the same cycle is not an exit check.
+      await recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        cycleId: c.cycleId,
+        phase: 'entry',
+        dataTime: day('2026-12-04'),
+        evaluatedAt: day('2026-12-04'),
+        result: true,
+        qualified: true,
+        values: {},
+      });
+    });
+
+    const out = await asA((tx) => listCycleExitChecks(tx, c.cycleId));
+    expect(out.cycleId).toBe(c.cycleId);
+    expect(out.condition).toMatchObject({ kind: 'group', op: 'and', children: [] });
+    expect(out.more).toBe(false);
+    expect(out.checks.map((x) => [x.result, x.fired, x.values['gain']])).toEqual([
+      ['true', true, '8.006'],
+      ['false', false, '7.87'],
+    ]);
+    expect(out.checks[0]!.dataTime).toBe(day('2026-12-08').toISOString());
+
+    await expect(as(userB, (tx) => listCycleExitChecks(tx, c.cycleId))).rejects.toThrow(OrderError);
   });
 });

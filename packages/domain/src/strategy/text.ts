@@ -1,3 +1,4 @@
+import Decimal from 'decimal.js';
 import {
   CONTEXT_INSTRUMENT_ID,
   getIndicator,
@@ -14,6 +15,7 @@ import {
   type TRIGGER_MODES,
   type Trigger,
   UNARY_OPERATORS,
+  walkComparisons,
 } from './index';
 
 /** Human labels for the strategy vocabulary, shared by the editor and summaries. */
@@ -195,6 +197,69 @@ export function describeCondition(node: ConditionNode, symbol: SymbolLookup): st
     })
     .join(node.op === 'and' ? ' AND ' : ' OR ');
   return node.negate ? `NOT (${inner || 'empty'})` : inner || 'empty';
+}
+
+/** One comparison of a recorded condition check (N657): its words, the value read, and whether it held. */
+export interface CheckLine {
+  text: string;
+  /** The left side's value as recorded, rounded for reading; null when none was recorded. */
+  value: string | null;
+  /** Whether the comparison held; null when the record can't say (no value, or not a plain comparison). */
+  met: boolean | null;
+}
+
+const PLAIN_COMPARE: Partial<Record<ComparisonOperator, (c: number) => boolean>> = {
+  lt: (c) => c < 0,
+  lte: (c) => c <= 0,
+  gt: (c) => c > 0,
+  gte: (c) => c >= 0,
+  eq: (c) => c === 0,
+  neq: (c) => c !== 0,
+};
+
+/** A recorded value for reading: whole numbers as they are, others to 2 decimals. */
+export function formatCheckValue(raw: string): string {
+  let d: Decimal;
+  try {
+    d = new Decimal(raw);
+  } catch {
+    return raw;
+  }
+  return d.isInteger() ? d.toFixed(0) : d.toDecimalPlaces(2).toFixed(2);
+}
+
+/**
+ * The lines of one recorded condition check (a trigger event, N657): each
+ * comparison in the condition with the value its left side read at that check
+ * and whether it held. The values are the ones the runtime stored with the
+ * check, so the lines show what was computed, not a re-evaluation.
+ */
+export function conditionCheckLines(
+  condition: ConditionNode,
+  values: Record<string, string | null | undefined>,
+  symbol: SymbolLookup,
+): CheckLine[] {
+  const out: CheckLine[] = [];
+  for (const c of walkComparisons(condition)) {
+    const raw = values[c.left.id];
+    const right =
+      c.right?.kind === 'constant' ? c.right.value : c.right ? values[c.right.id] : undefined;
+    const compare = PLAIN_COMPARE[c.operator];
+    let met: boolean | null = null;
+    if (compare && raw != null && right != null) {
+      try {
+        met = compare(new Decimal(raw).comparedTo(new Decimal(right)));
+      } catch {
+        met = null;
+      }
+    }
+    out.push({
+      text: describeCondition(c, symbol),
+      value: raw == null ? null : formatCheckValue(raw),
+      met,
+    });
+  }
+  return out;
 }
 
 export const SIDE_LABELS = {

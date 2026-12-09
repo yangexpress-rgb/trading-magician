@@ -73,6 +73,7 @@ import type {
 import type { AlertRulesDto, UpdateAlertRuleRequest } from './alert-rules';
 import type {
   ClosePositionsRequest,
+  CycleExitChecksDto,
   ExecutionStatusDto,
   IncidentDetailDto,
   IncidentLogDto,
@@ -291,6 +292,8 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
           'GET',
           `/execution/runtimes/${enc(runtimeId)}/detail?kind=${encodeURIComponent(kind)}`,
         ),
+      cycleExitChecks: (cycleId: string) =>
+        call<CycleExitChecksDto>('GET', `/execution/cycles/${enc(cycleId)}/exit-checks`),
       incidents: () => call<IncidentLogDto>('GET', '/execution/incidents'),
       incident: (incidentId: string) =>
         call<IncidentDetailDto>('GET', `/execution/incidents/${enc(incidentId)}`),
