@@ -89,6 +89,7 @@ function setup(opts: { auctions?: 'ok' | 'refused' } = {}) {
 
 const req = (over: Partial<BarRequest> = {}): BarRequest => ({
   instrumentId: 'i-1',
+  assetClass: 'stock',
   symbol: 'SYM',
   interval: '1d',
   adjustment: 'split_and_dividend',
@@ -167,7 +168,7 @@ describe('back test bars open at the auction', () => {
       req({ interval: '5m', adjustment: 'none', to: '2026-12-07' }),
     ]);
     expect(s).not.toBeInstanceOf(Error);
-    const bars = (s as Exclude<typeof s, Error>).bars;
+    const bars = (s as Exclude<typeof s, Error | undefined>).bars;
     expect(bars.map((b) => b.open.toNumber())).toEqual([106, 100.5]);
   });
 
