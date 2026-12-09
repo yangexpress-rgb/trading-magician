@@ -151,6 +151,8 @@ export * from './options-trading';
 export * from './short-interest';
 export * from './sentiment';
 export * from './index-snapshots';
+export * from './market-lists';
+export * from './corporate-actions';
 export * from './group-membership';
 export * from './research';
 export * from './storage';

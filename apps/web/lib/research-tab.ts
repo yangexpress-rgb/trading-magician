@@ -15,6 +15,7 @@ export const RESEARCH_TABS = [
   '/research',
   '/research/options',
   '/research/screener',
+  '/research/movers',
   '/research/deals',
   '/research/patterns',
   '/research/sentiment',
