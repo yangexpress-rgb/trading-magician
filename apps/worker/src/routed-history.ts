@@ -49,6 +49,8 @@ export function createRoutedHistory(options: {
   patient?: boolean;
   /** Pace requests as background work within each key's budget (5-minute back tests, ADR 0063). */
   background?: boolean;
+  /** Back tests: opens at the official opening auction (N663, ADR 0182). */
+  openingAuctions?: boolean;
   /** Told which feed answers each instrument, e.g. to name the source on a chart. */
   onFeed?: (instrumentId: string, feed: { id: string; name: string; provider: string }) => void;
 }): RoutedHistory {
@@ -111,6 +113,7 @@ export function createRoutedHistory(options: {
             inTenant: options.inTenant,
             patient: options.patient ?? false,
             background: options.background ?? false,
+            openingAuctions: options.openingAuctions ?? false,
           });
         }
       }

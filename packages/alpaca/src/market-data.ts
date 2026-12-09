@@ -21,6 +21,7 @@ import {
   AlpacaUnavailableError,
   type AlpacaClient,
 } from './client';
+import { fetchOpeningAuctions } from './auctions';
 import { ALPACA_DATA_FEED } from './endpoints';
 import type { AlpacaAccount, AlpacaBar, AlpacaBarsPage, AlpacaSnapshot } from './types';
 
@@ -215,11 +216,78 @@ export function createAlpacaHistory(
     /** Wait out throttling and brief outages (back tests); otherwise fail at once. */
     patient?: boolean;
     sleep?: (ms: number) => Promise<void>;
+    /**
+     * Back tests (N663, ADR 0182): each day's first bar opens at the official
+     * opening auction price instead of the first trade, adjusted like the bars.
+     */
+    openingAuctions?: boolean;
   } = {},
 ): HistoricalDataProvider {
   const now = options.now ?? (() => new Date());
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const call = <T>(fn: () => Promise<T>) => (options.patient ? withAlpacaRetries(fn, sleep) : fn());
+
+  /** Raw bars for many symbols of one request shape, every page. */
+  const fetchRaw = async (
+    req: BarRequest,
+    symbols: readonly string[],
+  ): Promise<Map<string, AlpacaBar[]>> => {
+    const raw = new Map<string, AlpacaBar[]>();
+    let pageToken: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const token = pageToken;
+      const result = await call(() =>
+        client.data<AlpacaBarsPage>('/v2/stocks/bars', barsQuery(req, symbols.join(','), token)),
+      );
+      for (const [symbol, bars] of Object.entries(result.bars ?? {}))
+        raw.set(symbol, [...(raw.get(symbol) ?? []), ...(bars ?? [])]);
+      if (!result.next_page_token) break;
+      pageToken = result.next_page_token;
+    }
+    return raw;
+  };
+
+  /**
+   * Each symbol's official open by date, on the request's adjustment: the
+   * auction price times the day's adjustment factor, read as adjusted over
+   * unadjusted close of the same bar. Undefined when Alpaca gives no auctions.
+   */
+  const auctionOpens = async (
+    req: BarRequest,
+    symbols: readonly string[],
+    adjusted: Map<string, AlpacaBar[]>,
+  ): Promise<Map<string, Map<string, number>> | undefined> => {
+    if (!options.openingAuctions) return undefined;
+    try {
+      const auctions = await fetchOpeningAuctions(client, symbols, req.from, req.to, call);
+      if (req.adjustment === 'none') return auctions;
+      const unadjusted = await fetchRaw({ ...req, adjustment: 'none' }, symbols);
+      const out = new Map<string, Map<string, number>>();
+      for (const [symbol, byDate] of auctions) {
+        const rawAt = new Map((unadjusted.get(symbol) ?? []).map((b) => [b.t, b.c]));
+        const factors = new Map<string, number>();
+        for (const b of adjusted.get(symbol) ?? []) {
+          const day = barDate(req, b.t);
+          const rawClose = rawAt.get(b.t);
+          if (factors.has(day) || !rawClose || !(rawClose > 0)) continue;
+          factors.set(day, b.c / rawClose);
+        }
+        const opens = new Map<string, number>();
+        for (const [day, price] of byDate) {
+          const factor = factors.get(day);
+          if (factor !== undefined) opens.set(day, Number((price * factor).toFixed(6)));
+        }
+        out.set(symbol, opens);
+      }
+      return out;
+    } catch (e) {
+      if (e instanceof AlpacaRateLimitError) throw e;
+      // Not on the plan (403) or not answered: the first trade stays the open, and the run says so.
+      return undefined;
+    }
+  };
+  const opensFor = (opens: Map<string, Map<string, number>> | undefined, symbol: string) =>
+    options.openingAuctions ? { opens: opens?.get(symbol), asked: opens !== undefined } : undefined;
   const getBars = async (req: BarRequest): Promise<BarSeries> => {
     const problem = requestProblem(req);
     if (problem) throw problem;
@@ -242,7 +310,8 @@ export function createAlpacaHistory(
       if (!result.next_page_token) break;
       pageToken = result.next_page_token;
     }
-    return toSeries(req, raw, now().getTime());
+    const opens = await auctionOpens(req, [req.symbol], new Map([[req.symbol, raw]]));
+    return toSeries(req, raw, now().getTime(), opensFor(opens, req.symbol));
   };
   return {
     id: 'alpaca-iex',
@@ -303,10 +372,17 @@ export function createAlpacaHistory(
             }
             continue;
           }
+          let opens: Map<string, Map<string, number>> | undefined;
+          try {
+            opens = await auctionOpens(first, symbols, raw);
+          } catch (e) {
+            for (const i of batch) out[i] = e instanceof Error ? e : new Error(String(e));
+            continue;
+          }
           const cutoff = now().getTime();
           for (const i of batch) {
             const req = requests[i] as BarRequest;
-            out[i] = toSeries(req, raw.get(req.symbol) ?? [], cutoff);
+            out[i] = toSeries(req, raw.get(req.symbol) ?? [], cutoff, opensFor(opens, req.symbol));
           }
         }
       }
@@ -340,9 +416,33 @@ function barsQuery(req: BarRequest, symbols: string, pageToken: string | undefin
   };
 }
 
-/** Alpaca's bars as the app's: regular-session bars that have ended by `cutoff`. */
-function toSeries(req: BarRequest, raw: readonly AlpacaBar[], cutoff: number): BarSeries {
+/** The New York trading date an Alpaca bar belongs to. */
+function barDate(req: BarRequest, t: string): string {
+  const start = Date.parse(t);
+  return nyDate(new Date(req.interval === '1d' ? start + 12 * HOUR : start));
+}
+
+/** Shown beside a back test whose opens are the official opening auction (N663, ADR 0182). */
+export const AUCTION_OPENS_WARNING =
+  "Each day's open is the official opening auction price (SIP auctions), so at-the-open orders fill there; a day without an auction print keeps the first trade";
+/** Shown when the auctions could not be read for a back test (N663). */
+export const AUCTION_OPENS_MISSING_WARNING =
+  "Opening auction prices weren't available from this feed, so each day's open is its first trade";
+
+/**
+ * Alpaca's bars as the app's: regular-session bars that have ended by
+ * `cutoff`. With `auction`, each day's first bar opens at the official
+ * opening auction price where there is one (N663).
+ */
+function toSeries(
+  req: BarRequest,
+  raw: readonly AlpacaBar[],
+  cutoff: number,
+  auction?: { opens: Map<string, number> | undefined; asked: boolean },
+): BarSeries {
   const warnings: string[] = [];
+  if (auction) warnings.push(auction.asked ? AUCTION_OPENS_WARNING : AUCTION_OPENS_MISSING_WARNING);
+  const replaced: [string, number][] = [];
   if (req.interval === '1h') {
     warnings.push('Hourly bars follow clock hours; the first one each day covers 9:30–10:00');
   }
@@ -369,18 +469,34 @@ function toSeries(req: BarRequest, raw: readonly AlpacaBar[], cutoff: number): B
       if (from >= to) continue;
     }
     if (to > cutoff) continue;
+    let o = b.o;
+    let h = b.h;
+    let l = b.l;
+    const official = from === open ? auction?.opens?.get(date) : undefined;
+    if (official !== undefined) {
+      o = official;
+      h = Math.max(h, o);
+      l = Math.min(l, o);
+      replaced.push([date, o]);
+    }
     bars.push({
       start: new Date(from).toISOString(),
       end: new Date(to).toISOString(),
-      open: new Decimal(b.o),
-      high: new Decimal(b.h),
-      low: new Decimal(b.l),
+      open: new Decimal(o),
+      high: new Decimal(h),
+      low: new Decimal(l),
       close: new Decimal(b.c),
       volume: new Decimal(b.v),
     });
   }
   const digest = createHash('sha256')
-    .update(JSON.stringify([req.symbol, req.interval, req.adjustment, raw]))
+    .update(
+      JSON.stringify(
+        replaced.length
+          ? [req.symbol, req.interval, req.adjustment, raw, replaced]
+          : [req.symbol, req.interval, req.adjustment, raw],
+      ),
+    )
     .digest('hex')
     .slice(0, 16);
   return { bars, dataVersion: `${ALPACA_QUOTE_SOURCE}-${digest}`, warnings };
