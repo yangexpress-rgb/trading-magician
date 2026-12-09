@@ -179,6 +179,18 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     nextSeq: 1,
   };
   state.machine = m;
+  // N667 (ADR 0184): closes that fell inside a person's pause are skipped, not
+  // decided late; the run decides again from its first close after the unpause.
+  if (state.skipThrough !== undefined) {
+    const skip = state.skipThrough;
+    const inPause = timeline.filter((end) => end <= skip).at(-1);
+    if (inPause !== undefined) {
+      const on = nyDate(new Date(inPause));
+      if (!m.lastDecidedOn || on > m.lastDecidedOn) m.lastDecidedOn = on;
+    }
+    if ((timeline.at(-1) ?? 0) > skip) state.skipThrough = undefined;
+  }
+  state.dropDueLegs = undefined;
   const view = new MarketView(data.series, watchOnly);
   const rows = new Map(def.machine.rows.map((r) => [r.id, r]));
   const decided: {

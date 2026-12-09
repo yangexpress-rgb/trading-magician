@@ -6,6 +6,7 @@ import { Button } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { AccountLabel } from '@/components/accounts/account-label';
+import { PauseButton, PauseStatus } from '@/components/strategy/pause-control';
 import { StopDialog } from '@/components/strategy/stop-dialog';
 import { apiClient } from '@/lib/api-client';
 
@@ -17,6 +18,11 @@ export interface StripRun {
   awaitingConfirmation: boolean;
   /** ISO time the run started. */
   startedAt: string;
+  /** N667: ISO time a person paused it, or null. */
+  pausedByYouAt: string | null;
+  pauseReason: string | null;
+  /** The app's own pause lifts itself (N283, N301). */
+  autoResumes: boolean;
 }
 
 function since(iso: string): string {
@@ -81,26 +87,26 @@ export function RunStrip({
               aria-label={`Run on ${r.accountName}`}
             >
               <AccountLabel name={r.accountName} mode={r.accountMode} className="font-medium" />
-              <span
-                className={
-                  r.status === 'paused'
-                    ? 'font-medium text-warn'
-                    : r.awaitingConfirmation
-                      ? 'font-medium text-info'
-                      : 'font-medium text-ok'
-                }
-              >
-                {r.status === 'paused'
-                  ? 'Paused'
-                  : r.awaitingConfirmation
-                    ? DISPLAY_STATUS_LABELS.awaiting_confirmation
-                    : 'Running'}
+              {r.status !== 'paused' && (
+                <span
+                  className={
+                    r.awaitingConfirmation ? 'font-medium text-info' : 'font-medium text-ok'
+                  }
+                >
+                  {r.awaitingConfirmation ? DISPLAY_STATUS_LABELS.awaiting_confirmation : 'Running'}
+                </span>
+              )}
+              <span className="text-ink-muted">
+                {r.status === 'paused' ? 'started' : 'since'} {since(r.startedAt)}
               </span>
-              <span className="text-ink-muted">since {since(r.startedAt)}</span>
+              {/* N667: Pause (or Unpause) beside Stop, which stays available while paused. */}
+              {!r.awaitingConfirmation && (
+                <PauseButton run={r} className="ml-auto phone:min-h-11" />
+              )}
               <Button
                 size="sm"
                 variant="danger"
-                className="ml-auto phone:min-h-11"
+                className={r.awaitingConfirmation ? 'ml-auto phone:min-h-11' : 'phone:min-h-11'}
                 disabled={busy}
                 onClick={() => {
                   setError(null);
@@ -109,6 +115,8 @@ export function RunStrip({
               >
                 Stop execution
               </Button>
+              {/* N667: who paused it, since when, and whether it resumes on its own. */}
+              <PauseStatus run={r} />
             </li>
           ))}
         </ul>

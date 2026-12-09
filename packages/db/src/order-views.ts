@@ -36,6 +36,8 @@ import { runStateLine } from './run-state-line';
 import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
 import { cycleOutcomes, returnPctOf, runCycleFigures, type CycleOutcome } from './cycle-outcomes';
 import {
+  lockPaperBroker,
+  pauseRuntimeByHand,
   requestCancel,
   resumeRuntime,
   runtimeMode,
@@ -1845,17 +1847,103 @@ export async function setKillSwitchByUser(
   return getExecutionStatus(tx);
 }
 
+/** What a Pause will cancel on a run (N667): its working orders and queued legs. */
+export async function runWorkingOrderCount(tx: Transaction, runtimeId: string): Promise<number> {
+  const [orders] = await tx
+    .select({ n: count() })
+    .from(orderIntents)
+    .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .where(
+      and(eq(orderIntents.runtimeId, runtimeId), inArray(brokerOrders.state, [...WORKING_STATES])),
+    );
+  const [queued] = await tx
+    .select({ n: count() })
+    .from(scheduledActions)
+    .where(and(eq(scheduledActions.runtimeId, runtimeId), eq(scheduledActions.status, 'pending')));
+  return (orders?.n ?? 0) + (queued?.n ?? 0);
+}
+
+async function runOf(tx: Transaction, runtimeId: string) {
+  const [row] = await tx
+    .select({
+      status: strategyRuntimes.status,
+      pausedBy: strategyRuntimes.pausedBy,
+      strategyId: strategyRuntimes.strategyId,
+      accountName: tradingAccounts.nickname,
+    })
+    .from(strategyRuntimes)
+    .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
+    .where(eq(strategyRuntimes.id, runtimeId));
+  if (!row) throw new OrderError('not_found', 'Strategy run not found');
+  return row;
+}
+
+/**
+ * A person's Pause of one run (N667, ADR 0184): its working orders are
+ * canceled, its queued legs dropped, and it makes no decision and places
+ * nothing until a person unpauses it. Positions stay as they are. Paper and
+ * live alike. The event lands in the strategy's status history with the actor.
+ */
+export async function pauseRuntimeByUser(
+  tx: Transaction,
+  userId: string,
+  runtimeId: string,
+): Promise<{ canceledOrders: number }> {
+  // Wait for a pass of this person's runs that is under way, so nothing it
+  // places slips past the pause (the worker holds this lock for its pass).
+  await lockPaperBroker(tx, userId);
+  const run = await runOf(tx, runtimeId);
+  if (run.status === 'stopped') throw new OrderError('invalid_state', 'This run has stopped');
+  if (run.pausedBy) throw new OrderError('invalid_state', 'This run is already paused by you');
+  const queued = await tx
+    .select({ id: scheduledActions.id })
+    .from(scheduledActions)
+    .where(and(eq(scheduledActions.runtimeId, runtimeId), eq(scheduledActions.status, 'pending')));
+  if (!(await pauseRuntimeByHand(tx, userId, runtimeId))) {
+    throw new OrderError('invalid_state', 'This run is not running');
+  }
+  const canceled = await cancelWorkingOrders(tx, userId, {
+    runtimeId,
+    reason: 'Canceled when you paused the strategy',
+  });
+  const canceledOrders = canceled + queued.length;
+  await recordAudit(tx, {
+    userId,
+    actorType: 'user',
+    action: 'strategy.run_paused',
+    resourceType: 'strategy',
+    resourceId: run.strategyId,
+    context: { runtimeId, accountName: run.accountName ?? null, canceledOrders },
+  });
+  return { canceledOrders };
+}
+
+/**
+ * Unpause (N667): the run goes on from its next decision moment with the same
+ * book, cycles and state; moments that fell inside the pause are skipped.
+ */
+export async function unpauseRuntimeByUser(
+  tx: Transaction,
+  userId: string,
+  runtimeId: string,
+  /** The moment of the unpause; tests pass their own clock. */
+  now?: Date,
+): Promise<void> {
+  const run = await runOf(tx, runtimeId);
+  if (run.status !== 'paused' || !run.pausedBy) {
+    throw new OrderError('invalid_state', 'This run is not paused by you');
+  }
+  await resumeRuntimeByUser(tx, userId, runtimeId, now);
+}
+
 /** Resumes one paused runtime; refused while the kill switch is engaged. */
 export async function resumeRuntimeByUser(
   tx: Transaction,
   userId: string,
   runtimeId: string,
+  now?: Date,
 ): Promise<ExecutionStatus> {
-  const [row] = await tx
-    .select({ status: strategyRuntimes.status })
-    .from(strategyRuntimes)
-    .where(eq(strategyRuntimes.id, runtimeId));
-  if (!row) throw new OrderError('not_found', 'Strategy run not found');
+  const row = await runOf(tx, runtimeId);
   if (row.status !== 'paused') throw new OrderError('invalid_state', 'This strategy is not paused');
   // A strategy paused by a plan change resumes only when the plan covers it (ADR 0024).
   // A run on a halted account waits for the halt to end (ADR 0107).
@@ -1865,7 +1953,7 @@ export async function resumeRuntimeByUser(
     throw new OrderError('invalid_state', LIVE_OFF_TEXT);
   }
   await assertCanResume(tx, runtimeId);
-  if (!(await resumeRuntime(tx, userId, runtimeId))) {
+  if (!(await resumeRuntime(tx, userId, runtimeId, { byPerson: true, ...(now ? { now } : {}) }))) {
     throw new OrderError('invalid_state', 'Release the kill switch before resuming a strategy');
   }
   await recordAudit(tx, {
@@ -1875,6 +1963,17 @@ export async function resumeRuntimeByUser(
     resourceType: 'strategy_runtime',
     resourceId: runtimeId,
   });
+  // N667: lifting a hand pause is an Unpause in the strategy's status history.
+  if (row.pausedBy) {
+    await recordAudit(tx, {
+      userId,
+      actorType: 'user',
+      action: 'strategy.run_unpaused',
+      resourceType: 'strategy',
+      resourceId: row.strategyId,
+      context: { runtimeId, accountName: row.accountName ?? null },
+    });
+  }
   return getExecutionStatus(tx);
 }
 

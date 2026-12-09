@@ -113,3 +113,61 @@ test('the run strip puts Stop execution above the fold and stops through the sam
   await expect(execution.getByText('Status: Off')).toBeVisible();
   await expect(execution.getByRole('button', { name: 'Start execution' })).toBeVisible();
 });
+
+test('Pause and Unpause a run from the strip and the Lab card (N667)', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  await signUpAndVerify(page, uniqueEmail('runpause'));
+  const strategy = await createStrategyWithRules(page, baseURL!, 'Pause runner', (ids, account) => {
+    const a = ids['DEMO-A']!;
+    return {
+      entry: {
+        condition: group('eg', comparison('in', a, 'lt')),
+        trigger: whileTrue,
+        orders: [leg('buy-a', 'Buy A', a, account, 'buy')],
+      },
+      exit: {
+        condition: group('xg', comparison('out', a, 'lt')),
+        trigger: whileTrue,
+        orders: [leg('close', 'Close DEMO-A', a, account, 'close')],
+      },
+    };
+  });
+  await startByApi(page, baseURL!, strategy.id, strategy.rowVersion);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`/execution/strategy/${strategy.id}`);
+  const strip = page.getByRole('region', { name: 'Runs', exact: true });
+  const run = strip.getByRole('listitem');
+
+  // Pause asks once, plainly; Stop stays beside it.
+  await strip.getByRole('button', { name: 'Pause' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Pause this strategy?' });
+  await expect(dialog).toContainText('Its positions stay as they are.');
+  await dialog.getByRole('button', { name: 'Pause' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(run).toContainText('Paused by you');
+  await expect(run).toContainText(/since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M ET/);
+  await expect(run).toContainText(
+    "While paused, the app is not checking this strategy's entries or exits.",
+  );
+  await expect(strip.getByRole('button', { name: 'Stop execution' })).toBeVisible();
+  const paused = await (await page.request.get(`/api/v1/strategies/${strategy.id}`)).json();
+  expect(paused.status).toBe('actively_executing');
+  expect(paused.runs[0].pausedByYouAt).toEqual(expect.any(String));
+
+  // The Lab card says the same, and lists the pause in the status history.
+  await page.goto(`/strategy-lab/${strategy.id}`);
+  const execution = page.getByRole('region', { name: 'Execution', exact: true });
+  await expect(execution).toContainText('Paused by you');
+  await expect(page.getByText(/Paused on .* · by You/)).toBeVisible();
+
+  // Unpause is one tap: the same run is running again.
+  await execution.getByRole('button', { name: 'Unpause' }).click();
+  await expect(execution).not.toContainText('Paused by you');
+  const back = await (await page.request.get(`/api/v1/strategies/${strategy.id}`)).json();
+  expect(back.runs[0].runtimeId).toBe(paused.runs[0].runtimeId);
+  expect(back.runs[0].status).toBe('running');
+  expect(back.runs[0].pausedByYouAt).toBeNull();
+});

@@ -238,6 +238,9 @@ export default async function StrategyExecutionPage({
           status: r.status,
           awaitingConfirmation: r.awaitingConfirmation,
           startedAt: r.startedAt.toISOString(),
+          pausedByYouAt: r.pausedByYouAt?.toISOString() ?? null,
+          pauseReason: r.pauseReason,
+          autoResumes: !!r.autoResume && r.autoResume.kind !== 'gave_up',
         }))}
       />
       {!machine && (

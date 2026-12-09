@@ -16,6 +16,8 @@ import {
   listNotifications,
   listPositions,
   resumeRuntime,
+  pauseRuntimeByUser,
+  unpauseRuntimeByUser,
   provisionWorkspace,
   schema,
   setKillSwitch,
@@ -298,7 +300,7 @@ const cycles = (runtimeId: string) =>
 
 /** Stops every runtime left by a test so the next one starts with an empty queue. */
 async function stopAll() {
-  await t.ownerSql`update strategy_runtime set status = 'stopped', stopped_at = now() where status <> 'stopped'`;
+  await t.ownerSql`update strategy_runtime set status = 'stopped', stopped_at = now(), paused_by = null, paused_at = null where status <> 'stopped'`;
   await t.ownerSql`update broker_order set state = 'canceled', terminal_at = now() where state in ('ready', 'submitted', 'acknowledged', 'partially_filled')`;
   await t.ownerSql`update execution_control set halted_at = null`;
   await t.ownerSql`update execution_incident set resolved_at = now(), resolved_by = 'system' where resolved_at is null`;
@@ -337,7 +339,9 @@ beforeAll(async () => {
   userId = user!.id;
   await provisionWorkspace(t.app.db, { userId, displayName: 'Runner' });
   // Each test leaves a strategy running; more than the dev plan runs at once.
-  await t.owner.db.update(schema.entitlements).set({ overrides: { activeStrategies: 100 } });
+  await t.owner.db
+    .update(schema.entitlements)
+    .set({ overrides: { activeStrategies: 100, savedStrategies: 100 } });
   const rows = await t.owner.db.select().from(schema.instruments);
   demoA = rows.find((r) => r.symbol === 'DEMO-A')!.id;
   demoB = rows.find((r) => r.symbol === 'DEMO-B')!.id;
@@ -2590,4 +2594,114 @@ describe('live prices shared, named and closed on their own (N328)', () => {
       await stopAll();
     },
   );
+});
+
+describe('Pause and Unpause by a person (N667, ADR 0184)', () => {
+  const dailyAbove = (id: string) => ({
+    kind: 'group' as const,
+    id: `${id}-g`,
+    op: 'and' as const,
+    negate: false,
+    children: [
+      {
+        kind: 'comparison' as const,
+        id,
+        operator: 'gt' as const,
+        left: { ...hourly(demoA, `${id}-px`), interval: '1d' as const },
+        right: { kind: 'constant' as const, id: `${id}-k`, value: '1' },
+      },
+    ],
+  });
+
+  it('cancels the working order, places nothing while paused, never resumes on its own', async () => {
+    clock = T0 + 15 * 86_400_000;
+    const def = pairDefinition();
+    def.entry.orders = [
+      leg('long', {
+        legLabel: 'Low bid',
+        orderType: 'limit',
+        limitPrice: { kind: 'constant', id: 'lp', value: '1' },
+        timeInForce: 'gtc',
+      }),
+    ];
+    def.exit.orders = [leg('sell', { legLabel: 'Sell A', side: 'close' })];
+    def.risk.priceCollarPct = '100';
+    const { strategy, runtimeId } = await startPaper('Paused by hand', def);
+    await pass();
+    clock += 60_000;
+    await pass();
+    expect((await orders(runtimeId)).map((o) => o.state)).toEqual(['acknowledged']);
+    const cyclesBefore = await cycles(runtimeId);
+
+    const { canceledOrders } = await asUser((tx) => pauseRuntimeByUser(tx, userId, runtimeId));
+    expect(canceledOrders).toBe(1);
+    // The cancel reaches the broker on the next pass; nothing new is placed, hours later either.
+    for (let i = 0; i < 4; i++) {
+      clock += 3_600_000;
+      await pass();
+    }
+    expect((await orders(runtimeId)).map((o) => o.state)).toEqual(['canceled']);
+    expect((await cycles(runtimeId)).map((c) => c.id)).toEqual(cyclesBefore.map((c) => c.id));
+    expect(await runtimeStatus(runtimeId)).toEqual({ status: 'paused', reason: 'Paused by you' });
+    // The worker's own resume never lifts a pause by hand.
+    expect(await asUser((tx) => resumeRuntime(tx, userId, runtimeId))).toBe(false);
+
+    const paused = await asUser((tx) => getStrategy(tx, strategy.id));
+    expect(paused.runs[0]!.pausedByYouAt).toBeInstanceOf(Date);
+    expect(paused.runs[0]!.autoResume).toBeNull();
+    expect(paused.pauseHistory.map((h) => [h.kind, h.actor, h.canceledOrders])).toEqual([
+      ['paused', 'user', 1],
+    ]);
+
+    await asUser((tx) => unpauseRuntimeByUser(tx, userId, runtimeId));
+    expect(await runtimeStatus(runtimeId)).toEqual({ status: 'running', reason: null });
+    const back = await asUser((tx) => getStrategy(tx, strategy.id));
+    expect(back.displayStatus).toBe('actively_executing');
+    expect(back.runs[0]!.pausedByYouAt).toBeNull();
+    expect(back.pauseHistory.map((h) => h.kind)).toEqual(['unpaused', 'paused']);
+    // Same run, same cycles: the continuity Stop + Start would lose.
+    expect(back.runs[0]!.runtimeId).toBe(runtimeId);
+    expect((await cycles(runtimeId)).map((c) => c.id)).toEqual(cyclesBefore.map((c) => c.id));
+    await stopAll();
+  });
+
+  it('skips a close that fell inside the pause: no catch-up after Unpause', async () => {
+    // Wednesday 2026-11-04, 10:31 New York: start and pause before any pass.
+    clock = Date.parse('2026-11-04T15:31:00Z');
+    const def = pairDefinition();
+    def.entry.condition = dailyAbove('in');
+    def.exit.condition = never();
+    def.entry.schedule = { which: 'every', bar: '1d', days: 'daily' };
+    const { runtimeId } = await startPaper('Skip while paused', def);
+    await asUser((tx) => pauseRuntimeByUser(tx, userId, runtimeId));
+    await pass();
+    clock = Date.parse('2026-11-04T21:05:00Z'); // the close is in: a decision moment while paused
+    await pass();
+    expect(await cycles(runtimeId)).toEqual([]);
+
+    clock = Date.parse('2026-11-05T14:31:00Z'); // Thursday morning: Unpause
+    await asUser((tx) => unpauseRuntimeByUser(tx, userId, runtimeId, new Date(clock)));
+    await pass();
+    clock += 3_600_000;
+    await pass();
+    // Wednesday's close was skipped, not decided late.
+    expect(await cycles(runtimeId)).toEqual([]);
+    expect(await orders(runtimeId)).toEqual([]);
+
+    clock = Date.parse('2026-11-05T21:05:00Z'); // Thursday's close: the next decision moment
+    await pass();
+    expect(await cycles(runtimeId)).toHaveLength(1);
+    await stopAll();
+  });
+
+  it('Stop stays available while paused by hand', async () => {
+    clock = T0 + 16 * 86_400_000;
+    const { strategy, runtimeId } = await startPaper('Stop while paused', pairDefinition());
+    await asUser((tx) => pauseRuntimeByUser(tx, userId, runtimeId));
+    await asUser((tx) =>
+      stopStrategy(tx, userId, strategy.id, { rowVersion: strategy.rowVersion }),
+    );
+    expect((await runtimeStatus(runtimeId))!.status).toBe('stopped');
+    await stopAll();
+  });
 });

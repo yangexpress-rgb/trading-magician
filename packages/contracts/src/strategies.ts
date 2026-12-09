@@ -164,6 +164,17 @@ export type StopStrategyRequest = z.input<typeof stopStrategyRequest>;
 // Responses
 
 /** A strategy's paper run (N286): paused shows with its reason everywhere it is listed. */
+/** N667: one Pause or Unpause a person made, as the status history lists it. */
+export interface PauseHistoryEntryDto {
+  kind: 'paused' | 'unpaused';
+  /** Always a person: the history shows "You". */
+  actor: 'user';
+  accountName: string | null;
+  /** Orders a Pause canceled. */
+  canceledOrders: number | null;
+  at: string;
+}
+
 export interface StrategyRunStateDto {
   runtimeId: string;
   status: 'running' | 'paused';
@@ -190,6 +201,11 @@ export interface StrategyRunStateDto {
     | { kind: 'when_clear'; cause: 'broker' | 'feed' | 'reconciliation' }
     | { kind: 'gave_up'; cause: 'rejects' | 'outage' }
     | null;
+  /**
+   * N667: when a person paused the run by hand (ISO), or null. Such a pause
+   * never resumes on its own; only Unpause lifts it.
+   */
+  pausedByYouAt?: string | null;
 }
 
 export interface StrategySummaryDto {
@@ -286,6 +302,8 @@ export interface StrategyDetailDto {
     acknowledgedWarnings: string[];
     changedAt: string;
   }[];
+  /** N667: a person's Pause and Unpause of a run, newest first, for the status history. */
+  pauseHistory?: PauseHistoryEntryDto[];
   baseCurrency: string;
   timezone: string;
   defaultAccountId: string | null;
