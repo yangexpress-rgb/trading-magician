@@ -32,6 +32,7 @@ import { MachineBuilder } from '@/components/strategy/machine-builder';
 import { PageSection } from '@/components/strategy/page-sections';
 import { useRowVersion } from '@/components/strategy/row-version';
 import { apiClient } from '@/lib/api-client';
+import { Ticker } from '@/components/ticker/ticker';
 
 /** A run's machine state as the page gets it (ADR 0124 P3a). */
 export interface MachineRunView {
@@ -304,7 +305,7 @@ function MachineRunCard({
             <ul className="list-disc pl-5 text-sm">
               {run.proposal.legs.map((l) => (
                 <li key={`${l.side}-${l.symbol}`} className="text-content">
-                  {l.side === 'buy' ? 'Buy' : 'Sell'} {l.quantity} {l.symbol}
+                  {l.side === 'buy' ? 'Buy' : 'Sell'} {l.quantity} <Ticker symbol={l.symbol} />
                 </li>
               ))}
             </ul>

@@ -40,6 +40,7 @@ import {
 } from '@/lib/cycle-records';
 import { formatPrice, ORDER_STATE, PHASE_LABELS } from '@/lib/order-text';
 import { conditionCheckLines, SIDE_LABELS } from '@/lib/strategy-text';
+import { Ticker } from '@/components/ticker/ticker';
 
 /**
  * One live cycle record per row (cycle-records brief v0.2 §3.1): what was
@@ -609,7 +610,9 @@ export function CycleRecordDialog({
                           <Td>{PHASE_LABELS[o.phase]}</Td>
                           <Td>
                             <div className="font-medium">{o.legLabel}</div>
-                            <div className="text-xs text-ink-muted">{o.symbol}</div>
+                            <div className="text-xs text-ink-muted">
+                              <Ticker symbol={o.symbol} />
+                            </div>
                           </Td>
                           <Td>{SIDE_LABELS[o.side as keyof typeof SIDE_LABELS] ?? o.side}</Td>
                           <Td numeric>

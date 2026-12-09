@@ -25,6 +25,7 @@ import { CycleCounts } from './cycle-counts';
 import { RunMoney } from './run-money';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
+import { Ticker } from '@/components/ticker/ticker';
 
 /*
  * Execution's lists as cards on a phone (mobile cockpit brief v0.2 §2.4). They
@@ -72,7 +73,7 @@ export function OrderCards({
                   ? `${o.filledQuantity} of ${o.quantity}`
                   : o.quantity}
               </span>{' '}
-              <span className="font-semibold">{o.symbol}</span>
+              <Ticker symbol={o.symbol} className="font-semibold" />
               {' · '}
               {label(ORDER_TYPE_LABELS, o.orderType)}
               {o.limitPrice ? ` ${formatPrice(o.limitPrice)}` : ''}
@@ -157,7 +158,8 @@ export function PositionCards({
         <li key={`${p.runtimeId}:${p.instrumentId}`} className={card}>
           <div className="flex items-start justify-between gap-2">
             <p className="font-semibold">
-              {p.symbol} · <span className="tabular-nums">{describeHolding(p.quantity)}</span>
+              <Ticker symbol={p.symbol} /> ·{' '}
+              <span className="tabular-nums">{describeHolding(p.quantity)}</span>
             </p>
             <Badge tone={RUNTIME_STATUS[p.runtimeStatus].tone}>
               {RUNTIME_STATUS[p.runtimeStatus].label}

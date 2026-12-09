@@ -10,6 +10,7 @@ import {
   type FundamentalObservation,
   type HistoricalDataProvider,
   type LiveQuoteProvider,
+  type NewsArticle,
   type ScreenDay,
   type ScreenFacts,
   type ScreenSource,
@@ -67,6 +68,8 @@ export interface MarketDataProvider {
    * list (N292); symbols the provider lacks are left out.
    */
   watch?(ctx: ProviderContext, symbols: readonly string[]): Promise<WatchPriceResult[]>;
+  /** The latest news about one ticker, newest first, for the ticker pop-up (N659, ADR 0180). */
+  news?(ctx: ProviderContext, symbol: string): Promise<NewsArticle[]>;
   /** A light call that proves the connection and the account's entitlement. */
   check(ctx: ProviderContext): Promise<FeedCheckResult>;
   needsCredential: boolean;

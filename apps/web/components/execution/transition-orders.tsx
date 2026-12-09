@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { formatPrice, ORDER_STATE } from '@/lib/order-text';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
+import { Ticker } from '@/components/ticker/ticker';
 
 /**
  * A state machine's transition with the orders it placed (N646): the cycle's
@@ -80,7 +81,8 @@ export function TransitionOrdersList({
               className="text-left font-medium underline decoration-dotted underline-offset-2"
               onClick={() => onOpen(o.id)}
             >
-              {SIDE_LABELS[o.side as keyof typeof SIDE_LABELS] ?? o.side} {o.quantity} {o.symbol}
+              {SIDE_LABELS[o.side as keyof typeof SIDE_LABELS] ?? o.side} {o.quantity}{' '}
+              <Ticker symbol={o.symbol} />
             </button>
             <span className="text-ink-muted">
               {o.filledQuantity} of {o.quantity} filled ·{' '}

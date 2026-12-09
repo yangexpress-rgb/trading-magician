@@ -58,6 +58,7 @@ import {
   parseContributionView,
   type ContributionView,
 } from '@/lib/contribution-view';
+import { Ticker } from '@/components/ticker/ticker';
 
 /**
  * The Performance tab (Design v1.0 §10, §15.3; ADR 0021): filters, headline
@@ -419,7 +420,9 @@ function DifferenceSplitView({ d }: { d: BrokerDifferenceDto }) {
           </tr>
           {d.lines.map((l) => (
             <tr key={l.instrumentId}>
-              <td className="pr-2">{l.symbol}</td>
+              <td className="pr-2">
+                <Ticker symbol={l.symbol} />
+              </td>
               <td className="pr-2">
                 {l.appQuantity} × {l.appPrice ? formatMoney(l.appPrice) : '—'}
               </td>

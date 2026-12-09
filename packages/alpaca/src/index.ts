@@ -69,3 +69,4 @@ export {
   type OptionContractRef,
 } from './options';
 export type { AlpacaOrder, AlpacaSnapshot } from './types';
+export { fetchAlpacaNews, plainText, toNewsArticle } from './news';

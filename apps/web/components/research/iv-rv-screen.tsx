@@ -8,6 +8,7 @@ import {
 import { Card, Table, Td, TdNumeric, Th } from '@tm/ui';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { Ticker } from '@/components/ticker/ticker';
 
 /**
  * The IV/RV premium-selling screen's stored output (brief v0.1, N644, ADR
@@ -130,7 +131,9 @@ function RowsTable({
       <tbody>
         {rows.map((r) => (
           <tr key={r.symbol}>
-            <Td>{r.symbol}</Td>
+            <Td>
+              <Ticker symbol={r.symbol} />
+            </Td>
             {failing && <Td>{r.failed.map((f) => IV_RV_TEST_LABELS[f]).join(', ')}</Td>}
             <TdNumeric>
               {pct(r.iv30)}
@@ -295,7 +298,9 @@ export function IvRvScreenView({
             <tbody>
               {output.noReading.map((r) => (
                 <tr key={r.symbol}>
-                  <Td>{r.symbol}</Td>
+                  <Td>
+                    <Ticker symbol={r.symbol} />
+                  </Td>
                   <Td>{r.reason}</Td>
                   <Td numeric sortValue={r.ivDays.recorded + r.ivDays.rebuilt}>
                     {r.ivDays.recorded + r.ivDays.rebuilt} ({r.ivDays.recorded} / {r.ivDays.rebuilt}
@@ -339,7 +344,9 @@ export function IvRvScreenView({
             <tbody>
               {output.unranked.map((r) => (
                 <tr key={r.symbol}>
-                  <Td>{r.symbol}</Td>
+                  <Td>
+                    <Ticker symbol={r.symbol} />
+                  </Td>
                   <Td numeric sortValue={r.ivDays.recorded + r.ivDays.rebuilt}>
                     {r.ivDays.recorded + r.ivDays.rebuilt} ({r.ivDays.recorded} / {r.ivDays.rebuilt}
                     )

@@ -9,6 +9,7 @@ import type { ListColumn } from '@/lib/list-table';
 import { describeHolding, formatPrice, PHASE_LABELS, RUNTIME_STATUS } from '@/lib/order-text';
 import { SIDE_LABELS } from '@/lib/strategy-text';
 import { StrategyRef, strategyLabel } from './strategy-ref';
+import { Ticker } from '@/components/ticker/ticker';
 
 const num = (v: string | number | null) => (v === null ? null : Number(v));
 const sideText = (side: string) => SIDE_LABELS[side as keyof typeof SIDE_LABELS] ?? side;
@@ -62,7 +63,7 @@ export function positionColumns({
       cellClassName: 'whitespace-nowrap',
       sortValue: (p) => p.symbol,
       filter: { kind: 'values', value: (p) => p.symbol },
-      cell: (p) => p.symbol,
+      cell: (p) => <Ticker symbol={p.symbol} />,
     },
     {
       id: 'position',
@@ -214,7 +215,7 @@ export function scheduledColumns(
       label: 'Instrument',
       sortValue: (r) => r.symbol,
       filter: { kind: 'values', value: (r) => r.symbol },
-      cell: (r) => r.symbol ?? '—',
+      cell: (r) => (r.symbol ? <Ticker symbol={r.symbol} /> : '—'),
     },
     {
       id: 'side',

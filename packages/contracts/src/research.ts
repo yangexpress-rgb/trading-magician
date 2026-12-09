@@ -4,6 +4,7 @@ import {
   type ChartInterval,
   type ChartRange,
   type CompanyReport,
+  type NewsArticle,
   type LiveChainView,
   type OptionSignalSource,
   type OptionSignalValues,
@@ -120,6 +121,44 @@ export interface CompanyReportDto {
   /** The company data feed that answered, by its name in Settings › Data feeds. */
   source: string | null;
   report: CompanyReport | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Ticker pop-up (N659, ADR 0180): profile, chart and news for any ticker
+
+/** What the pop-up needs to know about a ticker before it loads anything. */
+export interface TickerDto {
+  symbol: string;
+  /** The registered instrument, for the chart; null until someone looks it up. */
+  instrument: InstrumentOptionDto | null;
+  /** The company data feed in use, by name; null when there is none. */
+  companyFeed: string | null;
+}
+
+export const createNewsReportRequest = z.object({
+  /** A US ticker, e.g. AAPL or BRK.B. */
+  symbol: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z][A-Z0-9.-]{0,9}$/, 'Enter a US ticker'),
+  /** Skip the news from the last 10 minutes and ask the feed again. */
+  fresh: z.boolean().optional(),
+});
+export type CreateNewsReportRequest = z.infer<typeof createNewsReportRequest>;
+
+export interface NewsReportDto {
+  id: string;
+  symbol: string;
+  status: 'pending' | 'ready' | 'failed';
+  /** Why the news could not be loaded, in words for the person. */
+  message: string | null;
+  /** The data feed that answered, by its name in Settings › Data feeds. */
+  source: string | null;
+  /** Newest first, once ready. */
+  articles: NewsArticle[] | null;
   createdAt: string;
   updatedAt: string;
 }
