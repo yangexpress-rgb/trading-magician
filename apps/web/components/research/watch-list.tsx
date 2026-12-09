@@ -36,7 +36,6 @@ import {
   type WatchSort,
   type WatchSortKey,
 } from '@/lib/watch-list';
-import { Ticker } from '@/components/ticker/ticker';
 
 type Act = (change: Promise<WatchActionResult>) => Promise<boolean>;
 
@@ -491,7 +490,7 @@ function SymbolCell({ row }: { row: WatchRowDto }) {
       >
         {row.symbol.slice(0, 2)}
       </span>
-      <Ticker symbol={row.symbol} className="font-semibold text-ink" />
+      <span className="font-semibold text-ink">{row.symbol}</span>
       {row.daily && (
         <span
           className="-ml-1 self-start text-[0.65rem] font-bold text-warn"

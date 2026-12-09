@@ -29,23 +29,38 @@ async function addFeeds(page: Page) {
   await expect(company).toBeHidden();
 }
 
-test('a ticker opens its chart, news and profile, and closing goes back', async ({ page }) => {
+test('a ticker opens its chart, news and profile, and closing goes back', async ({
+  page,
+  baseURL,
+}) => {
   await signUpAndVerify(page, uniqueEmail('ticker-popup'));
   await addFeeds(page);
 
-  await page.goto('/research/watch-list');
-  const stocks = page.getByRole('region', { name: 'Stocks' });
-  const plus = stocks.getByRole('button', { name: 'Add a symbol to Stocks' });
-  if ((await plus.getAttribute('aria-expanded')) !== 'true') await plus.click();
-  await stocks.getByLabel('Symbol to add to Stocks').fill('ZTSTA');
-  await stocks.getByRole('button', { name: 'Add', exact: true }).click();
-  const row = stocks.getByRole('row', { name: /ZTSTA/ });
-  await expect(row).toBeVisible({ timeout: 20_000 });
+  // A strategy that trades ZTSTA lists it in Strategy Lab's Assets column.
+  const created = await (
+    await page.request.post('/api/v1/strategies', {
+      data: { name: 'Ticker pop-up check' },
+      headers: { origin: baseURL! },
+    })
+  ).json();
+  await page.goto(`/strategy-lab/${created.id}`);
+  await page.getByRole('button', { name: '+ Add Entry order' }).click();
+  const leg = page.getByRole('region', { name: 'Entry leg 1', exact: true });
+  const picker = leg.getByLabel('Instrument', { exact: true });
+  await picker.selectOption({ label: 'Another stock, ETF or index…' });
+  await leg.getByLabel('Symbol or company name').fill('ztsta');
+  await leg.getByRole('button', { name: 'Use', exact: true }).click();
+  await expect(picker.locator('option:checked')).toContainText('ZTSTA', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.locator('#save-state')).toHaveText('All changes saved');
 
-  await row.getByRole('button', { name: 'ZTSTA', exact: true }).click();
+  await page.goto('/strategy-lab');
+  const row = page.getByRole('row', { name: /Ticker pop-up check/ });
+  const ticker = row.getByRole('button', { name: 'ZTSTA', exact: true });
+  await ticker.click();
   const popup = page.getByRole('dialog', { name: 'ZTSTA' });
   await expect(popup).toBeVisible();
-  await expect(page).toHaveURL(/\/research\/watch-list$/);
+  await expect(page).toHaveURL(/\/strategy-lab$/);
 
   // Chart first, from the price feed.
   await expect(popup.getByText('Prices from Alpaca prices')).toBeVisible({ timeout: 20_000 });
@@ -74,7 +89,7 @@ test('a ticker opens its chart, news and profile, and closing goes back', async 
   await expect(row).toBeVisible();
 
   // Escape closes it too.
-  await row.getByRole('button', { name: 'ZTSTA', exact: true }).click();
+  await ticker.click();
   await expect(popup).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();

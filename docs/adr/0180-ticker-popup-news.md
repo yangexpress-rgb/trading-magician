@@ -43,5 +43,5 @@ data plan the app key is on since 2026-12-05.
 - New lists that show a ticker should use `<Ticker>` (or `<TickerList>`).
 - A member's own free-plan Alpaca key may be refused news (403); the tab then says the plan does
   not include news.
-- Tickers inside links (the phone home cockpit's rejected-order lines) stay plain text: a button
-  inside a link is not valid.
+- Tickers inside links stay plain text, since a button inside a link is not valid: the phone home
+  cockpit's rejected-order lines, and the Watch list, whose symbols already open Price charts.
