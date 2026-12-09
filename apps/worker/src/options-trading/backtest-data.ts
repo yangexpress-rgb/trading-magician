@@ -1,5 +1,6 @@
 import {
   optionDailyBars,
+  OPTIONS_OPENING_VWAP_WARNING,
   simulate,
   simulateProcess,
   type InstrumentRef,
@@ -45,6 +46,46 @@ export interface OptionsHistory {
     from: string,
     to: string,
   ): Promise<Map<string, { t: string; o: number; h: number; l: number; c: number; v: number }[]>>;
+  /**
+   * N664 (ADR 0183): each contract's trade VWAP over the first 30 minutes of
+   * each session, by date. Fills use it when present.
+   */
+  openingVwap?(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, Map<string, number>>>;
+}
+
+/** Daily bars for `symbols`, opening at the first 30 minutes' VWAP when the history has it (N664). */
+async function loadContractBars(
+  history: OptionsHistory,
+  fetchBars: OptionsHistory['bars'],
+  symbols: readonly string[],
+  from: string,
+  to: string,
+): Promise<Map<string, Bar[]>> {
+  const sessionOf = (d: string) => regularSession(d);
+  const got = await fetchBars(symbols, from, to);
+  const early = history.openingVwap ? await history.openingVwap(symbols, from, to) : undefined;
+  const out = new Map<string, Bar[]>();
+  for (const s of symbols)
+    out.set(
+      s,
+      optionDailyBars(got.get(s) ?? [], sessionOf, early ? (early.get(s) ?? new Map()) : undefined),
+    );
+  return out;
+}
+
+/** Adds the N664 label to a run whose options filled on the first 30 minutes' trades. */
+function labelOpeningVwap(history: OptionsHistory, result: BacktestResult): BacktestResult {
+  if (history.openingVwap)
+    result.warnings.push({
+      code: 'options_opening_vwap',
+      message: OPTIONS_OPENING_VWAP_WARNING,
+      count: 1,
+    });
+  return result;
 }
 
 /** Alpaca's option bars begin in February 2024 (options data brief v2 §5.2). */
@@ -173,7 +214,6 @@ export async function simulateWithOptions(
   history: OptionsHistory,
 ): Promise<BacktestResult> {
   const bars = new Map<string, Bar[]>();
-  const sessionOf = (d: string) => regularSession(d);
   const settings = optionsSettings();
   const fetch = skippingUnrequestable(history);
   let result: BacktestResult | undefined;
@@ -185,12 +225,18 @@ export async function simulateWithOptions(
       onOptionBarsNeeded: (s) => s.forEach((x) => needed.add(x)),
     } satisfies SimulationInput & { optionsData: OptionsBacktestData });
     const missing = [...needed].filter((s) => !bars.has(s));
-    if (missing.length === 0) return fetch.note(result);
-    const got = await fetch.bars(missing, addDays(input.inputs.from, -7), input.inputs.to);
-    for (const s of missing) bars.set(s, optionDailyBars(got.get(s) ?? [], sessionOf));
+    if (missing.length === 0) return labelOpeningVwap(history, fetch.note(result));
+    const got = await loadContractBars(
+      history,
+      fetch.bars,
+      missing,
+      addDays(input.inputs.from, -7),
+      input.inputs.to,
+    );
+    for (const [s, list] of got) bars.set(s, list);
   }
   if (!result) throw new UnsupportedBarRequestError('The options back test did not run');
-  fetch.note(result);
+  labelOpeningVwap(history, fetch.note(result));
   result.warnings.push({
     code: 'options_passes',
     message: `Contract bars were still being found after ${MAX_PASSES} passes; some options entries were skipped`,
@@ -217,7 +263,6 @@ export async function simulateProcessWithOptions(
   beforeLoad?: () => Promise<void>,
 ): Promise<BacktestResult> {
   const bars = new Map<string, Bar[]>();
-  const sessionOf = (d: string) => regularSession(d);
   const settings = optionsSettings();
   const fetch = skippingUnrequestable(history);
   const result = await simulateProcess({
@@ -227,9 +272,15 @@ export async function simulateProcessWithOptions(
     slippagePct: settings.fillSlippagePct,
     loadBars: async (symbols) => {
       await beforeLoad?.();
-      const got = await fetch.bars(symbols, addDays(input.inputs.from, -7), input.inputs.to);
-      for (const s of symbols) bars.set(s, optionDailyBars(got.get(s) ?? [], sessionOf));
+      const got = await loadContractBars(
+        history,
+        fetch.bars,
+        symbols,
+        addDays(input.inputs.from, -7),
+        input.inputs.to,
+      );
+      for (const [s, list] of got) bars.set(s, list);
     },
   });
-  return fetch.note(result);
+  return labelOpeningVwap(history, fetch.note(result));
 }

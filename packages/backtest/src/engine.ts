@@ -1473,6 +1473,8 @@ export function simulate({
     // A contract fills at its bar's open, standing in for the mid, ± the slippage
     // percent of premium; no collar or volume cap (§11, ADR 0123).
     if (optionsData && isOption(order.instrumentId)) {
+      // N664: no trade in the first 30 minutes, no fill today; the order keeps working.
+      if (bar.openTraded === false) return;
       let qty = order.quantity.minus(order.filled);
       if (order.closing)
         qty = Decimal.min(qty, position(order.cycle, order.instrumentId).quantity.abs());

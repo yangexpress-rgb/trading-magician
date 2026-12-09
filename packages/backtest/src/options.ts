@@ -215,9 +215,18 @@ export function intrinsicValue(
 }
 
 /** Converts Alpaca's daily option bars (t, o, h, l, c, v) to engine bars on the NYSE day. */
+/** Shown on an options back test whose fills use the first 30 minutes' trades (N664). */
+export const OPTIONS_OPENING_VWAP_WARNING =
+  "Options fill at the volume-weighted price of each contract's trades in the first 30 minutes after the open (OPRA); a contract with no trade then doesn't fill that day and its order waits";
+
 export function optionDailyBars(
   rows: readonly { t: string; o: number; h: number; l: number; c: number; v: number }[],
   sessionOf: (date: string) => { open: string; close: string } | undefined,
+  /**
+   * N664 (ADR 0183): the first 30 minutes' trade VWAP by date. When given, a
+   * day's open is that price, and a day without one is marked not fillable.
+   */
+  openingVwap?: ReadonlyMap<string, number>,
 ): Bar[] {
   const out: Bar[] = [];
   for (const r of rows) {
@@ -225,14 +234,17 @@ export function optionDailyBars(
     const date = nyDate(new Date(Date.parse(r.t) + 12 * 3_600_000));
     const s = sessionOf(date);
     if (!s) continue;
+    const early = openingVwap?.get(date);
+    const open = early ?? r.o;
     out.push({
       start: s.open,
       end: s.close,
-      open: new Decimal(r.o),
-      high: new Decimal(r.h),
-      low: new Decimal(r.l),
+      open: new Decimal(open),
+      high: new Decimal(Math.max(r.h, open)),
+      low: new Decimal(Math.min(r.l, open)),
       close: new Decimal(r.c),
       volume: new Decimal(r.v),
+      ...(openingVwap && early === undefined ? { openTraded: false } : {}),
     });
   }
   return out.sort((a, b) => a.start.localeCompare(b.start));

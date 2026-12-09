@@ -14,6 +14,11 @@ export interface Bar {
   low: Decimal;
   close: Decimal;
   volume: Decimal;
+  /**
+   * Options back tests (N664, ADR 0183): false when the contract had no trade
+   * in the first 30 minutes of the session, so nothing fills on this bar.
+   */
+  openTraded?: boolean;
 }
 
 export interface BarRequest {

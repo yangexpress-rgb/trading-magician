@@ -1,4 +1,4 @@
-import type { OptionRight } from '@tm/domain';
+import { nyDate, type OptionRight } from '@tm/domain';
 import type { AlpacaClient } from './client';
 import { withAlpacaRetries } from './market-data';
 
@@ -144,6 +144,62 @@ export async function fetchOptionBars(
         const list = out.get(symbol) ?? [];
         list.push(...bars);
         out.set(symbol, list);
+      }
+      if (!result.next_page_token) break;
+      token = result.next_page_token;
+    }
+  }
+  return out;
+}
+
+/** Minutes after the open whose trades price an options back-test fill (N664, ADR 0183). */
+export const OPENING_WINDOW_MINUTES = 30;
+
+/**
+ * Each contract's volume-weighted trade price over the first 30 minutes of
+ * each regular session (N664, ADR 0183), by New York date: Alpaca's 30-minute
+ * OPRA bar that starts at the open, read for `vw` (its trades' VWAP). A day
+ * whose first 30 minutes had no trade has no entry. History begins Feb 2024.
+ */
+export async function fetchOptionOpeningVwap(
+  client: AlpacaClient,
+  symbols: readonly string[],
+  from: string,
+  to: string,
+  sessionOpen: (date: string) => string | undefined,
+  options: { sleep?: (ms: number) => Promise<void> } = {},
+): Promise<Map<string, Map<string, number>>> {
+  const out = new Map<string, Map<string, number>>();
+  symbols = requestableOptionSymbols(symbols);
+  for (let i = 0; i < symbols.length; i += 100) {
+    const batch = symbols.slice(i, i + 100);
+    let token: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const pageToken = token;
+      const result = await withAlpacaRetries(
+        () =>
+          client.data<OptionBarsPage>('/v1beta1/options/bars', {
+            symbols: batch.join(','),
+            timeframe: `${OPENING_WINDOW_MINUTES}Min`,
+            start: `${from}T00:00:00Z`,
+            end: `${to}T23:59:59Z`,
+            limit: 10_000,
+            sort: 'asc',
+            page_token: pageToken,
+          }),
+        options.sleep ?? sleep,
+      );
+      for (const [symbol, bars] of Object.entries(result.bars ?? {})) {
+        for (const b of bars) {
+          const start = new Date(b.t).toISOString();
+          const date = nyDate(new Date(b.t));
+          if (sessionOpen(date) !== start) continue;
+          const price = typeof b.vw === 'number' && b.vw > 0 ? b.vw : undefined;
+          if (price === undefined || !(b.v > 0)) continue;
+          const byDate = out.get(symbol) ?? new Map<string, number>();
+          byDate.set(date, price);
+          out.set(symbol, byDate);
+        }
       }
       if (!result.next_page_token) break;
       token = result.next_page_token;
