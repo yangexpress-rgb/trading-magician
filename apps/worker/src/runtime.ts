@@ -2646,6 +2646,9 @@ function multipliersOf(work: RuntimeWork): Map<string, string> {
  * leg waits (for a covered call's buy-back, or for a session price, N459), and
  * undefined when the leg was skipped (nothing to trade).
  */
+/** N660: when each held leg last logged its halt, so a long halt logs once a minute. */
+const haltLogged = new Map<string, number>();
+
 async function placeLeg(
   tx: Transaction,
   ctx: PassContext,
@@ -2681,6 +2684,25 @@ async function placeLeg(
   const quote = await input.quoteFor(order.instrumentId);
   // N577: no price is never a silent skip: the leg waits, and is refused with a record.
   if (!quote) return awaitPrice(tx, ctx, input, order);
+  // N660: a halted or paused stock gets no order; the leg waits for trading to resume.
+  if (quote.halted) {
+    const key = `${work.id}:${leg.key}`;
+    const last = haltLogged.get(key);
+    if (last === undefined || now.getTime() - last >= 60_000) {
+      haltLogged.set(key, now.getTime());
+      ctx.logger.info(
+        {
+          runtimeId: work.id,
+          leg: leg.legId,
+          symbol: quote.symbol,
+          status: quote.tradingStatus,
+        },
+        'order held: trading halted',
+      );
+    }
+    return false;
+  }
+  haltLogged.delete(`${work.id}:${leg.key}`);
   if (plan.cycle.noPriceSince?.[leg.key] !== undefined) {
     const { [leg.key]: _priced, ...rest } = plan.cycle.noPriceSince;
     void _priced;

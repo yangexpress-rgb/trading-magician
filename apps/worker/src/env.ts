@@ -219,6 +219,11 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
        * default. Off stops every request to CNN at once (the stored days stay).
        */
       FNG_POLL: z.enum(['on', 'off']).default('on'),
+      /**
+       * Alpaca's live stock stream for keys on a paid data plan (N660, ADR
+       * 0179): the kill switch, on by default. Off keeps every price on REST.
+       */
+      ALPACA_STREAM: z.enum(['on', 'off']).default('on'),
       /** CNN's graphdata endpoint; CNN's own when unset. */
       FNG_URL: z.string().url().startsWith('https://').optional(),
       /**

@@ -14,7 +14,7 @@
  * work, so options traffic can never take an equity request's slot. Equity
  * requests are never made to wait by anything.
  *
- * A key's limit follows its plan (N658, ADR 0178). Alpaca reports each key's
+ * A key's limit follows its plan (N660, ADR 0178). Alpaca reports each key's
  * limit on every reply (`X-RateLimit-Limit`); the market-data limit is 200 a
  * minute on the free plan and 10,000 on Algo Trader Plus, while the trading
  * API stays at 200 on every plan. So market data and trading count in two
