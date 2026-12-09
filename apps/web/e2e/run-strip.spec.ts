@@ -150,7 +150,7 @@ test('Pause and Unpause a run from the strip and the Lab card (N671)', async ({
   await expect(run).toContainText('Paused by you');
   await expect(run).toContainText(/since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M ET/);
   await expect(run).toContainText(
-    "While paused, the app is not checking this strategy's entries or exits.",
+    'While paused, the app is not checking this strategy’s entries or exits.',
   );
   await expect(strip.getByRole('button', { name: 'Stop execution' })).toBeVisible();
   const paused = await (await page.request.get(`/api/v1/strategies/${strategy.id}`)).json();

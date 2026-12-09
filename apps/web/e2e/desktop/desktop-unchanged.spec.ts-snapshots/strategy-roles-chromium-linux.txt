@@ -311,6 +311,8 @@
       - heading [level=2]
       - list:
         - listitem:
+          - text
+          - button
       - paragraph:
       - button
     - region:
