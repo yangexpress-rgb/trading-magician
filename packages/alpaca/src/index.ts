@@ -81,9 +81,4 @@ export {
   type StreamLogger,
   type StreamSocket,
 } from './stream';
-export {
-  AUCTION_BATCH,
-  fetchOpeningAuctions,
-  officialOpen,
-  type AuctionPrint,
-} from './auctions';
+export { AUCTION_BATCH, fetchOpeningAuctions, officialOpen, type AuctionPrint } from './auctions';
