@@ -1054,7 +1054,9 @@ export type EventJob =
   | 'deal_closes'
   | 'fng_poll'
   | 'fng_backfill'
-  | 'index_quotes';
+  | 'index_quotes'
+  | 'market_lists'
+  | 'corporate_actions';
 
 export interface ScanState {
   job: EventJob;
