@@ -37,6 +37,40 @@ export function CompanyPanel({
   /** The company data feed in use, by name; null when there is none. */
   companyFeed: string | null;
 }) {
+  const [source, setSource] = useState<string | null>(null);
+  return (
+    <ResearchSection
+      id="company"
+      title="Company"
+      extra={<>{source && <Badge>{`Company data from ${source}`}</Badge>}</>}
+    >
+      <CompanyDetails
+        instrument={instrument}
+        price={price}
+        companyFeed={companyFeed}
+        onSource={setSource}
+      />
+    </ResearchSection>
+  );
+}
+
+/**
+ * The company's profile, key figures, financials and filings, loaded from the
+ * company data feed: the Company section's body, and the ticker pop-up's
+ * Profile (N659).
+ */
+export function CompanyDetails({
+  instrument,
+  price,
+  companyFeed,
+  onSource,
+}: {
+  instrument: Pick<InstrumentOptionDto, 'symbol' | 'venue' | 'assetClass'>;
+  price: number | null;
+  companyFeed: string | null;
+  /** Told which feed answered, for a badge beside a heading. */
+  onSource?: ((source: string | null) => void) | undefined;
+}) {
   const [result, setResult] = useState<CompanyReportDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,12 +119,10 @@ export function CompanyPanel({
     });
   }, [applies, instrument.symbol]);
 
+  useEffect(() => onSource?.(result?.source ?? null), [onSource, result?.source]);
+
   return (
-    <ResearchSection
-      id="company"
-      title="Company"
-      extra={<>{result?.source && <Badge>{`Company data from ${result.source}`}</Badge>}</>}
-    >
+    <>
       {demo ? (
         <p className="text-sm text-ink-muted">
           Demo instruments are invented, so they have no company filings. Pick a real US stock to
@@ -123,7 +155,7 @@ export function CompanyPanel({
           {result?.report && <CompanyReportView report={result.report} price={price} />}
         </>
       )}
-    </ResearchSection>
+    </>
   );
 }
 

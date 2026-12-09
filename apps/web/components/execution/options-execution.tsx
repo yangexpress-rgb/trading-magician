@@ -14,6 +14,7 @@ import { Signed } from '@/components/signed';
 import { formatMoney, formatSignedMoney } from '@/lib/backtest-text';
 import { executionPath } from '@/lib/execution-tabs';
 import { setHeadline, type HeldSet } from '@/lib/options-execution';
+import { Ticker } from '@/components/ticker/ticker';
 
 /**
  * Options execution clarity (brief v0.1, N649, ADR 0175): an options process
@@ -203,7 +204,7 @@ export function SetPositions({
                     <Td>
                       {s.structure}
                       <div className="text-xs font-normal text-ink-muted">
-                        {s.underlying} {s.strikes}
+                        <Ticker symbol={s.underlying} /> {s.strikes}
                         {s.expiry ? ` · exp ${dayText(s.expiry)}` : ''}
                         {s.dte !== null ? ` · ${s.dte} DTE` : ''}
                       </div>

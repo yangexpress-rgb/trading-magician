@@ -159,6 +159,7 @@ describe('account purge (design v1.1 D1)', () => {
       'price_chart',
       'stock_screen',
       'company_report',
+      'news_report',
       'custom_feed_test',
       'custom_feed_cache',
       'custom_feed_usage',

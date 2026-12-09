@@ -25,6 +25,7 @@ import { Signed } from '@/components/signed';
 import { formatPct } from '@/lib/backtest-text';
 import { dayIn, type ListColumn } from '@/lib/list-table';
 import { RowActions } from './row-actions';
+import { TickerList } from '@/components/ticker/ticker';
 
 /** The Strategy Lab list's id for saved layouts (N597). */
 export const STRATEGY_LAB_LIST = 'lab.strategies';
@@ -210,7 +211,8 @@ function strategyColumns(
         kind: 'values',
         value: (s) => (s.instruments.length ? s.instruments.map((i) => i.symbol).join(', ') : null),
       },
-      cell: (s) => (s.instruments.length ? s.instruments.map((i) => i.symbol).join(', ') : '—'),
+      cell: (s) =>
+        s.instruments.length ? <TickerList symbols={s.instruments.map((i) => i.symbol)} /> : '—',
     },
     {
       id: 'version',

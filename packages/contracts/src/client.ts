@@ -57,6 +57,9 @@ import type {
 } from './integrations';
 import type {
   CompanyReportDto,
+  CreateNewsReportRequest,
+  NewsReportDto,
+  TickerDto,
   CreateCompanyReportRequest,
   CreateOptionChainRequest,
   CreatePriceChartRequest,
@@ -412,6 +415,12 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
         call<CompanyReportDto>('POST', '/research/company-reports', body),
       getCompany: (id: string) =>
         call<CompanyReportDto>('GET', `/research/company-reports/${enc(id)}`),
+      /** What the ticker pop-up needs first: the instrument and company feed (N659). */
+      ticker: (symbol: string) => call<TickerDto>('GET', `/research/tickers/${enc(symbol)}`),
+      /** Asks the worker for a ticker's latest news (N659, ADR 0180); poll `getNews`. */
+      news: (body: CreateNewsReportRequest) =>
+        call<NewsReportDto>('POST', '/research/news-reports', body),
+      getNews: (id: string) => call<NewsReportDto>('GET', `/research/news-reports/${enc(id)}`),
       /** Asks the worker for a symbol's live option chain (15-minute cache); poll `getOptionChain`. */
       optionChain: (body: CreateOptionChainRequest) =>
         call<OptionChainDto>('POST', '/research/option-chains', body),

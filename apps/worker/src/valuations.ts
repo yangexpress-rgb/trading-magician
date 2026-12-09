@@ -49,6 +49,7 @@ import { withTimeout, type ProviderRegistry } from './providers';
 import { quotesForAccount } from './account-quotes';
 import { runBrokerFigures } from './broker-figures';
 import { createRoutedHistory } from './routed-history';
+import { graceMs } from './runtime-cache';
 
 /**
  * Values trading accounts (Design v1.0 §10.2; ADR 0020): every few minutes
@@ -114,7 +115,11 @@ export async function valueAccount(
     const pending = await provisionalCloses(tx, accountId);
     // Earlier sessions whose close was never read (N624): the worker was not running.
     const missed = await missedCloses(tx, accountId, session.date, options.missedClosesFrom);
-    const current = account.closeStatus === null;
+    // N661: the close is read once the day's bar is in, as the exit checks read
+    // it (5 minutes after the bell), so the prices kept overnight are the closes.
+    const waitingForCloseBar =
+      session.final && now.getTime() < Date.parse(session.close) + graceMs('1d');
+    const current = account.closeStatus === null && !waitingForCloseBar;
     if (!current && pending.length === 0 && missed.length === 0) {
       await releaseValuation(tx, accountId);
       return;
@@ -141,8 +146,14 @@ export async function valueAccount(
       if (!quote) continue;
       marks.set(ref.instrumentId, markFromQuote(quote, now, session.close));
       // A trade printed after the close (after hours, or before the next open) is
-      // not the session's price (N627).
-      if (session.final && Date.parse(quote.at) > Date.parse(session.close)) afterClose.push(ref);
+      // not the session's price (N627). From the close a stock's price is its
+      // daily bar's close, the closing auction included, not the last trade
+      // before it (N661), the same close the strategies' checks read.
+      if (
+        session.final &&
+        (ref.assetClass !== 'option' || Date.parse(quote.at) > Date.parse(session.close))
+      )
+        afterClose.push(ref);
     }
     if (afterClose.length > 0) {
       const closes = await dailyCloses(options, tx, {

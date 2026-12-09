@@ -19,6 +19,7 @@ import {
   screenUniverse,
   createAlpacaQuotes,
   listAlpacaAssets,
+  fetchAlpacaNews,
   lookupAlpacaAsset,
   searchInstruments,
   type AlpacaSnapshot,
@@ -236,6 +237,7 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
       const list = await assetList(clientFor(ctx), ctx.now().getTime());
       return searchInstruments(list, query).map(toListing);
     },
+    news: (ctx, symbol) => fetchAlpacaNews(clientFor(ctx), symbol),
     watch: async (ctx, symbols) => {
       const snaps = await fetchSnapshots(clientFor(ctx), symbols, { sleep: options.sleep });
       const now = ctx.now();

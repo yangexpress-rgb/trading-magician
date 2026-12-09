@@ -15,6 +15,7 @@ import {
 import { formatPrice, ORDER_STATE, PHASE_LABELS, SOURCE_LABELS } from '@/lib/order-text';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { strategyLabel } from './strategy-ref';
+import { Ticker } from '@/components/ticker/ticker';
 
 /** The Orders list's id for saved layouts (brief v0.2 §4). */
 export const ORDERS_LIST = 'execution.orders';
@@ -128,7 +129,7 @@ export function orderColumns({
       label: 'Instrument',
       sortValue: (o) => o.symbol,
       filter: { kind: 'values', value: (o) => o.symbol },
-      cell: (o) => o.symbol,
+      cell: (o) => <Ticker symbol={o.symbol} />,
     },
     {
       id: 'side',

@@ -1135,6 +1135,30 @@ export class FakeAlpaca {
         },
       });
     }
+    if (path === '/v1beta1/news') {
+      // Two made-up articles per ticker asked for, newest first (N659).
+      const now = this.now().getTime();
+      const news = (q.get('symbols') ?? '')
+        .split(',')
+        .filter(Boolean)
+        .flatMap((symbol, i) =>
+          [0, 1].map((n) => ({
+            id: 9000 + i * 10 + n,
+            headline:
+              n === 0 ? `${symbol} shares move on test news` : `What analysts say about ${symbol}`,
+            summary: `A made-up <b>summary</b> about ${symbol} for tests.`,
+            author: 'Test Desk',
+            created_at: new Date(now - (n + 1) * 3_600_000).toISOString(),
+            updated_at: new Date(now - (n + 1) * 3_600_000).toISOString(),
+            url: `https://example.com/news/${symbol.toLowerCase()}-${n}`,
+            source: 'benzinga',
+            symbols: [symbol],
+            images: [],
+          })),
+        )
+        .slice(0, Number(q.get('limit') ?? 10));
+      return json(200, { news, next_page_token: null });
+    }
     if (path === '/v1beta1/options/snapshots') {
       const snapshots: Record<string, { greeks?: { delta: number } }> = {};
       for (const symbol of (q.get('symbols') ?? '').split(',').filter(Boolean)) {
