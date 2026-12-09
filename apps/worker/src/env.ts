@@ -224,6 +224,10 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
        * 0179): the kill switch, on by default. Off keeps every price on REST.
        */
       ALPACA_STREAM: z.enum(['on', 'off']).default('on'),
+      /** Alpaca's most-active and movers lists (N661, ADR 0181): the kill switch, on by default. */
+      MARKET_LISTS: z.enum(['on', 'off']).default('on'),
+      /** Corporate actions on held symbols (N662, ADR 0181): the kill switch, on by default. */
+      CORPORATE_ACTIONS: z.enum(['on', 'off']).default('on'),
       /** CNN's graphdata endpoint; CNN's own when unset. */
       FNG_URL: z.string().url().startsWith('https://').optional(),
       /**
