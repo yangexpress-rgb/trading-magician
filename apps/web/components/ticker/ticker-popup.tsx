@@ -272,7 +272,7 @@ function TickerChart({
           onNeedEarlier={history.loadEarlier}
           onNeedLater={history.loadLater}
         />
-      ) : (
+      ) : error && !loading ? null : (
         <p className="py-10 text-center text-sm text-ink-muted">
           {loading || !showing
             ? `Loading ${instrument.symbol} prices…`

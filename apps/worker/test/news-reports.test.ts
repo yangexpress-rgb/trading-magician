@@ -6,6 +6,7 @@ import {
   getNewsReport,
   instrumentForSymbol,
   provisionWorkspace,
+  registerInstrument,
   requestNewsReport,
   schema,
   withTenant,
@@ -133,5 +134,30 @@ describe('ticker news', () => {
   it('finds no instrument for a ticker nobody looked up', async () => {
     expect(await as(user, (tx) => instrumentForSymbol(tx, 'ZZZZ'))).toBeUndefined();
     expect(await as(user, (tx) => instrumentForSymbol(tx, 'bad ticker!'))).toBeUndefined();
+  });
+});
+
+describe('the ticker pop-up instrument (N659)', () => {
+  it("is not another tenant's lookup until this tenant looks it up", async () => {
+    const instId = await withTenant(t.worker.db, { userId: noFeed }, (tx) =>
+      registerInstrument(tx, {
+        assetClass: 'stock',
+        symbol: 'XYLT',
+        venue: 'NYSE',
+        displayName: 'Xylem test',
+        provider: 'alpaca',
+        providerId: 'XYLT',
+      }),
+    );
+    const inst = { id: instId };
+    await t.owner.db.insert(schema.instrumentLookups).values({
+      userId: noFeed,
+      symbol: 'XYLT',
+      query: 'XYLT',
+      status: 'found',
+      instrumentId: inst!.id,
+    });
+    expect(await as(user, (tx) => instrumentForSymbol(tx, 'XYLT'))).toBeUndefined();
+    expect((await as(noFeed, (tx) => instrumentForSymbol(tx, 'XYLT')))?.id).toBe(inst!.id);
   });
 });

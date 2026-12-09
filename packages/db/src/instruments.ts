@@ -245,8 +245,11 @@ export async function instrumentsBySymbol(
 }
 
 /**
- * One registered real stock, ETF or index by symbol, for the ticker pop-up
- * (N659): the first listing wins. Undefined when nobody looked it up yet.
+ * One real stock, ETF or index by symbol that the tenant can chart, for the
+ * ticker pop-up (N659): one it looked up or its strategies use, as
+ * `listTenantInstruments`, the first listing winning. Undefined otherwise,
+ * even when another tenant registered it: the pop-up then looks it up for
+ * this tenant first, or the chart would refuse it.
  */
 export async function instrumentForSymbol(
   tx: Transaction,
@@ -262,6 +265,19 @@ export async function instrumentForSymbol(
         eq(instruments.symbol, s),
         inArray(instruments.assetClass, ['stock', 'etf', 'index']),
         eq(instruments.isDemo, false),
+        or(
+          inArray(
+            instruments.id,
+            tx
+              .select({ id: instrumentLookups.instrumentId })
+              .from(instrumentLookups)
+              .where(eq(instrumentLookups.status, 'found')),
+          ),
+          inArray(
+            instruments.id,
+            tx.select({ id: strategyInstruments.instrumentId }).from(strategyInstruments),
+          ),
+        ),
       ),
     )
     .orderBy(asc(instruments.createdAt))
