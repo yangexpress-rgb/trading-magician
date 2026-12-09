@@ -163,17 +163,23 @@ export type StopStrategyRequest = z.input<typeof stopStrategyRequest>;
 // ---------------------------------------------------------------------------
 // Responses
 
-/** A strategy's paper run (N286): paused shows with its reason everywhere it is listed. */
-/** N671: one Pause or Unpause a person made, as the status history lists it. */
-export interface PauseHistoryEntryDto {
-  kind: 'paused' | 'unpaused';
-  /** Always a person: the history shows "You". */
-  actor: 'user';
+/**
+ * N671, N672: one run action in the status history: who acted (a named person
+ * and the surface they used, or the app with its reason), on which account, when.
+ */
+export interface RunHistoryEntryDto {
+  kind: 'started' | 'paused' | 'kept_paused' | 'unpaused' | 'resumed' | 'stopped';
+  /** "Yong (U0001)" and "Installed app on phone (Safari on iPhone)", or the app. */
+  by: { type: 'person'; name: string; surface: string } | { type: 'app' };
+  runtimeId: string | null;
   accountName: string | null;
   /** Orders a Pause canceled. */
   canceledOrders: number | null;
+  reason: string | null;
   at: string;
 }
+
+/** A strategy's paper run (N286): paused shows with its reason everywhere it is listed. */
 
 export interface StrategyRunStateDto {
   runtimeId: string;
@@ -302,8 +308,8 @@ export interface StrategyDetailDto {
     acknowledgedWarnings: string[];
     changedAt: string;
   }[];
-  /** N671: a person's Pause and Unpause of a run, newest first, for the status history. */
-  pauseHistory?: PauseHistoryEntryDto[];
+  /** N671, N672: run actions with who acted and through what, newest first. */
+  runHistory?: RunHistoryEntryDto[];
   baseCurrency: string;
   timezone: string;
   defaultAccountId: string | null;

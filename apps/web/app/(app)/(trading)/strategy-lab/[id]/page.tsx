@@ -11,6 +11,7 @@ import {
   StrategyError,
   strategyIdByLabNumber,
   withTenant,
+  type RunHistoryEntry,
   type StrategyRunState,
 } from '@tm/db';
 import type { StrategyRunStateDto } from '@tm/contracts';
@@ -35,6 +36,7 @@ import { StrategyNameHeading } from '@/components/strategy/strategy-name';
 import { StrategyTheoryLine } from '@/components/strategy/strategy-theory';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { RunStateBadge } from '@/components/strategy/run-state';
+import { RunEventDetail, runEventTitle } from '@/components/strategy/run-history';
 import { DocumentTitle } from '@/components/document-title';
 import { isAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
@@ -117,10 +119,25 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   );
 
   // Moved from the side column into the Execution section (N176).
-  // N671: status changes and a person's Pause/Unpause, newest first.
+  // N671, N672: status changes and run actions, newest first. A start or stop
+  // is written with its status change in one transaction, so they share a time:
+  // the run action then reads as the detail of that status change.
+  const atSecond = { dateStyle: 'medium', timeStyle: 'long' } as const;
+  const runEvents = strategy.runHistory;
+  const folded = new Set<RunHistoryEntry>();
+  const statusEvents = strategy.statusHistory.map((h) => {
+    const run = runEvents.find(
+      (e) =>
+        !folded.has(e) &&
+        (e.kind === 'started' || e.kind === 'stopped') &&
+        e.at.getTime() === h.changedAt.getTime(),
+    );
+    if (run) folded.add(run);
+    return { kind: 'status' as const, at: h.changedAt, h, run };
+  });
   const history = [
-    ...strategy.statusHistory.map((h) => ({ kind: 'status' as const, at: h.changedAt, h })),
-    ...strategy.pauseHistory.map((p) => ({ kind: 'pause' as const, at: p.at, p })),
+    ...statusEvents,
+    ...runEvents.filter((e) => !folded.has(e)).map((r) => ({ kind: 'run' as const, at: r.at, r })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());
   const versionsCard = (
     <Card aria-labelledby="versions-heading">
@@ -161,22 +178,16 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
                   {e.h.versionNo !== null && e.h.toStatus === 'actively_executing'
                     ? ` (version ${e.h.versionNo})`
                     : ''}{' '}
-                  · {formatDateTime(e.h.changedAt, prefs)}
-                  {e.h.reason && <span className="block text-ink-muted">{e.h.reason}</span>}
+                  · {formatDateTime(e.h.changedAt, prefs, atSecond)}
+                  {e.run && <RunEventDetail entry={e.run} />}
+                  {e.h.reason && !e.run?.reason && (
+                    <span className="block text-ink-muted">{e.h.reason}</span>
+                  )}
                 </li>
               ) : (
-                // N671: a person's Pause and Unpause, with the actor shown.
-                <li key={`${e.p.at.toISOString()}-${e.p.kind}`}>
-                  {e.p.kind === 'paused' ? 'Paused' : 'Unpaused'}
-                  {e.p.accountName ? ` on ${e.p.accountName}` : ''} · by You ·{' '}
-                  {formatDateTime(e.p.at, prefs)}
-                  {e.p.kind === 'paused' && e.p.canceledOrders !== null && (
-                    <span className="block text-ink-muted">
-                      {e.p.canceledOrders === 0
-                        ? 'No working orders to cancel; positions left as they are.'
-                        : `${e.p.canceledOrders} working order${e.p.canceledOrders === 1 ? '' : 's'} canceled; positions left as they are.`}
-                    </span>
-                  )}
+                <li key={`${e.r.at.toISOString()}-${e.r.kind}-${e.r.runtimeId ?? ''}`}>
+                  {runEventTitle(e.r)} · {formatDateTime(e.r.at, prefs, atSecond)}
+                  <RunEventDetail entry={e.r} />
                 </li>
               ),
             )}

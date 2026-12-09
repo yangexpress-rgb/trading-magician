@@ -1,6 +1,9 @@
 export {
   recordAudit,
   recordOperatorAudit,
+  actorOf,
+  personActor,
+  type ActorRecord,
   type AuditInput,
   type OperatorAuditInput,
 } from './audit';
@@ -57,6 +60,10 @@ export {
   type StrategyRunState,
   type RunAutoResume,
   runAutoResume,
+  runHistoryOf,
+  personNames,
+  type RunHistoryEntry,
+  type RunHistoryKind,
   activeRunStates,
   type StrategyVersionSummary,
   type UpdateStrategyInput,

@@ -1,5 +1,5 @@
-import { adminAuditEvents, adminListUsers } from '@tm/db';
-import { formatDateTime } from '@tm/domain';
+import { actorOf, adminAuditEvents, adminListUsers } from '@tm/db';
+import { formatDateTime, personText, surfaceText } from '@tm/domain';
 import { Button, Card, EmptyState, SelectField, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 import { z } from 'zod';
@@ -28,13 +28,16 @@ const query = z.object({
 
 /** Context values are identifiers and counts (§16.2); show them compactly. */
 function describe(context: Record<string, unknown>, emails: Map<string, string>): string {
-  return Object.entries(context)
-    .filter(([, v]) => v !== null && v !== undefined)
-    .map(([k, v]) => {
-      if (k === 'adminId' && typeof v === 'string') return `by ${emails.get(v) ?? v}`;
-      return `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`;
-    })
-    .join(' · ');
+  return (
+    Object.entries(context)
+      // The actor is in the By column (N672).
+      .filter(([k, v]) => v !== null && v !== undefined && k !== 'actor')
+      .map(([k, v]) => {
+        if (k === 'adminId' && typeof v === 'string') return `by ${emails.get(v) ?? v}`;
+        return `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`;
+      })
+      .join(' · ')
+  );
 }
 
 export default async function AdminAuditPage({
@@ -54,6 +57,24 @@ export default async function AdminAuditPage({
     await adminListUsers(tx),
   ]);
   const emails = new Map(users.map((u) => [u.id, u.email]));
+  const names = new Map(users.map((u) => [u.id, u.name]));
+  /**
+   * N672 (ADR 0186): a person by name and member ID with the surface they used;
+   * the app's own actions say so, with their reason. Records before N672 hold
+   * no surface and say so.
+   */
+  const by = (e: (typeof events)[number]) => {
+    if (e.actorType !== 'user') {
+      const reason = typeof e.context.reason === 'string' ? e.context.reason : null;
+      return { who: 'The app', how: reason };
+    }
+    const actor = actorOf(e.context);
+    const id = actor?.id ?? e.userId;
+    return {
+      who: personText(id ? names.get(id) : null, actor?.code),
+      how: surfaceText(actor),
+    };
+  };
   const profile = await getProfile(tenant);
   const prefs = { timeZone: profile.timezone, locale: profile.locale };
   const last = events.at(-1);
@@ -115,7 +136,7 @@ export default async function AdminAuditPage({
                 <Td className="whitespace-nowrap text-content">
                   {formatDateTime(e.occurredAt, prefs, {
                     dateStyle: 'medium',
-                    timeStyle: 'medium',
+                    timeStyle: 'long',
                   })}
                 </Td>
                 <Td className="font-mono text-xs">{e.action}</Td>
@@ -125,7 +146,17 @@ export default async function AdminAuditPage({
                       ? (emails.get(e.resourceId) ?? '—')
                       : '—')}
                 </Td>
-                <Td className="text-xs">{e.actorType === 'user' ? 'The person' : 'System'}</Td>
+                <Td className="text-xs">
+                  {(() => {
+                    const b = by(e);
+                    return (
+                      <>
+                        <span className="text-content">{b.who}</span>
+                        {b.how && <span className="block text-ink-muted">{b.how}</span>}
+                      </>
+                    );
+                  })()}
+                </Td>
                 <Td className="max-w-md text-xs break-words text-ink-muted">
                   {describe(e.context, emails)}
                 </Td>

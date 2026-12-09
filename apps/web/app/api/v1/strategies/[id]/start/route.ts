@@ -1,6 +1,7 @@
 import { startStrategyRequest } from '@tm/contracts';
 import { recordLiveRefusal, startStrategy, StrategyError } from '@tm/db';
 import { api, readJson } from '@/lib/server/api';
+import { requestSurface } from '@/lib/server/run-surface';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +25,7 @@ export const POST = api<{ id: string }>(async (request, { tx, userId }, { id }) 
           mode: body.mode,
           liveConfirmed: body.liveConfirmed,
           startingCapital: body.startingCapital,
+          via: requestSurface(request),
         }),
       ),
     );
