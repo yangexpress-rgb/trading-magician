@@ -3564,7 +3564,7 @@ export const sentimentReadings = pgTable('sentiment_reading', {
  * by the worker's poll. Display only: no strategy reads it.
  */
 /**
- * Alpaca's screener lists (N661, ADR 0181): the day's most active stocks by
+ * Alpaca's screener lists (N665, ADR 0181): the day's most active stocks by
  * volume and by trades, and the top gainers and losers. One row per list,
  * replaced in place by the worker during the session; the app only reads.
  */

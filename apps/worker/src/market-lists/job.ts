@@ -10,7 +10,7 @@ import { saveMarketList, setScanState, type Database } from '@tm/db';
 import { regularSession, nyDate } from '@tm/domain';
 
 /**
- * Alpaca's screener lists (N661, ADR 0181), shared by everyone: the most
+ * Alpaca's screener lists (N665, ADR 0181), shared by everyone: the most
  * active stocks by volume and by trades and the top gainers and losers, read
  * once a minute with the app's Alpaca key from the open to 15 minutes after
  * the close on NYSE trading days (3 requests a minute; none outside it). A

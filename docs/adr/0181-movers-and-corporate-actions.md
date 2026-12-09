@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-09
 - **Design refs:** review "Alpaca Plus data not yet used" (Drive, 2026-12-09), items 6 and 8; Yong
-  2026-12-09 ("all the changes you identified"); N661, N662. Builds on ADR 0160 (Algo Trader Plus)
+  2026-12-09 ("all the changes you identified"); N665, N662. Builds on ADR 0160 (Algo Trader Plus)
   and ADR 0178 (budget follows the reported limit).
 
 ## Context
@@ -15,7 +15,7 @@ spin-offs, mergers, redemptions, name changes and delistings. The app read only 
 
 ## Decision
 
-1. **Movers (N661).** A worker job reads the most active by volume, by trades, and the movers with
+1. **Movers (N665).** A worker job reads the most active by volume, by trades, and the movers with
    the app's Alpaca key once a minute from the open to 15 minutes after the close on NYSE trading
    days (3 requests a minute, none outside it), keeping the top 50 of each in `market_list` (one
    row per list, replaced in place; public data, written by `tm_secrets`, read by `tm_app`). A

@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
 const KINDS = new Set<string>(['most_active_volume', 'most_active_trades', 'gainers', 'losers']);
 
 /**
- * Research › Movers (N661, ADR 0181): Alpaca's most active and top mover
+ * Research › Movers (N665, ADR 0181): Alpaca's most active and top mover
  * lists, as the worker stored them, shared by everyone. A symbol the app
  * knows opens its price chart.
  */

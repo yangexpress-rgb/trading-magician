@@ -13,7 +13,7 @@ export const RESEARCH_TOOLS = [
   // The two-sided option chain (N563, ADR 0155).
   { href: '/research/options', label: 'Option chain' },
   { href: '/research/screener', label: 'Stock screener' },
-  // Alpaca's most active and top movers lists (N661, ADR 0181).
+  // Alpaca's most active and top movers lists (N665, ADR 0181).
   { href: '/research/movers', label: 'Movers' },
   { href: '/research/deals', label: 'Deals' },
   { href: '/research/patterns', label: 'Patterns' },

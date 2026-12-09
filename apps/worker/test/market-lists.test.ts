@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMarketListPass } from '../src/market-lists/job';
 
 /**
- * Alpaca's screener lists (N661, ADR 0181): read in the session and stored
+ * Alpaca's screener lists (N665, ADR 0181): read in the session and stored
  * for everyone; nothing outside it; a failure keeps the last lists.
  */
 

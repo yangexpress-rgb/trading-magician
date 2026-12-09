@@ -1,7 +1,7 @@
 import type { AlpacaClient } from './client';
 
 /**
- * Alpaca's screener lists (N661, ADR 0181): the most active stocks of the day
+ * Alpaca's screener lists (N665, ADR 0181): the most active stocks of the day
  * by volume and by trade count, and the top gainers and losers, from the
  * consolidated (SIP) tape. Alpaca builds them; the app only reads them.
  */

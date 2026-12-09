@@ -471,7 +471,7 @@ if (databaseUrl) {
         })
       : undefined;
     sipClient = client;
-    // N661: Alpaca's most-active and movers lists, read with the app's key (not with the fake).
+    // N665: Alpaca's most-active and movers lists, read with the app's key (not with the fake).
     if (appKey && !env.ALPACA_FAKE && env.MARKET_LISTS === 'on') {
       marketLists = startMarketListLoop({ db, credentials: appKey, logger });
       logger.info('market lists job started');

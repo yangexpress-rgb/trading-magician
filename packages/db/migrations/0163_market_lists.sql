@@ -1,4 +1,4 @@
--- Alpaca Plus data (ADR 0181): the screener lists (N661), one row per list replaced in
+-- Alpaca Plus data (ADR 0181): the screener lists (N665), one row per list replaced in
 -- place by the worker, and corporate actions beyond cash dividends on held symbols (N662),
 -- kept once for everyone with a notification kind for holders. The app only reads both.
 CREATE TABLE "corporate_action" (

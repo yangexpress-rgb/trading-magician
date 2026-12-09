@@ -2,7 +2,7 @@ import { asc } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 import { marketLists } from './schema';
 
-/** Alpaca's screener lists (N661, ADR 0181): one row per list, replaced in place. */
+/** Alpaca's screener lists (N665, ADR 0181): one row per list, replaced in place. */
 
 type Db = Database | Transaction;
 
