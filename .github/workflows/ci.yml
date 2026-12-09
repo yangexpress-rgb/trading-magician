@@ -312,7 +312,6 @@ jobs:
       RESEARCH_DATABASE_APP_URL: postgres://tm_app_login:ci_only_app_password@localhost:5432/trading_magician_research
       RESEARCH_DATABASE_WORKER_URL: postgres://tm_worker_login:ci_only_worker_password@localhost:5432/trading_magician_research
       BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
-      TM_PRINT_SCREENSHOTS: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
