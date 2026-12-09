@@ -916,7 +916,7 @@ Every ticker the app lists (Orders' Instrument column, Positions, cycle records,
 - **Chart** (first tab): the Price charts chart (§14.1) for the symbol, line style, 1D to 5Y with 3M daily at opening, the last price and the change over the range, scroll and zoom as on Price charts. "Open in Price charts" (desktop) opens the full page on the symbol.
 - **News**: the 20 latest headlines tagged with the ticker, newest first, each with how long ago, the source and other tickers it names, a one-to-two line summary, and the headline linked to the publisher's site (no article text or pictures are stored or shown). They come from the news service of the person's Alpaca price feed (the admin's shared one without their own, N237): Alpaca news, included in Algo Trader Plus (§16.8). Without an Alpaca feed the tab says where news comes from.
 - **Profile**: the company section of §14.3 (profile, key figures at the chart's last price, five years of financials, filings) from the company data feed; ETFs and indices say why there is none.
-- A ticker nobody has looked up yet is looked up through the price feed first (§16.1), so the chart can open on it.
+- Every valid symbol charts the same way for every member (Yong 2026-12-09): any registered real stock, ETF or index can be charted, here and on Price charts, whoever looked it up first; the charts themselves stay each member's own. A ticker nobody has looked up yet is looked up through the price feed first (§16.1).
 - On phones the pop-up is a bottom sheet (§5.2) with full-width Chart / News / Profile and Range buttons.
 
 ### 14.2 Stock screener

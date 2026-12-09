@@ -8,7 +8,7 @@ import {
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 import { IntegrationError } from './feeds';
-import { listTenantInstruments, type InstrumentOptionRow } from './instruments';
+import { chartableInstrument, type InstrumentOptionRow } from './instruments';
 import { instruments, priceCharts } from './schema';
 
 /**
@@ -66,9 +66,8 @@ export async function requestPriceChart(
       '5-minute bars go back up to a week and hourly bars up to 3 months; a day has 5-minute or hourly bars.',
     );
   }
-  // Only instruments the tenant can pick: demo ones, its lookups, its strategies'.
-  const allowed = await listTenantInstruments(tx);
-  if (!allowed.some((i) => i.id === input.instrumentId)) {
+  // Any registered real stock, ETF or index, or the tenant's own demo ones (N659).
+  if (!(await chartableInstrument(tx, input.instrumentId))) {
     throw new IntegrationError('not_found', 'No such instrument');
   }
   const window = chartWindow(input.range, input.now ?? new Date(), input.end);

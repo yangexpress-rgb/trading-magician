@@ -1,5 +1,6 @@
 import {
   activeOptionsFeed,
+  chartableInstrument,
   listTenantInstruments,
   usableFundamentalsFeed,
   withTenant,
@@ -53,6 +54,12 @@ export default async function ResearchPage({
   const askedFor = one(params.instrument);
   const last = askedFor ? null : parseLastView((await cookies()).get(LAST_VIEW_COOKIE)?.value);
   const wanted = askedFor ?? last?.instrumentId;
+  // Any registered real stock, ETF or index charts, whoever looked it up first (N659):
+  // the ticker pop-up's "Open in Price charts" can name one this person never looked up.
+  if (wanted && !instruments.some((i) => i.id === wanted)) {
+    const extra = await withTenant(appDb(), tenant, (tx) => chartableInstrument(tx, wanted));
+    if (extra) instruments.push(extra);
+  }
   const rawRange = one(params.range) as ChartRange;
   const rawInterval = one(params.interval) as ChartInterval;
   const range = CHART_RANGES.includes(rawRange) ? rawRange : '1d';
