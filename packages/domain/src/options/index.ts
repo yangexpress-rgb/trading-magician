@@ -15,3 +15,5 @@ export * from './combo';
 export * from './covered';
 export * from './reserve';
 export * from './iv-rv-screen';
+export * from './close-tries';
+export * from './exit-reading';

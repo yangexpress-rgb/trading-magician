@@ -507,6 +507,8 @@ export const INCIDENT_KINDS = [
   'rule_alert',
   'strategy_loss_stop',
   'feed_failover',
+  // N667 (ADR 0184).
+  'close_blocked',
 ] as const;
 export type IncidentKindDto = (typeof INCIDENT_KINDS)[number];
 

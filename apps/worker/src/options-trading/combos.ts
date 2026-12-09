@@ -1,3 +1,4 @@
+import { closeMayTry } from './close-tries';
 import {
   ensureOptionInstrument,
   idempotencyKey,
@@ -42,6 +43,7 @@ import {
   type PositionIntent,
   type RiskCheckResult,
   isTerminalOrderState,
+  expiryStage,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import {
@@ -619,20 +621,42 @@ export async function closeProcessSet(
     key: { blockId: string; unit: number; attempt: number };
     legs: readonly { instrumentId: string; quantity: Decimal }[];
     closeReason: string;
+    /**
+     * N669: which one-order close of this set this is, from 1. A retried close
+     * stays one order covering every leg, under its own key.
+     */
+    closeTry?: number | undefined;
   },
 ): Promise<string | undefined> {
   const { work, now, tx } = ctx;
   const c = input.cycle;
   if (!ctx.submitCombo || !regularSessionOpenAt(now.getTime())) return undefined;
+  const closeTry = input.closeTry ?? 1;
   const key = idempotencyKey({
     runtimeId: work.id,
     cycleId: c.id,
     phase: 'exit',
-    legId: `set-${input.key.blockId}-${input.key.unit}`,
+    legId: `set-${input.key.blockId}-${input.key.unit}${closeTry > 1 ? `-try${closeTry}` : ''}`,
     attempt: input.key.attempt,
   });
   const state = optionsState(work);
   if (state.combos?.[key]) return key;
+  // N667: a set close tried and left unfilled 3 times this session waits for the next.
+  const first = work.instruments.get(input.legs[0]?.instrumentId ?? '')?.option;
+  const stage = first ? expiryStage(first.expiry, now) : 'none';
+  if (stage === 'expired') return undefined;
+  const words = input.legs.flatMap((l) => {
+    const o = work.instruments.get(l.instrumentId)?.option;
+    return o ? [`${o.strike} ${o.right}`] : [];
+  });
+  const may = await closeMayTry(ctx, {
+    cycle: c,
+    instrumentIds: input.legs.map((l) => l.instrumentId),
+    what: `the set (${words.join(' / ')}${first ? `, expiring ${first.expiry}` : ''})`,
+    closeReason: input.closeReason,
+    expiryDay: stage === 'close' || stage === 'touch',
+  });
+  if (!may) return undefined;
   const priced: PricedLeg[] = [];
   let underlyingId: string | undefined;
   for (const l of input.legs) {
@@ -890,13 +914,14 @@ export async function manageCombos(ctx: OptionPassContext): Promise<void> {
     if (rec.repricedAt === undefined) {
       if (t - sentAt < timeout) continue;
       const moved = await repriceCombo(ctx, key, rec, first.brokerOrderId);
-      if (moved === 'canceled') {
+      if (typeof moved === 'object') {
+        // N670: the order was sent; the re-price is what couldn't go, and why.
         for (const l of live)
           await requestCancel(
             tx,
             l.intentId,
             'app',
-            'Not filled in time, and no quote to re-price from',
+            `not filled ${OPTIONS_DEFAULTS.legTimeoutSec} seconds after it was sent, and not re-priced because ${moved.canceled}`,
           );
       }
       keep[key] = { ...(state.combos?.[key] ?? rec), repricedAt: t };
@@ -971,9 +996,9 @@ async function repriceCombo(
   key: string,
   rec: OptionComboRecord,
   brokerOrderId: string,
-): Promise<'moved' | 'canceled' | 'refused'> {
+): Promise<'moved' | { canceled: string } | 'refused'> {
   const replace = ctx.broker.replaceOrder?.bind(ctx.broker);
-  if (!replace) return 'canceled';
+  if (!replace) return { canceled: 'the broker takes no re-prices' };
   const quotes: { leg: OptionComboRecord['legs'][number]; quote: OptionQuote; limit: Decimal }[] =
     [];
   for (const l of rec.legs) {
@@ -988,7 +1013,13 @@ async function repriceCombo(
       contract: l.symbol,
     });
     const limit = quote && !problem ? repriceLimit(quote, l.sign > 0 ? 'buy' : 'sell') : undefined;
-    if (!quote || !limit) return 'canceled';
+    if (!quote || !limit) {
+      return {
+        canceled: problem
+          ? `the ${l.symbol} quote: ${problem.why}`
+          : `the ${l.symbol} had no quote to re-price from`,
+      };
+    }
     quotes.push({ leg: l, quote, limit });
   }
   let net = quotes

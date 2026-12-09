@@ -342,6 +342,13 @@ export async function applyBrokerUpdates(
   if (applied === 0) return { state, applied };
 
   const view = deriveBrokerOrder(quantity, known);
+  // N670: a cancel the app or a person asked for is theirs, not Alpaca's; the
+  // record keeps who asked and why. Only a cancel nobody here asked for reads
+  // "Canceled at Alpaca".
+  if (view.state === 'canceled') {
+    const asked = await cancelAsked(tx, intentId);
+    if (asked) view.reason = asked;
+  }
   const date = (v: string | undefined) => (v === undefined ? null : new Date(v));
   await tx
     .update(brokerOrders)
@@ -375,6 +382,37 @@ const ANNOUNCED: Partial<
   canceled: 'order_canceled',
   expired: null,
 };
+
+/**
+ * N670: who asked for an order's cancel and why, in words for its record:
+ * "Canceled by the app: …" for the app's own, the person's reason as given
+ * ("Canceled by you"), or null when nobody here asked (the broker canceled it).
+ */
+async function cancelAsked(tx: Transaction, intentId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({
+      source: orderEvents.source,
+      reason: sql<string | null>`${orderEvents.payload} ->> 'reason'`,
+    })
+    .from(orderEvents)
+    .where(
+      and(
+        eq(orderEvents.intentId, intentId),
+        inArray(sql<string>`${orderEvents.payload} ->> 'kind'`, [
+          'cancel_requested',
+          'canceled_before_submit',
+        ]),
+      ),
+    )
+    .orderBy(desc(orderEvents.receivedAt))
+    .limit(1);
+  if (!row) return null;
+  if (row.source === 'app') {
+    const why = row.reason?.replace(/^Canceled:\s*/, '').trim();
+    return why ? `Canceled by the app: ${why}` : 'Canceled by the app';
+  }
+  return row.reason ?? 'Canceled at your request';
+}
 
 /**
  * The reason the app gave when it canceled an order itself (the price collar,
