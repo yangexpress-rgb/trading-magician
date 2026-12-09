@@ -9,6 +9,7 @@ export {
 } from './endpoints';
 export {
   AlpacaRequestBudget,
+  dataBucket,
   OptionsBudgetFullError,
   sharedAlpacaBudget,
   type RequestClass,
@@ -70,3 +71,12 @@ export {
 } from './options';
 export type { AlpacaOrder, AlpacaSnapshot } from './types';
 export { fetchAlpacaNews, plainText, toNewsArticle } from './news';
+export {
+  ALPACA_STREAM_URL,
+  AlpacaStockStream,
+  withStream,
+  type AlpacaStockStreamOptions,
+  type SocketFactory,
+  type StreamLogger,
+  type StreamSocket,
+} from './stream';

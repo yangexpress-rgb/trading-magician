@@ -21,6 +21,16 @@ export interface Quote {
   marketOpen: boolean;
   /** The data feed connection that answered, when it came through one (ADR 0108). */
   feedId?: string | undefined;
+  /**
+   * Trading in the stock is halted or paused, as the exchange's status on
+   * Alpaca's stream last said (N660, ADR 0179). Only the stream knows: left
+   * out, nothing is known of a halt.
+   */
+  halted?: boolean | undefined;
+  /** The exchange's words for the last status change (e.g. "Trading Halt", "LULD pause"). */
+  tradingStatus?: string | undefined;
+  /** The limit up/limit down price band in force, from the stream (N660). */
+  luld?: { up: Decimal; down: Decimal } | undefined;
 }
 
 export interface QuoteRequest {

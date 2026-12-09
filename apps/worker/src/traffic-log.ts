@@ -19,12 +19,17 @@ export function startTrafficLog(options: {
   logger: Pick<Logger, 'info' | 'warn'>;
   everyMs?: number;
   budget?: AlpacaRequestBudget;
+  /** N660: each live stream's trades and quotes, symbols, state and reconnects. */
+  streams?: { drain(): object[] } | undefined;
 }): TrafficLog {
   const budget = options.budget ?? sharedAlpacaBudget;
   const flush = () => {
     for (const key of budget.drainTraffic()) {
       const log = key.throttled > 0 || key.timeouts > 0 ? options.logger.warn : options.logger.info;
       log.call(options.logger, { event: 'alpaca.traffic', ...key }, 'alpaca requests last minute');
+    }
+    for (const stream of options.streams?.drain() ?? []) {
+      options.logger.info({ event: 'alpaca.stream', ...stream }, 'alpaca stream last minute');
     }
     const symbols = drainQuoteTrail();
     const batches = drainBatchFailures();

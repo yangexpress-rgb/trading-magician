@@ -1,5 +1,11 @@
 import {
   AlpacaBroker,
+  AlpacaStockStream,
+  dataBucket,
+  isRegularSessionOpen,
+  sharedAlpacaBudget,
+  withStream,
+  type StreamLogger,
   type AlpacaBrokerOptions,
   AlpacaClient,
   type AlpacaRequestBudget,
@@ -52,6 +58,61 @@ export interface AlpacaProviderOptions {
   budget?: AlpacaRequestBudget | undefined;
   /** N647: told of every order the broker adapter reads, for the status-change log. */
   onOrderSeen?: AlpacaBrokerOptions['onOrderSeen'];
+  /** N660: live prices from Alpaca's stream for keys on a paid data plan; left out, REST only. */
+  streams?: AlpacaStreams | undefined;
+}
+
+/** Market-data limit a minute above which a key is on a paid plan and gets the stream (ADR 0179). */
+const PAID_DATA_LIMIT = 200;
+
+/**
+ * One live stock stream per Alpaca key in this process (N660, ADR 0179).
+ * Alpaca allows a key one stream connection, so every strategy on the key
+ * shares it. A key gets one only once its replies have reported a market-data
+ * limit above the free plan's 200 (ADR 0178): a free key is refused SIP on the
+ * stream, so it stays on REST without trying.
+ */
+export class AlpacaStreams {
+  private readonly streams = new Map<string, AlpacaStockStream>();
+  private readonly budget: AlpacaRequestBudget;
+  constructor(
+    private readonly options: {
+      logger?: StreamLogger | undefined;
+      budget?: AlpacaRequestBudget | undefined;
+      /** Tests only: builds the stream (e.g. on a fake socket). */
+      create?: ((keyId: string, secretKey: string) => AlpacaStockStream) | undefined;
+    } = {},
+  ) {
+    this.budget = options.budget ?? sharedAlpacaBudget;
+  }
+
+  /** The key's stream, opened on first use, or undefined while the key is not on a paid plan. */
+  for(keyId: string, secretKey: string): AlpacaStockStream | undefined {
+    const existing = this.streams.get(keyId);
+    if (existing) return existing;
+    const limit = this.budget.reportedLimit(dataBucket(keyId));
+    if (limit === undefined || limit <= PAID_DATA_LIMIT) return undefined;
+    const stream =
+      this.options.create?.(keyId, secretKey) ??
+      new AlpacaStockStream({
+        keyId,
+        secretKey,
+        logger: this.options.logger,
+        sessionOpen: (ms) => isRegularSessionOpen(new Date(ms)),
+      });
+    this.streams.set(keyId, stream);
+    return stream;
+  }
+
+  /** Each stream's messages since the last call (key shown by its last four characters). */
+  drain() {
+    return [...this.streams].map(([key, s]) => ({ key: key.slice(-4), ...s.drainCounts() }));
+  }
+
+  stop(): void {
+    for (const s of this.streams.values()) s.stop();
+    this.streams.clear();
+  }
 }
 
 function clientFactory(options: AlpacaProviderOptions) {
@@ -144,7 +205,18 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
   };
   return {
     needsCredential: true,
-    quotes: (ctx) => createAlpacaQuotes(clientFor(ctx), { now: ctx.now }),
+    quotes: (ctx) => {
+      const rest = createAlpacaQuotes(clientFor(ctx), { now: ctx.now });
+      const fields = ctx.credential?.fields;
+      // Background work (recording, back tests) keeps to REST; the stream is for live prices.
+      const stream =
+        options.streams && !ctx.background && fields?.keyId && fields.secretKey
+          ? options.streams.for(fields.keyId, fields.secretKey)
+          : undefined;
+      return stream
+        ? withStream(rest, stream, { now: ctx.now, marketOpen: isRegularSessionOpen })
+        : rest;
+    },
     history: (ctx) =>
       createAlpacaHistory(clientFor(ctx), { now: ctx.now, patient: ctx.patient ?? false }),
     check: (ctx) => checkAlpacaData(clientFor(ctx)),
