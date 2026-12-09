@@ -48,7 +48,7 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { planExprs, seriesKey, type InstrumentRef, type LoadedData, type SeriesPlan } from './data';
-import { describeAssumptions, type BacktestInputs } from './inputs';
+import { describeAssumptions, usedAuctionOpens, type BacktestInputs } from './inputs';
 import { computeMetrics } from './metrics';
 import {
   intrinsicValue,
@@ -108,6 +108,15 @@ export const PROCESS_ASSUMPTIONS = [
   'The underlying is priced split-adjusted only, as strikes are',
 ];
 
+/** N664: the same, for a run whose options fill at the first 30 minutes' trades. */
+export const PROCESS_ASSUMPTIONS_VWAP = PROCESS_ASSUMPTIONS.map((a) =>
+  a.startsWith('Options fill at')
+    ? 'Options fill at the volume-weighted price of each contract’s trades in the first 30 minutes after the open, plus or minus the options slippage, and are valued at their daily close (trade prices, not quotes)'
+    : a.startsWith('An order whose contract did not trade')
+      ? 'An order whose contract did not trade in the first 30 minutes waits for its next day that did, up to 5 trading days, then lapses; nothing new is decided while an order waits'
+      : a,
+);
+
 export interface ProcessSimulationInput {
   definition: StrategyDefinition;
   instruments: ReadonlyMap<string, InstrumentRef>;
@@ -120,6 +129,8 @@ export interface ProcessSimulationInput {
   /** Contract bars loaded so far; `loadBars` adds to it. */
   bars: Map<string, Bar[]>;
   slippagePct: string;
+  /** N664: contract bars open at the first 30 minutes' trade VWAP. */
+  openingVwap?: boolean;
 }
 
 /** The underlying's daily series, split-adjusted only so it compares with strikes. */
@@ -1441,7 +1452,10 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     engineVersion: PROCESS_ENGINE_VERSION,
     dataVersions: data.dataVersions,
     assumptions: [
-      ...describeAssumptions({ ...inputs, interval: '1d' }).filter(
+      ...describeAssumptions(
+        { ...inputs, interval: '1d' },
+        { auctionOpens: usedAuctionOpens(data.warnings) },
+      ).filter(
         (a) =>
           !a.startsWith('Conditions are checked') &&
           !a.startsWith('An Entry condition') &&
@@ -1451,7 +1465,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           !a.startsWith('Short positions pay') &&
           !a.startsWith('Fills and valuation use'),
       ),
-      ...PROCESS_ASSUMPTIONS,
+      ...(input.openingVwap ? PROCESS_ASSUMPTIONS_VWAP : PROCESS_ASSUMPTIONS),
     ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({

@@ -1,7 +1,12 @@
-import { BrokerUnavailableError, type HistoricalDataProvider } from '@tm/domain';
+import {
+  AUCTION_OPENS_WARNING,
+  BrokerUnavailableError,
+  type HistoricalDataProvider,
+} from '@tm/domain';
 import { createDemoHistoryProvider } from '@tm/market-data';
 import { describe, expect, it } from 'vitest';
 import { BarLoadError, loadData, planSeries } from './data';
+import { describeAssumptions, usedAuctionOpens } from './inputs';
 import { A, B, INSTRUMENTS, close, compare, inputs, leg, strategy } from './test-utils';
 
 /** v1.2 review: one member's bars failing must not sink an S&P 500 back test. */
@@ -77,5 +82,36 @@ describe('planSeries for ath_drawdown', () => {
   it('with a 252-bar window plans about a year and a half back, not 20 years', () => {
     const from = dailyCloseFrom({ window: 252 });
     expect(from > '2023-01-01' && from < '2024-02-01').toBe(true);
+  });
+});
+
+describe('run-wide data notes (N663)', () => {
+  const noting = (only?: string): HistoricalDataProvider => ({
+    ...demo,
+    getBars: async (req) => {
+      const s = await demo.getBars(req);
+      return !only || req.symbol === only
+        ? { ...s, warnings: [...s.warnings, AUCTION_OPENS_WARNING] }
+        : s;
+    },
+  });
+
+  it('shows a note every series gives once, without a symbol, and the assumption says so', async () => {
+    const data = await loadData(noting(), plans, INSTRUMENTS);
+    expect(data.warnings.filter((w) => w.includes(AUCTION_OPENS_WARNING))).toEqual([
+      AUCTION_OPENS_WARNING,
+    ]);
+    expect(usedAuctionOpens(data.warnings)).toBe(true);
+    const run = inputs('2023-01-03', '2023-03-31');
+    expect(describeAssumptions(run, { auctionOpens: true }).join(' ')).toContain(
+      'official opening auction price',
+    );
+    expect(describeAssumptions(run).join(' ')).not.toContain('auction');
+  });
+
+  it('names the symbols when only some series give it', async () => {
+    const data = await loadData(noting(symbolB), plans, INSTRUMENTS);
+    expect(data.warnings).toContainEqual(`${symbolB}: ${AUCTION_OPENS_WARNING}`);
+    expect(usedAuctionOpens(data.warnings)).toBe(true);
   });
 });

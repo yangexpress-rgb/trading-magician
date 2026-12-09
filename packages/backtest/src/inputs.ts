@@ -1,4 +1,4 @@
-import { PRICE_ADJUSTMENTS, decimalString } from '@tm/domain';
+import { AUCTION_OPENS_WARNING, PRICE_ADJUSTMENTS, decimalString } from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -145,7 +145,14 @@ export const DEFAULT_BACKTEST_INPUTS: Omit<BacktestInputs, 'from' | 'to'> = {
 };
 
 /** The assumptions shown beside every result (§7.3). */
-export function describeAssumptions(inputs: BacktestInputs): string[] {
+/** Whether a run's bars opened at the official opening auction (N663): its data warnings say so. */
+export const usedAuctionOpens = (warnings: readonly string[]) =>
+  warnings.some((w) => w === AUCTION_OPENS_WARNING || w.endsWith(`: ${AUCTION_OPENS_WARNING}`));
+
+export function describeAssumptions(
+  inputs: BacktestInputs,
+  notes: { auctionOpens?: boolean } = {},
+): string[] {
   const commission =
     Number(inputs.commissionPerShare) === 0 && Number(inputs.commissionMin) === 0
       ? 'No commission'
@@ -159,7 +166,9 @@ export function describeAssumptions(inputs: BacktestInputs): string[] {
       : []),
     'Conditions are checked when each bar closes, using only bars that have closed',
     'Orders decided while the market is closed wait for the next regular session',
-    `Market orders fill at the next bar's open with ${inputs.slippageBps} bps of slippage; stops fill at the stop or a worse open, with the same slippage`,
+    notes.auctionOpens
+      ? `Market orders fill at the next bar's open with ${inputs.slippageBps} bps of slippage; each day's first open is the official opening auction price (SIP auctions), or the first trade on a day without one; stops fill at the stop or a worse open, with the same slippage`
+      : `Market orders fill at the next bar's open with ${inputs.slippageBps} bps of slippage; stops fill at the stop or a worse open, with the same slippage`,
     'Limit orders fill at the limit, or at a better open, once a later bar trades through it',
     'Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules',
     `Each fill takes at most ${inputs.maxVolumePct}% of a bar's volume; the rest stays working`,

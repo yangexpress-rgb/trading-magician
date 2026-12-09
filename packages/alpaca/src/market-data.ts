@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
+  AUCTION_OPENS_MISSING_WARNING,
+  AUCTION_OPENS_WARNING,
   nyDate,
   regularSession,
   UnsupportedBarRequestError,
@@ -422,18 +424,13 @@ function barDate(req: BarRequest, t: string): string {
   return nyDate(new Date(req.interval === '1d' ? start + 12 * HOUR : start));
 }
 
-/** Shown beside a back test whose opens are the official opening auction (N663, ADR 0182). */
-export const AUCTION_OPENS_WARNING =
-  "Each day's open is the official opening auction price (SIP auctions), so at-the-open orders fill there; a day without an auction print keeps the first trade";
-/** Shown when the auctions could not be read for a back test (N663). */
-export const AUCTION_OPENS_MISSING_WARNING =
-  "Opening auction prices weren't available from this feed, so each day's open is its first trade";
-
 /**
  * Alpaca's bars as the app's: regular-session bars that have ended by
  * `cutoff`. With `auction`, each day's first bar opens at the official
  * opening auction price where there is one (N663).
  */
+export { AUCTION_OPENS_MISSING_WARNING, AUCTION_OPENS_WARNING };
+
 function toSeries(
   req: BarRequest,
   raw: readonly AlpacaBar[],

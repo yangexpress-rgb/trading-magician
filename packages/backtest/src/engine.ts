@@ -105,13 +105,19 @@ import {
 } from './data';
 import { quoteFill, stopReached, volumeCap, type Direction } from './fills';
 import { ConditionRecorder, conditionChecks, whyNotFired } from './explain';
-import { describeAssumptions, type BacktestInputs, type BacktestInterval } from './inputs';
+import {
+  describeAssumptions,
+  usedAuctionOpens,
+  type BacktestInputs,
+  type BacktestInterval,
+} from './inputs';
 import { MarketView } from './market';
 import {
   contractRef,
   heldOption,
   intrinsicValue,
   OPTIONS_BACKTEST_LABEL,
+  OPTIONS_OPENING_VWAP_ASSUMPTION,
   optionExitOf,
   optionInstrumentId,
   pickContract,
@@ -3037,7 +3043,12 @@ export function simulate({
     symbols: Object.fromEntries([...usedInstruments].map((id) => [id, symbol(id)])),
     engineVersion: ENGINE_VERSION,
     dataVersions: data.dataVersions,
-    assumptions: [...describeAssumptions(inputs), ...shortAssumptions(), ...riskAssumptions()],
+    assumptions: [
+      ...describeAssumptions(inputs, { auctionOpens: usedAuctionOpens(data.warnings) }),
+      ...(optionLegs && optionsData?.openingVwap ? [OPTIONS_OPENING_VWAP_ASSUMPTION] : []),
+      ...shortAssumptions(),
+      ...riskAssumptions(),
+    ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({
       initial,

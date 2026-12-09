@@ -25,7 +25,7 @@ import {
 } from './data';
 import { quoteFill, volumeCap } from './fills';
 import { machineConditionChecks } from './explain';
-import { describeAssumptions, type BacktestInputs } from './inputs';
+import { describeAssumptions, usedAuctionOpens, type BacktestInputs } from './inputs';
 import { MarketView } from './market';
 import { computeMetrics } from './metrics';
 import {
@@ -713,7 +713,13 @@ export function simulateMachine({
   return {
     engineVersion: MACHINE_ENGINE_VERSION,
     dataVersions: data.dataVersions,
-    assumptions: [...describeAssumptions({ ...inputs, interval: '1d' }), ...MACHINE_ASSUMPTIONS],
+    assumptions: [
+      ...describeAssumptions(
+        { ...inputs, interval: '1d' },
+        { auctionOpens: usedAuctionOpens(data.warnings) },
+      ),
+      ...MACHINE_ASSUMPTIONS,
+    ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({
       initial,

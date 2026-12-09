@@ -285,6 +285,9 @@ export async function loadData(
   const series = new Map<string, Bar[]>();
   const versions = new Set<string>();
   const warnings = new Set<string>();
+  /** Each series warning with the symbols that gave it; one every series gave is shown once. */
+  const bySeries = new Map<string, string[]>();
+  let loaded = 0;
   const leftOut = new Map<string, string>();
   for (const plan of plans) {
     const instrument = instruments.get(plan.spec.instrumentId);
@@ -307,8 +310,14 @@ export async function loadData(
     }
     series.set(seriesKey(plan.spec), result.bars);
     versions.add(result.dataVersion);
-    for (const w of result.warnings) warnings.add(`${instrument.symbol}: ${w}`);
+    loaded++;
+    for (const w of result.warnings)
+      bySeries.set(w, [...(bySeries.get(w) ?? []), instrument.symbol]);
     await onProgress?.();
+  }
+  for (const [w, symbols] of bySeries) {
+    if (loaded > 1 && symbols.length === loaded) warnings.add(w);
+    else for (const s of new Set(symbols)) warnings.add(`${s}: ${w}`);
   }
   if (leftOut.size > 0) {
     const list = [...leftOut.values()];
