@@ -107,4 +107,30 @@ describe('Exit checks on the cycle record (N657)', () => {
     expect(render({ ...data([]), condition: null })).toBe('');
     expect(render(null)).toContain('Loading exit checks');
   });
+  it('lists an options block’s checks with the prices each read (N668)', () => {
+    const out = render({
+      ...data([
+        {
+          id: 'o1',
+          dataTime: '2026-12-09T14:30:42.000Z',
+          evaluatedAt: '2026-12-09T14:30:42.000Z',
+          result: 'false',
+          fired: false,
+          values: {
+            kind: 'option_exit',
+            'line:2':
+              'EEM 58 put (short): bid 1.80 · ask 2.08 · mid 1.940 · spread 14.4% · 1 s old',
+            'line:1':
+              'Block 1 (Sell put spread) profit target 50%: credit $0.71 · cost to close at the touch $0.73 · -2.8% captured (at the mids $0.27)',
+          },
+        },
+      ]),
+      condition: null,
+    });
+    expect(out).toContain('Checked at');
+    expect(out).toContain('cost to close at the touch $0.73');
+    expect(out.indexOf('profit target 50%')).toBeLessThan(out.indexOf('EEM 58 put (short)'));
+    expect(out).toContain('2026-12-09 14:30');
+    expect(out).toContain('Not due');
+  });
 });

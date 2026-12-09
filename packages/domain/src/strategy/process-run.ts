@@ -104,8 +104,14 @@ export interface TrackOpen {
         settle?: { attempt: number; done: number } | undefined;
       }
     | undefined;
-  /** A whole sold set closing as one order (SS2, O292): the combo's key and why it closes. */
-  closing?: { key: string; reason: string } | undefined;
+  /**
+   * A whole sold set closing as one order (SS2, O292): the combo's key, why it
+   * closes and the session it was decided in (N669: a new session judges the
+   * exit again instead of retrying it).
+   */
+  closing?: { key: string; reason: string; on?: string | undefined } | undefined;
+  /** N669: how many one-order closes of this set were placed, so each try has its own key. */
+  closeTries?: number | undefined;
 }
 
 export interface ProcessMove {
@@ -842,6 +848,12 @@ export function blockExitDue(input: {
   openPrice: Decimal.Value;
   /** Per share, now: the quote's mid; undefined when there is none. */
   priceNow: Decimal.Value | undefined;
+  /**
+   * N668: per share, what closing gets now at the touch (a short bought back
+   * at the ask, a long sold at the bid). The profit target reads it when
+   * given; back tests, which have one price, leave it out.
+   */
+  targetPriceNow?: Decimal.Value | undefined;
   expiry: string;
   today: string;
 }): BlockExitHit | undefined {
@@ -853,10 +865,11 @@ export function blockExitDue(input: {
       );
       if (left <= e.days) return { kind: 'optionDte', days: e.days };
     }
-    if (e.kind === 'optionTarget' && input.priceNow !== undefined) {
+    const targetNow = input.targetPriceNow ?? input.priceNow;
+    if (e.kind === 'optionTarget' && targetNow !== undefined) {
       const open = new Decimal(input.openPrice);
       if (!open.gt(0)) continue;
-      const now = new Decimal(input.priceNow);
+      const now = new Decimal(targetNow);
       const gain = input.side === 'sell' ? open.minus(now) : now.minus(open);
       if (gain.div(open).times(100).gte(e.pct)) return { kind: 'optionTarget', pct: e.pct };
     }

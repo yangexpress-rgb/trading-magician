@@ -4,7 +4,13 @@ import type { Transaction } from './client';
 import { notify, type NotificationKind } from './notifications';
 import { OrderError } from './orders';
 import type { INCIDENT_KINDS } from './schema';
-import { executionIncidents, incidentEvents, strategies, strategyRuntimes } from './schema';
+import {
+  brokerOrders,
+  executionIncidents,
+  incidentEvents,
+  strategies,
+  strategyRuntimes,
+} from './schema';
 import { strategyLabelSql } from './strategy-label';
 
 /**
@@ -36,6 +42,8 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   rule_alert: 'account_alert',
   strategy_loss_stop: 'risk_pause',
   feed_failover: 'disconnect',
+  // N667: told like an app cancel, which is what each try ended in.
+  close_blocked: 'order_canceled',
 };
 
 export const INCIDENT_TITLES: Record<IncidentKind, string> = {
@@ -54,6 +62,7 @@ export const INCIDENT_TITLES: Record<IncidentKind, string> = {
   rule_alert: 'A rule raised an alert',
   strategy_loss_stop: 'A strategy reached its own loss limit',
   feed_failover: 'Prices moved to a backup feed',
+  close_blocked: 'A close stopped for the session after repeated unfilled tries',
 };
 
 export interface OpenIncidentInput {
@@ -796,4 +805,13 @@ export async function noteStrategyLossStop(
     // The run's own notice already tells the person, once a day.
     notify: 'never',
   });
+}
+
+/** N667: why an order ended, as its record says. */
+export async function orderEndReason(tx: Transaction, intentId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ reason: brokerOrders.reason })
+    .from(brokerOrders)
+    .where(eq(brokerOrders.intentId, intentId));
+  return row?.reason ?? null;
 }

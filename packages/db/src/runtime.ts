@@ -171,6 +171,12 @@ export interface RuntimeState {
          * with the reason in words.
          */
         legByLeg?: Record<string, string> | undefined;
+        /**
+         * N668: the last options exit check stored on the cycle, by block and
+         * unit: when, and its result. A check is stored when it fires, when its
+         * result changes, or 15 minutes after the last one.
+         */
+        exitChecks?: Record<string, { at: number; result: string }> | undefined;
         /** Phase O2 (§7.5): the New York date each underlying's dividends were last read. */
         dividendsReadOn?: Record<string, string> | undefined;
         /** Phase O2: safety closes waiting for a short leg to be bought back first, by cycle. */

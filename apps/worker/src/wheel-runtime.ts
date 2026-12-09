@@ -20,6 +20,7 @@ import {
   type RuntimeState,
   type RuntimeWork,
   type Transaction,
+  recordTriggerEvent,
 } from '@tm/db';
 import {
   assetSide,
@@ -42,6 +43,10 @@ import {
   isAssetBlock,
   isLegSet,
   setPosition,
+  readExitQuotes,
+  contractInWords as exitContractWords,
+  type BlockExitHit,
+  type ProcessExit,
   sizeAssets,
   withLots,
   type AssetWant,
@@ -437,6 +442,127 @@ async function endRun(input: ProcessPassInput, blockId: string, sharesHeld: Deci
   return reason;
 }
 
+/** N668: an options exit check is stored at least this often while its result holds. */
+const EXIT_CHECK_STORE_MS = 15 * 60_000;
+
+/**
+ * N668 (ADR 0184): one options exit check of a block's contract or leg set,
+ * judged and stored on the cycle. Each leg's quote must be current and
+ * two-sided (the 8.2 age limit, any spread), or nothing is judged; the profit
+ * target reads the cost to close at the touch, the credit-multiple stop the
+ * mids (`readExitQuotes`). The check, with every price it read, is stored as
+ * the cycle's exit check when it fires, when its result changes, or every 15
+ * minutes, so the cycle's Exit checks list shows what each judgment saw.
+ */
+async function judgeOptionExits(
+  input: ProcessPassInput,
+  octx: OptionPassContext,
+  c: ActiveCycle,
+  args: {
+    /** Block and unit, for the store's pacing. */
+    key: string;
+    blockLabel: string;
+    exits: readonly ProcessExit[];
+    legs: readonly { instrumentId: string; sign: 1 | -1; openPrice: string }[];
+    expiry: string;
+    today: string;
+  },
+): Promise<BlockExitHit | undefined> {
+  const { work, now, tx } = input;
+  const priced = args.exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop');
+  const quoted = [];
+  for (const l of args.legs) {
+    const ref = work.instruments.get(l.instrumentId);
+    const underlying = ref?.option
+      ? (work.instruments.get(ref.option.underlyingId)?.symbol ?? '')
+      : '';
+    quoted.push({
+      sign: l.sign,
+      openPrice: l.openPrice,
+      quote: priced && ref ? await octx.quotes.optionQuote(ref.symbol) : undefined,
+      words: ref?.option
+        ? exitContractWords({
+            underlying,
+            strike: ref.option.strike,
+            right: ref.option.right,
+            expiry: ref.option.expiry,
+          })
+        : (ref?.symbol ?? l.instrumentId),
+    });
+  }
+  const reading = priced ? readExitQuotes(quoted, now) : undefined;
+  const mid = setPosition(
+    args.legs.map((l, i) => ({ openPrice: l.openPrice, priceNow: reading?.mids[i], sign: l.sign })),
+  );
+  const touch = setPosition(
+    args.legs.map((l, i) => ({
+      openPrice: l.openPrice,
+      priceNow: reading?.touches[i],
+      sign: l.sign,
+    })),
+  );
+  const hit = blockExitDue({
+    exits: args.exits,
+    side: mid.side,
+    openPrice: mid.openPrice,
+    priceNow: mid.priceNow,
+    targetPriceNow: touch.priceNow,
+    expiry: args.expiry,
+    today: args.today,
+  });
+  if (!reading) return hit;
+
+  // Store the check (N668), paced: fired, a new result, or 15 minutes on.
+  const result = reading.gate ? 'unknown' : hit ? 'true' : 'false';
+  const state = optionsState(work);
+  const last = state.exitChecks?.[args.key];
+  const t = now.getTime();
+  if (hit || !last || last.result !== result || t - last.at >= EXIT_CHECK_STORE_MS) {
+    const d = (v: Decimal | undefined) => (v === undefined ? 'none' : `$${v.toFixed(2)}`);
+    const sold = mid.side === 'sell';
+    const lines: string[] = [];
+    for (const e of args.exits) {
+      if (e.kind === 'optionTarget') {
+        const captured =
+          touch.priceNow !== undefined && mid.openPrice.gt(0)
+            ? (sold ? mid.openPrice.minus(touch.priceNow) : touch.priceNow.minus(mid.openPrice))
+                .div(mid.openPrice)
+                .times(100)
+                .toDecimalPlaces(1)
+                .toString()
+            : undefined;
+        lines.push(
+          `${args.blockLabel} profit target ${e.pct}%: ${sold ? 'credit' : 'paid'} ${d(mid.openPrice)} · ${
+            sold ? 'cost to close at the touch' : 'worth at the touch'
+          } ${d(touch.priceNow)}${captured === undefined ? '' : ` · ${captured}% captured`} (at the mids ${d(mid.priceNow)})`,
+        );
+      } else if (e.kind === 'optionStop' && sold) {
+        lines.push(
+          `${args.blockLabel} stop at ${e.multiple} × the credit (${d(mid.openPrice.times(e.multiple))}): buy-back at the mids ${d(mid.priceNow)}`,
+        );
+      }
+    }
+    if (reading.gate) lines.push(`Not judged: ${reading.gate}`);
+    lines.push(...reading.lines);
+    await recordTriggerEvent(tx, {
+      userId: work.userId,
+      runtimeId: work.id,
+      cycleId: c.id,
+      phase: 'exit',
+      dataTime: now,
+      evaluatedAt: now,
+      result: reading.gate ? undefined : hit !== undefined,
+      qualified: hit !== undefined,
+      values: Object.fromEntries([
+        ['kind', 'option_exit'],
+        ...lines.map((l, i) => [`line:${i + 1}`, l.slice(0, 300)]),
+      ]),
+    });
+    state.exitChecks = { ...state.exitChecks, [args.key]: { at: t, result } };
+  }
+  return hit;
+}
+
 /**
  * Block exits and a bought contract's expiry-day close, every pass in the
  * regular session: a contract with an order still working is left to it.
@@ -474,14 +600,11 @@ async function blockExits(
     if (own && isLegSet(own.b)) continue;
     const exits = own?.b.block.exits?.filter((e) => e.kind !== 'optionRoll');
     if (!own || !exits?.length) continue;
-    const quote = exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop')
-      ? await octx.quotes.optionQuote(ref.symbol)
-      : undefined;
-    const hit = blockExitDue({
+    const hit = await judgeOptionExits(input, octx, c, {
+      key: `${own.b.block.id}|${id}`,
+      blockLabel: blockName(work.definition, own.b.block.id),
       exits,
-      side: quantity.gt(0) ? 'buy' : 'sell',
-      openPrice: own.rec.openPrice,
-      priceNow: quote ? quoteMid(quote) : undefined,
+      legs: [{ instrumentId: id, sign: quantity.gt(0) ? 1 : -1, openPrice: own.rec.openPrice }],
       expiry: ref.option.expiry,
       today,
     });
@@ -530,21 +653,11 @@ async function setExits(
     if (held.some((r) => closed.has(r.openIntentId))) continue;
     if (held.some((r) => work.working.some((o) => o.intent.instrumentId === r.instrumentId)))
       continue;
-    const legs: { openPrice: string; priceNow: Decimal.Value | undefined }[] = [];
-    for (const r of held) {
-      const ref = work.instruments.get(r.instrumentId);
-      const quote =
-        ref && exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop')
-          ? await octx.quotes.optionQuote(ref.symbol)
-          : undefined;
-      legs.push({ openPrice: r.openPrice, priceNow: quote ? quoteMid(quote) : undefined });
-    }
-    const set = setPosition(legs);
-    const hit = blockExitDue({
+    const hit = await judgeOptionExits(input, octx, c, {
+      key: `${b.block.id}|${t.unit}`,
+      blockLabel: blockName(def, b.block.id),
       exits,
-      side: 'buy',
-      openPrice: set.openPrice,
-      priceNow: set.priceNow,
+      legs: held.map((r) => ({ instrumentId: r.instrumentId, sign: 1, openPrice: r.openPrice })),
       expiry: held[0]?.expiry ?? today,
       today,
     });
@@ -727,7 +840,7 @@ async function soldSetPass(
   };
   for (const t of tracks) {
     const b = blocks.find((x) => x.block.id === t.blockId);
-    const open = t.open;
+    let open = t.open;
     if (!b || !isSoldSet(b) || !open || t.ended) continue;
     const legs = setLegsOf(b, t, records);
     const held = legs.filter((l) => l.held);
@@ -759,11 +872,47 @@ async function soldSetPass(
       continue;
     }
     if (legs.some((l) => !l.rec) || held.some((l) => l.rec && busy(l.rec.instrumentId))) continue;
+    // N669: which one-order close of the set the next one is (each try has its own key).
+    const nextTry = () => (open?.closeTries ?? (open?.closing ? 1 : 0)) + 1;
     if (open.closing) {
-      // The one-order close is working, or it failed: its short legs go one by one (N508).
       if (combos[open.closing.key] || held.length === 0) continue;
-      await closeLegs(held, open.closing.reason, true);
-      continue;
+      if (held.length !== legs.length) {
+        // Part of the set is already gone (an older close went leg by leg): the
+        // rest closes leg by leg, short legs first, each order marked as such.
+        await closeLegs(held, open.closing.reason, true);
+        continue;
+      }
+      // N669: the one-order close ended unfilled with every leg still held. It
+      // is tried again as one order covering every leg, never the short legs
+      // alone; `closeProcessSet` stops it after 3 unfilled tries a session. A
+      // new session judges the exit again instead (expiry-day closes go on).
+      const exp = held[0]?.rec?.expiry;
+      const on = open.closing.on ?? today;
+      const late = exp ? expiryStage(exp, now) : 'none';
+      if (late === 'none' && on !== today) {
+        open = { ...open, closing: undefined };
+        t.open = open;
+      } else {
+        if (!open.closing.on) {
+          open = { ...open, closing: { ...open.closing, on } };
+          t.open = open;
+        }
+        const closeTry = nextTry();
+        const key = await closeProcessSet(octx, {
+          cycle: c,
+          key: { blockId: b.block.id, unit: t.unit, attempt: open.attempt },
+          legs: held.flatMap((l) =>
+            l.rec ? [{ instrumentId: l.rec.instrumentId, quantity: new Decimal(l.sign) }] : [],
+          ),
+          closeReason: open.closing?.reason ?? '',
+          closeTry,
+        });
+        if (key && open.closing) {
+          t.open = { ...open, closeTries: closeTry, closing: { ...open.closing, key } };
+          acted = true;
+        }
+        continue;
+      }
     }
     if (held.length !== legs.length) continue;
     const first = held[0]?.rec;
@@ -787,31 +936,22 @@ async function soldSetPass(
     }
     const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
     if (!reason && stage === 'none' && exits?.length) {
-      const priced: { openPrice: string; priceNow: Decimal.Value | undefined; sign: 1 | -1 }[] = [];
-      for (const l of held) {
-        const ref = l.rec ? work.instruments.get(l.rec.instrumentId) : undefined;
-        const quote =
-          ref && exits.some((e) => e.kind === 'optionTarget' || e.kind === 'optionStop')
-            ? await octx.quotes.optionQuote(ref.symbol)
-            : undefined;
-        priced.push({
-          openPrice: l.rec?.openPrice ?? '0',
-          priceNow: quote ? quoteMid(quote) : undefined,
-          sign: l.sign,
-        });
-      }
-      const set = setPosition(priced);
-      const hit = blockExitDue({
+      const hit = await judgeOptionExits(input, octx, c, {
+        key: `${b.block.id}|${t.unit}`,
+        blockLabel: blockName(def, b.block.id),
         exits,
-        side: set.side,
-        openPrice: set.openPrice,
-        priceNow: set.priceNow,
+        legs: held.flatMap((l) =>
+          l.rec
+            ? [{ instrumentId: l.rec.instrumentId, sign: l.sign, openPrice: l.rec.openPrice }]
+            : [],
+        ),
         expiry: first.expiry,
         today,
       });
       if (hit) reason = blockExitReason(hit, blockName(def, b.block.id), true);
     }
     if (!reason) continue;
+    const closeTry = nextTry();
     const key = await closeProcessSet(octx, {
       cycle: c,
       key: { blockId: b.block.id, unit: t.unit, attempt: open.attempt },
@@ -819,9 +959,10 @@ async function soldSetPass(
         l.rec ? [{ instrumentId: l.rec.instrumentId, quantity: new Decimal(l.sign) }] : [],
       ),
       closeReason: reason,
+      closeTry,
     });
     if (key) {
-      t.open = { ...open, closing: { key, reason } };
+      t.open = { ...open, closeTries: closeTry, closing: { key, reason, on: today } };
       acted = true;
     }
   }
@@ -996,9 +1137,14 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         l.rec ? [{ instrumentId: l.rec.instrumentId, quantity: new Decimal(l.sign) }] : [],
       ),
       closeReason: reason,
+      closeTry: (open.closeTries ?? 0) + 1,
     });
     if (key) {
-      tr.open = { ...open, closing: { key, reason } };
+      tr.open = {
+        ...open,
+        closeTries: (open.closeTries ?? 0) + 1,
+        closing: { key, reason, on: day },
+      };
       rolling = true;
     }
   }
