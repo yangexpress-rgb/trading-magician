@@ -245,11 +245,24 @@ describe('price charts', () => {
         .some((u) => /adjustment=all/.test(u)),
     ).toBe(true);
 
+    // Every registered real symbol charts the same for every member, whoever looked
+    // it up first (N659, Yong 2026-12-09); the chart itself stays the member's own.
+    const theirs = await as(userB, (tx) =>
+      requestPriceChart(tx, {
+        userId: userB,
+        instrumentId: real,
+        range: '1m',
+        interval: '1d',
+        now: NOW,
+      }),
+    );
+    expect(theirs.id).not.toBe(c.id);
+    await expect(as(userA, (tx) => getPriceChart(tx, theirs.id))).rejects.toThrow();
     await expect(
       as(userB, (tx) =>
         requestPriceChart(tx, {
           userId: userB,
-          instrumentId: real,
+          instrumentId: '00000000-0000-4000-8000-000000000000',
           range: '1m',
           interval: '1d',
           now: NOW,

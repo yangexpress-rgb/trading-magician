@@ -138,7 +138,7 @@ describe('ticker news', () => {
 });
 
 describe('the ticker pop-up instrument (N659)', () => {
-  it("is not another tenant's lookup until this tenant looks it up", async () => {
+  it('is the same for every member, whoever looked it up first', async () => {
     const instId = await withTenant(t.worker.db, { userId: noFeed }, (tx) =>
       registerInstrument(tx, {
         assetClass: 'stock',
@@ -157,7 +157,7 @@ describe('the ticker pop-up instrument (N659)', () => {
       status: 'found',
       instrumentId: inst!.id,
     });
-    expect(await as(user, (tx) => instrumentForSymbol(tx, 'XYLT'))).toBeUndefined();
+    expect((await as(user, (tx) => instrumentForSymbol(tx, 'XYLT')))?.id).toBe(inst!.id);
     expect((await as(noFeed, (tx) => instrumentForSymbol(tx, 'XYLT')))?.id).toBe(inst!.id);
   });
 });

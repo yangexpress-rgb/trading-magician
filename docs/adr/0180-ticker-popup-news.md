@@ -26,7 +26,10 @@ data plan the app key is on since 2026-12-05.
    re-rendered, so closing it returns to the page as it was; a route change closes it.
 3. **Reuse, not copies.** The Chart tab is Price charts' `PriceChart` with `useChartHistory`; the
    Profile tab is the company section's body, split out as `CompanyDetails`. A ticker nobody has
-   looked up yet goes through the instrument lookup (ADR 0017) first.
+   looked up yet goes through the instrument lookup (ADR 0017) first. Amends ADR 0029: any
+   registered real stock, ETF or index may be charted by every member, not only those the member
+   looked up or trades (Yong 2026-12-09: "all valid symbol should be treated the same way"); the
+   chart rows stay per member, demo instruments stay per tenant.
 4. **News through the worker, like company pages.** Only the worker opens feed keys (ADR 0015), so
    the web app queues a `news_report` row (migration 0162: RLS, a `claim_news_reports` queue,
    cleared after a day and by the account purge) and polls it. The worker answers from the price

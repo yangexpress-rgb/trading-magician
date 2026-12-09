@@ -244,12 +244,17 @@ export async function instrumentsBySymbol(
   return out;
 }
 
+/** Real stocks, ETFs and indices any member may chart, whoever registered them (N659, Yong 2026-12-09). */
+const realListing = and(
+  inArray(instruments.assetClass, ['stock', 'etf', 'index']),
+  eq(instruments.isDemo, false),
+);
+
 /**
- * One real stock, ETF or index by symbol that the tenant can chart, for the
- * ticker pop-up (N659): one it looked up or its strategies use, as
- * `listTenantInstruments`, the first listing winning. Undefined otherwise,
- * even when another tenant registered it: the pop-up then looks it up for
- * this tenant first, or the chart would refuse it.
+ * One registered real stock, ETF or index by symbol, for the ticker pop-up
+ * (N659): the first listing wins. Every valid symbol is treated the same,
+ * whoever looked it up first (Yong 2026-12-09). Undefined when nobody has:
+ * the pop-up then looks it up through the price feed.
  */
 export async function instrumentForSymbol(
   tx: Transaction,
@@ -260,27 +265,25 @@ export async function instrumentForSymbol(
   const [row] = await tx
     .select(optionColumns)
     .from(instruments)
-    .where(
-      and(
-        eq(instruments.symbol, s),
-        inArray(instruments.assetClass, ['stock', 'etf', 'index']),
-        eq(instruments.isDemo, false),
-        or(
-          inArray(
-            instruments.id,
-            tx
-              .select({ id: instrumentLookups.instrumentId })
-              .from(instrumentLookups)
-              .where(eq(instrumentLookups.status, 'found')),
-          ),
-          inArray(
-            instruments.id,
-            tx.select({ id: strategyInstruments.instrumentId }).from(strategyInstruments),
-          ),
-        ),
-      ),
-    )
+    .where(and(eq(instruments.symbol, s), realListing))
     .orderBy(asc(instruments.createdAt))
     .limit(1);
   return row;
+}
+
+/**
+ * An instrument a member may chart by id (ADR 0029, N659): any registered
+ * real stock, ETF or index, or one of the tenant's own (demo ones in tests).
+ */
+export async function chartableInstrument(
+  tx: Transaction,
+  id: string,
+): Promise<InstrumentOptionRow | undefined> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+  const [real] = await tx
+    .select(optionColumns)
+    .from(instruments)
+    .where(and(eq(instruments.id, id), realListing));
+  if (real) return real;
+  return (await listTenantInstruments(tx)).find((i) => i.id === id);
 }
