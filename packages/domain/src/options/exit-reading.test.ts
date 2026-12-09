@@ -26,7 +26,7 @@ const legs = (age55 = 2) => [
     words: 'EEM 55 put',
   },
 ];
-const exits = [{ kind: 'optionTarget' as const, pct: '50' }];
+const exits = [{ kind: 'optionTarget' as const, id: 't', pct: '50' }];
 
 function judge(ls: ReturnType<typeof legs>) {
   const r = readExitQuotes(ls, now);
