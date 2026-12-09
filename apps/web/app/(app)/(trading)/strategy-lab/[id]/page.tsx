@@ -117,7 +117,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   );
 
   // Moved from the side column into the Execution section (N176).
-  // N667: status changes and a person's Pause/Unpause, newest first.
+  // N671: status changes and a person's Pause/Unpause, newest first.
   const history = [
     ...strategy.statusHistory.map((h) => ({ kind: 'status' as const, at: h.changedAt, h })),
     ...strategy.pauseHistory.map((p) => ({ kind: 'pause' as const, at: p.at, p })),
@@ -165,7 +165,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
                   {e.h.reason && <span className="block text-ink-muted">{e.h.reason}</span>}
                 </li>
               ) : (
-                // N667: a person's Pause and Unpause, with the actor shown.
+                // N671: a person's Pause and Unpause, with the actor shown.
                 <li key={`${e.p.at.toISOString()}-${e.p.kind}`}>
                   {e.p.kind === 'paused' ? 'Paused' : 'Unpaused'}
                   {e.p.accountName ? ` on ${e.p.accountName}` : ''} · by You ·{' '}

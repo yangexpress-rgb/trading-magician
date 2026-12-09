@@ -1533,7 +1533,7 @@ export const strategyRuntimes = pgTable(
     status: runtimeStatus('status').notNull().default('running'),
     pauseReason: text('pause_reason'),
     /**
-     * N667 (ADR 0184): who paused the run by hand, and when. Set only by a
+     * N671 (ADR 0185): who paused the run by hand, and when. Set only by a
      * person's Pause; such a pause never resumes on its own. Null for the
      * app's own pauses and for running or stopped runs.
      */
@@ -1593,7 +1593,7 @@ export const strategyRuntimes = pgTable(
       sql`(${t.status} = 'stopped') = (${t.stoppedAt} is not null)`,
     ),
     check('strategy_runtime_pause_reason_length', sql`char_length(${t.pauseReason}) <= 500`),
-    // N667: a hand pause belongs to a paused run, with its time.
+    // N671: a hand pause belongs to a paused run, with its time.
     check(
       'strategy_runtime_paused_by',
       sql`${t.pausedBy} is null or (${t.status} = 'paused' and ${t.pausedAt} is not null)`,
@@ -2460,6 +2460,8 @@ export const INCIDENT_KINDS = [
   'strategy_loss_stop',
   // N608: prices moved to a backup feed; closes when they are back on the primary.
   'feed_failover',
+  // N667 (ADR 0184): an option close that used up its tries for the session.
+  'close_blocked',
 ] as const;
 
 /** Something that made execution unsafe or uncertain; open until resolved. */
@@ -2518,7 +2520,7 @@ export const executionIncidents = pgTable(
     index('execution_incident_user_idx').on(t.userId, t.openedAt),
     check(
       'execution_incident_kind',
-      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover')`,
+      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked')`,
     ),
     check('execution_incident_summary_length', sql`char_length(${t.summary}) <= 500`),
     check('execution_incident_resolution_length', sql`char_length(${t.resolution}) <= 500`),

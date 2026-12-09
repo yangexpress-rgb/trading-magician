@@ -1847,7 +1847,7 @@ export async function setKillSwitchByUser(
   return getExecutionStatus(tx);
 }
 
-/** What a Pause will cancel on a run (N667): its working orders and queued legs. */
+/** What a Pause will cancel on a run (N671): its working orders and queued legs. */
 export async function runWorkingOrderCount(tx: Transaction, runtimeId: string): Promise<number> {
   const [orders] = await tx
     .select({ n: count() })
@@ -1879,7 +1879,7 @@ async function runOf(tx: Transaction, runtimeId: string) {
 }
 
 /**
- * A person's Pause of one run (N667, ADR 0184): its working orders are
+ * A person's Pause of one run (N671, ADR 0185): its working orders are
  * canceled, its queued legs dropped, and it makes no decision and places
  * nothing until a person unpauses it. Positions stay as they are. Paper and
  * live alike. The event lands in the strategy's status history with the actor.
@@ -1919,7 +1919,7 @@ export async function pauseRuntimeByUser(
 }
 
 /**
- * Unpause (N667): the run goes on from its next decision moment with the same
+ * Unpause (N671): the run goes on from its next decision moment with the same
  * book, cycles and state; moments that fell inside the pause are skipped.
  */
 export async function unpauseRuntimeByUser(
@@ -1963,7 +1963,7 @@ export async function resumeRuntimeByUser(
     resourceType: 'strategy_runtime',
     resourceId: runtimeId,
   });
-  // N667: lifting a hand pause is an Unpause in the strategy's status history.
+  // N671: lifting a hand pause is an Unpause in the strategy's status history.
   if (row.pausedBy) {
     await recordAudit(tx, {
       userId,

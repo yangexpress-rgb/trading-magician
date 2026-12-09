@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pausedFor, pausedSince, pauseText } from './pause-control';
 
-describe('Pause wording (N667)', () => {
+describe('Pause wording (N671)', () => {
   it('states plainly what pausing cancels and that positions stay', () => {
     expect(pauseText(1)).toBe(
       "Pausing cancels this strategy's 1 working order. Its positions stay as they are.",

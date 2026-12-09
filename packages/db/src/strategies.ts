@@ -293,7 +293,7 @@ export interface StrategyRunState {
   awaitingConfirmation: boolean;
   /** How a paused run lifts itself, if it does (N551); null when only a person can resume it. */
   autoResume: RunAutoResume | null;
-  /** N667: when a person paused it by hand, or null; such a pause never lifts itself. */
+  /** N671: when a person paused it by hand, or null; such a pause never lifts itself. */
   pausedByYouAt: Date | null;
 }
 
@@ -687,7 +687,7 @@ export interface StrategyDetail {
     acknowledgedWarnings: string[];
     changedAt: Date;
   }[];
-  /** N667: a person's Pause and Unpause of a run, newest first (from the audit log). */
+  /** N671: a person's Pause and Unpause of a run, newest first (from the audit log). */
   pauseHistory: PauseHistoryEntry[];
   baseCurrency: string;
   timezone: string;
@@ -699,7 +699,7 @@ export interface StrategyDetail {
   rowVersion: number;
 }
 
-/** N667: one Pause or Unpause a person made. */
+/** N671: one Pause or Unpause a person made. */
 export interface PauseHistoryEntry {
   kind: 'paused' | 'unpaused';
   actor: 'user';
@@ -708,7 +708,7 @@ export interface PauseHistoryEntry {
   at: Date;
 }
 
-/** A strategy's Pause and Unpause events by a person (N667), newest first. */
+/** A strategy's Pause and Unpause events by a person (N671), newest first. */
 export async function pauseHistoryOf(
   tx: Transaction,
   strategyId: string,

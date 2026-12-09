@@ -217,6 +217,7 @@ export const INCIDENT_LABELS: Record<IncidentKindDto, string> = {
   rule_alert: 'Rule alert',
   strategy_loss_stop: 'Strategy loss limit reached',
   feed_failover: 'Prices on a backup feed',
+  close_blocked: 'Close stopped for the session',
 };
 
 /** An incident's name as shown: a rule's own name, with its band (N605). */

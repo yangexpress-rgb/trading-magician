@@ -114,7 +114,7 @@ test('the run strip puts Stop execution above the fold and stops through the sam
   await expect(execution.getByRole('button', { name: 'Start execution' })).toBeVisible();
 });
 
-test('Pause and Unpause a run from the strip and the Lab card (N667)', async ({
+test('Pause and Unpause a run from the strip and the Lab card (N671)', async ({
   page,
   baseURL,
 }) => {

@@ -2596,7 +2596,7 @@ describe('live prices shared, named and closed on their own (N328)', () => {
   );
 });
 
-describe('Pause and Unpause by a person (N667, ADR 0184)', () => {
+describe('Pause and Unpause by a person (N671, ADR 0185)', () => {
   const dailyAbove = (id: string) => ({
     kind: 'group' as const,
     id: `${id}-g`,

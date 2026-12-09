@@ -290,7 +290,7 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
         call<ExecutionStatusDto>('POST', '/execution/kill-switch', body),
       resume: (runtimeId: string) =>
         call<ExecutionStatusDto>('POST', `/execution/runtimes/${enc(runtimeId)}/resume`),
-      /** N667: what a Pause would cancel on the run. */
+      /** N671: what a Pause would cancel on the run. */
       pauseInfo: (runtimeId: string) =>
         call<{ workingOrders: number }>('GET', `/execution/runtimes/${enc(runtimeId)}/pause`),
       pause: (runtimeId: string) =>

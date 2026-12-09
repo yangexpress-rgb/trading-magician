@@ -1214,7 +1214,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect((await sharesOf(run.id)).toString()).toBe('0');
   });
 
-  it('SF12 (check 3, N508): a failed set close buys back only the short; the wing is sold only once it has a market', async () => {
+  it('SF12 (check 3, N667, N669, N670): a failed set close is tried again as one order, 3 times a session, then stops with an incident', async () => {
     clock = Date.parse('2027-03-08T15:31:00Z');
     const price = await ztstaPrice();
     const atm = Math.round(price.toNumber());
@@ -1229,40 +1229,60 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     const s = await start('Spread close fails', def, capitalFor(price));
     await sellAndFill();
     const [shortPut, longPut] = putsOf(await entries(s.id));
-    // The session before expiry: the set closes, but the broker refuses the one-order close,
-    // and the wing's own market is far too wide to sell into.
-    clock = Date.parse(`${addDays(expiry, -1)}T20:05:00Z`);
-    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: true });
-    fake.setOptionQuote(longPut, { bid: '0.01', ask: '0.60', fillAtMid: true });
-    fake.setRefuseComboCloses(true);
-    try {
-      for (let i = 0; i < 4; i++) {
-        await pass();
-        await fake.tick();
-        clock += 5_000;
-      }
-      let closes = await flattens(s.id);
-      const legOut = closes.filter((r) => comboPath(r) !== 'combo');
-      // Only the short is bought back, leg by leg; the wing is never sold alone into its market.
-      expect(legOut.map(contractOf)).toEqual([shortPut]);
-      expect(legOut[0]?.state).toBe('filled');
-      expect(closes.some((r) => contractOf(r) === longPut && comboPath(r) !== 'combo')).toBe(false);
-      // Later, a market exists for the wing (its quote passes the gate): it is sold then.
-      fake.setOptionQuote(longPut, { bid: '0.04', ask: '0.05', fillAtMid: true });
-      clock += 60_000;
-      for (let i = 0; i < 2; i++) {
-        await pass();
-        await fake.tick();
-        clock += 5_000;
-      }
-      closes = await flattens(s.id);
-      expect(closes.filter((r) => comboPath(r) !== 'combo').map(contractOf)).toEqual([
-        shortPut,
-        longPut,
-      ]);
-    } finally {
-      fake.setRefuseComboCloses(false);
+    const run = await runOf(s.id);
+    const blocked = () =>
+      as((tx) =>
+        tx
+          .select({
+            summary: schema.executionIncidents.summary,
+            resolvedAt: schema.executionIncidents.resolvedAt,
+          })
+          .from(schema.executionIncidents)
+          .where(
+            and(
+              eq(schema.executionIncidents.runtimeId, run.id),
+              eq(schema.executionIncidents.kind, 'close_blocked'),
+            ),
+          ),
+      );
+    // The session before expiry: the set closes, but its one-order close never fills at
+    // its limits (re-priced once, then canceled by the app), as S00085's did on Dec 9.
+    clock = Date.parse(`${addDays(expiry, -1)}T20:01:00Z`);
+    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: false });
+    for (let i = 0; i < 40; i++) {
+      await pass();
+      await fake.tick();
+      clock += 30_000;
     }
+    const closes = await flattens(s.id);
+    // Every try is one order covering both legs; the short is never bought back alone.
+    expect(closes.every((r) => comboPath(r) === 'combo')).toBe(true);
+    expect(closes.map(contractOf).filter((c) => c === shortPut)).toHaveLength(3);
+    expect(closes.map(contractOf).filter((c) => c === longPut)).toHaveLength(3);
+    expect(closes.every((r) => r.state === 'canceled')).toBe(true);
+    // After the third, the close stops for the session and one incident says why.
+    const incidents = await blocked();
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]?.resolvedAt).toBeNull();
+    expect(incidents[0]?.summary).toContain('stopped after 3 unfilled tries this session');
+    expect(incidents[0]?.summary).toContain('Canceled by the app');
+    // Expiry day from 15:00: the close goes again as one order and fills; the incident closes.
+    clock = Date.parse(`${expiry}T20:05:00Z`);
+    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: true });
+    for (let i = 0; i < 3; i++) {
+      await pass();
+      await fake.tick();
+      clock += 5_000;
+    }
+    const after = await flattens(s.id);
+    expect(after.every((r) => comboPath(r) === 'combo')).toBe(true);
+    expect(
+      after
+        .filter((r) => r.state === 'filled')
+        .map(contractOf)
+        .sort(),
+    ).toEqual([shortPut, longPut].sort());
+    expect((await blocked())[0]?.resolvedAt).not.toBeNull();
   });
 
   it("SF13 (check 2, N507; check 7): S00085 Dec 2 quotes: the set is worked on its net above the $0.40 floor, the wing's % never refuses it", async () => {
@@ -1793,5 +1813,68 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     } finally {
       fake.setComboFill('mid');
     }
+  });
+
+  it('SF2b (N668, S00085 Dec 9): the profit target reads the cost to close at the touch, and every check is stored on the cycle', async () => {
+    clock = Date.parse('2027-08-02T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 9);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      dte: 9,
+      exits: [{ kind: 'optionTarget', id: 'sf2b-target', pct: '50' }],
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Spread target at the touch', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    const exitChecks = () =>
+      as((tx) =>
+        tx
+          .select({
+            result: schema.triggerEvents.result,
+            qualified: schema.triggerEvents.qualified,
+            values: schema.triggerEvents.values,
+          })
+          .from(schema.triggerEvents)
+          .where(
+            and(eq(schema.triggerEvents.runtimeId, run.id), eq(schema.triggerEvents.phase, 'exit')),
+          )
+          .orderBy(schema.triggerEvents.evaluatedAt),
+      );
+    // Wide quotes: at the mids the set costs 0.225 to close (past 50% of the credit), but
+    // buying the short back at its ask and selling the wing at its bid costs 0.60.
+    fake.setOptionQuote(shortPut!, { bid: '0.05', ask: '0.60' });
+    fake.setOptionQuote(longPut!, { bid: '0.00', ask: '0.20' });
+    const before = (await exitChecks()).length;
+    // Past the 15 minutes since the last stored check: this one is stored too.
+    clock += 15 * 60_000;
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    let checks = (await exitChecks()).slice(before);
+    expect(checks).toHaveLength(1);
+    expect(checks[0]?.result).toBe('false');
+    const lines = Object.values(checks[0]!.values as Record<string, string>).join(' | ');
+    expect(lines).toContain('cost to close at the touch $0.60');
+    expect(lines).toContain('bid 0.05 · ask 0.60');
+    // The same result a minute later is not stored again (paced to 15 minutes).
+    clock += 60_000;
+    await pass();
+    expect(await exitChecks()).toHaveLength(before + 1);
+    // Closing really captures the target now: it fires, and the firing check is stored.
+    fake.setOptionQuote(shortPut!, { bid: '0.10', ask: '0.12', fillAtMid: true });
+    fake.setOptionQuote(longPut!, { bid: '0.00', ask: '0.02', fillAtMid: true });
+    clock += 60_000;
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(2);
+    checks = (await exitChecks()).slice(before);
+    expect(checks.map((c) => [c.result, c.qualified])).toEqual([
+      ['false', false],
+      ['true', true],
+    ]);
   });
 });

@@ -875,13 +875,16 @@ export function ExitChecksView({
   if (data && !condition && data.checks.length === 0) return null;
   const symbol = (id: string) => data?.symbols[id];
   const shown = data ? (all ? data.checks : data.checks.slice(0, EXIT_CHECKS_SHOWN)) : [];
+  // N668: an options block's checks store their readings as lines, read in the session.
+  const options = !condition && (data?.checks ?? []).some((c) => c.values.kind === 'option_exit');
 
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">Exit checks</h3>
       <p className="text-sm text-ink-muted">
-        Exit when is checked each time a new close is in. A check that holds places the Exit, which
-        fills at the next open.
+        {options
+          ? 'The options exits are checked through the session on current quotes; the profit target reads the cost to close at the touch. A check is listed when it fires, when its result changes, or every 15 minutes.'
+          : 'Exit when is checked each time a new close is in. A check that holds places the Exit, which fills at the next open.'}
       </p>
       {error && <Alert>{error}</Alert>}
       {!data && !error && <p className="text-sm">Loading exit checks…</p>}
@@ -892,7 +895,7 @@ export function ExitChecksView({
         <Table label="Exit checks" phoneStack sortable={false}>
           <thead>
             <tr>
-              <Th>Close</Th>
+              <Th>{options ? 'Checked at' : 'Close'}</Th>
               <Th>Readings</Th>
               <Th>Result</Th>
               <Th>Checked</Th>
@@ -901,11 +904,23 @@ export function ExitChecksView({
           <tbody>
             {shown.map((c) => {
               const lines = condition ? conditionCheckLines(condition, c.values, symbol) : [];
+              const optionLines = optionCheckLines(c.values);
               return (
                 <tr key={c.id}>
-                  <Td className="whitespace-nowrap">{formatDay(nyDate(new Date(c.dataTime)))}</Td>
+                  <Td className="whitespace-nowrap">
+                    {optionLines.length > 0
+                      ? when(c.dataTime)
+                      : formatDay(nyDate(new Date(c.dataTime)))}
+                  </Td>
                   <Td>
-                    {lines.length === 0 && <span className="text-ink-muted">—</span>}
+                    {lines.length === 0 && optionLines.length === 0 && (
+                      <span className="text-ink-muted">—</span>
+                    )}
+                    {optionLines.map((l, i) => (
+                      <div key={`o${i}`} className="text-sm">
+                        {l}
+                      </div>
+                    ))}
                     {lines.map((l, i) => (
                       <div key={i} className="text-sm">
                         {l.text}
@@ -941,10 +956,19 @@ export function ExitChecksView({
   );
 }
 
+/** N668: an options exit check's stored lines, in order. */
+function optionCheckLines(values: Record<string, string | null>): string[] {
+  if (values.kind !== 'option_exit') return [];
+  return Object.keys(values)
+    .filter((k) => k.startsWith('line:'))
+    .sort((a, b) => Number(a.slice(5)) - Number(b.slice(5)))
+    .flatMap((k) => (values[k] ? [values[k] as string] : []));
+}
+
 function ExitCheckResult({ result, fired }: { result: string; fired: boolean }) {
   if (fired) return <Badge tone="ok">Exit placed</Badge>;
   if (result === 'true') return <Badge tone="warn">Held, not placed</Badge>;
-  if (result === 'unknown') return <Badge tone="warn">Unknown: data missing</Badge>;
+  if (result === 'unknown') return <Badge tone="warn">Unknown: data missing or stale</Badge>;
   return <Badge tone="neutral">Not due</Badge>;
 }
 

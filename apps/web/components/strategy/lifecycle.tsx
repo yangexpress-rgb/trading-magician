@@ -835,7 +835,7 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
   );
 }
 
-/** A run as the Pause control reads it (N667). */
+/** A run as the Pause control reads it (N671). */
 function pauseRunOf(r: StrategyRunStateDto): PauseRun {
   return {
     runtimeId: r.runtimeId,
@@ -865,7 +865,7 @@ function RunList({
         <li key={r.runtimeId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
           <AccountLabel name={r.accountName} mode={r.accountMode} className="font-medium" />
           {/* A run still waiting on Confirm Start has placed no orders (N462). */}
-          {/* N667: a pause by hand reads in full below, as "Paused by you". */}
+          {/* N671: a pause by hand reads in full below, as "Paused by you". */}
           {!r.pausedByYouAt && (
             <span
               className={
@@ -889,7 +889,7 @@ function RunList({
             {r.versionNo !== null && ` · version ${r.versionNo}`}
             {` · ${dollars(r.startingCapital)} starting capital`}
           </span>
-          {/* N667: Pause / Unpause per run, next to Stop. */}
+          {/* N671: Pause / Unpause per run, next to Stop. */}
           <span className="ml-auto flex flex-wrap items-center gap-2">
             {!r.awaitingConfirmation && <PauseButton run={pauseRunOf(r)} />}
             {runs.length > 1 && (
@@ -1045,7 +1045,7 @@ export function ExecutionSection({
             />
           )}
           {runs
-            // N667: a pause by hand reads on its run's line; the app's own keeps its panel.
+            // N671: a pause by hand reads on its run's line; the app's own keeps its panel.
             .filter((r) => r.status === 'paused' && !r.pausedByYouAt)
             .map((r) => (
               <PausedPanel key={r.runtimeId} strategyId={strategyId} run={r} />

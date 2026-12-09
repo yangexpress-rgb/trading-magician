@@ -10,7 +10,7 @@ function errorMessage(e: unknown, fallback: string): string {
   return e instanceof ApiError ? e.message : fallback;
 }
 
-/** The fields of a run the Pause control reads (N667). */
+/** The fields of a run the Pause control reads (N671). */
 export interface PauseRun {
   runtimeId: string;
   status: 'running' | 'paused';
@@ -29,12 +29,12 @@ const sinceFormat = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
 });
 
-/** "Dec 9, 11:01 AM ET" (N667). */
+/** "Dec 9, 11:01 AM ET" (N671). */
 export function pausedSince(iso: string): string {
   return `${sinceFormat.format(new Date(iso))} ET`;
 }
 
-/** "3 h 12 min", "4 min", "less than a minute", "2 d 1 h" (N667). */
+/** "3 h 12 min", "4 min", "less than a minute", "2 d 1 h" (N671). */
 export function pausedFor(fromIso: string, now: number): string {
   const mins = Math.max(0, Math.floor((now - Date.parse(fromIso)) / 60_000));
   if (mins < 1) return 'less than a minute';
@@ -57,7 +57,7 @@ function useMinuteClock(): number {
 }
 
 /**
- * How a paused run reads (N667, Yong 2026-12-09): a person's pause says so,
+ * How a paused run reads (N671, Yong 2026-12-09): a person's pause says so,
  * since when and for how long, and that nothing is checked; the app's own
  * pause keeps its reason and says it resumes automatically, so the two kinds
  * are never confused.
@@ -92,7 +92,7 @@ export function PauseStatus({ run }: { run: PauseRun }) {
 }
 
 /**
- * Pause and Unpause for one run (N667, ADR 0184). Pause asks once, saying how
+ * Pause and Unpause for one run (N671, ADR 0185). Pause asks once, saying how
  * many working orders it cancels and that positions stay; Unpause is one tap.
  * On a run the app paused, Keep paused turns it into a pause by hand, which
  * no longer resumes on its own. Stop stays beside it either way.
@@ -209,7 +209,7 @@ export function PauseButton({
   );
 }
 
-/** The confirmation's plain statement (N667). */
+/** The confirmation's plain statement (N671). */
 export function pauseText(working: number | null): string {
   const what =
     working === null

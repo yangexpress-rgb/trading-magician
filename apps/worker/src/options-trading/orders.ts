@@ -1,3 +1,4 @@
+import { closeMayTry } from './close-tries';
 import {
   applyBrokerUpdates,
   ensureOptionInstrument,
@@ -1044,11 +1045,14 @@ export async function manageOptionOrders(ctx: OptionPassContext): Promise<void> 
       });
       const limit = quote ? repriceLimit(quote, o.intent.direction as 'buy' | 'sell') : undefined;
       if (problem || !quote || !limit || !ctx.broker.replaceOrder) {
+        // N670: the order was sent; it is the re-price that the gate refused.
         await requestCancel(
           tx,
           o.intent.id,
           'app',
-          problem?.message ?? 'Not filled in time, and no quote to re-price from',
+          `not filled ${OPTIONS_DEFAULTS.legTimeoutSec} seconds after it was sent, and not re-priced because ${
+            problem?.why ?? 'there was no quote to re-price from'
+          }`,
         );
         continue;
       }
@@ -1258,6 +1262,20 @@ export async function placeOptionFlatten(
   }
   const stage = expiryStage(ref.option.expiry, now);
   if (stage === 'expired') return undefined;
+  // N667: a close tried and left unfilled 3 times this session waits for the next.
+  const may = await closeMayTry(ctx, {
+    cycle: c,
+    instrumentIds: [instrumentId],
+    what: `the ${contractInWords({
+      underlying: work.instruments.get(ref.option.underlyingId)?.symbol ?? '',
+      strike: ref.option.strike,
+      right: ref.option.right,
+      expiry: ref.option.expiry,
+    })}`,
+    closeReason: input.closeReason,
+    expiryDay: stage === 'close' || stage === 'touch',
+  });
+  if (!may) return undefined;
   const fetched = await ctx.quotes.optionQuote(ref.symbol);
   // A safety close goes whatever the spread, but only on a current two-sided quote (§8.2).
   const quote = closeQuoteOk(fetched, now) ? fetched : undefined;

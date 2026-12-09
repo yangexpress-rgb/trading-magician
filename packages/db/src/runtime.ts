@@ -93,12 +93,12 @@ export interface RuntimeState {
   /** The strategy trailing stop's best and invested amount while holding (N290, ADR 0099). */
   strategyTrail?: StrategyTrailState | undefined;
   /**
-   * N667: when a person unpaused the run, epoch ms. Decision moments at or
+   * N671: when a person unpaused the run, epoch ms. Decision moments at or
    * before it fell inside the pause: the engines mark them decided without
    * acting (skipped, not queued), then clear it.
    */
   skipThrough?: number | undefined;
-  /** N667: the first pass after an unpause sends no leg that was due before it. */
+  /** N671: the first pass after an unpause sends no leg that was due before it. */
   dropDueLegs?: boolean | undefined;
   /** Since when the broker has not answered, epoch ms (§8.6 automatic pause). */
   brokerDownSince?: number | undefined;
@@ -179,6 +179,12 @@ export interface RuntimeState {
          * with the reason in words.
          */
         legByLeg?: Record<string, string> | undefined;
+        /**
+         * N668: the last options exit check stored on the cycle, by block and
+         * unit: when, and its result. A check is stored when it fires, when its
+         * result changes, or 15 minutes after the last one.
+         */
+        exitChecks?: Record<string, { at: number; result: string }> | undefined;
         /** Phase O2 (§7.5): the New York date each underlying's dividends were last read. */
         dividendsReadOn?: Record<string, string> | undefined;
         /** Phase O2: safety closes waiting for a short leg to be bought back first, by cycle. */
@@ -502,7 +508,7 @@ export async function stopRuntime(
       status: 'stopped',
       stoppedAt: new Date(),
       stoppedBy: userId,
-      // N667: Stop stays available while paused by hand; the stopped run keeps no pause.
+      // N671: Stop stays available while paused by hand; the stopped run keeps no pause.
       pausedBy: null,
       pausedAt: null,
       rowVersion: sql`${strategyRuntimes.rowVersion} + 1`,
@@ -704,7 +710,7 @@ export async function runtimeMode(
 
 /**
  * Resumes a paused runtime, unless the kill switch is still engaged. A pause a
- * person made by hand (N667) lifts only when `byPerson` is set: the worker's
+ * person made by hand (N671) lifts only when `byPerson` is set: the worker's
  * automatic resumes never touch it. Lifting a hand pause records the moment so
  * the run's next pass skips every decision moment that fell inside the pause
  * (`RuntimeState.skipThrough`): no catch-up orders.
@@ -729,7 +735,7 @@ export async function resumeRuntime(
       resumedAt: now,
       pausedBy: null,
       pausedAt: null,
-      // N667: only a hand pause leaves decision moments undecided; mark them skipped.
+      // N671: only a hand pause leaves decision moments undecided; mark them skipped.
       state: sql`case when ${strategyRuntimes.pausedBy} is null then ${strategyRuntimes.state}
         else ${strategyRuntimes.state} || jsonb_build_object('skipThrough', ${now.getTime()}::bigint, 'dropDueLegs', true) end`,
     })
@@ -745,7 +751,7 @@ export async function resumeRuntime(
 }
 
 /**
- * A person's Pause (N667, ADR 0184): the run stops generating orders of any
+ * A person's Pause (N671, ADR 0185): the run stops generating orders of any
  * kind and makes no decisions until a person unpauses it; it never resumes on
  * its own. Its queued legs (market-closed queue) are dropped here; its working
  * orders are canceled by the caller. Positions are not touched. A run the app
@@ -844,7 +850,7 @@ export interface RuntimeWork {
   versionId: string;
   status: 'running' | 'paused' | 'stopped';
   /**
-   * N667: a person paused it. No decision of any kind is made and nothing is
+   * N671: a person paused it. No decision of any kind is made and nothing is
    * placed; only broker updates are read. Never resumes on its own.
    */
   pausedByHand?: boolean | undefined;

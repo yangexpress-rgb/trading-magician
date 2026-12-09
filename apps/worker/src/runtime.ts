@@ -558,7 +558,7 @@ export async function runRuntimePass(
     if (work.status === 'running' && work.state.autoPause) work.state.autoPause = undefined;
 
     if (work.pausedByHand) {
-      // N667 (ADR 0184): paused by a person. Broker updates above are still
+      // N671 (ADR 0185): paused by a person. Broker updates above are still
       // read, but no decision is made and nothing is placed, re-priced or
       // replaced; no state moves. Unpausing skips what fell inside the pause.
       await saveRuntimeState(tx, work.id, work.state, now);
@@ -1498,7 +1498,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   const { equity, gross, dailyLossHit, drawdownHit } = limits;
   state.day = limits.day;
   state.peakEquity = limits.peakEquity;
-  // N667: on the first pass after a person unpauses, legs that were due before
+  // N671: on the first pass after a person unpauses, legs that were due before
   // the pause (waiting for a price, or the next leg of a plan) are dropped, not sent late.
   const halted = work.halted || work.status !== 'running' || state.dropDueLegs === true;
   state.dropDueLegs = undefined;
@@ -1583,7 +1583,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   // the rules form's Entry, Exit, expiry close, dividend watch or trailing stop
   // runs for it.
   if (def.process) {
-    // N667: a daily decision that fell inside a person's pause is skipped, not made late.
+    // N671: a daily decision that fell inside a person's pause is skipped, not made late.
     if (state.skipThrough !== undefined) {
       const w = state.wheel;
       const day = wheelDecisionDue(def.entry.schedule, state.skipThrough, w?.decidedOn, w?.retry);
@@ -1670,7 +1670,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     }
     return newBar ? scheduledPeriod(s, at, last, dt) : undefined;
   };
-  // N667 (ADR 0184): the first passes after a person unpauses the run mark every
+  // N671 (ADR 0185): the first passes after a person unpauses the run mark every
   // decision moment that fell inside the pause as decided, without acting on
   // it: skipped, not queued. The run acts from its next moment after the unpause.
   const skipThrough = state.skipThrough;

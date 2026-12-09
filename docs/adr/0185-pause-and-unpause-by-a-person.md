@@ -1,8 +1,8 @@
-# ADR 0184: Pause and Unpause by a person
+# ADR 0185: Pause and Unpause by a person
 
 - **Status:** accepted
 - **Date:** 2026-12-09
-- **Design refs:** Yong 2026-12-09, "Feature — Pause and Unpause for a running strategy"; N667.
+- **Design refs:** Yong 2026-12-09, "Feature — Pause and Unpause for a running strategy"; N671.
   Builds on ADR 0096, ADR 0097, ADR 0103 (the app's own pauses and their automatic resume) and
   N666 (run strip with Stop).
 
@@ -19,7 +19,7 @@ make up for what it missed when it is lifted.
 
 ## Decision
 
-1. **Who and where.** `strategy_runtime.paused_by` and `paused_at` (migration 0164) mark a pause
+1. **Who and where.** `strategy_runtime.paused_by` and `paused_at` (migration 0165) mark a pause
    made by a person; a check keeps them on paused runs only. Pause and Unpause are per run, beside
    Stop on the execution page's run strip and in the Strategy Lab Execution card, paper and live.
    A run the app paused can be paused by hand ("Keep paused"); its automatic resume then ends.

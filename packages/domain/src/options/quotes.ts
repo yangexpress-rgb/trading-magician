@@ -38,7 +38,13 @@ export function optionQuoteProblem(input: {
   maxSpreadPct?: Decimal.Value | undefined;
   maxAgeSec?: number | undefined;
   contract: string;
-}): { code: QuoteRefusal; message: string; detail: Record<string, string> } | null {
+}): {
+  code: QuoteRefusal;
+  message: string;
+  /** N670: the gate's reason alone, "its spread was 38.8% of the mid (the limit is 30%)". */
+  why: string;
+  detail: Record<string, string>;
+} | null {
   const { quote, contract } = input;
   const maxAge = input.maxAgeSec ?? OPTIONS_DEFAULTS.quoteMaxAgeSec;
   const maxSpread = new Decimal(input.maxSpreadPct ?? OPTIONS_DEFAULTS.maxSpreadPct);
@@ -47,6 +53,7 @@ export function optionQuoteProblem(input: {
     return {
       code: 'option_quote_missing',
       message: `The order for the ${contract} wasn't sent because it had no two-sided quote`,
+      why: 'it had no two-sided quote',
       detail: {},
     };
   const age = Math.max(0, Math.round((input.now.getTime() - Date.parse(quote.at)) / 1000));
@@ -54,6 +61,7 @@ export function optionQuoteProblem(input: {
     return {
       code: 'option_quote_stale',
       message: `The order for the ${contract} wasn't sent because its quote was ${age} seconds old (the limit is ${maxAge})`,
+      why: `its quote was ${age} seconds old (the limit is ${maxAge})`,
       detail: { ageSec: String(age), limitSec: String(maxAge) },
     };
   const spreadPct = new Decimal(quote.ask).minus(quote.bid).div(mid).times(100);
@@ -61,6 +69,7 @@ export function optionQuoteProblem(input: {
     return {
       code: 'option_spread_wide',
       message: `The order for the ${contract} wasn't sent because its spread was ${spreadPct.toDecimalPlaces(1).toString()}% of the mid (the limit is ${maxSpread.toString()}%)`,
+      why: `its spread was ${spreadPct.toDecimalPlaces(1).toString()}% of the mid (the limit is ${maxSpread.toString()}%)`,
       detail: {
         spreadPct: spreadPct.toDecimalPlaces(2).toString(),
         limitPct: maxSpread.toString(),

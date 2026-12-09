@@ -179,7 +179,7 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     nextSeq: 1,
   };
   state.machine = m;
-  // N667 (ADR 0184): closes that fell inside a person's pause are skipped, not
+  // N671 (ADR 0185): closes that fell inside a person's pause are skipped, not
   // decided late; the run decides again from its first close after the unpause.
   if (state.skipThrough !== undefined) {
     const skip = state.skipThrough;

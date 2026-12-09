@@ -18,7 +18,7 @@ export interface StripRun {
   awaitingConfirmation: boolean;
   /** ISO time the run started. */
   startedAt: string;
-  /** N667: ISO time a person paused it, or null. */
+  /** N671: ISO time a person paused it, or null. */
   pausedByYouAt: string | null;
   pauseReason: string | null;
   /** The app's own pause lifts itself (N283, N301). */
@@ -99,7 +99,7 @@ export function RunStrip({
               <span className="text-ink-muted">
                 {r.status === 'paused' ? 'started' : 'since'} {since(r.startedAt)}
               </span>
-              {/* N667: Pause (or Unpause) beside Stop, which stays available while paused. */}
+              {/* N671: Pause (or Unpause) beside Stop, which stays available while paused. */}
               {!r.awaitingConfirmation && (
                 <PauseButton run={r} className="ml-auto phone:min-h-11" />
               )}
@@ -115,7 +115,7 @@ export function RunStrip({
               >
                 Stop execution
               </Button>
-              {/* N667: who paused it, since when, and whether it resumes on its own. */}
+              {/* N671: who paused it, since when, and whether it resumes on its own. */}
               <PauseStatus run={r} />
             </li>
           ))}

@@ -1,5 +1,5 @@
 {
-  "id": "03e05c78-cfd5-45bd-a8d2-5f9285fdb3c8",
+  "id": "87622ea4-182f-4edb-addf-fa27e801e549",
   "prevId": "78a536cc-c843-46da-b2ad-4aae2e7cfd90",
   "version": "7",
   "dialect": "postgresql",
@@ -5371,7 +5371,7 @@
         },
         "execution_incident_kind": {
           "name": "execution_incident_kind",
-          "value": "\"execution_incident\".\"kind\" in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover')"
+          "value": "\"execution_incident\".\"kind\" in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked')"
         },
         "execution_incident_summary_length": {
           "name": "execution_incident_summary_length",
@@ -13683,18 +13683,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "paused_by": {
-          "name": "paused_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paused_at": {
-          "name": "paused_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "state": {
           "name": "state",
           "type": "jsonb",
@@ -13901,10 +13889,6 @@
         "strategy_runtime_pause_reason_length": {
           "name": "strategy_runtime_pause_reason_length",
           "value": "char_length(\"strategy_runtime\".\"pause_reason\") <= 500"
-        },
-        "strategy_runtime_paused_by": {
-          "name": "strategy_runtime_paused_by",
-          "value": "\"strategy_runtime\".\"paused_by\" is null or (\"strategy_runtime\".\"status\" = 'paused' and \"strategy_runtime\".\"paused_at\" is not null)"
         },
         "strategy_runtime_starting_capital": {
           "name": "strategy_runtime_starting_capital",
