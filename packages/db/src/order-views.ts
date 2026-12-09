@@ -13,12 +13,13 @@ import {
   nyDate,
   valuationSession,
   type OptionOrderDetail,
+  type RunSurfaceDetail,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, asc, count, desc, eq, inArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { accountFeedChains, fallbackInUse } from './account-feeds';
 import { haltText, runtimeAccountHalt } from './account-risk';
-import { recordAudit } from './audit';
+import { personActor, recordAudit } from './audit';
 import { assertCanResume } from './entitlements';
 import {
   listOpenIncidents,
@@ -1868,6 +1869,7 @@ async function runOf(tx: Transaction, runtimeId: string) {
     .select({
       status: strategyRuntimes.status,
       pausedBy: strategyRuntimes.pausedBy,
+      pauseReason: strategyRuntimes.pauseReason,
       strategyId: strategyRuntimes.strategyId,
       accountName: tradingAccounts.nickname,
     })
@@ -1888,6 +1890,8 @@ export async function pauseRuntimeByUser(
   tx: Transaction,
   userId: string,
   runtimeId: string,
+  /** N672: the surface the person used, kept on the record with them. */
+  via?: RunSurfaceDetail,
 ): Promise<{ canceledOrders: number }> {
   // Wait for a pass of this person's runs that is under way, so nothing it
   // places slips past the pause (the worker holds this lock for its pass).
@@ -1910,10 +1914,17 @@ export async function pauseRuntimeByUser(
   await recordAudit(tx, {
     userId,
     actorType: 'user',
-    action: 'strategy.run_paused',
+    // N672: Keep paused on a run the app paused is its own action.
+    action: run.status === 'paused' ? 'strategy.run_kept_paused' : 'strategy.run_paused',
     resourceType: 'strategy',
     resourceId: run.strategyId,
-    context: { runtimeId, accountName: run.accountName ?? null, canceledOrders },
+    context: {
+      runtimeId,
+      accountName: run.accountName ?? null,
+      canceledOrders,
+      ...(run.status === 'paused' && run.pauseReason ? { reason: run.pauseReason } : {}),
+      actor: await personActor(tx, userId, via),
+    },
   });
   return { canceledOrders };
 }
@@ -1928,12 +1939,13 @@ export async function unpauseRuntimeByUser(
   runtimeId: string,
   /** The moment of the unpause; tests pass their own clock. */
   now?: Date,
+  via?: RunSurfaceDetail,
 ): Promise<void> {
   const run = await runOf(tx, runtimeId);
   if (run.status !== 'paused' || !run.pausedBy) {
     throw new OrderError('invalid_state', 'This run is not paused by you');
   }
-  await resumeRuntimeByUser(tx, userId, runtimeId, now);
+  await resumeRuntimeByUser(tx, userId, runtimeId, now, via);
 }
 
 /** Resumes one paused runtime; refused while the kill switch is engaged. */
@@ -1942,6 +1954,8 @@ export async function resumeRuntimeByUser(
   userId: string,
   runtimeId: string,
   now?: Date,
+  /** N672: the surface the person used. */
+  via?: RunSurfaceDetail,
 ): Promise<ExecutionStatus> {
   const row = await runOf(tx, runtimeId);
   if (row.status !== 'paused') throw new OrderError('invalid_state', 'This strategy is not paused');
@@ -1956,24 +1970,30 @@ export async function resumeRuntimeByUser(
   if (!(await resumeRuntime(tx, userId, runtimeId, { byPerson: true, ...(now ? { now } : {}) }))) {
     throw new OrderError('invalid_state', 'Release the kill switch before resuming a strategy');
   }
+  const actor = await personActor(tx, userId, via);
   await recordAudit(tx, {
     userId,
     actorType: 'user',
     action: 'runtime.resumed',
     resourceType: 'strategy_runtime',
     resourceId: runtimeId,
+    context: { actor },
   });
-  // N671: lifting a hand pause is an Unpause in the strategy's status history.
-  if (row.pausedBy) {
-    await recordAudit(tx, {
-      userId,
-      actorType: 'user',
-      action: 'strategy.run_unpaused',
-      resourceType: 'strategy',
-      resourceId: row.strategyId,
-      context: { runtimeId, accountName: row.accountName ?? null },
-    });
-  }
+  // N671: lifting a hand pause is an Unpause in the strategy's status history;
+  // N672: a person's Resume of the app's pause is recorded there too.
+  await recordAudit(tx, {
+    userId,
+    actorType: 'user',
+    action: row.pausedBy ? 'strategy.run_unpaused' : 'strategy.run_resumed',
+    resourceType: 'strategy',
+    resourceId: row.strategyId,
+    context: {
+      runtimeId,
+      accountName: row.accountName ?? null,
+      ...(!row.pausedBy && row.pauseReason ? { reason: row.pauseReason } : {}),
+      actor,
+    },
+  });
   return getExecutionStatus(tx);
 }
 

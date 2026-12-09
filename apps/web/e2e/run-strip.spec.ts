@@ -161,7 +161,11 @@ test('Pause and Unpause a run from the strip and the Lab card (N671)', async ({
   await page.goto(`/strategy-lab/${strategy.id}`);
   const execution = page.getByRole('region', { name: 'Execution', exact: true });
   await expect(execution).toContainText('Paused by you');
-  await expect(page.getByText(/Paused on .* · by You/)).toBeVisible();
+  // N672: the history names the person and the surface, at a to-the-second time.
+  const history = page.locator('li', { hasText: /^Paused on / });
+  await expect(history).toContainText(/\d{1,2}:\d{2}:\d{2} [AP]M/);
+  await expect(history).toContainText(/By .+ \(U\d+\) · Web app on desktop \(Chrome on \w+\)/);
+  await expect(history).not.toContainText('by You');
 
   // Unpause is one tap: the same run is running again.
   await execution.getByRole('button', { name: 'Unpause' }).click();
@@ -170,4 +174,7 @@ test('Pause and Unpause a run from the strip and the Lab card (N671)', async ({
   expect(back.runs[0].runtimeId).toBe(paused.runs[0].runtimeId);
   expect(back.runs[0].status).toBe('running');
   expect(back.runs[0].pausedByYouAt).toBeNull();
+  const history2 = back.runHistory as { kind: string; by: { type: string; surface?: string } }[];
+  expect(history2[0]).toMatchObject({ kind: 'unpaused', by: { type: 'person' } });
+  expect(history2[0]!.by.surface).toMatch(/^Web app on desktop \(Chrome on \w+\)$/);
 });

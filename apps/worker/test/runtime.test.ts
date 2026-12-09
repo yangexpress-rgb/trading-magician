@@ -10,6 +10,7 @@ import {
   eq,
   getExecutionStatus,
   getStrategy,
+  openIncident,
   isNull,
   listCycleTrades,
   listStrategies,
@@ -39,6 +40,7 @@ import {
   type QuoteRequest,
   type SeriesResolver,
   type StrategyDefinition,
+  type RunSurfaceDetail,
 } from '@tm/domain';
 import { AlpacaRateLimitError } from '@tm/alpaca';
 import { AUTO_RESUME, REJECT_RETRIES } from '../src/auto-resume';
@@ -245,7 +247,7 @@ function pairDefinition(): StrategyDefinition {
   return def;
 }
 
-async function startPaper(name: string, def: StrategyDefinition) {
+async function startPaper(name: string, def: StrategyDefinition, via?: RunSurfaceDetail) {
   return asUser(async (tx) => {
     let s = await createStrategy(tx, userId, { name, definition: def });
     s = await updateStrategy(tx, userId, s.id, {
@@ -258,6 +260,7 @@ async function startPaper(name: string, def: StrategyDefinition) {
       rowVersion: s.rowVersion,
       confirmed: true,
       acknowledgedWarnings: validation.warnings.map((w) => w.code),
+      ...(via ? { via } : {}),
     });
     const [runtime] = await tx
       .select()
@@ -2649,8 +2652,9 @@ describe('Pause and Unpause by a person (N671, ADR 0185)', () => {
     const paused = await asUser((tx) => getStrategy(tx, strategy.id));
     expect(paused.runs[0]!.pausedByYouAt).toBeInstanceOf(Date);
     expect(paused.runs[0]!.autoResume).toBeNull();
-    expect(paused.pauseHistory.map((h) => [h.kind, h.actor, h.canceledOrders])).toEqual([
-      ['paused', 'user', 1],
+    expect(paused.runHistory.map((h) => [h.kind, h.by.type, h.canceledOrders])).toEqual([
+      ['paused', 'person', 1],
+      ['started', 'person', null],
     ]);
 
     await asUser((tx) => unpauseRuntimeByUser(tx, userId, runtimeId));
@@ -2658,11 +2662,68 @@ describe('Pause and Unpause by a person (N671, ADR 0185)', () => {
     const back = await asUser((tx) => getStrategy(tx, strategy.id));
     expect(back.displayStatus).toBe('actively_executing');
     expect(back.runs[0]!.pausedByYouAt).toBeNull();
-    expect(back.pauseHistory.map((h) => h.kind)).toEqual(['unpaused', 'paused']);
+    expect(back.runHistory.map((h) => h.kind)).toEqual(['unpaused', 'paused', 'started']);
     // Same run, same cycles: the continuity Stop + Start would lose.
     expect(back.runs[0]!.runtimeId).toBe(runtimeId);
     expect((await cycles(runtimeId)).map((c) => c.id)).toEqual(cyclesBefore.map((c) => c.id));
     await stopAll();
+  });
+
+  it('N672: records who acted, through which surface, and the app with its reason', async () => {
+    clock = T0 + 15 * 86_400_000;
+    const phone = {
+      surface: 'installed_app',
+      device: 'phone',
+      client: 'Safari on iPhone',
+    } as const;
+    const desk = { surface: 'web', device: 'desktop', client: 'Chrome on Linux' } as const;
+    const def = pairDefinition();
+    const { strategy: created, runtimeId } = await startPaper('Actor record', def, desk);
+
+    // The app pauses it (an incident), a person keeps it paused, then unpauses it from the phone.
+    await asUser((tx) =>
+      openIncident(tx, {
+        userId,
+        kind: 'repeated_rejects',
+        runtimeId,
+        summary: 'Three orders in a row were rejected.',
+        pause: [runtimeId],
+        notify: 'never',
+      }),
+    );
+    clock += 1_000;
+    await asUser((tx) => pauseRuntimeByUser(tx, userId, runtimeId, desk));
+    await asUser((tx) => unpauseRuntimeByUser(tx, userId, runtimeId, undefined, phone));
+
+    const s = await asUser((tx) => getStrategy(tx, created.id));
+    const h = s.runHistory;
+    expect(h.map((e) => [e.kind, e.by.type])).toEqual([
+      ['unpaused', 'person'],
+      ['kept_paused', 'person'],
+      ['paused', 'app'],
+      ['started', 'person'],
+    ]);
+    // The app's own pause names its reason.
+    expect(h[2]!.reason).toBe('Three orders in a row were rejected.');
+    // A person by name, never a bare "You", with the surface they used.
+    for (const e of [h[0]!, h[1]!, h[3]!]) {
+      expect(e.by.type === 'person' && e.by.name).toBeTruthy();
+      expect(e.by.type === 'person' && e.by.name).not.toBe('You');
+    }
+    expect(h[0]!.by).toMatchObject({ surface: 'Installed app on phone (Safari on iPhone)' });
+    expect(h[1]!.by).toMatchObject({ surface: 'Web app on desktop (Chrome on Linux)' });
+    expect(h[3]!.by).toMatchObject({ surface: 'Web app on desktop (Chrome on Linux)' });
+    expect(h[1]!.reason).toBe('Three orders in a row were rejected.');
+
+    // Stop records the person and surface too.
+    await asUser((tx) =>
+      stopStrategy(tx, userId, created.id, { rowVersion: s.rowVersion, via: phone }),
+    );
+    const stopped = await asUser((tx) => getStrategy(tx, created.id));
+    expect(stopped.runHistory[0]).toMatchObject({
+      kind: 'stopped',
+      by: { type: 'person', surface: 'Installed app on phone (Safari on iPhone)' },
+    });
   });
 
   it('skips a close that fell inside the pause: no catch-up after Unpause', async () => {

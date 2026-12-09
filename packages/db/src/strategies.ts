@@ -41,6 +41,9 @@ import {
   sameCapital,
   withCapital,
   withMachineCapital,
+  personText,
+  surfaceText,
+  type RunSurfaceDetail,
 } from '@tm/domain';
 import { optionsAccountView, optionsUses, wheelAccountProblem } from './options-trading';
 import { runHoldings, type RunHoldings } from './run-positions';
@@ -77,7 +80,7 @@ import { accountHalt, haltText } from './account-risk';
 import { evaluateAccountRulesNow } from './account-monitor';
 import { accountEntryHold } from './alert-rules';
 import { liveStartProblem } from './live-gate';
-import { recordAudit } from './audit';
+import { actorOf, personActor, recordAudit } from './audit';
 import { preferredLegAccountId } from './leg-accounts';
 import { bindDefinitionToAccount, legsAccount } from './strategy-accounts';
 import { sharedProvenance, type SharedProvenance } from './share-provenance';
@@ -101,6 +104,7 @@ import {
   strategyStatusChanges,
   strategyVersions,
   tradingAccounts,
+  users,
 } from './schema';
 import { strategyLabelOf } from './strategy-label';
 
@@ -687,8 +691,8 @@ export interface StrategyDetail {
     acknowledgedWarnings: string[];
     changedAt: Date;
   }[];
-  /** N671: a person's Pause and Unpause of a run, newest first (from the audit log). */
-  pauseHistory: PauseHistoryEntry[];
+  /** N671, N672: run actions with who acted and through what, newest first (from the audit log). */
+  runHistory: RunHistoryEntry[];
   baseCurrency: string;
   timezone: string;
   defaultAccountId: string | null;
@@ -699,43 +703,160 @@ export interface StrategyDetail {
   rowVersion: number;
 }
 
-/** N671: one Pause or Unpause a person made. */
-export interface PauseHistoryEntry {
-  kind: 'paused' | 'unpaused';
-  actor: 'user';
+/**
+ * One run action in a strategy's status history (N671, N672, ADR 0186): who
+ * acted (a named person and the surface they used, or the app with its
+ * reason), on which account, and when. Read from the audit log, the same
+ * records the Audit log shows, so the two never disagree.
+ */
+export type RunHistoryKind =
+  'started' | 'paused' | 'kept_paused' | 'unpaused' | 'resumed' | 'stopped';
+
+export type RunHistoryActor = { type: 'person'; name: string; surface: string } | { type: 'app' };
+
+export interface RunHistoryEntry {
+  kind: RunHistoryKind;
+  by: RunHistoryActor;
+  runtimeId: string | null;
   accountName: string | null;
   canceledOrders: number | null;
+  reason: string | null;
   at: Date;
 }
 
-/** A strategy's Pause and Unpause events by a person (N671), newest first. */
-export async function pauseHistoryOf(
+const STRATEGY_RUN_ACTIONS: Record<string, RunHistoryKind> = {
+  'strategy.started': 'started',
+  'strategy.run_started': 'started',
+  'strategy.run_paused': 'paused',
+  'strategy.run_kept_paused': 'kept_paused',
+  'strategy.run_unpaused': 'unpaused',
+  'strategy.run_resumed': 'resumed',
+  'strategy.stopped': 'stopped',
+  'strategy.run_stopped': 'stopped',
+};
+const RUNTIME_RUN_ACTIONS: Record<string, RunHistoryKind> = {
+  'runtime.paused': 'paused',
+  'runtime.auto_paused': 'paused',
+  'runtime.resumed': 'resumed',
+};
+
+/** Reason codes some older records hold, in words. */
+const REASON_WORDS: Record<string, string> = {
+  data_feed_deactivated: 'Its data feed was turned off.',
+};
+
+/** Display names and member IDs of the people who acted, as far as the reader may see them. */
+export async function personNames(
+  tx: Transaction,
+  ids: readonly string[],
+): Promise<Map<string, { name: string | null; code: string | null }>> {
+  if (ids.length === 0) return new Map();
+  const rows = await tx
+    .select({ id: users.id, code: users.memberCode, name: profiles.displayName })
+    .from(users)
+    .leftJoin(profiles, eq(profiles.userId, users.id))
+    .where(inArray(users.id, [...ids]));
+  return new Map(rows.map((r) => [r.id, { name: r.name ?? null, code: r.code || null }]));
+}
+
+/** A strategy's run actions, newest first: start, pause, unpause, keep paused, resume, stop. */
+export async function runHistoryOf(
   tx: Transaction,
   strategyId: string,
-): Promise<PauseHistoryEntry[]> {
+): Promise<RunHistoryEntry[]> {
+  const runtimes = await tx
+    .select({ id: strategyRuntimes.id, accountName: tradingAccounts.nickname })
+    .from(strategyRuntimes)
+    .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
+    .where(eq(strategyRuntimes.strategyId, strategyId));
+  const accountOf = new Map(runtimes.map((r) => [r.id, r.accountName ?? null]));
   const rows = await tx
     .select({
+      userId: auditEvents.userId,
+      actorType: auditEvents.actorType,
       action: auditEvents.action,
+      resourceId: auditEvents.resourceId,
       context: auditEvents.context,
       at: auditEvents.occurredAt,
     })
     .from(auditEvents)
     .where(
-      and(
-        eq(auditEvents.resourceType, 'strategy'),
-        eq(auditEvents.resourceId, strategyId),
-        inArray(auditEvents.action, ['strategy.run_paused', 'strategy.run_unpaused']),
+      or(
+        and(
+          eq(auditEvents.resourceType, 'strategy'),
+          eq(auditEvents.resourceId, strategyId),
+          inArray(auditEvents.action, Object.keys(STRATEGY_RUN_ACTIONS)),
+        ),
+        runtimes.length > 0
+          ? and(
+              eq(auditEvents.resourceType, 'strategy_runtime'),
+              inArray(
+                auditEvents.resourceId,
+                runtimes.map((r) => r.id),
+              ),
+              inArray(auditEvents.action, Object.keys(RUNTIME_RUN_ACTIONS)),
+            )
+          : undefined,
       ),
     )
     .orderBy(desc(auditEvents.occurredAt))
-    .limit(100);
-  return rows.map((r) => {
-    const c = (r.context ?? {}) as { accountName?: unknown; canceledOrders?: unknown };
+    .limit(200);
+  // A person's resume writes runtime.resumed and, in the same transaction, the
+  // strategy's own unpaused/resumed record; show that one only.
+  const ownAt = new Set(
+    rows
+      .filter((r) => r.action === 'strategy.run_unpaused' || r.action === 'strategy.run_resumed')
+      .map((r) => `${r.at.getTime()}:${String((r.context as { runtimeId?: unknown }).runtimeId)}`),
+  );
+  const kept = rows.filter(
+    (r) => !(r.action === 'runtime.resumed' && ownAt.has(`${r.at.getTime()}:${r.resourceId}`)),
+  );
+  const ids = new Set<string>();
+  for (const r of kept) {
+    const actor = actorOf(r.context as Record<string, unknown>);
+    if (actor) ids.add(actor.id);
+    else if (r.actorType === 'user' && r.userId) ids.add(r.userId);
+  }
+  const names = await personNames(tx, [...ids]);
+  return kept.map((r): RunHistoryEntry => {
+    const c = (r.context ?? {}) as Record<string, unknown>;
+    const onRuntime = r.action.startsWith('runtime.');
+    const runtimeId = onRuntime
+      ? r.resourceId
+      : typeof c.runtimeId === 'string'
+        ? c.runtimeId
+        : null;
+    const accountNames = Array.isArray(c.accountNames)
+      ? c.accountNames.filter((n): n is string => typeof n === 'string')
+      : Array.isArray(c.runtimeIds)
+        ? c.runtimeIds.map((id) => accountOf.get(String(id)) ?? null).filter((n) => n !== null)
+        : [];
+    const accountName =
+      typeof c.accountName === 'string'
+        ? c.accountName
+        : accountNames.length > 0
+          ? accountNames.join(', ')
+          : runtimeId
+            ? (accountOf.get(runtimeId) ?? null)
+            : null;
+    const rawReason = typeof c.reason === 'string' ? c.reason : null;
+    const actor = actorOf(c);
+    const personId = actor?.id ?? (r.actorType === 'user' ? r.userId : null);
+    const person = personId ? names.get(personId) : undefined;
     return {
-      kind: r.action === 'strategy.run_paused' ? 'paused' : 'unpaused',
-      actor: 'user',
-      accountName: typeof c.accountName === 'string' ? c.accountName : null,
+      kind: (onRuntime ? RUNTIME_RUN_ACTIONS : STRATEGY_RUN_ACTIONS)[r.action] ?? 'paused',
+      by:
+        r.actorType === 'system' || !personId
+          ? { type: 'app' }
+          : {
+              type: 'person',
+              name: personText(person?.name, actor?.code ?? person?.code),
+              surface: surfaceText(actor),
+            },
+      runtimeId,
+      accountName,
       canceledOrders: typeof c.canceledOrders === 'number' ? c.canceledOrders : null,
+      reason: rawReason ? (REASON_WORDS[rawReason] ?? rawReason) : null,
       at: r.at,
     };
   });
@@ -799,7 +920,7 @@ export async function getStrategy(tx: Transaction, id: string): Promise<Strategy
     hasUnpublishedChanges: current?.definitionHash !== row.draftHash,
     versions,
     statusHistory: history,
-    pauseHistory: await pauseHistoryOf(tx, row.id),
+    runHistory: await runHistoryOf(tx, row.id),
     baseCurrency: row.baseCurrency,
     timezone: row.timezone,
     defaultAccountId: row.defaultAccountId,
@@ -1449,6 +1570,8 @@ export async function deleteStrategy(
 
 export interface StartStrategyInput {
   rowVersion: number;
+  /** N672: the surface the person started it through, kept on the record. */
+  via?: RunSurfaceDetail | undefined;
   acknowledgedWarnings?: readonly string[] | undefined;
   confirmed?: boolean | undefined;
   /**
@@ -1768,8 +1891,10 @@ export async function startStrategy(
       latestBacktestId: backtest?.runId ?? null,
       runtimeId,
       accountId: account.id,
+      accountName: account.nickname,
       startingCapital,
       capitalWrittenBack,
+      actor: await personActor(tx, userId, input.via),
     },
   });
   await notify(tx, {
@@ -1811,6 +1936,8 @@ export async function stopStrategy(
      * unit reached End (ADR 0127, C2); the reason is then told in the notice.
      */
     actor?: 'user' | 'system' | undefined;
+    /** N672: the surface a person stopped it through, kept on the record. */
+    via?: RunSurfaceDetail | undefined;
   },
 ): Promise<StrategyDetail> {
   const row = await loadStrategyRow(tx, id);
@@ -1873,7 +2000,11 @@ export async function stopStrategy(
       runtimeIds,
       canceledOrders,
       closeOrders,
+      accountNames: runtimeIds.map(
+        (rid) => runs.find((r) => r.runtimeId === rid)?.accountName ?? null,
+      ),
       ...(input.reason ? { reason: input.reason } : {}),
+      ...(input.actor === 'system' ? {} : { actor: await personActor(tx, userId, input.via) }),
     },
   });
   for (const runtimeId of runtimeIds) {

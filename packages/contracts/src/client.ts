@@ -134,7 +134,14 @@ type Fetch = typeof fetch;
  * Thin typed client for /api/v1. Same-origin by default, so the browser sends
  * the session cookie; the server is the only place that checks it.
  */
-export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {}) {
+export function createApiClient(
+  options: {
+    baseUrl?: string;
+    fetch?: Fetch;
+    /** Headers sent with every call, e.g. the app's own client header (N672). */
+    headers?: () => Record<string, string>;
+  } = {},
+) {
   const base = `${options.baseUrl ?? ''}/api/v1`;
   const doFetch: Fetch = options.fetch ?? ((...args) => fetch(...args));
 
@@ -142,7 +149,10 @@ export function createApiClient(options: { baseUrl?: string; fetch?: Fetch } = {
     const res = await doFetch(`${base}${path}`, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      headers: {
+        ...(options.headers?.() ?? {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (res.status === 204) return undefined as T;
