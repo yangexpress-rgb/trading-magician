@@ -1595,7 +1595,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N657                                               | Exit checks listed on the cycle record                                                                                      | §12.9               |
 | N658                                               | Alpaca budget follows the reported (plan) limit                                                                             | §16.5               |
 | N660                                               | Live prices and halts from Alpaca's stock stream                                                                            | §16.5               |
-| N664                                               | Options back tests fill at the first 30 minutes' trades                                                                     | §11                 |
+| N664                                               | Options back tests fill at the first 30 minutes' trades                                                                     | §11.5               |
 
 N603 and N604 were not used. N618 (the Option chain's opening strike range, PR #465) has no row of its own: it is recorded inside N563's row.
 
