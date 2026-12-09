@@ -221,7 +221,12 @@ export async function simulateWithOptions(
     const needed = new Set<string>();
     result = simulate({
       ...input,
-      optionsData: { contracts, bars, slippagePct: settings.fillSlippagePct },
+      optionsData: {
+        contracts,
+        bars,
+        slippagePct: settings.fillSlippagePct,
+        openingVwap: !!history.openingVwap,
+      },
       onOptionBarsNeeded: (s) => s.forEach((x) => needed.add(x)),
     } satisfies SimulationInput & { optionsData: OptionsBacktestData });
     const missing = [...needed].filter((s) => !bars.has(s));
@@ -270,6 +275,7 @@ export async function simulateProcessWithOptions(
     contracts,
     bars,
     slippagePct: settings.fillSlippagePct,
+    openingVwap: !!history.openingVwap,
     loadBars: async (symbols) => {
       await beforeLoad?.();
       const got = await loadContractBars(

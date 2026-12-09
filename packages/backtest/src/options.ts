@@ -39,7 +39,13 @@ export interface OptionsBacktestData {
   bars: ReadonlyMap<string, readonly Bar[]>;
   /** Fill slippage, percent of premium. */
   slippagePct: string;
+  /** N664: bars open at the first 30 minutes' trade VWAP (the run's assumptions say so). */
+  openingVwap?: boolean;
 }
+
+/** N664: the assumption line of a run whose options filled at the first 30 minutes' trades. */
+export const OPTIONS_OPENING_VWAP_ASSUMPTION =
+  "Options fill at the volume-weighted price of each contract's trades in the first 30 minutes after the open, plus or minus the options slippage; a contract with no trade then does not fill that day (trade prices, not quotes)";
 
 export { OPTIONS_BACKTEST_LABEL };
 

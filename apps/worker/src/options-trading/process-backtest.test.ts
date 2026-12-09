@@ -279,5 +279,7 @@ describe('fills at the first 30 minutes of trades (N664)', () => {
     });
     expect(result.process?.sales[0]?.openedOn).toBe(days[2]);
     expect(result.warnings.map((w) => w.code)).toContain('options_opening_vwap');
+    expect(result.assumptions.join(' ')).toContain('first 30 minutes after the open');
+    expect(result.assumptions.join(' ')).not.toContain('daily open');
   });
 });
