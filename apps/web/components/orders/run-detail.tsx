@@ -16,6 +16,7 @@ import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { OrderPriceCells, OrderPriceHeads } from './order-prices';
 import { strategyLabel } from './strategy-ref';
 import { usePhone } from '@/lib/phone';
+import { Ticker } from '@/components/ticker/ticker';
 
 /** A figure on Strategies in execution that was double-clicked (N305). */
 export interface RunDetailRequest {
@@ -243,7 +244,9 @@ function DetailBody({
                       <span className="sr-only"> details</span>
                     </button>
                   </Td>
-                  <Td>{o.symbol}</Td>
+                  <Td>
+                    <Ticker symbol={o.symbol} />
+                  </Td>
                   <Td>{label(SIDE_LABELS, o.side)}</Td>
                   <Td numeric sortValue={Number(o.filledQuantity)}>
                     {o.filledQuantity} / {o.quantity}
@@ -409,7 +412,7 @@ function DetailCards({
                         <span className="tabular-nums">
                           {o.filledQuantity} / {o.quantity}
                         </span>{' '}
-                        <span className="font-semibold">{o.symbol}</span> ·{' '}
+                        <Ticker symbol={o.symbol} className="font-semibold" /> ·{' '}
                         {label(ORDER_TYPE_LABELS, o.orderType)}
                         {o.limitPrice ? ` ${formatPrice(o.limitPrice)}` : ''}
                       </p>

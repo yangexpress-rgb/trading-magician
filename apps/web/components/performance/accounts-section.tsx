@@ -27,6 +27,7 @@ import {
 import { formatMoney } from '@/lib/backtest-text';
 import { subscribeLive } from '@/lib/live-events';
 import { describeHolding, formatPrice, INCIDENT_LABELS, incidentTitle } from '@/lib/order-text';
+import { Ticker } from '@/components/ticker/ticker';
 
 /**
  * The account cards on Performance › Accounts (account monitoring brief
@@ -318,7 +319,7 @@ function Coverage({ card }: { card: AccountMonitorCardDto }) {
           <ul className="mt-1 list-disc pl-5 text-xs">
             {s.untracked.orders.map((o, i) => (
               <li key={i}>
-                {o.side === 'buy' ? 'Buy' : 'Sell'} {o.quantity} {o.symbol}
+                {o.side === 'buy' ? 'Buy' : 'Sell'} {o.quantity} <Ticker symbol={o.symbol} />
                 {o.limitPrice ? ` at ${formatMoney(o.limitPrice)}` : ''}
                 {o.held ? `, about ${formatMoney(o.held)}` : ''}
               </li>
@@ -779,7 +780,9 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
             {h.rows.map((r) => (
               <tr key={`${r.instrumentId ?? ''}:${r.symbol}`}>
                 <Td>
-                  <span title={r.symbol}>{r.words}</span>
+                  <Ticker symbol={r.symbol}>
+                    <span title={r.symbol}>{r.words}</span>
+                  </Ticker>
                 </Td>
                 <Td numeric>{describeHolding(r.quantity)}</Td>
                 <Td numeric>{formatPrice(r.averageCost)}</Td>

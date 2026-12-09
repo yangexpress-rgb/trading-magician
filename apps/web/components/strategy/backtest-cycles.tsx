@@ -58,6 +58,7 @@ import {
 } from '@/lib/backtest-text';
 import { isStockGroupId, loggedScheduleText, stockGroup, type ConditionNode } from '@tm/domain';
 import { signTone } from '@/lib/sign-tone';
+import { Ticker, TickerList } from '@/components/ticker/ticker';
 
 /**
  * Back test results by cycle (N157–N165, ADR 0061): one row per cycle, and
@@ -328,7 +329,9 @@ export function BacktestCycles({
                     )}
                   </div>
                   <div role="cell" className={CELL}>
-                    <div className="break-words">{c.symbols.join(', ')}</div>
+                    <div className="break-words">
+                      <TickerList symbols={c.symbols} />
+                    </div>
                     <div className="text-xs text-ink-muted">
                       {DIRECTION_WORDS[c.direction]}
                       {c.trade?.group ? ` · ${c.trade.group}` : ''}
@@ -461,7 +464,7 @@ function CycleCard({
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h4 className="text-base font-semibold">
-          Cycle {c.cycle} · {c.symbols.join(', ')}
+          Cycle {c.cycle} · <TickerList symbols={c.symbols} />
         </h4>
         <Badge tone={CYCLE_STATUS[c.status].tone}>{CYCLE_STATUS[c.status].label}</Badge>
         <span className="text-sm text-ink-muted">
@@ -777,7 +780,9 @@ function TradeSide({
     const n = plan.trade.symbols.length;
     return (
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
-        <KeyRow label={n === 1 ? 'Asset' : 'Assets'}>{plan.trade.symbols.join(', ')}</KeyRow>
+        <KeyRow label={n === 1 ? 'Asset' : 'Assets'}>
+          <TickerList symbols={plan.trade.symbols} />
+        </KeyRow>
         <KeyRow label="Filter">None: specific assets are always the ones traded</KeyRow>
         {n > 1 && <KeyRow label="Together">Entered and exited together, as one position</KeyRow>}
       </dl>
@@ -890,7 +895,9 @@ function TradeSide({
   }
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
-      <KeyRow label={c.symbols.length === 1 ? 'Asset' : 'Assets'}>{c.symbols.join(', ')}</KeyRow>
+      <KeyRow label={c.symbols.length === 1 ? 'Asset' : 'Assets'}>
+        <TickerList symbols={c.symbols} />
+      </KeyRow>
     </dl>
   );
 }
@@ -1244,8 +1251,8 @@ function EndValuationText({ c, interval }: { c: CycleView; interval: Interval })
         const e = l.end as NonNullable<LegRow['end']>;
         return (
           <li key={l.instrumentId} className="text-content">
-            <span className="font-medium text-ink">Open</span> — {e.quantity} {l.symbol} valued at{' '}
-            {e.mark ? formatMoney(e.mark) : 'no price'}
+            <span className="font-medium text-ink">Open</span> — {e.quantity}{' '}
+            <Ticker symbol={l.symbol} /> valued at {e.mark ? formatMoney(e.mark) : 'no price'}
             {e.markTime ? `, the ${formatMarketTime(e.markTime, interval)} close` : ''}:{' '}
             {formatMoney(e.value)} market value
           </li>
@@ -1283,7 +1290,9 @@ function Legs({ c }: { c: CycleView }) {
         {c.legs.map((l) => (
           <tr key={l.instrumentId}>
             <Td className="min-w-36 text-ink">{legName(l)}</Td>
-            <Td>{l.symbol}</Td>
+            <Td>
+              <Ticker symbol={l.symbol} />
+            </Td>
             <Td numeric>{l.quantity ?? '—'}</Td>
             <Td numeric>{l.entryPrice ? formatMoney(l.entryPrice) : '—'}</Td>
             <Td numeric>

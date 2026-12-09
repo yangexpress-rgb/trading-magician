@@ -32,7 +32,7 @@ The file was `docs/design/design-doc-v1.3.md`; it is now `docs/design/design-doc
 | §25                       | Points found by this refresh that need Yong's decision                                                                                                                                                                                                                         | The discrepancy list                                                            |
 | Appendix A, B             | Rows N553 to N633 and ADRs 0151 to 0168 mapped; new superseded rows                                                                                                                                                                                                            | Traceability                                                                    |
 
-**After v1.4 (2026-12-06, Yong's decisions on the four §25 refresh points):** §8.15 exclusivity counts state machines both ways (N635, ADR 0169); §20.4 and §25 narrow O45 to Cboe-sourced displays; §17.1 CI tests on Postgres 18; §11.2 back tests run before the SIP switch carry an "IEX-era data" marker (N634). Then (2026-12-07, Yong's request): §8.15 and §11.5 extend the credit-multiple stop to single sold legs (N640, ADR 0171).
+**After v1.4 (2026-12-06, Yong's decisions on the four §25 refresh points):** §8.15 exclusivity counts state machines both ways (N635, ADR 0169); §20.4 and §25 narrow O45 to Cboe-sourced displays; §17.1 CI tests on Postgres 18; §11.2 back tests run before the SIP switch carry an "IEX-era data" marker (N634). Then (2026-12-07, Yong's request): §8.15 and §11.5 extend the credit-multiple stop to single sold legs (N640, ADR 0171). Then (2026-12-09, Yong's request): §14.1b adds the ticker pop-up (chart, news, profile) behind every listed ticker, and §16.8 Alpaca news (N659, ADR 0180, migration 0162).
 
 **How to read v1.4**
 
@@ -908,6 +908,16 @@ Research's tools are tabs under its title: Price charts (`/research`), Stock scr
 
 - **FNG and stuck lookups (N632, N633).** A lookup of FNG registers CNN's Fear & Greed index, and its row shows CNN's score against CNN's previous close as a daily value, never a stock feed's unrelated ticker FNG. A lookup that breaks is logged, does not stop its batch and is marked failed once its attempts are spent; there is no cap on pending lookups.
 
+### 14.1b Ticker pop-up (N659, ADR 0180)
+
+Every ticker the app lists (Orders' Instrument column, Positions, cycle records, run details, Performance holdings and trades, back test cycles, state-machine and transition orders, options execution, Strategy Lab's Assets column and the IV/RV screen) is a dotted-underlined button; the Watch list's symbols keep opening Price charts. Pressing it opens one pop-up over the page; Close, Escape or a tap outside returns to the page exactly as it was (filters, scroll and selection untouched), and moving to another page closes it. An option contract opens its underlying (XLF270108P00055000 → XLF); demo symbols stay plain text.
+
+- **Chart** (first tab): the Price charts chart (§14.1) for the symbol, line style, 1D to 5Y with 3M daily at opening, the last price and the change over the range, scroll and zoom as on Price charts. "Open in Price charts" (desktop) opens the full page on the symbol.
+- **News**: the 20 latest headlines tagged with the ticker, newest first, each with how long ago, the source and other tickers it names, a one-to-two line summary, and the headline linked to the publisher's site (no article text or pictures are stored or shown). They come from the news service of the person's Alpaca price feed (the admin's shared one without their own, N237): Alpaca news, included in Algo Trader Plus (§16.8). Without an Alpaca feed the tab says where news comes from.
+- **Profile**: the company section of §14.3 (profile, key figures at the chart's last price, five years of financials, filings) from the company data feed; ETFs and indices say why there is none.
+- A ticker nobody has looked up yet is looked up through the price feed first (§16.1), so the chart can open on it.
+- On phones the pop-up is a bottom sheet (§5.2) with full-width Chart / News / Profile and Range buttons.
+
 ### 14.2 Stock screener
 
 - **Stock group**: S&P 500 (default; opens with every member listed and no filters), the other built-in groups of §8.2, or all US stocks and ETFs on the five exchanges (about 11,000; no OTC). Member lists ship with the app and are refreshed monthly by a GitHub workflow (Wikipedia, Nasdaq and iShares holdings); a group without a loaded list is hidden; the screen shows the list's date (N231).
@@ -1113,6 +1123,7 @@ Since 2026-12-05 the Alpaca account that owns the app's keys is on Algo Trader P
 - **What stays delayed.** The live option chain's underlying asks real-time SIP first, then delayed SIP, then IEX, and labels which one answered; the Option chain page is priced on the delayed consolidated trade (§14.4); the indices strip reads Cboe's delayed SPX, NDX and VIX quotes once a minute (N525); the Fear & Greed index is CNN's daily value.
 - **No streaming.** The app polls; it opens no market-data stream. Live prices come from the worker's shared price service, which asks a feed at most once every 2 s per watched symbol (N328, §12.4). **Top-of-book streaming is not built.**
 - **Smallest bar: 5 minutes.** The Alpaca adapter loads 5-minute, hourly and daily bars only; 1-minute bars have no feed in the app (O135), so 5 minutes is the floor for strategies and back tests. SIP trades and quotes are fetched only for the Track B study (§17.4).
+- **News (N659, ADR 0180).** Ticker news for the pop-up (§14.1b) comes from `/v1beta1/news`, one request per ticker without article bodies, through the same key and request budget as prices; the worker queues each ask in `news_report` (cleared after a day) and reuses an answer for 10 minutes.
 - **History.** SIP daily history starts 2016-01-04 per Alpaca's documentation (§11.2); IEX had it from 2020-07-27.
 - **A series break in stored factor history.** Factor snapshots and other stored readings made before 2026-12-05 used IEX bars; later ones use SIP. Ratio readings (relative volume, volume ratio, abnormal volume) stay roughly comparable (IEX abnormal volume ran about 1.15 × SIP in the flow-signals check), share counts do not, and nothing in the store marks the switch: readers that span 2026-12-05 must treat it as a break.
 
@@ -1188,7 +1199,7 @@ UUIDs throughout; tenant tables carry `user_id`, timestamps and row versions, ha
 | Market and public data     | `instrument`, `instrument_lookup`; `fundamental_company`, `fundamental_observation`; `option_universe`, `option_contract`, `option_chain_snapshot`, `option_daily_signal`, `option_expiry_signal`, `option_live_chain`; `earnings_release`, `earnings_sue`, `earnings_calendar`, `deal_event`, `deal_status_history`, `deal_filing`, `rates_daily`, `event_scan_state` |
 | ML and patterns            | `ml_model`, `ml_model_run`, `ml_prediction`, `ml_feature_snapshot`, `ml_label`, `ml_evaluation`, `ml_report`; `factor_snapshot`, `factor_coverage`, `pattern_scan`, `pattern`, `pattern_occurrence`                                                                                                                                                                    |
 | AI agents                  | `agent_connection`, `agent_credential`, `agent_oauth_client`, `agent_oauth_code`, `agent_call_log`, `screen_snapshot`, `ai_assistant`, `research_companion`                                                                                                                                                                                                            |
-| Operations                 | `audit_event` (append-only), `notification`, `price_chart`, `stock_screen`, `company_report` (short-lived caches), `api_rate_limit`, `rate_limit`, `service_heartbeat`                                                                                                                                                                                                 |
+| Operations                 | `audit_event` (append-only), `notification`, `price_chart`, `stock_screen`, `company_report`, `news_report` (short-lived caches), `api_rate_limit`, `rate_limit`, `service_heartbeat`                                                                                                                                                                                  |
 
 Contracts, chain snapshots and fundamentals are readable by the worker only; signals, events, model scores and patterns by the app too.
 
@@ -1216,7 +1227,8 @@ Settings     GET/POST/PATCH/DELETE /data-feeds, POST /data-feeds/{id}/test, /act
              GET /brokers/{id}/accounts; PATCH /trading-accounts/{id};
              GET/POST /credentials, PATCH/DELETE /credentials/{id}, POST /credentials/{id}/rotate
 Research     POST /instrument-lookups, GET /instrument-lookups/{id};
-             POST /research/price-charts, /stock-screens, /company-reports; GET each /{id};
+             POST /research/price-charts, /stock-screens, /company-reports, /news-reports; GET each /{id};
+             GET /research/tickers/{symbol} (the ticker pop-up's instrument and company feed);
              GET /research/stock-screens/{id}/rows
 Library      GET/POST /library, GET/PATCH /library/{number}, POST /library/{number}/retire,
              GET /library/next-number, GET /library/conventions

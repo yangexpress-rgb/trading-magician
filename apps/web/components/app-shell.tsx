@@ -18,6 +18,7 @@ import { NavLink } from './nav-link';
 import { NotificationsLink } from './notifications-link';
 import { PhoneShell } from './phone/phone-shell';
 import { SignOutButton } from './sign-out-button';
+import { TickerPopupProvider } from './ticker/ticker-popup';
 import { AppWindowRedirect } from './tabs/app-window-redirect';
 import { EXECUTION_TABS, executionPath } from '@/lib/execution-tabs';
 
@@ -114,79 +115,81 @@ export function AppShell({
     // On phones (mobile cockpit brief v0.2 §2.2) the sidebar shrinks to a header
     // with the Paper badge and a bottom bar takes the navigation; `phone:` classes
     // apply only there, so the desktop is unchanged.
-    <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr] phone:block phone:min-h-dvh phone:pr-[env(safe-area-inset-right)] phone:pb-[calc(5.5rem+env(safe-area-inset-bottom)+var(--tm-bar-bottom,15px)-15px+(var(--tm-bar-size,1)-1)*4rem)] phone:pl-[env(safe-area-inset-left)]">
-      <EscapeCloses />
-      <AppWindowRedirect />
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:rounded focus:bg-surface focus:px-3 focus:py-2"
-      >
-        Skip to content
-      </a>
-      <aside className="sidebar-text border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 phone:sticky phone:top-0 phone:z-20 phone:h-auto phone:border-r-0 phone:border-b phone:pt-[env(safe-area-inset-top)]">
-        <div className="flex items-center justify-between gap-2 px-4 py-4 phone:py-2.5">
-          <span className="font-semibold">Trading Magician</span>
-          <ModeBadge mode="paper" />
-        </div>
-        <nav aria-label="Primary" className="overflow-x-auto px-2 pb-2 md:pb-0 phone:hidden">
-          <ul className="flex gap-1 md:flex-col">
-            {nav.map((item) => (
-              <li key={item.href}>
-                <NavLink
-                  href={item.href}
-                  also={item.also}
-                  tabHome={item.tabHome ?? [item.href]}
-                  className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
-                  activeClassName="bg-surface-2 font-semibold !text-ink"
-                >
-                  {item.icon}
-                  {item.label}
-                  {item.label === 'Trading Strategy' && pendingShares > 0 && (
-                    <Badge tone="info" icon={false}>
-                      {pendingShares}
-                      <span className="sr-only"> shares waiting for your answer</span>
-                    </Badge>
-                  )}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="flex flex-wrap px-2 pb-2 md:flex-col phone:hidden">
-          <AskAiButton />
-          <NotificationsLink />
-          <InstallAppButton />
-        </div>
-        <div className="hidden px-4 py-4 text-xs text-ink-muted md:absolute md:bottom-0 md:block md:w-full phone:hidden">
-          <p className="truncate" title={email}>
-            {email}
-          </p>
-          <div className="mt-2">
+    <TickerPopupProvider>
+      <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr] phone:block phone:min-h-dvh phone:pr-[env(safe-area-inset-right)] phone:pb-[calc(5.5rem+env(safe-area-inset-bottom)+var(--tm-bar-bottom,15px)-15px+(var(--tm-bar-size,1)-1)*4rem)] phone:pl-[env(safe-area-inset-left)]">
+        <EscapeCloses />
+        <AppWindowRedirect />
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:rounded focus:bg-surface focus:px-3 focus:py-2"
+        >
+          Skip to content
+        </a>
+        <aside className="sidebar-text border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 phone:sticky phone:top-0 phone:z-20 phone:h-auto phone:border-r-0 phone:border-b phone:pt-[env(safe-area-inset-top)]">
+          <div className="flex items-center justify-between gap-2 px-4 py-4 phone:py-2.5">
+            <span className="font-semibold">Trading Magician</span>
+            <ModeBadge mode="paper" />
+          </div>
+          <nav aria-label="Primary" className="overflow-x-auto px-2 pb-2 md:pb-0 phone:hidden">
+            <ul className="flex gap-1 md:flex-col">
+              {nav.map((item) => (
+                <li key={item.href}>
+                  <NavLink
+                    href={item.href}
+                    also={item.also}
+                    tabHome={item.tabHome ?? [item.href]}
+                    className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
+                    activeClassName="bg-surface-2 font-semibold !text-ink"
+                  >
+                    {item.icon}
+                    {item.label}
+                    {item.label === 'Trading Strategy' && pendingShares > 0 && (
+                      <Badge tone="info" icon={false}>
+                        {pendingShares}
+                        <span className="sr-only"> shares waiting for your answer</span>
+                      </Badge>
+                    )}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div className="flex flex-wrap px-2 pb-2 md:flex-col phone:hidden">
+            <AskAiButton />
+            <NotificationsLink />
+            <InstallAppButton />
+          </div>
+          <div className="hidden px-4 py-4 text-xs text-ink-muted md:absolute md:bottom-0 md:block md:w-full phone:hidden">
+            <p className="truncate" title={email}>
+              {email}
+            </p>
+            <div className="mt-2">
+              <SignOutButton />
+            </div>
+          </div>
+        </aside>
+        <div className="ask-ai-shift min-w-0">
+          <div className="flex justify-end px-4 pt-3 md:hidden phone:hidden">
             <SignOutButton />
           </div>
+          <main id="main" className="px-4 py-6 md:px-8 md:py-8 2xl:px-12">
+            {children}
+          </main>
+          <footer className="px-4 pb-8 text-xs text-ink-muted md:px-8 2xl:px-12">
+            <p>
+              Paper trading only: simulated orders, no real money. Back tests and paper results do
+              not predict real results and are not financial advice (§16.4).
+            </p>
+            <p className="mt-1">
+              <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
+            </p>
+          </footer>
         </div>
-      </aside>
-      <div className="ask-ai-shift min-w-0">
-        <div className="flex justify-end px-4 pt-3 md:hidden phone:hidden">
-          <SignOutButton />
-        </div>
-        <main id="main" className="px-4 py-6 md:px-8 md:py-8 2xl:px-12">
-          {children}
-        </main>
-        <footer className="px-4 pb-8 text-xs text-ink-muted md:px-8 2xl:px-12">
-          <p>
-            Paper trading only: simulated orders, no real money. Back tests and paper results do not
-            predict real results and are not financial advice (§16.4).
-          </p>
-          <p className="mt-1">
-            <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
-          </p>
-        </footer>
+        <Suspense fallback={null}>
+          <AskAiPanel agent={askAgent} />
+        </Suspense>
+        <PhoneShell isAdmin={isAdmin} pendingShares={pendingShares} />
       </div>
-      <Suspense fallback={null}>
-        <AskAiPanel agent={askAgent} />
-      </Suspense>
-      <PhoneShell isAdmin={isAdmin} pendingShares={pendingShares} />
-    </div>
+    </TickerPopupProvider>
   );
 }

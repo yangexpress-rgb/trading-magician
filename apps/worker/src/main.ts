@@ -32,6 +32,7 @@ import { startStockScreenLoop, type StockScreenLoop } from './stock-screens';
 import { startWatchQuoteLoop, type WatchQuoteLoop } from './watch-quotes';
 import { startTrafficLog, type TrafficLog } from './traffic-log';
 import { startCompanyReportLoop, type CompanyReportLoop } from './company-reports';
+import { startNewsReportLoop, type NewsReportLoop } from './news-reports';
 import { demoProvider, type FundamentalsRegistry, type ProviderRegistry } from './providers';
 import { secProvider, type SecProviderOptions } from './sec';
 import { fundamentalsLoader } from './fundamentals';
@@ -143,6 +144,7 @@ let watchQuotes: WatchQuoteLoop | undefined;
 let trafficLog: TrafficLog | undefined;
 let alpacaStreams: AlpacaStreams | undefined;
 let companies: CompanyReportLoop | undefined;
+let news: NewsReportLoop | undefined;
 let brokerChecks: BrokerCheckLoop | undefined;
 let valuations: ValuationLoop | undefined;
 let optionsLoop: OptionsLoop | undefined;
@@ -906,6 +908,14 @@ if (databaseUrl) {
     logger,
     pollMs: env.BACKTEST_POLL_MS,
   });
+  // News for the ticker pop-up (N659, ADR 0180).
+  news = startNewsReportLoop({
+    db,
+    providers,
+    privateKey: credentialKey,
+    logger,
+    pollMs: env.FEED_CHECK_POLL_MS,
+  });
 } else {
   logger.warn('No database URL is set; the worker runs no jobs');
 }
@@ -933,6 +943,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         screens?.stop(),
         watchQuotes?.stop(),
         companies?.stop(),
+        news?.stop(),
         brokerChecks?.stop(),
         valuations?.stop(),
         optionsLoop?.stop(),

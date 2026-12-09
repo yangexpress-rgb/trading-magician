@@ -666,6 +666,45 @@ export const companyReports = pgTable(
   ],
 );
 
+export const newsReportStatus = pgEnum('news_report_status', ['pending', 'ready', 'failed']);
+
+/**
+ * News for the ticker pop-up (N659, ADR 0180): the web app asks for a
+ * ticker, the worker fills in the latest headlines from the price feed's
+ * news service. A cache of provider data, cleared after a day.
+ */
+export const newsReports = pgTable(
+  'news_report',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    symbol: text('symbol').notNull(),
+    status: newsReportStatus('status').notNull().default('pending'),
+    /** `NewsArticle[]` from `@tm/domain`, newest first, once ready. */
+    articles: jsonb('articles'),
+    /** The data feed that answered, by its name in Settings › Data feeds. */
+    source: text('source'),
+    /** Short and secret-free; shown to the person. */
+    message: text('message'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    attempts: integer('attempts').notNull().default(0),
+    ...timestamps(),
+  },
+  (t) => [
+    index('news_report_pending_idx')
+      .on(t.createdAt)
+      .where(sql`${t.status} = 'pending'`),
+    index('news_report_reuse_idx').on(t.userId, t.symbol, t.createdAt),
+    check('news_report_symbol', sql`${t.symbol} ~ '^[A-Z][A-Z0-9.]{0,9}$'`),
+    check(
+      'news_report_ready_has_articles',
+      sql`(${t.status} = 'ready') = (${t.articles} IS NOT NULL)`,
+    ),
+  ],
+);
+
 export const credentials = pgTable(
   'credential',
   {

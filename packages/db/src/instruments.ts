@@ -243,3 +243,28 @@ export async function instrumentsBySymbol(
   for (const r of rows) if (!out.has(r.symbol)) out.set(r.symbol, r.id);
   return out;
 }
+
+/**
+ * One registered real stock, ETF or index by symbol, for the ticker pop-up
+ * (N659): the first listing wins. Undefined when nobody looked it up yet.
+ */
+export async function instrumentForSymbol(
+  tx: Transaction,
+  symbol: string,
+): Promise<InstrumentOptionRow | undefined> {
+  const s = normalizeSymbol(symbol);
+  if (!s) return undefined;
+  const [row] = await tx
+    .select(optionColumns)
+    .from(instruments)
+    .where(
+      and(
+        eq(instruments.symbol, s),
+        inArray(instruments.assetClass, ['stock', 'etf', 'index']),
+        eq(instruments.isDemo, false),
+      ),
+    )
+    .orderBy(asc(instruments.createdAt))
+    .limit(1);
+  return row;
+}
