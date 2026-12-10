@@ -631,7 +631,7 @@ describe('rule settings and edit (step 4: §3, check 7; N612)', () => {
     const seed = settings.rules.find((r) => r.key === 'books_over_account')!;
     expect(seed.notifyText).toBe('invested is over 50% and books are over 200%');
     expect(seed.hardText).toBe('invested is over 80% and books are over 150%');
-    expect(settings.builtIns.length).toBe(11);
+    expect(settings.builtIns.length).toBe(12);
     expect(settings.builtIns.every((b) => b.terms.length > 0)).toBe(true);
     expect(settings.readings.map((r) => r.id)).toEqual([...RULE_READINGS]);
   });

@@ -279,7 +279,7 @@ export function OrderDrawer({
                 ['Submitted', when(d.submittedAt)],
                 ['Filled', when(d.filledAt)],
                 ...(d.reason ? ([['Reason', d.reason]] as [string, string][]) : []),
-                ['Broker order', d.brokerOrderId ?? 'Not sent yet'],
+                ['Broker order', d.brokerOrderId ?? brokerOrderWords(d)],
                 ['Idempotency key', <code key="k">{d.idempotencyKey}</code>],
               ]}
             />
@@ -464,4 +464,20 @@ function ComboLine({
       ))}
     </span>
   );
+}
+
+/**
+ * N685: why there is no broker order. A send the broker refused never made
+ * one, and saying "not sent yet" of it would be wrong.
+ */
+export function brokerOrderWords(d: {
+  state: string;
+  timeline: readonly { kind: string; detail: Record<string, unknown> }[];
+}): string {
+  const failed = d.timeline.find((e) => e.kind === 'submit_failed');
+  if (failed?.detail.by === 'broker') return 'None: the broker refused it when it was sent';
+  if (failed?.detail.by === 'app') return 'None: the app refused it before sending';
+  if (d.state === 'failed') return 'None: it was refused at send';
+  if (['canceled', 'rejected', 'expired'].includes(d.state)) return 'None: never sent';
+  return 'Not sent yet';
 }

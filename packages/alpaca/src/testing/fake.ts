@@ -70,6 +70,13 @@ export interface FakeAlpacaOptions {
   keyId?: string;
   secretKey?: string;
   shortingEnabled?: boolean;
+  /**
+   * Alpaca's wash-trade protection (N685): an order is refused with 403 while
+   * an opposite-side order in the symbol is working on the account and either
+   * is a market or stop order, or a buy limit is at or above a sell limit.
+   * Off by default, as most tests place orders one side at a time.
+   */
+  washTrades?: boolean;
 }
 
 interface OrderMeta {
@@ -144,6 +151,7 @@ export class FakeAlpaca {
   private readonly keyId: string;
   private readonly secretKey: string;
   private readonly shortingEnabled: boolean;
+  private readonly washTrades: boolean;
   private readonly demoQuotes: LiveQuoteProvider;
   private readonly broker: PaperBroker;
   private readonly orders = new Map<string, OrderMeta>();
@@ -191,6 +199,7 @@ export class FakeAlpaca {
     this.keyId = options.keyId ?? 'PKFAKEKEYID000000001';
     this.secretKey = options.secretKey ?? 'fake-secret-key-for-tests-only-0001';
     this.shortingEnabled = options.shortingEnabled ?? true;
+    this.washTrades = options.washTrades ?? false;
     this.demoQuotes = createDemoLiveFeed({ now: this.now });
     const quotes: LiveQuoteProvider = {
       id: 'fake-alpaca',
@@ -631,6 +640,26 @@ export class FakeAlpaca {
         code: 42210000,
         message: 'extended hours order must be DAY limit orders',
       });
+    }
+    if (this.washTrades) {
+      for (const o of this.orders.values()) {
+        if (o.symbol !== symbol || o.side === side || o.replacedBy) continue;
+        const v = await this.view(o);
+        if (['filled', 'canceled', 'expired', 'rejected'].includes(v.state)) continue;
+        const priced = (t: string) => t === 'limit' || t === 'stop_limit';
+        const buyLimit = side === 'buy' ? str('limit_price') : o.limitPrice;
+        const sellLimit = side === 'buy' ? o.limitPrice : str('limit_price');
+        const crosses =
+          !priced(type) ||
+          !priced(o.type) ||
+          new Decimal(buyLimit ?? 0).gte(new Decimal(sellLimit ?? 0));
+        if (crosses)
+          return json(403, {
+            code: 40310000,
+            message: 'potential wash trade detected. use complex orders',
+            reject_reason: 'opposite side market/stop order exists',
+          });
+      }
     }
     const held = (await this.broker.positions(ACCOUNT)).find((p) => p.instrumentId === symbol);
     // Alpaca keeps one net position per symbol and refuses an order that would

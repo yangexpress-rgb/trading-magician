@@ -44,6 +44,8 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   feed_failover: 'disconnect',
   // N667: told like an app cancel, which is what each try ended in.
   close_blocked: 'order_canceled',
+  // N685: told like the order's own refusal, which it stands in for.
+  entry_not_taken: 'order_rejected',
 };
 
 export const INCIDENT_TITLES: Record<IncidentKind, string> = {
@@ -63,6 +65,7 @@ export const INCIDENT_TITLES: Record<IncidentKind, string> = {
   strategy_loss_stop: 'A strategy reached its own loss limit',
   feed_failover: 'Prices moved to a backup feed',
   close_blocked: 'A close stopped for the session after repeated unfilled tries',
+  entry_not_taken: 'An Entry the strategy decided was not taken',
 };
 
 export interface OpenIncidentInput {

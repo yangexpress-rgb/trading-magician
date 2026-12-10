@@ -58,6 +58,6 @@ test('the rules page lists the rule in words, saves a threshold edit and lists t
   );
 
   const builtIns = page.getByRole('region', { name: 'Built-in rules' });
-  await expect(builtIns.getByText('Built-in', { exact: true })).toHaveCount(11);
+  await expect(builtIns.getByText('Built-in', { exact: true })).toHaveCount(12);
   await expect(builtIns).toContainText('Paused after repeated rejected orders');
 });

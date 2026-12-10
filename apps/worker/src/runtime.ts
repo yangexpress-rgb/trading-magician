@@ -31,6 +31,8 @@ import {
   loadRuntimeWork,
   lockPaperBroker,
   markOrderFailed,
+  recordSendWait,
+  sendWaitUntil,
   markOrderSubmitted,
   notify,
   openIncident,
@@ -219,6 +221,7 @@ import { quoteTrail, type RoutedQuotes } from './routed-quotes';
 import { NO_COMPANY_FEED, type FundamentalsLoader } from './fundamentals';
 import { equityLimits } from './equity-limits';
 import { planMachinePass } from './machine-runtime';
+import { isWashRefusal, noteEntryNotTaken, WASH_WAIT_MS, washGaveUpReason } from './send-refusals';
 import { planProcessPass } from './wheel-runtime';
 import {
   effectivePriceAgeSec,
@@ -576,7 +579,7 @@ export async function runRuntimePass(
         scope: feeds.userId,
         feedOf: (id, symbol) => history.feedOf(id, symbol),
         submit: (t, intentId, request) =>
-          submit(t, { broker, work: machineWork, logger, health }, intentId, request),
+          submit(t, { broker, work: machineWork, logger, health, now }, intentId, request),
       });
       if (work.status === 'running') await watchRejects(tx, work, now);
     } else if (work.status !== 'stopped') {
@@ -2983,20 +2986,20 @@ function optionContext(tx: Transaction, ctx: PassContext): OptionPassContext | u
  */
 async function submitCombo(
   tx: Transaction,
-  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health'>,
+  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health' | 'now'>,
   intentIds: readonly string[],
   request: MultiLegOrderRequest,
 ): Promise<'sent' | 'refused' | 'unavailable'> {
   const crossAccount = crossAccountRefusal(ctx.work.accountId, request.accountId);
   if (crossAccount || !ctx.broker.submitMultiLeg) {
     const reason = crossAccount ?? "This account's broker can't place an options combo";
-    for (const id of intentIds) await markOrderFailed(tx, id, reason);
+    for (const id of intentIds) await markOrderFailed(tx, id, reason, { by: 'app' });
     return 'refused';
   }
   // N606: the same entry hold as a single order's.
   const held = await entryHoldRefusal(tx, request.accountId, intentIds);
   if (held) {
-    for (const id of intentIds) await markOrderFailed(tx, id, held);
+    for (const id of intentIds) await markOrderFailed(tx, id, held, { by: 'app' });
     return 'refused';
   }
   try {
@@ -3018,7 +3021,7 @@ async function submitCombo(
     return 'sent';
   } catch (e) {
     if (e instanceof BrokerRejectedError) {
-      for (const id of intentIds) await markOrderFailed(tx, id, e.message);
+      await refusedAtSend(tx, ctx, intentIds, e.message);
       return 'refused';
     }
     if (e instanceof BrokerUnavailableError) {
@@ -3150,9 +3153,47 @@ export function crossAccountRefusal(runAccountId: string, orderAccountId: string
     : "Refused before sending: this order names an account other than its run's account.";
 }
 
+/**
+ * The broker refused orders when they were sent (N685, ADR 0188). A refusal
+ * as a potential wash trade (another order in the symbol on the opposite side
+ * is still working on the account) keeps them ready: later passes send them
+ * again, for up to WASH_WAIT_MS. Anything else, or a wait that ran out, fails
+ * them; an Entry that ends this way notes its cycle and opens an incident.
+ */
+async function refusedAtSend(
+  tx: Transaction,
+  ctx: Pick<PassContext, 'work' | 'logger' | 'now'>,
+  intentIds: readonly string[],
+  message: string,
+): Promise<void> {
+  let reason = message;
+  if (isWashRefusal(message)) {
+    const first = intentIds[0];
+    const until = first ? await sendWaitUntil(tx, first) : null;
+    if (!until) {
+      const waitUntil = new Date(ctx.now.getTime() + WASH_WAIT_MS);
+      for (const id of intentIds)
+        await recordSendWait(tx, id, { reason: message, until: waitUntil });
+      ctx.logger.info(
+        { intentIds, runtimeId: ctx.work.id, until: waitUntil.toISOString() },
+        'broker refused a potential wash trade; waiting to send again',
+      );
+      return;
+    }
+    if (ctx.now < until) return;
+    reason = washGaveUpReason(message);
+  }
+  for (const id of intentIds) {
+    const entry = await noteEntryNotTaken(tx, ctx.work, id, reason);
+    // An Entry's incident tells it, in words that say what the run meant to do.
+    await markOrderFailed(tx, id, reason, { by: 'broker', notify: !entry });
+  }
+  ctx.logger.warn({ intentIds, runtimeId: ctx.work.id, reason }, 'broker refused an order at send');
+}
+
 async function submit(
   tx: Transaction,
-  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health'>,
+  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health' | 'now'>,
   intentId: string,
   request: Parameters<BrokerAdapter['submitOrder']>[0],
 ): Promise<boolean> {
@@ -3160,7 +3201,7 @@ async function submit(
   // the broker adapter, as well as by the database when the order was recorded.
   const crossAccount = crossAccountRefusal(ctx.work.accountId, request.accountId);
   if (crossAccount) {
-    await markOrderFailed(tx, intentId, crossAccount);
+    await markOrderFailed(tx, intentId, crossAccount, { by: 'app' });
     await recordAudit(tx, {
       userId: ctx.work.userId,
       actorType: 'system',
@@ -3176,7 +3217,7 @@ async function submit(
   // the one place every order goes through on its way to the broker.
   const held = await entryHoldRefusal(tx, request.accountId, [intentId]);
   if (held) {
-    await markOrderFailed(tx, intentId, held);
+    await markOrderFailed(tx, intentId, held, { by: 'app' });
     return false;
   }
   try {
@@ -3193,7 +3234,7 @@ async function submit(
     return true;
   } catch (e) {
     if (e instanceof BrokerRejectedError) {
-      await markOrderFailed(tx, intentId, e.message);
+      await refusedAtSend(tx, ctx, [intentId], e.message);
       return false;
     }
     if (e instanceof BrokerUnavailableError) {
