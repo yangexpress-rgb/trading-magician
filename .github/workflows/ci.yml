@@ -223,7 +223,7 @@ jobs:
       # reads the runner's cache credentials, which only actions can see;
       # actions/github-script hands them to the steps below.
       - name: Expose the Actions cache to buildx
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             for (const name of ['ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_SERVICE_V2']) {
