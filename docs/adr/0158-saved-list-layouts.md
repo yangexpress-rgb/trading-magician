@@ -28,7 +28,7 @@ device, and fall back to the shipped arrangement.
    list (ignoring case), at most 10 saved layouts per list (an advisory lock per person and list
    keeps two saves from passing the cap together), widths kept between 48 and 640 px.
 4. **A saved layout meets today's registry** in `resolveLayout` (`apps/web/lib/list-layout.ts`):
-   columns it names keep its order; columns added since join visible at the end; columns the list
+   columns it names keep its order; columns added since join visible at the end (amended by ADR 0187, N675: they join visible right after their neighbour in the registry, or first when none is there); columns the list
    no longer has drop out silently.
 5. **The Layout control** (`apps/web/components/list/list-layouts.tsx`) sits in the list's toolbar:
    a Layout button and a picker with the current layout's name ("(default)" marks the default).

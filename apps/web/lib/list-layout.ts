@@ -40,8 +40,10 @@ export function systemLayout<R>(columns: readonly ListColumn<R>[]): LayoutColumn
 
 /**
  * A saved layout against today's registry: columns it names, in its order;
- * columns it doesn't know yet join visible at the end; columns the list no
- * longer has drop out (brief §4).
+ * columns it doesn't know yet join visible right after their neighbour in the
+ * registry (N675: a new Now column sits after Entry price, as in the system
+ * default; before, they joined at the end), or first when none is there;
+ * columns the list no longer has drop out (brief §4).
  */
 export function resolveLayout<R>(
   columns: readonly ListColumn<R>[],
@@ -56,7 +58,20 @@ export function resolveLayout<R>(
     seen.add(c.id);
     out.push(c.width === undefined ? { id: c.id, visible: c.visible } : { ...c });
   }
-  for (const c of columns) if (!seen.has(c.id)) out.push({ id: c.id, visible: true });
+  columns.forEach((c, i) => {
+    if (seen.has(c.id)) return;
+    seen.add(c.id);
+    // After the nearest registry column before it that the layout holds.
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = out.findIndex((x) => x.id === columns[j]?.id);
+      if (k >= 0) {
+        at = k + 1;
+        break;
+      }
+    }
+    out.splice(at, 0, { id: c.id, visible: true });
+  });
   return out;
 }
 

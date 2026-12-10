@@ -19,8 +19,10 @@ import {
   markOrderSubmitted,
   recordOrderIntent,
 } from '../src/orders';
-import { listPositions } from '../src/order-views';
-import { loadLedger } from '../src/performance';
+import { listPositions, touchOrderPriceView } from '../src/order-views';
+import { listCycleTrades, loadLedger } from '../src/performance';
+import { recordTriggerEvent, stopRuntime } from '../src/runtime';
+import { saveWatchQuotes, watchListDemand } from '../src/watch-list';
 import { performanceSummary } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
 import { runHoldings, runPositions } from '../src/run-positions';
@@ -601,5 +603,107 @@ describe('strategy type (N412, N413)', () => {
         expect(row!.c, JSON.stringify(def)).toBe(strategyCategory(def as StrategyDefinition));
       }
     });
+  });
+});
+
+describe('where an open cycle stands now (N675, Cycles live-data brief)', () => {
+  it('shares read their Positions price; realised so far stays apart from open P/L', async () => {
+    // By now R1's call was bought back (P5) at 1.00: 148.70 realised; 100 ZWHL still held.
+    const [trade] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [r1.runtimeId] }));
+    expect(trade?.now).toMatchObject({
+      source: 'positions',
+      price: '104.00',
+      value: '10400.00',
+      openPnl: '399.00',
+      realised: '148.70',
+      net: '547.70',
+      returnPct: '4.00',
+      returnBasis: 'position_gain',
+      ladder: null,
+    });
+  });
+
+  it('a sold call judged by its stored exit check reads NOW and RETURN from that check, not Positions', async () => {
+    await saveWatchQuotes(t.worker.db, [
+      {
+        symbol: 'ZWHL',
+        last: 104.5,
+        prevClose: 103,
+        priceAt: new Date('2026-11-27T21:00:00Z'),
+        daily: false,
+        source: 'test',
+      },
+    ]);
+    const r3 = await startRun('Sold call', definition([callLeg('c')]), '10000');
+    await filled(r3, {
+      instrumentId: call110,
+      side: 'sell_short',
+      quantity: '1',
+      price: '2.50',
+      fee: '0.65',
+    });
+    const at = new Date('2026-11-27T20:45:00Z');
+    await asA((tx) =>
+      recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: r3.runtimeId,
+        cycleId: r3.cycleId,
+        phase: 'exit',
+        dataTime: at,
+        evaluatedAt: at,
+        result: false,
+        qualified: false,
+        values: {
+          kind: 'option_exit',
+          'line:1':
+            'Block 1 (Sell call) profit target 50%: credit $2.50 · cost to close at the touch $1.10 · 56% captured (at the mids $1.05)',
+        },
+      }),
+    );
+    const [trade] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [r3.runtimeId] }));
+    expect(trade?.now).toMatchObject({
+      source: 'exit_check',
+      at: at.toISOString(),
+      price: '-1.10',
+      value: '-110.00',
+      openPnl: '139.35',
+      returnPct: '56.0',
+      returnBasis: 'credit_captured',
+    });
+    expect(trade?.now?.ladder?.breakevenHigh).toBe('112.50');
+    // 2026-11-27 closed at 1:00 PM (day after Thanksgiving): 18:00Z is the close, 21:00Z is not.
+    expect(trade?.now?.ladder?.underlying).toMatchObject({
+      symbol: 'ZWHL',
+      price: 104.5,
+      basis: 'last',
+    });
+    await saveWatchQuotes(t.worker.db, [
+      {
+        symbol: 'ZWHL',
+        last: 104.25,
+        prevClose: 103,
+        priceAt: new Date('2026-11-27T18:00:00Z'),
+        daily: false,
+        source: 'test',
+      },
+    ]);
+    const [closed] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [r3.runtimeId] }));
+    expect(closed?.now?.ladder?.underlying).toMatchObject({ price: 104.25, basis: 'close' });
+
+    // Rule 5: once the run is stopped, its held cycle reads Positions prices.
+    await asA((tx) => stopRuntime(tx, userA, r3.strategyId, r3.runtimeId));
+    const [after] = await asA((tx) => listCycleTrades(tx, { runtimeIds: [r3.runtimeId] }));
+    expect(after?.now?.source).toBe('positions');
+    expect(after?.now?.price).toBe('-3.00');
+
+    // The underlying is priced while Cycles is open, the stopped run's held cycle too.
+    await asA((tx) => touchOrderPriceView(tx, userA));
+    const demand = await watchListDemand(t.worker.db, 30);
+    expect(demand.filter((d) => d.userId === userA).map((d) => d.symbol)).toContain('ZWHL');
+  });
+
+  it('a closed cycle has no live figures', async () => {
+    const trades = await asA((tx) => listCycleTrades(tx, {}));
+    expect(trades.filter((x) => x.closedAt !== null).every((x) => x.now === null)).toBe(true);
   });
 });

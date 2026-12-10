@@ -1,4 +1,5 @@
 import {
+  type CycleNow,
   type OptionStory,
   type WheelCampaigns,
   buildLedger,
@@ -19,6 +20,7 @@ import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import { cycleEndings } from './cycle-endings';
 import { cycleOptionStories } from './cycle-options';
+import { cycleNows } from './cycle-now';
 import { campaignsByCycle } from './wheel-sales';
 import type { Transaction } from './client';
 import {
@@ -196,6 +198,8 @@ export interface CycleTrade {
   option: OptionStory | null;
   /** A process (Wheel-type) cycle's campaigns (§4.4); null for any other cycle. */
   campaigns: WheelCampaigns | null;
+  /** Where an open cycle stands now (N675): NOW, open P/L, RETURN, ladder; null once closed. */
+  now: CycleNow | null;
   legs: TradeLeg[];
 }
 
@@ -272,6 +276,7 @@ export async function listCycleTrades(
     }),
   );
   const stories = await cycleOptionStories(tx, results, ledger);
+  const nows = await cycleNows(tx, results, ledger);
   const campaigns = await campaignsByCycle(
     tx,
     results.map((r) => r.cycleId),
@@ -310,6 +315,7 @@ export async function listCycleTrades(
           ending: r.closedAt ? (endings.get(r.cycleId) ?? null) : null,
           option: stories.get(r.cycleId) ?? null,
           campaigns: campaigns.get(r.cycleId) ?? null,
+          now: r.closedAt ? null : (nows.get(r.cycleId) ?? null),
           legs: r.legs.map((l) => ({
             legLabel: l.legLabel,
             accountId: l.accountId,
