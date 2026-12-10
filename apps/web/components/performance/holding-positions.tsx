@@ -5,9 +5,11 @@ import { ApiError } from '@tm/contracts';
 import { Alert, Dialog } from '@tm/ui';
 import { useEffect, useState } from 'react';
 import { DataTable } from '@/components/list/data-table';
+import { PositionCards } from '@/components/orders/phone-cards';
 import { positionColumns } from '@/components/orders/position-columns';
 import { apiClient } from '@/lib/api-client';
 import { describeHolding } from '@/lib/order-text';
+import { usePhone } from '@/lib/phone';
 
 /** What a click on the row itself leaves alone: the ticker, links and buttons keep their own action. */
 export const HOLDING_ROW_INTERACTIVE = 'a, button, input, select, textarea, [role="button"]';
@@ -51,6 +53,8 @@ export function HoldingPositionsDialog({
   const [positions, setPositions] = useState<PositionDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = holding !== null;
+  // On phones the positions are the cards of Execution › Positions (N681).
+  const phone = usePhone();
 
   useEffect(() => {
     if (!open) return;
@@ -100,13 +104,20 @@ export function HoldingPositionsDialog({
         </p>
       ) : (
         <>
-          <DataTable
-            label={holding ? `${holding.symbol} positions` : 'Positions'}
-            columns={columns}
-            rows={rows}
-            rowKey={(p) => `${p.runtimeId}:${p.instrumentId}`}
-            phoneStack
-          />
+          {phone ? (
+            <PositionCards
+              positions={rows}
+              when={(iso) => (iso ? when(iso) : '—')}
+              showAccount={false}
+            />
+          ) : (
+            <DataTable
+              label={holding ? `${holding.symbol} positions` : 'Positions'}
+              columns={columns}
+              rows={rows}
+              rowKey={(p) => `${p.runtimeId}:${p.instrumentId}`}
+            />
+          )}
           {source === 'broker' && runsHold !== brokerHolds && (
             <p className="mt-2 text-xs text-ink-muted">
               The runs hold {describeHolding(String(runsHold)).toLowerCase()} in all; the broker
