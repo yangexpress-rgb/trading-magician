@@ -74,7 +74,9 @@ export interface DeriveResult {
   /**
    * `fallback` when any ATM IV that IV30 (and so rank, percentile, IV/RV and
    * expected moves) or the term structure rests on came from the fallback;
-   * `primary` when all came from ATM strikes; null when IV30 is missing.
+   * also `fallback` when IV30 rests on one expiry because the other side of
+   * 30 days has no ATM IV (N673); `primary` when all came from ATM strikes
+   * either side of 30 days; null when IV30 is missing.
    */
   ivBasis: AtmIvBasis | null;
   /** Rows left out of gamma exposure for want of a computed gamma or an open interest. */
@@ -214,6 +216,7 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   const interpolate30 = (
     pick: (e: ExpiryValues) => number | null,
     used: ExpiryValues[] = [],
+    how: { oneSided: boolean } = { oneSided: false },
   ): number | null => {
     const withValue = eligible
       .map((g) => {
@@ -231,14 +234,20 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
       used.push(below.e, above.e);
       return varianceInterpolate(below.days, below.v, above.days, above.v);
     }
-    const ne = nearest ? (byExpiry.get(nearest.expiry) as ExpiryValues) : undefined;
-    const n = ne ? pick(ne) : null;
-    if (!okIv(n)) return null;
-    used.push(ne as ExpiryValues);
-    return n;
+    // One side only (N673, Yong 2026-12-09): the expiry with a value nearest 30 days, the
+    // shorter on a tie. Before, the nearest expiry was read even when it had no value, so a
+    // wide front monthly left IV30 empty although the next monthly was priced.
+    const one = [...withValue].sort(
+      (a, b) => Math.abs(a.days - 30) - Math.abs(b.days - 30) || a.days - b.days,
+    )[0];
+    if (!one) return null;
+    used.push(one.e);
+    how.oneSided = true;
+    return one.v;
   };
   const iv30Used: ExpiryValues[] = [];
-  const iv30 = S > 0 ? interpolate30((e) => e.atmIv, iv30Used) : null;
+  const iv30How = { oneSided: false };
+  const iv30 = S > 0 ? interpolate30((e) => e.atmIv, iv30Used, iv30How) : null;
   values.iv30 = iv30;
   values.atm_iv = nearest && S > 0 ? (byExpiry.get(nearest.expiry)?.atmIv ?? null) : null;
 
@@ -292,7 +301,7 @@ export function deriveSignals(input: DeriveInput): DeriveResult {
   const ivBasis: AtmIvBasis | null =
     iv30 == null
       ? null
-      : iv30Used.some((e) => e.atmIvBasis === 'fallback')
+      : iv30How.oneSided || iv30Used.some((e) => e.atmIvBasis === 'fallback')
         ? 'fallback'
         : 'primary';
 

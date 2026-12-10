@@ -83,15 +83,16 @@ function Liquidity({ row, limit }: { row: IvRvRow; limit: number }) {
 }
 
 /**
- * Marks an IV30 that rests on the ATM fallback (N651): the ATM strike had no
- * usable quote, so the smile was read at the forward from neighbouring strikes.
+ * Marks an IV30 that rests on a fallback: the ATM strike had no usable quote, so
+ * the smile was read at the forward from neighbouring strikes (N651), or only one
+ * side of 30 days had an ATM IV, so that expiry was used alone (N673).
  */
 function FallbackMark({ basis }: { basis: 'primary' | 'fallback' | null | undefined }) {
   if (basis !== 'fallback') return null;
   return (
     <span
       className="ml-1 text-xs text-warn"
-      title="ATM fallback: the at-the-money strike had no usable quote, so IV was read from neighbouring strikes"
+      title="Fallback: the at-the-money strike had no usable quote, so IV was read from neighbouring strikes, or only one expiry either side of 30 days had an ATM IV"
     >
       (fallback)
     </span>
@@ -194,7 +195,7 @@ export function IvRvScreenView({
               ['Unranked (short IV history)', output.unranked.length],
               ...(output.fallbackCount === undefined
                 ? []
-                : [['IV30 from ATM fallback', output.fallbackCount]]),
+                : [['IV30 from a fallback', output.fallbackCount]]),
             ].map(([label, value]) => (
               <div key={label as string}>
                 <dt className="text-xs text-ink-muted">{label}</dt>
@@ -211,7 +212,9 @@ export function IvRvScreenView({
           {output.fallbackCount !== undefined && output.fallbackCount > 0 && (
             <p className="max-w-prose text-sm text-ink-muted">
               “(fallback)” after an IV30 means the at-the-money strike had no usable quote, so the
-              IV was read at the forward from the nearest strikes either side.
+              IV was read at the forward from the nearest strikes either side, or that only the
+              expiries on one side of 30 days had an ATM IV, so the one nearest 30 days was used
+              alone instead of interpolating.
             </p>
           )}
           <div className="space-y-1">

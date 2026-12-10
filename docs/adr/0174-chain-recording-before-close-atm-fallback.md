@@ -58,3 +58,10 @@ chain's fetch time, the close, and for up to four expiries nearest 30 days the A
 quotes, why each gave no IV (no quote, no bid, no ask, crossed, wide, no solve) and how many
 strikes in the 5% fallback band had one. "options recording pass done" now gives its seconds, to
 show how far the request budget spreads the 15:55 read. No reading changes.
+
+## Amendment (N673, 2026-12-09)
+
+The Dec 9 reason log showed 123 of 164 empty IV30s had an ATM IV beyond 30 days but none under
+it (the 9-day front monthly was too wide at 15:55; median spread 79%). Yong chose a one-sided
+reading: when only one side of 30 days has an ATM IV, IV30 is the ATM IV of the expiry with one
+nearest 30 days, and `iv_basis` is `fallback`. No migration; rows already stored keep their value.
