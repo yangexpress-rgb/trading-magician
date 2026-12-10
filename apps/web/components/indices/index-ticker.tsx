@@ -1,18 +1,14 @@
 'use client';
 
-import {
-  formatDateTime,
-  INDEX_ESTIMATE_PROXIES,
-  type DisplayPreferences,
-  type StripRow,
-} from '@tm/domain';
+import { formatDateTime, type DisplayPreferences, type StripRow } from '@tm/domain';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useDisplayPrefs } from '@/components/display-prefs';
 import { usePhone } from '@/lib/phone';
 
 /**
- * SPX and NDX outside the Sentiment tab (N688, Yong 2026-12-10): a block at
+ * SPX and NDX, then the VIX and CNN's Fear & Greed (N689), outside the
+ * Sentiment tab (N688, Yong 2026-12-10): a block at
  * the top of the phone's Home and a banner in the desktop sidebar's free
  * space. Same rows as the indices strip (N524, N687): "≈" marks a live
  * estimate from SPY/QQQ, otherwise Cboe's 15-min delayed quote or the last
@@ -51,13 +47,15 @@ export function useIndexRows(): StripRow[] | null {
   return rows;
 }
 
-const level = (row: StripRow, locale: string) =>
-  row.last === null
-    ? '—'
-    : `${row.state === 'live' ? '≈ ' : ''}${row.last.toLocaleString(locale, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`;
+/** F&G is a 0–100 score, shown whole; the indices with two decimals. */
+const level = (row: StripRow, locale: string) => {
+  if (row.last === null) return '—';
+  const digits = row.symbol === 'F&G' ? 0 : 2;
+  return `${row.state === 'live' ? '≈ ' : ''}${row.last.toLocaleString(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+};
 
 const pct = (v: number | null, locale: string) =>
   v === null
@@ -86,12 +84,14 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
     { ...prefs, timeZone: 'UTC' },
     { month: 'short', day: 'numeric' },
   );
+  if (row.symbol === 'F&G') return `Daily score · ${day}`;
   return row.state === 'unavailable' ? `Last close · ${day}` : `Close · ${day}`;
 }
 
-/** SPX and NDX only: the indices with a live estimate. */
-const proxied = (rows: StripRow[] | null) =>
-  rows?.filter((r) => INDEX_ESTIMATE_PROXIES[r.symbol]) ?? null;
+/** In the strip's order: SPX, NDX (live estimates), then VIX and Fear & Greed (N689). */
+const TICKER_SYMBOLS = ['SPX', 'NDX', 'VIX', 'F&G'];
+const shownRows = (rows: StripRow[] | null) =>
+  rows?.filter((r) => TICKER_SYMBOLS.includes(r.symbol)) ?? null;
 
 /** Desktop: a small banner in the sidebar's free space; not rendered on phones. */
 export function SidebarIndexBanner() {
@@ -100,7 +100,7 @@ export function SidebarIndexBanner() {
 
 function SidebarBanner() {
   const prefs = useDisplayPrefs();
-  const rows = proxied(useIndexRows());
+  const rows = shownRows(useIndexRows());
   if (!rows?.length) return null;
   return (
     <Link
@@ -130,7 +130,7 @@ function SidebarBanner() {
 /** Phone Home: a block of its own at the top. */
 export function HomeIndexBlock() {
   const prefs = useDisplayPrefs();
-  const rows = proxied(useIndexRows());
+  const rows = shownRows(useIndexRows());
   if (!rows?.length) return null;
   return (
     <section aria-labelledby="home-indices" data-phone>

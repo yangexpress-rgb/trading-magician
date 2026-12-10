@@ -36,7 +36,8 @@ already pays for.
    stays Cboe's official one. Before the open, after the close and when the estimate is stale the
    strip falls back to ADR 0146's states. The strip reads its index rows again every 5 seconds while the tab
    is visible (`/api/v1/research/index-strip`). The same rows show as a block at the top of the
-   phone's Home and a banner in the desktop sidebar (N688). The VIX has no estimate.
+   phone's Home and a banner in the desktop sidebar (N688), with the VIX and the Fear & Greed
+   score under SPX and NDX (N689). The VIX has no estimate.
 4. **Accuracy is measured, not assumed.** Each Cboe quote is matched to the estimate made within 30
    seconds of the quote's own time (15 minutes earlier) and the gap kept per day (10 days) on the
    index's snapshot. The strip's footnote names the latest day's average and largest gap; the
