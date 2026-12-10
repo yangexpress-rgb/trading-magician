@@ -122,6 +122,11 @@ export interface IndexSnapshot {
     basis: 'high_low' | 'closes';
   } | null;
   dailyError: string | null;
+  /** The live estimate from the index's ETF (N687, ADR 0190); absent on older rows. */
+  estimate?: IndexEstimate | null;
+  estimateError?: string | null;
+  /** Estimate vs Cboe's official value, one entry per New York day, newest last (N687). */
+  estimateGaps?: EstimateGap[];
 }
 
 /** The daily figures from an index's history (oldest first). */
@@ -176,7 +181,7 @@ export function indexQuotesDue(now: Date, finalDone: boolean): 'session' | 'fina
   return null;
 }
 
-export type StripState = 'delayed' | 'close' | 'unavailable';
+export type StripState = 'live' | 'delayed' | 'close' | 'unavailable';
 
 export interface StripRow {
   symbol: string;
@@ -195,6 +200,10 @@ export interface StripRow {
   low52: number | null;
   high52: number | null;
   basis52: 'high_low' | 'closes' | null;
+  /** `live`: the ETF the estimate comes from (N687). */
+  proxy: string | null;
+  /** `live`: Cboe's official 15-minute delayed value beside the estimate, when fresh. */
+  official: { last: number; at: string } | null;
 }
 
 const pctChange = (last: number, prev: number | null) =>
@@ -226,6 +235,8 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
     low52: snap?.week52?.low ?? null,
     high52: snap?.week52?.high ?? null,
     basis52: snap?.week52?.basis ?? null,
+    proxy: null,
+    official: null,
   };
   const t = now.getTime();
   const today = nyDate(now);
@@ -241,6 +252,29 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
     t >= Date.parse(session.open) &&
     t <= Date.parse(session.close) + INDEX_QUOTE_TAIL_MS;
   const daily = snap?.daily ?? null;
+
+  const est = liveEstimate(snap?.estimate ?? null, now);
+  if (est) {
+    const age = q ? t - Date.parse(q.lastTradeAt) : Infinity;
+    const officialFresh = !!q && quoteToday && age >= 0 && age <= INDEX_QUOTE_STALE_MS;
+    Object.assign(row, {
+      state: 'live',
+      last: est.value,
+      change: est.value - est.prevClose,
+      changePct: ((est.value - est.prevClose) / est.prevClose) * 100,
+      at: est.etfAt,
+      date: today,
+      proxy: est.etf,
+      official: officialFresh && q ? { last: q.last, at: q.lastTradeAt } : null,
+    });
+    // The day range stays Cboe's official one (delayed); before its first quote there is none.
+    if (officialFresh && q) Object.assign(row, { dayLow: q.low, dayHigh: q.high });
+    if (row.low52 !== null && row.high52 !== null) {
+      row.low52 = Math.min(row.low52, est.value, ...(officialFresh && q ? [q.low] : []));
+      row.high52 = Math.max(row.high52, est.value, ...(officialFresh && q ? [q.high] : []));
+    }
+    return row;
+  }
 
   if (q && quoteToday) {
     // After the session, only a quote struck at the close is the day's close.
@@ -310,6 +344,8 @@ export function fngStripRow(days: readonly (readonly [string, number])[]): Strip
     low52: null,
     high52: null,
     basis52: null,
+    proxy: null,
+    official: null,
   };
   const last = days.at(-1);
   if (!last) return row;
@@ -334,4 +370,189 @@ export function fngStripRow(days: readonly (readonly [string, number])[]): Strip
     low52: low,
     high52: high,
   });
+}
+
+/**
+ * Live SPX and NDX estimated from their ETFs (Yong's pick A, 2026-12-10, N687,
+ * ADR 0190). Alpaca has no index levels, and real-time index licences cost
+ * $99/mo for one person or about $2,500/mo for every member. SPY and QQQ trade
+ * on the SIP feed the app already pays for, so:
+ *
+ *   ratio    = official index close on day D / ETF close on day D (dividend-adjusted)
+ *   estimate = live ETF price × ratio
+ *
+ * D is the index's last finished session. The ETF close is read with
+ * Alpaca's `all` adjustment, so on an ex-dividend morning the prior close is
+ * already lowered by the dividend and the ratio stays right. The change is
+ * against the previous session's ETF close × ratio, which is the official
+ * index close when D is the previous session. Display only, like the quotes:
+ * nothing a strategy, ranking or back test reads changes. The strip labels it
+ * "≈ … est. from SPY" and shows Cboe's official delayed value beside it.
+ */
+
+/** Which ETF stands in for which index. The VIX has none. */
+export const INDEX_ESTIMATE_PROXIES: Readonly<Record<string, string>> = { SPX: 'SPY', NDX: 'QQQ' };
+
+/** An estimate not refreshed in this long is not shown. */
+export const INDEX_ESTIMATE_STALE_MS = 2 * 60_000;
+
+/** How often the worker refreshes the ETF prices in the session. */
+export const INDEX_ESTIMATE_POLL_MS = 15_000;
+
+/** The per-day ratio an estimate is built on. */
+export interface IndexEstimateBase {
+  etf: string;
+  /** The day both closes are from. */
+  ratioDate: string;
+  indexClose: number;
+  etfClose: number;
+  ratio: number;
+  /** The previous session's ETF close × ratio, in index points: the base for the change. */
+  prevClose: number;
+  /** The New York day this base is for. */
+  forDate: string;
+}
+
+export interface IndexEstimate {
+  etf: string;
+  /** The ETF price used: the NBBO midpoint, or the last trade when the quote is unusable. */
+  etfPrice: number;
+  etfPriceKind: 'mid' | 'trade';
+  /** When that price was struck (UTC ISO). */
+  etfAt: string;
+  ratio: number;
+  ratioDate: string;
+  prevClose: number;
+  value: number;
+  fetchedAt: string;
+}
+
+/** One day of estimate-vs-official readings (each Cboe quote matched to the estimate of its minute). */
+export interface EstimateGap {
+  date: string;
+  n: number;
+  /** Sum of (estimate − official) / official in %, and of its absolute value. */
+  sumPct: number;
+  sumAbsPct: number;
+  maxAbsPct: number;
+}
+
+/** Days of gaps kept per index. */
+export const ESTIMATE_GAP_DAYS = 10;
+
+/**
+ * The ratio for `today`: from the index's last finished close and the ETF's
+ * (adjusted) close that day, with the previous session's ETF close for the
+ * change. Null when either close is missing.
+ */
+export function estimateBase(
+  etf: string,
+  indexDaily: { date: string; close: number } | null,
+  etfDays: readonly { date: string; close: number }[],
+  today: string,
+): IndexEstimateBase | null {
+  if (!indexDaily || !(indexDaily.close > 0)) return null;
+  const same = etfDays.find((d) => d.date === indexDaily.date);
+  const prev = [...etfDays].reverse().find((d) => d.date < today);
+  if (!same || !(same.close > 0) || !prev || !(prev.close > 0)) return null;
+  const ratio = indexDaily.close / same.close;
+  return {
+    etf,
+    ratioDate: indexDaily.date,
+    indexClose: indexDaily.close,
+    etfClose: same.close,
+    ratio,
+    prevClose: prev.close * ratio,
+    forDate: today,
+  };
+}
+
+/** Bid/ask midpoint when both sides are there and the spread is under 0.1%, else the trade. */
+export function etfPrice(
+  trade: { price: number; time: string } | null,
+  quote: { bid: number; ask: number; time: string } | null,
+): { price: number; kind: 'mid' | 'trade'; time: string } | null {
+  if (quote && quote.bid > 0 && quote.ask >= quote.bid) {
+    const mid = (quote.bid + quote.ask) / 2;
+    if ((quote.ask - quote.bid) / mid <= 0.001)
+      return { price: mid, kind: 'mid', time: quote.time };
+  }
+  if (trade && trade.price > 0) return { price: trade.price, kind: 'trade', time: trade.time };
+  return null;
+}
+
+export function estimateFrom(
+  base: IndexEstimateBase,
+  price: { price: number; kind: 'mid' | 'trade'; time: string },
+  fetchedAt: Date,
+): IndexEstimate {
+  return {
+    etf: base.etf,
+    etfPrice: price.price,
+    etfPriceKind: price.kind,
+    etfAt: new Date(price.time).toISOString(),
+    ratio: base.ratio,
+    ratioDate: base.ratioDate,
+    prevClose: base.prevClose,
+    value: price.price * base.ratio,
+    fetchedAt: fetchedAt.toISOString(),
+  };
+}
+
+/**
+ * The estimate the strip may show at `now`: in today's regular session only
+ * (the official index is not calculated outside it), refreshed in the last
+ * two minutes, priced today after the open, and built on an earlier day's close.
+ */
+export function liveEstimate(est: IndexEstimate | null, now: Date): IndexEstimate | null {
+  if (!est) return null;
+  const today = nyDate(now);
+  const session = regularSession(today);
+  if (!session) return null;
+  const t = now.getTime();
+  const open = Date.parse(session.open);
+  if (t < open || t > Date.parse(session.close)) return null;
+  if (t - Date.parse(est.fetchedAt) > INDEX_ESTIMATE_STALE_MS) return null;
+  if (Date.parse(est.etfAt) < open || !(est.ratioDate < today)) return null;
+  if (!(est.value > 0) || !(est.prevClose > 0)) return null;
+  return est;
+}
+
+/** Adds one estimate-vs-official reading to the day's gap record. */
+export function addEstimateGap(
+  gaps: readonly EstimateGap[] | undefined,
+  date: string,
+  estimate: number,
+  official: number,
+): EstimateGap[] {
+  const pct = ((estimate - official) / official) * 100;
+  const list = [...(gaps ?? [])];
+  let day = list.at(-1);
+  if (!day || day.date !== date) {
+    day = { date, n: 0, sumPct: 0, sumAbsPct: 0, maxAbsPct: 0 };
+    list.push(day);
+  } else {
+    day = { ...day };
+    list[list.length - 1] = day;
+  }
+  day.n += 1;
+  day.sumPct += pct;
+  day.sumAbsPct += Math.abs(pct);
+  day.maxAbsPct = Math.max(day.maxAbsPct, Math.abs(pct));
+  return list.slice(-ESTIMATE_GAP_DAYS);
+}
+
+/** The strip's accuracy line for one index: the latest day with readings. */
+export function estimateGapSummary(
+  gaps: readonly EstimateGap[] | undefined,
+): { date: string; n: number; meanAbsPct: number; maxAbsPct: number; meanPct: number } | null {
+  const day = [...(gaps ?? [])].reverse().find((g) => g.n > 0);
+  if (!day) return null;
+  return {
+    date: day.date,
+    n: day.n,
+    meanAbsPct: day.sumAbsPct / day.n,
+    maxAbsPct: day.maxAbsPct,
+    meanPct: day.sumPct / day.n,
+  };
 }
