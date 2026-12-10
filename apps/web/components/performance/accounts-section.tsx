@@ -29,7 +29,9 @@ import { formatMoney } from '@/lib/backtest-text';
 import { subscribeLive } from '@/lib/live-events';
 import { describeHolding, formatPrice, INCIDENT_LABELS, incidentTitle } from '@/lib/order-text';
 import { Ticker } from '@/components/ticker/ticker';
+import { HoldingCards } from './holding-cards';
 import { HOLDING_ROW_INTERACTIVE, HoldingPositionsDialog } from './holding-positions';
+import { usePhone } from '@/lib/phone';
 
 /**
  * The account cards on Performance › Accounts (account monitoring brief
@@ -99,6 +101,11 @@ function SummaryStrip({ cards }: { cards: AccountMonitorCardDto[] }) {
             <span className="text-content">
               {c.broker.equity ? `${dollars(c.broker.equity)} equity` : 'not reported'}
             </span>
+            {c.gain.total && (
+              <span className="whitespace-nowrap" title={gainHint(c.gain, 'total')}>
+                <GainMoney value={c.gain.total.amount} /> <GainPct value={c.gain.total.pct} />
+              </span>
+            )}
             <StatusBadge card={c} />
           </li>
         ))}
@@ -189,6 +196,8 @@ function AccountCard({
           }
         />
         <Figure label="Equity" value={b.equity} />
+        <GainFigure label="Gain since start" gain={card.gain} which="total" />
+        <GainFigure label="Gain today" gain={card.gain} which="today" />
         <Figure label="Buying power" value={b.buyingPower} hint="What the broker will accept now" />
         {b.optionsBuyingPower !== null && (
           <Figure label="Options buying power" value={b.optionsBuyingPower} />
@@ -237,6 +246,45 @@ function AccountCard({
         they come, without pausing runs. This view never holds an order itself.
       </p>
     </Card>
+  );
+}
+
+/** What a gain is measured against, for its hover text (N689). */
+export function gainHint(gain: AccountMonitorCardDto['gain'], which: 'total' | 'today'): string {
+  if (which === 'today') {
+    return gain.today
+      ? `The broker's equity now against ${formatMoney(gain.today.base)} at the last close`
+      : "The broker hasn't reported equity at the last close yet";
+  }
+  return gain.total
+    ? `The broker's equity now against the starting figure ${formatMoney(gain.total.base)}, with its corrections${gain.total.since ? `, since ${gain.total.since}` : ''}`
+    : 'No starting figure yet: it is set at the first valuation';
+}
+
+/** An account gain as "+$1,234.56 +1.23%" (N689). */
+function GainFigure({
+  label,
+  gain,
+  which,
+}: {
+  label: string;
+  gain: AccountMonitorCardDto['gain'];
+  which: 'total' | 'today';
+}) {
+  const g = gain[which];
+  return (
+    <div title={gainHint(gain, which)}>
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className="whitespace-nowrap">
+        {g ? (
+          <>
+            <GainMoney value={g.amount} /> <GainPct value={g.pct} />
+          </>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        )}
+      </dd>
+    </div>
   );
 }
 
@@ -743,6 +791,7 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
   const n = h.rows.length;
   // A click on a row (a card on phones) opens its positions (N679); the ticker keeps its pop-up.
   const [shown, setShown] = useState<AccountHoldingRowDto | null>(null);
+  const phone = usePhone();
   return (
     <Detail
       open
@@ -765,6 +814,9 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
       )}
       {n === 0 ? (
         <p className="text-sm">No positions: the account is all cash.</p>
+      ) : phone ? (
+        // On a phone the holdings are cards, as on Home (N690).
+        <HoldingCards rows={h.rows} label={`${card.nickname} holdings`} onOpen={setShown} />
       ) : (
         <Table label={`${card.nickname} holdings`} phoneStack>
           <thead>

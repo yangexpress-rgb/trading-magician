@@ -471,7 +471,25 @@ export interface AccountMonitorCardDto {
   appCash: { value: string; asOf: string } | null;
   /** Recorded corrections to the starting figure (N542). */
   adjustments: AccountAdjustmentDto[];
+  /** The account's own gain (N689), from the broker's equity now. */
+  gain: AccountGainDto;
   alerts: AccountAlertDto[];
+}
+
+/** A gain in dollars and as a percent of its base ("1.23" is 1.23%). */
+export interface AccountGainFigureDto {
+  amount: string;
+  pct: string | null;
+}
+
+/**
+ * The account's gain (N689): `total` against the starting figure with its
+ * corrections, since the app's first valuation of the account (`since`, a NY
+ * session date); `today` against the broker's equity at the last close.
+ */
+export interface AccountGainDto {
+  total: (AccountGainFigureDto & { base: string; since: string | null }) | null;
+  today: (AccountGainFigureDto & { base: string }) | null;
 }
 
 export interface BrokerFeeDto {

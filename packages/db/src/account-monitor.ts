@@ -1,4 +1,5 @@
 import {
+  accountGain,
   coverage,
   exposureLevel,
   exposureMultiple,
@@ -321,6 +322,8 @@ export interface AccountMonitorCard {
   appCash: { value: string; asOf: string } | null;
   /** Recorded corrections to the starting figure (N542). */
   adjustments: AccountAdjustment[];
+  /** The account's own gain (N689). */
+  gain: AccountGain;
   alerts: AccountAlert[];
 }
 
@@ -390,6 +393,47 @@ export async function accountMonitor(
     cards.push(card);
   }
   return { cards, builtIn };
+}
+
+/**
+ * The account's own gain (N689): the broker's equity now against the starting
+ * figure (ADR 0020) plus the corrections in force today (N542), and against
+ * the broker's equity at the last close.
+ */
+function gainOf(
+  a: {
+    brokerEquity: string | null;
+    startingEquity: string | null;
+    brokerLastEquity: string | null;
+  },
+  adjustments: readonly AccountAdjustment[],
+  since: string | null,
+  now: Date,
+): AccountGain {
+  const today = nyDate(now);
+  const corrections = adjustments
+    .filter((x) => x.effectiveDate <= today)
+    .reduce((t, x) => t.plus(x.amount), ZERO);
+  const starting = dec(a.startingEquity)?.plus(corrections);
+  const lastEquity = dec(a.brokerLastEquity);
+  const g = accountGain({ equity: dec(a.brokerEquity), starting, lastEquity });
+  const pct = (v: Decimal | undefined) => (v ? v.toDecimalPlaces(2).toFixed(2) : null);
+  return {
+    total:
+      g.total && starting
+        ? { amount: money(g.total.amount), pct: pct(g.total.pct), base: money(starting), since }
+        : null,
+    today:
+      g.today && lastEquity
+        ? { amount: money(g.today.amount), pct: pct(g.today.pct), base: money(lastEquity) }
+        : null,
+  };
+}
+
+/** The account's gain (N689); percents as "1.23" for 1.23%. */
+export interface AccountGain {
+  total: { amount: string; pct: string | null; base: string; since: string | null } | null;
+  today: { amount: string; pct: string | null; base: string } | null;
 }
 
 /** One account's card (N468). */
@@ -583,6 +627,13 @@ export async function accountCard(
     .orderBy(desc(accountValuations.asOf))
     .limit(1);
   const adjustments = await listAccountAdjustments(tx, accountId);
+  const [first] = await tx
+    .select({ sessionDate: accountValuations.sessionDate })
+    .from(accountValuations)
+    .where(eq(accountValuations.accountId, accountId))
+    .orderBy(accountValuations.sessionDate)
+    .limit(1);
+  const gain = gainOf(a, adjustments, first?.sessionDate ?? null, now);
 
   const alerts = await tx
     .select({
@@ -668,6 +719,7 @@ export async function accountCard(
       ? { value: money(new Decimal(cashNow.appCash)), asOf: cashNow.asOf.toISOString() }
       : null,
     adjustments,
+    gain,
     alerts: alerts.map((x) => ({
       id: x.id,
       kind: x.kind,

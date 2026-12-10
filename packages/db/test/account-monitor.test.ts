@@ -469,6 +469,18 @@ describe('§9.7 alerts', () => {
 });
 
 describe('the Accounts section (N468, O4)', () => {
+  it("shows the account's gain since the start and since the last close (N689)", async () => {
+    await as((tx) =>
+      tx
+        .update(tradingAccounts)
+        .set({ startingEquity: '100000', brokerEquity: '102500', brokerLastEquity: '103000' })
+        .where(eq(tradingAccounts.id, account)),
+    );
+    const card = (await as((tx) => accountCard(tx, account, now)))!;
+    expect(card.gain.total).toMatchObject({ amount: '2500.00', pct: '2.50', base: '100000.00' });
+    expect(card.gain.today).toMatchObject({ amount: '-500.00', pct: '-0.49', base: '103000.00' });
+  });
+
   it('lists broker accounts as cards and the built-in paper account as one line', async () => {
     await run('On built-in', builtIn);
     const m = await as((tx) => accountMonitor(tx, { mode: 'paper', now }));
