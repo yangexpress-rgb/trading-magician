@@ -23,7 +23,7 @@ import {
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { CycleCounts } from './cycle-counts';
 import { RunMoney } from './run-money';
-import { StrategyRef, strategyLabel } from './strategy-ref';
+import { StrategyNumberRef, strategyLabel } from './strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
 import { Ticker } from '@/components/ticker/ticker';
 
@@ -92,11 +92,10 @@ export function OrderCards({
               <p className="text-xs text-ink-muted">Cancel requested</p>
             )}
             <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
-              <StrategyRef
+              <StrategyNumberRef
                 strategyId={o.strategyId}
                 strategyName={o.strategyName}
                 strategyNumber={o.strategyNumber}
-                className="underline"
               />
               <button type="button" className="min-h-11 underline" onClick={() => onCycle(o)}>
                 cycle {o.cycleSeq}
@@ -126,11 +125,15 @@ export function ScheduledCards({
           <p className="font-semibold break-words">{r.legLabel}</p>
           <p className="text-content">
             {r.side ? `${label(SIDE_LABELS, r.side)} ` : ''}
-            <span className="font-semibold">{r.symbol ?? '—'}</span> · {PHASE_LABELS[r.phase]} · due{' '}
-            {when(r.dueAt)}
+            {r.symbol ? (
+              <Ticker symbol={r.symbol} className="font-semibold" />
+            ) : (
+              <span className="font-semibold">—</span>
+            )}{' '}
+            · {PHASE_LABELS[r.phase]} · due {when(r.dueAt)}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            <StrategyRef
+            <StrategyNumberRef
               strategyId={r.strategyId}
               strategyName={r.strategyName}
               strategyNumber={r.strategyNumber}
@@ -185,7 +188,7 @@ export function PositionCards({
           </p>
           <p className="text-xs text-ink-muted">{when(p.lastFillAt)}</p>
           <p className="mt-1 text-xs">
-            <StrategyRef
+            <StrategyNumberRef
               strategyId={p.strategyId}
               strategyName={p.strategyName}
               strategyNumber={p.strategyNumber}
@@ -275,6 +278,7 @@ export function RunCards({
               <div className="pointer-events-auto">
                 <CycleCounts
                   cycles={r.cycles}
+                  allRuns={r.allRuns}
                   onOpen={(kind, column) => onDetail(r, kind, column)}
                   machine={r.machine ? { strategyId: r.strategyId } : undefined}
                 />

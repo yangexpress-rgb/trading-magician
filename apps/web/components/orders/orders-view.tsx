@@ -658,6 +658,7 @@ function Runtimes({
                 <RunMoney run={r} />
                 <CycleCounts
                   cycles={r.cycles}
+                  allRuns={r.allRuns}
                   machine={r.machine ? { strategyId: r.strategyId } : undefined}
                 />
                 <div className="mt-1 -ml-3 flex gap-1">
