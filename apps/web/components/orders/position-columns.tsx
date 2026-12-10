@@ -10,6 +10,7 @@ import { describeHolding, formatPrice, PHASE_LABELS, RUNTIME_STATUS } from '@/li
 import { SIDE_LABELS } from '@/lib/strategy-text';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { Ticker } from '@/components/ticker/ticker';
+import { strategyExecutionPath } from '@/lib/execution-tabs';
 
 const num = (v: string | number | null) => (v === null ? null : Number(v));
 const sideText = (side: string) => SIDE_LABELS[side as keyof typeof SIDE_LABELS] ?? side;
@@ -31,7 +32,16 @@ export function positionColumns({
       sortValue: (p) => p.strategyNumber ?? '',
       filter: { kind: 'values', value: (p) => p.strategyNumber },
       cell: (p) =>
-        p.strategyNumber ? (
+        // The number opens the strategy's execution page (N615, N674); its name opens Strategy Lab.
+        p.strategyNumber && p.strategyId ? (
+          <Link
+            href={strategyExecutionPath(p.strategyId)}
+            title={`${p.strategyNumber}: positions, cycles and results`}
+            className="font-mono text-xs underline"
+          >
+            {p.strategyNumber}
+          </Link>
+        ) : p.strategyNumber ? (
           <span className="font-mono text-xs">{p.strategyNumber}</span>
         ) : (
           <span className="text-ink-muted">—</span>
