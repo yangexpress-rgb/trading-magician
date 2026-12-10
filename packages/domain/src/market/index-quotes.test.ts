@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addCalibration,
   addEstimateGap,
+  calibrationFactor,
   dailyFigures,
   estimateBase,
   estimateFrom,
@@ -319,5 +321,25 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     expect(s.meanAbsPct).toBeCloseTo((3.5 / 7400) * 100, 8);
     gaps = addEstimateGap(gaps, '2026-12-03', 7500, 7500);
     expect(gaps.map((g) => g.date)).toEqual(['2026-12-02', '2026-12-03']);
+  });
+
+  it('corrects by the median official/estimate factor of today, from 3 matches on (N690)', () => {
+    let cal = addCalibration(null, '2026-12-02', 1.001);
+    cal = addCalibration(cal, '2026-12-02', 1.002);
+    expect(calibrationFactor(cal, '2026-12-02')).toEqual({ factor: 1, n: 2 });
+    cal = addCalibration(cal, '2026-12-02', 1.0015);
+    cal = addCalibration(cal, '2026-12-02', 1.5); // bad data: dropped
+    expect(calibrationFactor(cal, '2026-12-02')).toEqual({ factor: 1.0015, n: 3 });
+    // A new day starts over.
+    expect(calibrationFactor(cal, '2026-12-03')).toEqual({ factor: 1, n: 0 });
+    const corrected = estimateFrom(
+      base,
+      { price: 741.5, kind: 'mid', time: '2026-12-02T16:00:01Z' },
+      at,
+      calibrationFactor(cal, '2026-12-02'),
+    );
+    expect(corrected.rawValue).toBeCloseTo(est.value, 8);
+    expect(corrected.value).toBeCloseTo(est.value * 1.0015, 8);
+    expect(corrected.correctionN).toBe(3);
   });
 });

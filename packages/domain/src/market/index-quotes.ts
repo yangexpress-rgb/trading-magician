@@ -127,6 +127,10 @@ export interface IndexSnapshot {
   estimateError?: string | null;
   /** Estimate vs Cboe's official value, one entry per New York day, newest last (N687). */
   estimateGaps?: EstimateGap[];
+  /** The same for the uncorrected estimate, to show what the correction buys (N690). */
+  estimateGapsRaw?: EstimateGap[];
+  /** Today's official/estimate factors the correction is taken from (N690). */
+  estimateCalibration?: EstimateCalibration | null;
 }
 
 /** The daily figures from an index's history (oldest first). */
@@ -423,8 +427,63 @@ export interface IndexEstimate {
   ratio: number;
   ratioDate: string;
   prevClose: number;
+  /** The value shown: `rawValue × correction`. */
   value: number;
+  /** ETF price × ratio, before the correction (N690); absent on older rows. */
+  rawValue?: number;
+  /** The factor from today's matches with Cboe's official value; 1 until there are enough. */
+  correction?: number;
+  /** How many matches the correction is taken from. */
+  correctionN?: number;
   fetchedAt: string;
+}
+
+/**
+ * The correction (N690, Yong 2026-12-10: "refine the estimate after looking at
+ * the records"). The ratio is fixed at yesterday's closes, but an ETF trades
+ * at a small premium or discount to its index that moves through the day, and
+ * a close-only or late index file can leave the ratio a little off. Each Cboe
+ * quote, matched to the estimate made at its own time, gives
+ * `official / estimate`. The median of today's last 10 such factors (at least
+ * 3, each within ±1%) multiplies the live estimate. The factor is 15 minutes
+ * old, so it removes the slow basis error and keeps the ETF's live moves.
+ */
+export interface EstimateCalibration {
+  date: string;
+  /** official / raw estimate, oldest first. */
+  factors: number[];
+}
+
+export const CALIBRATION_MIN = 3;
+export const CALIBRATION_WINDOW = 10;
+export const CALIBRATION_MAX_ABS = 0.01;
+
+/** Adds today's factor; a new day starts a new list. Factors past ±1% are dropped as bad data. */
+export function addCalibration(
+  cal: EstimateCalibration | null | undefined,
+  date: string,
+  factor: number,
+): EstimateCalibration {
+  const base = cal && cal.date === date ? cal.factors : [];
+  if (!Number.isFinite(factor) || Math.abs(factor - 1) > CALIBRATION_MAX_ABS)
+    return { date, factors: [...base] };
+  return { date, factors: [...base, factor].slice(-CALIBRATION_WINDOW) };
+}
+
+/** Today's correction and how many factors it rests on; 1 with fewer than 3. */
+export function calibrationFactor(
+  cal: EstimateCalibration | null | undefined,
+  date: string,
+): { factor: number; n: number } {
+  const f = cal && cal.date === date ? cal.factors : [];
+  if (f.length < CALIBRATION_MIN) return { factor: 1, n: f.length };
+  const sorted = [...f].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const factor =
+    sorted.length % 2
+      ? (sorted[mid] as number)
+      : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2;
+  return { factor, n: f.length };
 }
 
 /** One day of estimate-vs-official readings (each Cboe quote matched to the estimate of its minute). */
@@ -485,7 +544,9 @@ export function estimateFrom(
   base: IndexEstimateBase,
   price: { price: number; kind: 'mid' | 'trade'; time: string },
   fetchedAt: Date,
+  correction: { factor: number; n: number } = { factor: 1, n: 0 },
 ): IndexEstimate {
+  const raw = price.price * base.ratio;
   return {
     etf: base.etf,
     etfPrice: price.price,
@@ -494,7 +555,10 @@ export function estimateFrom(
     ratio: base.ratio,
     ratioDate: base.ratioDate,
     prevClose: base.prevClose,
-    value: price.price * base.ratio,
+    value: raw * correction.factor,
+    rawValue: raw,
+    correction: correction.factor,
+    correctionN: correction.n,
     fetchedAt: fetchedAt.toISOString(),
   };
 }

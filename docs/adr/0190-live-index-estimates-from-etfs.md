@@ -42,7 +42,14 @@ already pays for.
    seconds of the quote's own time (15 minutes earlier) and the gap kept per day (10 days) on the
    index's snapshot. The strip's footnote names the latest day's average and largest gap; the
    worker logs each index's day summary at the after-close read.
-5. **Display only.** Conditions, rankings and back tests keep reading finished daily bars (ADR 0007,
+5. **Correction from the records (N690, Yong 2026-12-10).** Each match also gives
+   `official / uncorrected estimate`. From the third match of the day, the live estimate is multiplied
+   by the median of the day's last 10 such factors (each within ±1%; a new day starts over). This
+   removes the slow error (the ETF's premium or discount to its index, a ratio built on a late or
+   close-only file) while the ETF's live moves still drive the value. The gaps of both the shown and
+   the uncorrected estimate are kept, every match is logged ("index estimate matched to Cboe"), and the
+   after-close log names both day summaries.
+6. **Display only.** Conditions, rankings and back tests keep reading finished daily bars (ADR 0007,
    ADR 0146 decision 4). No migration: the new fields live in the snapshot JSON.
 
 ## Consequences

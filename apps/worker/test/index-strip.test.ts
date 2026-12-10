@@ -161,6 +161,10 @@ describe('index strip poll', () => {
     const gaps = rows.get('SPX')!.estimateGaps!;
     expect(gaps).toHaveLength(1);
     expect(gaps[0]).toMatchObject({ date: '2026-12-02', n: 1 });
+    // N690: the raw gap and today's correction factor are kept too.
+    expect(rows.get('SPX')!.estimateGapsRaw?.[0]?.n).toBe(1);
+    expect(rows.get('SPX')!.estimateCalibration).toMatchObject({ date: '2026-12-02' });
+    expect(rows.get('SPX')!.estimate?.correctionN).toBe(0);
     // The quote counts once: the next pass doesn't add it again.
     clock = new Date('2026-12-02T20:15:55Z');
     await runIndexPass(opts({ etfs }), state);
