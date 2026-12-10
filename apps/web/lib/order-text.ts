@@ -114,6 +114,15 @@ export function describeEvent(e: TimelineItem): string {
       const until = typeof d.until === 'string' ? d.until : undefined;
       return `Refused by the broker as a potential wash trade while an opposite order in this symbol was working on the account; sending again${until ? ' each pass for up to 15 minutes' : ''}`;
     }
+    case 'open_batch_held':
+      // N686 (ADR 0189): decided while the market was closed, on an Alpaca paper account.
+      return d.joined
+        ? "Recorded on the pre-open price to join the account's open batch: another run's opposite order in this symbol is held for it"
+        : "Held for the account's open batch at 9:27 AM ET, not sent yet";
+    case 'open_batch_netted':
+      return openBatchNettedWords(d);
+    case 'open_batch_fill':
+      return openBatchFillWords(d);
     case 'cancel_requested':
       return `Cancel requested${reason ? ` (${reason})` : ''}`;
     case 'canceled_before_submit':
@@ -147,12 +156,18 @@ export function describeEvent(e: TimelineItem): string {
         case 'accepted':
           return 'Accepted by the broker';
         case 'fill':
+          if ((u as { rawStatus?: string }).rawStatus === 'filled_internally')
+            return u.fill?.quantity && u.fill.price
+              ? `Filled internally ${u.fill.quantity} at ${formatPrice(u.fill.price)}`
+              : 'Filled internally';
           if ((u.fill as { kind?: string } | undefined)?.kind === 'expiry')
             return `Expired worthless: ${u.fill?.quantity ?? ''} settled at 0`.trim();
           return u.fill?.quantity && u.fill.price
             ? `Filled ${u.fill.quantity} at ${formatPrice(u.fill.price)}`
             : 'Filled';
         case 'canceled':
+          if ((u as { rawStatus?: string }).rawStatus === 'not_filled_at_open')
+            return `Not filled at the open${u.reason ? `: ${u.reason}` : ''}`;
           return 'Canceled at the broker';
         case 'rejected':
           return `Rejected by the broker${u.reason ? `: ${u.reason}` : ''}`;
@@ -165,6 +180,47 @@ export function describeEvent(e: TimelineItem): string {
     default:
       return e.toState ? `Now ${ORDER_STATE[e.toState].label.toLowerCase()}` : 'Update';
   }
+}
+
+/** A list of strategies in words: "S00112-SD's and S00038-SD's orders". */
+function againstWords(names: readonly string[]): string {
+  const own = names.map((n) => `${/^S\d{5,}-\S+/.exec(n)?.[0] ?? n}'s`);
+  const list =
+    own.length <= 1
+      ? (own[0] ?? "another run's")
+      : `${own.slice(0, -1).join(', ')} and ${own[own.length - 1]}`;
+  return `${list} ${names.length === 1 ? 'order' : 'orders'}`;
+}
+
+const SIDE_VERB: Record<string, string> = { buy: 'buy', sell: 'sell' };
+
+/** N686: the line for an order put into the account's open batch. */
+export function openBatchNettedWords(d: Record<string, unknown>): string {
+  const symbol = typeof d.symbol === 'string' ? d.symbol : 'this symbol';
+  const against = Array.isArray(d.against) ? (d.against as string[]) : [];
+  const net = d.net as { direction?: string; quantity?: string } | null | undefined;
+  const sent = net?.direction
+    ? `the net, ${SIDE_VERB[net.direction] ?? net.direction} ${net.quantity ?? ''} ${symbol}, went to Alpaca as one ${d.atOpen ? 'market-on-open' : 'market'} order`
+    : 'they cancel out, so no broker order was sent';
+  return `Netted in the account's open batch against ${againstWords(against)}: ${sent}`;
+}
+
+/** N686: how an order in the account's open batch was booked. */
+export function openBatchFillWords(d: Record<string, unknown>): string {
+  const against = Array.isArray(d.against) ? (d.against as string[]) : [];
+  const price = typeof d.price === 'string' ? formatPrice(d.price) : undefined;
+  const source =
+    d.priceSource === 'net_fill'
+      ? "the account's net order's fill price"
+      : d.priceSource === 'official_open'
+        ? 'the official opening auction price'
+        : d.priceSource === 'first_trade'
+          ? 'the first trade of the session'
+          : 'the first price of the session';
+  const booked = typeof d.booked === 'string' ? d.booked : undefined;
+  const quantity = typeof d.quantity === 'string' ? d.quantity : undefined;
+  const part = booked && quantity && booked !== quantity ? ` (${booked} of ${quantity})` : '';
+  return `Filled internally against ${againstWords(against)} at the open${part}${price ? `, at ${price}, ${source}` : ''}`;
 }
 
 function riskLabel(code: string): string {

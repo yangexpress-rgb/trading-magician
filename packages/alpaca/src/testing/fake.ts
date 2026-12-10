@@ -634,6 +634,17 @@ export class FakeAlpaca {
     if ((type === 'stop' || type === 'stop_limit') && !str('stop_price')) {
       return json(422, { code: 40010001, message: 'stop_price is required' });
     }
+    // Market-on-open (N686): taken until 9:28 AM ET, then refused until 7 PM.
+    if (tif === 'opg') {
+      const t = this.now().getTime();
+      const day = nyDate(this.now());
+      const at = (hm: string) => Date.parse(zonedWallTimeToIso(`${day}T${hm}`, NYSE_ZONE) ?? '');
+      if (t >= at('09:28') && t < at('19:00'))
+        return json(422, {
+          code: 42210000,
+          message: 'opg orders are only accepted between 7:00pm and 9:28am ET',
+        });
+    }
     const extendedHours = body.extended_hours === true;
     if (extendedHours && !(type === 'limit' && tif === 'day')) {
       return json(422, {
@@ -699,7 +710,8 @@ export class FakeAlpaca {
         orderType: type as 'market',
         limitPrice: str('limit_price'),
         stopPrice: str('stop_price'),
-        timeInForce: tif as 'day',
+        // The simulator fills a market-on-open order as a day order at the open.
+        timeInForce: (tif === 'opg' ? 'day' : tif) as 'day',
         // The simulator has no extended session; the order simply waits for the regular one.
         extendedHours: false,
       }));

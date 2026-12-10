@@ -2095,6 +2095,114 @@ export const fills = pgTable(
   ],
 );
 
+/**
+ * The account's open batch (N686, ADR 0189; O-049): one row per account and
+ * session once the 9:27 AM ET batch has been put together.
+ */
+export const openBatches = pgTable(
+  'open_batch',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => tradingAccounts.id, { onDelete: 'cascade' }),
+    /** The session's New York date. */
+    sessionDate: text('session_date').notNull(),
+    formedAt: timestamp('formed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('open_batch_account_session_uq').on(t.accountId, t.sessionDate)],
+);
+
+/**
+ * One symbol of an open batch where runs went opposite ways: the net that went
+ * to the broker (none when the orders cancelled out) and how it was booked.
+ */
+export const openBatchOrders = pgTable(
+  'open_batch_order',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    batchId: uuid('batch_id')
+      .notNull()
+      .references(() => openBatches.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull(),
+    instrumentId: uuid('instrument_id')
+      .notNull()
+      .references(() => instruments.id),
+    symbol: text('symbol').notNull(),
+    /** Null when buys and sells cancelled out: no broker order. */
+    direction: text('direction'),
+    quantity: numeric('quantity').notNull(),
+    /** The net order's client order id at the broker. */
+    clientOrderId: text('client_order_id').notNull().unique('open_batch_order_client_uq'),
+    brokerOrderId: text('broker_order_id'),
+    atOpen: boolean('at_open').notNull().default(false),
+    /**
+     * `pending` not yet sent; `sent` working at the broker; `awaiting_price`
+     * cancelled out, or the net order ended unfilled: booked at the official
+     * open; `booked`.
+     */
+    state: text('state').notNull().default('pending'),
+    /** Every broker update for the net order, as read. */
+    updates: jsonb('updates')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    filledQuantity: numeric('filled_quantity').notNull().default('0'),
+    averagePrice: numeric('average_price'),
+    /** The one price every run's order was booked at. */
+    price: numeric('price'),
+    /** `net_fill`, `official_open`, `first_trade` or `session_price`. */
+    priceSource: text('price_source'),
+    reason: text('reason'),
+    /** Members' signed bookings against the net order's signed fill. */
+    tieOut: jsonb('tie_out'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    bookedAt: timestamp('booked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('open_batch_order_account_idx').on(t.accountId, t.state),
+    check(
+      'open_batch_order_state',
+      sql`${t.state} in ('pending', 'sent', 'awaiting_price', 'booked')`,
+    ),
+    check(
+      'open_batch_order_direction',
+      sql`${t.direction} is null or ${t.direction} in ('buy', 'sell')`,
+    ),
+  ],
+);
+
+/** A run's order netted in an open batch order. */
+export const openBatchMembers = pgTable(
+  'open_batch_member',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    batchOrderId: uuid('batch_order_id')
+      .notNull()
+      .references(() => openBatchOrders.id, { onDelete: 'cascade' }),
+    intentId: uuid('intent_id').notNull().unique('open_batch_member_intent_uq'),
+    direction: text('direction').notNull(),
+    quantity: numeric('quantity').notNull(),
+    bookedQuantity: numeric('booked_quantity'),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.intentId, t.userId],
+      foreignColumns: [orderIntents.id, orderIntents.userId],
+    }).onDelete('cascade'),
+    index('open_batch_member_order_idx').on(t.batchOrderId),
+  ],
+);
+
 export const positionSnapshots = pgTable(
   'position_snapshot',
   {

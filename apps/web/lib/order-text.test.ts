@@ -49,3 +49,48 @@ describe('order timeline text', () => {
     expect(formatPrice('99.12345')).toBe('$99.1235');
   });
 });
+
+describe("the account's open batch on an order's record (N686)", () => {
+  it('says the order was held, netted and filled internally against named runs', () => {
+    expect(describeEvent(event('open_batch_held', { session: '2026-12-10' }))).toBe(
+      "Held for the account's open batch at 9:27 AM ET, not sent yet",
+    );
+    expect(
+      describeEvent(
+        event('open_batch_netted', {
+          symbol: 'COIN',
+          against: ['S00112-SD Momentum', 'S00038-SD Mean reversion'],
+          net: { direction: 'sell', quantity: '53' },
+          atOpen: true,
+        }),
+      ),
+    ).toBe(
+      "Netted in the account's open batch against S00112-SD's and S00038-SD's orders: the net, sell 53 COIN, went to Alpaca as one market-on-open order",
+    );
+    expect(
+      describeEvent(
+        event('open_batch_fill', {
+          side: 'crossed',
+          against: ['S00112-SD Momentum', 'S00038-SD Mean reversion'],
+          price: '104.41',
+          priceSource: 'net_fill',
+          booked: '4',
+          quantity: '4',
+        }),
+      ),
+    ).toBe(
+      "Filled internally against S00112-SD's and S00038-SD's orders at the open, at $104.41, the account's net order's fill price",
+    );
+    expect(
+      describeEvent(
+        event('broker_update', {
+          update: {
+            kind: 'fill',
+            rawStatus: 'filled_internally',
+            fill: { quantity: '4', price: '104.41' },
+          },
+        }),
+      ),
+    ).toBe('Filled internally 4 at $104.41');
+  });
+});

@@ -33,6 +33,7 @@ import { recordAudit } from './audit';
 import { pilotOf } from './live-gate';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Database, Transaction } from './client';
+import { inUnbookedBatch } from './open-batch';
 import { announceOrderChange, OrderError } from './orders';
 import { bindDefinitionToAccount } from './strategy-accounts';
 import {
@@ -1383,6 +1384,9 @@ export async function requestCancel(
     .for('update', { of: brokerOrders });
   if (!row) throw new OrderError('not_found', 'Order not found');
   if (!(WORKING_STATES as readonly string[]).includes(row.state)) return undefined;
+  // N686: netted in the account's open batch, it is booked with the batch's net
+  // order; taking it out now would leave the net order the wrong size.
+  if (await inUnbookedBatch(tx, intentId)) return undefined;
 
   if (row.state === 'ready' && !row.brokerOrderId) {
     const to = transitionOrder('ready', 'canceled');
