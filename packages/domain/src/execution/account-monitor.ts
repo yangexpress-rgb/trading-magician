@@ -148,3 +148,29 @@ export function explainedByUnmarkedOptions(
   const explained = gaps.reduce((s, g) => s.plus(g.brokerValue.minus(g.appValue)), ZERO);
   return difference.minus(explained).abs().lte(EQUITY_TOLERANCE);
 }
+
+/** A gain in dollars and as a percent of its base ("1.23" is 1.23%). */
+export interface AccountGainFigure {
+  amount: Decimal;
+  pct: Decimal | undefined;
+}
+
+/**
+ * The account's own gain (N689): the broker's equity now against the
+ * account's starting figure with its recorded corrections (since the start),
+ * and against the broker's equity at the last close (today). Either is
+ * undefined when a figure is missing; the percent is undefined on a base of
+ * zero or below.
+ */
+export function accountGain(input: {
+  equity?: Decimal | undefined;
+  starting?: Decimal | undefined;
+  lastEquity?: Decimal | undefined;
+}): { total: AccountGainFigure | undefined; today: AccountGainFigure | undefined } {
+  const figure = (base: Decimal | undefined): AccountGainFigure | undefined => {
+    if (!input.equity || !base) return undefined;
+    const amount = input.equity.minus(base);
+    return { amount, pct: base.gt(0) ? amount.div(base).times(100) : undefined };
+  };
+  return { total: figure(input.starting), today: figure(input.lastEquity) };
+}

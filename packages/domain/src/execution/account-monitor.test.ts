@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import {
+  accountGain,
   coverage,
   explainedByUnmarkedOptions,
   exposureLevel,
@@ -100,5 +101,23 @@ describe('buyingPowerRefusal (§7.2)', () => {
     expect(buyingPowerRefusal('insufficient day trading buying power')?.kind).toBe('day_trading');
     expect(buyingPowerRefusal('insufficient qty available for order')).toBeUndefined();
     expect(buyingPowerRefusal(null)).toBeUndefined();
+  });
+});
+
+describe('accountGain (N689)', () => {
+  const d = (v: string) => new Decimal(v);
+  it('measures since the start and since the last close', () => {
+    const g = accountGain({ equity: d('103000'), starting: d('100000'), lastEquity: d('104000') });
+    expect(g.total?.amount.toFixed(2)).toBe('3000.00');
+    expect(g.total?.pct?.toFixed(2)).toBe('3.00');
+    expect(g.today?.amount.toFixed(2)).toBe('-1000.00');
+    expect(g.today?.pct?.toFixed(4)).toBe('-0.9615');
+  });
+  it('is undefined without equity or a base, and has no percent on a zero base', () => {
+    expect(accountGain({ starting: d('1') }).total).toBeUndefined();
+    expect(accountGain({ equity: d('1') }).today).toBeUndefined();
+    const z = accountGain({ equity: d('5'), starting: d('0') }).total;
+    expect(z?.amount.toFixed(0)).toBe('5');
+    expect(z?.pct).toBeUndefined();
   });
 });

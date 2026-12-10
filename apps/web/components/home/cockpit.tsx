@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { accountText } from '@/components/accounts/account-label';
 import { strategyLabel } from '@/components/orders/strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
-import { CompositionBar } from '@/components/performance/accounts-section';
+import { CompositionBar, gainHint } from '@/components/performance/accounts-section';
 import {
   HOLDING_ROW_INTERACTIVE,
   HoldingPositionsDialog,
@@ -301,6 +301,8 @@ function Accounts({ data }: { data: AccountMonitorDto | null }) {
                   value={c.broker.equity ? formatMoney(c.broker.equity) : '—'}
                 />
                 <Figure label="Cash" value={c.broker.cash ? formatMoney(c.broker.cash) : '—'} />
+                <GainLine label="Gain" figure={c.gain.total} hint={gainHint(c.gain, 'total')} />
+                <GainLine label="Today" figure={c.gain.today} hint={gainHint(c.gain, 'today')} />
                 <Figure
                   label="Invested"
                   value={c.exposure.multiple ? `${Number(c.exposure.multiple).toFixed(2)}×` : '—'}
@@ -344,6 +346,35 @@ function Figure({ label, value, warn = false }: { label: string; value: string; 
     <div className="flex items-baseline justify-between gap-2">
       <dt className="text-ink-muted">{label}</dt>
       <dd className={cx('text-right tabular-nums', warn && 'font-semibold text-warn')}>{value}</dd>
+    </div>
+  );
+}
+
+/** An account gain on its card: "+$1,234.56" over "+1.23%" (N689). */
+function GainLine({
+  label,
+  figure,
+  hint,
+}: {
+  label: string;
+  figure: { amount: string; pct: string | null } | null;
+  hint: string;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-2" title={hint}>
+      <dt className="text-ink-muted">{label}</dt>
+      <dd className="text-right tabular-nums">
+        {figure ? (
+          <>
+            <GainMoney value={figure.amount} />{' '}
+            <span className="text-xs">
+              <GainPct value={figure.pct} />
+            </span>
+          </>
+        ) : (
+          '—'
+        )}
+      </dd>
     </div>
   );
 }

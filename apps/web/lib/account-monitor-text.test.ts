@@ -67,6 +67,7 @@ const card = (over: Partial<AccountMonitorCardDto> = {}): AccountMonitorCardDto 
   fees: { fees: [], charged: '0.00', outside: '0.00', caughtUp: '0.00', total: '0.00', byRun: [] },
   appCash: null,
   adjustments: [],
+  gain: { total: null, today: null },
   alerts: [],
   ...over,
 });
