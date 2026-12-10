@@ -4,6 +4,8 @@ import type { RunDetailKindDto, RuntimeSummaryDto } from '@tm/contracts';
 import { cx } from '@tm/ui';
 import Link from 'next/link';
 import { strategyExecutionPath } from '@/lib/execution-tabs';
+import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { signTone } from '@/lib/sign-tone';
 
 /**
  * Where a state machine's cycle figures would be (brief v0.2 §3.5): it is measured
@@ -35,17 +37,22 @@ export function SeeStates({
 }
 
 /**
- * This run's cycles by outcome (N280): each count is a larger figure in its own colour
+ * A run's cycles by outcome (N280): each count is a larger figure in its own colour
  * (completed green, active blue, rejected red, entering amber; a zero stays grey) above a
  * small label (N281). With `onOpen` (phones, mobile cockpit §2.4) each figure is its own
- * tap target that opens the orders behind it.
+ * tap target that opens the orders behind it. With `allRuns` the track record
+ * counts every run of the strategy, as Execution › Strategies' list and the
+ * execution page's Results card do (N677): Completed and Rejected, then Win rate
+ * and Realized P/L; Active and Entering stay this run's.
  */
 export function CycleCounts({
   cycles,
+  allRuns,
   onOpen,
   machine,
 }: {
   cycles: RuntimeSummaryDto['cycles'];
+  allRuns?: RuntimeSummaryDto['allRuns'] | undefined;
   onOpen?: (kind: RunDetailKindDto, column: string) => void;
   /** A state machine's run: no cycle counts, a link to its States (brief v0.2 §3.5). */
   machine?: { strategyId: string } | undefined;
@@ -60,11 +67,11 @@ export function CycleCounts({
   const parts: { n: number; label: string; hint: string; tone: string; kind: RunDetailKindDto }[] =
     [
       {
-        n: cycles.completed,
+        n: allRuns ? allRuns.completed : cycles.completed,
         label: 'completed',
         hint: 'Entry filled and every lot it opened has closed',
         tone: 'text-ok',
-        kind: 'completed',
+        kind: allRuns ? 'all_completed' : 'completed',
       },
       {
         n: cycles.active,
@@ -74,11 +81,11 @@ export function CycleCounts({
         kind: 'active',
       },
       {
-        n: cycles.rejected,
+        n: allRuns ? allRuns.rejected : cycles.rejected,
         label: 'rejected',
         hint: 'Never started: nothing filled (refused by a risk limit, rejected, canceled or expired)',
         tone: 'text-danger',
-        kind: 'rejected',
+        kind: allRuns ? 'all_rejected' : 'rejected',
       },
     ];
   if (cycles.entering > 0)
@@ -89,10 +96,15 @@ export function CycleCounts({
       tone: 'text-warn',
       kind: 'entering',
     });
+  const rate =
+    allRuns && allRuns.completed > 0 ? ((allRuns.wins / allRuns.completed) * 100).toFixed(0) : null;
   return (
     <div className="mt-2">
       <p className="text-xs font-semibold text-ink-muted">Cycles</p>
-      <dl className="mt-0.5 flex flex-wrap gap-x-5 gap-y-1" aria-label="Cycles this run">
+      <dl
+        className="mt-0.5 flex flex-wrap gap-x-5 gap-y-1"
+        aria-label={allRuns ? 'Cycles' : 'Cycles this run'}
+      >
         {parts.map((p) => {
           return onOpen ? (
             <div key={p.label}>
@@ -131,6 +143,25 @@ export function CycleCounts({
           );
         })}
       </dl>
+      {allRuns && (
+        <>
+          <p className="mt-1 text-sm">
+            <span className="text-ink-muted">Win rate </span>
+            <span className="font-semibold tabular-nums">
+              {rate === null ? '—' : `${formatPct(rate)} (${allRuns.wins} of ${allRuns.completed})`}
+            </span>
+            <span className="text-ink-muted"> · Realized P/L </span>
+            <span className={cx('font-semibold tabular-nums', signTone(allRuns.realizedPnl))}>
+              {formatSignedMoney(allRuns.realizedPnl)}
+            </span>
+          </p>
+          <p className="text-xs text-ink-muted">
+            Completed, rejected, win rate and realized P/L count every run of the strategy
+            {allRuns.runs > 1 ? ` (${allRuns.runs} runs)` : ''}; active and entering are this
+            run&apos;s.
+          </p>
+        </>
+      )}
     </div>
   );
 }

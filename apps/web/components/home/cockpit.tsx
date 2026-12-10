@@ -1,6 +1,7 @@
 'use client';
 
 import type {
+  AccountHoldingRowDto,
   AccountMonitorCardDto,
   AccountMonitorDto,
   ExecutionStatusDto,
@@ -14,6 +15,11 @@ import { accountText } from '@/components/accounts/account-label';
 import { strategyLabel } from '@/components/orders/strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
 import { CompositionBar } from '@/components/performance/accounts-section';
+import {
+  HOLDING_ROW_INTERACTIVE,
+  HoldingPositionsDialog,
+} from '@/components/performance/holding-positions';
+import { Ticker } from '@/components/ticker/ticker';
 import { useExecutionStatus } from '@/components/phone/use-decisions';
 import { apiClient } from '@/lib/api-client';
 import { formatMoney, formatPct } from '@/lib/backtest-text';
@@ -67,7 +73,7 @@ export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
       {status && <NeedsDecision status={status} when={when} onChanged={reload} />}
       <Accounts data={accounts} />
       <Today orders={today} status={status} />
-      <Holdings data={accounts} />
+      <Holdings data={accounts} when={when} />
       {status && <KillSwitch status={status} onChanged={reload} />}
     </div>
   );
@@ -391,7 +397,13 @@ function Count({ n, label, warn = false }: { n: number; label: string; warn?: bo
  * strategies here): cash against long and short, then each position with its
  * value and gain, as on Performance › Accounts (N514, N515) in card form.
  */
-function Holdings({ data }: { data: AccountMonitorDto | null }) {
+function Holdings({
+  data,
+  when,
+}: {
+  data: AccountMonitorDto | null;
+  when: (iso: string) => string;
+}) {
   if (!data) return null;
   return (
     <Section title="Holdings">
@@ -400,7 +412,7 @@ function Holdings({ data }: { data: AccountMonitorDto | null }) {
       ) : (
         <div className="space-y-4">
           {data.cards.map((c) => (
-            <AccountHoldings key={c.accountId} c={c} />
+            <AccountHoldings key={c.accountId} c={c} when={when} />
           ))}
         </div>
       )}
@@ -408,9 +420,12 @@ function Holdings({ data }: { data: AccountMonitorDto | null }) {
   );
 }
 
-function AccountHoldings({ c }: { c: AccountMonitorCardDto }) {
+function AccountHoldings({ c, when }: { c: AccountMonitorCardDto; when: (iso: string) => string }) {
   const h = c.holdings;
   const n = h.rows.length;
+  // As on Performance › Accounts (N679): a tap on the card opens the runs'
+  // positions in that instrument; the ticker keeps its own pop-up (N659).
+  const [shown, setShown] = useState<AccountHoldingRowDto | null>(null);
   return (
     <div className="space-y-2">
       <p className="flex items-baseline justify-between gap-2">
@@ -430,10 +445,22 @@ function AccountHoldings({ c }: { c: AccountMonitorCardDto }) {
       ) : (
         <ul className="space-y-2" aria-label={`${c.nickname} holdings`}>
           {h.rows.map((r) => (
-            <li key={`${r.instrumentId ?? ''}:${r.symbol}`} className={card}>
+            <li
+              key={`${r.instrumentId ?? ''}:${r.symbol}`}
+              tabIndex={0}
+              aria-label={`${r.words}: show which strategies hold it`}
+              className={cx(card, 'cursor-pointer hover:bg-surface-2')}
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest(HOLDING_ROW_INTERACTIVE)) return;
+                setShown(r);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.target === e.currentTarget) setShown(r);
+              }}
+            >
               <p className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 truncate font-medium" title={r.symbol}>
-                  {r.words}
+                  <Ticker symbol={r.symbol}>{r.words}</Ticker>
                 </span>
                 <span className="shrink-0 tabular-nums">
                   {r.value === null ? '—' : formatMoney(r.value)}
@@ -458,6 +485,13 @@ function AccountHoldings({ c }: { c: AccountMonitorCardDto }) {
           ))}
         </ul>
       )}
+      <HoldingPositionsDialog
+        accountId={c.accountId}
+        holding={shown}
+        source={h.source}
+        onClose={() => setShown(null)}
+        when={when}
+      />
     </div>
   );
 }
