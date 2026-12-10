@@ -2,6 +2,7 @@
 
 import type {
   AccountAdjustmentDto,
+  AccountHoldingRowDto,
   AccountHoldingsDto,
   AccountMonitorCardDto,
   AccountMonitorDto,
@@ -28,6 +29,7 @@ import { formatMoney } from '@/lib/backtest-text';
 import { subscribeLive } from '@/lib/live-events';
 import { describeHolding, formatPrice, INCIDENT_LABELS, incidentTitle } from '@/lib/order-text';
 import { Ticker } from '@/components/ticker/ticker';
+import { HOLDING_ROW_INTERACTIVE, HoldingPositionsDialog } from './holding-positions';
 
 /**
  * The account cards on Performance › Accounts (account monitoring brief
@@ -739,6 +741,8 @@ const pctText = (v: string | null) => (v === null ? '' : ` (${v}%)`);
 function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: string) => string }) {
   const h = card.holdings;
   const n = h.rows.length;
+  // A click on a row (a card on phones) opens its positions (N679); the ticker keeps its pop-up.
+  const [shown, setShown] = useState<AccountHoldingRowDto | null>(null);
   return (
     <Detail
       open
@@ -778,7 +782,19 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
           </thead>
           <tbody>
             {h.rows.map((r) => (
-              <tr key={`${r.instrumentId ?? ''}:${r.symbol}`}>
+              <tr
+                key={`${r.instrumentId ?? ''}:${r.symbol}`}
+                tabIndex={0}
+                title={`Click to see which strategies hold ${r.symbol}`}
+                className="cursor-pointer hover:bg-surface-2"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest(HOLDING_ROW_INTERACTIVE)) return;
+                  setShown(r);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.target === e.currentTarget) setShown(r);
+                }}
+              >
                 <Td>
                   <Ticker symbol={r.symbol}>
                     <span title={r.symbol}>{r.words}</span>
@@ -816,6 +832,13 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
           </tbody>
         </Table>
       )}
+      <HoldingPositionsDialog
+        accountId={card.accountId}
+        holding={shown}
+        source={h.source}
+        onClose={() => setShown(null)}
+        when={when}
+      />
     </Detail>
   );
 }
