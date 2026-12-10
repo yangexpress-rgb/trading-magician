@@ -16,6 +16,7 @@ import { formatPrice, ORDER_STATE, PHASE_LABELS, SOURCE_LABELS } from '@/lib/ord
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { strategyLabel } from './strategy-ref';
 import { Ticker } from '@/components/ticker/ticker';
+import { strategyExecutionPath } from '@/lib/execution-tabs';
 
 /** The Orders list's id for saved layouts (brief v0.2 §4). */
 export const ORDERS_LIST = 'execution.orders';
@@ -37,8 +38,13 @@ function StrategyNumber({ order: o }: { order: OrderRowDto }) {
         {text}
       </span>
     );
+  // The S number opens the strategy's execution page (N615, N674); a strategy
+  // without one shows its name, which opens Strategy Lab as names do elsewhere.
+  const href = o.strategyNumber
+    ? strategyExecutionPath(o.strategyId)
+    : `/strategy-lab/${o.strategyId}`;
   return (
-    <Link href={`/strategy-lab/${o.strategyId}`} className={className} title={strategyLabel(o)}>
+    <Link href={href} className={className} title={strategyLabel(o)}>
       {text}
     </Link>
   );
