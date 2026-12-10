@@ -150,10 +150,14 @@ export function PositionCards({
   positions,
   when,
   onClose,
+  showAccount = true,
 }: {
   positions: PositionDto[];
   when: (iso: string | null) => string;
-  onClose: (p: PositionDto) => void;
+  /** Without it the cards have no Close button (the Holdings pop-up, N681). */
+  onClose?: ((p: PositionDto) => void) | undefined;
+  /** Off where every card is on one account already (the Holdings pop-up). */
+  showAccount?: boolean;
 }) {
   return (
     <ul aria-label="Positions" className="space-y-2" data-phone>
@@ -194,18 +198,22 @@ export function PositionCards({
               strategyNumber={p.strategyNumber}
             />
           </p>
-          <p className="text-xs">
-            <AccountLabel name={p.accountName} mode={p.accountMode} />
-          </p>
-          <div className="mt-2">
-            {p.closing ? (
-              <span className="text-xs text-ink-muted">Close order working</span>
-            ) : p.runtimeStatus === 'stopped' ? (
-              <Button variant="danger" className="w-full" onClick={() => onClose(p)}>
-                Close {p.symbol}
-              </Button>
-            ) : null}
-          </div>
+          {showAccount && (
+            <p className="text-xs">
+              <AccountLabel name={p.accountName} mode={p.accountMode} />
+            </p>
+          )}
+          {onClose && (
+            <div className="mt-2">
+              {p.closing ? (
+                <span className="text-xs text-ink-muted">Close order working</span>
+              ) : p.runtimeStatus === 'stopped' ? (
+                <Button variant="danger" className="w-full" onClick={() => onClose(p)}>
+                  Close {p.symbol}
+                </Button>
+              ) : null}
+            </div>
+          )}
         </li>
       ))}
     </ul>
