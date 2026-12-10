@@ -1,9 +1,11 @@
 'use client';
 
+import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import { Table, Td, TdNumeric, Th } from '@tm/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
 
 /**
  * Research › Movers (N665, ADR 0181): Alpaca's lists of the day's most active
@@ -53,14 +55,9 @@ const pct = (n: number | undefined) =>
   n === undefined ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
 const count = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('en-US'));
 
-function timeOf(iso: string | null): string {
+function timeOf(iso: string | null, prefs: DisplayPreferences): string {
   if (!iso) return 'time unknown';
-  return new Date(iso).toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'America/New_York',
-    timeZoneName: 'short',
-  });
+  return formatDateTime(iso, prefs, { hour: 'numeric', minute: '2-digit' });
 }
 
 function SymbolCell({ row }: { row: MarketListRowView }) {
@@ -77,6 +74,7 @@ function SymbolCell({ row }: { row: MarketListRowView }) {
 }
 
 function ListTable({ list }: { list: MarketListView }) {
+  const prefs = useDisplayPrefs();
   const movers = list.kind === 'gainers' || list.kind === 'losers';
   return (
     <section aria-labelledby={`list-${list.kind}`} className="min-w-0">
@@ -84,7 +82,7 @@ function ListTable({ list }: { list: MarketListView }) {
         <h2 id={`list-${list.kind}`} className="text-sm font-semibold">
           {TITLES[list.kind]}
         </h2>
-        <span className="text-xs text-ink-muted">As of {timeOf(list.asOf)}</span>
+        <span className="text-xs text-ink-muted">As of {timeOf(list.asOf, prefs)}</span>
       </div>
       {list.rows.length === 0 ? (
         <p className="text-sm text-ink-muted">Nothing yet today.</p>

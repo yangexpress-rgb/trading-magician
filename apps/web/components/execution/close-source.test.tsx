@@ -46,13 +46,13 @@ describe('CloseSource (N652)', () => {
     expect(t).toContain(
       'Source: Alpaca (SIP feed), daily bars, split- and dividend-adjusted, regular session',
     );
-    expect(t).toContain('QQQ bar ending Dec 8, 2026, 04:00 PM EST');
-    expect(t).toContain('Decided Dec 8, 2026, 04:01 PM EST; values are as stored then.');
+    expect(t).toContain('QQQ bar ending Dec 8, 2026, 04:00 PM ET');
+    expect(t).toContain('Decided Dec 8, 2026, 04:01 PM ET; values are as stored then.');
   });
   it('a reading kept before provenance says the feed was not recorded, with the bars its rows read', () => {
     const t = text({ ...base, provenance: null });
     expect(t).toContain('Source: not recorded with this reading');
-    expect(t).toContain('Decided and kept Dec 8, 2026, 04:01 PM EST');
+    expect(t).toContain('Decided and kept Dec 8, 2026, 04:01 PM ET');
     expect(t).toContain('QQQ daily bars, split- and dividend-adjusted, regular session');
   });
 });

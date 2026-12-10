@@ -2,6 +2,7 @@
 
 import { ApiError, type StockScreenDto } from '@tm/contracts';
 import {
+  formatClock,
   fromScreenTuple,
   AVAILABLE_STOCK_GROUPS,
   stockGroup,
@@ -12,6 +13,7 @@ import { Alert, Badge, Button, cx } from '@tm/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { apiClient } from '@/lib/api-client';
 import {
   COLUMN_BY_KEY,
@@ -61,12 +63,6 @@ const rawFrom = (ranges: ScreenFilters['ranges']): RawRanges =>
     ]),
   );
 
-const nyTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-US', {
-    timeZone: 'America/New_York',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
 const nyDay = (date: string) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
     weekday: 'short',
@@ -91,6 +87,7 @@ export function StockScreener({
   initialQuery: string;
 }) {
   const router = useRouter();
+  const prefs = useDisplayPrefs();
   // With a real feed the screen opens on the S&P 500; a demo feed (tests) has only its own instruments.
   const defaultUniverse: Universe = canScreenMarket ? 'sp500' : 'all';
   const start = useMemo(
@@ -417,7 +414,7 @@ export function StockScreener({
                 {' · '}
                 {screen.sessionDate &&
                   `“Today” is the session of ${nyDay(screen.sessionDate)}; “yesterday” is the one before. `}
-                Prices as of {nyTime(screen.updatedAt)} New York time.
+                Prices as of {formatClock(screen.updatedAt, prefs)}.
               </span>
             )}
           </p>

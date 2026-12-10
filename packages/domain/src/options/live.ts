@@ -1,4 +1,5 @@
 import { addDays, NYSE_ZONE } from '../market/calendar';
+import { formatClock, type DisplayPreferences } from '../time';
 import { daysBetween } from './chain';
 import type { DeriveRow, ExpiryValues } from './derive';
 import { DAYS_PER_YEAR } from './pricing';
@@ -48,11 +49,13 @@ export function chainBidAskText(feed: LiveChainView['feed']): string {
 
 /**
  * What the chain was priced at, in words (N564): "$672.16 (delayed consolidated
- * trade, 3:42 pm ET)", "$672.16 (consolidated trade, 3:42 pm ET)", "$672.16 (IEX trade, 3:42 pm ET)" or "$672.16 (last close)",
+ * trade, 3:42 PM ET)", "$672.16 (consolidated trade, 12:42 PM PT)", "$672.16 (IEX trade, 3:42 PM ET)" or "$672.16 (last close)",
  * with the time written as the chain time is.
  */
 export function pricedAtText(
   view: Pick<LiveChainView, 'underlyingPrice' | 'priceSource' | 'priceTime' | 'priceFeed'>,
+  /** The Profile time zone (N676); the default reads in ET. */
+  prefs: DisplayPreferences = { timeZone: NYSE_ZONE, locale: 'en-US' },
 ): string {
   const price = `$${view.underlyingPrice.toFixed(2)}`;
   if (view.priceSource === 'close') return `${price} (last close)`;
@@ -63,10 +66,7 @@ export function pricedAtText(
         : view.priceFeed === 'sip'
           ? 'consolidated trade'
           : 'delayed consolidated trade';
-    const time = new Date(view.priceTime)
-      .toLocaleTimeString('en-US', { timeZone: NYSE_ZONE, hour: 'numeric', minute: '2-digit' })
-      .toLowerCase();
-    return `${price} (${what}, ${time} ET)`;
+    return `${price} (${what}, ${formatClock(view.priceTime, prefs)})`;
   }
   return `${price} (the chain's own price)`;
 }

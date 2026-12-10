@@ -17,10 +17,15 @@ describe('Pause wording (N671)', () => {
     );
   });
 
-  it('says since when in New York time, and for how long', () => {
-    // S00085, Dec 9: paused at 11:01 AM.
+  it('says since when in the Profile time zone, zone named, and for how long', () => {
+    // S00085, Dec 9: paused at 11:01 AM New York.
     const at = '2026-12-09T16:01:00Z';
-    expect(pausedSince(at)).toBe('Dec 9, 11:01 AM ET');
+    expect(pausedSince(at, { timeZone: 'America/New_York', locale: 'en-US' })).toBe(
+      'Dec 9, 11:01 AM ET',
+    );
+    expect(pausedSince(at, { timeZone: 'America/Los_Angeles', locale: 'en-US' })).toBe(
+      'Dec 9, 8:01 AM PT',
+    );
     expect(pausedFor(at, Date.parse(at) + 30_000)).toBe('less than a minute');
     expect(pausedFor(at, Date.parse(at) + 4 * 60_000)).toBe('4 min');
     expect(pausedFor(at, Date.parse(at) + (3 * 60 + 12) * 60_000)).toBe('3 h 12 min');

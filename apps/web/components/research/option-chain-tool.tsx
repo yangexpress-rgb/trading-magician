@@ -22,6 +22,7 @@ import { Alert, Badge, cx } from '@tm/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { Segmented } from '@/components/segmented';
 import { defaultChainExpiry, formatChainTime, formatCount } from '@/lib/options-text';
 import { StockPicker } from './stock-picker';
@@ -93,6 +94,7 @@ export function OptionChainTool({
   optionsFeed: string | null;
   initial: OptionChainInitial;
 }) {
+  const prefs = useDisplayPrefs();
   const router = useRouter();
   const [instruments, setInstruments] = useState(initialInstruments);
   const [instrumentId, setInstrumentId] = useState(initial.instrumentId);
@@ -235,8 +237,8 @@ export function OptionChainTool({
             <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <Badge>{`Options from ${optionsFeed}`}</Badge>
               <span>
-                Chain at {formatChainTime(view.chainTime)} ({chainQuotesText(view.feed)}), priced at{' '}
-                {pricedAtText(view)}.
+                Chain at {formatChainTime(view.chainTime, prefs)} ({chainQuotesText(view.feed)}),
+                priced at {pricedAtText(view, prefs)}.
               </span>
             </p>
           )}

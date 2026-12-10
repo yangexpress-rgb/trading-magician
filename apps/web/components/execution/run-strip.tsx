@@ -1,11 +1,17 @@
 'use client';
 
 import { ApiError } from '@tm/contracts';
-import { DISPLAY_STATUS_LABELS, type DisplayStatus } from '@tm/domain';
+import {
+  DISPLAY_STATUS_LABELS,
+  formatDateTime,
+  type DisplayPreferences,
+  type DisplayStatus,
+} from '@tm/domain';
 import { Button } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { AccountLabel } from '@/components/accounts/account-label';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { PauseButton, PauseStatus } from '@/components/strategy/pause-control';
 import { StopDialog } from '@/components/strategy/stop-dialog';
 import { apiClient } from '@/lib/api-client';
@@ -25,12 +31,8 @@ export interface StripRun {
   autoResumes: boolean;
 }
 
-function since(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+function since(iso: string, prefs: DisplayPreferences): string {
+  return formatDateTime(iso, prefs, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /**
@@ -57,6 +59,7 @@ export function RunStrip({
   wheel: boolean;
 }) {
   const router = useRouter();
+  const prefs = useDisplayPrefs();
   const [stopRun, setStopRun] = useState<StripRun | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +100,7 @@ export function RunStrip({
                 </span>
               )}
               <span className="text-ink-muted">
-                {r.status === 'paused' ? 'started' : 'since'} {since(r.startedAt)}
+                {r.status === 'paused' ? 'started' : 'since'} {since(r.startedAt, prefs)}
               </span>
               {/* N671: Pause (or Unpause) beside Stop, which stays available while paused. */}
               {!r.awaitingConfirmation && (

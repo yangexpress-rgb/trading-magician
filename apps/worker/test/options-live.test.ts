@@ -224,7 +224,7 @@ describe("the chain is priced at the underlying's current delayed trade (N564, b
     expect(view.priceSource).toBe('quote');
     expect(view.priceTime).toBe('2026-11-06T20:59:00.000Z');
     expect(view.priceFeed).toBe('delayed_sip');
-    expect(pricedAtText(view)).toBe('$612.34 (delayed consolidated trade, 3:59 pm ET)');
+    expect(pricedAtText(view)).toBe('$612.34 (delayed consolidated trade, 3:59 PM ET)');
   });
 
   it('labels an IEX trade as IEX', async () => {
@@ -234,7 +234,7 @@ describe("the chain is priced at the underlying's current delayed trade (N564, b
       feed: 'iex',
     }));
     if ('error' in view) throw new Error(view.error);
-    expect(pricedAtText(view)).toBe('$611.00 (IEX trade, 1:00 pm ET)');
+    expect(pricedAtText(view)).toBe('$611.00 (IEX trade, 1:00 PM ET)');
   });
 
   it('ignores an after-hours trade and a failed request, falling back to the chain price', async () => {

@@ -31,6 +31,7 @@ import {
   timeTickIndexes,
   type Bar,
 } from '@/lib/research-text';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { Signed } from '@/components/signed';
 
 export type ChartStyle = 'line' | 'candles';
@@ -138,6 +139,7 @@ export function PriceChart({
   /** Controls drawn on the readout's row, before it, such as the Date row (N204). */
   leading?: ReactNode;
 }) {
+  const prefs = useDisplayPrefs();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -328,7 +330,7 @@ export function PriceChart({
     return () => el.removeEventListener('wheel', onWheel);
   }, [move]);
 
-  const summary = describeChart(symbol, vis, range, interval, moved);
+  const summary = describeChart(symbol, vis, range, interval, moved, prefs);
   const shown = active ?? vis.length - 1;
   const bar = vis[shown];
   const bodyW = Math.max(1, Math.min(12, geo.step * 0.7));
@@ -400,7 +402,7 @@ export function PriceChart({
   const fmtAxis = (v: number) => (comparing ? formatPercent(v, 1) : formatPrice(v));
   const span =
     firstBar && lastBar
-      ? `${formatBarTime(firstBar.t, interval)} to ${formatBarTime(lastBar.t, interval)}`
+      ? `${formatBarTime(firstBar.t, interval, prefs)} to ${formatBarTime(lastBar.t, interval, prefs)}`
       : '';
 
   // Labels on the right axis at each line's last value (N198), nudged apart so none overlap.
@@ -442,7 +444,7 @@ export function PriceChart({
           <div>
             <dt className="sr-only">Time</dt>
             <dd className="text-ink-muted">
-              {bar ? formatBarTime(bar.t, interval) : '—'}
+              {bar ? formatBarTime(bar.t, interval, prefs) : '—'}
               {active === null && bar && atNewest && atLatest ? ' · latest' : ''}
             </dd>
           </div>
@@ -738,7 +740,7 @@ export function PriceChart({
                 textAnchor={anchor}
                 className="fill-ink-muted text-[11px]"
               >
-                {formatAxisTime(b.t, axisScale)}
+                {formatAxisTime(b.t, axisScale, prefs)}
               </text>
             );
           })}
@@ -896,7 +898,7 @@ export function PriceChart({
                 .reverse()
                 .map(({ b, i }) => (
                   <tr key={b.t}>
-                    <Td className="text-content">{formatBarTime(b.t, interval)}</Td>
+                    <Td className="text-content">{formatBarTime(b.t, interval, prefs)}</Td>
                     <Td numeric>{formatPrice(b.open)}</Td>
                     <Td numeric>{formatPrice(b.high)}</Td>
                     <Td numeric>{formatPrice(b.low)}</Td>

@@ -9,11 +9,13 @@ export {
   PDT_WARNING,
 } from './trading-mode';
 export {
+  formatClock,
   formatDateTime,
   formatDateTimeWithZone,
   isoToZonedWallTime,
   isValidTimeZone,
   zonedWallTimeToIso,
+  zoneName,
   zoneOffsetMinutes,
   type DisplayPreferences,
 } from './time';

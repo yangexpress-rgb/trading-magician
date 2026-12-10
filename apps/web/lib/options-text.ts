@@ -1,5 +1,8 @@
 import {
+  formatClock,
+  formatDateTime,
   getMetric,
+  type DisplayPreferences,
   optionMetricId,
   type LiveChainView,
   type OptionSignalField,
@@ -130,20 +133,9 @@ export function figureDetail(field: OptionSignalField, values: OptionSignalValue
   return null;
 }
 
-/** "Chain at 4:14 pm ET, 6 Nov" for the feed line under the section. */
-export function formatChainTime(iso: string): string {
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString('en-US', {
-    timeZone: 'America/New_York',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  const day = d.toLocaleDateString('en-GB', {
-    timeZone: 'America/New_York',
-    day: 'numeric',
-    month: 'short',
-  });
-  return `${time.toLowerCase()} ET, ${day}`;
+/** "Chain at 1:14 PM PT, Nov 6" for the feed line, in the Profile time zone (N676). */
+export function formatChainTime(iso: string, prefs: DisplayPreferences): string {
+  return `${formatClock(iso, prefs)}, ${formatDateTime(iso, prefs, { month: 'short', day: 'numeric' })}`;
 }
 
 /** "Fri 18 Dec (20 days)" for the expiry picker. */

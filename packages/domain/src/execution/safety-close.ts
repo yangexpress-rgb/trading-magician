@@ -47,7 +47,7 @@ export function safetyCloseReason(t: SafetyCloseTrigger): string {
     case 'leg_failed':
       return `${SAFETY_CLOSE_LABELS.leg_failed}: another leg of this multi-leg order did not fill, and the strategy is set to cancel the rest and close filled legs.`;
     case 'closed_before_expiry':
-      return `${SAFETY_CLOSE_LABELS.closed_before_expiry}: the option expires today, so the app closes it from 15:00 New York time, at the mid and from 15:20 at the bid or ask, rather than hold it into expiry.`;
+      return `${SAFETY_CLOSE_LABELS.closed_before_expiry}: the option expires today, so the app closes it from 3:00 PM ET, at the mid, and from 3:20 PM ET at the bid or ask, rather than hold it into expiry.`;
     case 'assigned':
       return `${SAFETY_CLOSE_LABELS.assigned}: ${t.detail ?? 'a short option of this combo was assigned, so the broker delivered shares at the strike'}. The app closes the rest of the combo and the shares in the regular session.`;
     case 'dividend_risk':

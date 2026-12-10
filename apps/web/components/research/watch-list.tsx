@@ -1,6 +1,6 @@
 'use client';
 
-import { INDEX_BADGE } from '@tm/domain';
+import { formatDateTime, INDEX_BADGE } from '@tm/domain';
 import { Alert, Button, Card, cx } from '@tm/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -16,6 +16,7 @@ import {
   renameWatchListGroup,
   type WatchActionResult,
 } from '@/app/(app)/research/watch-list/actions';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { Signed } from '@/components/signed';
 import { CandidateList } from '@/components/strategy/candidate-list';
 import { useInstrumentLookup } from '@/components/strategy/use-instrument-lookup';
@@ -58,6 +59,7 @@ export function WatchList({
   const [list, setList] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const prefs = useDisplayPrefs();
   const [naming, setNaming] = useState(false);
   const [sort, setSort] = useState<WatchSort | null>(null);
   // Regular session by default; the Ext hours button adds pre-market and after-hours trades (N298).
@@ -175,7 +177,7 @@ export function WatchList({
         <span className="text-xs text-ink-muted">
           {extended
             ? 'Showing extended hours: Pre and Post prices are measured from the regular close.'
-            : 'Showing the regular session (9:30 AM to 4 PM New York).'}
+            : 'Showing the regular session (9:30 AM to 4 PM ET).'}
         </span>
       </div>
       {/* Side by side as the screen allows (N294): as many ~30rem columns as fit, one on a phone. */}
@@ -198,7 +200,7 @@ export function WatchList({
       <p className="max-w-4xl text-xs text-ink-muted" role="status" aria-live="off">
         {offline
           ? 'Prices are not updating: the app cannot be reached. Retrying…'
-          : `Updated ${new Date(list.asOf).toLocaleTimeString('en-US')}. Prices refresh every few seconds while US stocks trade (4 AM to 8 PM New York), once a minute otherwise.`}{' '}
+          : `Updated ${formatDateTime(list.asOf, prefs, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}. Prices refresh every few seconds while US stocks trade (4 AM to 8 PM ET), once a minute otherwise.`}{' '}
         Chg and Chg% compare the regular session with the close before it; with Ext hours on, Pre
         and Post prices are compared with the latest regular close. Prices come from Alpaca’s
         consolidated (SIP) feed, every US exchange. Indices are followed through the ETFs that track
@@ -417,6 +419,7 @@ function WatchRow({
   extended: boolean;
   act: Act;
 }) {
+  const prefs = useDisplayPrefs();
   const phase = extended && row.ext ? row.ext.phase : null;
   const kind = row.daily
     ? 'Daily close of'
@@ -425,9 +428,7 @@ function WatchRow({
       : phase === 'post'
         ? 'After-hours trade'
         : 'Regular session price';
-  const priced = row.priceAt
-    ? `${kind} ${new Date(row.priceAt).toLocaleString('en-US')}`
-    : 'No price yet';
+  const priced = row.priceAt ? `${kind} ${formatDateTime(row.priceAt, prefs)}` : 'No price yet';
   return (
     <tr className="border-b border-line/60 last:border-b-0 hover:bg-surface-2">
       <td className="py-2 pr-2 pl-4">

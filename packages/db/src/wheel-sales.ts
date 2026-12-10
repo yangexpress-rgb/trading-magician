@@ -2,7 +2,8 @@ import {
   assetTradesFromFills,
   contractInWords,
   isTerminalOrderState,
-  nyClock,
+  formatClock,
+  type DisplayPreferences,
   resolveCycleEnding,
   wheelAttribution,
   wheelCampaigns,
@@ -29,6 +30,9 @@ import {
   strategyVersions,
   wheelSales,
 } from './schema';
+
+/** Lines read without a reader's zone (tests, the worker) say ET. */
+const ET_PREFS: DisplayPreferences = { timeZone: 'America/New_York', locale: 'en-US' };
 
 /**
  * A Wheel run's sales (N407, N408, ADR 0126): rebuilt from its fills on every
@@ -344,7 +348,10 @@ const netWords = (net: Decimal) =>
  * how each order it placed ended, never in completed language for an order
  * that did not fill.
  */
-export function placedLineOf(rows: readonly DecisionOrder[]): string {
+export function placedLineOf(
+  rows: readonly DecisionOrder[],
+  prefs: DisplayPreferences = ET_PREFS,
+): string {
   const placed = rows.filter((r) => r.state !== 'rejected');
   if (placed.length === 0) return 'Nothing was placed';
   const count = (pred: (r: DecisionOrder) => boolean) =>
@@ -403,7 +410,7 @@ export function placedLineOf(rows: readonly DecisionOrder[]): string {
     .filter((d): d is Date => d !== null)
     .sort((a, b) => b.getTime() - a.getTime())[0];
   const how = placed.every((r) => r.state === 'expired') ? 'expired unfilled' : 'canceled unfilled';
-  return `${verb}; ${how}${last ? ` at ${nyClock(last)} ET` : ''}`;
+  return `${verb}; ${how}${last ? ` at ${formatClock(last, prefs)}` : ''}`;
 }
 
 /**
@@ -414,6 +421,7 @@ export function placedLineOf(rows: readonly DecisionOrder[]): string {
 export function dayOverOf(
   rows: readonly DecisionOrder[],
   decidedToday: boolean,
+  prefs: DisplayPreferences = ET_PREFS,
 ): { at: string; text: string } | undefined {
   const placed = rows.filter((r) => r.state !== 'rejected');
   if (!decidedToday || placed.length === 0) return undefined;
@@ -423,7 +431,7 @@ export function dayOverOf(
     .map((r) => r.terminalAt)
     .filter((d): d is Date => d !== null)
     .sort((a, b) => b.getTime() - a.getTime())[0];
-  const when = last ? ` at ${nyClock(last)} ET` : '';
+  const when = last ? ` at ${formatClock(last, prefs)}` : '';
   const what = placed.some((r) => r.orderGroupId)
     ? 'The set'
     : placed.length > 1
@@ -566,6 +574,8 @@ export interface WheelRunSales {
 export async function listWheelSales(
   tx: Transaction,
   runtimeIds: readonly string[],
+  /** The reader's Profile time zone for the times in its lines (N676). */
+  prefs: DisplayPreferences = ET_PREFS,
 ): Promise<Map<string, WheelRunSales>> {
   const out = new Map<string, WheelRunSales>();
   if (runtimeIds.length === 0) return out;
@@ -635,8 +645,8 @@ export async function listWheelSales(
     const last = wheel?.last ?? null;
     // N575, N576: the decision's orders as they stand now: how each ended, and whether the day is over.
     const orders = last?.at !== undefined ? await decisionOrders(tx, id, new Date(last.at)) : [];
-    const dayOver = last ? dayOverOf(orders, wheel?.decidedOn === last.day) : undefined;
-    const line = last?.at !== undefined ? placedLineOf(orders) : undefined;
+    const dayOver = last ? dayOverOf(orders, wheel?.decidedOn === last.day, prefs) : undefined;
+    const line = last?.at !== undefined ? placedLineOf(orders, prefs) : undefined;
     if (own.length === 0 && !last) continue;
     const assets = await processAssetTrades(tx, id);
     const sales = own.map((r): WheelSaleView => ({

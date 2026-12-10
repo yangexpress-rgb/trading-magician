@@ -42,7 +42,7 @@ export async function platformBars(
     bars,
     dataVersion: `cnn-${last?.date ?? 'none'}-${days.length}`,
     warnings: [
-      `${request.symbol} is CNN's end-of-day score, known from ${FNG_PUBLISH_AT} New York on its day; values as currently published by CNN (${CNN_DISPLAY_TERMS.attribution})`,
+      `${request.symbol} is CNN's end-of-day score, known from ${FNG_PUBLISH_AT} ET on its day; values as currently published by CNN (${CNN_DISPLAY_TERMS.attribution})`,
     ],
   };
 }

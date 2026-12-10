@@ -36,7 +36,7 @@ export function earningsFeedProvider(provider: 'fmp' | 'finnhub'): EarningsFeedP
           ok: false,
           entitlement: 'unknown',
           realtime: false,
-          error: 'The nightly calendar fetch has not run yet (it runs after 18:30 New York)',
+          error: 'The nightly calendar fetch has not run yet (it runs after 6:30 PM ET)',
         };
       if (state.status === 'failed')
         return {
@@ -61,9 +61,9 @@ export function earningsFeedProvider(provider: 'fmp' | 'finnhub'): EarningsFeedP
           realtime: false,
           // Say since when, so a stalled worker reads differently from a refused key (N288).
           error: state.lastOkAt
-            ? `No calendar has been fetched for two days: the last fetch that worked was ${nyTime(state.lastOkAt)} New York time${
+            ? `No calendar has been fetched for two days: the last fetch that worked was ${nyTime(state.lastOkAt)} ET${
                 state.lastRunAt && state.lastRunAt > state.lastOkAt
-                  ? `, the last try started ${nyTime(state.lastRunAt)}`
+                  ? `, the last try started ${nyTime(state.lastRunAt)} ET`
                   : ', and no fetch has been tried since'
               }`
             : 'No calendar has been fetched for two days',

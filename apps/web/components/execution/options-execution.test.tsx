@@ -108,7 +108,7 @@ describe('a set priced from the broker report, as Execution › Positions reads 
     });
     const t = text(renderToStaticMarkup(<TradeSummary runs={[pricedRun]} prefs={prefs} />));
     expect(t).toContain(
-      "Current value −$153.00 (closing it would take a $1.53 debit); open P/L −$82.00, at the broker's prices from Mon, Dec 7, 12:40 PM.",
+      "Current value −$153.00 (closing it would take a $1.53 debit); open P/L −$82.00, at the broker's prices from Mon, Dec 7, 12:40 PM ET.",
     );
     expect(t).toContain("options at the broker's last prices");
     const p = text(renderToStaticMarkup(<SetPositions runs={[pricedRun]} prefs={prefs} />));
@@ -157,15 +157,15 @@ describe('S00085-ED Dec 7 in the new structure (§5, §7)', () => {
     }));
     const t = text(renderToStaticMarkup(<TradeTimelines cycles={cycles} prefs={prefs} />));
     const order = [
-      "10:00:11 AM — Decision deferred: The app's options request budget had no room this minute",
-      "10:01:14 AM — Refused before placing: The order for the EEM 57 put, expiring Fri Jan 8 wasn't sent because its spread was 152.9% of the mid (the limit is 30%). Quote $0.48 bid / $3.60 ask, 2s old. Nothing was sent to the broker.",
-      '10:30:07 AM — Retry: The picker moved to the 58 strike',
+      "10:00:11 AM ET — Decision deferred: The app's options request budget had no room this minute",
+      "10:01:14 AM ET — Refused before placing: The order for the EEM 57 put, expiring Fri Jan 8 wasn't sent because its spread was 152.9% of the mid (the limit is 30%). Quote $0.48 bid / $3.60 ask, 2s old. Nothing was sent to the broker.",
+      '10:30:07 AM ET — Retry: The picker moved to the 58 strike',
       'Set priced at the mids: net credit $1.04; floor $0.60.',
-      '10:30:08 AM — Placed at $1.04 credit as one 2-leg order.',
-      '10:31:40 AM — Stepped to $0.93 credit (step 1 of 4).',
-      '10:33:12 AM — Stepped to $0.82 credit (step 2 of 4).',
-      '10:34:46 AM — Stepped to $0.71 credit (step 3 of 4).',
-      '10:34:46 AM — Filled: sold 1 EEM 58 put, expiring Fri Jan 8 @ $1.99, bought 1 EEM 55 put, expiring Fri Jan 8 @ $1.28; net credit $0.71 (+$71.00).',
+      '10:30:08 AM ET — Placed at $1.04 credit as one 2-leg order.',
+      '10:31:40 AM ET — Stepped to $0.93 credit (step 1 of 4).',
+      '10:33:12 AM ET — Stepped to $0.82 credit (step 2 of 4).',
+      '10:34:46 AM ET — Stepped to $0.71 credit (step 3 of 4).',
+      '10:34:46 AM ET — Filled: sold 1 EEM 58 put, expiring Fri Jan 8 @ $1.99, bought 1 EEM 55 put, expiring Fri Jan 8 @ $1.28; net credit $0.71 (+$71.00).',
     ];
     let from = 0;
     for (const piece of order) {

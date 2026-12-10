@@ -31,7 +31,7 @@ describe('Movers lists', () => {
     );
     const t = text(html);
     expect(t).toContain('Top gainers');
-    expect(t).toContain('As of 10:59 AM EST');
+    expect(t).toContain('As of 10:59 AM ET');
     expect(t).toContain('UP $12.50 $2.50 +25.00%');
     expect(html).toContain('href="/research?instrument=i-up"');
     expect(html).not.toContain('instrument=null');

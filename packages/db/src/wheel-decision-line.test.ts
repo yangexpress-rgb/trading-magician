@@ -19,10 +19,17 @@ const row = (state: string, extra: Partial<Parameters<typeof dayOverOf>[0][numbe
   }) as Parameters<typeof dayOverOf>[0][number];
 
 describe('the day-over line after a placement ends unfilled (fill-mechanics note Item 2, N575)', () => {
-  it('a Wheel put canceled unfilled says the day is over, at its New York time', () => {
+  it('a Wheel put canceled unfilled says the day is over, at its time in ET by default', () => {
     expect(dayOverOf([row('rejected'), row('canceled')], true)?.text).toBe(
-      "The order ended unfilled at 10:36 ET. A placement ends the day's entries, so there are no more tries today; the next decision is on the strategy's next scheduled day.",
+      "The order ended unfilled at 10:36 AM ET. A placement ends the day's entries, so there are no more tries today; the next decision is on the strategy's next scheduled day.",
     );
+  });
+
+  it("names the time in the reader's Profile time zone (N676)", () => {
+    expect(
+      dayOverOf([row('canceled')], true, { timeZone: 'America/Los_Angeles', locale: 'en-US' })
+        ?.text,
+    ).toMatch(/^The order ended unfilled at 7:36 AM PT\./);
   });
 
   it('says nothing while an order works, once one fills, with nothing placed, or before the day is decided', () => {
@@ -55,7 +62,7 @@ describe('the Sales line from how each order ended (fill-mechanics note Item 3, 
 
   it('a set canceled unfilled is sent, never sold', () => {
     expect(placedLineOf(condor('canceled'))).toBe(
-      'Sent a set (sell 1 call and 1 put, buy 2 contracts) at a $2.36 credit; canceled unfilled at 12:04 ET',
+      'Sent a set (sell 1 call and 1 put, buy 2 contracts) at a $2.36 credit; canceled unfilled at 12:04 PM ET',
     );
   });
 
@@ -70,7 +77,7 @@ describe('the Sales line from how each order ended (fill-mechanics note Item 3, 
 
   it('a Wheel put: sent and canceled, or sold at its fill; nothing placed says so', () => {
     expect(placedLineOf([row('rejected'), row('canceled')])).toBe(
-      'Sent an order to sell 1 put at $1.10; canceled unfilled at 10:36 ET',
+      'Sent an order to sell 1 put at $1.10; canceled unfilled at 10:36 AM ET',
     );
     expect(placedLineOf([row('filled', { filled: '1', averagePrice: '1.12' })])).toBe(
       'Sold 1 put at $1.12',
