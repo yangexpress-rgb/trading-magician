@@ -211,6 +211,34 @@ describe('ATM IV fallback (N651)', () => {
   });
 });
 
+describe('one-sided IV30 (N673)', () => {
+  const near = F2_ROWS[0]?.expiry;
+  const blank = (expiry: string | undefined) =>
+    F2_ROWS.map((r) => (r.expiry === expiry ? { ...r, iv: null, bid: 1, ask: 3 } : r));
+
+  it('no ATM IV under 30 days: IV30 is the 45-day ATM IV, marked fallback', () => {
+    const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows: blank(near) });
+    expect(r.expiries[0]?.atmIv).toBeNull();
+    close(r.values.iv30, 0.205, 1e-9);
+    expect(r.ivBasis).toBe('fallback');
+    expect(r.values.expected_move_1d_pct).not.toBeNull();
+  });
+
+  it('no ATM IV over 30 days: IV30 is the 20-day ATM IV, marked fallback', () => {
+    const far = F2_ROWS[F2_ROWS.length - 1]?.expiry;
+    const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows: blank(far) });
+    close(r.values.iv30, 0.185, 1e-9);
+    expect(r.ivBasis).toBe('fallback');
+  });
+
+  it('no ATM IV at all stays empty', () => {
+    const rows = F2_ROWS.map((r) => ({ ...r, iv: null }));
+    const r = deriveSignals({ asOfDate: F2_AS_OF, S: F2_S, r: F2_R, q: F2_Q, rows });
+    expect(r.values.iv30).toBeNull();
+    expect(r.ivBasis).toBeNull();
+  });
+});
+
 describe('smileAtForward', () => {
   const rows = [
     { strike: 95, iv: 0.3 },
