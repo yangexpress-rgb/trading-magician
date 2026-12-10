@@ -32,7 +32,7 @@ import type { CboeProvider, Fetch } from '../cboe';
  *   2026-12-02); `quotes: false` (INDEX_QUOTES=off) sends none.
  * - Each index's daily figures (last close, 52-week range) from the same
  *   history its daily bars come from, refreshed every 30 minutes.
- * - Live SPX and NDX estimates from SPY and QQQ (N687, ADR 0190): every 15
+ * - Live SPX and NDX estimates from SPY and QQQ (N687, ADR 0190): every 5
  *   seconds in the regular session, the ETFs' latest SIP quote and trade
  *   times each index's close/ETF close ratio. Each Cboe quote is matched to the
  *   estimate of its minute and the gap kept per day, so the strip can say how
@@ -300,7 +300,7 @@ export interface IndexLoop {
 }
 
 export function startIndexLoop(o: IndexJobOptions & { pollMs?: number }): IndexLoop {
-  // Every 15 seconds with live estimates (Cboe is still read once a minute), else once a minute.
+  // Every 5 seconds with live estimates (Cboe is still read once a minute), else once a minute.
   const pollMs = o.pollMs ?? (o.etfs ? INDEX_ESTIMATE_POLL_MS : 60_000);
   const state = newIndexJobState();
   let running = true;

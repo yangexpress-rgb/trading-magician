@@ -14,6 +14,7 @@ import { Suspense, type ReactNode } from 'react';
 import { AskAiButton, AskAiPanel, type AskAgent } from './ask-ai/ask-ai-panel';
 import { EscapeCloses } from './escape-closes';
 import { InstallAppButton } from './install-app-button';
+import { SidebarIndexBanner } from './indices/index-ticker';
 import { NavLink } from './nav-link';
 import { NotificationsLink } from './notifications-link';
 import { PhoneShell } from './phone/phone-shell';
@@ -158,6 +159,10 @@ export function AppShell({
             <AskAiButton />
             <NotificationsLink />
             <InstallAppButton />
+          </div>
+          {/* SPX and NDX in the sidebar's free space (N688), desktop only. */}
+          <div className="hidden md:block phone:hidden">
+            <SidebarIndexBanner />
           </div>
           <div className="hidden px-4 py-4 text-xs text-ink-muted md:absolute md:bottom-0 md:block md:w-full phone:hidden">
             <p className="truncate" title={email}>

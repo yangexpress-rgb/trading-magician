@@ -1,0 +1,159 @@
+'use client';
+
+import {
+  formatDateTime,
+  INDEX_ESTIMATE_PROXIES,
+  type DisplayPreferences,
+  type StripRow,
+} from '@tm/domain';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
+
+/**
+ * SPX and NDX outside the Sentiment tab (N688, Yong 2026-12-10): a block at
+ * the top of the phone's Home and a banner in the desktop sidebar's free
+ * space. Same rows as the indices strip (N524, N687): "≈" marks a live
+ * estimate from SPY/QQQ, otherwise Cboe's 15-min delayed quote or the last
+ * close, each with its time. Read every 5 seconds (Yong 2026-12-10) while the window is
+ * visible; a tap opens Research › Sentiment.
+ */
+
+const POLL_MS = 5_000;
+
+/** The strip's rows from the server, read every 5 seconds while the window is visible. */
+export function useIndexRows(): StripRow[] | null {
+  const [rows, setRows] = useState<StripRow[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch('/api/v1/research/index-strip', { cache: 'no-store' });
+        if (!res.ok) return;
+        const body = (await res.json()) as { rows: StripRow[] };
+        if (!cancelled) setRows(body.rows);
+      } catch {
+        // Keep the last rows; the next read tries again.
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), POLL_MS);
+    const onVisible = () => void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+  return rows;
+}
+
+const level = (row: StripRow, locale: string) =>
+  row.last === null
+    ? '—'
+    : `${row.state === 'live' ? '≈ ' : ''}${row.last.toLocaleString(locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+
+const pct = (v: number | null, locale: string) =>
+  v === null
+    ? ''
+    : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toLocaleString(locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}%`;
+
+const tone = (v: number | null) => (v === null || v === 0 ? '' : v > 0 ? 'text-ok' : 'text-danger');
+
+/** The row's time, short: "Live est. · 1:32:15 PM", "15-min delayed · 1:17 PM", "Close · Dec 9". */
+export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
+  const clock = (iso: string, seconds = false) =>
+    formatDateTime(iso, prefs, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(seconds ? { second: '2-digit' } : {}),
+    });
+  if (row.state === 'live' && row.at)
+    return `Live est. from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
+  if (row.state === 'delayed' && row.at) return `15-min delayed · ${clock(row.at)}`;
+  if (!row.date) return 'No data yet';
+  const day = formatDateTime(
+    `${row.date}T12:00:00Z`,
+    { ...prefs, timeZone: 'UTC' },
+    { month: 'short', day: 'numeric' },
+  );
+  return row.state === 'unavailable' ? `Last close · ${day}` : `Close · ${day}`;
+}
+
+/** SPX and NDX only: the indices with a live estimate. */
+const proxied = (rows: StripRow[] | null) =>
+  rows?.filter((r) => INDEX_ESTIMATE_PROXIES[r.symbol]) ?? null;
+
+/** Desktop: a small banner in the sidebar's free space. */
+export function SidebarIndexBanner() {
+  const prefs = useDisplayPrefs();
+  const rows = proxied(useIndexRows());
+  if (!rows?.length) return null;
+  return (
+    <Link
+      href="/research/sentiment"
+      className="mx-2 mt-2 block rounded-md border border-line px-3 py-2 text-xs hover:bg-surface-2"
+      data-testid="sidebar-indices"
+      aria-label="Indices: open Sentiment"
+    >
+      {rows.map((r) => (
+        <div key={r.symbol} className="py-0.5" data-symbol={r.symbol}>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-semibold text-ink">{r.symbol}</span>
+            <span className="font-semibold text-ink tabular-nums">{level(r, prefs.locale)}</span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 text-ink-muted">
+            <span className="truncate">{tickerAsOf(r, prefs)}</span>
+            <span className={`tabular-nums ${tone(r.changePct)}`}>
+              {pct(r.changePct, prefs.locale)}
+            </span>
+          </div>
+        </div>
+      ))}
+    </Link>
+  );
+}
+
+/** Phone Home: a block of its own at the top. */
+export function HomeIndexBlock() {
+  const prefs = useDisplayPrefs();
+  const rows = proxied(useIndexRows());
+  if (!rows?.length) return null;
+  return (
+    <section aria-labelledby="home-indices" data-phone>
+      <h2 id="home-indices" className="sr-only">
+        Indices
+      </h2>
+      <Link
+        href="/research/sentiment"
+        className="grid grid-cols-2 gap-3"
+        data-testid="home-indices"
+      >
+        {rows.map((r) => (
+          <div
+            key={r.symbol}
+            className="rounded-md border border-line bg-surface p-3"
+            data-symbol={r.symbol}
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-semibold">{r.symbol}</span>
+              <span className={`text-xs tabular-nums ${tone(r.changePct)}`}>
+                {pct(r.changePct, prefs.locale)}
+              </span>
+            </div>
+            <p className="mt-1 text-lg font-semibold tabular-nums">{level(r, prefs.locale)}</p>
+            <p className="mt-0.5 text-xs text-ink-muted">{tickerAsOf(r, prefs)}</p>
+          </div>
+        ))}
+      </Link>
+    </section>
+  );
+}
