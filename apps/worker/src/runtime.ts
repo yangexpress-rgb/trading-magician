@@ -390,6 +390,11 @@ interface PassHealth {
   throttled?: boolean;
   /** Whether the price feed gave a fresh price this pass (N276); quiet quotes then count as current. */
   feedLive?: boolean;
+  /**
+   * An order was failed at send this pass (N685): the run's work is read again
+   * before planning, so its cycle settles in this pass, not the next.
+   */
+  refusedAtSend?: boolean;
 }
 
 /** Latest values of the series a condition reads, for the trigger event (§8.2). */
@@ -597,7 +602,7 @@ export async function runRuntimePass(
     const healed = sync.complete
       ? await reconcile(tx, broker, work, now, sync.unknown, health, options.optionsLifecycle)
       : 0;
-    if (sync.changed || healed > 0)
+    if (sync.changed || healed > 0 || health.refusedAtSend)
       work = withMembers((await loadRuntimeWork(tx, runtimeId, workerId)) ?? work);
 
     // 4. Automatic pauses (§8.6): a broker that stops answering, prices that go stale.
@@ -3279,7 +3284,7 @@ export function crossAccountRefusal(runAccountId: string, orderAccountId: string
  */
 async function refusedAtSend(
   tx: Transaction,
-  ctx: Pick<PassContext, 'work' | 'logger' | 'now'>,
+  ctx: Pick<PassContext, 'work' | 'logger' | 'now'> & { health?: PassHealth | undefined },
   intentIds: readonly string[],
   message: string,
 ): Promise<void> {
@@ -3305,6 +3310,7 @@ async function refusedAtSend(
     // An Entry's incident tells it, in words that say what the run meant to do.
     await markOrderFailed(tx, id, reason, { by: 'broker', notify: !entry });
   }
+  if (ctx.health) ctx.health.refusedAtSend = true;
   ctx.logger.warn({ intentIds, runtimeId: ctx.work.id, reason }, 'broker refused an order at send');
 }
 
