@@ -6,6 +6,7 @@ import type {
   AccountMonitorDto,
   ExecutionStatusDto,
   OrderListDto,
+  PerformanceTradeDto,
 } from '@tm/contracts';
 import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import { Alert, Button, cx, Dialog, TextField } from '@tm/ui';
@@ -17,6 +18,8 @@ import { GainMoney, GainPct } from '@/components/gain';
 import { CompositionBar, gainHint } from '@/components/performance/accounts-section';
 import { HoldingCards } from '@/components/performance/holding-cards';
 import { HoldingPositionsDialog } from '@/components/performance/holding-positions';
+import { CycleCards, CycleRecordDialog } from '@/components/cycles/cycle-records';
+import { accountCycles } from '@/lib/account-cycles';
 import { useExecutionStatus } from '@/components/phone/use-decisions';
 import { HomeIndexBlock } from '@/components/indices/index-ticker';
 import { usePhone } from '@/lib/phone';
@@ -37,6 +40,16 @@ export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
   const phone = usePhone();
   const accounts = useLive(
     useCallback(() => apiClient.performance.accounts({ mode: 'paper' }), []),
+  );
+  // Each account's cycles under Runs, phones only (Yong 2026-12-10, N697).
+  const cycles = useLive(
+    useCallback(
+      () =>
+        phone
+          ? apiClient.performance.trades({ mode: 'paper' }).then((d) => d.trades)
+          : Promise.resolve(null),
+      [phone],
+    ),
   );
   const session = status?.todaySession;
   const today = useLive(
@@ -80,7 +93,11 @@ export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
       {status && <NeedsDecision status={status} when={when} onChanged={reload} />}
       <Accounts data={accounts} />
       <Today orders={today} status={status} />
-      <Holdings data={accounts} when={when} />
+      {phone ? (
+        <Runs data={accounts} cycles={cycles} when={when} prefs={prefs} />
+      ) : (
+        <Holdings data={accounts} when={when} />
+      )}
       {status && <KillSwitch status={status} onChanged={reload} />}
     </div>
   );
@@ -489,6 +506,138 @@ function AccountHoldings({ c, when }: { c: AccountMonitorCardDto; when: (iso: st
         source={h.source}
         onClose={() => setShown(null)}
         when={when}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Runs (phones)
+
+/** Cycles shown per account before "Show more". */
+const CYCLES_SHOWN = 10;
+
+/**
+ * Phone Home's Runs (Yong, 2026-12-10, N697; it was Holdings): per broker
+ * account, the cash/long/short bar, the holdings folded away until tapped,
+ * then the account's cycles as Execution › Cycles cards (N682), latest
+ * activity first.
+ */
+function Runs({
+  data,
+  cycles,
+  when,
+  prefs,
+}: {
+  data: AccountMonitorDto | null;
+  cycles: PerformanceTradeDto[] | null;
+  when: (iso: string) => string;
+  prefs: DisplayPreferences;
+}) {
+  if (!data) return null;
+  return (
+    <Section title="Runs">
+      {data.cards.length === 0 ? (
+        <p className="text-sm text-ink-muted">No broker account is connected.</p>
+      ) : (
+        <div className="space-y-6">
+          {data.cards.map((c) => (
+            <AccountRuns key={c.accountId} c={c} cycles={cycles} when={when} prefs={prefs} />
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function AccountRuns({
+  c,
+  cycles,
+  when,
+  prefs,
+}: {
+  c: AccountMonitorCardDto;
+  cycles: PerformanceTradeDto[] | null;
+  when: (iso: string) => string;
+  prefs: DisplayPreferences;
+}) {
+  const h = c.holdings;
+  const n = h.rows.length;
+  const [holdingsOpen, setHoldingsOpen] = useState(false);
+  const [shown, setShown] = useState<AccountHoldingRowDto | null>(null);
+  const [details, setDetails] = useState<PerformanceTradeDto | null>(null);
+  const [more, setMore] = useState(false);
+  const mine = cycles ? accountCycles(cycles, c.accountId) : null;
+  const visible = mine ? (more ? mine : mine.slice(0, CYCLES_SHOWN)) : null;
+  const holdingsId = `home-holdings-${c.accountId}`;
+  return (
+    <div className="space-y-2">
+      <p className="flex items-baseline justify-between gap-2">
+        <Link
+          href={`/performance/accounts?account=${c.accountId}#account-${c.accountId}`}
+          className="min-w-0 truncate font-semibold hover:underline"
+        >
+          {accountText(c.nickname, c.mode)}
+        </Link>
+        <span className="shrink-0 text-xs text-ink-muted">
+          {n} {n === 1 ? 'position' : 'positions'}
+        </span>
+      </p>
+      <CompositionBar holdings={h} />
+      {/* Holdings start folded (Yong 2026-12-10); a tap opens them. */}
+      <button
+        type="button"
+        aria-expanded={holdingsOpen}
+        aria-controls={holdingsId}
+        onClick={() => setHoldingsOpen((o) => !o)}
+        className={cx(card, 'flex min-h-11 w-full items-center justify-between text-left text-sm')}
+      >
+        <span className="font-semibold">Holdings</span>
+        <span className="text-ink-muted">
+          {n} {n === 1 ? 'position' : 'positions'} {holdingsOpen ? '▴' : '▾'}
+        </span>
+      </button>
+      {holdingsOpen && (
+        <div id={holdingsId}>
+          {n === 0 ? (
+            <p className={cx(card, 'text-sm')}>No positions: the account is all cash.</p>
+          ) : (
+            <HoldingCards rows={h.rows} label={`${c.nickname} holdings`} onOpen={setShown} />
+          )}
+        </div>
+      )}
+      <HoldingPositionsDialog
+        accountId={c.accountId}
+        holding={shown}
+        source={h.source}
+        onClose={() => setShown(null)}
+        when={when}
+      />
+      <h3 className="pt-1 text-sm font-semibold">Cycles</h3>
+      {!visible || !mine ? (
+        <p className="text-sm text-ink-muted">Loading cycles…</p>
+      ) : mine.length === 0 ? (
+        <p className="text-sm text-ink-muted">No cycle has traded in this account yet.</p>
+      ) : (
+        <>
+          <CycleCards
+            label={`${c.nickname} cycles`}
+            trades={visible}
+            prefs={prefs}
+            showStrategy
+            onDetails={setDetails}
+          />
+          {mine.length > CYCLES_SHOWN && (
+            <Button variant="secondary" className="w-full" onClick={() => setMore((m) => !m)}>
+              {more ? 'Show fewer' : `Show all ${mine.length} cycles`}
+            </Button>
+          )}
+        </>
+      )}
+      <CycleRecordDialog
+        trade={details}
+        when={(iso) => (iso ? when(iso) : '—')}
+        onClose={() => setDetails(null)}
       />
     </div>
   );

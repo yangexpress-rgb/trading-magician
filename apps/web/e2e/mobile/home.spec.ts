@@ -53,12 +53,14 @@ test('Home leads with decisions, then accounts, today and holdings', async ({ pa
     page.getByRole('navigation', { name: 'Phone' }).getByRole('link', { name: /^Home/ }),
   ).toContainText('3');
 
-  for (const name of ['Accounts', 'Orders today', 'Holdings'])
+  for (const name of ['Accounts', 'Orders today', 'Runs'])
     await expect(page.getByRole('region', { name })).toBeVisible();
-  // Holdings replaced Running strategies (Yong, 2026-12-02); these runs trade
-  // on the built-in paper account, which has no broker holdings.
+  // Holdings replaced Running strategies (Yong, 2026-12-02) and is now Runs on
+  // phones (N697); these runs trade on the built-in paper account, which has
+  // no broker account card.
   await expect(page.getByRole('region', { name: 'Running strategies' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Holdings' })).toContainText(
+  await expect(page.getByRole('region', { name: 'Holdings' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Runs' })).toContainText(
     'No broker account is connected.',
   );
   // No title row on the phone (N696): no "Updated" time, the heading kept for screen readers.
@@ -66,7 +68,7 @@ test('Home leads with decisions, then accounts, today and holdings', async ({ pa
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toHaveCount(1);
 
   // Check 3: every section heading starts within two screens (844 px each).
-  for (const name of ['Needs your decision', 'Accounts', 'Orders today', 'Holdings']) {
+  for (const name of ['Needs your decision', 'Accounts', 'Orders today', 'Runs']) {
     const box = await page.getByRole('heading', { level: 2, name }).boundingBox();
     expect(box!.y, `${name} heading`).toBeLessThan(2 * 844);
   }
