@@ -1,5 +1,6 @@
 import {
   STRATEGY_CATEGORIES,
+  type CycleNow,
   type OptionStory,
   type StrategyCategory,
   type WheelCampaigns,
@@ -269,6 +270,12 @@ export interface PerformanceTradeDto {
   option: OptionStory | null;
   /** A process (Wheel-type) cycle's campaigns (§4.4); null for any other cycle. */
   campaigns: WheelCampaigns | null;
+  /**
+   * Where an open cycle stands now (N675, Cycles live-data brief v0.1): NOW in
+   * ENTRY PRICE units, value, open P/L, RETURN and the price ladder, from one
+   * source per cycle (its stored exit check, or Positions prices). Null once closed.
+   */
+  now: CycleNow | null;
   legs: PerformanceTradeLegDto[];
 }
 

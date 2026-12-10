@@ -55,6 +55,7 @@ const trade = (over: Partial<PerformanceTradeDto> = {}): PerformanceTradeDto => 
   ending: null,
   option: null,
   campaigns: null,
+  now: null,
   legs: [leg('COIN')],
   ...over,
 });

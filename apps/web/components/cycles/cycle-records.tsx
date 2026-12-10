@@ -7,6 +7,7 @@ import {
   nyDate,
   type ConditionNode,
   type DisplayPreferences,
+  type UnderlyingNow,
 } from '@tm/domain';
 import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
 import { DataTable } from '@/components/list/data-table';
@@ -41,6 +42,16 @@ import {
 import { formatPrice, ORDER_STATE, PHASE_LABELS } from '@/lib/order-text';
 import { conditionCheckLines, SIDE_LABELS } from '@/lib/strategy-text';
 import { Ticker } from '@/components/ticker/ticker';
+import {
+  ladderParts,
+  netValue,
+  nowStampText,
+  nowValue,
+  openNow,
+  openReturnBasisText,
+  returnValue,
+  underlyingStampText,
+} from '@/lib/cycle-now-text';
 import { strategyExecutionPath } from '@/lib/execution-tabs';
 
 /**
@@ -154,6 +165,7 @@ export function cycleColumns({
               {structureText(t.option)}
             </div>
           )}
+          <LadderLine trade={t} prefs={prefs} />
         </>
       ),
       sortValue: (t) => t.option?.underlying ?? assetText(t),
@@ -189,6 +201,15 @@ export function cycleColumns({
       cell: (t) => <PriceCell price={entryPrice(t)} kind={priceKind(t, entryPrice(t))} />,
       sortValue: (t) => entryPrice(t),
       filter: { kind: 'number', value: (t) => entryPrice(t) },
+    },
+    {
+      // N675: the live counterpart of Exit price, same units and sign.
+      id: 'now',
+      label: 'Now',
+      numeric: true,
+      cell: (t) => <NowCell trade={t} prefs={prefs} />,
+      sortValue: (t) => nowValue(t),
+      filter: { kind: 'number', value: (t) => nowValue(t) },
     },
     {
       id: 'exitQuantity',
@@ -243,8 +264,8 @@ export function cycleColumns({
       label: 'Net P/L',
       numeric: true,
       cell: (t) => <NetCell trade={t} />,
-      sortValue: (t) => money(t.net),
-      filter: { kind: 'number', value: (t) => money(t.net), pnl: true },
+      sortValue: (t) => netValue(t),
+      filter: { kind: 'number', value: (t) => netValue(t), pnl: true },
     },
     {
       id: 'return',
@@ -252,8 +273,8 @@ export function cycleColumns({
       numeric: true,
       cellClassName: 'whitespace-normal',
       cell: (t) => <ReturnCell trade={t} />,
-      sortValue: (t) => money(t.returnPct),
-      filter: { kind: 'number', value: (t) => money(t.returnPct), pnl: true },
+      sortValue: (t) => returnValue(t),
+      filter: { kind: 'number', value: (t) => returnValue(t), pnl: true },
     },
     {
       id: 'reason',
@@ -430,8 +451,73 @@ function PriceCell({ price, kind }: { price: number | null; kind?: 'credit' | 'd
   );
 }
 
+/**
+ * NOW (N675): an open cycle's closing cash flow now, in ENTRY PRICE units,
+ * with its time and basis under it; "—" for a closed cycle or no usable price.
+ */
+function NowCell({ trade: t, prefs }: { trade: PerformanceTradeDto; prefs: DisplayPreferences }) {
+  const now = openNow(t);
+  if (!now) return <span className="text-ink-muted">—</span>;
+  const price = now.price === null ? null : Number(now.price);
+  return (
+    <>
+      {price === null ? (
+        <span className="text-ink-muted" title={now.note ?? undefined}>
+          —
+        </span>
+      ) : (
+        <PriceCell price={price} kind={priceKind(t, price)} />
+      )}
+      <div className="whitespace-nowrap text-xs text-ink-muted">{nowStampText(now, prefs)}</div>
+    </>
+  );
+}
+
+/**
+ * The price ladder under an options cycle's asset (N675, brief §2C), per-share
+ * underlying units: Underlying · Strike (distance) · Breakeven (cushion).
+ */
+function LadderLine({
+  trade: t,
+  prefs,
+}: {
+  trade: PerformanceTradeDto;
+  prefs: DisplayPreferences;
+}) {
+  const ladder = openNow(t)?.ladder;
+  if (!ladder) return null;
+  const stampText = ladder.underlying ? underlyingStampText(ladder.underlying, prefs) : null;
+  return (
+    <>
+      <div className="whitespace-nowrap text-xs text-ink-muted">
+        {ladderParts(ladder).map((p, i) => (
+          <span key={p.term}>
+            {i > 0 && ' · '}
+            {p.term} <strong className="font-semibold text-content">{p.value}</strong>
+            {p.note && ` (${p.note})`}
+          </span>
+        ))}
+      </div>
+      {stampText && (
+        <div className="whitespace-nowrap text-[11px] text-ink-muted">Prices as of {stampText}</div>
+      )}
+    </>
+  );
+}
+
 /** Return %, on the §4.2 bases for an options cycle (credit kept, max loss, debit paid). */
 function ReturnCell({ trade: t }: { trade: PerformanceTradeDto }) {
+  const now = openNow(t);
+  if (now) {
+    // N675: open cycles show the primary basis, so far; closed rows are unchanged.
+    if (now.returnPct === null) return <span className="text-ink-muted">—</span>;
+    return (
+      <>
+        <Signed value={now.returnPct}>{formatPct(now.returnPct, true)}</Signed>
+        <div className="whitespace-nowrap text-xs text-ink-muted">{openReturnBasisText(now)}</div>
+      </>
+    );
+  }
   if (t.returnPct === null) return <span className="text-ink-muted">—</span>;
   const lines = optionReturnLines(t);
   return (
@@ -452,6 +538,21 @@ function ReturnCell({ trade: t }: { trade: PerformanceTradeDto }) {
 }
 
 function NetCell({ trade: t }: { trade: PerformanceTradeDto }) {
+  const now = openNow(t);
+  if (now?.net != null) {
+    // N675: open P/L is labelled open, never confusable with a realised figure;
+    // a cycle that already banked a sale names the realised part inside it.
+    return (
+      <span className="whitespace-nowrap">
+        <Signed value={now.net}>{formatSignedMoney(now.net)}</Signed>
+        <span className="text-xs text-ink-muted">
+          {' '}
+          · open
+          {now.realised !== null && ` (incl. ${formatSignedMoney(now.realised)} realized)`}
+        </span>
+      </span>
+    );
+  }
   if (t.net === null) return <span className="text-ink-muted">—</span>;
   return (
     <>
@@ -564,8 +665,11 @@ export function CycleRecordDialog({
             <Item term="Net P/L">
               <NetCell trade={t} />
             </Item>
+            {openNow(t) && <OpenNowItems trade={t} when={when} />}
             <Item term="Return">
-              {t.returnPct === null ? (
+              {openNow(t) ? (
+                <ReturnCell trade={t} />
+              ) : t.returnPct === null ? (
                 '—'
               ) : t.option ? (
                 <ReturnCell trade={t} />
@@ -593,7 +697,14 @@ export function CycleRecordDialog({
             </Item>
           </dl>
 
-          {t.option && <OptionStorySection story={t.option} closed={t.closedAt !== null} />}
+          {t.option && (
+            <OptionStorySection
+              story={t.option}
+              closed={t.closedAt !== null}
+              underlyingNow={openNow(t)?.ladder?.underlying ?? null}
+              when={when}
+            />
+          )}
           {t.campaigns && t.campaigns.campaigns.length > 0 && (
             <CampaignsSection campaigns={t.campaigns} when={when} />
           )}
@@ -676,6 +787,51 @@ export function CycleRecordDialog({
   );
 }
 
+/**
+ * Details' CURRENT VALUE and OPEN P/L (N675, brief §2D): the same figures the
+ * list derives NOW from, one source per cycle, with its time and basis.
+ */
+function OpenNowItems({
+  trade: t,
+  when,
+}: {
+  trade: PerformanceTradeDto;
+  when: (iso: string | null) => string;
+}) {
+  const now = openNow(t);
+  if (!now) return null;
+  const basis =
+    now.source === 'exit_check'
+      ? `at the touch, from the exit check of ${when(now.at)}`
+      : `at Positions prices of ${when(now.at)}${now.stale ? ' (stale)' : ''}`;
+  return (
+    <>
+      <Item term="Current value">
+        {now.value === null ? (
+          <span className="text-ink-muted" title={now.note ?? undefined}>
+            —{now.note ? ` (${now.note})` : ''}
+          </span>
+        ) : (
+          <>
+            <Signed value={now.value}>{formatSignedMoney(now.value)}</Signed>
+            <span className="text-xs text-ink-muted"> to close now, {basis}</span>
+          </>
+        )}
+      </Item>
+      <Item term="Open P/L">
+        {now.openPnl === null ? (
+          <span className="text-ink-muted">—</span>
+        ) : (
+          <>
+            <Signed value={now.openPnl}>{formatSignedMoney(now.openPnl)}</Signed>
+            <span className="text-xs text-ink-muted"> unrealized, after opening fees</span>
+          </>
+        )}
+      </Item>
+    </>
+  );
+}
+
 /** A process cycle's campaigns (brief v0.2 §4.4), as the strategy page's Sales section splits them. */
 function CampaignsSection({
   campaigns: { campaigns, unsegmented },
@@ -750,9 +906,14 @@ const NOT_RECORDED = <span className="text-ink-muted">Not recorded</span>;
 function OptionStorySection({
   story: o,
   closed,
+  underlyingNow,
+  when,
 }: {
   story: NonNullable<PerformanceTradeDto['option']>;
   closed: boolean;
+  /** N675: the underlying's price now, for an open cycle. */
+  underlyingNow: UnderlyingNow | null;
+  when: (iso: string | null) => string;
 }) {
   const at = (p: { price: string; at: string } | null) =>
     p ? `${formatMoney(p.price)} at order time` : null;
@@ -794,13 +955,24 @@ function OptionStorySection({
           <Item term="Cash set aside">{formatMoney(o.cashSetAside)}</Item>
         )}
         <Item term="Underlying at entry">{at(o.underlyingAtEntry) ?? NOT_RECORDED}</Item>
-        <Item term="Underlying at exit">
-          {closed ? (
-            (at(o.underlyingAtExit) ?? NOT_RECORDED)
-          ) : (
-            <span className="text-ink-muted">Still open</span>
-          )}
-        </Item>
+        {closed ? (
+          <Item term="Underlying at exit">{at(o.underlyingAtExit) ?? NOT_RECORDED}</Item>
+        ) : (
+          <Item term="Underlying now">
+            {underlyingNow?.price != null ? (
+              <>
+                {formatMoney(underlyingNow.price)}
+                <span className="text-xs text-ink-muted">
+                  {' '}
+                  {underlyingNow.basis === 'close' ? 'official close' : 'last trade'},{' '}
+                  {when(underlyingNow.at)}
+                </span>
+              </>
+            ) : (
+              <span className="text-ink-muted">No current price</span>
+            )}
+          </Item>
+        )}
         {o.underlyingMovePct !== null && (
           <Item term="Underlying move">
             <Signed value={o.underlyingMovePct}>{formatPct(o.underlyingMovePct, true)}</Signed>
