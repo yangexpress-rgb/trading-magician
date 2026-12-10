@@ -9,6 +9,7 @@ import {
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useDisplayPrefs } from '@/components/display-prefs';
+import { usePhone } from '@/lib/phone';
 
 /**
  * SPX and NDX outside the Sentiment tab (N688, Yong 2026-12-10): a block at
@@ -92,8 +93,12 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
 const proxied = (rows: StripRow[] | null) =>
   rows?.filter((r) => INDEX_ESTIMATE_PROXIES[r.symbol]) ?? null;
 
-/** Desktop: a small banner in the sidebar's free space. */
+/** Desktop: a small banner in the sidebar's free space; not rendered on phones. */
 export function SidebarIndexBanner() {
+  return usePhone() ? null : <SidebarBanner />;
+}
+
+function SidebarBanner() {
   const prefs = useDisplayPrefs();
   const rows = proxied(useIndexRows());
   if (!rows?.length) return null;
