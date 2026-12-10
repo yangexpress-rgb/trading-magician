@@ -106,6 +106,8 @@ const VOLATILE = [
   'main [class*="font-mono"]',
   'aside p[title]',
   'main [role="status"]',
+  // The sidebar's indices say "15-min delayed" in session and "Close" after it (N688).
+  '[data-testid="sidebar-indices"]',
   // The guide video's buffered-range bar fills at its own pace.
   'main video',
 ];
