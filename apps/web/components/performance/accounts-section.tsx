@@ -29,7 +29,9 @@ import { formatMoney } from '@/lib/backtest-text';
 import { subscribeLive } from '@/lib/live-events';
 import { describeHolding, formatPrice, INCIDENT_LABELS, incidentTitle } from '@/lib/order-text';
 import { Ticker } from '@/components/ticker/ticker';
+import { HoldingCards } from './holding-cards';
 import { HOLDING_ROW_INTERACTIVE, HoldingPositionsDialog } from './holding-positions';
+import { usePhone } from '@/lib/phone';
 
 /**
  * The account cards on Performance › Accounts (account monitoring brief
@@ -789,6 +791,7 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
   const n = h.rows.length;
   // A click on a row (a card on phones) opens its positions (N679); the ticker keeps its pop-up.
   const [shown, setShown] = useState<AccountHoldingRowDto | null>(null);
+  const phone = usePhone();
   return (
     <Detail
       open
@@ -811,6 +814,9 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
       )}
       {n === 0 ? (
         <p className="text-sm">No positions: the account is all cash.</p>
+      ) : phone ? (
+        // On a phone the holdings are cards, as on Home (N690).
+        <HoldingCards rows={h.rows} label={`${card.nickname} holdings`} onOpen={setShown} />
       ) : (
         <Table label={`${card.nickname} holdings`} phoneStack>
           <thead>

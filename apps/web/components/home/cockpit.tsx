@@ -15,18 +15,15 @@ import { accountText } from '@/components/accounts/account-label';
 import { strategyLabel } from '@/components/orders/strategy-ref';
 import { GainMoney, GainPct } from '@/components/gain';
 import { CompositionBar, gainHint } from '@/components/performance/accounts-section';
-import {
-  HOLDING_ROW_INTERACTIVE,
-  HoldingPositionsDialog,
-} from '@/components/performance/holding-positions';
-import { Ticker } from '@/components/ticker/ticker';
+import { HoldingCards } from '@/components/performance/holding-cards';
+import { HoldingPositionsDialog } from '@/components/performance/holding-positions';
 import { useExecutionStatus } from '@/components/phone/use-decisions';
 import { HomeIndexBlock } from '@/components/indices/index-ticker';
 import { usePhone } from '@/lib/phone';
 import { apiClient } from '@/lib/api-client';
 import { formatMoney, formatPct } from '@/lib/backtest-text';
 import { decisions, type Decision } from '@/lib/decisions';
-import { describeHolding, formatPrice, incidentTitle } from '@/lib/order-text';
+import { incidentTitle } from '@/lib/order-text';
 import { subscribeLive } from '@/lib/live-events';
 
 /**
@@ -479,47 +476,7 @@ function AccountHoldings({ c, when }: { c: AccountMonitorCardDto; when: (iso: st
       {n === 0 ? (
         <p className={cx(card, 'text-sm')}>No positions: the account is all cash.</p>
       ) : (
-        <ul className="space-y-2" aria-label={`${c.nickname} holdings`}>
-          {h.rows.map((r) => (
-            <li
-              key={`${r.instrumentId ?? ''}:${r.symbol}`}
-              tabIndex={0}
-              aria-label={`${r.words}: show which strategies hold it`}
-              className={cx(card, 'cursor-pointer hover:bg-surface-2')}
-              onClick={(e) => {
-                if ((e.target as HTMLElement).closest(HOLDING_ROW_INTERACTIVE)) return;
-                setShown(r);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && e.target === e.currentTarget) setShown(r);
-              }}
-            >
-              <p className="flex items-baseline justify-between gap-2">
-                <span className="min-w-0 truncate font-medium" title={r.symbol}>
-                  <Ticker symbol={r.symbol}>{r.words}</Ticker>
-                </span>
-                <span className="shrink-0 tabular-nums">
-                  {r.value === null ? '—' : formatMoney(r.value)}
-                </span>
-              </p>
-              <p className="flex items-baseline justify-between gap-2 text-sm">
-                <span className="min-w-0 truncate text-ink-muted">
-                  {describeHolding(r.quantity)}
-                  {r.price !== null && ` @ ${formatPrice(r.price)}`}
-                </span>
-                <span className="flex shrink-0 gap-2 tabular-nums">
-                  <GainMoney value={r.unrealized} />
-                  <GainPct value={r.unrealizedPct} />
-                </span>
-              </p>
-              {r.differs && (
-                <p className="mt-1 text-xs font-medium text-warn">
-                  The app&apos;s own fills hold {describeHolding(r.appQuantity)}.
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
+        <HoldingCards rows={h.rows} label={`${c.nickname} holdings`} onOpen={setShown} />
       )}
       <HoldingPositionsDialog
         accountId={c.accountId}
