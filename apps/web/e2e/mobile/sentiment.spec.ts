@@ -28,7 +28,7 @@ test('the indices are cards on a phone, each within the screen', async ({ page }
   }
 });
 
-/** SPX and NDX, then VIX and F&G, at the top of the phone's Home (N688, N689), opening Sentiment. */
+/** SPX and NDX, then VIX and F&G, at the top of the phone's Home (N688, N694), opening Sentiment. */
 test('Home starts with an SPX, NDX, VIX and F&G block on a phone', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('phone-home-indices'));
   await page.goto('/home');

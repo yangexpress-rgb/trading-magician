@@ -37,12 +37,12 @@ already pays for.
    strip falls back to ADR 0146's states. The strip reads its index rows again every 5 seconds while the tab
    is visible (`/api/v1/research/index-strip`). The same rows show as a block at the top of the
    phone's Home and a banner in the desktop sidebar (N688), with the VIX and the Fear & Greed
-   score under SPX and NDX (N689). The VIX has no estimate.
+   score under SPX and NDX (N694). The VIX has no estimate.
 4. **Accuracy is measured, not assumed.** Each Cboe quote is matched to the estimate made within 30
    seconds of the quote's own time (15 minutes earlier) and the gap kept per day (10 days) on the
    index's snapshot. The strip's footnote names the latest day's average and largest gap; the
    worker logs each index's day summary at the after-close read.
-5. **Correction from the records (N690, Yong 2026-12-10).** Each match also gives
+5. **Correction from the records (N695, Yong 2026-12-10).** Each match also gives
    `official / uncorrected estimate`. From the third match of the day, the live estimate is multiplied
    by the median of the day's last 10 such factors (each within ±1%; a new day starts over). This
    removes the slow error (the ETF's premium or discount to its index, a ratio built on a late or

@@ -285,7 +285,7 @@ async function estimatePass(
 
 /**
  * Matches each new Cboe quote to the estimate nearest its time, adds the gaps
- * (shown and uncorrected, N687) and today's correction factor (N690), and logs
+ * (shown and uncorrected, N687) and today's correction factor (N695), and logs
  * the match so the record can be read from the logs.
  */
 function matchGaps(

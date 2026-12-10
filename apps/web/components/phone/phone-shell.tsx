@@ -30,9 +30,9 @@ import { Sheet } from './sheet';
 import { useExecutionStatus } from './use-decisions';
 
 /**
- * The phone's bottom tab bar (mobile cockpit brief v0.2 §2.2): Home · Sentiment ·
- * Orders · Performance · More. Sentiment took Runs' place (N553, Yong 2026-12-03);
- * running strategies are under More. It mounts only while the phone variant matches,
+ * The phone's bottom tab bar (mobile cockpit brief v0.2 §2.2): Home · Strategies ·
+ * Orders · Performance · More. Running strategies took Sentiment's place and Sentiment
+ * moved under More (N693, Yong 2026-12-10; before that N553). It mounts only while the phone variant matches,
  * so on the desktop it is absent: no markup, no fetch, no live connection.
  */
 export function PhoneShell({
@@ -57,10 +57,11 @@ const TABS: readonly {
 }[] = [
   { href: '/home', label: 'Home', icon: <HomeIcon />, current: (p) => under(p, '/home') },
   {
-    href: '/research/sentiment',
-    label: 'Sentiment',
-    icon: <SentimentIcon />,
-    current: (p) => under(p, '/research/sentiment'),
+    // Running strategies (Execution › Strategies) and each strategy's execution page (N693).
+    href: '/execution/strategies',
+    label: 'Strategies',
+    icon: <RunsIcon />,
+    current: (p) => under(p, '/execution/strategies') || under(p, '/execution/strategy'),
   },
   {
     href: '/execution/orders',
@@ -164,8 +165,6 @@ function MoreList({
 }) {
   const router = useRouter();
   const links: { href: string; label: string; icon: ReactNode; badge?: number }[] = [
-    // Runs left the bar for Sentiment (N553).
-    { href: '/execution/strategies', label: 'Running strategies', icon: <RunsIcon /> },
     // One record per cycle, Entry to Exit (cycle-records brief v0.2 §3.3); after Strategies, as on desktop (N615).
     { href: '/execution/cycles', label: 'Cycles', icon: <OrdersIcon /> },
     { href: '/execution/positions', label: 'Positions', icon: <OrdersIcon /> },
@@ -174,11 +173,12 @@ function MoreList({
     // Performance has no tab strip on phones, so its Accounts tab is reached here.
     { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
-    // Each Quantitative Research tool on its own row, not grouped (N553); Sentiment is on the bar.
-    ...RESEARCH_TOOLS.filter((t) => t.href !== '/research/sentiment').map((t) => ({
+    // Each Quantitative Research tool on its own row, not grouped (N553); Sentiment among
+    // them since it left the bar for running strategies (N693).
+    ...RESEARCH_TOOLS.map((t) => ({
       href: t.href,
       label: t.label,
-      icon: <ResearchIcon />,
+      icon: t.href === '/research/sentiment' ? <SentimentIcon /> : <ResearchIcon />,
     })),
     { href: '/strategy-lab', label: 'Strategy Lab', icon: <LabIcon /> },
     { href: '/library', label: 'Theory Library', icon: <LibraryIcon /> },

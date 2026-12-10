@@ -323,7 +323,7 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     expect(gaps.map((g) => g.date)).toEqual(['2026-12-02', '2026-12-03']);
   });
 
-  it('corrects by the median official/estimate factor of today, from 3 matches on (N690)', () => {
+  it('corrects by the median official/estimate factor of today, from 3 matches on (N695)', () => {
     let cal = addCalibration(null, '2026-12-02', 1.001);
     cal = addCalibration(cal, '2026-12-02', 1.002);
     expect(calibrationFactor(cal, '2026-12-02')).toEqual({ factor: 1, n: 2 });

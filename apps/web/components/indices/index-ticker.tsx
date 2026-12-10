@@ -7,7 +7,7 @@ import { useDisplayPrefs } from '@/components/display-prefs';
 import { usePhone } from '@/lib/phone';
 
 /**
- * SPX and NDX, then the VIX and CNN's Fear & Greed (N689), outside the
+ * SPX and NDX, then the VIX and CNN's Fear & Greed (N694), outside the
  * Sentiment tab (N688, Yong 2026-12-10): a block at
  * the top of the phone's Home and a banner in the desktop sidebar's free
  * space. Same rows as the indices strip (N524, N687): "≈" marks a live
@@ -88,7 +88,7 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
   return row.state === 'unavailable' ? `Last close · ${day}` : `Close · ${day}`;
 }
 
-/** In the strip's order: SPX, NDX (live estimates), then VIX and Fear & Greed (N689). */
+/** In the strip's order: SPX, NDX (live estimates), then VIX and Fear & Greed (N694). */
 const TICKER_SYMBOLS = ['SPX', 'NDX', 'VIX', 'F&G'];
 const shownRows = (rows: StripRow[] | null) =>
   rows?.filter((r) => TICKER_SYMBOLS.includes(r.symbol)) ?? null;

@@ -127,9 +127,9 @@ export interface IndexSnapshot {
   estimateError?: string | null;
   /** Estimate vs Cboe's official value, one entry per New York day, newest last (N687). */
   estimateGaps?: EstimateGap[];
-  /** The same for the uncorrected estimate, to show what the correction buys (N690). */
+  /** The same for the uncorrected estimate, to show what the correction buys (N695). */
   estimateGapsRaw?: EstimateGap[];
-  /** Today's official/estimate factors the correction is taken from (N690). */
+  /** Today's official/estimate factors the correction is taken from (N695). */
   estimateCalibration?: EstimateCalibration | null;
 }
 
@@ -429,7 +429,7 @@ export interface IndexEstimate {
   prevClose: number;
   /** The value shown: `rawValue × correction`. */
   value: number;
-  /** ETF price × ratio, before the correction (N690); absent on older rows. */
+  /** ETF price × ratio, before the correction (N695); absent on older rows. */
   rawValue?: number;
   /** The factor from today's matches with Cboe's official value; 1 until there are enough. */
   correction?: number;
@@ -439,7 +439,7 @@ export interface IndexEstimate {
 }
 
 /**
- * The correction (N690, Yong 2026-12-10: "refine the estimate after looking at
+ * The correction (N695, Yong 2026-12-10: "refine the estimate after looking at
  * the records"). The ratio is fixed at yesterday's closes, but an ETF trades
  * at a small premium or discount to its index that moves through the day, and
  * a close-only or late index file can leave the ratio a little off. Each Cboe

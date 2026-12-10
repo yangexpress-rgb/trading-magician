@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 /**
  * The indices strip's SPX, NDX, VIX and Fear & Greed rows (N524, N552, N687),
  * for the strip's own refresh, the phone Home block and the desktop sidebar
- * banner (N688, N689). Read from the worker's stored snapshots and the stored
+ * banner (N688, N694). Read from the worker's stored snapshots and the stored
  * F&G days, never fetched here; clients ask every 5 seconds.
  */
 export const GET = api(async (_request, { tx }) => {
