@@ -107,7 +107,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
 
   // Home fits the phone.
   await bar(page).getByRole('link', { name: /^Home/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toHaveCount(1);
   await expectNoSidewaysScroll(page, { label: 'Home' });
 
   // Turned sideways (844 × 390), it is still the phone layout.

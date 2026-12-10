@@ -61,7 +61,9 @@ test('Home leads with decisions, then accounts, today and holdings', async ({ pa
   await expect(page.getByRole('region', { name: 'Holdings' })).toContainText(
     'No broker account is connected.',
   );
-  await expect(page.getByText(/^Updated /)).toBeVisible();
+  // No title row on the phone (N696): no "Updated" time, the heading kept for screen readers.
+  await expect(page.getByText(/^Updated /)).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toHaveCount(1);
 
   // Check 3: every section heading starts within two screens (844 px each).
   for (const name of ['Needs your decision', 'Accounts', 'Orders today', 'Holdings']) {

@@ -184,7 +184,7 @@ The sidebar, in order:
 
 The header holds Notifications with an unread count; the sidebar also has **Ask AI** (§5.5) and **Install desktop app** (§5.4).
 
-- **Phones (N553, N554, N693).** The phone's bottom bar reads Home · Strategies · Orders · Performance · More (N693, 2026-12-10: running strategies took Sentiment's place); More lists each Quantitative Research tool on its own row, Sentiment included, and the research tab strip is hidden on phones. The indices strip shows one card per index on phones. Desktop is unchanged.
+- **Phones (N553, N554, N693).** The phone's bottom bar reads Home · Strategies · Orders · Performance · More (N693, 2026-12-10: running strategies took Sentiment's place); More lists each Quantitative Research tool on its own row, Sentiment included, and the research tab strip is hidden on phones. The indices strip shows one card per index on phones. Desktop is unchanged. The phone's Home has no title row: no "Home" title or "Updated" time, so the indices block starts the page (N696).
 
 ### 5.2 Global UI principles
 
