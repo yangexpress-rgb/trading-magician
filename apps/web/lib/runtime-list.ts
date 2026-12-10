@@ -112,16 +112,20 @@ export function matchesQuick(
   if (f.activeToday && !activeToday(r, todaySession)) return false;
   // Profitable today: today's return (realized and unrealized) above zero.
   if (f.profitableToday && !(Number(r.today.pnl) > 0)) return false;
-  // Profitable: realized P/L since it started above zero.
-  if (f.profitable && !(Number(r.realizedPnl) > 0)) return false;
+  // Profitable: realized P/L over every run of the strategy above zero (N677).
+  if (f.profitable && !(Number(r.allRuns.realizedPnl) > 0)) return false;
   return true;
 }
 
-/** Share of completed cycles that closed with a gain, in percent; null before any. */
+/**
+ * Share of the strategy's completed cycles that closed with a gain, in percent, over
+ * every run it has had (N677), as its execution page's Results card has it; null before any.
+ */
 export function winRate(r: RuntimeSummaryDto): number | null {
   // A state machine is measured by its stays: no win rate (brief v0.2 §3.5).
   if (r.machine) return null;
-  return r.cycles.completed > 0 ? (r.wins / r.cycles.completed) * 100 : null;
+  const { completed, wins } = r.allRuns;
+  return completed > 0 ? (wins / completed) * 100 : null;
 }
 
 /** A column's number for a run, for the range filters. */
@@ -133,13 +137,15 @@ export function rangeValue(r: RuntimeSummaryDto, key: RangeKey): number | null {
       return r.rejectedToday;
     case 'todayPnl':
       return Number(r.today.pnl);
+    // Completed and Rejected count every run of the strategy (N677).
     case 'completed':
-    case 'active':
     case 'rejected':
+      return r.allRuns[key];
+    case 'active':
     case 'entering':
       return r.cycles[key];
     case 'pnl':
-      return Number(r.realizedPnl);
+      return Number(r.allRuns.realizedPnl);
     case 'winRate':
       return winRate(r);
   }

@@ -426,6 +426,12 @@ export interface RuntimeSummaryDto {
   wins: number;
   /** When this run's latest cycle's Entry fired; null before its first (N304). */
   lastEntryAt: string | null;
+  /**
+   * The strategy's record over every run it has had, stopped ones included (N677):
+   * what Completed, Rejected, Realized P/L and Win rate on the list show, as the
+   * strategy's execution page Results card counts them.
+   */
+  allRuns: { runs: number; completed: number; rejected: number; wins: number; realizedPnl: string };
   /** Its state in plain words, such as "Holding" or "In Cash" (mobile cockpit §2.3). */
   stateLabel: string;
   /** When that state began (ISO time or session date); null when unknown. */
@@ -452,6 +458,10 @@ export const RUN_DETAIL_KINDS = [
   'rejected_today',
   /** Cycles behind Today's return: completed today, or still holding a position (N327). */
   'today',
+  /** Completed cycles over every run of the strategy (N677). */
+  'all_completed',
+  /** Rejected cycles over every run of the strategy (N677). */
+  'all_rejected',
 ] as const;
 export type RunDetailKindDto = (typeof RUN_DETAIL_KINDS)[number];
 

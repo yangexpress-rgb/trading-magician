@@ -20,7 +20,7 @@ describe('list layouts (N590)', () => {
     expect(resolveLayout(registry, undefined)).toEqual(systemLayout(registry));
   });
 
-  it('keeps the saved order, adds new columns visible at the end, drops gone ones', () => {
+  it('keeps the saved order, adds new columns visible after their neighbour, drops gone ones', () => {
     const saved = [
       { id: 'b', visible: true, width: 200 },
       { id: 'gone', visible: true },
@@ -29,10 +29,36 @@ describe('list layouts (N590)', () => {
     const layout = resolveLayout(registry, saved);
     expect(layout).toEqual([
       { id: 'b', visible: true, width: 200 },
-      { id: 'a', visible: false },
       { id: 'c', visible: true },
+      { id: 'a', visible: false },
     ]);
     expect(shownLayout(layout)).toEqual({ order: ['b', 'c'], widths: { b: 200 } });
+  });
+
+  it('puts a new column after its registry neighbour (N675: Now after Entry price)', () => {
+    const cols = [
+      { id: 'asset', label: 'Asset', cell: () => null },
+      { id: 'entryPrice', label: 'Entry price', cell: () => null },
+      { id: 'now', label: 'Now', cell: () => null },
+      { id: 'exitPrice', label: 'Exit price', cell: () => null },
+      { id: 'details', label: 'Details', cell: () => null },
+    ];
+    const saved = [
+      { id: 'details', visible: true },
+      { id: 'asset', visible: true },
+      { id: 'entryPrice', visible: true },
+      { id: 'exitPrice', visible: false },
+    ];
+    expect(resolveLayout(cols, saved).map((c) => c.id)).toEqual([
+      'details',
+      'asset',
+      'entryPrice',
+      'now',
+      'exitPrice',
+    ]);
+    expect(
+      resolveLayout(cols.slice(2), [{ id: 'exitPrice', visible: true }]).map((c) => c.id),
+    ).toEqual(['now', 'exitPrice', 'details']);
   });
 
   it('moves a column and compares layouts', () => {

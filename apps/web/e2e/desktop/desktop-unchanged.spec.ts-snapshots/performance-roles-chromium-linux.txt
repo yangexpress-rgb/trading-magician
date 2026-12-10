@@ -252,6 +252,10 @@
               - separator
             - columnheader:
               - button
+              - button
+              - separator
+            - columnheader:
+              - button
               - separator
             - columnheader:
               - button
@@ -292,6 +296,7 @@
             - cell:
               - link:
                 - /url:
+            - cell
             - cell
             - cell
             - cell

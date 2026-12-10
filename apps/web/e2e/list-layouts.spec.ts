@@ -43,6 +43,7 @@ function trades(): PerformanceTradeDto[] {
       },
       option: null,
       campaigns: null,
+      now: null,
       legs: [
         {
           legLabel: 'Buy SPY',
