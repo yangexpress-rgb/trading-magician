@@ -21,6 +21,8 @@ import {
 } from '@/components/performance/holding-positions';
 import { Ticker } from '@/components/ticker/ticker';
 import { useExecutionStatus } from '@/components/phone/use-decisions';
+import { HomeIndexBlock } from '@/components/indices/index-ticker';
+import { usePhone } from '@/lib/phone';
 import { apiClient } from '@/lib/api-client';
 import { formatMoney, formatPct } from '@/lib/backtest-text';
 import { decisions, type Decision } from '@/lib/decisions';
@@ -35,6 +37,7 @@ import { subscribeLive } from '@/lib/live-events';
  */
 export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
   const { status, updatedAt, reload } = useExecutionStatus();
+  const phone = usePhone();
   const accounts = useLive(
     useCallback(() => apiClient.performance.accounts({ mode: 'paper' }), []),
   );
@@ -70,6 +73,8 @@ export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
           </p>
         )}
       </div>
+      {/* SPX and NDX at the top of the phone's Home (N688); the desktop has the sidebar banner. */}
+      {phone && <HomeIndexBlock />}
       {status && <NeedsDecision status={status} when={when} onChanged={reload} />}
       <Accounts data={accounts} />
       <Today orders={today} status={status} />

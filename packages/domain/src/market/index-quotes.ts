@@ -396,8 +396,8 @@ export const INDEX_ESTIMATE_PROXIES: Readonly<Record<string, string>> = { SPX: '
 /** An estimate not refreshed in this long is not shown. */
 export const INDEX_ESTIMATE_STALE_MS = 2 * 60_000;
 
-/** How often the worker refreshes the ETF prices in the session. */
-export const INDEX_ESTIMATE_POLL_MS = 15_000;
+/** How often the worker refreshes the ETF prices in the session (Yong: every 5 seconds). */
+export const INDEX_ESTIMATE_POLL_MS = 5_000;
 
 /** The per-day ratio an estimate is built on. */
 export interface IndexEstimateBase {

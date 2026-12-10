@@ -27,3 +27,21 @@ test('the indices are cards on a phone, each within the screen', async ({ page }
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   }
 });
+
+/** SPX and NDX at the top of the phone's Home (N688), within the screen, opening Sentiment. */
+test('Home starts with an SPX and NDX block on a phone', async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail('phone-home-indices'));
+  await page.goto('/home');
+  const block = page.getByTestId('home-indices');
+  await expect(block).toBeVisible({ timeout: 30_000 });
+  for (const symbol of ['SPX', 'NDX']) {
+    const card = block.locator(`[data-symbol="${symbol}"]`);
+    await expect(card).toBeVisible();
+    const box = (await card.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+  }
+  await expect(block.locator('[data-symbol="VIX"]')).toHaveCount(0);
+  await expect(page.getByTestId('sidebar-indices')).toHaveCount(0);
+  await block.click();
+  await expect(page).toHaveURL(/\/research\/sentiment/);
+});

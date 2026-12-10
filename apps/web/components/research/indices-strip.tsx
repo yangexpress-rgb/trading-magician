@@ -2,8 +2,7 @@
 
 import { formatDateTime, type DisplayPreferences, type StripRow } from '@tm/domain';
 import { Card } from '@tm/ui';
-import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useIndexRows } from '@/components/indices/index-ticker';
 import { usePhone } from '@/lib/phone';
 
 /**
@@ -18,8 +17,9 @@ import { usePhone } from '@/lib/phone';
  *
  * In the session SPX and NDX show a live estimate from SPY and QQQ (N687, ADR
  * 0190): "≈" before the value, "Live est. from SPY · 10:32:15 AM" as its time,
- * and Cboe's official 15-min delayed value under it. The page re-reads every
- * 15 seconds while a row is live or delayed and the tab is visible.
+ * and Cboe's official 15-min delayed value under it. The index rows are read
+ * again every 5 seconds while the tab is visible (Yong 2026-12-10); the F&G row
+ * stays as the page drew it.
  */
 
 /** The estimate's accuracy so far, per index (N687). */
@@ -169,7 +169,7 @@ function RangeBar({
 }
 
 export function IndicesStrip({
-  rows,
+  rows: drawn,
   prefs,
   attribution,
   accuracy = [],
@@ -180,15 +180,9 @@ export function IndicesStrip({
   accuracy?: EstimateAccuracy[];
 }) {
   const phone = usePhone();
-  const router = useRouter();
-  const moving = rows.some((r) => r.state === 'live' || r.state === 'delayed');
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') router.refresh();
-    }, 15_000);
-    return () => clearInterval(timer);
-  }, [moving, router]);
+  const fresh = useIndexRows();
+  const bySymbol = new Map((fresh ?? []).map((r) => [r.symbol, r]));
+  const rows = drawn.map((r) => bySymbol.get(r.symbol) ?? r);
   const live = rows.some((r) => r.state === 'live');
   const closesOnly = rows.some((r) => r.basis52 === 'closes');
   return (

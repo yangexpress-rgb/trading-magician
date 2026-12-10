@@ -25,17 +25,18 @@ already pays for.
    prior close is already lowered by the dividend. The ETF price is the SIP NBBO midpoint when both
    sides are there and the spread is at most 0.1%, else the last trade. The change is against the
    previous session's ETF close × ratio, which is the official index close when D is that session.
-2. **The poll.** The indices job runs every 15 seconds while estimates are on; Cboe's quotes are
+2. **The poll.** The indices job runs every 5 seconds while estimates are on (Yong, 2026-12-10); Cboe's quotes are
    still read once a minute (ADR 0146). In the regular session only, one Alpaca snapshots request
-   for SPY and QQQ per pass (about 4 requests a minute), on the app's Alpaca key. The ratio is
+   for SPY and QQQ per pass (about 12 requests a minute), on the app's Alpaca key. The ratio is
    rebuilt each New York day, when the index's daily figures move, and every 30 minutes.
    `INDEX_ESTIMATES=off`, the Alpaca fake, or no app key sends none.
 3. **The strip.** In the session an index with a fresh estimate (under 2 minutes old, priced after
    the open) shows state `live`: "≈ 7,401.23", "Live est. from SPY · 10:32:15 AM", and under it
    Cboe's "Official 7,398.50 · 15-min delayed 10:17 AM" when that quote is fresh. The day range
    stays Cboe's official one. Before the open, after the close and when the estimate is stale the
-   strip falls back to ADR 0146's states. The page re-reads every 15 seconds while a row is live or
-   delayed and the tab is visible. The VIX has no estimate.
+   strip falls back to ADR 0146's states. The strip reads its index rows again every 5 seconds while the tab
+   is visible (`/api/v1/research/index-strip`). The same rows show as a block at the top of the
+   phone's Home and a banner in the desktop sidebar (N688). The VIX has no estimate.
 4. **Accuracy is measured, not assumed.** Each Cboe quote is matched to the estimate made within 30
    seconds of the quote's own time (15 minutes earlier) and the gap kept per day (10 days) on the
    index's snapshot. The strip's footnote names the latest day's average and largest gap; the
