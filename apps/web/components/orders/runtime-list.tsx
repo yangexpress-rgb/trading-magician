@@ -25,6 +25,14 @@ import { strategyExecutionPath } from '@/lib/execution-tabs';
 import type { RunDetailRequest } from './run-detail';
 import { SeeStates } from './cycle-counts';
 
+/**
+ * The track-record columns (N677) count every run the strategy has had, stopped
+ * ones included, as its execution page's Results card does; the today columns,
+ * Active, Entering and the money columns are this run's.
+ */
+const ALL_RUNS_TITLE = (what: string) =>
+  `${what}, over every run of this strategy (stopped runs included), as its execution page counts them. Click a figure to list them.`;
+
 /** What keeps its own click inside a row: the drill-in ignores double-clicks on these. */
 const INTERACTIVE = 'a, button, input, select, textarea, [role="button"]';
 
@@ -278,6 +286,7 @@ export function runtimeColumns({
     {
       id: 'completed',
       label: 'Completed',
+      header: <span title={ALL_RUNS_TITLE('Cycles whose lots have all closed')}>Completed</span>,
       numeric: true,
       cellClassName: 'font-semibold tabular-nums',
       // State machines count by states, not cycles (N572).
@@ -285,16 +294,26 @@ export function runtimeColumns({
         r.machine ? (
           <SeeStates strategyId={r.strategyId} short execution />
         ) : (
-          <span className={r.cycles.completed > 0 ? 'text-ok' : 'text-ink-muted'}>
-            <Figure label={String(r.cycles.completed)} onOpen={detail(r, 'completed', 'Completed')}>
-              {r.cycles.completed}
+          <span className={r.allRuns.completed > 0 ? 'text-ok' : 'text-ink-muted'}>
+            <Figure
+              label={String(r.allRuns.completed)}
+              onOpen={detail(r, 'all_completed', 'Completed')}
+            >
+              {r.allRuns.completed}
             </Figure>
           </span>
         ),
-      sortValue: (r) => (r.machine ? null : r.cycles.completed),
-      filter: { kind: 'number', value: (r) => (r.machine ? null : r.cycles.completed) },
+      sortValue: (r) => (r.machine ? null : r.allRuns.completed),
+      filter: { kind: 'number', value: (r) => (r.machine ? null : r.allRuns.completed) },
     },
-    count('rejected', 'Rejected', (r) => r.cycles.rejected, 'text-danger', 'rejected'),
+    count(
+      'rejected',
+      'Rejected',
+      (r) => r.allRuns.rejected,
+      'text-danger',
+      'all_rejected',
+      <span title={ALL_RUNS_TITLE('Cycles that ended with nothing filled')}>Rejected</span>,
+    ),
     count('entering', 'Entering', (r) => r.cycles.entering, 'text-warn', 'entering'),
     money(
       'initialCapital',
@@ -332,22 +351,34 @@ export function runtimeColumns({
     {
       id: 'realizedPnl',
       label: 'Realized P/L',
+      header: (
+        <span title={ALL_RUNS_TITLE('Net P/L of the completed cycles, after fees')}>
+          Realized P/L
+        </span>
+      ),
       numeric: true,
       cellClassName: 'tabular-nums',
       cell: (r) => (
         <Figure
-          label={`Realized P/L ${formatSignedMoney(r.realizedPnl)}`}
-          onOpen={detail(r, 'completed', 'Realized P/L')}
+          label={`Realized P/L ${formatSignedMoney(r.allRuns.realizedPnl)}`}
+          onOpen={detail(r, 'all_completed', 'Realized P/L')}
         >
-          <span className={signTone(r.realizedPnl)}>{formatSignedMoney(r.realizedPnl)}</span>
+          <span className={signTone(r.allRuns.realizedPnl)}>
+            {formatSignedMoney(r.allRuns.realizedPnl)}
+          </span>
         </Figure>
       ),
-      sortValue: (r) => num(r.realizedPnl),
-      filter: { kind: 'number', value: (r) => num(r.realizedPnl), pnl: true },
+      sortValue: (r) => num(r.allRuns.realizedPnl),
+      filter: { kind: 'number', value: (r) => num(r.allRuns.realizedPnl), pnl: true },
     },
     {
       id: 'winRate',
       label: 'Win rate',
+      header: (
+        <span title={ALL_RUNS_TITLE('Share of the completed cycles that closed with a gain')}>
+          Win rate
+        </span>
+      ),
       numeric: true,
       cellClassName: 'tabular-nums',
       cell: (r) => {
@@ -359,7 +390,7 @@ export function runtimeColumns({
         ) : (
           <Figure
             label={`Win rate ${rate.toFixed(0)}%`}
-            onOpen={detail(r, 'completed', 'Win rate')}
+            onOpen={detail(r, 'all_completed', 'Win rate')}
           >
             {formatPct(rate.toFixed(0))}
           </Figure>

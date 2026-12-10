@@ -41,6 +41,7 @@ function run(over: Partial<RuntimeSummaryDto> = {}): RuntimeSummaryDto {
     today: { pnl: '-40.00', realized: '10.00', unrealized: '-50.00', pct: '-0.80' },
     realizedPnl: '125.50',
     wins: 3,
+    allRuns: { runs: 1, completed: 4, rejected: 2, wins: 3, realizedPnl: '125.50' },
     lastEntryAt: new Date(NOW - DAY / 2).toISOString(),
     stateLabel: 'Holding',
     stateSince: new Date(NOW - DAY / 2).toISOString(),
@@ -150,9 +151,32 @@ describe('Strategies in execution list (N304, N415)', () => {
   });
 
   it('leaves out runs with no win rate when the win rate is filtered', () => {
-    const fresh = run({ cycles: { completed: 0, active: 0, rejected: 0, entering: 0 }, wins: 0 });
+    const fresh = run({
+      cycles: { completed: 0, active: 0, rejected: 0, entering: 0 },
+      wins: 0,
+      allRuns: { runs: 1, completed: 0, rejected: 0, wins: 0, realizedPnl: '0.00' },
+    });
     expect(winRate(fresh)).toBeNull();
     expect(matchesRuntime(fresh, filters({ ranges: ranges('winRate', '0', '') }), NOW)).toBe(false);
+  });
+
+  it('Win rate, Completed, Rejected and Realized P/L count every run of the strategy (N677)', () => {
+    // S00039-SD on Dec 9: this run 1 of 1 won (+$70.61); all runs 19 of 60 (-$746.06).
+    const s39 = run({
+      cycles: { completed: 1, active: 10, rejected: 270, entering: 86 },
+      wins: 1,
+      realizedPnl: '70.61',
+      allRuns: { runs: 2, completed: 60, rejected: 300, wins: 19, realizedPnl: '-746.06' },
+    });
+    expect(winRate(s39)?.toFixed(1)).toBe('31.7');
+    expect(matchesRuntime(s39, filters({ ranges: ranges('winRate', '50', '') }), NOW)).toBe(false);
+    expect(matchesRuntime(s39, filters({ ranges: ranges('completed', '60', '') }), NOW)).toBe(true);
+    expect(matchesRuntime(s39, filters({ ranges: ranges('pnl', '0', '') }), NOW)).toBe(false);
+    expect(matchesQuick(s39, filters({ profitable: true }), '2026-12-09')).toBe(false);
+    // Active and Entering stay this run's.
+    expect(matchesRuntime(s39, filters({ ranges: ranges('entering', '86', '86') }), NOW)).toBe(
+      true,
+    );
   });
 
   it('ignores a bound it cannot read yet', () => {
