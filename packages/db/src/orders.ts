@@ -244,7 +244,7 @@ export async function markOrderFailed(
   reason: string,
   options: {
     /**
-     * N684: who refused it. `broker` = the broker answered the send with a
+     * N685: who refused it. `broker` = the broker answered the send with a
      * refusal (no broker order exists); `app` = the app refused it before
      * sending. Absent on older records.
      */
@@ -278,7 +278,7 @@ export async function markOrderFailed(
 }
 
 /**
- * N684: until when the app waits to send this order again after the broker
+ * N685: until when the app waits to send this order again after the broker
  * first refused it as a potential wash trade, or null if it never did.
  */
 export async function sendWaitUntil(tx: Transaction, intentId: string): Promise<Date | null> {
@@ -297,7 +297,7 @@ export async function sendWaitUntil(tx: Transaction, intentId: string): Promise<
 }
 
 /**
- * N684: records that a ready order stays ready after the broker refused it as
+ * N685: records that a ready order stays ready after the broker refused it as
  * a potential wash trade: it is sent again on later passes until `until`.
  */
 export async function recordSendWait(

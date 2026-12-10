@@ -106,11 +106,11 @@ export function describeEvent(e: TimelineItem): string {
     case 'submitted':
       return 'Sent to the paper broker';
     case 'submit_failed':
-      // N684: the broker answered the send with a refusal; no broker order exists.
+      // N685: the broker answered the send with a refusal; no broker order exists.
       if (d.by === 'broker') return `Refused by the broker when sent${reason ? `: ${reason}` : ''}`;
       return `Could not be sent${reason ? `: ${reason}` : ''}`;
     case 'send_waiting': {
-      // N684: refused as a potential wash trade; sent again until `until`.
+      // N685: refused as a potential wash trade; sent again until `until`.
       const until = typeof d.until === 'string' ? d.until : undefined;
       return `Refused by the broker as a potential wash trade while an opposite order in this symbol was working on the account; sending again${until ? ' each pass for up to 15 minutes' : ''}`;
     }

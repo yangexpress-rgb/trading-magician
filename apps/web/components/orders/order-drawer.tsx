@@ -467,7 +467,7 @@ function ComboLine({
 }
 
 /**
- * N684: why there is no broker order. A send the broker refused never made
+ * N685: why there is no broker order. A send the broker refused never made
  * one, and saying "not sent yet" of it would be wrong.
  */
 export function brokerOrderWords(d: {

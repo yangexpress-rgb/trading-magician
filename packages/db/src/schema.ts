@@ -2462,7 +2462,7 @@ export const INCIDENT_KINDS = [
   'feed_failover',
   // N667 (ADR 0184): an option close that used up its tries for the session.
   'close_blocked',
-  // N684 (ADR 0188): an Entry the run decided that the broker refused at send.
+  // N685 (ADR 0188): an Entry the run decided that the broker refused at send.
   'entry_not_taken',
 ] as const;
 

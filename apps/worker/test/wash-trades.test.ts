@@ -30,7 +30,7 @@ import { runRuntimePass, type RuntimeWorkerOptions } from '../src/runtime';
 import { WASH_WAIT_MS } from '../src/send-refusals';
 
 /**
- * Orders Alpaca refuses as a potential wash trade (N684, ADR 0188): several
+ * Orders Alpaca refuses as a potential wash trade (N685, ADR 0188): several
  * runs share one account, and Alpaca refuses a new order while an opposite
  * order in the symbol is working there. The run waits and sends again; an
  * Entry still refused after the wait is noted "Decided, not taken" on its
@@ -249,7 +249,7 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('a buy Alpaca refuses as a potential wash trade (N684)', () => {
+describe('a buy Alpaca refuses as a potential wash trade (N685)', () => {
   it('waits while the opposite order works, then sends once it has filled', async () => {
     // The account holds ZTSTA, and another run's market sell of some is still working.
     await placeOutside({ side: 'buy', type: 'market', qty: '10' });

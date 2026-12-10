@@ -1,7 +1,7 @@
 import { eq, openIncident, schema, setCycleNote, type RuntimeWork, type Transaction } from '@tm/db';
 
 /**
- * Orders the broker refuses at send (N684, ADR 0188).
+ * Orders the broker refuses at send (N685, ADR 0188).
  *
  * Several runs share one broker account by design. Alpaca refuses a new order
  * while an opposite-side order in the same symbol is still working on the
@@ -36,7 +36,7 @@ const SIDE_WORDS: Record<string, string> = {
 };
 
 /**
- * N684: an Entry the broker refused at send. Notes its cycle "Decided, not
+ * N685: an Entry the broker refused at send. Notes its cycle "Decided, not
  * taken" with the reason and opens one incident for it (one per order). An
  * order of another phase is left to its own handling. Returns whether it was an
  * Entry (so the caller can leave the order's own notice out).

@@ -1,5 +1,5 @@
 {
-  "id": "0fb0b08c-3741-4dfc-bdb6-faa58aaa9feb",
+  "id": "94e97038-9506-446a-921b-c71b8db67967",
   "prevId": "3b896cbe-609a-4c84-9cb7-cdd970fceb4e",
   "version": "7",
   "dialect": "postgresql",
@@ -5371,7 +5371,7 @@
         },
         "execution_incident_kind": {
           "name": "execution_incident_kind",
-          "value": "\"execution_incident\".\"kind\" in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked', 'entry_not_taken')"
+          "value": "\"execution_incident\".\"kind\" in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked')"
         },
         "execution_incident_summary_length": {
           "name": "execution_incident_summary_length",

@@ -3154,7 +3154,7 @@ export function crossAccountRefusal(runAccountId: string, orderAccountId: string
 }
 
 /**
- * The broker refused orders when they were sent (N684, ADR 0188). A refusal
+ * The broker refused orders when they were sent (N685, ADR 0188). A refusal
  * as a potential wash trade (another order in the symbol on the opposite side
  * is still working on the account) keeps them ready: later passes send them
  * again, for up to WASH_WAIT_MS. Anything else, or a wait that ran out, fails

@@ -44,7 +44,7 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   feed_failover: 'disconnect',
   // N667: told like an app cancel, which is what each try ended in.
   close_blocked: 'order_canceled',
-  // N684: told like the order's own refusal, which it stands in for.
+  // N685: told like the order's own refusal, which it stands in for.
   entry_not_taken: 'order_rejected',
 };
 

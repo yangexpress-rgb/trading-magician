@@ -4,7 +4,7 @@
 - **Date:** 2026-12-10
 - **Design refs:** Yong's note "O-049: entry blocked at send by the wash-trade guard" (2026-12-10)
   and "O-049: net same-window orders at the account level (decision made)" (2026-12-10),
-  requirements 6 and 7; mechanism report (Drive, 2026-12-10); N684. The account-level netting of
+  requirements 6 and 7; mechanism report (Drive, 2026-12-10); N685. The account-level netting of
   requirements 2–5 is a separate decision (market-on-open batch at 9:28 AM ET, Yong's card
   2026-12-10) and builds on this.
 
@@ -23,7 +23,7 @@ The app marked the order Failed with Alpaca's text, the cycle ended `aborted` (s
 
 ## Decision
 
-1. **Wait on a wash refusal (N684).** When the broker refuses an order (or an options combo) at send
+1. **Wait on a wash refusal (N685).** When the broker refuses an order (or an options combo) at send
    with a wash-trade refusal, the order stays `ready` and gets a `send_waiting` event with the
    broker's text and the time it may wait until: 15 minutes after the first refusal
    (`WASH_WAIT_MS`). Each later pass sends it again with the same client order id (`submitReady`),
@@ -35,7 +35,7 @@ The app marked the order Failed with Alpaca's text, the cycle ended `aborted` (s
    refusal) or `by: app` (cross-account check, entry hold, no combo support). The order page says
    "Broker order: None: the broker refused it when it was sent" (or "…the app refused it before
    sending"), never "Not sent yet", for an order that was refused.
-3. **Entry decided, not taken (N684).** A strategy Entry that ends refused at send:
+3. **Entry decided, not taken (N685).** A strategy Entry that ends refused at send:
    - notes its cycle (`strategy_cycle.note`) "Decided, not taken: the buy 4 COIN was refused when
      sent. <reason>. The run decides again at its next Entry check." The note shows on the cycle in
      the run's Rejected lists;
@@ -52,6 +52,6 @@ The app marked the order Failed with Alpaca's text, the cycle ended `aborted` (s
   minutes, not a day. On Dec 10 the buy would have gone at the pass after 9:32:08.
 - A refusal that never clears (an opposite resting limit that does not fill) still ends the Entry,
   but loudly: an incident and a cycle note.
-- Migration 0167 adds `entry_not_taken` to `execution_incident_kind`.
+- Migration 0168 adds `entry_not_taken` to `execution_incident_kind`.
 - The fake Alpaca has a `washTrades` option that refuses as Alpaca does; tests use it
   (`apps/worker/test/wash-trades.test.ts`).

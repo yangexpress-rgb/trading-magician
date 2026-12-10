@@ -71,7 +71,7 @@ export interface FakeAlpacaOptions {
   secretKey?: string;
   shortingEnabled?: boolean;
   /**
-   * Alpaca's wash-trade protection (N684): an order is refused with 403 while
+   * Alpaca's wash-trade protection (N685): an order is refused with 403 while
    * an opposite-side order in the symbol is working on the account and either
    * is a market or stop order, or a buy limit is at or above a sell limit.
    * Off by default, as most tests place orders one side at a time.

@@ -1,7 +1,7 @@
 import type { RunSurfaceDetail } from '@tm/domain';
 import { eq } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
-import { auditEvents, users } from './schema';
+import { auditEvents, strategies, strategyRuntimes, users } from './schema';
 
 export interface AuditInput {
   userId: string;
@@ -16,6 +16,8 @@ export interface AuditInput {
 }
 
 export async function recordAudit(tx: Transaction, event: AuditInput): Promise<void> {
+  const strategyCode = await strategyCodeOf(tx, event);
+  const context = event.context ?? {};
   await tx.insert(auditEvents).values({
     userId: event.userId,
     actorType: event.actorType,
@@ -24,8 +26,35 @@ export async function recordAudit(tx: Transaction, event: AuditInput): Promise<v
     resourceId: event.resourceId ?? null,
     beforeRef: event.beforeRef ?? null,
     afterRef: event.afterRef ?? null,
-    context: event.context ?? {},
+    context: strategyCode && !('strategyCode' in context) ? { ...context, strategyCode } : context,
   });
+}
+
+/**
+ * N684: an entry about a strategy or one of its runs keeps the strategy's own S
+ * number ("S00120-AD") under `context.strategyCode`, so the Audit log can be
+ * searched by the code people use. An identifier only (§16.2): the name is read
+ * when shown, so a purge leaves none behind. Null when the strategy has no
+ * number yet or the entry names no strategy.
+ */
+async function strategyCodeOf(tx: Transaction, event: AuditInput): Promise<string | null> {
+  if (!event.resourceId) return null;
+  if (event.resourceType === 'strategy') {
+    const [row] = await tx
+      .select({ code: strategies.labNumber })
+      .from(strategies)
+      .where(eq(strategies.id, event.resourceId));
+    return row?.code ?? null;
+  }
+  if (event.resourceType === 'strategy_runtime') {
+    const [row] = await tx
+      .select({ code: strategies.labNumber })
+      .from(strategyRuntimes)
+      .innerJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+      .where(eq(strategyRuntimes.id, event.resourceId));
+    return row?.code ?? null;
+  }
+  return null;
 }
 
 export interface OperatorAuditInput {
