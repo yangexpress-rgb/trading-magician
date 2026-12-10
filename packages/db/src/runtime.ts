@@ -1282,6 +1282,14 @@ export async function saveCycle(
 
 const isFinished = (s: CycleStatus) => s === 'closed' || s === 'aborted';
 
+/** N684: a cycle's note in words, shown on its record (e.g. an Entry decided, not taken). */
+export async function setCycleNote(tx: Transaction, cycleId: string, note: string): Promise<void> {
+  await tx
+    .update(strategyCycles)
+    .set({ note: note.slice(0, 1000) })
+    .where(eq(strategyCycles.id, cycleId));
+}
+
 export const scheduleKey = (cycleId: string, phase: string, legId: string, attempt: number) =>
   `${cycleId}:${phase}:${legId}:${attempt}`;
 

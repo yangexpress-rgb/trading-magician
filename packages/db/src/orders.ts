@@ -242,6 +242,16 @@ export async function markOrderFailed(
   tx: Transaction,
   intentId: string,
   reason: string,
+  options: {
+    /**
+     * N684: who refused it. `broker` = the broker answered the send with a
+     * refusal (no broker order exists); `app` = the app refused it before
+     * sending. Absent on older records.
+     */
+    by?: 'broker' | 'app' | undefined;
+    /** False when the caller tells it in its own words (an incident's notice). */
+    notify?: boolean | undefined;
+  } = {},
 ): Promise<void> {
   const row = await lockOrder(tx, intentId);
   if (isTerminalOrderState(row.state)) return;
@@ -256,9 +266,58 @@ export async function markOrderFailed(
     source: 'app',
     fromState: row.state,
     toState: to,
-    payload: { kind: 'submit_failed', reason: reason.slice(0, 500) },
+    payload: {
+      kind: 'submit_failed',
+      reason: reason.slice(0, 500),
+      ...(options.by ? { by: options.by } : {}),
+    },
   });
-  await announceOrderChange(tx, intentId, row.state, to, reason);
+  await announceOrderChange(tx, intentId, row.state, to, reason, undefined, {
+    notify: options.notify ?? true,
+  });
+}
+
+/**
+ * N684: until when the app waits to send this order again after the broker
+ * first refused it as a potential wash trade, or null if it never did.
+ */
+export async function sendWaitUntil(tx: Transaction, intentId: string): Promise<Date | null> {
+  const [row] = await tx
+    .select({ until: sql<string | null>`${orderEvents.payload} ->> 'until'` })
+    .from(orderEvents)
+    .where(
+      and(
+        eq(orderEvents.intentId, intentId),
+        sql`${orderEvents.payload} ->> 'kind' = 'send_waiting'`,
+      ),
+    )
+    .orderBy(asc(orderEvents.seq))
+    .limit(1);
+  return row?.until ? new Date(row.until) : null;
+}
+
+/**
+ * N684: records that a ready order stays ready after the broker refused it as
+ * a potential wash trade: it is sent again on later passes until `until`.
+ */
+export async function recordSendWait(
+  tx: Transaction,
+  intentId: string,
+  input: { reason: string; until: Date },
+): Promise<void> {
+  const row = await lockOrder(tx, intentId);
+  await tx.insert(orderEvents).values({
+    userId: row.userId,
+    intentId,
+    source: 'app',
+    fromState: row.state,
+    toState: row.state,
+    payload: {
+      kind: 'send_waiting',
+      reason: input.reason.slice(0, 500),
+      until: input.until.toISOString(),
+    },
+  });
 }
 
 const BROKER_STATES: readonly OrderState[] = [
@@ -452,6 +511,7 @@ export async function announceOrderChange(
   reason?: string | undefined,
   /** The reason in words for the notification, when `reason` is a code. */
   reasonText?: string | undefined,
+  options: { notify?: boolean } = {},
 ): Promise<void> {
   if (!(to in ANNOUNCED)) return;
   const [o] = await tx
@@ -486,7 +546,7 @@ export async function announceOrderChange(
     if (refusal) await noteBuyingPowerRefusal(tx, intentId, refusal);
   }
   const kind = ANNOUNCED[to];
-  if (!kind) return;
+  if (!kind || options.notify === false) return;
   const leg = `${o.legLabel} (${o.symbol ?? 'order'})`;
   const what = `${leg} for ${o.strategyName ?? 'a strategy'}`;
   const price = o.averagePrice ? ` at an average of $${o.averagePrice}` : '';

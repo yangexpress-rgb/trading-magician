@@ -106,7 +106,14 @@ export function describeEvent(e: TimelineItem): string {
     case 'submitted':
       return 'Sent to the paper broker';
     case 'submit_failed':
+      // N684: the broker answered the send with a refusal; no broker order exists.
+      if (d.by === 'broker') return `Refused by the broker when sent${reason ? `: ${reason}` : ''}`;
       return `Could not be sent${reason ? `: ${reason}` : ''}`;
+    case 'send_waiting': {
+      // N684: refused as a potential wash trade; sent again until `until`.
+      const until = typeof d.until === 'string' ? d.until : undefined;
+      return `Refused by the broker as a potential wash trade while an opposite order in this symbol was working on the account; sending again${until ? ' each pass for up to 15 minutes' : ''}`;
+    }
     case 'cancel_requested':
       return `Cancel requested${reason ? ` (${reason})` : ''}`;
     case 'canceled_before_submit':
@@ -218,6 +225,7 @@ export const INCIDENT_LABELS: Record<IncidentKindDto, string> = {
   strategy_loss_stop: 'Strategy loss limit reached',
   feed_failover: 'Prices on a backup feed',
   close_blocked: 'Close stopped for the session',
+  entry_not_taken: 'Entry decided, not taken',
 };
 
 /** An incident's name as shown: a rule's own name, with its band (N605). */

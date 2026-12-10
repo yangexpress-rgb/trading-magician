@@ -102,4 +102,12 @@ export const BUILT_IN_RULES: readonly BuiltInRule[] = [
       'When the primary price feed is stale for 60 s, prices move to the next feed, and back after the primary is healthy for 5 minutes. Logged each way.',
     why: 'An automatic switch, not an error.',
   },
+  {
+    key: 'entry_not_taken',
+    name: 'An Entry the strategy decided was not taken',
+    scope: 'run',
+    terms:
+      'When the broker refuses an Entry order as it is sent, the run gets one incident naming the broker’s reason and the cycle is noted "Decided, not taken". A refusal as a potential wash trade (an opposite order in the symbol still working on the account) is sent again each pass for up to 15 minutes first.',
+    why: 'A broker answer about one order, not a reading.',
+  },
 ];
