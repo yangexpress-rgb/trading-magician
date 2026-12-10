@@ -1790,11 +1790,11 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
       const canceledLast = (await salesOf((await runOf(s2.id)).id)).last;
       // N576 (Item 3): sent, never sold.
       expect(canceledLast?.line).toBe(
-        'Sent a set (sell 1 call and 1 put, buy 2 contracts) at a $2.36 credit; canceled unfilled at 10:39 ET',
+        'Sent a set (sell 1 call and 1 put, buy 2 contracts) at a $2.36 credit; canceled unfilled at 10:39 AM ET',
       );
       const over = canceledLast?.dayOver;
       expect(over?.text).toMatch(
-        /^The set ended unfilled at 10:39 ET\. A placement ends the day's entries, so there are no more tries today; the next decision is on the strategy's next scheduled day\.$/,
+        /^The set ended unfilled at 10:39 AM ET\. A placement ends the day's entries, so there are no more tries today; the next decision is on the strategy's next scheduled day\.$/,
       );
       const reasons = await as((tx) =>
         tx
