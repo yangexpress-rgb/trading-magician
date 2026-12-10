@@ -235,6 +235,8 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
        * by default. Off stops every quote request; daily figures still show.
        */
       INDEX_QUOTES: z.enum(['on', 'off']).default('on'),
+      /** Live SPX/NDX estimates from SPY/QQQ on the app's Alpaca key (N687): `off` sends no request. */
+      INDEX_ESTIMATES: z.enum(['on', 'off']).default('on'),
       /** Cboe's delayed-quote folder; Cboe's own when unset. */
       INDEX_QUOTE_URL: z.string().url().startsWith('https://').optional(),
       /** Tests only: CNN's endpoint comes from an in-process fake. */

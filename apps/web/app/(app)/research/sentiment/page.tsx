@@ -12,14 +12,16 @@ import {
   CNN_DISPLAY_TERMS,
   FNG_SYMBOL,
   fngFreshness,
+  estimateGapSummary,
   fngStripRow,
+  INDEX_ESTIMATE_PROXIES,
   nyDate,
   stripListings,
   stripRow,
   type StripRow,
 } from '@tm/domain';
 import type { Metadata } from 'next';
-import { IndicesStrip } from '@/components/research/indices-strip';
+import { IndicesStrip, type EstimateAccuracy } from '@/components/research/indices-strip';
 import { ResearchNav } from '@/components/research/research-nav';
 import {
   SentimentView,
@@ -34,7 +36,7 @@ export const metadata: Metadata = { title: 'Sentiment · Quantitative Research' 
 export const dynamic = 'force-dynamic';
 
 const STRIP_ATTRIBUTION =
-  'Delayed quotes and S&P 500 closes: Cboe Global Markets. Nasdaq-100 closes: FRED. S&P 500 index: S&P Dow Jones Indices; Nasdaq-100 index: Nasdaq, Inc. Fear & Greed Index: CNN, from the app’s stored daily scores.';
+  'Live estimates: SPY and QQQ prices from Alpaca (SIP). Delayed quotes and S&P 500 closes: Cboe Global Markets. Nasdaq-100 closes: FRED. S&P 500 index: S&P Dow Jones Indices; Nasdaq-100 index: Nasdaq, Inc. Fear & Greed Index: CNN, from the app’s stored daily scores.';
 
 /**
  * Research › Sentiment (Fear & Greed brief v0.2 §6, N498, ADR 0140): CNN's
@@ -48,6 +50,7 @@ export default async function SentimentPage() {
   const profile = await getProfile(tenant);
   const now = new Date();
   let strip: StripRow[] = [];
+  let accuracy: EstimateAccuracy[] = [];
   const data = await withTenant(appDb(), tenant, async (tx): Promise<SentimentData> => {
     const [reading, cover, latest, poll, backfill, instruments, snapshots] = await Promise.all([
       loadSentimentReading(tx),
@@ -61,6 +64,11 @@ export default async function SentimentPage() {
     // The indices strip (N524, ADR 0146): stored by the worker, never fetched here.
     const bySymbol = new Map(snapshots.map((r) => [r.symbol, r.snapshot]));
     strip = stripListings().map((l) => stripRow(l, bySymbol.get(l.symbol) ?? null, now));
+    // How close the live estimates have run to Cboe's official value (N687).
+    accuracy = Object.entries(INDEX_ESTIMATE_PROXIES).flatMap(([symbol, proxy]) => {
+      const g = estimateGapSummary(bySymbol.get(symbol)?.estimateGaps);
+      return g ? [{ symbol, proxy, ...g }] : [];
+    });
     const days = cover.first ? await loadSentimentDays(tx, cover.first, nyDate(now)) : [];
     const history = days.map((d) => [d.date, Number(d.score)] as [string, number]);
     // F&G under the VIX (N552): the stored daily scores, one a day.
@@ -105,6 +113,7 @@ export default async function SentimentPage() {
           rows={strip}
           prefs={{ timeZone: profile.timezone, locale: profile.locale }}
           attribution={STRIP_ATTRIBUTION}
+          accuracy={accuracy}
         />
       </div>
       <SentimentView data={data} prefs={{ timeZone: profile.timezone, locale: profile.locale }} />

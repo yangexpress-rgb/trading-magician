@@ -30,6 +30,8 @@ export interface Fetched<T> {
 export interface ScreenFetchOptions {
   /** Waits between retries; tests pass a no-op. */
   sleep?: ((ms: number) => Promise<void>) | undefined;
+  /** Daily history only: Alpaca's adjustment, `split` unless set (N687 reads `all`). */
+  adjustment?: 'raw' | 'split' | 'dividend' | 'all' | undefined;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -108,7 +110,7 @@ const dayOf = (b: AlpacaBar): ScreenDay => ({
   volume: b.v,
 });
 
-/** Daily bars from `from` on for every symbol, split-adjusted, oldest first. */
+/** Daily bars from `from` on for every symbol, split-adjusted unless asked otherwise, oldest first. */
 export async function fetchDailyHistory(
   client: AlpacaClient,
   symbols: readonly string[],
@@ -127,7 +129,7 @@ export async function fetchDailyHistory(
             symbols: batch.join(','),
             timeframe: '1Day',
             start: `${from}T00:00:00Z`,
-            adjustment: 'split',
+            adjustment: options.adjustment ?? 'split',
             feed: ALPACA_DATA_FEED,
             limit: 10_000,
             sort: 'asc',

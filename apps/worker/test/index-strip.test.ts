@@ -4,7 +4,7 @@ import { CBOE_QUOTE_URL } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cboeProvider, type Fetch } from '../src/cboe';
 import { fakeCboeFetch } from '../src/cboe-fake';
-import { newIndexJobState, runIndexPass } from '../src/indices/job';
+import { newIndexJobState, runIndexPass, type EtfPrices } from '../src/indices/job';
 
 /**
  * The indices strip's poll (ADR 0146) against the Cboe stand-in: quotes in
@@ -99,5 +99,78 @@ describe('index strip poll', () => {
     const health = await getScanState(t.app.db, 'index_quotes');
     expect(health).toMatchObject({ status: 'failed' });
     expect(health?.lastError).toMatch(/SPX quote: Cboe refused/);
+  });
+
+  it('estimates SPX and NDX live from SPY and QQQ every pass, and records the gap to Cboe', async () => {
+    clock = new Date('2026-12-02T20:00:40Z'); // 15:00:40 New York
+    const asked: string[][] = [];
+    let spy = 741.5;
+    const etfs: EtfPrices = {
+      async latest(symbols) {
+        asked.push([...symbols]);
+        const at = clock.toISOString();
+        return new Map([
+          [
+            'SPY',
+            {
+              trade: { price: spy, time: at },
+              quote: { bid: spy - 0.01, ask: spy + 0.01, time: at },
+            },
+          ],
+          ['QQQ', { trade: { price: 600, time: at }, quote: null }],
+        ]);
+      },
+      async dailyCloses() {
+        return new Map([
+          [
+            'SPY',
+            [
+              { date: '2026-11-30', close: 735 },
+              { date: '2026-12-01', close: 740 },
+            ],
+          ],
+          [
+            'QQQ',
+            [
+              { date: '2026-11-30', close: 595 },
+              { date: '2026-12-01', close: 598 },
+            ],
+          ],
+        ]);
+      },
+    };
+    const state = newIndexJobState();
+    // First pass: estimates made; Cboe's quotes are off.
+    await runIndexPass(opts({ etfs, quotes: false }), state);
+    let rows = new Map((await loadIndexSnapshots(t.app.db)).map((r) => [r.symbol, r.snapshot]));
+    const spx = rows.get('SPX')!;
+    expect(spx.estimate?.etf).toBe('SPY');
+    expect(spx.estimate?.ratioDate).toBe(spx.daily?.date);
+    expect(spx.estimate?.value).toBeCloseTo(741.5 * (spx.daily!.close / 740), 6);
+    expect(spx.estimate?.etfPriceKind).toBe('mid');
+    expect(rows.get('NDX')?.estimate?.etf).toBe('QQQ');
+    expect(rows.get('NDX')?.estimate?.etfPriceKind).toBe('trade');
+    expect(rows.get('VIX')?.estimate ?? null).toBeNull();
+    expect(asked).toEqual([['SPY', 'QQQ']]);
+
+    // 15 minutes later Cboe's delayed quote is struck at 15:00:40 and matched to that estimate.
+    clock = new Date('2026-12-02T20:15:40Z');
+    spy = 742;
+    await runIndexPass(opts({ etfs }), state);
+    rows = new Map((await loadIndexSnapshots(t.app.db)).map((r) => [r.symbol, r.snapshot]));
+    const gaps = rows.get('SPX')!.estimateGaps!;
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ date: '2026-12-02', n: 1 });
+    // The quote counts once: the next pass doesn't add it again.
+    clock = new Date('2026-12-02T20:15:55Z');
+    await runIndexPass(opts({ etfs }), state);
+    rows = new Map((await loadIndexSnapshots(t.app.db)).map((r) => [r.symbol, r.snapshot]));
+    expect(rows.get('SPX')!.estimateGaps![0]!.n).toBe(1);
+    expect(asked).toHaveLength(3);
+
+    // Outside the session nothing is asked.
+    clock = new Date('2026-12-02T21:30:00Z');
+    await runIndexPass(opts({ etfs }), state);
+    expect(asked).toHaveLength(3);
   });
 });

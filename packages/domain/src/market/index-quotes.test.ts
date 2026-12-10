@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addEstimateGap,
   dailyFigures,
+  estimateBase,
+  estimateFrom,
+  estimateGapSummary,
+  etfPrice,
+  liveEstimate,
   fngStripRow,
   indexQuotesDue,
   IndexQuoteShapeError,
@@ -237,5 +243,81 @@ describe('F&G strip row (N552)', () => {
   });
   it('shows dashes with nothing stored', () => {
     expect(fngStripRow([])).toMatchObject({ last: null, date: null, low52: null });
+  });
+});
+
+describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
+  // Tue 2026-12-01 closes; on Wed 2026-12-02 SPY trades at 741.50.
+  const spyDays = [
+    { date: '2026-11-30', close: 735 },
+    { date: '2026-12-01', close: 740 },
+  ];
+  const base = estimateBase('SPY', { date: '2026-12-01', close: 7404.2 }, spyDays, '2026-12-02')!;
+
+  it('builds the ratio on the index close and the ETF close of the same day', () => {
+    expect(base.ratio).toBeCloseTo(7404.2 / 740, 10);
+    expect(base.prevClose).toBeCloseTo(7404.2, 6); // previous session = ratio day
+    expect(
+      estimateBase('SPY', { date: '2026-12-01', close: 7404.2 }, spyDays.slice(0, 1), '2026-12-02'),
+    ).toBeNull();
+    expect(estimateBase('SPY', null, spyDays, '2026-12-02')).toBeNull();
+  });
+
+  it('prices on the NBBO midpoint when the spread is tight, else the last trade', () => {
+    const trade = { price: 741.6, time: '2026-12-02T16:00:00Z' };
+    expect(etfPrice(trade, { bid: 741.49, ask: 741.51, time: '2026-12-02T16:00:01Z' })).toEqual({
+      price: 741.5,
+      kind: 'mid',
+      time: '2026-12-02T16:00:01Z',
+    });
+    expect(etfPrice(trade, { bid: 700, ask: 760, time: '2026-12-02T16:00:01Z' })?.kind).toBe(
+      'trade',
+    );
+    expect(etfPrice(null, null)).toBeNull();
+  });
+
+  const at = new Date('2026-12-02T16:00:05Z'); // 11:00 New York
+  const est = estimateFrom(base, { price: 741.5, kind: 'mid', time: '2026-12-02T16:00:01Z' }, at);
+
+  it('shows the estimate live in the session with the official delayed value beside it', () => {
+    expect(est.value).toBeCloseTo(741.5 * (7404.2 / 740), 6);
+    const r = stripRow(spx, snapshot({ estimate: est }), at);
+    expect(r.state).toBe('live');
+    expect(r.proxy).toBe('SPY');
+    expect(r.last).toBeCloseTo(est.value, 6);
+    expect(r.changePct).toBeCloseTo((741.5 / 740 - 1) * 100, 6);
+    expect(r.at).toBe('2026-12-02T16:00:01.000Z');
+    // Cboe's quote in the fixture is struck at 15:00 NY, after 11:00: not a quote of now.
+    expect(r.official).toBeNull();
+    const fresh = stripRow(spx, snapshot({ estimate: est }), new Date('2026-12-02T20:15:40Z'));
+    expect(fresh.state).toBe('delayed'); // the estimate is over 2 minutes old by then
+  });
+
+  it('pairs a fresh official quote with the estimate, and drops stale or after-hours ones', () => {
+    const late = estimateFrom(
+      base,
+      { price: 742, kind: 'mid', time: '2026-12-02T20:15:30Z' },
+      new Date('2026-12-02T20:15:35Z'),
+    );
+    const r = stripRow(spx, snapshot({ estimate: late }), new Date('2026-12-02T20:15:40Z'));
+    expect(r.state).toBe('live');
+    expect(r.official).toEqual({ last: 7418.9902, at: '2026-12-02T20:00:38.000Z' });
+    expect([r.dayLow, r.dayHigh]).toEqual([7381.75, 7427.3599]);
+    // After the close the official close is shown, not the estimate.
+    expect(
+      stripRow(spx, snapshot({ estimate: late }), new Date('2026-12-02T21:05:00Z')).state,
+    ).not.toBe('live');
+    expect(liveEstimate(late, new Date('2026-12-02T20:18:00Z'))).toBeNull(); // > 2 min old
+  });
+
+  it('keeps a day record of the gap to the official value', () => {
+    let gaps = addEstimateGap(undefined, '2026-12-02', 7405, 7400);
+    gaps = addEstimateGap(gaps, '2026-12-02', 7398, 7400);
+    const s = estimateGapSummary(gaps)!;
+    expect(s.n).toBe(2);
+    expect(s.maxAbsPct).toBeCloseTo((5 / 7400) * 100, 8);
+    expect(s.meanAbsPct).toBeCloseTo((3.5 / 7400) * 100, 8);
+    gaps = addEstimateGap(gaps, '2026-12-03', 7500, 7500);
+    expect(gaps.map((g) => g.date)).toEqual(['2026-12-02', '2026-12-03']);
   });
 });

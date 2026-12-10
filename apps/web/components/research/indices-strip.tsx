@@ -2,6 +2,8 @@
 
 import { formatDateTime, type DisplayPreferences, type StripRow } from '@tm/domain';
 import { Card } from '@tm/ui';
+import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
 import { usePhone } from '@/lib/phone';
 
 /**
@@ -13,7 +15,22 @@ import { usePhone } from '@/lib/phone';
  * Behind and Too old on purpose. No volume: Cboe writes 0 for every index.
  * On phones each index is a card of its own, fitting the screen's width (N554);
  * only one of the two layouts is ever rendered.
+ *
+ * In the session SPX and NDX show a live estimate from SPY and QQQ (N687, ADR
+ * 0190): "≈" before the value, "Live est. from SPY · 10:32:15 AM" as its time,
+ * and Cboe's official 15-min delayed value under it. The page re-reads every
+ * 15 seconds while a row is live or delayed and the tab is visible.
  */
+
+/** The estimate's accuracy so far, per index (N687). */
+export interface EstimateAccuracy {
+  symbol: string;
+  proxy: string;
+  date: string;
+  n: number;
+  meanAbsPct: number;
+  maxAbsPct: number;
+}
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -30,9 +47,29 @@ const signed = (v: number | null, locale: string, suffix = '') =>
         maximumFractionDigits: 2,
       })}${suffix}`;
 
+/** Under a live estimate: Cboe's official delayed value and its time. */
+function officialLine(row: StripRow, prefs: DisplayPreferences): string | null {
+  if (row.state !== 'live') return null;
+  if (!row.official) return 'Official 15-min delayed: not in yet';
+  return `Official ${level(row.official.last, prefs.locale)} · 15-min delayed ${formatDateTime(
+    row.official.at,
+    prefs,
+    { hour: 'numeric', minute: '2-digit' },
+  )}`;
+}
+
+const shown = (row: StripRow, locale: string) =>
+  `${row.state === 'live' ? '≈ ' : ''}${level(row.last, locale)}`;
+
 const tone = (v: number | null) => (v === null || v === 0 ? '' : v > 0 ? 'text-ok' : 'text-danger');
 
 function asOf(row: StripRow, prefs: DisplayPreferences): string {
+  if (row.state === 'live' && row.at)
+    return `Live est. from ${row.proxy ?? 'ETF'} · ${formatDateTime(row.at, prefs, {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    })}`;
   if (row.state === 'delayed' && row.at)
     return `15-min delayed · ${formatDateTime(row.at, prefs, { hour: 'numeric', minute: '2-digit' })}`;
   if (!row.date) return 'No data yet';
@@ -135,12 +172,24 @@ export function IndicesStrip({
   rows,
   prefs,
   attribution,
+  accuracy = [],
 }: {
   rows: StripRow[];
   prefs: DisplayPreferences;
   attribution: string;
+  accuracy?: EstimateAccuracy[];
 }) {
   const phone = usePhone();
+  const router = useRouter();
+  const moving = rows.some((r) => r.state === 'live' || r.state === 'delayed');
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') router.refresh();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [moving, router]);
+  const live = rows.some((r) => r.state === 'live');
   const closesOnly = rows.some((r) => r.basis52 === 'closes');
   return (
     <Card>
@@ -168,8 +217,11 @@ export function IndicesStrip({
                     <span className="font-semibold">{r.symbol}</span>
                     <span className="ml-2 hidden text-xs text-ink-muted sm:inline">{r.name}</span>
                   </td>
-                  <td className="py-2 pr-3 text-right font-semibold tabular-nums">
-                    {level(r.last, prefs.locale)}
+                  <td
+                    className="py-2 pr-3 text-right font-semibold tabular-nums"
+                    data-testid="strip-last"
+                  >
+                    {shown(r, prefs.locale)}
                   </td>
                   <td className={cx('py-2 pr-3 text-right tabular-nums', tone(r.change))}>
                     {signed(r.change, prefs.locale)}
@@ -202,6 +254,9 @@ export function IndicesStrip({
                     data-testid="strip-as-of"
                   >
                     {asOf(r, prefs)}
+                    {officialLine(r, prefs) && (
+                      <div data-testid="strip-official">{officialLine(r, prefs)}</div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -212,6 +267,14 @@ export function IndicesStrip({
       <p className="mt-3 text-xs text-ink-muted">
         {closesOnly &&
           '* From daily closes, with today’s delayed high and low once quotes are in. '}
+        {live &&
+          'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day; they can differ from the official index by a few points. '}
+        {accuracy.map((a) => (
+          <span key={a.symbol} data-testid="strip-accuracy">
+            {a.symbol} est. vs official on {a.date}: average gap {a.meanAbsPct.toFixed(3)}%, largest{' '}
+            {a.maxAbsPct.toFixed(3)}% ({a.n} readings).{' '}
+          </span>
+        ))}
         Indices can&rsquo;t be traded. Strategies read their daily closes, never these quotes. No
         volume: no free source publishes index volume. Staging and personal research only.{' '}
         {attribution}
@@ -236,7 +299,7 @@ function IndexCards({ rows, prefs }: { rows: StripRow[]; prefs: DisplayPreferenc
               <span className="ml-2 text-xs text-ink-muted">{r.name}</span>
             </div>
             <span className="text-lg font-semibold tabular-nums" data-testid="strip-last">
-              {level(r.last, prefs.locale)}
+              {shown(r, prefs.locale)}
             </span>
           </div>
           <div className="mt-0.5 flex justify-end gap-3 tabular-nums">
@@ -277,6 +340,11 @@ function IndexCards({ rows, prefs }: { rows: StripRow[]; prefs: DisplayPreferenc
             data-testid="strip-as-of"
           >
             {asOf(r, prefs)}
+            {officialLine(r, prefs) && (
+              <span className="block" data-testid="strip-official">
+                {officialLine(r, prefs)}
+              </span>
+            )}
           </p>
         </li>
       ))}

@@ -93,6 +93,7 @@ import { cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
+import { alpacaEtfPrices } from './indices/etf-prices';
 import { startMarketListLoop, type MarketListLoop } from './market-lists/job';
 import {
   startCorporateActionLoop,
@@ -877,16 +878,20 @@ if (databaseUrl) {
     logger.info('fear & greed job started');
   }
   // The indices strip (ADR 0146): Cboe's delayed quotes for SPX, NDX and the VIX,
-  // shared by everyone. INDEX_QUOTES=off stops every quote request.
+  // shared by everyone. INDEX_QUOTES=off stops every quote request. Live SPX/NDX
+  // estimates from SPY/QQQ on the app's key (N687); INDEX_ESTIMATES=off, the fake or
+  // no key sends none.
+  const estimates = env.INDEX_ESTIMATES === 'on' && !env.ALPACA_FAKE && !!sipClient;
   indexStrip = startIndexLoop({
     db,
     cboe,
     quotes: env.INDEX_QUOTES === 'on',
     fetch: cboeFetch,
     quoteUrl: env.INDEX_QUOTE_URL,
+    etfs: estimates && sipClient ? alpacaEtfPrices(sipClient) : undefined,
     logger,
   });
-  logger.info({ quotes: env.INDEX_QUOTES }, 'index strip job started');
+  logger.info({ quotes: env.INDEX_QUOTES, estimates }, 'index strip job started');
   if (env.PRICE_RANGES === 'on') {
     // 52-week lows and highs (N290, ADR 0099), through the sharing admin's feeds.
     let groupsResolvedOn = '';
