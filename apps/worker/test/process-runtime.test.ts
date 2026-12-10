@@ -37,7 +37,7 @@ import {
 } from '@tm/domain';
 import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import Decimal from 'decimal.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { alpacaBrokerProvider, alpacaProvider } from '../src/alpaca';
 import { runBrokerChecks } from '../src/broker-checks';
 import type { BrokerRegistry } from '../src/brokers';
@@ -263,6 +263,19 @@ beforeAll(async () => {
     userId,
   );
 }, 60_000);
+
+// Every test starts its own Wheel on ZTSTA on the one paper account, and a
+// Wheel must be the only run trading its stock there: a test that fails before
+// its own stop would block every later test's start (CI run 48593040087).
+afterEach(async () => {
+  const running = await as((tx) =>
+    tx
+      .select({ id: schema.strategies.id })
+      .from(schema.strategies)
+      .where(eq(schema.strategies.status, 'actively_executing')),
+  );
+  for (const r of running) await stop(r.id);
+});
 
 afterAll(async () => {
   delete process.env.OPTIONS_TRADING_ENABLED;
@@ -915,7 +928,10 @@ describe('single sold block entry walks to its floor (N648)', LIFECYCLE, () => {
     await pass();
     const [row] = await entries(s.id);
     expect(contractOf(row!)).toBe(put);
-    expect(row).toMatchObject({ state: 'submitted', limitPrice: '0.98' });
+    // Sent at the mid. Whether the broker's "new" has been read back by now
+    // (acknowledged) depends on timing, not on the walk (CI run 48593040087).
+    expect(['submitted', 'acknowledged']).toContain(row!.state);
+    expect(row).toMatchObject({ limitPrice: '0.98' });
     expect((row!.optionDetail as { walk?: unknown }).walk).toEqual({
       from: '0.98',
       floor: '0.87',
