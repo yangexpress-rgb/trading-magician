@@ -435,9 +435,10 @@ function WatchRow({
         <SymbolCell row={row} />
       </td>
       <td className="px-2 py-2 text-right whitespace-nowrap" title={priced}>
+        {/* Pre/Post sits above the price on phones, so the price keeps its column (N683). */}
         {phase && (
           <span
-            className="mr-1.5 rounded bg-surface-2 px-1 py-px align-middle text-[0.65rem] font-semibold text-ink-muted uppercase"
+            className="mr-1.5 rounded bg-surface-2 px-1 py-px align-middle text-[0.65rem] font-semibold text-ink-muted uppercase phone:mr-0 phone:mb-0.5 phone:ml-auto phone:block phone:w-fit"
             aria-label={phase === 'pre' ? 'pre-market' : 'after hours'}
           >
             {phase === 'pre' ? 'Pre' : 'Post'}
