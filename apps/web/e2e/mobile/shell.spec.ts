@@ -100,7 +100,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await more.getByRole('link', { name: 'Cycles' }).click();
   await expect(page).toHaveURL(/\/execution\/cycles$/);
   await expect(
-    page.getByRole('table', { name: 'Cycles' }).or(page.getByText('No cycles', { exact: true })),
+    page.getByRole('list', { name: 'Cycles' }).or(page.getByText('No cycles', { exact: true })),
   ).toBeVisible();
   await expectNoSidewaysScroll(page, { label: 'Cycles' });
 
