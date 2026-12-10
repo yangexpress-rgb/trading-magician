@@ -62,14 +62,19 @@ export function Cockpit({ prefs }: { prefs: DisplayPreferences }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-baseline justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Home</h1>
-        {updatedAt && (
-          <p className="text-xs text-ink-muted" aria-live="polite">
-            Updated {time(updatedAt.toISOString())}
-          </p>
-        )}
-      </div>
+      {/* Phones skip the title row to save room (Yong 2026-12-10, N696); the heading stays for screen readers. */}
+      {phone ? (
+        <h1 className="sr-only">Home</h1>
+      ) : (
+        <div className="flex items-baseline justify-between gap-3">
+          <h1 className="text-2xl font-semibold">Home</h1>
+          {updatedAt && (
+            <p className="text-xs text-ink-muted" aria-live="polite">
+              Updated {time(updatedAt.toISOString())}
+            </p>
+          )}
+        </div>
+      )}
       {/* SPX and NDX at the top of the phone's Home (N688); the desktop has the sidebar banner. */}
       {phone && <HomeIndexBlock />}
       {status && <NeedsDecision status={status} when={when} onChanged={reload} />}
