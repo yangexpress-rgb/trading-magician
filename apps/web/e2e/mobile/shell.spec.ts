@@ -30,7 +30,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
 
   const tabs: [string, RegExp][] = [
     ['Home', /\/home$/],
-    ['Sentiment', /\/research\/sentiment$/],
+    ['Strategies', /\/execution\/strategies$/],
     ['Orders', /\/execution\/orders/],
     ['Performance', /\/performance$/],
   ];
@@ -47,8 +47,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     if (name !== 'Home')
       await expect(
         page.getByRole('navigation', {
-          name:
-            name === 'Performance' ? 'Performance' : name === 'Sentiment' ? 'Tools' : 'Execution',
+          name: name === 'Performance' ? 'Performance' : 'Execution',
         }),
       ).toBeHidden();
   }
@@ -65,13 +64,13 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   const more = page.getByRole('dialog', { name: 'More' });
   await expect(more).toBeVisible();
   for (const name of [
-    'Running strategies',
     'Cycles',
     'Positions',
     'Incidents',
     'Accounts',
     'Notifications',
-    // Each Quantitative Research tool on its own row (N553); Sentiment is on the bar.
+    // Each Quantitative Research tool on its own row (N553); Sentiment left the bar (N693).
+    'Sentiment',
     'Watch list',
     'Price charts',
     'Option chain',
@@ -88,9 +87,11 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectTapTargets(page, more);
   await expect(more.getByRole('link', { name: 'Quantitative Research' })).toHaveCount(0);
-  await expect(more.getByRole('link', { name: 'Sentiment' })).toHaveCount(0);
-  await more.getByRole('link', { name: 'Running strategies' }).click();
-  await expect(page).toHaveURL(/\/execution\/strategies$/);
+  // Running strategies are on the bar now (N693).
+  await expect(more.getByRole('link', { name: 'Running strategies' })).toHaveCount(0);
+  await more.getByRole('link', { name: 'Sentiment' }).click();
+  await expect(page).toHaveURL(/\/research\/sentiment$/);
+  await expect(page.getByRole('navigation', { name: 'Tools' })).toBeHidden();
   await bar(page).getByRole('button', { name: 'More' }).click();
   await more.getByRole('link', { name: 'Positions' }).click();
   await expect(page).toHaveURL(/\/execution\/positions$/);
