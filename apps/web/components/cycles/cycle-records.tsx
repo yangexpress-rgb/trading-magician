@@ -452,7 +452,12 @@ export function CycleCards({
   if (trades.length === 0)
     return <p className="text-sm text-ink-muted">No cycle matches these filters.</p>;
   return (
-    <ul aria-label={label} className="space-y-2" data-phone>
+    // Cards fit the screen: lines that never wrap in the table wrap here (N698).
+    <ul
+      aria-label={label}
+      className="min-w-0 space-y-2 [&_.whitespace-nowrap]:whitespace-normal"
+      data-phone
+    >
       {trades.map((t) => {
         const open = t.closedAt === null;
         const entry = entryPrice(t);
@@ -460,7 +465,7 @@ export function CycleCards({
         return (
           <li
             key={t.cycleId}
-            className="space-y-1 rounded-lg border border-line bg-surface p-3 text-sm"
+            className="min-w-0 space-y-1 break-words rounded-lg border border-line bg-surface p-3 text-sm"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 font-semibold">
@@ -522,20 +527,29 @@ export function CycleCards({
                 </p>
               </>
             )}
-            <div className="text-content">
-              Net P/L <NetCell trade={t} />
-            </div>
-            <div className="text-content">
-              Return <ReturnCell trade={t} />
-            </div>
             {openNow(t)?.ladder && <LadderLine trade={t} prefs={prefs} />}
-            <Button className="mt-1 w-full" onClick={() => onDetails(t)}>
-              Details
-              <span className="sr-only">
-                {' '}
-                of {t.strategyName} cycle {t.seq}
-              </span>
-            </Button>
+            {/* Details sits small at the bottom right, beside the last lines (Yong 2026-12-10, N698). */}
+            <div className="flex items-end justify-between gap-2">
+              <div className="min-w-0 space-y-1">
+                <div className="text-content">
+                  Net P/L <NetCell trade={t} />
+                </div>
+                <div className="text-content">
+                  Return <ReturnCell trade={t} />
+                </div>
+              </div>
+              <Button
+                size="sm"
+                className="shrink-0 !h-8 px-3 text-xs phone:!min-h-8"
+                onClick={() => onDetails(t)}
+              >
+                Details
+                <span className="sr-only">
+                  {' '}
+                  of {t.strategyName} cycle {t.seq}
+                </span>
+              </Button>
+            </div>
           </li>
         );
       })}
