@@ -28,19 +28,22 @@ test('the indices are cards on a phone, each within the screen', async ({ page }
   }
 });
 
-/** SPX and NDX at the top of the phone's Home (N688), within the screen, opening Sentiment. */
-test('Home starts with an SPX and NDX block on a phone', async ({ page }) => {
+/** SPX and NDX, then VIX and F&G, at the top of the phone's Home (N688, N694), opening Sentiment. */
+test('Home starts with an SPX, NDX, VIX and F&G block on a phone', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('phone-home-indices'));
   await page.goto('/home');
   const block = page.getByTestId('home-indices');
   await expect(block).toBeVisible({ timeout: 30_000 });
-  for (const symbol of ['SPX', 'NDX']) {
+  const order = await block
+    .locator('[data-symbol]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-symbol')));
+  expect(order).toEqual(['SPX', 'NDX', 'VIX', 'F&G']);
+  for (const symbol of order) {
     const card = block.locator(`[data-symbol="${symbol}"]`);
     await expect(card).toBeVisible();
     const box = (await card.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   }
-  await expect(block.locator('[data-symbol="VIX"]')).toHaveCount(0);
   await expect(page.getByTestId('sidebar-indices')).toHaveCount(0);
   await block.click();
   await expect(page).toHaveURL(/\/research\/sentiment/);

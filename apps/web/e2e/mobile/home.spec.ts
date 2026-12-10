@@ -53,7 +53,7 @@ test('Home leads with decisions, then accounts, today and holdings', async ({ pa
     page.getByRole('navigation', { name: 'Phone' }).getByRole('link', { name: /^Home/ }),
   ).toContainText('3');
 
-  for (const name of ['Accounts', 'Today', 'Holdings'])
+  for (const name of ['Accounts', 'Orders today', 'Holdings'])
     await expect(page.getByRole('region', { name })).toBeVisible();
   // Holdings replaced Running strategies (Yong, 2026-12-02); these runs trade
   // on the built-in paper account, which has no broker holdings.
@@ -64,7 +64,7 @@ test('Home leads with decisions, then accounts, today and holdings', async ({ pa
   await expect(page.getByText(/^Updated /)).toBeVisible();
 
   // Check 3: every section heading starts within two screens (844 px each).
-  for (const name of ['Needs your decision', 'Accounts', 'Today', 'Holdings']) {
+  for (const name of ['Needs your decision', 'Accounts', 'Orders today', 'Holdings']) {
     const box = await page.getByRole('heading', { level: 2, name }).boundingBox();
     expect(box!.y, `${name} heading`).toBeLessThan(2 * 844);
   }

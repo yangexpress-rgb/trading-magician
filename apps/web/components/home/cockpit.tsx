@@ -392,7 +392,7 @@ function Today({
   const rejected = orders.orders.filter((o) => o.state === 'rejected').slice(0, 3);
   const n = orders.counts;
   return (
-    <Section title="Today">
+    <Section title="Orders today">
       <Link href={href} className={cx(card, 'block hover:bg-surface-2')}>
         <p className="grid grid-cols-3 text-center">
           <Count n={n.filled} label="Filled" />

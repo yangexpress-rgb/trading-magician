@@ -262,7 +262,7 @@ export function IndicesStrip({
         {closesOnly &&
           '* From daily closes, with today’s delayed high and low once quotes are in. '}
         {live &&
-          'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day; they can differ from the official index by a few points. '}
+          'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day, corrected by how far that ran from Cboe’s official values earlier today; they can differ from the official index by a few points. '}
         {accuracy.map((a) => (
           <span key={a.symbol} data-testid="strip-accuracy">
             {a.symbol} est. vs official on {a.date}: average gap {a.meanAbsPct.toFixed(3)}%, largest{' '}

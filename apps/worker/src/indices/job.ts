@@ -1,7 +1,9 @@
 import { saveIndexSnapshot, setScanState, loadIndexSnapshots, type Database } from '@tm/db';
 import {
+  addCalibration,
   addDays,
   addEstimateGap,
+  calibrationFactor,
   CBOE_QUOTE_HEADERS,
   CBOE_QUOTE_URL,
   dailyFigures,
@@ -80,7 +82,7 @@ export interface IndexJobState {
   /** Each index's ratio for the day (N687). */
   bases: Map<string, IndexEstimateBase>;
   /** Recent estimates per index, to match against Cboe's delayed quotes. */
-  recent: Map<string, { at: number; value: number }[]>;
+  recent: Map<string, { at: number; value: number; raw: number }[]>;
   /** The Cboe quote time last matched per index, so one quote counts once. */
   matched: Map<string, string>;
 }
@@ -184,7 +186,7 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
   }
   if (estimatesDue && o.etfs)
     await estimatePass(o.etfs, snaps, state, now, today, dailyDue, errors);
-  matchGaps(snaps, state);
+  matchGaps(snaps, state, o.logger);
   for (const [symbol, snap] of snaps) await saveIndexSnapshot(o.db, symbol, snap, now);
   if (dailyDue) state.dailyAt = t;
   if (due === 'session') state.quoteAt = t;
@@ -205,7 +207,13 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
   if (errors.length) o.logger.warn({ errors }, 'index strip pass had failures');
   else if (due === 'final') {
     const gaps = Object.fromEntries(
-      [...snaps].map(([symbol, snap]) => [symbol, estimateGapSummary(snap.estimateGaps)]),
+      [...snaps].map(([symbol, snap]) => [
+        symbol,
+        {
+          shown: estimateGapSummary(snap.estimateGaps),
+          raw: estimateGapSummary(snap.estimateGapsRaw),
+        },
+      ]),
     );
     o.logger.info({ read, gaps }, 'index strip final read done');
   }
@@ -257,10 +265,15 @@ async function estimatePass(
         errors.push(`${s} estimate: ${snap.estimateError}`);
         continue;
       }
-      snap.estimate = estimateFrom(base, price, now);
+      const correction = calibrationFactor(snap.estimateCalibration, today);
+      snap.estimate = estimateFrom(base, price, now, correction);
       snap.estimateError = null;
       const list = (state.recent.get(s) ?? []).filter((r) => now.getTime() - r.at <= RECENT_MS);
-      list.push({ at: Date.parse(snap.estimate.etfAt), value: snap.estimate.value });
+      list.push({
+        at: Date.parse(snap.estimate.etfAt),
+        value: snap.estimate.value,
+        raw: snap.estimate.rawValue ?? snap.estimate.value,
+      });
       state.recent.set(s, list);
     }
   } catch (e) {
@@ -270,14 +283,22 @@ async function estimatePass(
   }
 }
 
-/** Matches each new Cboe quote to the estimate nearest its time and adds the gap (N687). */
-function matchGaps(snaps: Map<string, IndexSnapshot>, state: IndexJobState): void {
+/**
+ * Matches each new Cboe quote to the estimate nearest its time, adds the gaps
+ * (shown and uncorrected, N687) and today's correction factor (N695), and logs
+ * the match so the record can be read from the logs.
+ */
+function matchGaps(
+  snaps: Map<string, IndexSnapshot>,
+  state: IndexJobState,
+  logger: IndexJobOptions['logger'],
+): void {
   for (const [s, snap] of snaps) {
     const q = snap.quote;
     const recent = state.recent.get(s);
     if (!q || !recent?.length || state.matched.get(s) === q.lastTradeAt) continue;
     const at = Date.parse(q.lastTradeAt);
-    let best: { at: number; value: number } | undefined;
+    let best: { at: number; value: number; raw: number } | undefined;
     for (const r of recent)
       if (
         Math.abs(r.at - at) <= MATCH_MS &&
@@ -286,11 +307,22 @@ function matchGaps(snaps: Map<string, IndexSnapshot>, state: IndexJobState): voi
         best = r;
     if (!best) continue;
     state.matched.set(s, q.lastTradeAt);
-    snap.estimateGaps = addEstimateGap(
-      snap.estimateGaps,
-      nyDate(q.lastTradeAt),
-      best.value,
-      q.last,
+    const day = nyDate(q.lastTradeAt);
+    snap.estimateGaps = addEstimateGap(snap.estimateGaps, day, best.value, q.last);
+    snap.estimateGapsRaw = addEstimateGap(snap.estimateGapsRaw, day, best.raw, q.last);
+    snap.estimateCalibration = addCalibration(snap.estimateCalibration, day, q.last / best.raw);
+    logger.info(
+      {
+        symbol: s,
+        quoteAt: q.lastTradeAt,
+        official: q.last,
+        shown: Number(best.value.toFixed(2)),
+        raw: Number(best.raw.toFixed(2)),
+        shownGapPct: Number((((best.value - q.last) / q.last) * 100).toFixed(4)),
+        rawGapPct: Number((((best.raw - q.last) / q.last) * 100).toFixed(4)),
+        correction: calibrationFactor(snap.estimateCalibration, day),
+      },
+      'index estimate matched to Cboe',
     );
   }
 }
