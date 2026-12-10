@@ -252,6 +252,10 @@
               - separator
             - columnheader:
               - button
+              - button
+              - separator
+            - columnheader:
+              - button
               - separator
             - columnheader:
               - button
@@ -289,6 +293,7 @@
               - separator
         - rowgroup:
           - row:
+            - cell
             - cell
             - cell
             - cell
