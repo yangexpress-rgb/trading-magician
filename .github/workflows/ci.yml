@@ -300,6 +300,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      TM_PRINT_SCREENSHOTS: '1' # TEMP N676 baseline capture; removed before merge
       DATABASE_URL: postgres://tm_owner:ci_only_password@localhost:5432/trading_magician
       DB_APP_LOGIN_PASSWORD: ci_only_app_password
       DB_AUTH_LOGIN_PASSWORD: ci_only_auth_password
