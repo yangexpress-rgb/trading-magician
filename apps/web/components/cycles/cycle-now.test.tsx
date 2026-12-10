@@ -162,16 +162,20 @@ describe('Cycles list live figures (N675)', () => {
     expect(cell('net', t)).toBe('+$116.00 · open (incl. +$98.00 realized)');
   });
 
-  it('the ladder line in its fixed order, with the underlying stamp', () => {
-    expect(cell('asset', condor)).toContain(
+  it('the ladder line in its fixed order, with the underlying stamp, in Evaluation (N678)', () => {
+    const ids = cols.map((c) => c.id);
+    expect(ids[ids.indexOf('asset') + 1]).toBe('evaluation');
+    expect(cell('evaluation', condor)).toContain(
       'Underlying 680.12 · Strikes 670P / 758C · Breakeven 667.68–760.32',
     );
-    expect(cell('asset', condor)).toContain('Prices as of SPY official close Dec 9, 4:00 PM');
+    expect(cell('evaluation', condor)).toContain('Prices as of SPY official close Dec 9, 4:00 PM');
+    expect(cell('asset', condor)).not.toContain('Underlying');
   });
 
   it('a closed cycle renders as before: no NOW, no ladder, realised figures', () => {
     expect(cell('now', closedCsp)).toBe('—');
     expect(cell('asset', closedCsp)).not.toContain('Underlying');
+    expect(cell('evaluation', closedCsp)).toBe('—');
     expect(cell('net', closedCsp)).toBe('+$97.92');
     expect(cell('return', closedCsp)).toContain('+6.39%');
   });
