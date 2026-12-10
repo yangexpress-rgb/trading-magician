@@ -105,12 +105,12 @@ function SidebarBanner() {
   return (
     <Link
       href="/research/sentiment"
-      className="mx-2 mt-2 block rounded-md border border-line px-3 py-2 text-xs hover:bg-surface-2"
+      className="mx-2 mt-2 block space-y-2 rounded-md border border-line px-3 py-2.5 text-xs hover:bg-surface-2"
       data-testid="sidebar-indices"
       title="Open Sentiment"
     >
       {rows.map((r) => (
-        <div key={r.symbol} className="py-0.5" data-symbol={r.symbol}>
+        <div key={r.symbol} data-symbol={r.symbol}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-semibold text-ink">{r.symbol}</span>
             <span className="font-semibold text-ink tabular-nums">{level(r, prefs.locale)}</span>
