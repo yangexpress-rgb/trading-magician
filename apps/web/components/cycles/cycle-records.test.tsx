@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
 }));
 import { TickerPopupContext } from '@/components/ticker/ticker';
-import { cycleColumns } from './cycle-records';
+import { CycleCards, cycleColumns } from './cycle-records';
 
 /** Execution › Cycles links (N674): Number to the execution page, Asset to the ticker pop-up. */
 
@@ -95,5 +95,40 @@ describe('Execution › Cycles links (N674)', () => {
     const html = cell('asset', option);
     expect(html).toContain('data-ticker="XLF"');
     expect(html).toContain('Cash-secured put · 31 DTE');
+  });
+});
+
+describe('Cycles as cards on phones (N682)', () => {
+  const cards = (trades: PerformanceTradeDto[]) =>
+    renderToStaticMarkup(
+      <TickerPopupContext.Provider value={() => {}}>
+        <CycleCards
+          label="Cycles"
+          trades={trades}
+          prefs={prefs}
+          showStrategy
+          onDetails={() => {}}
+        />
+      </TickerPopupContext.Provider>,
+    );
+
+  it('shows one card per cycle with its asset, strategy, entry and Details', () => {
+    const html = cards([
+      trade(),
+      trade({ cycleId: 'c2', seq: 4, closedAt: '2026-12-08T20:00:00Z', net: '12.50' }),
+    ]);
+    expect(html).toContain('aria-label="Cycles"');
+    expect(html.match(/<li /g)).toHaveLength(2);
+    expect(html).toContain('data-ticker="COIN"');
+    expect(html).toContain('href="/execution/strategy/strat-1"');
+    expect(html).toContain('Running');
+    expect(html).toContain('Closed');
+    expect(html).toContain('Exit');
+    expect(html).toContain('Details');
+    expect(html).not.toContain('<table');
+  });
+
+  it('says so when no cycle is left', () => {
+    expect(cards([])).toContain('No cycle matches these filters.');
   });
 });

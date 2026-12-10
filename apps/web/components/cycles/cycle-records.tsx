@@ -12,7 +12,8 @@ import {
 import { Alert, Badge, Button, Dialog, Table, Td, Th } from '@tm/ui';
 import { DataTable } from '@/components/list/data-table';
 import { useListLayout } from '@/components/list/list-layouts';
-import { dayIn, type ColumnFilters, type ListColumn } from '@/lib/list-table';
+import { dayIn, viewRows, type ColumnFilters, type ListColumn } from '@/lib/list-table';
+import { usePhone } from '@/lib/phone';
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AccountLabel } from '@/components/accounts/account-label';
@@ -379,8 +380,30 @@ export function CycleRecords({
     filters: pageFilters,
     onFilters: setPageFilters,
   });
+  // On phones the cycles are cards (N682), filtered, sorted and paged as the table would be.
+  const phone = usePhone();
+  const today = dayIn(new Date(), prefs.timeZone);
+  const cards = useMemo(
+    () =>
+      phone ? viewRows(trades, columns, pageFilters, sort ?? [], today, page, pageSize) : null,
+    [phone, trades, columns, pageFilters, sort, today, page, pageSize],
+  );
   // The list waits for the saved layouts, so it never opens in the wrong one first.
   if (!ready) return <p className="text-sm text-ink-muted">Loading layout…</p>;
+  if (cards)
+    return (
+      <>
+        <CycleCards
+          label={label}
+          trades={cards.shown}
+          prefs={prefs}
+          showStrategy={showStrategy}
+          onDetails={setOpen}
+        />
+        {footer?.(cards.total)}
+        <CycleRecordDialog trade={open} when={when} onClose={() => setOpen(null)} />
+      </>
+    );
   return (
     <>
       <DataTable
@@ -393,7 +416,7 @@ export function CycleRecords({
         footer={footer}
         filters={pageFilters}
         onFilters={setPageFilters}
-        today={dayIn(new Date(), prefs.timeZone)}
+        today={today}
         rememberAs={rememberAs}
         columnTools={columnTools}
         layout={layout}
@@ -405,6 +428,118 @@ export function CycleRecords({
       />
       <CycleRecordDialog trade={open} when={when} onClose={() => setOpen(null)} />
     </>
+  );
+}
+
+/**
+ * The cycles as cards on phones (N682), like Execution's other phone cards:
+ * asset and status, strategy, entry, now or exit, net P/L and return, the
+ * price ladder for an open options cycle, and Details for the whole record.
+ */
+export function CycleCards({
+  label,
+  trades,
+  prefs,
+  showStrategy,
+  onDetails,
+}: {
+  label: string;
+  trades: PerformanceTradeDto[];
+  prefs: DisplayPreferences;
+  showStrategy: boolean;
+  onDetails: (t: PerformanceTradeDto) => void;
+}) {
+  if (trades.length === 0)
+    return <p className="text-sm text-ink-muted">No cycle matches these filters.</p>;
+  return (
+    <ul aria-label={label} className="space-y-2" data-phone>
+      {trades.map((t) => {
+        const open = t.closedAt === null;
+        const entry = entryPrice(t);
+        const exit = exitPrice(t);
+        return (
+          <li
+            key={t.cycleId}
+            className="space-y-1 rounded-lg border border-line bg-surface p-3 text-sm"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 font-semibold">
+                {t.option?.underlying ? (
+                  <Ticker symbol={t.option.underlying} />
+                ) : (
+                  <AssetTickers trade={t} />
+                )}{' '}
+                <span className="font-normal text-ink-muted">· cycle {t.seq}</span>
+                {t.option && (
+                  <div className="text-xs font-normal text-ink-muted">
+                    {structureText(t.option)}
+                  </div>
+                )}
+              </div>
+              <Badge tone={open ? 'info' : 'neutral'}>{recordStatus(t)}</Badge>
+            </div>
+            {showStrategy && (
+              <p className="truncate text-xs">
+                {t.strategyNumber ? (
+                  <Link
+                    href={strategyExecutionPath(t.strategyId)}
+                    className="font-mono underline"
+                    title={`${t.strategyNumber}: positions, cycles and results`}
+                  >
+                    {t.strategyNumber}
+                  </Link>
+                ) : null}{' '}
+                <span title={t.strategyName}>{t.strategyName}</span>
+              </p>
+            )}
+            <p className="text-content">
+              Entry{' '}
+              <span className="tabular-nums">
+                <PriceCell price={entry} kind={priceKind(t, entry)} />
+              </span>{' '}
+              · {entryQuantityText(t)}
+            </p>
+            <p className="text-xs text-ink-muted">
+              {dateText(t.openedAt, prefs)} {timeText(t.openedAt, prefs)}
+            </p>
+            {open ? (
+              openNow(t) && (
+                <div className="text-content">
+                  Now <NowCell trade={t} prefs={prefs} />
+                </div>
+              )
+            ) : (
+              <>
+                <p className="text-content">
+                  Exit{' '}
+                  <span className="tabular-nums">
+                    <PriceCell price={exit} kind={priceKind(t, exit)} />
+                  </span>{' '}
+                  · held {daysHeldText(t.daysHeld)}
+                </p>
+                <p className="text-xs text-ink-muted">
+                  {dateText(t.closedAt, prefs)} {timeText(t.closedAt, prefs)} · {reasonText(t)}
+                </p>
+              </>
+            )}
+            <div className="text-content">
+              Net P/L <NetCell trade={t} />
+            </div>
+            <div className="text-content">
+              Return <ReturnCell trade={t} />
+            </div>
+            {openNow(t)?.ladder && <LadderLine trade={t} prefs={prefs} />}
+            <Button className="mt-1 w-full" onClick={() => onDetails(t)}>
+              Details
+              <span className="sr-only">
+                {' '}
+                of {t.strategyName} cycle {t.seq}
+              </span>
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
