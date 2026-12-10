@@ -35,6 +35,8 @@ const KIND_TITLE: Record<RunDetailKindDto, string> = {
   completed_today: 'Cycles completed today',
   rejected_today: 'Cycles rejected today',
   today: "Today's return cycles",
+  all_completed: 'Completed cycles, all runs',
+  all_rejected: 'Rejected cycles, all runs',
 };
 
 const KIND_DESCRIPTION: Record<RunDetailKindDto, string> = {
@@ -50,6 +52,10 @@ const KIND_DESCRIPTION: Record<RunDetailKindDto, string> = {
     "Every order of the cycles that ended with nothing filled in today's session: refused by a risk limit, rejected, canceled or expired.",
   today:
     "Every order of the cycles behind today's return: those that completed today (realized) and those still holding a position (unrealized).",
+  all_completed:
+    "Every order of the strategy's completed cycles over all its runs, stopped runs included (they make up Completed, Realized P/L and Win rate). P/L is net of every fee, as Performance has it.",
+  all_rejected:
+    "Every order of the strategy's cycles that ended with nothing filled, over all its runs: refused by a risk limit, rejected, canceled or expired.",
 };
 
 /**

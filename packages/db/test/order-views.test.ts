@@ -613,6 +613,78 @@ describe('listing orders (§8.3, §14.3)', () => {
     expect(run?.lastEntryAt).not.toBeNull();
   });
 
+  it('counts Completed, Rejected, Realized P/L and wins over every run of the strategy (N677)', async () => {
+    // The first run won once, then was stopped; the second run lost once.
+    const first = await startCycle('Two runs');
+    await roundTrip(first, first.cycleId, { buy: '100', sell: '102', fee: '0' });
+    await asA((tx) =>
+      tx
+        .update(strategyRuntimes)
+        .set({ status: 'stopped', stoppedAt: new Date() })
+        .where(eq(strategyRuntimes.id, first.runtimeId)),
+    );
+    const second = await asA(async (tx) => {
+      const [runtime] = await tx
+        .insert(strategyRuntimes)
+        .values({
+          userId: userA,
+          strategyId: first.strategyId,
+          versionId: first.versionId,
+          accountId: (await tx.select({ id: tradingAccounts.id }).from(tradingAccounts))[0]!.id,
+          startedBy: userA,
+        })
+        .returning();
+      const [cycle] = await tx
+        .insert(strategyCycles)
+        .values({
+          userId: userA,
+          runtimeId: runtime!.id,
+          seq: 1,
+          entryTriggeredAt: new Date(),
+          state: newCycleState(Date.now()),
+        })
+        .returning();
+      await tx.insert(strategyCycles).values({
+        userId: userA,
+        runtimeId: runtime!.id,
+        seq: 2,
+        status: 'aborted',
+        entryTriggeredAt: new Date(),
+        closedAt: new Date(),
+        state: newCycleState(Date.now()),
+      });
+      return { ...first, runtimeId: runtime!.id, cycleId: cycle!.id };
+    });
+    await roundTrip(second, second.cycleId, { buy: '100', sell: '99', fee: '0' });
+
+    const run = (await asA((tx) => getExecutionStatus(tx))).runtimes.find(
+      (r) => r.id === second.runtimeId,
+    );
+    // This run's own figures stay as they were...
+    expect(run?.cycles).toMatchObject({ completed: 1, rejected: 1 });
+    expect(run?.wins).toBe(0);
+    expect(run?.realizedPnl).toBe('-10.00');
+    // ...and the track record covers both runs.
+    expect(run?.allRuns).toEqual({
+      runs: 2,
+      completed: 2,
+      rejected: 1,
+      wins: 1,
+      realizedPnl: '10.00',
+    });
+    const done = await asA((tx) => getRunDetail(tx, second.runtimeId, 'all_completed'));
+    expect(done.totalCycles).toBe(2);
+    expect(done.cycles.map((c) => c.realizedPnl).sort()).toEqual(['-10.00', '20.00']);
+    expect(new Set(done.orders.map((o) => o.cycleId))).toEqual(
+      new Set([first.cycleId, second.cycleId]),
+    );
+    const rejected = await asA((tx) => getRunDetail(tx, second.runtimeId, 'all_rejected'));
+    expect(rejected.totalCycles).toBe(1);
+    // The run-only kind still reads one run.
+    const own = await asA((tx) => getRunDetail(tx, second.runtimeId, 'completed'));
+    expect(own.totalCycles).toBe(1);
+  });
+
   it('reads completion from the ledger, not the cycle row (brief v0.2 §3.5, F1/F3)', async () => {
     const c = await startCycle('Ledger outcome');
     // F1: the worker left the cycle open (a stopped Wheel), but every lot has closed.

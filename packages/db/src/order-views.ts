@@ -35,7 +35,13 @@ import { latestMarks, positionPrice as priceOf } from './latest-marks';
 import { runFigures, runtimeTodayFigures, type RuntimeToday } from './performance-views';
 import { runStateLine } from './run-state-line';
 import { enteredOf, type TransitionEntered, type TransitionOutcome } from './machine-runs';
-import { cycleOutcomes, returnPctOf, runCycleFigures, type CycleOutcome } from './cycle-outcomes';
+import {
+  cycleOutcomes,
+  returnPctOf,
+  runCycleFigures,
+  type CycleOutcome,
+  type RunCycleFigures,
+} from './cycle-outcomes';
 import {
   lockPaperBroker,
   pauseRuntimeByHand,
@@ -1364,6 +1370,12 @@ export interface RuntimeSummary {
   wins: number;
   /** When this run's latest cycle's Entry fired; null before its first (N304). */
   lastEntryAt: string | null;
+  /**
+   * The strategy's record over every run it has had, stopped ones included
+   * (N677): what Completed, Rejected, Realized P/L and Win rate show, as its
+   * execution page's Results card counts them.
+   */
+  allRuns: StrategyRunTotals;
   /** Its state in plain words, such as "Holding" or "In Cash" (mobile cockpit §2.3). */
   stateLabel: string;
   /** When that state began (ISO time or session date); null when unknown. */
@@ -1378,6 +1390,17 @@ export interface RuntimeSummary {
   holdingsValue: string;
   cash: string;
   gainPct: string | null;
+}
+
+/** A strategy's cycles over all its runs (N677), from the ledger. */
+export interface StrategyRunTotals {
+  /** Runs counted: every run the strategy has had. */
+  runs: number;
+  completed: number;
+  rejected: number;
+  wins: number;
+  /** Realized net P/L of the completed cycles, in dollars. */
+  realizedPnl: string;
 }
 
 /**
@@ -1546,14 +1569,19 @@ async function runtimeSummaries(
     .limit(scope.limit ?? 10_000)
     .offset(scope.offset ?? 0);
   const chains = await accountFeedChains(tx);
-  // Counts, Realized P/L and wins read the ledger (cycle-records brief v0.2 §3.4, §3.5).
-  const figures = runCycleFigures(
-    await cycleOutcomes(
-      tx,
-      rows.map((r) => r.id),
-    ),
-    today,
-  );
+  // Counts, Realized P/L and wins read the ledger (cycle-records brief v0.2 §3.4, §3.5),
+  // over every run of the listed strategies: the track-record columns count them all (N677).
+  const strategyIds = [...new Set(rows.flatMap((r) => (r.strategyId ? [r.strategyId] : [])))];
+  const allRunRows =
+    strategyIds.length === 0
+      ? []
+      : await tx
+          .select({ id: strategyRuntimes.id, strategyId: strategyRuntimes.strategyId })
+          .from(strategyRuntimes)
+          .where(inArray(strategyRuntimes.strategyId, strategyIds));
+  const runIds = [...new Set([...rows.map((r) => r.id), ...allRunRows.map((r) => r.id)])];
+  const figures = runCycleFigures(await cycleOutcomes(tx, runIds), today);
+  const totals = strategyTotals(allRunRows, figures);
   const todays = await runtimeTodayFigures(
     tx,
     rows.map((r) => r.id),
@@ -1635,12 +1663,58 @@ async function runtimeSummaries(
       realizedPnl: (fig?.realized ?? new Decimal(0)).toFixed(2),
       wins: fig?.wins ?? 0,
       lastEntryAt: fig?.lastEntryAt?.toISOString() ?? null,
+      allRuns: (r.strategyId ? totals.get(r.strategyId) : undefined) ?? {
+        runs: 1,
+        completed: fig?.completed ?? 0,
+        rejected: fig?.rejected ?? 0,
+        wins: fig?.wins ?? 0,
+        realizedPnl: (fig?.realized ?? new Decimal(0)).toFixed(2),
+      },
       stateLabel: line.label,
       stateSince: line.since,
       equity: (equities.get(r.id)?.equity ?? new Decimal(r.startingCapital)).toFixed(2),
       ...moneyOf(runFigures({ id: r.id, startingCapital: r.startingCapital }, equities)),
     };
   });
+}
+
+/** Each strategy's totals over all its runs (N677), summed from the runs' ledger figures. */
+export function strategyTotals(
+  runs: readonly { id: string; strategyId: string }[],
+  figures: ReadonlyMap<string, RunCycleFigures>,
+): Map<string, StrategyRunTotals> {
+  const sums = new Map<
+    string,
+    { runs: number; completed: number; rejected: number; wins: number; realized: Decimal }
+  >();
+  for (const run of runs) {
+    const t = sums.get(run.strategyId) ?? {
+      runs: 0,
+      completed: 0,
+      rejected: 0,
+      wins: 0,
+      realized: new Decimal(0),
+    };
+    const f = figures.get(run.id);
+    t.runs += 1;
+    t.completed += f?.completed ?? 0;
+    t.rejected += f?.rejected ?? 0;
+    t.wins += f?.wins ?? 0;
+    if (f?.realized) t.realized = t.realized.plus(f.realized);
+    sums.set(run.strategyId, t);
+  }
+  return new Map(
+    [...sums].map(([id, t]) => [
+      id,
+      {
+        runs: t.runs,
+        completed: t.completed,
+        rejected: t.rejected,
+        wins: t.wins,
+        realizedPnl: t.realized.toFixed(2),
+      },
+    ]),
+  );
 }
 
 /** The run figures as Strategies in execution names them (N543). */
@@ -1666,6 +1740,8 @@ export const RUN_DETAIL_KINDS = [
   'completed_today',
   'rejected_today',
   'today',
+  'all_completed',
+  'all_rejected',
 ] as const;
 export type RunDetailKind = (typeof RUN_DETAIL_KINDS)[number];
 
@@ -1722,7 +1798,11 @@ export async function getRunDetail(
   today: string = valuationSession(new Date()).date,
 ): Promise<RunDetail> {
   const [run] = await tx
-    .select({ id: strategyRuntimes.id, definition: strategyVersions.definition })
+    .select({
+      id: strategyRuntimes.id,
+      strategyId: strategyRuntimes.strategyId,
+      definition: strategyVersions.definition,
+    })
     .from(strategyRuntimes)
     .leftJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
     .where(eq(strategyRuntimes.id, runtimeId));
@@ -1730,8 +1810,19 @@ export async function getRunDetail(
   const def = run.definition as StrategyDefinition | null;
   const process = def ? isProcess(def) : false;
 
+  // The all-runs kinds (N677) read every run of the strategy, stopped ones included.
+  const allRuns = kind === 'all_completed' || kind === 'all_rejected';
+  const runIds = allRuns
+    ? (
+        await tx
+          .select({ id: strategyRuntimes.id })
+          .from(strategyRuntimes)
+          .where(eq(strategyRuntimes.strategyId, run.strategyId))
+      ).map((r) => r.id)
+    : [runtimeId];
+
   // What each cycle came to, from the ledger (cycle-records brief v0.2 §3.4, §3.5).
-  const outcomes = await cycleOutcomes(tx, [runtimeId]);
+  const outcomes = await cycleOutcomes(tx, runIds);
   const outcomeById = new Map(outcomes.map((c) => [c.id, c]));
   const closedToday = (c: (typeof outcomes)[number]) =>
     c.closedAt !== null && nyDate(c.closedAt) === today;
@@ -1744,6 +1835,10 @@ export async function getRunDetail(
       // Today's return: cycles completed today, and those still holding a position.
       case 'today':
         return (c.outcome === 'completed' && closedToday(c)) || c.outcome === 'active';
+      case 'all_completed':
+        return c.outcome === 'completed';
+      case 'all_rejected':
+        return c.outcome === 'rejected';
       default:
         return c.outcome === kind;
     }
@@ -1766,7 +1861,12 @@ export async function getRunDetail(
   const totalCycles = ids.length;
   const shown = ids
     .map((id) => outcomeById.get(id) as (typeof outcomes)[number])
-    .sort((a, b) => b.seq - a.seq)
+    // Newest first; across runs, by when Entry fired (each run numbers its own cycles).
+    .sort((a, b) =>
+      allRuns
+        ? b.entryTriggeredAt.getTime() - a.entryTriggeredAt.getTime() || b.seq - a.seq
+        : b.seq - a.seq,
+    )
     .slice(0, RUN_DETAIL_CYCLE_LIMIT);
   const extra = new Map(
     shown.length === 0
@@ -1792,7 +1892,7 @@ export async function getRunDetail(
       ? []
       : (
           await holdings(tx, [
-            eq(orderIntents.runtimeId, runtimeId),
+            inArray(orderIntents.runtimeId, runIds),
             inArray(
               orderIntents.cycleId,
               shown.map((c) => c.id),
@@ -1822,7 +1922,7 @@ export async function getRunDetail(
   let orders: OrderRow[] = [];
   if (cycles.length > 0) {
     const where = [
-      eq(orderIntents.runtimeId, runtimeId),
+      inArray(orderIntents.runtimeId, runIds),
       inArray(
         orderIntents.cycleId,
         cycles.map((c) => c.id),
