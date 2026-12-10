@@ -38,6 +38,7 @@ import { OptionsPanel } from './options-panel';
 import { PricesPanel } from './prices-panel';
 import { PriceChart, type ChartStyle, type ComparedSeries } from './price-chart';
 import { StockPicker } from './stock-picker';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { Segmented } from '@/components/segmented';
 import { useChartHistory } from './use-chart-history';
 import { YearRangeLine } from './year-range-line';
@@ -88,6 +89,7 @@ export function ResearchWorkspace({
   /** The options feed in use, by name (ADR 0048); null when there is none. */
   optionsFeed?: string | null;
 }) {
+  const prefs = useDisplayPrefs();
   const router = useRouter();
   const [instruments, setInstruments] = useState(initialInstruments);
   const [sel, setSel] = useState<ResearchSelection>(initial);
@@ -501,7 +503,8 @@ export function ResearchWorkspace({
                     {showing.source && <Badge>{`Prices from ${showing.source}`}</Badge>}
                     <span>
                       {INTERVAL_LABELS[showing.interval]} bars, regular session, split-adjusted.
-                      {summary && ` Last bar ${formatBarTime(summary.lastAt, showing.interval)}.`}
+                      {summary &&
+                        ` Last bar ${formatBarTime(summary.lastAt, showing.interval, prefs)}.`}
                       {sel.compare.length > 0 &&
                         ' Compared symbols are drawn as percent change from the first bar in view.'}
                     </span>

@@ -1,5 +1,10 @@
 import type { ChartBar } from '@tm/contracts';
-import type { ChartInterval, ChartRange } from '@tm/domain';
+import {
+  formatDateTime,
+  type ChartInterval,
+  type ChartRange,
+  type DisplayPreferences,
+} from '@tm/domain';
 
 /** Quantitative Research wording and chart arithmetic (ADR 0029). */
 
@@ -126,27 +131,43 @@ const shortDayFmt = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
 });
-const timeFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: NY,
-  hour: 'numeric',
-  minute: '2-digit',
-});
-const hourFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: NY,
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
+/** Charts drawn before the page passes the person's own zone read in the profile default. */
+const NY_PREFS: DisplayPreferences = { timeZone: NY, locale: 'en-US' };
 
-/** A bar's time as shown in the readout: the day, or the day and hour in New York. */
-export function formatBarTime(t: number, interval: ChartInterval): string {
-  return interval === '1d' ? dayFmt.format(t) : `${hourFmt.format(t)} ET`;
+/**
+ * A bar's time as shown in the readout: a daily bar's session date, or an
+ * intraday bar's day and time in the Profile time zone, zone named (N676).
+ */
+export function formatBarTime(
+  t: number,
+  interval: ChartInterval,
+  prefs: DisplayPreferences = NY_PREFS,
+): string {
+  return interval === '1d'
+    ? dayFmt.format(t)
+    : formatDateTime(t, prefs, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
 }
 
-/** A short axis label, coarser for longer ranges. */
-export function formatAxisTime(t: number, range: ChartRange): string {
-  if (range === '1d') return timeFmt.format(t);
+/**
+ * A short axis label, coarser for longer ranges. Session dates stay New York
+ * dates; a 1D chart's times are in the Profile zone, named once in the readout.
+ */
+export function formatAxisTime(
+  t: number,
+  range: ChartRange,
+  prefs: DisplayPreferences = NY_PREFS,
+): string {
+  if (range === '1d')
+    return new Intl.DateTimeFormat(prefs.locale, {
+      timeZone: prefs.timeZone,
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(t);
   return range === '1y' || range === '5y' ? monthFmt.format(t) : shortDayFmt.format(t);
 }
 
@@ -191,13 +212,14 @@ export function describeChart(
   interval: ChartInterval,
   /** The person scrolled or zoomed (N197): name the bars' own dates instead of the range. */
   moved = false,
+  prefs: DisplayPreferences = NY_PREFS,
 ): string {
   const s = summarize(bars);
   const first = bars[0];
   if (!s || !first) return `${symbol}: no prices in this range.`;
   const dir = s.change > 0 ? 'up' : s.change < 0 ? 'down' : 'unchanged';
   const span = moved
-    ? `from ${formatBarTime(first.t, interval)} to ${formatBarTime(s.lastAt, interval)}`
+    ? `from ${formatBarTime(first.t, interval, prefs)} to ${formatBarTime(s.lastAt, interval, prefs)}`
     : `over ${RANGE_NAMES[range]}`;
   return (
     `${symbol}, ${INTERVAL_NAMES[interval]} prices ${span}: ` +

@@ -6,11 +6,19 @@ import {
   type NewsReportDto,
   type TickerDto,
 } from '@tm/contracts';
-import { CHART_RANGES, defaultChartInterval, type ChartRange, type NewsArticle } from '@tm/domain';
+import {
+  CHART_RANGES,
+  defaultChartInterval,
+  formatDateTime,
+  type ChartRange,
+  type DisplayPreferences,
+  type NewsArticle,
+} from '@tm/domain';
 import { Alert, Badge, Dialog } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { CompanyDetails } from '@/components/research/company-panel';
 import { PriceChart } from '@/components/research/price-chart';
 import { useChartHistory } from '@/components/research/use-chart-history';
@@ -288,24 +296,27 @@ function TickerChart({
   );
 }
 
-const newsTime = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
+/** "Dec 9, 6:32 AM PST" in the Profile time zone (N676). */
+const newsTime = (iso: string, prefs: DisplayPreferences) =>
+  formatDateTime(iso, prefs, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 
 /** How long ago, in words a glance takes in: "5 min ago", "3 h ago", then the date. */
-export function newsAge(publishedAt: string, now: number): string {
+export function newsAge(publishedAt: string, now: number, prefs: DisplayPreferences): string {
   const mins = Math.max(0, Math.round((now - Date.parse(publishedAt)) / 60_000));
   if (mins < 60) return `${mins} min ago`;
   const hours = Math.round(mins / 60);
   if (hours < 24) return `${hours} h ago`;
-  return newsTime.format(Date.parse(publishedAt));
+  return newsTime(publishedAt, prefs);
 }
 
 /** The ticker's latest headlines from the price feed's news service (N659, ADR 0180). */
 function TickerNews({ symbol }: { symbol: string }) {
+  const prefs = useDisplayPrefs();
   const [report, setReport] = useState<NewsReportDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -364,8 +375,8 @@ function TickerNews({ symbol }: { symbol: string }) {
                 <p className="mt-0.5 line-clamp-2 text-sm text-ink-muted">{a.summary}</p>
               )}
               <p className="mt-1 text-xs text-ink-muted">
-                <time dateTime={a.publishedAt} title={newsTime.format(Date.parse(a.publishedAt))}>
-                  {newsAge(a.publishedAt, now)}
+                <time dateTime={a.publishedAt} title={newsTime(a.publishedAt, prefs)}>
+                  {newsAge(a.publishedAt, now, prefs)}
                 </time>
                 {' · '}
                 {a.source}

@@ -1,27 +1,19 @@
 import type { StrategyRunStateDto } from '@tm/contracts';
-
-const openDay = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
-  weekday: 'short',
-  month: 'short',
-  day: 'numeric',
-});
-const openClock = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
-  hour: 'numeric',
-  minute: '2-digit',
-});
+import { formatClock, formatDateTime, type DisplayPreferences } from '@tm/domain';
 
 /**
  * What a paused run does next, after its reason (N551): the automatic resume
  * the worker will make (N283, N301), or that only a person can resume it.
  */
-export function pauseNextLine(autoResume: StrategyRunStateDto['autoResume']): string {
+export function pauseNextLine(
+  autoResume: StrategyRunStateDto['autoResume'],
+  prefs: DisplayPreferences,
+): string {
   if (!autoResume) return 'It sends no new orders until it is resumed.';
   switch (autoResume.kind) {
     case 'at_open': {
       const at = new Date(autoResume.at);
-      return `It resumes on its own at the next market open, ${openClock.format(at)} ET ${openDay.format(at)} (automatic retry ${autoResume.attempt} of ${autoResume.of}), and stays paused if its orders are refused again before one fills. You can also resume it now.`;
+      return `It resumes on its own at the next market open, ${formatClock(at, prefs)} ${formatDateTime(at, prefs, { weekday: 'short', month: 'short', day: 'numeric' })} (automatic retry ${autoResume.attempt} of ${autoResume.of}), and stays paused if its orders are refused again before one fills. You can also resume it now.`;
     }
     case 'when_clear':
       return autoResume.cause === 'reconciliation'

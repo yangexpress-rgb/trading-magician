@@ -1,9 +1,11 @@
 'use client';
 
 import { ApiError } from '@tm/contracts';
+import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import { Alert, Button, Dialog } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { apiClient } from '@/lib/api-client';
 
 function errorMessage(e: unknown, fallback: string): string {
@@ -21,17 +23,14 @@ export interface PauseRun {
   autoResumes?: boolean | undefined;
 }
 
-const sinceFormat = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
-
-/** "Dec 9, 11:01 AM ET" (N671). */
-export function pausedSince(iso: string): string {
-  return `${sinceFormat.format(new Date(iso))} ET`;
+/** "Dec 9, 8:01 AM PST" (N671), in the Profile time zone (N676). */
+export function pausedSince(iso: string, prefs: DisplayPreferences): string {
+  return formatDateTime(iso, prefs, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 /** "3 h 12 min", "4 min", "less than a minute", "2 d 1 h" (N671). */
@@ -64,6 +63,7 @@ function useMinuteClock(): number {
  */
 export function PauseStatus({ run }: { run: PauseRun }) {
   const now = useMinuteClock();
+  const prefs = useDisplayPrefs();
   if (run.status !== 'paused') return null;
   if (run.pausedByYouAt) {
     return (
@@ -71,7 +71,7 @@ export function PauseStatus({ run }: { run: PauseRun }) {
         <span className="font-medium text-warn">Paused by you</span>
         <span className="text-ink-muted">
           {' '}
-          · since {pausedSince(run.pausedByYouAt)} · for {pausedFor(run.pausedByYouAt, now)}
+          · since {pausedSince(run.pausedByYouAt, prefs)} · for {pausedFor(run.pausedByYouAt, now)}
         </span>
         <span className="block text-ink-muted">
           While paused, the app is not checking this strategy&rsquo;s entries or exits.

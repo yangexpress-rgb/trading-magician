@@ -1,9 +1,26 @@
 /**
  * Timestamps are stored in UTC and shown in the user's chosen zone (Design v1.0 §5.1).
+ * Every time of day names its zone ("10:30 AM PST"); a date alone does not (N676).
  */
 export interface DisplayPreferences {
   timeZone: string;
   locale: string;
+}
+
+/**
+ * The zone's short name at that instant: "ET", "PT", "CT", "UTC", or "GMT+8"
+ * where no short letters exist (N676; Yong 2026-12-10: Eastern is "ET").
+ */
+export function zoneName(instant: Date | string | number, prefs: DisplayPreferences): string {
+  const date = instant instanceof Date ? instant : new Date(instant);
+  if (prefs.timeZone === 'UTC' || prefs.timeZone === 'Etc/UTC') return 'UTC';
+  const part = (locale: string, style: 'shortGeneric' | 'short') =>
+    new Intl.DateTimeFormat(locale, { timeZone: prefs.timeZone, timeZoneName: style })
+      .formatToParts(date)
+      .find((p) => p.type === 'timeZoneName')?.value;
+  const generic = part('en-US', 'shortGeneric');
+  if (generic && /^[A-Z]{1,5}$/.test(generic)) return generic;
+  return part('en-US', 'short') ?? prefs.timeZone;
 }
 
 export function formatDateTime(
@@ -13,9 +30,32 @@ export function formatDateTime(
 ): string {
   const date = instant instanceof Date ? instant : new Date(instant);
   if (Number.isNaN(date.getTime())) throw new RangeError('Invalid date');
-  return new Intl.DateTimeFormat(prefs.locale, { ...options, timeZone: prefs.timeZone }).format(
+  const styled = options.dateStyle !== undefined || options.timeStyle !== undefined;
+  const showsTime = styled ? options.timeStyle !== undefined : options.hour !== undefined;
+  // N676: a time of day always names its zone, the same short way everywhere.
+  const rest: Intl.DateTimeFormatOptions = { ...options };
+  delete rest.timeZoneName;
+  const own: Intl.DateTimeFormatOptions =
+    options.timeStyle === 'long' || options.timeStyle === 'full'
+      ? { ...rest, timeStyle: 'medium' }
+      : rest;
+  const text = new Intl.DateTimeFormat(prefs.locale, { ...own, timeZone: prefs.timeZone }).format(
     date,
   );
+  return showsTime ? `${text} ${zoneName(date, prefs)}` : text;
+}
+
+/** A time of day in the user's zone, zone named: "9:32 AM PST". */
+export function formatClock(
+  instant: Date | string | number,
+  prefs: DisplayPreferences,
+  seconds = false,
+): string {
+  return formatDateTime(instant, prefs, {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(seconds ? { second: '2-digit' as const } : {}),
+  });
 }
 
 /** Like formatDateTime but always names the zone, for times users act on. */
@@ -26,7 +66,6 @@ export function formatDateTimeWithZone(instant: Date | string | number, prefs: D
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    timeZoneName: 'short',
   });
 }
 

@@ -8,10 +8,12 @@ import {
 import type { ReactNode } from 'react';
 import { AppShell } from '@/components/app-shell';
 import type { AskAgent } from '@/components/ask-ai/ask-ai-panel';
+import { DisplayPrefsProvider } from '@/components/display-prefs';
 import { agentProfile } from '@/lib/agents/profiles';
 import { ASK_AI_PROVIDERS } from '@/lib/ask-ai';
 import { isAdmin } from '@/lib/server/admin';
 import { serverEnv } from '@/lib/server/env';
+import { getProfile } from '@/lib/server/profile';
 import { appDb } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
 
@@ -41,14 +43,17 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     }
     return { pendingShares: await pendingShareCount(tx, tenant.userId), askAgent };
   });
+  const profile = await getProfile(tenant);
   return (
-    <AppShell
-      email={tenant.email}
-      isAdmin={await isAdmin()}
-      pendingShares={pendingShares}
-      askAgent={askAgent}
-    >
-      {children}
-    </AppShell>
+    <DisplayPrefsProvider prefs={{ timeZone: profile.timezone, locale: profile.locale }}>
+      <AppShell
+        email={tenant.email}
+        isAdmin={await isAdmin()}
+        pendingShares={pendingShares}
+        askAgent={askAgent}
+      >
+        {children}
+      </AppShell>
+    </DisplayPrefsProvider>
   );
 }

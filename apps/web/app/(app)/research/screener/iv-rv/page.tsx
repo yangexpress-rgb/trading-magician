@@ -51,7 +51,7 @@ export default async function IvRvScreenPage({
             <p className="max-w-prose text-sm text-prose">
               {date
                 ? `No scan is stored for ${date}.`
-                : 'No scan is stored yet. The worker scans each trading day at 20:30 New York, after the evening options recording.'}
+                : 'No scan is stored yet. The worker scans each trading day at 8:30 PM ET, after the evening options recording.'}
             </p>
             <Link href="/research/screener" className="text-sm text-accent hover:underline">
               Back to the stock screener

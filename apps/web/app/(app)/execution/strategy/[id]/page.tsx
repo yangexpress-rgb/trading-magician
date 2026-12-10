@@ -133,7 +133,9 @@ export default async function StrategyExecutionPage({
       trades,
       stoppedRuns,
       // A Wheel's sales and attribution (N407, N408), for running and stopped runs alike.
-      wheelSales: strategy.definition.process ? await listWheelSales(tx, salesRunIds) : new Map(),
+      wheelSales: strategy.definition.process
+        ? await listWheelSales(tx, salesRunIds, prefs)
+        : new Map(),
       // Each process run's units, blocks and moves (§6, P3, N429).
       processRuns: strategy.definition.process
         ? await listProcessRuns(

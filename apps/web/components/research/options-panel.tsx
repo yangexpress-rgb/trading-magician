@@ -12,6 +12,7 @@ import {
 import { Alert, Badge, cx } from '@tm/ui';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { apiClient } from '@/lib/api-client';
 import {
   defaultChainExpiry,
@@ -54,6 +55,7 @@ export function OptionsPanel({
   /** Hands the expected-move cone to the price chart (null clears it). */
   onCone: (cone: ConePoint[] | null) => void;
 }) {
+  const prefs = useDisplayPrefs();
   const demo = instrument.venue === 'DEMO';
   const applies = !demo && optionsFeed !== null;
   const { chain, view, error, loading, refresh } = useLiveChain(applies ? instrument.symbol : null);
@@ -129,9 +131,9 @@ export function OptionsPanel({
             <footer className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <Badge>{`Options from ${optionsFeed}`}</Badge>
               <span>
-                Chain at {formatChainTime(view.chainTime)} ({chainQuotesText(view.feed)}), priced at{' '}
-                {pricedAtText(view)}. IV, delta and gamma are the app’s own (Black–Scholes–Merton,
-                risk-free {formatPct(view.riskFreeRate, 2)}, dividend yield{' '}
+                Chain at {formatChainTime(view.chainTime, prefs)} ({chainQuotesText(view.feed)}),
+                priced at {pricedAtText(view, prefs)}. IV, delta and gamma are the app’s own
+                (Black–Scholes–Merton, risk-free {formatPct(view.riskFreeRate, 2)}, dividend yield{' '}
                 {formatPct(view.dividendYield, 2)}).
               </span>
               <span className="basis-full">{ALPACA_OPTIONS_DISPLAY_TERMS.attribution}.</span>

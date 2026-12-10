@@ -8,6 +8,7 @@ import {
 } from '@tm/contracts';
 import {
   finestBarMinutes,
+  formatDateTime,
   machineTargets,
   PDT_EQUITY,
   PDT_WARNING,
@@ -34,6 +35,7 @@ import { Alert, Button, Card, cx, Dialog } from '@tm/ui';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useDisplayPrefs } from '@/components/display-prefs';
 import { apiClient } from '@/lib/api-client';
 import { pauseNextLine } from '@/lib/pause-resume';
 import { startPositions, type StartPositions } from '@/lib/start-positions';
@@ -798,11 +800,12 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const prefs = useDisplayPrefs();
   return (
     <div className="mt-2">
       <Alert tone="warn">
         <span className="font-semibold">Paused on {run.accountName}.</span>{' '}
-        {run.pauseReason ?? 'No reason was recorded.'} {pauseNextLine(run.autoResume)}
+        {run.pauseReason ?? 'No reason was recorded.'} {pauseNextLine(run.autoResume, prefs)}
         <span className="mt-2 flex flex-wrap items-center gap-3">
           <Button
             size="sm"
@@ -856,6 +859,7 @@ function RunList({
   busy: boolean;
   onStop: (run: StrategyRunStateDto) => void;
 }) {
+  const prefs = useDisplayPrefs();
   return (
     <ul
       className="mt-2 divide-y divide-line rounded-md border border-line text-sm"
@@ -885,7 +889,7 @@ function RunList({
           )}
           <span className="text-ink-muted">
             {r.pausedByYouAt ? 'started ' : 'since '}
-            {new Date(r.startedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+            {formatDateTime(r.startedAt, prefs, { month: 'short', day: 'numeric' })}
             {r.versionNo !== null && ` · version ${r.versionNo}`}
             {` · ${dollars(r.startingCapital)} starting capital`}
           </span>

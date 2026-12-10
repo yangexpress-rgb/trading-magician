@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatClock,
   formatDateTime,
   formatDateTimeWithZone,
   isoToZonedWallTime,
   isValidTimeZone,
   zonedWallTimeToIso,
+  zoneName,
 } from './time';
 
 const instant = '2026-03-09T14:30:00Z';
@@ -20,6 +22,29 @@ describe('formatDateTime', () => {
 
   it('names the zone when asked', () => {
     expect(formatDateTimeWithZone(instant, { timeZone: 'UTC', locale: 'en-GB' })).toMatch(/UTC/);
+  });
+
+  it('names the zone on every time of day (N676)', () => {
+    const la = { timeZone: 'America/Los_Angeles', locale: 'en-US' };
+    expect(formatDateTime(instant, la)).toMatch(/7:30 AM PT$/);
+    expect(formatDateTime(instant, la, { hour: 'numeric', minute: '2-digit' })).toBe('7:30 AM PT');
+    expect(formatDateTime(instant, la, { timeStyle: 'long' })).toBe('7:30:00 AM PT');
+    expect(formatDateTime(instant, la, { hour: 'numeric', timeZoneName: 'long' })).toBe('7 AM PT');
+    expect(formatClock(instant, la, true)).toBe('7:30:00 AM PT');
+    expect(formatClock('2026-12-09T14:32:00Z', la)).toBe('6:32 AM PT');
+  });
+
+  it('calls Eastern time ET, UTC UTC, and elsewhere a GMT offset', () => {
+    const at = '2026-12-09T14:32:00Z';
+    expect(formatClock(at, { timeZone: 'America/New_York', locale: 'en-US' })).toBe('9:32 AM ET');
+    expect(formatClock(at, { timeZone: 'UTC', locale: 'en-US' })).toBe('2:32 PM UTC');
+    expect(zoneName(at, { timeZone: 'Asia/Shanghai', locale: 'en-US' })).toBe('GMT+8');
+  });
+
+  it('leaves a date alone without a zone', () => {
+    const la = { timeZone: 'America/Los_Angeles', locale: 'en-US' };
+    expect(formatDateTime(instant, la, { dateStyle: 'medium' })).toBe('Mar 9, 2026');
+    expect(formatDateTime(instant, la, { month: 'short', day: 'numeric' })).toBe('Mar 9');
   });
 
   it('rejects invalid dates', () => {
