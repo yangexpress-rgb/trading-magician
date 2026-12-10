@@ -84,7 +84,7 @@ test('a ticker opens its chart, news and profile, and closing goes back', async 
   expect(scan.violations).toEqual([]);
 
   // Closing leaves the page as it was.
-  await popup.getByRole('button', { name: /^Close/ }).click();
+  await popup.getByRole('button', { name: 'Close pop-up' }).click();
   await expect(popup).toBeHidden();
   await expect(row).toBeVisible();
 

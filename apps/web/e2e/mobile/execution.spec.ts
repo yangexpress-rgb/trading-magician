@@ -134,7 +134,7 @@ test('Execution shows cards, filters in a sheet, and keeps refused attempts off 
   const detail = page.getByRole('dialog', { name: new RegExp(BUYER) });
   await expect(detail.getByRole('list', { name: /orders$/ })).toBeVisible();
   await expect(detail.locator('table')).toHaveCount(0);
-  await detail.getByRole('button', { name: 'Close' }).click();
+  await detail.getByRole('button', { name: 'Close', exact: true }).click();
   await card.getByRole('button', { name: /^Show the orders of / }).click();
   await expect(page).toHaveURL(/\/execution\/orders\?.*runtime=/);
   await expect(list.getByRole('listitem')).toHaveCount(1);

@@ -66,9 +66,21 @@ export function Dialog({
     >
       {open && (
         <>
-          <h2 id={titleId} className="text-lg font-semibold">
-            {title}
-          </h2>
+          <div className="flex items-start gap-3">
+            <h2 id={titleId} className="min-w-0 flex-1 text-lg font-semibold">
+              {title}
+            </h2>
+            {/* Every pop-up closes from a cross at its top right, back to the page under it. */}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close pop-up"
+              title="Close"
+              className="-mr-2 -mt-1 flex h-8 w-8 shrink-0 phone:h-11 phone:w-11 items-center justify-center rounded text-xl leading-none text-ink-muted hover:bg-surface-2 hover:text-ink"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
           {description && (
             <p id={descriptionId} className="mt-1 text-sm text-ink-muted">
               {description}

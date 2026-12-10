@@ -50,7 +50,7 @@ appTest('sidebar Install desktop app explains how to install', async ({ page }) 
   const dialog = page.getByRole('dialog', { name: 'Install the desktop app' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Chrome');
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).toBeHidden();
 });
 

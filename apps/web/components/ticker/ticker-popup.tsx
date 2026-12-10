@@ -133,13 +133,6 @@ function TickerSheet({ symbol, onClose }: { symbol: string; onClose: () => void 
               Open in Price charts
             </Link>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-line px-3 py-1 text-sm hover:bg-surface-2 phone:min-h-11"
-          >
-            Close<span className="sr-only"> {symbol}</span>
-          </button>
         </div>
       </div>
 
