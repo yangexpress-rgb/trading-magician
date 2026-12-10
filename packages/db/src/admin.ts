@@ -243,6 +243,11 @@ export interface AdminAuditEvent {
   userId: string | null;
   userEmail: string | null;
   context: Record<string, unknown>;
+  /**
+   * N684: the strategy the entry is about, "S00120-AD Name", read now from the
+   * strategy (or the strategy of the run it names); null when it names none.
+   */
+  strategyLabel: string | null;
 }
 
 export async function adminAuditEvents(
@@ -266,6 +271,7 @@ export async function adminAuditEvents(
     userId: (r.user_id as string | null) ?? null,
     userEmail: (r.user_email as string | null) ?? null,
     context: (r.context as Record<string, unknown>) ?? {},
+    strategyLabel: (r.strategy_label as string | null) ?? null,
   }));
 }
 

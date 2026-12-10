@@ -1,5 +1,7 @@
 import {
   addSeedUnderlyings,
+  adminAuditEvents,
+  setPlatformAdmin,
   and,
   claimRuntimes,
   createFeed,
@@ -2724,6 +2726,64 @@ describe('Pause and Unpause by a person (N671, ADR 0185)', () => {
       kind: 'stopped',
       by: { type: 'person', surface: 'Installed app on phone (Safari on iPhone)' },
     });
+
+    // N684: every entry on the strategy or its run keeps its S number, and the
+    // admin Audit log names it by number and name.
+    const code = stopped.labNumber;
+    expect(code).toMatch(/^S\d{5}-/);
+    const entries = await asUser((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(
+          and(
+            eq(schema.auditEvents.resourceType, 'strategy'),
+            eq(schema.auditEvents.resourceId, created.id),
+          ),
+        ),
+    );
+    const runEntries = await asUser((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(
+          and(
+            eq(schema.auditEvents.resourceType, 'strategy_runtime'),
+            eq(schema.auditEvents.resourceId, runtimeId),
+          ),
+        ),
+    );
+    const actions = [...entries, ...runEntries].map((e) => e.action);
+    for (const a of [
+      'strategy.started',
+      'strategy.run_kept_paused',
+      'strategy.run_unpaused',
+      'strategy.stopped',
+      'runtime.auto_paused',
+      'runtime.resumed',
+    ]) {
+      expect(actions).toContain(a);
+    }
+    for (const e of [...entries, ...runEntries]) {
+      expect(e.context).toMatchObject({ strategyCode: code });
+    }
+    expect(await setPlatformAdmin(t.owner.db, t.auth.db, 'runner@example.test', true)).toEqual({
+      userId,
+      changed: true,
+    });
+    try {
+      const log = await asUser((tx) => adminAuditEvents(tx, { action: 'strategy.', limit: 500 }));
+      const mine = log.filter((e) => e.resourceId === created.id);
+      expect(mine.length).toBeGreaterThan(0);
+      for (const e of mine) expect(e.strategyLabel).toBe(`${code} Actor record`);
+      const run = (
+        await asUser((tx) => adminAuditEvents(tx, { action: 'runtime.', limit: 500 }))
+      ).filter((e) => e.resourceId === runtimeId);
+      expect(run.length).toBeGreaterThan(0);
+      for (const e of run) expect(e.strategyLabel).toBe(`${code} Actor record`);
+    } finally {
+      await setPlatformAdmin(t.owner.db, t.auth.db, 'runner@example.test', false);
+    }
   });
 
   it('skips a close that fell inside the pause: no catch-up after Unpause', async () => {
