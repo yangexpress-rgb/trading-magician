@@ -102,7 +102,7 @@ export function SidebarIndexBanner() {
       href="/research/sentiment"
       className="mx-2 mt-2 block rounded-md border border-line px-3 py-2 text-xs hover:bg-surface-2"
       data-testid="sidebar-indices"
-      aria-label="Indices: open Sentiment"
+      title="Open Sentiment"
     >
       {rows.map((r) => (
         <div key={r.symbol} className="py-0.5" data-symbol={r.symbol}>
