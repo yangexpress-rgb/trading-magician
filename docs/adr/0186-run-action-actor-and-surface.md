@@ -47,3 +47,14 @@ same account, so "You" says nothing about who acted.
   tell their devices apart. Separate logins per person are what names them apart.
 - App pauses that write no audit record today (the account kill switch and an account halt
   pause runs in bulk) do not appear per run in the Status history.
+
+## Amendment (N684, 2026-12-10)
+
+Every audit record about a strategy (`resource_type = 'strategy'`) or one of its runs
+(`'strategy_runtime'`) now also keeps the strategy's own S number under
+`context.strategyCode` ("S00120-AD"), added by `recordAudit` itself so no writer can forget it.
+It is an identifier only: the strategy's name is read when shown (Core migration 0167 gives
+`admin_audit_events` a `strategy_label` column joined from the strategy, or the run's strategy),
+so a purge's "Deleted strategy" shows and no name is left in the log. The admin Audit log's
+Details open with "strategy: S00120-AD Name", so the cross-strategy log can be searched by the
+code people use; older records show the label too, read through their resource.

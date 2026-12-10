@@ -26,18 +26,27 @@ const query = z.object({
   before: z.coerce.date().optional().catch(undefined),
 });
 
-/** Context values are identifiers and counts (§16.2); show them compactly. */
-function describe(context: Record<string, unknown>, emails: Map<string, string>): string {
-  return (
-    Object.entries(context)
-      // The actor is in the By column (N672).
-      .filter(([k, v]) => v !== null && v !== undefined && k !== 'actor')
-      .map(([k, v]) => {
-        if (k === 'adminId' && typeof v === 'string') return `by ${emails.get(v) ?? v}`;
-        return `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`;
-      })
-      .join(' · ')
-  );
+/**
+ * Context values are identifiers and counts (§16.2); show them compactly. An
+ * entry about a strategy or its run opens with the strategy's S number and name
+ * (N684), so the log can be searched by the code people use; the number kept on
+ * the entry stands in when the strategy can no longer be read.
+ */
+function describe(
+  context: Record<string, unknown>,
+  emails: Map<string, string>,
+  strategyLabel: string | null,
+): string {
+  const code = typeof context.strategyCode === 'string' ? context.strategyCode : null;
+  const strategy = strategyLabel ?? code;
+  const rest = Object.entries(context)
+    // The actor is in the By column (N672); the strategy leads (N684).
+    .filter(([k, v]) => v !== null && v !== undefined && k !== 'actor' && k !== 'strategyCode')
+    .map(([k, v]) => {
+      if (k === 'adminId' && typeof v === 'string') return `by ${emails.get(v) ?? v}`;
+      return `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`;
+    });
+  return [...(strategy ? [`strategy: ${strategy}`] : []), ...rest].join(' · ');
 }
 
 export default async function AdminAuditPage({
@@ -158,7 +167,7 @@ export default async function AdminAuditPage({
                   })()}
                 </Td>
                 <Td className="max-w-md text-xs break-words text-ink-muted">
-                  {describe(e.context, emails)}
+                  {describe(e.context, emails, e.strategyLabel)}
                 </Td>
               </tr>
             ))}
