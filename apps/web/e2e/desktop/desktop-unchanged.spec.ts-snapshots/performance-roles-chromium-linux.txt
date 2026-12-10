@@ -289,7 +289,9 @@
               - separator
         - rowgroup:
           - row:
-            - cell
+            - cell:
+              - link:
+                - /url:
             - cell
             - cell
             - cell

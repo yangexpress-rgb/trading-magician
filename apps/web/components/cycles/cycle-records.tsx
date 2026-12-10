@@ -41,6 +41,7 @@ import {
 import { formatPrice, ORDER_STATE, PHASE_LABELS } from '@/lib/order-text';
 import { conditionCheckLines, SIDE_LABELS } from '@/lib/strategy-text';
 import { Ticker } from '@/components/ticker/ticker';
+import { strategyExecutionPath } from '@/lib/execution-tabs';
 
 /**
  * One live cycle record per row (cycle-records brief v0.2 §3.1): what was
@@ -69,7 +70,19 @@ export function cycleColumns({
       id: 'number',
       label: 'Number',
       cellClassName: 'whitespace-nowrap font-mono text-xs',
-      cell: (t) => t.strategyNumber ?? '—',
+      // The number opens the strategy's execution page (N615), as in Execution › Strategies.
+      cell: (t) =>
+        t.strategyNumber ? (
+          <Link
+            href={strategyExecutionPath(t.strategyId)}
+            title={`${t.strategyNumber}: positions, cycles and results`}
+            className="underline"
+          >
+            {t.strategyNumber}
+          </Link>
+        ) : (
+          '—'
+        ),
       sortValue: (t) => t.strategyNumber,
       filter: { kind: 'values', value: (t) => t.strategyNumber },
     },
@@ -128,7 +141,14 @@ export function cycleColumns({
       cellClassName: 'text-content',
       cell: (t) => (
         <>
-          <div>{t.option?.underlying ?? assetText(t)}</div>
+          {/* Each ticker opens its pop-up (N659); an option cycle opens its underlying. */}
+          <div>
+            {t.option?.underlying ? (
+              <Ticker symbol={t.option.underlying} />
+            ) : (
+              <AssetTickers trade={t} />
+            )}
+          </div>
           {t.option && (
             <div className="whitespace-nowrap text-xs text-ink-muted">
               {structureText(t.option)}
@@ -978,5 +998,21 @@ function Item({ term, children }: { term: string; children: ReactNode }) {
       <dt className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{term}</dt>
       <dd className="text-content">{children}</dd>
     </div>
+  );
+}
+
+/** The cycle's symbols as in assetText ("A / B"), each one a ticker that opens its pop-up. */
+function AssetTickers({ trade }: { trade: Pick<PerformanceTradeDto, 'legs'> }) {
+  const symbols = [...new Set(trade.legs.map((l) => l.symbol))];
+  if (symbols.length === 0) return <>—</>;
+  return (
+    <>
+      {symbols.map((s, i) => (
+        <span key={s}>
+          {i > 0 && ' / '}
+          <Ticker symbol={s} />
+        </span>
+      ))}
+    </>
   );
 }
