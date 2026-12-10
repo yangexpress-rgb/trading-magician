@@ -165,11 +165,17 @@ export function cycleColumns({
               {structureText(t.option)}
             </div>
           )}
-          <LadderLine trade={t} prefs={prefs} />
         </>
       ),
       sortValue: (t) => t.option?.underlying ?? assetText(t),
       filter: { kind: 'values', value: (t) => t.option?.underlying ?? assetText(t) },
+    },
+    {
+      // N678: the price ladder gets its own column after Asset (Yong 2026-12-10).
+      id: 'evaluation',
+      label: 'Evaluation',
+      cellClassName: 'text-content',
+      cell: (t) => <LadderLine trade={t} prefs={prefs} />,
     },
     {
       id: 'entryQuantity',
@@ -485,7 +491,7 @@ function LadderLine({
   prefs: DisplayPreferences;
 }) {
   const ladder = openNow(t)?.ladder;
-  if (!ladder) return null;
+  if (!ladder) return <span className="text-ink-muted">—</span>;
   const stampText = ladder.underlying ? underlyingStampText(ladder.underlying, prefs) : null;
   return (
     <>

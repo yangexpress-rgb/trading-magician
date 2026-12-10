@@ -62,3 +62,10 @@ execution/cycle-now.ts`; `cycleNows`, `packages/db/src/cycle-now.ts`):
   the bell), stamped as such.
 - A change to the exit check's sentence must keep `readStoredExitCheck` in step (unit-tested on
   the exact sentence).
+
+## Amendment (N678, 2026-12-10)
+
+The price ladder and its "Prices as of" stamp move out of the Asset cell into their own
+**Evaluation** column right after Asset (Yong: no extra information in an existing column). Asset
+keeps the ticker and the structure line; rows without a ladder show "—". Saved layouts take the
+new column after Asset (registry-neighbour insert).
