@@ -1177,6 +1177,13 @@
       "when": 1796920621965,
       "tag": "0168_entry_not_taken_incident",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1796921248454,
+      "tag": "0169_open_batch",
+      "breakpoints": true
     }
   ]
 }

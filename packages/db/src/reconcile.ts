@@ -9,6 +9,7 @@ import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
 import { openIncident, resolveAccountIncidents } from './incidents';
+import { workingBatchQuantities } from './open-batch';
 import { accountPositions } from './order-views';
 import { applyBrokerUpdates } from './orders';
 import { setReconciledAt, WORKING_STATES } from './runtime';
@@ -118,6 +119,13 @@ async function inFlightQuantities(
     if (r.direction === 'buy') cur.buy = cur.buy.plus(left);
     else cur.sell = cur.sell.plus(left);
     out.set(r.instrumentId, cur);
+  }
+  // N686: the account's net order at the open, still working, belongs to no single run.
+  for (const b of await workingBatchQuantities(tx, accountId)) {
+    const cur = out.get(b.instrumentId) ?? { buy: new Decimal(0), sell: new Decimal(0) };
+    if (b.direction === 'buy') cur.buy = cur.buy.plus(b.left);
+    else cur.sell = cur.sell.plus(b.left);
+    out.set(b.instrumentId, cur);
   }
   return out;
 }

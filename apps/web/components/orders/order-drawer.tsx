@@ -474,6 +474,19 @@ export function brokerOrderWords(d: {
   state: string;
   timeline: readonly { kind: string; detail: Record<string, unknown> }[];
 }): string {
+  // N686: booked from the account's open batch. The net order at Alpaca is no
+  // single run's, so this order has no broker order id of its own.
+  const batch = d.timeline.find((e) => e.kind === 'open_batch_fill');
+  if (batch) {
+    const net = batch.detail.net as { brokerOrderId?: string | null } | null | undefined;
+    return net?.brokerOrderId
+      ? `None: filled internally at the open (the account's net order is ${net.brokerOrderId})`
+      : 'None: filled internally at the open (the orders cancelled out, no broker order)';
+  }
+  if (d.timeline.some((e) => e.kind === 'open_batch_netted'))
+    return "None: netted in the account's open batch";
+  if (d.timeline.some((e) => e.kind === 'open_batch_held'))
+    return "Not sent yet: held for the account's open batch at 9:27 AM ET";
   const failed = d.timeline.find((e) => e.kind === 'submit_failed');
   if (failed?.detail.by === 'broker') return 'None: the broker refused it when it was sent';
   if (failed?.detail.by === 'app') return 'None: the app refused it before sending';

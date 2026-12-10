@@ -320,6 +320,26 @@ export async function recordSendWait(
   });
 }
 
+/**
+ * A line on an order's record that changes nothing about its state, e.g. that
+ * it is held for the account's open batch (N686). `payload.kind` names it.
+ */
+export async function recordOrderNote(
+  tx: Transaction,
+  intentId: string,
+  payload: { kind: string } & Record<string, unknown>,
+): Promise<void> {
+  const row = await lockOrder(tx, intentId);
+  await tx.insert(orderEvents).values({
+    userId: row.userId,
+    intentId,
+    source: 'app',
+    fromState: row.state,
+    toState: row.state,
+    payload,
+  });
+}
+
 const BROKER_STATES: readonly OrderState[] = [
   'ready',
   'submitted',
@@ -344,7 +364,8 @@ export async function applyBrokerUpdates(
   tx: Transaction,
   intentId: string,
   updates: readonly BrokerUpdate[],
-  source: 'broker' | 'reconciliation' = 'broker',
+  /** `app`: fills the app booked itself, from the account's open batch (N686). */
+  source: 'broker' | 'reconciliation' | 'app' = 'broker',
 ): Promise<AppliedUpdates> {
   const row = await lockOrder(tx, intentId);
   const stored = await tx

@@ -47,6 +47,11 @@ export interface BrokerOrderRequest {
   stopPrice?: string | undefined;
   timeInForce: PlannedOrder['timeInForce'];
   extendedHours: boolean;
+  /**
+   * N686 (ADR 0189): sent as a market-on-open order, filled in the opening
+   * auction (Alpaca `time_in_force: opg`). Only a day market order before the open.
+   */
+  atOpen?: boolean | undefined;
   /** `option` for a contract order (ADR 0123); absent for stocks and ETFs. */
   assetClass?: 'option' | undefined;
   /** Options only (§5.1): what the order does to the position, sent as the broker's intent. */

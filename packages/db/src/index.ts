@@ -69,6 +69,7 @@ export {
   type UpdateStrategyInput,
 } from './strategies';
 export * from './orders';
+export * from './open-batch';
 export { DbPaperBrokerStore } from './paper-broker-store';
 export * from './runtime';
 export * from './machine-runs';

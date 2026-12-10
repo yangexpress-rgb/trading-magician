@@ -250,6 +250,8 @@ function validate(r: BrokerOrderRequest, caps: BrokerCapabilities) {
     !(caps.extendedHours && r.orderType === 'limit' && r.timeInForce === 'day')
   )
     reject('extended_hours', 'Alpaca takes extended-hours orders as day limit orders only');
+  if (r.atOpen && !(r.orderType === 'market' && r.timeInForce === 'day' && !r.extendedHours))
+    reject('time_in_force', 'Only a day market order can be sent for the open');
   if (r.short && !caps.shortSelling) reject('short', 'This account cannot sell short');
   const q = new Decimal(r.quantity);
   if (!q.isFinite() || q.lte(0)) reject('quantity', 'Quantity must be greater than zero');
@@ -370,7 +372,8 @@ export class AlpacaBroker implements BrokerAdapter {
       qty: quantity,
       side: request.direction,
       type: request.orderType,
-      time_in_force: request.timeInForce,
+      // N686: a market-on-open order fills in the opening auction.
+      time_in_force: request.atOpen ? 'opg' : request.timeInForce,
       ...(request.limitPrice === undefined ? {} : { limit_price: request.limitPrice }),
       ...(request.stopPrice === undefined ? {} : { stop_price: request.stopPrice }),
       extended_hours: request.extendedHours,
@@ -414,7 +417,10 @@ export class AlpacaBroker implements BrokerAdapter {
           orderType: first.type as BrokerOrderRequest['orderType'],
           ...(first.limit_price ? { limitPrice: first.limit_price } : {}),
           ...(first.stop_price ? { stopPrice: first.stop_price } : {}),
-          timeInForce: first.time_in_force as BrokerOrderRequest['timeInForce'],
+          // The rest of a market-on-open order (N686) goes as a day order after the open.
+          timeInForce: (first.time_in_force === 'opg'
+            ? 'day'
+            : first.time_in_force) as BrokerOrderRequest['timeInForce'],
           extendedHours: first.extended_hours,
         },
         partTwoId(base),

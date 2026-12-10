@@ -192,6 +192,10 @@ describe('account purge (design v1.1 D1)', () => {
       'broker_order',
       'order_event',
       'fill',
+      // The account's open batch (N686): netted orders and how they were booked.
+      'open_batch',
+      'open_batch_order',
+      'open_batch_member',
       'position_snapshot',
       'trigger_event',
       'scheduled_action',

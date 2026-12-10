@@ -12,6 +12,9 @@ import { PaperBroker } from '@tm/broker';
 import {
   codeRule,
   applyBrokerUpdates,
+  heldForBatch,
+  holdForOpenBatch,
+  unbookedBatchMembers,
   claimRuntimes,
   DbPaperBrokerStore,
   finishScheduled,
@@ -77,6 +80,11 @@ import {
 import { RuntimeBarCache, RuntimeSideData, RuntimeUniverses } from './runtime-cache';
 import {
   addDays,
+  batchSessionOf,
+  heldForBatchAt,
+  isBatchable,
+  joinWindowAt,
+  sendsAtOpen,
   positionIntentFor,
   fundamentalInstruments,
   eventInstruments,
@@ -222,6 +230,8 @@ import { NO_COMPANY_FEED, type FundamentalsLoader } from './fundamentals';
 import { equityLimits } from './equity-limits';
 import { planMachinePass } from './machine-runtime';
 import { isWashRefusal, noteEntryNotTaken, WASH_WAIT_MS, washGaveUpReason } from './send-refusals';
+import { batchesAccount, runOpenBatch, syncBatchOrders, type OpeningPrice } from './open-batch';
+import { AUCTION_OPENS_WARNING } from '@tm/alpaca';
 import { planProcessPass } from './wheel-runtime';
 import {
   effectivePriceAgeSec,
@@ -516,8 +526,51 @@ export async function runRuntimePass(
     const health: PassHealth = { brokerDown: false };
     await paper.tick();
     await sendCancels(broker, work, health);
+    // N686 (ADR 0189): the account's open batch, put together at 9:27 AM ET, and
+    // what it booked, before this run's own orders go.
+    const openingPrice: OpeningPrice = async (ref, date) => {
+      const session = regularSession(date);
+      if (!session) return undefined;
+      const auctions = createRoutedHistory({
+        inTenant: feeds.shared ? feeds.inTenant : (fn) => fn(tx),
+        userId: feeds.userId,
+        now: at,
+        providers,
+        privateKey: options.privateKey,
+        openingAuctions: true,
+      });
+      const series = await auctions.getBars({
+        instrumentId: ref.instrumentId,
+        symbol: ref.symbol,
+        assetClass: 'stock',
+        interval: '5m',
+        from: date,
+        to: date,
+        adjustment: 'none',
+        session: 'regular',
+      });
+      const first = series.bars.find((b) => Date.parse(b.start) === Date.parse(session.open));
+      if (!first) return undefined;
+      return {
+        price: first.open,
+        source: series.warnings.includes(AUCTION_OPENS_WARNING) ? 'official_open' : 'first_trade',
+      };
+    };
+    if (
+      await runOpenBatch(tx, {
+        userId,
+        accountIds: work.accounts,
+        accounts,
+        broker,
+        quotes,
+        now,
+        logger,
+        openingPrice,
+      })
+    )
+      work = withMembers((await loadRuntimeWork(tx, runtimeId, workerId)) ?? work);
     await submitReady(tx, { work, broker, quotes, now, clock, logger, health, accounts });
-    const sync = await syncUpdates(tx, broker, work, health, now, options.accountSync);
+    const sync = await syncUpdates(tx, broker, work, health, now, options.accountSync, logger);
     // The fills just read are the book the assignment check compares with the
     // broker's: a short bought back and shares traded in the same pass are no
     // assignment (SS2: a broken sold set closes its legs and settles its shares at once).
@@ -620,6 +673,7 @@ async function syncUpdates(
   health: PassHealth,
   now: Date,
   gate?: AccountSyncGate,
+  logger?: RuntimeWorkerOptions['logger'],
 ) {
   let changed = false;
   let complete = true;
@@ -664,14 +718,26 @@ async function syncUpdates(
           byClient.set(u.clientOrderId, [...(byClient.get(u.clientOrderId) ?? []), u]);
         }
         const intents = await intentsByClientOrderId(tx, [...byClient.keys()]);
+        const strangers = new Map<string, BrokerOrderUpdate[]>();
         for (const [client, updates] of byClient) {
           const intentId = intents.get(client);
           if (!intentId) {
-            unknown.set(accountId, [...(unknown.get(accountId) ?? []), client]);
+            strangers.set(client, updates);
             continue;
           }
           const r = await applyBrokerUpdates(tx, intentId, updates);
           if (r.applied > 0) changed = true;
+        }
+        // N686: the account's net order at the open is no run's, but the app's own.
+        if (strangers.size > 0) {
+          const batch = await syncBatchOrders(
+            tx,
+            { userId: work.userId, logger: logger ?? QUIET },
+            strangers,
+          );
+          if (batch.changed) changed = true;
+          for (const client of batch.unknown)
+            unknown.set(accountId, [...(unknown.get(accountId) ?? []), client]);
         }
       }
       done = result.cursor === cursor || result.updates.length === 0;
@@ -681,6 +747,8 @@ async function syncUpdates(
     await setSyncCursor(tx, work.userId, accountId, cursor);
   }
 }
+
+const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 /** Notes a broker request that failed: throttled is not silent (N282). */
 function markUnavailable(health: PassHealth, e: unknown) {
@@ -1215,11 +1283,22 @@ async function submitReady(
 ) {
   const open = regularSessionOpenAt(ctx.now.getTime());
   const risk = ctx.work.definition.risk;
+  // N686 (ADR 0189): orders held for the account's open batch wait for 9:27 AM ET;
+  // those netted there are booked with the batch, never sent on their own.
+  const batchAccounts = ctx.work.accounts.filter((a) => batchesAccount(ctx.accounts.get(a)));
+  const pending = ctx.work.working.some((o) => o.state === 'ready' && !o.brokerOrderId);
+  const netted = pending ? await unbookedBatchMembers(tx, batchAccounts) : new Set<string>();
+  const held = new Map(
+    (pending ? await heldForBatch(tx, batchAccounts) : []).map((h) => [h.intentId, h] as const),
+  );
   for (const o of ctx.work.working) {
     if (o.state !== 'ready' || o.brokerOrderId || o.cancelRequested) continue;
     // A combo's legs go again together, as one order (ADR 0123 Phase O2).
     if (o.intent.orderGroupId) continue;
     const i = o.intent;
+    if (netted.has(i.id)) continue;
+    const hold = held.get(i.id);
+    if (hold && heldForBatchAt(hold.decidedAt, ctx.now.getTime())) continue;
     // F6 (Wheel brief v0.5, N406): shares covering a short call are never sold
     // while the call is held, by any path. A close the person asked for after
     // Stop waits here until the call's buy-back has filled, then goes.
@@ -1254,7 +1333,10 @@ async function submitReady(
         'held order released within the collar',
       );
     }
-    await submit(tx, ctx, i.id, requestFor(o));
+    // Held for the batch and traded one way only on the account: sent on its own,
+    // as a market-on-open order until 9:28 AM ET (N686).
+    const atOpen = !!hold && i.timeInForce === 'day' && sendsAtOpen(ctx.now.getTime());
+    await submit(tx, ctx, i.id, { ...requestFor(o), ...(atOpen ? { atOpen } : {}) });
   }
 }
 
@@ -2821,8 +2903,31 @@ async function placeLeg(
     ctx.accounts.get(order.accountId)?.capabilities.extendedHours ?? false,
   );
   const openPositions = [...work.book.positions.values()].filter((q) => !q.isZero()).length;
+  // N686 (ADR 0189): between 9:20 and 9:27 AM ET, an opening market Entry
+  // decided while closed is recorded on the pre-open price when another run's
+  // opposite order in the symbol is held for the account's open batch, so the
+  // two are netted there instead of meeting at the broker.
+  const routing = ctx.accounts.get(order.accountId);
+  const batchable =
+    batchesAccount(routing) &&
+    order.timeInForce === 'day' &&
+    isBatchable({
+      source: 'strategy',
+      orderType: order.orderType,
+      extendedHours,
+      option: false,
+      grouped: false,
+    });
+  const joins =
+    batchable &&
+    !sized.closing &&
+    joinWindowAt(now.getTime()) &&
+    (await heldForBatch(tx, [order.accountId], { instrumentId: order.instrumentId })).some(
+      (h) => h.direction !== sized.direction,
+    );
   // N459 (below): an order that will be decided again on a session price.
   const waiting =
+    !joins &&
     waitsForSessionPrice({ ...order, extendedHours }, sized.closing) &&
     !(regularSessionOpenAt(now.getTime()) && sampledInSessionAt(quote.at, now.getTime()));
   let risk = checkPreTradeRisk({
@@ -2905,6 +3010,18 @@ async function placeLeg(
         effectivePrice(quote.last, work.instruments.get(order.instrumentId)?.multiplier),
       ),
     );
+  // N686: decided while the market is closed on an Alpaca paper account, a
+  // market order is held for the account's open batch at 9:27 AM ET.
+  const session = batchable ? batchSessionOf(now.getTime()) : undefined;
+  if (session && heldForBatchAt(now.getTime(), now.getTime())) {
+    await holdForOpenBatch(tx, recorded.intentId, {
+      session,
+      decidedAt: now,
+      joined: joins,
+      collarPct: joins ? (def.risk.priceCollarPct ?? undefined) : undefined,
+    });
+    return true;
+  }
   // Decided while the market is closed: wait for the open. The collar is then
   // anchored on a price from the send session, never this one (N325, releaseHeldOrder).
   if (
