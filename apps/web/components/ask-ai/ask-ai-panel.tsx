@@ -413,12 +413,16 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
 }
 
 /** Sidebar button that opens and closes the panel. */
-export function AskAiButton() {
+export function AskAiButton({
+  className = 'inline-flex items-center gap-3 rounded-md px-3 py-2 text-left text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink',
+}: {
+  className?: string;
+}) {
   return (
     <button
       type="button"
       onClick={() => window.dispatchEvent(new CustomEvent(ASK_AI_EVENT))}
-      className="inline-flex items-center gap-3 rounded-md px-3 py-2 text-left text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
+      className={className}
     >
       <AskAiIcon />
       Ask AI
