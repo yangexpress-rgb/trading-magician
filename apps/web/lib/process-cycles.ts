@@ -686,8 +686,8 @@ export function ledgerSummaryLine(ledger: ProcessLedger): string {
 
 /**
  * E1 (N703): what the engine read for one cycle: its decision, its daily exit
- * checks and its closest approach (the smallest short-strike distance read while
- * held). Null on runs made before E1, which show "—" for these values.
+ * checks and its closest approach (the smallest signed short-strike distance read
+ * while held: negative when a short strike was in the money). Null on runs made before E1, which show "—" for these values.
  */
 export function cycleReadings(
   report: Pick<ProcessRunReport, 'readings'>,

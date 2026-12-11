@@ -1036,7 +1036,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       let nearest: Decimal | null = null;
       for (const h of held) {
         if (h.quantity >= 0 || !u.close.gt(0)) continue;
-        const pct = new Decimal(h.contract.strike).minus(u.close).abs().div(u.close).times(100);
+        // Signed: + out of the money, − in the money by that much.
+        const k = new Decimal(h.contract.strike);
+        const pct = (h.contract.right === 'put' ? u.close.minus(k) : k.minus(u.close))
+          .div(u.close)
+          .times(100);
         if (!nearest || pct.lt(nearest)) nearest = pct;
       }
       exitChecks.push({

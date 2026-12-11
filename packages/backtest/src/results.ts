@@ -694,7 +694,11 @@ export interface ProcessExitCheck {
   /** Per share: what closing every leg reads at today's closes; null while any leg has no close today. */
   priceNow: string | null;
   legs: { symbol: string; close: string | null }[];
-  /** The nearest short strike's distance from the underlying's close, % of the close; null without a short leg. */
+  /**
+   * The nearest short strike's distance from the underlying's close, % of the close,
+   * signed: + out of the money, − in the money by that much. The smallest across a
+   * cycle's checks is its closest approach. Null without a short leg.
+   */
   shortDistancePct: string | null;
   /** What this check decided: an exit rule, the 2% rule, or nothing. */
   fired: 'optionTarget' | 'optionDte' | 'optionStop' | 'proximity' | null;

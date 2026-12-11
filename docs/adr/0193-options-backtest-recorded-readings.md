@@ -25,7 +25,7 @@ at, or what each day's exit check read. P0 marked these "not available".
 3. **Exit checks:** one per open cycle per session it is held at the close, after the expiry step,
    on the same closes the exits read: underlying close, calendar DTE, the set's side, opening price
    and price now per share (null while a leg has no close), each leg's close, the nearest short
-   strike's distance from the close in % of the close, and what fired (profit target, DTE rule,
+   strike's signed distance from the close in % of the close (+ out of the money, − in the money), and what fired (profit target, DTE rule,
    stop, the 2% rule) or nothing. Closest approach is the smallest distance across a cycle's checks.
 4. **Historical runs** have no `readings`; the page shows "—" for these values (`cycleReadings`
    returns null). Display is P2.
