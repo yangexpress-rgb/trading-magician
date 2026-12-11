@@ -88,8 +88,8 @@ describe('older runs and open cycles', () => {
     const s = story(51, false);
     expect(s.entered.underlying).toBe(NOT_RECORDED);
     expect(s.entered.legs.map((l) => [l.delta, l.dte])).toEqual([
-      [NOT_RECORDED, '13 at the fill'],
-      [NOT_RECORDED, '13 at the fill'],
+      [NOT_RECORDED, `${NOT_RECORDED} at the decision, 13 at the fill`],
+      [NOT_RECORDED, `${NOT_RECORDED} at the decision, 13 at the fill`],
     ]);
     expect(s.entered.reserveAtDecision).toBe(NOT_RECORDED);
     expect(s.entered.reserveHeld).toBe('$9,644.80, on the fill prices (the return basis)');
