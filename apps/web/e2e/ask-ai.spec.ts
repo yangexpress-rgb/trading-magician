@@ -4,8 +4,8 @@ import { expect, type Page } from '@playwright/test';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
- * The Ask AI panel (N272, N274; ADR 0093, 0094): a chat with the one AI agent
- * the person chose in Settings › AI agents. A stand-in OpenAI-compatible
+ * Ask AI (N272, N274; ADR 0093, 0094), now Help's second tab (N701): a chat
+ * with the one AI agent the person chose in Settings › AI agents. A stand-in OpenAI-compatible
  * service on this machine plays the agent; Muse's own page is not opened.
  */
 
@@ -55,16 +55,22 @@ test.afterAll(async () => {
   await new Promise((r) => server.close(r));
 });
 
+/** Help › Ask AI (N701): the sidebar button and side panel are gone. */
 async function openPanel(page: Page) {
-  await page.getByRole('button', { name: 'Ask AI' }).click();
-  return page.getByRole('complementary', { name: /^Ask / });
+  await page.goto('/help');
+  await page
+    .getByRole('navigation', { name: 'Help sections' })
+    .getByRole('link', { name: 'Ask AI' })
+    .click();
+  await expect(page).toHaveURL(/\/help\/ask-ai$/);
+  await expect(page.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
+  return page.getByRole('region', { name: /^Ask / });
 }
 
-test('chats with the chosen agent about the screen, using the app tools', async ({ page }) => {
+test('chats with the chosen agent under Help, using the app tools', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('askai-chat'));
 
-  // Before an agent is chosen, the panel points to Settings.
-  await page.goto('/strategy-lab');
+  // Before an agent is chosen, the tab points to Settings.
   let panel = await openPanel(page);
   await expect(panel.getByRole('link', { name: /Choose your agent/ })).toBeVisible();
 
@@ -83,10 +89,8 @@ test('chats with the chosen agent about the screen, using the app tools', async 
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByText('Saved. Ask AI now uses this agent.')).toBeVisible();
 
-  await page.goto('/library/T00001-SD');
-  panel = page.getByRole('complementary', { name: 'Ask your agent' });
-  await expect(panel).toBeVisible();
-  await expect(panel.getByText('Theory T00001-SD')).toBeVisible();
+  panel = await openPanel(page);
+  await expect(panel.getByRole('heading', { name: 'Ask your agent' })).toBeVisible();
   await panel.getByLabel(/Message to/).fill('How many strategies do I have?');
   await panel.getByRole('button', { name: 'Send' }).click();
 
@@ -94,14 +98,13 @@ test('chats with the chosen agent about the screen, using the app tools', async 
   await expect(panel.getByText(/You have \d+ strategies\./)).toBeVisible();
   await expect(panel.getByText('listed strategies')).toBeVisible();
 
-  // The agent got the screen with the question, and the tools.
+  // The agent got the question and the tools; there is no other screen to send.
   const first = seen[0];
   expect(first?.model).toBe('test-model');
   expect(first?.tools?.length).toBeGreaterThan(5);
   const asked = first?.messages.at(-1)?.content ?? '';
   expect(asked).toContain('How many strategies do I have?');
-  expect(asked).toContain('<screen>');
-  expect(asked).toContain('Theory T00001-SD');
+  expect(asked).not.toContain('<screen>');
 
   // A follow-up carries the conversation so far.
   await panel.getByLabel(/Message to/).fill('Thanks');
@@ -116,7 +119,7 @@ test('chats with the chosen agent about the screen, using the app tools', async 
   await expect(page.getByText('Ask AI panel').first()).toBeVisible();
 
   // New chat starts afresh.
-  panel = page.getByRole('complementary', { name: /^Ask / });
+  panel = await openPanel(page);
   await panel.getByRole('button', { name: 'New chat' }).click();
   await expect(panel.getByText('How many strategies do I have?')).toHaveCount(0);
 });
@@ -166,7 +169,6 @@ for (const agent of linkAgents) {
     // No key is asked for or kept.
     await expect(card.getByText(/Saved key ending/)).toHaveCount(0);
 
-    await page.goto('/strategy-lab');
     const panel = await openPanel(page);
     await expect(panel.getByRole('heading', { name: `Ask ${agent.name}` })).toBeVisible();
     await panel.getByLabel(/Message to/).fill('Which strategy should I test next?');

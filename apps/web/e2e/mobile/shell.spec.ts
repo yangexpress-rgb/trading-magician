@@ -83,7 +83,8 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Help',
   ])
     await expect(more.getByRole('link', { name })).toBeVisible();
-  await expect(more.getByRole('button', { name: 'Ask AI' })).toBeVisible();
+  // Help's Ask AI tab (N701).
+  await expect(more.getByRole('link', { name: 'Ask AI' })).toBeVisible();
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectTapTargets(page, more);
   await expect(more.getByRole('link', { name: 'Quantitative Research' })).toHaveCount(0);
