@@ -121,7 +121,7 @@ function SidebarBanner() {
       title="Open Sentiment"
     >
       {rows.map((r) => (
-        <div key={r.symbol} className="pb-1 pt-[3px] first:pt-0 last:pb-0" data-symbol={r.symbol}>
+        <div key={r.symbol} className="pb-2 pt-[7px] first:pt-0 last:pb-0" data-symbol={r.symbol}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-semibold text-ink">{r.symbol}</span>
             <span className="font-semibold text-ink tabular-nums">{level(r, prefs.locale)}</span>
