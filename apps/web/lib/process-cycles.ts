@@ -709,3 +709,24 @@ export function cycleReadings(
     closestApproachPct: distances.length > 0 ? Math.min(...distances) : null,
   };
 }
+
+/**
+ * The Positions table's rows with each close in the cycle's §4.4 words (P2, N704):
+ * "Closed at expiry — bought back at final value: bought back 1 SPY 740 put … at
+ * $27.006", in place of the engine's own reason. Other rows are as stored.
+ */
+export function positionsInCycleWords(
+  rows: readonly NonNullable<ProcessRunReport['timeline']>[number][],
+  ledger: ProcessLedger,
+): NonNullable<ProcessRunReport['timeline']>[number][] {
+  const closed = new Map<string, ProcessCycle>();
+  for (const c of ledger.cycles)
+    for (const l of c.legs) if (l.closedOn) closed.set(`${l.symbol}|${l.closedOn}`, c);
+  return rows.map((r) => {
+    if (r.kind !== 'close' && r.kind !== 'expired') return r;
+    const c = closed.get(`${r.change.symbol}|${r.on}`);
+    if (!c || c.kind === 'open') return r;
+    const at = r.text.lastIndexOf(': ');
+    return { ...r, text: `${CLOSE_LABELS[c.kind]}: ${at >= 0 ? r.text.slice(at + 2) : r.text}` };
+  });
+}
