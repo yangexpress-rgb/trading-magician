@@ -1,4 +1,10 @@
-import type { BacktestFill, EquityPoint, ProcessRunReport } from '@tm/backtest';
+import type {
+  BacktestFill,
+  EquityPoint,
+  ProcessEntryReading,
+  ProcessExitCheck,
+  ProcessRunReport,
+} from '@tm/backtest';
 import { formatSignedMoney, type MetricTile } from '@/lib/backtest-text';
 
 /**
@@ -676,4 +682,30 @@ export function ledgerSummaryLine(ledger: ProcessLedger): string {
     ...(s.open > 0 ? [`open P/L ${s.openPnl === null ? '—' : formatSignedMoney(s.openPnl)}`] : []),
     `run net ${formatSignedMoney(s.runNet)}`,
   ].join(' · ');
+}
+
+/**
+ * E1 (N703): what the engine read for one cycle: its decision, its daily exit
+ * checks and its closest approach (the smallest short-strike distance read while
+ * held). Null on runs made before E1, which show "—" for these values.
+ */
+export function cycleReadings(
+  report: Pick<ProcessRunReport, 'readings'>,
+  cycle: number,
+): {
+  entry: ProcessEntryReading | null;
+  checks: ProcessExitCheck[];
+  closestApproachPct: number | null;
+} | null {
+  const r = report.readings;
+  if (!r) return null;
+  const checks = r.checks.filter((c) => c.cycle === cycle);
+  const distances = checks
+    .map((c) => (c.shortDistancePct === null ? NaN : Number(c.shortDistancePct)))
+    .filter((d) => Number.isFinite(d));
+  return {
+    entry: r.entries.find((e) => e.cycle === cycle) ?? null,
+    checks,
+    closestApproachPct: distances.length > 0 ? Math.min(...distances) : null,
+  };
 }

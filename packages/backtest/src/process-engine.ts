@@ -61,6 +61,8 @@ import {
   type BacktestFill,
   type BacktestResult,
   type EquityPoint,
+  type ProcessEntryReading,
+  type ProcessExitCheck,
   type ProcessRunReport,
   type ProcessSaleRow,
   type ProcessShareTradeRow,
@@ -389,6 +391,43 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
   /** Sold sets closing at this open: the order releases the reserve from its first leg. */
   let closingSets = new Set<string>();
   const moves: ProcessRunReport['moves'] = [];
+  // E1 (N703): the values the engine decided on, recorded as read; nothing reads them back.
+  const entryReadings: ProcessEntryReading[] = [];
+  const exitChecks: ProcessExitCheck[] = [];
+  /** One entry reading per order group, as placed at a decision. */
+  const readEntry = (
+    blockId: string,
+    cycle: number,
+    count: number,
+    day: string,
+    underlyingClose: Decimal,
+    legs: readonly {
+      leg: PlannedOrder;
+      contract: ContractListEntry;
+      delta?: number | null | undefined;
+    }[],
+    reserveEach: Decimal | null,
+  ) => {
+    entryReadings.push({
+      cycle,
+      blockId,
+      decidedOn: day,
+      underlyingClose: str(underlyingClose),
+      count,
+      reserveEach: reserveEach ? money2(reserveEach) : null,
+      legs: legs.map((l) => {
+        const close = lastClose(l.contract.symbol, day);
+        return {
+          legId: l.leg.id,
+          symbol: l.contract.symbol,
+          side: l.leg.side === 'sell_short' ? ('sold' as const) : ('bought' as const),
+          dte: daysBetween(day, l.contract.expiry),
+          close: close ? str(close) : null,
+          delta: l.delta ?? null,
+        };
+      }),
+    });
+  };
   const decisions: ProcessRunReport['decisions'] = [];
   let pending: PendingOrder[] = [];
   let tracks: ProcessTrack[] = startTracks(def, days[0]?.bar.start ?? `${inputs.from}T14:30:00Z`);
@@ -906,6 +945,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
 
     // 2. Block exits on today's closes (§2, A2): their closes go at the next open.
     const closing = new Set(pending.flatMap((o) => (o.kind === 'close' ? [o.holding] : [])));
+    /** E1: what each holding's check fired today. */
+    const fired = new Map<Holding, NonNullable<ProcessExitCheck['fired']>>();
     for (const h of holdings) {
       if (h.quantity === 0 || closing.has(h)) continue;
       const b = blockOf(h.sale.blockId ?? '');
@@ -923,6 +964,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       if (!hit) continue;
       pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
       closing.add(h);
+      fired.set(h, hit.kind);
     }
     // A sold set the session before expiry (O293): a short leg within 2% of
     // the close closes the set at the next open, expiry day's, as Expired.
@@ -942,6 +984,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       for (const h of held) {
         pending.push({ kind: 'close', holding: h, outcome: 'expired', why });
         closing.add(h);
+        fired.set(h, 'proximity');
       }
     }
     for (const t of tracks) {
@@ -972,7 +1015,45 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       for (const h of held) {
         pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
         closing.add(h);
+        fired.set(h, hit.kind);
       }
+    }
+    // E1 (N703): each open cycle's check on today's closes, as the exits above read them.
+    const byCycle = new Map<number, Holding[]>();
+    for (const h of holdings) {
+      if (h.quantity === 0) continue;
+      const n = h.sale.attempt ?? 0;
+      byCycle.set(n, [...(byCycle.get(n) ?? []), h]);
+    }
+    for (const [cycle, held] of byCycle) {
+      const pos = setPosition(
+        held.map((h) => ({
+          openPrice: h.openPrice,
+          priceNow: barOn(h.contract.symbol, day)?.close,
+          sign: h.quantity < 0 ? (-1 as const) : (1 as const),
+        })),
+      );
+      let nearest: Decimal | null = null;
+      for (const h of held) {
+        if (h.quantity >= 0 || !u.close.gt(0)) continue;
+        const pct = new Decimal(h.contract.strike).minus(u.close).abs().div(u.close).times(100);
+        if (!nearest || pct.lt(nearest)) nearest = pct;
+      }
+      exitChecks.push({
+        cycle,
+        on: day,
+        underlyingClose: str(u.close),
+        dte: daysBetween(day, held[0]?.contract.expiry ?? day),
+        side: pos.side,
+        openPrice: str(pos.openPrice),
+        priceNow: pos.priceNow ? str(pos.priceNow) : null,
+        legs: held.map((h) => {
+          const c = barOn(h.contract.symbol, day)?.close;
+          return { symbol: h.contract.symbol, close: c ? str(c) : null };
+        }),
+        shortDistancePct: nearest ? nearest.toDecimalPlaces(2).toString() : null,
+        fired: held.map((h) => fired.get(h)).find((f) => f !== undefined) ?? null,
+      });
     }
 
     // 3. Each unit's outcome moves it (§3).
@@ -1170,6 +1251,15 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             available = available.minus(cost);
             saleNo += 1;
             placeOpen(b, leg, p.contract, waiting.length, saleNo);
+            readEntry(
+              b.block.id,
+              saleNo,
+              waiting.length,
+              day,
+              price,
+              [{ leg, contract: p.contract, delta: p.delta }],
+              null,
+            );
             waiting.forEach((t, slot) => {
               const o = t.open;
               if (!o) return;
@@ -1188,7 +1278,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         const wanting = (blockId: string) =>
           tracks.filter((t) => !t.ended && !t.open && t.blockId === blockId);
         const wants: BlockWant[] = [];
-        const picks = new Map<string, { leg: PlannedOrder; contract: ContractListEntry }[]>();
+        const picks = new Map<
+          string,
+          { leg: PlannedOrder; contract: ContractListEntry; delta?: number | null | undefined }[]
+        >();
+        const reserves = new Map<string, Decimal>();
         for (const b of blocks) {
           const action = blockAction(b.leg);
           const spec = b.leg?.option;
@@ -1230,7 +1324,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             const first = await pick(b.leg, price, day, undefined, costFloor ? floor : undefined);
             if (!first.ok) why.push(`${label(b.block.id)}: ${first.message}`);
             else {
-              const legs = [{ leg: b.leg, contract: first.contract }];
+              const legs: {
+                leg: PlannedOrder;
+                contract: ContractListEntry;
+                delta?: number | null | undefined;
+              }[] = [{ leg: b.leg, contract: first.contract, delta: first.delta }];
               let ok = true;
               for (const other of b.legs.slice(1)) {
                 const p2 = await pick(other, price, day, first.contract.expiry);
@@ -1239,7 +1337,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
                   ok = false;
                   break;
                 }
-                legs.push({ leg: other, contract: p2.contract });
+                legs.push({ leg: other, contract: p2.contract, delta: p2.delta });
               }
               if (ok && new Set(legs.map((l) => l.contract.symbol)).size < legs.length) {
                 why.push(
@@ -1268,6 +1366,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
                   );
                   if (reserve) {
                     picks.set(b.block.id, legs);
+                    reserves.set(b.block.id, reserve);
                     at = reserve.div(100).toString();
                   } else
                     why.push(
@@ -1364,6 +1463,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           if (count <= 0 || !legs || !b) continue;
           saleNo += 1;
           for (const l of legs) placeOpen(b, l.leg, l.contract, count, saleNo);
+          readEntry(w.blockId, saleNo, count, day, price, legs, reserves.get(w.blockId) ?? null);
           wanting(w.blockId)
             .slice(0, count)
             .forEach((t, slot) => {
@@ -1442,6 +1542,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     lapsedOrders: lapsed,
     notApplicable: ['cycles', 'closedCycles', 'winRatePct', 'profitFactor'],
     timeline,
+    readings: { entries: entryReadings, checks: exitChecks },
     ...(blocks.some((b) => b.block.ivGate)
       ? { ivGate: ivGateSummary(gateSitOuts, gateFirstKnown, days[0]?.day ?? inputs.from) }
       : {}),

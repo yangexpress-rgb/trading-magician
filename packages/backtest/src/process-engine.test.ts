@@ -1,4 +1,5 @@
 import {
+  appDelta,
   assetLeg,
   newWheelDefinition,
   regularSession,
@@ -1090,5 +1091,138 @@ describe('an undefined-risk sold set (P0a, N560, ADR 0154)', () => {
     );
     expect(report.sales).toEqual([]);
     expect(report.decisions[0]?.why.join(' ')).toMatch(/no limit to their loss/);
+  });
+});
+
+describe('E1 readings (N703): the values the engine decided on, recorded as read', () => {
+  const P100 = contract(E1, 'put', 100);
+  const P95 = contract(E1, 'put', 95);
+  const spread = (
+    block: Partial<NonNullable<StrategyDefinition['process']>['blocks'][number]> = {},
+    shortRule: OptionLeg['strikeRule'] = { type: 'atm' },
+  ) =>
+    oneBlock(
+      [
+        leg('short', 'Sell put', 'sell_short', spec('put', shortRule)),
+        leg('long', 'Buy put', 'buy', spec('put', { type: 'moneynessPct', pct: 5 })),
+      ],
+      {
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+        ...block,
+      },
+    );
+
+  const target = () =>
+    run(
+      spread({ exits: [{ kind: 'optionTarget', id: 't', pct: '50' }] }),
+      underlying(25, () => 100),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, (i) => (i < 8 ? 3 : 1.2)),
+        [P95.symbol]: contractBars(0, 24, (i) => (i < 8 ? 1 : 0.3)),
+      },
+      day(20),
+    );
+
+  it("records the decision: underlying close, each leg's close and calendar DTE, the reserve", async () => {
+    const { report, result } = await target();
+    expect(report.readings?.entries).toEqual([
+      {
+        cycle: 1,
+        blockId: 'short',
+        decidedOn: day(0),
+        underlyingClose: '100',
+        count: 1,
+        reserveEach: '500',
+        legs: [
+          { legId: 'short', symbol: P100.symbol, side: 'sold', dte: 35, close: '3', delta: null },
+          { legId: 'long', symbol: P95.symbol, side: 'bought', dte: 35, close: '1', delta: null },
+        ],
+      },
+    ]);
+    // The cycle number is the one its fills carry.
+    expect(new Set(result.fills.map((f) => f.cycle))).toEqual(new Set([1]));
+  });
+
+  it('records one exit check a session while held, and the check that fired the target', async () => {
+    const { report } = await target();
+    const checks = report.readings?.checks ?? [];
+    // Filled at day 1's open, checked on days 1 to 8's closes, closed at day 9's open.
+    expect(checks.map((c) => c.on)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(day));
+    expect(checks.at(0)).toMatchObject({
+      cycle: 1,
+      underlyingClose: '100',
+      dte: 32,
+      side: 'sell',
+      openPrice: '2',
+      priceNow: '2',
+      shortDistancePct: '0',
+      fired: null,
+    });
+    // 2 − 0.90 = 1.10 kept of a 2 credit: 55%, at or above the 50% target.
+    expect(checks.at(-1)).toMatchObject({
+      priceNow: '0.9',
+      legs: [
+        { symbol: P100.symbol, close: '1.2' },
+        { symbol: P95.symbol, close: '0.3' },
+      ],
+      fired: 'optionTarget',
+    });
+    expect(checks.filter((c) => c.fired !== null)).toHaveLength(1);
+  });
+
+  it('records the 2% rule as the check that fired the session before expiry', async () => {
+    const { report } = await run(
+      spread(),
+      underlying(25, (i) => (i === 0 ? 100 : i < 23 ? 110 : 101)),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 3),
+        [P95.symbol]: contractBars(0, 24, () => 1),
+      },
+      day(24),
+    );
+    const checks = report.readings?.checks ?? [];
+    expect(checks.at(-1)).toMatchObject({
+      on: day(23),
+      shortDistancePct: '0.99',
+      fired: 'proximity',
+    });
+    expect(checks.at(0)?.shortDistancePct).toBe('9.09');
+    // The closest approach is the smallest distance read while held.
+    expect(Math.min(...checks.map((c) => Number(c.shortDistancePct)))).toBe(0.99);
+  });
+
+  it('records the delta the delta rule picked a leg at', async () => {
+    const P90 = contract(E1, 'put', 90);
+    const { report } = await run(
+      spread({}, { type: 'delta', delta: 0.5 }),
+      underlying(25, () => 100),
+      [P100, P95, P90],
+      {
+        [P100.symbol]: contractBars(0, 24, () => 3),
+        [P95.symbol]: contractBars(0, 24, () => 1),
+        [P90.symbol]: contractBars(0, 24, () => 0.4),
+      },
+      day(3),
+    );
+    const short = report.readings?.entries[0]?.legs[0];
+    expect(short?.side).toBe('sold');
+    expect(typeof short?.delta).toBe('number');
+    const picked = [P100, P95, P90].find((c) => c.symbol === short?.symbol);
+    expect(picked).toBeDefined();
+    expect(short?.delta).toBeCloseTo(
+      appDelta({
+        right: 'put',
+        strike: picked!.strike,
+        expiry: E1,
+        decisionDate: day(0),
+        price: new Decimal(short!.close!),
+        underlyingPrice: new Decimal(100),
+      }) ?? NaN,
+      10,
+    );
+    // The long leg's rule is moneyness: no delta was read.
+    expect(report.readings?.entries[0]?.legs[1]?.delta).toBeNull();
   });
 });

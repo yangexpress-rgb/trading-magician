@@ -5,6 +5,7 @@ import {
   buildProcessLedger,
   CLOSE_LABELS,
   closeKind,
+  cycleReadings,
   filterSortCycles,
   ledgerRows,
   ledgerSummaryLine,
@@ -292,5 +293,52 @@ describe('run summary and assumptions', () => {
     expect(out.join(' ')).not.toMatch(/is assigned/);
     expect(out[0]).toMatch(/buys each leg back at its contract’s closing trade/);
     expect(processAssumptions(stored, [], [])).toEqual(stored);
+  });
+});
+
+describe('E1 readings by cycle (N703)', () => {
+  it('reads "—" (null) on a run made before E1', () => {
+    expect(cycleReadings({}, 51)).toBeNull();
+  });
+
+  it("joins a cycle's decision and checks, and its closest approach", () => {
+    const check = (on: string, pct: string | null, fired: 'proximity' | null = null) => ({
+      cycle: 7,
+      on,
+      underlyingClose: '100',
+      dte: 3,
+      side: 'sell' as const,
+      openPrice: '2',
+      priceNow: '1',
+      legs: [],
+      shortDistancePct: pct,
+      fired,
+    });
+    const r = cycleReadings(
+      {
+        readings: {
+          entries: [
+            {
+              cycle: 7,
+              blockId: 'b',
+              decidedOn: '2026-11-11',
+              underlyingClose: '742.10',
+              count: 1,
+              reserveEach: '9644.80',
+              legs: [],
+            },
+          ],
+          checks: [
+            check('2026-11-12', '3.10'),
+            check('2026-11-13', '1.40', 'proximity'),
+            { ...check('2026-11-12', '0.5'), cycle: 8 },
+          ],
+        },
+      },
+      7,
+    );
+    expect(r?.entry?.underlyingClose).toBe('742.10');
+    expect(r?.checks.map((c) => c.on)).toEqual(['2026-11-12', '2026-11-13']);
+    expect(r?.closestApproachPct).toBe(1.4);
   });
 });
