@@ -7,7 +7,8 @@ import { useDisplayPrefs } from '@/components/display-prefs';
 import { usePhone } from '@/lib/phone';
 
 /**
- * SPX and NDX, then the VIX and CNN's Fear & Greed (N694), outside the
+ * SPX and NDX, their ETFs SPY and QQQ at real-time prices (N700), then the
+ * VIX and CNN's Fear & Greed (N694), outside the
  * Sentiment tab (N688, Yong 2026-12-10): a block at
  * the top of the phone's Home and a banner in the desktop sidebar's free
  * space. Same rows as the indices strip (N524, N687): "≈" marks a live
@@ -51,7 +52,7 @@ export function useIndexRows(): StripRow[] | null {
 const level = (row: StripRow, locale: string) => {
   if (row.last === null) return '—';
   const digits = row.symbol === 'F&G' ? 0 : 2;
-  return `${row.state === 'live' ? '≈ ' : ''}${row.last.toLocaleString(locale, {
+  return `${row.state === 'live' && !row.etf ? '≈ ' : ''}${row.last.toLocaleString(locale, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
@@ -75,6 +76,10 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
       minute: '2-digit',
       ...(seconds ? { second: '2-digit' } : {}),
     });
+  if (row.etf && row.at)
+    return row.state === 'live'
+      ? `Real time · ${clock(row.at, true)}`
+      : `Last · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
   if (row.state === 'live' && row.at)
     return `Live est. from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
   if (row.state === 'delayed' && row.at) return `15-min delayed · ${clock(row.at)}`;
@@ -88,10 +93,16 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
   return row.state === 'unavailable' ? `Last close · ${day}` : `Close · ${day}`;
 }
 
-/** In the strip's order: SPX, NDX (live estimates), then VIX and Fear & Greed (N694). */
-const TICKER_SYMBOLS = ['SPX', 'NDX', 'VIX', 'F&G'];
+/**
+ * SPX, NDX (live estimates), their ETFs SPY and QQQ at real-time prices
+ * (N700), then VIX and Fear & Greed (N694). On the phone's two-column grid
+ * that is one pair per row.
+ */
+const TICKER_SYMBOLS = ['SPX', 'NDX', 'SPY', 'QQQ', 'VIX', 'F&G'];
 const shownRows = (rows: StripRow[] | null) =>
-  rows?.filter((r) => TICKER_SYMBOLS.includes(r.symbol)) ?? null;
+  rows
+    ?.filter((r) => TICKER_SYMBOLS.includes(r.symbol))
+    .sort((a, b) => TICKER_SYMBOLS.indexOf(a.symbol) - TICKER_SYMBOLS.indexOf(b.symbol)) ?? null;
 
 /** Desktop: a small banner in the sidebar's free space; not rendered on phones. */
 export function SidebarIndexBanner() {

@@ -5,6 +5,7 @@ import {
   calibrationFactor,
   dailyFigures,
   estimateBase,
+  etfStripRow,
   estimateFrom,
   estimateGapSummary,
   etfPrice,
@@ -293,6 +294,22 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     expect(r.official).toBeNull();
     const fresh = stripRow(spx, snapshot({ estimate: est }), new Date('2026-12-02T20:15:40Z'));
     expect(fresh.state).toBe('delayed'); // the estimate is over 2 minutes old by then
+  });
+
+  it("gives SPY's own real-time price, change against its previous close (N700)", () => {
+    const withTrade = { ...est, etfTrade: { price: 741.6, at: '2026-12-02T16:00:02.000Z' } };
+    const r = etfStripRow(snapshot({ estimate: withTrade }), at)!;
+    expect(r).toMatchObject({ symbol: 'SPY', state: 'live', last: 741.6, etf: true });
+    expect(r.at).toBe('2026-12-02T16:00:02.000Z');
+    expect(r.changePct).toBeCloseTo((741.6 / 740 - 1) * 100, 6);
+    // No trade: the midpoint the estimate used.
+    expect(etfStripRow(snapshot({ estimate: est }), at)?.last).toBe(741.5);
+    // After the session: the last price read, no longer live.
+    const later = etfStripRow(snapshot({ estimate: withTrade }), new Date('2026-12-02T23:00:00Z'))!;
+    expect(later.state).toBe('close');
+    expect(later.last).toBe(741.6);
+    expect(etfStripRow(snapshot({}), at)).toBeNull();
+    expect(etfStripRow(null, at)).toBeNull();
   });
 
   it('pairs a fresh official quote with the estimate, and drops stale or after-hours ones', () => {
