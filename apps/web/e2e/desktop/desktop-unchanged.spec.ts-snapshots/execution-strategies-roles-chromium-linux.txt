@@ -22,8 +22,6 @@
       - listitem:
         - link:
           - /url:
-      - listitem:
-        - button
   - link:
     - /url:
   - button

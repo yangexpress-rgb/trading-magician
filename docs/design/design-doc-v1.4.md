@@ -55,7 +55,7 @@ The product has five work areas, each a primary tab:
 4. **Performance**: results by strategy, account, asset and period (§13).
 5. **Settings**: profile, data feeds, trading platforms and accounts, AI agents, billing, notifications and security (§15).
 
-Help (the new-user guide) follows Settings; platform admins also see Admin (§5.1). An **Ask AI** side panel is available on every signed-in page (§5.5).
+Help (the new-user guide) follows Settings; platform admins also see Admin (§5.1). Help has two tabs, Help and **Ask AI** (§5.5, N701).
 
 ### 1.1 Core product principles
 
@@ -182,7 +182,7 @@ The sidebar, in order:
 6. **Help** (`/help`): the new-user guide video, where later help topics can join (N248, O154).
 7. **Admin** (`/admin`), for platform admins only (N25).
 
-The header holds Notifications with an unread count; the sidebar also has **Ask AI** (§5.5) and **Install desktop app** (§5.4).
+The header holds Notifications with an unread count; the sidebar also has **Install desktop app** (§5.4); Ask AI is a tab under Help (§5.5, N701).
 
 - **Phones (N553, N554, N693).** The phone's bottom bar reads Home · Strategies · Orders · Performance · More (N693, 2026-12-10: running strategies took Sentiment's place); More lists each Quantitative Research tool on its own row, Sentiment included, and the research tab strip is hidden on phones. The indices strip shows one card per index on phones. Desktop is unchanged. The phone's Home has no title row: no "Home" title or "Updated" time, so the indices block starts the page (N696). On phones Home's Holdings section is called Runs (N697): per broker account, the cash/long/short bar, the holdings folded under a Holdings button (closed by default), then the account's cycles as Execution › Cycles cards, latest activity first (a close, or the entry while open), ten shown with Show all for the rest; Details opens the cycle record. Desktop Home keeps Holdings. Phone cycle cards fit the screen width (lines wrap instead of pushing the page sideways), and Details is a small button at each card's bottom right beside Net P/L and Return (N698).
 
@@ -219,6 +219,8 @@ Content (what the person entered and what the app produced: names, descriptions,
 - **Tabs inside the app.** The installed app opens into its own tab bar (`/tabs`, `components/tabs/tab-host.tsx`): each tab runs a page with its sidebar and keeps its state; Cmd/Ctrl-click, middle-click or **right-click** on a link to another app page opens a new foreground tab (Shift-right-click shows the usual menu); "+" opens Strategy Lab; × or middle-click closes; up to 12 tabs, restored next time. The listeners run in the frame window's capture phase so a browser add-on cannot take the click. Only the app may frame its pages (`X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`) (N253, N258, N259).
 
 ### 5.5 Ask AI panel
+
+**Since N701 (Yong 2026-12-10):** Ask AI is Help's second tab (/help/ask-ai), the chat shown in the page; the sidebar button and the side panel described below are gone, and no screen is shared (the tab is the page). The rest (one agent, chat or link agents, tools) is unchanged.
 
 An **Ask AI** button in the sidebar opens a panel on the right of every signed-in page (beside the page on wide screens, over it on narrow ones; open or closed is remembered per browser). It reads the screen: page heading and title, focus chips from the address (strategy, theory, pattern, scan, symbol, back test) and the page text, which the person can leave out or trim (N272, ADR 0093).
 

@@ -100,8 +100,18 @@ const TOOL_WORDS: Record<string, string> = {
  * have no API for the app, so for them the panel has one Ask button that opens
  * the agent with the question filled in.
  */
-export function AskAiPanel({ agent }: { agent: AskAgent }) {
-  const [open, setOpen] = useState(false);
+export function AskAiPanel({
+  agent,
+  embedded = false,
+}: {
+  agent: AskAgent;
+  /**
+   * The chat as the Ask AI tab under Help (N701, Yong 2026-12-10): always shown,
+   * in the page, with no other screen beside it to share.
+   */
+  embedded?: boolean;
+}) {
+  const [open, setOpen] = useState(embedded);
   const [screen, setScreen] = useState<ScreenContent | null>(null);
   const [includeText, setIncludeText] = useState(true);
   const [draft, setDraft] = useState('');
@@ -119,14 +129,14 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
 
   // Open or closed is remembered per browser; the chat for this browser tab.
   useEffect(() => {
-    if (local.get(OPEN_KEY) === '1') setOpen(true);
+    if (!embedded && local.get(OPEN_KEY) === '1') setOpen(true);
     try {
       const saved = JSON.parse(session.get(CHAT_KEY) ?? '[]') as Turn[];
       if (Array.isArray(saved)) setTurns(saved);
     } catch {
       // A damaged saved chat starts afresh.
     }
-  }, []);
+  }, [embedded]);
 
   useEffect(() => {
     session.set(CHAT_KEY, JSON.stringify(turns));
@@ -143,11 +153,12 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
   }, []);
 
   useEffect(() => {
+    if (embedded) return;
     local.set(OPEN_KEY, open ? '1' : '0');
     document.documentElement.classList.toggle('ask-ai-open', open);
     if (open) inputRef.current?.focus();
     return () => document.documentElement.classList.remove('ask-ai-open');
-  }, [open]);
+  }, [open, embedded]);
 
   // Picks the screen up again when the page changes under an open panel;
   // the short wait lets the new page render first.
@@ -165,7 +176,7 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
       screen && screen.path === now.path && screen.text !== undefined ? screen.text : now.text;
     const s = { ...now, text };
     setScreen(s);
-    return { ...s, text: includeText ? s.text : undefined };
+    return { ...s, text: includeText && !embedded ? s.text : undefined };
   };
 
   async function send() {
@@ -184,7 +195,8 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
           turns: history
             .slice(-MAX_CHAT_TURNS)
             .map((t) => ({ role: t.role, content: t.content.slice(0, MAX_CHAT_MESSAGE) })),
-          screen: shared(),
+          // The Help tab has no other screen to share (N701).
+          ...(embedded ? {} : { screen: shared() }),
         }),
       });
       const body = (await res.json().catch(() => null)) as {
@@ -247,12 +259,17 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
   const textLength = screen?.text?.length ?? 0;
   const label = agent.kind === 'chat' ? agent.label : agent.kind === 'link' ? agent.name : 'AI';
 
+  const Box = embedded ? 'section' : 'aside';
   return (
-    <aside
+    <Box
       aria-labelledby={titleId}
-      className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85vh] flex-col border-t border-line bg-surface text-ink shadow-xl md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-[380px] md:border-t-0 md:border-l"
+      className={
+        embedded
+          ? 'flex h-[min(70vh,720px)] flex-col rounded-lg border border-line bg-surface text-ink phone:h-[calc(100dvh-14rem)]'
+          : 'fixed inset-x-0 bottom-0 z-40 flex max-h-[85vh] flex-col border-t border-line bg-surface text-ink shadow-xl md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-[380px] md:border-t-0 md:border-l'
+      }
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (!embedded && e.key === 'Escape' && !e.defaultPrevented) {
           e.preventDefault();
           setOpen(false);
         }
@@ -275,13 +292,15 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
               New chat
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="rounded-md border border-line px-2 py-1 text-sm hover:bg-surface-2"
-          >
-            Close<span className="sr-only"> Ask AI</span>
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="rounded-md border border-line px-2 py-1 text-sm hover:bg-surface-2"
+            >
+              Close<span className="sr-only"> Ask AI</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -305,14 +324,23 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
           >
             {agent.kind === 'chat' && turns.length === 0 && (
               <p className="text-sm text-ink-muted">
-                Ask {agent.label} about this screen: a strategy, a back test, a theory or the
-                screener. It sees the page and can look things up in your account.
+                {embedded ? (
+                  <>
+                    Ask {agent.label} about your strategies, back tests, theories or the screener.
+                    It can look things up in your account.
+                  </>
+                ) : (
+                  <>
+                    Ask {agent.label} about this screen: a strategy, a back test, a theory or the
+                    screener. It sees the page and can look things up in your account.
+                  </>
+                )}
               </p>
             )}
             {agent.kind === 'link' && (
               <p className="text-sm text-ink-muted">
-                Ask {agent.name} opens {agent.name} in a new tab with your question and this screen
-                filled in, and the answer appears there.
+                Ask {agent.name} opens {agent.name} in a new tab with your question
+                {embedded ? '' : ' and this screen'} filled in, and the answer appears there.
                 {agent.connected ? (
                   <> {agent.name} reads the whole screen through your Trading Magician connector.</>
                 ) : (
@@ -361,28 +389,32 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
               void (agent.kind === 'chat' ? send() : askInTab());
             }}
           >
-            <div className="flex flex-wrap items-center gap-1 text-xs text-ink-muted">
-              <span>Sees:</span>
-              <span className="max-w-[60%] truncate font-medium text-ink" title={screen?.title}>
-                {screen?.heading ?? screen?.title ?? 'this page'}
-              </span>
-              {screen?.focus.map((f) => (
-                <span
-                  key={`${f.kind}:${f.ref}`}
-                  className="rounded-full border border-line px-2 py-0.5"
-                >
-                  {FOCUS_LABEL[f.kind]} <span className="text-content">{f.ref}</span>
-                </span>
-              ))}
-            </div>
-            <label className="flex items-center gap-2 text-xs text-ink-muted">
-              <input
-                type="checkbox"
-                checked={includeText}
-                onChange={(e) => setIncludeText(e.target.checked)}
-              />
-              Include the text on this page ({textLength.toLocaleString()} characters)
-            </label>
+            {!embedded && (
+              <>
+                <div className="flex flex-wrap items-center gap-1 text-xs text-ink-muted">
+                  <span>Sees:</span>
+                  <span className="max-w-[60%] truncate font-medium text-ink" title={screen?.title}>
+                    {screen?.heading ?? screen?.title ?? 'this page'}
+                  </span>
+                  {screen?.focus.map((f) => (
+                    <span
+                      key={`${f.kind}:${f.ref}`}
+                      className="rounded-full border border-line px-2 py-0.5"
+                    >
+                      {FOCUS_LABEL[f.kind]} <span className="text-content">{f.ref}</span>
+                    </span>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-xs text-ink-muted">
+                  <input
+                    type="checkbox"
+                    checked={includeText}
+                    onChange={(e) => setIncludeText(e.target.checked)}
+                  />
+                  Include the text on this page ({textLength.toLocaleString()} characters)
+                </label>
+              </>
+            )}
             <textarea
               ref={inputRef}
               aria-label={`Message to ${label}`}
@@ -397,7 +429,9 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
               }}
               placeholder={
                 agent.kind === 'chat'
-                  ? 'Ask about this screen… (Enter sends, Shift+Enter for a new line)'
+                  ? embedded
+                    ? 'Ask anything… (Enter sends, Shift+Enter for a new line)'
+                    : 'Ask about this screen… (Enter sends, Shift+Enter for a new line)'
                   : `Your question for ${label}`
               }
               className="h-20 w-full rounded-md border border-line bg-surface p-2 text-sm"
@@ -408,24 +442,6 @@ export function AskAiPanel({ agent }: { agent: AskAgent }) {
           </form>
         </>
       )}
-    </aside>
-  );
-}
-
-/** Sidebar button that opens and closes the panel. */
-export function AskAiButton({
-  className = 'inline-flex items-center gap-3 rounded-md px-3 py-2 text-left text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink',
-}: {
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={() => window.dispatchEvent(new CustomEvent(ASK_AI_EVENT))}
-      className={className}
-    >
-      <AskAiIcon />
-      Ask AI
-    </button>
+    </Box>
   );
 }

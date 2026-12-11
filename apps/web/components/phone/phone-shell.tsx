@@ -21,7 +21,6 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { ASK_AI_EVENT } from '../ask-ai/ask-ai-panel';
 import { RESEARCH_TOOLS } from '../research/research-nav';
 import { authClient } from '@/lib/auth-client';
 import { decisions } from '@/lib/decisions';
@@ -185,6 +184,8 @@ function MoreList({
     { href: '/sharing', label: 'Sharing', icon: <LibraryIcon />, badge: pendingShares },
     { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
     { href: '/help', label: 'Help', icon: <HelpIcon /> },
+    // Help's Ask AI tab (N701).
+    { href: '/help/ask-ai', label: 'Ask AI', icon: <AskAiIcon /> },
     ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: <AdminIcon /> }] : []),
   ];
   return (
@@ -204,21 +205,6 @@ function MoreList({
           </Link>
         </li>
       ))}
-      <li>
-        <button
-          type="button"
-          className={rowClass}
-          onClick={() => {
-            close();
-            window.dispatchEvent(new CustomEvent(ASK_AI_EVENT));
-          }}
-        >
-          <span aria-hidden className="text-ink-muted">
-            <AskAiIcon />
-          </span>
-          Ask AI
-        </button>
-      </li>
       <li>
         <button
           type="button"

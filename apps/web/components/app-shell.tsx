@@ -10,8 +10,7 @@ import {
   SettingsIcon,
 } from '@tm/ui';
 import Link from 'next/link';
-import { Fragment, Suspense, type ReactNode } from 'react';
-import { AskAiButton, AskAiPanel, type AskAgent } from './ask-ai/ask-ai-panel';
+import type { ReactNode } from 'react';
 import { EscapeCloses } from './escape-closes';
 import { InstallAppButton } from './install-app-button';
 import { SidebarIndexBanner } from './indices/index-ticker';
@@ -85,7 +84,8 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon />, tabHome: ['/settings/*'] },
   // The new-user guide's permanent home (N248).
-  { href: '/help', label: 'Help', icon: <HelpIcon /> },
+  // Ask AI is Help's second tab (N701).
+  { href: '/help', label: 'Help', icon: <HelpIcon />, tabHome: ['/help', '/help/ask-ai'] },
 ];
 
 /** Shown only to admins (ADR 0037), after the primary tabs. */
@@ -100,15 +100,12 @@ export function AppShell({
   email,
   isAdmin = false,
   pendingShares = 0,
-  askAgent = { kind: 'none' },
   children,
 }: {
   email: string;
   isAdmin?: boolean;
   /** Shares waiting for the person's answer (ADR 0056). */
   pendingShares?: number;
-  /** The one agent the Ask AI panel talks to (N274). */
-  askAgent?: AskAgent;
   children: ReactNode;
 }) {
   const nav: readonly NavItem[] = isAdmin ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
@@ -134,32 +131,24 @@ export function AppShell({
           <nav aria-label="Primary" className="overflow-x-auto px-2 pb-2 md:pb-0 phone:hidden">
             <ul className="flex gap-1 md:flex-col">
               {nav.map((item) => (
-                <Fragment key={item.href}>
-                  <li>
-                    <NavLink
-                      href={item.href}
-                      also={item.also}
-                      tabHome={item.tabHome ?? [item.href]}
-                      className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
-                      activeClassName="bg-surface-2 font-semibold !text-ink"
-                    >
-                      {item.icon}
-                      {item.label}
-                      {item.label === 'Trading Strategy' && pendingShares > 0 && (
-                        <Badge tone="info" icon={false}>
-                          {pendingShares}
-                          <span className="sr-only"> shares waiting for your answer</span>
-                        </Badge>
-                      )}
-                    </NavLink>
-                  </li>
-                  {/* Ask AI as a tab of its own right after Help (N701, Yong 2026-12-10); it still opens the panel. */}
-                  {item.href === '/help' && (
-                    <li>
-                      <AskAiButton className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink" />
-                    </li>
-                  )}
-                </Fragment>
+                <li key={item.href}>
+                  <NavLink
+                    href={item.href}
+                    also={item.also}
+                    tabHome={item.tabHome ?? [item.href]}
+                    className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
+                    activeClassName="bg-surface-2 font-semibold !text-ink"
+                  >
+                    {item.icon}
+                    {item.label}
+                    {item.label === 'Trading Strategy' && pendingShares > 0 && (
+                      <Badge tone="info" icon={false}>
+                        {pendingShares}
+                        <span className="sr-only"> shares waiting for your answer</span>
+                      </Badge>
+                    )}
+                  </NavLink>
+                </li>
               ))}
             </ul>
           </nav>
@@ -197,9 +186,6 @@ export function AppShell({
             </p>
           </footer>
         </div>
-        <Suspense fallback={null}>
-          <AskAiPanel agent={askAgent} />
-        </Suspense>
         <PhoneShell isAdmin={isAdmin} pendingShares={pendingShares} />
       </div>
     </TickerPopupProvider>
