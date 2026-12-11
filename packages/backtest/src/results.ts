@@ -704,6 +704,16 @@ export interface ProcessExitCheck {
   fired: 'optionTarget' | 'optionDte' | 'optionStop' | 'proximity' | null;
 }
 
+/**
+ * N705: the underlying's close a cycle's expiry-day close read (the sold set's
+ * buy-back, a bought leg's settlement, an assignment's moneyness), recorded as used.
+ */
+export interface ProcessExpiryClose {
+  cycle: number;
+  on: string;
+  underlyingClose: string;
+}
+
 /** A timeline row of any engine (ADR 0133). */
 export type PositionTimelineRow = ProcessTimelineRow;
 /** Rows in one stored timeline page, and in one page of the Positions section. */
@@ -731,7 +741,12 @@ export interface ProcessRunReport {
   /** The book after each transaction (N451). Absent on older runs. */
   timeline?: ProcessTimelineRow[];
   /** E1 (N703): the values the engine decided on. Absent on runs made before E1. */
-  readings?: { entries: ProcessEntryReading[]; checks: ProcessExitCheck[] };
+  readings?: {
+    entries: ProcessEntryReading[];
+    checks: ProcessExitCheck[];
+    /** N705: absent on runs recorded before it. */
+    expiries?: ProcessExpiryClose[];
+  };
   /**
    * P2 (N566): what the blocks' IV percentile gate sat out, when any block has
    * one: decision days sat out unknown or below, the first day a percentile was

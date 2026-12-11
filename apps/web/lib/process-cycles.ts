@@ -3,6 +3,7 @@ import type {
   EquityPoint,
   ProcessEntryReading,
   ProcessExitCheck,
+  ProcessExpiryClose,
   ProcessRunReport,
 } from '@tm/backtest';
 import { formatSignedMoney, type MetricTile } from '@/lib/backtest-text';
@@ -695,6 +696,8 @@ export function cycleReadings(
 ): {
   entry: ProcessEntryReading | null;
   checks: ProcessExitCheck[];
+  /** N705: the underlying's close on expiry day; null when not recorded. */
+  expiryClose: ProcessExpiryClose | null;
   closestApproachPct: number | null;
 } | null {
   const r = report.readings;
@@ -705,6 +708,7 @@ export function cycleReadings(
     .filter((d) => Number.isFinite(d));
   return {
     entry: r.entries.find((e) => e.cycle === cycle) ?? null,
+    expiryClose: r.expiries?.find((e) => e.cycle === cycle) ?? null,
     checks,
     closestApproachPct: distances.length > 0 ? Math.min(...distances) : null,
   };

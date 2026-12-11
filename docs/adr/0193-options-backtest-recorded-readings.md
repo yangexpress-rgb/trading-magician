@@ -29,3 +29,10 @@ at, or what each day's exit check read. P0 marked these "not available".
    stop, the 2% rule) or nothing. Closest approach is the smallest distance across a cycle's checks.
 4. **Historical runs** have no `readings`; the page shows "—" for these values (`cycleReadings`
    returns null). Display is P2.
+
+## Amendment (2026-12-11, N705)
+
+5. **Expiry-day close.** Approved by Yong as a follow-on: `readings.expiries` holds, once per cycle
+   still held at its expiry day's close, the underlying close the expiry step read (the sold set's
+   buy-back, a bought leg's settlement, an assignment's moneyness). The story's Disposed beat states
+   it against each strike. Runs recorded before it have no `expiries` and read "—".

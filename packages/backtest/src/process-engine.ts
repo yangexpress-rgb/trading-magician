@@ -63,6 +63,7 @@ import {
   type EquityPoint,
   type ProcessEntryReading,
   type ProcessExitCheck,
+  type ProcessExpiryClose,
   type ProcessRunReport,
   type ProcessSaleRow,
   type ProcessShareTradeRow,
@@ -394,6 +395,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
   // E1 (N703): the values the engine decided on, recorded as read; nothing reads them back.
   const entryReadings: ProcessEntryReading[] = [];
   const exitChecks: ProcessExitCheck[] = [];
+  /** N705: the underlying close each cycle's expiry-day close read, once per cycle. */
+  const expiryCloses: ProcessExpiryClose[] = [];
   /** One entry reading per order group, as placed at a decision. */
   const readEntry = (
     blockId: string,
@@ -881,6 +884,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         closingSets.add(setKey(h.sale.blockId, h.sale.attempt));
     for (const h of holdings) {
       if (h.quantity === 0 || h.contract.expiry !== day) continue;
+      const cycle = h.sale.attempt ?? 0;
+      if (!expiryCloses.some((x) => x.cycle === cycle && x.on === day))
+        expiryCloses.push({ cycle, on: day, underlyingClose: str(u.close) });
       // An exit or roll still waiting on expiry day gives way to the expiry.
       pending = pending.filter((o) => !(o.kind === 'close' && o.holding === h));
       const m = new Decimal(h.contract.multiplier);
@@ -1546,7 +1552,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     lapsedOrders: lapsed,
     notApplicable: ['cycles', 'closedCycles', 'winRatePct', 'profitFactor'],
     timeline,
-    readings: { entries: entryReadings, checks: exitChecks },
+    readings: { entries: entryReadings, checks: exitChecks, expiries: expiryCloses },
     ...(blocks.some((b) => b.block.ivGate)
       ? { ivGate: ivGateSummary(gateSitOuts, gateFirstKnown, days[0]?.day ?? inputs.from) }
       : {}),

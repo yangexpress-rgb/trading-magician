@@ -1208,6 +1208,8 @@ describe('E1 readings (N703): the values the engine decided on, recorded as read
     // (90 − 100) / 90: 11.11% in the money, the closest approach.
     expect(checks.at(-1)?.shortDistancePct).toBe('-11.11');
     expect(Math.min(...checks.map((c) => Number(c.shortDistancePct)))).toBe(-11.11);
+    // N705: the close the expiry-day buy-back read, once for the cycle.
+    expect(report.readings?.expiries).toEqual([{ cycle: 1, on: E1, underlyingClose: '90' }]);
   });
 
   it('records the delta the delta rule picked a leg at', async () => {
