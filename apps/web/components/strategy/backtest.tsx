@@ -39,6 +39,13 @@ import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
 import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
+import { cycleAnchor, ProcessCyclesLedger } from '@/components/strategy/process-cycles-ledger';
+import {
+  buildProcessLedger,
+  processAssumptions,
+  processMetricTiles,
+  type ProcessCycle,
+} from '@/lib/process-cycles';
 import { PositionTimeline, StoredPositionTimeline } from '@/components/strategy/position-timeline';
 import { endBookOf } from '@/lib/backtest-cycles';
 import { apiClient } from '@/lib/api-client';
@@ -49,6 +56,7 @@ import {
   formatMarketTime,
   formatMoney,
   formatPct,
+  formatSignedMoney,
   isActive,
   membersAsOfText,
   membershipText,
@@ -744,6 +752,24 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** The best or worst cycle, linking to its row in the Cycles ledger (§4.1). */
+function CycleTile({ label, cycle }: { label: string; cycle: ProcessCycle }) {
+  return (
+    <Stat
+      className="rounded-md border border-line p-3"
+      label={label}
+      value={
+        <Signed value={cycle.net}>{cycle.net === null ? '—' : formatSignedMoney(cycle.net)}</Signed>
+      }
+      comparison={
+        <a className="underline" href={`#${cycleAnchor(cycle.cycle)}`}>
+          Cycle {cycle.cycle}
+        </a>
+      }
+    />
+  );
+}
+
 /** Cycle figures a state-machine run does not have (§2.6), by tile label. */
 const MACHINE_NOT_APPLICABLE = new Set(['Win rate', 'Profit factor', 'Cycles']);
 
@@ -765,6 +791,30 @@ export function BacktestResults({
   const processReport = run.result?.process;
   const stateName = (id: string | null) =>
     id === null ? '' : (report?.states.find((s) => s.id === id)?.name ?? id);
+  // Options process runs read by cycle (brief v0.1 P1, N702), from the stored result.
+  const ledger =
+    processReport && run.result && run.metrics && !report
+      ? buildProcessLedger({
+          report: processReport,
+          fills: run.result.fills,
+          equity: run.result.equity,
+          initialCapital: run.metrics.initialCapital,
+          finalEquity: run.metrics.finalEquity,
+        })
+      : null;
+  const tiles = run.metrics
+    ? ledger
+      ? processMetricTiles(metricTiles(run.metrics), ledger)
+      : metricTiles(run.metrics).map((t) =>
+          report && MACHINE_NOT_APPLICABLE.has(t.label)
+            ? { label: t.label, value: 'Not applicable', detail: 'State machine' }
+            : t,
+        )
+    : [];
+  const assumptions =
+    run.result && processReport
+      ? processAssumptions(run.result.assumptions, run.result.warnings, processReport.sales)
+      : (run.result?.assumptions ?? []);
   return (
     <Card aria-labelledby="bt-results-heading">
       <div className="flex flex-wrap items-center gap-2">
@@ -788,7 +838,7 @@ export function BacktestResults({
         <p className="mt-2 text-sm text-content">{membershipText(run.result.membership)}</p>
       )}
       {/* The run's dates, figures, charts and assumptions, collapsed by default (N170). */}
-      <details className="mt-3 rounded-md border border-line p-3">
+      <details className="mt-3 rounded-md border border-line p-3" open={ledger !== null}>
         <summary className="cursor-pointer text-sm font-medium">
           Run summary
           {run.metrics && (
@@ -816,25 +866,21 @@ export function BacktestResults({
             <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
               <div className="min-w-0 space-y-6">
                 <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {metricTiles(run.metrics)
-                    .map((t) =>
-                      (report || processReport) && MACHINE_NOT_APPLICABLE.has(t.label)
-                        ? {
-                            label: t.label,
-                            value: 'Not applicable',
-                            detail: report ? 'State machine' : 'Options process',
-                          }
-                        : t,
-                    )
-                    .map((t) => (
-                      <Stat
-                        key={t.label}
-                        className="rounded-md border border-line p-3"
-                        label={t.label}
-                        value={<TileValue tile={t} />}
-                        comparison={t.detail}
-                      />
-                    ))}
+                  {tiles.map((t) => (
+                    <Stat
+                      key={t.label}
+                      className="rounded-md border border-line p-3"
+                      label={t.label}
+                      value={<TileValue tile={t} />}
+                      comparison={t.detail}
+                    />
+                  ))}
+                  {ledger?.summary.best && (
+                    <CycleTile label="Best cycle" cycle={ledger.summary.best} />
+                  )}
+                  {ledger?.summary.worst && (
+                    <CycleTile label="Worst cycle" cycle={ledger.summary.worst} />
+                  )}
                 </dl>
 
                 {run.result.equity.length > 0 && <Charts run={run} />}
@@ -845,7 +891,7 @@ export function BacktestResults({
                   Assumptions
                 </h3>
                 <ul className="list-disc space-y-1 pl-5">
-                  {run.result.assumptions.map((a) => (
+                  {assumptions.map((a) => (
                     <li key={a}>{a}</li>
                   ))}
                 </ul>
@@ -912,8 +958,13 @@ export function BacktestResults({
           )}
           {report ? null : processReport ? (
             <>
+              {ledger && (
+                <Section title="Cycles">
+                  <ProcessCyclesLedger ledger={ledger} versionNo={run.versionNo} />
+                </Section>
+              )}
               <Section title="Process">
-                <ProcessBacktestReport report={processReport} />
+                <ProcessBacktestReport report={processReport} ledger={ledger} />
               </Section>
               {processReport.timeline && (
                 <Section title="Positions">

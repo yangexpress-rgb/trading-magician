@@ -6,19 +6,13 @@ import { dayColumn, moneyColumn, numberColumn, textColumn } from '@/components/l
 import { LayoutList } from '@/components/list/layout-list';
 import { formatMoney } from '@/lib/backtest-text';
 import type { ListColumn } from '@/lib/list-table';
+import { CLOSE_LABELS, closeKind, type ProcessLedger } from '@/lib/process-cycles';
 
 /**
  * An options process's back test (ADR 0132, N448): what each unit ended on,
  * every move in the run view's words, every contract a block opened, and the
  * shares assignments and Asset blocks moved.
  */
-
-const OUTCOME_WORDS: Record<NonNullable<ProcessRunReport['sales'][number]['outcome']>, string> = {
-  expired: 'Expired',
-  assigned: 'Assigned',
-  closedEarly: 'Closed early',
-  rolled: 'Rolled',
-};
 
 const SHARE_KIND_WORDS: Record<ProcessRunReport['shareTrades'][number]['kind'], string> = {
   assigned: 'Put assigned',
@@ -50,7 +44,13 @@ export function processSummary(report: ProcessRunReport): string {
 }
 
 type Move = ProcessRunReport['moves'][number] & { i: number };
-type Sale = ProcessRunReport['sales'][number] & { i: number };
+type Sale = ProcessRunReport['sales'][number] & {
+  i: number;
+  /** The cycle it belongs to and how that cycle closed, in the §4.4 words (N702). */
+  cycle: number | null;
+  ended: string | null;
+  endedWords: string | null;
+};
 type ShareTrade = ProcessRunReport['shareTrades'][number] & { i: number };
 
 function moveColumnsFor(units: number): ListColumn<Move>[] {
@@ -63,6 +63,7 @@ function moveColumnsFor(units: number): ListColumn<Move>[] {
 
 function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
   return [
+    numberColumn<Sale>('cycle', 'Cycle', (x) => x.cycle),
     ...(blocks > 1 ? [textColumn<Sale>('block', 'Block', (x) => x.block)] : []),
     textColumn<Sale>('contract', 'Contract', (x) => x.words, {
       cellClassName: 'whitespace-nowrap',
@@ -78,21 +79,14 @@ function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
       cell: (x) => x.closedOn ?? 'Still held',
     }),
     moneyColumn<Sale>('closePrice', 'Close price ($)', (x) => x.closePrice),
-    textColumn<Sale>(
-      'ended',
-      'How it ended',
-      (x) => (x.outcome ? OUTCOME_WORDS[x.outcome] : null),
-      {
-        cell: (x) => (
-          <>
-            {x.outcome ? OUTCOME_WORDS[x.outcome] : '—'}
-            {x.closeWhy && x.closeWhy !== OUTCOME_WORDS[x.outcome ?? 'expired'] && (
-              <span className="block text-xs text-ink-muted">{x.closeWhy}</span>
-            )}
-          </>
-        ),
-      },
-    ),
+    textColumn<Sale>('ended', 'How it ended', (x) => x.ended, {
+      cell: (x) => (
+        <>
+          {x.ended ?? '—'}
+          {x.endedWords && <span className="block text-xs text-ink-muted">{x.endedWords}</span>}
+        </>
+      ),
+    }),
     moneyColumn<Sale>('result', 'Result ($)', (x) => x.result, { pnl: true }),
   ];
 }
@@ -109,11 +103,35 @@ const SHARE_TRADE_COLUMNS: ListColumn<ShareTrade>[] = [
 ];
 
 /** Each list keeps its own saved layouts (list layouts rollout, N598). */
-export function ProcessBacktestReport({ report }: { report: ProcessRunReport }) {
+export function ProcessBacktestReport({
+  report,
+  ledger = null,
+}: {
+  report: ProcessRunReport;
+  ledger?: ProcessLedger | null;
+}) {
   const moveColumns = useMemo(() => moveColumnsFor(report.units), [report.units]);
   const saleColumns = useMemo(() => saleColumnsFor(report.blocks.length), [report.blocks.length]);
   const moves = useMemo(() => report.moves.map((m, i) => ({ ...m, i })), [report.moves]);
-  const sales = useMemo(() => report.sales.map((x, i) => ({ ...x, i })), [report.sales]);
+  const sales = useMemo(() => {
+    const legs = new Map(
+      (ledger?.cycles ?? []).flatMap((c) =>
+        c.legs.map((l) => [`${l.symbol}|${l.openedOn}`, { c, l }] as const),
+      ),
+    );
+    return report.sales.map((x, i): Sale => {
+      const hit = legs.get(`${x.symbol}|${x.openedOn}`);
+      // One label per event, the cycle's, in every table (§4.4).
+      const kind = hit ? hit.c.kind : closeKind(x);
+      return {
+        ...x,
+        i,
+        cycle: hit?.c.cycle ?? null,
+        ended: kind === 'open' ? null : CLOSE_LABELS[kind],
+        endedWords: hit ? hit.l.closeWords : (x.closeWhy ?? null),
+      };
+    });
+  }, [report.sales, ledger]);
   const shareTrades = useMemo(
     () => report.shareTrades.map((t, i) => ({ ...t, i })),
     [report.shareTrades],
