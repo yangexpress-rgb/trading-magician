@@ -1,5 +1,5 @@
 import type { BacktestFill, EquityPoint, ProcessRunReport } from '@tm/backtest';
-import type { MetricTile } from '@/lib/backtest-text';
+import { formatSignedMoney, type MetricTile } from '@/lib/backtest-text';
 
 /**
  * Options process back tests read by cycle (brief v0.1 P1, N702, ADR 0192).
@@ -664,4 +664,16 @@ export function processAssumptions(
     out.push(a);
   }
   return out;
+}
+
+/** The ledger summary: closed net · open P/L · run net (run net = closed net + open P/L). */
+export function ledgerSummaryLine(ledger: ProcessLedger): string {
+  const s = ledger.summary;
+  return [
+    `${s.cycles} ${s.cycles === 1 ? 'cycle' : 'cycles'}: ${s.closed} closed${s.open > 0 ? `, ${s.open} open` : ''}`,
+    `${s.won} won, ${s.lost} lost`,
+    `closed net ${formatSignedMoney(s.closedNet)}`,
+    ...(s.open > 0 ? [`open P/L ${s.openPnl === null ? '—' : formatSignedMoney(s.openPnl)}`] : []),
+    `run net ${formatSignedMoney(s.runNet)}`,
+  ].join(' · ');
 }

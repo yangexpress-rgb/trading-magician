@@ -7,8 +7,11 @@ import {
   closeKind,
   filterSortCycles,
   ledgerRows,
+  ledgerSummaryLine,
   legCloseWords,
+  processAssumptions,
   processCyclesCsv,
+  processMetricTiles,
   structureWords,
 } from './process-cycles';
 
@@ -236,8 +239,7 @@ describe('close vocabulary', () => {
 });
 
 describe('run summary and assumptions', () => {
-  it('replaces "Not applicable" with figures from the cycle nets', async () => {
-    const { processMetricTiles: tilesOf } = await import('./process-cycles');
+  it('replaces "Not applicable" with figures from the cycle nets', () => {
     const ledger = {
       cycles: [],
       skips: [],
@@ -260,7 +262,7 @@ describe('run summary and assumptions', () => {
         worst: null,
       },
     };
-    const tiles = tilesOf(
+    const tiles = processMetricTiles(
       [
         { label: 'Win rate', value: '—' },
         { label: 'Profit factor', value: '—' },
@@ -275,14 +277,12 @@ describe('run summary and assumptions', () => {
       ['Credit collected', '$23,189.05'],
       ['Paid to close', '$17,182.32'],
     ]);
-    const { ledgerSummaryLine } = await import('@/components/strategy/process-cycles-ledger');
     expect(ledgerSummaryLine(ledger)).toBe(
       '53 cycles: 52 closed, 1 open · 43 won, 9 lost · closed net +$6,006.79 · open P/L −$611.07 · run net +$5,395.72',
     );
   });
 
-  it('says a sold set is bought back at expiry, never assigned', async () => {
-    const { processAssumptions } = await import('./process-cycles');
+  it('says a sold set is bought back at expiry, never assigned', () => {
     const stored = [
       'On expiry day a sold contract in the money by any amount is assigned; one out of the money expires worthless; a bought one is closed at that day’s close, or settled at its value when it did not trade',
       'Early assignment is not simulated, so a sold contract is assigned only at expiry',

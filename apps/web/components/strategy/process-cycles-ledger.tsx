@@ -7,6 +7,7 @@ import { formatDay, formatMoney, formatPct, formatSignedMoney } from '@/lib/back
 import {
   CLOSE_LABELS,
   filterSortCycles,
+  ledgerSummaryLine,
   ledgerRows,
   processCyclesCsv,
   skipWords,
@@ -28,17 +29,6 @@ export const cycleAnchor = (n: number) => `process-cycle-${n}`;
 
 const perShare = (n: number, credit: boolean) =>
   `${formatMoney(Math.abs(n))} ${n === 0 ? '' : n > 0 === credit ? 'credit' : 'debit'}`.trim();
-
-export function ledgerSummaryLine(ledger: ProcessLedger): string {
-  const s = ledger.summary;
-  return [
-    `${s.cycles} ${s.cycles === 1 ? 'cycle' : 'cycles'}: ${s.closed} closed${s.open > 0 ? `, ${s.open} open` : ''}`,
-    `${s.won} won, ${s.lost} lost`,
-    `closed net ${formatSignedMoney(s.closedNet)}`,
-    ...(s.open > 0 ? [`open P/L ${s.openPnl === null ? '—' : formatSignedMoney(s.openPnl)}`] : []),
-    `run net ${formatSignedMoney(s.runNet)}`,
-  ].join(' · ');
-}
 
 export function ProcessCyclesLedger({
   ledger,
