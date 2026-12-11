@@ -1193,6 +1193,23 @@ describe('E1 readings (N703): the values the engine decided on, recorded as read
     expect(Math.min(...checks.map((c) => Number(c.shortDistancePct)))).toBe(0.99);
   });
 
+  it('signs the short strike distance: negative once the short put is in the money', async () => {
+    const { report } = await run(
+      spread(),
+      underlying(25, (i) => (i < 11 ? 100 : 90)),
+      [P100, P95],
+      {
+        [P100.symbol]: contractBars(0, 24, (i) => (i < 11 ? 3 : 10)),
+        [P95.symbol]: contractBars(0, 24, (i) => (i < 11 ? 1 : 5)),
+      },
+      day(24),
+    );
+    const checks = report.readings?.checks ?? [];
+    // (90 − 100) / 90: 11.11% in the money, the closest approach.
+    expect(checks.at(-1)?.shortDistancePct).toBe('-11.11');
+    expect(Math.min(...checks.map((c) => Number(c.shortDistancePct)))).toBe(-11.11);
+  });
+
   it('records the delta the delta rule picked a leg at', async () => {
     const P90 = contract(E1, 'put', 90);
     const { report } = await run(
