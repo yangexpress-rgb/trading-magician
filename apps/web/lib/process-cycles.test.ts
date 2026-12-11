@@ -1,8 +1,7 @@
-import type { BacktestFill, EquityPoint, ProcessRunReport } from '@tm/backtest';
+import type { ProcessRunReport } from '@tm/backtest';
 import { describe, expect, it } from 'vitest';
-import fixture from './fixtures/s00181-cycles-50-53.json';
+import { loadS00181 } from './fixtures/s00181';
 import {
-  buildProcessLedger,
   CLOSE_LABELS,
   closeKind,
   cycleReadings,
@@ -12,102 +11,15 @@ import {
   legCloseWords,
   processAssumptions,
   processCyclesCsv,
+  positionsInCycleWords,
   processMetricTiles,
   structureWords,
 } from './process-cycles';
 
 type Sale = ProcessRunReport['sales'][number];
-type Row = NonNullable<ProcessRunReport['timeline']>[number];
 
 function load() {
-  const sales: Sale[] = fixture.sales.map(
-    ([symbol, words, openedOn, openPrice, closedOn, closePrice, outcome, closeWhy, result]) => ({
-      blockId: 'wheel-put',
-      block: 'Block 1 (Sell put + Sell call)',
-      legLabel: String(symbol).includes('P0') ? 'Sell put' : 'Sell call',
-      symbol: String(symbol),
-      words: String(words),
-      side: 'sold',
-      contracts: 1,
-      openedOn: String(openedOn),
-      openPrice: String(openPrice),
-      closedOn: closedOn as string | null,
-      closePrice: closePrice as string | null,
-      outcome: outcome as Sale['outcome'],
-      ...(closeWhy ? { closeWhy: String(closeWhy) } : {}),
-      result: result as string | null,
-    }),
-  );
-  const fills: BacktestFill[] = fixture.fills.map(
-    ([time, cycle, phase, symbol, side, price, slippage]) => ({
-      time: String(time),
-      cycle: Number(cycle),
-      legId: 'leg',
-      legLabel: 'leg',
-      phase: phase as BacktestFill['phase'],
-      instrumentId: `option:${symbol}`,
-      symbol: String(symbol),
-      side: side as BacktestFill['side'],
-      quantity: '1',
-      price: String(price),
-      commission: '0',
-      slippage: String(slippage),
-    }),
-  );
-  const timeline: Row[] = fixture.timeline.map(
-    ([on, kind, symbol, cashEffect, cash, reserved, equity], i) => ({
-      seq: i + 1,
-      on: String(on),
-      kind: kind as Row['kind'],
-      block: 'Block 1 (Sell put + Sell call)',
-      text: '',
-      change: {
-        label: '',
-        symbol: String(symbol),
-        qty: 0,
-        price: '0',
-        cashEffect: String(cashEffect),
-      },
-      after: {
-        cash: String(cash),
-        reserved: String(reserved),
-        free: '0',
-        holdings: [],
-        equity: String(equity),
-        exposure: '0',
-      },
-    }),
-  );
-  const equity: EquityPoint[] = fixture.equity.map(([time, eq, cash]) => ({
-    time: String(time),
-    equity: String(eq),
-    cash: String(cash),
-    grossExposure: '0',
-    netExposure: '0',
-  }));
-  const report: ProcessRunReport = {
-    engineVersion: 'process@1',
-    units: 1,
-    blocks: [{ id: 'wheel-put', name: 'Block 1 (Sell put + Sell call)' }],
-    sales,
-    shareTrades: [],
-    moves: [],
-    decisions: fixture.decisions,
-    endedReason: null,
-    finalTracks: [{ unit: 1, blockId: 'wheel-put', ended: false, lots: 0 }],
-    sharesHeld: 0,
-    contractsHeld: 2,
-    lapsedOrders: 0,
-    notApplicable: ['cycles', 'closedCycles', 'winRatePct', 'profitFactor'],
-    timeline,
-  };
-  return buildProcessLedger({
-    report,
-    fills,
-    equity,
-    initialCapital: fixture.initialCapital,
-    finalEquity: fixture.finalEquity,
-  });
+  return loadS00181().ledger;
 }
 
 describe('options process ledger (fixture 1, S00181-ED cycles 50-53)', () => {
@@ -340,5 +252,31 @@ describe('E1 readings by cycle (N703)', () => {
     expect(r?.entry?.underlyingClose).toBe('742.10');
     expect(r?.checks.map((c) => c.on)).toEqual(['2026-11-12', '2026-11-13']);
     expect(r?.closestApproachPct).toBe(1.4);
+  });
+});
+
+describe('Positions in the cycle words (P2, N704)', () => {
+  it("replaces the engine's reason with the cycle's label, once, keeping the trade", () => {
+    const ledger = load();
+    const row = {
+      seq: 1,
+      on: '2026-11-25',
+      kind: 'expired' as const,
+      block: 'Block 1 (Sell put + Sell call)',
+      text: 'Closed before expiry: bought back 1 SPY 740 put, expiring Wed Nov 25 at $27.006',
+      change: {
+        label: '',
+        symbol: 'SPY261125P00740000',
+        qty: 1,
+        price: '27.006',
+        cashEffect: '-2700.6',
+      },
+      after: { cash: '0', reserved: '0', free: '0', holdings: [], equity: '0', exposure: '0' },
+    };
+    const open = { ...row, kind: 'open' as const, text: 'Sold 1 SPY 740 put at $3.3497' };
+    expect(positionsInCycleWords([row, open], ledger).map((r) => r.text)).toEqual([
+      'Closed at expiry — bought back at final value: bought back 1 SPY 740 put, expiring Wed Nov 25 at $27.006',
+      'Sold 1 SPY 740 put at $3.3497',
+    ]);
   });
 });

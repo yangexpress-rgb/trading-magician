@@ -39,9 +39,10 @@ import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
 import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
-import { cycleAnchor, ProcessCyclesLedger } from '@/components/strategy/process-cycles-ledger';
+import { cycleAnchor, ProcessCyclesSection } from '@/components/strategy/process-cycles-ledger';
 import {
   buildProcessLedger,
+  positionsInCycleWords,
   processAssumptions,
   processMetricTiles,
   type ProcessCycle,
@@ -80,6 +81,11 @@ export interface BacktestsState {
   runs: BacktestRunSummaryDto[] | null;
   loadError: string | null;
   selected: { run: BacktestRunDto; trades: BacktestTradeDto[] | null } | null;
+  /**
+   * The run picked to show, which can be ahead of `selected` while its results
+   * load (N704): the list marks it at once, and the old results step aside.
+   */
+  selectedId?: string | null;
   active: BacktestRunSummaryDto | undefined;
   select: (runId: string) => void;
   start: (inputs: StartBacktestRequest) => Promise<void>;
@@ -169,7 +175,7 @@ export function useBacktests(strategyId: string): BacktestsState {
     setRuns((list) => list?.map((r) => (r.id === run.id ? run : r)) ?? null);
   }, []);
 
-  return { runs, loadError, selected, active, select: setSelectedId, start, cancel };
+  return { runs, loadError, selected, selectedId, active, select: setSelectedId, start, cancel };
 }
 
 // ---------------------------------------------------------------------------
@@ -640,7 +646,8 @@ const netReturn = (r: HistoryRun) => (r.metrics ? Number(r.metrics.netReturnPct)
 
 export function RunHistory({ state }: { state: BacktestsState }) {
   const runs = state.runs ?? [];
-  const selectedId = state.selected?.run.id;
+  const selectedId = state.selectedId ?? state.selected?.run.id;
+  const loading = selectedId !== undefined && selectedId !== state.selected?.run.id;
   const [page, setPage] = useState(1);
   const select = state.select;
   // Every back test is in the list (N598): sorting and filters cover them all.
@@ -707,12 +714,14 @@ export function RunHistory({ state }: { state: BacktestsState }) {
                 Show results
               </Button>
             )}
-            {r.id === selectedId && <span className="text-xs text-ink-muted">Showing</span>}
+            {r.id === selectedId && (
+              <span className="text-xs text-ink-muted">{loading ? 'Loading…' : 'Showing'}</span>
+            )}
           </>
         ),
       },
     ],
-    [selectedId, select],
+    [selectedId, select, loading],
   );
   if (runs.length === 0) return null;
   return (
@@ -784,6 +793,14 @@ export function BacktestResults({
   symbol?: (instrumentId: string) => string | undefined;
 }) {
   const selected = state.selected;
+  if (state.selectedId && selected && selected.run.id !== state.selectedId)
+    return (
+      <Card>
+        <p className="text-sm text-ink-muted" role="status">
+          Loading the results of the run you picked…
+        </p>
+      </Card>
+    );
   if (!selected) return null;
   const { run, trades } = selected;
   const interval = run.inputs.interval;
@@ -960,17 +977,40 @@ export function BacktestResults({
             <>
               {ledger && (
                 <Section title="Cycles">
-                  <ProcessCyclesLedger ledger={ledger} versionNo={run.versionNo} />
+                  <ProcessCyclesSection
+                    ledger={ledger}
+                    report={processReport}
+                    strategyId={run.strategyId}
+                    versionNo={run.versionNo}
+                  />
                 </Section>
               )}
-              <Section title="Process">
-                <ProcessBacktestReport report={processReport} ledger={ledger} />
-              </Section>
-              {processReport.timeline && (
-                <Section title="Positions">
-                  <PositionTimeline rows={processReport.timeline} />
-                </Section>
-              )}
+              {/* §4.5 (N704): the tables behind the ledger, one level down. */}
+              <details className="rounded-md border border-line p-3">
+                <summary className="cursor-pointer text-base font-semibold">
+                  Detail tables
+                  <span className="ml-2 text-sm font-normal text-ink-muted">
+                    Moves, sales{processReport.shareTrades.length > 0 ? ', share trades' : ''}
+                    {processReport.timeline ? ' and positions' : ''}, at full precision
+                  </span>
+                </summary>
+                <div className="mt-4 space-y-6">
+                  <Section title="Process">
+                    <ProcessBacktestReport report={processReport} ledger={ledger} />
+                  </Section>
+                  {processReport.timeline && (
+                    <Section title="Positions">
+                      <PositionTimeline
+                        rows={
+                          ledger
+                            ? positionsInCycleWords(processReport.timeline, ledger)
+                            : processReport.timeline
+                        }
+                      />
+                    </Section>
+                  )}
+                </div>
+              </details>
             </>
           ) : (
             <>

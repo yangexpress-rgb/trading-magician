@@ -4,9 +4,13 @@ import type { ProcessRunReport } from '@tm/backtest';
 import { useMemo } from 'react';
 import { dayColumn, moneyColumn, numberColumn, textColumn } from '@/components/list/columns';
 import { LayoutList } from '@/components/list/layout-list';
-import { formatMoney } from '@/lib/backtest-text';
 import type { ListColumn } from '@/lib/list-table';
-import { CLOSE_LABELS, closeKind, type ProcessLedger } from '@/lib/process-cycles';
+import {
+  CLOSE_LABELS,
+  closeKind,
+  type ProcessCycle,
+  type ProcessLedger,
+} from '@/lib/process-cycles';
 
 /**
  * An options process's back test (ADR 0132, N448): what each unit ended on,
@@ -43,7 +47,12 @@ export function processSummary(report: ProcessRunReport): string {
   return `${where}${held.length ? `, with ${held.join(' and ')}` : ''}.${lapsed}`;
 }
 
-type Move = ProcessRunReport['moves'][number] & { i: number };
+type Move = ProcessRunReport['moves'][number] & {
+  i: number;
+  /** The cycle that closed that day and how, in the §4.4 words (P2, N704). */
+  cycle: number | null;
+  reason: string | null;
+};
 type Sale = ProcessRunReport['sales'][number] & {
   i: number;
   /** The cycle it belongs to and how that cycle closed, in the §4.4 words (N702). */
@@ -57,6 +66,8 @@ function moveColumnsFor(units: number): ListColumn<Move>[] {
   return [
     dayColumn<Move>('day', 'Day', (m) => m.on),
     ...(units > 1 ? [numberColumn<Move>('unit', 'Unit', (m) => m.unit)] : []),
+    numberColumn<Move>('cycle', 'Cycle', (m) => m.cycle),
+    textColumn<Move>('reason', 'How the cycle ended', (m) => m.reason),
     textColumn<Move>('move', 'Move', (m) => m.text, { cellClassName: 'text-prose' }),
   ];
 }
@@ -72,13 +83,15 @@ function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
     numberColumn<Sale>('contracts', 'Contracts', (x) => x.contracts),
     dayColumn<Sale>('opened', 'Opened', (x) => x.openedOn),
     moneyColumn<Sale>('openPrice', 'Opening price ($)', (x) => x.openPrice, {
-      cell: (x) => formatMoney(x.openPrice),
+      cell: (x) => fullPrice(x.openPrice),
     }),
     dayColumn<Sale>('closed', 'Closed', (x) => x.closedOn, {
       blankLabel: 'Still held',
       cell: (x) => x.closedOn ?? 'Still held',
     }),
-    moneyColumn<Sale>('closePrice', 'Close price ($)', (x) => x.closePrice),
+    moneyColumn<Sale>('closePrice', 'Close price ($)', (x) => x.closePrice, {
+      cell: (x) => fullPrice(x.closePrice),
+    }),
     textColumn<Sale>('ended', 'How it ended', (x) => x.ended, {
       cell: (x) => (
         <>
@@ -90,6 +103,12 @@ function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
     moneyColumn<Sale>('result', 'Result ($)', (x) => x.result, { pnl: true }),
   ];
 }
+
+/** Detail tables show prices at full precision, as stored (§4.5, N704): $3.3497, $27.006. */
+const fullPrice = (v: string | null) =>
+  v === null || v === ''
+    ? '—'
+    : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 })}`;
 
 const SHARE_TRADE_COLUMNS: ListColumn<ShareTrade>[] = [
   dayColumn<ShareTrade>('day', 'Day', (t) => t.on),
@@ -112,7 +131,14 @@ export function ProcessBacktestReport({
 }) {
   const moveColumns = useMemo(() => moveColumnsFor(report.units), [report.units]);
   const saleColumns = useMemo(() => saleColumnsFor(report.blocks.length), [report.blocks.length]);
-  const moves = useMemo(() => report.moves.map((m, i) => ({ ...m, i })), [report.moves]);
+  const moves = useMemo(() => {
+    const closedOn = new Map<string, ProcessCycle>();
+    for (const c of ledger?.cycles ?? []) if (c.closedOn) closedOn.set(c.closedOn, c);
+    return report.moves.map((m, i): Move => {
+      const c = closedOn.get(m.on);
+      return { ...m, i, cycle: c?.cycle ?? null, reason: c ? CLOSE_LABELS[c.kind] : null };
+    });
+  }, [report.moves, ledger]);
   const sales = useMemo(() => {
     const legs = new Map(
       (ledger?.cycles ?? []).flatMap((c) =>

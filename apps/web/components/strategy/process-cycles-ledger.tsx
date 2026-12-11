@@ -1,9 +1,14 @@
 'use client';
 
 import { Button, cx, SelectField, Table, Td, Th } from '@tm/ui';
-import { useId, useState } from 'react';
+import type { ProcessRunReport } from '@tm/backtest';
+import { processBlocks, type StrategyDefinition } from '@tm/domain';
+import { Fragment, useEffect, useId, useMemo, useState } from 'react';
+import { ProcessCycleStory } from '@/components/strategy/process-cycle-story';
 import { Signed } from '@/components/signed';
 import { formatDay, formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { apiClient } from '@/lib/api-client';
+import { cycleStory, type CycleStory } from '@/lib/process-cycle-story';
 import {
   CLOSE_LABELS,
   filterSortCycles,
@@ -33,11 +38,32 @@ const perShare = (n: number, credit: boolean) =>
 export function ProcessCyclesLedger({
   ledger,
   versionNo,
+  story,
 }: {
   ledger: ProcessLedger;
   versionNo: number;
+  /** A cycle's story (P2, N704), shown when its row is expanded. */
+  story?: ((c: ProcessCycle) => CycleStory) | undefined;
 }) {
   const id = useId();
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const toggle = (n: number) =>
+    setExpanded((was) => {
+      const next = new Set(was);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+  // The best and worst tiles link to a cycle's row: it opens its story too.
+  useEffect(() => {
+    const open = () => {
+      const m = /^#process-cycle-(\d+)$/.exec(window.location.hash);
+      if (m) setExpanded((was) => new Set([...was, Number(m[1])]));
+    };
+    open();
+    window.addEventListener('hashchange', open);
+    return () => window.removeEventListener('hashchange', open);
+  }, []);
   const [filter, setFilter] = useState<LedgerFilter>('all');
   const [sort, setSort] = useState<LedgerSort>('cycle');
   const s = ledger.summary;
@@ -183,7 +209,20 @@ export function ProcessCyclesLedger({
                 <Td />
               </tr>
             ) : (
-              <CycleRow key={r.cycle.cycle} c={r.cycle} />
+              <Fragment key={r.cycle.cycle}>
+                <CycleRow
+                  c={r.cycle}
+                  expanded={expanded.has(r.cycle.cycle)}
+                  onToggle={story ? () => toggle(r.cycle.cycle) : undefined}
+                />
+                {story && expanded.has(r.cycle.cycle) && (
+                  <tr id={`${cycleAnchor(r.cycle.cycle)}-story`}>
+                    <td colSpan={8} className="bg-surface-2/30 px-3 py-3">
+                      <ProcessCycleStory story={story(r.cycle)} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ),
           )}
         </tbody>
@@ -192,7 +231,15 @@ export function ProcessCyclesLedger({
   );
 }
 
-function CycleRow({ c }: { c: ProcessCycle }) {
+function CycleRow({
+  c,
+  expanded,
+  onToggle,
+}: {
+  c: ProcessCycle;
+  expanded: boolean;
+  onToggle?: (() => void) | undefined;
+}) {
   const open = c.status === 'open';
   const figure = open ? c.openPnl : c.net;
   return (
@@ -201,7 +248,19 @@ function CycleRow({ c }: { c: ProcessCycle }) {
       className={cx('scroll-mt-24 target:bg-info-soft', open && 'bg-warn-soft/30')}
     >
       <Td className="whitespace-nowrap font-semibold">
-        Cycle {c.cycle}
+        {onToggle ? (
+          <button
+            type="button"
+            className="font-semibold underline-offset-2 hover:underline"
+            aria-expanded={expanded}
+            aria-controls={`${cycleAnchor(c.cycle)}-story`}
+            onClick={onToggle}
+          >
+            <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> Cycle {c.cycle}
+          </button>
+        ) : (
+          <>Cycle {c.cycle}</>
+        )}
         {open && <div className="text-xs font-normal text-ink-muted">Open</div>}
       </Td>
       <Td className="whitespace-nowrap">{structureWords(c)}</Td>
@@ -247,4 +306,61 @@ function CycleRow({ c }: { c: ProcessCycle }) {
       </Td>
     </tr>
   );
+}
+
+/**
+ * The ledger with each cycle's story (P2, N704). The story's exit rules are the
+ * run's own version's, read once; until they load, or if they can't be read,
+ * the Held beat says so instead of guessing from the current draft.
+ */
+export function ProcessCyclesSection({
+  ledger,
+  report,
+  strategyId,
+  versionNo,
+}: {
+  ledger: ProcessLedger;
+  report: ProcessRunReport;
+  strategyId: string;
+  versionNo: number;
+}) {
+  const [definition, setDefinition] = useState<{
+    key: string;
+    def: StrategyDefinition | null;
+  } | null>(null);
+  const key = `${strategyId}|${versionNo}`;
+  useEffect(() => {
+    let cancelled = false;
+    apiClient.strategies.getVersion(strategyId, versionNo).then(
+      (v) => !cancelled && setDefinition({ key, def: v.definition }),
+      () => !cancelled && setDefinition({ key, def: null }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [key, strategyId, versionNo]);
+  const def = definition?.key === key ? definition.def : null;
+  const story = useMemo(() => {
+    const blocks = def?.process ? processBlocks(def) : [];
+    const blockFor = (c: ProcessCycle) => {
+      const id =
+        report.readings?.entries.find((e) => e.cycle === c.cycle)?.blockId ??
+        report.blocks.find((b) => b.name === c.block)?.id;
+      return blocks.find((b) => b.block.id === id);
+    };
+    const index = new Map(ledger.cycles.map((c, i) => [c.cycle, i]));
+    return (c: ProcessCycle) => {
+      const b = blockFor(c);
+      const i = index.get(c.cycle) ?? 0;
+      return cycleStory({
+        cycle: c,
+        previous: i > 0 ? (ledger.cycles[i - 1] ?? null) : null,
+        skips: ledger.skips,
+        report,
+        exits: b ? (b.block.exits ?? []).filter((e) => e.kind !== 'optionRoll') : null,
+        ivGate: Boolean(b?.block.ivGate),
+      });
+    };
+  }, [def, ledger, report]);
+  return <ProcessCyclesLedger ledger={ledger} versionNo={versionNo} story={story} />;
 }
