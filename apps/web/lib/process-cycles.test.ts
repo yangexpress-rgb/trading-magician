@@ -134,20 +134,28 @@ describe('close vocabulary', () => {
     expect(CLOSE_LABELS.expiry_close).toBe('Closed at expiry — bought back at final value');
   });
 
-  it('states the 2% rule on the set once, from the trigger', () => {
+  it('says how each leg closed at the expiry-day open under the 2% rule', () => {
+    const sale = {
+      closeWhy: 'Closed before expiry: the short call at 601 was within 2%',
+      closePrice: '1.05',
+    };
     expect(
-      legCloseWords(
-        'proximity',
-        {
-          closeWhy:
-            'Closed before expiry: the short call at 601 was within 2% of the price the session before it expires',
-          closePrice: '1.3397',
-        },
-        undefined,
-      ),
-    ).toBe(
-      'The short call at 601 was within 2% of the close, either side, the session before expiry, so every leg closed at the expiry-day open',
-    );
+      legCloseWords('proximity', sale, {
+        price: '1.05',
+        slippage: '5',
+        quantity: '1',
+        side: 'buy',
+      }),
+    ).toBe('Bought back at the expiry-day open: opening trade $1.00 + 5% = $1.05');
+    expect(
+      legCloseWords('proximity', sale, {
+        price: '0.95',
+        slippage: '5',
+        quantity: '1',
+        side: 'sell',
+      }),
+    ).toBe('Sold at the expiry-day open: opening trade $1.00 − 5% = $0.95');
+    expect(legCloseWords('proximity', sale, undefined)).toBeNull();
   });
 });
 

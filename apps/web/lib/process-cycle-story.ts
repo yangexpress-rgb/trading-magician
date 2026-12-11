@@ -25,7 +25,7 @@ export interface StoryLeg {
   strike: string;
   /** "−0.189", or "—". */
   delta: string;
-  /** "14 at the decision, 13 at the fill", or the fill's only. */
+  /** "14 at the decision, 13 at the fill"; "— at the decision" on runs without readings. */
   dte: string;
   fill: string;
 }
@@ -279,7 +279,7 @@ export function cycleStory(input: {
       dte: read
         ? `${read.dte} at the decision${atFill !== null ? `, ${atFill} at the fill` : ''}`
         : atFill !== null
-          ? `${atFill} at the fill`
+          ? `${NOT_RECORDED} at the decision, ${atFill} at the fill`
           : NOT_RECORDED,
       fill: price(l.openPrice),
     };

@@ -36,3 +36,8 @@
    from unrounded values.
 5. **Picking another run** in Back test history marks it "Loading…" and replaces the shown results
    with a loading line until its results arrive, so the old results never stand in for the new pick.
+
+## Amendment (Dec 11, 2026, acceptance nits)
+
+- On 2%-rule cycles each leg's Disposed line names its own close: "Bought back at the expiry-day open: opening trade $X + 5% = $Y", not the rule sentence again (the rule is stated once, above the legs).
+- On runs without readings, days to expiry reads "— at the decision, N at the fill", matching how delta shows "—".

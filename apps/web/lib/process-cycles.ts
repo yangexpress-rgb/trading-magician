@@ -115,10 +115,14 @@ export function legCloseWords(
     return `Closing trade ${money4(c.base)} ${sign} ${c.slippagePct}% = ${money4(Number(fill.price))}`;
   }
   if (kind === 'proximity') {
-    const m = /the short (put|call) at ([\d.]+) was within 2%/.exec(sale.closeWhy ?? '');
-    return m
-      ? `The short ${m[1]} at ${m[2]} was within 2% of the close, either side, the session before expiry, so every leg closed at the expiry-day open`
-      : null;
+    // Leg-specific: the opening trade this leg closed at, with its slippage.
+    if (!fill) return null;
+    const c = legClose(fill);
+    const buying = fill.side === 'buy' || fill.side === 'buy_to_cover';
+    const verb = buying ? 'Bought back' : 'Sold';
+    if (c.slippagePct === 0)
+      return `${verb} at the expiry-day open: opening trade ${money4(Number(fill.price))}`;
+    return `${verb} at the expiry-day open: opening trade ${money4(c.base)} ${buying ? '+' : '−'} ${c.slippagePct}% = ${money4(Number(fill.price))}`;
   }
   if (kind === 'open') return null;
   return sale.closeWhy && sale.closeWhy !== CLOSE_LABELS[kind] ? sale.closeWhy : null;
