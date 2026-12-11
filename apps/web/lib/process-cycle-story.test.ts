@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadS00181 } from './fixtures/s00181';
 import { cycleStory, NOT_RECORDED } from './process-cycle-story';
+import type { ProcessRunReport } from '@tm/backtest';
 
 const story = (n: number, withReadings = true, exits: [] | null = []) => {
   const { ledger, report } = loadS00181(withReadings);
@@ -111,6 +112,31 @@ describe('older runs and open cycles', () => {
     // the strategy had none, so this only checks the words read the recorded checks.
     expect(s.held[0]).toMatch(
       /^Profit target 50% of the credit: did not fire; closest was 98\.8% on Tue, Dec 8, 2026\.$/,
+    );
+  });
+});
+
+describe('the expiry-day close (N705)', () => {
+  it('states the close against each strike once the run recorded it', () => {
+    const { ledger, report } = loadS00181(true);
+    const withExpiry: ProcessRunReport = {
+      ...report,
+      readings: {
+        ...report.readings!,
+        expiries: [{ cycle: 51, on: '2026-11-25', underlyingClose: '716.7' }],
+      },
+    };
+    const i = ledger.cycles.findIndex((c) => c.cycle === 51);
+    const s = cycleStory({
+      cycle: ledger.cycles[i]!,
+      previous: ledger.cycles[i - 1] ?? null,
+      skips: ledger.skips,
+      report: withExpiry,
+      exits: [],
+      ivGate: false,
+    });
+    expect(s.disposed.lines[0]).toBe(
+      'SPY $716.70 at the Wed, Nov 25, 2026 close (expiry day): 740 put $23.30 in the money; 775 call out of the money by $58.30.',
     );
   });
 });

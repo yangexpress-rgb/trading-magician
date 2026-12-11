@@ -197,6 +197,27 @@ function nearestShort(legs: readonly CycleLeg[], close: number) {
     .sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
 }
 
+/** N705: the expiry-day close against each strike, or "—" on runs that did not record it. */
+function expiryLine(
+  legs: readonly CycleLeg[],
+  rec: { on: string; underlyingClose: string } | null,
+  underlying: string,
+): string {
+  if (!rec) return `${underlying} at the expiry-day close: ${NOT_RECORDED} (not recorded).`;
+  const close = Number(rec.underlyingClose);
+  const each = legs
+    .filter((l) => l.strike !== null && l.right)
+    .map((l) => {
+      const itm = l.right === 'put' ? (l.strike as number) - close : close - (l.strike as number);
+      return itm > 0
+        ? `${legName(l)} ${price(itm)} in the money`
+        : itm === 0
+          ? `${legName(l)} at the money`
+          : `${legName(l)} out of the money by ${price(-itm)}`;
+    });
+  return `${underlying} ${price(close)} at the ${storyDay(rec.on)} close (expiry day)${each.length ? `: ${each.join('; ')}` : ''}.`;
+}
+
 function closingRange(checks: readonly ProcessExitCheck[], underlying: string): string | null {
   if (checks.length === 0) return null;
   let lo = checks[0] as ProcessExitCheck;
@@ -313,7 +334,8 @@ export function cycleStory(input: {
         lines.push(
           `The 2% rule fired on the ${storyDay(f.on)} close, the session before expiry: ${underlying} ${price(f.underlyingClose)}, the short ${n ? `${legName(n.l)} ${signedPct(n.d)}` : `strike ${NOT_RECORDED}`} from it. A leg had no trade to fill at the expiry-day open, so the set was bought back at the expiry-day close instead.`,
         );
-      } else lines.push(`${underlying} at the expiry-day close: ${NOT_RECORDED} (not recorded).`);
+      }
+      lines.push(expiryLine(c.legs, readings?.expiryClose ?? null, underlying));
     }
     for (const l of c.legs)
       lines.push(
