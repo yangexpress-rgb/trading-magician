@@ -266,7 +266,13 @@ async function estimatePass(
         continue;
       }
       const correction = calibrationFactor(snap.estimateCalibration, today);
-      snap.estimate = estimateFrom(base, price, now, correction);
+      snap.estimate = {
+        ...estimateFrom(base, price, now, correction),
+        etfTrade:
+          read?.trade && read.trade.price > 0
+            ? { price: read.trade.price, at: new Date(read.trade.time).toISOString() }
+            : null,
+      };
       snap.estimateError = null;
       const list = (state.recent.get(s) ?? []).filter((r) => now.getTime() - r.at <= RECENT_MS);
       list.push({

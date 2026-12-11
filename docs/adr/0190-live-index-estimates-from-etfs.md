@@ -49,7 +49,12 @@ already pays for.
    close-only file) while the ETF's live moves still drive the value. The gaps of both the shown and
    the uncorrected estimate are kept, every match is logged ("index estimate matched to Cboe"), and the
    after-close log names both day summaries.
-6. **Display only.** Conditions, rankings and back tests keep reading finished daily bars (ADR 0007,
+6. **SPY and QQQ's own prices (N700, Yong 2026-12-10).** The ETF reads the estimate is built on are
+   also shown as SPY and QQQ rows in the phone Home block and desktop sidebar banner: the last SIP
+   trade (the midpoint when none), change against the ETF's previous close, "Real time" in the
+   session and "Last · time" after it. No extra request: the worker stores the last trade with each
+   estimate.
+7. **Display only.** Conditions, rankings and back tests keep reading finished daily bars (ADR 0007,
    ADR 0146 decision 4). No migration: the new fields live in the snapshot JSON.
 
 ## Consequences

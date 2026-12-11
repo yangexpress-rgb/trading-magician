@@ -208,6 +208,8 @@ export interface StripRow {
   proxy: string | null;
   /** `live`: Cboe's official 15-minute delayed value beside the estimate, when fresh. */
   official: { last: number; at: string } | null;
+  /** An ETF's own price (SPY, QQQ; N700), not an index: `live` = real time from the SIP feed. */
+  etf?: boolean;
 }
 
 const pctChange = (last: number, prev: number | null) =>
@@ -435,6 +437,8 @@ export interface IndexEstimate {
   correction?: number;
   /** How many matches the correction is taken from. */
   correctionN?: number;
+  /** The ETF's last trade at that read, shown as its own price (N700); absent on older rows. */
+  etfTrade?: { price: number; at: string } | null;
   fetchedAt: string;
 }
 
@@ -618,5 +622,49 @@ export function estimateGapSummary(
     meanAbsPct: day.sumAbsPct / day.n,
     maxAbsPct: day.maxAbsPct,
     meanPct: day.sumPct / day.n,
+  };
+}
+
+/** The ETFs' own names, for their rows beside the indices (N700). */
+export const ETF_NAMES: Readonly<Record<string, string>> = {
+  SPY: 'SPDR S&P 500 ETF Trust',
+  QQQ: 'Invesco QQQ Trust',
+};
+
+/**
+ * The row of an index's ETF (SPY for SPX, QQQ for NDX) from the index's stored
+ * estimate (N700, Yong 2026-12-10): the worker already reads the ETF's real-time
+ * SIP price every 5 seconds for the estimate, so the ETF's own price costs no
+ * extra request. Last is the last trade (the NBBO midpoint when no trade came
+ * back); the change is against the ETF's previous close (the estimate's base
+ * divided by its ratio). `live` while the estimate is live; otherwise the last
+ * price read in the session, with its time. Null when there is no estimate.
+ */
+export function etfStripRow(snap: IndexSnapshot | null, now: Date): StripRow | null {
+  const est = snap?.estimate ?? null;
+  if (!est || !(est.ratio > 0) || !(est.prevClose > 0)) return null;
+  const price =
+    est.etfTrade && est.etfTrade.price > 0 ? est.etfTrade : { price: est.etfPrice, at: est.etfAt };
+  const prev = est.prevClose / est.ratio;
+  const moved = pctChange(price.price, prev);
+  const live = !!liveEstimate(est, now);
+  return {
+    symbol: est.etf,
+    name: ETF_NAMES[est.etf] ?? est.etf,
+    state: live ? 'live' : 'close',
+    last: price.price,
+    change: moved?.change ?? null,
+    changePct: moved?.changePct ?? null,
+    at: price.at,
+    date: nyDate(new Date(price.at)),
+    dayLow: null,
+    dayHigh: null,
+    dayRangeNote: null,
+    low52: null,
+    high52: null,
+    basis52: null,
+    proxy: null,
+    official: null,
+    etf: true,
   };
 }
