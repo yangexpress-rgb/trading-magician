@@ -10,7 +10,7 @@ import {
   SettingsIcon,
 } from '@tm/ui';
 import Link from 'next/link';
-import { Suspense, type ReactNode } from 'react';
+import { Fragment, Suspense, type ReactNode } from 'react';
 import { AskAiButton, AskAiPanel, type AskAgent } from './ask-ai/ask-ai-panel';
 import { EscapeCloses } from './escape-closes';
 import { InstallAppButton } from './install-app-button';
@@ -134,29 +134,36 @@ export function AppShell({
           <nav aria-label="Primary" className="overflow-x-auto px-2 pb-2 md:pb-0 phone:hidden">
             <ul className="flex gap-1 md:flex-col">
               {nav.map((item) => (
-                <li key={item.href}>
-                  <NavLink
-                    href={item.href}
-                    also={item.also}
-                    tabHome={item.tabHome ?? [item.href]}
-                    className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
-                    activeClassName="bg-surface-2 font-semibold !text-ink"
-                  >
-                    {item.icon}
-                    {item.label}
-                    {item.label === 'Trading Strategy' && pendingShares > 0 && (
-                      <Badge tone="info" icon={false}>
-                        {pendingShares}
-                        <span className="sr-only"> shares waiting for your answer</span>
-                      </Badge>
-                    )}
-                  </NavLink>
-                </li>
+                <Fragment key={item.href}>
+                  <li>
+                    <NavLink
+                      href={item.href}
+                      also={item.also}
+                      tabHome={item.tabHome ?? [item.href]}
+                      className="flex items-center gap-3 rounded-md px-3 py-2 text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink"
+                      activeClassName="bg-surface-2 font-semibold !text-ink"
+                    >
+                      {item.icon}
+                      {item.label}
+                      {item.label === 'Trading Strategy' && pendingShares > 0 && (
+                        <Badge tone="info" icon={false}>
+                          {pendingShares}
+                          <span className="sr-only"> shares waiting for your answer</span>
+                        </Badge>
+                      )}
+                    </NavLink>
+                  </li>
+                  {/* Ask AI as a tab of its own right after Help (N701, Yong 2026-12-10); it still opens the panel. */}
+                  {item.href === '/help' && (
+                    <li>
+                      <AskAiButton className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm whitespace-nowrap text-ink-muted hover:bg-surface-2 hover:text-ink" />
+                    </li>
+                  )}
+                </Fragment>
               ))}
             </ul>
           </nav>
           <div className="flex flex-wrap px-2 pb-2 md:flex-col phone:hidden">
-            <AskAiButton />
             <NotificationsLink />
             <InstallAppButton />
           </div>
