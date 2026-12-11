@@ -63,7 +63,15 @@ export function contractRef(underlyingId: string, c: ContractListEntry): Instrum
 }
 
 export type OptionPick =
-  | { ok: true; contract: ContractListEntry }
+  | {
+      ok: true;
+      contract: ContractListEntry;
+      /**
+       * E1 (N703): the delta the delta rule read for the picked contract, from its close
+       * on or before the decision date; absent when the leg's strike rule isn't delta.
+       */
+      delta?: number | null;
+    }
   | { ok: false; code: 'option_contract'; message: string }
   /** The picked contract's bars aren't loaded yet: the loader fetches them and runs again. */
   | {
@@ -150,7 +158,12 @@ export function pickContract(
         message: `Bars for ${r.contract.symbol} are not loaded`,
       };
     const first = bars[0]?.start.slice(0, 10);
-    if (first !== undefined && first <= decisionDate) return { ok: true, contract: r.contract };
+    if (first !== undefined && first <= decisionDate)
+      return {
+        ok: true,
+        contract: r.contract,
+        ...(deltaOf ? { delta: deltaOf(r.contract) ?? null } : {}),
+      };
     excluded.add(r.contract.symbol);
   }
   return {

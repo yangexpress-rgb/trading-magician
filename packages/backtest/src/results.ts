@@ -648,6 +648,58 @@ export interface ProcessTimelineRow {
   };
 }
 
+/**
+ * E1 (N703): what an options process back test read when it decided to open a
+ * cycle, recorded as the engine used it. Absent on runs made before E1.
+ */
+export interface ProcessEntryReading {
+  /** The cycle number its fills carry. */
+  cycle: number;
+  blockId: string;
+  /** The session whose close decided it; the orders fill at the next open. */
+  decidedOn: string;
+  /** The underlying's close the pick and the sizing read. */
+  underlyingClose: string;
+  /** Sets (or contracts) ordered. */
+  count: number;
+  /** A sold set's reserve per set as sized at the decision, on its legs' closes; null otherwise. */
+  reserveEach: string | null;
+  legs: {
+    legId: string;
+    symbol: string;
+    side: 'sold' | 'bought';
+    /** Calendar days from the decision to expiry. */
+    dte: number;
+    /** Per share: the contract's last close on or before the decision. */
+    close: string | null;
+    /** The delta the delta rule picked it at; null when the leg's rule isn't delta or had no close. */
+    delta: number | null;
+  }[];
+}
+
+/**
+ * E1 (N703): one daily exit check of an open cycle, on that session's closes,
+ * as the engine read it. One per open cycle per session it is held at the close.
+ */
+export interface ProcessExitCheck {
+  cycle: number;
+  on: string;
+  underlyingClose: string;
+  /** Calendar days to the held contracts' expiry. */
+  dte: number;
+  /** A set that took a credit reads as sold. */
+  side: 'buy' | 'sell';
+  /** Per share: the net credit (sold) or debit (bought) at the fills. */
+  openPrice: string;
+  /** Per share: what closing every leg reads at today's closes; null while any leg has no close today. */
+  priceNow: string | null;
+  legs: { symbol: string; close: string | null }[];
+  /** The nearest short strike's distance from the underlying's close, % of the close; null without a short leg. */
+  shortDistancePct: string | null;
+  /** What this check decided: an exit rule, the 2% rule, or nothing. */
+  fired: 'optionTarget' | 'optionDte' | 'optionStop' | 'proximity' | null;
+}
+
 /** A timeline row of any engine (ADR 0133). */
 export type PositionTimelineRow = ProcessTimelineRow;
 /** Rows in one stored timeline page, and in one page of the Positions section. */
@@ -674,6 +726,8 @@ export interface ProcessRunReport {
   notApplicable: string[];
   /** The book after each transaction (N451). Absent on older runs. */
   timeline?: ProcessTimelineRow[];
+  /** E1 (N703): the values the engine decided on. Absent on runs made before E1. */
+  readings?: { entries: ProcessEntryReading[]; checks: ProcessExitCheck[] };
   /**
    * P2 (N566): what the blocks' IV percentile gate sat out, when any block has
    * one: decision days sat out unknown or below, the first day a percentile was
