@@ -15,6 +15,8 @@ import {
   createAlpacaHistory,
   fetchDailyHistory,
   fetchSnapshots,
+  SCREEN_CONCURRENCY,
+  SCREEN_PAID_CONCURRENCY,
   screenSource,
   screenUniverse,
   createAlpacaQuotes,
@@ -143,6 +145,17 @@ function clientFactory(options: AlpacaProviderOptions) {
   };
 }
 
+/**
+ * Screen requests in flight at once for a key (N709, ADR 0196): more once its
+ * replies have reported a paid market-data plan, the free plan's 3 otherwise.
+ */
+export function screenConcurrency(budget: AlpacaRequestBudget, keyId: string): number {
+  const limit = budget.reportedLimit(dataBucket(keyId));
+  return limit !== undefined && limit > PAID_DATA_LIMIT
+    ? SCREEN_PAID_CONCURRENCY
+    : SCREEN_CONCURRENCY;
+}
+
 /** Alpaca's list of assets changes a few times a day at most. */
 export const ASSET_LIST_TTL_MS = 6 * 60 * 60 * 1000;
 /** The screener's month of daily bars is asked for again at most this often within a day. */
@@ -195,6 +208,7 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
     if (wanted.length === 0) return { bars: cached, missed: 0 };
     const fetched = await fetchDailyHistory(client, wanted, addDays(today, -SCREEN_HISTORY_DAYS), {
       sleep: options.sleep,
+      concurrency: screenConcurrency(options.budget ?? sharedAlpacaBudget, keyId),
     });
     for (const s of wanted) {
       // A symbol Alpaca has no bars for is remembered as having none.
@@ -255,9 +269,13 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
       const only = request?.symbols;
       const universe = only ? listed.filter((a) => only.has(a.symbol)) : listed;
       const symbols = universe.map((a) => a.symbol);
+      const keyId = ctx.credential?.fields.keyId ?? '';
       const [history, snaps] = await Promise.all([
-        historyFor(client, ctx.credential?.fields.keyId ?? '', symbols, now),
-        fetchSnapshots(client, symbols, { sleep: options.sleep }),
+        historyFor(client, keyId, symbols, now),
+        fetchSnapshots(client, symbols, {
+          sleep: options.sleep,
+          concurrency: screenConcurrency(options.budget ?? sharedAlpacaBudget, keyId),
+        }),
       ]);
       const warnings: string[] = [];
       const missed = Math.max(history.missed, snaps.missed);

@@ -268,6 +268,9 @@ function reasonOf(error: unknown): string {
   return 'the data feed failed unexpectedly';
 }
 
+/** Series a back test asks its feed for at once (N709, ADR 0196). */
+export const LOAD_CONCURRENCY = 8;
+
 /** Fetches every planned series from the provider. */
 export async function loadData(
   provider: HistoricalDataProvider,
@@ -281,6 +284,8 @@ export async function loadData(
    * Any other instrument's failure stops the run, naming it.
    */
   optional: ReadonlySet<string> = new Set(),
+  /** Series asked for at once (N709). */
+  concurrency: number = LOAD_CONCURRENCY,
 ): Promise<LoadedData> {
   const series = new Map<string, Bar[]>();
   const versions = new Set<string>();
@@ -289,32 +294,54 @@ export async function loadData(
   const bySeries = new Map<string, string[]>();
   let loaded = 0;
   const leftOut = new Map<string, string>();
-  for (const plan of plans) {
-    const instrument = instruments.get(plan.spec.instrumentId);
-    if (!instrument) throw new Error('The strategy uses an instrument that no longer exists');
-    if (leftOut.has(plan.spec.instrumentId)) continue;
-    let result: Awaited<ReturnType<HistoricalDataProvider['getBars']>>;
-    try {
-      result = await provider.getBars({
-        ...plan.spec,
-        symbol: instrument.symbol,
-        assetClass: instrument.assetClass,
-        from: plan.from,
-        to: plan.to,
-      });
-    } catch (error) {
-      if (!optional.has(plan.spec.instrumentId)) throw new BarLoadError(instrument.symbol, error);
-      leftOut.set(plan.spec.instrumentId, `${instrument.symbol} (${reasonOf(error)})`);
+  type Loaded = Awaited<ReturnType<HistoricalDataProvider['getBars']>>;
+  // Series load a few at a time (N709, ADR 0196): on a paid Alpaca plan the key
+  // allows far more than one request at a time, and an S&P 500 run spent most
+  // of its loading time waiting on one reply after another. Results are kept
+  // in plan order, so the run reads exactly as when they loaded one by one.
+  const results: (Loaded | undefined)[] = new Array(plans.length);
+  let next = 0;
+  let failure: unknown;
+  const work = async () => {
+    for (let i = next++; i < plans.length && failure === undefined; i = next++) {
+      const plan = plans[i] as SeriesPlan;
+      const instrument = instruments.get(plan.spec.instrumentId);
+      if (!instrument) {
+        failure ??= new Error('The strategy uses an instrument that no longer exists');
+        return;
+      }
+      if (leftOut.has(plan.spec.instrumentId)) continue;
+      try {
+        results[i] = await provider.getBars({
+          ...plan.spec,
+          symbol: instrument.symbol,
+          assetClass: instrument.assetClass,
+          from: plan.from,
+          to: plan.to,
+        });
+      } catch (error) {
+        if (!optional.has(plan.spec.instrumentId)) {
+          failure ??= new BarLoadError(instrument.symbol, error);
+          return;
+        }
+        if (!leftOut.has(plan.spec.instrumentId))
+          leftOut.set(plan.spec.instrumentId, `${instrument.symbol} (${reasonOf(error)})`);
+      }
       await onProgress?.();
-      continue;
     }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, plans.length)) }, work));
+  if (failure !== undefined) throw failure;
+  plans.forEach((plan, i) => {
+    const result = results[i];
+    if (!result || leftOut.has(plan.spec.instrumentId)) return;
+    const instrument = instruments.get(plan.spec.instrumentId) as InstrumentRef;
     series.set(seriesKey(plan.spec), result.bars);
     versions.add(result.dataVersion);
     loaded++;
     for (const w of result.warnings)
       bySeries.set(w, [...(bySeries.get(w) ?? []), instrument.symbol]);
-    await onProgress?.();
-  }
+  });
   for (const [w, symbols] of bySeries) {
     if (loaded > 1 && symbols.length === loaded) warnings.add(w);
     else for (const s of new Set(symbols)) warnings.add(`${s}: ${w}`);

@@ -7,7 +7,7 @@ import { addDays, isTradingDay, nyDate } from './calendar';
  * only for shorter ranges, so a chart stays a few hundred bars.
  */
 
-export const CHART_RANGES = ['1d', '1w', '1m', '3m', '6m', '1y', '5y'] as const;
+export const CHART_RANGES = ['1d', '1w', '1m', '3m', '6m', '1y', '5y', '10y'] as const;
 export type ChartRange = (typeof CHART_RANGES)[number];
 
 export const CHART_INTERVALS = ['5m', '1h', '1d'] as const;
@@ -22,12 +22,19 @@ const RANGE_DAYS: Record<ChartRange, number> = {
   '6m': 183,
   '1y': 366,
   '5y': 1827,
+  // Ten years: on SIP the feed reaches back to 2016 (N710).
+  '10y': 3653,
 };
 
+/**
+ * Bar sizes each range offers. On Algo Trader Plus (N710, ADR 0196) 5-minute
+ * bars go to a month, hourly to a year and daily to ten years, each still at
+ * most a couple of thousand bars.
+ */
 const ALLOWED: Record<ChartInterval, readonly ChartRange[]> = {
-  '5m': ['1d', '1w'],
-  '1h': ['1d', '1w', '1m', '3m'],
-  '1d': ['1w', '1m', '3m', '6m', '1y', '5y'],
+  '5m': ['1d', '1w', '1m'],
+  '1h': ['1d', '1w', '1m', '3m', '6m', '1y'],
+  '1d': ['1w', '1m', '3m', '6m', '1y', '5y', '10y'],
 };
 
 export function chartIntervalAllowed(range: ChartRange, interval: ChartInterval): boolean {

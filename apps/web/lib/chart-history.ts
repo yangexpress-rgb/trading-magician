@@ -45,7 +45,8 @@ export interface ChartView {
 }
 
 export const MIN_VIEW_BARS = 10;
-export const MAX_VIEW_BARS = 2000;
+/** Enough for ten years of daily bars (N710). */
+export const MAX_VIEW_BARS = 2600;
 
 export function viewIndexes(
   bars: readonly Bar[],

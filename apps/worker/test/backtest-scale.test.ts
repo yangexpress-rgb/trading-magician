@@ -46,9 +46,9 @@ describe('back test size and lease (ADR 0081)', () => {
       earnings: true,
       ranking: true,
     });
-    // The strategy's 5-minute rules set its bars (ADR 0082), which cover at most 31 days.
+    // The strategy's 5-minute rules set its bars (ADR 0082), which cover at most 6 months (N708).
     expect(await scenario.start()).toEqual({
-      refused: expect.stringMatching(/5-minute bars, so a back test can cover at most 31 days/),
+      refused: expect.stringMatching(/5-minute bars, so a back test can cover at most 6 months/),
     });
     expect(MAX_BACKTEST_BARS).toBe(1_200_000);
   }, 60_000);

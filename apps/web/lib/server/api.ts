@@ -1,7 +1,13 @@
 import 'server-only';
 import { BillingRequestError } from '@tm/billing';
 import { API_ERROR_STATUS, type ApiErrorBody, type ApiErrorCode } from '@tm/contracts';
-import { provisionWorkspace, rateLimitHit, withTenant, type Transaction } from '@tm/db';
+import {
+  isPlatformAdmin,
+  provisionWorkspace,
+  rateLimitHit,
+  withTenant,
+  type Transaction,
+} from '@tm/db';
 import { headers } from 'next/headers';
 import type { z } from 'zod';
 import { HttpError, knownError, toIssues } from './api-errors';
@@ -25,6 +31,11 @@ export { HttpError };
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /** Changes per user per minute, counted across every web instance (ADR 0025). */
 const MUTATIONS_PER_MINUTE = 120;
+/**
+ * A platform admin gets ten times every per-minute limit here (N707, ADR 0196),
+ * so research batches and an admin's AI agent aren't held to a member's pace.
+ */
+export const ADMIN_RATE_FACTOR = 10;
 
 /**
  * Tighter limits on the expensive and order-placing paths (§16.1, ADR 0026),
@@ -93,17 +104,25 @@ export function api<P extends Record<string, string> = Record<string, never>>(
       if (!session) return errorResponse('unauthenticated', 'Sign in to continue');
       const userId = session.user.id;
       if (mutating) {
+        const factor = (await withTenant(appDb(), { userId }, isPlatformAdmin))
+          ? ADMIN_RATE_FACTOR
+          : 1;
         const retryAfter = await rateLimitHit(
           appDb(),
           `mutate:${userId}`,
-          MUTATIONS_PER_MINUTE,
+          MUTATIONS_PER_MINUTE * factor,
           60,
         );
         if (retryAfter > 0) return tooManyRequests(retryAfter);
         const path = new URL(request.url).pathname;
         const extra = EXTRA_LIMITS.find((limit) => limit.path.test(path));
         if (extra) {
-          const wait = await rateLimitHit(appDb(), `${extra.name}:${userId}`, extra.perMinute, 60);
+          const wait = await rateLimitHit(
+            appDb(),
+            `${extra.name}:${userId}`,
+            extra.perMinute * factor,
+            60,
+          );
           if (wait > 0) return tooManyRequests(wait);
         }
       }

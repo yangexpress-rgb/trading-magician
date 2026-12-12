@@ -301,8 +301,8 @@ describe('platform admins and the saved-strategy cap (N249)', () => {
     expect(e.message).toBe('Admins can run 1,000 back tests a day. Try again tomorrow.');
     const mine = await as(user, loadPersonEntitlement);
     expect(mine.limits.backtestRunsPerDay).toBe(1_000);
-    expect(mine.adminAllowances).toEqual(['backtestRunsPerDay']);
-    expect(mine.adminExempt).toEqual(['savedStrategies', 'activeStrategies']);
+    expect(mine.adminAllowances).toEqual(['backtestRunsPerDay', 'concurrentBacktests']);
+    expect(mine.adminExempt).toEqual(['savedStrategies', 'activeStrategies', 'connectedAccounts']);
     // The plan itself, and the plain entitlement the worker reads, are unchanged.
     expect((await as(user, loadEntitlement)).limits.backtestRunsPerDay).toBe(100);
   });
@@ -322,10 +322,25 @@ describe('platform admins and the saved-strategy cap (N249)', () => {
     expect(mine.adminExempt).toEqual([]);
   });
 
-  it('still holds an admin to the other limits, such as accounts', async () => {
+  it('lets an admin turn on more accounts and queue 25 back tests (N707)', async () => {
     const user = await createUser('cap-admin-accounts@example.test');
     await provisionWorkspace(t.app.db, { userId: user, displayName: 'Admin' });
     await setPlatformAdmin(t.owner.db, t.auth.db, 'cap-admin-accounts@example.test', true);
+    // Past Free's 1 account: exempt.
+    await as(user, (tx) => assertWithinLimit(tx, user, 'connectedAccounts', 2));
+    await as(user, (tx) => assertWithinLimit(tx, user, 'concurrentBacktests', 25));
+    const e = await planLimit(
+      as(user, (tx) => assertWithinLimit(tx, user, 'concurrentBacktests', 26)),
+    );
+    expect(e.details).toMatchObject({ limit: 'concurrentBacktests', allowed: 25 });
+    expect(e.message).toBe(
+      'Admins can have 25 back tests waiting or running at once. Wait for one to finish.',
+    );
+  });
+
+  it('still holds a non-admin to the accounts limit', async () => {
+    const user = await createUser('cap-free-accounts@example.test');
+    await provisionWorkspace(t.app.db, { userId: user, displayName: 'Free' });
     const e = await planLimit(
       as(user, (tx) => assertWithinLimit(tx, user, 'connectedAccounts', 2)),
     );

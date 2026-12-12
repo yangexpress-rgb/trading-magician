@@ -2,6 +2,7 @@ import type { BacktestRunStatusDto, BacktestRunSummaryDto, BacktestTradeDto } fr
 import {
   BACKTEST_INTERVAL_NAMES,
   coarserThan,
+  RANGE_LIMIT_WORDS,
   type BacktestInterval,
   type BacktestMetrics,
   type MembershipCoverage,
@@ -253,12 +254,8 @@ export function tradeDirection(t: {
   return short > 0 ? 'long_short' : 'long';
 }
 
-/** Longest range each run interval allows, in words. */
-export const RANGE_LIMIT_WORDS: Record<BacktestInterval, string> = {
-  '1d': '5 years',
-  '1h': '1 year',
-  '5m': '31 days',
-};
+/** Longest range each run interval allows, in words (N708). */
+export { RANGE_LIMIT_WORDS };
 
 /**
  * Where a run's bars come from (N233, ADR 0082): the strategy's own checks and

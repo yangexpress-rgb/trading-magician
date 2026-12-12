@@ -16,6 +16,7 @@ export const RANGE_LABELS: Record<ChartRange, string> = {
   '6m': '6M',
   '1y': '1Y',
   '5y': '5Y',
+  '10y': '10Y',
 };
 
 export const RANGE_NAMES: Record<ChartRange, string> = {
@@ -26,6 +27,7 @@ export const RANGE_NAMES: Record<ChartRange, string> = {
   '6m': '6 months',
   '1y': '1 year',
   '5y': '5 years',
+  '10y': '10 years',
 };
 
 export const INTERVAL_LABELS: Record<ChartInterval, string> = {

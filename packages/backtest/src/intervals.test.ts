@@ -23,8 +23,10 @@ function onSchedule(def: StrategyDefinition, frequency: ScheduleFrequency): Stra
 }
 
 describe('5-minute back tests (N178)', () => {
-  it('caps 5-minute runs at 31 days (checked by the server once the strategy sets the bars, N233)', () => {
-    expect(MAX_RANGE_DAYS['5m']).toBe(31);
+  it('caps 5-minute runs at 6 months (checked by the server once the strategy sets the bars, N233, N708)', () => {
+    expect(MAX_RANGE_DAYS['5m']).toBe(184);
+    expect(MAX_RANGE_DAYS['1h']).toBe(3 * 366);
+    expect(MAX_RANGE_DAYS['1d']).toBe(11 * 366);
     const ok = backtestInputsSchema.safeParse(
       inputs('2025-03-01', '2025-03-31', { interval: '5m' }),
     );
