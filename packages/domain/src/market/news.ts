@@ -22,5 +22,5 @@ export interface NewsArticle {
   imageUrl: string | null;
 }
 
-/** Articles shown in the ticker pop-up. */
-export const NEWS_ARTICLE_LIMIT = 20;
+/** Articles shown in the ticker pop-up: one full Alpaca page (N713; was 20). */
+export const NEWS_ARTICLE_LIMIT = 50;

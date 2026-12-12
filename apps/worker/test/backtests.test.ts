@@ -13,7 +13,12 @@ import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import { createDefinition, type HistoricalDataProvider, type StrategyDefinition } from '@tm/domain';
 import { createDemoHistoryProvider } from '@tm/market-data';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { processNextRun, startBacktestLoop } from '../src/backtests';
+import {
+  backtestSlots,
+  processNextRun,
+  startBacktestLoop,
+  startBacktestLoops,
+} from '../src/backtests';
 
 let t: TestDatabase;
 let userId: string;
@@ -208,5 +213,80 @@ describe('back-test worker', () => {
       await loop.stop();
     }
     expect((await asUser((tx) => getBacktest(tx, run.id))).status).toBe('completed');
+  });
+
+  it('runs two back tests side by side when given two slots (N711)', async () => {
+    await t.ownerSql`update entitlement set overrides = ${JSON.stringify({
+      concurrentBacktests: 5,
+      savedStrategies: 100,
+      backtestRunsPerDay: 100,
+    })}::jsonb where user_id = ${userId}`;
+    const a = await queueRun();
+    const b = await queueRun();
+    // The first run to load waits until a second run starts loading, or 5 s.
+    let arrived = 0;
+    let release: (() => void) | undefined;
+    let overlapped = false;
+    const both = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const perRun = (): HistoricalDataProvider => {
+      let first = true;
+      return {
+        ...provider,
+        getBars: async (req) => {
+          if (first) {
+            first = false;
+            arrived += 1;
+            if (arrived === 1) {
+              const timer = new Promise<void>((r) => setTimeout(r, 5_000));
+              await Promise.race([both.then(() => (overlapped = true)), timer]);
+            } else release?.();
+          }
+          return provider.getBars(req);
+        },
+      };
+    };
+    const loop = startBacktestLoops({
+      db: t.app.db,
+      provider: () => perRun(),
+      workerId: 'pair',
+      logger: quiet,
+      pollMs: 50,
+      slots: 2,
+    });
+    try {
+      for (let i = 0; i < 300; i++) {
+        const [ra, rb] = await Promise.all([
+          asUser((tx) => getBacktest(tx, a.id)),
+          asUser((tx) => getBacktest(tx, b.id)),
+        ]);
+        if (ra.status === 'completed' && rb.status === 'completed') break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    } finally {
+      await loop.stop();
+      await t.ownerSql`update entitlement set overrides = '{}'::jsonb where user_id = ${userId}`;
+    }
+    expect((await asUser((tx) => getBacktest(tx, a.id))).status).toBe('completed');
+    expect((await asUser((tx) => getBacktest(tx, b.id))).status).toBe('completed');
+    expect(overlapped).toBe(true);
+  }, 30_000);
+
+  it('sizes the slots to the heap and keeps the production profile at one (N711)', () => {
+    const gb = 1024 ** 3;
+    expect(backtestSlots({ requested: 1, heapLimitBytes: 16 * gb })).toEqual({ slots: 1 });
+    expect(backtestSlots({ requested: 4, heapLimitBytes: 16 * gb })).toEqual({ slots: 4 });
+    expect(backtestSlots({ requested: 4, heapLimitBytes: 4 * gb })).toEqual({
+      slots: 2,
+      reason: 'heap',
+    });
+    expect(backtestSlots({ requested: 4, heapLimitBytes: 1 * gb })).toEqual({
+      slots: 1,
+      reason: 'heap',
+    });
+    expect(backtestSlots({ requested: 4, heapLimitBytes: 16 * gb, profile: 'production' })).toEqual(
+      { slots: 1, reason: 'production' },
+    );
   });
 });

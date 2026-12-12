@@ -46,6 +46,12 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
         .optional(),
       AWS_REGION: z.string().max(40).optional(),
       BACKTEST_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1000),
+      /**
+       * Back tests run side by side (N711, ADR 0197). 1 on Railway and under
+       * the production profile; the local install may raise it, within the
+       * heap (`backtestSlots`).
+       */
+      BACKTEST_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(1),
       /** How often running paper strategies are claimed and stepped. */
       RUNTIME_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1000),
       /** Least time between two passes over one paper runtime (ADR 0087). */

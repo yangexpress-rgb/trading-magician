@@ -17,6 +17,7 @@ import {
   loadPersonEntitlement,
   loadUsage,
   PlanLimitError,
+  hasRoomFor,
 } from '../src/entitlements';
 import { resumeRuntimeByUser } from '../src/order-views';
 import { createFeed } from '../src/feeds';
@@ -336,6 +337,17 @@ describe('platform admins and the saved-strategy cap (N249)', () => {
     expect(e.message).toBe(
       'Admins can have 25 back tests waiting or running at once. Wait for one to finish.',
     );
+  });
+
+  it("lets the worker's account discovery turn on an admin's extra account (N712)", async () => {
+    const admin = await createUser('cap-admin-worker@example.test');
+    await provisionWorkspace(t.app.db, { userId: admin, displayName: 'Admin' });
+    await setPlatformAdmin(t.owner.db, t.auth.db, 'cap-admin-worker@example.test', true);
+    // Free allows 1 active account and the built-in paper one fills it.
+    expect(await asWorker(admin, (tx) => hasRoomFor(tx, 'connectedAccounts'))).toBe(true);
+    const member = await createUser('cap-member-worker@example.test');
+    await provisionWorkspace(t.app.db, { userId: member, displayName: 'Member' });
+    expect(await asWorker(member, (tx) => hasRoomFor(tx, 'connectedAccounts'))).toBe(false);
   });
 
   it('still holds a non-admin to the accounts limit', async () => {

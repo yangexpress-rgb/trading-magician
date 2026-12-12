@@ -121,9 +121,8 @@ const FEATURE_MESSAGES: Record<FeatureLimit, (plan: string) => string> = {
  * Limits a platform admin (ADR 0037) is exempt from, so the person testing and
  * reviewing the product never has to delete or stop work to make room: the
  * saved-strategy count (N249) and how many strategies run at once (N250), on
- * Start and on Resume (ADR 0022), and active trading accounts (N707, ADR 0196:
- * turning an account on, or connecting one, in the app; the worker's own
- * account discovery can't tell an admin and still lists extra accounts off).
+ * Start and on Resume (ADR 0022), and active trading accounts (N707, ADR 0196),
+ * in the app and in the worker's account discovery (N712).
  * Every feature gate and the paper risk limits still apply to admins as to
  * anyone on their plan.
  */
@@ -156,8 +155,9 @@ export interface PersonEntitlement extends Entitlement {
 
 /**
  * The entitlement of the signed-in person, with a platform admin's raised
- * allowances applied. Use on web paths only: the worker role can't call
- * `is_platform_admin()`, so worker code keeps `loadEntitlement`.
+ * allowances applied. The worker's login holds tm_app and may call
+ * `is_platform_admin()` too (N712); worker code that needs only the plan
+ * keeps `loadEntitlement`.
  */
 export async function loadPersonEntitlement(tx: Transaction): Promise<PersonEntitlement> {
   const entitlement = await loadEntitlement(tx);
@@ -225,6 +225,9 @@ export async function assertFeature(tx: Transaction, feature: FeatureLimit): Pro
 
 /** Whether one more of `limit` fits, without throwing; for work the worker does on its own. */
 export async function hasRoomFor(tx: Transaction, limit: CountLimit): Promise<boolean> {
+  // The worker's login holds tm_app, so it can ask too (N712): an account the
+  // worker discovers for an admin's workspace is turned on past the plan's cap.
+  if (ADMIN_EXEMPT.has(limit) && (await isPlatformAdmin(tx))) return true;
   const { limits } = await loadEntitlement(tx);
   return (await loadUsage(tx))[limit] < limits[limit];
 }

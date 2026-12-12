@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AccountSyncGate } from './account-sync';
 import { hostname } from 'node:os';
+import { getHeapStatistics } from 'node:v8';
 import { FAKE_ALPACA_DATA_URL, FAKE_ALPACA_TRADING_URL, FakeAlpaca } from '@tm/alpaca/testing';
 import { FAKE_SEC_DATA_URL, FAKE_SEC_WWW_URL, FakeSec } from '@tm/sec/testing';
 import { StripeBilling } from '@tm/billing';
@@ -8,7 +9,7 @@ import { createDb, isOptionsKeyAdmin, researchStore } from '@tm/db';
 import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import { startMembershipSync } from './groups/membership-sync';
 import { resolveBuiltinUniverse, resolveStockSymbols } from './universes';
-import { startBacktestLoop, type BacktestLoop } from './backtests';
+import { backtestSlots, startBacktestLoops, type BacktestLoop } from './backtests';
 import type { OptionsHistory } from './options-trading/backtest-data';
 import { startBillingLoop, type BillingLoop } from './billing-sync';
 import { loadWorkerEnv, patternSnapshotsOn, shiftedClock, shortInterestMode } from './env';
@@ -267,7 +268,22 @@ if (databaseUrl) {
   let optionsHistory: OptionsHistory | undefined;
   // The admin's Alpaca key, also used for the Track B study's SIP pages (N559).
   let sipClient: AlpacaClient | undefined;
-  loop = startBacktestLoop({
+  const slots = backtestSlots({
+    requested: env.BACKTEST_CONCURRENCY,
+    heapLimitBytes: getHeapStatistics().heap_size_limit,
+    profile: process.env.DEPLOY_PROFILE,
+  });
+  logger.info(
+    {
+      requested: env.BACKTEST_CONCURRENCY,
+      slots: slots.slots,
+      reason: slots.reason,
+      heapLimitMb: Math.round(getHeapStatistics().heap_size_limit / 1024 ** 2),
+    },
+    'back-test slots',
+  );
+  loop = startBacktestLoops({
+    slots: slots.slots,
     optionsHistory: () => optionsHistory,
     db,
     research,
