@@ -1,4 +1,5 @@
 import {
+  isPlatformAdmin,
   companionHello,
   companionInstruments,
   companionMembership,
@@ -35,6 +36,13 @@ import { z } from 'zod';
 
 /** Calls per companion per minute. */
 export const COMPANION_CALLS_PER_MINUTE = 120;
+/**
+ * Calls per minute for a platform admin's companion, which runs the study
+ * downloads through the admin's Alpaca key (N706, ADR 0195). Alpaca itself
+ * paces that key by its plan (ADR 0178), so the app's own cap stays out of
+ * the way.
+ */
+export const COMPANION_ADMIN_CALLS_PER_MINUTE = 1_200;
 /** Instruments per page. */
 export const COMPANION_PAGE_SIZE = 1000;
 
@@ -76,10 +84,13 @@ export async function withCompanion(
   }
   if (cred.state !== 'ok')
     return refuse(401, `connection_${cred.state}`, STATE_MESSAGES[cred.state]);
+  const asUser = <T>(f: (tx: Transaction) => Promise<T>) =>
+    withTenant(deps.db, { userId: cred.userId }, f);
+  const admin = await asUser((tx) => isPlatformAdmin(tx));
   const wait = await rateLimitHit(
     deps.db,
     `companion:${cred.connectionId}`,
-    COMPANION_CALLS_PER_MINUTE,
+    admin ? COMPANION_ADMIN_CALLS_PER_MINUTE : COMPANION_CALLS_PER_MINUTE,
     60,
   );
   if (wait > 0) {
@@ -88,8 +99,6 @@ export async function withCompanion(
       { status: 429, headers: { 'retry-after': String(wait), 'cache-control': 'no-store' } },
     );
   }
-  const asUser = <T>(f: (tx: Transaction) => Promise<T>) =>
-    withTenant(deps.db, { userId: cred.userId }, f);
   await asUser((tx) => touchAgentConnection(tx, cred.connectionId));
   return fn({ cred, asUser });
 }

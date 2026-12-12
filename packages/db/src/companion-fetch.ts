@@ -53,6 +53,12 @@ export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
 /** Open requests one companion may have at once. */
 export const COMPANION_FETCH_OPEN_LIMIT = 4;
+/**
+ * Open Track B SIP pages (admin only) one companion may have at once, counted
+ * apart from its other requests so a study download never blocks the
+ * companion's own (N706, ADR 0195).
+ */
+export const TRACKB_FETCH_OPEN_LIMIT = 16;
 /** Items in one request (bar series, companies or instruments). */
 export const COMPANION_FETCH_MAX_ITEMS = 200;
 /** An answer nobody read, or a request nobody answered, is cleared after this long. */
@@ -354,6 +360,8 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
   kind: K,
   request: FetchRequest<K>,
 ): Promise<{ id: string }> {
+  const study = kind === 'trackb_sip';
+  const limit = study ? TRACKB_FETCH_OPEN_LIMIT : COMPANION_FETCH_OPEN_LIMIT;
   const [open] = await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(companionFetches)
@@ -362,12 +370,13 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
         eq(companionFetches.connectionId, who.connectionId),
         isNull(companionFetches.answeredAt),
         isNull(companionFetches.error),
+        study
+          ? eq(companionFetches.kind, 'trackb_sip')
+          : sql`${companionFetches.kind} <> 'trackb_sip'`,
       ),
     );
-  if ((open?.n ?? 0) >= COMPANION_FETCH_OPEN_LIMIT) {
-    throw new FetchRefused(
-      `At most ${COMPANION_FETCH_OPEN_LIMIT} requests may wait at once; read the answers first`,
-    );
+  if ((open?.n ?? 0) >= limit) {
+    throw new FetchRefused(`At most ${limit} requests may wait at once; read the answers first`);
   }
   const [row] = await tx
     .insert(companionFetches)
@@ -409,7 +418,7 @@ export type FetchAnswerer = <K extends CompanionFetchKind>(
 ) => Promise<FetchAnswers[K]>;
 
 /**
- * The worker's side: takes waiting requests one by one, answers each outside
+ * The worker's side: takes waiting requests (several side by side, N706), answers each outside
  * any transaction (bars can take minutes on the feed's background budget) and
  * stores the answer. A request whose pairing has ended is refused; a malformed
  * one fails; any other error is recorded too, and the companion asks again.
@@ -419,71 +428,78 @@ export async function answerCompanionFetches(options: {
   answer: FetchAnswerer;
   limit?: number;
   leaseSeconds?: number;
+  /** Requests answered side by side (N706); each claims its own row (skip locked). */
+  concurrency?: number;
 }): Promise<{ id: string; kind: string; error?: string }[]> {
   const out: { id: string; kind: string; error?: string }[] = [];
   const lease = options.leaseSeconds ?? 600;
-  for (let i = 0; i < (options.limit ?? 20); i += 1) {
-    const claimed = await options.core.transaction(async (tx) => {
-      const [row] = await tx
-        .select({
-          id: companionFetches.id,
-          connectionId: companionFetches.connectionId,
-          userId: companionFetches.userId,
-          kind: companionFetches.kind,
-          request: companionFetches.request,
-        })
-        .from(companionFetches)
-        .where(
-          and(
-            isNull(companionFetches.answeredAt),
-            isNull(companionFetches.error),
-            or(
-              isNull(companionFetches.claimedUntil),
-              lt(companionFetches.claimedUntil, sql`now()`),
+  let left = options.limit ?? 20;
+  const one = async (): Promise<void> => {
+    while (left > 0) {
+      left -= 1;
+      const claimed = await options.core.transaction(async (tx) => {
+        const [row] = await tx
+          .select({
+            id: companionFetches.id,
+            connectionId: companionFetches.connectionId,
+            userId: companionFetches.userId,
+            kind: companionFetches.kind,
+            request: companionFetches.request,
+          })
+          .from(companionFetches)
+          .where(
+            and(
+              isNull(companionFetches.answeredAt),
+              isNull(companionFetches.error),
+              or(
+                isNull(companionFetches.claimedUntil),
+                lt(companionFetches.claimedUntil, sql`now()`),
+              ),
             ),
-          ),
-        )
-        .orderBy(asc(companionFetches.requestedAt), asc(companionFetches.id))
-        .limit(1)
-        .for('update', { skipLocked: true });
-      if (!row) return null;
-      await tx
-        .update(companionFetches)
-        .set({ claimedUntil: sql`now() + make_interval(secs => ${lease})` })
-        .where(eq(companionFetches.id, row.id));
-      // The pairing is read as its owner (row-level security).
-      await tx.execute(sql`select set_config('app.user_id', ${row.userId}, true)`);
-      const [conn] = await tx
-        .select({ scope: agentConnections.scope, revokedAt: agentConnections.revokedAt })
-        .from(agentConnections)
-        .where(eq(agentConnections.id, row.connectionId));
-      await tx.execute(sql`select set_config('app.user_id', '', true)`);
-      return { ...row, paired: !!conn && conn.scope === 'research_sync' && !conn.revokedAt };
-    });
-    if (!claimed) break;
-    let answer: unknown = null;
-    let error: string | null = null;
-    if (!claimed.paired) {
-      error = 'The companion was unpaired before this request was answered';
-    } else {
-      const kind = claimed.kind as CompanionFetchKind;
-      const parsed = FETCH_REQUESTS[kind]?.safeParse(claimed.request);
-      if (!parsed?.success) {
-        error = 'The request is malformed';
+          )
+          .orderBy(asc(companionFetches.requestedAt), asc(companionFetches.id))
+          .limit(1)
+          .for('update', { skipLocked: true });
+        if (!row) return null;
+        await tx
+          .update(companionFetches)
+          .set({ claimedUntil: sql`now() + make_interval(secs => ${lease})` })
+          .where(eq(companionFetches.id, row.id));
+        // The pairing is read as its owner (row-level security).
+        await tx.execute(sql`select set_config('app.user_id', ${row.userId}, true)`);
+        const [conn] = await tx
+          .select({ scope: agentConnections.scope, revokedAt: agentConnections.revokedAt })
+          .from(agentConnections)
+          .where(eq(agentConnections.id, row.connectionId));
+        await tx.execute(sql`select set_config('app.user_id', '', true)`);
+        return { ...row, paired: !!conn && conn.scope === 'research_sync' && !conn.revokedAt };
+      });
+      if (!claimed) return;
+      let answer: unknown = null;
+      let error: string | null = null;
+      if (!claimed.paired) {
+        error = 'The companion was unpaired before this request was answered';
       } else {
-        try {
-          answer = await options.answer(kind, parsed.data as never, claimed.userId);
-        } catch (e) {
-          error = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 300);
+        const kind = claimed.kind as CompanionFetchKind;
+        const parsed = FETCH_REQUESTS[kind]?.safeParse(claimed.request);
+        if (!parsed?.success) {
+          error = 'The request is malformed';
+        } else {
+          try {
+            answer = await options.answer(kind, parsed.data as never, claimed.userId);
+          } catch (e) {
+            error = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 300);
+          }
         }
       }
+      await options.core
+        .update(companionFetches)
+        .set(error ? { error, claimedUntil: null } : { answeredAt: sql`now()`, answer })
+        .where(eq(companionFetches.id, claimed.id));
+      out.push({ id: claimed.id, kind: claimed.kind, ...(error ? { error } : {}) });
     }
-    await options.core
-      .update(companionFetches)
-      .set(error ? { error, claimedUntil: null } : { answeredAt: sql`now()`, answer })
-      .where(eq(companionFetches.id, claimed.id));
-    out.push({ id: claimed.id, kind: claimed.kind, ...(error ? { error } : {}) });
-  }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 1) }, one));
   return out;
 }
 

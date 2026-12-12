@@ -7,6 +7,7 @@ import {
   clearStaleCompanionFetches,
   COMPANION_FETCH_KINDS,
   COMPANION_FETCH_OPEN_LIMIT,
+  TRACKB_FETCH_OPEN_LIMIT,
   FetchRefused,
   queueCompanionFetch,
   takeCompanionFetch,
@@ -146,6 +147,36 @@ describe('Local Companion data requests (ADR 0118)', () => {
       asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'members', { universe: 'x' })),
     ).rejects.toBeInstanceOf(FetchRefused);
     await answerCompanionFetches({ core: t.worker.db, answer });
+  });
+
+  it('counts study pages apart, with their own larger limit, and answers side by side (N706)', async () => {
+    const page = (i: number) => ({
+      symbol: 'SPY' as const,
+      stream: 'quotes' as const,
+      start: `2026-01-02T${String(10 + i).padStart(2, '0')}:00:00Z`,
+      end: `2026-01-02T${String(10 + i).padStart(2, '0')}:59:59.999999999Z`,
+    });
+    for (let i = 0; i < TRACKB_FETCH_OPEN_LIMIT; i += 1) {
+      await asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'trackb_sip', page(i % 10)));
+    }
+    await expect(
+      asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'trackb_sip', page(0))),
+    ).rejects.toBeInstanceOf(FetchRefused);
+    // The companion's own requests still have their room.
+    await asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'members', { universe: 'x' }));
+    let inFlight = 0;
+    let most = 0;
+    const slow: typeof answer = async (kind, request, userId) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 30));
+      inFlight -= 1;
+      return answer(kind, request as never, userId);
+    };
+    const done = await answerCompanionFetches({ core: t.worker.db, answer: slow, concurrency: 4 });
+    expect(done).toHaveLength(TRACKB_FETCH_OPEN_LIMIT + 1);
+    expect(new Set(done.map((d) => d.id)).size).toBe(done.length);
+    expect(most).toBeGreaterThan(1);
   });
 
   it('keeps each person’s requests to themselves', async () => {

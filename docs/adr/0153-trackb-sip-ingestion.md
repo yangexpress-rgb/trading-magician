@@ -53,6 +53,21 @@ to an hour. The companion now paces its own calls (90 a minute by default, `--ca
 for an answer after the worker's 3-second loop and then every 1.5 seconds, and waits out a refusal
 and reads the same request again, never re-asking. The cloud's limits are unchanged.
 
+## Amendment (2026-12-12): raising our own limits (N706)
+
+QQQ's stressed days ran at about a page every few seconds. Every limit was on our side: the
+companion paced itself at 90 calls a minute under the cloud's 120 per pairing (shared with the
+regular companion's pushes), only 4 requests could wait at once, and the worker answered them one
+at a time on a 3-second loop. Alpaca's market-data limit on the admin's key follows its plan
+(10,000 a minute on Algo Trader Plus, ADR 0178), far above any of these. On Yong's say-so
+(2026-12-12): a platform admin's companion gets 1,200 calls a minute (everyone else keeps 120);
+study pages (`trackb_sip`) have their own 16 open requests, counted apart from the companion's
+other 4 so a download never blocks the companion; the worker answers 8 requests side by side and
+starts its next pass at once while requests keep coming; and the download paces at 1,000 calls a
+minute over 12 lanes, first looking for an answer after 1 second and then every 0.75 seconds
+(`--calls` and `--concurrency` still override). The pages, their order within a window and the
+tie-out are unchanged; only how many are in flight changes.
+
 `trackb-plan --top-up` can fill a stratum the monthly cap leaves short, raising that stratum's cap
 only as far as needed and keeping the plain picks first; it is used only on Yong's say-so.
 

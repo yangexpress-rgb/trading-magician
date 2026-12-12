@@ -276,11 +276,16 @@ export function dayWindows(day: string): { windows: Window[]; start: string; end
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Calls to the cloud a minute, kept under the companion's 120 so the running companion keeps room. */
-export const TRACKB_CALLS_PER_MINUTE = 90;
-/** The worker answers on a 3-second loop, so the first look waits that long. */
-const FIRST_LOOK_MS = 3_000;
-const LOOK_EVERY_MS = 1_500;
+/**
+ * Calls to the cloud a minute, kept under an admin pairing's 1,200 so the
+ * running companion keeps room (N706, ADR 0195; was 90 under a cap of 120).
+ */
+export const TRACKB_CALLS_PER_MINUTE = 1_000;
+/** Day windows fetched side by side, under the 16 open study pages a companion may hold (N706). */
+export const TRACKB_CONCURRENCY = 12;
+/** The worker answers back-to-back while busy (N706), so the first look comes soon. */
+const FIRST_LOOK_MS = 1_000;
+const LOOK_EVERY_MS = 750;
 
 /** Spaces calls so a minute never holds more than `perMinute` (a sliding window). */
 export class CallPacer {
