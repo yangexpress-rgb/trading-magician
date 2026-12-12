@@ -26,6 +26,7 @@ describe('worker env', () => {
       LOG_LEVEL: 'info',
       WORKER_HEALTH_PORT: 4001,
       BACKTEST_POLL_MS: 1000,
+      BACKTEST_CONCURRENCY: 1,
       RUNTIME_POLL_MS: 1000,
       RUNTIME_PASS_EVERY_MS: 5000,
       FEED_CHECK_POLL_MS: 2000,
