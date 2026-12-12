@@ -276,8 +276,8 @@ export function dayWindows(day: string): { windows: Window[]; start: string; end
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Calls to the cloud a minute, kept under the companion's 120 so the running companion keeps room. */
-export const TRACKB_CALLS_PER_MINUTE = 90;
+/** Calls to the cloud a minute, kept under the companion's 600 so the running companion keeps room. */
+export const TRACKB_CALLS_PER_MINUTE = 400;
 /** The worker answers on a 3-second loop, so the first look waits that long. */
 const FIRST_LOOK_MS = 3_000;
 const LOOK_EVERY_MS = 1_500;
@@ -316,7 +316,7 @@ const isLimit = (e: unknown): e is CompanionApiError =>
  * One page: ask once, then keep reading that same request until it is
  * answered. A refused call (rate limit, open-request limit, a network blip)
  * is waited out and repeated, never re-asked, so no unread answer is left
- * holding one of the companion's four open slots.
+ * holding one of the companion's eight open slots.
  */
 export function sipPages(
   client: Pick<CompanionClient, 'fetch' | 'fetchState'>,

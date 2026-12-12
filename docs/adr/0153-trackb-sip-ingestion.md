@@ -53,6 +53,17 @@ to an hour. The companion now paces its own calls (90 a minute by default, `--ca
 for an answer after the worker's 3-second loop and then every 1.5 seconds, and waits out a refusal
 and reads the same request again, never re-asking. The cloud's limits are unchanged.
 
+## Amendment (2026-12-12): raising the companion's own limits
+
+QQQ's stressed days ran at about 11 pages a minute. The cloud's logs showed why: the regular
+companion's pushes and the download share one 120-a-minute allowance, so page requests and status
+reads were refused (429) while the worker answered each page in about 3 seconds. On Yong's say-so
+the limits on our side go up: 600 companion calls a minute (was 120), 8 open requests per companion
+(was 4), and the download paces itself at 400 calls a minute (was 90) over 6 lanes by default (was
+3; `--calls` and `--concurrency` still override). Alpaca's own per-key limit is unchanged: the
+worker still takes SIP pages from the key's background share (ADR 0052, 0178), which now sets the
+ceiling.
+
 `trackb-plan --top-up` can fill a stratum the monthly cap leaves short, raising that stratum's cap
 only as far as needed and keeping the plain picks first; it is used only on Yong's say-so.
 

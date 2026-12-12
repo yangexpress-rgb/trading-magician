@@ -355,7 +355,7 @@ async function trackb(command: string, args: string[], home: string): Promise<nu
       cloud: tb.sipPages(client, new tb.CallPacer(perMinute)),
       python,
       symbol,
-      concurrency: Number(flag(args, 'concurrency') ?? 3),
+      concurrency: Number(flag(args, 'concurrency') ?? 6),
       log: stamp,
     });
     out('Ingestion finished. Next: tm-companion trackb-report');
@@ -411,7 +411,7 @@ async function exthours(command: string, args: string[], home: string): Promise<
       cloud: tb.sipPages(client, new tb.CallPacer(perMinute)),
       python,
       symbol,
-      concurrency: Number(flag(args, 'concurrency') ?? 3),
+      concurrency: Number(flag(args, 'concurrency') ?? 6),
       now: args.includes('--now'),
       log: stamp,
     });

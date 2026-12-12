@@ -51,8 +51,8 @@ export const COMPANION_FETCH_KINDS = [
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
-/** Open requests one companion may have at once. */
-export const COMPANION_FETCH_OPEN_LIMIT = 4;
+/** Open requests one companion may have at once (raised from 4, ADR 0153). */
+export const COMPANION_FETCH_OPEN_LIMIT = 8;
 /** Items in one request (bar series, companies or instruments). */
 export const COMPANION_FETCH_MAX_ITEMS = 200;
 /** An answer nobody read, or a request nobody answered, is cleared after this long. */

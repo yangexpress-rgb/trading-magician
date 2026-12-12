@@ -33,8 +33,8 @@ import { z } from 'zod';
  * are refused here.
  */
 
-/** Calls per companion per minute. */
-export const COMPANION_CALLS_PER_MINUTE = 120;
+/** Calls per companion per minute (raised from 120 for the Track B download, ADR 0153). */
+export const COMPANION_CALLS_PER_MINUTE = 600;
 /** Instruments per page. */
 export const COMPANION_PAGE_SIZE = 1000;
 
