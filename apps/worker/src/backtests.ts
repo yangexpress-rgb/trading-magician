@@ -613,6 +613,61 @@ export interface BacktestLoop {
   stop: () => Promise<void>;
 }
 
+/**
+ * Heap one back-test slot plans for (N711): the largest run the bar cap lets in
+ * (`MAX_BACKTEST_BARS`, about 1.2 million bars) peaked near 1.4 GB in the
+ * Nov 11 diagnosis, so each slot keeps 1.6 GB.
+ */
+export const BACKTEST_SLOT_BYTES = 1.6 * 1024 ** 3;
+
+/**
+ * How many back tests this worker runs side by side (N711, ADR 0197): what
+ * `BACKTEST_CONCURRENCY` asks for, never more than the heap holds at
+ * `BACKTEST_SLOT_BYTES` a slot, and always 1 under the production profile,
+ * whose worker the live fleet shares. Each run keeps its own bar cap.
+ */
+export function backtestSlots(input: {
+  requested: number;
+  heapLimitBytes: number;
+  profile?: string | undefined;
+}): { slots: number; reason?: 'production' | 'heap' } {
+  const requested = Math.max(1, Math.floor(input.requested));
+  if (requested === 1) return { slots: 1 };
+  if (input.profile === 'production') return { slots: 1, reason: 'production' };
+  const fits = Math.max(1, Math.floor(input.heapLimitBytes / BACKTEST_SLOT_BYTES));
+  return fits < requested ? { slots: fits, reason: 'heap' } : { slots: requested };
+}
+
+/**
+ * Starts `slots` queue loops in this process (N711). Each claims under its own
+ * worker id (`worker#2`, …), so leases and renewals stay per run. A
+ * simulation runs without yielding (ADR 0081), and while one does, the other
+ * loops can't renew their leases; with more than one slot every run is
+ * therefore claimed with the simulation's lease (10 minutes), so a run that
+ * waits behind another's simulation is never taken for abandoned. Loading
+ * bars, reading filings and storing results overlap; simulations take turns
+ * on the one JavaScript thread.
+ */
+export function startBacktestLoops(
+  options: BacktestWorkerOptions & { pollMs?: number; slots: number },
+): BacktestLoop {
+  const { slots, ...rest } = options;
+  if (slots <= 1) return startBacktestLoop(rest);
+  const leaseSeconds = Math.max(rest.leaseSeconds ?? 120, rest.simulateLeaseSeconds ?? 600);
+  const loops = Array.from({ length: slots }, (_, i) =>
+    startBacktestLoop({
+      ...rest,
+      workerId: i === 0 ? rest.workerId : `${rest.workerId}#${i + 1}`,
+      leaseSeconds,
+    }),
+  );
+  return {
+    stop: async () => {
+      await Promise.all(loops.map((l) => l.stop()));
+    },
+  };
+}
+
 /** Polls the queue until stopped, sleeping `pollMs` whenever it is empty. */
 export function startBacktestLoop(
   options: BacktestWorkerOptions & { pollMs?: number },
