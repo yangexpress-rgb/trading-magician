@@ -1,4 +1,5 @@
 import {
+  isPlatformAdmin,
   rateLimitHit,
   recordAgentCall,
   resolveAgentCredential,
@@ -29,6 +30,8 @@ import { AGENT_TOOLS, toolByName, toolListing, type ToolContext } from './tools'
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 /** Calls per connection per minute (brief §3d). */
 export const AGENT_CALLS_PER_MINUTE = 60;
+/** Calls a minute for an agent connected by a platform admin (N707, ADR 0196). */
+export const AGENT_ADMIN_CALLS_PER_MINUTE = 600;
 const MAX_BODY_BYTES = 1_000_000;
 
 export interface McpDeps {
@@ -329,7 +332,10 @@ async function callTool(
       ),
     );
   }
-  const wait = await ctx.rateLimit(`agent:${cred.connectionId}`, AGENT_CALLS_PER_MINUTE);
+  const perMinute = (await ctx.tx(isPlatformAdmin))
+    ? AGENT_ADMIN_CALLS_PER_MINUTE
+    : AGENT_CALLS_PER_MINUTE;
+  const wait = await ctx.rateLimit(`agent:${cred.connectionId}`, perMinute);
   if (wait > 0) {
     await log('refused', 'rate_limited');
     return rpcResult(
@@ -338,7 +344,7 @@ async function callTool(
         {
           error: {
             code: 'rate_limited',
-            message: `Too many calls: at most ${AGENT_CALLS_PER_MINUTE} a minute. Wait ${wait} seconds.`,
+            message: `Too many calls: at most ${perMinute} a minute. Wait ${wait} seconds.`,
           },
         },
         true,

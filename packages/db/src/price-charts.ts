@@ -63,7 +63,7 @@ export async function requestPriceChart(
   if (!chartIntervalAllowed(input.range, input.interval)) {
     throw new IntegrationError(
       'bad_request',
-      '5-minute bars go back up to a week and hourly bars up to 3 months; a day has 5-minute or hourly bars.',
+      '5-minute bars go back up to a month and hourly bars up to a year (N710); a day has 5-minute or hourly bars.',
     );
   }
   // Any registered real stock, ETF or index, or the tenant's own demo ones (N659).

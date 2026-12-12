@@ -5,6 +5,7 @@ import {
   BACKTEST_LOOKBACK_NAMES,
   BACKTEST_LOOKBACKS,
   DEFAULT_BACKTEST_INPUTS,
+  DEFAULT_LOOKBACK_MAX,
   lookbackFits,
   lookbackStart,
   matchingBacktestInterval,
@@ -198,11 +199,12 @@ type FormValues = Record<MoneyKey, string> & {
 };
 type FieldErrors = Partial<Record<keyof BacktestInputs | keyof FormValues, string>>;
 
-/** The longest look-back up to a year that the strategy's bars allow (N234). */
+/** The longest look-back up to a year (a month for 5-minute bars) that the strategy's bars allow (N234, N708). */
 function defaultLookback(to: string, interval: BacktestInterval): BacktestLookback {
   const fits = BACKTEST_LOOKBACKS.filter((l) => lookbackFits(to, l, interval));
   const upToYear = fits.filter(
-    (l) => BACKTEST_LOOKBACKS.indexOf(l) <= BACKTEST_LOOKBACKS.indexOf('1y'),
+    (l) =>
+      BACKTEST_LOOKBACKS.indexOf(l) <= BACKTEST_LOOKBACKS.indexOf(DEFAULT_LOOKBACK_MAX[interval]),
   );
   return upToYear[upToYear.length - 1] ?? '1w';
 }

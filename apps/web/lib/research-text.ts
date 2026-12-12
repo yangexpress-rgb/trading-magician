@@ -16,6 +16,7 @@ export const RANGE_LABELS: Record<ChartRange, string> = {
   '6m': '6M',
   '1y': '1Y',
   '5y': '5Y',
+  '10y': '10Y',
 };
 
 export const RANGE_NAMES: Record<ChartRange, string> = {
@@ -26,6 +27,7 @@ export const RANGE_NAMES: Record<ChartRange, string> = {
   '6m': '6 months',
   '1y': '1 year',
   '5y': '5 years',
+  '10y': '10 years',
 };
 
 export const INTERVAL_LABELS: Record<ChartInterval, string> = {
@@ -42,8 +44,8 @@ const INTERVAL_NAMES: Record<ChartInterval, string> = {
 
 /** Why a kind of bar is greyed out for some ranges. */
 export const INTERVAL_LIMITS: Record<ChartInterval, string> = {
-  '5m': '5-minute bars are available for 1 day and 1 week',
-  '1h': 'Hourly bars are available for ranges up to 3 months',
+  '5m': '5-minute bars are available for ranges up to 1 month',
+  '1h': 'Hourly bars are available for ranges up to 1 year',
   '1d': 'Daily bars start at 1 week; a day uses 5-minute or hourly bars',
 };
 

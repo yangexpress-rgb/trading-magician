@@ -121,12 +121,16 @@ const FEATURE_MESSAGES: Record<FeatureLimit, (plan: string) => string> = {
  * Limits a platform admin (ADR 0037) is exempt from, so the person testing and
  * reviewing the product never has to delete or stop work to make room: the
  * saved-strategy count (N249) and how many strategies run at once (N250), on
- * Start and on Resume (ADR 0022). Accounts, every feature gate and the paper
- * risk limits still apply to admins as to anyone on their plan.
+ * Start and on Resume (ADR 0022), and active trading accounts (N707, ADR 0196:
+ * turning an account on, or connecting one, in the app; the worker's own
+ * account discovery can't tell an admin and still lists extra accounts off).
+ * Every feature gate and the paper risk limits still apply to admins as to
+ * anyone on their plan.
  */
 const ADMIN_EXEMPT: ReadonlySet<CountLimit> = new Set<CountLimit>([
   'savedStrategies',
   'activeStrategies',
+  'connectedAccounts',
 ]);
 
 /**
@@ -134,10 +138,13 @@ const ADMIN_EXEMPT: ReadonlySet<CountLimit> = new Set<CountLimit>([
  * (N621, ADR 0022): a research day of refinement runs and yearly matrices
  * passes the Pro plan's 100 back tests a day, so admins may start up to 1,000.
  * The higher of this and the plan's own allowance applies; everyone else
- * keeps their plan's.
+ * keeps their plan's. Admins may also have 25 back tests queued or running at
+ * once (N707, ADR 0196), so a batch can be queued; the worker still runs them
+ * one at a time.
  */
 export const ADMIN_ALLOWANCES: Readonly<Partial<Record<CountLimit, number>>> = {
   backtestRunsPerDay: 1_000,
+  concurrentBacktests: 25,
 };
 
 export interface PersonEntitlement extends Entitlement {
@@ -172,6 +179,8 @@ export async function loadPersonEntitlement(tx: Transaction): Promise<PersonEnti
 const ADMIN_MESSAGES: Partial<Record<CountLimit, (n: number) => string>> = {
   backtestRunsPerDay: (n) =>
     `Admins can run ${n.toLocaleString('en-US')} back tests a day. Try again tomorrow.`,
+  concurrentBacktests: (n) =>
+    `Admins can have ${n.toLocaleString('en-US')} back tests waiting or running at once. Wait for one to finish.`,
 };
 
 /**

@@ -1,6 +1,7 @@
 import {
   BACKTEST_INTERVAL_NAMES,
   MAX_RANGE_DAYS,
+  RANGE_LIMIT_WORDS,
   matchingBacktestInterval,
   planProcessSeries,
   planMachineSeries,
@@ -245,13 +246,13 @@ function inputsError(path: string, message: string): StrategyError {
  * whatever the request sent, within that size's longest range; and, for a
  * group, only members of it (N235).
  */
-/** A state machine's back test: daily bars, at most 5 years, no member picks (ADR 0124 P3b). */
+/** A state machine's back test: daily bars, at most 11 years (N708), no member picks (ADR 0124 P3b). */
 export function fitMachineInputs(inputs: BacktestInputs): BacktestInputs {
   const days = (Date.parse(inputs.to) - Date.parse(inputs.from)) / 86_400_000;
   if (days > MAX_RANGE_DAYS['1d'])
     throw inputsError(
       'lookback',
-      'A state machine checks daily bars, so a back test can cover at most 5 years',
+      `A state machine checks daily bars, so a back test can cover at most ${RANGE_LIMIT_WORDS['1d']}`,
     );
   if (inputs.symbols)
     throw inputsError(
@@ -269,7 +270,7 @@ export async function fitInputs(
   const { interval } = matchingBacktestInterval(definition);
   const days = (Date.parse(inputs.to) - Date.parse(inputs.from)) / 86_400_000;
   if (days > MAX_RANGE_DAYS[interval]) {
-    const most = interval === '1d' ? '5 years' : interval === '1h' ? '1 year' : '31 days';
+    const most = RANGE_LIMIT_WORDS[interval];
     throw inputsError(
       'lookback',
       `This strategy checks ${BACKTEST_INTERVAL_NAMES[interval].toLowerCase()} bars, so a back test can cover at most ${most}`,

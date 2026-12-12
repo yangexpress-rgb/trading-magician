@@ -10,15 +10,32 @@ export const BACKTEST_INTERVALS = ['1d', '1h', '5m'] as const;
 export type BacktestInterval = (typeof BACKTEST_INTERVALS)[number];
 
 /**
- * Longest range per run, in days (§20 #5): five years of daily bars, one of
- * hourly, one month of 5-minute (N178, ADR 0063). A month of 5-minute bars is
- * about as many bars per instrument as a year of hourly ones (some 1,700), and
- * one Alpaca page (10,000 bars) per instrument.
+ * Longest range per run, in days (§20 #5). Sized first for Alpaca's free plan
+ * (200 requests a minute, IEX history from mid-2020): five years of daily
+ * bars, one of hourly, one month of 5-minute (N178, ADR 0063). On Algo Trader
+ * Plus (SIP history from 2016, 10,000 requests a minute) they are eleven years
+ * of daily bars (back to the feed's first day), three of hourly and six months
+ * of 5-minute (N708, ADR 0196). The bar cap (`MAX_BACKTEST_BARS`) still
+ * refuses a run too big for the worker's memory, whatever its range.
  */
 export const MAX_RANGE_DAYS: Record<BacktestInterval, number> = {
-  '1d': 5 * 366,
-  '1h': 366,
-  '5m': 31,
+  '1d': 11 * 366,
+  '1h': 3 * 366,
+  '5m': 184,
+};
+
+/** Longest range each run interval allows, in words (N708). */
+export const RANGE_LIMIT_WORDS: Record<BacktestInterval, string> = {
+  '1d': '11 years',
+  '1h': '3 years',
+  '5m': '6 months',
+};
+
+/** The longest look-back a new run opens with (N234): up to a year, a month for 5-minute bars. */
+export const DEFAULT_LOOKBACK_MAX: Record<BacktestInterval, BacktestLookback> = {
+  '1d': '1y',
+  '1h': '1y',
+  '5m': '1m',
 };
 
 /** How each run interval is named in text: "Daily bars", "a daily back test". */
@@ -35,7 +52,18 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
  * date (today by default) and one of these, and the run covers the period
  * before it. Months and years are calendar ones.
  */
-export const BACKTEST_LOOKBACKS = ['1w', '2w', '1m', '3m', '6m', '1y', '2y', '3y', '5y'] as const;
+export const BACKTEST_LOOKBACKS = [
+  '1w',
+  '2w',
+  '1m',
+  '3m',
+  '6m',
+  '1y',
+  '2y',
+  '3y',
+  '5y',
+  '10y',
+] as const;
 export type BacktestLookback = (typeof BACKTEST_LOOKBACKS)[number];
 
 export const BACKTEST_LOOKBACK_NAMES: Record<BacktestLookback, string> = {
@@ -48,6 +76,7 @@ export const BACKTEST_LOOKBACK_NAMES: Record<BacktestLookback, string> = {
   '2y': '2 years',
   '3y': '3 years',
   '5y': '5 years',
+  '10y': '10 years',
 };
 
 /** The first day of a run that ends on `to` and looks back `lookback`. */

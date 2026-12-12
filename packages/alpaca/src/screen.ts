@@ -14,8 +14,13 @@ import type { AlpacaBar, AlpacaBarsPage, AlpacaSnapshot } from './types';
 export const SCREEN_EXCHANGES = new Set(['NYSE', 'NASDAQ', 'ARCA', 'AMEX', 'BATS']);
 /** Symbols per request: well inside URL limits and one page of a month's daily bars. */
 export const SCREEN_BATCH = 200;
-/** Requests in flight at once, so a screen stays well under Alpaca's 200 a minute. */
+/** Requests in flight at once, so a screen stays well under Alpaca's free plan's 200 a minute. */
 export const SCREEN_CONCURRENCY = 3;
+/**
+ * Requests in flight at once on a key whose replies report a paid market-data
+ * plan (Algo Trader Plus, 10,000 a minute; N709, ADR 0196).
+ */
+export const SCREEN_PAID_CONCURRENCY = 12;
 /** Tries per request; waits 1, 2 and 4 seconds between them. */
 const RETRIES = 4;
 const HOUR = 3_600_000;
@@ -32,6 +37,8 @@ export interface ScreenFetchOptions {
   sleep?: ((ms: number) => Promise<void>) | undefined;
   /** Daily history only: Alpaca's adjustment, `split` unless set (N687 reads `all`). */
   adjustment?: 'raw' | 'split' | 'dividend' | 'all' | undefined;
+  /** Requests in flight at once; `SCREEN_CONCURRENCY` unless set (N709). */
+  concurrency?: number | undefined;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -68,12 +75,13 @@ async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T) => P
 async function batched(
   symbols: readonly string[],
   fn: (batch: string[]) => Promise<void>,
+  concurrency: number = SCREEN_CONCURRENCY,
 ): Promise<number> {
   const batches = chunk(symbols, SCREEN_BATCH);
   let missed = 0;
   let failed = 0;
   let lastError: unknown;
-  await pool(batches, SCREEN_CONCURRENCY, async (batch) => {
+  await pool(batches, Math.max(1, concurrency), async (batch) => {
     try {
       await fn(batch);
     } catch (e) {
@@ -119,35 +127,39 @@ export async function fetchDailyHistory(
 ): Promise<Fetched<ScreenDay[]>> {
   const sleep = options.sleep ?? defaultSleep;
   const out = new Map<string, ScreenDay[]>();
-  const missed = await batched(symbols, async (batch) => {
-    const mine = new Map<string, ScreenDay[]>();
-    let pageToken: string | undefined;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const result = await retrying(
-        () =>
-          client.data<AlpacaBarsPage>('/v2/stocks/bars', {
-            symbols: batch.join(','),
-            timeframe: '1Day',
-            start: `${from}T00:00:00Z`,
-            adjustment: options.adjustment ?? 'split',
-            feed: ALPACA_DATA_FEED,
-            limit: 10_000,
-            sort: 'asc',
-            page_token: pageToken,
-          }),
-        sleep,
-      );
-      for (const [symbol, bars] of Object.entries(result.bars ?? {})) {
-        const list = mine.get(symbol) ?? [];
-        for (const b of bars ?? []) list.push(dayOf(b));
-        mine.set(symbol, list);
+  const missed = await batched(
+    symbols,
+    async (batch) => {
+      const mine = new Map<string, ScreenDay[]>();
+      let pageToken: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const result = await retrying(
+          () =>
+            client.data<AlpacaBarsPage>('/v2/stocks/bars', {
+              symbols: batch.join(','),
+              timeframe: '1Day',
+              start: `${from}T00:00:00Z`,
+              adjustment: options.adjustment ?? 'split',
+              feed: ALPACA_DATA_FEED,
+              limit: 10_000,
+              sort: 'asc',
+              page_token: pageToken,
+            }),
+          sleep,
+        );
+        for (const [symbol, bars] of Object.entries(result.bars ?? {})) {
+          const list = mine.get(symbol) ?? [];
+          for (const b of bars ?? []) list.push(dayOf(b));
+          mine.set(symbol, list);
+        }
+        if (!result.next_page_token) break;
+        pageToken = result.next_page_token;
       }
-      if (!result.next_page_token) break;
-      pageToken = result.next_page_token;
-    }
-    // Only a whole batch is kept, so a symbol never has half its history.
-    for (const [symbol, list] of mine) out.set(symbol, list);
-  });
+      // Only a whole batch is kept, so a symbol never has half its history.
+      for (const [symbol, list] of mine) out.set(symbol, list);
+    },
+    options.concurrency,
+  );
   return { found: out, missed };
 }
 
@@ -159,19 +171,23 @@ export async function fetchSnapshots(
 ): Promise<Fetched<AlpacaSnapshot>> {
   const sleep = options.sleep ?? defaultSleep;
   const out = new Map<string, AlpacaSnapshot>();
-  const missed = await batched(symbols, async (batch) => {
-    const result = await retrying(
-      () =>
-        client.data<Record<string, AlpacaSnapshot | null>>('/v2/stocks/snapshots', {
-          symbols: batch.join(','),
-          feed: ALPACA_DATA_FEED,
-        }),
-      sleep,
-    );
-    for (const [symbol, snap] of Object.entries(result ?? {})) {
-      if (snap) out.set(symbol, snap);
-    }
-  });
+  const missed = await batched(
+    symbols,
+    async (batch) => {
+      const result = await retrying(
+        () =>
+          client.data<Record<string, AlpacaSnapshot | null>>('/v2/stocks/snapshots', {
+            symbols: batch.join(','),
+            feed: ALPACA_DATA_FEED,
+          }),
+        sleep,
+      );
+      for (const [symbol, snap] of Object.entries(result ?? {})) {
+        if (snap) out.set(symbol, snap);
+      }
+    },
+    options.concurrency,
+  );
   return { found: out, missed };
 }
 

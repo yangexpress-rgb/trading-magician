@@ -632,7 +632,7 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
       createStrategy(tx, userId, { name: 'Machine back test', definition: machine() }),
     );
     const inputs = { ...DEFAULT_BACKTEST_INPUTS, from: '2025-01-02', to: '2026-09-30' };
-    // More than 5 years is refused, and so are member picks.
+    // More than 11 years is refused (N708), and so are member picks.
     await expect(
       asUser((tx) => startBacktest(tx, userId, s.id, { ...inputs, from: '2015-01-02' })),
     ).rejects.toThrow(/inputs need attention/);

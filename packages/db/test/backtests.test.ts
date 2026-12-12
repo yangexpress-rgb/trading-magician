@@ -315,7 +315,7 @@ describe('run inputs the strategy sets (ADR 0082)', () => {
     const def = readyDefinition();
     const hourly = JSON.parse(JSON.stringify(def).replaceAll('"interval":"1d"', '"interval":"1h"'));
     const error = await expectStrategyError(
-      asA((tx) => fitInputs(tx, hourly, { ...inputs, from: '2022-01-03', to: '2024-01-03' })),
+      asA((tx) => fitInputs(tx, hourly, { ...inputs, from: '2020-01-03', to: '2024-01-03' })),
       'invalid_definition',
     );
     expect(error.details).toMatchObject([{ path: ['lookback'] }]);

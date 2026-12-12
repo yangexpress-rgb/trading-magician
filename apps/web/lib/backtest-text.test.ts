@@ -151,9 +151,9 @@ describe('tradeDirection', () => {
 describe('barsFromStrategy (N233)', () => {
   it('names the bars the strategy sets and their longest range', () => {
     expect(barsFromStrategy('5m', '5m')).toBe(
-      "5-minute bars, set by the strategy's Check Entry, Check Exit and conditions. A 5-minute back test covers at most 31 days.",
+      "5-minute bars, set by the strategy's Check Entry, Check Exit and conditions. A 5-minute back test covers at most 6 months.",
     );
-    expect(barsFromStrategy('1d', undefined)).toMatch(/^Daily bars, .* covers at most 5 years\.$/);
+    expect(barsFromStrategy('1d', undefined)).toMatch(/^Daily bars, .* covers at most 11 years\.$/);
     expect(barsFromStrategy('5m', '1m')).toMatch(/Some conditions read every 1 minute/);
   });
 

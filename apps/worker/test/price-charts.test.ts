@@ -123,12 +123,12 @@ describe('price charts', () => {
         requestPriceChart(tx, {
           userId: userA,
           instrumentId: demoIdx,
-          range: '1y',
+          range: '5y',
           interval: '1h',
           now: NOW,
         }),
       ),
-    ).rejects.toThrow(/hourly bars up to 3 months/);
+    ).rejects.toThrow(/hourly bars up to a year/);
   });
 
   it('shows one day as 5-minute bars of the latest session', async () => {
@@ -143,12 +143,12 @@ describe('price charts', () => {
         requestPriceChart(tx, {
           userId: userA,
           instrumentId: demoIdx,
-          range: '1m',
+          range: '3m',
           interval: '5m',
           now: NOW,
         }),
       ),
-    ).rejects.toThrow(/5-minute bars go back up to a week/);
+    ).rejects.toThrow(/5-minute bars go back up to a month/);
   });
 
   it('ends on an earlier date the person went to (N196)', async () => {

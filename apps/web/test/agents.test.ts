@@ -486,6 +486,21 @@ describe('activity log', () => {
     const r = await call(token, 'list_strategies');
     expect(r).toMatchObject({ isError: true, data: { error: { code: 'rate_limited' } } });
   });
+
+  it("gives an admin's connection 600 calls a minute (N707)", async () => {
+    const userD = await createUser('d-admin@example.test');
+    const { provisionWorkspace, setPlatformAdmin } = await import('@tm/db');
+    await provisionWorkspace(t.app.db, { userId: userD, displayName: 'D' });
+    await setPlatformAdmin(t.owner.db, t.auth.db, 'd-admin@example.test', true);
+    const { token, connection } = await mint(userD, 'read');
+    const key = `agent:${connection.id}`;
+    await t.ownerSql`select rate_limit_hit(${key}, 1000, 60) from generate_series(1, 60)`;
+    expect(await call(token, 'list_strategies')).not.toMatchObject({ isError: true });
+    await t.ownerSql`select rate_limit_hit(${key}, 1000, 60) from generate_series(1, 540)`;
+    const r = await call(token, 'list_strategies');
+    expect(r).toMatchObject({ isError: true, data: { error: { code: 'rate_limited' } } });
+    expect(JSON.stringify(r)).toContain('at most 600 a minute');
+  });
 });
 
 describe('OAuth 2.1', () => {

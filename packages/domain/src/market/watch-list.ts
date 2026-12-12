@@ -69,11 +69,12 @@ export function watchChange(p: WatchPrice): { change: number; changePct: number 
 }
 
 /**
- * How often watched prices are asked for again: every few seconds while US
+ * How often watched prices are asked for again: every 2 seconds (5 before
+ * Algo Trader Plus; N710, ADR 0196) while US
  * stocks trade (4 AM to 8 PM New York on a trading day, extended hours
  * included), once a minute otherwise, when nothing moves.
  */
-export const WATCH_REFRESH = { activeMs: 5_000, quietMs: 60_000 } as const;
+export const WATCH_REFRESH = { activeMs: 2_000, quietMs: 60_000 } as const;
 
 export function watchRefreshMs(at: Date): number {
   const session = regularSession(nyDate(at));

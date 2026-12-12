@@ -1,6 +1,7 @@
 import {
   BACKTEST_LOOKBACKS,
   DEFAULT_BACKTEST_INPUTS,
+  DEFAULT_LOOKBACK_MAX,
   IEX_ERA_TEXT,
   lookbackFits,
   lookbackStart,
@@ -683,12 +684,12 @@ const updateStrategyTool = tool({
     }),
 });
 
-/** The longest look-back up to a year the strategy's bars allow, as the run form picks (N234). */
+/** The longest look-back up to a year (a month for 5-minute bars) the strategy's bars allow, as the run form picks (N234, N708). */
 function defaultLookback(to: string, interval: BacktestInterval): BacktestLookback {
   const fits = BACKTEST_LOOKBACKS.filter(
     (l) =>
       lookbackFits(to, l, interval) &&
-      BACKTEST_LOOKBACKS.indexOf(l) <= BACKTEST_LOOKBACKS.indexOf('1y'),
+      BACKTEST_LOOKBACKS.indexOf(l) <= BACKTEST_LOOKBACKS.indexOf(DEFAULT_LOOKBACK_MAX[interval]),
   );
   return fits[fits.length - 1] ?? '1w';
 }
