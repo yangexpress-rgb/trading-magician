@@ -124,6 +124,11 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
   return answer as FetchAnswerer;
 }
 
+/** Requests answered side by side in one pass (N706, ADR 0195). */
+export const ANSWER_CONCURRENCY = 8;
+/** The pause before the next pass while requests keep arriving (N706). */
+export const BUSY_POLL_MS = 200;
+
 export interface CompanionFetchLoop {
   stop(): Promise<void>;
 }
@@ -140,10 +145,18 @@ export function startCompanionFetchLoop(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
   let lastClear = 0;
+  /** Whether the last pass answered anything: then the next one follows at once (N706). */
+  let busy = false;
 
   const pass = async () => {
     try {
-      for (const a of await answerCompanionFetches({ core: options.db, answer })) {
+      const answered = await answerCompanionFetches({
+        core: options.db,
+        answer,
+        concurrency: ANSWER_CONCURRENCY,
+      });
+      busy = answered.length > 0;
+      for (const a of answered) {
         if (a.error)
           options.logger.warn(
             { fetch: a.id, kind: a.kind, error: a.error },
@@ -169,9 +182,12 @@ export function startCompanionFetchLoop(
 
   const schedule = () => {
     if (stopped) return;
-    timer = setTimeout(() => {
-      running = pass().finally(schedule);
-    }, pollMs);
+    timer = setTimeout(
+      () => {
+        running = pass().finally(schedule);
+      },
+      busy ? BUSY_POLL_MS : pollMs,
+    );
   };
   running = pass().finally(schedule);
 

@@ -22,7 +22,7 @@ local Postgres and the Python jobs are later steps; nothing here changes where r
   page no longer lists pairings. The MCP endpoint refuses a `research_sync` token outright, and the
   companion API refuses every other scope, so neither can stand in for the other.
 - **The companion API (N336).** `/api/companion/v1` authenticates with the pairing token, 120 calls a
-  minute, and acts as the person who paired. `POST hello` records version, platform and when it was
+  minute (1,200 for a platform admin's companion since 2026-12-12, N706), and acts as the person who paired. `POST hello` records version, platform and when it was
   seen (`research_companion`, migration 0112). `GET instruments` (paged by id, demo instruments left
   out) and `GET membership` serve read-only reference data. Frozen Output pushes come with the
   trainer step.

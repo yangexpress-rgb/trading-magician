@@ -9,7 +9,13 @@ import {
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleMcpRequest } from '@/lib/server/agents/mcp';
-import { handleHello, handleInstruments, handleMembership } from '@/lib/server/companion/api';
+import {
+  COMPANION_ADMIN_CALLS_PER_MINUTE,
+  COMPANION_CALLS_PER_MINUTE,
+  handleHello,
+  handleInstruments,
+  handleMembership,
+} from '@/lib/server/companion/api';
 
 /**
  * The Local Companion API (storage separation S2, ADR 0116): only a
@@ -109,6 +115,37 @@ describe('Local Companion API (ADR 0116)', () => {
       { db: t.app.db, appUrl: APP_URL, enabled: true, sleep: async () => undefined },
     );
     expect(r.status).toBe(401);
+  });
+
+  it('caps calls a minute, higher for a platform admin’s companion (N706)', async () => {
+    const pair = async (email: string, admin: boolean) => {
+      const [u] = await t.auth.db
+        .insert(schema.users)
+        .values({ name: email, email })
+        .returning({ id: schema.users.id });
+      if (admin) await t.ownerSql`insert into platform_admin (user_id) values (${u!.id})`;
+      return (await as(u!.id, (tx) => pairCompanion(tx, u!.id))).token;
+    };
+    const hello = (token: string) =>
+      handleHello(req('hello', token, { version: '0.1.0', platform: 'x' }), { db: t.app.db });
+    const calls = async (token: string, n: number) => {
+      const out: number[] = [];
+      for (let i = 0; i < n; i += 1) out.push((await hello(token)).status);
+      return out;
+    };
+    expect(COMPANION_ADMIN_CALLS_PER_MINUTE).toBeGreaterThan(COMPANION_CALLS_PER_MINUTE);
+    // The window is a fixed minute, so a run that crosses its edge gets two minutes' worth.
+    const member = await calls(
+      await pair('cap-member@example.com', false),
+      2 * COMPANION_CALLS_PER_MINUTE + 1,
+    );
+    expect(member.slice(0, COMPANION_CALLS_PER_MINUTE).every((s) => s === 200)).toBe(true);
+    expect(member).toContain(429);
+    const admin = await calls(
+      await pair('cap-admin@example.com', true),
+      COMPANION_CALLS_PER_MINUTE + 1,
+    );
+    expect(admin.every((s) => s === 200)).toBe(true);
   });
 
   it('stops working once unpaired', async () => {
