@@ -43,7 +43,7 @@ import {
 import { Button, Card } from '@tm/ui';
 import { useMemo, type ReactNode } from 'react';
 import { useEditor } from './editor-context';
-import { EntryConditionsSection } from './entry-conditions';
+import { IvRangeField } from './entry-conditions';
 import { RulesCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect } from './fields';
 import { OptionLegFields } from './orders-editor';
@@ -155,20 +155,6 @@ export function ProcessEditor({
           </p>
           <ScheduleField definition={definition} onChange={onChange} />
         </section>
-      </fieldset>
-      {/* N716: entry conditions come before the blocks; each options block keeps its own range. */}
-      <fieldset disabled={!editable} className="mb-4">
-        <EntryConditionsSection
-          blocks={blocks}
-          issueAt={issueAt}
-          onGate={(id, gate) =>
-            setBlock(id, (x) => {
-              const { ivGate: _g, ...without } = x;
-              void _g;
-              return gate === undefined ? without : { ...without, ivGate: gate };
-            })
-          }
-        />
       </fieldset>
       {/* Its book and its back test capital (§3.1); its limits stay units × strike (O281). */}
       <div className="mb-4">
@@ -401,6 +387,7 @@ function BlockCard({
   onRemove: () => void;
 }) {
   const { block, index, leg } = b;
+  const { issueAt } = useEditor();
   const action = blockAction(leg);
   const asset = isAssetBlock(b);
   const assetAs = assetSide(b);
@@ -556,6 +543,21 @@ function BlockCard({
           </MiniSelect>
         )}
       </div>
+      {/* N716: the block's Entry condition, first, before the contract it trades. */}
+      {!asset && (
+        <IvRangeField
+          blockIndex={index}
+          gate={block.ivGate}
+          issueAt={issueAt}
+          onGate={(gate) =>
+            onBlock((x) => {
+              const { ivGate: _g, ...without } = x;
+              void _g;
+              return gate === undefined ? without : { ...without, ivGate: gate };
+            })
+          }
+        />
+      )}
       {asset ? (
         <p className="mt-2 text-sm text-ink-muted">
           {assetAs === 'sell'
@@ -627,7 +629,7 @@ function BlockCard({
           </div>
         ))}
       {!asset && (
-        // N716: the IV percentile range moved to Entry conditions, above the blocks.
+        // N716: the IV percentile range is the block's Entry condition, at the top of the card.
         <div className="mt-2 space-y-2">
           <p className="text-xs text-ink-muted">{quantityWords(b)}</p>
         </div>
