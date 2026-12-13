@@ -44,6 +44,19 @@ finish first, then fetch the missing mornings, 04:00–10:45 ET only.
 5. **Research only.** Nothing reaches production: the data and the per-day table stay on the Mac
    (rule A5); the companion's fetch path is already off under the production profile (ADR 0170).
 
+## Amendment (2026-12-13): the study's own windows
+
+Track B's folder on the Mac (all stored days, the day lists and the plan) was deleted at Yong's
+request on 2026-12-13, before the study ran. Yong chose to fetch only what the study needs:
+`tm-companion exthours-fetch --symbol SPY|QQQ` fetches, per study day, T's "afternoon"
+(16:00–17:16 ET: 16:30 + 15-minute fill window + 30-minute markout + a minute) and T+1's
+"morning" (04:00–10:46 ET), each a part with its own manifest (`trackb.exthours_window`), three
+parts side by side (12 open pages), plus the daily bars. It stops after three failed parts in a
+row (an outage) and is resumable. The 144 days with their strata and VIX closes are kept in
+`apps/companion/src/exthours-days.ts`, copied from the Track B S1 report's appendix (the same
+values the deleted plan held: VIX 14.00 to 35.89). Decision 1's whole-day reuse and the QQQ gate
+are superseded; decisions 2 to 5 stand.
+
 ## Consequences
 
 - The study waits on Track B's QQQ ingest (about 37 hours from restart), then about 8–9 hours of

@@ -1,16 +1,14 @@
-"""Extended-hours entry study (brief v0.1 §3, N655): one next-day morning window.
+"""Extended-hours entry study (brief v0.1 §3, N655): one fetched window of a day.
 
-The Track B sample days are not consecutive, so a sampled day T's next trading
-day T+1 is often not stored. The study needs T+1 only from 04:00 to 10:45 ET
-(10:00 + the 15-minute fill window + the 30-minute markout), so the companion
-fetches that window alone and this converter stores it the way S1 stores a
-whole day: the final tape (canceled and incorrect trades removed) and the
-quotes, as Parquet with the session and auction flags. A partial day cannot be
-tied out to the daily bar; instead the manifest records the window, the row
-counts and the first and last event, and the run refuses events outside the
-window or out of time order.
+The study needs two windows per study day T: T's after-hours ("afternoon",
+16:00–17:16 ET) and T+1's "morning" (04:00–10:46 ET). This converter stores a
+window the way Track B S1 stores a whole day: the final tape (canceled and
+incorrect trades removed) and the quotes, as Parquet with the session and
+auction flags. A window cannot be tied out to the daily bar; instead the
+manifest records the window, the row counts and the first and last event, and
+the run refuses events outside the window or out of time order.
 
-    python -m trackb.exthours_morning --symbol SPY --day 2026-06-04 \
+    python -m trackb.exthours_window --symbol SPY --day 2026-06-04 --part morning \
         --raw <raw dir> --out <exthours>/data/SPY --start <iso> --end <iso>
 
 Exit code 0: stored; 3: stored with problems (the day is fetched again);
@@ -49,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbol", required=True)
     ap.add_argument("--day", required=True)
+    ap.add_argument("--part", choices=["morning", "afternoon"], required=True)
     ap.add_argument("--raw", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--start", required=True)
@@ -85,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     status = "ok" if not problems else "problem"
 
     os.makedirs(a.out, exist_ok=True)
-    base = os.path.join(a.out, f"{day}.morning")
+    base = os.path.join(a.out, f"{day}.{a.part}")
     opts = {"compression": "zstd", "compression_level": 6}
     pq.write_table(with_flags(final, day, auction), f"{base}.trades.parquet", **opts)
     pq.write_table(with_flags(quotes, day, None), f"{base}.quotes.parquet", **opts)
@@ -96,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest = {
         "symbol": symbol,
         "day": day,
+        "part": a.part,
         "window": {"start": a.start, "end": a.end},
         "status": status,
         "problems": problems,

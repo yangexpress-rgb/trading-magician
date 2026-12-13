@@ -64,7 +64,15 @@ def day_n():
     return {"q": q, "tr": tr}
 
 
-PAIR = {"T": T, "prev": PREV, "next": NXT, "stratum": "calm", "source": "stored"}
+PAIR = {
+    "T": T,
+    "prev": PREV,
+    "next": NXT,
+    "stratum": "calm",
+    "vix": 18.0,
+    "afternoon": True,
+    "morning": True,
+}
 BARS = {PREV: {"c": 99.0}, T: {"c": 100.0}, NXT: {"o": 100.70}}
 
 
@@ -103,7 +111,7 @@ def test_mid_fill_touch_rule_and_markout():
 
 
 def test_missing_next_day_is_counted():
-    rows = X.day_rows({**PAIR, "source": None}, "SPY", day_t(), None, BARS, 18.0)
+    rows = X.day_rows({**PAIR, "morning": False}, "SPY", day_t(), None, BARS, 18.0)
     assert {by(rows, v, "buy")["status"] for v in "ACD"} == {"no_data"}
     assert by(rows, "B", "buy")["status"] == "ok"
 
@@ -145,10 +153,10 @@ def test_judgement_follows_the_rule():
 
 def test_run_verify_and_sanity_stop(tmp_path):
     home = tmp_path / "trackb"
-    data = home / "data" / "SPY"
+    data = home / "exthours" / "data" / "SPY"
     data.mkdir(parents=True)
 
-    def write(day, d):
+    def write(day, part, d):
         q, tr = d["q"], d["tr"]
         pq.write_table(
             pa.table(
@@ -160,7 +168,7 @@ def test_run_verify_and_sanity_stop(tmp_path):
                     "as": q.as_,
                 }
             ),
-            data / f"{day}.quotes.parquet",
+            data / f"{day}.{part}.quotes.parquet",
         )
         pq.write_table(
             pa.table(
@@ -171,18 +179,16 @@ def test_run_verify_and_sanity_stop(tmp_path):
                     "c": pa.array(tr.c, pa.list_(pa.string())),
                 }
             ),
-            data / f"{day}.trades.parquet",
+            data / f"{day}.{part}.trades.parquet",
         )
 
-    write(T, day_t())
-    write(NXT, day_n())
+    write(T, "afternoon", day_t())
+    write(NXT, "morning", day_n())
     ex = home / "exthours"
-    ex.mkdir()
     (ex / "pairs-SPY.json").write_text(json.dumps({"pairs": [PAIR]}))
     (ex / "bars-SPY.json").write_text(
         json.dumps([{"t": f"{d}T04:00:00Z", **b} for d, b in BARS.items()])
     )
-    (home / "plan.json").write_text(json.dumps({"byDate": {T: {"vix": 18.0}}}))
     assert X.run(str(home), "SPY", log=lambda *_: None) == 0
     assert X.verify(str(home), "SPY", log=lambda *_: None) == 0
     summary = json.loads(
@@ -208,3 +214,30 @@ def test_register_payload_shape():
         "net_edge_bps",
         "mid_fill_rate",
     }
+
+
+def test_missing_afternoon_is_counted():
+    rows = X.day_rows({**PAIR, "afternoon": False}, "SPY", None, day_n(), BARS, 18.0)
+    assert {r["status"] for r in rows if r["variant"] == "B"} == {"no_data"}
+    assert by(rows, "A", "buy")["status"] == "ok"
+
+
+def test_window_converter(tmp_path):
+    from trackb import exthours_window as W
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    q = {"t": "2026-06-04T13:00:00.5Z", "ax": "P", "ap": 100.02, "as": 100}
+    q.update({"bx": "P", "bp": 100.0, "bs": 100, "c": ["R"], "z": "B"})
+    (raw / "quotes-0.ndjson").write_text(json.dumps(q) + "\n")
+    t = {"t": "2026-06-04T13:31:00Z", "x": "P", "p": 100.01, "s": 10, "c": [" "]}
+    t.update({"i": 1, "z": "B"})
+    (raw / "trades-0.ndjson").write_text(json.dumps(t) + "\n")
+    out = tmp_path / "out"
+    args = ["--symbol", "SPY", "--day", NXT, "--part", "morning", "--raw", str(raw)]
+    args += ["--out", str(out), "--start", "2026-06-04T08:00:00Z"]
+    assert W.main(args + ["--end", "2026-06-04T14:45:59.999999999Z"]) == 0
+    m = json.loads((out / f"{NXT}.morning.manifest.json").read_text())
+    assert m["status"] == "ok" and m["part"] == "morning" and m["quotes"] == 1
+    # an event outside the window is a problem (exit 3, fetched again)
+    assert W.main(args + ["--end", "2026-06-04T13:10:00Z"]) == 3
