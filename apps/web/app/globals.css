@@ -84,3 +84,15 @@ table[data-phone-table] > tbody > tr > td:empty {
     font-size: max(16px, 1em);
   }
 }
+
+/*
+ * Tick boxes and radio buttons react only to the box and its own text (N721):
+ * a label that wraps one hugs its content instead of stretching across the row,
+ * so a stray click in the empty space beside it does nothing. Unlayered so it
+ * wins over flex/width utilities on those labels.
+ */
+label:has(input[type='checkbox'], input[type='radio']) {
+  width: fit-content;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
