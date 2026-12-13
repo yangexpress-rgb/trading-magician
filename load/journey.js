@@ -83,8 +83,10 @@ export function backtest(cookies) {
   const headers = { ...session(cookies), 'content-type': 'application/json' };
   const list = http.get(`${BASE}/api/v1/strategies`, { headers, tags: { kind: 'api' } });
   const strategies = list.json('items') || [];
-  if (!check(strategies, { 'has a strategy': (s) => s.length > 0 })) return;
-  const id = strategies[0].id;
+  // The seed's back-testable strategy (load-seed.ts LOAD_BACKTEST_NAME); blank ones are refused.
+  const target = strategies.find((s) => s.name === 'Load back test SPY');
+  if (!check(target, { 'has a back-testable strategy': (s) => Boolean(s) })) return;
+  const id = target.id;
   const started = Date.now();
   const queued = http.post(
     `${BASE}/api/v1/strategies/${id}/backtests`,
