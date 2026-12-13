@@ -43,6 +43,7 @@ import {
 import { Button, Card } from '@tm/ui';
 import { useMemo, type ReactNode } from 'react';
 import { useEditor } from './editor-context';
+import { EntryConditionsSection } from './entry-conditions';
 import { RulesCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect } from './fields';
 import { OptionLegFields } from './orders-editor';
@@ -154,6 +155,20 @@ export function ProcessEditor({
           </p>
           <ScheduleField definition={definition} onChange={onChange} />
         </section>
+      </fieldset>
+      {/* N716: entry conditions come before the blocks; each options block keeps its own range. */}
+      <fieldset disabled={!editable} className="mb-4">
+        <EntryConditionsSection
+          blocks={blocks}
+          issueAt={issueAt}
+          onGate={(id, gate) =>
+            setBlock(id, (x) => {
+              const { ivGate: _g, ...without } = x;
+              void _g;
+              return gate === undefined ? without : { ...without, ivGate: gate };
+            })
+          }
+        />
       </fieldset>
       {/* Its book and its back test capital (§3.1); its limits stay units × strike (O281). */}
       <div className="mb-4">
@@ -612,27 +627,9 @@ function BlockCard({
           </div>
         ))}
       {!asset && (
-        // Entry settings with the strike and expiry rules: the IV gate only
-        // sits a block out of an entry, it never closes a position.
+        // N716: the IV percentile range moved to Entry conditions, above the blocks.
         <div className="mt-2 space-y-2">
           <p className="text-xs text-ink-muted">{quantityWords(b)}</p>
-          <ExitField
-            id={idOf('ivgate')}
-            label="IV percentile (1 year), at least"
-            checkbox="Enter only when the IV percentile is high enough"
-            min={0}
-            max={100}
-            value={block.ivGate?.minPercentile}
-            fallback={50}
-            hint="Reads the underlying's stored IV percentile, the one stock strategies use as a condition. Until 120 days of IV history exist, or with no reading in the last 5 trading days, it is unknown and the block sits the day out."
-            onChange={(v) =>
-              onBlock((x) => {
-                const { ivGate: _g, ...without } = x;
-                void _g;
-                return v === undefined ? without : { ...without, ivGate: { minPercentile: v } };
-              })
-            }
-          />
         </div>
       )}
       {!asset && action && (

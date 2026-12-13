@@ -996,6 +996,12 @@ export type ProcessExit = z.infer<typeof processExitSchema>;
 /** A leg set's legs (amendment A1): 1 to 4 options legs of one block. */
 export const PROCESS_MAX_SET_LEGS = 4;
 
+/** An IV gate bound: a percentile from 0 to 100 (N716). */
+const ivPercentileBound = z
+  .number()
+  .min(0, 'Use a percentile from 0 to 100')
+  .max(100, 'Use a percentile from 0 to 100');
+
 export const processBlockSchema = z.object({
   /** The block's id, also the id of its (first) leg in the Entry. */
   id: z.string().min(1),
@@ -1037,14 +1043,29 @@ export const processBlockSchema = z.object({
    * when the underlying's stored IV percentile (1 year, the
    * `options.iv_percentile_252d` signal stock strategies read) is at or above
    * `minPercentile`. An unknown reading sits the day out, recorded.
+   *
+   * IV gate range brief v0.1 (N716, ADR 0199): a range with two optional,
+   * inclusive bounds. `minPercentile` is the lower bound (so every gate saved
+   * as "at least X" parses unchanged, its hash too) and `maxPercentile` the
+   * upper; at least one is set. Kept on the block (Yong's option A): the
+   * editor shows each block's range in an Entry conditions section first.
    */
   ivGate: z
     .object({
-      minPercentile: z
-        .number()
-        .min(0, 'Use a percentile from 0 to 100')
-        .max(100, 'Use a percentile from 0 to 100'),
+      minPercentile: ivPercentileBound.optional(),
+      maxPercentile: ivPercentileBound.optional(),
     })
+    .refine(
+      (g) => g.minPercentile !== undefined || g.maxPercentile !== undefined,
+      'Set a lower or an upper bound',
+    )
+    .refine(
+      (g) =>
+        g.minPercentile === undefined ||
+        g.maxPercentile === undefined ||
+        g.minPercentile <= g.maxPercentile,
+      { message: 'Make the lower bound no more than the upper bound', path: ['maxPercentile'] },
+    )
     .optional(),
   /** Optional; shown as its action in words when empty. */
   name: z.string().trim().max(60).optional(),

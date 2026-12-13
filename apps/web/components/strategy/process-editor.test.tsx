@@ -2,6 +2,7 @@ import {
   addBlockLeg,
   changeBlockAction,
   newWheelDefinition,
+  parseDefinition,
   WHEEL_CALL_LEG_ID,
   WHEEL_DEFAULTS,
   WHEEL_PUT_LEG_ID,
@@ -12,6 +13,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { EditorContext, type EditorContextValue } from './editor-context';
 import { ProcessEditor } from './process-editor';
+import { parseIvBound, withIvBound } from './entry-conditions';
+import { S00188_STORED } from '@tm/domain/iv-gate-fixtures';
 
 /** The process editor (N419, ADR 0127) on the Wheel preset and on a changed process. */
 
@@ -144,5 +147,59 @@ describe('the process editor (N419)', () => {
     expect(t).toContain('A set that sells a leg is defined risk');
     expect(html).toContain('aria-label="Leg 2 of Block 1: buy or sell"');
     expect(t).not.toContain('Never sell a call below');
+  });
+});
+
+/** IV gate range brief v0.1 §3.2, §6 E1 (N716): Entry conditions before the blocks. */
+describe('Entry conditions (N716)', () => {
+  it('render before the blocks, after When it decides, with a new strategy unset', () => {
+    const t = text(render(wheel()));
+    const decides = t.indexOf('When it decides');
+    const conditions = t.indexOf('Entry conditions');
+    const blocks = t.lastIndexOf('Block 1: Sell put');
+    expect(decides).toBeGreaterThan(-1);
+    expect(conditions).toBeGreaterThan(decides);
+    expect(blocks).toBeGreaterThan(conditions);
+    // The Wheel has two options blocks: a row each.
+    expect(t).toContain('Block 1: Sell put Enter only when the IV percentile is between');
+    expect(t).toContain('Block 2: Sell call Enter only when the IV percentile is between');
+    expect(t).not.toMatch(/high enough|IV percentile \(1 year\), at least/);
+    const html = render(wheel());
+    expect(html).toMatch(/id="block-1-iv-min"[^>]*value=""/);
+    expect(html).toMatch(/id="block-1-iv-max"[^>]*value=""/);
+  });
+
+  it('S00188 opens with its floor as the lower bound and no upper bound (R1)', () => {
+    const html = render(parseDefinition(S00188_STORED));
+    expect(html).toMatch(/id="block-1-iv-min"[^>]*value="30"/);
+    expect(html).toMatch(/id="block-1-iv-max"[^>]*value=""/);
+    // One options block: one row, no block label.
+    expect(text(html)).not.toContain('Block 1: Sell put + Sell call Enter only');
+  });
+
+  it('setting and clearing each bound saves and reloads exactly', () => {
+    const roundTrip = (gate: ReturnType<typeof withIvBound>) => {
+      const def = wheel();
+      const [first, ...rest] = def.process?.blocks ?? [];
+      const saved = {
+        ...def,
+        process: {
+          units: 1,
+          blocks: first ? [gate ? { ...first, ivGate: gate } : first, ...rest] : [],
+        },
+      };
+      return parseDefinition(JSON.parse(JSON.stringify(saved))).process?.blocks[0]?.ivGate;
+    };
+    let gate = withIvBound(undefined, 'maxPercentile', parseIvBound('30'));
+    expect(roundTrip(gate)).toEqual({ maxPercentile: 30 });
+    gate = withIvBound(gate, 'minPercentile', parseIvBound('20'));
+    expect(roundTrip(gate)).toEqual({ minPercentile: 20, maxPercentile: 30 });
+    gate = withIvBound(gate, 'maxPercentile', parseIvBound(''));
+    expect(roundTrip(gate)).toEqual({ minPercentile: 20 });
+    gate = withIvBound(gate, 'minPercentile', parseIvBound(''));
+    expect(gate).toBeUndefined();
+    expect(roundTrip(gate)).toBeUndefined();
+    expect(parseIvBound('140')).toBe(100);
+    expect(parseIvBound(' ')).toBeUndefined();
   });
 });

@@ -760,10 +760,22 @@ export interface ProcessRunReport {
    */
   ivGate?: {
     unknownDays: number;
+    /** Known readings outside the range, either side (named before the range, N716). */
     belowDays: number;
+    /** Of those, readings over the upper bound (N716); absent on runs before the range. */
+    aboveDays?: number;
     firstKnown: string | null;
     monthsUnknownAtStart: number;
-    sitOuts: { on: string; blockId: string; unknown: boolean; percentile: number | null }[];
+    sitOuts: {
+      on: string;
+      blockId: string;
+      unknown: boolean;
+      percentile: number | null;
+      /** Which side of the range a known reading fell (N716). */
+      outside?: 'below' | 'above';
+      /** The sit-out refused the replacement of a roll this decision (N717). */
+      rolled?: boolean;
+    }[];
   };
 }
 

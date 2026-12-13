@@ -1116,6 +1116,71 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     await stopAndClose(inside.id, insideRun.id);
   });
 
+  it('R-a (N717): a spread rolls out, the IV gate refuses its replacement, and the sit-out says it followed the roll', async () => {
+    const on: Block['on'] = {
+      expired: { kind: 'end' },
+      assigned: { kind: 'end' },
+      closedEarly: { kind: 'end' },
+    };
+    const roll = [{ kind: 'optionRoll' as const, id: 'ra-roll', days: 2 }];
+    clock = Date.parse('2027-01-19T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const signal = (asOfDate: string, pct: number) =>
+      saveOptionSignal(t.worker.db, {
+        underlyingId: ztsta,
+        asOfDate,
+        values: {
+          ...Object.fromEntries(OPTION_SIGNAL_FIELDS.map((f) => [f, null])),
+          iv30: 0.2,
+          iv_percentile_252d: pct,
+        } as OptionSignalValues,
+        ivHistoryDays: 200,
+        expiries: [],
+        underlyingClose: price.toNumber(),
+        riskFreeRate: 0.04,
+        dividendYield: 0,
+        source: 'recorded',
+        feed: 'alpaca_bars',
+        computedAt: new Date(clock),
+      });
+    // Friday's close reads 60: Tuesday's decision opens; Tuesday's close reads 20.
+    await signal('2027-01-15', 60);
+    const first = addDays(nyDate(now()), 3);
+    listAndQuote(first, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, { shortPut: 10, longPut: 13, dte: 3, on, exits: roll });
+    def.process!.blocks[0]!.ivGate = { minPercentile: 50, maxPercentile: 90 };
+    const s = await start('Spread roll gated', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    expect((await entries(s.id)).map((r) => r.state)).toEqual(['filled', 'filled']);
+    await signal('2027-01-19', 20);
+    // Wednesday: 2 days left, the short out of the money: the set rolls out.
+    clock = Date.parse('2027-01-20T15:31:00Z');
+    const later = addDays(nyDate(now()), 3);
+    listAndQuote(later, atm, fair(atm), { fillAtMid: true });
+    quoteAll(first, atm, fair(atm), { fillAtMid: true });
+    await pass();
+    expect((await flattens(s.id))[0]?.closeReason).toMatch(/^Rolled: /);
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    // No replacement: the gate refused it, and the record links the two.
+    expect((await entries(s.id)).filter((r) => r.state === 'filled')).toHaveLength(2);
+    const sat = (await stateOf(s.id)) as {
+      wheel?: { ivSitOuts?: string[]; last?: { why: string[] } };
+    };
+    expect(sat.wheel?.ivSitOuts).toEqual(['2027-01-20']);
+    expect(sat.wheel?.last?.why).toContain(
+      "Block 1 (Sell put + Buy put): rolled out; the replacement sat out: ZTSTA's IV percentile 20 on 2027-01-19 is below 50, outside the range 50 to 90",
+    );
+    expect(await transitions(run.id)).toEqual([]);
+    await stopAndClose(s.id, run.id);
+  });
+
   it('SF9: G3: each set reserves its width; a unit the cash can’t cover waits, and an open set’s reserve stays netted', async () => {
     clock = Date.parse('2027-01-25T15:31:00Z');
     const price = await ztstaPrice();

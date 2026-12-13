@@ -275,6 +275,11 @@ export interface WheelRunState {
   sitOuts?: string[] | undefined;
   /** N566: the New York days a block's IV percentile gate sat out. */
   ivSitOuts?: string[] | undefined;
+  /**
+   * N717 (R-a): the New York day units rolled out and the blocks they rolled
+   * from, so a gate that refuses the replacement says it followed the roll.
+   */
+  rolled?: { day: string; blocks: string[] } | undefined;
   /** N613: the last New York day the run sold, so sit-out days count from it. */
   soldOn?: string | undefined;
   sales?: number | undefined;

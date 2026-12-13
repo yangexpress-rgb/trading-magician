@@ -520,6 +520,46 @@ describe('an order waiting for its contract to trade (PB1 checks 7 and 8)', () =
     expect(report.sales[1]).toMatchObject({ symbol: P2.symbol, openedOn: day(21) });
     expect(report.moves).toHaveLength(0);
   });
+
+  it('R-a (N717): a roll whose replacement the IV gate refuses says so, with the reading and the bound', async () => {
+    const P2 = contract(E2, 'put', 110);
+    const roll = oneBlock([leg('put', 'Sell put', 'sell_short', spec('put', { type: 'atm' }))], {
+      exits: [{ kind: 'optionRoll', id: 'r', days: 7 }],
+      ivGate: { minPercentile: 30 },
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const data = underlying(25, (i) => (i < 15 ? 100 : 110));
+    const reading = (i: number, pct: number) => ({
+      asOfDate: day(i),
+      values: { iv_percentile_252d: pct } as never,
+      source: 'recorded' as const,
+      ivHistoryDays: 200,
+    });
+    data.options = new Map([
+      [A, [reading(0, 50), reading(18, 12), reading(19, 12), reading(20, 12)]],
+    ]);
+    const { report } = await run(
+      roll,
+      data,
+      [P, P2],
+      { [P.symbol]: contractBars(0, 24, () => 1), [P2.symbol]: contractBars(0, 30, () => 4) },
+      day(22),
+    );
+    expect(report.sales).toHaveLength(1);
+    expect(report.sales[0]).toMatchObject({ outcome: 'rolled', closedOn: day(21) });
+    expect(report.decisions.find((d) => d.on === day(20))?.why).toContain(
+      `Block 1 (Sell put): rolled out; the replacement sat out: DEMO-A's IV percentile 12 on ${day(20)} is below 30`,
+    );
+    expect(report.ivGate?.sitOuts[0]).toMatchObject({
+      on: day(20),
+      rolled: true,
+      outside: 'below',
+    });
+    // The next day is an ordinary sit-out.
+    expect(report.decisions.find((d) => d.on === day(21))?.why[0]).toMatch(
+      /^Block 1 \(Sell put\): sat out/,
+    );
+  });
 });
 
 describe('an Asset block (PB1)', () => {
@@ -1048,6 +1088,81 @@ describe('an undefined-risk sold set (P0a, N560, ADR 0154)', () => {
       belowDays: 1,
       firstKnown: day(3),
     });
+  });
+
+  /** IV gate range brief v0.1 §6 (N716–N718): one reading a day, 0 to 9. */
+  const gated = async (
+    gate: { minPercentile?: number; maxPercentile?: number },
+    readings: (number | null | 'none')[],
+  ) => {
+    const def = straddle(true);
+    def.process!.blocks[0]!.ivGate = gate as never;
+    const data = underlying(25, () => 100);
+    data.options = new Map([
+      [
+        A,
+        readings.flatMap((pct, i) =>
+          pct === 'none'
+            ? []
+            : [
+                {
+                  asOfDate: day(i),
+                  values: { iv_percentile_252d: pct } as never,
+                  source: 'recorded' as const,
+                  ivHistoryDays: 200,
+                },
+              ],
+        ),
+      ],
+    ]);
+    return run(def, data, [P100, C100], bars, day(8), { initialCapital: '2000' });
+  };
+
+  it('C1: a ceiling of 30 skips the days above it, each naming the reading and the bound', async () => {
+    const { report, result } = await gated({ maxPercentile: 30 }, [62, 45, 25]);
+    expect(report.sales[0]?.openedOn).toBe(day(3));
+    expect(report.decisions.map((d) => d.why)).toEqual([
+      [
+        `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile 62 on ${day(0)} is above 30, outside the range up to 30`,
+      ],
+      [
+        `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile 45 on ${day(1)} is above 30, outside the range up to 30`,
+      ],
+    ]);
+    expect(report.ivGate).toMatchObject({ unknownDays: 0, belowDays: 2, aboveDays: 2 });
+    // B1 (N718): the run says what the gate judged.
+    expect(result.assumptions.find((a) => a.startsWith('The IV percentile gate'))).toBe(
+      `The IV percentile gate reads the underlying's stored IV percentile (1 year), known only after 120 days of IV history; a day with no stored row carries the last reading up to 5 trading days, and a stored row with no percentile is unknown. Unknown sits the block out: 0 decisions sat out unknown, it first read a percentile on ${day(0)}; a known reading fell outside the range on 2 decisions.`,
+    );
+  });
+
+  it('C2 + C3: a band of 20 to 40 skips below and above, and enters on a bound', async () => {
+    const { report } = await gated({ minPercentile: 20, maxPercentile: 40 }, [10, 55, 40]);
+    expect(report.sales[0]?.openedOn).toBe(day(3));
+    expect(report.decisions.slice(0, 2).map((d) => d.why[0])).toEqual([
+      `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile 10 on ${day(0)} is below 20, outside the range 20 to 40`,
+      `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile 55 on ${day(1)} is above 40, outside the range 20 to 40`,
+    ]);
+    expect(report.ivGate).toMatchObject({ belowDays: 2, aboveDays: 1 });
+  });
+
+  it('C5: a missing row carries the last reading; a stored row with no percentile is unknown at once', async () => {
+    // Only day 0 has a row: days 1 to 5 carry it (5 trading days old at most), days 6 to 8 are unknown.
+    const carried = await gated({ minPercentile: 30 }, [20]);
+    expect(carried.report.decisions.map((d) => d.why[0])).toEqual([
+      ...Array.from({ length: 6 }, () =>
+        expect.stringContaining(`IV percentile 20 on ${day(0)} is below 30`),
+      ),
+      ...Array.from({ length: 3 }, () =>
+        expect.stringContaining('unknown: no stored reading in the last 5 trading days'),
+      ),
+    ]);
+    expect(carried.report.ivGate).toMatchObject({ unknownDays: 3, belowDays: 6 });
+    // A row stored with no percentile does not fall back to the day before.
+    const stored = await gated({ minPercentile: 60 }, [50, null, 70]);
+    expect(stored.report.decisions[1]?.why[0]).toContain(
+      `sat out: DEMO-A's IV percentile is unknown on ${day(1)}`,
+    );
   });
 
   it('the credit-multiple stop (N565) closes the set once buying it back costs 2 × the credit', async () => {

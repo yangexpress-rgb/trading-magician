@@ -369,6 +369,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     blockId: string;
     unknown: boolean;
     percentile: number | null;
+    outside?: 'below' | 'above';
+    rolled?: boolean;
   }[] = [];
   let gateFirstKnown: string | null = null;
 
@@ -1279,6 +1281,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           });
         }
       }
+      // R-a (N717): blocks whose units rolled out this decision, so a gate
+      // that refuses the replacement says it followed the roll.
+      const rolledBlocks = new Set([...rolling].map((h) => h.sale.blockId ?? ''));
       if (rolling.size > 0) {
         // The rolled units are free to open again: their positions read as rolled now.
         const freed = new Set([...rolling].map((h) => `${h.sale.legId}|${h.sale.attempt}`));
@@ -1436,12 +1441,19 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             );
             if (!reading.unknown) gateFirstKnown ??= day;
             if (!reading.pass) {
-              why.push(`${label(b.block.id)}: ${reading.words}`);
+              const rolled = rolledBlocks.has(b.block.id);
+              why.push(
+                rolled
+                  ? `${label(b.block.id)}: rolled out; the replacement ${reading.words}`
+                  : `${label(b.block.id)}: ${reading.words}`,
+              );
               gateSitOuts.push({
                 on: day,
                 blockId: b.block.id,
                 unknown: reading.unknown,
                 percentile: reading.percentile,
+                ...(reading.outside ? { outside: reading.outside } : {}),
+                ...(rolled ? { rolled: true } : {}),
               });
               continue;
             }
@@ -1708,6 +1720,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         input.openingVwap ? PROCESS_ASSUMPTIONS_VWAP : PROCESS_ASSUMPTIONS,
       ),
       ...legExitAssumptions(def),
+      ...ivGateAssumptions(report.ivGate),
     ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({
@@ -1824,17 +1837,43 @@ export function hasSoldSet(def: StrategyDefinition): boolean {
 }
 
 /**
+ * B1 (N718): a gated run's Assumptions line, so the window the gate could
+ * judge is disclosed: the days it read unknown (before the stored IV series,
+ * or a row with no percentile), the first day it read one, and the days a
+ * known reading fell outside the range. Nothing for a run with no gate.
+ */
+export function ivGateAssumptions(gate: ProcessRunReport['ivGate']): string[] {
+  if (!gate) return [];
+  const days = (n: number) => `${n} decision${n === 1 ? '' : 's'}`;
+  const first = gate.firstKnown
+    ? `it first read a percentile on ${gate.firstKnown}${gate.monthsUnknownAtStart > 0 ? `, ${gate.monthsUnknownAtStart} months after the run's start` : ''}`
+    : 'it never read a percentile in this run';
+  const above = gate.aboveDays ?? 0;
+  const outside =
+    gate.belowDays === 0
+      ? 'no known reading fell outside the range'
+      : above > 0 && above < gate.belowDays
+        ? `a known reading fell outside the range on ${days(gate.belowDays)} (${gate.belowDays - above} below, ${above} above)`
+        : `a known reading fell outside the range on ${days(gate.belowDays)}`;
+  return [
+    `The IV percentile gate reads the underlying's stored IV percentile (1 year), known only after 120 days of IV history; a day with no stored row carries the last reading up to 5 trading days, and a stored row with no percentile is unknown. Unknown sits the block out: ${days(gate.unknownDays)} sat out unknown, ${first}; ${outside}.`,
+  ];
+}
+
+/**
  * P2 (N566): what a run's IV gate sat out. `monthsUnknownAtStart` counts the
  * calendar months from the run's first day until the gate first read a
  * percentile, part months counted as the fraction of their days.
  */
 export function ivGateSummary(
-  sitOuts: readonly { on: string; blockId: string; unknown: boolean; percentile: number | null }[],
+  sitOuts: readonly NonNullable<ProcessRunReport['ivGate']>['sitOuts'][number][],
   firstKnown: string | null,
   firstDay: string,
 ): NonNullable<ProcessRunReport['ivGate']> {
   const unknownDays = sitOuts.filter((s) => s.unknown).length;
+  // `belowDays` kept its name from the floor-only gate: every known reading outside the range.
   const belowDays = sitOuts.length - unknownDays;
+  const aboveDays = sitOuts.filter((s) => s.outside === 'above').length;
   const until = firstKnown ?? sitOuts.at(-1)?.on ?? firstDay;
   const months =
     (Date.parse(`${until}T12:00:00Z`) - Date.parse(`${firstDay}T12:00:00Z`)) /
@@ -1842,6 +1881,7 @@ export function ivGateSummary(
   return {
     unknownDays,
     belowDays,
+    aboveDays,
     firstKnown,
     monthsUnknownAtStart: Math.max(0, Math.round(months * 10) / 10),
     sitOuts: sitOuts.map((s) => ({ ...s })),

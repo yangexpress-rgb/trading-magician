@@ -407,7 +407,7 @@ export function cycleStory(input: {
           ? NOT_RECORDED
           : `${money(c.reserve)}, on the fill prices (the return basis)`,
       ivGate: input.ivGate
-        ? 'IV gate: passed at this decision (its reading is not recorded).'
+        ? 'IV percentile range: inside it at this decision (its reading is not recorded).'
         : null,
     },
     held,

@@ -1,4 +1,10 @@
-import { ivGateCheck, processBlocks, type OptionSignal, type StrategyDefinition } from '@tm/domain';
+import {
+  ivGateCheck,
+  ivGateNeeds,
+  processBlocks,
+  type OptionSignal,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 
 /**
@@ -21,7 +27,7 @@ export function IvGateCard({
   return (
     <Card aria-labelledby="iv-gate-heading" className="mb-6">
       <h2 id="iv-gate-heading" className="section-title">
-        IV percentile gate
+        IV percentile range
       </h2>
       <p className="mt-1 text-sm">
         {signal ? (
@@ -46,9 +52,15 @@ export function IvGateCard({
           return (
             <li key={b.block.id}>
               <Badge tone={r.pass ? 'ok' : 'warn'} icon={false} className="mr-2">
-                {r.pass ? 'Open' : r.unknown ? 'Unknown: sits out' : 'Below: sits out'}
+                {r.pass
+                  ? 'Open'
+                  : r.unknown
+                    ? 'Unknown: sits out'
+                    : r.outside === 'above'
+                      ? 'Above: sits out'
+                      : 'Below: sits out'}
               </Badge>
-              Block {b.index + 1} needs {gate.minPercentile} or more.
+              Block {b.index + 1} needs {ivGateNeeds(gate)}.
             </li>
           );
         })}
