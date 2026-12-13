@@ -16,13 +16,14 @@
    Judging is unchanged apart from the comparison: same point, same `signalAt` reading, unknown sits
    out. Skips name the reading and the bound ("IV percentile 62 on … is above 30, outside the range
    up to 30"); a floor-only gate keeps its words from before the range.
-2. **Per block, shown first (option A).** The condition stays on each block, so a Wheel can gate its
-   puts and not its calls, and nothing is consolidated. The process editor gains an **Entry
-   conditions** section between "When it decides" and the blocks, with one row per options block
-   ("Enter only when the IV percentile is between [ ] and [ ]"; an empty field is no limit on that
-   side); a one-block process shows one row with no block label. The field leaves the block card.
-   Minimum credit and the cost floor stay in the block card; they are the named next candidates for
-   the section.
+2. **Per block, inside each block (option A; placement amended 2026-12-13).** The condition stays on
+   each block, so a Wheel can gate its puts and not its calls, and nothing is consolidated. First
+   built as a strategy-level "Entry conditions" section listing one row per block (PR #575); Yong
+   then asked for it inside each block, since the set-up is by block. Each options block card shows
+   its own "Entry condition" first, under the block's name and action and before the contract it
+   trades: "Enter only when the IV percentile is between [ ] and [ ]", an empty field meaning no
+   limit on that side. A block added later offers it the same way, unset until the person fills it
+   in. Minimum credit and the cost floor stay where they are; they are the named next candidates.
 3. **A roll whose replacement the gate refuses says so (N717, R-a).** Rolls keep their mechanics: the
    buy-back frees the unit and the replacement opens through the ordinary open, which judges the
    gate. When it refuses, the sit-out reads "rolled out; the replacement sat out: …" with the

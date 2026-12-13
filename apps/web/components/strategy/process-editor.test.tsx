@@ -1,6 +1,7 @@
 import {
   addBlockLeg,
   changeBlockAction,
+  newProcessBlock,
   newWheelDefinition,
   parseDefinition,
   WHEEL_CALL_LEG_ID,
@@ -150,31 +151,50 @@ describe('the process editor (N419)', () => {
   });
 });
 
-/** IV gate range brief v0.1 §3.2, §6 E1 (N716): Entry conditions before the blocks. */
-describe('Entry conditions (N716)', () => {
-  it('render before the blocks, after When it decides, with a new strategy unset', () => {
-    const t = text(render(wheel()));
-    const decides = t.indexOf('When it decides');
-    const conditions = t.indexOf('Entry conditions');
-    const blocks = t.lastIndexOf('Block 1: Sell put');
-    expect(decides).toBeGreaterThan(-1);
-    expect(conditions).toBeGreaterThan(decides);
-    expect(blocks).toBeGreaterThan(conditions);
-    // The Wheel has two options blocks: a row each.
-    expect(t).toContain('Block 1: Sell put Enter only when the IV percentile is between');
-    expect(t).toContain('Block 2: Sell call Enter only when the IV percentile is between');
-    expect(t).not.toMatch(/high enough|IV percentile \(1 year\), at least/);
+/** IV gate range brief v0.1 §6 E1 (N716): each block's Entry condition, inside its card. */
+describe("a block's Entry condition (N716)", () => {
+  it('sits inside each options block, first, with a new strategy unset; no strategy-level section', () => {
     const html = render(wheel());
-    expect(html).toMatch(/id="block-1-iv-min"[^>]*value=""/);
-    expect(html).toMatch(/id="block-1-iv-max"[^>]*value=""/);
+    const t = text(html);
+    expect(t).not.toContain('Entry conditions');
+    for (const [n, title] of [
+      [1, 'Block 1: Sell put'],
+      [2, 'Block 2: Sell call'],
+    ] as const) {
+      const card = t.indexOf(title);
+      const condition = t.indexOf(
+        'Entry condition Enter only when the IV percentile is between',
+        card,
+      );
+      const contract = t.indexOf('Strike', card);
+      expect(card).toBeGreaterThan(-1);
+      expect(condition).toBeGreaterThan(card);
+      expect(contract).toBeGreaterThan(condition);
+      expect(html).toMatch(new RegExp(`id="block-${n}-iv-min"[^>]*value=""`));
+      expect(html).toMatch(new RegExp(`id="block-${n}-iv-max"[^>]*value=""`));
+    }
+    expect(t).not.toMatch(/high enough|IV percentile \(1 year\), at least/);
+  });
+
+  it('a newly added block offers it too, unset until the person fills it in', () => {
+    const def = wheel();
+    const { block, leg } = newProcessBlock(def, WHEEL_DEFAULTS.put);
+    const added: StrategyDefinition = {
+      ...def,
+      entry: { ...def.entry, orders: [...def.entry.orders, leg] },
+      process: { units: def.process?.units ?? 1, blocks: [...(def.process?.blocks ?? []), block] },
+    };
+    expect(block.ivGate).toBeUndefined();
+    const html = render(added);
+    expect(html).toContain('data-testid="block-3-entry-condition"');
+    expect(html).toMatch(/id="block-3-iv-min"[^>]*value=""/);
+    expect(html).toMatch(/id="block-3-iv-max"[^>]*value=""/);
   });
 
   it('S00188 opens with its floor as the lower bound and no upper bound (R1)', () => {
     const html = render(parseDefinition(S00188_STORED));
     expect(html).toMatch(/id="block-1-iv-min"[^>]*value="30"/);
     expect(html).toMatch(/id="block-1-iv-max"[^>]*value=""/);
-    // One options block: one row, no block label.
-    expect(text(html)).not.toContain('Block 1: Sell put + Sell call Enter only');
   });
 
   it('setting and clearing each bound saves and reloads exactly', () => {
