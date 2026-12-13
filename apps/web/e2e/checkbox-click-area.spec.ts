@@ -20,7 +20,7 @@ test('a tick box ignores clicks on the empty part of its row', async ({ page }) 
   const box = hard.getByRole('checkbox', { name: 'Use this band' });
   await expect(box).toBeChecked();
 
-  const label = hard.locator('label', { has: box });
+  const label = box.locator('xpath=ancestor::label[1]');
   const labelBox = (await label.boundingBox())!;
   const groupBox = (await hard.boundingBox())!;
   // The label is far narrower than its row.
