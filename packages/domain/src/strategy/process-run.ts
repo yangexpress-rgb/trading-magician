@@ -1070,23 +1070,53 @@ export interface IvGateReading {
   asOf: string | null;
   /** Prior days of IV30 the percentile was computed over (it needs 120). */
   historyDays: number | null;
+  /** A known reading outside the range (N716): under its lower bound or over its upper. */
+  outside?: 'below' | 'above';
   /** "IV percentile 57.5 on 2026-12-03 (247 days of history) is at or above 50". */
   words: string;
 }
 
+type IvGate = NonNullable<ProcessBlock['ivGate']>;
+
 const pctWords = (v: number) => String(Math.round(v * 10) / 10);
+
+/** The range's bounds (N716); `minPercentile` alone is the gate saved before the range. */
+export function ivGateBounds(gate: IvGate): { lower?: number; upper?: number } {
+  return {
+    ...(gate.minPercentile !== undefined ? { lower: gate.minPercentile } : {}),
+    ...(gate.maxPercentile !== undefined ? { upper: gate.maxPercentile } : {}),
+  };
+}
+
+/** "at least 50", "at most 30", "20 to 40": what the gate needs. */
+export function ivGateNeeds(gate: IvGate): string {
+  const { lower, upper } = ivGateBounds(gate);
+  if (lower !== undefined && upper !== undefined) return `${pctWords(lower)} to ${pctWords(upper)}`;
+  if (upper !== undefined) return `at most ${pctWords(upper)}`;
+  return `at least ${pctWords(lower ?? 0)}`;
+}
+
+/** "the range up to 30", "the range from 50", "the range 20 to 40". */
+function rangeWords(gate: IvGate): string {
+  const { lower, upper } = ivGateBounds(gate);
+  if (lower !== undefined && upper !== undefined)
+    return `the range ${pctWords(lower)} to ${pctWords(upper)}`;
+  if (upper !== undefined) return `the range up to ${pctWords(upper)}`;
+  return `the range from ${pctWords(lower ?? 0)}`;
+}
 
 /**
  * The gate on the signal visible now (`signalAt`, the existing stock-strategy
  * rule): the latest stored day whose close has passed, at most 5 trading days
- * old. Unknown never opens (D4).
+ * old. Unknown never opens (D4). Both bounds are inclusive (N716): a reading
+ * equal to a bound opens. A floor-only gate reads exactly as before the range.
  */
 export function ivGateCheck(
-  gate: NonNullable<ProcessBlock['ivGate']>,
+  gate: IvGate,
   signal: OptionSignal | undefined,
   symbol: string,
 ): IvGateReading {
-  const p = gate.minPercentile;
+  const { lower, upper } = ivGateBounds(gate);
   if (!signal)
     return {
       pass: false,
@@ -1094,7 +1124,7 @@ export function ivGateCheck(
       percentile: null,
       asOf: null,
       historyDays: null,
-      words: `sat out: ${symbol}'s IV percentile is unknown: no stored reading in the last 5 trading days (the gate needs at least ${pctWords(p)})`,
+      words: `sat out: ${symbol}'s IV percentile is unknown: no stored reading in the last 5 trading days (the gate needs ${ivGateNeeds(gate)})`,
     };
   const v = signal.values.iv_percentile_252d;
   const base = { asOf: signal.asOfDate, historyDays: signal.ivHistoryDays };
@@ -1109,21 +1139,56 @@ export function ivGateCheck(
           ? `sat out: ${symbol}'s IV percentile is unknown on ${signal.asOfDate}: ${signal.ivHistoryDays} of the ${IV_RANK_MIN_HISTORY} days of IV history it needs`
           : `sat out: ${symbol}'s IV percentile is unknown on ${signal.asOfDate}`,
     };
-  const pass = v >= p;
+  const outside: IvGateReading['outside'] =
+    lower !== undefined && v < lower
+      ? 'below'
+      : upper !== undefined && v > upper
+        ? 'above'
+        : undefined;
+  const reading = `${symbol}'s IV percentile ${pctWords(v)} on ${signal.asOfDate}`;
+  const floorOnly = upper === undefined;
+  if (!outside) {
+    const within =
+      lower !== undefined && upper !== undefined
+        ? `is between ${pctWords(lower)} and ${pctWords(upper)}`
+        : floorOnly
+          ? `is at or above ${pctWords(lower ?? 0)}`
+          : `is at or below ${pctWords(upper)}`;
+    return {
+      ...base,
+      pass: true,
+      unknown: false,
+      percentile: v,
+      words: `${reading} (${signal.ivHistoryDays} days of history) ${within}`,
+    };
+  }
+  // A floor-only gate keeps its words from before the range (R1).
+  const why =
+    outside === 'below'
+      ? floorOnly
+        ? `is below ${pctWords(lower ?? 0)}`
+        : `is below ${pctWords(lower ?? 0)}, outside ${rangeWords(gate)}`
+      : `is above ${pctWords(upper ?? 100)}, outside ${rangeWords(gate)}`;
   return {
     ...base,
-    pass,
+    pass: false,
     unknown: false,
     percentile: v,
-    words: pass
-      ? `${symbol}'s IV percentile ${pctWords(v)} on ${signal.asOfDate} (${signal.ivHistoryDays} days of history) is at or above ${pctWords(p)}`
-      : `sat out: ${symbol}'s IV percentile ${pctWords(v)} on ${signal.asOfDate} is below ${pctWords(p)}`,
+    outside,
+    words: `sat out: ${reading} ${why}`,
   };
 }
 
 /** "Enter only when the IV percentile (1 year) is 50 or more; an unknown reading sits out". */
-export function ivGateWords(gate: NonNullable<ProcessBlock['ivGate']>): string {
-  return `Enter only when the underlying's IV percentile (1 year) is ${pctWords(gate.minPercentile)} or more; an unknown reading sits the day out`;
+export function ivGateWords(gate: IvGate): string {
+  const { lower, upper } = ivGateBounds(gate);
+  const range =
+    lower !== undefined && upper !== undefined
+      ? `between ${pctWords(lower)} and ${pctWords(upper)}`
+      : upper !== undefined
+        ? `${pctWords(upper)} or less`
+        : `${pctWords(lower ?? 0)} or more`;
+  return `Enter only when the underlying's IV percentile (1 year) is ${range}; an unknown reading sits the day out`;
 }
 
 /** The process's underlying when any of its blocks has an IV gate. */

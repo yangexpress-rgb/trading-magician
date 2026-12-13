@@ -1378,12 +1378,14 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const price = (await input.quoteFor(underlyingId))?.last;
   if (!price) return;
   let rolling = false;
+  const rolledBlocks = new Set<string>();
   for (const { id, quantity } of book.contracts) {
     const ref = work.instruments.get(id);
     if (!ref?.option || quantity.isZero()) continue;
     // A sold set rolls whole, below.
     if (inSoldSet(records, blocks, id)) continue;
-    const days = blockRollDays(blockOfContract(records, blocks, id)?.b.block);
+    const owner = blockOfContract(records, blocks, id)?.b.block;
+    const days = blockRollDays(owner);
     if (days === undefined) continue;
     const due = quantity.lt(0)
       ? wheelRollDue({ days, contract: ref.option, underlyingPrice: price, today: day })
@@ -1397,6 +1399,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
       closeReason: safetyCloseReason({ kind: 'rolled', days }),
     });
     rolling = true;
+    if (owner) rolledBlocks.add(owner.id);
   }
   // D3 (SS2): a whole sold set rolls as one order on its block's roll days,
   // only while every short leg is out of the money; a broken one never rolls.
@@ -1436,10 +1439,19 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         closing: { key, reason, on: day },
       };
       rolling = true;
+      rolledBlocks.add(b.block.id);
     }
   }
   // The block opens again once the buy-back has filled, later today.
-  if (rolling) return;
+  if (rolling) {
+    // N717 (R-a): remember which blocks rolled today for the replacement's gate.
+    const earlier = state.wheel?.rolled?.day === day ? state.wheel.rolled.blocks : [];
+    state.wheel = {
+      ...state.wheel,
+      rolled: { day, blocks: [...new Set([...earlier, ...rolledBlocks])] },
+    };
+    return;
+  }
 
   // B3: a unit at an Asset Sell holding nothing completes now, behind the
   // gates above (F7, D2); its transition fires and its next block acts today.
@@ -1624,7 +1636,11 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     if (b.block.ivGate && b.leg) {
       const reading = ivGateCheck(b.block.ivGate, gateSignal, underlying.symbol);
       if (!reading.pass) {
-        const message = `${blockName(def, b.block.id)}: ${reading.words}`;
+        // N717 (R-a): a refused replacement says it followed today's roll.
+        const rolled = wstate.rolled?.day === day && wstate.rolled.blocks.includes(b.block.id);
+        const message = rolled
+          ? `${blockName(def, b.block.id)}: rolled out; the replacement ${reading.words}`
+          : `${blockName(def, b.block.id)}: ${reading.words}`;
         why.push(message);
         gated.push({ leg: b.leg, message: `Sat out today: ${message}` });
         continue;

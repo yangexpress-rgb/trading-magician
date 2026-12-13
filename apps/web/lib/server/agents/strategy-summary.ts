@@ -60,11 +60,15 @@ export function strategySummary(
     name: 'Entry' | 'Exit',
     p: StrategyDefinition['entry'] | StrategyDefinition['exit'],
   ) => {
-    const cond =
-      p.condition.children.length > 0
-        ? describeCondition(p.condition, symbol)
-        : `no ${name} conditions`;
-    lines.push(`${name} when: ${cond}. Fires: ${describeTrigger(p.trigger).toLowerCase()}.`);
+    // N719: an options process never reads its Entry and Exit condition
+    // groups (its blocks decide), so their "when" lines would mislead.
+    if (!def.process) {
+      const cond =
+        p.condition.children.length > 0
+          ? describeCondition(p.condition, symbol)
+          : `no ${name} conditions`;
+      lines.push(`${name} when: ${cond}. Fires: ${describeTrigger(p.trigger).toLowerCase()}.`);
+    }
     for (const o of p.orders)
       lines.push(`${name} leg "${o.legLabel}": ${describeLeg(o, symbol, currency)}.`);
   };
@@ -97,8 +101,9 @@ export function strategySummary(
       lines.push(
         `Block ${b.index + 1} allows undefined risk: its loss is not capped; it counts at its stress loss, the worse of a 15% move either way, credit not counted. ${UNDEFINED_RISK_START_REFUSAL}`,
       );
-  // N566: a block's IV percentile gate.
+  // N566, N716: a block's IV percentile range, an Entry condition.
   for (const b of processBlocks(def))
-    if (b.block.ivGate) lines.push(`Block ${b.index + 1}: ${ivGateWords(b.block.ivGate)}.`);
+    if (b.block.ivGate)
+      lines.push(`Entry condition, Block ${b.index + 1}: ${ivGateWords(b.block.ivGate)}.`);
   return lines;
 }
