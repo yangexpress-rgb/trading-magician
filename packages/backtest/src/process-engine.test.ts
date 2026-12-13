@@ -521,6 +521,35 @@ describe('an order waiting for its contract to trade (PB1 checks 7 and 8)', () =
     expect(report.moves).toHaveLength(0);
   });
 
+  it("N720: a roll's replacement the gate lets in keeps its reading, marked as the roll's", async () => {
+    const P2 = contract(E2, 'put', 110);
+    const roll = oneBlock([leg('put', 'Sell put', 'sell_short', spec('put', { type: 'atm' }))], {
+      exits: [{ kind: 'optionRoll', id: 'r', days: 7 }],
+      ivGate: { minPercentile: 30 },
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const data = underlying(25, (i) => (i < 15 ? 100 : 110));
+    const reading = (i: number, pct: number) => ({
+      asOfDate: day(i),
+      values: { iv_percentile_252d: pct } as never,
+      source: 'recorded' as const,
+      ivHistoryDays: 200,
+    });
+    data.options = new Map([[A, [reading(0, 50), reading(19, 44), reading(20, 41)]]]);
+    const { report } = await run(
+      roll,
+      data,
+      [P, P2],
+      { [P.symbol]: contractBars(0, 24, () => 1), [P2.symbol]: contractBars(0, 30, () => 4) },
+      day(24),
+    );
+    expect(report.sales[1]).toMatchObject({ symbol: P2.symbol, openedOn: day(21) });
+    expect(report.readings?.entries.map((e) => e.ivGate)).toEqual([
+      { percentile: 50, asOf: day(0), range: 'the range from 30' },
+      { percentile: 41, asOf: day(20), range: 'the range from 30', rolled: true },
+    ]);
+  });
+
   it('R-a (N717): a roll whose replacement the IV gate refuses says so, with the reading and the bound', async () => {
     const P2 = contract(E2, 'put', 110);
     const roll = oneBlock([leg('put', 'Sell put', 'sell_short', spec('put', { type: 'atm' }))], {
@@ -1144,6 +1173,25 @@ describe('an undefined-risk sold set (P0a, N560, ADR 0154)', () => {
       `Block 1 (Sell put + Sell call): sat out: DEMO-A's IV percentile 55 on ${day(1)} is above 40, outside the range 20 to 40`,
     ]);
     expect(report.ivGate).toMatchObject({ belowDays: 2, aboveDays: 1 });
+  });
+
+  it('N720: the entry the gate let in keeps the reading it passed on; an ungated entry keeps none', async () => {
+    const { report } = await gated({ maxPercentile: 30 }, [62, 45, 25]);
+    expect(report.readings?.entries[0]).toMatchObject({
+      decidedOn: day(2),
+      ivGate: { percentile: 25, asOf: day(2), range: 'the range up to 30' },
+    });
+    const plain = await run(
+      straddle(true),
+      underlying(25, () => 100),
+      [P100, C100],
+      bars,
+      day(8),
+      {
+        initialCapital: '2000',
+      },
+    );
+    expect(plain.report.readings?.entries[0]).not.toHaveProperty('ivGate');
   });
 
   it('C5: a missing row carries the last reading; a stored row with no percentile is unknown at once', async () => {

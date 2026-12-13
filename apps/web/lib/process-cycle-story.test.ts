@@ -140,3 +140,51 @@ describe('the expiry-day close (N705)', () => {
     );
   });
 });
+
+/** N720: a gated entry's Entered panel shows the reading it passed on. */
+describe('the IV gate reading on a passed entry (N720)', () => {
+  const gated = (
+    ivGate?: NonNullable<ProcessRunReport['readings']>['entries'][number]['ivGate'],
+  ) => {
+    const { ledger, report } = loadS00181(true);
+    const i = ledger.cycles.findIndex((c) => c.cycle === 51);
+    const readings = report.readings!;
+    const withGate: typeof report = {
+      ...report,
+      readings: {
+        ...readings,
+        entries: readings.entries.map((e) => (e.cycle === 51 && ivGate ? { ...e, ivGate } : e)),
+      },
+    };
+    return cycleStory({
+      cycle: ledger.cycles[i]!,
+      previous: ledger.cycles[i - 1] ?? null,
+      skips: ledger.skips,
+      report: withGate,
+      exits: [],
+      ivGate: true,
+    }).entered.ivGate;
+  };
+
+  it('names the reading, its date and the range, as the sit-out lines do', () => {
+    expect(gated({ percentile: 27.84, asOf: '2026-11-11', range: 'the range up to 30' })).toBe(
+      "SPY's IV percentile 27.8 on 2026-11-11, inside the range up to 30.",
+    );
+    expect(
+      gated({ percentile: 25, asOf: '2026-11-11', range: 'the range up to 30', rolled: true }),
+    ).toBe(
+      "The roll's replacement: SPY's IV percentile 25 on 2026-11-11, inside the range up to 30.",
+    );
+  });
+
+  it('a run made before the reading was kept says so, without "its reading is not recorded"', () => {
+    const line = gated();
+    expect(line).toBe(
+      'IV percentile range: inside it at this decision (not recorded on runs made before Dec 13, 2026).',
+    );
+  });
+
+  it('an ungated entry has no line', () => {
+    expect(story(51).entered.ivGate).toBeNull();
+  });
+});
