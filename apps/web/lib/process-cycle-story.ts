@@ -406,9 +406,12 @@ export function cycleStory(input: {
         c.reserve === null
           ? NOT_RECORDED
           : `${money(c.reserve)}, on the fill prices (the return basis)`,
-      ivGate: input.ivGate
-        ? 'IV percentile range: inside it at this decision (its reading is not recorded).'
-        : null,
+      // N720: the reading the gate passed on, in the sit-out lines' words.
+      ivGate: entry?.ivGate
+        ? `${entry.ivGate.rolled ? "The roll's replacement: " : ''}${underlying}'s IV percentile ${Math.round(entry.ivGate.percentile * 10) / 10} on ${entry.ivGate.asOf}, inside ${entry.ivGate.range}.`
+        : input.ivGate
+          ? 'IV percentile range: inside it at this decision (not recorded on runs made before Dec 13, 2026).'
+          : null,
     },
     held,
     disposed: { label: CLOSE_LABELS[c.kind], lines },

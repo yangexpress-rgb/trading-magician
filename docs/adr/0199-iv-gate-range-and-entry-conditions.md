@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-13
-- **Design refs:** N716–N719. Yong's IV gate range brief v0.1 (Drive, 2026-12-13), the P0 report the
+- **Design refs:** N716–N720. Yong's IV gate range brief v0.1 (Drive, 2026-12-13), the P0 report the
   same day and his decisions (16:09Z): option A, R-a, IV range only, both P0 corrections. Amends
   ADR 0154 item 4 (the floor-only gate, N566) and PR #496's placement (N641).
 
@@ -38,6 +38,16 @@
 5. **Process summaries drop the dead "Entry when" lines (N719).** An options process never reads its
    Entry and Exit condition groups, so the plain-words summary leaves out their "when" lines and
    names each block's range as an Entry condition.
+
+6. **A passed entry keeps the reading it passed on (N720, Yong's note of 2026-12-13).** In back
+   tests each gated entry's record (`readings.entries[].ivGate`) keeps the percentile, its signal
+   date and the range as judged (`rolled` when it replaced a roll), and the cycle's Entered panel
+   shows it in the sit-out lines' words ("SPY's IV percentile 28 on 2026-05-29, inside the range up
+   to 30."). Runs made before it say "not recorded on runs made before Dec 13, 2026". Paper already
+   kept it: every options Entry order stores the latest stored IV percentile and its date
+   (`optionDetail.ivPercentile`, cycle-records brief §4.3), which on a passed gate is the row the
+   gate read, and the decision's Why line holds the gate's pass words; paper is unchanged.
+   Ungated entries' records are unchanged.
 
 ## Consequences
 

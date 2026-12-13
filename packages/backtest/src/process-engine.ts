@@ -27,6 +27,7 @@ import {
   normalSchedule,
   nyDate,
   ivGateCheck,
+  ivGateRange,
   signalAt,
   OPTIONS_BACKTEST_LABEL,
   optionFillPrice,
@@ -450,6 +451,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       delta?: number | null | undefined;
     }[],
     reserveEach: Decimal | null,
+    ivGate?: ProcessEntryReading['ivGate'],
   ) => {
     entryReadings.push({
       cycle,
@@ -469,6 +471,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           delta: l.delta ?? null,
         };
       }),
+      ...(ivGate ? { ivGate } : {}),
     });
   };
   const decisions: ProcessRunReport['decisions'] = [];
@@ -1284,6 +1287,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       // R-a (N717): blocks whose units rolled out this decision, so a gate
       // that refuses the replacement says it followed the roll.
       const rolledBlocks = new Set([...rolling].map((h) => h.sale.blockId ?? ''));
+      /** N720: each block's IV gate reading this decision, where it passed. */
+      const gatePassed = new Map<string, NonNullable<ProcessEntryReading['ivGate']>>();
       if (rolling.size > 0) {
         // The rolled units are free to open again: their positions read as rolled now.
         const freed = new Set([...rolling].map((h) => `${h.sale.legId}|${h.sale.attempt}`));
@@ -1457,6 +1462,14 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
               });
               continue;
             }
+            // N720: the reading the entry passed on, kept with its entry record.
+            if (reading.percentile !== null && reading.asOf)
+              gatePassed.set(b.block.id, {
+                percentile: reading.percentile,
+                asOf: reading.asOf,
+                range: ivGateRange(b.block.ivGate),
+                ...(rolledBlocks.has(b.block.id) ? { rolled: true } : {}),
+              });
           }
           const title = label(b.block.id).replace(/^Block \d+ \((.*)\)$/, '$1');
           const sold = isSoldSet(b);
@@ -1612,7 +1625,16 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           if (count <= 0 || !legs || !b) continue;
           saleNo += 1;
           for (const l of legs) placeOpen(b, l.leg, l.contract, count, saleNo);
-          readEntry(w.blockId, saleNo, count, day, price, legs, reserves.get(w.blockId) ?? null);
+          readEntry(
+            w.blockId,
+            saleNo,
+            count,
+            day,
+            price,
+            legs,
+            reserves.get(w.blockId) ?? null,
+            gatePassed.get(w.blockId),
+          );
           wanting(w.blockId)
             .slice(0, count)
             .forEach((t, slot) => {

@@ -675,6 +675,19 @@ export interface ProcessEntryReading {
     /** The delta the delta rule picked it at; null when the leg's rule isn't delta or had no close. */
     delta: number | null;
   }[];
+  /**
+   * N720: the IV percentile reading the block's gate passed on, when the block
+   * has one; absent on ungated entries and on runs made before it.
+   */
+  ivGate?: {
+    percentile: number;
+    /** The stored signal's date (the latest closed day, at most 5 trading days old). */
+    asOf: string;
+    /** "the range up to 30": the bounds as the run judged them. */
+    range: string;
+    /** The entry replaced a roll the same decision (N717). */
+    rolled?: boolean;
+  };
 }
 
 /**

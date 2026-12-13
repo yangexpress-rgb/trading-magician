@@ -1097,6 +1097,10 @@ export function ivGateNeeds(gate: IvGate): string {
 }
 
 /** "the range up to 30", "the range from 50", "the range 20 to 40". */
+export function ivGateRange(gate: IvGate): string {
+  return rangeWords(gate);
+}
+
 function rangeWords(gate: IvGate): string {
   const { lower, upper } = ivGateBounds(gate);
   if (lower !== undefined && upper !== undefined)
