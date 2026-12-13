@@ -3,6 +3,7 @@
  * tests at once; pages p95 under 1 s. See load/README.md. Needs k6 and
  * load/users.json from `pnpm --filter @tm/db load:seed`.
  */
+/* global __ENV, __VU, open */
 import { check, fail, sleep } from 'k6';
 import http from 'k6/http';
 import { Trend } from 'k6/metrics';
@@ -13,7 +14,12 @@ const CONCURRENT_BACKTESTS = Number(__ENV.CONCURRENT_BACKTESTS || 10);
 
 const backtestWait = new Trend('backtest_wait', true);
 
+// Staging limits sign-in to 10 a minute per address and every request comes from one
+// machine, so setup() signs each account in once, spaced out, and the VUs reuse the sessions.
+const SIGN_IN_GAP_S = Number(__ENV.SIGN_IN_GAP_S || 7);
+
 export const options = {
+  setupTimeout: '10m',
   scenarios: {
     browsing: {
       executor: 'per-vu-iterations',
@@ -37,19 +43,35 @@ export const options = {
   },
 };
 
-function signIn() {
-  const user = users[(__VU - 1) % users.length];
-  const res = http.post(
-    `${BASE}/api/auth/sign-in/email`,
-    JSON.stringify({ email: user.email, password: user.password }),
-    { headers: { 'content-type': 'application/json', origin: BASE }, tags: { kind: 'api' } },
-  );
-  if (!check(res, { 'signed in': (r) => r.status === 200 })) fail(`sign-in failed: ${res.status}`);
-  return { origin: BASE };
+export function setup() {
+  return users.map((user, i) => {
+    if (i > 0) sleep(SIGN_IN_GAP_S);
+    let res;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      res = http.post(
+        `${BASE}/api/auth/sign-in/email`,
+        JSON.stringify({ email: user.email, password: user.password }),
+        { headers: { 'content-type': 'application/json', origin: BASE }, tags: { kind: 'auth' } },
+      );
+      if (res.status !== 429) break;
+      sleep(Number(res.headers['X-Retry-After'] || res.headers['Retry-After'] || 30));
+    }
+    if (res.status !== 200) fail(`sign-in failed for ${user.email}: ${res.status}`);
+    const cookie = Object.entries(res.cookies)
+      .map(([name, values]) => `${name}=${values[0].value}`)
+      .join('; ');
+    return cookie;
+  });
 }
 
-export function browse() {
-  const headers = signIn();
+function session(cookies) {
+  const cookie = cookies[(__VU - 1) % cookies.length];
+  // A fresh jar per request would drop the session; send it explicitly instead.
+  return { origin: BASE, cookie };
+}
+
+export function browse(cookies) {
+  const headers = session(cookies);
   for (const path of ['/strategy-lab', '/orders', '/performance', '/settings/billing']) {
     const res = http.get(`${BASE}${path}`, { headers, tags: { kind: 'page' } });
     check(res, { [`${path} loaded`]: (r) => r.status === 200 });
@@ -57,8 +79,8 @@ export function browse() {
   }
 }
 
-export function backtest() {
-  const headers = { ...signIn(), 'content-type': 'application/json' };
+export function backtest(cookies) {
+  const headers = { ...session(cookies), 'content-type': 'application/json' };
   const list = http.get(`${BASE}/api/v1/strategies`, { headers, tags: { kind: 'api' } });
   const strategies = list.json('strategies') || [];
   if (!check(strategies, { 'has a strategy': (s) => s.length > 0 })) return;

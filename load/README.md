@@ -7,6 +7,9 @@ It needs [k6](https://k6.io) and an app to point at. The recorded run is against
 only; never production, because it signs accounts up and queues back tests. The seed step mints
 one invite code per account (note `load test <stamp>`) and signs up with it, so staging stays
 invite-only; don't set `SIGNUP_MODE=open` (staging runs `EMAIL_VERIFICATION=off`, which refuses it).
+The app limits sign-up to 5 and sign-in to 10 a minute per address, so the seed waits out a 429
+and tries again (20 accounts take about 5 minutes), and `journey.js` signs each account in once
+in `setup()`, 7 s apart (`SIGN_IN_GAP_S`), and reuses the sessions.
 
 ```sh
 # 1. Prepare the data: 20 accounts, 5 strategies each (needs staging's owner connection).
