@@ -53,6 +53,22 @@ import {
   type ProcessTrack,
   blockExitDue,
   blockExitReason,
+  appDelta,
+  deltaCheckLine,
+  deltaExitOf,
+  deltaExitReason,
+  deltaSkipLines,
+  deltaTouch,
+  pinExitOf,
+  pinExitReason,
+  pinLegDue,
+  pinLegWords,
+  pinTimeReached,
+  positionExits,
+  BrokerRejectedError,
+  BrokerUnavailableError,
+  type DeltaExit,
+  type LegDeltaReading,
   blockName,
   blockNumber,
   blockRollDays,
@@ -445,6 +461,160 @@ async function endRun(input: ProcessPassInput, blockId: string, sharesHeld: Deci
 /** N668: an options exit check is stored at least this often while its result holds. */
 const EXIT_CHECK_STORE_MS = 15 * 60_000;
 
+/** N714: the delta exit reads the broker's Greeks for a set at most this often (Yong, D1). */
+export const DELTA_READ_MS = 60_000;
+
+/**
+ * N714 (D1): each sold leg's delta for the delta exit, from the same sources
+ * the Entry's delta rule reads: the broker's snapshot delta where it has one,
+ * else the app's own, implied from the contract's quote mid and the
+ * underlying's price. Read at most once a minute per set; a leg with neither
+ * has no delta and says why (A2), never a guess.
+ */
+async function readLegDeltas(
+  input: ProcessPassInput,
+  octx: OptionPassContext,
+  key: string,
+  legs: readonly { instrumentId: string }[],
+): Promise<LegDeltaReading[]> {
+  const { work, now } = input;
+  const state = optionsState(work);
+  const refs = legs.flatMap((l) => {
+    const ref = work.instruments.get(l.instrumentId);
+    return ref?.option ? [{ ref, option: ref.option }] : [];
+  });
+  const symbols = refs.map((r) => r.ref.symbol);
+  const last = state.legDeltas?.[key];
+  if (
+    last &&
+    now.getTime() - last.at < DELTA_READ_MS &&
+    last.read.map((l) => l.symbol).join() === symbols.join()
+  )
+    return last.read;
+  let broker = new Map<string, number>();
+  if (octx.broker.optionDeltas && symbols.length > 0) {
+    try {
+      broker = await octx.broker.optionDeltas(work.accountId, symbols);
+    } catch (e) {
+      if (!(
+        e instanceof BrokerRejectedError ||
+        e instanceof BrokerUnavailableError ||
+        (e instanceof Error && e.name === 'AlpacaOptionsBudgetError')
+      ))
+        throw e;
+      input.logger.warn(
+        { err: e },
+        'options Greeks not read for the delta exit; the app computes delta',
+      );
+    }
+  }
+  const read: LegDeltaReading[] = [];
+  for (const { ref, option } of refs) {
+    const words = exitContractWords({
+      underlying: work.instruments.get(option.underlyingId)?.symbol ?? '',
+      strike: option.strike,
+      right: option.right,
+      expiry: option.expiry,
+    });
+    const b = broker.get(ref.symbol);
+    if (b !== undefined) {
+      read.push({ symbol: ref.symbol, words, delta: b, source: 'broker' });
+      continue;
+    }
+    const q = await octx.quotes.optionQuote(ref.symbol);
+    const mid = q ? quoteMid(q) : undefined;
+    const u = (await input.quoteFor(option.underlyingId))?.last;
+    if (!mid || !u) {
+      read.push({
+        symbol: ref.symbol,
+        words,
+        delta: undefined,
+        missing: !mid ? 'no two-sided quote' : 'no price for the underlying',
+      });
+      continue;
+    }
+    const d = appDelta({
+      right: option.right,
+      strike: option.strike,
+      expiry: option.expiry,
+      decisionDate: nyDate(now),
+      price: mid,
+      underlyingPrice: u,
+    });
+    read.push(
+      d === undefined
+        ? {
+            symbol: ref.symbol,
+            words,
+            delta: undefined,
+            missing: 'implied volatility could not be solved',
+          }
+        : { symbol: ref.symbol, words, delta: d, source: 'app' },
+    );
+  }
+  state.legDeltas = { ...state.legDeltas, [key]: { at: now.getTime(), read } };
+  return read;
+}
+
+/**
+ * N714: the delta exit judged on a set's (or contract's) held sold legs, and
+ * its check stored on the cycle as N668 stores the other exits' (paced: fired,
+ * a new result, or 15 minutes on). Undefined when nothing touched.
+ */
+async function judgeDeltaExit(
+  input: ProcessPassInput,
+  octx: OptionPassContext,
+  c: ActiveCycle,
+  args: {
+    key: string;
+    blockLabel: string;
+    exit: DeltaExit;
+    legs: readonly { instrumentId: string }[];
+  },
+): Promise<LegDeltaReading[] | undefined> {
+  const read = await readLegDeltas(input, octx, args.key, args.legs);
+  const t = deltaTouch(args.exit, read);
+  if (!t) return undefined;
+  const fired = t.touched.length > 0;
+  const result = fired ? 'true' : t.skipped.length === read.length ? 'unknown' : 'false';
+  await storeLegCheck(input, c, `${args.key}|delta`, result, fired, [
+    deltaCheckLine(args.blockLabel, args.exit, t),
+    ...deltaSkipLines(t),
+  ]);
+  return fired ? t.touched : undefined;
+}
+
+/** N714, N715: one leg exit's check stored on the cycle, paced as N668's. */
+async function storeLegCheck(
+  input: ProcessPassInput,
+  c: ActiveCycle,
+  key: string,
+  result: 'true' | 'false' | 'unknown',
+  fired: boolean,
+  lines: readonly string[],
+) {
+  const { work, now, tx } = input;
+  const state = optionsState(work);
+  const last = state.exitChecks?.[key];
+  const t = now.getTime();
+  if (!fired && last && last.result === result && t - last.at < EXIT_CHECK_STORE_MS) return;
+  await recordTriggerEvent(tx, {
+    userId: work.userId,
+    runtimeId: work.id,
+    cycleId: c.id,
+    phase: 'exit',
+    dataTime: now,
+    evaluatedAt: now,
+    result: result === 'unknown' ? undefined : fired,
+    qualified: fired,
+    values: Object.fromEntries([
+      ['kind', 'option_exit'],
+      ...lines.map((l, i) => [`line:${i + 1}`, l.slice(0, 300)]),
+    ]),
+  });
+  state.exitChecks = { ...state.exitChecks, [key]: { at: t, result } };
+}
+
 /**
  * N668 (ADR 0184): one options exit check of a block's contract or leg set,
  * judged and stored on the cycle. Each leg's quote must be current and
@@ -594,26 +764,72 @@ async function blockExits(
       });
       continue;
     }
-    if (stage !== 'none') continue;
     const own = blockOfContract(records, blocks, id);
+    // N715 (B): a single sold contract in the money (or within the buffer) on
+    // its expiry day, from the set time, is bought back instead of assigned.
+    const pin =
+      own && quantity.lt(0) && !isLegSet(own.b) ? pinExitOf(own.b.block.exits) : undefined;
+    if (pin && own && pinTimeReached(pin, ref.option.expiry, now, today)) {
+      const u = (await input.quoteFor(ref.option.underlyingId))?.last;
+      if (u && pinLegDue(ref.option, u, pin.bufferPct)) {
+        const name = blockName(work.definition, own.b.block.id);
+        const words = exitContractWords({
+          underlying: work.instruments.get(ref.option.underlyingId)?.symbol ?? '',
+          strike: ref.option.strike,
+          right: ref.option.right,
+          expiry: ref.option.expiry,
+        });
+        const reason = pinExitReason(name, pin, words, pinLegWords(ref.option, u), u);
+        await storeLegCheck(input, c, `${own.b.block.id}|${id}|pin`, 'true', true, [reason]);
+        await placeOptionFlatten(octx, {
+          cycle: c,
+          instrumentId: id,
+          quantity,
+          closeReason: reason,
+        });
+      }
+      continue;
+    }
+    if (stage !== 'none') continue;
     // A leg set's exits read the set as a whole (A2): `setExits`.
     if (own && isLegSet(own.b)) continue;
-    const exits = own?.b.block.exits?.filter((e) => e.kind !== 'optionRoll');
-    if (!own || !exits?.length) continue;
-    const hit = await judgeOptionExits(input, octx, c, {
+    if (!own) continue;
+    const exits = positionExits(own.b.block.exits);
+    const name = blockName(work.definition, own.b.block.id);
+    const hit = exits.length
+      ? await judgeOptionExits(input, octx, c, {
+          key: `${own.b.block.id}|${id}`,
+          blockLabel: name,
+          exits,
+          legs: [{ instrumentId: id, sign: quantity.gt(0) ? 1 : -1, openPrice: own.rec.openPrice }],
+          expiry: ref.option.expiry,
+          today,
+        })
+      : undefined;
+    if (hit) {
+      await placeOptionFlatten(octx, {
+        cycle: c,
+        instrumentId: id,
+        quantity,
+        closeReason: blockExitReason(hit, name),
+      });
+      continue;
+    }
+    // N714 (A): a single sold contract's delta, once no exit above fired.
+    const dx = quantity.lt(0) ? deltaExitOf(own.b.block.exits) : undefined;
+    if (!dx) continue;
+    const touched = await judgeDeltaExit(input, octx, c, {
       key: `${own.b.block.id}|${id}`,
-      blockLabel: blockName(work.definition, own.b.block.id),
-      exits,
-      legs: [{ instrumentId: id, sign: quantity.gt(0) ? 1 : -1, openPrice: own.rec.openPrice }],
-      expiry: ref.option.expiry,
-      today,
+      blockLabel: name,
+      exit: dx,
+      legs: [{ instrumentId: id }],
     });
-    if (!hit) continue;
+    if (!touched) continue;
     await placeOptionFlatten(octx, {
       cycle: c,
       instrumentId: id,
       quantity,
-      closeReason: blockExitReason(hit, blockName(work.definition, own.b.block.id)),
+      closeReason: deltaExitReason(name, dx, touched, 'contract'),
     });
   }
 }
@@ -914,12 +1130,56 @@ async function soldSetPass(
         continue;
       }
     }
-    if (held.length !== legs.length) continue;
+    // N714, N715: a set a leg exit left partly held is judged on what is left.
+    const partial = held.length !== legs.length;
+    if (partial && !open.legExit) continue;
     const first = held[0]?.rec;
     if (!first) continue;
+    const name = blockName(def, b.block.id);
     let reason: string | undefined;
     const stage = expiryStage(first.expiry, now);
-    if (stage === 'close' || stage === 'touch')
+    const pin = pinExitOf(b.block.exits);
+    if (pin && today === first.expiry) {
+      // N715 (B, D2 (b)): the expiry-day close replaces the built-in 15:00
+      // whole-set close. From its time, each sold leg in the money (or within
+      // the buffer) closes, and an in-the-money bought leg with it so it is
+      // never exercised; the other legs ride to expiry. Judged every pass from
+      // then on, so a leg that moves into the money later closes too.
+      if (pinTimeReached(pin, first.expiry, now, today)) {
+        const u = (await input.quoteFor(b.leg?.instrumentId ?? ''))?.last;
+        const due = u
+          ? held.filter(
+              (l) =>
+                l.rec &&
+                pinLegDue(
+                  { right: l.rec.right, strike: l.rec.strike },
+                  u,
+                  l.sign < 0 ? pin.bufferPct : '0',
+                ),
+            )
+          : [];
+        if (u && due.length > 0) {
+          const lines: string[] = [];
+          for (const l of due) {
+            const ref = l.rec ? work.instruments.get(l.rec.instrumentId) : undefined;
+            if (!l.rec || !ref?.option) continue;
+            const words = exitContractWords({
+              underlying: work.instruments.get(ref.option.underlyingId)?.symbol ?? '',
+              strike: ref.option.strike,
+              right: ref.option.right,
+              expiry: ref.option.expiry,
+            });
+            const why = pinExitReason(name, pin, words, pinLegWords(ref.option, u), u, l.sign < 0);
+            lines.push(why);
+            await closeLegs([l], why);
+          }
+          await storeLegCheck(input, c, `${b.block.id}|${t.unit}|pin`, 'true', true, lines);
+          t.open = { ...open, legExit: true };
+        }
+        continue;
+      }
+      // Before its time, the position's own exits are judged as on any day.
+    } else if (stage === 'close' || stage === 'touch')
       reason = safetyCloseReason({ kind: 'closed_before_expiry' });
     else if (stage === 'none' && nextTradingDay(today) === first.expiry) {
       const late = expiryStage(today, now);
@@ -934,11 +1194,11 @@ async function soldSetPass(
       if (near && ref?.option)
         reason = dayEarlyReason(`${ref.option.right} at ${ref.option.strike}`);
     }
-    const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
-    if (!reason && stage === 'none' && exits?.length) {
+    const exits = positionExits(b.block.exits);
+    if (!reason && stage === 'none' && exits.length) {
       const hit = await judgeOptionExits(input, octx, c, {
         key: `${b.block.id}|${t.unit}`,
-        blockLabel: blockName(def, b.block.id),
+        blockLabel: name,
         exits,
         legs: held.flatMap((l) =>
           l.rec
@@ -948,9 +1208,39 @@ async function soldSetPass(
         expiry: first.expiry,
         today,
       });
-      if (hit) reason = blockExitReason(hit, blockName(def, b.block.id), true);
+      if (hit) reason = blockExitReason(hit, name, true);
+    }
+    // N714 (A): each held sold leg's delta, once no exit above fired (first
+    // fired wins). The whole set closes, or only the touched legs.
+    const dx = deltaExitOf(b.block.exits);
+    if (!reason && stage === 'none' && dx) {
+      const shorts = held.filter((l) => l.sign < 0 && l.rec);
+      const touched = await judgeDeltaExit(input, octx, c, {
+        key: `${b.block.id}|${t.unit}`,
+        blockLabel: name,
+        exit: dx,
+        legs: shorts.flatMap((l) => (l.rec ? [{ instrumentId: l.rec.instrumentId }] : [])),
+      });
+      if (touched && dx.scope === 'leg') {
+        const syms = new Set(touched.map((x) => x.symbol));
+        const legsOut = shorts.filter((l) => {
+          const ref = l.rec ? work.instruments.get(l.rec.instrumentId) : undefined;
+          return ref !== undefined && syms.has(ref.symbol);
+        });
+        await closeLegs(legsOut, deltaExitReason(name, dx, touched, 'leg'));
+        t.open = { ...open, legExit: true };
+        continue;
+      }
+      if (touched) reason = deltaExitReason(name, dx, touched, 'set');
     }
     if (!reason) continue;
+    if (partial) {
+      // What a leg exit left closes leg by leg, short legs first; later passes
+      // finish it through the closing path above.
+      await closeLegs(held, reason);
+      t.open = { ...open, closing: { key: `legs:${open.attempt}`, reason, on: today } };
+      continue;
+    }
     const closeTry = nextTry();
     const key = await closeProcessSet(octx, {
       cycle: c,

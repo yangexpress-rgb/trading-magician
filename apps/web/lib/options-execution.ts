@@ -229,6 +229,10 @@ export function exitShortWords(e: ProcessExit): string {
       return `roll ${e.days} ${e.days === 1 ? 'day' : 'days'} before expiry`;
     case 'optionStop':
       return `stop ${e.multiple}× credit`;
+    case 'optionDelta':
+      return `delta exit at ${e.delta}${e.scope === 'leg' ? ' (touched leg)' : ''}`;
+    case 'optionPin':
+      return `expiry-day close from ${e.time}${Number(e.bufferPct) > 0 ? ` (within ${e.bufferPct}%)` : ''}`;
   }
 }
 

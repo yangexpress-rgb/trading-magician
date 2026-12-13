@@ -15,6 +15,7 @@ export * from './migrate-v5';
 export * from './migrate-v6';
 export * from './process';
 export * from './process-run';
+export * from './process-leg-exits';
 export * from './holding-values';
 export * from './risk-exits';
 export * from './expected-move-exit';

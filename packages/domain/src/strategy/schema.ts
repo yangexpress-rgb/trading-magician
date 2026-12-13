@@ -964,6 +964,32 @@ export const processExitSchema = z.discriminatedUnion('kind', [
       .refine((v) => Number(v) > 1, 'Use a multiple above 1')
       .refine((v) => Number(v) <= 100, 'Use 100 or less'),
   }),
+  /**
+   * The delta-touch exit (missing-exits brief §3 A, N714): close when a sold
+   * leg's absolute delta reaches `delta`. `scope` says what closes: the whole
+   * set (absent reads as it) or the touched leg only. Sold blocks only.
+   */
+  z.object({
+    kind: z.literal('optionDelta'),
+    id,
+    delta: positiveDecimalString.refine((v) => Number(v) < 1, 'Use a delta below 1'),
+    scope: z.enum(['set', 'leg']).optional(),
+  }),
+  /**
+   * The expiry-day pin-risk close (brief §3 B, N715): on the expiry date, from
+   * `time` New York time, each sold leg in the money, or within `bufferPct` %
+   * of its strike, closes; the other legs ride to expiry. On a sold set it
+   * replaces the built-in 15:00 whole-set close. Sold blocks only.
+   */
+  z.object({
+    kind: z.literal('optionPin'),
+    id,
+    time: z
+      .string()
+      .regex(/^\d{2}:\d{2}$/, 'Use a time like 15:00')
+      .refine((v) => v >= '09:30' && v <= '15:59', 'Use a time from 09:30 to 15:59'),
+    bufferPct: decimalString.refine((v) => Number(v) >= 0 && Number(v) <= 20, 'Use 0% to 20%'),
+  }),
 ]);
 export type ProcessExit = z.infer<typeof processExitSchema>;
 
@@ -1035,7 +1061,7 @@ export const processBlockSchema = z.object({
     .refine((v) => Number(v) <= 100_000, 'Use $100,000 or less')
     .optional(),
   // One of each kind at most (process_exit_twice): target, close before expiry, roll, stop (N643).
-  exits: z.array(processExitSchema).max(4, 'A block sets at most one of each exit').optional(),
+  exits: z.array(processExitSchema).max(6, 'A block sets at most one of each exit').optional(),
   /**
    * Where each outcome leads (§3). `assigned` is a sold put assigned or a sold
    * call called away, so it is set on Sell blocks only. Each is required

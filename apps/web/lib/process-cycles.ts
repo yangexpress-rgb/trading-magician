@@ -29,6 +29,8 @@ export type CloseKind =
   | 'proximity'
   | 'target'
   | 'stop'
+  | 'delta'
+  | 'pin'
   | 'dte'
   | 'early'
   | 'rolled'
@@ -44,6 +46,8 @@ export const CLOSE_LABELS: Record<CloseKind, string> = {
   proximity: 'Closed at expiry-day open — short strike within 2%',
   target: 'Closed early — profit target',
   stop: 'Closed early — stop',
+  delta: 'Closed early — delta exit',
+  pin: 'Closed at expiry — in the money at the close',
   dte: 'Closed early — days-to-expiry rule',
   early: 'Closed early',
   rolled: 'Rolled',
@@ -70,10 +74,12 @@ export function closeKind(sale: Pick<Sale, 'outcome' | 'closeWhy' | 'side'>): Cl
     case 'closedEarly':
       if (why.startsWith('Profit target')) return 'target';
       if (why.startsWith('Stop')) return 'stop';
+      if (why.startsWith('Delta exit')) return 'delta';
       if (/\d+ days? before expiry/.test(why)) return 'dte';
       return 'early';
     case 'expired':
       if (why.includes('within 2%')) return 'proximity';
+      if (why.startsWith('Expiry-day close')) return 'pin';
       if (why === 'Expired worthless') return 'worthless';
       if (sale.side === 'bought') return 'expiry_sold';
       return 'expiry_close';

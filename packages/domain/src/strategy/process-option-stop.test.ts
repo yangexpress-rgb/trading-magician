@@ -180,3 +180,50 @@ describe('a block with every exit (N643)', () => {
     expect(errors.map((e) => e.code)).not.toContain('process_stop_not_sold_set');
   });
 });
+
+/** N714, N715: the delta exit and the expiry-day close read sold legs; a block may set all six. */
+describe('the missing exits on a block (N714, N715)', () => {
+  const ctx = context({ optionsTradingEnabled: true });
+  const legExits = [
+    { kind: 'optionDelta', id: 'x', delta: '0.5' },
+    { kind: 'optionPin', id: 'p', time: '15:00', bufferPct: '0' },
+  ] as const;
+  const csp = () =>
+    removeProcessBlock(
+      newWheelDefinition({ underlyingId: STOCK_A, accountId: PAPER_ACCOUNT, price: 100 }),
+      WHEEL_CALL_LEG_ID,
+    );
+  const codes = (def: StrategyDefinition) => validateStrategy(def, ctx).errors.map((e) => e.code);
+
+  it('a sold block takes all six exits', () => {
+    const def = csp();
+    def.process!.blocks[0]!.exits = [
+      { kind: 'optionTarget', id: 't', pct: '50' },
+      { kind: 'optionDte', id: 'd', days: 7 },
+      { kind: 'optionRoll', id: 'r', days: 10 },
+      { kind: 'optionStop', id: 's', multiple: '2' },
+      ...legExits,
+    ];
+    expect(strategyDefinitionSchema.safeParse(def).success).toBe(true);
+    expect(codes(def)).not.toContain('process_delta_not_sold');
+    expect(codes(def)).not.toContain('process_pin_not_sold');
+  });
+
+  it('a bought block refuses both, in words', () => {
+    const one = csp();
+    const bought = changeBlockAction(
+      one,
+      WHEEL_PUT_LEG_ID,
+      { kind: 'option', side: 'buy', right: 'put' },
+      one.entry.orders[0]!.option!,
+    );
+    bought.process!.blocks[0]!.exits = [...legExits];
+    const errors = validateStrategy(bought, ctx).errors.filter((e) =>
+      ['process_delta_not_sold', 'process_pin_not_sold'].includes(e.code),
+    );
+    expect(errors.map((e) => e.message)).toEqual([
+      'Block 1: the delta exit is for a block that sells options',
+      'Block 1: the expiry-day close of legs in the money is for a block that sells options',
+    ]);
+  });
+});

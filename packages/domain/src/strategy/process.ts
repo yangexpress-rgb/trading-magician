@@ -757,6 +757,23 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         [...at, 'exits'],
         b.block.id,
       );
+    // N714, N715: the delta-touch exit and the expiry-day pin-risk close read sold legs.
+    if (kinds.includes('optionDelta') && !isSoldBlock(b))
+      add(
+        'error',
+        'process_delta_not_sold',
+        `Block ${b.index + 1}: the delta exit is for a block that sells options`,
+        [...at, 'exits'],
+        b.block.id,
+      );
+    if (kinds.includes('optionPin') && !isSoldBlock(b))
+      add(
+        'error',
+        'process_pin_not_sold',
+        `Block ${b.index + 1}: the expiry-day close of legs in the money is for a block that sells options`,
+        [...at, 'exits'],
+        b.block.id,
+      );
   }
   if (!blocks.some((b) => !isAssetBlock(b)))
     add(
