@@ -41,7 +41,7 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import { Button, Card } from '@tm/ui';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useEditor } from './editor-context';
 import { RulesCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect } from './fields';
@@ -883,6 +883,126 @@ function BlockCard({
                 }
               />
             )}
+            {(soldBlock || exitOf('optionDelta')) && (
+              <ExitField
+                id={idOf('delta')}
+                label="Delta reaches"
+                checkbox="Close when a sold leg's delta reaches"
+                min={0.05}
+                max={0.95}
+                step={0.01}
+                value={(() => {
+                  const d = exitOf('optionDelta');
+                  return d ? Number(d.delta) : undefined;
+                })()}
+                fallback={0.5}
+                hint={(() => {
+                  const d = exitOf('optionDelta');
+                  if (!d) return undefined;
+                  return `Reads each sold leg's delta, the same way the Entry picks strikes by delta: the broker's, else the app's own from the option's price. A leg with no price that moment is not judged, and the exit checks say so.${set ? '' : ' Back tests judge it on each day’s close.'}`;
+                })()}
+                onChange={(v) => {
+                  const d = exitOf('optionDelta');
+                  setExit(
+                    'optionDelta',
+                    v === undefined
+                      ? undefined
+                      : {
+                          kind: 'optionDelta',
+                          id: `${block.id}-delta`,
+                          delta: String(v),
+                          ...(d?.scope ? { scope: d.scope } : {}),
+                        },
+                  );
+                }}
+              >
+                {set && exitOf('optionDelta') && (
+                  <div className="mt-1 max-w-xs">
+                    <MiniSelect
+                      id={idOf('delta-scope')}
+                      label="Close"
+                      value={exitOf('optionDelta')?.scope ?? 'set'}
+                      onChange={(e) => {
+                        const d = exitOf('optionDelta');
+                        if (!d) return;
+                        const { scope: _s, ...rest } = d;
+                        void _s;
+                        setExit(
+                          'optionDelta',
+                          e.target.value === 'leg' ? { ...rest, scope: 'leg' } : rest,
+                        );
+                      }}
+                    >
+                      <option value="set">The whole set</option>
+                      <option value="leg">The touched leg only</option>
+                    </MiniSelect>
+                    {exitOf('optionDelta')?.scope === 'leg' && (
+                      <p className="mt-1 text-xs text-warn">
+                        Closing one leg leaves the others open on their own: a strangle left with
+                        one sold leg has no limit to its loss.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </ExitField>
+            )}
+            {(soldBlock || exitOf('optionPin')) && (
+              <ExitField
+                id={idOf('pin')}
+                label="Within % of strike"
+                checkbox="On expiry day, close a sold leg in the money"
+                min={0}
+                max={20}
+                step={0.1}
+                value={(() => {
+                  const p = exitOf('optionPin');
+                  return p ? Number(p.bufferPct) : undefined;
+                })()}
+                fallback={0}
+                hint={(() => {
+                  const p = exitOf('optionPin');
+                  if (!p) return undefined;
+                  const buffer =
+                    Number(p.bufferPct) > 0
+                      ? `in the money or within ${p.bufferPct}% of its strike`
+                      : 'in the money (0 = strictly in the money)';
+                  return `From ${p.time} ET on its expiry day, a sold leg ${buffer} is bought back; the other legs ride to expiry.${set ? ' This replaces the app’s 3:00 PM close of the whole set on expiry day.' : ''} Back tests judge it on the expiry day’s close.`;
+                })()}
+                onChange={(v) => {
+                  const p = exitOf('optionPin');
+                  setExit(
+                    'optionPin',
+                    v === undefined
+                      ? undefined
+                      : {
+                          kind: 'optionPin',
+                          id: `${block.id}-pin`,
+                          time: p?.time ?? '15:00',
+                          bufferPct: String(v),
+                        },
+                  );
+                }}
+              >
+                {exitOf('optionPin') && (
+                  <div className="mt-1 max-w-xs">
+                    <MiniInput
+                      id={idOf('pin-time')}
+                      label="Time (ET)"
+                      type="time"
+                      min="09:30"
+                      max="15:59"
+                      value={exitOf('optionPin')?.time ?? '15:00'}
+                      onChange={(e) => {
+                        const p = exitOf('optionPin');
+                        const v = e.target.value;
+                        if (!p || !/^\d{2}:\d{2}$/.test(v) || v < '09:30' || v > '15:59') return;
+                        setExit('optionPin', { ...p, time: v });
+                      }}
+                    />
+                  </div>
+                )}
+              </ExitField>
+            )}
             <ExitField
               id={idOf('roll')}
               label="Days before expiry"
@@ -928,6 +1048,7 @@ function ExitField({
   onChange,
   step = 1,
   hint,
+  children,
 }: {
   id: string;
   label: string;
@@ -941,6 +1062,8 @@ function ExitField({
   step?: number;
   /** A line under the field while it is on. */
   hint?: string | undefined;
+  /** More settings of the exit, under its number while it is on (N714, N715). */
+  children?: ReactNode;
 }) {
   return (
     <div>
@@ -972,6 +1095,7 @@ function ExitField({
           {hint && <p className="mt-1 text-xs text-ink-muted">{hint}</p>}
         </div>
       )}
+      {value !== undefined && children}
     </div>
   );
 }

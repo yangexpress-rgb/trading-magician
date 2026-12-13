@@ -1878,3 +1878,122 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     ]);
   });
 });
+
+describe('the missing exits on paper (N714 delta touch, N715 expiry-day close)', LIFECYCLE, () => {
+  const exitChecks = (runtimeId: string) =>
+    as((tx) =>
+      tx
+        .select({
+          result: schema.triggerEvents.result,
+          qualified: schema.triggerEvents.qualified,
+          values: schema.triggerEvents.values,
+        })
+        .from(schema.triggerEvents)
+        .where(
+          and(
+            eq(schema.triggerEvents.runtimeId, runtimeId),
+            eq(schema.triggerEvents.phase, 'exit'),
+          ),
+        )
+        .orderBy(schema.triggerEvents.evaluatedAt),
+    );
+  const linesOf = (c: { values: unknown }) =>
+    Object.values(c.values as Record<string, string>).join(' | ');
+
+  it('A1/A2 (paper): the sold put’s broker delta reaching 0.50 closes the whole set as one order; a leg with no delta is skipped and said so', async () => {
+    clock = Date.parse('2027-09-08T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 9);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    const def = soldSet(price, {
+      shortPut: 2,
+      longPut: 5,
+      dte: 9,
+      exits: [{ kind: 'optionDelta', id: 'pa1-delta', delta: '0.5' }],
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Spread delta exit', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    // A2: no broker delta and no two-sided quote: not judged, and the check says why.
+    fake.setOptionDelta(shortPut!, undefined);
+    // A crossed quote has no mid.
+    fake.setOptionQuote(shortPut!, { bid: '0.50', ask: '0.40' });
+    clock += 61_000;
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    let checks = await exitChecks(run.id);
+    expect(checks.at(-1)?.result).toBe('unknown');
+    expect(linesOf(checks.at(-1)!)).toContain('Delta exit not judged for');
+    expect(linesOf(checks.at(-1)!)).toContain('no delta (no two-sided quote)');
+    // Below the threshold: no exit.
+    fake.setOptionDelta(shortPut!, -0.31);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    clock += 61_000;
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    checks = await exitChecks(run.id);
+    expect(linesOf(checks.at(-1)!)).toContain('−0.31 (broker)');
+    // The broker's delta reaches −0.55: the whole set closes as one order.
+    fake.setOptionDelta(shortPut!, -0.55);
+    clock += 61_000;
+    await pass();
+    const closes = await flattens(s.id);
+    expect(closes.map(contractOf).sort()).toEqual([shortPut, longPut].sort());
+    expect(closes.every((r) => comboPath(r) === 'combo')).toBe(true);
+    expect(closes[0]?.closeReason).toMatch(
+      /^Closed early: Block 1 \(Sell put \+ Buy put\)'s delta exit fired: delta −0\.55 \(broker\) on the ZTSTA .* put.*, at 0\.5, so the app closes every leg of the set/,
+    );
+    checks = await exitChecks(run.id);
+    expect(checks.at(-1)).toMatchObject({ result: 'true', qualified: true });
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, 'end', 'closed_early'],
+    ]);
+  });
+
+  it('B1 (paper): on expiry day the sold put in the money closes alone from 15:00; the out-of-the-money long put rides; the built-in 15:00 whole-set close does not run', async () => {
+    clock = Date.parse('2027-09-20T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 4);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    // The sold put 4 in the money, the bought put 12 out of it.
+    const def = soldSet(price, {
+      shortPut: -4,
+      longPut: 12,
+      dte: 4,
+      exits: [{ kind: 'optionPin', id: 'pb1-pin', time: '15:00', bufferPct: '0' }],
+      on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+    });
+    const s = await start('Spread expiry-day close', def, capitalFor(price));
+    await sellAndFill();
+    const [shortPut, longPut] = putsOf(await entries(s.id));
+    expect(strikeOf(shortPut!).gt(await ztstaPrice())).toBe(true);
+    // Expiry day, 14:55 New York (EDT): nothing yet.
+    clock = Date.parse(`${expiry}T18:55:00Z`);
+    quoteAll(expiry, atm, putValue(atm, 0.05), { fillAtMid: true });
+    await pass();
+    expect(await flattens(s.id)).toHaveLength(0);
+    // 15:01: the sold put is in the money: it alone closes, leg by leg, not as the set.
+    clock = Date.parse(`${expiry}T19:01:00Z`);
+    await pass();
+    const closes = await flattens(s.id);
+    expect(closes.map(contractOf)).toEqual([shortPut]);
+    expect(closes[0]?.closeReason).toMatch(
+      /^Closed before expiry: Block 1 \(Sell put \+ Buy put\)'s expiry-day close: the sold ZTSTA .* put.* expires today and is in the money at [\d.]+ from 15:00 ET/,
+    );
+    // Later passes leave the out-of-the-money bought put alone.
+    await fake.tick();
+    for (let i = 0; i < 3; i++) {
+      clock += 60_000;
+      await pass();
+    }
+    expect((await flattens(s.id)).map(contractOf)).toEqual([shortPut]);
+    expect(longPut).toBeDefined();
+  });
+});

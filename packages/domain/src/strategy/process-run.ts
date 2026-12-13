@@ -18,6 +18,7 @@ import {
   type ProcessOutcome,
 } from './process';
 import type { ProcessBlock, ProcessExit, StrategyDefinition } from './schema';
+import { legExitWords } from './process-leg-exits';
 import { IV_RANK_MIN_HISTORY, type OptionSignal } from '../options/signals';
 
 /**
@@ -112,6 +113,12 @@ export interface TrackOpen {
   closing?: { key: string; reason: string; on?: string | undefined } | undefined;
   /** N669: how many one-order closes of this set were placed, so each try has its own key. */
   closeTries?: number | undefined;
+  /**
+   * N714, N715: a sold set some of whose legs a leg exit closed on purpose (the
+   * delta exit scoped to the touched leg, or the expiry-day close): the legs
+   * left are held and judged on their own, never read as a broken set.
+   */
+  legExit?: boolean | undefined;
 }
 
 export interface ProcessMove {
@@ -1012,6 +1019,9 @@ export function processExitWords(exit: ProcessExit, set = false): string {
       return `Roll ${what} ${exit.days} ${exit.days === 1 ? 'day' : 'days'} before expiry`;
     case 'optionStop':
       return `Close ${what} when buying ${set ? 'them' : 'it'} back costs ${exit.multiple} × the credit (a net loss of ${new Decimal(exit.multiple).minus(1).toString()} × the credit)`;
+    case 'optionDelta':
+    case 'optionPin':
+      return legExitWords(exit, set);
   }
 }
 

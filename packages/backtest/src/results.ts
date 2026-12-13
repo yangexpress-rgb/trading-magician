@@ -701,7 +701,13 @@ export interface ProcessExitCheck {
    */
   shortDistancePct: string | null;
   /** What this check decided: an exit rule, the 2% rule, or nothing. */
-  fired: 'optionTarget' | 'optionDte' | 'optionStop' | 'proximity' | null;
+  fired: 'optionTarget' | 'optionDte' | 'optionStop' | 'optionDelta' | 'proximity' | null;
+  /**
+   * N714: each sold leg's delta the delta exit read on today's close, only
+   * when the block arms it: the app's own (D1), or null with why it is
+   * missing (A2: that leg was not judged).
+   */
+  deltas?: { symbol: string; delta: string | null; source: 'app' | null; missing?: string }[];
 }
 
 /**

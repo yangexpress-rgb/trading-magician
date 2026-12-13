@@ -1245,3 +1245,190 @@ describe('E1 readings (N703): the values the engine decided on, recorded as read
     expect(report.readings?.entries[0]?.legs[1]?.delta).toBeNull();
   });
 });
+
+describe('the missing exits (N714 delta touch, N715 expiry-day close; brief v0.1 §6)', () => {
+  // A short strangle on DEMO-A at 100: the 95 put and the 105 call sold as one set.
+  const P95 = contract(E1, 'put', 95);
+  const C105 = contract(E1, 'call', 105);
+  const strangle = (
+    exits: NonNullable<NonNullable<StrategyDefinition['process']>['blocks'][number]['exits']>,
+  ) =>
+    oneBlock(
+      [
+        leg('sp', 'Sell put', 'sell_short', spec('put', { type: 'moneynessPct', pct: 5 })),
+        leg('sc', 'Sell call', 'sell_short', spec('call', { type: 'moneynessPct', pct: 5 })),
+      ],
+      {
+        allowUndefinedRisk: true,
+        exits,
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+      },
+    );
+  // Days 0–7 at 100 (put 0.50 → delta −0.16); day 8 at 94 (put 3 → delta −0.53).
+  const fall = (i: number): number => (i >= 8 ? 94 : 100);
+  const putBars = (skip?: number) =>
+    contractBars(0, 24, (i) => (i === skip ? undefined : i >= 8 ? 3 : 0.5));
+  const callBars = contractBars(0, 24, (i) => (i >= 8 ? 0.1 : 0.5));
+  const go = (def: StrategyDefinition, put = putBars(), price = fall) =>
+    run(
+      def,
+      underlying(25, price),
+      [P95, C105],
+      { [P95.symbol]: put, [C105.symbol]: callBars },
+      day(24),
+      { initialCapital: '5000' },
+    );
+  const delta = (scope?: 'set' | 'leg') => ({
+    kind: 'optionDelta' as const,
+    id: 'd',
+    delta: '0.5',
+    ...(scope ? { scope } : {}),
+  });
+
+  it('A1: a sold put whose closing delta reaches 0.50 closes the whole set, named with its delta', async () => {
+    const { report, result } = await go(strangle([delta()]));
+    const why = report.sales.map((s) => [s.legLabel, s.outcome, s.closedOn]);
+    expect(why).toEqual([
+      ['Sell put', 'closedEarly', day(9)],
+      ['Sell call', 'closedEarly', day(9)],
+    ]);
+    expect(report.sales[0]?.closeWhy).toMatch(
+      /^Delta exit at 0\.5: delta −0\.53 \(app\) on the DEMO-A 95 put, expiring Fri Apr 5$/,
+    );
+    const fired = report.readings?.checks.filter((c) => c.fired !== null) ?? [];
+    expect(fired).toHaveLength(1);
+    expect(fired[0]).toMatchObject({ on: day(8), fired: 'optionDelta' });
+    expect(fired[0]?.deltas?.map((d) => [d.symbol, d.source])).toEqual([
+      [P95.symbol, 'app'],
+      [C105.symbol, 'app'],
+    ]);
+    expect(Number(fired[0]?.deltas?.[0]?.delta)).toBeCloseTo(-0.5327, 3);
+    expect(result.assumptions.some((a) => a.startsWith('The delta exit is judged'))).toBe(true);
+  });
+
+  it('A1: scoped to the touched leg, only the put closes; the call rides to its expiry close', async () => {
+    const { report } = await go(strangle([delta('leg')]));
+    expect(report.sales.map((s) => [s.legLabel, s.outcome, s.closedOn])).toEqual([
+      ['Sell put', 'closedEarly', day(9)],
+      ['Sell call', 'expired', E1],
+    ]);
+    // The call kept being checked on its own after the put closed.
+    const after = report.readings?.checks.filter((c) => c.on > day(9)) ?? [];
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((c) => c.legs.length === 1 && c.legs[0]?.symbol === C105.symbol)).toBe(true);
+  });
+
+  it('A2: a day the put did not trade has no delta: no exit, and the check says why', async () => {
+    const { report } = await go(strangle([delta()]), putBars(8));
+    const d8 = report.readings?.checks.find((c) => c.on === day(8));
+    expect(d8?.fired).toBeNull();
+    expect(d8?.deltas?.[0]).toEqual({
+      symbol: P95.symbol,
+      delta: null,
+      source: null,
+      missing: 'no trade that day',
+    });
+    // The next close reads it again and fires; the close fills at the following open.
+    expect(report.sales[0]?.closedOn).toBe(day(10));
+  });
+
+  it('A3: a threshold never reached leaves the cycle to its normal end', async () => {
+    const { report } = await go(strangle([{ ...delta(), delta: '0.6' }]));
+    expect(report.sales.map((s) => [s.outcome, s.closedOn])).toEqual([
+      ['expired', E1],
+      ['expired', E1],
+    ]);
+    // The 2% rule the session before expiry still applies; the delta exit never fired.
+    expect(report.readings?.checks.some((c) => c.fired === 'optionDelta')).toBe(false);
+  });
+
+  it('I1: with the 2× stop and the delta exit both firing, the stop alone is the reason', async () => {
+    // Credit 0.50 + 0.50 = 1.00; day 8 costs 3.00 + 0.10 = 3.10 to buy back, past 2×.
+    const { report } = await go(
+      strangle([{ kind: 'optionStop', id: 's', multiple: '2' }, delta()]),
+    );
+    const fired = report.readings?.checks.filter((c) => c.fired !== null) ?? [];
+    expect(fired.map((c) => c.fired)).toEqual(['optionStop']);
+    expect(new Set(report.sales.map((s) => s.closeWhy?.slice(0, 5)))).toEqual(new Set(['Stop:']));
+  });
+
+  const pin = (bufferPct = '0') => ({
+    kind: 'optionPin' as const,
+    id: 'p',
+    time: '15:00',
+    bufferPct,
+  });
+  // Flat at 100 until expiry day, when the price closes at `last`.
+  const toExpiry = (last: number) => (i: number) => (i === 24 ? last : 100);
+
+  it('B1/B3: in the money at the expiry-day close, the put is bought back there; the call expires', async () => {
+    const { report, result } = await go(
+      strangle([pin()]),
+      contractBars(0, 24, (i) => (i === 24 ? 1.2 : 0.5)),
+      toExpiry(93.8),
+    );
+    expect(
+      report.sales.map((s) => [s.legLabel, s.outcome, s.closedOn, s.closePrice, s.closeWhy]),
+    ).toEqual([
+      ['Sell put', 'expired', E1, '1.2', 'Expiry-day close: in the money at the close'],
+      ['Sell call', 'expired', E1, '0', 'Expired worthless'],
+    ]);
+    expect(result.assumptions.some((a) => a.startsWith('The expiry-day close of sold legs'))).toBe(
+      true,
+    );
+  });
+
+  it('B2: within the buffer but out of the money closes too; outside it does not', async () => {
+    // 95.5 is 0.53% above the 95 strike.
+    const within = await go(
+      strangle([pin('1')]),
+      contractBars(0, 24, (i) => (i === 24 ? 0.05 : 0.5)),
+      toExpiry(95.5),
+    );
+    expect(within.report.sales[0]).toMatchObject({
+      outcome: 'expired',
+      closePrice: '0.05',
+      closeWhy: 'Expiry-day close: 0.53% from its strike at the close',
+    });
+    const outside = await go(
+      strangle([pin('0.2')]),
+      contractBars(0, 24, (i) => (i === 24 ? 0.05 : 0.5)),
+      toExpiry(95.5),
+    );
+    expect(outside.report.sales[0]).toMatchObject({
+      closePrice: '0',
+      closeWhy: 'Expired worthless',
+    });
+  });
+
+  it('B1: a single sold put in the money at the expiry-day close is bought back, not assigned', async () => {
+    const def = oneBlock(
+      [leg('sp', 'Sell put', 'sell_short', spec('put', { type: 'moneynessPct', pct: 5 }))],
+      {
+        exits: [pin()],
+        on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+      },
+    );
+    const { report } = await run(
+      def,
+      underlying(25, toExpiry(93.8)),
+      [P95],
+      { [P95.symbol]: contractBars(0, 24, (i) => (i === 24 ? 1.2 : 0.5)) },
+      day(24),
+      { initialCapital: '20000' },
+    );
+    expect(report.sales[0]).toMatchObject({ outcome: 'expired', closePrice: '1.2' });
+    expect(report.shareTrades ?? []).toEqual([]);
+  });
+
+  it('R1: a strangle with only the 3× stop reads no delta and keeps its assumptions', async () => {
+    const { report, result } = await go(strangle([{ kind: 'optionStop', id: 's', multiple: '3' }]));
+    expect(report.readings?.checks.some((c) => 'deltas' in c)).toBe(false);
+    expect(result.assumptions.some((a) => /delta exit|expiry-day close of sold legs/.test(a))).toBe(
+      false,
+    );
+    expect(result.assumptions).toContain(
+      'On expiry day a sold set is never assigned or settled: the engine buys each leg back at its contract’s closing trade plus the options slippage (5%), or at its value on the underlying’s close when the contract did not trade that day',
+    );
+  });
+});

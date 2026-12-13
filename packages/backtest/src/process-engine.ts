@@ -5,13 +5,22 @@ import {
   blockName,
   blockRollDays,
   blockExitDue,
+  appDelta,
+  deltaExitOf,
+  deltaTouch,
+  pinExitOf,
+  pinLegDue,
+  pinLegWords,
+  positionExits,
   optionStopWords,
+  type LegDeltaReading,
   type BlockExitHit,
   completeEmptySells,
   contractInWords,
   isAssetBlock,
   isLegSet,
   isPeriodEnd,
+  isSingleSoldOption,
   isSoldSet,
   moveWords,
   nextTradingDay,
@@ -391,6 +400,35 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
   >();
   /** Sold sets closing at this open: the order releases the reserve from its first leg. */
   let closingSets = new Set<string>();
+  const underlyingCloses = new Map(days.map((x) => [x.day, x.bar.close]));
+  /** N714: sold sets a leg-only delta close left partly held: their exits read what is left. */
+  const legExited = new Set<string>();
+  /** N714 (D1): a held contract's delta on `day`, the app's own from its close; never guessed. */
+  const deltaOn = (h: Holding, day: string): LegDeltaReading => {
+    const words = h.row.words;
+    const b = barOn(h.contract.symbol, day);
+    const uBar = underlyingCloses.get(day);
+    if (!b)
+      return { symbol: h.contract.symbol, words, delta: undefined, missing: 'no trade that day' };
+    if (!uBar)
+      return { symbol: h.contract.symbol, words, delta: undefined, missing: 'no underlying close' };
+    const d = appDelta({
+      right: h.contract.right,
+      strike: h.contract.strike,
+      expiry: h.contract.expiry,
+      decisionDate: day,
+      price: b.close,
+      underlyingPrice: uBar,
+    });
+    return d === undefined
+      ? {
+          symbol: h.contract.symbol,
+          words,
+          delta: undefined,
+          missing: 'implied volatility could not be solved',
+        }
+      : { symbol: h.contract.symbol, words, delta: d, source: 'app' };
+  };
   const moves: ProcessRunReport['moves'] = [];
   // E1 (N703): the values the engine decided on, recorded as read; nothing reads them back.
   const entryReadings: ProcessEntryReading[] = [];
@@ -890,7 +928,41 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       // An exit or roll still waiting on expiry day gives way to the expiry.
       pending = pending.filter((o) => !(o.kind === 'close' && o.holding === h));
       const m = new Decimal(h.contract.multiplier);
-      if (soldSetOf(h)) {
+      const setOfH = soldSetOf(h);
+      const pin = pinExitOf(
+        (setOfH ?? (h.quantity < 0 ? blockOf(h.sale.blockId ?? '') : undefined))?.block.exits,
+      );
+      if (pin) {
+        // N715 (B, D2 (b)): the pin-risk close replaces the expiry-day close.
+        // Judged on the expiry day's close (B3): a sold leg in the money, or
+        // within the buffer, is bought back at that close; an in-the-money
+        // bought leg of the set is sold there too, so it is never exercised;
+        // every other leg rides to expiry and expires worthless.
+        const sold = h.quantity < 0;
+        const due = sold
+          ? pinLegDue(h.contract, u.close, pin.bufferPct)
+          : intrinsicValue(h.contract, u.close).gt(0);
+        if (!due) {
+          closeHolding(h, ZERO, ZERO, closeAt, 'expired', day, 'Expired worthless');
+          continue;
+        }
+        const b = barOn(h.contract.symbol, day);
+        const base = b ? b.close : intrinsicValue(h.contract, u.close);
+        const price = b ? optionFillPrice(b.close, sold ? 'buy' : 'sell', slipPct) : base;
+        closeHolding(
+          h,
+          price,
+          base,
+          closeAt,
+          'expired',
+          day,
+          sold
+            ? `Expiry-day close: ${pinLegWords(h.contract, u.close)} at the close`
+            : 'Closed on its expiry day',
+        );
+        continue;
+      }
+      if (setOfH) {
         // A sold set closes before expiry (O293), so it is never assigned in a
         // back test (D3): every leg closes at the expiry day's close, or at its
         // value on the underlying's close with no trade that day.
@@ -953,24 +1025,43 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     const closing = new Set(pending.flatMap((o) => (o.kind === 'close' ? [o.holding] : [])));
     /** E1: what each holding's check fired today. */
     const fired = new Map<Holding, NonNullable<ProcessExitCheck['fired']>>();
+    /** N714: the delta exit's readings per cycle today, for its exit check. */
+    const deltaRead = new Map<number, LegDeltaReading[]>();
     for (const h of holdings) {
       if (h.quantity === 0 || closing.has(h)) continue;
       const b = blockOf(h.sale.blockId ?? '');
       if (!b || isLegSet(b)) continue;
-      const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
-      if (!exits?.length) continue;
-      const hit = blockExitDue({
-        exits,
-        side: h.quantity > 0 ? 'buy' : 'sell',
-        openPrice: h.openPrice,
-        priceNow: barOn(h.contract.symbol, day)?.close,
-        expiry: h.contract.expiry,
-        today: day,
+      const exits = positionExits(b.block.exits);
+      const hit = exits.length
+        ? blockExitDue({
+            exits,
+            side: h.quantity > 0 ? 'buy' : 'sell',
+            openPrice: h.openPrice,
+            priceNow: barOn(h.contract.symbol, day)?.close,
+            expiry: h.contract.expiry,
+            today: day,
+          })
+        : undefined;
+      if (hit) {
+        pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
+        closing.add(h);
+        fired.set(h, hit.kind);
+        continue;
+      }
+      // N714 (A): a single sold contract's delta, on today's close.
+      const dx = deltaExitOf(b.block.exits);
+      if (!dx || h.quantity >= 0) continue;
+      const t = deltaTouch(dx, [deltaOn(h, day)]);
+      deltaRead.set(h.sale.attempt ?? 0, t?.read ?? []);
+      if (!t?.touched.length) continue;
+      pending.push({
+        kind: 'close',
+        holding: h,
+        outcome: 'closedEarly',
+        why: deltaWhy(dx.delta, t.touched),
       });
-      if (!hit) continue;
-      pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
       closing.add(h);
-      fired.set(h, hit.kind);
+      fired.set(h, 'optionDelta');
     }
     // A sold set the session before expiry (O293): a short leg within 2% of
     // the close closes the set at the next open, expiry day's, as Expired.
@@ -978,7 +1069,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       const b = blockOf(t.blockId);
       const open = t.open;
       if (!b || !isSoldSet(b) || !open) continue;
-      const held = setHoldings(b, open);
+      const held = setHoldings(b, open, legExited.has(setKey(b.block.id, open.attempt)));
       const first = held?.[0];
       if (!held || !first || held.some((h) => closing.has(h))) continue;
       if (nextTradingDay(day) !== first.contract.expiry) continue;
@@ -997,10 +1088,12 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       const b = blockOf(t.blockId);
       const open = t.open;
       if (!b || !isLegSet(b) || !open || open.topUp?.length) continue;
-      const exits = b.block.exits?.filter((e) => e.kind !== 'optionRoll');
-      if (!exits?.length) continue;
-      const held = setHoldings(b, open);
-      if (!held || held.some((h) => closing.has(h))) continue;
+      const exits = positionExits(b.block.exits);
+      const dx = isSoldSet(b) ? deltaExitOf(b.block.exits) : undefined;
+      if (!exits.length && !dx) continue;
+      // N714: a set a leg-only delta close left partly held reads what is left.
+      const held = setHoldings(b, open, legExited.has(setKey(b.block.id, open.attempt)));
+      if (!held || held.length === 0 || held.some((h) => closing.has(h))) continue;
       // A sold set reads the credit captured on all its legs (O296).
       const set = setPosition(
         held.map((h) => ({
@@ -1009,19 +1102,42 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           sign: h.quantity < 0 ? (-1 as const) : (1 as const),
         })),
       );
-      const hit = blockExitDue({
-        exits,
-        side: set.side,
-        openPrice: set.openPrice,
-        priceNow: set.priceNow,
-        expiry: held[0]?.contract.expiry ?? day,
-        today: day,
-      });
-      if (!hit) continue;
-      for (const h of held) {
-        pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
+      const hit = exits.length
+        ? blockExitDue({
+            exits,
+            side: set.side,
+            openPrice: set.openPrice,
+            priceNow: set.priceNow,
+            expiry: held[0]?.contract.expiry ?? day,
+            today: day,
+          })
+        : undefined;
+      if (hit) {
+        for (const h of held) {
+          pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why: exitWhy(hit) });
+          closing.add(h);
+          fired.set(h, hit.kind);
+        }
+        continue;
+      }
+      // N714 (A): each sold leg's delta on today's close; first fired wins, so
+      // only when no exit above fired. Scope: the whole set, or the touched legs.
+      if (!dx) continue;
+      const shorts = held.filter((h) => h.quantity < 0);
+      const touch = deltaTouch(
+        dx,
+        shorts.map((h) => deltaOn(h, day)),
+      );
+      deltaRead.set(open.attempt, touch?.read ?? []);
+      if (!touch?.touched.length) continue;
+      const why = deltaWhy(dx.delta, touch.touched);
+      const touched = new Set(touch.touched.map((l) => l.symbol));
+      const closes = dx.scope === 'leg' ? held.filter((h) => touched.has(h.contract.symbol)) : held;
+      if (dx.scope === 'leg') legExited.add(setKey(b.block.id, open.attempt));
+      for (const h of closes) {
+        pending.push({ kind: 'close', holding: h, outcome: 'closedEarly', why });
         closing.add(h);
-        fired.set(h, hit.kind);
+        fired.set(h, 'optionDelta');
       }
     }
     // E1 (N703): each open cycle's check on today's closes, as the exits above read them.
@@ -1063,6 +1179,17 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         }),
         shortDistancePct: nearest ? nearest.toDecimalPlaces(2).toString() : null,
         fired: held.map((h) => fired.get(h)).find((f) => f !== undefined) ?? null,
+        // N714: only when a delta exit read this cycle today (A2: a skip shows as null + why).
+        ...(deltaRead.has(cycle)
+          ? {
+              deltas: (deltaRead.get(cycle) ?? []).map((l) => ({
+                symbol: l.symbol,
+                delta: l.delta === undefined ? null : l.delta.toFixed(4),
+                source: l.delta === undefined ? null : ('app' as const),
+                ...(l.missing ? { missing: l.missing } : {}),
+              })),
+            }
+          : {}),
       });
     }
 
@@ -1576,7 +1703,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           !a.startsWith('Short positions pay') &&
           !a.startsWith('Fills and valuation use'),
       ),
-      ...(input.openingVwap ? PROCESS_ASSUMPTIONS_VWAP : PROCESS_ASSUMPTIONS),
+      ...soldSetAssumptions(
+        def,
+        input.openingVwap ? PROCESS_ASSUMPTIONS_VWAP : PROCESS_ASSUMPTIONS,
+      ),
+      ...legExitAssumptions(def),
     ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({
@@ -1633,6 +1764,58 @@ function exitWhy(hit: BlockExitHit): string {
   return hit.kind === 'optionTarget'
     ? `Profit target of ${hit.pct}% reached`
     : `Closed ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry`;
+}
+
+/** "Delta exit at 0.50: the SPY 640 put's delta reached −0.52 (app)". */
+function deltaWhy(at: string, touched: readonly LegDeltaReading[]): string {
+  const legs = touched
+    .map((l) => `delta ${(l.delta ?? 0).toFixed(2).replace('-', '−')} (app) on the ${l.words}`)
+    .join('; ');
+  return `Delta exit at ${at}: ${legs}`;
+}
+
+/**
+ * The Assumptions as the engine books a sold set (missing-exits P1, Yong
+ * 2026-12-13; the words the results page has shown for stored runs since
+ * N702): a run with a sold set never assigns one, so the assignment bullet
+ * says what happens to a set instead, and keeps the single-contract words
+ * only when a block sells a contract on its own. Runs without a sold set
+ * keep the lines as they were.
+ */
+export function soldSetAssumptions(def: StrategyDefinition, lines: readonly string[]): string[] {
+  if (!hasSoldSet(def)) return [...lines];
+  const singles = processBlocks(def).some((b) => isSingleSoldOption(b));
+  const out: string[] = [];
+  for (const a of lines) {
+    if (a.startsWith('On expiry day a sold contract in the money')) {
+      if (singles)
+        out.push(
+          a.replace(/^On expiry day a sold contract/, 'On expiry day a single sold contract'),
+        );
+      out.push(
+        'On expiry day a sold set is never assigned or settled: the engine buys each leg back at its contract’s closing trade plus the options slippage (5%), or at its value on the underlying’s close when the contract did not trade that day',
+        'A short leg within 2% of the underlying’s close, either side, the session before expiry closes every leg of its set at the expiry-day open',
+      );
+      continue;
+    }
+    if (!singles && a.startsWith('Early assignment is not simulated, so a sold contract')) continue;
+    out.push(a);
+  }
+  return out;
+}
+
+/** N714, N715 (B3): the Assumptions lines a run's armed leg exits add. */
+export const DELTA_EXIT_ASSUMPTION =
+  'The delta exit is judged on each day’s close, on the app’s own delta implied from the contract’s daily close and the underlying’s close (a paper run reads the broker’s delta during the session, else the app’s from the quote); a leg that did not trade that day, or whose implied volatility can’t be solved, is not judged that day and its exit check says so; a close it fires fills at the next open';
+export const PIN_EXIT_ASSUMPTION =
+  'The expiry-day close of sold legs in the money is judged on the expiry day’s close, not at its set time: a sold leg in the money then (or within its buffer of the strike) is bought back at that close, an in-the-money bought leg of the set is sold there, and the set’s other legs expire worthless instead of being bought back at the close as the line above says';
+
+export function legExitAssumptions(def: StrategyDefinition): string[] {
+  const exits = processBlocks(def).flatMap((b) => b.block.exits ?? []);
+  return [
+    ...(exits.some((e) => e.kind === 'optionDelta') ? [DELTA_EXIT_ASSUMPTION] : []),
+    ...(exits.some((e) => e.kind === 'optionPin') ? [PIN_EXIT_ASSUMPTION] : []),
+  ];
 }
 
 /** Whether a process has a sold leg set, which back tests run from PB2. */

@@ -142,6 +142,28 @@ function exitLines(exits: readonly ProcessExit[], checks: readonly ProcessExitCh
           ? `${name}: did not fire; closest was ${worst.v.toFixed(2)} × on ${storyDay(worst.c.on)}.`
           : `${name}: ${NOT_RECORDED}`,
       );
+    } else if (e.kind === 'optionDelta') {
+      // N714: the delta exit's line: its firing reading, or the largest |delta| read.
+      const name = `Delta exit at ${e.delta}`;
+      const fired = checks.find((c) => c.fired === 'optionDelta');
+      if (fired) {
+        out.push(`${name}: fired — ${deltaReading(fired)}.`);
+        continue;
+      }
+      let top: { c: ProcessExitCheck; v: number } | null = null;
+      for (const c of checks)
+        for (const d of c.deltas ?? []) {
+          const v = d.delta === null ? null : Math.abs(Number(d.delta));
+          if (v !== null && (!top || v > top.v)) top = { c, v };
+        }
+      const skipped = checks.filter((c) => (c.deltas ?? []).some((d) => d.delta === null)).length;
+      out.push(
+        `${name}: did not fire; ${top ? `largest was ${top.v.toFixed(2)} on ${storyDay(top.c.on)}` : NOT_RECORDED}${skipped > 0 ? `; ${skipped} ${skipped === 1 ? 'check' : 'checks'} had a leg with no delta and judged nothing for it` : ''}.`,
+      );
+    } else if (e.kind === 'optionPin') {
+      out.push(
+        `Expiry-day close from ${e.time} ET of sold legs in the money${Number(e.bufferPct) > 0 ? ` or within ${e.bufferPct}% of the strike` : ''}: judged on the expiry day's close in a back test.`,
+      );
     } else if (e.kind === 'optionDte') {
       const name = `Close ${e.days} days before expiry`;
       const fired = checks.find((c) => c.fired === 'optionDte');
@@ -161,6 +183,16 @@ function exitLines(exits: readonly ProcessExit[], checks: readonly ProcessExitCh
     }
   }
   return out;
+}
+
+/** "deltas on the Mar 13 close: −0.53 (app) on ZZZ…P…, 0.04 (app) on ZZZ…C…" (N714). */
+function deltaReading(c: ProcessExitCheck): string {
+  const legs = (c.deltas ?? []).map((d) =>
+    d.delta === null
+      ? `no delta on ${d.symbol}${d.missing ? ` (${d.missing})` : ''}`
+      : `${Number(d.delta).toFixed(2).replace('-', '−')} (${d.source ?? 'app'}) on ${d.symbol}`,
+  );
+  return `deltas on the ${storyDay(c.on)} close: ${legs.join(', ') || NOT_RECORDED}`;
 }
 
 /** The short strike that came nearest, signed as E1 records it. */
@@ -325,6 +357,17 @@ export function cycleStory(input: {
           ? `${c.kind === 'dte' ? `${f.dte} days left` : checkReading(f)}; filled at the next open.`
           : `The reading that fired: ${NOT_RECORDED}.`,
       );
+    } else if (c.kind === 'delta') {
+      // N714: the delta exit's reading, as the check that fired recorded it.
+      const f = checks?.find((x) => x.fired === 'optionDelta');
+      lines.push(
+        f
+          ? `${deltaReading(f)}; filled at the next open.`
+          : `The reading that fired: ${NOT_RECORDED}.`,
+      );
+    } else if (c.kind === 'pin') {
+      // N715: the expiry-day close of sold legs in the money, on the expiry day's close.
+      lines.push(expiryLine(c.legs, readings?.expiryClose ?? null, underlying));
     } else if (c.kind === 'expiry_close' || c.kind === 'expiry_sold') {
       // The 2% rule can fire and still not fill: a leg with no trade at the expiry-day
       // open holds the whole set, which then closes at the expiry-day close.

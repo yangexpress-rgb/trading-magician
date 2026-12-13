@@ -186,6 +186,26 @@ export interface RuntimeState {
          * result changes, or 15 minutes after the last one.
          */
         exitChecks?: Record<string, { at: number; result: string }> | undefined;
+        /**
+         * N714: the delta exit's last read of a set's (or contract's) sold legs,
+         * by block and unit: when (ms), and each leg's delta and its source.
+         * Read at most once a minute; the passes between use it.
+         */
+        legDeltas?:
+          | Record<
+              string,
+              {
+                at: number;
+                read: {
+                  symbol: string;
+                  words: string;
+                  delta?: number | undefined;
+                  source?: 'broker' | 'app' | undefined;
+                  missing?: string | undefined;
+                }[];
+              }
+            >
+          | undefined;
         /** Phase O2 (§7.5): the New York date each underlying's dividends were last read. */
         dividendsReadOn?: Record<string, string> | undefined;
         /** Phase O2: safety closes waiting for a short leg to be bought back first, by cycle. */
