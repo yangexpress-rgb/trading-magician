@@ -82,7 +82,7 @@ export function browse(cookies) {
 export function backtest(cookies) {
   const headers = { ...session(cookies), 'content-type': 'application/json' };
   const list = http.get(`${BASE}/api/v1/strategies`, { headers, tags: { kind: 'api' } });
-  const strategies = list.json('strategies') || [];
+  const strategies = list.json('items') || [];
   if (!check(strategies, { 'has a strategy': (s) => s.length > 0 })) return;
   const id = strategies[0].id;
   const started = Date.now();
