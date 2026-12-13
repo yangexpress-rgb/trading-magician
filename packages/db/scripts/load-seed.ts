@@ -20,6 +20,22 @@ import { users } from '../src/schema';
 
 const PASSWORD = 'load-test-password-1234';
 
+/**
+ * The app limits sign-up to 5 and sign-in to 10 a minute per address, and every seed
+ * request comes from one machine: on a 429, wait out the window and try again.
+ */
+async function withRetry(send: () => Promise<Response>): Promise<Response> {
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await send();
+    if (res.status !== 429 || attempt >= 6) return res;
+    const wait = Number(res.headers.get('x-retry-after') ?? res.headers.get('retry-after') ?? 30);
+    process.stdout.write(`rate limited, waiting ${wait} s\n`);
+    await new Promise((done) =>
+      setTimeout(done, (Number.isFinite(wait) ? wait : 30) * 1000 + 1000),
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const appUrl = process.env.APP_URL ?? 'http://localhost:3000';
   if (/\bprod\b/i.test(appUrl)) throw new Error('refusing to seed a production URL');
@@ -35,16 +51,18 @@ async function main(): Promise<void> {
     const codes = await mintInvites(db, count, { note: `load test ${stamp}` });
     for (let i = 0; i < count; i += 1) {
       const email = `load-${stamp}-${i}@example.test`;
-      const signUp = await fetch(`${appUrl}/api/auth/sign-up/email`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: appUrl },
-        body: JSON.stringify({
-          name: `Load ${i}`,
-          email,
-          password: PASSWORD,
-          inviteCode: codes[i],
+      const signUp = await withRetry(() =>
+        fetch(`${appUrl}/api/auth/sign-up/email`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: appUrl },
+          body: JSON.stringify({
+            name: `Load ${i}`,
+            email,
+            password: PASSWORD,
+            inviteCode: codes[i],
+          }),
         }),
-      });
+      );
       if (!signUp.ok) {
         throw new Error(
           `sign-up failed for ${email}: ${signUp.status} ${await signUp.text()}. ` +
@@ -52,11 +70,13 @@ async function main(): Promise<void> {
         );
       }
       await db.update(users).set({ emailVerified: true }).where(eq(users.email, email));
-      const signIn = await fetch(`${appUrl}/api/auth/sign-in/email`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: appUrl },
-        body: JSON.stringify({ email, password: PASSWORD }),
-      });
+      const signIn = await withRetry(() =>
+        fetch(`${appUrl}/api/auth/sign-in/email`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: appUrl },
+          body: JSON.stringify({ email, password: PASSWORD }),
+        }),
+      );
       if (!signIn.ok) throw new Error(`sign-in failed for ${email}: ${signIn.status}`);
       const cookie = (signIn.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
       for (let s = 0; s < perUser; s += 1) {
