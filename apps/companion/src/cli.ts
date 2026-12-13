@@ -23,7 +23,7 @@ import { jobStates } from './sync';
  *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
  *   tm-companion trackb-ingest --symbol SPY              (Track B S1: fetch, store and tie out every sample day)
  *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
- *   tm-companion exthours-mornings --symbol SPY [--now]   (Extended-hours study: fetch missing T+1 mornings + bars)
+ *   tm-companion exthours-fetch --symbol SPY             (Extended-hours study: fetch T 16:00-17:16 + T+1 04:00-10:46 ET, bars)
  *   tm-companion exthours-run --symbol SPY               (Extended-hours study: per-day table, summary, verify)
  *   tm-companion exthours-study <register|results> <file.json>  (Extended-hours study: write the STUDY record file)
  *   tm-companion study-register <file.json>              (study records: register a study and lock its bar, before the run)
@@ -398,7 +398,7 @@ async function exthours(command: string, args: string[], home: string): Promise<
     err('The extended-hours study covers SPY and QQQ only (brief §5).');
     return 2;
   }
-  if (command === 'exthours-mornings') {
+  if (command === 'exthours-fetch') {
     const config = await readConfig(home);
     if (!config) {
       err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
@@ -406,22 +406,22 @@ async function exthours(command: string, args: string[], home: string): Promise<
     }
     const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
     const perMinute = Number(flag(args, 'calls') ?? tb.TRACKB_CALLS_PER_MINUTE);
-    const r = await ex.runMornings({
+    const r = await ex.runFetch({
       home,
       cloud: tb.sipPages(client, new tb.CallPacer(perMinute)),
       python,
       symbol,
-      concurrency: Number(flag(args, 'concurrency') ?? tb.TRACKB_CONCURRENCY),
-      now: args.includes('--now'),
+      openPages: Number(flag(args, 'pages') ?? ex.EXTHOURS_OPEN_PAGES),
       log: stamp,
     });
-    out(`${symbol}: ${r.fetched} mornings fetched; failed: ${r.failed.join(', ') || 'none'}`);
-    return r.failed.length ? 1 : 0;
+    out(
+      `${symbol}: ${r.fetched} windows fetched; failed: ${r.failed.join(', ') || 'none'}${r.stopped ? ' (stopped early: run again)' : ''}`,
+    );
+    return r.failed.length || r.stopped ? 1 : 0;
   }
   const pairs = await ex.writePairs(home, symbol);
-  const missing = pairs.filter((p) => p.source === null).length;
-  if (missing)
-    out(`${symbol}: ${missing} study days have no T+1 morning yet (counted as no data).`);
+  const missing = pairs.filter((p) => !p.afternoon || !p.morning).length;
+  if (missing) out(`${symbol}: ${missing} study days lack a stored window (counted as no data).`);
   const run = await py(['run', '--home', tb.trackbDir(home), '--symbol', symbol]);
   if (run.code !== 0) return run.code;
   return (await py(['verify', '--home', tb.trackbDir(home), '--symbol', symbol])).code;
@@ -497,7 +497,7 @@ async function main(argv: string[]): Promise<number> {
     case 'trackb-ingest':
     case 'trackb-report':
       return trackb(command, args, home);
-    case 'exthours-mornings':
+    case 'exthours-fetch':
     case 'exthours-run':
     case 'exthours-study':
       return exthours(command, args, home);
@@ -506,7 +506,7 @@ async function main(argv: string[]): Promise<number> {
       return studyUpload(command, args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-mornings|exthours-run|exthours-study|study-register|study-results>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results>',
       );
       return 2;
   }

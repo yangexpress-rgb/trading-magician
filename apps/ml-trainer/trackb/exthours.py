@@ -14,8 +14,10 @@ hypothetical executions of a buy and of a sell (§3):
     D  T+1 10:00  first NBBO at/after 10:00:00
 
 A buy takes the ask, a sell the bid. No NBBO within 10 minutes = "no quote",
-counted. The pairs file (written by `tm-companion exthours-run`) gives T+1 by
-the NYSE calendar and where its morning is stored. The per-day, per-variant
+counted. The pairs file (written by `tm-companion exthours-run`) gives T-1 and
+T+1 by the NYSE calendar, each day's stratum and VIX close, and whether T's
+afternoon window (16:00-17:16 ET) and T+1's morning window (04:00-10:46 ET) are
+stored; a missing window makes its variants "no data", counted. The per-day, per-variant
 table is the run's only source: every summary figure, the §6 judgement and
 the STUDY results recompute from it (`verify`, acceptance check 4).
 
@@ -152,11 +154,9 @@ def read_trades(path: str) -> Trades:
     )
 
 
-def day_files(home: str, symbol: str, day: str, source: str) -> tuple[str, str]:
-    if source == "stored":
-        base = os.path.join(home, "data", symbol, day)
-    else:
-        base = os.path.join(home, "exthours", "data", symbol, f"{day}.morning")
+def day_files(home: str, symbol: str, day: str, part: str) -> tuple[str, str]:
+    """A fetched window: T's "afternoon" or T+1's "morning" (exthours_window)."""
+    base = os.path.join(home, "exthours", "data", symbol, f"{day}.{part}")
     return f"{base}.quotes.parquet", f"{base}.trades.parquet"
 
 
@@ -199,7 +199,7 @@ def mid_fill(q: Quotes, tr: Trades, moment: int, mid: float, side: str):
 def day_rows(
     pair: dict,
     symbol: str,
-    day_t: dict,
+    day_t: dict | None,
     day_n: dict | None,
     bars: dict,
     vix: float | None,
@@ -220,7 +220,7 @@ def day_rows(
         "signal_like": bool(signal),
         "ret_T": ret,
         "vix_T": vix,
-        "next_source": pair.get("source"),
+        "next_source": "morning" if pair.get("morning") else None,
         "bar_open_next": bars.get(nxt, {}).get("o"),
     }
     a_price = a_t = a_cond = off_open = off_t = vw = None
@@ -643,19 +643,18 @@ def run(home: str, symbol: str, log=print) -> int:
         b["t"][:10]: b
         for b in load(os.path.join(home, "exthours", f"bars-{symbol}.json"), [])
     }
-    plan = load(os.path.join(home, "plan.json"))
-    vix = {d: p.get("vix") for d, p in (plan or {}).get("byDate", {}).items()}
     rows, skipped = [], 0
     for pair in pairs["pairs"]:
-        qf, tf = day_files(home, symbol, pair["T"], "stored")
-        day_t = {"q": read_quotes(qf), "tr": read_trades(tf)}
-        day_n = None
-        if pair.get("source") in ("stored", "morning"):
-            qn, tn = day_files(home, symbol, pair["next"], pair["source"])
+        day_t = day_n = None
+        if pair.get("afternoon"):
+            qf, tf = day_files(home, symbol, pair["T"], "afternoon")
+            day_t = {"q": read_quotes(qf), "tr": read_trades(tf)}
+            skipped += day_t["q"].skipped
+        if pair.get("morning"):
+            qn, tn = day_files(home, symbol, pair["next"], "morning")
             day_n = {"q": read_quotes(qn), "tr": read_trades(tn)}
             skipped += day_n["q"].skipped
-        skipped += day_t["q"].skipped
-        rows += day_rows(pair, symbol, day_t, day_n, bars, vix.get(pair["T"]))
+        rows += day_rows(pair, symbol, day_t, day_n, bars, pair.get("vix"))
         log(f"{symbol} {pair['T']}: done")
     # Acceptance check 3, before anything is written: spreads at D on calm days.
     calm_d = [
