@@ -31,7 +31,8 @@ test('a tick box ignores clicks on the empty part of its row', async ({ page }) 
   await expect(box).toBeChecked();
 
   // The text itself still ticks it, and so does the box.
-  await label.getByText('Use this band').click();
+  // Near the label's right edge, on the end of its text.
+  await label.click({ position: { x: labelBox.width - 4, y: labelBox.height / 2 } });
   await expect(box).not.toBeChecked();
   await box.click();
   await expect(box).toBeChecked();
