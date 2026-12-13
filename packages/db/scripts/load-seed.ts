@@ -1,7 +1,8 @@
 /**
- * Prepares a load-test environment (load/README.md): signs up N accounts through
- * the app's own API, marks their email verified, and gives each one M saved
- * strategies. Writes the accounts to load/users.json for k6 to sign in with.
+ * Prepares a load-test environment (load/README.md): mints one invite code per
+ * account, signs up N accounts through the app's own API with those codes (so the
+ * server can stay invite-only), marks their email verified, and gives each one M
+ * saved strategies. Writes the accounts to load/users.json for k6 to sign in with.
  *
  *   APP_URL=http://localhost:3000 DATABASE_URL=… \
  *     pnpm --filter @tm/db load:seed [users] [strategiesPerUser]
@@ -14,6 +15,7 @@ import { createDefinition } from '@tm/domain';
 import { eq, sql } from 'drizzle-orm';
 import { createDb } from '../src/client';
 import { loadOwnerDbEnv } from '../src/env';
+import { mintInvites } from '../src/invites';
 import { users } from '../src/schema';
 
 const PASSWORD = 'load-test-password-1234';
@@ -28,17 +30,25 @@ async function main(): Promise<void> {
   const stamp = Date.now().toString(36);
   const accounts: { email: string; password: string }[] = [];
   try {
+    // Invite-only servers (SIGNUP_MODE=invite, required with EMAIL_VERIFICATION=off) admit
+    // each sign-up by a code; an open server ignores it.
+    const codes = await mintInvites(db, count, { note: `load test ${stamp}` });
     for (let i = 0; i < count; i += 1) {
       const email = `load-${stamp}-${i}@example.test`;
       const signUp = await fetch(`${appUrl}/api/auth/sign-up/email`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: appUrl },
-        body: JSON.stringify({ name: `Load ${i}`, email, password: PASSWORD }),
+        body: JSON.stringify({
+          name: `Load ${i}`,
+          email,
+          password: PASSWORD,
+          inviteCode: codes[i],
+        }),
       });
       if (!signUp.ok) {
         throw new Error(
           `sign-up failed for ${email}: ${signUp.status} ${await signUp.text()}. ` +
-            'Set SIGNUP_MODE=open on the server for load testing.',
+            'Check the invite codes minted above were stored in the same database the app uses.',
         );
       }
       await db.update(users).set({ emailVerified: true }).where(eq(users.email, email));

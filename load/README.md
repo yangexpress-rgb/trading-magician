@@ -4,8 +4,9 @@ Checks the §19 targets Yong approved: 20 people with 5 strategies each, 10 back
 once, pages at p95 under 1 second, and paper orders submitted within 5 seconds of their trigger.
 
 It needs [k6](https://k6.io) and an app to point at. The recorded run is against **staging**
-only; never production, because it signs accounts up and queues back tests. Staging must have
-`SIGNUP_MODE=open` on web for the seeding step (set it, seed, then remove it again).
+only; never production, because it signs accounts up and queues back tests. The seed step mints
+one invite code per account (note `load test <stamp>`) and signs up with it, so staging stays
+invite-only; don't set `SIGNUP_MODE=open` (staging runs `EMAIL_VERIFICATION=off`, which refuses it).
 
 ```sh
 # 1. Prepare the data: 20 accounts, 5 strategies each (needs staging's owner connection).
