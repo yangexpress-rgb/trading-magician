@@ -1191,6 +1191,13 @@
       "when": 1797108573579,
       "tag": "0170_chart_ten_years",
       "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "7",
+      "when": 1797274470000,
+      "tag": "0171_chain_layout",
+      "breakpoints": true
     }
   ]
 }

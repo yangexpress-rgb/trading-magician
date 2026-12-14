@@ -137,6 +137,33 @@ export function chainStrikeWindow<T extends { strike: number }>(
   };
 }
 
+/**
+ * The Option chain's layout, a per-person display choice (N722, ADR 0200).
+ * `standard` is the broker convention: calls left, puts right, strikes rising
+ * down the page. `mirrored` puts puts left and calls right with strikes falling
+ * down the page, so higher prices sit higher, like a price axis.
+ */
+export const CHAIN_LAYOUTS = ['standard', 'mirrored'] as const;
+export type ChainLayout = (typeof CHAIN_LAYOUTS)[number];
+
+export function asChainLayout(v: unknown): ChainLayout {
+  return v === 'mirrored' ? 'mirrored' : 'standard';
+}
+
+/**
+ * The window's rows in display order for a layout (N722). Mirrored only turns
+ * the rows upside down; the spot divider moves with them, so it still sits
+ * between the same two strikes (-1 still means above the first row shown).
+ */
+export function chainLayoutRows<T>(
+  rows: readonly T[],
+  dividerAfter: number,
+  layout: ChainLayout,
+): { rows: T[]; dividerAfter: number } {
+  if (layout === 'standard') return { rows: [...rows], dividerAfter };
+  return { rows: [...rows].reverse(), dividerAfter: rows.length - 2 - dividerAfter };
+}
+
 /** "December 4" for an expiry date (YYYY-MM-DD), in the chain's own calendar. */
 export function expiryLabel(expiry: string): string {
   const [y, m, d] = expiry.split('-').map(Number) as [number, number, number];
