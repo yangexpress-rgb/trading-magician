@@ -132,14 +132,15 @@ describe('the strike window and the spot divider', () => {
     expect(high.dividerAfter).toBe(2);
   });
 
-  it('keeps strikes within $10 of the price for the dollar window (N618)', () => {
-    const w = chainStrikeWindow(strikes, 672.16, 'usd10');
-    expect(w.rows.map((r) => r.strike)).toEqual([665, 670, 671, 672, 673, 674, 675, 680]);
-    expect(w.rows[w.dividerAfter]!.strike).toBe(672);
+  it('keeps strikes within $12 of the price for the dollar window (N618, N723)', () => {
+    const w = chainStrikeWindow(strikes, 673, 'usd12');
+    // 685 is $12 above: in; 660 is $13 below: out.
+    expect(w.rows.map((r) => r.strike)).toEqual([665, 670, 671, 672, 673, 674, 675, 680, 685]);
+    expect(w.rows[w.dividerAfter]!.strike).toBe(673);
   });
 
-  it('opens on ±$10 over $200 and ±6 strikes otherwise (N618)', () => {
-    expect(defaultChainStrikeWindow(654.41)).toBe('usd10');
+  it('opens on ±$12 over $200 and ±6 strikes otherwise (N618)', () => {
+    expect(defaultChainStrikeWindow(654.41)).toBe('usd12');
     expect(defaultChainStrikeWindow(200)).toBe(6);
     expect(defaultChainStrikeWindow(45)).toBe(6);
     expect(defaultChainStrikeWindow(null)).toBe(6);

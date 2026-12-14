@@ -76,11 +76,14 @@ const HEAD: Record<Column, string> = {
   delta: 'Delta',
 };
 
+/** The Calls and Puts titles (N724): two sizes up from the column heads, calls green, puts red. */
+const SIDE_INK: Record<OptionRight, string> = { call: 'text-ok', put: 'text-danger' };
+
 const money = (v: number | null) => (v === null ? '—' : v.toFixed(2));
 const DASH = '—';
 
 const WINDOW_LABELS: Record<string, string> = {
-  usd10: '±$10',
+  usd12: '±$12',
   '6': '±6',
   '12': '±12',
   '24': '±24',
@@ -108,7 +111,7 @@ export function OptionChainTool({
   const [instruments, setInstruments] = useState(initialInstruments);
   const [instrumentId, setInstrumentId] = useState(initial.instrumentId);
   const [expiry, setExpiry] = useState<string | null>(initial.expiry);
-  // undefined until someone picks one: then the price decides (±$10 over $200, N618).
+  // undefined until someone picks one: then the price decides (±$12 over $200, N618, N723).
   const [pickedWindow, setWindow] = useState<ChainStrikeWindow | undefined>(initial.window);
   const [side, setSide] = useState<ChainSideChoice>(initial.side ?? 'both');
   const [picking, setPicking] = useState(false);
@@ -348,7 +351,7 @@ function Controls({
           }))}
           onChange={(v) =>
             onWindow(
-              v === 'all' ? null : v === 'usd10' ? 'usd10' : (Number(v) as ChainStrikeWindow),
+              v === 'all' ? null : v === 'usd12' ? 'usd12' : (Number(v) as ChainStrikeWindow),
             )
           }
         />
@@ -496,7 +499,10 @@ function ChainTable({
               {left.shown && (
                 <th
                   colSpan={left.cols.length}
-                  className="px-2 py-1 text-center text-xs font-semibold"
+                  className={cx(
+                    'px-2 py-1 text-center text-base font-semibold',
+                    SIDE_INK[left.right],
+                  )}
                 >
                   {left.label}
                 </th>
@@ -505,7 +511,10 @@ function ChainTable({
               {right.shown && (
                 <th
                   colSpan={right.cols.length}
-                  className="px-2 py-1 text-center text-xs font-semibold"
+                  className={cx(
+                    'px-2 py-1 text-center text-base font-semibold',
+                    SIDE_INK[right.right],
+                  )}
                 >
                   {right.label}
                 </th>

@@ -104,12 +104,12 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   if (process.env.TM_PRINT_SCREENSHOTS)
     await page.screenshot({ path: 'test-results/option-chain-desktop.png', fullPage: true });
 
-  // ±6 strikes each side of the divider by default under $200 (±$10 over it, N618);
+  // ±6 strikes each side of the divider by default under $200 (±$12 over it, N618, N723);
   // All shows every strike.
   const strikeRows = table.locator('tbody th[scope="row"]');
   expect(await strikeRows.count()).toBeLessThanOrEqual(12);
   await expect(
-    page.getByRole('group', { name: 'Strikes' }).getByRole('button', { name: '±$10' }),
+    page.getByRole('group', { name: 'Strikes' }).getByRole('button', { name: '±$12' }),
   ).toBeVisible();
   await page.getByRole('group', { name: 'Strikes' }).getByRole('button', { name: 'All' }).click();
   await expect.poll(() => strikeRows.count()).toBeGreaterThan(12);
