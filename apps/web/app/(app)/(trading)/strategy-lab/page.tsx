@@ -25,6 +25,7 @@ import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { type CopySource, NewStrategyButton, type WheelChoices } from './new-strategy';
+import { BulkArchiveActions } from './bulk-archive';
 import { StrategiesTable } from './strategies-table';
 import { ToolbarSlotProvider } from '@/components/list/toolbar-slot';
 import { TradingStrategyNav } from '@/components/trading/trading-strategy-nav';
@@ -212,7 +213,14 @@ export default async function StrategyLabPage({
               <p className="text-sm text-ink-muted" aria-live="polite">
                 {total === 1 ? '1 strategy' : `${total} strategies`}
               </p>
-              <ShareSelectedBar isAdmin={admin} noun="strategies" />
+              {/* Bulk Archive and Restore beside Share selected (N727). */}
+              <ShareSelectedBar
+                isAdmin={admin}
+                noun="strategies"
+                hint="Tick strategies to share, archive or restore several at once."
+              >
+                <BulkArchiveActions archivedView={q.archived !== 'exclude'} />
+              </ShareSelectedBar>
             </div>
             {/* On the column table with its own layouts (N597); the pager sits under it. */}
             <StrategiesTable items={items} prefs={prefs} admin={admin} />

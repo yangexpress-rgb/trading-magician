@@ -125,6 +125,8 @@ import type {
   StrategyListDto,
   StrategyVersionDto,
   UpdateStrategyRequest,
+  BulkArchiveStrategiesRequest,
+  BulkArchiveStrategiesDto,
   ValidateStrategyDto,
 } from './strategies';
 
@@ -207,6 +209,9 @@ export function createApiClient(
         call<StrategyDetailDto>('PATCH', `/strategies/${enc(id)}`, body),
       remove: (id: string, rowVersion: number) =>
         call<undefined>('DELETE', `/strategies/${enc(id)}`, { rowVersion }),
+      /** Archive or restore several at once; running ones are skipped (N727). */
+      setArchived: (body: BulkArchiveStrategiesRequest) =>
+        call<BulkArchiveStrategiesDto>('POST', '/strategies/archive', body),
       duplicate: (id: string, body: { name?: string; description?: string } = {}) =>
         call<StrategyDetailDto>('POST', `/strategies/${enc(id)}/duplicate`, body),
       publishVersion: (id: string, rowVersion: number) =>

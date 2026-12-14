@@ -115,6 +115,27 @@ export const updateStrategyRequest = z
   .strict();
 export type UpdateStrategyRequest = z.input<typeof updateStrategyRequest>;
 
+/** Archive or restore several strategies at once (N727, ADR 0201). */
+export const bulkArchiveStrategiesRequest = z
+  .object({
+    ids: z.array(z.uuid()).min(1).max(2000),
+    archived: z.boolean(),
+  })
+  .strict();
+export type BulkArchiveStrategiesRequest = z.input<typeof bulkArchiveStrategiesRequest>;
+
+export interface BulkArchiveEntryDto {
+  id: string;
+  labNumber: string | null;
+  name: string;
+}
+
+/** What a bulk archive or restore did; running strategies are skipped and named. */
+export interface BulkArchiveStrategiesDto {
+  changed: BulkArchiveEntryDto[];
+  skipped: (BulkArchiveEntryDto & { reason: 'running' | 'unchanged' | 'not_found' })[];
+}
+
 export const rowVersionRequest = z.object({ rowVersion }).strict();
 export const duplicateStrategyRequest = z
   .object({ name: name.optional(), description: description.optional() })

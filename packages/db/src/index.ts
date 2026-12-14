@@ -67,6 +67,9 @@ export {
   activeRunStates,
   type StrategyVersionSummary,
   type UpdateStrategyInput,
+  setStrategiesArchived,
+  type BulkArchiveEntry,
+  type BulkArchiveResult,
 } from './strategies';
 export * from './orders';
 export * from './open-batch';
