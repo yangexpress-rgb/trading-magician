@@ -47,6 +47,8 @@ function BulkButton({ verb, strategies }: { verb: Verb; strategies: SelectedStra
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<BulkArchiveStrategiesDto | null>(null);
+  // The running ones never sent: the result names them with the server's skips.
+  const [heldBack, setHeldBack] = useState<SelectedStrategy[]>([]);
   const Verb = verb === 'archive' ? 'Archive' : 'Restore';
   const count = strategies.length;
   const running = verb === 'archive' ? strategies.filter((s) => s.running) : [];
@@ -70,6 +72,7 @@ function BulkButton({ verb, strategies }: { verb: Verb; strategies: SelectedStra
   async function confirm() {
     setPending(true);
     setError(undefined);
+    setHeldBack(running);
     try {
       setResult(
         await apiClient.strategies.setArchived({
@@ -89,7 +92,14 @@ function BulkButton({ verb, strategies }: { verb: Verb; strategies: SelectedStra
   }
 
   const done = verb === 'archive' ? 'Archived' : 'Restored';
-  const skippedRunning = result?.skipped.filter((s) => s.reason === 'running') ?? [];
+  const skippedRunning = result
+    ? [
+        ...heldBack,
+        ...result.skipped.filter(
+          (s) => s.reason === 'running' && !heldBack.some((h) => h.id === s.id),
+        ),
+      ]
+    : [];
   const skippedOther = result?.skipped.filter((s) => s.reason !== 'running') ?? [];
 
   return (

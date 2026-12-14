@@ -127,6 +127,8 @@ test('bulk Archive archives exactly the ticked rows, skips and names a running o
   await expect(dialog.getByRole('list', { name: 'Skipped' })).toContainText('Bulk runner');
   await dialog.getByRole('button', { name: 'Archive 2 strategies' }).click();
   await expect(dialog.getByRole('heading', { name: 'Archived 2 strategies' })).toBeVisible();
+  // The result names the running one as skipped too.
+  await expect(dialog.getByRole('list', { name: 'Skipped' })).toContainText('Bulk runner');
   await dialog.getByRole('button', { name: 'Done' }).click();
 
   // Exactly the two drafts; the keeper and the running one are untouched.
