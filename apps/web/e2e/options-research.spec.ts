@@ -127,7 +127,12 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   const strikeNumbers = async () => (await strikeRows.allTextContents()).map((t) => parseFloat(t));
   const ascending = await strikeNumbers();
   expect(ascending).toEqual([...ascending].sort((a, b) => a - b));
+  // The choice is saved by a server action (a POST to this page) as it is clicked.
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().includes('/research/options'),
+  );
   await layoutGroup.getByRole('button', { name: 'Mirrored' }).click();
+  await saved;
   await expect(sideLabels).toHaveText(['Puts', 'Calls']);
   await expect(table.getByRole('row').nth(1).getByRole('columnheader')).toHaveText([
     ...[...side].reverse(),
@@ -146,12 +151,12 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   if (await below.count())
     expect(parseFloat((await below.textContent()) ?? '')).toBeLessThanOrEqual(spot);
   // Saved on the profile: a reload opens mirrored, and Standard puts it back.
-  await expect
-    .poll(async () => {
-      await page.reload();
-      return sideLabels.allTextContents();
-    })
-    .toEqual(['Puts', 'Calls']);
+  await page.reload();
+  await expect(sideLabels).toHaveText(['Puts', 'Calls']);
+  await expect(layoutGroup.getByRole('button', { name: 'Mirrored' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await layoutGroup.getByRole('button', { name: 'Standard' }).click();
   await expect(sideLabels).toHaveText(['Calls', 'Puts']);
   expect(await strikeNumbers()).toEqual(ascending);
