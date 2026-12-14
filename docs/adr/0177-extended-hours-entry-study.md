@@ -62,3 +62,11 @@ are superseded; decisions 2 to 5 stand.
 - The study waits on Track B's QQQ ingest (about 37 hours from restart), then about 8–9 hours of
   SPY mornings (an estimate) plus QQQ's.
 - TQQQ, SQQQ and XLF need a separate go and their own fetch (brief §5).
+
+## Amendment (2026-12-14): the results file is complete
+
+The STUDY results schema needs `additions`, `conclusion` and `provenance`; the first results file
+had none of them and the companion refused it before sending. `exthours-study results` now writes
+an empty `additions` list and the provenance (brief, P0 report, PRs #513 and #571, N655, ADR 0177,
+plus `--report-url`), and needs `--conclusion <file.json>` with finding, interpretation,
+consequences and reaskIf. The conclusion is prose a person approves; the run never writes it.

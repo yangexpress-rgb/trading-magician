@@ -25,7 +25,9 @@ import { jobStates } from './sync';
  *   tm-companion trackb-report --symbol SPY              (Track B S1: the stage report from what is stored)
  *   tm-companion exthours-fetch --symbol SPY             (Extended-hours study: fetch T 16:00-17:16 + T+1 04:00-10:46 ET, bars)
  *   tm-companion exthours-run --symbol SPY               (Extended-hours study: per-day table, summary, verify)
- *   tm-companion exthours-study <register|results> <file.json>  (Extended-hours study: write the STUDY record file)
+ *   tm-companion exthours-study <register|results> <file.json> [--conclusion <c.json>] [--report-url <url>]
+ *                                                         (Extended-hours study: write the STUDY record file;
+ *                                                         results needs the approved conclusion wording)
  *   tm-companion study-register <file.json>              (study records: register a study and lock its bar, before the run)
  *   tm-companion study-results <file.json>               (study records: send a study's results, after the run;
  *                                                         a flow-eval result file becomes STUDY-1's results)
@@ -385,10 +387,17 @@ async function exthours(command: string, args: string[], home: string): Promise<
   if (command === 'exthours-study') {
     const [kind, file] = args;
     if ((kind !== 'register' && kind !== 'results') || !file) {
-      err('Usage: tm-companion exthours-study <register|results> <file.json>');
+      err(
+        'Usage: tm-companion exthours-study <register|results> <file.json> [--conclusion <c.json>] [--report-url <url>]',
+      );
       return 2;
     }
-    const r = await py([kind, '--home', tb.trackbDir(home), '--out', file]);
+    const extra: string[] = [];
+    for (const name of ['conclusion', 'report-url']) {
+      const v = flag(args, name);
+      if (v) extra.push(`--${name}`, v);
+    }
+    const r = await py([kind, '--home', tb.trackbDir(home), '--out', file, ...extra]);
     if (r.code === 0)
       out(`Next: tm-companion study-${kind === 'register' ? 'register' : 'results'} ${file}`);
     return r.code;

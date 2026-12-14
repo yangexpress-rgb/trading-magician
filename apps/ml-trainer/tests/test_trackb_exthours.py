@@ -196,6 +196,27 @@ def test_run_verify_and_sanity_stop(tmp_path):
     )
     assert summary["tie_out"]["days"] == 1
     assert summary["tie_out"]["cross_equals_bar_open"] == 1
+
+    # results file: refuses without the approved conclusion, then carries every
+    # section the STUDY schema requires (additions, conclusion, provenance).
+    out = tmp_path / "results.json"
+    base = ["results", "--home", str(home), "--symbols", "SPY", "--out", str(out)]
+    with pytest.raises(SystemExit):
+        X.main(base)
+    c = tmp_path / "c.json"
+    c.write_text(
+        json.dumps({"finding": "f", "interpretation": "i", "consequences": "c"})
+    )
+    with pytest.raises(SystemExit):
+        X.main(base + ["--conclusion", str(c)])
+    c.write_text(json.dumps({k: k for k in X.CONCLUSION_KEYS}))
+    url = "https://docs.google.com/document/d/x/edit"
+    assert X.main(base + ["--conclusion", str(c), "--report-url", url]) == 0
+    r = json.loads(out.read_text())
+    assert r["additions"] == []
+    assert r["conclusion"]["reaskIf"] == "reaskIf"
+    assert {p["number"] for p in r["provenance"]["prs"]} == {513, 571}
+    assert r["provenance"]["documents"][-1]["url"] == url
     # tamper with the table -> verify fails
     t = pq.read_table(
         home / "exthours" / "results" / "SPY" / "days.parquet"

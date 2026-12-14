@@ -533,7 +533,44 @@ def register_payload() -> dict:
     }
 
 
-def results_payload(home: str, symbols: list[str], ran_at: str) -> dict:
+CONCLUSION_KEYS = ("finding", "interpretation", "consequences", "reaskIf")
+
+# Documents and PRs behind this study (STUDY record provenance).
+PROVENANCE_DOCUMENTS = [
+    {
+        "title": "Extended-hours entry study brief v0.1",
+        "url": "https://drive.google.com/file/d/1nGaPqugklJCkmKTQBEuQQYjnndoEGWWp/view",
+    },
+    {
+        "title": "Extended-hours study P0 report (2026-12-08)",
+        "url": "https://docs.google.com/document/d/17hpyHZ-v16Q4wwSEKsBrzDj-HbyU9-YjcqPlLH-YcfI/edit",
+    },
+]
+PROVENANCE_PRS = [513, 571]
+
+
+def read_conclusion(path: str | None) -> dict:
+    """The conclusion is written prose, approved by a person; the run never invents it."""
+    if not path:
+        raise SystemExit(
+            "results needs --conclusion <file.json> with finding, interpretation, "
+            "consequences and reaskIf (approved wording)."
+        )
+    with open(path) as f:
+        c = json.load(f)
+    missing = [k for k in CONCLUSION_KEYS if not str(c.get(k) or "").strip()]
+    if missing:
+        raise SystemExit(f"Conclusion file is missing: {', '.join(missing)}")
+    return {k: str(c[k]) for k in CONCLUSION_KEYS}
+
+
+def results_payload(
+    home: str,
+    symbols: list[str],
+    ran_at: str,
+    conclusion: dict | None = None,
+    documents: list[dict] | None = None,
+) -> dict:
     rows = []
     for s in symbols:
         rows += read_rows(home, s)
@@ -618,6 +655,20 @@ def results_payload(home: str, symbols: list[str], ran_at: str) -> dict:
             "deviations": [],
         },
         "tables": tables,
+        "additions": [],
+        "conclusion": conclusion
+        or {k: "" for k in CONCLUSION_KEYS},  # main() refuses to write without one
+        "provenance": {
+            "factors": [],
+            "scans": [],
+            "strategies": [],
+            "theories": [],
+            "documents": PROVENANCE_DOCUMENTS + (documents or []),
+            "prs": [{"number": n} for n in PROVENANCE_PRS],
+            "designRefs": ["N655", "ADR 0177"],
+            "ranBy": "Claude, on the Local Companion (Yong's Mac)",
+            "reviewedBy": "Yong",
+        },
     }
 
 
@@ -745,6 +796,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--symbols", default="SPY,QQQ")
     ap.add_argument("--out")
     ap.add_argument("--ran-at", default=dt.datetime.now(NY).date().isoformat())
+    ap.add_argument("--conclusion")
+    ap.add_argument("--report-url")
     a = ap.parse_args(argv)
     if a.command == "run":
         return run(a.home, a.symbol.upper())
@@ -753,7 +806,15 @@ def main(argv: list[str] | None = None) -> int:
     payload = (
         register_payload()
         if a.command == "register"
-        else results_payload(a.home, a.symbols.upper().split(","), a.ran_at)
+        else results_payload(
+            a.home,
+            a.symbols.upper().split(","),
+            a.ran_at,
+            read_conclusion(a.conclusion),
+            [{"title": "Extended-hours study results report", "url": a.report_url}]
+            if a.report_url
+            else [],
+        )
     )
     with open(a.out, "w") as f:
         json.dump(payload, f, indent=2)
