@@ -86,7 +86,7 @@ export function ThemeCards({
         return (
           <label
             key={option.id}
-            className={`flex cursor-pointer flex-col overflow-hidden rounded-md border bg-surface ${
+            className={`choice-card flex cursor-pointer flex-col overflow-hidden rounded-md border bg-surface ${
               selected ? 'border-accent ring-2 ring-accent' : 'border-line hover:border-ink-muted'
             } has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus`}
           >

@@ -586,17 +586,19 @@ function StartDialog({
           </div>
         )}
         {live && (
-          <label className="mt-4 flex items-start gap-2 rounded-md border border-danger/40 bg-danger-soft p-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={realMoney}
-              onChange={(e) => setRealMoney(e.target.checked)}
-            />
-            <span>
-              I understand this run sends real orders with real money to {chosen.nickname}.
-            </span>
-          </label>
+          <div className="mt-4 rounded-md border border-danger/40 bg-danger-soft p-3 text-sm">
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={realMoney}
+                onChange={(e) => setRealMoney(e.target.checked)}
+              />
+              <span>
+                I understand this run sends real orders with real money to {chosen.nickname}.
+              </span>
+            </label>
+          </div>
         )}
         <p className="mt-3 text-sm text-ink-muted">
           Orders go to {chosen ? chosen.nickname : 'the account'} as the rules trigger. You can

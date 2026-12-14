@@ -16,6 +16,7 @@ import {
   revokeAgent,
   type MintTokenState,
 } from './actions';
+import { HintedCheck } from '@/components/hinted-check';
 
 function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
@@ -203,20 +204,23 @@ function AgentRow({
           <fieldset className="space-y-1">
             <legend className="text-sm font-semibold">What may {profile.displayName} do?</legend>
             {(['read', 'operate'] as const).map((s) => (
-              <label key={s} className="flex items-start gap-2 text-sm">
-                <input
-                  type="radio"
-                  name={`${profile.id}-capability`}
-                  value={s}
-                  checked={scope === s}
-                  onChange={() => setScope(s)}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="font-semibold">{SCOPE_TEXT[s].label}</span>
-                  <span className="block text-ink-muted">{SCOPE_TEXT[s].detail}</span>
-                </span>
-              </label>
+              <HintedCheck
+                key={s}
+                className="text-sm"
+                control={
+                  <input
+                    type="radio"
+                    name={`${profile.id}-capability`}
+                    value={s}
+                    checked={scope === s}
+                    onChange={() => setScope(s)}
+                    className="mt-1"
+                  />
+                }
+                hint={<span className="text-ink-muted">{SCOPE_TEXT[s].detail}</span>}
+              >
+                <span className="font-semibold">{SCOPE_TEXT[s].label}</span>
+              </HintedCheck>
             ))}
           </fieldset>
           <Button variant="primary" type="button" disabled={busy} onClick={makeKey}>
@@ -359,19 +363,22 @@ function MintToken({
       <fieldset className="space-y-1">
         <legend className="text-sm font-semibold text-ink-muted">Scope</legend>
         {(['read', 'operate'] as const).map((scope) => (
-          <label key={scope} className="flex items-start gap-2 text-sm">
-            <input
-              type="radio"
-              name="scope"
-              value={scope}
-              defaultChecked={scope === 'read'}
-              className="mt-1"
-            />
-            <span>
-              <span className="font-semibold">{SCOPE_TEXT[scope].label}</span>
-              <span className="block text-ink-muted">{SCOPE_TEXT[scope].detail}</span>
-            </span>
-          </label>
+          <HintedCheck
+            key={scope}
+            className="text-sm"
+            control={
+              <input
+                type="radio"
+                name="scope"
+                value={scope}
+                defaultChecked={scope === 'read'}
+                className="mt-1"
+              />
+            }
+            hint={<span className="text-ink-muted">{SCOPE_TEXT[scope].detail}</span>}
+          >
+            <span className="font-semibold">{SCOPE_TEXT[scope].label}</span>
+          </HintedCheck>
         ))}
       </fieldset>
       <SelectField label="Expires" name="expiry" defaultValue="90d">

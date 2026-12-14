@@ -3,6 +3,7 @@
 import { Alert, Button } from '@tm/ui';
 import { useState, useTransition } from 'react';
 import { answerConsent } from './actions';
+import { HintedCheck } from '@/components/hinted-check';
 
 type Scope = 'read' | 'operate';
 
@@ -46,20 +47,23 @@ export function Consent({
       <fieldset className="space-y-2">
         <legend className="text-sm font-semibold text-ink-muted">What it may do</legend>
         {offered.map((s) => (
-          <label key={s} className="flex items-start gap-2 text-sm">
-            <input
-              type="radio"
-              name="scope"
-              value={s}
-              checked={scope === s}
-              onChange={() => setScope(s)}
-              className="mt-1"
-            />
-            <span>
-              <span className="font-semibold">{scopes[s].label}</span>
-              <span className="block text-ink-muted">{scopes[s].detail}</span>
-            </span>
-          </label>
+          <HintedCheck
+            key={s}
+            className="text-sm"
+            control={
+              <input
+                type="radio"
+                name="scope"
+                value={s}
+                checked={scope === s}
+                onChange={() => setScope(s)}
+                className="mt-1"
+              />
+            }
+            hint={<span className="text-ink-muted">{scopes[s].detail}</span>}
+          >
+            <span className="font-semibold">{scopes[s].label}</span>
+          </HintedCheck>
         ))}
       </fieldset>
       <p className="text-sm text-ink-muted">

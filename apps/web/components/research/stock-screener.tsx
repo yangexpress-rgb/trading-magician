@@ -42,6 +42,7 @@ import {
 } from '@/lib/screener';
 import { type FilterDef, FilterBar, PillMenu } from '../filters/filter-bar';
 import { useInstrumentLookup } from '../strategy/use-instrument-lookup';
+import { HintedCheck } from '@/components/hinted-check';
 
 const POLL_MS = 1000;
 /** The first screen of the whole market downloads a month of prices; give it time. */
@@ -687,24 +688,27 @@ function ColumnPicker({
         <ul className="max-h-80 space-y-1 overflow-y-auto">
           {NUMBER_COLUMNS.map((c) => (
             <li key={c.key}>
-              <label className="flex items-start gap-2 text-sm" title={c.hint}>
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={columns.includes(c.key)}
-                  onChange={(e) =>
-                    onChange(
-                      NUMBER_COLUMNS.map((x) => x.key).filter((k) =>
-                        k === c.key ? e.target.checked : columns.includes(k),
-                      ),
-                    )
-                  }
-                />
-                <span>
-                  {COLUMN_BY_KEY.get(c.key)?.label}
-                  <span className="block text-xs text-ink-muted">{c.hint}</span>
-                </span>
-              </label>
+              <HintedCheck
+                className="text-sm"
+                title={c.hint}
+                control={
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={columns.includes(c.key)}
+                    onChange={(e) =>
+                      onChange(
+                        NUMBER_COLUMNS.map((x) => x.key).filter((k) =>
+                          k === c.key ? e.target.checked : columns.includes(k),
+                        ),
+                      )
+                    }
+                  />
+                }
+                hint={<span className="text-xs text-ink-muted">{c.hint}</span>}
+              >
+                {COLUMN_BY_KEY.get(c.key)?.label}
+              </HintedCheck>
             </li>
           ))}
         </ul>

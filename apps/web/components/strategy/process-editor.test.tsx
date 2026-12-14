@@ -62,6 +62,20 @@ describe('the process editor (N419)', () => {
     expect(t).not.toContain('Trading days before expiry');
   });
 
+  it('only the box and its name tick "Never sell a call below…"; the description sits outside the label (N721)', () => {
+    const html = render(wheel());
+    const label = html.match(
+      /<label[^>]*>(?:(?!<\/label>).)*Never sell a call below(?:(?!<\/label>).)*<\/label>/s,
+    )?.[0];
+    expect(label).toBeDefined();
+    expect(label).not.toContain('The strike is raised');
+    expect(text(html)).toContain('The strike is raised to the lowest listed strike');
+    // No label anywhere in the editor holds a tick box together with a description line.
+    for (const l of html.match(/<label[^>]*>(?:(?!<\/label>).)*<\/label>/gs) ?? []) {
+      if (/type="(checkbox|radio)"/.test(l)) expect(l).not.toMatch(/class="[^"]*\bblock\b/);
+    }
+  });
+
   it('a changed process is titled as one and can start (P2: the Start guard is gone)', () => {
     const def = wheel();
     const process = def.process ?? { units: 1, blocks: [] };

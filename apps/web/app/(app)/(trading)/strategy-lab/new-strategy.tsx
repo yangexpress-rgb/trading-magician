@@ -157,7 +157,7 @@ export function NewStrategyButton({
               ).map(([value, label, descriptor]) => (
                 <label
                   key={value}
-                  className="flex cursor-pointer items-start gap-2 rounded-md border border-line px-3 py-2 text-sm has-[:checked]:border-accent has-[:checked]:bg-accent/5"
+                  className="choice-card flex cursor-pointer items-start gap-2 rounded-md border border-line px-3 py-2 text-sm has-[:checked]:border-accent has-[:checked]:bg-accent/5"
                 >
                   <input
                     type="radio"
