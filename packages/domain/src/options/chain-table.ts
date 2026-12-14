@@ -9,21 +9,23 @@ import { bsmPrice, DAYS_PER_YEAR, usableQuote, type OptionRight } from './pricin
  */
 
 /**
- * Strike windows the tool offers (§2): strikes each side of the divider; 'usd10'
- * for strikes within $10 of the price (N618); null for all.
+ * Strike windows the tool offers (§2): strikes each side of the divider; 'usd12'
+ * for strikes within $12 of the price (N618, ±$10 until
+ * N723); null for all.
  */
-export const CHAIN_STRIKE_WINDOWS = ['usd10', 6, 12, 24, null] as const;
+export const CHAIN_STRIKE_WINDOWS = ['usd12', 6, 12, 24, null] as const;
 export type ChainStrikeWindow = (typeof CHAIN_STRIKE_WINDOWS)[number];
 
-/** How far from the price the 'usd10' window reaches, in dollars. */
-export const CHAIN_DOLLAR_WINDOW = 10;
+/** How far from the price the 'usd12' window reaches, in dollars. */
+export const CHAIN_DOLLAR_WINDOW = 12;
 
 /**
  * The window the tool opens on when the address names none (N618, Yong
- * 2026-12-05): ±$10 for an underlying over $200, ±6 strikes otherwise.
+ * 2026-12-05; ±$12 since 2026-12-14, N723): ±$12 for an underlying over $200, ±6
+ * strikes otherwise.
  */
 export function defaultChainStrikeWindow(price: number | null | undefined): ChainStrikeWindow {
-  return price != null && price > 200 ? 'usd10' : 6;
+  return price != null && price > 200 ? 'usd12' : 6;
 }
 
 export type ChainSideChoice = 'calls' | 'puts' | 'both';
@@ -109,7 +111,7 @@ export function chainSideFigures(
 export function chainStrikeWindow<T extends { strike: number }>(
   strikes: readonly T[],
   price: number,
-  window: number | 'usd10' | null,
+  window: number | 'usd12' | null,
 ): { rows: T[]; dividerAfter: number; atmStrike: number | null } {
   const sorted = [...strikes].sort((a, b) => a.strike - b.strike);
   const below = sorted.filter((s) => s.strike <= price);
@@ -119,7 +121,7 @@ export function chainStrikeWindow<T extends { strike: number }>(
   if (window === null) {
     keptBelow = below;
     keptAbove = above;
-  } else if (window === 'usd10') {
+  } else if (window === 'usd12') {
     keptBelow = below.filter((s) => price - s.strike <= CHAIN_DOLLAR_WINDOW);
     keptAbove = above.filter((s) => s.strike - price <= CHAIN_DOLLAR_WINDOW);
   } else {

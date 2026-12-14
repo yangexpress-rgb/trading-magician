@@ -58,7 +58,10 @@ export default async function OptionChainPage({
   const window: ChainStrikeWindow | undefined =
     rawWindow === 'all'
       ? null
-      : CHAIN_STRIKE_WINDOWS.find((w) => w !== null && String(w) === rawWindow);
+      : // Links from before N723 name the old ±$10 window; they open on ±$12.
+        CHAIN_STRIKE_WINDOWS.find(
+          (w) => w !== null && String(w) === (rawWindow === 'usd10' ? 'usd12' : rawWindow),
+        );
   const rawSide = one(params.side);
   const side: ChainSideChoice | null =
     rawSide === 'calls' || rawSide === 'puts' || rawSide === 'both' ? rawSide : null;
