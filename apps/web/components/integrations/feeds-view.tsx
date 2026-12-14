@@ -45,6 +45,7 @@ import {
   type CustomFormState,
   type CustomKeyState,
 } from './custom-feed-fields';
+import { HintedCheck } from '@/components/hinted-check';
 
 /**
  * Price feeds are routed; company data (ADR 0031), options data (ADR 0047)
@@ -1079,36 +1080,40 @@ function SharedFeeds({ data, onChanged }: { data: FeedListDto; onChanged: () => 
         <h2 id="sharing-heading" className="section-title">
           Sharing with members
         </h2>
-        <div className="flex items-start gap-2 text-sm">
-          <input
-            id="share-feeds"
-            type="checkbox"
-            className="mt-1"
-            checked={data.sharing}
-            disabled={saving}
-            onChange={async (e) => {
-              setSaving(true);
-              setError(null);
-              try {
-                await apiClient.feeds.setSharing({ on: e.target.checked });
-                onChanged();
-              } catch (err) {
-                setError(message(err, 'Could not change sharing.'));
-              } finally {
-                setSaving(false);
-              }
-            }}
-          />
-          <label htmlFor="share-feeds">
-            Share my data feeds with all members
-            <span className="block text-ink-muted">
+        <HintedCheck
+          className="text-sm"
+          control={
+            <input
+              id="share-feeds"
+              type="checkbox"
+              className="mt-1"
+              checked={data.sharing}
+              disabled={saving}
+              onChange={async (e) => {
+                setSaving(true);
+                setError(null);
+                try {
+                  await apiClient.feeds.setSharing({ on: e.target.checked });
+                  onChanged();
+                } catch (err) {
+                  setError(message(err, 'Could not change sharing.'));
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            />
+          }
+          hint={
+            <span className="text-ink-muted">
               Members without a feed of their own for prices, company data or options data use
               yours. They see each feed&apos;s name, never its key or settings, and their requests
               count against your keys&apos; limits. A member who adds their own feed of a kind uses
               theirs instead.
             </span>
-          </label>
-        </div>
+          }
+        >
+          Share my data feeds with all members
+        </HintedCheck>
         {error && <Alert>{error}</Alert>}
       </section>
     );

@@ -248,7 +248,7 @@ Lists of records are drawn from a column registry and carry saved layouts (list 
 - **Where it applies (N593 to N600).** Execution (Strategies, Orders, Cycles, Positions, Waiting on timing, Incidents), Performance (Trades, Contribution by strategy and by asset, Open positions, Differences), Strategy Lab, Theory Library, Sharing, the strategy page's tables (Trades, Back test history, Sales, Share trades, Campaigns, Process moves) and back test results' Contribution by instrument and process tables, Research (Deals, Pattern scans, Coverage, a pattern's windows and occurrences, Earnings releases), Settings (Agent activity, Active sessions) and Admin (Users, Invite codes).
 - **Permanent exceptions (Yong, 2026-12-05).** No layouts on: F1 the Audit log; F2 the Stock screener (its own column picker in the address); F3 the back test Cycles grid; F4 study tables; F5 small detail tables inside one item; F6 the Watch list (its own hand-set row order and per-section sort); the Option chain (§14.4); and statement-style tables (company financials).
 - **Wide tables (N567).** A wide table scrolls sideways inside its own box, never the page.
-- **Tick boxes (N721).** A tick box or radio button changes only when its box or its own text is clicked; the empty space beside it on the same row does nothing (Yong, 2026-12-13).
+- **Tick boxes (N721).** A tick box or radio button changes only when its box or its own text is clicked; the empty space beside it on the same row does nothing (Yong, 2026-12-13). A description line under the name is not clickable. Bordered choice cards (theme, Ask AI agent, New strategy) stay clickable as a whole card.
 
 ---
 

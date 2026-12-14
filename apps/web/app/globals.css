@@ -89,9 +89,11 @@ table[data-phone-table] > tbody > tr > td:empty {
  * Tick boxes and radio buttons react only to the box and its own text (N721):
  * a label that wraps one hugs its content instead of stretching across the row,
  * so a stray click in the empty space beside it does nothing. Unlayered so it
- * wins over flex/width utilities on those labels.
+ * wins over flex/width utilities on those labels. A description line goes
+ * outside the label (HintedCheck). Bordered choice cards (.choice-card) stay
+ * whole: the card's border shows what a click picks.
  */
-label:has(input[type='checkbox'], input[type='radio']) {
+label:has(input[type='checkbox'], input[type='radio']):not(.choice-card) {
   width: fit-content;
   max-width: 100%;
   flex: 0 1 auto;

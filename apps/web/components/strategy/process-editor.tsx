@@ -48,6 +48,7 @@ import { RulesCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect } from './fields';
 import { OptionLegFields } from './orders-editor';
 import { ScheduleField } from './slots-editor';
+import { HintedCheck } from '@/components/hinted-check';
 
 /**
  * An options process's form (process brief v0.1 §6, ADR 0127; N417 to N419):
@@ -677,55 +678,66 @@ function BlockCard({
         (block.allowUndefinedRisk === true ||
           setShortsOverLongs(b).call > 0 ||
           setShortsOverLongs(b).put > 0) && (
-          <label className="mt-2 flex items-start gap-2 text-sm">
-            <input
-              id={idOf('undefined-risk')}
-              type="checkbox"
-              className="mt-1"
-              checked={block.allowUndefinedRisk === true}
-              onChange={(e) =>
-                onBlock((x) => {
-                  const { allowUndefinedRisk: _u, ...rest } = x;
-                  void _u;
-                  return e.target.checked ? { ...rest, allowUndefinedRisk: true } : rest;
-                })
-              }
-            />
-            <span>
-              Allow undefined risk
-              <span className="block text-xs text-ink-muted">
-                Lets this set sell more puts or calls than it buys, such as a short straddle. Its
-                loss is not capped. It saves and back tests, counted at its stress loss: what the
-                legs lose if the price moved 15% at once, the worse way, before any credit. Start
-                stays refused: Alpaca does not accept uncovered short options.
-              </span>
-              {isUndefinedRiskSet(b) && price !== undefined && (
-                <span className="block text-xs text-warn" data-testid="stress-estimate">
-                  Stress loss about {money(undefinedRiskStressEstimate(b, price)?.toFixed(0) ?? 0)}{' '}
-                  a set, with every leg at the money at about {money(price)}.
+          <HintedCheck
+            className="mt-2 text-sm"
+            control={
+              <input
+                id={idOf('undefined-risk')}
+                type="checkbox"
+                className="mt-1"
+                checked={block.allowUndefinedRisk === true}
+                onChange={(e) =>
+                  onBlock((x) => {
+                    const { allowUndefinedRisk: _u, ...rest } = x;
+                    void _u;
+                    return e.target.checked ? { ...rest, allowUndefinedRisk: true } : rest;
+                  })
+                }
+              />
+            }
+            hint={
+              <>
+                <span className="block text-xs text-ink-muted">
+                  Lets this set sell more puts or calls than it buys, such as a short straddle. Its
+                  loss is not capped. It saves and back tests, counted at its stress loss: what the
+                  legs lose if the price moved 15% at once, the worse way, before any credit. Start
+                  stays refused: Alpaca does not accept uncovered short options.
                 </span>
-              )}
-            </span>
-          </label>
+                {isUndefinedRiskSet(b) && price !== undefined && (
+                  <span className="block text-xs text-warn" data-testid="stress-estimate">
+                    Stress loss about{' '}
+                    {money(undefinedRiskStressEstimate(b, price)?.toFixed(0) ?? 0)} a set, with
+                    every leg at the money at about {money(price)}.
+                  </span>
+                )}
+              </>
+            }
+          >
+            Allow undefined risk
+          </HintedCheck>
         )}
 
       {!set && action?.side === 'sell' && action.right === 'call' && (
-        <label className="mt-2 flex items-start gap-2 text-sm">
-          <input
-            id={idOf('cost-floor')}
-            type="checkbox"
-            className="mt-1"
-            checked={block.costFloor === true}
-            onChange={(e) => onBlock((x) => ({ ...x, costFloor: e.target.checked }))}
-          />
-          <span>
-            Never sell a call below what the shares cost
-            <span className="block text-xs text-ink-muted">
+        <HintedCheck
+          className="mt-2 text-sm"
+          control={
+            <input
+              id={idOf('cost-floor')}
+              type="checkbox"
+              className="mt-1"
+              checked={block.costFloor === true}
+              onChange={(e) => onBlock((x) => ({ ...x, costFloor: e.target.checked }))}
+            />
+          }
+          hint={
+            <span className="text-xs text-ink-muted">
               The strike is raised to the lowest listed strike at or above the shares&rsquo; average
               cost. When none is listed, no call is sold that day.
             </span>
-          </span>
-        </label>
+          }
+        >
+          Never sell a call below what the shares cost
+        </HintedCheck>
       )}
 
       {!set && !asset && action?.side === 'sell' && (

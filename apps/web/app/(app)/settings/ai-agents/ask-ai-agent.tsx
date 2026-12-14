@@ -29,7 +29,7 @@ export function AskAiAgentForm({ current }: { current: AiAssistantSummary | null
           {ASK_AI_PROVIDERS.map((p) => (
             <label
               key={p.id}
-              className={`flex cursor-pointer gap-2 rounded-md border p-3 text-sm ${
+              className={`choice-card flex cursor-pointer gap-2 rounded-md border p-3 text-sm ${
                 p.id === provider ? 'border-accent bg-surface-2' : 'border-line'
               }`}
             >
