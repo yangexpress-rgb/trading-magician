@@ -281,10 +281,19 @@ export const profiles = pgTable(
      * apps/web/lib/phone-appearance.ts.
      */
     phoneAppearance: jsonb('phone_appearance').notNull().default({}),
+    /**
+     * The Option chain's layout (N722, ADR 0200): `standard` (calls left,
+     * strikes rising down) or `mirrored` (puts left, strikes falling down).
+     * Display only.
+     */
+    chainLayout: text('chain_layout').notNull().default('standard'),
     ...timestamps(),
     rowVersion: rowVersion(),
   },
-  (t) => [check('profile_theme', sql`${t.theme} in ('system', 'light', 'warm', 'dim', 'dark')`)],
+  (t) => [
+    check('profile_theme', sql`${t.theme} in ('system', 'light', 'warm', 'dim', 'dark')`),
+    check('profile_chain_layout', sql`${t.chainLayout} in ('standard', 'mirrored')`),
+  ],
 );
 
 /**

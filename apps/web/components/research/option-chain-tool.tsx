@@ -4,6 +4,7 @@ import type { InstrumentOptionDto } from '@tm/contracts';
 import {
   ALPACA_OPTIONS_DISPLAY_TERMS,
   CHAIN_STRIKE_WINDOWS,
+  chainLayoutRows,
   chainSideFigures,
   chainStrikeWindow,
   defaultChainStrikeWindow,
@@ -11,6 +12,7 @@ import {
   chainBidAskText,
   chainQuotesText,
   pricedAtText,
+  type ChainLayout,
   type ChainSideChoice,
   type ChainSideFigures,
   type ChainStrikeWindow,
@@ -21,7 +23,8 @@ import {
 import { Alert, Badge, cx } from '@tm/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { updateChainLayout } from '@/app/(app)/research/options/actions';
 import { useDisplayPrefs } from '@/components/display-prefs';
 import { Segmented } from '@/components/segmented';
 import { defaultChainExpiry, formatChainTime, formatCount } from '@/lib/options-text';
@@ -33,6 +36,9 @@ import { useLiveChain } from './use-live-chain';
  * two-sided broker format. Calls on the left reading outward from the strike,
  * puts mirrored on the right, a spot divider under the greatest strike at or
  * below the priced-at price, in-the-money cells shaded. Display only.
+ *
+ * The person's Chain layout (N722, ADR 0200) can mirror it: puts on the left,
+ * calls on the right, strikes falling down the page. Only the drawing changes.
  */
 
 export interface OptionChainInitial {
@@ -86,12 +92,15 @@ export function OptionChainTool({
   instruments: initialInstruments,
   canSearchMarket,
   optionsFeed,
+  layout: savedLayout,
   initial,
 }: {
   instruments: InstrumentOptionDto[];
   canSearchMarket: boolean;
   /** The tenant's options feed, by name; null when there is none. */
   optionsFeed: string | null;
+  /** The person's saved Chain layout (N722). */
+  layout: ChainLayout;
   initial: OptionChainInitial;
 }) {
   const prefs = useDisplayPrefs();
@@ -103,6 +112,15 @@ export function OptionChainTool({
   const [pickedWindow, setWindow] = useState<ChainStrikeWindow | undefined>(initial.window);
   const [side, setSide] = useState<ChainSideChoice>(initial.side ?? 'both');
   const [picking, setPicking] = useState(false);
+  const [layout, setLayout] = useState<ChainLayout>(savedLayout);
+  const [, startSaving] = useTransition();
+  // Switch the table at once, then remember the choice on the person's profile.
+  const pickLayout = (l: ChainLayout) => {
+    setLayout(l);
+    startSaving(async () => {
+      await updateChainLayout(l);
+    });
+  };
   const pickerBox = useRef<HTMLDivElement>(null);
 
   // §5: on a phone the toggle is the mechanism; open on one side unless the address chose.
@@ -252,8 +270,10 @@ export function OptionChainTool({
                 onWindow={setWindow}
                 side={side}
                 onSide={setSide}
+                layout={layout}
+                onLayout={pickLayout}
               />
-              <ChainTable view={view} expiry={chosen} window={window} side={side} />
+              <ChainTable view={view} expiry={chosen} window={window} side={side} layout={layout} />
               <footer className="flex flex-col gap-1 text-xs text-ink-muted">
                 <p>
                   {chainBidAskText(view.feed)} Theo price is the app’s own Black–Scholes–Merton
@@ -289,6 +309,8 @@ function Controls({
   onWindow,
   side,
   onSide,
+  layout,
+  onLayout,
 }: {
   view: LiveChainView;
   expiry: string;
@@ -297,6 +319,8 @@ function Controls({
   onWindow: (w: ChainStrikeWindow) => void;
   side: ChainSideChoice;
   onSide: (s: ChainSideChoice) => void;
+  layout: ChainLayout;
+  onLayout: (l: ChainLayout) => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -338,6 +362,15 @@ function Controls({
           { value: 'both', label: 'Calls and puts' },
         ]}
         onChange={(v) => onSide(v as ChainSideChoice)}
+      />
+      <Segmented
+        label="Chain layout"
+        value={layout}
+        options={[
+          { value: 'standard', label: 'Standard' },
+          { value: 'mirrored', label: 'Mirrored' },
+        ]}
+        onChange={(v) => onLayout(v as ChainLayout)}
       />
     </div>
   );
@@ -386,27 +419,45 @@ function cell(f: ChainSideFigures | null, c: Column, right: OptionRight) {
   }
 }
 
+/** One side of the table as drawn: which right it shows and its columns, left to right. */
+interface Side {
+  right: OptionRight;
+  label: 'Calls' | 'Puts';
+  key: 'c' | 'p';
+  shown: boolean;
+  cols: readonly Column[];
+}
+
 function ChainTable({
   view,
   expiry,
   window,
   side,
+  layout,
 }: {
   view: LiveChainView;
   expiry: LiveChainExpiry;
   window: ChainStrikeWindow;
   side: ChainSideChoice;
+  layout: ChainLayout;
 }) {
-  const { rows, dividerAfter, atmStrike } = chainStrikeWindow(
-    expiry.strikes,
-    view.underlyingPrice,
-    window,
-  );
+  const picked = chainStrikeWindow(expiry.strikes, view.underlyingPrice, window);
+  const { atmStrike } = picked;
+  // Mirrored (N722) turns the rows upside down; the divider stays between the same strikes.
+  const { rows, dividerAfter } = chainLayoutRows(picked.rows, picked.dividerAfter, layout);
   const calls = side !== 'puts';
   const puts = side !== 'calls';
-  const callCols = [...CENTRE_OUT].reverse();
-  const putCols = CENTRE_OUT;
-  const width = (calls ? callCols.length : 0) + 1 + (puts ? putCols.length : 0);
+  const mirrored = layout === 'mirrored';
+  // Each side reads outward from the strike, so the left side's columns run edge-to-centre.
+  const leftCols = [...CENTRE_OUT].reverse();
+  const rightCols = CENTRE_OUT;
+  const left: Side = mirrored
+    ? { right: 'put', label: 'Puts', key: 'p', shown: puts, cols: leftCols }
+    : { right: 'call', label: 'Calls', key: 'c', shown: calls, cols: leftCols };
+  const right: Side = mirrored
+    ? { right: 'call', label: 'Calls', key: 'c', shown: calls, cols: rightCols }
+    : { right: 'put', label: 'Puts', key: 'p', shown: puts, cols: rightCols };
+  const width = (left.shown ? left.cols.length : 0) + 1 + (right.shown ? right.cols.length : 0);
   const divider = (
     <tr aria-hidden={false} data-testid="spot-divider">
       <td colSpan={width} className="py-1 text-center">
@@ -423,8 +474,8 @@ function ChainTable({
   // In-the-money cells carry a light tint; the at-the-money row a stronger one.
   const shade = 'bg-accent/5';
   // The strike column stays in view while the table pans: at the right edge when it is the last
-  // column (calls only), at the left otherwise.
-  const pin = side === 'calls' ? 'sticky right-0' : 'sticky left-0';
+  // column (only the left side shown), at the left otherwise.
+  const pin = !right.shown ? 'sticky right-0' : 'sticky left-0';
   return (
     <section aria-label={`${view.symbol} options expiring ${expiry.expiry}`}>
       <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
@@ -442,37 +493,37 @@ function ChainTable({
         <table className="w-full border-collapse text-sm tabular-nums">
           <thead className="sticky top-0 z-10 bg-surface">
             <tr>
-              {calls && (
+              {left.shown && (
                 <th
-                  colSpan={callCols.length}
+                  colSpan={left.cols.length}
                   className="px-2 py-1 text-center text-xs font-semibold"
                 >
-                  Calls
+                  {left.label}
                 </th>
               )}
               <td className="px-2 py-1" />
-              {puts && (
+              {right.shown && (
                 <th
-                  colSpan={putCols.length}
+                  colSpan={right.cols.length}
                   className="px-2 py-1 text-center text-xs font-semibold"
                 >
-                  Puts
+                  {right.label}
                 </th>
               )}
             </tr>
             <tr className="border-b border-line">
-              {calls &&
-                callCols.map((c) => (
-                  <th key={`c-${c}`} scope="col" className={th}>
+              {left.shown &&
+                left.cols.map((c) => (
+                  <th key={`${left.key}-${c}`} scope="col" className={th}>
                     {HEAD[c]}
                   </th>
                 ))}
               <th scope="col" className={cx(th, pin, 'bg-surface text-center')}>
                 Strike
               </th>
-              {puts &&
-                putCols.map((c) => (
-                  <th key={`p-${c}`} scope="col" className={th}>
+              {right.shown &&
+                right.cols.map((c) => (
+                  <th key={`${right.key}-${c}`} scope="col" className={th}>
                     {HEAD[c]}
                   </th>
                 ))}
@@ -481,25 +532,31 @@ function ChainTable({
           <tbody>
             {dividerAfter < 0 && divider}
             {rows.map((s, i) => {
-              const call = chainSideFigures(view, expiry, s, 'call');
-              const put = chainSideFigures(view, expiry, s, 'put');
+              const figures = {
+                call: chainSideFigures(view, expiry, s, 'call'),
+                put: chainSideFigures(view, expiry, s, 'put'),
+              };
               const atm = s.strike === atmStrike;
+              const sideCells = (d: Side) =>
+                d.cols.map((c) => {
+                  const f = figures[d.right];
+                  return (
+                    <td
+                      key={`${d.key}-${c}`}
+                      className={cx(td, f?.itm && shade, atm && 'bg-accent/15')}
+                      data-itm={f?.itm || undefined}
+                    >
+                      {cell(f, c, d.right)}
+                    </td>
+                  );
+                });
               return (
                 <Fragment key={s.strike}>
                   <tr
                     className={cx('border-b border-line/60', atm && 'font-medium')}
                     data-atm={atm || undefined}
                   >
-                    {calls &&
-                      callCols.map((c) => (
-                        <td
-                          key={`c-${c}`}
-                          className={cx(td, call?.itm && shade, atm && 'bg-accent/15')}
-                          data-itm={call?.itm || undefined}
-                        >
-                          {cell(call, c, 'call')}
-                        </td>
-                      ))}
+                    {left.shown && sideCells(left)}
                     <th
                       scope="row"
                       className={cx(
@@ -512,16 +569,7 @@ function ChainTable({
                       {s.strike}
                       {atm && <span className="sr-only"> (at the money)</span>}
                     </th>
-                    {puts &&
-                      putCols.map((c) => (
-                        <td
-                          key={`p-${c}`}
-                          className={cx(td, put?.itm && shade, atm && 'bg-accent/15')}
-                          data-itm={put?.itm || undefined}
-                        >
-                          {cell(put, c, 'put')}
-                        </td>
-                      ))}
+                    {right.shown && sideCells(right)}
                   </tr>
                   {i === dividerAfter && divider}
                 </Fragment>

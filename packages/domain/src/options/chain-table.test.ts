@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  asChainLayout,
+  chainLayoutRows,
   chainSideFigures,
   chainStrikeWindow,
   defaultChainStrikeWindow,
@@ -145,5 +147,52 @@ describe('the strike window and the spot divider', () => {
 
   it('names an expiry by month and day', () => {
     expect(expiryLabel('2026-12-04')).toBe('December 4');
+  });
+});
+
+describe('the chain layout (N722)', () => {
+  const strikes = [660, 665, 670, 671, 672, 673, 674, 675, 680, 685].map((strike) => ({ strike }));
+  /** The strikes as shown, with "|" where the divider sits. */
+  const shown = (rows: { strike: number }[], dividerAfter: number) => {
+    const out: (number | string)[] = dividerAfter < 0 ? ['|'] : [];
+    rows.forEach((r, i) => {
+      out.push(r.strike);
+      if (i === dividerAfter) out.push('|');
+    });
+    return out;
+  };
+
+  it('leaves the standard layout exactly as the window gives it', () => {
+    const w = chainStrikeWindow(strikes, 672.16, 2);
+    const l = chainLayoutRows(w.rows, w.dividerAfter, 'standard');
+    expect(shown(l.rows, l.dividerAfter)).toEqual([671, 672, '|', 673, 674]);
+  });
+
+  it('turns the rows upside down with the divider still between the same strikes', () => {
+    const w = chainStrikeWindow(strikes, 672.16, 2);
+    const l = chainLayoutRows(w.rows, w.dividerAfter, 'mirrored');
+    expect(shown(l.rows, l.dividerAfter)).toEqual([674, 673, '|', 672, 671]);
+  });
+
+  it('keeps a strike equal to the price on the at-or-below side, now just under the divider', () => {
+    const w = chainStrikeWindow(strikes, 672, 2);
+    const l = chainLayoutRows(w.rows, w.dividerAfter, 'mirrored');
+    expect(shown(l.rows, l.dividerAfter)).toEqual([674, 673, '|', 672, 671]);
+  });
+
+  it('moves the divider to the other end when the price is outside the strikes', () => {
+    const low = chainStrikeWindow(strikes, 600, 2);
+    const lowM = chainLayoutRows(low.rows, low.dividerAfter, 'mirrored');
+    expect(shown(lowM.rows, lowM.dividerAfter)).toEqual([665, 660, '|']);
+    const high = chainStrikeWindow(strikes, 700, 2);
+    const highM = chainLayoutRows(high.rows, high.dividerAfter, 'mirrored');
+    expect(shown(highM.rows, highM.dividerAfter)).toEqual(['|', 685, 680]);
+  });
+
+  it('reads anything but mirrored as standard', () => {
+    expect(asChainLayout('mirrored')).toBe('mirrored');
+    expect(asChainLayout('standard')).toBe('standard');
+    expect(asChainLayout('sideways')).toBe('standard');
+    expect(asChainLayout(undefined)).toBe('standard');
   });
 });

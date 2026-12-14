@@ -1,0 +1,2 @@
+ALTER TABLE "profile" ADD COLUMN "chain_layout" text DEFAULT 'standard' NOT NULL;--> statement-breakpoint
+ALTER TABLE "profile" ADD CONSTRAINT "profile_chain_layout" CHECK ("profile"."chain_layout" in ('standard', 'mirrored'));

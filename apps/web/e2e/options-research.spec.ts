@@ -115,6 +115,52 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   await expect.poll(() => strikeRows.count()).toBeGreaterThan(12);
   await expect(page).toHaveURL(/strikes=all/);
 
+  // Chain layout (N722): Standard is the default; Mirrored puts puts left, calls right and
+  // strikes falling down the page, the divider still at the price. It is remembered.
+  const layoutGroup = page.getByRole('group', { name: 'Chain layout' });
+  await expect(layoutGroup.getByRole('button', { name: 'Standard' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  const sideLabels = table.getByRole('row').first().getByRole('columnheader');
+  await expect(sideLabels).toHaveText(['Calls', 'Puts']);
+  const strikeNumbers = async () => (await strikeRows.allTextContents()).map((t) => parseFloat(t));
+  const ascending = await strikeNumbers();
+  expect(ascending).toEqual([...ascending].sort((a, b) => a - b));
+  // The choice is saved by a server action (a POST to this page) as it is clicked.
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().includes('/research/options'),
+  );
+  await layoutGroup.getByRole('button', { name: 'Mirrored' }).click();
+  await saved;
+  await expect(sideLabels).toHaveText(['Puts', 'Calls']);
+  await expect(table.getByRole('row').nth(1).getByRole('columnheader')).toHaveText([
+    ...[...side].reverse(),
+    'Strike',
+    ...side,
+  ]);
+  expect(await strikeNumbers()).toEqual([...ascending].reverse());
+  // The divider sits between the strikes either side of the price.
+  const spot = parseFloat(
+    ((await page.getByTestId('spot-divider').textContent()) ?? '').split(' ')[1] ?? 'NaN',
+  );
+  const above = table.locator('tr:has(+ [data-testid="spot-divider"]) th[scope="row"]');
+  const below = table.locator('[data-testid="spot-divider"] + tr th[scope="row"]');
+  if (await above.count())
+    expect(parseFloat((await above.textContent()) ?? '')).toBeGreaterThan(spot);
+  if (await below.count())
+    expect(parseFloat((await below.textContent()) ?? '')).toBeLessThanOrEqual(spot);
+  // Saved on the profile: a reload opens mirrored, and Standard puts it back.
+  await page.reload();
+  await expect(sideLabels).toHaveText(['Puts', 'Calls']);
+  await expect(layoutGroup.getByRole('button', { name: 'Mirrored' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await layoutGroup.getByRole('button', { name: 'Standard' }).click();
+  await expect(sideLabels).toHaveText(['Calls', 'Puts']);
+  expect(await strikeNumbers()).toEqual(ascending);
+
   // Calls only: one side plus the strike.
   await page
     .getByRole('group', { name: 'Show' })
