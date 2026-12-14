@@ -10,6 +10,7 @@ import {
   cycleHeads,
   runRejectedToday,
   runDecisionStates,
+  retainedRuns,
   runPositions,
   StrategyError,
   strategyIdByLabNumber,
@@ -46,6 +47,7 @@ import {
 } from '@/components/execution/options-execution';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
 import { RejectedToday } from '@/components/execution/rejected-today';
+import { RetainedPositions } from '@/components/execution/retained-positions';
 import { RunStrip } from '@/components/execution/run-strip';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
@@ -130,6 +132,8 @@ export default async function StrategyExecutionPage({
           positions: await runPositions(tx, r.runtimeId),
         })),
       ),
+      // N725: stopped runs that kept their holdings (Stop with "Close positions" unticked).
+      retained: await retainedRuns(tx, strategy.id),
       trades,
       stoppedRuns,
       // A Wheel's sales and attribution (N407, N408), for running and stopped runs alike.
@@ -260,7 +264,11 @@ export default async function StrategyExecutionPage({
         // N649: an options process reads answer first (options execution clarity brief v0.1).
         <>
           <TradeSummary runs={options.summary} prefs={prefs} />
-          <SetPositions runs={options.summary} prefs={prefs} />
+          {/* "Nothing held" only when no stopped run kept anything either (N725). */}
+          {(options.summary.length > 0 || loaded.retained.length === 0) && (
+            <SetPositions runs={options.summary} prefs={prefs} />
+          )}
+          <RetainedPositions runs={loaded.retained} strategyId={strategy.id} prefs={prefs} />
           <TradeTimelines cycles={options.cycles} prefs={prefs} />
           <BrokerOrders orders={options.orders} strategyId={strategy.id} prefs={prefs} />
           <StrategyRunStatsCard stats={stats} />
@@ -297,13 +305,16 @@ export default async function StrategyExecutionPage({
       )}
       {options ? null : loaded.positions.length > 0 ? (
         <PositionsSection runs={loaded.positions} prefs={prefs} title="Current position" fixed />
-      ) : (
+      ) : loaded.retained.length > 0 ? null : (
         <section aria-labelledby="positions-heading" className="mb-6">
           <h2 id="positions-heading" className="section-title">
             Current position
           </h2>
           <p className="mt-2 text-sm text-ink-muted">No run, so nothing held by this strategy.</p>
         </section>
+      )}
+      {!options && (
+        <RetainedPositions runs={loaded.retained} strategyId={strategy.id} prefs={prefs} />
       )}
       <ProcessSection
         runs={strategy.runs.flatMap((r) => {

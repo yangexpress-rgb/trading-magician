@@ -25,7 +25,7 @@ import { recordTriggerEvent, stopRuntime } from '../src/runtime';
 import { saveWatchQuotes, watchListDemand } from '../src/watch-list';
 import { performanceSummary } from '../src/performance-views';
 import { provisionWorkspace } from '../src/provision';
-import { runHoldings, runPositions } from '../src/run-positions';
+import { retainedRuns, runHoldings, runPositions } from '../src/run-positions';
 import {
   bookValuations,
   instruments,
@@ -705,5 +705,42 @@ describe('where an open cycle stands now (N675, Cycles live-data brief)', () => 
   it('a closed cycle has no live figures', async () => {
     const trades = await asA((tx) => listCycleTrades(tx, {}));
     expect(trades.filter((x) => x.closedAt !== null).every((x) => x.now === null)).toBe(true);
+  });
+});
+
+describe('stopped runs that kept their holdings (N725)', () => {
+  it('a run stopped without closing lists its holdings, priced as Execution › Positions', async () => {
+    const r = await startRun('Kept after stop', definition([callLeg('k')]), '50000');
+    await filled(r, {
+      instrumentId: call110,
+      side: 'sell_short',
+      quantity: '1',
+      price: '2.50',
+      fee: '0.65',
+    });
+    expect(await asA((tx) => retainedRuns(tx, r.strategyId))).toEqual([]);
+    await asA((tx) => stopRuntime(tx, userA, r.strategyId, r.runtimeId));
+    const kept = await asA((tx) => retainedRuns(tx, r.strategyId));
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.stoppedAt).not.toBeNull();
+    const line = kept[0]!.positions.lines[0]!;
+    expect([line.short, line.quantity, line.option?.expiry]).toEqual([
+      'ZWHL 110 call',
+      '-1',
+      '2026-12-18',
+    ]);
+    // The same holding Execution › Positions lists for the stopped run, at the same price.
+    const listed = (await asA((tx) => listPositions(tx, { runtimeId: r.runtimeId })))[0]!;
+    expect(listed.runtimeStatus).toBe('stopped');
+    expect(listed.quantity).toBe(line.quantity);
+    expect(listed.lastPrice === null ? null : Number(listed.lastPrice)).toBe(
+      line.mark === null ? null : Number(line.mark),
+    );
+  });
+
+  it('a stopped run that holds nothing is not listed', async () => {
+    const r = await startRun('Stopped flat', definition([leg('f')]), '10000');
+    await asA((tx) => stopRuntime(tx, userA, r.strategyId, r.runtimeId));
+    expect(await asA((tx) => retainedRuns(tx, r.strategyId))).toEqual([]);
   });
 });

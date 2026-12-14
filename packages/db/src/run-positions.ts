@@ -5,7 +5,7 @@ import {
   type Mark,
   type OptionRight,
 } from '@tm/domain';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
@@ -368,4 +368,54 @@ export async function runPositions(tx: Transaction, runtimeId: string): Promise<
     brokerPriced: lines.filter((l) => l.brokerPriced).length,
     asOf: asOf ? asOf.toISOString() : null,
   };
+}
+
+/** A stopped run that still holds something from its own fills (N725). */
+export interface RetainedRun {
+  runtimeId: string;
+  accountName: string;
+  accountMode: 'paper' | 'live';
+  startedAt: string;
+  stoppedAt: string | null;
+  positions: RunPositions;
+}
+
+/**
+ * The strategy's stopped runs that still hold something (N725). A Stop with
+ * "Close positions" unticked leaves the run's holdings at the broker; they
+ * stay attributed to the run through its own fills, as Execution › Positions
+ * reads them. Nothing manages them: the worker skips a stopped run's planners.
+ * Display only: this reads, it never changes a run.
+ */
+export async function retainedRuns(tx: Transaction, strategyId: string): Promise<RetainedRun[]> {
+  const stopped = await tx
+    .select({
+      id: strategyRuntimes.id,
+      accountName: tradingAccounts.nickname,
+      accountMode: tradingAccounts.mode,
+      startedAt: strategyRuntimes.startedAt,
+      stoppedAt: strategyRuntimes.stoppedAt,
+    })
+    .from(strategyRuntimes)
+    .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
+    .where(and(eq(strategyRuntimes.strategyId, strategyId), eq(strategyRuntimes.status, 'stopped')))
+    .orderBy(desc(strategyRuntimes.stoppedAt));
+  if (stopped.length === 0) return [];
+  const held = await runHoldings(
+    tx,
+    stopped.map((r) => r.id),
+  );
+  const out: RetainedRun[] = [];
+  for (const r of stopped) {
+    if ((held.get(r.id)?.holdings.length ?? 0) === 0) continue;
+    out.push({
+      runtimeId: r.id,
+      accountName: r.accountName ?? 'Unknown account',
+      accountMode: r.accountMode ?? 'paper',
+      startedAt: r.startedAt.toISOString(),
+      stoppedAt: r.stoppedAt ? r.stoppedAt.toISOString() : null,
+      positions: await runPositions(tx, r.id),
+    });
+  }
+  return out;
 }
