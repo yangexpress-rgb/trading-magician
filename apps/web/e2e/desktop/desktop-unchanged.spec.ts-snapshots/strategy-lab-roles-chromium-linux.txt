@@ -68,6 +68,7 @@
     - combobox:
   - paragraph:
   - button [disabled]
+  - button [disabled]
   - text
   - group:
     - table:
