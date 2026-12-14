@@ -11,10 +11,15 @@ import {
 import { Badge, ModeBadge } from '@tm/ui';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import { LayoutList } from '@/components/list/layout-list';
 import { PAGE_SIZE, Pager, pageFrom } from '@/components/list/pager';
-import { ShareCheckAll, ShareCheckbox } from '@/components/sharing/share-selection';
+import {
+  type SelectItem,
+  ShareCheckAll,
+  ShareCheckbox,
+  useSelection,
+} from '@/components/sharing/share-selection';
 import { HoldingsLine } from '@/components/strategy/holdings-line';
 import { PausedNote, RunStateBadge } from '@/components/strategy/run-state';
 import { StrategyNameLink } from '@/components/strategy/strategy-name';
@@ -23,19 +28,39 @@ import { DataEraBadge } from '@/components/strategy/data-era-badge';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { Signed } from '@/components/signed';
 import { formatPct } from '@/lib/backtest-text';
-import { dayIn, type ListColumn } from '@/lib/list-table';
+import { dayIn, filterRows, filtersFromParams, type ListColumn } from '@/lib/list-table';
 import { RowActions } from './row-actions';
 import { TickerList } from '@/components/ticker/ticker';
 
 /** The Strategy Lab list's id for saved layouts (N597). */
 export const STRATEGY_LAB_LIST = 'lab.strategies';
 
-type ShareItem = { source: { kind: 'lab'; strategyId: string }; label: string };
+/**
+ * Every row can be ticked (N727): numbered ones for Share too, unnumbered ones
+ * for the bulk Archive and Restore only (only numbered strategies are shared).
+ */
+const selectItem = (s: StrategySummary): SelectItem => ({
+  source: { kind: 'lab', strategyId: s.id },
+  label: s.labNumber ? `${s.labNumber} ${s.name}` : s.name,
+  shareable: s.labNumber !== null,
+  strategy: {
+    id: s.id,
+    labNumber: s.labNumber,
+    name: s.name,
+    running: s.status === 'actively_executing',
+    archived: s.archivedAt !== null,
+  },
+});
 
-const shareItem = (s: StrategySummary): ShareItem | null =>
-  s.labNumber
-    ? { source: { kind: 'lab', strategyId: s.id }, label: `${s.labNumber} ${s.name}` }
-    : null;
+/** The rows the filter bar and the header filters keep, on every page, for select-all (N727). */
+const MatchingRows = createContext<StrategySummary[]>([]);
+
+function CheckAllMatching() {
+  const rows = useContext(MatchingRows);
+  return (
+    <ShareCheckAll items={rows.map(selectItem)} noun="strategies" scope="that match the filters" />
+  );
+}
 
 const RUN_LABELS = {
   queued: 'Queued',
@@ -79,21 +104,13 @@ const backtestValue = (s: StrategySummary) =>
     ? Number(s.latestBacktest.netReturnPct)
     : null;
 
-function strategyColumns(
-  items: StrategySummary[],
-  prefs: DisplayPreferences,
-  admin: boolean,
-): ListColumn<StrategySummary>[] {
-  const shareable = items.map(shareItem).filter((i): i is ShareItem => i !== null);
+function strategyColumns(prefs: DisplayPreferences, admin: boolean): ListColumn<StrategySummary>[] {
   return [
     {
       id: 'select',
       label: 'Select',
-      header: <ShareCheckAll items={shareable} noun="strategies" />,
-      cell: (s) => {
-        const item = shareItem(s);
-        return item && <ShareCheckbox item={item} />;
-      },
+      header: <CheckAllMatching />,
+      cell: (s) => <ShareCheckbox item={selectItem(s)} />,
     },
     {
       // Its own Lab number (ADR 0065, ADR 0068); never editable.
@@ -290,7 +307,27 @@ export function StrategiesTable({
   const pathname = usePathname();
   const search = useSearchParams();
   const page = pageFrom(search.get('page') ?? undefined);
-  const columns = useMemo(() => strategyColumns(items, prefs, admin), [items, prefs, admin]);
+  const columns = useMemo(() => strategyColumns(prefs, admin), [prefs, admin]);
+  // Select-all takes what the header filters keep too, not only this page (N727).
+  const query = search?.toString() ?? '';
+  const matching = useMemo(
+    () =>
+      filterRows(
+        items,
+        columns,
+        filtersFromParams(new URLSearchParams(query), 'sl'),
+        dayIn(new Date(), prefs.timeZone),
+      ),
+    [items, columns, query, prefs.timeZone],
+  );
+  // A row a filter hides leaves the selection, so a bulk action only ever
+  // touches rows the list still shows (N727).
+  const { selected, set } = useSelection();
+  useEffect(() => {
+    const kept = new Set(matching.map((s) => s.id));
+    const gone = [...selected.values()].filter((i) => i.strategy && !kept.has(i.strategy.id));
+    if (gone.length > 0) set(gone, false);
+  }, [matching, selected, set]);
   const toPage = (p: number) => {
     const params = new URLSearchParams(window.location.search);
     if (p > 1) params.set('page', String(p));
@@ -299,17 +336,19 @@ export function StrategiesTable({
     window.history.pushState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
   };
   return (
-    <LayoutList
-      listId={STRATEGY_LAB_LIST}
-      label="Strategies"
-      columns={columns}
-      rows={items}
-      rowKey={(s) => s.id}
-      addressPrefix="sl"
-      timeZone={prefs.timeZone}
-      page={page}
-      pageSize={PAGE_SIZE}
-      footer={(total) => <Pager page={page} total={total} noun="strategies" onPage={toPage} />}
-    />
+    <MatchingRows.Provider value={matching}>
+      <LayoutList
+        listId={STRATEGY_LAB_LIST}
+        label="Strategies"
+        columns={columns}
+        rows={items}
+        rowKey={(s) => s.id}
+        addressPrefix="sl"
+        timeZone={prefs.timeZone}
+        page={page}
+        pageSize={PAGE_SIZE}
+        footer={(total) => <Pager page={page} total={total} noun="strategies" onPage={toPage} />}
+      />
+    </MatchingRows.Provider>
   );
 }

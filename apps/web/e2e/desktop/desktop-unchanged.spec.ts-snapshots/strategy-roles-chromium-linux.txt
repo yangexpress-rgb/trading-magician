@@ -51,6 +51,8 @@
   - link:
     - /url:
   - button:
+  - button [disabled]
+  - text
   - status:
   - navigation:
     - link:

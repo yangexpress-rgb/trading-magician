@@ -8,14 +8,30 @@ import { ShareDialog, type ShareItem } from './share-button';
 const keyOf = (s: ShareSourceDto) =>
   s.kind === 'library' ? `library:${s.number}` : `lab:${s.strategyId}`;
 
+/** A Lab strategy in the selection, for the bulk Archive and Restore (N727). */
+export interface SelectedStrategy {
+  id: string;
+  labNumber: string | null;
+  name: string;
+  running: boolean;
+  archived: boolean;
+}
+
+/**
+ * A picked row. `shareable: false` rows (unnumbered strategies) are picked for
+ * the list's other bulk actions only; `strategy` carries what those need.
+ */
+export type SelectItem = ShareItem & { shareable?: boolean; strategy?: SelectedStrategy };
+
 interface Selection {
-  selected: Map<string, ShareItem>;
-  set: (items: ShareItem[], on: boolean) => void;
+  selected: Map<string, SelectItem>;
+  set: (items: SelectItem[], on: boolean) => void;
 }
 
 const SelectionContext = createContext<Selection | null>(null);
 
-function useSelection(): Selection {
+/** The picked rows, for a list's own bulk actions beside Share selected (N727). */
+export function useSelection(): Selection {
   const ctx = useContext(SelectionContext);
   if (!ctx) throw new Error('Share selection controls must sit inside <ShareSelection>');
   return ctx;
@@ -27,7 +43,7 @@ function useSelection(): Selection {
  * a <ShareCheckbox> on each row that can be shared.
  */
 export function ShareSelection({ children }: { children: ReactNode }) {
-  const [selected, setSelected] = useState<Map<string, ShareItem>>(() => new Map());
+  const [selected, setSelected] = useState<Map<string, SelectItem>>(() => new Map());
   const value = useMemo<Selection>(
     () => ({
       selected,
@@ -51,30 +67,41 @@ export function ShareSelection({ children }: { children: ReactNode }) {
 export function ShareSelectedBar({
   isAdmin = false,
   noun,
+  hint,
+  children,
 }: {
   isAdmin?: boolean;
   /** "strategies" or "theories". */
   noun: string;
+  /** The line shown while nothing is picked. */
+  hint?: string;
+  /** The list's other bulk actions, after Share selected (N727). */
+  children?: ReactNode;
 }) {
   const { selected, set } = useSelection();
   const [sending, setSending] = useState<ShareItem[] | null>(null);
-  const count = selected.size;
+  const all = [...selected.values()];
+  const shareable = all.filter((i) => i.shareable !== false);
+  const count = shareable.length;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
         size="sm"
         variant={count > 0 ? 'primary' : 'secondary'}
         disabled={count === 0}
-        onClick={() => setSending([...selected.values()])}
+        onClick={() => setSending(shareable)}
       >
         {count > 0 ? `Share selected (${count})` : 'Share selected'}
       </Button>
-      {count > 0 ? (
-        <Button size="sm" variant="ghost" onClick={() => set([...selected.values()], false)}>
+      {children}
+      {all.length > 0 ? (
+        <Button size="sm" variant="ghost" onClick={() => set(all, false)}>
           Clear selection
         </Button>
       ) : (
-        <span className="text-xs text-ink-muted">Tick {noun} to share several at once.</span>
+        <span className="text-xs text-ink-muted">
+          {hint ?? `Tick ${noun} to share several at once.`}
+        </span>
       )}
       <ShareDialog
         open={sending !== null}
@@ -88,13 +115,13 @@ export function ShareSelectedBar({
 }
 
 /** A row's tick box. */
-export function ShareCheckbox({ item }: { item: ShareItem }) {
+export function ShareCheckbox({ item }: { item: SelectItem }) {
   const { selected, set } = useSelection();
   const checked = selected.has(keyOf(item.source));
   return (
     <input
       type="checkbox"
-      aria-label={`Select ${item.label} to share`}
+      aria-label={item.strategy ? `Select ${item.label}` : `Select ${item.label} to share`}
       checked={checked}
       onChange={(e) => set([item], e.target.checked)}
       className="h-4 w-4"
@@ -102,15 +129,27 @@ export function ShareCheckbox({ item }: { item: ShareItem }) {
   );
 }
 
-/** The header tick box: every shareable row on this page. */
-export function ShareCheckAll({ items, noun }: { items: ShareItem[]; noun: string }) {
+/**
+ * The header tick box: every row given. The Strategy Lab gives every row its
+ * filters keep, on every page (N727); the Library its shareable rows.
+ */
+export function ShareCheckAll({
+  items,
+  noun,
+  scope = 'on this page',
+}: {
+  items: SelectItem[];
+  noun: string;
+  /** How the label names the rows, e.g. "that match the filters". */
+  scope?: string;
+}) {
   const { selected, set } = useSelection();
   if (items.length === 0) return null;
   const all = items.every((i) => selected.has(keyOf(i.source)));
   return (
     <input
       type="checkbox"
-      aria-label={all ? `Clear the ${noun} on this page` : `Select the ${noun} on this page`}
+      aria-label={all ? `Clear the ${noun} ${scope}` : `Select the ${noun} ${scope}`}
       checked={all}
       onChange={(e) => set(items, e.target.checked)}
       className="h-4 w-4"

@@ -25,12 +25,13 @@ import {
   optionsTradingEnabled,
   STATUS_LABELS,
 } from '@tm/domain';
-import { Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
+import { Alert, Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { ShareButton } from '@/components/sharing/share-button';
 import { SharedBy } from '@/components/sharing/shared-by';
+import { ArchiveButton } from '@/components/strategy/archive-button';
 import { RowVersionProvider } from '@/components/strategy/row-version';
 import { StrategyNameHeading } from '@/components/strategy/strategy-name';
 import { StrategyTheoryLine } from '@/components/strategy/strategy-theory';
@@ -225,6 +226,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         description={strategy.description || undefined}
         actions={
           <>
+            {strategy.archivedAt && <Badge tone="neutral">Archived</Badge>}
             {strategy.currentVersion && <Badge>Version {strategy.currentVersion.versionNo}</Badge>}
             <StrategyStatusBadge status={strategy.displayStatus} />
             <RunStateBadge run={strategy.run} />
@@ -255,9 +257,24 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
                 size="sm"
               />
             )}
+            {/* Archive or Restore, with the list's rule while it runs (N726). */}
+            <ArchiveButton
+              strategyId={strategy.id}
+              archived={strategy.archivedAt !== null}
+              running={strategy.status === 'actively_executing'}
+              initialRowVersion={strategy.rowVersion}
+            />
           </>
         }
       />
+      {strategy.archivedAt && (
+        <div className="-mt-4 mb-4">
+          <Alert tone="info">
+            Archived on {formatDateTime(strategy.archivedAt, prefs)}. It is hidden from the Strategy
+            Lab list unless the Archived filter shows it. Restore puts it back.
+          </Alert>
+        </div>
+      )}
       {strategy.sharedBy && (
         <div className="-mt-4 mb-4">
           <SharedBy sharedBy={strategy.sharedBy} prefs={prefs} />

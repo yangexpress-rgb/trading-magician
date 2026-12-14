@@ -20,6 +20,7 @@ import {
   getStrategyVersion,
   listStrategies,
   publishVersion,
+  setStrategiesArchived,
   startStrategy,
   stopStrategy,
   StrategyError,
@@ -740,5 +741,57 @@ describe('Strategy Lab simplification: migration report (ADR 0049)', () => {
     const text = formatMigrationReport(report);
     expect(text).toContain('## Kept as saved');
     expect(text).toMatch(/Saved before \(draft\) · a@example\.test · exit\.orders\[0\]/);
+  });
+});
+
+describe('bulk archive and restore (N727)', () => {
+  it('archives exactly the named strategies, skips and names a running one, and restores', async () => {
+    const make = (name: string) => asA((tx) => createStrategy(tx, userA, { name }));
+    const [d1, d2, keeper, live] = await Promise.all([
+      make('Bulk draft one'),
+      make('Bulk draft two'),
+      make('Bulk keeper'),
+      make('Bulk running'),
+    ]);
+    // Running as far as archiving is concerned.
+    await t.owner.db
+      .update(strategies)
+      .set({ status: 'actively_executing' })
+      .where(eq(strategies.id, live!.id));
+
+    const result = await asA((tx) =>
+      setStrategiesArchived(tx, userA, [d1!.id, d2!.id, live!.id, d1!.id], true),
+    );
+    expect(result.changed.map((c) => c.id).sort()).toEqual([d1!.id, d2!.id].sort());
+    expect(result.skipped).toEqual([
+      { id: live!.id, labNumber: live!.labNumber, name: 'Bulk running', reason: 'running' },
+    ]);
+
+    const archived = async (id: string) =>
+      (await asA((tx) => getStrategy(tx, id))).archivedAt !== null;
+    expect(await archived(d1!.id)).toBe(true);
+    expect(await archived(d2!.id)).toBe(true);
+    expect(await archived(keeper!.id)).toBe(false);
+    expect(await archived(live!.id)).toBe(false);
+    // Each change moves the row version, as a row click's update does.
+    expect((await asA((tx) => getStrategy(tx, d1!.id))).rowVersion).toBe(d1!.rowVersion + 1);
+
+    // Again: already archived ones are left as they were.
+    const again = await asA((tx) => setStrategiesArchived(tx, userA, [d1!.id], true));
+    expect(again.changed).toEqual([]);
+    expect(again.skipped[0]!.reason).toBe('unchanged');
+
+    // Another member's strategy is not found, never touched.
+    const theirs = await as(userB, (tx) => createStrategy(tx, userB, { name: 'Not yours' }));
+    const foreign = await asA((tx) => setStrategiesArchived(tx, userA, [theirs!.id], true));
+    expect(foreign.skipped[0]!.reason).toBe('not_found');
+    expect((await as(userB, (tx) => getStrategy(tx, theirs!.id))).archivedAt).toBeNull();
+
+    const restored = await asA((tx) =>
+      setStrategiesArchived(tx, userA, [d1!.id, d2!.id, keeper!.id], false),
+    );
+    expect(restored.changed.map((c) => c.id).sort()).toEqual([d1!.id, d2!.id].sort());
+    expect(restored.skipped.map((s) => [s.id, s.reason])).toEqual([[keeper!.id, 'unchanged']]);
+    expect(await archived(d1!.id)).toBe(false);
   });
 });

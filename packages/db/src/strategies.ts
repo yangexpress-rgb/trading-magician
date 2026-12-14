@@ -1474,6 +1474,111 @@ export async function updateStrategy(
   return getStrategy(tx, id);
 }
 
+/** One strategy a bulk archive or restore named (N727). */
+export interface BulkArchiveEntry {
+  id: string;
+  labNumber: string | null;
+  name: string;
+}
+
+/** What a bulk archive or restore did (N727, ADR 0201). */
+export interface BulkArchiveResult {
+  /** Archived (or restored) by this call. */
+  changed: BulkArchiveEntry[];
+  /** Left as they were, each with why: still running, already so, or not found. */
+  skipped: (BulkArchiveEntry & { reason: 'running' | 'unchanged' | 'not_found' })[];
+}
+
+/**
+ * Archives or restores several strategies at once (N727, ADR 0201). Archiving
+ * means what it means for one strategy (updateStrategy): reversible by Restore
+ * and refused while the strategy is actively executing. A running strategy in
+ * the selection is skipped and named, never archived, and never fails the rest.
+ * Each change is its own `strategy.updated` audit record, as a row click writes.
+ */
+export async function setStrategiesArchived(
+  tx: Transaction,
+  userId: string,
+  ids: string[],
+  archived: boolean,
+): Promise<BulkArchiveResult> {
+  const unique = [...new Set(ids)];
+  const rows =
+    unique.length === 0
+      ? []
+      : await tx
+          .select({
+            id: strategies.id,
+            name: strategies.name,
+            labNumber: strategies.labNumber,
+            status: strategies.status,
+            archivedAt: strategies.archivedAt,
+            draftHash: strategies.draftHash,
+          })
+          .from(strategies)
+          .where(and(inArray(strategies.id, unique), isNull(strategies.deletedAt)));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const result: BulkArchiveResult = { changed: [], skipped: [] };
+  const eligible: typeof rows = [];
+  for (const id of unique) {
+    const row = byId.get(id);
+    if (!row) {
+      result.skipped.push({ id, labNumber: null, name: '', reason: 'not_found' });
+      continue;
+    }
+    const entry = { id: row.id, labNumber: row.labNumber, name: row.name };
+    if ((row.archivedAt !== null) === archived) {
+      result.skipped.push({ ...entry, reason: 'unchanged' });
+    } else if (archived && row.status === 'actively_executing') {
+      result.skipped.push({ ...entry, reason: 'running' });
+    } else {
+      eligible.push(row);
+    }
+  }
+  if (eligible.length === 0) return result;
+
+  // The running check is repeated in the update itself, so a strategy started
+  // between the read and the write is still never archived.
+  const updated = await tx
+    .update(strategies)
+    .set({
+      archivedAt: archived ? new Date() : null,
+      rowVersion: sql`${strategies.rowVersion} + 1`,
+    })
+    .where(
+      and(
+        inArray(
+          strategies.id,
+          eligible.map((r) => r.id),
+        ),
+        isNull(strategies.deletedAt),
+        archived ? isNull(strategies.archivedAt) : isNotNull(strategies.archivedAt),
+        ...(archived ? [ne(strategies.status, 'actively_executing')] : []),
+      ),
+    )
+    .returning({ id: strategies.id });
+  const done = new Set(updated.map((u) => u.id));
+  for (const row of eligible) {
+    const entry = { id: row.id, labNumber: row.labNumber, name: row.name };
+    if (!done.has(row.id)) {
+      result.skipped.push({ ...entry, reason: archived ? 'running' : 'unchanged' });
+      continue;
+    }
+    result.changed.push(entry);
+    await recordAudit(tx, {
+      userId,
+      actorType: 'user',
+      action: 'strategy.updated',
+      resourceType: 'strategy',
+      resourceId: row.id,
+      beforeRef: row.draftHash,
+      afterRef: row.draftHash,
+      context: { changed: [archived ? 'archived' : 'unarchived'], bulk: true },
+    });
+  }
+  return result;
+}
+
 /** Snapshots the draft as a new immutable version, unless it equals the current one. */
 export async function publishVersion(
   tx: Transaction,
