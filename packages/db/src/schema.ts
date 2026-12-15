@@ -2584,6 +2584,7 @@ export const INCIDENT_KINDS = [
   'close_blocked',
   // N685 (ADR 0188): an Entry the run decided that the broker refused at send.
   'entry_not_taken',
+  'open_batch_miss',
 ] as const;
 
 /** Something that made execution unsafe or uncertain; open until resolved. */
@@ -2642,7 +2643,7 @@ export const executionIncidents = pgTable(
     index('execution_incident_user_idx').on(t.userId, t.openedAt),
     check(
       'execution_incident_kind',
-      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked', 'entry_not_taken')`,
+      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked', 'entry_not_taken', 'open_batch_miss')`,
     ),
     check('execution_incident_summary_length', sql`char_length(${t.summary}) <= 500`),
     check('execution_incident_resolution_length', sql`char_length(${t.resolution}) <= 500`),

@@ -221,3 +221,140 @@ export function batchTieOut(
   const broker = net.direction === 'sell' ? filled.negated() : filled;
   return { members: sum, broker, ok: sum.equals(broker) };
 }
+
+// ---------------------------------------------------------------------------
+// The resend of a batch order the open left short (N733, ADR 0203).
+// ---------------------------------------------------------------------------
+
+/**
+ * Alpaca paper ends a market-on-open order about 30 seconds after the open
+ * with whatever it filled by then (Dec 14–15 2026). What it left is sent once
+ * more as a market day order, through the normal order path.
+ *
+ * One-way orders (sent on their own) resend as soon as the broker reports them
+ * ended; if their end is not known by 9:45 AM ET, nothing is resent.
+ */
+export const RESEND_ONE_WAY_BY_MIN = 15;
+/** Netted orders resend once their batch is booked; not booked by 10:00 AM ET, nothing is. */
+export const RESEND_NETTED_BY_MIN = 30;
+
+/** The broker's ends that start a resend (the brief's trigger): nothing else does. */
+const RESEND_TRIGGERS = ['expired', 'canceled'];
+
+export type ResendDecision =
+  | { kind: 'none' }
+  | { kind: 'wait' }
+  | { kind: 'resend'; quantity: Decimal; brokerFilled: Decimal }
+  | { kind: 'no_resend'; code: NoResendCode; reason: string };
+
+export type NoResendCode =
+  | 'unknown_by_945'
+  | 'not_booked_by_1000'
+  | 'not_expired'
+  | 'fill_mismatch'
+  | 'net_not_sent'
+  | 'session_over';
+
+export interface ResendInput {
+  now: number;
+  /** The session's open (epoch ms). */
+  open: number;
+  /** The session's close (epoch ms). */
+  close: number;
+  /** The run's order. */
+  ordered: Decimal;
+  /** What the app recorded filled (or booked) on it. */
+  appFilled: Decimal;
+  /** Whether the app has the run's order as ended. */
+  appTerminal: boolean;
+  /** One-way: the broker's own view of the run's order; undefined when it could not be read. */
+  broker?: { status: string; terminal: boolean; quantity: Decimal; filled: Decimal } | undefined;
+  /** Netted: the batch order the run's order was netted in. */
+  netted?:
+    | {
+        booked: boolean;
+        /** Whether a net order went to the broker. */
+        sent: boolean;
+        netQuantity: Decimal;
+        /** The broker's own view of the net order; undefined when it could not be read. */
+        broker?:
+          { status: string; terminal: boolean; quantity: Decimal; filled: Decimal } | undefined;
+        /** What the batch booked from (the net order's fill, as read with the account). */
+        recordedFilled: Decimal;
+      }
+    | undefined;
+}
+
+const fmt = (d: Decimal) => d.toString();
+
+/**
+ * Whether one of a run's batch orders is resent now, and for how much
+ * (Yong's P1 decisions, Dec 15 2026): the resend is sized from the broker's
+ * own filled count and never exceeds what the broker confirms unfilled.
+ */
+export function batchResendDecision(i: ResendInput): ResendDecision {
+  if (i.now >= i.close)
+    return { kind: 'no_resend', code: 'session_over', reason: 'The session ended first' };
+  const bound = i.netted
+    ? i.open + RESEND_NETTED_BY_MIN * 60_000
+    : i.open + RESEND_ONE_WAY_BY_MIN * 60_000;
+  const late = i.now >= bound;
+  const waitOr = (code: NoResendCode, reason: string): ResendDecision =>
+    late ? { kind: 'no_resend', code, reason } : { kind: 'wait' };
+  if (i.appTerminal && i.appFilled.gte(i.ordered)) return { kind: 'none' };
+  if (i.netted) {
+    const n = i.netted;
+    if (!n.booked || !i.appTerminal)
+      return waitOr('not_booked_by_1000', 'The batch was not booked by 10:00 AM ET');
+    const left = i.ordered.minus(i.appFilled);
+    if (left.lte(0)) return { kind: 'none' };
+    if (!n.sent)
+      return {
+        kind: 'no_resend',
+        code: 'net_not_sent',
+        reason: 'The net order never reached the broker',
+      };
+    if (!n.broker || !n.broker.terminal)
+      return waitOr(
+        'not_booked_by_1000',
+        'The net order’s end at the broker was not known by 10:00 AM ET',
+      );
+    if (!RESEND_TRIGGERS.includes(n.broker.status))
+      return {
+        kind: 'no_resend',
+        code: 'not_expired',
+        reason: `The net order ended ${n.broker.status} at the broker, not expired or canceled`,
+      };
+    if (!n.broker.filled.equals(n.recordedFilled))
+      return {
+        kind: 'no_resend',
+        code: 'fill_mismatch',
+        reason: `The broker reports ${fmt(n.broker.filled)} filled on the net order, the batch booked from ${fmt(n.recordedFilled)}`,
+      };
+    const unfilled = n.broker.quantity.minus(n.broker.filled);
+    const quantity = Decimal.min(left, unfilled);
+    if (quantity.lte(0)) return { kind: 'none' };
+    return { kind: 'resend', quantity, brokerFilled: i.appFilled };
+  }
+  if (!i.appTerminal)
+    return waitOr('unknown_by_945', 'Its end at the broker was not known by 9:45 AM ET');
+  if (!i.broker || !i.broker.terminal)
+    return waitOr('unknown_by_945', 'Its end at the broker was not known by 9:45 AM ET');
+  if (!RESEND_TRIGGERS.includes(i.broker.status))
+    return {
+      kind: 'no_resend',
+      code: 'not_expired',
+      reason: `It ended ${i.broker.status} at the broker, not expired or canceled`,
+    };
+  if (!i.broker.filled.equals(i.appFilled))
+    return waitOr(
+      'fill_mismatch',
+      `The broker reports ${fmt(i.broker.filled)} filled, the app recorded ${fmt(i.appFilled)}`,
+    );
+  const quantity = Decimal.min(
+    i.ordered.minus(i.appFilled),
+    i.broker.quantity.minus(i.broker.filled),
+  );
+  if (quantity.lte(0)) return { kind: 'none' };
+  return { kind: 'resend', quantity, brokerFilled: i.broker.filled };
+}

@@ -110,4 +110,12 @@ export const BUILT_IN_RULES: readonly BuiltInRule[] = [
       'When the broker refuses an Entry order as it is sent, the run gets one incident naming the broker’s reason and the cycle is noted "Decided, not taken". A refusal as a potential wash trade (an opposite order in the symbol still working on the account) is sent again each pass for up to 15 minutes first.',
     why: 'A broker answer about one order, not a reading.',
   },
+  {
+    key: 'open_batch_miss',
+    name: 'An order at the open was not filled in full',
+    scope: 'run',
+    terms:
+      'When a run’s order held for the account’s open batch ends expired or canceled at the broker short of its quantity, the run gets one incident and what was left is sent once more as a market day order (one-way orders once the broker reports the end, by 9:45 AM ET; netted orders once the batch is booked, by 10:00 AM ET). The incident closes when the resend fills; if the resend also falls short, nothing more is sent.',
+    why: 'A broker answer about one order, not a reading.',
+  },
 ];

@@ -123,6 +123,21 @@ export function describeEvent(e: TimelineItem): string {
       return openBatchNettedWords(d);
     case 'open_batch_fill':
       return openBatchFillWords(d);
+    // N733 (ADR 0203): the resend of what the open left.
+    case 'open_batch_at_open':
+      return "Sent on its own at 9:27 AM ET as a market-on-open order: no other run's order in this symbol to net against";
+    case 'open_batch_resend':
+      return `The open left ${String(Number(d.ordered ?? 0) - Number(d.brokerFilled ?? 0))} of ${String(d.ordered ?? '?')} unfilled; ${String(d.quantity ?? '?')} sent again as a market day order`;
+    case 'open_batch_resend_of':
+      return `Resend of an order the open filled ${String(d.filled ?? '?')} of ${String(d.ordered ?? '?')} (it ended ${String(d.ended ?? '?')} at the broker)`;
+    case 'open_batch_no_resend':
+      return `Not sent again${reason ? `: ${reason}` : ''}`;
+    case 'open_batch_resend_done':
+      return d.outcome === 'filled'
+        ? 'The resend filled'
+        : `The resend ended ${String(d.outcome ?? '')} with ${String(d.filled ?? '0')} of ${String(d.quantity ?? '?')} filled; nothing more is sent`;
+    case 'open_batch_late_fill':
+      return `The broker reported more filled after the resend went (${String(d.before ?? '?')} → ${String(d.filled ?? '?')}); the resend was canceled where still working`;
     case 'cancel_requested':
       return `Cancel requested${reason ? ` (${reason})` : ''}`;
     case 'canceled_before_submit':
@@ -282,6 +297,7 @@ export const INCIDENT_LABELS: Record<IncidentKindDto, string> = {
   feed_failover: 'Prices on a backup feed',
   close_blocked: 'Close stopped for the session',
   entry_not_taken: 'Entry decided, not taken',
+  open_batch_miss: 'Order at the open not filled in full',
 };
 
 /** An incident's name as shown: a rule's own name, with its band (N605). */

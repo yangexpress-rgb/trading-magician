@@ -12,6 +12,10 @@ import { PaperBroker } from '@tm/broker';
 import {
   codeRule,
   applyBrokerUpdates,
+  AT_OPEN_KIND,
+  batchResendFacts,
+  intentIdByKey,
+  recordOrderNote,
   heldForBatch,
   holdForOpenBatch,
   unbookedBatchMembers,
@@ -231,6 +235,7 @@ import { equityLimits } from './equity-limits';
 import { planMachinePass } from './machine-runtime';
 import { isWashRefusal, noteEntryNotTaken, WASH_WAIT_MS, washGaveUpReason } from './send-refusals';
 import { batchesAccount, runOpenBatch, syncBatchOrders, type OpeningPrice } from './open-batch';
+import { resendCandidates, resendSession, stepBatchResends } from './open-batch-resend';
 import { AUCTION_OPENS_WARNING } from '@tm/alpaca';
 import { planProcessPass } from './wheel-runtime';
 import {
@@ -1341,6 +1346,8 @@ async function submitReady(
     // Held for the batch and traded one way only on the account: sent on its own,
     // as a market-on-open order until 9:28 AM ET (N686).
     const atOpen = !!hold && i.timeInForce === 'day' && sendsAtOpen(ctx.now.getTime());
+    // N733: the line the resend of what the open leaves reads.
+    if (atOpen) await recordOrderNote(tx, i.id, { kind: AT_OPEN_KIND, session: hold.session });
     await submit(tx, ctx, i.id, { ...requestFor(o), ...(atOpen ? { atOpen } : {}) });
   }
 }
@@ -2178,6 +2185,11 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   const holding = holdingReads(def);
   /** Safety closes placed this pass, by their reason, with the symbols closed (N306). */
   const safetyCloses = new Map<string, string[]>();
+  // N733 (ADR 0203): what the open left of the run's batch orders is resent once.
+  const resendFacts =
+    batchesAccount(ctx.accounts.get(work.accountId)) && resendSession(t)
+      ? await batchResendFacts(tx, resendCandidates(cycles, t))
+      : undefined;
   for (const c of cycles) {
     const cycleDef = cycleDefinition(c);
     // Kept before Exit when is checked, with the trailing stop's arithmetic (ADR 0074).
@@ -2536,6 +2548,56 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       );
     }
 
+    if (resendFacts && resendFacts.size > 0)
+      await stepBatchResends({
+        tx,
+        run: work,
+        broker: ctx.broker,
+        now: t,
+        logger: ctx.logger,
+        cycle: c,
+        plan,
+        definition: cycleDef,
+        facts: resendFacts,
+        canPlace: !halted,
+        place: async (leg, quantity) => {
+          const placed = await placeLeg(tx, ctx, {
+            cycle: c,
+            plan,
+            leg,
+            quantity,
+            quoteFor,
+            view: cycleView(c),
+            definition: cycleDef,
+            equity,
+            gross: leg.phase === 'entry' ? gross.minus(closingGross).plus(pendingGross) : gross,
+            dailyLossHit,
+            drawdownHit,
+            activeOrders: working() + placedThisPass,
+            account: leg.phase === 'entry' ? accountExposure : undefined,
+            onOpeningRecorded: (notional) => {
+              pendingGross = pendingGross.plus(notional);
+              if (accountGross !== undefined) accountGross = accountGross.plus(notional);
+            },
+            triggerEventId:
+              leg.phase === 'entry'
+                ? (c.entryTriggerEventId ?? undefined)
+                : (c.exitTriggerEventId ?? undefined),
+          });
+          if (placed) placedThisPass += 1;
+          return intentIdByKey(
+            tx,
+            idempotencyKey({
+              runtimeId: work.id,
+              cycleId: c.id,
+              phase: leg.phase,
+              legId: leg.legId,
+              attempt: leg.attempt,
+            }),
+          );
+        },
+      });
+
     // Phase O3: a running roll closes the contracts held, then opens the
     // Entry's options legs again, placed as any Entry leg is.
     const octxStep = optionContext(tx, ctx);
@@ -2724,6 +2786,12 @@ interface PlaceInput {
   cycle: ActiveCycle;
   plan: CyclePlan;
   leg: PlannedLeg;
+  /**
+   * N733: the quantity to place in place of the sized one: a resend of what
+   * the open left, sized from the broker's own count (never more than what a
+   * closing order still has to close).
+   */
+  quantity?: Decimal | undefined;
   quoteFor: (instrumentId: string) => Promise<Quote | undefined>;
   view: SeriesResolver;
   /** The cycle's definition: the strategy, or its slot's (v1.2). */
@@ -2896,6 +2964,11 @@ async function placeLeg(
       );
   }
   if (!sized.ok) return skip(plan, leg);
+  if (input.quantity) {
+    const held = (c.positions.get(order.instrumentId) ?? ZERO).abs();
+    sized.quantity = sized.closing ? Decimal.min(input.quantity, held) : input.quantity;
+    if (sized.quantity.lte(0)) return skip(plan, leg);
+  }
 
   const marketClosedCancel =
     activeFromFor(now.getTime(), def.execution.marketHoursPolicy) === undefined;

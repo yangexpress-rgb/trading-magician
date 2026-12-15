@@ -3,7 +3,9 @@ import {
   BrokerRejectedError,
   deriveBrokerOrder,
   NYSE_ZONE,
+  nextTradingDay,
   nyDate,
+  regularSession,
   zonedWallTimeToIso,
   type BrokerOrderUpdate,
   type LiveQuoteProvider,
@@ -77,6 +79,12 @@ export interface FakeAlpacaOptions {
    * Off by default, as most tests place orders one side at a time.
    */
   washTrades?: boolean;
+  /**
+   * Alpaca paper's market-on-open cutoff (N733): an `opg` order fills at most
+   * what `setOpgFill` allows for its symbol (none by default) and expires 30
+   * seconds after the open. Off by default: opg orders then fill as day orders.
+   */
+  opgCutoff?: boolean;
 }
 
 interface OrderMeta {
@@ -152,6 +160,9 @@ export class FakeAlpaca {
   private readonly secretKey: string;
   private readonly shortingEnabled: boolean;
   private readonly washTrades: boolean;
+  private readonly opgCutoff: boolean;
+  private readonly opgFills = new Map<string, string>();
+  private readonly refuseNext = new Map<string, string>();
   private readonly demoQuotes: LiveQuoteProvider;
   private readonly broker: PaperBroker;
   private readonly orders = new Map<string, OrderMeta>();
@@ -200,6 +211,7 @@ export class FakeAlpaca {
     this.secretKey = options.secretKey ?? 'fake-secret-key-for-tests-only-0001';
     this.shortingEnabled = options.shortingEnabled ?? true;
     this.washTrades = options.washTrades ?? false;
+    this.opgCutoff = options.opgCutoff ?? false;
     this.demoQuotes = createDemoLiveFeed({ now: this.now });
     const quotes: LiveQuoteProvider = {
       id: 'fake-alpaca',
@@ -217,6 +229,16 @@ export class FakeAlpaca {
       now: this.now,
       newId: () => crypto.randomUUID(),
     });
+  }
+
+  /** With `opgCutoff`: how many shares the symbol's next opg orders may fill before the cutoff. */
+  setOpgFill(symbol: string, quantity: string) {
+    this.opgFills.set(symbol, quantity);
+  }
+
+  /** The symbol's next new order is refused with 403 and `message` (N733 tests). */
+  refuseNextOrder(symbol: string, message: string) {
+    this.refuseNext.set(symbol, message);
   }
 
   get credentials() {
@@ -621,6 +643,11 @@ export class FakeAlpaca {
     } else if (!FAKE_ALPACA_ASSETS[symbol]) {
       return json(422, { code: 40010001, message: `asset "${symbol}" not found` });
     }
+    const refusal = this.refuseNext.get(symbol);
+    if (refusal !== undefined) {
+      this.refuseNext.delete(symbol);
+      return json(403, { code: 40310000, message: refusal });
+    }
     const side = str('side');
     const type = str('type') ?? 'market';
     const tif = str('time_in_force') ?? 'day';
@@ -719,6 +746,17 @@ export class FakeAlpaca {
       if (e instanceof BrokerRejectedError)
         return json(422, { code: 40010001, message: e.message });
       throw e;
+    }
+    if (tif === 'opg' && this.opgCutoff) {
+      const day = nyDate(this.now());
+      let session = regularSession(day);
+      if (!session || this.now().getTime() >= Date.parse(session.open))
+        session = regularSession(nextTradingDay(day));
+      if (session)
+        await this.broker.capOrder(ACCOUNT, brokerOrderId, {
+          fillUpTo: this.opgFills.get(symbol) ?? '0',
+          expiresAt: new Date(Date.parse(session.open) + 30_000).toISOString(),
+        });
     }
     const at = this.stamp();
     const meta: OrderMeta = {

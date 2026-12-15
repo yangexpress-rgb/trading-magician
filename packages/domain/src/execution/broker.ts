@@ -226,6 +226,17 @@ export interface BrokerOpenOrder {
   submittedAt: string;
 }
 
+/** N733: one order as the broker reports it now. */
+export interface BrokerOrderSnapshot {
+  /** The broker's raw status, e.g. `expired`, `canceled`, `filled`, `new`. */
+  status: string;
+  /** Whether the broker will do nothing more with it. */
+  terminal: boolean;
+  quantity: string;
+  filledQuantity: string;
+  timeInForce?: string | undefined;
+}
+
 export interface BrokerAdapter {
   readonly id: string;
   readonly capabilities: BrokerCapabilities;
@@ -248,6 +259,12 @@ export interface BrokerAdapter {
   ): Promise<{ updates: BrokerOrderUpdate[]; cursor: string | undefined }>;
   /** Every update for one order, for reconciliation. */
   orderUpdates(accountId: string, brokerOrderId: string): Promise<BrokerOrderUpdate[]>;
+  /**
+   * N733 (ADR 0203): the broker's own current view of one order: its status
+   * and filled count as the broker reports them now, where the broker keeps
+   * them. The open-batch resend sizes from this, never from the app's record.
+   */
+  orderSnapshot?(accountId: string, brokerOrderId: string): Promise<BrokerOrderSnapshot>;
   positions(accountId: string): Promise<BrokerPosition[]>;
   /** Orders open at the broker (N467), where the broker keeps them. */
   openOrders?(accountId: string): Promise<BrokerOpenOrder[]>;
