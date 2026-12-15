@@ -1,6 +1,7 @@
 import { SCHEDULE_FREQUENCIES, scheduleFrom, scheduleLabel } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { createHash } from 'node:crypto';
+import { NO_LEVERAGE_ASSUMPTION, NO_LEVERAGE_ASSUMPTION_BEFORE_N728 } from './inputs';
 import type { BacktestResult } from './results';
 
 /**
@@ -80,6 +81,11 @@ export function behaviour(r: BacktestResult): string {
   );
   const picked = {
     ...rest,
+    // N728 reworded the no-leverage assumption to the rule as enforced; the rule
+    // for these runs is unchanged, so compare on the recorded wording.
+    assumptions: rest.assumptions.map((a) =>
+      a === NO_LEVERAGE_ASSUMPTION ? NO_LEVERAGE_ASSUMPTION_BEFORE_N728 : a,
+    ),
     ...(r.selections && {
       selections: { ...r.selections, schedule: code ?? r.selections.schedule },
     }),

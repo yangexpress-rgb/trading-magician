@@ -357,7 +357,7 @@ const listBacktestsTool = tool({
 /** Each comparison of a condition as it read on one bar, with its Why line (N218). */
 function whyLines(
   condition: ConditionNode | undefined,
-  bar: CycleView['entry']['bar'],
+  bar: Pick<NonNullable<CycleView['entry']['bar']>, 'checks'> | null | undefined,
   symbol: SymbolLookup,
 ): string[] {
   if (!condition || !bar) return [];
@@ -367,6 +367,10 @@ function whyLines(
     return `${describeCondition(c, symbol)} — ${ev.reason ?? 'not checked on this bar'}`;
   });
 }
+
+/** N728: run_backtest refuses a capital instead of running on another one. */
+export const NO_CAPITAL_INPUT =
+  "initialCapital is not a run_backtest input: a back test always runs at the strategy's own initial capital (definition.initialCapital, shown by get_strategy). Change it with update_strategy, then run the back test again.";
 
 const getBacktestTool = tool({
   name: 'get_backtest',
@@ -408,7 +412,13 @@ const getBacktestTool = tool({
             returnPct: c.trade?.returnPct ?? null,
             exitReason: c.exitReason,
             heldDays: c.heldDays,
-            entryWhy: whyLines(c.entry.report?.condition, c.entry.bar, symbol),
+            // A group pick's own check, with the member bound to "this stock" (N728),
+            // is what the entry decision read and what the cycle card shows.
+            entryWhy: whyLines(
+              c.entry.report?.condition,
+              c.detail?.pick?.enterWhen ?? c.entry.bar,
+              symbol,
+            ),
             exitWhy: whyLines(c.exit.report?.condition, c.exit.bar, symbol),
             legs: c.legs,
           })),
@@ -700,21 +710,33 @@ const runBacktestTool = tool({
   name: 'run_backtest',
   title: 'Run a back test',
   description:
-    "Queues a back test of a strategy's saved rules, as the Back test panel's Run does. The bar size follows the strategy, and the run starts with the strategy's own initial capital (definition field initialCapital, default 10000; change it with update_strategy to test at another amount). The run covers the look-back period before the end date (default: today, and the longest look-back up to 1 year the bars allow). Returns the run id at once; read the result with get_backtest until its status is completed.",
+    "Queues a back test of a strategy's saved rules, as the Back test panel's Run does. The bar size follows the strategy, and the run starts with the strategy's own initial capital (definition field initialCapital, default 10000; change it with update_strategy to test at another amount; an initialCapital field here is refused, as is any field not listed). The run covers the look-back period before the end date (default: today, and the longest look-back up to 1 year the bars allow). Returns the run id at once; read the result with get_backtest until its status is completed.",
   scope: 'operate',
-  input: z.object({
-    strategy: strategyRef,
-    endDate: date.optional().describe('Default today; a run ending today reads up to yesterday'),
-    lookBack: z.enum(BACKTEST_LOOKBACKS).optional(),
-    slippageBps: z.string().optional().describe('Default 5'),
-    commissionPerShare: z.string().optional(),
-    commissionMin: z.string().optional(),
-    symbols: z
-      .array(z.string())
-      .max(600)
-      .optional()
-      .describe('Group strategies: test only these members'),
-  }),
+  // Unknown fields are refused, not dropped (N728): a run never starts on other
+  // inputs than the ones the caller sent. The capital is the strategy's own (N537).
+  input: z.strictObject(
+    {
+      strategy: strategyRef,
+      endDate: date.optional().describe('Default today; a run ending today reads up to yesterday'),
+      lookBack: z.enum(BACKTEST_LOOKBACKS).optional(),
+      slippageBps: z.string().optional().describe('Default 5'),
+      commissionPerShare: z.string().optional(),
+      commissionMin: z.string().optional(),
+      symbols: z
+        .array(z.string())
+        .max(600)
+        .optional()
+        .describe('Group strategies: test only these members'),
+    },
+    {
+      error: (issue) =>
+        issue.code === 'unrecognized_keys'
+          ? issue.keys.includes('initialCapital')
+            ? NO_CAPITAL_INPUT
+            : `Not run_backtest inputs: ${issue.keys.join(', ')}`
+          : undefined,
+    },
+  ),
   run: async (ctx, a) => {
     // The Back test panel's own limit on starting runs (ADR 0026).
     const wait = await ctx.rateLimit(`backtest:${ctx.userId}`, 20);

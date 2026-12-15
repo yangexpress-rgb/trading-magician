@@ -348,6 +348,7 @@ export function describeTrigger(trigger: PhaseConditionReport['trigger']): strin
 
 const times = (n: number) => (n === 1 ? 'once' : `${n} times`);
 const bars = (n: number) => `${n} ${n === 1 ? 'bar' : 'bars'}`;
+const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 
 /** One sentence on how a phase's conditions went. */
 export function summarizeConditions(phase: 'entry' | 'exit', r: PhaseConditionReport): string {
@@ -356,6 +357,17 @@ export function summarizeConditions(phase: 'entry' | 'exit', r: PhaseConditionRe
     return phase === 'entry'
       ? 'The Entry conditions were never checked: there were no bars in the dates.'
       : 'The Exit conditions were never checked, because no Entry filled to open a position.';
+  }
+  if (phase === 'entry' && r.perMember) {
+    // N728: a group's Entry reads "this stock": counted per member check.
+    const { days: dayCount, firedDays } = r.perMember;
+    const data = r.unknownBars > 0 ? `, no data on ${r.unknownBars}` : '';
+    const checks = r.evaluated === 1 ? '1 stock-day' : `${r.evaluated} stock-days`;
+    const entered =
+      r.fired === 0
+        ? 'It never fired: no stock was entered'
+        : `It fired ${times(r.fired)}, once for each stock entered, on ${days(firedDays)}`;
+    return `Entry conditions were checked for each selected stock on ${days(dayCount)}, ${checks} in all: true on ${r.trueBars}, false on ${r.falseBars}${data}. ${entered}.`;
   }
   const where = phase === 'exit' ? ' while a position was open' : '';
   const data = r.unknownBars > 0 ? `, no data on ${r.unknownBars}` : '';
@@ -405,7 +417,7 @@ export function explainOrder(o: BacktestOrder): string {
       case 'risk_order_size':
         return `The order was worth ${money(d.value)}, above the maximum order size of ${money(d.limit)}.`;
       case 'risk_exposure':
-        return `Exposure would have reached ${money(d.value)}, above the maximum strategy exposure of ${money(d.limit)}.`;
+        return `Exposure, counting orders not yet filled, would have reached ${money(d.value)}, above the maximum strategy exposure of ${money(d.limit)}.`;
       case 'risk_account_exposure':
         return `The account's exposure would have reached ${money(d.value)}, above its maximum of ${money(d.limit)}.`;
       case 'risk_pilot_order':
@@ -413,7 +425,7 @@ export function explainOrder(o: BacktestOrder): string {
       case 'risk_pilot_exposure':
         return `The live account's exposure would have reached ${money(d.value)}, above its pilot cap of ${money(d.limit)}.`;
       case 'buying_power':
-        return `Exposure would have reached ${money(d.value)}, more than the ${money(d.limit)} of equity (no leverage).`;
+        return `Exposure, counting orders not yet filled, would have reached ${money(d.value)}, more than the ${money(d.limit)} of equity (no leverage).`;
       case 'risk_active_orders':
         return `${d.value ?? '?'} orders were already working, and the maximum is ${d.limit ?? '?'}.`;
       case 'risk_open_positions':
@@ -480,6 +492,7 @@ export function explainOrder(o: BacktestOrder): string {
 const CAP_NAMES: Record<NonNullable<FillSizing['cappedBy']>, string> = {
   max_order_size: 'Maximum order size',
   max_exposure: 'Maximum strategy exposure',
+  buying_power: 'the strategy equity (no leverage)',
 };
 
 /**

@@ -312,12 +312,20 @@ describe('tools', () => {
     );
     expect(got.data.definition.entry.orders).toHaveLength(1);
 
+    // The tool has no capital argument (N537): one sent is refused, never dropped (N730).
+    const refused = await call(token, 'run_backtest', {
+      strategy: made.data.id,
+      endDate: '2026-09-30',
+      lookBack: '3m',
+      initialCapital: '100000',
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.data)).toContain('initialCapital is not a run_backtest input');
+
     const run = await call(token, 'run_backtest', {
       strategy: made.data.id,
       endDate: '2026-09-30',
       lookBack: '3m',
-      // The tool has no capital argument any more (N537): an old client's is ignored.
-      initialCapital: '100000',
     });
     expect(run.isError).toBe(false);
     expect(run.data.status).toBe('queued');

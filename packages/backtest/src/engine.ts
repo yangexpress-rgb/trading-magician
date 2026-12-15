@@ -132,6 +132,7 @@ import {
   type BacktestFill,
   type BacktestOrder,
   type FillSizing,
+  type ConditionBar,
   type BacktestResult,
   type BacktestTrade,
   type CycleDetail,
@@ -734,6 +735,23 @@ export function simulate({
     timeline.push(row);
   }
   const working = () => orders.filter((o) => o.leg.status === 'working');
+  /**
+   * Opening stock orders decided but not yet filled, at the price they were
+   * decided at (N728): they count against buying power and the strategy
+   * exposure limit like held positions, as paper counts working orders, so a
+   * day's batch can't commit the same cash more than once.
+   */
+  const pendingOpeningGross = () => {
+    let g = ZERO;
+    for (const o of working()) {
+      if (o.closing || o.leg.phase === 'flatten' || o.leg.comboChecked) continue;
+      if (isOption(o.instrumentId)) continue;
+      const left = o.quantity.minus(o.filled);
+      if (left.lte(0)) continue;
+      g = g.plus(money(left.times(o.leg.reference ?? o.reference), o.instrumentId));
+    }
+    return g;
+  };
 
   const position = (c: Cycle, id: string): CyclePosition => {
     let p = c.positions.get(id);
@@ -1202,7 +1220,11 @@ export function simulate({
               view,
             ),
             distance: riskDistance,
-            cap: riskSizingCap(risk, equityNow(), positionValue().gross.minus(closingGross)),
+            cap: riskSizingCap(
+              risk,
+              equityNow(),
+              positionValue().gross.minus(closingGross).plus(pendingOpeningGross()),
+            ),
           }
         : {}),
     });
@@ -1252,7 +1274,7 @@ export function simulate({
       limitPrice: limit,
       multiplier: multiplierOf(o.instrumentId),
       activeOrders: working().length,
-      grossExposure: positionValue().gross.minus(closingGross),
+      grossExposure: positionValue().gross.minus(closingGross).plus(pendingOpeningGross()),
       equity: equityNow(),
       dailyLossHit: dailyHalt,
       drawdownHit: drawdownHalt,
@@ -1381,9 +1403,13 @@ export function simulate({
       amount = new Decimal(q.value);
       target = order.filled.plus(lots(amount.minus(spent), q.rounding));
     }
-    let cappedBy: 'max_order_size' | 'max_exposure' | undefined;
+    let cappedBy: 'max_order_size' | 'max_exposure' | 'buying_power' | undefined;
     let capLimit: string | undefined;
-    const cut = (most: Decimal, by: 'max_order_size' | 'max_exposure', limit: string) => {
+    const cut = (
+      most: Decimal,
+      by: 'max_order_size' | 'max_exposure' | 'buying_power',
+      limit: string,
+    ) => {
       const total = order.filled.plus(most);
       if (total.lt(target)) {
         target = total;
@@ -1397,14 +1423,22 @@ export function simulate({
         'max_order_size',
         risk.maxOrderNotional,
       );
+    const filledGross = positionValue().gross.minus(closingGrossNow(order.cycle));
     if (risk.maxStrategyExposure) {
-      const gross = positionValue().gross.minus(closingGrossNow(order.cycle));
       cut(
-        lots(new Decimal(risk.maxStrategyExposure).minus(gross)),
+        lots(new Decimal(risk.maxStrategyExposure).minus(filledGross)),
         'max_exposure',
         risk.maxStrategyExposure,
       );
     }
+    // No leverage at the fill too (N728): what is already held, valued at this
+    // bar's closes, plus this order may not pass the strategy's equity.
+    const equityAtFill = equityNow();
+    cut(
+      lots(equityAtFill.minus(filledGross)),
+      'buying_power',
+      equityAtFill.toDecimalPlaces(2).toString(),
+    );
     if (amount || cappedBy) {
       const prior = leg.fitted;
       const by = cappedBy ?? prior?.cappedBy;
@@ -1422,7 +1456,7 @@ export function simulate({
     if (cappedBy)
       warnings.add(
         'capped_at_fill',
-        'Some orders were cut at the fill so they stayed within Maximum order size or Maximum strategy exposure',
+        'Some orders were cut at the fill so they stayed within Maximum order size, Maximum strategy exposure or buying power (no leverage)',
       );
     if (target.eq(before)) return true;
     order.quantity = target;
@@ -2291,6 +2325,8 @@ export function simulate({
     const round: SelectionRound = { time: iso(now), period, rows: [], entered: [], exited: [] };
     let inGroup: Slot[] | undefined;
     let pickOf: ((instrumentId: string) => CyclePick) | undefined;
+    /** N728: each selected member's recorded Entry check this round. */
+    const memberRows = new Map<string, ConditionBar>();
     if (mode === 'selection' && selection && template) {
       // Quintiles across the group that day (N441): one pass over every member, before the filter.
       const today = membersOnDay(now);
@@ -2322,12 +2358,16 @@ export function simulate({
       };
       count = ranking.count;
       if (perCandidateEntry) {
-        // Enter when reads "this stock": checked for each selected member (ADR 0073).
-        const passes = new Set(
-          ranking.selected.filter(
-            (id) => evaluateCondition(def.entry.condition, withContext(sview, id)) === true,
-          ),
-        );
+        // Enter when reads "this stock": checked for each selected member (ADR 0073),
+        // and recorded member by member with the member bound (N728), so the
+        // rollup counts what the entry decision actually read.
+        const t = iso(now);
+        const passes = new Set<string>();
+        for (const id of ranking.selected) {
+          const row = entryConditions.recordMember(t, withContext(sview, id), id);
+          memberRows.set(id, row);
+          if (row.truth === true) passes.add(id);
+        }
         round.rows = ranking.rows.map((r) => [
           r.symbol,
           r.value,
@@ -2338,8 +2378,6 @@ export function simulate({
         ]);
         inGroup = ranking.selected.map((instrumentId) => ({ legId: template.id, instrumentId }));
         candidates = inGroup.filter((c) => passes.has(c.instrumentId));
-        if (candidates.length > 0)
-          entryConditions.markFired(entryConditions.record(iso(now), sview), 'fired');
       } else {
         // An Enter when on named instruments gates the whole selection (a regime filter).
         const gate = hasComparisons(def.entry.condition)
@@ -2394,6 +2432,24 @@ export function simulate({
       const opened = newCycle(now, true, slot, count);
       if (pickOf) opened.pick = pickOf(slot.instrumentId);
       round.entered.push(symbol(slot.instrumentId));
+      // N728: the member's own check fired and opened this cycle.
+      const row = memberRows.get(slot.instrumentId);
+      if (row && !halted) {
+        row.cycle = opened.no;
+        entryConditions.markFired(row, 'fired');
+      }
+    }
+    // True for a member that wasn't entered: new entries halted, or already held.
+    const heldIds = new Set(held.map((h) => h.key));
+    for (const [id, row] of memberRows) {
+      if (row.truth !== true || row.outcome !== undefined) continue;
+      if (halted)
+        entryConditions.markFired(
+          row,
+          dailyHalt ? 'daily_loss' : drawdownHalt ? 'drawdown' : 'trailing_stop',
+        );
+      else if (template && heldIds.has(slotKey({ legId: template.id, instrumentId: id })))
+        entryConditions.markFired(row, 'cycle_open');
     }
     if (halted && candidates.length > 0) round.halted = true;
     // Keep scheduled evaluations and the ones that traded; daily no-change rounds are many.
