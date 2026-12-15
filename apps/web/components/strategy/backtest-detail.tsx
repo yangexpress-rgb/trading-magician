@@ -8,7 +8,7 @@ import type {
   StoredTruth,
 } from '@tm/backtest';
 import type { BacktestRunDto, BacktestTradeDto } from '@tm/contracts';
-import { getMetric, loggedScheduleText, type Comparison } from '@tm/domain';
+import { getMetric, loggedScheduleText, resolveMetricParams, type Comparison } from '@tm/domain';
 import { Badge, Button, Card, cx, SelectField, Table, Td, Th } from '@tm/ui';
 import { useId, useState } from 'react';
 import {
@@ -509,6 +509,7 @@ export function describeMetric(ref: SelectionLog['metric']): string {
   if (!ref) return 'No ranking metric';
   const spec = getMetric(ref.metric);
   if (!spec) return ref.metric;
+  if (spec.describe) return spec.describe(resolveMetricParams(spec, ref.params));
   const params = spec.params
     .filter((p) => p.kind !== 'instrument')
     .map((p) => `${p.label.toLowerCase()} ${ref.params[p.name] ?? p.default}`);

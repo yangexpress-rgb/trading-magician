@@ -3,6 +3,7 @@ import {
   CONTEXT_INSTRUMENT_ID,
   getIndicator,
   getMetric,
+  resolveMetricParams,
   isImmediateTrigger,
   type ComparisonOperator,
   type ConditionNode,
@@ -146,6 +147,8 @@ export function describeExpr(expr: Expr, symbol: SymbolLookup): string {
     }
     case 'metric': {
       const spec = getMetric(expr.metric);
+      if (spec?.describe)
+        return `${spec.describe(resolveMetricParams(spec, expr.params))} of ${instrumentText(expr.instrumentId, symbol)}`;
       const params = spec
         ? spec.params
             .map((p) => {

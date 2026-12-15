@@ -144,6 +144,11 @@ export interface MetricSpec {
    * nothing to compare with, so the builder offers "Not needed" (N216).
    */
   yesNo?: true;
+  /**
+   * How the metric and its resolved params read in summaries and logs, e.g.
+   * "Return over 5 days ending 1 day ago"; absent, the label and params are listed.
+   */
+  describe?(params: Record<string, number | string>): string;
   /** Problems with the resolved params beyond each one's own range, e.g. From after To. */
   checkParams?(params: Record<string, number | string>): string[];
   compute(
@@ -327,12 +332,58 @@ function windowReturn(
   params: Record<string, number | string>,
   r: MetricReader,
   barsBack: number,
+  window: typeof returnWindow = returnWindow,
 ): Decimal | undefined {
-  const { from, to } = returnWindow(params);
+  const { from, to } = window(params);
   const end = r.value(dailyClose(instrumentId), barsBack + to);
   const start = r.value(dailyClose(instrumentId), barsBack + from);
   if (!end || !start || start.lte(0)) return undefined;
   return end.div(start).minus(1);
+}
+
+/** Return (days) params, in trading days (N732). */
+const RETURN_DAYS_MAX_WINDOW = 60;
+const RETURN_DAYS_MAX_SKIP = 20;
+const lookbackDaysParam: MetricParamSpec = {
+  name: 'lookbackDays',
+  label: 'Window (trading days)',
+  kind: 'int',
+  min: 1,
+  max: RETURN_DAYS_MAX_WINDOW,
+  default: 1,
+  presets: [1, 2, 3, 5, 10, 20],
+};
+const skipDaysParam: MetricParamSpec = {
+  name: 'skipDays',
+  label: 'Ending (trading days ago)',
+  kind: 'int',
+  min: 0,
+  max: RETURN_DAYS_MAX_SKIP,
+  default: 0,
+  presets: [0, 1, 5],
+};
+
+/**
+ * Bars back to the start and end of a Return (days) window (N732): the window
+ * is `lookbackDays` long and ends `skipDays` bars ago, so 5 ending 1 is 6 and 1.
+ * Unlike the months form, the skip is on top of the window, not inside it.
+ */
+export function returnDaysWindow(params: Record<string, number | string>): {
+  from: number;
+  to: number;
+} {
+  const lookback = months(params.lookbackDays, 1);
+  const skip = months(params.skipDays, 0);
+  return { from: lookback + skip, to: skip };
+}
+
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+
+/** "Return over 5 days ending 1 day ago", or "… ending today" without a skip. */
+export function describeReturnDays(params: Record<string, number | string>): string {
+  const { from, to } = returnDaysWindow(params);
+  const ending = to === 0 ? 'today' : `${plural(to, 'day')} ago`;
+  return `Return over ${plural(from - to, 'day')} ending ${ending}`;
 }
 
 /** Sample standard deviation (n − 1), or undefined with fewer than two values. */
@@ -363,7 +414,20 @@ const PRICE_METRICS: readonly MetricSpec[] = [
     params: [lookbackParam, skipParam],
     assetClasses: PRICE_CLASSES,
     requirements: (id, p) => [dailyClose(id, returnWindow(p).from)],
-    compute: windowReturn,
+    compute: (id, p, r, barsBack) => windowReturn(id, p, r, barsBack),
+  },
+  {
+    // N732: the days form, for short windows such as SPY's 1-day return.
+    id: 'return_days',
+    label: 'Return (days)',
+    help: 'close(M days ago) / close(N + M days ago) − 1 on daily trading-day bars: the return over a window of N trading days ending M days ago (M = 0 is today). 0.10 is 10%.',
+    category: 'price',
+    unit: 'fraction',
+    params: [lookbackDaysParam, skipDaysParam],
+    assetClasses: PRICE_CLASSES,
+    requirements: (id, p) => [dailyClose(id, returnDaysWindow(p).from)],
+    describe: describeReturnDays,
+    compute: (id, p, r, barsBack) => windowReturn(id, p, r, barsBack, returnDaysWindow),
   },
   {
     id: 'return_vs_benchmark',
