@@ -185,6 +185,12 @@ function ConditionReport({
           {describeTrigger(report.trigger)}.
         </p>
       </div>
+      {report.perMember && comparisons.length > 0 && (
+        <p className="text-xs text-ink-muted">
+          Counts are stock-days: each selected stock checked on each day, with "this stock" read as
+          that stock. Only checks that were true are listed bar by bar.
+        </p>
+      )}
       {comparisons.length > 0 && (
         <Table label={`${title}: each condition`}>
           <thead>
@@ -194,7 +200,7 @@ function ConditionReport({
               <Th numeric>False on</Th>
               <Th numeric>No data on</Th>
               <Th>First true</Th>
-              <Th>Last check</Th>
+              <Th>{report.perMember ? 'Last true check' : 'Last check'}</Th>
             </tr>
           </thead>
           <tbody>
@@ -215,6 +221,9 @@ function ConditionReport({
                   <Td>
                     {check ? (
                       <div className="flex flex-wrap items-center gap-2">
+                        {latest?.instrumentId && (
+                          <span className="text-content">{symbol(latest.instrumentId)}</span>
+                        )}
                         <span className="text-content">{describeValues(c, check)}</span>
                         <Truth value={check.truth} />
                       </div>
@@ -326,6 +335,7 @@ function BarLog({
               <tr>
                 <Th>Bar close</Th>
                 {showCycle && <Th>Cycle</Th>}
+                {report.perMember && <Th>Stock</Th>}
                 {comparisons.map((c, i) => (
                   <Th key={c.id} className="normal-case">
                     <span className="sr-only">Condition {i + 1}: </span>
@@ -338,11 +348,14 @@ function BarLog({
             </thead>
             <tbody>
               {visible.map((b) => (
-                <tr key={`${b.time}-${b.cycle ?? 0}`}>
+                <tr key={`${b.time}-${b.cycle ?? 0}-${b.instrumentId ?? ''}`}>
                   <Td className="whitespace-nowrap text-content">
                     {formatMarketTime(b.time, interval)}
                   </Td>
                   {showCycle && <Td className="tabular-nums">{b.cycle ?? '—'}</Td>}
+                  {report.perMember && (
+                    <Td>{b.instrumentId ? (symbol(b.instrumentId) ?? '—') : '—'}</Td>
+                  )}
                   {comparisons.map((c) => {
                     const check = b.checks.find((x) => x.id === c.id);
                     return (

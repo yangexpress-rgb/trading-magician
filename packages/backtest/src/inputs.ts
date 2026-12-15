@@ -178,6 +178,16 @@ export const DEFAULT_BACKTEST_INPUTS: Omit<BacktestInputs, 'from' | 'to'> = {
 export const usedAuctionOpens = (warnings: readonly string[]) =>
   warnings.some((w) => w === AUCTION_OPENS_WARNING || w.endsWith(`: ${AUCTION_OPENS_WARNING}`));
 
+/**
+ * The no-leverage rule as the engine enforces it (N728): checked when an order
+ * is decided, counting opening orders not yet filled, and again at the fill.
+ */
+export const NO_LEVERAGE_ASSUMPTION =
+  'No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held';
+/** The sentence before N728, for comparing older results. */
+export const NO_LEVERAGE_ASSUMPTION_BEFORE_N728 =
+  'Orders that would take gross exposure above account equity are rejected (no leverage)';
+
 export function describeAssumptions(
   inputs: BacktestInputs,
   notes: { auctionOpens?: boolean } = {},
@@ -203,7 +213,7 @@ export function describeAssumptions(
     `Each fill takes at most ${inputs.maxVolumePct}% of a bar's volume; the rest stays working`,
     commission,
     `Short positions pay ${inputs.borrowRatePct}% a year in borrow cost; borrow is always available`,
-    'Orders that would take gross exposure above account equity are rejected (no leverage)',
+    NO_LEVERAGE_ASSUMPTION,
     `Fills and valuation use ${inputs.adjustment === 'none' ? 'unadjusted' : inputs.adjustment === 'split_only' ? 'split-adjusted' : 'split- and dividend-adjusted'} prices`,
     'An Entry condition that is already true when the test starts must turn false before it can fire',
     'Results are estimates, not guarantees',

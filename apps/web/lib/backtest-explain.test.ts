@@ -186,6 +186,24 @@ describe('summarizeConditions', () => {
     );
   });
 
+  it('counts a group Entry per stock-day and names what fired counts (N728)', () => {
+    expect(
+      summarizeConditions(
+        'entry',
+        report({
+          evaluated: 25000,
+          trueBars: 400,
+          falseBars: 24500,
+          unknownBars: 100,
+          fired: 341,
+          perMember: { days: 250, firedDays: 120 },
+        }),
+      ),
+    ).toBe(
+      'Entry conditions were checked for each selected stock on 250 days, 25000 stock-days in all: true on 400, false on 24500, no data on 100. It fired 341 times, once for each stock entered, on 120 days.',
+    );
+  });
+
   it('says why Exit was never checked', () => {
     expect(summarizeConditions('exit', report({ evaluated: 0 }))).toBe(
       'The Exit conditions were never checked, because no Entry filled to open a position.',

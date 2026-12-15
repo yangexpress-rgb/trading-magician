@@ -262,6 +262,11 @@ export interface ConditionBar {
   truth: StoredTruth;
   outcome?: ConditionOutcome;
   checks: ConditionCheck[];
+  /**
+   * Group strategies whose Entry reads "this stock" (N728): the member this row
+   * checked. Absent on rows that check the strategy as a whole.
+   */
+  instrumentId?: string;
 }
 
 export interface ComparisonSummary {
@@ -283,6 +288,13 @@ export interface PhaseConditionReport {
   falseBars: number;
   unknownBars: number;
   fired: number;
+  /**
+   * N728: set when Entry was checked once for each selected member of a group
+   * on each day. `evaluated`, the true/false/no-data counts and the comparison
+   * counts then count member checks (stock-days), `fired` counts members
+   * entered, and only member checks that were true are kept in `bars`.
+   */
+  perMember?: { days: number; firedDays: number };
   comparisons: ComparisonSummary[];
   /** Bar-by-bar checks, oldest first; see `barsTruncated`. */
   bars: ConditionBar[];
@@ -345,7 +357,7 @@ export interface FillSizing {
   fillPrice: string;
   quantity: string;
   /** The limit that cut it at the fill, if one did. */
-  cappedBy?: 'max_order_size' | 'max_exposure';
+  cappedBy?: 'max_order_size' | 'max_exposure' | 'buying_power';
   capLimit?: string;
 }
 

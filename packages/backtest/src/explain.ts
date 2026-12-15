@@ -276,6 +276,9 @@ export class ConditionRecorder {
   private falseBars = 0;
   private unknownBars = 0;
   private fired = 0;
+  /** N728: per-member mode, the days checked and the days a member was entered. */
+  private memberDays?: Set<string>;
+  private memberFiredDays?: Set<string>;
 
   constructor(
     private readonly condition: ConditionNode,
@@ -297,8 +300,23 @@ export class ConditionRecorder {
     walk(condition);
   }
 
+  /**
+   * N728: records one member's check on a group strategy, with the member bound
+   * to "this stock". Counted like any check; the row is kept only when true, so
+   * a long test over a big group doesn't hold every member-day in memory.
+   */
+  recordMember(time: string, r: SeriesResolver, instrumentId: string): ConditionBar {
+    this.memberDays ??= new Set();
+    this.memberFiredDays ??= new Set();
+    this.memberDays.add(time);
+    const row = this.record(time, r, undefined, false);
+    row.instrumentId = instrumentId;
+    if (row.truth === true) this.bars.push(row);
+    return row;
+  }
+
   /** Records one evaluation and returns its row, so the caller can set the outcome. */
-  record(time: string, r: SeriesResolver, cycle?: number): ConditionBar {
+  record(time: string, r: SeriesResolver, cycle?: number, keep = true): ConditionBar {
     const checks: ConditionCheck[] = [];
     const truth = stored(checksFor(this.condition, r, checks, time));
     this.evaluated += 1;
@@ -317,13 +335,16 @@ export class ConditionRecorder {
     }
     const row: ConditionBar = { time, truth, checks };
     if (cycle !== undefined) row.cycle = cycle;
-    this.bars.push(row);
+    if (keep) this.bars.push(row);
     return row;
   }
 
   markFired(row: ConditionBar, outcome: ConditionOutcome = 'fired') {
     row.outcome = outcome;
-    if (outcome === 'fired') this.fired += 1;
+    if (outcome === 'fired') {
+      this.fired += 1;
+      this.memberFiredDays?.add(row.time);
+    }
   }
 
   report(): PhaseConditionReport {
@@ -346,6 +367,14 @@ export class ConditionRecorder {
       falseBars: this.falseBars,
       unknownBars: this.unknownBars,
       fired: this.fired,
+      ...(this.memberDays
+        ? {
+            perMember: {
+              days: this.memberDays.size,
+              firedDays: this.memberFiredDays?.size ?? 0,
+            },
+          }
+        : {}),
       comparisons: [...this.summaries.values()],
       bars,
       barsTruncated,

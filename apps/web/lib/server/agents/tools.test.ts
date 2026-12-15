@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { headerText, summarizeArgs } from './mcp';
-import { AGENT_TOOLS, toolListing } from './tools';
+import { AGENT_TOOLS, NO_CAPITAL_INPUT, toolListing } from './tools';
 
 /**
  * The tool list is the security boundary (Bring your own AI agent brief §4,
@@ -87,5 +87,35 @@ describe('headerText', () => {
       'Connect again in Trading Magician > Settings > AI agents.',
     );
     expect(headerText('say "hi" — ok')).toBe('say hi  ok');
+  });
+});
+
+describe('run_backtest inputs (N728)', () => {
+  const runBacktest = AGENT_TOOLS.find((t) => t.name === 'run_backtest');
+  if (!runBacktest) throw new Error('run_backtest is listed');
+
+  it('refuses initialCapital with a clear error instead of dropping it', () => {
+    const parsed = runBacktest.input.safeParse({ strategy: 'S00394', initialCapital: '100000' });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((i) => i.message)).toEqual([NO_CAPITAL_INPUT]);
+  });
+
+  it('refuses any other unknown field by name', () => {
+    const parsed = runBacktest.input.safeParse({ strategy: 'S00394', leverage: 2 });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]?.message).toBe('Not run_backtest inputs: leverage');
+  });
+
+  it('still takes the inputs it lists', () => {
+    expect(
+      runBacktest.input.safeParse({ strategy: 'S00394', lookBack: '1y', endDate: '2026-12-14' })
+        .success,
+    ).toBe(true);
+  });
+
+  it('says so in the listing', () => {
+    const listing = toolListing(runBacktest);
+    expect(listing.description).toContain('initialCapital field here is refused');
+    expect(listing.inputSchema.additionalProperties).toBe(false);
   });
 });
