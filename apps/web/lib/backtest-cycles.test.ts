@@ -3,6 +3,7 @@ import type { BacktestRunDto, BacktestTradeDto } from '@tm/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   buildCycles,
+  cycleCountsLine,
   cycleCounts,
   cyclesCsv,
   endBookOf,
@@ -490,5 +491,29 @@ describe('a cycle open at the end of the test (N460)', () => {
     expect(book.after.cash).toBe('73912.34');
     expect(book.after.equity).toBe('100151.3');
     expect(endBookOf({ ...result, equity: result.equity }, undefined)).toBeNull();
+  });
+});
+
+describe('the Cycles section heading (N731)', () => {
+  const counts = (closed: number, open: number, notFilled: number) => ({
+    all: closed + open + notFilled,
+    filled: closed + open,
+    closed,
+    open,
+    notFilled,
+    won: 0,
+    lost: 0,
+    unfinished: open + notFilled,
+    net: 0,
+  });
+  it('splits the total so the filled number matches the summary tile', () => {
+    expect(cycleCountsLine(counts(67, 1, 2199))).toBe(
+      '2,267 cycles: 68 filled (67 closed, 1 open at the end), 2,199 not filled',
+    );
+    expect(cycleCountsLine(counts(1366, 2, 0))).toBe(
+      '1,368 cycles: 1,368 filled (1,366 closed, 2 open at the end)',
+    );
+    expect(cycleCountsLine(counts(5, 0, 3))).toBe('8 cycles: 5 filled (all closed), 3 not filled');
+    expect(cycleCountsLine(counts(5, 0, 0))).toBe('5 cycles: 5 closed');
   });
 });

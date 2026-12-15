@@ -55,7 +55,22 @@ describe('back-test text', () => {
     });
     expect(tiles['Sharpe ratio']?.detail).toBe('Needs 20 trading days');
     expect(tiles['Costs']?.value).toBe('$150.00');
-    expect(tiles['Cycles']?.detail).toBe('18 orders, 18 fills');
+    expect(tiles['Cycles']?.detail).toBe('Filled: 9 closed · 18 orders, 18 fills');
+  });
+
+  it('shows the Cycles tile in its parts: closed and open at the end (N731)', () => {
+    const t = metricTiles({
+      ...metrics,
+      cycles: 1368,
+      closedCycles: 1366,
+      orders: 4000,
+      fills: 2800,
+    });
+    const c = t.find((x) => x.label === 'Cycles');
+    expect(c?.value).toBe('1,368');
+    expect(c?.detail).toBe('Filled: 1,366 closed, 2 open at the end · 4,000 orders, 2,800 fills');
+    const old = metricTiles({ ...metrics, closedCycles: undefined as unknown as number });
+    expect(old.find((x) => x.label === 'Cycles')?.detail).toBe('18 orders, 18 fills');
   });
 
   it('names the run and shows market times in New York', () => {

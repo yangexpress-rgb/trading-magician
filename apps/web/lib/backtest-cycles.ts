@@ -13,7 +13,7 @@ import type {
 import type { BacktestRunDto, BacktestTradeDto } from '@tm/contracts';
 import { comparisonsOf } from '@/lib/backtest-explain';
 import { marketDay } from '@/lib/position-marks';
-import { tradeDirection, type TradeDirection } from '@/lib/backtest-text';
+import { filledParts, tradeDirection, type TradeDirection } from '@/lib/backtest-text';
 
 /**
  * Back test results by cycle (N157–N166, ADR 0061): everything one cycle did,
@@ -387,11 +387,21 @@ export function sortCycles(list: readonly CycleView[], by: CycleSort): CycleView
   return out;
 }
 
+/**
+ * N731: the Cycles section's counts. filled = closed + open (still open when
+ * the run ended), the basis of the run summary's Cycles tile (metrics.cycles);
+ * notFilled = aborted (no entry fill) + pending (orders still working at the
+ * end, nothing filled). all = filled + notFilled.
+ */
 export function cycleCounts(list: readonly CycleView[]) {
   const closed = list.filter((c) => c.status === 'closed');
+  const open = list.filter((c) => c.status === 'open').length;
   return {
     all: list.length,
+    filled: closed.length + open,
     closed: closed.length,
+    open,
+    notFilled: list.length - closed.length - open,
     won: closed.filter((c) => (c.net ?? 0) > 0).length,
     lost: closed.filter((c) => (c.net ?? 0) <= 0).length,
     unfinished: list.length - closed.length,
@@ -655,4 +665,23 @@ export function exitKeyData(c: CycleView, fills: readonly BacktestFill[]): Phase
     timing: timingOf(c.exit.decidedAt, c.exitOrders),
     execution: executionOf(c.exitOrders, fills, c.entryOrders),
   };
+}
+
+const n = (v: number) => v.toLocaleString('en-US');
+
+/**
+ * N731: the Cycles section's heading. "2,267 cycles: 68 filled (67 closed,
+ * 1 open at the end), 2,199 not filled". The filled number is the run
+ * summary's Cycles tile.
+ */
+export function cycleCountsLine(c: ReturnType<typeof cycleCounts>): string {
+  const head = `${n(c.all)} ${c.all === 1 ? 'cycle' : 'cycles'}`;
+  if (c.notFilled === 0 && c.open === 0) return `${head}: ${n(c.closed)} closed`;
+  const filled =
+    c.open > 0
+      ? `${n(c.filled)} filled (${filledParts(c.closed, c.open)})`
+      : `${n(c.filled)} filled (all closed)`;
+  return c.notFilled > 0
+    ? `${head}: ${filled}, ${n(c.notFilled)} not filled`
+    : `${head}: ${filled}`;
 }

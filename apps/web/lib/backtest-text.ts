@@ -89,6 +89,16 @@ export interface MetricTile {
   parts?: { text: string; sign: string | number | null }[];
 }
 
+/**
+ * N731: a filled-cycle total with its parts, so it reconciles on sight with
+ * the Cycles section: "67 closed, 1 open at the end".
+ */
+export function filledParts(closed: number, open: number): string {
+  return open > 0
+    ? `${closed.toLocaleString('en-US')} closed, ${open.toLocaleString('en-US')} open at the end`
+    : `${closed.toLocaleString('en-US')} closed`;
+}
+
 /** The §7.3 headline numbers. */
 export function metricTiles(m: BacktestMetrics, currency = 'USD'): MetricTile[] {
   const costs = Number(m.commission) + Number(m.slippage) + Number(m.borrow);
@@ -123,9 +133,16 @@ export function metricTiles(m: BacktestMetrics, currency = 'USD'): MetricTile[] 
       detail: m.sharpe === null ? 'Needs 20 trading days' : 'Annualised, daily returns',
     },
     {
+      // N731: cycles with an entry fill = closed + open at the end, shown in parts
+      // so the tile reconciles with the Cycles section's "N filled (…)".
       label: 'Cycles',
-      value: String(m.cycles),
-      detail: `${m.orders} ${m.orders === 1 ? 'order' : 'orders'}, ${m.fills} ${m.fills === 1 ? 'fill' : 'fills'}`,
+      value: m.cycles.toLocaleString('en-US'),
+      detail: `${
+        // Runs stored before closedCycles existed show only the total.
+        typeof m.closedCycles === 'number'
+          ? `Filled: ${filledParts(m.closedCycles, m.cycles - m.closedCycles)} · `
+          : ''
+      }${m.orders.toLocaleString('en-US')} ${m.orders === 1 ? 'order' : 'orders'}, ${m.fills.toLocaleString('en-US')} ${m.fills === 1 ? 'fill' : 'fills'}`,
     },
     {
       label: 'Costs',

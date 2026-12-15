@@ -62,7 +62,7 @@ import {
   type SymbolLookup,
 } from '@tm/domain/strategy-text';
 import { z } from 'zod';
-import { buildCycles, type CycleView } from '@/lib/backtest-cycles';
+import { buildCycles, cycleCounts, type CycleView } from '@/lib/backtest-cycles';
 import { comparisonEvidence, comparisonsOf } from '@/lib/backtest-explain';
 import {
   COLUMN_BY_KEY,
@@ -376,7 +376,7 @@ const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status, inputs, metrics (dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. A queued or running run has no cycles yet: call again until status is completed.',
+    'A back test run: status, inputs, metrics (dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. A queued or running run has no cycles yet: call again until status is completed.',
   scope: 'read',
   input: z.object({
     runId: z.uuid(),
@@ -400,6 +400,13 @@ const getBacktestTool = tool({
         url: `${strategyUrl(ctx, run.strategyId)}?run=${run.id}`,
         cycles: {
           total: cycles.length,
+          // N731: total = filled + notFilled; filled = closed + openAtEnd = metrics.cycles.
+          counts: (({ filled, closed, open, notFilled }) => ({
+            filled,
+            closed,
+            openAtEnd: open,
+            notFilled,
+          }))(cycleCounts(cycles)),
           offset: a.cycleOffset,
           items: cycles.slice(a.cycleOffset, a.cycleOffset + a.cycleLimit).map((c) => ({
             cycle: c.cycle,

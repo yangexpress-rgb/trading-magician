@@ -33,6 +33,7 @@ import {
   buildCycles,
   CYCLE_STATUS,
   cycleCounts,
+  cycleCountsLine,
   cyclesCsv,
   entryKeyData,
   exitKeyData,
@@ -190,9 +191,8 @@ export function BacktestCycles({
     <div className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <p className="text-sm">
-          {counts.all} {counts.all === 1 ? 'cycle' : 'cycles'}: {counts.closed} closed
-          {counts.unfinished > 0 ? `, ${counts.unfinished} open or not filled` : ''} · {counts.won}{' '}
-          won, {counts.lost} lost · net{' '}
+          {cycleCountsLine(counts)} · closed: {counts.won.toLocaleString('en-US')} won,{' '}
+          {counts.lost.toLocaleString('en-US')} lost · net{' '}
           <span className={cx('text-content', tone(counts.net))}>
             {formatSignedMoney(counts.net)}
           </span>
