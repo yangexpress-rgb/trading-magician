@@ -6,7 +6,7 @@ import type {
   ProcessExpiryClose,
   ProcessRunReport,
 } from '@tm/backtest';
-import { formatSignedMoney, type MetricTile } from '@/lib/backtest-text';
+import { filledParts, formatSignedMoney, type MetricTile } from '@/lib/backtest-text';
 
 /**
  * Options process back tests read by cycle (brief v0.1 P1, N702, ADR 0192).
@@ -627,7 +627,7 @@ export function processMetricTiles(
       return {
         label: t.label,
         value: String(s.cycles),
-        detail: `${s.closed} closed${s.open > 0 ? `, ${s.open} still open` : ''}`,
+        detail: `Filled: ${filledParts(s.closed, s.open)}`,
       };
     return t;
   });
