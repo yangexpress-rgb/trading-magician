@@ -46,6 +46,8 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   close_blocked: 'order_canceled',
   // N685: told like the order's own refusal, which it stands in for.
   entry_not_taken: 'order_rejected',
+  // N733: told like an order that ended unfilled, which is what it was.
+  open_batch_miss: 'order_canceled',
 };
 
 export const INCIDENT_TITLES: Record<IncidentKind, string> = {
@@ -66,6 +68,7 @@ export const INCIDENT_TITLES: Record<IncidentKind, string> = {
   feed_failover: 'Prices moved to a backup feed',
   close_blocked: 'A close stopped for the session after repeated unfilled tries',
   entry_not_taken: 'An Entry the strategy decided was not taken',
+  open_batch_miss: 'An order at the open was not filled in full',
 };
 
 export interface OpenIncidentInput {

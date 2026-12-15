@@ -2,6 +2,7 @@ import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import {
   allocateBatch,
+  batchResendDecision,
   batchSessionOf,
   batchTieOut,
   currentBatchSession,
@@ -103,5 +104,124 @@ describe('netting and booking (N686)', () => {
     const booked = allocateBatch(members, 0);
     expect(booked.get('s')?.toString()).toBe('4');
     expect(booked.get('b')?.toString()).toBe('4');
+  });
+});
+
+describe('batchResendDecision (N733)', () => {
+  const open = Date.parse('2026-12-15T14:30:00Z');
+  const close = Date.parse('2026-12-15T21:00:00Z');
+  const d = (x: Decimal.Value) => new Decimal(x);
+  const broker = (status: string, quantity: string, filled: string) => ({
+    status,
+    terminal: true,
+    quantity: d(quantity),
+    filled: d(filled),
+  });
+  const base = { open, close, now: open + 60_000 };
+
+  it('F1/F2: a one-way order resends what the broker confirms unfilled', () => {
+    expect(
+      batchResendDecision({
+        ...base,
+        ordered: d(21),
+        appFilled: d(0),
+        appTerminal: true,
+        broker: broker('expired', '21', '0'),
+      }),
+    ).toMatchObject({ kind: 'resend', quantity: d(21) });
+    const bx = batchResendDecision({
+      ...base,
+      ordered: d(4),
+      appFilled: d(2),
+      appTerminal: true,
+      broker: broker('expired', '4', '2'),
+    });
+    expect(bx).toMatchObject({ kind: 'resend' });
+    expect(bx.kind === 'resend' && bx.quantity.toString()).toBe('2');
+  });
+
+  it('F4: a full fill sends nothing; a rejection is not a trigger', () => {
+    expect(
+      batchResendDecision({ ...base, ordered: d(3), appFilled: d(3), appTerminal: true }),
+    ).toEqual({ kind: 'none' });
+    expect(
+      batchResendDecision({
+        ...base,
+        ordered: d(3),
+        appFilled: d(0),
+        appTerminal: true,
+        broker: broker('rejected', '3', '0'),
+      }),
+    ).toMatchObject({ kind: 'no_resend', code: 'not_expired' });
+  });
+
+  it('waits for the app to agree with the broker, until 9:45 AM ET', () => {
+    const input = {
+      ...base,
+      ordered: d(5),
+      appFilled: d(0),
+      appTerminal: true,
+      broker: broker('expired', '5', '1'),
+    };
+    expect(batchResendDecision(input)).toEqual({ kind: 'wait' });
+    expect(batchResendDecision({ ...input, now: open + 15 * 60_000 })).toMatchObject({
+      kind: 'no_resend',
+      code: 'fill_mismatch',
+    });
+    expect(
+      batchResendDecision({
+        ...base,
+        now: open + 15 * 60_000,
+        ordered: d(5),
+        appFilled: d(0),
+        appTerminal: false,
+      }),
+    ).toMatchObject({ kind: 'no_resend', code: 'unknown_by_945' });
+  });
+
+  it('netted: waits for the booking until 10:00 AM ET, and never exceeds the net order unfilled', () => {
+    const netted = {
+      booked: false,
+      sent: true,
+      netQuantity: d(1),
+      recordedFilled: d(0),
+      broker: broker('expired', '1', '0'),
+    };
+    const input = { ...base, ordered: d(3), appFilled: d(2), appTerminal: true, netted };
+    expect(batchResendDecision(input)).toEqual({ kind: 'wait' });
+    expect(batchResendDecision({ ...input, now: open + 30 * 60_000 })).toMatchObject({
+      kind: 'no_resend',
+      code: 'not_booked_by_1000',
+    });
+    const r = batchResendDecision({ ...input, netted: { ...netted, booked: true } });
+    expect(r.kind === 'resend' && r.quantity.toString()).toBe('1');
+    // A member's rest larger than the broker's unfilled is capped to it.
+    const capped = batchResendDecision({
+      ...input,
+      appFilled: d(0),
+      netted: { ...netted, booked: true },
+    });
+    expect(capped.kind === 'resend' && capped.quantity.toString()).toBe('1');
+    expect(
+      batchResendDecision({
+        ...input,
+        netted: { ...netted, booked: true, broker: broker('expired', '1', '1') },
+      }),
+    ).toMatchObject({ kind: 'no_resend', code: 'fill_mismatch' });
+    expect(
+      batchResendDecision({ ...input, netted: { ...netted, booked: true, sent: false } }),
+    ).toMatchObject({ kind: 'no_resend', code: 'net_not_sent' });
+  });
+
+  it('nothing goes after the close', () => {
+    expect(
+      batchResendDecision({
+        ...base,
+        now: close,
+        ordered: d(1),
+        appFilled: d(0),
+        appTerminal: true,
+      }),
+    ).toMatchObject({ kind: 'no_resend', code: 'session_over' });
   });
 });

@@ -15,6 +15,7 @@ import {
   type BrokerAdapter,
   type BrokerCapabilities,
   type BrokerOrderRequest,
+  type BrokerOrderSnapshot,
   type BrokerOrderUpdate,
   type BrokerPosition,
   type MultiLegOrderRequest,
@@ -860,6 +861,20 @@ export class AlpacaBroker implements BrokerAdapter {
     if (!this.capabilities.options || !this.options.optionsClient)
       throw new BrokerRejectedError('options_unsupported', NO_OPTIONS_REASON);
     return this.options.optionsClient;
+  }
+
+  /** N733: the order's status and filled count, read from Alpaca now. */
+  async orderSnapshot(_accountId: string, brokerOrderId: string): Promise<BrokerOrderSnapshot> {
+    const o = await this.order(brokerOrderId);
+    return {
+      status: o.status,
+      terminal: ['filled', 'canceled', 'expired', 'rejected', 'replaced', 'done_for_day'].includes(
+        o.status,
+      ),
+      quantity: o.qty ?? '0',
+      filledQuantity: o.filled_qty ?? '0',
+      timeInForce: o.time_in_force,
+    };
   }
 
   private order(id: string) {

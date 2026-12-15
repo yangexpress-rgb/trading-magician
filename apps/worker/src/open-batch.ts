@@ -32,7 +32,7 @@ import {
   type LiveQuoteProvider,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { noteEntryNotTaken } from './send-refusals';
+import { flagUnbookedBatches } from './open-batch-resend';
 
 /**
  * The account's open batch in the worker (N686, ADR 0189; O-049). Each pass,
@@ -81,6 +81,8 @@ export async function runOpenBatch(tx: Transaction, ctx: OpenBatchContext): Prom
   const t = ctx.now.getTime();
   for (const accountId of ctx.accountIds) {
     if (!batchesAccount(ctx.accounts.get(accountId))) continue;
+    // N733: a batch not booked by 10:00 AM ET is never resent; its runs are told.
+    await flagUnbookedBatches(tx, accountId, t, (intentId) => runOfIntent(tx, intentId));
     const times = currentBatchSession(t);
     if (times && !(await openBatchFormed(tx, accountId, times.date))) {
       const held = await heldForBatch(tx, [accountId], { upTo: times.date });
@@ -302,18 +304,16 @@ export async function syncBatchOrders(
   return { unknown, changed };
 }
 
-/** An Entry booked none of its quantity is "Decided, not taken" (N685); the tie-out is logged. */
+/**
+ * Logs the tie-out. What the booking left of a run's order (an Entry or an
+ * Exit) is the resend's to tell and send (N733, ADR 0203), on the run's pass.
+ */
 async function afterBooking(
-  tx: Transaction,
+  _tx: Transaction,
   ctx: Pick<OpenBatchContext, 'logger'>,
   b: Pick<BatchOrderRow, 'id' | 'symbol' | 'accountId'>,
   booking: BatchBooking,
 ) {
-  for (const n of booking.notTaken) {
-    if (n.booked.gt(0)) continue;
-    const run = await runOfIntent(tx, n.intentId);
-    if (run) await noteEntryNotTaken(tx, run, n.intentId, n.reason);
-  }
   const log = {
     event: 'open_batch.booked',
     batchOrderId: b.id,

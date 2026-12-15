@@ -53,6 +53,12 @@ export function createAccountRouter(options: {
     async orderUpdates(accountId, brokerOrderId) {
       return (await forAccount(accountId)).orderUpdates(accountId, brokerOrderId);
     },
+    async orderSnapshot(accountId, brokerOrderId) {
+      const adapter = await forAccount(accountId);
+      if (!adapter.orderSnapshot)
+        throw new BrokerRejectedError('unsupported', 'This broker does not report one order');
+      return adapter.orderSnapshot(accountId, brokerOrderId);
+    },
     async positions(accountId) {
       return (await forAccount(accountId)).positions(accountId);
     },

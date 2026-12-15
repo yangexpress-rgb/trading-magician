@@ -620,3 +620,197 @@ export async function runOfIntent(tx: Transaction, intentId: string) {
     .where(eq(orderIntents.id, intentId));
   return row ? { ...row, strategyName: row.strategyName ?? 'A strategy' } : undefined;
 }
+
+/**
+ * The resend of a batch order the open left short (N733, ADR 0203). Lines on
+ * the orders' records carry it, so the timeline shows the chain and a run
+ * never resends the same order twice:
+ * - `open_batch_at_open` on an order sent on its own as market-on-open;
+ * - `open_batch_resend` on the short order, naming its resend;
+ * - `open_batch_resend_of` on the resend, naming the order it completes;
+ * - `open_batch_no_resend` on a short order that is not resent, with why;
+ * - `open_batch_resend_done` on the resend once its outcome is told.
+ */
+export const AT_OPEN_KIND = 'open_batch_at_open';
+export const RESEND_KIND = 'open_batch_resend';
+export const RESEND_OF_KIND = 'open_batch_resend_of';
+export const NO_RESEND_KIND = 'open_batch_no_resend';
+export const RESEND_DONE_KIND = 'open_batch_resend_done';
+export const LATE_FILL_KIND = 'open_batch_late_fill';
+const RESEND_NOTE_KINDS = [
+  HELD_KIND,
+  AT_OPEN_KIND,
+  RESEND_KIND,
+  RESEND_OF_KIND,
+  NO_RESEND_KIND,
+  RESEND_DONE_KIND,
+  LATE_FILL_KIND,
+] as const;
+
+/** What the resend needs to know about one of a run's orders (N733). */
+export interface BatchResendFacts {
+  intentId: string;
+  /** The session it was held for, from its `open_batch_held` note; undefined if never held. */
+  session: string | undefined;
+  /** The order's own broker id (one-way orders). */
+  brokerOrderId: string | null;
+  cancelRequested: boolean;
+  /** The latest note of each resend kind, by kind. */
+  notes: Map<string, Record<string, unknown>>;
+  /** Netted in a batch order: that order, and what this run's order booked. */
+  member?:
+    | {
+        batchOrderId: string;
+        direction: Direction;
+        bookedQuantity: string | null;
+        batchState: string;
+        batchDirection: Direction | null;
+        batchQuantity: string;
+        batchFilled: string;
+        batchBrokerOrderId: string | null;
+        /** The net order's own end at the broker, as read: `expired`, `canceled`, `filled`… */
+        batchBrokerState: string | undefined;
+        batchReason: string | null;
+      }
+    | undefined;
+}
+
+/** The resend facts of some of a run's orders, by order id (N733). */
+export async function batchResendFacts(
+  tx: Transaction,
+  intentIds: readonly string[],
+): Promise<Map<string, BatchResendFacts>> {
+  const out = new Map<string, BatchResendFacts>();
+  if (intentIds.length === 0) return out;
+  const ids = [...new Set(intentIds)];
+  const notes = await tx
+    .select({ intentId: orderEvents.intentId, payload: orderEvents.payload })
+    .from(orderEvents)
+    .where(
+      and(
+        inArray(orderEvents.intentId, ids),
+        inArray(sql<string>`${orderEvents.payload}->>'kind'`, [...RESEND_NOTE_KINDS]),
+      ),
+    )
+    .orderBy(orderEvents.seq);
+  const held = new Set(
+    notes.filter((n) => (n.payload as { kind?: string }).kind === HELD_KIND).map((n) => n.intentId),
+  );
+  const tracked = new Set(notes.map((n) => n.intentId));
+  if (tracked.size === 0) return out;
+  const orders = await tx
+    .select({
+      intentId: brokerOrders.intentId,
+      brokerOrderId: brokerOrders.brokerOrderId,
+      cancelRequestedAt: brokerOrders.cancelRequestedAt,
+    })
+    .from(brokerOrders)
+    .where(inArray(brokerOrders.intentId, [...tracked]));
+  const members = held.size
+    ? await tx
+        .select({
+          intentId: openBatchMembers.intentId,
+          direction: openBatchMembers.direction,
+          bookedQuantity: openBatchMembers.bookedQuantity,
+          batchOrderId: openBatchOrders.id,
+          batchState: openBatchOrders.state,
+          batchDirection: openBatchOrders.direction,
+          batchQuantity: openBatchOrders.quantity,
+          batchFilled: openBatchOrders.filledQuantity,
+          batchBrokerOrderId: openBatchOrders.brokerOrderId,
+          batchUpdates: openBatchOrders.updates,
+          batchReason: openBatchOrders.reason,
+        })
+        .from(openBatchMembers)
+        .innerJoin(openBatchOrders, eq(openBatchOrders.id, openBatchMembers.batchOrderId))
+        .where(inArray(openBatchMembers.intentId, [...held]))
+    : [];
+  for (const o of orders) {
+    out.set(o.intentId, {
+      intentId: o.intentId,
+      session: undefined,
+      brokerOrderId: o.brokerOrderId,
+      cancelRequested: o.cancelRequestedAt !== null,
+      notes: new Map(),
+    });
+  }
+  for (const n of notes) {
+    const f = out.get(n.intentId);
+    if (!f) continue;
+    const p = n.payload as { kind: string; session?: string } & Record<string, unknown>;
+    f.notes.set(p.kind, p);
+    if (p.kind === HELD_KIND) f.session = p.session;
+  }
+  for (const m of members) {
+    const f = out.get(m.intentId);
+    if (!f) continue;
+    const updates = (m.batchUpdates as BrokerUpdate[]) ?? [];
+    f.member = {
+      batchOrderId: m.batchOrderId,
+      direction: m.direction as Direction,
+      bookedQuantity: m.bookedQuantity,
+      batchState: m.batchState,
+      batchDirection: (m.batchDirection ?? null) as Direction | null,
+      batchQuantity: m.batchQuantity,
+      batchFilled: m.batchFilled,
+      batchBrokerOrderId: m.batchBrokerOrderId,
+      batchBrokerState:
+        updates.length > 0
+          ? deriveBrokerOrder(new Decimal(m.batchQuantity), updates).state
+          : undefined,
+      batchReason: m.batchReason,
+    };
+  }
+  return out;
+}
+
+/**
+ * Net-side members of the account's batch orders for `sessionDate` that are
+ * not booked yet (N733: the 10:00 AM ET bound), with no resend line yet.
+ */
+export async function unbookedNetMembers(
+  tx: Transaction,
+  accountId: string,
+  sessionDate: string,
+): Promise<{ intentId: string; batchOrderId: string; symbol: string; state: string }[]> {
+  const rows = await tx
+    .select({
+      intentId: openBatchMembers.intentId,
+      batchOrderId: openBatchOrders.id,
+      symbol: openBatchOrders.symbol,
+      state: openBatchOrders.state,
+      memberDirection: openBatchMembers.direction,
+      direction: openBatchOrders.direction,
+    })
+    .from(openBatchOrders)
+    .innerJoin(openBatches, eq(openBatches.id, openBatchOrders.batchId))
+    .innerJoin(openBatchMembers, eq(openBatchMembers.batchOrderId, openBatchOrders.id))
+    .where(
+      and(
+        eq(openBatchOrders.accountId, accountId),
+        eq(openBatches.sessionDate, sessionDate),
+        inArray(openBatchOrders.state, ['pending', 'sent', 'awaiting_price']),
+        sql`not exists (select 1 from ${orderEvents} e where e.intent_id = ${openBatchMembers.intentId} and e.payload->>'kind' = ${NO_RESEND_KIND})`,
+      ),
+    );
+  return rows
+    .filter((r) => r.direction !== null && r.memberDirection === r.direction)
+    .map(({ intentId, batchOrderId, symbol, state }) => ({
+      intentId,
+      batchOrderId,
+      symbol,
+      state,
+    }));
+}
+
+/** N733: the order recorded under an idempotency key, if any. */
+export async function intentIdByKey(
+  tx: Transaction,
+  idempotencyKey: string,
+): Promise<string | undefined> {
+  const [row] = await tx
+    .select({ id: orderIntents.id })
+    .from(orderIntents)
+    .where(eq(orderIntents.idempotencyKey, idempotencyKey));
+  return row?.id;
+}

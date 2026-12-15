@@ -107,6 +107,24 @@ export class PaperBroker implements BrokerAdapter {
     await store.save(order);
   }
 
+  /**
+   * Test hook (N733): lets a working order fill at most `fillUpTo` in all and
+   * expire at `expiresAt`, the way Alpaca paper ends a market-on-open order
+   * about 30 seconds after the open with whatever it filled by then.
+   */
+  async capOrder(
+    accountId: string,
+    brokerOrderId: string,
+    input: { fillUpTo: Decimal.Value; expiresAt: string },
+  ): Promise<void> {
+    const { store } = this.options;
+    const order = await store.get(accountId, brokerOrderId);
+    if (!order) throw new BrokerRejectedError('not_found', 'The broker has no such order');
+    order.fillCap = new Decimal(input.fillUpTo).toString();
+    order.expiresAt = input.expiresAt;
+    await store.save(order);
+  }
+
   async updates(accountId: string, cursor: string | undefined) {
     const from = cursor === undefined ? 0 : Number.parseInt(cursor, 10);
     if (!Number.isSafeInteger(from) || from < 0) {
@@ -151,7 +169,10 @@ export class PaperBroker implements BrokerAdapter {
     const quote = await quotes.latestQuote({ instrumentId: r.instrumentId, symbol: r.symbol });
     if (!quote?.marketOpen) return;
 
-    const remaining = new Decimal(r.quantity).minus(order.filled);
+    let remaining = new Decimal(r.quantity).minus(order.filled);
+    if (order.fillCap !== undefined)
+      remaining = Decimal.min(remaining, new Decimal(order.fillCap).minus(order.filled));
+    if (remaining.lte(0)) return;
     const price = this.executablePrice(order, quote);
     const immediate = r.timeInForce === 'ioc' || r.timeInForce === 'fok';
     if (price) {

@@ -12,6 +12,11 @@ export interface PaperOrder {
   expiresAt: string | undefined;
   acceptedAt: string;
   updateCount: number;
+  /**
+   * Test hook (N733): the most the order may fill in all; the rest waits for
+   * `expiresAt`. Kept by the memory store only.
+   */
+  fillCap?: string | undefined;
 }
 
 /**

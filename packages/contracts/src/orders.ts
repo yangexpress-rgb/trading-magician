@@ -521,6 +521,7 @@ export const INCIDENT_KINDS = [
   'close_blocked',
   // N685 (ADR 0188).
   'entry_not_taken',
+  'open_batch_miss',
 ] as const;
 export type IncidentKindDto = (typeof INCIDENT_KINDS)[number];
 
