@@ -27,6 +27,13 @@ export function ProcessCycleStory({ story }: { story: CycleStory }) {
         </dl>
         <p className="text-ink-muted">{e.rule}</p>
         {e.ivGate && <p>{e.ivGate}</p>}
+        {e.entryChecks.length > 0 && (
+          <ul aria-label="Entry conditions at the decision">
+            {e.entryChecks.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
         <table className="w-full text-left text-xs">
           <caption className="sr-only">Legs at entry</caption>
           <thead className="text-ink-muted">

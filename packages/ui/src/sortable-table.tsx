@@ -118,7 +118,7 @@ function applyPage(table: HTMLTableElement, page: number, size: number) {
 
 /**
  * A report table. Every column header sorts the rows by that column (N303):
- * the first click low to high, the next high to low, the third back to the
+ * the first click high to low (N735), the next low to high, the third back to the
  * list's own order. The choice is remembered in this browser for each list.
  * `sortable={false}` keeps the rows in their given order, for tables that
  * read top to bottom (a statement, a plan comparison).
@@ -342,9 +342,9 @@ export function SortButton({ children, numeric }: { children: ReactNode; numeric
       }}
       title={
         dir === null
-          ? 'Sort low to high'
-          : dir === 'asc'
-            ? 'Sort high to low'
+          ? 'Sort high to low'
+          : dir === 'desc'
+            ? 'Sort low to high'
             : 'Back to the list order'
       }
       className={cx(

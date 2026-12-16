@@ -91,33 +91,33 @@ describe('the column-described table pipeline (brief v0.2 §3)', () => {
     expect(week.shown.every((x) => x.day! >= '2026-11-22')).toBe(true);
   });
 
-  it('cycles a header low to high, high to low, then back', () => {
-    expect(nextListSort([], 'net')).toEqual([{ col: 'net', dir: 'asc' }]);
-    expect(nextListSort([{ col: 'net', dir: 'asc' }], 'net')).toEqual([
-      { col: 'net', dir: 'desc' },
+  it('cycles a header high to low, low to high, then back (N735)', () => {
+    expect(nextListSort([], 'net')).toEqual([{ col: 'net', dir: 'desc' }]);
+    expect(nextListSort([{ col: 'net', dir: 'desc' }], 'net')).toEqual([
+      { col: 'net', dir: 'asc' },
     ]);
-    expect(nextListSort([{ col: 'net', dir: 'desc' }], 'net')).toEqual([]);
-    expect(parseListSort('{"col":"net","dir":"desc"}')).toEqual([{ col: 'net', dir: 'desc' }]);
-    expect(parseListSort('{"col":3,"dir":"desc"}')).toEqual([]);
+    expect(nextListSort([{ col: 'net', dir: 'asc' }], 'net')).toEqual([]);
+    expect(parseListSort('{"col":"net","dir":"asc"}')).toEqual([{ col: 'net', dir: 'asc' }]);
+    expect(parseListSort('{"col":3,"dir":"asc"}')).toEqual([]);
   });
 
   it('Shift+click sets a second sort that breaks ties', () => {
-    const first = [{ col: 'reason', dir: 'asc' as const }];
+    const first = [{ col: 'reason', dir: 'desc' as const }];
     const both = nextListSort(first, 'net', true);
     expect(both).toEqual([
-      { col: 'reason', dir: 'asc' },
-      { col: 'net', dir: 'asc' },
+      { col: 'reason', dir: 'desc' },
+      { col: 'net', dir: 'desc' },
     ]);
-    expect(nextListSort(both, 'net', true)[1]).toEqual({ col: 'net', dir: 'desc' });
+    expect(nextListSort(both, 'net', true)[1]).toEqual({ col: 'net', dir: 'asc' });
     expect(nextListSort(nextListSort(both, 'net', true), 'net', true)).toEqual(first);
     // Flipping the first keeps the second; a plain click elsewhere starts over.
     expect(nextListSort(both, 'reason')).toEqual([
-      { col: 'reason', dir: 'desc' },
-      { col: 'net', dir: 'asc' },
+      { col: 'reason', dir: 'asc' },
+      { col: 'net', dir: 'desc' },
     ]);
-    expect(nextListSort(both, 'day')).toEqual([{ col: 'day', dir: 'asc' }]);
+    expect(nextListSort(both, 'day')).toEqual([{ col: 'day', dir: 'desc' }]);
     // Without a first sort, Shift+click sets the first.
-    expect(nextListSort([], 'net', true)).toEqual([{ col: 'net', dir: 'asc' }]);
+    expect(nextListSort([], 'net', true)).toEqual([{ col: 'net', dir: 'desc' }]);
     expect(parseListSort(JSON.stringify([...both, { col: 'day', dir: 'asc' }]))).toEqual(both);
 
     const sorted = viewRows(

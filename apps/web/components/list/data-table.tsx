@@ -481,9 +481,9 @@ function HeaderCell<R>({
           [
             sortable
               ? dir === null
-                ? 'Sort low to high'
-                : dir === 'asc'
-                  ? 'Sort high to low'
+                ? 'Sort high to low'
+                : dir === 'desc'
+                  ? 'Sort low to high'
                   : 'Back to the list order'
               : null,
             sortable ? 'Shift+click to sort by it second' : null,

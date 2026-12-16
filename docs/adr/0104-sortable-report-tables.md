@@ -78,3 +78,15 @@ be reported with detailed list. same behavior should be enabled for each number 
 ## Amendment (2026-11-23, N326, N327)
 
 On Yong's request the Strategies on paper list drops the Working orders column and gains **Completed today** (cycles Exit closed in today's NYSE session, by New York close date; a click lists them with their orders) and **Today's return** (realized plus unrealized over that session, $ with % beneath, parts on hover). Today's return reuses the Performance Today measure (N296, `sessionChange` over stored book valuations) per run, so the Orders and Performance figures agree; it is as fresh as the latest valuation (every 5 minutes). The detail endpoint gains kinds `completed_today` and `today`.
+
+## Amendment 2026-12-16: descending first (N735)
+
+Yong, 2026-12-16: "for any of the sorting by column label, please start with "descending" order by
+default. So when i click a column label, the largest value should come on top."
+
+The first click on any sortable column header now sorts high to low (largest number, latest date,
+Z to A text first), the second low to high, the third back to the list's own order. Blanks still go
+last both ways. This applies to the shared `Table` (`nextSort`), the column-described lists
+(`nextListSort`, including a Shift+click second sort), the watch list (`nextWatchSort`) and the
+stock screener, whose text columns used to start A to Z. Sorts already remembered in a browser
+keep their stored direction.

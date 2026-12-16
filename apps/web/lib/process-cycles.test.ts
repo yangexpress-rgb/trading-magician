@@ -2,6 +2,7 @@ import type { ProcessRunReport } from '@tm/backtest';
 import { describe, expect, it } from 'vitest';
 import { loadS00181 } from './fixtures/s00181';
 import {
+  buildProcessLedger,
   CLOSE_LABELS,
   closeKind,
   cycleReadings,
@@ -11,6 +12,7 @@ import {
   legCloseWords,
   processAssumptions,
   processCyclesCsv,
+  processRunCycles,
   positionsInCycleWords,
   processMetricTiles,
   structureWords,
@@ -86,6 +88,57 @@ describe('options process ledger (fixture 1, S00181-ED cycles 50-53)', () => {
     ]);
     const rows = ledgerRows(ledger).map((r) => (r.type === 'cycle' ? r.cycle.cycle : r.skip.from));
     expect(rows).toEqual([50, '2026-11-03', '2026-11-06', 51, 52, 53]);
+  });
+
+  it('N737: the day the Entry conditions qualified is the cycle it started, not a skipped day', () => {
+    const { report, fills, equity } = loadS00181();
+    const decidedOn = cycle(51)?.decidedOn as string;
+    const lines = [
+      'Entry check: SPY close ≥ (1.02 × SMA(200) of SPY close): 673.43 vs 624.28, true',
+      'Entry check: VIX close ≤ 30: 16.50 vs 30, true',
+      'Entry conditions qualified, so the run starts Block 1 (Sell put + Sell call)',
+    ];
+    const waiting = [
+      'Entry check: SPY close ≥ (1.02 × SMA(200) of SPY close): 652.08 vs 666.58, false',
+      'Entry check: VIX close ≤ 30: 26.15 vs 30, true',
+      'Entry conditions not met, so the run keeps waiting',
+    ];
+    const withChecks = buildProcessLedger({
+      report: {
+        ...report,
+        decisions: [
+          ...report.decisions,
+          { on: decidedOn, why: lines },
+          { on: '2026-11-05', why: waiting },
+        ].sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0)),
+      },
+      fills,
+      equity,
+      initialCapital: 10000,
+      finalEquity: 10000,
+    });
+    const c51 = withChecks.cycles.find((c) => c.cycle === 51);
+    expect(c51?.entryChecks).toEqual(lines);
+    expect(withChecks.skips.some((k) => k.from === decidedOn)).toBe(false);
+    // A day it kept waiting is still a skipped day, with its readings.
+    expect(withChecks.skips.find((k) => k.from === '2026-11-05')?.why).toBe(waiting.join('. '));
+    expect(withChecks.cycles.find((c) => c.cycle === 50)?.entryChecks).toEqual([]);
+    // get_backtest's process section reads the same ledger.
+    const tool = processRunCycles({
+      report: { ...report, decisions: [{ on: decidedOn, why: lines }] },
+      fills,
+      equity,
+      initialCapital: 10000,
+      finalEquity: 10000,
+      offset: 0,
+      limit: 50,
+    });
+    expect(tool.items.find((c) => c.cycle === 51)).toMatchObject({
+      decidedOn,
+      entryWhy: lines,
+      exitReason: expect.any(String),
+    });
+    expect(tool.skipped).toEqual([]);
   });
 
   it('keeps the open cycle on top and filters won and lost', () => {

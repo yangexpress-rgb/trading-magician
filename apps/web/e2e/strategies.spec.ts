@@ -229,14 +229,14 @@ test.describe('strategy library', () => {
         .click();
     const nameHeader = table.getByRole('columnheader', { name: /^Name/ });
     await sortBy('Name');
-    await expect(nameHeader).toHaveAttribute('aria-sort', 'ascending');
-    await expect(rowLinks).toHaveText(['Beverage pairs', 'Momentum A']);
-    await sortBy('Name');
     await expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
     await expect(rowLinks).toHaveText(['Momentum A', 'Beverage pairs']);
+    await sortBy('Name');
+    await expect(nameHeader).toHaveAttribute('aria-sort', 'ascending');
+    await expect(rowLinks).toHaveText(['Beverage pairs', 'Momentum A']);
     const assetsHeader = table.getByRole('columnheader', { name: /^Assets/ });
     await sortBy('Assets');
-    await expect(assetsHeader).toHaveAttribute('aria-sort', 'ascending');
+    await expect(assetsHeader).toHaveAttribute('aria-sort', 'descending');
     await expect(nameHeader).toHaveAttribute('aria-sort', 'none');
     // A strategy with no assets sorts last either way.
     await expect(rowLinks).toHaveText(['Momentum A', 'Beverage pairs']);
@@ -254,7 +254,7 @@ test.describe('strategy library', () => {
     ]) {
       const header = table.getByRole('columnheader', { name: new RegExp(`^${label}`) });
       await sortBy(label);
-      await expect(header).toHaveAttribute('aria-sort', 'ascending');
+      await expect(header).toHaveAttribute('aria-sort', 'descending');
       await expect(rowLinks).toHaveCount(2);
     }
     // Header filters live in the address under `sl.` (N597).
@@ -266,11 +266,11 @@ test.describe('strategy library', () => {
     await expect(rowLinks).toHaveText(['Momentum A']);
     await page.getByRole('button', { name: 'Clear column filters' }).click();
     await expect(rowLinks).toHaveCount(2);
-    // Back to the list's own order for what follows: Number high to low, then off.
+    // Back to the list's own order for what follows: Number low to high, then off.
     await sortBy('Number');
     await expect(table.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(
       'aria-sort',
-      'descending',
+      'ascending',
     );
     await sortBy('Number');
     await expect(table.getByRole('columnheader', { name: /^Number/ })).toHaveAttribute(

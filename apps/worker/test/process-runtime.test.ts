@@ -935,6 +935,91 @@ describe('options processes on paper', LIFECYCLE, () => {
     expect((await entries(s2.id)).map((r) => r.state)).toEqual(['filled']);
     await stop(s2.id);
   });
+  it('PF9 (N734): after an expiry the run waits, checks its Entry conditions at the next decision, and starts Block 1 again', async () => {
+    // Between PF8 and the N648 tests: the clock only moves forward in this file.
+    clock = Date.parse('2027-01-07T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 1);
+    listAndQuote(expiry, Math.round(atm * 0.92), fair(atm), { fillAtMid: true });
+    const base = processOf(
+      wheelOn(price, {
+        strikeRule: { type: 'moneynessPct', pct: 8 },
+        expiryRule: { targetDte: 1, minDte: 1 },
+      }),
+      {
+        [WHEEL_PUT_LEG_ID]: (b) => ({
+          ...b,
+          on: { ...b.on, expired: { kind: 'awaitEntry' }, closedEarly: { kind: 'awaitEntry' } },
+        }),
+      },
+    );
+    const def: StrategyDefinition = {
+      ...base,
+      entry: {
+        ...base.entry,
+        trigger: { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 },
+        condition: {
+          ...base.entry.condition,
+          children: [
+            {
+              kind: 'comparison',
+              id: 'pf9-c',
+              left: {
+                kind: 'market',
+                id: 'pf9-m',
+                instrumentId: ztsta,
+                field: 'close',
+                interval: '1d',
+                adjustment: 'split_and_dividend',
+                session: 'regular',
+                offset: 0,
+              },
+              operator: 'gte',
+              right: { kind: 'constant', id: 'pf9-k', value: '0' },
+            },
+          ],
+        },
+      },
+    };
+    const s = await start('Process ZTSTA waits after expiry', def, capitalFor(price));
+    const run = await runOf(s.id);
+    await sellAndFill();
+    const [put] = await entries(s.id);
+    expect(put?.state).toBe('filled');
+
+    // The put expires out of the money.
+    clock = Date.parse(`${expiry}T20:35:00Z`);
+    await pass();
+    clock += 10 * 60_000;
+    await pass();
+    clock = Date.parse(`${expiry}T21:30:00Z`);
+    await fake.expireOption(contractOf(put!));
+
+    // The next decision records Expired -> wait, checks the Entry conditions, which hold,
+    // and Block 1 sells again.
+    clock = Date.parse(`${addDays(expiry, 3)}T15:31:00Z`);
+    const atm2 = Math.round((await ztstaPrice()).toNumber());
+    listAndQuote(addDays(nyDate(now()), 1), Math.round(atm2 * 0.92), fair(atm2), {
+      fillAtMid: true,
+    });
+    await sellAndFill();
+    expect((await transitions(run.id)).map((r) => [r.from, r.to, r.outcome])).toEqual([
+      [WHEEL_PUT_LEG_ID, WHEEL_PUT_LEG_ID, 'expired'],
+    ]);
+    const st = await stateOf(s.id);
+    const why = st.wheel?.last?.why ?? [];
+    expect(why.find((w) => w.startsWith('Entry check: ZTSTA close'))).toMatch(
+      /^Entry check: ZTSTA close ≥ 0: \d+(\.\d+)? vs 0, true$/,
+    );
+    expect(why).toContain('Entry conditions qualified, so the run starts Block 1 (Sell put)');
+    expect(st.process?.tracks?.[0]?.waiting).toBeFalsy();
+    expect((await entries(s.id)).map((r) => r.state)).toEqual(['filled', 'filled']);
+    expect(await runStatus(run.id)).toBe('running');
+    await stop(s.id);
+    // Leaves the account flat for the tests after it.
+    await as((tx) => closePositions(tx, userId, { runtimeId: run.id }));
+  });
 });
 
 // ---------------------------------------------------------------------------
