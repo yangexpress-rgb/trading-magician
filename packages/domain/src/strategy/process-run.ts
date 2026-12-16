@@ -4,6 +4,7 @@ import { optionStressLoss } from '../options/reserve';
 import { OPTIONS_DEFAULTS } from '../options/trading';
 import {
   assetSide,
+  awaitsEntry,
   blockAction,
   blockLegIds,
   blockTitle,
@@ -65,6 +66,12 @@ export interface ProcessTrack {
   cause?: { outcome: ProcessOutcome; fromBlockId: string } | undefined;
   /** Reached End: retired, so it opens nothing more (Yong 2026-11-29). */
   ended?: boolean | undefined;
+  /**
+   * N734: waiting at Block 1 for the Entry condition to fire (an outcome set
+   * to Wait for Entry conditions, or the start of a run whose process waits):
+   * it opens nothing until then.
+   */
+  waiting?: boolean | undefined;
   /** The block's order that opened this unit's position, and its place in that order. */
   open?: TrackOpen | undefined;
   /**
@@ -129,20 +136,42 @@ export interface ProcessMove {
   outcome: ProcessOutcome;
   /** The block's transition was Repeat. */
   repeat: boolean;
+  /** N734: the transition was Wait for Entry conditions; `toBlockId` is Block 1. */
+  awaitEntry?: boolean | undefined;
   /** What happened, where the outcome's own words don't say it: "held no shares; nothing to sell" (B3). */
   note?: string | undefined;
 }
 
-/** Every unit at Block 1, holding nothing (§5: a new run starts fresh). */
+/**
+ * Every unit at Block 1, holding nothing (§5: a new run starts fresh). Where
+ * an outcome waits for the Entry conditions, the first block waits for them
+ * too (N734), so every new position is gated, the first included.
+ */
 export function startTracks(def: StrategyDefinition, at: string): ProcessTrack[] {
   const first = def.process?.blocks[0];
   if (!first) return [];
+  const waiting = awaitsEntry(def);
   return Array.from({ length: def.process?.units ?? 0 }, (_, i) => ({
     unit: i + 1,
     blockId: first.id,
     since: at,
     lots: 0,
+    ...(waiting ? { waiting: true } : {}),
   }));
+}
+
+/** N734: the units waiting for the Entry conditions. */
+export const waitingTracks = (tracks: readonly ProcessTrack[]): ProcessTrack[] =>
+  tracks.filter((t) => t.waiting && !t.ended && !t.open);
+
+/** N734: the Entry condition fired: every waiting unit starts again at its block (Block 1). */
+export function releaseWaiting(tracks: readonly ProcessTrack[]): ProcessTrack[] {
+  return tracks.map((t) => {
+    if (!t.waiting) return t;
+    const { waiting: _w, ...rest } = t;
+    void _w;
+    return rest;
+  });
 }
 
 /**
@@ -171,6 +200,7 @@ export function bootstrapTracks(input: {
       if (!t) break;
       t.blockId = s.blockId;
       t.open = { attempt: s.attempt, slot: closed + i };
+      delete t.waiting;
       const a = blockAction(blocks.find((b) => b.block.id === s.blockId)?.leg);
       if (a?.side === 'sell' && a.right === 'call') callsOpen += 1;
     }
@@ -184,6 +214,7 @@ export function bootstrapTracks(input: {
       const t = take();
       if (!t) break;
       t.blockId = callBlock.block.id;
+      delete t.waiting;
     }
   return withLots(
     input.def,
@@ -264,7 +295,14 @@ export function resolveTracks(input: {
             ? resolveSet(t, t.open, b, input.working, saleOf)
             : resolveOne(t, t.open, input.working, saleOf);
     if (r.kind === 'stay') return r.track;
-    return moveUnit(t, b, r.outcome, input.at, moves, r.lots);
+    return moveUnit(
+      t,
+      b,
+      r.outcome,
+      { at: input.at, first: input.def.process?.blocks[0]?.id },
+      moves,
+      r.lots,
+    );
   });
   return { tracks, moves };
 }
@@ -496,7 +534,8 @@ function moveUnit(
   t: ProcessTrack,
   b: BlockWithLeg | undefined,
   kind: ProcessOutcome,
-  at: string,
+  /** The run's moment, and its Block 1 (N734: where a waiting unit starts again). */
+  { at, first }: { at: string; first: string | undefined },
   moves: ProcessMove[],
   /** A sold set's: the lots its unit keeps (Hold the shares). */
   setLots?: number | undefined,
@@ -513,6 +552,19 @@ function moveUnit(
       repeat: false,
     });
     return { ...t, open: undefined, ended: true, since: at, cause, lots };
+  }
+  if (target.kind === 'awaitEntry') {
+    // N734: the cycle closes; the unit waits at Block 1 for the Entry conditions.
+    const to = first ?? t.blockId;
+    moves.push({
+      unit: t.unit,
+      fromBlockId: t.blockId,
+      toBlockId: to,
+      outcome: kind,
+      repeat: false,
+      awaitEntry: true,
+    });
+    return { unit: t.unit, blockId: to, since: at, cause, lots, waiting: true };
   }
   const to = target.kind === 'block' ? target.blockId : t.blockId;
   moves.push({
@@ -543,7 +595,8 @@ export function completeEmptySells(input: {
   const units = input.def.process?.units ?? 1;
   const tracks = input.tracks.map((t) => {
     const b = blocks.find((x) => x.block.id === t.blockId);
-    if (t.ended || t.open || !b || assetSide(b) !== 'sell' || (t.lots ?? 0) > 0) return { ...t };
+    if (t.ended || t.open || t.waiting || !b || assetSide(b) !== 'sell' || (t.lots ?? 0) > 0)
+      return { ...t };
     why.push(
       `Block ${b.index + 1} (${blockTitle(b)}): ${units > 1 ? `unit ${t.unit} ` : ''}held no shares; nothing to sell`,
     );
@@ -551,7 +604,7 @@ export function completeEmptySells(input: {
       { ...t, open: { attempt: 0, slot: 0, asset: { shares: 0, done: 0 } } },
       b,
       'filled',
-      input.at,
+      { at: input.at, first: input.def.process?.blocks[0]?.id },
       moves,
     );
     const last = moves[moves.length - 1];
@@ -945,6 +998,8 @@ export function moveWords(def: StrategyDefinition, move: ProcessMove, units: num
     ? `${fromName.charAt(0).toUpperCase()}${fromName.slice(1)} ${move.note}`
     : `${what.charAt(0).toUpperCase()}${what.slice(1)} at ${fromName}`;
   if (!move.toBlockId) return `${lead}, so ${who} ends the process there.`;
+  if (move.awaitEntry)
+    return `${lead}, so ${who} waits for the Entry conditions, then starts again at ${to ? `Block ${to.index + 1} (${blockTitle(to)})` : 'Block 1'}.`;
   if (move.repeat) return `${lead}, so ${who} repeats it.`;
   return `${lead}, so ${who} moves to ${to ? `Block ${to.index + 1} (${blockTitle(to)})` : 'a removed block'}.`;
 }
@@ -1029,6 +1084,8 @@ export function processExitWords(exit: ProcessExit, set = false): string {
 export function trackWaitWords(def: StrategyDefinition, track: ProcessTrack): string | undefined {
   const b = processBlocks(def).find((x) => x.block.id === track.blockId);
   const open = track.open;
+  if (track.waiting && !track.ended)
+    return 'waiting for the Entry conditions; it starts this block when they qualify at a check';
   if (!b || !open) return undefined;
   if (open.broken) {
     const left = unsettledShares(open);

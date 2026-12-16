@@ -1,5 +1,11 @@
 import {
   assetSide,
+  awaitsEntry,
+  initialTriggerState,
+  rearmEntryTrigger,
+  releaseWaiting,
+  stepTrigger,
+  waitingTracks,
   blockAction,
   blockLegIds,
   blockName,
@@ -57,7 +63,17 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { planExprs, seriesKey, type InstrumentRef, type LoadedData, type SeriesPlan } from './data';
+import {
+  planExprs,
+  seriesExprs,
+  seriesKey,
+  watchOnlyInstruments,
+  type InstrumentRef,
+  type LoadedData,
+  type SeriesPlan,
+} from './data';
+import { ConditionRecorder, entryCheckWords, whyNotFired } from './explain';
+import { MarketView } from './market';
 import { describeAssumptions, usedAuctionOpens, type BacktestInputs } from './inputs';
 import { computeMetrics } from './metrics';
 import {
@@ -121,6 +137,10 @@ export const PROCESS_ASSUMPTIONS = [
   'The underlying is priced split-adjusted only, as strikes are',
 ];
 
+/** N734: how a process that waits for its Entry conditions checks them. */
+export const PROCESS_ENTRY_WAIT_ASSUMPTION =
+  'A unit set to wait for the Entry conditions checks them at each scheduled day’s decision, after the close, on every bar finished by the next morning (a daily value is that day’s close), as a paper run reads them at its Entry check time; while it waits it holds no new position';
+
 /** N664: the same, for a run whose options fill at the first 30 minutes' trades. */
 export const PROCESS_ASSUMPTIONS_VWAP = PROCESS_ASSUMPTIONS.map((a) =>
   a.startsWith('Options fill at')
@@ -164,8 +184,19 @@ export function processSeriesExpr(def: StrategyDefinition): MarketExpr | undefin
 
 export function planProcessSeries(def: StrategyDefinition, inputs: BacktestInputs): SeriesPlan[] {
   const e = processSeriesExpr(def);
-  return e ? planExprs([e], inputs.from, inputs.to) : [];
+  // N734: a process that waits for its Entry conditions reads their series too.
+  const entry = awaitsEntry(def) ? seriesExprs(def) : [];
+  return e || entry.length > 0
+    ? planExprs([...(e ? [e] : []), ...entry], inputs.from, inputs.to)
+    : [];
 }
+
+/**
+ * N734: the decision after a day's close reads what a paper run reads at its
+ * Entry check time next morning: every bar finished by then, so an index whose
+ * daily bar is stamped after 16:00 (the VIX, FNG at 18:00) counts that day.
+ */
+const ENTRY_READ_AFTER_CLOSE_MS = 4 * 60 * 60 * 1000;
 
 const ZERO = new Decimal(0);
 const str = (d: Decimal, places = 4) => d.toDecimalPlaces(places).toString();
@@ -475,6 +506,24 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     });
   };
   const decisions: ProcessRunReport['decisions'] = [];
+  /**
+   * N734: units that wait for the Entry conditions start again when they fire
+   * (the Entry's own Fire when), checked at each decision a unit waits. Each
+   * check is recorded as the rules form records Entry, so a skipped day shows
+   * why.
+   */
+  const entryWait = awaitsEntry(def)
+    ? {
+        market: new MarketView(
+          data.series,
+          watchOnlyInstruments(instruments),
+          undefined,
+          data.options ?? new Map(),
+        ),
+        recorder: new ConditionRecorder(def.entry.condition, def.entry.trigger),
+        trigger: initialTriggerState(),
+      }
+    : undefined;
   let pending: PendingOrder[] = [];
   let tracks: ProcessTrack[] = startTracks(def, days[0]?.bar.start ?? `${inputs.from}T14:30:00Z`);
   let saleNo = 0;
@@ -486,6 +535,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
 
   const blockOf = (id: string) => blocks.find((b) => b.block.id === id);
   const label = (id: string) => blockName(def, id);
+  const firstBlockId = blocks[0]?.block.id ?? '';
   /** The sold set a holding belongs to (PB2), keyed by its block and the set's sale. */
   const soldSetOf = (h: Holding) => {
     const b = blockOf(h.sale.blockId ?? '');
@@ -1211,6 +1261,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       const r = resolveTracks({ def, tracks, sales, working, assetFilled, at: closeAt });
       tracks = r.tracks;
       record(r.moves);
+      // N734: a cycle closed into a wait: "once per cycle" may fire again.
+      if (entryWait && r.moves.some((m) => m.awaitEntry)) rearmEntryTrigger(entryWait.trigger);
       if (tracks.length > 0 && tracks.every((t) => t.ended)) endedReason = endWords(r.moves);
     }
 
@@ -1311,6 +1363,47 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         why.push(...empty.why);
         record(empty.moves);
         if (tracks.every((t) => t.ended)) endedReason = endWords(empty.moves);
+      }
+
+      // N734: units waiting for the Entry conditions start again at Block 1 when they fire.
+      let entryRow: ReturnType<ConditionRecorder['record']> | undefined;
+      // A decision with no unit waiting still counts toward the Entry cooldown (bars since it fired).
+      if (!endedReason && entryWait && waitingTracks(tracks).length === 0)
+        entryWait.trigger.evaluations = (entryWait.trigger.evaluations ?? 0) + 1;
+      if (!endedReason && entryWait && waitingTracks(tracks).length > 0) {
+        const readAt = Date.parse(String(closeAt)) + ENTRY_READ_AFTER_CLOSE_MS;
+        if (readAt > entryWait.market.time) entryWait.market.advance(readAt);
+        const before = { ...entryWait.trigger };
+        const row = entryWait.recorder.record(String(closeAt), entryWait.market);
+        const fired = stepTrigger(
+          entryWait.trigger,
+          row.truth === null ? undefined : row.truth,
+          Date.parse(String(closeAt)),
+          def.entry.trigger,
+        );
+        const who = units > 1 ? 'the waiting units' : 'the run';
+        const read = entryCheckWords(
+          def.entry.condition,
+          row.checks,
+          (id: string) => instruments.get(id)?.symbol,
+        ).map((l) => `Entry check: ${l}`);
+        if (fired) {
+          entryWait.recorder.markFired(row, 'fired');
+          entryRow = row;
+          tracks = releaseWaiting(tracks);
+          why.push(...read, `Entry conditions qualified, so ${who} starts ${label(firstBlockId)}`);
+        } else {
+          if (row.truth === true)
+            row.outcome = whyNotFired(before, entryWait.trigger, 0, def.entry.trigger);
+          why.push(
+            ...read,
+            row.truth === true
+              ? `Entry conditions held but did not fire (${row.outcome?.replace(/_/g, ' ')}), so ${who} keeps waiting`
+              : row.truth === false
+                ? `Entry conditions not met, so ${who} keeps waiting`
+                : `Entry conditions could not be read (a value was missing), so ${who} keeps waiting`,
+          );
+        }
       }
 
       if (!endedReason) {
@@ -1423,7 +1516,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         const lotsFree = Math.floor(shares / 100);
         const floor = wheelStrikeFloor({ costFloor: true, sharesHeld: shares, shareCost });
         const wanting = (blockId: string) =>
-          tracks.filter((t) => !t.ended && !t.open && t.blockId === blockId);
+          tracks.filter((t) => !t.ended && !t.open && !t.waiting && t.blockId === blockId);
         const wants: BlockWant[] = [];
         const picks = new Map<
           string,
@@ -1584,7 +1677,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           const side = assetSide(b);
           if (!side) continue;
           const list = tracks
-            .filter((t) => !t.ended && t.blockId === b.block.id)
+            .filter((t) => !t.ended && !t.waiting && t.blockId === b.block.id)
             .sort((x, y) => Date.parse(x.since) - Date.parse(y.since) || x.unit - y.unit)
             .flatMap((t) => {
               const o = t.open;
@@ -1635,6 +1728,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
             reserves.get(w.blockId) ?? null,
             gatePassed.get(w.blockId),
           );
+          // N734: the check that started the cycle is its Entry's Why.
+          if (entryRow && entryRow.cycle === undefined && w.blockId === firstBlockId)
+            entryRow.cycle = saleNo;
           wanting(w.blockId)
             .slice(0, count)
             .forEach((t, slot) => {
@@ -1743,6 +1839,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       ),
       ...legExitAssumptions(def),
       ...ivGateAssumptions(report.ivGate),
+      ...(entryWait ? [PROCESS_ENTRY_WAIT_ASSUMPTION] : []),
     ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({
@@ -1760,8 +1857,28 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     fills,
     contributions: [],
     warnings: [...warnings].map(([code, w]) => ({ code, ...w })),
-    symbols: { [underlyingId]: underlyingSymbol },
+    symbols: {
+      [underlyingId]: underlyingSymbol,
+      // N734: the Entry conditions' instruments, for their Why lines.
+      ...(entryWait
+        ? Object.fromEntries(
+            seriesExprs(def).flatMap((e) => {
+              const sym = instruments.get(e.instrumentId)?.symbol;
+              return sym ? [[e.instrumentId, sym]] : [];
+            }),
+          )
+        : {}),
+    },
     process: report,
+    // N734: each Entry check a waiting unit made, with what every condition read.
+    ...(entryWait
+      ? {
+          conditions: {
+            entry: entryWait.recorder.report(),
+            exit: new ConditionRecorder(def.exit.condition, def.exit.trigger).report(),
+          },
+        }
+      : {}),
   };
 
   /** The holdings of a unit's set, leg by leg, or undefined while any leg isn't held. */

@@ -4,6 +4,7 @@ import { randomId, type IdFactory } from './ids';
 import {
   PROCESS_MAX_BLOCKS,
   PROCESS_MAX_SET_LEGS,
+  type ConditionNode,
   type OptionLeg,
   type PlannedOrder,
   type ProcessBlock,
@@ -191,6 +192,7 @@ export function targetWords(def: StrategyDefinition, target: ProcessTarget | und
   if (!target) return 'choose where to go';
   if (target.kind === 'repeat') return 'repeat this block';
   if (target.kind === 'end') return 'end the process';
+  if (target.kind === 'awaitEntry') return 'wait for Entry conditions, then start again';
   const all = processBlocks(def);
   const to = all.find((b) => b.block.id === target.blockId);
   return to ? `go to Block ${to.index + 1} (${blockTitle(to)})` : 'a block that was removed';
@@ -630,7 +632,16 @@ export function processReach(def: StrategyDefinition): {
       if (!target) continue;
       if (target.kind === 'end') {
         if (after) endHolding.push({ fromBlockId: id, outcome });
-      } else queue.push({ id: target.kind === 'repeat' ? id : target.blockId, holding: after });
+      } else
+        queue.push({
+          id:
+            target.kind === 'repeat'
+              ? id
+              : target.kind === 'awaitEntry'
+                ? first.block.id
+                : target.blockId,
+          holding: after,
+        });
     }
   }
   return { reached, endHolding };
@@ -669,7 +680,7 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
     }
     if (isAssetBlock(b)) {
       checkAssetBlock(b, at, add);
-      checkTransitions(b, at, ids, add);
+      checkTransitions(def, b, at, ids, add);
       continue;
     }
     if (legIds[0] !== b.block.id || new Set(legIds).size !== legIds.length)
@@ -707,7 +718,7 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         at,
         b.block.id,
       );
-    checkTransitions(b, at, ids, add);
+    checkTransitions(def, b, at, ids, add);
     if (b.block.assignedShares !== undefined && !isSoldSet(b))
       add(
         'error',
@@ -775,6 +786,14 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         b.block.id,
       );
   }
+  // N734: a process reads its Entry conditions only while a unit waits for them.
+  if (entryConditionSet(def) && !awaitsEntry(def))
+    add(
+      'warning',
+      'process_entry_condition_unread',
+      'The Entry conditions are not checked: a process reads them only after an outcome set to "Wait for Entry conditions, then start again"',
+      ['entry', 'condition'],
+    );
   if (!blocks.some((b) => !isAssetBlock(b)))
     add(
       'error',
@@ -875,6 +894,7 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
 
 /** Where each outcome leads: set, and to a block still there. */
 function checkTransitions(
+  def: StrategyDefinition,
   b: BlockWithLeg,
   at: (string | number)[],
   ids: ReadonlySet<string>,
@@ -899,7 +919,28 @@ function checkTransitions(
         [...at, 'on', outcome],
         b.block.id,
       );
+    else if (t.kind === 'awaitEntry' && !entryConditionSet(def))
+      add(
+        'error',
+        'process_await_no_condition',
+        'Add an Entry condition to wait for',
+        [...at, 'on', outcome],
+        b.block.id,
+      );
   }
+}
+
+/** N734: whether any block's outcome waits for the Entry conditions. */
+export function awaitsEntry(def: StrategyDefinition): boolean {
+  return (def.process?.blocks ?? []).some((b) =>
+    Object.values(b.on).some((t) => t?.kind === 'awaitEntry'),
+  );
+}
+
+/** N734: the Entry condition has at least one comparison to wait for. */
+export function entryConditionSet(def: StrategyDefinition): boolean {
+  const has = (n: ConditionNode): boolean => (n.kind === 'group' ? n.children.some(has) : true);
+  return has(def.entry.condition);
 }
 
 /** The ±move an undefined-risk set is stressed at, in percent, for words. */

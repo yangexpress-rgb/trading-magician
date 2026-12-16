@@ -11,5 +11,5 @@ export * from './options-coverage';
 export * from './options';
 export * from './events-coverage';
 export * from './workload';
-export { machineConditionChecks } from './explain';
+export { conditionChecks, entryCheckWords, machineConditionChecks } from './explain';
 export * from './data-era';

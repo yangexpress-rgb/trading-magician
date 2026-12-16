@@ -1,6 +1,10 @@
 import {
   appDelta,
   assetLeg,
+  INDEX_ASSET_CLASS,
+  type Comparison,
+  type Expr,
+  type MarketExpr,
   newWheelDefinition,
   regularSession,
   tradingDays,
@@ -1593,5 +1597,140 @@ describe('the missing exits (N714 delta touch, N715 expiry-day close; brief v0.1
     expect(result.assumptions).toContain(
       'On expiry day a sold set is never assigned or settled: the engine buys each leg back at its contract’s closing trade plus the options slippage (5%), or at its value on the underlying’s close when the contract did not trade that day',
     );
+  });
+});
+
+describe('Wait for Entry conditions (N734)', () => {
+  const VIX = '00000000-0000-4000-8000-0000000000f1';
+  const instruments = new Map([
+    ...INSTRUMENTS,
+    [VIX, { symbol: 'VIX', assetClass: INDEX_ASSET_CLASS, lotSize: '1' }],
+  ]);
+  const price = (i: number) => (i <= 24 ? 101 : i <= 32 ? 90 : 101);
+  /** The underlying (split only, for strikes) and its close as conditions read it, plus a VIX. */
+  function market(vix: (i: number) => number): LoadedData {
+    const data = underlying(60, price);
+    data.series.set(
+      seriesKey({
+        instrumentId: A,
+        interval: '1d',
+        adjustment: 'split_and_dividend',
+        session: 'regular',
+      }),
+      Array.from({ length: 60 }, (_, i) => bar(day(i), price(i))),
+    );
+    // An index's daily bar is stamped after the stocks' close, as the VIX's is.
+    data.series.set(
+      seriesKey({
+        instrumentId: VIX,
+        interval: '1d',
+        adjustment: 'split_and_dividend',
+        session: 'regular',
+      }),
+      Array.from({ length: 60 }, (_, i) => {
+        const b = bar(day(i), vix(i));
+        return { ...b, end: new Date(Date.parse(b.end) + 15 * 60_000).toISOString() };
+      }),
+    );
+    return data;
+  }
+  const strikes = [90, 100, 110];
+  const list = [E1, E2].flatMap((e) => strikes.map((k) => contract(e, 'put', k)));
+  const allBars = Object.fromEntries(list.map((c) => [c.symbol, contractBars(0, 59, () => 2)]));
+  const cond = (left: Expr, operator: Comparison['operator'], value: string): Comparison => ({
+    kind: 'comparison',
+    id: `cmp-${left.id}`,
+    left,
+    operator,
+    right: { kind: 'constant', id: `k-${left.id}`, value },
+  });
+  const closeOf = (instrumentId: string): MarketExpr => ({
+    kind: 'market',
+    id: `m-${instrumentId}`,
+    instrumentId,
+    field: 'close',
+    interval: '1d',
+    adjustment: 'split_and_dividend',
+    session: 'regular',
+    offset: 0,
+  });
+  function strategy(target: 'repeat' | 'awaitEntry', children: Comparison[]): StrategyDefinition {
+    const def = oneBlock([leg('put', 'Sell put', 'sell_short', spec('put', { type: 'atm' }))], {
+      on: { expired: { kind: target }, assigned: { kind: 'end' }, closedEarly: { kind: target } },
+    });
+    def.entry.condition = { kind: 'group', id: 'g', op: 'and', negate: false, children };
+    def.entry.trigger = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
+    return def;
+  }
+  async function go(def: StrategyDefinition, vix: (i: number) => number = () => 20) {
+    const bars = new Map<string, Bar[]>();
+    return simulateProcess({
+      definition: def,
+      instruments,
+      inputs: inputs(FROM, day(59), { slippageBps: '0', interval: '1d' }),
+      data: market(vix),
+      contracts: new Map([[A, list]]),
+      bars,
+      loadBars: async (symbols) => {
+        for (const s of symbols) bars.set(s, allBars[s] ?? []);
+      },
+      slippagePct: '0',
+    });
+  }
+
+  it('matches Repeat when the conditions always hold', async () => {
+    const always = [cond(closeOf(A), 'gte', '0'), cond(closeOf(VIX), 'lte', '1000')];
+    const repeat = await go(strategy('repeat', always));
+    const wait = await go(strategy('awaitEntry', always));
+    expect(repeat.process?.sales.length).toBeGreaterThan(1);
+    expect(wait.fills).toEqual(repeat.fills);
+    expect(wait.equity).toEqual(repeat.equity);
+    expect(wait.process?.sales).toEqual(repeat.process?.sales);
+  });
+
+  it('sells nothing new while the conditions fail, and starts again once they hold', async () => {
+    const def = strategy('awaitEntry', [
+      cond(closeOf(A), 'gte', '95'),
+      cond(closeOf(VIX), 'lte', '30'),
+    ]);
+    // E1 expires on day 24 with the VIX over 30 until day 34; DEMO-A is under 95 on days 25 to
+    // 32. The run starts again on day 35's check and sells at day 36's open.
+    const result = await go(def, (i) => (i >= 24 && i <= 34 ? 45 : 20));
+    const sales = result.process?.sales ?? [];
+    expect(sales.map((s) => s.openedOn)).toEqual([day(1), day(36)]);
+    // Each check while waiting is recorded, with what every condition read.
+    const bars = result.conditions?.entry.bars ?? [];
+    const on = (i: number) => bars.find((b) => b.time === regularSession(day(i))?.close);
+    expect(on(25)?.truth).toBe(false);
+    expect(on(25)?.checks.find((c) => c.id === `cmp-m-${A}`)).toMatchObject({
+      truth: false,
+      left: '90',
+      right: '95',
+    });
+    // The index's bar of the same day is read (stamped 16:15, read after the close).
+    expect(on(34)?.checks.find((c) => c.id === `cmp-m-${VIX}`)).toMatchObject({
+      truth: false,
+      left: '45',
+    });
+    expect(on(35)).toMatchObject({ truth: true, outcome: 'fired', cycle: 2 });
+    expect(on(0)).toMatchObject({ truth: true, outcome: 'fired', cycle: 1 });
+    // Held days are not checked.
+    expect(on(10)).toBeUndefined();
+    const why = result.process?.decisions.find((d) => d.on === day(26))?.why ?? [];
+    expect(why).toContain('Entry check: DEMO-A close ≥ 95: 90 vs 95, false');
+    expect(why.at(-1)).toBe('Entry conditions not met, so the run keeps waiting');
+    expect(result.process?.moves.find((m) => m.on === day(24))?.text).toBe(
+      'The put expires worthless at Block 1 (Sell put), so the run waits for the Entry conditions, then starts again at Block 1 (Sell put).',
+    );
+  });
+
+  it('honours the Entry cooldown between starts', async () => {
+    const def = strategy('awaitEntry', [cond(closeOf(A), 'gte', '0')]);
+    def.entry.trigger = { mode: 'while_true', cooldownBars: 3, confirmationBars: 0 };
+    const result = await go(def);
+    const fired = (result.conditions?.entry.bars ?? []).filter((b) => b.outcome === 'fired');
+    expect(fired.length).toBeGreaterThan(1);
+    // The cooldown counts decisions since it fired, held days included: E1's expiry day starts again.
+    expect(fired[1]?.time).toBe(regularSession(day(24))?.close);
   });
 });

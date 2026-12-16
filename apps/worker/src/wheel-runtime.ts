@@ -24,6 +24,12 @@ import {
 } from '@tm/db';
 import {
   assetSide,
+  initialTriggerState,
+  rearmEntryTrigger,
+  releaseWaiting,
+  stepTrigger,
+  waitingTracks,
+  type SeriesResolver,
   closeAt,
   soldSetReserve,
   optionReserve,
@@ -112,6 +118,7 @@ import {
   type Quote,
   type RiskCheckInput,
 } from '@tm/domain';
+import { conditionChecks, entryCheckWords } from '@tm/backtest';
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
 import type { EquityLimits } from './equity-limits';
@@ -183,6 +190,12 @@ export interface ProcessPassInput {
   halted: boolean;
   account: () => Promise<RiskCheckInput['account']>;
   pendingGross: Decimal;
+  /**
+   * N734: the Entry conditions' values as of this pass (the newest finished
+   * bars: a daily value is the last completed close), for a process whose
+   * units wait for them. Absent on other processes.
+   */
+  entryView?: (() => Promise<SeriesResolver>) | undefined;
 }
 
 /**
@@ -1335,7 +1348,16 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   const moves = resolved.moves;
   const allEnded = tracks.length > 0 && tracks.every((tr) => tr.ended);
   await recordMoves(input, moves, allEnded);
-  const pstate: ProcessRunState = { tracks };
+  const before = state.process;
+  const pstate: ProcessRunState = {
+    tracks,
+    ...(before?.entryTrigger ? { entryTrigger: before.entryTrigger } : {}),
+    ...(before?.entryCheck ? { entryCheck: before.entryCheck } : {}),
+    ...(before?.entryTickedOn ? { entryTickedOn: before.entryTickedOn } : {}),
+  };
+  // N734: a cycle closed into a wait: "once per cycle" may fire again.
+  if (pstate.entryTrigger && moves.some((m) => m.awaitEntry))
+    rearmEntryTrigger(pstate.entryTrigger);
   state.process = pstate;
   if (allEnded) {
     const last = [...moves].reverse().find((m) => !m.toBlockId);
@@ -1470,6 +1492,48 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     }
   }
 
+  // N734: units waiting for the Entry conditions start again at Block 1 when
+  // they fire (the Entry's own Fire when), checked once per decision day.
+  if (waitingTracks(tracks).length === 0 && pstate.entryTrigger && pstate.entryTickedOn !== day) {
+    // A decision with no unit waiting still counts toward the Entry cooldown (bars since it fired).
+    pstate.entryTrigger.evaluations = (pstate.entryTrigger.evaluations ?? 0) + 1;
+    pstate.entryTickedOn = day;
+  }
+  if (waitingTracks(tracks).length > 0) {
+    const who = proc.units > 1 ? 'the waiting units' : 'the run';
+    const prior = pstate.entryCheck;
+    if (prior?.day === day && !prior.fired) {
+      why.push(...prior.lines);
+    } else if (!input.entryView) {
+      why.push(`Entry conditions could not be read, so ${who} keeps waiting`);
+    } else {
+      const { truth, checks } = conditionChecks(def.entry.condition, await input.entryView(), at);
+      const trig = pstate.entryTrigger ?? initialTriggerState();
+      const fired = stepTrigger(trig, truth === null ? undefined : truth, t, def.entry.trigger);
+      pstate.entryTrigger = trig;
+      const lines = [
+        ...entryCheckWords(
+          def.entry.condition,
+          checks,
+          (id) => work.instruments.get(id)?.symbol,
+        ).map((l) => `Entry check: ${l}`),
+        fired
+          ? `Entry conditions qualified, so ${who} starts ${blockName(def, blocks[0]?.block.id ?? '')}`
+          : truth === true
+            ? `Entry conditions held but did not fire (its Fire when waits), so ${who} keeps waiting`
+            : truth === false
+              ? `Entry conditions not met, so ${who} keeps waiting`
+              : `Entry conditions could not be read (a value was missing), so ${who} keeps waiting`,
+      ];
+      pstate.entryCheck = { day, at, truth, fired, lines };
+      why.push(...lines);
+      if (fired) {
+        tracks = releaseWaiting(tracks);
+        pstate.tracks = tracks;
+      }
+    }
+  }
+
   // 2–3. The book, each block's contract, the sizes.
   // G3 (SS2, N435): each open sold set keeps its reserve until it closes.
   let setsReserved = ZERO;
@@ -1493,7 +1557,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   });
   const ref = { id: underlyingId, symbol: underlying.symbol };
   const wanting = (blockId: string) =>
-    tracks.filter((tr) => !tr.ended && !tr.open && tr.blockId === blockId);
+    tracks.filter((tr) => !tr.ended && !tr.open && !tr.waiting && tr.blockId === blockId);
   const wants: BlockWant[] = [];
   type Pick = NonNullable<Awaited<ReturnType<typeof resolveSpec>>>;
   const picks = new Map<string, Pick>();
@@ -1797,7 +1861,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     if (!side) continue;
     // The units take the cash in the order they reached the block.
     const units = tracks
-      .filter((tr) => !tr.ended && tr.blockId === b.block.id)
+      .filter((tr) => !tr.ended && !tr.waiting && tr.blockId === b.block.id)
       .sort((x, y) => Date.parse(x.since) - Date.parse(y.since) || x.unit - y.unit)
       .flatMap((tr) => {
         const o = tr.open;

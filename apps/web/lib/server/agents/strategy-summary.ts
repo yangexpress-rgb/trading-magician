@@ -5,6 +5,7 @@ import {
   type SymbolLookup,
 } from '@tm/domain/strategy-text';
 import {
+  awaitsEntry,
   isAssetBlock,
   isUndefinedRiskSet,
   processBlocks,
@@ -61,14 +62,18 @@ export function strategySummary(
     p: StrategyDefinition['entry'] | StrategyDefinition['exit'],
   ) => {
     // N719: an options process never reads its Entry and Exit condition
-    // groups (its blocks decide), so their "when" lines would mislead.
+    // groups (its blocks decide), so their "when" lines would mislead; N734:
+    // except the Entry conditions its units wait for.
     if (!def.process) {
       const cond =
         p.condition.children.length > 0
           ? describeCondition(p.condition, symbol)
           : `no ${name} conditions`;
       lines.push(`${name} when: ${cond}. Fires: ${describeTrigger(p.trigger).toLowerCase()}.`);
-    }
+    } else if (name === 'Entry' && awaitsEntry(def))
+      lines.push(
+        `Entry when (checked while a unit waits, at the start and after an outcome set to wait): ${describeCondition(p.condition, symbol)}. Fires: ${describeTrigger(p.trigger).toLowerCase()}.`,
+      );
     for (const o of p.orders)
       lines.push(`${name} leg "${o.legLabel}": ${describeLeg(o, symbol, currency)}.`);
   };

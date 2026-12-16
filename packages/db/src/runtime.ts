@@ -23,6 +23,7 @@ import {
   type StrategyTrailState,
   liveTradingEnabled,
   type ProcessTrack,
+  type TriggerState,
   bindCapital,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
@@ -304,6 +305,13 @@ export interface ProcessRunState {
   tracks: ProcessTrack[];
   /** Set once every unit has reached End and the run stopped itself (C2). */
   endedReason?: string | undefined;
+  /** N734: the Entry trigger of a process whose units wait for the Entry conditions. */
+  entryTrigger?: TriggerState | undefined;
+  /** N734: the newest Entry check made while a unit waited, with what each condition read. */
+  entryCheck?:
+    { day: string; at: string; truth: boolean | null; fired: boolean; lines: string[] } | undefined;
+  /** N734: the last decision day counted toward the Entry cooldown while no unit waited. */
+  entryTickedOn?: string | undefined;
 }
 
 /**
