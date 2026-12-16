@@ -115,3 +115,11 @@ each position is worth.
   (2) else the broker's price from that report; (3) else the old price, flagged stale and shown
   with its date. The marking basis (last trade vs quote mid) is unchanged and stays parked; no
   quote reads are added at page load.
+
+- **Amendment (N738, 2026-12-16).** A run's book equity (`runBookEquities`: account cards' books,
+  Execution › Strategies Current equity and Gain %, Performance › Results strategy money) reads
+  that same one price per holding, not the stored valuation's cost fallback. Open options, which
+  the feed does not mark, so count at the broker's report price; a sold option under water now
+  shows a negative Gain % instead of a permanent 0.00% (S00108-ED, S00101-SD). A holding with no
+  price from any of the three sources still counts at cost in equity, and the run's Gain % is
+  null ("—"), never 0%.

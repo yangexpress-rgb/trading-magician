@@ -128,7 +128,7 @@ async function selectableAccountIds(tx: Transaction): Promise<string[]> {
 /** A run's money now (N519), from its starting capital and its book; Execution shares it (N543). */
 export function runFigures(
   run: { id: string; startingCapital: string } | undefined,
-  money_: Map<string, { cash: Decimal; equity: Decimal }>,
+  money_: Map<string, { cash: Decimal; equity: Decimal; unpriced?: number }>,
 ) {
   if (!run) return null;
   const initial = new Decimal(run.startingCapital);
@@ -140,7 +140,8 @@ export function runFigures(
     holdingsValue: money(equity.minus(cash)),
     cash: money(cash),
     equity: money(equity),
-    changePct: initial.gt(0) ? pct(equity.div(initial).minus(1)) : null,
+    // A holding with no price makes the gain unknown, never a false 0% (N738).
+    changePct: initial.gt(0) && !(now?.unpriced ?? 0) ? pct(equity.div(initial).minus(1)) : null,
   };
 }
 
