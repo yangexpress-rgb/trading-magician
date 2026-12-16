@@ -48,7 +48,10 @@ export function NewStrategyButton({
 }) {
   const router = useRouter();
   const preset = sources.find((s) => s.id === initialCopyFrom);
-  const [open, setOpen] = useState(Boolean(preset));
+  // "Make a copy" of a strategy that can't be found opens the dialog with an
+  // error rather than doing nothing.
+  const missing = Boolean(initialCopyFrom) && !preset;
+  const [open, setOpen] = useState(Boolean(initialCopyFrom));
   const [startFrom, setStartFrom] = useState<StartFrom>(preset ? 'copy' : 'blank');
   const [sourceId, setSourceId] = useState(preset?.id ?? sources[0]?.id ?? '');
   const [name, setName] = useState(preset ? copyName(preset) : '');
@@ -62,7 +65,9 @@ export function NewStrategyButton({
       '',
   );
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | undefined>(
+    missing ? 'The strategy to copy could not be found. Pick another, or start blank.' : undefined,
+  );
 
   const source = sources.find((s) => s.id === sourceId);
   const copying = startFrom === 'copy' && source !== undefined;

@@ -2,6 +2,7 @@ import { listStrategiesQuery } from '@tm/contracts';
 import {
   eq,
   listStrategies,
+  loadStrategyRow,
   optionUnderlyingOptions,
   preferredLegAccountId,
   schema,
@@ -82,20 +83,7 @@ export default async function StrategyLabPage({
         .from(schema.instruments)
         .orderBy(schema.instruments.symbol),
       // Every strategy, archived included, is something a new one can be copied from.
-      copySources: (
-        await listStrategies(tx, {
-          archived: 'include',
-          sort: 'name',
-          direction: 'asc',
-          limit: 200,
-        })
-      ).items.map((s): CopySource => ({
-        id: s.id,
-        name: s.name,
-        labNumber: s.labNumber,
-        description: s.description,
-        archived: s.archivedAt !== null,
-      })),
+      copySources: await copySourcesFor(tx, one('copy')),
       // A Wheel (ADR 0126) needs an underlying in the options recording and an account.
       wheel: optionsTradingEnabled() ? await wheelChoices(tx) : undefined,
     }),
@@ -232,6 +220,42 @@ export default async function StrategyLabPage({
 }
 
 /** What "A Wheel" in the New strategy dialog can start on; absent when none can. */
+/**
+ * Every strategy a new one can be copied from, archived included. "Make a copy"
+ * (?copy=) is looked up by id too, so it opens on any strategy the tenant can
+ * read, however far down the name order it falls.
+ */
+async function copySourcesFor(tx: Transaction, copyId: string | undefined) {
+  const toSource = (s: {
+    id: string;
+    name: string;
+    labNumber: string | null;
+    description: string;
+    archivedAt: Date | null;
+  }): CopySource => ({
+    id: s.id,
+    name: s.name,
+    labNumber: s.labNumber,
+    description: s.description,
+    archived: s.archivedAt !== null,
+  });
+  const sources = (
+    await listStrategies(tx, {
+      archived: 'include',
+      sort: 'name',
+      direction: 'asc',
+      limit: ALL_STRATEGIES,
+    })
+  ).items.map(toSource);
+  if (copyId && !sources.some((s) => s.id === copyId) && UUID.test(copyId)) {
+    const row = await loadStrategyRow(tx, copyId).catch(() => undefined);
+    if (row) sources.push(toSource(row));
+  }
+  return sources;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function wheelChoices(tx: Transaction): Promise<WheelChoices | undefined> {
   const underlyings = (await optionUnderlyingOptions(tx))
     .filter((u) => u.kind === 'tradable')
