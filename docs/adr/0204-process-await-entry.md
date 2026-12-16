@@ -53,3 +53,7 @@ optional.
 - Entry conditions on a process read market and indicator values; metric reads (options signals,
   events, fundamentals, model scores) load their side data on paper; the back test supplies the
   options signals it already loads and reads the others as unknown.
+
+## Amendment (N737, 2026-12-16)
+
+The Back test panel no longer lists a decision whose Entry conditions qualified and started a cycle as a skipped day: its "Entry check" lines belong to that cycle and show in its Entered beat. Days the run kept waiting stay skipped days with their readings. `get_backtest` returns an options process run's cycles and skipped days (with `entryWhy`) under `process`, read from the same ledger as the panel.

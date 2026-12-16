@@ -41,6 +41,8 @@ export interface CycleStory {
     reserveAtDecision: string;
     reserveHeld: string;
     ivGate: string | null;
+    /** N737: what the Entry conditions read at the decision (N734 runs that wait). */
+    entryChecks: string[];
   };
   held: string[];
   disposed: { label: string; lines: string[] };
@@ -412,6 +414,7 @@ export function cycleStory(input: {
         : input.ivGate
           ? 'IV percentile range: inside it at this decision (not recorded on runs made before Dec 13, 2026).'
           : null,
+      entryChecks: c.entryChecks,
     },
     held,
     disposed: { label: CLOSE_LABELS[c.kind], lines },
