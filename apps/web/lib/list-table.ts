@@ -93,14 +93,14 @@ export const BLANK = '';
 export const MAX_SORT_KEYS = 2;
 
 /**
- * A header click (N303's order): low to high, then high to low, then the
+ * A header click (N735's order): high to low, then low to high, then the
  * list's own order. With `then` (Shift+click) the click sets the second sort,
  * keeping the first; the second goes when the first does.
  */
 export function nextListSort(current: readonly ListSort[], col: string, then = false): ListSort[] {
   const [first, second] = current;
   const cycle = (s: ListSort | undefined): ListSort | null =>
-    s?.col !== col ? { col, dir: 'asc' } : s.dir === 'asc' ? { col, dir: 'desc' } : null;
+    s?.col !== col ? { col, dir: 'desc' } : s.dir === 'desc' ? { col, dir: 'asc' } : null;
   if (!then || !first || first.col === col) {
     const next = cycle(first?.col === col ? first : undefined);
     if (!next) return [];

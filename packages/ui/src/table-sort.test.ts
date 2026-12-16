@@ -92,13 +92,13 @@ describe('sortedOrder', () => {
 });
 
 describe('nextSort / parseSort', () => {
-  it('cycles low to high, high to low, then the list order', () => {
+  it('cycles high to low, low to high, then the list order (N735)', () => {
     const a = nextSort(null, 2);
-    expect(a).toEqual({ col: 2, dir: 'asc' });
+    expect(a).toEqual({ col: 2, dir: 'desc' });
     const b = nextSort(a, 2);
-    expect(b).toEqual({ col: 2, dir: 'desc' });
+    expect(b).toEqual({ col: 2, dir: 'asc' });
     expect(nextSort(b, 2)).toBeNull();
-    expect(nextSort(b, 0)).toEqual({ col: 0, dir: 'asc' });
+    expect(nextSort(b, 0)).toEqual({ col: 0, dir: 'desc' });
   });
 
   it('reads back only a real sort', () => {

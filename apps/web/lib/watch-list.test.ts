@@ -72,11 +72,11 @@ describe('watch list sorting (N293)', () => {
     ({ symbol, changePct, last: changePct, change: changePct }) as never;
   const rows = [row('B', 1), row('A', null), row('C', -2)];
 
-  it('sorts ascending, descending, then back to the saved order', () => {
+  it('sorts descending, ascending, then back to the saved order (N735)', () => {
     let s = nextWatchSort(null, 'changePct');
-    expect(sortWatchRows(rows, s).map((r) => r.symbol)).toEqual(['C', 'B', 'A']);
-    s = nextWatchSort(s, 'changePct');
     expect(sortWatchRows(rows, s).map((r) => r.symbol)).toEqual(['B', 'C', 'A']);
+    s = nextWatchSort(s, 'changePct');
+    expect(sortWatchRows(rows, s).map((r) => r.symbol)).toEqual(['C', 'B', 'A']);
     s = nextWatchSort(s, 'changePct');
     expect(s).toBeNull();
     expect(sortWatchRows(rows, s).map((r) => r.symbol)).toEqual(['B', 'A', 'C']);

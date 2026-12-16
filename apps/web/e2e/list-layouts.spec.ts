@@ -94,8 +94,7 @@ test('Cycles sorts and filters every cycle, and a double-click filters without r
   // §8 check 5: Net P/L high to low puts the best of all 120 first, not of page 1.
   const net = table.getByRole('columnheader', { name: /^Net P\/L/ });
   const netLabel = net.getByRole('button', { name: /^Net P\/L/ });
-  await netLabel.click();
-  await expect(net).toHaveAttribute('aria-sort', 'ascending');
+  // One click sorts high to low (N735).
   await netLabel.click();
   await expect(net).toHaveAttribute('aria-sort', 'descending');
   expect((await column(table, 'net'))[0]).toContain('1,811.35');
@@ -167,8 +166,6 @@ test('Cycles layouts: hide, move, save, default on a second browser, widths, del
 
   // Remember a sort first (§8 check 9): Net P/L high to low.
   const net = table.getByRole('columnheader', { name: /^Net P\/L/ });
-  await net.getByRole('button', { name: /^Net P\/L/ }).click();
-  await expect(net).toHaveAttribute('aria-sort', 'ascending');
   await net.getByRole('button', { name: /^Net P\/L/ }).click();
   await expect(net).toHaveAttribute('aria-sort', 'descending');
 
