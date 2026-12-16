@@ -936,15 +936,16 @@ describe('options processes on paper', LIFECYCLE, () => {
     await stop(s2.id);
   });
   it('PF9 (N734): after an expiry the run waits, checks its Entry conditions at the next decision, and starts Block 1 again', async () => {
-    clock = Date.parse('2027-02-02T15:31:00Z');
+    // Between PF8 and the N648 tests: the clock only moves forward in this file.
+    clock = Date.parse('2027-01-07T15:31:00Z');
     const price = await ztstaPrice();
     const atm = Math.round(price.toNumber());
-    const expiry = addDays(nyDate(now()), 3);
+    const expiry = addDays(nyDate(now()), 1);
     listAndQuote(expiry, Math.round(atm * 0.92), fair(atm), { fillAtMid: true });
     const base = processOf(
       wheelOn(price, {
         strikeRule: { type: 'moneynessPct', pct: 8 },
-        expiryRule: { targetDte: 3, minDte: 1 },
+        expiryRule: { targetDte: 1, minDte: 1 },
       }),
       {
         [WHEEL_PUT_LEG_ID]: (b) => ({
@@ -999,7 +1000,7 @@ describe('options processes on paper', LIFECYCLE, () => {
     // and Block 1 sells again.
     clock = Date.parse(`${addDays(expiry, 3)}T15:31:00Z`);
     const atm2 = Math.round((await ztstaPrice()).toNumber());
-    listAndQuote(addDays(nyDate(now()), 3), Math.round(atm2 * 0.92), fair(atm2), {
+    listAndQuote(addDays(nyDate(now()), 1), Math.round(atm2 * 0.92), fair(atm2), {
       fillAtMid: true,
     });
     await sellAndFill();
@@ -1016,6 +1017,8 @@ describe('options processes on paper', LIFECYCLE, () => {
     expect((await entries(s.id)).map((r) => r.state)).toEqual(['filled', 'filled']);
     expect(await runStatus(run.id)).toBe('running');
     await stop(s.id);
+    // Leaves the account flat for the tests after it.
+    await as((tx) => closePositions(tx, userId, { runtimeId: run.id }));
   });
 });
 
