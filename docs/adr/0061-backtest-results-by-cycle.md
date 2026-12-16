@@ -49,6 +49,10 @@ but not per instrument within a cycle, and the trailing stop kept no peak or lev
   since the previous Entry signal or while the position was open, signal-to-fill timing, and each
   fill against the last close), worked out in the browser from the stored bars, orders and fills;
   the run summary becomes one collapsed section.
+- **Amended 2026-12-16 (N736).** Group runs list hundreds of data feed ids, and keeping the figures
+  behind the same fold hid the numbers Yong reads first. The figure tiles, charts and assumptions
+  now show at once; only the run log (finish time, engine and data versions) stays collapsed, its
+  title counting the data sources.
 
 ## Consequences
 

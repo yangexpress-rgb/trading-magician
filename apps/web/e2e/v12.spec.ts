@@ -267,7 +267,6 @@ test('a filtered group explains each pick: filter values, ranking, Enter when fo
   if (SHOTS) await panel.screenshot({ path: `${SHOTS}/backtest-inputs.png` });
   await panel.getByRole('button', { name: 'Run back test' }).click();
   await expect(results.getByText('Completed')).toBeVisible({ timeout: 60_000 });
-  await results.getByText('Run summary').click();
   await expect(
     results.getByText(
       /^Version \d+ · Dec 30, 2022 to Jun 30, 2023 · Daily bars · DEMO-\w+, DEMO-\w+$/,
