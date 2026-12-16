@@ -95,6 +95,32 @@ describe('the process editor (N419)', () => {
     expect(html).toContain('<option value="end" selected="">End the process</option>');
   });
 
+  it('offers Wait for Entry conditions, and shows the Entry conditions once an outcome waits (N734)', () => {
+    const def = wheel();
+    expect(render(def)).toContain(
+      '<option value="awaitEntry">Wait for Entry conditions, then start again</option>',
+    );
+    expect(render(def)).not.toContain('process-entry-heading');
+    const process = def.process ?? { units: 1, blocks: [] };
+    const waiting: StrategyDefinition = {
+      ...def,
+      process: {
+        ...process,
+        blocks: process.blocks.map((b) =>
+          b.id === WHEEL_CALL_LEG_ID
+            ? { ...b, on: { ...b.on, expired: { kind: 'awaitEntry' } } }
+            : b,
+        ),
+      },
+    };
+    const html = render(waiting);
+    expect(html).toContain(
+      '<option value="awaitEntry" selected="">Wait for Entry conditions, then start again</option>',
+    );
+    expect(text(html)).toContain('Checked at each decision while a unit waits');
+    expect(text(html)).toContain('Add an Entry condition to wait for');
+  });
+
   it('a Buy block with a second leg is a set; an Asset block has the Filled sentence (N424, N426)', () => {
     const bought = changeBlockAction(
       wheel(),
@@ -170,7 +196,8 @@ describe("a block's Entry condition (N716)", () => {
   it('sits inside each options block, first, with a new strategy unset; no strategy-level section', () => {
     const html = render(wheel());
     const t = text(html);
-    expect(t).not.toContain('Entry conditions');
+    // N734: the strategy's own Entry conditions show only once an outcome waits for them.
+    expect(html).not.toContain('process-entry-heading');
     for (const [n, title] of [
       [1, 'Block 1: Sell put'],
       [2, 'Block 2: Sell call'],

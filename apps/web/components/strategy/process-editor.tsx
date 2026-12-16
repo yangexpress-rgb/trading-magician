@@ -4,6 +4,10 @@ import {
   actionWords,
   addBlockLeg,
   assetSide,
+  awaitsEntry,
+  entryConditionSet,
+  DEFAULT_TRIGGER,
+  type ConditionGroup,
   blockAction,
   blockActionWords,
   blockTitle,
@@ -48,6 +52,8 @@ import { RulesCapitalField } from './initial-capital-field';
 import { MiniInput, MiniSelect } from './fields';
 import { OptionLegFields } from './orders-editor';
 import { ScheduleField } from './slots-editor';
+import { ConditionTreeEditor } from './condition-editor';
+import { TriggerSettings } from './settings-editor';
 import { HintedCheck } from '@/components/hinted-check';
 
 /**
@@ -157,6 +163,34 @@ export function ProcessEditor({
           <ScheduleField definition={definition} onChange={onChange} />
         </section>
       </fieldset>
+      {/* N734: the conditions a unit set to wait for them checks at each decision. */}
+      {(awaitsEntry(definition) || entryConditionSet(definition)) && (
+        <section aria-labelledby="process-entry-heading" className="mb-4">
+          <h3 id="process-entry-heading" className="text-base font-semibold text-cond">
+            Entry conditions
+          </h3>
+          <p className="mb-2 text-xs text-ink-muted">
+            {awaitsEntry(definition)
+              ? 'Checked at each decision while a unit waits: at the start, and after an outcome set to “Wait for Entry conditions, then start again”. When they qualify, the unit starts again at Block 1. A daily value checked in the session is the last completed close.'
+              : 'Not checked: set an outcome below to “Wait for Entry conditions, then start again” for a unit to wait for them.'}
+          </p>
+          <ConditionTreeEditor
+            root={definition.entry.condition}
+            onChange={(condition: ConditionGroup) =>
+              onChange({ ...definition, entry: { ...definition.entry, condition } })
+            }
+            label="Entry conditions"
+            path={['entry', 'condition']}
+          />
+          <TriggerSettings
+            phase="entry"
+            value={definition.entry.trigger ?? DEFAULT_TRIGGER}
+            onChange={(trigger) =>
+              onChange({ ...definition, entry: { ...definition.entry, trigger } })
+            }
+          />
+        </section>
+      )}
       {/* Its book and its back test capital (§3.1); its limits stay units × strike (O281). */}
       <div className="mb-4">
         <RulesCapitalField definition={definition} onChange={onChange} />
@@ -460,9 +494,11 @@ function BlockCard({
   const parseTarget = (v: string): ProcessTarget =>
     v === 'end'
       ? { kind: 'end' }
-      : v.startsWith('block:')
-        ? { kind: 'block', blockId: v.slice(6) }
-        : { kind: 'repeat' };
+      : v === 'awaitEntry'
+        ? { kind: 'awaitEntry' }
+        : v.startsWith('block:')
+          ? { kind: 'block', blockId: v.slice(6) }
+          : { kind: 'repeat' };
   const known = new Set(targets.map((t) => t.value));
 
   return (
@@ -804,6 +840,7 @@ function BlockCard({
                       {x.label}
                     </option>
                   ))}
+                <option value="awaitEntry">Wait for Entry conditions, then start again</option>
                 <option value="end">End the process</option>
               </select>
             </div>

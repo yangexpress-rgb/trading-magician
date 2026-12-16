@@ -159,6 +159,7 @@ import {
   type StrategyDefinition,
   newCycleState,
   nyDate,
+  awaitsEntry,
   regularSession,
   planCycle,
   planEntry,
@@ -1691,6 +1692,44 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       }
       state.skipThrough = undefined;
     }
+    // N734: a process whose units wait for the Entry conditions reads them as
+    // the rules form does: the newest finished bars, so a daily value checked
+    // in the session is the last completed close.
+    const entryView = awaitsEntry(def)
+      ? async (): Promise<MarketView> => {
+          const plans = planSeries(
+            def,
+            paperEvaluationInputs(nyDate(now)),
+            [],
+            watchOnlyInstruments(work.instruments),
+          );
+          const data: LoadedData = ctx.caches
+            ? await ctx.caches.bars.load({
+                scope: ctx.scope,
+                owner: work.id,
+                history: ctx.history,
+                plans,
+                instruments: work.instruments,
+                now,
+                optional: new Set(),
+              })
+            : await loadData(ctx.history, plans, work.instruments, undefined, new Set());
+          // Options, events, fundamentals and model scores only when a condition reads a metric.
+          const side: Partial<SideData> = JSON.stringify(def.entry.condition).includes('"metric"')
+            ? await loadSideData(tx, ctx, [])
+            : {};
+          const view = new MarketView(
+            data.series,
+            watchOnlyInstruments(work.instruments),
+            side.fundamentals,
+            side.options,
+            side.events,
+            side.ml,
+          );
+          view.advance(now.getTime());
+          return view;
+        }
+      : undefined;
     await planProcessPass({
       tx,
       work,
@@ -1703,6 +1742,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       halted,
       account: accountExposure,
       pendingGross: pendingEntryGross(work.working, multipliersOf(work)),
+      entryView,
     });
     if (octx) state.options = work.state.options;
     await saveRuntimeState(tx, work.id, state, now);

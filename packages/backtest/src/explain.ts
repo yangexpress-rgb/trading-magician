@@ -1,5 +1,6 @@
 import {
   DEFAULT_HOLDING_ATR_PERIOD,
+  walkComparisons,
   evaluateComparison,
   ownStandingOf,
   evaluateCondition,
@@ -24,6 +25,7 @@ import {
   type MachineExpr,
   type RowEnv,
 } from '@tm/domain';
+import { describeCondition, formatCheckValue, type SymbolLookup } from '@tm/domain/strategy-text';
 import type Decimal from 'decimal.js';
 import type {
   ComparisonSummary,
@@ -417,4 +419,26 @@ export function machineConditionChecks(node: MachineCondition, env: RowEnv): Con
   };
   visit(node);
   return out;
+}
+
+/**
+ * N734: one Entry check in words, each comparison with the values it read:
+ * "SPY close is at or above SMA(200) of SPY: 580.12 vs 560.30, true". The
+ * process back test and the paper process pass write the same lines.
+ */
+export function entryCheckWords(
+  condition: ConditionNode,
+  checks: readonly ConditionCheck[],
+  symbol: SymbolLookup,
+): string[] {
+  const byId = new Map(checks.map((c) => [c.id, c]));
+  const v = (x: string | null | undefined) => (x == null ? 'no value' : formatCheckValue(x));
+  return [...walkComparisons(condition)].map((c) => {
+    const k = byId.get(c.id);
+    const read = k
+      ? `${v(k.left)}${k.right !== undefined ? ` vs ${v(k.right)}` : ''}${k.upper !== undefined ? ` to ${v(k.upper)}` : ''}`
+      : 'not checked';
+    const truth = !k || k.truth === null ? 'unknown' : k.truth ? 'true' : 'false';
+    return `${describeCondition(c, symbol)}: ${read}, ${truth}`;
+  });
 }

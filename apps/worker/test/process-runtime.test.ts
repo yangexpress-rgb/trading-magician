@@ -372,7 +372,7 @@ const runStatus = async (runtimeId: string) =>
 
 interface ProcessStateView {
   process?: {
-    tracks: { unit: number; blockId: string; ended?: boolean; open?: unknown }[];
+    tracks: { unit: number; blockId: string; ended?: boolean; open?: unknown; waiting?: boolean }[];
     endedReason?: string;
   };
   wheel?: { last?: { calls: number; puts: number; buys?: number; why: string[] } };
@@ -865,6 +865,75 @@ describe('options processes on paper', LIFECYCLE, () => {
     expect(contractOf(mine)).toMatch(/P\d{8}$/);
     expect(mine.quantity).toBe('2');
     await stop(s.id);
+  });
+  it('PF8 (N734): a run that waits for its Entry conditions sells nothing until they hold, and says what they read', async () => {
+    clock = Date.parse('2027-01-05T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    listAndQuote(addDays(nyDate(now()), 10), atm, fair(atm), { fillAtMid: true });
+    const base = processOf(
+      wheelOn(price, { strikeRule: { type: 'atm' }, expiryRule: { targetDte: 10, minDte: 1 } }),
+      {
+        [WHEEL_PUT_LEG_ID]: (b) => ({
+          ...b,
+          on: { ...b.on, expired: { kind: 'awaitEntry' }, closedEarly: { kind: 'awaitEntry' } },
+        }),
+      },
+    );
+    const withThreshold = (value: string): StrategyDefinition => ({
+      ...base,
+      entry: {
+        ...base.entry,
+        trigger: { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 },
+        condition: {
+          ...base.entry.condition,
+          children: [
+            {
+              kind: 'comparison',
+              id: 'pf8-c',
+              left: {
+                kind: 'market',
+                id: 'pf8-m',
+                instrumentId: ztsta,
+                field: 'close',
+                interval: '1d',
+                adjustment: 'split_and_dividend',
+                session: 'regular',
+                offset: 0,
+              },
+              operator: 'gte',
+              right: { kind: 'constant', id: 'pf8-k', value },
+            },
+          ],
+        },
+      },
+    });
+    // Never true: the run waits at Block 1 and says what the check read.
+    const s = await start('Process ZTSTA waits', withThreshold('1000000'), capitalFor(price));
+    await pass();
+    const st = await stateOf(s.id);
+    expect(st.process?.tracks).toMatchObject([
+      { unit: 1, blockId: WHEEL_PUT_LEG_ID, waiting: true },
+    ]);
+    const why = st.wheel?.last?.why ?? [];
+    expect(why.find((w) => w.startsWith('Entry check: ZTSTA close'))).toMatch(
+      /^Entry check: ZTSTA close ≥ 1000000: \d+(\.\d+)? vs 1000000, false$/,
+    );
+    expect(why).toContain('Entry conditions not met, so the run keeps waiting');
+    expect(st.wheel?.last).toMatchObject({ puts: 0 });
+    expect(await entries(s.id)).toEqual([]);
+    await stop(s.id);
+    // Always true: the run starts Block 1 at its first decision.
+    clock = Date.parse('2027-01-06T15:31:00Z');
+    listAndQuote(addDays(nyDate(now()), 10), atm, fair(atm), { fillAtMid: true });
+    const s2 = await start('Process ZTSTA starts', withThreshold('0'), capitalFor(price));
+    await sellAndFill();
+    const st2 = await stateOf(s2.id);
+    expect(st2.wheel?.last?.why).toContain(
+      'Entry conditions qualified, so the run starts Block 1 (Sell put)',
+    );
+    expect((await entries(s2.id)).map((r) => r.state)).toEqual(['filled']);
+    await stop(s2.id);
   });
 });
 

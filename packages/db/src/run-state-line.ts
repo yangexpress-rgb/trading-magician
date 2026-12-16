@@ -50,6 +50,16 @@ export function runStateLine(r: RunStateInput): RunStateLine {
     if (r.process.endedReason) return { label: 'Ended', since: null };
     const blocks = processBlocks(r.definition);
     const live = r.process.tracks.filter((t) => !t.ended);
+    // N734: every unit waits for the Entry conditions.
+    if (live.length > 0 && live.every((t) => t.waiting))
+      return {
+        label: 'Waiting for Entry conditions',
+        since:
+          live
+            .map((t) => t.since)
+            .sort()
+            .at(-1) ?? null,
+      };
     const at = [...new Set(live.map((t) => t.blockId))];
     if (at.length === 1) {
       const b = blocks.find((x) => x.block.id === at[0]);

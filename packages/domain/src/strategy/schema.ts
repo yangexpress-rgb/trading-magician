@@ -932,6 +932,12 @@ export const processTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repeat') }),
   z.object({ kind: z.literal('end') }),
   z.object({ kind: z.literal('block'), blockId: z.string().min(1) }),
+  /**
+   * N734: the cycle closes and the unit waits, holding no new position, until
+   * the Entry condition fires at a scheduled check (the Entry's own Fire
+   * when); it then starts again at Block 1. Repeat still rolls at once.
+   */
+  z.object({ kind: z.literal('awaitEntry') }),
 ]);
 export type ProcessTarget = z.infer<typeof processTargetSchema>;
 
