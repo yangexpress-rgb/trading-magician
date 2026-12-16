@@ -347,7 +347,9 @@ async function holdAndDecideExit(runs: [string, string, string][], days: { buy: 
   return out;
 }
 
-describe('the resend of what the open leaves (N733)', () => {
+// Each test starts several paper runs against the database and walks them across sessions;
+// on CI that can pass the 5 s default, as the other lifecycle suites do (PR #275).
+describe('the resend of what the open leaves (N733)', { timeout: 30_000 }, () => {
   it('one-way exits: F1 unfilled resends all, F2 part-filled resends the rest, F4 full fill sends nothing', async () => {
     // Monday 10:31: three runs start; Monday's close decides their Entries.
     const [a, b, c] = await holdAndDecideExit(
