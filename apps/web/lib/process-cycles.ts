@@ -160,6 +160,12 @@ export interface ProcessCycle {
   legs: CycleLeg[];
   /** The session before the entry fill: decided at its close, filled at the next open. */
   decidedOn: string | null;
+  /**
+   * N737: what the Entry conditions read at the decision that started this cycle,
+   * when the run waits for them (N734): the engine's "Entry check: …" lines and
+   * "Entry conditions qualified, …". Empty otherwise.
+   */
+  entryChecks: string[];
   filledOn: string;
   closedOn: string | null;
   /** Calendar days from the entry fill to the close (or to the run's last day, open). */
@@ -252,6 +258,10 @@ export function occParts(
     strike: Number(m[6]) / 1000,
   };
 }
+
+/** N734's lines: "Entry check: …" and the check's outcome. */
+const isEntryQualified = (w: string) => w.startsWith('Entry conditions qualified');
+const isEntryLine = (w: string) => w.startsWith('Entry check: ') || isEntryQualified(w);
 
 /** Removes the amounts from an undone decision's words, so a run of the same reason groups. */
 const reasonShape = (why: string) => why.replace(/\$[\d,]+(\.\d+)?/g, '$').replace(/\d+/g, 'n');
@@ -353,6 +363,7 @@ export function buildProcessLedger(input: {
       block: sales[0]?.block ?? null,
       legs,
       decidedOn,
+      entryChecks: [],
       filledOn,
       closedOn,
       heldDays: calendarDays(filledOn, closedOn ?? lastDay ?? filledOn),
@@ -393,9 +404,24 @@ export function buildProcessLedger(input: {
         : null;
   }
 
+  // N737: a decision whose Entry conditions qualified and that started a cycle is
+  // that cycle's entry, not a skipped day: its lines go on the cycle.
+  const startedOn = new Map(
+    cycles.filter((c) => c.decidedOn !== null).map((c) => [c.decidedOn as string, c]),
+  );
+  const undone: ProcessRunReport['decisions'] = [];
+  for (const d of report.decisions) {
+    const started = startedOn.get(d.on);
+    if (started && d.why.some(isEntryQualified)) {
+      const rest = d.why.filter((w) => !isEntryLine(w));
+      started.entryChecks = d.why.filter(isEntryLine);
+      if (rest.length > 0) undone.push({ ...d, why: rest });
+    } else undone.push(d);
+  }
+
   // Undone decisions, in stretches of consecutive sessions with the same reason.
   const skips: SkipStretch[] = [];
-  for (const d of report.decisions) {
+  for (const d of undone) {
     const why = d.why.join('. ');
     const prev = skips.at(-1);
     const last = prev?.days.at(-1);
@@ -743,4 +769,44 @@ export function positionsInCycleWords(
     const at = r.text.lastIndexOf(': ');
     return { ...r, text: `${CLOSE_LABELS[c.kind]}: ${at >= 0 ? r.text.slice(at + 2) : r.text}` };
   });
+}
+
+/**
+ * N737: get_backtest's options process section, from the same ledger the Back
+ * test panel shows: cycles (one sale of a block each) with the Entry check lines
+ * of the decision that started them, and the skipped days with their readings.
+ */
+export function processRunCycles(
+  input: Parameters<typeof buildProcessLedger>[0] & { offset: number; limit: number },
+) {
+  const ledger = buildProcessLedger(input);
+  return {
+    total: ledger.cycles.length,
+    counts: { closed: ledger.summary.closed, openAtEnd: ledger.summary.open },
+    offset: input.offset,
+    items: ledger.cycles.slice(input.offset, input.offset + input.limit).map((c) => ({
+      cycle: c.cycle,
+      status: c.status,
+      structure: structureWords(c),
+      decidedOn: c.decidedOn,
+      filledOn: c.filledOn,
+      closedOn: c.closedOn,
+      heldDays: c.heldDays,
+      credit: c.credit,
+      paidToClose: c.paidToClose,
+      net: c.net,
+      openPnl: c.openPnl,
+      returnPct: c.returnPct,
+      exitReason: CLOSE_LABELS[c.kind],
+      entryWhy: c.entryChecks,
+      legs: c.legs.map((l) => ({ contract: l.words, side: l.side, closeWords: l.closeWords })),
+    })),
+    skipped: ledger.skips.map((k) => ({
+      from: k.from,
+      to: k.to,
+      sessions: k.days.length,
+      why: skipWords(k),
+      days: k.days,
+    })),
+  };
 }

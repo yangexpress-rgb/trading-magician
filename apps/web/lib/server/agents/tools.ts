@@ -64,6 +64,7 @@ import {
 import { z } from 'zod';
 import { buildCycles, cycleCounts, type CycleView } from '@/lib/backtest-cycles';
 import { comparisonEvidence, comparisonsOf } from '@/lib/backtest-explain';
+import { processRunCycles } from '@/lib/process-cycles';
 import {
   COLUMN_BY_KEY,
   filterRows,
@@ -376,7 +377,7 @@ const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status, inputs, metrics (dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. A queued or running run has no cycles yet: call again until status is completed.',
+    'A back test run: status, inputs, metrics (dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed.',
   scope: 'read',
   input: z.object({
     runId: z.uuid(),
@@ -396,6 +397,21 @@ const getBacktestTool = tool({
       const cycles = buildCycles(result, trades);
       return {
         ...summary,
+        // N737: an options process run reads by its own cycles (sales of a block) and
+        // skipped days, with what the Entry conditions read when the run waits (N734).
+        ...(result.process && !result.machine && run.metrics
+          ? {
+              process: processRunCycles({
+                report: result.process,
+                fills: result.fills,
+                equity: result.equity,
+                initialCapital: run.metrics.initialCapital,
+                finalEquity: run.metrics.finalEquity,
+                offset: a.cycleOffset,
+                limit: a.cycleLimit,
+              }),
+            }
+          : {}),
         warnings: result.warnings,
         url: `${strategyUrl(ctx, run.strategyId)}?run=${run.id}`,
         cycles: {
