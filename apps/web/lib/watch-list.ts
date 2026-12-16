@@ -187,10 +187,10 @@ export interface WatchSort {
   dir: 'asc' | 'desc';
 }
 
-/** Ascending, then descending, then back to the saved order. */
+/** Descending, then ascending, then back to the saved order (N735). */
 export function nextWatchSort(current: WatchSort | null, key: WatchSortKey): WatchSort | null {
-  if (current?.key !== key) return { key, dir: 'asc' };
-  return current.dir === 'asc' ? { key, dir: 'desc' } : null;
+  if (current?.key !== key) return { key, dir: 'desc' };
+  return current.dir === 'desc' ? { key, dir: 'asc' } : null;
 }
 
 /** A section's rows in the chosen order; rows without a price always come last. */

@@ -311,7 +311,8 @@ export function StockScreener({
     setSort((s) =>
       s.key === key
         ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
-        : { key, dir: key === 'symbol' || key === 'name' || key === 'sector' ? 'asc' : 'desc' },
+        : // Every column starts high to low on its first click (N735).
+          { key, dir: 'desc' },
     );
     setPage(0);
   };

@@ -16,7 +16,7 @@ test('lists the seed, registers with a previewed number, edits and retires', asy
   await expect(rows.nth(17)).toContainText('T00018-AM');
   await expect(rows.nth(30)).toContainText('T00031-FS');
 
-  // Clicking a column header sorts by it: ascending, then descending (N168); the list is
+  // Clicking a column header sorts by it: descending, then ascending (N168, N735); the list is
   // on the column table (N597) and opens in number order with no header marked.
   const table = page.getByRole('table', { name: 'Theory Library entries' });
   const sortBy = (label: string) =>
@@ -27,25 +27,25 @@ test('lists the seed, registers with a previewed number, edits and retires', asy
   const numberHeader = table.getByRole('columnheader', { name: /^Number/ });
   await expect(numberHeader).toHaveAttribute('aria-sort', 'none');
   await sortBy('Number');
-  await expect(numberHeader).toHaveAttribute('aria-sort', 'ascending');
-  await sortBy('Number');
   await expect(numberHeader).toHaveAttribute('aria-sort', 'descending');
   await expect(rows.first()).not.toContainText('T00001-SD');
   await expect(rows.last()).toContainText('T00001-SD');
+  await sortBy('Number');
+  await expect(numberHeader).toHaveAttribute('aria-sort', 'ascending');
   await sortBy('Number');
   await expect(rows.first()).toContainText('T00001-SD');
   const categoryHeader = table.getByRole('columnheader', { name: /^Category/ });
   const categories = () => rows.locator('td[data-col="category"]').allInnerTexts();
   const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
   await sortBy('Category');
-  await expect(categoryHeader).toHaveAttribute('aria-sort', 'ascending');
-  await expect(numberHeader).toHaveAttribute('aria-sort', 'none');
-  const up = await categories();
-  expect(up).toEqual([...up].sort(byText));
-  await sortBy('Category');
   await expect(categoryHeader).toHaveAttribute('aria-sort', 'descending');
+  await expect(numberHeader).toHaveAttribute('aria-sort', 'none');
   const down = await categories();
   expect(down).toEqual([...down].sort(byText).reverse());
+  await sortBy('Category');
+  await expect(categoryHeader).toHaveAttribute('aria-sort', 'ascending');
+  const up = await categories();
+  expect(up).toEqual([...up].sort(byText));
   // Header filters live in the address under `tl.` (N597).
   await table.getByRole('button', { name: 'Filter by Number' }).click();
   const numberFilter = page.getByRole('dialog', { name: 'Filter by Number' });

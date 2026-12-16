@@ -127,10 +127,10 @@ export function sortedOrder(values: readonly CellValue[], dir: SortDir): number[
     .map((x) => x.i);
 }
 
-/** A header click: first low to high, then high to low, then back to the list's own order. */
+/** A header click: first high to low, then low to high, then back to the list's own order (N735). */
 export function nextSort(current: TableSort | null, col: number): TableSort | null {
-  if (current?.col !== col) return { col, dir: 'asc' };
-  return current.dir === 'asc' ? { col, dir: 'desc' } : null;
+  if (current?.col !== col) return { col, dir: 'desc' };
+  return current.dir === 'desc' ? { col, dir: 'asc' } : null;
 }
 
 /** A remembered sort, or null when what was stored is not one. */

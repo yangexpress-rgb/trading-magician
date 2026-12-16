@@ -356,9 +356,9 @@ function Section({
                           onClick={() => onSort(c.key)}
                           title={
                             !on
-                              ? `Sort by ${c.label}, low to high`
-                              : sort.dir === 'asc'
-                                ? `Sort by ${c.label}, high to low`
+                              ? `Sort by ${c.label}, high to low`
+                              : sort.dir === 'desc'
+                                ? `Sort by ${c.label}, low to high`
                                 : 'Back to your order'
                           }
                           className={cx(

@@ -69,7 +69,7 @@ test('follows symbols in named sections with prices that update', async ({ page 
   await ext.click();
   await expect(ext).toHaveAttribute('aria-pressed', 'false');
 
-  // Headers sort: Last low to high, high to low, then back to the saved order.
+  // Headers sort: Last high to low (N735), low to high, then back to the saved order.
   const symbols = () =>
     stocks
       .locator('tbody tr')
@@ -78,12 +78,12 @@ test('follows symbols in named sections with prices that update', async ({ page 
       );
   const lastHeader = stocks.getByRole('columnheader', { name: /Last/ });
   await stocks.getByRole('button', { name: /^Last/ }).click();
-  await expect(lastHeader).toHaveAttribute('aria-sort', 'ascending');
-  // Priced rows first, cheapest first; unpriced rows last.
-  await expect.poll(async () => (await symbols()).slice(0, 2)).toEqual(['ZTSTA', 'ZTSTX']);
-  await stocks.getByRole('button', { name: /^Last/ }).click();
   await expect(lastHeader).toHaveAttribute('aria-sort', 'descending');
+  // Priced rows first, dearest first; unpriced rows last.
   await expect.poll(async () => (await symbols()).slice(0, 2)).toEqual(['ZTSTX', 'ZTSTA']);
+  await stocks.getByRole('button', { name: /^Last/ }).click();
+  await expect(lastHeader).toHaveAttribute('aria-sort', 'ascending');
+  await expect.poll(async () => (await symbols()).slice(0, 2)).toEqual(['ZTSTA', 'ZTSTX']);
   await stocks.getByRole('button', { name: /^Last/ }).click();
   await expect(lastHeader).toHaveAttribute('aria-sort', 'none');
   await expect.poll(async () => (await symbols())[0]).toBe('AAPL');
