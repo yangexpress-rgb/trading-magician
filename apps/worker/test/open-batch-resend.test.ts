@@ -347,7 +347,8 @@ async function holdAndDecideExit(runs: [string, string, string][], days: { buy: 
   return out;
 }
 
-describe('the resend of what the open leaves (N733)', () => {
+// Each test runs several sessions of a whole run; at ~4 s on CI they need more than the 5 s default.
+describe('the resend of what the open leaves (N733)', { timeout: 30_000 }, () => {
   it('one-way exits: F1 unfilled resends all, F2 part-filled resends the rest, F4 full fill sends nothing', async () => {
     // Monday 10:31: three runs start; Monday's close decides their Entries.
     const [a, b, c] = await holdAndDecideExit(
