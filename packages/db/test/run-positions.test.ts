@@ -23,7 +23,8 @@ import { listPositions, touchOrderPriceView } from '../src/order-views';
 import { listCycleTrades, loadLedger } from '../src/performance';
 import { recordTriggerEvent, stopRuntime } from '../src/runtime';
 import { saveWatchQuotes, watchListDemand } from '../src/watch-list';
-import { performanceSummary } from '../src/performance-views';
+import { performanceSummary, runFigures } from '../src/performance-views';
+import { runBookEquities } from '../src/account-monitor';
 import { provisionWorkspace } from '../src/provision';
 import { retainedRuns, runHoldings, runPositions } from '../src/run-positions';
 import {
@@ -393,6 +394,65 @@ describe('the Positions section (N409, P2 to P4)', () => {
         markStale: true,
       });
       expect(p).toMatchObject({ unmarked: 0, brokerPriced: 1, equity: '10050.00' });
+    } finally {
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({ brokerPositions: null, brokerPositionsAt: null })
+        .where(eq(tradingAccounts.id, accountA));
+    }
+  });
+});
+
+describe('Gain % reads the Positions price (N738, S00108)', () => {
+  const equities = (runtimeId: string, capital: string) =>
+    asA((tx) => runBookEquities(tx, [{ id: runtimeId, startingCapital: capital }]));
+  it('a marked book’s equity foots to Positions, and its Gain % follows', async () => {
+    const p = await asA((tx) => runPositions(tx, r1.runtimeId));
+    const e = await equities(r1.runtimeId, p.startingCapital);
+    expect(e.get(r1.runtimeId)!.equity.toFixed(2)).toBe(p.equity);
+    expect(e.get(r1.runtimeId)!.unpriced).toBe(0);
+    const f = runFigures({ id: r1.runtimeId, startingCapital: p.startingCapital }, e);
+    expect(f?.changePct).not.toBeNull();
+    expect(f?.equity).toBe(p.equity);
+  });
+  it('a holding with no price leaves Gain % unknown, never a false 0%', async () => {
+    const p = await asA((tx) => runPositions(tx, r2.runtimeId));
+    const e = await equities(r2.runtimeId, p.startingCapital);
+    expect(e.get(r2.runtimeId)!.unpriced).toBe(1);
+    expect(runFigures({ id: r2.runtimeId, startingCapital: p.startingCapital }, e)?.changePct).toBe(
+      null,
+    );
+  });
+  it('an option the feed leaves unmarked is valued at the broker report’s price, as Positions shows', async () => {
+    const at = new Date('2026-12-07T17:40:00Z');
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({
+        brokerPositions: [
+          {
+            instrumentId: demoB,
+            symbol: 'DEMO-B',
+            quantity: '5',
+            averageCost: '50',
+            price: '45',
+            marketValue: '225',
+          },
+        ],
+        brokerPositionsAt: at,
+      })
+      .where(eq(tradingAccounts.id, accountA));
+    try {
+      const p = await asA((tx) => runPositions(tx, r2.runtimeId));
+      const e = (await equities(r2.runtimeId, p.startingCapital)).get(r2.runtimeId)!;
+      expect(e.unpriced).toBe(0);
+      expect(e.equity.toFixed(2)).toBe(p.equity);
+      const f = runFigures(
+        { id: r2.runtimeId, startingCapital: p.startingCapital },
+        new Map([[r2.runtimeId, e]]),
+      );
+      expect(f?.changePct).toBe(
+        new Decimal(p.equity).div(p.startingCapital).minus(1).times(100).toFixed(2),
+      );
     } finally {
       await t.owner.db
         .update(tradingAccounts)

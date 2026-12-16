@@ -22,6 +22,7 @@ import { activeHalt, stagedOrders, type StagedOrder } from './account-risk';
 import { listBrokerFees } from './broker-fees';
 import type { Database, Transaction } from './client';
 import { openIncident, resolveAccountIncidents, type IncidentKind } from './incidents';
+import { latestMarks, positionPrice } from './latest-marks';
 import { runHoldings, type RunHolding, type RunHoldings } from './run-positions';
 import {
   accountValuations,
@@ -739,37 +740,76 @@ async function strategyLabel(tx: Transaction, strategyId: string): Promise<strin
   return s ? strategyLabelOf(s) : 'A strategy';
 }
 
+/** A run's book now: cash, equity, and how many holdings had no price. */
+export interface RunBookEquity {
+  cash: Decimal;
+  equity: Decimal;
+  /**
+   * Holdings with no price (N738): counted at cost in `equity`, so the run's
+   * Gain % is unknown rather than 0% while any are held.
+   */
+  unpriced: number;
+}
+
 /**
- * Each run's book: its cash, and its equity (cash plus its holdings, marked
- * ones at their mark, the rest at cost, as the valuation counts them). Used by
- * the account cards and, per run, by the phone's Home (mobile cockpit §3).
+ * Each run's book: its cash, and its equity (cash plus its holdings at the
+ * price Execution › Positions shows, N738). One price per holding, the same
+ * read as Positions (`latestMarks` + `positionPrice`, N650): the valuation's
+ * mark while current, else the broker's own price from its last position
+ * report (which prices open options the feed leaves unmarked), else an older
+ * mark. A holding with none of these counts at cost and is reported in
+ * `unpriced`. Used by the account cards, Execution › Strategies, Performance
+ * and, per run, by the phone's Home (mobile cockpit §3).
  */
 export async function runBookEquities(
   tx: Transaction,
   runs: readonly { id: string; startingCapital: string }[],
   /** The runs' holdings, when the caller already read them. */
   known?: Map<string, RunHoldings>,
-): Promise<Map<string, { cash: Decimal; equity: Decimal }>> {
+): Promise<Map<string, RunBookEquity>> {
   const ids = runs.map((r) => r.id);
-  const [holdings, values] = await Promise.all([
+  const [holdings, costs, accounts] = await Promise.all([
     known ?? runHoldings(tx, ids),
-    latestBookValues(tx, ids),
+    latestBookCosts(tx, ids),
+    ids.length === 0
+      ? Promise.resolve([])
+      : tx
+          .select({
+            id: strategyRuntimes.id,
+            brokerPositions: tradingAccounts.brokerPositions,
+            brokerPositionsAt: tradingAccounts.brokerPositionsAt,
+          })
+          .from(strategyRuntimes)
+          .leftJoin(tradingAccounts, eq(tradingAccounts.id, strategyRuntimes.accountId))
+          .where(inArray(strategyRuntimes.id, ids)),
   ]);
-  const out = new Map<string, { cash: Decimal; equity: Decimal }>();
+  const account = new Map(accounts.map((a) => [a.id, a]));
+  const marks = await latestMarks(
+    tx,
+    [...holdings.values()].flatMap((h) => h.holdings.map((x) => x.instrumentId)),
+  );
+  const out = new Map<string, RunBookEquity>();
   for (const r of runs) {
     const h = holdings.get(r.id);
     const cash = new Decimal(h?.cash ?? r.startingCapital);
-    const held = (h?.holdings ?? []).reduce(
-      (s, x) => s.plus(values.get(`${r.id}|${x.instrumentId}`) ?? ZERO),
-      ZERO,
-    );
-    out.set(r.id, { cash, equity: cash.plus(held) });
+    let held = ZERO;
+    let unpriced = 0;
+    for (const x of h?.holdings ?? []) {
+      const price = positionPrice(marks.get(x.instrumentId), account.get(r.id), x.instrumentId);
+      if (price) {
+        held = held.plus(new Decimal(x.quantity).times(price.price).times(x.multiplier));
+        continue;
+      }
+      unpriced += 1;
+      held = held.plus(costs.get(`${r.id}|${x.instrumentId}`) ?? ZERO);
+    }
+    out.set(r.id, { cash, equity: cash.plus(held), unpriced });
   }
   return out;
 }
 
-/** Each run's holdings at the latest stored valuation: the mark when it has one, else cost. */
-async function latestBookValues(
+/** Each run's holdings' cost at the latest stored valuation: the stand-in for an unpriced one. */
+async function latestBookCosts(
   tx: Transaction,
   runtimeIds: readonly string[],
 ): Promise<Map<string, Decimal>> {
@@ -779,8 +819,6 @@ async function latestBookValues(
     .selectDistinctOn([bookValuations.runtimeId, bookValuations.instrumentId], {
       runtimeId: bookValuations.runtimeId,
       instrumentId: bookValuations.instrumentId,
-      mark: bookValuations.mark,
-      marketValue: bookValuations.marketValue,
       costBasis: bookValuations.costBasis,
     })
     .from(bookValuations)
@@ -791,11 +829,7 @@ async function latestBookValues(
       desc(bookValuations.sessionDate),
       desc(bookValuations.asOf),
     );
-  for (const r of rows)
-    out.set(
-      `${r.runtimeId}|${r.instrumentId}`,
-      new Decimal(r.mark === null ? r.costBasis : r.marketValue),
-    );
+  for (const r of rows) out.set(`${r.runtimeId}|${r.instrumentId}`, new Decimal(r.costBasis));
   return out;
 }
 

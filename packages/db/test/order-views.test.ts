@@ -515,10 +515,9 @@ describe('listing orders (§8.3, §14.3)', () => {
     if (!run) return;
     expect(Number(run.startingCapital)).toBeGreaterThan(0);
     expect(Number(run.holdingsValue) + Number(run.cash)).toBeCloseTo(Number(run.equity), 2);
-    expect(Number(run.gainPct)).toBeCloseTo(
-      (Number(run.equity) / Number(run.startingCapital) - 1) * 100,
-      2,
-    );
+    // The filled holding has no price anywhere yet (no valuation, no broker
+    // report), so its Gain % is unknown, not a figure off a guessed value (N738).
+    expect(run.gainPct).toBeNull();
   });
 
   it('lists stopped runs a page at a time, newest stop first (brief v0.2 §3.6)', async () => {
