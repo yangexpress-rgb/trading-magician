@@ -856,22 +856,18 @@ export function BacktestResults({
       {run.result?.membership && (
         <p className="mt-2 text-sm text-content">{membershipText(run.result.membership)}</p>
       )}
-      {/* The run's dates, figures, charts and assumptions, collapsed by default (N170). */}
-      <details className="mt-3 rounded-md border border-line p-3" open={ledger !== null}>
-        <summary className="cursor-pointer text-sm font-medium">
-          Run summary
-          {run.metrics && (
-            <span className="ml-2 font-normal text-ink-muted">
-              net return{' '}
-              <Signed value={run.metrics.netReturnPct}>
-                {formatPct(run.metrics.netReturnPct, true)}
-              </Signed>
-            </span>
-          )}
-        </summary>
-        <div className="mt-3">
-          <p className="text-sm">{describeRun(run)}</p>
-          <p className="text-xs text-ink-muted">
+      {/* The run's figures and charts show at once; only the run log (finish time, engine and
+          data versions, which can be hundreds of feed ids for a group) is collapsed (N736,
+          supersedes N170's collapsed Run summary). */}
+      <div className="mt-3">
+        <p className="text-sm">{describeRun(run)}</p>
+        <details className="mt-1 text-xs text-ink-muted">
+          <summary className="cursor-pointer">
+            Run log
+            {run.dataVersions.length > 0 &&
+              ` · ${run.dataVersions.length} data ${run.dataVersions.length === 1 ? 'source' : 'sources'}`}
+          </summary>
+          <p className="mt-1 break-words">
             {[
               run.finishedAt && `Finished ${new Date(run.finishedAt).toLocaleString('en-US')}`,
               run.engineVersion && `Engine ${run.engineVersion}`,
@@ -880,46 +876,46 @@ export function BacktestResults({
               .filter(Boolean)
               .join(' · ')}
           </p>
+        </details>
 
-          {run.status === 'completed' && run.metrics && run.result && (
-            <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-              <div className="min-w-0 space-y-6">
-                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {tiles.map((t) => (
-                    <Stat
-                      key={t.label}
-                      className="rounded-md border border-line p-3"
-                      label={t.label}
-                      value={<TileValue tile={t} />}
-                      comparison={t.detail}
-                    />
-                  ))}
-                  {ledger?.summary.best && (
-                    <CycleTile label="Best cycle" cycle={ledger.summary.best} />
-                  )}
-                  {ledger?.summary.worst && (
-                    <CycleTile label="Worst cycle" cycle={ledger.summary.worst} />
-                  )}
-                </dl>
+        {run.status === 'completed' && run.metrics && run.result && (
+          <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+            <div className="min-w-0 space-y-6">
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {tiles.map((t) => (
+                  <Stat
+                    key={t.label}
+                    className="rounded-md border border-line p-3"
+                    label={t.label}
+                    value={<TileValue tile={t} />}
+                    comparison={t.detail}
+                  />
+                ))}
+                {ledger?.summary.best && (
+                  <CycleTile label="Best cycle" cycle={ledger.summary.best} />
+                )}
+                {ledger?.summary.worst && (
+                  <CycleTile label="Worst cycle" cycle={ledger.summary.worst} />
+                )}
+              </dl>
 
-                {run.result.equity.length > 0 && <Charts run={run} />}
-              </div>
-
-              <aside aria-labelledby="bt-assumptions-heading" className="space-y-2 text-sm">
-                <h3 id="bt-assumptions-heading" className="text-base font-semibold">
-                  Assumptions
-                </h3>
-                <ul className="list-disc space-y-1 pl-5">
-                  {assumptions.map((a) => (
-                    <li key={a}>{a}</li>
-                  ))}
-                </ul>
-                <p className="text-xs text-ink-muted">Sharpe ratio: {run.result.sharpeMethod}</p>
-              </aside>
+              {run.result.equity.length > 0 && <Charts run={run} />}
             </div>
-          )}
-        </div>
-      </details>
+
+            <aside aria-labelledby="bt-assumptions-heading" className="space-y-2 text-sm">
+              <h3 id="bt-assumptions-heading" className="text-base font-semibold">
+                Assumptions
+              </h3>
+              <ul className="list-disc space-y-1 pl-5">
+                {assumptions.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+              <p className="text-xs text-ink-muted">Sharpe ratio: {run.result.sharpeMethod}</p>
+            </aside>
+          </div>
+        )}
+      </div>
 
       {run.status === 'failed' && (
         <div className="mt-3">

@@ -34,12 +34,12 @@ test('back test a pair strategy, read the results beside their assumptions, and 
   // The run queues, the worker picks it up, and the results replace the progress line.
   const results = page.getByRole('region', { name: 'Back test results' });
   await expect(results.getByText('Completed')).toBeVisible({ timeout: 30_000 });
-  // The run summary is collapsed until opened (N170).
-  await expect(results.getByText(/Engine engine@1/)).toBeHidden();
-  await results.getByText('Run summary').click();
+  // Figures and charts show at once; only the run log is collapsed until opened (N736).
   await expect(
     results.getByText('Version 1 · Dec 29, 2022 to Dec 29, 2023 · Daily bars'),
   ).toBeVisible();
+  await expect(results.getByText(/Engine engine@1/)).toBeHidden();
+  await results.getByText(/^Run log/).click();
   await expect(results.getByText(/Engine engine@1 · Data demo-history@1/)).toBeVisible();
 
   for (const tile of [
