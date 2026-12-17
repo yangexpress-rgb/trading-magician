@@ -33,6 +33,11 @@ create table lab.feature_rank (instrument_id uuid, bar_size text, version int, d
 create table lab.market (bar_size text, version int, day date, v real[]);
 create table lab.label (run_id text, instrument_id uuid, day date, exit_day date, ret double precision, win boolean, reason text);
 create table companion.membership_period (group_id text, instrument_id uuid, symbol text, from_date date, to_date date);
+create table lab.former_member (symbol text primary key, instrument_id uuid, status text);
+create view lab.membership as
+  select p.group_id, p.symbol, coalesce(p.instrument_id, f.instrument_id) as instrument_id, p.from_date, p.to_date
+    from companion.membership_period p
+    left join lab.former_member f on p.instrument_id is null and f.symbol = p.symbol and f.status = 'verified';
 """
 
 

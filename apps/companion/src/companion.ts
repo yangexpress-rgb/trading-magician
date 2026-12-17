@@ -1,3 +1,4 @@
+import type { LabSymbolBarsAnswer } from '@tm/db';
 import { arch, platform } from 'node:os';
 import { CompanionApiError, CompanionClient } from './api';
 import type { CompanionConfig } from './config';
@@ -154,6 +155,8 @@ export function companionJobs(
             ...(await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
               version: COMPANION_VERSION,
               platform: platformName(),
+              symbolBars: async (request) =>
+                (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
             })),
           };
         } catch (error) {

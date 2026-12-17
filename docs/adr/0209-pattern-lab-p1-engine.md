@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-17
-- **Design refs:** N746, N747, N748. Yong's go on the P1 plan (2026-12-17): O320 lockbox, O321
+- **Design refs:** N746, N747, N748, N749. Yong's go on the P1 plan (2026-12-17): O320 lockbox, O321
   search size (≤3 conditions, ~50,000 tries), O322 "holds up" bar, O323 long only, §11 null-model
   control on every objective, rules only (no model-scored screens), O315 bias bound. Builds on
   ADR 0205 (P0) and ADR 0208 (P1a).
@@ -67,8 +67,18 @@ whether anything it found is real, with every try counted.
    (nothing refitted) and answers once with `lab_lockbox_result`; the card shows it apart from the
    search figures.
 
+5. **Former members by ticker (N749).** The Alpaca probe of 2026-12-17 found daily bars for 108
+   of the 116 former members the app has no listing for. The lake now reads them by ticker
+   (`lab_symbol_bars`, adjusted and raw) and keeps them in `lab.bar` like any other stock, so
+   Alpaca is asked only for new days. A ticker is used only where the bars are the member's: they
+   must cover its whole time in the index (from the lake's start) with no hole longer than ten
+   sessions, and they are cut 100 days after it left, because tickers are often reused later
+   (`lab.former_member` records each verdict and its reason). Each gets a stable local id; the
+   view `lab.membership` gives vetted members that id, and the lake, the checks and the engine
+   read membership through it. Unvetted names stay unpriced and stay in the O315 bound.
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315
-until former-member prices are in the lake or the bound passes; Alpaca holds bars for 108 of the
-116 unmatched members (probe of 2026-12-17), to be stored after a company-identity check.
+until former-member prices are in the lake or the bound passes; the O315 bound now covers only the
+former members whose tickers fail the check.

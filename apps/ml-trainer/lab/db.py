@@ -1,7 +1,7 @@
 """Loads a discovery run's dataset from the ML host's local store and keeps its ledger (N747).
 
 Reads only the companion's own Postgres: schema `lab` (labels, features, ranks,
-market context, the column manifest, the run) and `companion.membership_period`
+market context, the column manifest, the run) and `lab.membership`
 (who was in the S&P 500 on each day). Nothing here talks to the cloud.
 """
 
@@ -82,7 +82,7 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
               left join lab.feature_rank r on r.instrument_id = l.instrument_id and r.bar_size = '1d'
                    and r.version = %(v)s and r.day = l.day
              where l.run_id = %(run)s and l.day between %(a)s and %(b)s
-               and exists (select 1 from companion.membership_period p
+               and exists (select 1 from lab.membership p
                             where p.group_id = %(g)s and p.instrument_id = l.instrument_id
                               and p.from_date <= l.day and (p.to_date is null or l.day < p.to_date))
              order by l.day, l.instrument_id
@@ -108,7 +108,7 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
     left = {
         r[0]
         for r in conn.execute(
-            """select instrument_id::text from companion.membership_period where group_id = %s
+            """select instrument_id::text from lab.membership where group_id = %s
                 and instrument_id is not null group by instrument_id having bool_and(to_date is not null)""",
             (GROUP,),
         ).fetchall()
@@ -121,7 +121,7 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
     unpriced: dict[int, int] = {}
     for y, n in conn.execute(
         """select extract(year from d)::int, count(*)::int
-             from companion.membership_period p,
+             from lab.membership p,
                   lateral unnest(%s::text[]::date[]) as d
             where p.group_id = %s and p.instrument_id is null
               and p.from_date <= d and (p.to_date is null or d < p.to_date)
