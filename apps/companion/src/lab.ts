@@ -12,6 +12,7 @@ import {
   LAB_LIBRARY_VERSION,
   LAB_MARKET,
   LAB_MARKET_SYMBOLS,
+  ML_CONTEXT_SYMBOLS,
   LAB_OWN_FAMILIES,
   labColumns,
   marketColumn,
@@ -33,6 +34,7 @@ import Decimal from 'decimal.js';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import {
+  ensureContextSymbols,
   LAB_FORMER_SCHEMA,
   vetFormerMembers,
   withFormerMembers,
@@ -63,6 +65,12 @@ import { pushOnce } from './ml';
 
 export const LAB_GROUP = 'sp500';
 export const LAB_GROUP_LABEL = 'S&P 500';
+/**
+ * The groups whose members the lake prices (ML feature store v1, ADR 0210): the
+ * S&P 500 and the Nasdaq-100. Discovery runs, ranks and the status universe stay
+ * on LAB_GROUP.
+ */
+export const LAB_LAKE_GROUPS: readonly string[] = ['sp500', 'ndx'];
 /** The data lake's first day: the price feed's history start (ADR 0112). */
 export const LAB_FROM = '2016-01-04';
 const BAR = '1d';
@@ -248,13 +256,17 @@ async function targets(sql: postgres.Sql): Promise<Target[]> {
   const members = await sql<{ id: string; symbol: string; asset_class: string }[]>`
     select distinct i.id::text, i.symbol, i.asset_class
       from lab.membership p join companion.instrument i on i.id = p.instrument_id
-     where p.group_id = ${LAB_GROUP} and (p.to_date is null or p.to_date > ${LAB_FROM})
+     where p.group_id = any(${LAB_LAKE_GROUPS}::text[])
+       and (p.to_date is null or p.to_date > ${LAB_FROM})
      order by i.symbol`;
   const market = await sql<{ id: string; symbol: string; asset_class: string }[]>`
     select distinct on (symbol) id::text, symbol, asset_class from companion.instrument
      where symbol in ${sql([...LAB_MARKET_SYMBOLS])}
        and asset_class in ('stock', 'etf', 'index')
      order by symbol, synced_at`;
+  // Context tickers read by ticker (sector ETFs, ADR 0210): market context, no membership.
+  const context = await sql<{ id: string; symbol: string }[]>`
+    select instrument_id::text as id, symbol from lab.context_symbol order by symbol`;
   // Former members read by ticker (N749): vetted ones join the lake like any other stock.
   const former = await sql<{ id: string; symbol: string }[]>`
     select instrument_id::text as id, symbol from lab.former_member
@@ -262,6 +274,8 @@ async function targets(sql: postgres.Sql): Promise<Target[]> {
   const out = new Map<string, Target>();
   for (const m of market)
     out.set(m.id, { id: m.id, symbol: m.symbol, assetClass: m.asset_class, market: true });
+  for (const c of context)
+    out.set(c.id, { id: c.id, symbol: c.symbol, assetClass: 'etf', market: true });
   for (const m of members)
     if (!out.has(m.id))
       out.set(m.id, { id: m.id, symbol: m.symbol, assetClass: m.asset_class, market: false });
@@ -408,7 +422,7 @@ async function storeBars(
     // Rule 2: bars before a long gap that ends as it joined are another company's.
     const [m] = await sql<{ first: string | null }[]>`
       select min(greatest(from_date, ${LAB_FROM}::date))::text as first from lab.membership
-       where group_id = ${LAB_GROUP} and instrument_id = ${id}::uuid`;
+       where group_id = any(${LAB_LAKE_GROUPS}::text[]) and instrument_id = ${id}::uuid`;
     const start = realStart([...byDay.keys()].sort(), m?.first ?? null);
     if (start) for (const d of [...byDay.keys()]) if (d < start) byDay.delete(d);
   }
@@ -1004,7 +1018,7 @@ async function runChecks(
   // another company's, and moves no stock makes in ten sessions (x4 or a quarter).
   const rejected = await sql<{ symbol: string; note: string | null }[]>`
     select symbol, note from lab.listing_check
-     where group_id = ${LAB_GROUP} and status = 'rejected' order by symbol`;
+     where group_id = any(${LAB_LAKE_GROUPS}::text[]) and status = 'rejected' order by symbol`;
   const jumps = await sql<{ symbol: string; day: string; ratio: number }[]>`
     with b as (
       select x.instrument_id, x.day, x.close,
@@ -1294,6 +1308,8 @@ export async function runLabPass(
       LAB_FROM,
       expected,
       tradingDays(LAB_FROM, expected),
+      3,
+      LAB_LAKE_GROUPS,
     );
     vetting = vet.remaining;
     if (vet.vetted) options.log?.(`lab former members: ${vet.vetted} tickers checked`);
@@ -1303,8 +1319,11 @@ export async function runLabPass(
     await sql<{ id: string }[]>`
       select id::text from companion.instrument
        where symbol in ${sql([...LAB_MARKET_SYMBOLS])} and asset_class in ('stock', 'etf', 'index')`
-  ).map((r) => r.id);
-  const before = await vetListings(sql, LAB_GROUP, LAB_FROM, expected, marketIds, BAR);
+  )
+    .map((r) => r.id)
+    // Context tickers are read by ticker only, so only where the host can ask for that.
+    .concat(options.symbolBars ? await ensureContextSymbols(sql, ML_CONTEXT_SYMBOLS) : []);
+  const before = await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
   if (before.cleaned.length || before.changed)
     options.log?.(
       `lab listings: ${before.cleaned.length} histories cleaned, ${before.changed} periods re-judged`,
@@ -1312,7 +1331,7 @@ export async function runLabPass(
   const all = await targets(sql);
   const fetched = await fetchBars(sql, bars, all, expected, options);
   // New first downloads are judged in the same pass.
-  if (fetched.fetched) await vetListings(sql, LAB_GROUP, LAB_FROM, expected, marketIds, BAR);
+  if (fetched.fetched) await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
   const features = await computeFeatures(sql, options);
   const ranks = await computeRanks(
     sql,
