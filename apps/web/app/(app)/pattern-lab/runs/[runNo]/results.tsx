@@ -83,10 +83,11 @@ function CandidateCard({
         </li>
         <li>
           Corrected for the search: {pct(c.dsrEffective, 0)} chance it is real (deflated Sharpe on
-          the effective tries; {pct(c.dsrRaw, 0)} on every try).
+          the effective number of candidates tested out of sample; {pct(c.dsrRaw, 0)} counting
+          each).
         </li>
         <li>
-          Control run: {c.t > controlP95 ? 'above' : 'not above'} its 95th percentile (t{' '}
+          Control runs: {c.t > controlP95 ? 'above' : 'not above'} their pooled 95th percentile (t{' '}
           {controlP95.toFixed(2)}).
         </li>
         <li>
@@ -143,8 +144,12 @@ export function RunResults({ result, lockbox }: { result: LabRunResult; lockbox:
           </li>
           <li>
             {n(result.trials.search)} combinations tried ({n(result.trials.effective)} once alike
-            ones are grouped); the control run tried {n(result.trials.control)} on scrambled
-            outcomes.
+            ones are grouped)
+            {result.outOfSample
+              ? `; ${n(result.outOfSample.tested)} candidates tested out of sample (${result.outOfSample.effective.toFixed(1)} once alike ones are grouped)`
+              : ''}
+            ; {result.control.runs ?? 1} control run{(result.control.runs ?? 1) === 1 ? '' : 's'}{' '}
+            tried {n(result.trials.control)} on scrambled outcomes.
           </li>
           <li>
             Features the screen kept finding:{' '}
@@ -191,6 +196,9 @@ export function ResultAdvanced({ result }: { result: LabRunResult }) {
       <dd>
         best t {result.control.best.toFixed(2)}, 95th percentile {result.control.p95.toFixed(2)} of{' '}
         {result.control.candidates} candidates
+        {result.control.p95Each
+          ? ` pooled from ${result.control.runs} runs (each: ${result.control.p95Each.map((x) => x.toFixed(2)).join(', ')})`
+          : ''}
       </dd>
       <dt className="text-ink-muted">Yearly top rule</dt>
       <dd>
