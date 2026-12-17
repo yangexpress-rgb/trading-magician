@@ -241,7 +241,7 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   await expect(results).toContainText('1 of 1 combinations hold up (41,200 tries).');
   const card = page.getByTestId('lab-candidate');
   await expect(card).toHaveAttribute('data-verdict', 'holds_up');
-  await expect(card).toContainText('at or below 18.5 (its 20th percentile)');
+  await expect(card).toContainText('at or below 18.50 (its 20th percentile)');
   await expect(card).toContainText('99% chance it is real');
   await expect(card.getByTestId('lab-candidate-years')).toContainText('2018');
   await card.getByRole('button', { name: 'Open the lockbox' }).click();
