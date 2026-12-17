@@ -5,6 +5,7 @@ import {
   type StrategyCategory,
   type StrategyDefinition,
   type MachineDefinition,
+  type ReferenceDetail,
 } from '@tm/domain';
 import type { TriggerExplain } from '@tm/domain/trigger-explain';
 import { z } from 'zod';
@@ -278,6 +279,8 @@ export interface OrderDetailDto extends OrderRowDto {
   rawStatus: string | null;
   eligibleAt: string;
   referencePrice: string;
+  /** N743 (ADR 0207): the session close the reference is, with the feed's last trade beside it. */
+  referenceDetail: ReferenceDetail | null;
   extendedHours: boolean;
   fees: string;
   risk: {

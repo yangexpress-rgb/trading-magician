@@ -275,7 +275,7 @@ export function OrderDrawer({
                   `${label(ORDER_TYPE_LABELS, d.orderType)}${d.limitPrice ? `, limit ${formatPrice(d.limitPrice)}` : ''}${d.stopPrice ? `, stop ${formatPrice(d.stopPrice)}` : ''} · ${label(TIF_LABELS, d.timeInForce)}`,
                 ],
                 ['Average fill price', formatPrice(d.averagePrice)],
-                ['Reference price', formatPrice(d.referencePrice)],
+                ...referenceRows(d, when),
                 ['Eligible', when(d.eligibleAt)],
                 ['Submitted', when(d.submittedAt)],
                 ['Filled', when(d.filledAt)],
@@ -387,6 +387,39 @@ export function OrderDrawer({
 }
 
 const money = (v: string) => '$' + v;
+
+/** "Dec 16" for a New York date. */
+const sessionWords = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+
+/**
+ * N743 (ADR 0207): an order decided while the session was closed shows the
+ * close it was decided on as its reference, and the feed's last trade at that
+ * moment on its own labelled line. Older orders show their reference as stored.
+ */
+function referenceRows(
+  d: Pick<OrderDetailDto, 'referencePrice' | 'referenceDetail'>,
+  when: (iso: string | null) => string,
+): [string, string][] {
+  const r = d.referenceDetail;
+  if (!r) return [['Reference price', formatPrice(d.referencePrice)]];
+  const rows: [string, string][] = [
+    [
+      'Reference price',
+      `${formatPrice(d.referencePrice)} · ${sessionWords(r.session)} close, the price the decision was made on`,
+    ],
+  ];
+  if (r.lastTrade)
+    rows.push([
+      'Last trade at decision',
+      `${formatPrice(r.lastTrade.price)} at ${when(r.lastTrade.at)} (feed's latest print; not the reference)`,
+    ]);
+  return rows;
+}
 
 /** An options combo leg's place in its combo (ADR 0123, Phase O2). */
 type QuoteShown = { bid: string; ask: string; at: string; ageSec?: number | undefined };

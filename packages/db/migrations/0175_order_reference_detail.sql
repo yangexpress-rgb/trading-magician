@@ -1,0 +1,1 @@
+ALTER TABLE "order_intent" ADD COLUMN "reference_detail" jsonb;

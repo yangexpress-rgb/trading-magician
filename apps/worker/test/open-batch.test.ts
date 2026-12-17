@@ -316,6 +316,26 @@ describe("the account's open batch (N686)", () => {
     expect(bBuy).toMatchObject({ state: 'ready', brokerOrderId: null });
     const joined = (await eventsOf(bBuy!.id)).find((e) => e.kind === 'open_batch_held');
     expect(joined?.joined).toBe(true);
+    // N743: A's Exit, decided on Tuesday's close, records that close as its
+    // reference with the feed's last trade beside it; B's pre-open join keeps
+    // the pre-open price it waited for.
+    const refs = await as((tx) =>
+      tx
+        .select({
+          id: schema.orderIntents.id,
+          price: schema.orderIntents.referencePrice,
+          detail: schema.orderIntents.referenceDetail,
+        })
+        .from(schema.orderIntents)
+        .where(inArray(schema.orderIntents.id, [aSell!.id, bBuy!.id])),
+    );
+    const aRef = refs.find((r) => r.id === aSell!.id)!;
+    expect(aRef.detail).toMatchObject({
+      basis: 'session_close',
+      session: '2026-10-06',
+      lastTrade: { price: expect.any(String), at: expect.any(String) },
+    });
+    expect(refs.find((r) => r.id === bBuy!.id)!.detail).toBeNull();
 
     // 9:27: the batch goes: a net sell of 2, market-on-open, and nothing else.
     const since = new Date(Date.parse('2026-10-07T13:27:00Z')).toISOString();
