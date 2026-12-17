@@ -8,6 +8,7 @@ import {
   crossRanks,
   dailyBarProblems,
   isTradingDay,
+  LAB_CHECK_DETAIL_MAX,
   LAB_LIBRARY_VERSION,
   LAB_MARKET,
   LAB_MARKET_SYMBOLS,
@@ -1072,6 +1073,11 @@ async function runChecks(
     } ${staleText}`,
   });
 
+  // A detail that lists names can outgrow what the app accepts; trim it so the
+  // status push is never refused for one long line.
+  for (const c of out)
+    if (c.detail.length > LAB_CHECK_DETAIL_MAX)
+      c.detail = `${c.detail.slice(0, LAB_CHECK_DETAIL_MAX - 1).trimEnd()}…`;
   for (const c of out)
     await sql`
       insert into lab.check_run (id, label, passed, checked, detail, ran_at)

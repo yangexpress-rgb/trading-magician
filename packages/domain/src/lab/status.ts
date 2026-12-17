@@ -10,12 +10,15 @@ import { z } from 'zod';
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const text = (max: number) => z.string().max(max);
 
+/** The longest check detail the app accepts; the host trims longer text to fit. */
+export const LAB_CHECK_DETAIL_MAX = 400;
+
 export const LabCheckResult = z.object({
   id: z.string().regex(/^[a-z_]{1,40}$/),
   label: text(120),
   passed: z.boolean(),
   /** One plain line: what was checked and what was found. */
-  detail: text(400),
+  detail: text(LAB_CHECK_DETAIL_MAX),
   /** How many items the check looked at. */
   checked: z.number().int().min(0),
 });
