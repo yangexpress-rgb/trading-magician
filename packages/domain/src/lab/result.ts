@@ -159,6 +159,17 @@ export function labResultLine(r: LabRunResult): string {
     : `${held} of ${r.candidates.length} combinations hold up (${tries} tries).`;
 }
 
+/** A candidate's rule, one condition a line: "Dollar volume over n bars (n 20) ≥ 8.66 (its 80th percentile)". */
+export function labRuleLines(
+  c: Pick<LabCandidate, 'atoms'>,
+  labelOf: (column: string) => string = (k) => k,
+): string[] {
+  return c.atoms.map(
+    (a) =>
+      `${labelOf(a.column)} ${a.side === 'ge' ? '≥' : '≤'} ${fmt(a.level)} (its ${Math.round(a.q * 100)}th percentile)`,
+  );
+}
+
 /** A candidate's rule in words: "RSI (2) at or below its 20th percentile and …". */
 export function labRuleWords(
   c: Pick<LabCandidate, 'atoms'>,
