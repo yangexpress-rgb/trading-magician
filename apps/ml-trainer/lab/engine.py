@@ -178,8 +178,12 @@ def screen(ds: Dataset, train: np.ndarray, win: np.ndarray, seed: int) -> dict[s
         fit_rows = np.sort(rng.choice(fit_rows, SCREEN_ROWS, replace=False))
     if len(val_rows) > VALID_ROWS:
         val_rows = np.sort(rng.choice(val_rows, VALID_ROWS, replace=False))
-    Xf, yf = ds.X[fit_rows], win[fit_rows]
-    Xv, yv = ds.X[val_rows], win[val_rows]
+    # A feature with no value in the fit rows (a 200- or 252-session look-back in the
+    # first test year, fitted on 2016 alone) can't be screened: it gets no importance.
+    usable = np.flatnonzero(np.isfinite(ds.X[fit_rows]).any(axis=0))
+    importance = np.zeros(ds.X.shape[1])
+    Xf, yf = ds.X[np.ix_(fit_rows, usable)], win[fit_rows]
+    Xv, yv = ds.X[np.ix_(val_rows, usable)], win[val_rows]
     trees = HistGradientBoostingClassifier(
         max_iter=150, learning_rate=0.1, max_leaf_nodes=31, early_stopping=False, random_state=seed
     ).fit(Xf, yf)
@@ -191,13 +195,11 @@ def screen(ds: Dataset, train: np.ndarray, win: np.ndarray, seed: int) -> dict[s
     auc_logistic = float(roc_auc_score(yv, logistic.predict_proba(Xv)[:, 1])) if two_classes else float("nan")
     if two_classes:
         imp = permutation_importance(trees, Xv, yv, n_repeats=3, scoring="roc_auc", random_state=seed)
-        importance = imp.importances_mean
-    else:
-        importance = np.zeros(ds.X.shape[1])
-    order = np.argsort(-importance, kind="stable")
-    top = [int(c) for c in order[:FOLD_TOP_FEATURES] if importance[c] > 0]
-    if not top:  # nothing beat noise: search the first features by importance anyway
-        top = [int(c) for c in order[:FOLD_TOP_FEATURES]]
+        importance[usable] = imp.importances_mean
+    ranked = sorted(usable.tolist(), key=lambda c: (-importance[c], c))
+    top = [int(c) for c in ranked[:FOLD_TOP_FEATURES] if importance[c] > 0]
+    if not top:  # nothing beat noise: search the first usable features by importance anyway
+        top = [int(c) for c in ranked[:FOLD_TOP_FEATURES]]
     return {
         "aucTrees": auc_trees,
         "aucLogistic": auc_logistic,
