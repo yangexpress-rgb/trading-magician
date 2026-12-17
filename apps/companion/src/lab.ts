@@ -114,6 +114,14 @@ export const LAB_SCHEMA = [
      v real[] NOT NULL,
      PRIMARY KEY (bar_size, version, day, instrument_id)
    )`,
+  // The members the stored ranks were worked out over: when vetted former
+  // members join, every day is ranked again with them in.
+  `CREATE TABLE IF NOT EXISTS lab.rank_state (
+     bar_size text NOT NULL,
+     version integer NOT NULL,
+     members text NOT NULL,
+     PRIMARY KEY (bar_size, version)
+   )`,
   `CREATE TABLE IF NOT EXISTS lab.market (
      bar_size text NOT NULL,
      version integer NOT NULL,
@@ -514,10 +522,46 @@ async function computeRanks(
   sql: postgres.Sql,
   all: readonly Target[],
   expected: string,
-): Promise<{ days: number; rankedTo: string | null }> {
-  const [last] = await sql<{ d: string | null }[]>`
+  settled: boolean,
+): Promise<{ days: number; rankedTo: string | null; reranked: boolean }> {
+  // Ranks are over each day's members, so names added later (vetted former
+  // members) mean every stored day is ranked again, once they have all their
+  // bars and features.
+  const [sig] = await sql<{ members: string }[]>`
+    select md5(coalesce(string_agg(instrument_id::text || ':' || coalesce(member_to::text, ''),
+                                   ',' order by instrument_id), '')) as members
+      from lab.former_member where status = 'verified'`;
+  const members = sig?.members ?? '';
+  const [state] = await sql<{ members: string }[]>`
+    select members from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  let [last] = await sql<{ d: string | null }[]>`
     select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  let reranked = false;
+  if (last?.d && state?.members !== members) {
+    if (!settled) return { days: 0, rankedTo: last.d, reranked };
+    await sql.begin(async (tx) => {
+      await tx`delete from lab.feature_rank where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+      await tx`delete from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+    });
+    last = { d: null };
+    reranked = true;
+  }
   const after = last?.d ?? null;
+  const ranked = await rankDays(sql, all, expected, after);
+  if (ranked.rankedTo && (reranked || !state || state.members !== members))
+    await sql`
+      insert into lab.rank_state (bar_size, version, members)
+      values (${BAR}, ${LAB_LIBRARY_VERSION}, ${members})
+      on conflict (bar_size, version) do update set members = excluded.members`;
+  return { ...ranked, reranked };
+}
+
+async function rankDays(
+  sql: postgres.Sql,
+  all: readonly Target[],
+  expected: string,
+  after: string | null,
+): Promise<{ days: number; rankedTo: string | null }> {
   // Ready through the last day every current member (and market symbol) has features for.
   // A member whose feed was asked for the last session and has nothing newer (a halted or
   // delisted listing the membership file still names) is left out, so one stale stock
@@ -1090,21 +1134,29 @@ export async function runLabPass(
   const now = (options.now ?? (() => new Date()))();
   const expected = expectedLastDay(now);
   await ensureManifest(sql, labColumns());
+  let vetting = 0;
   if (options.symbolBars) {
-    const vetted = await vetFormerMembers(
+    const vet = await vetFormerMembers(
       sql,
       options.symbolBars,
       LAB_FROM,
       expected,
       tradingDays(LAB_FROM, expected),
     );
-    if (vetted) options.log?.(`lab former members: ${vetted} tickers checked`);
+    vetting = vet.remaining;
+    if (vet.vetted) options.log?.(`lab former members: ${vet.vetted} tickers checked`);
     bars = withFormerMembers(sql, bars, options.symbolBars);
   }
   const all = await targets(sql);
   const fetched = await fetchBars(sql, bars, all, expected, options);
   const features = await computeFeatures(sql, options);
-  const ranks = await computeRanks(sql, all, expected);
+  const ranks = await computeRanks(
+    sql,
+    all,
+    expected,
+    vetting === 0 && fetched.pending === 0 && features.pending === 0,
+  );
+  if (ranks.reranked) options.log?.(`lab ranks: every day ranked again with former members`);
   const checks = await runChecks(sql, expected, options.random ?? Math.random);
   const status = await labStatus(sql, {
     now,

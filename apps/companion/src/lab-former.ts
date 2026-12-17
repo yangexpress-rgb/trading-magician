@@ -11,7 +11,8 @@ import type postgres from 'postgres';
  *
  * A ticker is used only where it is safe to say the bars are the member's:
  * the bars must cover its time in the index with no hole longer than ten
- * sessions, and they are cut 100 days after it left (tickers are often reused
+ * sessions (also at the end: trading often stops a few days before the index
+ * drops a name), and they are cut 100 days after it left (tickers are often reused
  * later by another company). A ticker that fails stays out, with the reason.
  */
 
@@ -27,6 +28,8 @@ export const LAB_FORMER_SCHEMA = [
      note text,
      checked_at timestamptz NOT NULL DEFAULT now()
    )`,
+  // Which vetting rule judged the row: a rejection under an older rule is checked again.
+  `ALTER TABLE lab.former_member ADD COLUMN IF NOT EXISTS rule integer NOT NULL DEFAULT 1`,
   // Members as the lake sees them: a vetted former member gets its own id.
   `CREATE OR REPLACE VIEW lab.membership AS
      SELECT p.group_id, p.symbol, coalesce(p.instrument_id, f.instrument_id) AS instrument_id,
@@ -39,6 +42,12 @@ export const LAB_FORMER_SCHEMA = [
 /** How long after leaving the index a former member's bars are kept (labels need the days after). */
 export const FORMER_TAIL_DAYS = 100;
 const MAX_HOLE_SESSIONS = 10;
+/**
+ * Vetting rule version. 2: bars may stop up to ten sessions before the
+ * member left (trading often ends a few days before the index drops a name:
+ * a takeover closing, a failed bank).
+ */
+export const FORMER_RULE = 2;
 const BATCH = 10;
 
 export type LabSymbolBars = (request: {
@@ -91,11 +100,17 @@ export function vetFormer(
       first,
       last,
     };
-  const lastIn = inSpan.at(-1);
-  if (lastIn && last < lastIn)
-    return { status: 'rejected', note: `bars stop ${last}, before leaving ${end}`, first, last };
+  const tail = inSpan.filter((d) => d > last).length;
+  if (tail > MAX_HOLE_SESSIONS)
+    return {
+      status: 'rejected',
+      note: `bars stop ${last}, ${tail} sessions before leaving ${end}`,
+      first,
+      last,
+    };
   let hole = 0;
   for (const d of inSpan) {
+    if (d > last) break;
     hole = have.has(d) ? 0 : hole + 1;
     if (hole > MAX_HOLE_SESSIONS)
       return {
@@ -105,7 +120,11 @@ export function vetFormer(
         last,
       };
   }
-  return { status: 'verified', note: `covers ${span.from} to ${end}`, first, last };
+  const note =
+    tail > 0
+      ? `covers ${span.from} to ${last} (trading stopped ${tail} sessions before leaving ${end})`
+      : `covers ${span.from} to ${end}`;
+  return { status: 'verified', note, first, last };
 }
 
 /**
@@ -119,14 +138,15 @@ export async function vetFormerMembers(
   end: string,
   sessions: readonly string[],
   maxBatches = 3,
-): Promise<number> {
+): Promise<{ vetted: number; remaining: number }> {
   const spans = await sql<{ symbol: string; from: string; to: string | null }[]>`
     select p.symbol, min(p.from_date)::text as from,
            case when bool_or(p.to_date is null) then null else max(p.to_date)::text end as to
       from companion.membership_period p
      where p.group_id = 'sp500' and p.instrument_id is null
        and (p.to_date is null or p.to_date > ${from})
-       and not exists (select 1 from lab.former_member f where f.symbol = p.symbol)
+       and not exists (select 1 from lab.former_member f where f.symbol = p.symbol
+                         and (f.status = 'verified' or f.rule >= ${FORMER_RULE}))
      group by p.symbol order by p.symbol`;
   let vetted = 0;
   for (let i = 0; i < spans.length && i / BATCH < maxBatches; i += BATCH) {
@@ -147,14 +167,17 @@ export async function vetFormerMembers(
       );
       await sql`
         insert into lab.former_member (symbol, instrument_id, status, member_from, member_to,
-          first_day, last_day, note)
+          first_day, last_day, note, rule)
         values (${s.symbol}, ${formerInstrumentId(s.symbol)}::uuid, ${v.status}, ${span.from}::date,
-          ${s.to}::date, ${v.first}::date, ${v.last}::date, ${v.note})
-        on conflict (symbol) do nothing`;
+          ${s.to}::date, ${v.first}::date, ${v.last}::date, ${v.note}, ${FORMER_RULE})
+        on conflict (symbol) do update set status = excluded.status,
+          member_from = excluded.member_from, member_to = excluded.member_to,
+          first_day = excluded.first_day, last_day = excluded.last_day, note = excluded.note,
+          rule = excluded.rule, checked_at = now()`;
       vetted++;
     }
   }
-  return vetted;
+  return { vetted, remaining: spans.length - vetted };
 }
 
 function toSeries(json: string, cutAfter: string | null, adjustment: string): BarSeries {

@@ -77,6 +77,13 @@ whether anything it found is real, with every try counted.
    view `lab.membership` gives vetted members that id, and the lake, the checks and the engine
    read membership through it. Unvetted names stay unpriced and stay in the O315 bound.
 
+   Amended 2026-12-17 after the first Mac pass (83 of 116 verified, 25 rejected only because
+   trading stopped 2 to 10 days before the index dropped them, SIVB and FRC among them): the bars
+   may also stop up to ten sessions before leaving (vetting rule 2; rejections under rule 1 are
+   checked again). Ranks are over each day's members, so when the set of vetted members changes
+   (`lab.rank_state` keeps its fingerprint) every stored day is ranked again, once vetting, bar
+   fetches and features have all caught up.
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315
