@@ -1,0 +1,23 @@
+/**
+ * ML feature store v1 inside Pattern Lab (spec docs/ml/ml_features_spec_v1.md,
+ * ADR 0210). Shared names for the ML host and the app.
+ */
+
+/** GICS sectors as the spec names them, with their Select Sector SPDR ETF (spec §5). */
+export const ML_SECTOR_ETFS = {
+  'Information Technology': 'XLK',
+  Financials: 'XLF',
+  Energy: 'XLE',
+  'Health Care': 'XLV',
+  'Consumer Discretionary': 'XLY',
+  'Consumer Staples': 'XLP',
+  Industrials: 'XLI',
+  Materials: 'XLB',
+  Utilities: 'XLU',
+  'Real Estate': 'XLRE',
+  'Communication Services': 'XLC',
+} as const;
+export type MlSector = keyof typeof ML_SECTOR_ETFS;
+
+/** Tickers the lake prices for context only (no index membership): the sector ETFs. */
+export const ML_CONTEXT_SYMBOLS: readonly string[] = Object.values(ML_SECTOR_ETFS);

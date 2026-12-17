@@ -181,7 +181,15 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
              '1 of 1 combinations hold up (41,200 tries).', now() - interval '1 hour', now()
         from o returning id::text, run_no`);
     runNo = run!.run_no;
-    const s = { events: 640, days: 410, mean: 0.0021, sharpe: 0.21, t: 4.2, hitRate: 0.47 };
+    const s = {
+      events: 640,
+      days: 410,
+      sessions: 820,
+      mean: 0.0021,
+      sharpe: 0.21,
+      t: 4.2,
+      hitRate: 0.47,
+    };
     const result = {
       runId: run!.id,
       engine: 'lab-engine 1',
@@ -247,6 +255,9 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   await expect(card).toHaveAttribute('data-verdict', 'holds_up');
   await expect(card).toContainText('≤ 18.50 (its 20th percentile)');
   await expect(card).toContainText('Score after correcting for the search: 99%, needs 95%');
+  // Per trade: the all-days average over the days with a signal (0.21% × 820 / 410).
+  await expect(card).toContainText('0.42% above the index average per trade');
+  await expect(card.getByTestId('lab-candidate-years')).toContainText('Above average per trade');
   await expect(card.getByTestId('lab-candidate-years')).toContainText('2018');
   await card.getByRole('button', { name: 'Open the lockbox' }).click();
   await expect(card.getByTestId('lab-lockbox-result')).toContainText('waiting for the ML host');

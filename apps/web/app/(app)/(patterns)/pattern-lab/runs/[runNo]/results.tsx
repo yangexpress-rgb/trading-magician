@@ -1,5 +1,6 @@
 import {
   labColumns,
+  labPerTrade,
   labResultLine,
   labRuleLines,
   type LabCandidate,
@@ -32,6 +33,18 @@ const TONE: Record<LabVerdictCode, 'ok' | 'warn' | 'neutral' | 'danger'> = {
 const pct = (x: number, digits = 2) => `${(x * 100).toFixed(digits)}%`;
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 
+/**
+ * How much a rule beat the index average: per trade (one holding period, on the
+ * days it signals) where the figures carry the session count, else the average
+ * over every test day with no-signal days as 0 (results scored before that).
+ */
+function aboveAverage(s: { mean: number; days: number; sessions?: number | undefined }): string {
+  const perTrade = labPerTrade(s);
+  return perTrade === null
+    ? `${pct(s.mean)} above the index average, averaged over every test day (days without a signal count as 0)`
+    : `${pct(perTrade)} above the index average per trade (one holding period), ${pct(s.mean)} averaged over all ${n(s.sessions ?? 0)} test days`;
+}
+
 interface LockboxProps {
   runId: string;
   runNo: number;
@@ -51,7 +64,7 @@ function Lockbox({ c, p }: { c: LabCandidate; p: LockboxProps }) {
       {o.status === 'requested'
         ? 'waiting for the ML host to score it.'
         : o.result
-          ? `${n(o.result.events)} events on ${n(o.result.days)} days, ${pct(o.result.mean)} a day above the index average (t ${o.result.t.toFixed(2)}), ${o.result.from} to ${o.result.to}.`
+          ? `${n(o.result.events)} events on ${n(o.result.days)} days, ${aboveAverage(o.result)} (t ${o.result.t.toFixed(2)}), ${o.result.from} to ${o.result.to}.`
           : `could not be scored: ${o.error ?? 'no reason given'}`}
     </div>
   );
@@ -87,8 +100,8 @@ function CandidateCard({
       </ul>
       <ul className="space-y-1 text-sm">
         <li>
-          Out of sample: {n(c.events)} events on {n(c.days)} days, {pct(c.mean)} a day above the
-          index average after costs (t {c.t.toFixed(2)}).
+          Out of sample: {n(c.events)} events on {n(c.days)} days with a signal, {aboveAverage(c)}{' '}
+          after costs (t {c.t.toFixed(2)}).
         </li>
         <li>
           Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95% (deflated
@@ -103,8 +116,9 @@ function CandidateCard({
           {pooled ? 'their pooled' : 'its'} 95th percentile (t {controlP95.toFixed(2)}).
         </li>
         <li>
-          Missing former-member prices could lower the daily figure to {pct(c.bias.worstMean)}{' '}
-          (worst case, {n(c.bias.missingEvents)} events they might have added).
+          Missing former-member prices could lower the average over all test days to{' '}
+          {pct(c.bias.worstMean)} (worst case, {n(c.bias.missingEvents)} events they might have
+          added).
         </li>
         <li>
           Chosen by {c.foldsChosen} of the yearly searches
@@ -118,7 +132,11 @@ function CandidateCard({
           <tr className="text-ink-muted">
             <th className="pr-4 text-left font-normal">Test year</th>
             <th className="pr-4 text-right font-normal">Events</th>
-            <th className="pr-4 text-right font-normal">Above average a day</th>
+            <th className="pr-4 text-right font-normal">
+              {c.years.every((y) => labPerTrade(y) !== null)
+                ? 'Above average per trade'
+                : 'Above average (all days)'}
+            </th>
             <th className="text-right font-normal">Hit rate</th>
           </tr>
         </thead>
@@ -130,7 +148,11 @@ function CandidateCard({
                 {y.outOfSample === false ? ' (before it was chosen)' : ''}
               </td>
               <td className="pr-4 text-right">{n(y.events)}</td>
-              <td className="pr-4 text-right">{pct(y.mean)}</td>
+              <td className="pr-4 text-right">
+                {pct(
+                  c.years.every((v) => labPerTrade(v) !== null) ? (labPerTrade(y) ?? 0) : y.mean,
+                )}
+              </td>
               <td className="text-right">{pct(y.hitRate, 0)}</td>
             </tr>
           ))}

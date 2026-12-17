@@ -12,6 +12,8 @@ const num = z.number();
 const stats = z.object({
   events: z.number().int(),
   days: z.number().int(),
+  /** Every session of the period (days without a signal count as 0 in `mean`). */
+  sessions: z.number().int().optional(),
   mean: num,
   sharpe: num,
   t: num,
@@ -214,6 +216,7 @@ export const LabLockboxFigures = z.object({
   sharpe: num,
   t: num,
   hitRate: num,
+  sessions: z.number().int().optional(),
   years: z.array(stats.extend({ year: z.number().int() })),
 });
 export type LabLockboxFigures = z.infer<typeof LabLockboxFigures>;
@@ -225,3 +228,17 @@ export const LabLockboxResultPush = z.object({
   error: z.string().max(500).nullable(),
 });
 export type LabLockboxResultPush = z.infer<typeof LabLockboxResultPush>;
+
+/**
+ * The extra return per trade (one holding period) on the days a rule signals:
+ * `mean` averages every session with no-signal days as 0, so it is scaled by
+ * sessions ÷ signal days. Null where the figures don't carry the session count
+ * (results scored before it was stored).
+ */
+export function labPerTrade(s: {
+  mean: number;
+  days: number;
+  sessions?: number | undefined;
+}): number | null {
+  return s.sessions && s.days > 0 ? (s.mean * s.sessions) / s.days : null;
+}
