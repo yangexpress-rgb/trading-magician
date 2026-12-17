@@ -37,13 +37,16 @@ reuses all of that instead of a second agent.
    `bars` fetch in batches of 25; updates re-read the last 10 days and compare the stored adjusted
    closes: if the provider re-based the history (a dividend or split), that instrument is
    downloaded again in full. Bars stop at the last session whose close has passed.
-3. **Checks (D2).** Each pass records six checks the page shows: no rows after the last closed
+3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored
    ones), app parity (sampled feature
    values equal the app's registry measure through `MarketView`/`computeMetric`), members as of
-   each day (ranks only over that day's members), and survivorship (former members are in the
-   lake; unpriced symbols are listed, not hidden).
+   each day (ranks only over that day's members), survivorship (former members are in the
+   lake; unpriced symbols are listed, not hidden), and ranks reach the last session in the bars
+   (added 2026-12-17: a current member whose feed has nothing for the last session, such as a
+   halted listing the membership file still names, is left out of the days it has no bar instead
+   of holding back the universe, and the check names it).
 4. **Feature library v1 (N739, F1–F4).** `packages/domain/src/lab/library.ts`: per-stock
    families (returns, distance from and slope of moving averages, volatility, Parkinson range
    volatility, ATR %, day range, relative and dollar volume, RSI, gap, close location, range

@@ -502,12 +502,16 @@ async function computeRanks(
     select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const after = last?.d ?? null;
   // Ready through the last day every current member (and market symbol) has features for.
+  // A member whose feed was asked for the last session and has nothing newer (a halted or
+  // delisted listing the membership file still names) is left out, so one stale stock
+  // never holds back the universe; it is simply not ranked on days it has no bar.
   const [ready] = await sql<{ d: string | null; missing: number }[]>`
     with current_members as (
       select distinct p.instrument_id from companion.membership_period p
        join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR} and s.status = 'ok'
        where p.group_id = ${LAB_GROUP} and p.instrument_id is not null
          and p.from_date <= ${expected} and (p.to_date is null or p.to_date > ${expected})
+         and not (s.last_day < ${expected}::date and s.tried_for = ${expected}::date)
     ), reach as (
       select c.instrument_id, (select max(day) from lab.feature f
          where f.instrument_id = c.instrument_id and f.bar_size = ${BAR}
@@ -827,7 +831,38 @@ async function runChecks(
     label: 'Former members are included, not just today’s list',
     passed: (sv?.former_priced ?? 0) > 0 || (sv?.former ?? 0) === 0,
     checked: sv?.former ?? 0,
-    detail: `${sv?.former_priced ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced; ${sv?.unresolved ?? 0} have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed (mostly delisted).`,
+    detail: `${sv?.former_priced ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced; ${sv?.unresolved ?? 0} (mostly delisted) have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed. Results can still lean on survivors until those are priced or the bias is measured (O315).`,
+  });
+
+  // 7. Ranks and market context reach the last session the bars reach; members whose bars
+  // stopped early are named (they are left out of the days they have no bar).
+  const [reach] = await sql<{ bars: string | null; ranked: string | null }[]>`
+    select (select max(day)::text from lab.bar where bar_size = ${BAR}) as bars,
+      (select max(day)::text from lab.market
+        where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}) as ranked`;
+  const stale = await sql<{ symbol: string; last: string }[]>`
+    select distinct i.symbol, s.last_day::text as last from companion.membership_period p
+      join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR}
+      join companion.instrument i on i.id = p.instrument_id
+     where p.group_id = ${LAB_GROUP} and p.from_date <= ${expected}
+       and (p.to_date is null or p.to_date > ${expected})
+       and s.last_day is not null and s.last_day < ${expected}::date
+     order by 1 limit 10`;
+  const staleText =
+    stale.length === 0
+      ? 'Every current member has a bar for the last session.'
+      : `Current members whose bars stop early: ${stale.map((x) => `${x.symbol} (${x.last})`).join(', ')}.`;
+  const ranksCurrent = !!reach?.bars && reach.ranked === reach.bars;
+  out.push({
+    id: 'ranks_current',
+    label: 'Ranks reach the last session in the bars',
+    passed: ranksCurrent,
+    checked: 1,
+    detail: `${
+      ranksCurrent
+        ? `Ranks and market context reach ${reach?.ranked}.`
+        : `Ranks reach ${reach?.ranked ?? 'no day yet'}, bars reach ${reach?.bars ?? 'no day yet'}.`
+    } ${staleText}`,
   });
 
   for (const c of out)
