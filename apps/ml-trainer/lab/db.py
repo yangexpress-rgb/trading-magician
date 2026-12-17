@@ -1,0 +1,171 @@
+"""Loads a discovery run's dataset from the ML host's local store and keeps its ledger (N747).
+
+Reads only the companion's own Postgres: schema `lab` (labels, features, ranks,
+market context, the column manifest, the run) and `companion.membership_period`
+(who was in the S&P 500 on each day). Nothing here talks to the cloud.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from typing import Any
+
+import numpy as np
+import psycopg
+
+from .engine import Dataset, Ledger
+
+LIBRARY_VERSION = 1
+GROUP = "sp500"
+
+LEDGER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS lab.trial (
+  run_id text NOT NULL,
+  trial_no integer NOT NULL,
+  fold integer NOT NULL,
+  control boolean NOT NULL,
+  rule text NOT NULL,
+  levels double precision[] NOT NULL,
+  train jsonb NOT NULL,
+  test jsonb NOT NULL,
+  PRIMARY KEY (run_id, trial_no)
+)
+"""
+
+_NAN_ARRAY = "array(select coalesce(x, 'NaN'::real) from unnest({col}) x)"
+
+
+def load_spec(conn: psycopg.Connection, run_id: str) -> dict[str, Any]:
+    row = conn.execute("select spec::text from lab.run where id = %s", (run_id,)).fetchone()
+    if not row:
+        raise SystemExit(f"run {run_id} is not on this computer")
+    return json.loads(row[0])
+
+
+def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+    manifest = conn.execute(
+        "select idx, key, kind from lab.column_manifest where version = %s order by idx", (LIBRARY_VERSION,)
+    ).fetchall()
+    own = [k for _, k, kind in manifest if kind == "own"]
+    rank = [k for _, k, kind in manifest if kind == "rank"]
+    market = [k for _, k, kind in manifest if kind == "market"]
+    columns = own + rank + market
+
+    days = [
+        r[0]
+        for r in conn.execute(
+            "select distinct day::text from lab.label where run_id = %s order by 1", (run_id,)
+        ).fetchall()
+    ]
+    day_ix = {d: i for i, d in enumerate(days)}
+    mkt: dict[str, np.ndarray] = {}
+    for d, v in conn.execute(
+        f"select day::text, {_NAN_ARRAY.format(col='v')} from lab.market where bar_size = '1d' and version = %s and day between %s and %s",
+        (LIBRARY_VERSION, search_from, search_to),
+    ):
+        mkt[d] = np.asarray(v, dtype=np.float32)
+    nan_mkt = np.full(len(market), np.nan, dtype=np.float32)
+
+    inst_ix: dict[str, int] = {}
+    parts: dict[str, list[Any]] = {k: [] for k in ("X", "ret", "win", "day", "exit", "inst")}
+    years = sorted({d[:4] for d in days})
+    for year in years:
+        rows = conn.execute(
+            f"""
+            select l.instrument_id::text, l.day::text, l.exit_day::text, l.ret, l.win,
+                   {_NAN_ARRAY.format(col='f.v')}, {_NAN_ARRAY.format(col='r.v')}
+              from lab.label l
+              join lab.feature f on f.instrument_id = l.instrument_id and f.bar_size = '1d'
+                   and f.version = %(v)s and f.day = l.day
+              left join lab.feature_rank r on r.instrument_id = l.instrument_id and r.bar_size = '1d'
+                   and r.version = %(v)s and r.day = l.day
+             where l.run_id = %(run)s and l.day between %(a)s and %(b)s
+               and exists (select 1 from companion.membership_period p
+                            where p.group_id = %(g)s and p.instrument_id = l.instrument_id
+                              and p.from_date <= l.day and (p.to_date is null or l.day < p.to_date))
+             order by l.day, l.instrument_id
+            """,
+            {"v": LIBRARY_VERSION, "run": run_id, "a": f"{year}-01-01", "b": f"{year}-12-31", "g": GROUP},
+        ).fetchall()
+        if not rows:
+            continue
+        n = len(rows)
+        X = np.full((n, len(columns)), np.nan, dtype=np.float32)
+        for i, (inst, d, ex, ret, win, fv, rv) in enumerate(rows):
+            X[i, : len(own)] = fv[: len(own)]
+            if rv is not None:
+                X[i, len(own) : len(own) + len(rank)] = rv[: len(rank)]
+            X[i, len(own) + len(rank) :] = mkt.get(d, nan_mkt)[: len(market)]
+            parts["ret"].append(ret)
+            parts["win"].append(win)
+            parts["day"].append(day_ix[d])
+            parts["exit"].append(day_ix.get(ex, len(days)))
+            parts["inst"].append(inst_ix.setdefault(inst, len(inst_ix)))
+        parts["X"].append(X)
+
+    left = {
+        r[0]
+        for r in conn.execute(
+            """select instrument_id::text from companion.membership_period where group_id = %s
+                and instrument_id is not null group by instrument_id having bool_and(to_date is not null)""",
+            (GROUP,),
+        ).fetchall()
+    }
+    by_ix = {i: k for k, i in inst_ix.items()}
+    inst = np.asarray(parts["inst"], dtype=np.int64)
+    left_index = np.array([by_ix[i] in left for i in range(len(by_ix))], dtype=bool)[inst] if len(inst) else np.zeros(0, bool)
+
+    # Member-days of members the lake has no prices for, by year (O315 bias bound).
+    unpriced: dict[int, int] = {}
+    for y, n in conn.execute(
+        """select extract(year from d)::int, count(*)::int
+             from companion.membership_period p,
+                  lateral unnest(%s::text[]::date[]) as d
+            where p.group_id = %s and p.instrument_id is null
+              and p.from_date <= d and (p.to_date is null or d < p.to_date)
+            group by 1""",
+        (days, GROUP),
+    ).fetchall():
+        unpriced[int(y)] = int(n)
+
+    return Dataset(
+        X=np.concatenate(parts["X"]) if parts["X"] else np.zeros((0, len(columns)), np.float32),
+        ret=np.asarray(parts["ret"], dtype=np.float64),
+        win=np.asarray(parts["win"], dtype=bool),
+        day=np.asarray(parts["day"], dtype=np.int64),
+        exit_day=np.asarray(parts["exit"], dtype=np.int64),
+        inst=inst,
+        days=days,
+        columns=columns,
+        left_index=left_index,
+        unpriced_by_year=unpriced,
+    )
+
+
+def fingerprint(ds: Dataset, spec: dict[str, Any]) -> str:
+    """The dataset's snapshot fingerprint: same data and spec, same fingerprint."""
+    h = hashlib.sha256()
+    h.update(json.dumps(spec, sort_keys=True).encode())
+    h.update(json.dumps(ds.columns).encode())
+    h.update(np.ascontiguousarray(ds.day).tobytes())
+    h.update(np.ascontiguousarray(ds.inst).tobytes())
+    h.update(np.ascontiguousarray(ds.ret).tobytes())
+    h.update(np.nan_to_num(ds.X, nan=-9e9).tobytes())
+    return h.hexdigest()[:16]
+
+
+def save_ledger(conn: psycopg.Connection, run_id: str, ledger: Ledger, columns: list[str]) -> None:
+    conn.execute(LEDGER_SCHEMA)
+    conn.execute("delete from lab.trial where run_id = %s", (run_id,))
+    buf = io.StringIO()
+    with conn.cursor().copy(
+        "copy lab.trial (run_id, trial_no, fold, control, rule, levels, train, test) from stdin"
+    ) as copy:
+        for t in ledger.trials:
+            rule = " and ".join(f"{columns[a.col]} {'>=' if a.side == 'ge' else '<='} q{a.q:.1f}" for a in t.atoms)
+            copy.write_row(
+                (run_id, t.no, t.fold, t.control, rule, list(t.levels), json.dumps(t.train.as_dict()), json.dumps(t.test.as_dict()))
+            )
+    del buf

@@ -11,6 +11,7 @@ import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { runLabPass } from './lab';
 import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
+import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runTrainer, type RunResult } from './python';
 
 /** The companion's version, sent with each hello. */
@@ -265,8 +266,27 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
               signal: options.signal,
               mode: 'miner',
             }));
-    const labRuns = new LabRuns(store.sql, client, cloud, options.labExecutor ?? noEngine, {
+    // The real engine runs only alongside the real trainer; a test passes its own or none.
+    const labExecutor =
+      options.labExecutor ??
+      (options.trainer
+        ? noEngine
+        : labEngine({
+            client,
+            storeUrl: store.url,
+            python: () => ensurePython(options.home, options.log),
+            log: options.log,
+          }));
+
+    const engineOptions = {
+      client,
+      storeUrl: store.url,
+      python: () => ensurePython(options.home, options.log),
       log: options.log,
+    };
+    const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
+      log: options.log,
+      ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     return await runJobs(
       companionJobs(store, client, trainer, cloud, miner, labRuns),

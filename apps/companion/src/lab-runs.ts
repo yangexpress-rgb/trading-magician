@@ -1,5 +1,5 @@
 import type { LabRunsAnswer } from '@tm/db';
-import { LabRunSpec, type LabRunStage, type LabRunStatePush } from '@tm/domain';
+import { LabLockboxTask, LabRunSpec, type LabRunStage, type LabRunStatePush } from '@tm/domain';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
@@ -55,9 +55,14 @@ export const noEngine: LabRunExecutor = async () => {
 
 const PROGRESS_EVERY_MS = 60_000;
 
+/** Scores a frozen candidate on the lockbox and pushes the answer (V2, N748). */
+export type LabLockboxScorer = (task: LabLockboxTask, sql: postgres.Sql) => Promise<void>;
+
 export interface LabRunsOptions {
   now?: () => Date;
   log?: (line: string) => void;
+  /** Answers lockbox openings; without one they wait for a companion that has the engine. */
+  lockbox?: LabLockboxScorer;
 }
 
 /**
@@ -68,6 +73,7 @@ export class LabRuns {
   private current: { id: string; abort: AbortController; done: Promise<void> } | undefined;
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
+  private readonly lockbox: LabLockboxScorer | undefined;
 
   constructor(
     private readonly sql: postgres.Sql,
@@ -78,6 +84,7 @@ export class LabRuns {
   ) {
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? (() => undefined);
+    this.lockbox = options.lockbox;
   }
 
   async ensureSchema(): Promise<void> {
@@ -129,12 +136,24 @@ export class LabRuns {
       cancelled += gone.length;
       if (this.current?.id === id) this.current.abort.abort();
     }
+    // Lockbox openings are short: answered here, one pass at a time, never alongside a run.
+    let lockboxes = 0;
+    if (this.lockbox && !this.current)
+      for (const task of answer.openings ?? []) {
+        const [sent] = await this.sql<{ n: number }[]>`
+          select count(*)::int as n from companion.pushed
+           where client_key = ${`lab_lockbox_result:${task.id}`}`;
+        if ((sent?.n ?? 0) > 0) continue;
+        await this.lockbox(LabLockboxTask.parse(task), this.sql);
+        lockboxes += 1;
+      }
     let started: string | undefined;
     if (!this.current) started = await this.startNext();
     return {
       host: true,
       received,
       cancelled,
+      lockboxes,
       running: this.current?.id ?? null,
       started: started ?? null,
     };

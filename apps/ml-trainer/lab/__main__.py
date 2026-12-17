@@ -1,0 +1,99 @@
+"""Runs one Pattern Lab discovery run on the ML host (N747, N748).
+
+    python -m lab --run-id <id> --out <result.json>
+
+Reads the run's spec and labels from the local store (DATABASE_URL), runs the
+engine, keeps the trial ledger in `lab.trial` and writes the result as JSON.
+Progress goes to stdout as JSON lines {"stage", "done", "total"} for the
+companion to report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import time
+
+import psycopg
+
+from . import db
+from .engine import lockbox_figures, run_discovery
+
+ENGINE_VERSION = "lab-engine 1"
+
+
+def emit(**fields: object) -> None:
+    print(json.dumps(fields, default=str), flush=True)
+
+
+def clean(x: object) -> object:
+    """JSON without NaN or infinities (the cloud's parser refuses them): those become null."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {str(k): clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [clean(v) for v in x]
+    if hasattr(x, "item"):  # numpy scalars
+        return clean(x.item())
+    return x
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--lockbox", help="JSON {from, to, atoms}: score a frozen candidate on lockbox labels")
+    a = p.parse_args()
+    if a.lockbox:
+        return lockbox(a.run_id, json.loads(a.lockbox), a.out)
+    started = time.time()
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        spec = db.load_spec(conn, a.run_id)
+        obj = spec["objective"]
+        emit(stage="preparing", done=0, total=1, message="Loading features and labels")
+        ds = db.load_dataset(conn, a.run_id, obj["searchFrom"], obj["searchTo"])
+        if len(ds.day) == 0:
+            raise SystemExit("No labelled member rows in the search period")
+        loaded = time.time()
+        fp = db.fingerprint(ds, spec)
+        emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features")
+        result, ledger = run_discovery(
+            ds,
+            seed=int(spec["seed"]),
+            trial_cap=int(spec["trialCap"]),
+            max_conditions=int(spec["maxConditions"]),
+            progress=lambda stage, done, total: emit(stage=stage, done=done, total=total),
+        )
+        emit(stage="reporting", done=0, total=1, message="Saving the trial ledger")
+        db.save_ledger(conn, a.run_id, ledger, ds.columns)
+        result.update(
+            {
+                "runId": a.run_id,
+                "engine": ENGINE_VERSION,
+                "seed": spec["seed"],
+                "fingerprint": fp,
+                "seconds": {"load": round(loaded - started, 1), "total": round(time.time() - started, 1)},
+            }
+        )
+    with open(a.out, "w") as f:
+        json.dump(clean(result), f, allow_nan=False)
+    emit(stage="reporting", done=1, total=1, message="Done")
+
+
+def lockbox(label_run_id: str, task: dict, out: str) -> None:
+    """The lockbox result of one frozen candidate: labels under `label_run_id`, no search."""
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        ds = db.load_dataset(conn, label_run_id, task["from"], task["to"])
+    if len(ds.day) == 0:
+        raise SystemExit("No labelled member rows in the lockbox")
+    figures = {"from": task["from"], "to": task["to"], **lockbox_figures(ds, task["atoms"])}
+    with open(out, "w") as f:
+        json.dump(clean(figures), f, allow_nan=False)
+    emit(stage="reporting", done=1, total=1, message="Lockbox scored")
+
+
+if __name__ == "__main__":
+    main()

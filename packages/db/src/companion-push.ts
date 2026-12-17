@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
+  LabLockboxResultPush,
+  LabRunResultPush,
   LabRunStatePush,
   LabStatusPush,
   StudyRegisterUpload,
@@ -10,7 +12,13 @@ import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
-import { applyLabRunState, applyLabStatus, LabRefused } from './lab';
+import {
+  applyLabLockboxResult,
+  applyLabRunResult,
+  applyLabRunState,
+  applyLabStatus,
+  LabRefused,
+} from './lab';
 import {
   agentConnections,
   companionPushes,
@@ -48,6 +56,8 @@ export const COMPANION_PUSH_KINDS = [
   'lab_status',
   /** A discovery run's state, on each change (P1, N744, ADR 0208). */
   'lab_run_state',
+  'lab_run_result',
+  'lab_lockbox_result',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -227,6 +237,8 @@ export const PUSH_SCHEMAS = {
   study_results: StudyResultsUpload,
   lab_status: LabStatusPush,
   lab_run_state: LabRunStatePush,
+  lab_run_result: LabRunResultPush,
+  lab_lockbox_result: LabLockboxResultPush,
 } as const;
 
 export interface PushSummary {
@@ -738,6 +750,17 @@ export async function applyCompanionPushes(options: {
             );
           } else if (push.kind === 'lab_status') {
             applied = await applyLabStatus(sp, options.research, {
+              connectionId: push.connectionId,
+              source: await companionLabel(sp, push.connectionId),
+              payload: push.payload,
+            });
+          } else if (push.kind === 'lab_lockbox_result') {
+            applied = await applyLabLockboxResult(sp, {
+              connectionId: push.connectionId,
+              payload: push.payload,
+            });
+          } else if (push.kind === 'lab_run_result') {
+            applied = await applyLabRunResult(sp, options.research, {
               connectionId: push.connectionId,
               source: await companionLabel(sp, push.connectionId),
               payload: push.payload,

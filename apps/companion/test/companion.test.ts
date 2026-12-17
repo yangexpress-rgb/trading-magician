@@ -100,7 +100,10 @@ const cloud = (async (input: string | URL | Request, init?: RequestInit) => {
     });
   }
   if (url.pathname.endsWith('/fetches/fl')) {
-    return Response.json({ status: 'done', answer: { host: false, runs: [], cancelled: [] } });
+    return Response.json({
+      status: 'done',
+      answer: { host: false, runs: [], cancelled: [], openings: [] },
+    });
   }
   if (url.pathname.endsWith('/fetches/f1')) {
     return Response.json({

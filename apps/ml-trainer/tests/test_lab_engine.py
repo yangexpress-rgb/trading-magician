@@ -1,0 +1,114 @@
+"""Pattern Lab engine on synthetic data (P1c/P1d, N747, N748).
+
+A planted rule (feature 0 high and feature 1 low) lifts the outcome in every
+year; the engine must find it out of sample, call it "Holds up", keep the
+control run from finding anything as strong, and give the same result from
+the same seed.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, run_discovery, Ledger
+
+
+def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3) -> Dataset:
+    rng = np.random.default_rng(seed)
+    days = []
+    d = np.datetime64("2016-01-04")
+    while d <= np.datetime64("2024-12-31"):
+        if np.is_busday(d):
+            days.append(str(d))
+        d += np.timedelta64(1, "D")
+    n_days = len(days)
+    day = np.repeat(np.arange(n_days), n_inst)
+    inst = np.tile(np.arange(n_inst), n_days)
+    n = len(day)
+    X = rng.normal(size=(n, 6)).astype(np.float32)
+    X[rng.random(n) < 0.02, 2] = np.nan
+    market = rng.normal(0, 0.01, n_days)[day]
+    ret = market + rng.normal(0, 0.03, n)
+    if planted:
+        ret += np.where((X[:, 0] > 0.8) & (X[:, 1] < -0.5), 0.02, 0.0)
+    exit_day = np.minimum(day + 10, n_days - 1)
+    keep = exit_day < n_days - 1
+    return Dataset(
+        X=X[keep], ret=ret[keep], win=ret[keep] > 0.01,
+        day=day[keep], exit_day=exit_day[keep], inst=inst[keep], days=days,
+        columns=[f"f{i}" for i in range(6)],
+        left_index=(inst[keep] % 10 == 0), unpriced_by_year={y: 200 for y in range(2016, 2025)},
+    )
+
+
+def test_finds_the_planted_rule_and_it_holds_up():
+    ds = synthetic()
+    stages = []
+    result, ledger = run_discovery(ds, seed=7, trial_cap=4_000, max_conditions=3, progress=lambda s, d, t: stages.append(s))
+    assert result["trials"]["total"] <= 4_000
+    assert result["trials"]["search"] > 0 and result["trials"]["control"] > 0
+    assert 1 <= result["trials"]["effective"] <= result["trials"]["search"]
+    top = result["candidates"][0]
+    cols = {a["column"] for a in top["atoms"]}
+    assert {"f0", "f1"} <= cols
+    assert top["verdict"]["code"] == "holds_up", top["verdict"]
+    assert top["yearsPositive"] >= 6
+    assert top["t"] > result["control"]["p95"]
+    assert {"screening", "searching", "control", "validating"} <= set(stages)
+    stable = {f["column"] for f in result["features"] if f["stable"]}
+    assert {"f0", "f1"} <= stable
+
+
+def test_nothing_holds_up_without_a_pattern():
+    result, _ = run_discovery(synthetic(planted=False), seed=7, trial_cap=4_000, max_conditions=2)
+    assert all(c["verdict"]["code"] != "holds_up" for c in result["candidates"])
+
+
+def test_same_seed_same_result():
+    ds = synthetic(n_inst=30)
+    a, la = run_discovery(ds, seed=11, trial_cap=1_500, max_conditions=2)
+    b, lb = run_discovery(ds, seed=11, trial_cap=1_500, max_conditions=2)
+    assert [t.rule_key() for t in la.trials] == [t.rule_key() for t in lb.trials]
+    assert a["candidates"][0]["key"] == b["candidates"][0]["key"]
+    assert a["candidates"][0]["t"] == b["candidates"][0]["t"]
+
+
+def test_control_keeps_each_stock_and_moves_dates_in_blocks():
+    ds = synthetic(n_inst=5)
+    excess, win, ok = block_shuffle(ds, 3)
+    assert ok.mean() > 0.95
+    assert not np.allclose(excess[ok], ds.excess[ok])
+    # A stock's shuffled outcomes are its own outcomes from other dates.
+    for i in range(5):
+        rows = (ds.inst == i) & ok
+        assert set(np.round(excess[rows], 12)) <= set(np.round(ds.excess[ds.inst == i], 12))
+
+
+def test_deflated_sharpe_falls_with_more_trials():
+    rng = np.random.default_rng(1)
+    s = rng.normal(0.002, 0.01, 1_000)
+    assert deflated_sharpe(s, 1, 0.01) > deflated_sharpe(s, 10_000, 0.01)
+
+
+def test_identical_trials_count_once():
+    ledger = Ledger(1_000, 1)
+    m = np.zeros(1_000, bool)
+    m[:300] = True
+    from lab.engine import Trial, Stats, Atom
+    z = Stats(0, 0, 0, 0, 0, 0)
+    for k in range(50):
+        ledger.add(Trial(k, 2017, False, (Atom(0, "ge", 0.8),), (0.0,), z, z), m if k % 2 else ~m)
+    eff, _ = effective_count(ledger, 50)
+    assert eff < 3
+
+
+def test_lockbox_scores_the_frozen_rule_only():
+    from lab.engine import lockbox_figures
+
+    ds = synthetic()
+    figs = lockbox_figures(ds, [
+        {"column": "f0", "side": "ge", "q": 0.8, "level": 0.8},
+        {"column": "f1", "side": "le", "q": 0.3, "level": -0.5},
+    ])
+    assert figs["events"] > 1_000 and figs["mean"] > 0.01 and figs["t"] > 10
+    assert [y["year"] for y in figs["years"]][0] == 2016

@@ -1,0 +1,620 @@
+"""Pattern Lab discovery engine (requirements v0.1 §5–§7; P1 plan P1c/P1d; N747, N748).
+
+Pure numpy and scikit-learn over one in-memory dataset: one row per member stock
+and search-period session with a known label. Nothing here reads a database.
+
+Per walk-forward fold (test years 2017–2024, each trained only on the years
+before it, purged at the boundary):
+
+1. Screen: gradient-boosted trees (HistGradientBoosting) and a regularised
+   logistic baseline on the fold's training rows; features ranked by
+   permutation importance on the last training year.
+2. Search: rules of up to three "feature above / below a training quantile"
+   conditions on the fold's top features, by beam search. Every combination
+   scored is one trial in the ledger.
+3. The fold's top rules are scored on its test year: that is the
+   out-of-sample record.
+
+The same pipeline runs again on outcomes shuffled in blocks of dates (the
+null-model control). A candidate is a rule (feature, side, quantile) that
+folds chose; its verdict needs the deflated Sharpe on the effective trial
+count, the control's 95th percentile, 6 of 8 test years, 200 events and the
+O315 worst case (O322).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import numpy as np
+from scipy.stats import kurtosis, norm, skew
+
+TEST_YEARS = list(range(2017, 2025))
+PURGE_SESSIONS = 10
+FOLD_TOP_FEATURES = 16
+LOW_QUANTILES = (0.1, 0.2, 0.3)
+HIGH_QUANTILES = (0.7, 0.8, 0.9)
+FOLD_TOP_RULES = 5
+MIN_TRAIN_EVENTS = 200
+SCREEN_ROWS = 150_000
+VALID_ROWS = 50_000
+CONTROL_BLOCK = 20
+EFFECTIVE_SAMPLE = 400
+EFFECTIVE_ROWS = 20_000
+# O322 ("holds up").
+MIN_DSR = 0.95
+MIN_YEARS_POSITIVE = 6
+MIN_EVENTS = 200
+CONTROL_PERCENTILE = 95.0
+EULER_GAMMA = 0.5772156649015329
+
+Progress = Callable[[str, int, int], None]
+
+
+@dataclass
+class Dataset:
+    """Rows are (member stock, session) pairs with a known label, in the search period."""
+
+    X: np.ndarray  # (N, F) float32, NaN where a feature has no value
+    ret: np.ndarray  # (N,) label return after costs
+    win: np.ndarray  # (N,) bool
+    day: np.ndarray  # (N,) int index into days
+    exit_day: np.ndarray  # (N,) int index into days of the exit fill
+    inst: np.ndarray  # (N,) int instrument index
+    days: list[str]
+    columns: list[str]
+    left_index: np.ndarray | None = None  # (N,) bool: the stock later left the index
+    unpriced_by_year: dict[int, int] = field(default_factory=dict)  # member-days without prices
+    excess: np.ndarray = field(init=False)
+    year: np.ndarray = field(init=False)
+
+    def __post_init__(self) -> None:
+        n_days = len(self.days)
+        counts = np.bincount(self.day, minlength=n_days)
+        sums = np.bincount(self.day, weights=self.ret, minlength=n_days)
+        day_mean = np.divide(sums, counts, out=np.zeros(n_days), where=counts > 0)
+        # Excess over the day's universe average: a rule must beat holding everything that day.
+        self.excess = self.ret - day_mean[self.day]
+        day_years = np.array([int(d[:4]) for d in self.days], dtype=np.int32)
+        self.year = day_years[self.day]
+
+
+@dataclass(frozen=True)
+class Atom:
+    col: int
+    side: str  # 'ge' or 'le'
+    q: float
+
+    @property
+    def key(self) -> str:
+        return f"{self.col}:{self.side}:{self.q:.1f}"
+
+
+@dataclass
+class Stats:
+    events: int
+    days: int
+    mean: float  # mean of the per-day average excess
+    sharpe: float  # per event-day
+    t: float
+    hit_rate: float
+
+    def as_dict(self) -> dict[str, float | int]:
+        return {
+            "events": self.events,
+            "days": self.days,
+            "mean": self.mean,
+            "sharpe": self.sharpe,
+            "t": self.t,
+            "hitRate": self.hit_rate,
+        }
+
+
+def day_series(ds: Dataset, mask: np.ndarray, excess: np.ndarray) -> np.ndarray:
+    """The rule's per-day average excess over days with events (one equal-weight basket a day)."""
+    n_days = len(ds.days)
+    cnt = np.bincount(ds.day[mask], minlength=n_days)
+    tot = np.bincount(ds.day[mask], weights=excess[mask], minlength=n_days)
+    has = cnt > 0
+    return tot[has] / cnt[has]
+
+
+def stats_of(ds: Dataset, mask: np.ndarray, excess: np.ndarray, win: np.ndarray) -> Stats:
+    events = int(mask.sum())
+    if events == 0:
+        return Stats(0, 0, 0.0, 0.0, 0.0, 0.0)
+    series = day_series(ds, mask, excess)
+    n = len(series)
+    mean = float(series.mean())
+    sd = float(series.std(ddof=1)) if n > 1 else 0.0
+    sharpe = mean / sd if sd > 0 else 0.0
+    return Stats(events, n, mean, sharpe, sharpe * math.sqrt(n), float(win[mask].mean()))
+
+
+def thresholds(values: np.ndarray, qs: tuple[float, ...]) -> np.ndarray:
+    v = values[np.isfinite(values)]
+    if len(v) == 0:
+        return np.full(len(qs), np.nan)
+    return np.quantile(v, qs)
+
+
+def atom_mask(X: np.ndarray, atom: Atom, level: float) -> np.ndarray:
+    col = X[:, atom.col]
+    with np.errstate(invalid="ignore"):
+        return (col >= level) if atom.side == "ge" else (col <= level)
+
+
+def fold_rows(ds: Dataset, test_year: int) -> tuple[np.ndarray, np.ndarray]:
+    """Training rows (years before, purged) and test rows (the test year)."""
+    test = ds.year == test_year
+    test_days = np.flatnonzero(np.array([d.startswith(str(test_year)) for d in ds.days]))
+    if len(test_days) == 0:
+        return np.zeros(len(ds.day), bool), test
+    start = int(test_days[0])
+    # Purge: no training label is decided within PURGE_SESSIONS of the test year or exits in it.
+    train = (ds.year < test_year) & (ds.day < start - PURGE_SESSIONS) & (ds.exit_day < start)
+    return train, test
+
+
+def screen(ds: Dataset, train: np.ndarray, win: np.ndarray, seed: int) -> dict[str, Any]:
+    """Model screen on one fold: feature ranking by permutation importance (E1, E2)."""
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.inspection import permutation_importance
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import roc_auc_score
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.default_rng(seed)
+    rows = np.flatnonzero(train)
+    years = ds.year[rows]
+    last = int(years.max())
+    fit_rows = rows[years < last] if (years < last).any() else rows[: int(len(rows) * 0.8)]
+    val_rows = rows[years == last] if (years < last).any() else rows[int(len(rows) * 0.8) :]
+    if len(fit_rows) > SCREEN_ROWS:
+        fit_rows = np.sort(rng.choice(fit_rows, SCREEN_ROWS, replace=False))
+    if len(val_rows) > VALID_ROWS:
+        val_rows = np.sort(rng.choice(val_rows, VALID_ROWS, replace=False))
+    Xf, yf = ds.X[fit_rows], win[fit_rows]
+    Xv, yv = ds.X[val_rows], win[val_rows]
+    trees = HistGradientBoostingClassifier(
+        max_iter=150, learning_rate=0.1, max_leaf_nodes=31, early_stopping=False, random_state=seed
+    ).fit(Xf, yf)
+    logistic = make_pipeline(
+        SimpleImputer(strategy="median"), StandardScaler(), LogisticRegression(C=0.1, max_iter=300)
+    ).fit(Xf, yf)
+    two_classes = len(np.unique(yv)) == 2
+    auc_trees = float(roc_auc_score(yv, trees.predict_proba(Xv)[:, 1])) if two_classes else float("nan")
+    auc_logistic = float(roc_auc_score(yv, logistic.predict_proba(Xv)[:, 1])) if two_classes else float("nan")
+    if two_classes:
+        imp = permutation_importance(trees, Xv, yv, n_repeats=3, scoring="roc_auc", random_state=seed)
+        importance = imp.importances_mean
+    else:
+        importance = np.zeros(ds.X.shape[1])
+    order = np.argsort(-importance, kind="stable")
+    top = [int(c) for c in order[:FOLD_TOP_FEATURES] if importance[c] > 0]
+    if not top:  # nothing beat noise: search the first features by importance anyway
+        top = [int(c) for c in order[:FOLD_TOP_FEATURES]]
+    return {
+        "aucTrees": auc_trees,
+        "aucLogistic": auc_logistic,
+        "importance": importance,
+        "top": top,
+        "fitRows": int(len(fit_rows)),
+        "validRows": int(len(val_rows)),
+    }
+
+
+@dataclass
+class Trial:
+    no: int
+    fold: int
+    control: bool
+    atoms: tuple[Atom, ...]
+    levels: tuple[float, ...]
+    train: Stats
+    test: Stats
+
+    def rule_key(self) -> str:
+        return "&".join(sorted(a.key for a in self.atoms))
+
+
+class Ledger:
+    """Every combination scored is one trial (E6); a reservoir keeps masks for the effective count."""
+
+    def __init__(self, n_rows: int, seed: int) -> None:
+        self.trials: list[Trial] = []
+        rng = np.random.default_rng(seed + 1)
+        self.sample_rows = np.sort(rng.choice(n_rows, min(EFFECTIVE_ROWS, n_rows), replace=False))
+        self.reservoir: list[np.ndarray] = []
+        self.rng = rng
+        self.seen = 0
+
+    def add(self, trial: Trial, mask: np.ndarray) -> None:
+        self.trials.append(trial)
+        if trial.control:
+            return
+        self.seen += 1
+        bits = mask[self.sample_rows]
+        if len(self.reservoir) < EFFECTIVE_SAMPLE:
+            self.reservoir.append(bits)
+        else:
+            j = int(self.rng.integers(0, self.seen))
+            if j < EFFECTIVE_SAMPLE:
+                self.reservoir[j] = bits
+
+
+def beam_search(
+    ds: Dataset,
+    excess: np.ndarray,
+    win: np.ndarray,
+    train: np.ndarray,
+    test: np.ndarray,
+    features: list[int],
+    budget: int,
+    max_conditions: int,
+    fold: int,
+    control: bool,
+    ledger: Ledger,
+    on_trial: Callable[[], None],
+) -> list[Trial]:
+    """Beam search over atoms on the fold's features (E3); returns the fold's trials, best first."""
+    atoms: list[Atom] = []
+    levels: list[float] = []
+    for c in features:
+        lo = thresholds(ds.X[train, c], LOW_QUANTILES)
+        hi = thresholds(ds.X[train, c], HIGH_QUANTILES)
+        for q, v in zip(LOW_QUANTILES, lo):
+            if np.isfinite(v):
+                atoms.append(Atom(c, "le", q))
+                levels.append(float(v))
+        for q, v in zip(HIGH_QUANTILES, hi):
+            if np.isfinite(v):
+                atoms.append(Atom(c, "ge", q))
+                levels.append(float(v))
+    masks = [atom_mask(ds.X, a, lv) for a, lv in zip(atoms, levels)]
+    trials: list[Trial] = []
+    seen: set[frozenset[int]] = set()
+
+    def score(idx: tuple[int, ...], mask: np.ndarray) -> Trial | None:
+        if len(trials) >= budget:
+            return None
+        tr = stats_of(ds, mask & train, excess, win)
+        te = stats_of(ds, mask & test, excess, win)
+        trial = Trial(
+            len(ledger.trials) + 1, fold, control, tuple(atoms[i] for i in idx), tuple(levels[i] for i in idx), tr, te
+        )
+        trials.append(trial)
+        ledger.add(trial, mask)
+        on_trial()
+        return trial
+
+    a_n = len(atoms)
+    remaining = max(0, budget - a_n)
+    widths = {2: max(1, int(remaining * 0.6 / max(a_n, 1))), 3: max(1, int(remaining * 0.4 / max(a_n, 1)))}
+    beam: list[tuple[tuple[int, ...], np.ndarray, Trial]] = []
+    for i in range(a_n):
+        t = score((i,), masks[i])
+        if t is None:
+            break
+        seen.add(frozenset((i,)))
+        if t.train.events >= MIN_TRAIN_EVENTS:
+            beam.append(((i,), masks[i], t))
+    for level in range(2, max_conditions + 1):
+        beam.sort(key=lambda b: -b[2].train.t)
+        beam = beam[: widths.get(level, 1)]
+        nxt: list[tuple[tuple[int, ...], np.ndarray, Trial]] = []
+        for idx, mask, _ in beam:
+            cols = {atoms[i].col for i in idx}
+            for j in range(a_n):
+                if atoms[j].col in cols:
+                    continue
+                key = frozenset((*idx, j))
+                if key in seen:
+                    continue
+                seen.add(key)
+                m = mask & masks[j]
+                t = score((*idx, j), m)
+                if t is None:
+                    break
+                if t.train.events >= MIN_TRAIN_EVENTS:
+                    nxt.append(((*idx, j), m, t))
+        beam = nxt
+    ranked = [t for t in trials if t.train.events >= MIN_TRAIN_EVENTS]
+    ranked.sort(key=lambda t: -t.train.t)
+    return ranked
+
+
+def block_shuffle(ds: Dataset, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Outcomes moved to other dates in blocks of sessions, each stock keeping its own (control)."""
+    n_days = len(ds.days)
+    rng = np.random.default_rng(seed + 7)
+    blocks = [list(range(s, min(s + CONTROL_BLOCK, n_days))) for s in range(0, n_days, CONTROL_BLOCK)]
+    order = rng.permutation(len(blocks))
+    mapped = np.concatenate([np.array(blocks[o]) for o in order])
+    # Day d takes the outcome of day target[d]; blocks of unequal length wrap within range.
+    target = np.empty(n_days, dtype=np.int64)
+    target[: len(mapped)] = mapped[:n_days]
+    n_inst = int(ds.inst.max()) + 1
+    grid = np.full((n_days, n_inst), -1, dtype=np.int64)
+    grid[ds.day, ds.inst] = np.arange(len(ds.day))
+    src = grid[target[ds.day], ds.inst]
+    ok = src >= 0
+    excess = np.where(ok, ds.excess[np.maximum(src, 0)], np.nan)
+    win = np.where(ok, ds.win[np.maximum(src, 0)], False)
+    return excess, win, ok
+
+
+def effective_count(ledger: Ledger, raw: int) -> tuple[float, float]:
+    """Trials grouped by how alike their signals are (V3): participation ratio of a sample."""
+    k = len(ledger.reservoir)
+    if k < 2:
+        return float(raw), 1.0
+    M = np.array(ledger.reservoir, dtype=np.float64)
+    sd = M.std(axis=1)
+    M = M[sd > 0]
+    if len(M) < 2:
+        return 1.0, 1.0 / max(k, 1)
+    C = np.corrcoef(M)
+    lam = np.clip(np.linalg.eigvalsh(np.nan_to_num(C)), 0, None)
+    pr = float(lam.sum() ** 2 / (lam**2).sum()) if (lam**2).sum() > 0 else 1.0
+    ratio = pr / len(M)
+    return max(1.0, raw * ratio), ratio
+
+
+def expected_max_sharpe(n_trials: float, var_sharpe: float) -> float:
+    """Expected best Sharpe of n_trials unskilled tries (Bailey and López de Prado)."""
+    if n_trials <= 1 or var_sharpe <= 0:
+        return 0.0
+    sd = math.sqrt(var_sharpe)
+    return sd * ((1 - EULER_GAMMA) * norm.ppf(1 - 1 / n_trials) + EULER_GAMMA * norm.ppf(1 - 1 / (n_trials * math.e)))
+
+
+def deflated_sharpe(series: np.ndarray, n_trials: float, var_sharpe: float) -> float:
+    """Probability the true Sharpe beats the best of n_trials unskilled tries (DSR)."""
+    n = len(series)
+    if n < 3:
+        return 0.0
+    sd = series.std(ddof=1)
+    if sd <= 0:
+        return 0.0
+    sr = series.mean() / sd
+    sr0 = expected_max_sharpe(n_trials, var_sharpe)
+    g3 = float(skew(series))
+    g4 = float(kurtosis(series, fisher=False))
+    denom = 1 - g3 * sr + (g4 - 1) / 4 * sr * sr
+    if denom <= 0:
+        return 0.0
+    return float(norm.cdf((sr - sr0) * math.sqrt(n - 1) / math.sqrt(denom)))
+
+
+def with_missing(series: np.ndarray, events: int, missing: float, value: float) -> np.ndarray:
+    """The per-day series with `missing` events at `value` spread over its days (bias bound)."""
+    if events <= 0 or missing <= 0 or len(series) == 0:
+        return series
+    share = missing / (events + missing)
+    return series * (1 - share) + value * share
+
+
+def run_discovery(
+    ds: Dataset,
+    seed: int,
+    trial_cap: int,
+    max_conditions: int,
+    progress: Progress = lambda stage, done, total: None,
+) -> tuple[dict[str, Any], Ledger]:
+    folds = [y for y in TEST_YEARS if (ds.year == y).any() and (ds.year < y).any()]
+    per_fold = max(1, trial_cap // (2 * max(len(folds), 1)))
+    ledger = Ledger(len(ds.day), seed)
+    total = per_fold * len(folds) * 2
+    done = [0]
+
+    def tick(stage: str) -> Callable[[], None]:
+        def f() -> None:
+            done[0] += 1
+            if done[0] % 250 == 0:
+                progress(stage, done[0], total)
+
+        return f
+
+    c_excess, c_win, c_ok = block_shuffle(ds, seed)
+    runs: dict[bool, dict[str, Any]] = {}
+    screens: list[dict[str, Any]] = []
+    for control in (False, True):
+        excess = c_excess if control else ds.excess
+        win = c_win if control else ds.win
+        usable = c_ok if control else np.ones(len(ds.day), bool)
+        picks: list[tuple[int, Trial]] = []
+        method: list[np.ndarray] = []
+        for y in folds:
+            train, test = fold_rows(ds, y)
+            train &= usable
+            test &= usable
+            progress("control" if control else "screening", done[0], total)
+            sc = screen(ds, train, win, seed + y)
+            if not control:
+                screens.append({"testYear": y, **{k: v for k, v in sc.items() if k != "importance"}, "_imp": sc["importance"]})
+            progress("control" if control else "searching", done[0], total)
+            ranked = beam_search(
+                ds, excess, win, train, test, sc["top"], per_fold, max_conditions, y, control, ledger,
+                tick("control" if control else "searching"),
+            )
+            chosen: list[Trial] = []
+            for t in ranked:
+                if len(chosen) >= FOLD_TOP_RULES:
+                    break
+                if any(t.rule_key() == c.rule_key() for c in chosen):
+                    continue
+                chosen.append(t)
+            picks.extend((y, t) for t in chosen)
+            if chosen:
+                best = chosen[0]
+                m = np.ones(len(ds.day), bool)
+                for a, lv in zip(best.atoms, best.levels):
+                    m &= atom_mask(ds.X, a, lv)
+                method.append(day_series(ds, m & test, excess))
+        runs[control] = {"picks": picks, "method": np.concatenate(method) if method else np.zeros(0)}
+
+    progress("validating", done[0], total)
+    main_trials = [t for t in ledger.trials if not t.control]
+    raw = len(main_trials)
+    effective, ratio = effective_count(ledger, raw)
+    sharpes = np.array([t.train.sharpe for t in main_trials if t.train.days > 1])
+    var_sharpe = float(sharpes.var(ddof=1)) if len(sharpes) > 1 else 0.0
+
+    def candidates(picks: list[tuple[int, Trial]], excess: np.ndarray, win: np.ndarray, usable: np.ndarray) -> list[dict[str, Any]]:
+        by_rule: dict[str, list[tuple[int, Trial]]] = {}
+        for y, t in picks:
+            by_rule.setdefault(t.rule_key(), []).append((y, t))
+        out = []
+        for key, chosen in by_rule.items():
+            series_parts, years, events = [], [], 0
+            for y, t in chosen:
+                _, test = fold_rows(ds, y)
+                m = test & usable
+                for a, lv in zip(t.atoms, t.levels):
+                    m &= atom_mask(ds.X, a, lv)
+                s = day_series(ds, m, excess)
+                series_parts.append(s)
+                st = stats_of(ds, m, excess, win)
+                events += st.events
+                years.append({"year": y, **st.as_dict(), "levels": list(t.levels)})
+            series = np.concatenate(series_parts) if series_parts else np.zeros(0)
+            n = len(series)
+            sd = float(series.std(ddof=1)) if n > 1 else 0.0
+            sharpe = float(series.mean() / sd) if sd > 0 else 0.0
+            last = chosen[-1][1]
+            out.append(
+                {
+                    "key": key,
+                    # Frozen thresholds: the quantile over the whole search period (never the lockbox).
+                    "atoms": [
+                        {"col": a.col, "column": ds.columns[a.col], "side": a.side, "q": a.q,
+                         "level": float(thresholds(ds.X[:, a.col], (a.q,))[0])}
+                        for a in last.atoms
+                    ],
+                    "foldsChosen": len(chosen),
+                    "years": years,
+                    "events": events,
+                    "days": n,
+                    "mean": float(series.mean()) if n else 0.0,
+                    "sharpe": sharpe,
+                    "t": sharpe * math.sqrt(n),
+                    "_series": series,
+                }
+            )
+        out.sort(key=lambda c: -c["t"])
+        return out
+
+    real = candidates(runs[False]["picks"], ds.excess, ds.win, np.ones(len(ds.day), bool))
+    ctrl = candidates(runs[True]["picks"], c_excess, c_win, c_ok)
+    ctrl_t = np.array([c["t"] for c in ctrl]) if ctrl else np.zeros(1)
+    control_p95 = float(np.percentile(ctrl_t, CONTROL_PERCENTILE))
+
+    # O315 bias bound: member-days the lake has no prices for, at the priced events' rate.
+    priced_by_year = {int(y): int((ds.year == y).sum()) for y in folds}
+    worst = float(np.percentile(ds.excess, 1)) if len(ds.excess) else 0.0
+    left = ds.left_index if ds.left_index is not None else np.zeros(len(ds.day), bool)
+    departed = float(ds.excess[left].mean()) if left.any() else 0.0
+
+    for c in real:
+        missing = sum(
+            yr["events"] * ds.unpriced_by_year.get(yr["year"], 0) / max(priced_by_year.get(yr["year"], 1), 1)
+            for yr in c["years"]
+        )
+        s = c.pop("_series")
+        c["dsrRaw"] = deflated_sharpe(s, raw, var_sharpe)
+        c["dsrEffective"] = deflated_sharpe(s, effective, var_sharpe)
+        ws = with_missing(s, c["events"], missing, worst)
+        avg = with_missing(s, c["events"], missing, departed)
+        c["bias"] = {
+            "missingEvents": missing,
+            "worstExcess": worst,
+            "worstMean": float(ws.mean()) if len(ws) else 0.0,
+            "worstDsrEffective": deflated_sharpe(ws, effective, var_sharpe),
+            "departedExcess": departed,
+            "averageMean": float(avg.mean()) if len(avg) else 0.0,
+        }
+        c["yearsPositive"] = sum(1 for yr in c["years"] if yr["mean"] > 0)
+        c["verdict"] = verdict(c, control_p95, len(folds))
+    for c in ctrl:
+        c.pop("_series", None)
+
+    imp = np.array([s.pop("_imp") for s in screens]) if screens else np.zeros((0, ds.X.shape[1]))
+    in_top = np.zeros(ds.X.shape[1], dtype=int)
+    for s in screens:
+        for col in s["top"]:
+            in_top[col] += 1
+    features = [
+        {
+            "col": int(c),
+            "column": ds.columns[c],
+            "folds": int(in_top[c]),
+            "meanImportance": float(imp[:, c].mean()) if len(imp) else 0.0,
+            "stable": bool(in_top[c] > len(screens) / 2),
+            "oneYear": bool(in_top[c] == 1),
+        }
+        for c in np.argsort(-in_top, kind="stable")
+        if in_top[c] > 0
+    ]
+    method_series = runs[False]["method"]
+    ctrl_method = runs[True]["method"]
+    result = {
+        "folds": folds,
+        "trials": {"total": len(ledger.trials), "search": raw, "control": len(ledger.trials) - raw, "effective": effective, "effectiveRatio": ratio, "perFold": per_fold},
+        "varSharpe": var_sharpe,
+        "screens": [{k: (v if k != "top" else [ds.columns[i] for i in v]) for k, v in s.items()} for s in screens],
+        "features": features,
+        "candidates": real[:20],
+        "control": {"candidates": len(ctrl), "p95": control_p95, "best": ctrl[0]["t"] if ctrl else 0.0},
+        "method": {
+            "days": int(len(method_series)),
+            "mean": float(method_series.mean()) if len(method_series) else 0.0,
+            "t": _t(method_series),
+            "controlT": _t(ctrl_method),
+        },
+        "dataset": {"rows": int(len(ds.day)), "days": len(ds.days), "features": ds.X.shape[1], "unpricedByYear": ds.unpriced_by_year},
+    }
+    return result, ledger
+
+
+def _t(series: np.ndarray) -> float:
+    n = len(series)
+    if n < 2:
+        return 0.0
+    sd = float(series.std(ddof=1))
+    return float(series.mean() / sd * math.sqrt(n)) if sd > 0 else 0.0
+
+
+def verdict(c: dict[str, Any], control_p95: float, n_folds: int) -> dict[str, str]:
+    """The plain-language verdict and the first bar a candidate misses (O322)."""
+    need_years = min(MIN_YEARS_POSITIVE, n_folds)
+    if c["events"] < MIN_EVENTS:
+        return {"code": "too_few", "text": f"Too few events ({c['events']:,} out of sample; needs {MIN_EVENTS})"}
+    if c["dsrEffective"] < MIN_DSR:
+        return {"code": "not_significant", "text": "Not significant after correction"}
+    if c["t"] <= control_p95:
+        return {"code": "control", "text": "No better than the control"}
+    if c["yearsPositive"] < need_years:
+        return {"code": "unsteady", "text": f"Positive in {c['yearsPositive']} of {n_folds} test years; needs {need_years}"}
+    if c["bias"]["worstDsrEffective"] < MIN_DSR or c["bias"]["worstMean"] <= 0:
+        return {"code": "bias", "text": "Not trusted: missing former-member prices"}
+    return {"code": "holds_up", "text": "Holds up"}
+
+
+def lockbox_figures(ds: Dataset, atoms: list[dict[str, Any]]) -> dict[str, Any]:
+    """A frozen candidate on the lockbox rows (V2): its frozen thresholds, nothing refitted."""
+    m = np.ones(len(ds.day), bool)
+    for a in atoms:
+        if a["column"] not in ds.columns:
+            raise ValueError(f"column {a['column']} is not in this library")
+        m &= atom_mask(ds.X, Atom(ds.columns.index(a["column"]), a["side"], float(a["q"])), float(a["level"]))
+    st = stats_of(ds, m, ds.excess, ds.win)
+    years = []
+    for y in sorted({int(v) for v in ds.year}):
+        ys = stats_of(ds, m & (ds.year == y), ds.excess, ds.win)
+        years.append({"year": y, **ys.as_dict()})
+    return {"rows": int(len(ds.day)), **st.as_dict(), "years": years}

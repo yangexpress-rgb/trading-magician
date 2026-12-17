@@ -57,6 +57,13 @@
       "when": 1797472600000,
       "tag": "0007_lab_artifact",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797485000000,
+      "tag": "0008_lab_run_result",
+      "breakpoints": true
     }
   ]
 }

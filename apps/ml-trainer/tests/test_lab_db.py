@@ -1,0 +1,106 @@
+"""Pattern Lab engine against a local store laid out like the ML host's (N747).
+
+Builds schema `lab` and `companion.membership_period` in a throwaway database,
+then runs `python -m lab` end to end: members only, features, ranks and market
+columns in manifest order, unpriced member-days counted, the ledger kept and
+the result written. Needs ML_TEST_DATABASE_URL; skipped without it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import psycopg
+import pytest
+
+URL = os.environ.get("ML_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="ML_TEST_DATABASE_URL is not set")
+ROOT = Path(__file__).resolve().parents[1]
+
+DDL = """
+create schema lab;
+create schema companion;
+create table lab.run (id text primary key, run_no int not null, spec jsonb not null, status text not null);
+create table lab.column_manifest (version int, idx int, key text, kind text, family text, params jsonb, app jsonb, label text);
+create table lab.feature (instrument_id uuid, bar_size text, version int, day date, v real[]);
+create table lab.feature_rank (instrument_id uuid, bar_size text, version int, day date, v real[]);
+create table lab.market (bar_size text, version int, day date, v real[]);
+create table lab.label (run_id text, instrument_id uuid, day date, exit_day date, ret double precision, win boolean, reason text);
+create table companion.membership_period (group_id text, instrument_id uuid, symbol text, from_date date, to_date date);
+"""
+
+
+@pytest.fixture()
+def store_url():
+    assert URL
+    name = f"tm_labtest_{secrets.token_hex(4)}"
+    with psycopg.connect(URL, autocommit=True) as owner:
+        owner.execute(f"create database {name}")
+    head, tail = URL.rsplit("/", 1)
+    url = f"{head}/{name}"
+    yield url
+    with psycopg.connect(URL, autocommit=True) as owner:
+        owner.execute(f"drop database {name} with (force)")
+
+
+def uid(i: int) -> str:
+    return f"00000000-0000-4000-8000-{i:012d}"
+
+
+def test_runs_end_to_end(store_url: str, tmp_path: Path):
+    rng = np.random.default_rng(5)
+    days = [str(d) for d in np.arange(np.datetime64("2016-01-04"), np.datetime64("2018-12-31")) if np.is_busday(d)]
+    spec = {
+        "id": "run-1", "runNo": 1, "seed": 3, "trialCap": 600, "maxConditions": 2,
+        "objective": {"searchFrom": "2016-01-04", "searchTo": "2018-12-31",
+                      "win": {"kind": "triple_barrier", "targetPct": 6, "stopPct": 4, "sessions": 10}},
+    }
+    with psycopg.connect(store_url, autocommit=True) as c:
+        c.execute(DDL)
+        c.execute("insert into lab.run values ('run-1', 1, %s, 'running')", (json.dumps(spec),))
+        for idx, (key, kind) in enumerate([("a", "own"), ("b", "own"), ("xrank:a", "rank"), ("mkt:SPY:a", "market")]):
+            c.execute("insert into lab.column_manifest values (1, %s, %s, %s, 'f', '{}', null, %s)", (idx, key, kind, key))
+        # Five priced stocks; stock 4 left the index at 2017-07-01; one unpriced member all along.
+        for i in range(5):
+            c.execute("insert into companion.membership_period values ('sp500', %s, %s, '2015-01-01', %s)",
+                      (uid(i), f"S{i}", "2017-07-01" if i == 4 else None))
+        c.execute("insert into companion.membership_period values ('sp500', null, 'GONE', '2015-01-01', null)")
+        rows_f, rows_r, rows_l = [], [], []
+        for i in range(5):
+            for k, d in enumerate(days[:-11]):
+                a, b = rng.normal(), rng.normal()
+                ret = rng.normal(0, 0.03) + (0.03 if a > 0.8 else 0)
+                rows_f.append((uid(i), "1d", 1, d, [a, None if k % 50 == 0 else b]))
+                rows_r.append((uid(i), "1d", 1, d, [rng.random()]))
+                rows_l.append(("run-1", uid(i), d, days[k + 11], ret, ret > 0.02, "time"))
+        c.cursor().executemany("insert into lab.feature values (%s,%s,%s,%s,%s)", rows_f)
+        c.cursor().executemany("insert into lab.feature_rank values (%s,%s,%s,%s,%s)", rows_r)
+        c.cursor().executemany("insert into lab.label values (%s,%s,%s,%s,%s,%s,%s)", rows_l)
+        c.cursor().executemany("insert into lab.market values ('1d', 1, %s, %s)", [(d, [0.5]) for d in days])
+
+    out = tmp_path / "result.json"
+    proc = subprocess.run(
+        [sys.executable, "-m", "lab", "--run-id", "run-1", "--out", str(out)],
+        cwd=ROOT, env={**os.environ, "DATABASE_URL": store_url}, capture_output=True, text=True, timeout=600,
+    )
+    assert proc.returncode == 0, proc.stderr
+    lines = [json.loads(x) for x in proc.stdout.splitlines() if x.startswith("{")]
+    assert {"preparing", "screening", "searching", "control", "validating", "reporting"} <= {x["stage"] for x in lines}
+    result = json.loads(out.read_text())
+    # Stock 4's rows after it left are not members; 2016 trains only, so folds are 2017 and 2018.
+    assert result["folds"] == [2017, 2018]
+    assert result["dataset"]["features"] == 4
+    member_rows = 4 * (len(days) - 11) + sum(1 for d in days[:-11] if d < "2017-07-01")
+    assert result["dataset"]["rows"] == member_rows
+    assert result["dataset"]["unpricedByYear"]["2017"] > 200
+    assert len(result["fingerprint"]) == 16
+    assert result["candidates"] and result["candidates"][0]["atoms"][0]["column"] in {"a", "b", "xrank:a", "mkt:SPY:a"}
+    with psycopg.connect(store_url) as c:
+        n, ctrl = c.execute("select count(*), count(*) filter (where control) from lab.trial where run_id = 'run-1'").fetchone()
+    assert n == result["trials"]["total"] and ctrl == result["trials"]["control"] > 0

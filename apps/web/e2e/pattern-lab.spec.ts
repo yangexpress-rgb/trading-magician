@@ -147,3 +147,104 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   await expect(form.getByLabel('Target, % up')).toHaveCount(0);
   await expect(form.getByLabel('Holding, sessions')).toHaveValue('10');
 });
+
+test('a finished run shows its ranked cards and opens the lockbox once (N747, N748)', async ({
+  page,
+}) => {
+  const coreUrl = process.env.DATABASE_URL;
+  const researchUrl = process.env.RESEARCH_DATABASE_URL;
+  if (!coreUrl || !researchUrl)
+    throw new Error('DATABASE_URL and RESEARCH_DATABASE_URL are required');
+  const core = createDb(coreUrl, { max: 1 });
+  const research = createDb(researchUrl, { max: 1 });
+  let runNo = 0;
+  try {
+    const [run] = await core.db.execute<{ id: string; run_no: number }>(sql`
+      with o as (
+        insert into lab_objective (definition, search_from, search_to, lockbox_from, lockbox_to)
+        values (${JSON.stringify({
+          universe: 'sp500',
+          side: 'long',
+          win: { kind: 'triple_barrier', targetPct: 6, stopPct: 4, sessions: 10 },
+          costs: { slippageBps: 5 },
+          searchFrom: '2016-01-04',
+          searchTo: '2024-12-31',
+        })}::text::jsonb, '2016-01-04', '2024-12-31', '2025-01-02', '2026-12-16')
+        returning id)
+      insert into lab_run (run_no, objective_id, seed, trial_cap, max_conditions, status, message,
+                           started_at, finished_at)
+      select coalesce((select max(run_no) from lab_run), 0) + 1, o.id, 42, 50000, 3, 'done',
+             '1 of 1 combinations hold up (41,200 tries).', now() - interval '1 hour', now()
+        from o returning id::text, run_no`);
+    runNo = run!.run_no;
+    const s = { events: 640, days: 410, mean: 0.0021, sharpe: 0.21, t: 4.2, hitRate: 0.47 };
+    const result = {
+      runId: run!.id,
+      engine: 'lab-engine 1',
+      seed: 42,
+      fingerprint: 'e2e0fingerprint',
+      seconds: { load: 40, total: 2_400 },
+      folds: [2017, 2018],
+      trials: {
+        total: 50_000,
+        search: 41_200,
+        control: 8_800,
+        effective: 3_100,
+        effectiveRatio: 0.075,
+        perFold: 3_125,
+      },
+      features: [
+        { col: 0, column: 'rsi:2', folds: 8, meanImportance: 0.01, stable: true, oneYear: false },
+      ],
+      screens: [{ testYear: 2017, aucTrees: 0.54, aucLogistic: 0.52, top: ['rsi:2'] }],
+      candidates: [
+        {
+          key: '0:le:0.2',
+          atoms: [{ col: 0, column: 'rsi:2', side: 'le', q: 0.2, level: 18.5 }],
+          foldsChosen: 2,
+          years: [
+            { year: 2017, levels: [18], ...s },
+            { year: 2018, levels: [19], ...s },
+          ],
+          ...s,
+          dsrRaw: 0.97,
+          dsrEffective: 0.99,
+          yearsPositive: 2,
+          bias: {
+            missingEvents: 12,
+            worstExcess: -0.06,
+            worstMean: 0.0019,
+            worstDsrEffective: 0.98,
+            departedExcess: -0.001,
+            averageMean: 0.002,
+          },
+          verdict: { code: 'holds_up', text: 'Holds up' },
+        },
+      ],
+      control: { candidates: 30, p95: 2.4, best: 2.9 },
+      method: { days: 800, mean: 0.0015, t: 3.1, controlT: 0.4 },
+      dataset: { rows: 1_100_000, days: 2_260, features: 84, unpricedByYear: { '2017': 9_000 } },
+    };
+    await research.db.execute(sql`
+      insert into lab_artifact (kind, connection_id, source, made_at, payload)
+      values ('run_result', ${randomUUID()}::uuid, 'e2e', now(),
+              ${JSON.stringify({ runId: run!.id, madeAt: new Date().toISOString(), result })}::text::jsonb)`);
+  } finally {
+    await Promise.all([core.close(), research.close()]);
+  }
+
+  const email = uniqueEmail('pattern-lab-lockbox');
+  await signUpAndVerify(page, email, 'Lockbox Admin');
+  await makeAdmin(email);
+  await page.goto(`/pattern-lab/runs/${runNo}`);
+  const results = page.getByTestId('lab-run-results');
+  await expect(results).toContainText('1 of 1 combinations hold up (41,200 tries).');
+  const card = page.getByTestId('lab-candidate');
+  await expect(card).toHaveAttribute('data-verdict', 'holds_up');
+  await expect(card).toContainText('at or below 18.5 (its 20th percentile)');
+  await expect(card).toContainText('99% chance it is real');
+  await expect(card.getByTestId('lab-candidate-years')).toContainText('2018');
+  await card.getByRole('button', { name: 'Open the lockbox' }).click();
+  await expect(card.getByTestId('lab-lockbox-result')).toContainText('waiting for the ML host');
+  await expect(card.getByRole('button', { name: 'Open the lockbox' })).toHaveCount(0);
+});
