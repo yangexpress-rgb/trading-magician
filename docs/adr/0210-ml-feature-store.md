@@ -76,9 +76,27 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    universe), adding `y_fwd_ret_5_xs` against that universe's median that day; the manifest's
    `labels` section lists them. Labels are never joined into the feature files.
 
+8. **Tests and late feeds (N761, step 4).** The §12 tests run in CI: no look-ahead on 50 random
+   (stock, day) pairs and engine parity (`packages/backtest/src/lab-ml-parity.test.ts`);
+   survivorship on the real history (CELG present to 2019-11-20, gone after) and on a removed
+   member in the Parquet job (`membership.test.ts`, `test_lab_features.py`); rank sanity
+   (`rank_sanity`: every `__rank`/`__srank` in [0, 1] and its daily median within 0.05 of 0.5,
+   tie-heavy columns bounds only), which the job also runs on its newest day and reports as
+   `rank_failures`; label timing (`ml-labels.test.ts`). The VIX feed lands a day after the stocks,
+   so a context symbol (SPY, QQQ, VIX, sector ETFs) missing on a day takes its value from the
+   session before, never older (spec §0.4's one-day fill); such days are listed as `provisional`
+   in the manifest, and a finished year holding one is written again while it is 10 sessions or
+   fewer behind the newest day, so the real value replaces the carried one. S&P 500 changes after
+   the imported file's last day (2026-08-18) are kept by hand in `SP500_CHANGES_AFTER_IMPORT`
+   (`packages/domain/src/market/membership.ts`) from S&P Dow Jones Indices' announcements, through
+   the 2026-12-21 rebalance, with PSKY renamed SKYD on 2026-10-06; the stored periods follow on the
+   worker's next sync. Before this, WBD, KVUE, AES, TECH and five others stayed members after they
+   left. The app's S&P 500 back tests read the same periods.
+
 ## Consequences
 
 - Removed Nasdaq-100 names without an app listing go through Pattern Lab's former-member and
   listing checks like S&P 500 names.
-- Further steps (universe for both indexes, sectors, sector ETFs, the ml_v1 feature set, labels,
-  Parquet, the daily job) amend this ADR as they land.
+- Further steps (the daily job's status and alert) amend this ADR as they land.
+- The hand-kept S&P 500 changes need a look at each quarterly rebalance until a newer import
+  replaces them; a change that does not fit the periods fails the domain tests.

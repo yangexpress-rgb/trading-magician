@@ -33,6 +33,9 @@ import numpy as np
 from scipy.stats import rankdata
 
 VERSION = "ml_v1"
+# A finished year with carried context days is written again while it is this
+# many sessions or fewer behind the newest day (the feed has caught up by then).
+CARRY_SETTLE = 10
 GROUPS = ("sp500", "ndx")
 GICS_2018_FROM = "2018-09-24"
 GICS_2023_FROM = "2023-03-17"
@@ -86,6 +89,31 @@ def pct_rank(x: np.ndarray) -> np.ndarray:
     elif n > 1:
         out[ok] = (rankdata(x[ok], method="average") - 1) / (n - 1)
     return out
+
+
+RANK_MEDIAN_TOLERANCE = 0.05
+
+
+def rank_sanity(columns: dict[str, np.ndarray]) -> list[str]:
+    """Rank columns of one (day, universe) failing spec §12.4: a value outside [0, 1], or a median off 0.5.
+
+    A column with many ties (fewer distinct values than half its rows, such as
+    down-day streaks or 0/1 flags) is checked for bounds only: tied values
+    share their middle rank, so its median can sit far from 0.5 (plan §4).
+    """
+    bad = []
+    for name, v in columns.items():
+        if not name.endswith(("__rank", "__srank")):
+            continue
+        x = np.asarray(v, dtype=float)
+        x = x[~np.isnan(x)]
+        if not len(x):
+            continue
+        if x.min() < 0 or x.max() > 1:
+            bad.append(name)
+        elif len(x) >= 20 and len(np.unique(x)) >= len(x) / 2 and abs(np.median(x) - 0.5) > RANK_MEDIAN_TOLERANCE:
+            bad.append(name)
+    return bad
 
 
 def flag(cond: np.ndarray, *inputs: np.ndarray) -> np.ndarray:
@@ -271,6 +299,40 @@ def day_frame(day: str, rows: list[tuple[str, list]], keys: list[str], context: 
     return DayFrame(day=day, ids=[iid for iid, _ in stocks], own=own, context=ctx)
 
 
+def load_context_day(conn: Any, day: str, keys: list[str], context: dict[str, str]) -> dict[str, tuple[str, dict]]:
+    """The context symbols' values on one day, as carry_context keeps them."""
+    rows = [
+        (iid, v)
+        for iid, v in conn.execute(
+            "select instrument_id::text, v from lab.ml_feature where version = %s and day = %s",
+            (VERSION, day),
+        )
+        if iid in context
+    ]
+    return {sym: (day, vals) for sym, vals in day_frame(day, rows, keys, context).context.items()}
+
+
+def carry_context(
+    frame: DayFrame, last_seen: dict[str, tuple[str, dict]], symbols: set[str], position: dict[str, int]
+) -> bool:
+    """Fill a context symbol missing today with its value from the session before, never older (spec §0.4).
+
+    The VIX feed often lands a day after the stocks, so the newest day would
+    otherwise read blank. Returns True when anything was carried: that day is
+    provisional and its year's file is written again once the feed catches up.
+    """
+    for sym, vals in frame.context.items():
+        last_seen[sym] = (frame.day, vals)
+    here = position.get(frame.day)
+    carried = False
+    for sym in symbols - frame.context.keys():
+        seen = last_seen.get(sym)
+        if seen and here is not None and position.get(seen[0]) == here - 1:
+            frame.context[sym] = seen[1]  # last_seen keeps the real day, so nothing is carried twice
+            carried = True
+    return carried
+
+
 def write_year(path: Path, table: dict[str, list[Any]], columns: list[str]) -> str:
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -311,19 +373,29 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
         raise SystemExit(f"{VERSION} already exists with other columns: a formula change needs a new version")
     years_meta: dict[str, Any] = manifest.get("years", {})
     first = sessions[0] if sessions else through
+    position = {d: i for i, d in enumerate(sessions)}
     rows_by_day: dict[str, int] = {}
     written = []
+    carried_days: list[str] = []
+    rank_failures: list[str] = []
     for year in range(int(first[:4]), int(through[:4]) + 1):
         year_sessions = [d for d in sessions if d.startswith(str(year)) and d <= through]
         if not year_sessions:
             continue
         meta = years_meta.get(str(year))
         if meta and meta.get("last") == year_sessions[-1] and year < int(through[:4]):
-            continue  # a finished year is never written again
+            settled = not meta.get("provisional") or position[through] - position[year_sessions[-1]] > CARRY_SETTLE
+            if settled:
+                continue  # a finished year is never written again
         by_day = load_year(conn, year, through, keys)
         table: dict[str, list[Any]] = {k: [] for k in columns}
+        provisional: list[str] = []
+        before = position.get(year_sessions[0], 0) - 1
+        last_seen = load_context_day(conn, sessions[before], keys, context) if before >= 0 else {}
         for day in sorted(by_day):
             frame = day_frame(day, by_day[day], keys, context)
+            if carry_context(frame, last_seen, set(context.values()), position):
+                provisional.append(day)
             day_sectors = {iid: sector_on(day, *sectors[iid]) for iid in frame.ids if iid in sectors}
             n = 0
             for universe in GROUPS:
@@ -331,6 +403,8 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
                 for k in columns:
                     table[k].extend(part.get(k, []))
                 n += len(part.get("date", []))
+                if day == through and part:
+                    rank_failures.extend(f"{universe}:{k}" for k in rank_sanity(part))
             rows_by_day[day] = n
         if not table["date"]:
             continue
@@ -340,8 +414,10 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
             "first": table["date"][0],
             "last": table["date"][-1],
             "sha256": sha,
+            "provisional": provisional,
         }
         written.append(year)
+        carried_days.extend(provisional)
     labels_written = build_labels(conn, out, symbol, periods, manifest)
     manifest = {
         **manifest,
@@ -362,6 +438,8 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
         "labels_written": labels_written,
         "labels_through": manifest.get("labels", {}).get("through"),
         "last_day": last_day,
+        "carried_days": carried_days[-10:],
+        "rank_failures": rank_failures,
         "rows_by_day": dict(sorted(rows_by_day.items())[-10:]),
         "seconds": round(time.time() - started, 1),
     }
@@ -419,6 +497,8 @@ def build_labels(conn: Any, out: Path, symbol: dict[str, str], periods: list, ma
     first = conn.execute("select min(day)::text from lab.ml_label where version = %s", (VERSION,)).fetchone()[0]
     years_meta: dict[str, Any] = manifest.setdefault("labels", {}).setdefault("years", {})
     written = []
+    carried_days: list[str] = []
+    rank_failures: list[str] = []
     for year in range(int(first[:4]), int(last[:4]) + 1):
         meta = years_meta.get(str(year))
         if meta and year < int(last[:4]) and meta.get("complete"):
