@@ -5,9 +5,10 @@ import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 const TABS = [
   // A new sign-in opens the Watch list (N295).
   { name: 'Market', path: '/research/watch-list' },
-  // Pattern Lab's own section (requirements v0.1, N740).
-  { name: 'Pattern Lab', path: '/pattern-lab' },
-  { name: 'Trading Strategy', path: '/strategy-lab' },
+  // Pattern Lab's own section (requirements v0.1, N740), shown as Patterns (N753).
+  { name: 'Patterns', path: '/pattern-lab' },
+  // Trading Strategy, shown in the sidebar as Strategies (N753).
+  { name: 'Strategies', path: '/strategy-lab' },
   { name: 'Execution', path: '/execution/strategies' },
   { name: 'Performance', path: '/performance' },
   { name: 'Settings', path: '/settings/profile' },
@@ -52,31 +53,54 @@ test('shows the seven tabs in the specified order and marks the current one', as
   }
 });
 
-test('Trading Strategy holds Strategy Lab, Theory Library and Sharing as tabs under its title', async ({
+test('Trading Strategy holds Strategy Lab and Sharing as tabs under its title', async ({
   page,
 }) => {
   await signUpAndVerify(page, uniqueEmail('trading-tabs'));
   const nav = page.getByRole('navigation', { name: 'Primary' });
-  await nav.getByRole('link', { name: 'Trading Strategy' }).click();
+  await nav.getByRole('link', { name: 'Strategies' }).click();
   await expect(page).toHaveURL(/\/strategy-lab$/);
   const tabs = page.getByRole('navigation', { name: 'Trading Strategy' });
-  await expect(tabs.getByRole('link')).toHaveText(['Strategy Lab', 'Theory Library', 'Sharing']);
+  await expect(tabs.getByRole('link')).toHaveText(['Strategy Lab', 'Sharing']);
   for (const [name, path] of [
     ['Strategy Lab', '/strategy-lab'],
     ['Sharing', '/sharing'],
-    ['Theory Library', '/library'],
   ] as const) {
     await tabs.getByRole('link', { name }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(tabs.getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
-    await expect(nav.getByRole('link', { name: 'Trading Strategy' })).toHaveAttribute(
+    await expect(nav.getByRole('link', { name: 'Strategies' })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    // The page title is "Trading Strategy" and the tabs sit under it, as in Research (N194).
+    // The page title is "Trading Strategy" and the tabs sit under it, as in Market (N194).
     await expect(page.getByRole('heading', { level: 1, name: 'Trading Strategy' })).toBeVisible();
   }
   await page.screenshot({ path: 'test-results/trading-strategy-tabs.png' });
+});
+
+test('Patterns holds Pattern Lab and Theory Library as tabs under its title (N755)', async ({
+  page,
+}) => {
+  await signUpAndVerify(page, uniqueEmail('patterns-tabs'));
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  await nav.getByRole('link', { name: 'Patterns' }).click();
+  await expect(page).toHaveURL(/\/pattern-lab$/);
+  const tabs = page.getByRole('navigation', { name: 'Patterns' });
+  await expect(tabs.getByRole('link')).toHaveText(['Pattern Lab', 'Theory Library']);
+  for (const [name, path] of [
+    ['Theory Library', '/library'],
+    ['Pattern Lab', '/pattern-lab'],
+  ] as const) {
+    await tabs.getByRole('link', { name }).click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(tabs.getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByRole('link', { name: 'Patterns' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(page.getByRole('heading', { level: 1, name: 'Patterns' })).toBeVisible();
+  }
 });
 
 test('every signed-in page passes automated accessibility checks', async ({ page }) => {

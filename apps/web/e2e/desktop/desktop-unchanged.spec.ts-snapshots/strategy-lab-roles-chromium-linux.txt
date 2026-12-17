@@ -42,9 +42,6 @@
       - listitem:
         - link:
           - /url:
-      - listitem:
-        - link:
-          - /url:
   - button
   - region:
     - heading [level=2]

@@ -29,7 +29,7 @@ describe('Library wording (N180)', () => {
 
   it('never says Strategy Library or "a strategy" on the Library pages', () => {
     const files = [
-      ...sources(join(root, 'app/(app)/(trading)/library')),
+      ...sources(join(root, 'app/(app)/(patterns)/library')),
       ...sources(join(root, 'components/library')),
     ];
     expect(files.length).toBeGreaterThan(3);
