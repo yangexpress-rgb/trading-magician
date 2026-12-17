@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { labDataLine, LabStatusPush, type BarRequest, type BarSeries, type Bar } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { expectedLastDay, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
+import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
 import { localDatabase } from '../src/features';
 import { startLocalStore, type LocalStore } from '../src/store';
 
@@ -127,6 +127,16 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
   afterAll(async () => {
     await store?.stop();
     if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it('stores values Postgres real accepts: tiny ones as 0, huge ones as unknown', async () => {
+    expect(real(6.032347386738127e-46)).toBe(0);
+    expect(real(1e39)).toBeNull();
+    expect(real(Number.NaN)).toBeNull();
+    expect(real(0.1)).toBeCloseTo(0.1, 7);
+    const [row] = await store.sql<{ v: number[] }[]>`
+      select ${`{${[real(6.032347386738127e-46), real(-7e-50), real(1.5)].join(',')}}`}::text::real[] as v`;
+    expect(row!.v.map((x) => x + 0)).toEqual([0, 0, 1.5]);
   });
 
   it('expects bars through the last closed session', () => {
