@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LabCandidate } from './result';
+import { LabCandidate, labPerTrade } from './result';
 
 const year = (y: number, levels: (number | null)[]) => ({
   year: y,
@@ -47,5 +47,13 @@ describe('Pattern Lab result (N748)', () => {
     const parsed = LabCandidate.parse(candidate);
     expect(parsed.years[0]?.levels).toEqual([null]);
     expect(parsed.years[0]?.outOfSample).toBe(false);
+  });
+});
+
+describe('extra return per trade', () => {
+  it('scales the all-days average by sessions over signal days, or says it cannot', () => {
+    expect(labPerTrade({ mean: 0.0022, days: 257, sessions: 1285 })).toBeCloseTo(0.011, 12);
+    expect(labPerTrade({ mean: 0.0022, days: 257 })).toBeNull();
+    expect(labPerTrade({ mean: 0, days: 0, sessions: 100 })).toBeNull();
   });
 });
