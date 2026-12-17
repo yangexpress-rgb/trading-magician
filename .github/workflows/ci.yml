@@ -348,6 +348,7 @@ jobs:
       - run: pnpm --filter @tm/web test:e2e --test-list "$RUNNER_TEMP/e2e-files.txt" --reporter=list,blob
         env:
           PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/report-${{ matrix.shard }}.zip
+          TM_PRINT_SCREENSHOTS: "1"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
