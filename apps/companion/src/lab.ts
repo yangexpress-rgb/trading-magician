@@ -19,6 +19,7 @@ import {
   regularSession,
   rowDifferences,
   sameBasis,
+  tradingDays,
   type Bar,
   type BarRequest,
   type BarSeries,
@@ -30,6 +31,12 @@ import {
 import Decimal from 'decimal.js';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
+import {
+  LAB_FORMER_SCHEMA,
+  vetFormerMembers,
+  withFormerMembers,
+  type LabSymbolBars,
+} from './lab-former';
 import { pushOnce } from './ml';
 
 /**
@@ -134,6 +141,7 @@ export const LAB_SCHEMA = [
      detail text NOT NULL,
      ran_at timestamptz NOT NULL DEFAULT now()
    )`,
+  ...LAB_FORMER_SCHEMA,
 ];
 
 export interface LabPassOptions {
@@ -147,6 +155,8 @@ export interface LabPassOptions {
   platform: string;
   /** Pick for samples; tests pass a fixed one. */
   random?: () => number;
+  /** Alpaca bars by ticker, for former members the app has no listing for (N749). */
+  symbolBars?: LabSymbolBars;
 }
 
 export interface LabPassResult {
@@ -223,7 +233,7 @@ async function ensureManifest(sql: postgres.Sql, columns: readonly LabColumn[]):
 async function targets(sql: postgres.Sql): Promise<Target[]> {
   const members = await sql<{ id: string; symbol: string; asset_class: string }[]>`
     select distinct i.id::text, i.symbol, i.asset_class
-      from companion.membership_period p join companion.instrument i on i.id = p.instrument_id
+      from lab.membership p join companion.instrument i on i.id = p.instrument_id
      where p.group_id = ${LAB_GROUP} and (p.to_date is null or p.to_date > ${LAB_FROM})
      order by i.symbol`;
   const market = await sql<{ id: string; symbol: string; asset_class: string }[]>`
@@ -231,12 +241,19 @@ async function targets(sql: postgres.Sql): Promise<Target[]> {
      where symbol in ${sql([...LAB_MARKET_SYMBOLS])}
        and asset_class in ('stock', 'etf', 'index')
      order by symbol, synced_at`;
+  // Former members read by ticker (N749): vetted ones join the lake like any other stock.
+  const former = await sql<{ id: string; symbol: string }[]>`
+    select instrument_id::text as id, symbol from lab.former_member
+     where status = 'verified' order by symbol`;
   const out = new Map<string, Target>();
   for (const m of market)
     out.set(m.id, { id: m.id, symbol: m.symbol, assetClass: m.asset_class, market: true });
   for (const m of members)
     if (!out.has(m.id))
       out.set(m.id, { id: m.id, symbol: m.symbol, assetClass: m.asset_class, market: false });
+  for (const f of former)
+    if (!out.has(f.id))
+      out.set(f.id, { id: f.id, symbol: f.symbol, assetClass: 'stock', market: false });
   return [...out.values()];
 }
 
@@ -507,7 +524,7 @@ async function computeRanks(
   // never holds back the universe; it is simply not ranked on days it has no bar.
   const [ready] = await sql<{ d: string | null; missing: number }[]>`
     with current_members as (
-      select distinct p.instrument_id from companion.membership_period p
+      select distinct p.instrument_id from lab.membership p
        join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR} and s.status = 'ok'
        where p.group_id = ${LAB_GROUP} and p.instrument_id is not null
          and p.from_date <= ${expected} and (p.to_date is null or p.to_date > ${expected})
@@ -553,7 +570,7 @@ async function computeRanks(
   }
 
   const periods = await sql<{ instrument_id: string; from_date: string; to_date: string | null }[]>`
-    select instrument_id::text, from_date::text, to_date::text from companion.membership_period
+    select instrument_id::text, from_date::text, to_date::text from lab.membership
      where group_id = ${LAB_GROUP} and instrument_id is not null`;
   const spans = new Map<string, { from: string; to: string | null }[]>();
   for (const p of periods) {
@@ -794,7 +811,7 @@ async function runChecks(
   // 5. Ranks only among that day's members.
   const rankRows = await sql<{ id: string; day: string; member: boolean }[]>`
     select r.instrument_id::text as id, r.day::text, exists (
-      select 1 from companion.membership_period p where p.group_id = ${LAB_GROUP}
+      select 1 from lab.membership p where p.group_id = ${LAB_GROUP}
          and p.instrument_id = r.instrument_id and p.from_date <= r.day
          and (p.to_date is null or r.day < p.to_date)) as member
       from lab.feature_rank r order by random() limit 50`;
@@ -817,7 +834,7 @@ async function runChecks(
     { former: number; former_priced: number; unresolved: number; no_data: number }[]
   >`
     with former as (
-      select distinct symbol, instrument_id from companion.membership_period
+      select distinct symbol, instrument_id from lab.membership
        where group_id = ${LAB_GROUP} and to_date is not null and to_date > ${LAB_FROM})
     select count(*)::int as former,
       count(*) filter (where exists (select 1 from lab.bar_state s
@@ -841,7 +858,7 @@ async function runChecks(
       (select max(day)::text from lab.market
         where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}) as ranked`;
   const stale = await sql<{ symbol: string; last: string }[]>`
-    select distinct i.symbol, s.last_day::text as last from companion.membership_period p
+    select distinct i.symbol, s.last_day::text as last from lab.membership p
       join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR}
       join companion.instrument i on i.id = p.instrument_id
      where p.group_id = ${LAB_GROUP} and p.from_date <= ${expected}
@@ -883,7 +900,7 @@ export async function labStatus(
   const expected = expectedLastDay(options.now);
   const columns = labColumns();
   const [u] = await sql<{ periods: number; symbols: number; resolved: number; priced: number }[]>`
-    with p as (select * from companion.membership_period
+    with p as (select * from lab.membership
                 where group_id = ${LAB_GROUP} and (to_date is null or to_date > ${LAB_FROM}))
     select count(*)::int as periods, count(distinct symbol)::int as symbols,
       count(distinct symbol) filter (where instrument_id is not null)::int as resolved,
@@ -897,10 +914,10 @@ export async function labStatus(
       min(day)::text as first, max(day)::text as last from lab.bar where bar_size = ${BAR}`;
   const lastDay = b?.last ?? null;
   const [onLast] = await sql<{ members: number; priced: number; behind: number }[]>`
-    with m as (select distinct instrument_id from companion.membership_period
+    with m as (select distinct instrument_id from lab.membership
                 where group_id = ${LAB_GROUP} and instrument_id is not null
                   and from_date <= ${expected} and (to_date is null or to_date > ${expected}))
-    select (select count(distinct symbol)::int from companion.membership_period
+    select (select count(distinct symbol)::int from lab.membership
              where group_id = ${LAB_GROUP} and from_date <= ${expected}
                and (to_date is null or to_date > ${expected})) as members,
       count(*) filter (where exists (select 1 from lab.bar x where x.instrument_id = m.instrument_id
@@ -909,13 +926,13 @@ export async function labStatus(
         and x.bar_size = ${BAR} and x.day = ${expected}))::int as behind
       from m`;
   const unpriced = await sql<{ symbol: string }[]>`
-    select distinct p.symbol from companion.membership_period p
+    select distinct p.symbol from lab.membership p
      where p.group_id = ${LAB_GROUP} and (p.to_date is null or p.to_date > ${LAB_FROM})
        and not exists (select 1 from lab.bar_state s
          where s.instrument_id = p.instrument_id and s.last_day is not null)
      order by p.symbol limit 60`;
   const [pend] = await sql<{ n: number }[]>`
-    select count(distinct p.instrument_id)::int as n from companion.membership_period p
+    select count(distinct p.instrument_id)::int as n from lab.membership p
      where p.group_id = ${LAB_GROUP} and p.instrument_id is not null
        and (p.to_date is null or p.to_date > ${LAB_FROM})
        and not exists (select 1 from lab.bar_state s where s.instrument_id = p.instrument_id)`;
@@ -1016,7 +1033,7 @@ async function membershipGaps(
     with spans as (
       select p.symbol, p.instrument_id, greatest(p.from_date, s.first_day) as f,
              least(coalesce(p.to_date - 1, ${expected}::date), s.last_day) as t
-        from companion.membership_period p
+        from lab.membership p
         join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR}
        where p.group_id = ${LAB_GROUP} and s.first_day is not null
     ), counts as (
@@ -1073,6 +1090,17 @@ export async function runLabPass(
   const now = (options.now ?? (() => new Date()))();
   const expected = expectedLastDay(now);
   await ensureManifest(sql, labColumns());
+  if (options.symbolBars) {
+    const vetted = await vetFormerMembers(
+      sql,
+      options.symbolBars,
+      LAB_FROM,
+      expected,
+      tradingDays(LAB_FROM, expected),
+    );
+    if (vetted) options.log?.(`lab former members: ${vetted} tickers checked`);
+    bars = withFormerMembers(sql, bars, options.symbolBars);
+  }
   const all = await targets(sql);
   const fetched = await fetchBars(sql, bars, all, expected, options);
   const features = await computeFeatures(sql, options);

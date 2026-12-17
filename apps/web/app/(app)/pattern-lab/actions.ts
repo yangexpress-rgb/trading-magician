@@ -5,6 +5,8 @@ import {
   cancelLabRun,
   chooseLabHost,
   labHostCandidates,
+  labRunResult,
+  openLabLockbox,
   requestLabRun,
   sharedFeedOwner,
   withTenant,
@@ -21,7 +23,8 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/server/admin';
-import { appDb } from '@/lib/server/db';
+import { readResearch } from '@/components/research/research-unavailable';
+import { appDb, researchFor } from '@/lib/server/db';
 
 export type ChooseHostState = { error?: string; done?: boolean };
 
@@ -138,6 +141,40 @@ export async function cancelRunAction(
   );
   if (!ok) return { error: 'The run has already finished.' };
   revalidatePath('/pattern-lab');
+  revalidatePath(`/pattern-lab/runs/${runNo.data}`);
+  return { done: true };
+}
+
+export type OpenLockboxState = { error?: string; done?: boolean };
+
+/**
+ * An admin opens the lockbox for one frozen candidate of a finished run
+ * (V2, N748): Railway records who and when, once per candidate; the candidate
+ * comes from the stored result, never from the form.
+ */
+export async function openLockboxAction(
+  _prev: OpenLockboxState,
+  form: FormData,
+): Promise<OpenLockboxState> {
+  const tenant = await requireAdmin();
+  const id = z.uuid().safeParse(form.get('runId'));
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  const key = z.string().min(1).max(200).safeParse(form.get('candidateKey'));
+  if (!id.success || !runNo.success || !key.success)
+    return { error: 'That candidate could not be found.' };
+  const stored = await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, id.data)));
+  const candidate = stored?.result.candidates.find((c) => c.key === key.data);
+  if (!candidate) return { error: 'That candidate could not be found.' };
+  try {
+    await withTenant(appDb(), tenant, (tx) => openLabLockbox(tx, { runId: id.data, candidate }));
+  } catch (e) {
+    const message = (e as { cause?: { message?: string } }).cause?.message ?? '';
+    return {
+      error: /already been opened/.test(message)
+        ? 'This candidate’s lockbox has already been opened.'
+        : 'The lockbox could not be opened.',
+    };
+  }
   revalidatePath(`/pattern-lab/runs/${runNo.data}`);
   return { done: true };
 }

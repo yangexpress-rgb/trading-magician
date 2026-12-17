@@ -1,7 +1,14 @@
 import {
   LabObjective,
   LabRunSpec,
+  LabRunResultPush,
+  LabLockboxTask,
+  LabLockboxFigures,
+  LabLockboxResultPush,
+  type LabCandidate,
+  labResultLine,
   LabRunStatePush,
+  type LabRunResult,
   LabStatusPush,
   type LabRunStage,
   type LabRunStatus,
@@ -303,6 +310,8 @@ export interface LabRunsAnswer {
   runs: LabRunSpec[];
   /** Runs the host may hold that an admin cancelled since. */
   cancelled: string[];
+  /** Lockbox openings waiting for the host's answer (V2, N748). */
+  openings: LabLockboxTask[];
 }
 
 /** What the ML host is handed when it asks (fetch kind `lab_runs`). */
@@ -310,7 +319,8 @@ export async function labRunsForHost(db: Db, connectionId: string): Promise<LabR
   const [host] = await db.execute<{ connection_id: string | null }>(
     sql`select connection_id::text from lab_host where id = 1`,
   );
-  if (!host || host.connection_id !== connectionId) return { host: false, runs: [], cancelled: [] };
+  if (!host || host.connection_id !== connectionId)
+    return { host: false, runs: [], cancelled: [], openings: [] };
   const rows = await db.execute<RunDbRow>(sql`
     select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
      where r.status = 'requested' order by r.run_no limit 5`);
@@ -335,7 +345,110 @@ export async function labRunsForHost(db: Db, connectionId: string): Promise<LabR
      where status = 'cancelled' and finished_at > now() - interval '7 days'
        and (host_connection_id is null or host_connection_id = ${connectionId}::uuid)
      order by run_no`);
-  return { host: true, runs, cancelled: cancelled.map((r) => r.id) };
+  const opened = await db.execute<{
+    id: string;
+    run_id: string;
+    run_no: number;
+    candidate_key: string;
+    candidate: unknown;
+    definition: unknown;
+    lockbox_from: string;
+    lockbox_to: string;
+  }>(sql`
+    select l.id::text, l.run_id::text, r.run_no, l.candidate_key, l.candidate, o.definition,
+           o.lockbox_from::text, o.lockbox_to::text
+      from lab_lockbox_opening l join lab_run r on r.id = l.run_id
+      join lab_objective o on o.id = r.objective_id
+     where l.status = 'requested' order by l.opened_at limit 5`);
+  const openings = opened.flatMap((o) => {
+    const parsed = LabLockboxTask.safeParse({
+      id: o.id,
+      runId: o.run_id,
+      runNo: o.run_no,
+      candidateKey: o.candidate_key,
+      atoms: (o.candidate as { atoms?: unknown } | null)?.atoms,
+      objective: o.definition,
+      lockbox: { from: o.lockbox_from, to: o.lockbox_to },
+    });
+    return parsed.success ? [parsed.data] : [];
+  });
+  return { host: true, runs, cancelled: cancelled.map((r) => r.id), openings };
+}
+
+/**
+ * Opens a finished run's lockbox for one frozen candidate (V2, N748): admins
+ * only, once per candidate; the candidate is taken from the stored result,
+ * never from the form.
+ */
+export async function openLabLockbox(
+  tx: Transaction,
+  input: { runId: string; candidate: LabCandidate },
+): Promise<string> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    select lab_open_lockbox(${input.runId}::uuid, ${input.candidate.key},
+      ${JSON.stringify(input.candidate)}::text::jsonb)::text as id`);
+  const id = rows[0]?.id;
+  if (!id) throw new Error('The lockbox could not be opened');
+  return id;
+}
+
+export interface LabLockboxOpeningRow {
+  id: string;
+  candidateKey: string;
+  openedAt: string;
+  status: 'requested' | 'done' | 'failed';
+  result: LabLockboxFigures | null;
+  error: string | null;
+  doneAt: string | null;
+}
+
+/** A run's lockbox openings, oldest first. */
+export async function labLockboxOpenings(db: Db, runId: string): Promise<LabLockboxOpeningRow[]> {
+  const rows = await db.execute<{
+    id: string;
+    candidate_key: string;
+    opened_at: Date | string;
+    status: 'requested' | 'done' | 'failed';
+    result: unknown;
+    error: string | null;
+    done_at: Date | string | null;
+  }>(sql`
+    select id::text, candidate_key, opened_at, status, result, error, done_at
+      from lab_lockbox_opening where run_id = ${runId}::uuid order by opened_at`);
+  return rows.map((r) => ({
+    id: r.id,
+    candidateKey: r.candidate_key,
+    openedAt: new Date(r.opened_at).toISOString(),
+    status: r.status,
+    result: r.result ? (LabLockboxFigures.safeParse(r.result).data ?? null) : null,
+    error: r.error,
+    doneAt: r.done_at ? new Date(r.done_at).toISOString() : null,
+  }));
+}
+
+/** The host's answer to a lockbox opening, kept once (V2, N748). */
+export async function applyLabLockboxResult(
+  core: Transaction,
+  input: { connectionId: string; payload: unknown },
+): Promise<Record<string, unknown>> {
+  const push = LabLockboxResultPush.parse(input.payload);
+  const [host] = await core.execute<{ connection_id: string | null }>(
+    sql`select connection_id::text from lab_host where id = 1`,
+  );
+  if (!host || host.connection_id !== input.connectionId)
+    throw new LabRefused('Only the ML host can answer a lockbox opening.');
+  const [row] = await core.execute<{ status: string }>(
+    sql`select status from lab_lockbox_opening where id = ${push.openingId}::uuid for update`,
+  );
+  if (!row) throw new LabRefused('That lockbox opening does not exist.');
+  if (row.status !== 'requested') return { openingId: push.openingId, ignored: true };
+  await core.execute(sql`
+    update lab_lockbox_opening set
+      status = ${push.result ? 'done' : 'failed'},
+      result = ${push.result ? JSON.stringify(push.result) : null}::text::jsonb,
+      error = ${push.error}, done_at = ${push.madeAt}::timestamptz
+    where id = ${push.openingId}::uuid`);
+  return { openingId: push.openingId, status: push.result ? 'done' : 'failed' };
 }
 
 const ORDER: Record<string, number> = { requested: 0, received: 1, running: 2 };
@@ -379,4 +492,66 @@ export async function applyLabRunState(
       state_at = ${state.madeAt}::timestamptz
     where id = ${state.runId}::uuid`);
   return { runId: state.runId, status: state.status, stage: state.stage };
+}
+
+/**
+ * Applies a run's result (P1c/P1d, N747): kept as an artifact in the Research
+ * Store, never rewritten, and the run marked done. Only the host that ran it
+ * may send it; a result for a cancelled or finished run is ignored.
+ */
+export async function applyLabRunResult(
+  core: Transaction,
+  research: Database,
+  input: { connectionId: string; source: string; payload: unknown },
+): Promise<Record<string, unknown>> {
+  const push = LabRunResultPush.parse(input.payload);
+  const [host] = await core.execute<{ connection_id: string | null }>(
+    sql`select connection_id::text from lab_host where id = 1`,
+  );
+  if (!host || host.connection_id !== input.connectionId)
+    throw new LabRefused('Only the ML host can report on discovery runs.');
+  const [run] = await core.execute<{ status: string; host_connection_id: string | null }>(
+    sql`select status, host_connection_id::text from lab_run where id = ${push.runId}::uuid for update`,
+  );
+  if (!run) throw new LabRefused('That discovery run does not exist.');
+  if (run.host_connection_id && run.host_connection_id !== input.connectionId)
+    throw new LabRefused('Another computer is running this discovery run.');
+  if (!(run.status in ORDER)) return { runId: push.runId, status: run.status, ignored: true };
+  const [row] = await research.execute<{ id: string }>(sql`
+    insert into lab_artifact (kind, connection_id, source, made_at, payload)
+    values ('run_result', ${input.connectionId}::uuid, ${input.source}, ${push.madeAt}::timestamptz,
+      ${JSON.stringify(push)}::text::jsonb)
+    returning id::text`);
+  await core.execute(sql`
+    update lab_run set status = 'done', stage = null, progress = null,
+      message = ${labResultLine(push.result)}, error = null,
+      host_connection_id = ${input.connectionId}::uuid,
+      started_at = coalesce(started_at, ${push.madeAt}::timestamptz),
+      finished_at = ${push.madeAt}::timestamptz, state_at = ${push.madeAt}::timestamptz
+    where id = ${push.runId}::uuid`);
+  return { runId: push.runId, status: 'done', artifact: row?.id };
+}
+
+/** A run's result, or undefined until the host sends it. */
+export async function labRunResult(
+  research: Db,
+  runId: string,
+): Promise<{ madeAt: string; receivedAt: string; result: LabRunResult } | undefined> {
+  const rows = await research.execute<{
+    made_at: Date | string;
+    received_at: Date | string;
+    payload: unknown;
+  }>(sql`
+    select made_at, received_at, payload from lab_artifact
+     where kind = 'run_result' and payload->>'runId' = ${runId}
+     order by made_at desc limit 1`);
+  const r = rows[0];
+  if (!r) return undefined;
+  const parsed = LabRunResultPush.safeParse(r.payload);
+  if (!parsed.success) return undefined;
+  return {
+    madeAt: new Date(r.made_at).toISOString(),
+    receivedAt: new Date(r.received_at).toISOString(),
+    result: parsed.data.result,
+  };
 }

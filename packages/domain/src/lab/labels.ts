@@ -1,0 +1,102 @@
+import type { LabWin } from './objective';
+
+/**
+ * Pattern Lab labels (requirements v0.1 §5 L2; P1 plan slice P1b; N746). A
+ * label answers, for a stock and a session: had a long entry been decided on
+ * that session's close, how would it have ended, traded the way the app's
+ * back test trades it?
+ *
+ * - The entry is a market order that fills at the next session's open, plus
+ *   slippage (packages/backtest fills.ts).
+ * - From the fill session on, each close is checked: "Gain %" is (close −
+ *   fill price) ÷ fill price × 100 and "Trading days held" counts sessions
+ *   from the fill session, that session included (domain evaluate.ts).
+ * - Triple barrier: the exit is decided on the first close where Gain % ≥ the
+ *   target, Gain % ≤ −stop, or Trading days held ≥ the time limit. Forward
+ *   return: on the close where Trading days held reaches the holding period.
+ * - The exit fills at the next session's open, less slippage.
+ *
+ * So a barrier is a close beyond it, not an intraday touch: the plan's
+ * wording described high/low barriers, and the label follows the app instead,
+ * so a pattern found here back tests the same way in the app.
+ */
+
+export type LabExitReason = 'target' | 'stop' | 'time';
+
+export interface LabLabel {
+  /** Index of the session the entry fills on (decision index + 1). */
+  entryIndex: number;
+  /** Index of the session the exit was decided on (its close). */
+  decidedIndex: number;
+  /** Index of the session the exit fills on (its open). */
+  exitIndex: number;
+  entryPrice: number;
+  exitPrice: number;
+  /** exitPrice ÷ entryPrice − 1, after slippage both ways. */
+  ret: number;
+  reason: LabExitReason;
+  /** Triple barrier: the target was reached. Forward return: ret > 0. */
+  win: boolean;
+}
+
+export interface LabLabelSeries {
+  open: ArrayLike<number>;
+  close: ArrayLike<number>;
+}
+
+/**
+ * The label for an entry decided on the close of session `t`, or null when
+ * the series ends before the exit fills (the label is not known yet) or a
+ * price it needs is missing.
+ */
+export function labLabelAt(
+  s: LabLabelSeries,
+  t: number,
+  win: LabWin,
+  slippageBps: number,
+): LabLabel | null {
+  const n = s.close.length;
+  const entryIndex = t + 1;
+  if (t < 0 || entryIndex >= n) return null;
+  const open = s.open[entryIndex];
+  if (!(open !== undefined && open > 0)) return null;
+  const slip = slippageBps / 10_000;
+  const entryPrice = open * (1 + slip);
+  for (let k = entryIndex; k < n - 1; k++) {
+    const close = s.close[k];
+    if (!(close !== undefined && close > 0)) return null;
+    const held = k - t;
+    const gainPct = ((close - entryPrice) / entryPrice) * 100;
+    let reason: LabExitReason | null = null;
+    if (win.kind === 'triple_barrier') {
+      if (gainPct >= win.targetPct) reason = 'target';
+      else if (gainPct <= -win.stopPct) reason = 'stop';
+      else if (held >= win.sessions) reason = 'time';
+    } else if (held >= win.sessions) reason = 'time';
+    if (!reason) continue;
+    const next = s.open[k + 1];
+    if (!(next !== undefined && next > 0)) return null;
+    const exitPrice = next * (1 - slip);
+    const ret = exitPrice / entryPrice - 1;
+    return {
+      entryIndex,
+      decidedIndex: k,
+      exitIndex: k + 1,
+      entryPrice,
+      exitPrice,
+      ret,
+      reason,
+      win: win.kind === 'triple_barrier' ? reason === 'target' : ret > 0,
+    };
+  }
+  return null;
+}
+
+/** Every session's label (null where unknown), in one pass per session. */
+export function labLabels(
+  s: LabLabelSeries,
+  win: LabWin,
+  slippageBps: number,
+): Array<LabLabel | null> {
+  return Array.from({ length: s.close.length }, (_, t) => labLabelAt(s, t, win, slippageBps));
+}

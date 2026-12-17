@@ -98,7 +98,9 @@ export type PushKind =
   | 'study_register'
   | 'study_results'
   | 'lab_status'
-  | 'lab_run_state';
+  | 'lab_run_state'
+  | 'lab_run_result'
+  | 'lab_lockbox_result';
 
 export type FetchKind =
   | 'members'

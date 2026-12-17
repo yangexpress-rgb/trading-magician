@@ -57,14 +57,14 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
   });
 
   it('does nothing on a computer that is not the ML host', async () => {
-    answer = { host: false, runs: [], cancelled: [] };
+    answer = { host: false, runs: [], cancelled: [], openings: [] };
     const runs = new LabRuns(store.sql, client, cloud, noEngine);
     expect(await runs.pass()).toEqual({ host: false });
     expect(pushes).toHaveLength(0);
   });
 
   it('keeps a run, says it has it, and reports a missing engine as a failure', async () => {
-    answer = { host: true, runs: [spec(1)], cancelled: [] };
+    answer = { host: true, runs: [spec(1)], cancelled: [], openings: [] };
     const runs = new LabRuns(store.sql, client, cloud, noEngine);
     const out = await runs.pass();
     expect(out).toMatchObject({ host: true, received: 1, started: ids(1) });
@@ -100,14 +100,14 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
       await report.stage('searching');
     };
     let t = Date.parse('2026-12-17T06:00:00Z');
-    answer = { host: true, runs: [spec(2)], cancelled: [] };
+    answer = { host: true, runs: [spec(2)], cancelled: [], openings: [] };
     const runs = new LabRuns(store.sql, client, cloud, executor, {
       now: () => new Date((t += 1_000)),
     });
     await runs.pass();
     // The pass came back while the run is still working.
     expect(runs.running).toBe(ids(2));
-    answer = { host: true, runs: [], cancelled: [ids(2)] };
+    answer = { host: true, runs: [], cancelled: [ids(2)], openings: [] };
     expect(await runs.pass()).toMatchObject({ cancelled: 1 });
     release();
     await runs.settle();

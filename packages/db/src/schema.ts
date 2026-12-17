@@ -4435,7 +4435,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -4574,6 +4574,35 @@ export const labRuns = pgTable(
 );
 
 /**
+ * Lockbox openings (V2, N748, ADR 0209): an admin opens the lockbox once per
+ * frozen candidate of a finished run; Railway records who and when, refuses a
+ * second opening, and the ML host sends the candidate's lockbox result once.
+ */
+export const labLockboxOpenings = pgTable(
+  'lab_lockbox_opening',
+  {
+    id: id(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => labRuns.id, { onDelete: 'restrict' }),
+    candidateKey: text('candidate_key').notNull(),
+    /** The frozen rule as the run's result gave it. */
+    candidate: jsonb('candidate').notNull(),
+    openedBy: uuid('opened_by').references(() => users.id, { onDelete: 'set null' }),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+    /** requested, done or failed. */
+    status: text('status').notNull().default('requested'),
+    result: jsonb('result'),
+    error: text('error'),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('lab_lockbox_opening_uq').on(t.runId, t.candidateKey),
+    check('lab_lockbox_opening_status', sql`${t.status} in ('requested', 'done', 'failed')`),
+  ],
+);
+
+/**
  * Pattern Lab artifacts (N740, ADR 0205): every versioned output the ML host
  * pushes (P0: its status; P1 on: discovery runs and their evidence), kept as
  * sent so the Pattern Lab page works with the host asleep (A4). Lives in the
@@ -4596,7 +4625,7 @@ export const labArtifacts = pgTable(
   },
   (t) => [
     index('lab_artifact_kind_idx').on(t.kind, t.madeAt),
-    check('lab_artifact_kind', sql`${t.kind} in ('status')`),
+    check('lab_artifact_kind', sql`${t.kind} in ('status', 'run_result')`),
   ],
 );
 

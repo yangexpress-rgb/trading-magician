@@ -1,0 +1,93 @@
+import { labLabels, type LabObjective } from '@tm/domain';
+import type postgres from 'postgres';
+import type { LabRunReporter } from './lab-runs';
+
+/**
+ * A run's labels on the ML host (P1b, N746): for every stock in the lake and
+ * every session of the search period, how a long entry decided on that close
+ * would have ended under the run's objective, traded as the app's back test
+ * trades it (`labLabelAt` in @tm/domain, reconciled with the engine).
+ *
+ * Only bars up to the end of the search period are read, so a label whose exit
+ * would fill after it is unknown and left out: no label ever reads a lockbox
+ * price (purge at the boundary).
+ */
+
+export const LAB_LABEL_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS lab.label (
+     run_id text NOT NULL,
+     instrument_id uuid NOT NULL,
+     day date NOT NULL,
+     exit_day date NOT NULL,
+     ret double precision NOT NULL,
+     win boolean NOT NULL,
+     reason text NOT NULL,
+     PRIMARY KEY (run_id, instrument_id, day)
+   )`,
+];
+
+const CHUNK = 5_000;
+
+export interface LabLabelSummary {
+  instruments: number;
+  labels: number;
+  wins: number;
+}
+
+export async function labelRun(
+  sql: postgres.Sql,
+  spec: { id: string; objective: Pick<LabObjective, 'win' | 'costs' | 'searchFrom' | 'searchTo'> },
+  report: Pick<LabRunReporter, 'progress' | 'signal'>,
+): Promise<LabLabelSummary> {
+  for (const ddl of LAB_LABEL_SCHEMA) await sql.unsafe(ddl);
+  const { win, costs, searchFrom, searchTo } = spec.objective;
+  await sql`delete from lab.label where run_id = ${spec.id}`;
+  const ids = await sql<{ instrument_id: string }[]>`
+    select distinct instrument_id from lab.bar
+    where bar_size = '1d' and day between ${searchFrom}::date and ${searchTo}::date
+    order by instrument_id`;
+  const summary: LabLabelSummary = { instruments: 0, labels: 0, wins: 0 };
+  for (const [n, { instrument_id: id }] of ids.entries()) {
+    if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
+    const bars = await sql<{ day: string; open: number; close: number }[]>`
+      select to_char(day, 'YYYY-MM-DD') as day, open, close from lab.bar
+      where instrument_id = ${id} and bar_size = '1d'
+        and day between ${searchFrom}::date and ${searchTo}::date
+      order by day`;
+    const labels = labLabels(
+      { open: bars.map((b) => b.open), close: bars.map((b) => b.close) },
+      win,
+      costs.slippageBps,
+    );
+    const rows: { day: string; exit: string; ret: number; win: boolean; reason: string }[] = [];
+    for (const [t, l] of labels.entries()) {
+      const day = bars[t]?.day;
+      const exit = l ? bars[l.exitIndex]?.day : undefined;
+      if (!l || !day || !exit) continue;
+      rows.push({
+        day,
+        exit,
+        ret: l.ret,
+        win: l.win,
+        reason: l.reason,
+      });
+    }
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const part = rows.slice(i, i + CHUNK);
+      await sql`
+        insert into lab.label (run_id, instrument_id, day, exit_day, ret, win, reason)
+        select ${spec.id}, ${id}::uuid, day, exit_day, ret, win, reason from unnest(
+          ${part.map((r) => r.day)}::text[]::date[],
+          ${part.map((r) => r.exit)}::text[]::date[],
+          ${part.map((r) => String(r.ret))}::text[]::double precision[],
+          ${part.map((r) => String(r.win))}::text[]::boolean[],
+          ${part.map((r) => r.reason)}::text[]
+        ) as t(day, exit_day, ret, win, reason)`;
+    }
+    summary.instruments++;
+    summary.labels += rows.length;
+    summary.wins += rows.filter((r) => r.win).length;
+    await report.progress(n + 1, ids.length, `Labelled ${n + 1} of ${ids.length} stocks`);
+  }
+  return summary;
+}

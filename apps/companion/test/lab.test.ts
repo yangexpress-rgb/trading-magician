@@ -6,6 +6,7 @@ import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
 import { localDatabase } from '../src/features';
+import { formerInstrumentId } from '../src/lab-former';
 import { startLocalStore, type LocalStore } from '../src/store';
 
 /**
@@ -243,5 +244,70 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       select passed, detail from lab.check_run where id = 'ranks_current'`;
     expect(check).toMatchObject({ passed: true });
     expect(check!.detail).toContain('S03 (2026-12-18)');
+  });
+
+  it('keeps vetted former members the app can’t list, by ticker, cut after they left (N749)', async () => {
+    const sql = store.sql;
+    await sql`insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
+      values ('sp500', 'HOLEY', null, '2016-06-01', '2018-06-01')`;
+    const asked: { symbols: string[]; adjustment: string }[] = [];
+    const alpaca = (symbol: string, from: string, to: string) =>
+      JSON.stringify(
+        sessionsBetween(from, to)
+          // HOLEY's feed is missing three weeks while it was a member.
+          .filter((d) => symbol !== 'HOLEY' || d < '2017-03-01' || d > '2017-03-22')
+          .map((d, k) => ({
+            t: `${d}T05:00:00Z`,
+            o: 20 + k * 0.01,
+            h: 21 + k * 0.01,
+            l: 19 + k * 0.01,
+            c: 20.5 + k * 0.01,
+            v: 1000,
+          })),
+      );
+    const run = () =>
+      runLabPass(store.sql, bars, undefined, {
+        now: () => NOW,
+        version: '0.4.0',
+        platform: 'test',
+        maxBarBatches: 10,
+        maxFeatureInstruments: 100,
+        random: () => 0.5,
+        symbolBars: async (r) => {
+          asked.push({ symbols: r.symbols, adjustment: r.adjustment });
+          return Object.fromEntries(r.symbols.map((s) => [s, alpaca(s, r.start, r.end)]));
+        },
+      });
+    await run();
+    const vetted = await sql<
+      { symbol: string; status: string; note: string; instrument_id: string }[]
+    >`
+      select symbol, status, note, instrument_id::text from lab.former_member order by symbol`;
+    expect(vetted.map((v) => [v.symbol, v.status])).toEqual([
+      ['HOLEY', 'rejected'],
+      ['NOLIST', 'verified'],
+    ]);
+    expect(vetted[0]?.note).toMatch(/sessions missing/);
+    const id = vetted[1]!.instrument_id;
+    expect(id).toBe(formerInstrumentId('NOLIST'));
+    // Adjusted and raw bars were asked for by ticker; the bars stop 100 days after it left.
+    expect(asked.some((a) => a.symbols.includes('NOLIST') && a.adjustment === 'all')).toBe(true);
+    expect(asked.some((a) => a.symbols.includes('NOLIST') && a.adjustment === 'raw')).toBe(true);
+    expect(asked.some((a) => a.symbols.includes('HOLEY') && a.adjustment === 'all')).toBe(false);
+    const [b] = await sql<{ n: number; first: string; last: string }[]>`
+      select count(*)::int as n, min(day)::text as first, max(day)::text as last
+        from lab.bar where instrument_id = ${id}::uuid`;
+    expect(b!.first).toBe(LAB_FROM);
+    expect(b!.last <= '2017-04-13').toBe(true);
+    expect(b!.n).toBeGreaterThan(250);
+    const [m] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.membership where symbol = 'NOLIST' and instrument_id = ${id}::uuid`;
+    expect(m!.n).toBe(1);
+    // A second pass doesn't vet again.
+    asked.length = 0;
+    await run();
+    expect(asked.filter((a) => a.adjustment === 'raw' && a.symbols.includes('HOLEY'))).toHaveLength(
+      0,
+    );
   });
 });

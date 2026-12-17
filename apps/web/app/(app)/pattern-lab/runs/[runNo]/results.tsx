@@ -1,0 +1,209 @@
+import {
+  labColumns,
+  labResultLine,
+  labRuleWords,
+  type LabCandidate,
+  type LabRunResult,
+  type LabVerdictCode,
+} from '@tm/domain';
+import type { LabLockboxOpeningRow } from '@tm/db';
+import { Badge, Card } from '@tm/ui';
+import { OpenLockboxButton } from './open-lockbox';
+
+/**
+ * A finished run's result (U4, N748): ranked combinations as cards, plain on
+ * the surface: the rule the machine chose, its out-of-sample record, the
+ * corrected figure, the yearly breakdown, the control and the missing-price
+ * bound. Counts and fold detail sit in the run's Advanced layer.
+ */
+
+const LABELS = new Map(labColumns().map((c) => [c.key, c.label]));
+const label = (key: string) => LABELS.get(key) ?? key;
+
+const TONE: Record<LabVerdictCode, 'ok' | 'warn' | 'neutral' | 'danger'> = {
+  holds_up: 'ok',
+  bias: 'warn',
+  unsteady: 'neutral',
+  control: 'neutral',
+  not_significant: 'neutral',
+  too_few: 'neutral',
+};
+
+const pct = (x: number, digits = 2) => `${(x * 100).toFixed(digits)}%`;
+const n = (x: number) => Math.round(x).toLocaleString('en-US');
+
+interface LockboxProps {
+  runId: string;
+  runNo: number;
+  admin: boolean;
+  openings: LabLockboxOpeningRow[];
+}
+
+function Lockbox({ c, p }: { c: LabCandidate; p: LockboxProps }) {
+  const o = p.openings.find((x) => x.candidateKey === c.key);
+  if (!o)
+    return p.admin ? (
+      <OpenLockboxButton runId={p.runId} runNo={p.runNo} candidateKey={c.key} />
+    ) : null;
+  return (
+    <div className="rounded-md border border-line p-2 text-sm" data-testid="lab-lockbox-result">
+      <strong>Lockbox</strong> (opened once, apart from the search figures):{' '}
+      {o.status === 'requested'
+        ? 'waiting for the ML host to score it.'
+        : o.result
+          ? `${n(o.result.events)} events on ${n(o.result.days)} days, ${pct(o.result.mean)} a day above the index average (t ${o.result.t.toFixed(2)}), ${o.result.from} to ${o.result.to}.`
+          : `could not be scored: ${o.error ?? 'no reason given'}`}
+    </div>
+  );
+}
+
+function CandidateCard({
+  c,
+  rank,
+  controlP95,
+  lockbox,
+}: {
+  c: LabCandidate;
+  rank: number;
+  controlP95: number;
+  lockbox: LockboxProps;
+}) {
+  return (
+    <Card className="space-y-2" data-testid="lab-candidate" data-verdict={c.verdict.code}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold">
+          {rank}. {labRuleWords(c, label)}
+        </h3>
+        <Badge tone={TONE[c.verdict.code]}>{c.verdict.text}</Badge>
+      </div>
+      <ul className="space-y-1 text-sm">
+        <li>
+          Out of sample: {n(c.events)} events on {n(c.days)} days, {pct(c.mean)} a day above the
+          index average after costs (t {c.t.toFixed(2)}).
+        </li>
+        <li>
+          Corrected for the search: {pct(c.dsrEffective, 0)} chance it is real (deflated Sharpe on
+          the effective tries; {pct(c.dsrRaw, 0)} on every try).
+        </li>
+        <li>
+          Control run: {c.t > controlP95 ? 'above' : 'not above'} its 95th percentile (t{' '}
+          {controlP95.toFixed(2)}).
+        </li>
+        <li>
+          Missing former-member prices could lower the daily figure to {pct(c.bias.worstMean)}{' '}
+          (worst case, {n(c.bias.missingEvents)} events they might have added).
+        </li>
+        <li>
+          Chosen by {c.foldsChosen} of the yearly searches; positive in {c.yearsPositive} of them.
+        </li>
+      </ul>
+      <table className="text-xs" data-testid="lab-candidate-years">
+        <thead>
+          <tr className="text-ink-muted">
+            <th className="pr-4 text-left font-normal">Test year</th>
+            <th className="pr-4 text-right font-normal">Events</th>
+            <th className="pr-4 text-right font-normal">Above average a day</th>
+            <th className="text-right font-normal">Hit rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {c.years.map((y) => (
+            <tr key={y.year}>
+              <td className="pr-4">{y.year}</td>
+              <td className="pr-4 text-right">{n(y.events)}</td>
+              <td className="pr-4 text-right">{pct(y.mean)}</td>
+              <td className="text-right">{pct(y.hitRate, 0)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <Lockbox c={c} p={lockbox} />
+    </Card>
+  );
+}
+
+export function RunResults({ result, lockbox }: { result: LabRunResult; lockbox: LockboxProps }) {
+  const stable = result.features.filter((f) => f.stable);
+  const oneYear = result.features.filter((f) => f.oneYear);
+  return (
+    <div className="space-y-3" data-testid="lab-run-results">
+      <Card className="space-y-2">
+        <h2 className="section-title">Results</h2>
+        <p className="text-sm">{labResultLine(result)}</p>
+        <ul className="space-y-1 text-sm text-ink-muted">
+          <li>
+            Each year from {result.folds[0] ?? '—'} to {result.folds.at(-1) ?? '—'} was searched
+            using only the years before it, then tested on that year.
+          </li>
+          <li>
+            {n(result.trials.search)} combinations tried ({n(result.trials.effective)} once alike
+            ones are grouped); the control run tried {n(result.trials.control)} on scrambled
+            outcomes.
+          </li>
+          <li>
+            Features the screen kept finding:{' '}
+            {stable.length ? stable.map((f) => label(f.column)).join(', ') : 'none in most years'}.
+            {oneYear.length > 0 &&
+              ` In one year only: ${oneYear
+                .slice(0, 6)
+                .map((f) => label(f.column))
+                .join(', ')}.`}
+          </li>
+          <li>Run time {Math.round(result.seconds.total / 60)} minutes on the ML host.</li>
+        </ul>
+      </Card>
+      {result.candidates.map((c, i) => (
+        <CandidateCard
+          key={c.key}
+          c={c}
+          rank={i + 1}
+          controlP95={result.control.p95}
+          lockbox={lockbox}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function ResultAdvanced({ result }: { result: LabRunResult }) {
+  return (
+    <>
+      <dt className="text-ink-muted">Engine</dt>
+      <dd>{result.engine}</dd>
+      <dt className="text-ink-muted">Data fingerprint</dt>
+      <dd className="font-mono">{result.fingerprint}</dd>
+      <dt className="text-ink-muted">Rows</dt>
+      <dd>
+        {n(result.dataset.rows)} stock-days, {result.dataset.features} features
+      </dd>
+      <dt className="text-ink-muted">Trials</dt>
+      <dd>
+        {n(result.trials.total)} in all, {n(result.trials.perFold)} per yearly search; effective
+        ratio {result.trials.effectiveRatio.toFixed(3)}
+      </dd>
+      <dt className="text-ink-muted">Control</dt>
+      <dd>
+        best t {result.control.best.toFixed(2)}, 95th percentile {result.control.p95.toFixed(2)} of{' '}
+        {result.control.candidates} candidates
+      </dd>
+      <dt className="text-ink-muted">Yearly top rule</dt>
+      <dd>
+        t {result.method.t.toFixed(2)} over {n(result.method.days)} days (control{' '}
+        {result.method.controlT.toFixed(2)})
+      </dd>
+      <dt className="text-ink-muted">Screen AUC by test year</dt>
+      <dd>
+        {result.screens
+          .map(
+            (s) =>
+              `${s.testYear}: trees ${s.aucTrees?.toFixed(3) ?? '—'}, logistic ${s.aucLogistic?.toFixed(3) ?? '—'}`,
+          )
+          .join('; ')}
+      </dd>
+      <dt className="text-ink-muted">Run time</dt>
+      <dd>
+        {Math.round(result.seconds.total)} s (loading {Math.round(result.seconds.load)} s)
+      </dd>
+    </>
+  );
+}

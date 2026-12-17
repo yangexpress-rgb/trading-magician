@@ -1,0 +1,84 @@
+# ADR 0209: Pattern Lab P1b–P1d: labels, the discovery engine, validation and the lockbox
+
+- **Status:** accepted
+- **Date:** 2026-12-17
+- **Design refs:** N746, N747, N748, N749. Yong's go on the P1 plan (2026-12-17): O320 lockbox, O321
+  search size (≤3 conditions, ~50,000 tries), O322 "holds up" bar, O323 long only, §11 null-model
+  control on every objective, rules only (no model-scored screens), O315 bias bound. Builds on
+  ADR 0205 (P0) and ADR 0208 (P1a).
+
+## Context
+
+P1a lets an admin commit an objective and its lockbox and hand a run to the ML host. The host now
+has to label every stock and session, search feature combinations itself, and say honestly
+whether anything it found is real, with every try counted.
+
+## Decision
+
+1. **Labels trade the way the app trades (N746).** `labLabelAt` (@tm/domain): a long entry
+   decided on a close fills at the next open plus slippage; each close from the fill session on is
+   checked against "Gain % ≥ target", "Gain % ≤ −stop" and "Trading days held ≥ limit" (the fill
+   session counts as day 1); the exit fills at the next open less slippage. Forward return exits
+   on the close where days held reaches the holding period. A barrier is a close beyond it, not an
+   intraday touch: the plan's wording described high/low barriers; the label follows the app
+   instead so a pattern found here back tests the same. A reconciliation test runs the back-test
+   engine with the same exits as Exit when conditions and matches every cycle's exit session and
+   fill prices (to the engine's 4 printed places; unrounded to 1e-9). The companion stores labels
+   in `lab.label`, reading bars only up to the end of the search period, so no label reads a
+   lockbox price.
+2. **The engine (N747)** runs on the host as `python -m lab` (apps/ml-trainer, the trainer's
+   pinned numpy / scikit-learn, no new packages). Rows are member stock-days with a known label;
+   the outcome is the label return above that day's universe average (excess). Per test year 2017
+   to 2024, trained only on earlier years with a 10-session purge (labels deciding within 10
+   sessions of the test year or exiting in it are left out; with expanding windows an embargo
+   after the test year never applies):
+   - **Screen:** HistGradientBoosting and a regularised logistic baseline on the training years;
+     features ranked by permutation importance (ROC AUC) on the last training year; the top 16
+     go to the search. A feature in the top 16 in most years is "stable"; in one year only, it is
+     reported as such. Pair interactions are not attributed separately: the search tests pairs
+     and triples directly.
+   - **Search:** atoms are "feature ≤ its 10th/20th/30th or ≥ its 70th/80th/90th training
+     percentile"; beam search to 3 conditions (O321), never two conditions on one feature, at
+     least 200 training events. Every combination scored is one trial in the ledger
+     (`lab.trial`, stays on the host). The cap is split evenly over the 8 yearly searches and the
+     control (25,000 for the search, 25,000 for the control at the default 50,000).
+   - **Out of sample:** each yearly search's top 5 rules are scored on its test year.
+   - **Control (§11):** the same pipeline, budget and seed on outcomes moved to other dates in
+     blocks of 20 sessions, each stock keeping its own outcomes.
+   - Seed and a data fingerprint (sha256 over spec, rows and features) make a run reproducible:
+     same data, same seed, same ledger.
+3. **Validation and verdicts (N748).** A candidate is a rule (features, sides, percentiles) the
+   yearly searches chose; its record is the test years whose search chose it. Shown with:
+   deflated Sharpe on its out-of-sample daily series, with the raw trial count and the effective
+   count (participation ratio of a 400-trial sample's event overlap, scaled to the raw count);
+   the control's 95th percentile of candidate t; positive test years; events; and the O315 bound
+   (missing events from unpriced member-days at the candidate's rate, at the 1st-percentile excess
+   for the worst case and at departed members' mean for the average case). "Holds up" needs all of
+   O322: deflated Sharpe ≥ 95% on the effective count, above the control's 95th percentile,
+   positive in ≥ 6 of 8 test years, ≥ 200 events, and the worst case still ≥ 95% with a positive
+   mean. Otherwise the first bar missed is named in plain words. Frozen thresholds for a candidate
+   are its percentiles over the whole search period.
+4. **Result and lockbox.** The host pushes `lab_run_result` (derived figures only, ≤ 20
+   candidates); the worker keeps it in the Research Store's `lab_artifact` (kind `run_result`,
+   Research migration 0008, Core migration 0177 for the Core fallback) and marks the run done. An
+   admin opens the lockbox once per candidate (`lab_lockbox_opening`, Core migration 0177,
+   `lab_open_lockbox`: finished runs only, second opening refused, record never changed or
+   removed). The host gets openings with `lab_runs`, labels the lockbox, applies the frozen rule
+   (nothing refitted) and answers once with `lab_lockbox_result`; the card shows it apart from the
+   search figures.
+
+5. **Former members by ticker (N749).** The Alpaca probe of 2026-12-17 found daily bars for 108
+   of the 116 former members the app has no listing for. The lake now reads them by ticker
+   (`lab_symbol_bars`, adjusted and raw) and keeps them in `lab.bar` like any other stock, so
+   Alpaca is asked only for new days. A ticker is used only where the bars are the member's: they
+   must cover its whole time in the index (from the lake's start) with no hole longer than ten
+   sessions, and they are cut 100 days after it left, because tickers are often reused later
+   (`lab.former_member` records each verdict and its reason). Each gets a stable local id; the
+   view `lab.membership` gives vetted members that id, and the lake, the checks and the engine
+   read membership through it. Unvetted names stay unpriced and stay in the O315 bound.
+
+## Consequences
+
+A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315
+until former-member prices are in the lake or the bound passes; the O315 bound now covers only the
+former members whose tickers fail the check.

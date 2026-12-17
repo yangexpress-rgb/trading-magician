@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { LAB_DEFAULT_OBJECTIVE, type LabRunStatePush } from '@tm/domain';
+import { LAB_DEFAULT_OBJECTIVE, type LabRunResult, type LabRunStatePush } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { companionHello, pairCompanion } from '../src/companion';
@@ -13,6 +13,9 @@ import {
   cancelLabRun,
   chooseLabHost,
   labRunByNo,
+  labRunResult,
+  labLockboxOpenings,
+  openLabLockbox,
   labRunsForHost,
   listLabRuns,
   requestLabRun,
@@ -263,4 +266,159 @@ describe('Pattern Lab runs (N744)', () => {
     expect(failed.error).toMatch(/isn't installed/);
     expect(failed.finishedAt).toBe('2026-12-17T05:30:00.000Z');
   });
+
+  it('keeps the host’s result as an artifact and marks the run done (N747)', async () => {
+    const { runId } = await request(admin);
+    const result = sampleResult(runId);
+    const push = async (conn: string, madeAt: string) => {
+      seq += 1;
+      await asUser(admin, (tx) =>
+        queueCompanionPush(
+          tx,
+          { connectionId: conn, userId: admin },
+          {
+            kind: 'lab_run_result',
+            clientKey: `lab_run_result:${seq}`,
+            payload: { runId, madeAt, result },
+          },
+        ),
+      );
+      const [out] = await apply();
+      return out!;
+    };
+    expect((await push(other, '2026-12-17T06:00:00.000Z')).error).toMatch(/Only the ML host/);
+    expect(await labRunResult(t.research!.app.db, runId)).toBeUndefined();
+
+    await push(host, '2026-12-17T06:10:00.000Z');
+    const done = (await asUser(member, (tx) => listLabRuns(tx))).find((r) => r.id === runId)!;
+    expect(done.status).toBe('done');
+    expect(done.message).toBe('1 of 1 combinations hold up (1,200 tries).');
+    expect(done.finishedAt).toBe('2026-12-17T06:10:00.000Z');
+    const stored = await labRunResult(t.research!.app.db, runId);
+    expect(stored?.result.candidates[0]?.verdict.code).toBe('holds_up');
+
+    // A second result for a finished run is ignored; the first stays as sent.
+    const again = await push(host, '2026-12-17T06:20:00.000Z');
+    expect(again.result).toMatchObject({ ignored: true });
+    expect((await labRunResult(t.research!.app.db, runId))?.madeAt).toBe(
+      '2026-12-17T06:10:00.000Z',
+    );
+  });
+
+  it('opens the lockbox once per candidate, for admins only, and keeps the host’s answer once (N748)', async () => {
+    const run = (await asUser(admin, (tx) => listLabRuns(tx))).find((r) => r.status === 'done')!;
+    const stored = (await labRunResult(t.research!.app.db, run.id))!;
+    const candidate = stored.result.candidates[0]!;
+    await expect(
+      asUser(member, (tx) => openLabLockbox(tx, { runId: run.id, candidate })),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/only an admin/) } });
+    const openingId = await asUser(admin, (tx) => openLabLockbox(tx, { runId: run.id, candidate }));
+    await expect(
+      asUser(admin, (tx) => openLabLockbox(tx, { runId: run.id, candidate })),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/already been opened/) } });
+
+    expect((await labRunsForHost(t.worker.db, other)).openings).toEqual([]);
+    const task = (await labRunsForHost(t.worker.db, host)).openings.find(
+      (o) => o.id === openingId,
+    )!;
+    expect(task.atoms[0]?.level).toBe(18.5);
+    expect(task.lockbox.from).toBe('2025-01-02');
+
+    const answer = async (conn: string, madeAt: string) => {
+      seq += 1;
+      await asUser(admin, (tx) =>
+        queueCompanionPush(
+          tx,
+          { connectionId: conn, userId: admin },
+          {
+            kind: 'lab_lockbox_result',
+            clientKey: `lab_lockbox_result:${seq}`,
+            payload: {
+              openingId,
+              madeAt,
+              result: {
+                from: '2025-01-02',
+                to: '2026-12-16',
+                rows: 900,
+                events: 120,
+                days: 90,
+                mean: 0.001,
+                sharpe: 0.1,
+                t: 0.95,
+                hitRate: 0.52,
+                years: [],
+              },
+              error: null,
+            },
+          },
+        ),
+      );
+      const [out] = await apply();
+      return out!;
+    };
+    expect((await answer(other, '2026-12-17T07:00:00.000Z')).error).toMatch(/Only the ML host/);
+    await answer(host, '2026-12-17T07:05:00.000Z');
+    const [opening] = await asUser(member, (tx) => labLockboxOpenings(tx, run.id));
+    expect(opening).toMatchObject({ status: 'done', doneAt: '2026-12-17T07:05:00.000Z' });
+    expect(opening?.result?.events).toBe(120);
+    expect((await answer(host, '2026-12-17T07:10:00.000Z')).result).toMatchObject({
+      ignored: true,
+    });
+    await expect(
+      t.owner.db.execute(
+        sql`update lab_lockbox_opening set result = '{}'::jsonb where id = ${openingId}::uuid`,
+      ),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/never rewritten/) } });
+    await expect(
+      t.owner.db.execute(sql`delete from lab_lockbox_opening where id = ${openingId}::uuid`),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/never removed/) } });
+  });
 });
+
+function sampleResult(runId: string): LabRunResult {
+  const s = { events: 300, days: 250, mean: 0.004, sharpe: 0.2, t: 3.2, hitRate: 0.5 };
+  return {
+    runId,
+    engine: 'lab-engine 1',
+    seed: 42,
+    fingerprint: 'abc123',
+    seconds: { load: 30, total: 1800 },
+    folds: [2017, 2018],
+    trials: {
+      total: 2_400,
+      search: 1_200,
+      control: 1_200,
+      effective: 300,
+      effectiveRatio: 0.25,
+      perFold: 600,
+    },
+    features: [
+      { col: 0, column: 'rsi:2', folds: 2, meanImportance: 0.01, stable: true, oneYear: false },
+    ],
+    screens: [{ testYear: 2017, aucTrees: 0.55, aucLogistic: null, top: ['rsi:2'] }],
+    candidates: [
+      {
+        key: '0:le:0.2',
+        atoms: [{ col: 0, column: 'rsi:2', side: 'le', q: 0.2, level: 18.5 }],
+        foldsChosen: 2,
+        years: [{ year: 2017, levels: [18], ...s }],
+        ...s,
+        dsrRaw: 0.99,
+        dsrEffective: 0.98,
+        yearsPositive: 2,
+        bias: {
+          missingEvents: 4,
+          worstExcess: -0.06,
+          worstMean: 0.003,
+          worstDsrEffective: 0.97,
+          departedExcess: -0.001,
+          averageMean: 0.0039,
+        },
+        verdict: { code: 'holds_up', text: 'Holds up' },
+      },
+    ],
+    control: { candidates: 10, p95: 2.1, best: 2.3 },
+    method: { days: 500, mean: 0.002, t: 2.5, controlT: 0.3 },
+    dataset: { rows: 1_000, days: 500, features: 84, unpricedByYear: { '2017': 100 } },
+  };
+}

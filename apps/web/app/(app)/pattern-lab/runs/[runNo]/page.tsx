@@ -1,4 +1,4 @@
-import { labRunByNo, withTenant } from '@tm/db';
+import { labLockboxOpenings, labRunByNo, labRunResult, withTenant } from '@tm/db';
 import {
   formatDateTime,
   LAB_RUN_STATUS_WORDS,
@@ -13,10 +13,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { isAdmin } from '@/lib/server/admin';
-import { appDb } from '@/lib/server/db';
+import { readResearch } from '@/components/research/research-unavailable';
+import { appDb, researchFor } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { CancelRunButton } from './cancel-run';
+import { ResultAdvanced, RunResults } from './results';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,6 +55,13 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
     withTenant(appDb(), tenant, (tx) => labRunByNo(tx, runNo)),
   ]);
   if (!run) notFound();
+  const stored =
+    run.status === 'done'
+      ? await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, run.id)))
+      : undefined;
+  const openings = stored
+    ? await withTenant(appDb(), tenant, (tx) => labLockboxOpenings(tx, run.id))
+    : [];
   const prefs: DisplayPreferences = { timeZone: profile.timezone, locale: profile.locale };
   const o = run.objective;
   const open = run.status === 'requested' || run.status === 'received' || run.status === 'running';
@@ -97,14 +106,21 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
         </ul>
       </Card>
 
-      <Card className="space-y-2">
-        <h2 className="section-title">Results</h2>
-        <p className="text-sm text-ink-muted">
-          {run.status === 'done'
-            ? 'Results arrive with the discovery engine.'
-            : 'Ranked factor combinations appear here when the run finishes.'}
-        </p>
-      </Card>
+      {stored ? (
+        <RunResults
+          result={stored.result}
+          lockbox={{ runId: run.id, runNo: run.runNo, admin, openings }}
+        />
+      ) : (
+        <Card className="space-y-2">
+          <h2 className="section-title">Results</h2>
+          <p className="text-sm text-ink-muted">
+            {run.status === 'done'
+              ? 'The result could not be read from the research store.'
+              : 'Ranked factor combinations appear here when the run finishes.'}
+          </p>
+        </Card>
+      )}
 
       <details
         className="rounded-lg border border-line bg-surface p-4"
@@ -133,6 +149,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
           <dd>{run.finishedAt ? formatDateTime(run.finishedAt, prefs) : '—'}</dd>
           <dt className="text-ink-muted">Host</dt>
           <dd className="font-mono">{run.hostConnectionId ?? '—'}</dd>
+          {stored && <ResultAdvanced result={stored.result} />}
         </dl>
       </details>
     </div>
