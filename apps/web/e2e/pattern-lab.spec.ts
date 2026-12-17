@@ -88,10 +88,14 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await signUpAndVerify(page, uniqueEmail('pattern-lab'));
   await page
     .getByRole('navigation', { name: 'Primary' })
-    .getByRole('link', { name: 'Pattern Lab' })
+    .getByRole('link', { name: 'Patterns' })
     .click();
   await expect(page).toHaveURL(/\/pattern-lab$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Pattern Lab' })).toBeVisible();
+  // Patterns › Pattern Lab: the tabs are the heading (N755).
+  await expect(page.getByRole('heading', { level: 1, name: 'Patterns' })).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Patterns' }).getByRole('link', { name: 'Pattern Lab' }),
+  ).toHaveAttribute('aria-current', 'page');
 
   // No computer is the ML host in this run, so the page says so and shows the last report.
   const host = page.getByTestId('lab-host-line');

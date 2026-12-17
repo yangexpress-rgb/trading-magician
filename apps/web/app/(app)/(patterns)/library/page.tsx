@@ -25,7 +25,7 @@ import { isAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
 import { ToolbarSlotProvider } from '@/components/list/toolbar-slot';
-import { TradingStrategyNav } from '@/components/trading/trading-strategy-nav';
+import { PatternsNav } from '@/components/patterns/patterns-nav';
 import { LibraryTable, type TheoryRow } from './library-table';
 
 export const metadata: Metadata = { title: 'Theory Library' };
@@ -122,7 +122,7 @@ export default async function LibraryPage({
 
   return (
     <>
-      <TradingStrategyNav
+      <PatternsNav
         heading
         actions={
           <Link href="/library/new" className={buttonClasses('primary')}>

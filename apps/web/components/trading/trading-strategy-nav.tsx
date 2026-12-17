@@ -6,13 +6,12 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { NavLink } from '@/components/nav-link';
 
 /**
- * The Trading Strategy tab's three sections (N156), styled like Quantitative
- * Research's tools (N194): the page title "Trading Strategy", then these tabs.
- * The URLs stay as they were.
+ * The Trading Strategy tab's sections (N156), styled like Market's tools
+ * (N194): the page title "Trading Strategy", then these tabs. The Theory
+ * Library moved to Patterns (N755). The URLs stay as they were.
  */
 export const TRADING_SECTIONS = [
   { href: '/strategy-lab', label: 'Strategy Lab' },
-  { href: '/library', label: 'Theory Library' },
   { href: '/sharing', label: 'Sharing' },
 ] as const;
 
@@ -20,10 +19,10 @@ export const TRADING_SECTIONS = [
 const PendingShares = createContext(0);
 
 /**
- * Wraps every Trading Strategy page. A section's own page (the Lab, Library
- * or Sharing list) draws the tabs itself, as its heading (N484),
+ * Wraps every Trading Strategy page. A section's own page (the Lab or
+ * Sharing list) draws the tabs itself, as its heading (N484),
  * as Quantitative Research does; pages below a section (a strategy, a
- * theory, a share) keep the tabs above their own heading.
+ * share) keep the tabs above their own heading.
  */
 export function TradingStrategyShell({
   pendingShares,

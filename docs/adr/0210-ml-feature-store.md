@@ -2,7 +2,7 @@
 
 - **Status:** accepted (built in steps)
 - **Date:** 2026-12-17
-- **Design refs:** N753 (Nasdaq-100 history), N756 (sectors). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
+- **Design refs:** N756 (Nasdaq-100 history), N757 (sectors). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
   (Yong, 2026-12-17). Builds on ADR 0205 (Pattern Lab P0) and ADR 0209 (its data checks).
 
 ## Context
@@ -23,7 +23,7 @@ members, factor and rank tables and live data checks on the ML host (Yong's Mac)
    without them; sectors are today's GICS sector with a hand-made remap of the 2018 and 2023 GICS
    changes, marked approximate; the store starts 2016-01-04 (the first day of the SIP history);
    2010–2015 only if a vendor is bought.
-3. **Nasdaq-100 history (N753).** Imported from jmccarrell/n100tickers (MIT licence; yearly files
+3. **Nasdaq-100 history (N756).** Imported from jmccarrell/n100tickers (MIT licence; yearly files
    2003-01-01 to 2026-11-17, tickers as traded at the time) by
    `pnpm --filter @tm/domain groups:ndx-history --dir <folder> --through <day>` into
    `packages/domain/src/market/groups/ndx-history.ts`. Its members on its last day equal the
@@ -35,7 +35,7 @@ members, factor and rank tables and live data checks on the ML host (Yong's Mac)
    `sp500`, `ndx`): former Nasdaq-100 members go through the same former-member and listing
    checks, and the eleven Select Sector SPDR ETFs are priced by ticker as context symbols
    (`lab.context_symbol`, no index membership). Pattern Lab discovery runs still read the S&P 500.
-5. **Sectors (N756, step 1c).** `packages/domain/src/lab/ml-sectors.ts`: today's members take
+5. **Sectors (N757, step 1c).** `packages/domain/src/lab/ml-sectors.ts`: today's members take
    the sector of the app's S&P 500 list (following ticker renames); 277 names that left either
    index since 2016, or sit in the Nasdaq-100 only, take a hand-made list (`ML_SECTOR_HAND`,
    Yong chose a hand-made, reviewable list, 2026-12-17), with judgement calls marked for review.
