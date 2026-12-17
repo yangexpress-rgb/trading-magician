@@ -37,6 +37,8 @@ export const RESEARCH_TABLES = [
   'study_result',
   // The IV/RV screen's daily output (N644, ADR 0172).
   'option_screen_run',
+  // Pattern Lab artifacts the ML host pushes (N740, ADR 0205).
+  'lab_artifact',
 ] as const;
 export type ResearchTable = (typeof RESEARCH_TABLES)[number];
 

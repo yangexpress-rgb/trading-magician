@@ -40,6 +40,14 @@ export const LabIcon = (p: IconProps) => (
     <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3" />
   </Icon>
 );
+/** Pattern Lab (N740): a magnifier over a rising line. */
+export const PatternLabIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m3 17 5-5 3 3 4-5" />
+    <circle cx="17" cy="15" r="3" />
+    <path d="m19.2 17.2 2.3 2.3" />
+  </Icon>
+);
 export const OrdersIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />

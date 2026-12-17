@@ -1,0 +1,1055 @@
+import { createHash } from 'node:crypto';
+import { MarketView } from '@tm/backtest';
+import {
+  addDays,
+  alignAsOf,
+  computeMetric,
+  computeOwnFeatures,
+  crossRanks,
+  dailyBarProblems,
+  isTradingDay,
+  LAB_LIBRARY_VERSION,
+  LAB_MARKET,
+  LAB_MARKET_SYMBOLS,
+  LAB_OWN_FAMILIES,
+  labColumns,
+  marketColumn,
+  nextTradingDay,
+  nyDate,
+  regularSession,
+  rowDifferences,
+  sameBasis,
+  type Bar,
+  type BarRequest,
+  type BarSeries,
+  type LabBarSeries,
+  type LabCheckResult,
+  type LabColumn,
+  type LabStatusPush,
+} from '@tm/domain';
+import Decimal from 'decimal.js';
+import type postgres from 'postgres';
+import type { CompanionClient } from './api';
+import { pushOnce } from './ml';
+
+/**
+ * Pattern Lab's data lake and feature factory on the ML host (requirements
+ * v0.1 §3–§4, N741, ADR 0205). One pass:
+ *
+ * 1. the universe: the S&P 500's point-in-time member periods the reference
+ *    job already pulls (ADR 0112), former members included (D1);
+ * 2. daily bars for every member that has a listing, and for SPY, QQQ and
+ *    the VIX, adjusted and raw, asked of the cloud once and kept here; a
+ *    re-based adjusted history (a new dividend or split) is downloaded again
+ *    in full instead of appended to;
+ * 3. the feature library's own features for every bar, computed once and
+ *    stored; new bars append (F2);
+ * 4. cross-sectional ranks over each day's members and the market context;
+ * 5. point-in-time checks on a sample;
+ * 6. the status, pushed outbound when it changes (A2).
+ *
+ * Nothing here is in any trading path (A1): the cloud keeps the status it was
+ * sent and never waits for the host.
+ */
+
+export const LAB_GROUP = 'sp500';
+export const LAB_GROUP_LABEL = 'S&P 500';
+/** The data lake's first day: the price feed's history start (ADR 0112). */
+export const LAB_FROM = '2016-01-04';
+const BAR = '1d';
+/** Bars overlapping what is stored, to catch a re-based adjusted history. */
+const OVERLAP_DAYS = 10;
+/** Instruments in one bars request (two series each: adjusted and raw). */
+const BAR_BATCH = 25;
+/** The status goes up when it changes, and at least this often. */
+const STATUS_EVERY_MS = 6 * 3_600_000;
+
+export const LAB_SCHEMA = [
+  `CREATE SCHEMA IF NOT EXISTS lab`,
+  `CREATE TABLE IF NOT EXISTS lab.bar (
+     instrument_id uuid NOT NULL,
+     bar_size text NOT NULL,
+     day date NOT NULL,
+     open double precision NOT NULL,
+     high double precision NOT NULL,
+     low double precision NOT NULL,
+     close double precision NOT NULL,
+     volume double precision NOT NULL,
+     close_raw double precision,
+     volume_raw double precision,
+     PRIMARY KEY (instrument_id, bar_size, day)
+   )`,
+  `CREATE TABLE IF NOT EXISTS lab.bar_state (
+     instrument_id uuid NOT NULL,
+     bar_size text NOT NULL,
+     status text NOT NULL,
+     first_day date,
+     last_day date,
+     tried_for date,
+     note text,
+     updated_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (instrument_id, bar_size)
+   )`,
+  `CREATE TABLE IF NOT EXISTS lab.feature (
+     instrument_id uuid NOT NULL,
+     bar_size text NOT NULL,
+     version integer NOT NULL,
+     day date NOT NULL,
+     v real[] NOT NULL,
+     PRIMARY KEY (instrument_id, bar_size, version, day)
+   )`,
+  `CREATE INDEX IF NOT EXISTS lab_feature_day_idx ON lab.feature (bar_size, version, day)`,
+  `CREATE TABLE IF NOT EXISTS lab.feature_rank (
+     instrument_id uuid NOT NULL,
+     bar_size text NOT NULL,
+     version integer NOT NULL,
+     day date NOT NULL,
+     v real[] NOT NULL,
+     PRIMARY KEY (bar_size, version, day, instrument_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS lab.market (
+     bar_size text NOT NULL,
+     version integer NOT NULL,
+     day date NOT NULL,
+     v real[] NOT NULL,
+     PRIMARY KEY (bar_size, version, day)
+   )`,
+  // The library's columns as stored: a discovered pattern names them exactly (F3).
+  `CREATE TABLE IF NOT EXISTS lab.column_manifest (
+     version integer NOT NULL,
+     idx integer NOT NULL,
+     key text NOT NULL,
+     kind text NOT NULL,
+     family text NOT NULL,
+     params jsonb NOT NULL,
+     app jsonb,
+     label text NOT NULL,
+     PRIMARY KEY (version, idx)
+   )`,
+  `CREATE TABLE IF NOT EXISTS lab.check_run (
+     id text PRIMARY KEY,
+     label text NOT NULL,
+     passed boolean NOT NULL,
+     checked integer NOT NULL,
+     detail text NOT NULL,
+     ran_at timestamptz NOT NULL DEFAULT now()
+   )`,
+];
+
+export interface LabPassOptions {
+  now?: () => Date;
+  log?: (line: string) => void;
+  /** Bar requests in one pass, so a first download yields to the other jobs. */
+  maxBarBatches?: number;
+  /** Instruments whose features are computed in one pass. */
+  maxFeatureInstruments?: number;
+  version: string;
+  platform: string;
+  /** Pick for samples; tests pass a fixed one. */
+  random?: () => number;
+}
+
+export interface LabPassResult {
+  barsFetched: number;
+  rebased: number;
+  featureRows: number;
+  rankedDays: number;
+  pendingBars: number;
+  pendingFeatures: number;
+  checksFailed: number;
+  statusSent: boolean;
+}
+
+/** Fetches daily bars; the cloud answers through the admin's feeds. */
+export type LabBars = (requests: readonly BarRequest[]) => Promise<(BarSeries | Error)[]>;
+
+interface Target {
+  id: string;
+  symbol: string;
+  assetClass: string;
+  market: boolean;
+}
+
+/** The last session whose close has passed: where bars should reach. */
+export function expectedLastDay(now: Date): string {
+  let d = nyDate(now);
+  for (let i = 0; i < 20; i++) {
+    const s = regularSession(d);
+    if (s && Date.parse(s.close) <= now.getTime()) return d;
+    d = addDays(d, -1);
+  }
+  return d;
+}
+
+export function sessionsBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  let d = isTradingDay(from) ? from : nextTradingDay(from);
+  while (d <= to) {
+    out.push(d);
+    d = nextTradingDay(d);
+  }
+  return out;
+}
+
+const barDay = (b: Bar) => nyDate(new Date(Date.parse(b.end) - 1));
+const num = (x: number | null | undefined) => (x === null || x === undefined ? NaN : x);
+const real = (x: number) => (Number.isFinite(x) ? x : null);
+/** A Postgres array literal of numbers, NULL for unknown. */
+const arrayText = (v: readonly (number | null)[]) =>
+  `{${v.map((x) => (x === null ? 'NULL' : String(x))).join(',')}}`;
+
+async function ensureManifest(sql: postgres.Sql, columns: readonly LabColumn[]): Promise<void> {
+  const [have] = await sql<{ n: number }[]>`
+    select count(*)::int as n from lab.column_manifest where version = ${LAB_LIBRARY_VERSION}`;
+  if ((have?.n ?? 0) === columns.length) return;
+  await sql`delete from lab.column_manifest where version = ${LAB_LIBRARY_VERSION}`;
+  for (const [idx, c] of columns.entries())
+    await sql`
+      insert into lab.column_manifest (version, idx, key, kind, family, params, app, label)
+      values (${LAB_LIBRARY_VERSION}, ${idx}, ${c.key}, ${c.kind}, ${c.family},
+        ${JSON.stringify(c.params)}::text::jsonb,
+        ${c.app ? JSON.stringify(c.app) : null}::text::jsonb, ${c.label})`;
+}
+
+/** Members with a listing whose periods reach the lake's range, plus the market symbols. */
+async function targets(sql: postgres.Sql): Promise<Target[]> {
+  const members = await sql<{ id: string; symbol: string; asset_class: string }[]>`
+    select distinct i.id::text, i.symbol, i.asset_class
+      from companion.membership_period p join companion.instrument i on i.id = p.instrument_id
+     where p.group_id = ${LAB_GROUP} and (p.to_date is null or p.to_date > ${LAB_FROM})
+     order by i.symbol`;
+  const market = await sql<{ id: string; symbol: string; asset_class: string }[]>`
+    select distinct on (symbol) id::text, symbol, asset_class from companion.instrument
+     where symbol in ${sql([...LAB_MARKET_SYMBOLS])}
+       and asset_class in ('stock', 'etf', 'index')
+     order by symbol, synced_at`;
+  const out = new Map<string, Target>();
+  for (const m of market)
+    out.set(m.id, { id: m.id, symbol: m.symbol, assetClass: m.asset_class, market: true });
+  for (const m of members)
+    if (!out.has(m.id))
+      out.set(m.id, { id: m.id, symbol: m.symbol, assetClass: m.asset_class, market: false });
+  return [...out.values()];
+}
+
+interface BarStateRow {
+  instrument_id: string;
+  status: string;
+  last_day: string | null;
+  tried_for: string | null;
+}
+
+/** Downloads what is missing, batch by batch. */
+async function fetchBars(
+  sql: postgres.Sql,
+  bars: LabBars,
+  all: readonly Target[],
+  expected: string,
+  options: LabPassOptions,
+): Promise<{ fetched: number; rebased: number; pending: number }> {
+  const states = new Map(
+    (
+      await sql<BarStateRow[]>`
+        select instrument_id::text, status, last_day::text, tried_for::text
+          from lab.bar_state where bar_size = ${BAR}`
+    ).map((r) => [r.instrument_id, r]),
+  );
+  const need = all
+    .map((t) => ({ t, s: states.get(t.id) }))
+    .filter(
+      ({ s }) =>
+        !s || s.status === 'rebase' || ((s.last_day ?? '') < expected && s.tried_for !== expected),
+    )
+    // First downloads first, then the ones that only need new days.
+    .sort((a, b) => Number(!!a.s?.last_day) - Number(!!b.s?.last_day));
+  let fetched = 0;
+  let rebased = 0;
+  let batches = 0;
+  for (let i = 0; i < need.length; i += BAR_BATCH) {
+    if (batches >= (options.maxBarBatches ?? 4)) break;
+    batches++;
+    const batch = need.slice(i, i + BAR_BATCH);
+    const plans = batch.map(({ t, s }) => ({
+      t,
+      from: s?.last_day && s.status !== 'rebase' ? addDays(s.last_day, -OVERLAP_DAYS) : LAB_FROM,
+      full: !s?.last_day || s.status === 'rebase',
+    }));
+    const requests: BarRequest[] = plans.flatMap(({ t, from }) =>
+      (['split_and_dividend', 'none'] as const).map((adjustment) => ({
+        instrumentId: t.id,
+        symbol: t.symbol,
+        assetClass: t.assetClass as BarRequest['assetClass'],
+        interval: '1d' as const,
+        from,
+        to: expected,
+        adjustment,
+        session: 'regular' as const,
+      })),
+    );
+    const answers = await bars(requests);
+    for (const [k, plan] of plans.entries()) {
+      const adjusted = answers[2 * k];
+      const raw = answers[2 * k + 1];
+      const out = await storeBars(sql, plan, adjusted, raw, expected);
+      if (out === 'rebase') rebased++;
+      else fetched += out;
+    }
+    options.log?.(`lab bars: batch ${batches}, ${batch.length} instruments`);
+  }
+  const pending = need.filter(({ s }) => !s).length - Math.min(need.length, batches * BAR_BATCH);
+  return { fetched, rebased, pending: Math.max(0, pending) };
+}
+
+async function setState(
+  sql: postgres.Sql,
+  id: string,
+  status: string,
+  expected: string,
+  note: string | null,
+): Promise<void> {
+  await sql`
+    insert into lab.bar_state (instrument_id, bar_size, status, first_day, last_day, tried_for, note, updated_at)
+    select ${id}::uuid, ${BAR}, ${status}, min(day), max(day), ${expected}::date, ${note}, now()
+      from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}
+    on conflict (instrument_id, bar_size) do update set status = excluded.status,
+      first_day = excluded.first_day, last_day = excluded.last_day,
+      tried_for = excluded.tried_for, note = excluded.note, updated_at = now()`;
+}
+
+async function storeBars(
+  sql: postgres.Sql,
+  plan: { t: Target; from: string; full: boolean },
+  adjusted: BarSeries | Error | undefined,
+  raw: BarSeries | Error | undefined,
+  expected: string,
+): Promise<number | 'rebase'> {
+  const id = plan.t.id;
+  if (!adjusted || adjusted instanceof Error) {
+    const note = adjusted instanceof Error ? adjusted.message.slice(0, 200) : 'no answer';
+    await setState(sql, id, plan.full ? 'no_data' : 'ok', expected, note);
+    return 0;
+  }
+  // Only sessions that have closed, one bar per day.
+  const byDay = new Map<string, Bar>();
+  for (const b of adjusted.bars) {
+    const d = barDay(b);
+    if (d <= expected) byDay.set(d, b);
+  }
+  const rawByDay = new Map<string, Bar>();
+  if (raw && !(raw instanceof Error)) for (const b of raw.bars) rawByDay.set(barDay(b), b);
+  const fresh = [...byDay].sort((a, b) => a[0].localeCompare(b[0]));
+  if (!plan.full) {
+    const stored = new Map(
+      (
+        await sql<{ day: string; close: number }[]>`
+          select day::text, close from lab.bar
+           where instrument_id = ${id}::uuid and bar_size = ${BAR} and day >= ${plan.from}`
+      ).map((r) => [r.day, r.close]),
+    );
+    const same = sameBasis(
+      stored,
+      fresh.map(([day, b]) => ({ day, close: b.close.toNumber() })),
+    );
+    if (!same) {
+      await sql`
+        insert into lab.bar_state (instrument_id, bar_size, status, tried_for, note, updated_at)
+        values (${id}::uuid, ${BAR}, 'rebase', null, 'adjusted history re-based', now())
+        on conflict (instrument_id, bar_size) do update set status = 'rebase',
+          note = excluded.note, updated_at = now()`;
+      return 'rebase';
+    }
+  }
+  if (fresh.length === 0) {
+    await setState(sql, id, plan.full ? 'no_data' : 'ok', expected, plan.full ? 'no bars' : null);
+    return 0;
+  }
+  await sql.begin(async (tx) => {
+    if (plan.full)
+      await tx`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+    const rows = fresh.map(([day, b]) => {
+      const r = rawByDay.get(day);
+      return {
+        instrument_id: id,
+        bar_size: BAR,
+        day,
+        open: b.open.toNumber(),
+        high: b.high.toNumber(),
+        low: b.low.toNumber(),
+        close: b.close.toNumber(),
+        volume: b.volume.toNumber(),
+        close_raw: r ? r.close.toNumber() : null,
+        volume_raw: r ? r.volume.toNumber() : null,
+      };
+    });
+    for (let i = 0; i < rows.length; i += 2_000)
+      await tx`
+        insert into lab.bar ${tx(rows.slice(i, i + 2_000))}
+        on conflict (instrument_id, bar_size, day) do update set open = excluded.open,
+          high = excluded.high, low = excluded.low, close = excluded.close,
+          volume = excluded.volume, close_raw = excluded.close_raw, volume_raw = excluded.volume_raw`;
+  });
+  await setState(sql, id, 'ok', expected, null);
+  return fresh.length;
+}
+
+/** One instrument's stored bars as a Lab series. */
+export async function loadSeries(
+  sql: postgres.Sql,
+  id: string,
+  through?: string,
+): Promise<LabBarSeries> {
+  const rows = await sql<
+    {
+      day: string;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+      volume: number;
+      close_raw: number | null;
+      volume_raw: number | null;
+    }[]
+  >`
+    select day::text, open, high, low, close, volume, close_raw, volume_raw from lab.bar
+     where instrument_id = ${id}::uuid and bar_size = ${BAR}
+       ${through ? sql`and day <= ${through}` : sql``}
+     order by day`;
+  const f = (pick: (r: (typeof rows)[number]) => number) => Float64Array.from(rows, pick);
+  return {
+    days: rows.map((r) => r.day),
+    open: f((r) => r.open),
+    high: f((r) => r.high),
+    low: f((r) => r.low),
+    close: f((r) => r.close),
+    volume: f((r) => r.volume),
+    closeRaw: f((r) => num(r.close_raw)),
+    volumeRaw: f((r) => num(r.volume_raw)),
+  };
+}
+
+const OWN = () => labColumns().filter((c) => c.kind === 'own');
+
+/** Own features for instruments whose bars are ahead of their features. */
+async function computeFeatures(
+  sql: postgres.Sql,
+  options: LabPassOptions,
+): Promise<{ rows: number; pending: number }> {
+  const behind = await sql<{ id: string; after: string | null }[]>`
+    select s.instrument_id::text as id, f.last::text as after
+      from lab.bar_state s
+      left join lateral (
+        select max(day) as last from lab.feature
+         where instrument_id = s.instrument_id and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}
+      ) f on true
+     where s.bar_size = ${BAR} and s.last_day is not null and (f.last is null or f.last < s.last_day)
+     order by s.instrument_id`;
+  const limit = options.maxFeatureInstruments ?? 200;
+  const columns = OWN();
+  let rows = 0;
+  for (const { id, after } of behind.slice(0, limit)) {
+    const series = await loadSeries(sql, id);
+    const values = computeOwnFeatures(series, columns);
+    const out: {
+      instrument_id: string;
+      bar_size: string;
+      version: number;
+      day: string;
+      v: (number | null)[];
+    }[] = [];
+    series.days.forEach((day, i) => {
+      if (after && day <= after) return;
+      out.push({
+        instrument_id: id,
+        bar_size: BAR,
+        version: LAB_LIBRARY_VERSION,
+        day,
+        v: values.map((col) => real(col[i] as number)),
+      });
+    });
+    for (let i = 0; i < out.length; i += 1_000) {
+      const chunk = out.slice(i, i + 1_000);
+      await sql`
+        insert into lab.feature (instrument_id, bar_size, version, day, v)
+        select id, ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
+          ${chunk.map((r) => r.instrument_id)}::uuid[], ${chunk.map((r) => r.day)}::date[],
+          ${chunk.map((r) => arrayText(r.v))}::text[]
+        ) as t(id, day, v)
+        on conflict do nothing`;
+    }
+    rows += out.length;
+  }
+  return { rows, pending: Math.max(0, behind.length - limit) };
+}
+
+/**
+ * Cross-sectional ranks over each day's members, and the market context, for
+ * the days every current member's features have reached.
+ */
+async function computeRanks(
+  sql: postgres.Sql,
+  all: readonly Target[],
+  expected: string,
+): Promise<{ days: number; rankedTo: string | null }> {
+  const [last] = await sql<{ d: string | null }[]>`
+    select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  const after = last?.d ?? null;
+  // Ready through the last day every current member (and market symbol) has features for.
+  const [ready] = await sql<{ d: string | null; missing: number }[]>`
+    with current_members as (
+      select distinct p.instrument_id from companion.membership_period p
+       join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR} and s.status = 'ok'
+       where p.group_id = ${LAB_GROUP} and p.instrument_id is not null
+         and p.from_date <= ${expected} and (p.to_date is null or p.to_date > ${expected})
+    ), reach as (
+      select c.instrument_id, (select max(day) from lab.feature f
+         where f.instrument_id = c.instrument_id and f.bar_size = ${BAR}
+           and f.version = ${LAB_LIBRARY_VERSION}) as last
+        from current_members c
+    )
+    select min(last)::text as d, count(*) filter (where last is null)::int as missing from reach`;
+  const pendingFirst = await sql<{ n: number }[]>`
+    select count(*)::int as n from lab.bar_state where bar_size = ${BAR} and status = 'rebase'`;
+  const marketIds = all.filter((t) => t.market);
+  if (!ready?.d || (ready.missing ?? 0) > 0 || (pendingFirst[0]?.n ?? 0) > 0)
+    return { days: 0, rankedTo: after };
+  const readyTo = ready.d < expected ? ready.d : expected;
+  if (after && after >= readyTo) return { days: 0, rankedTo: after };
+
+  const columns = labColumns();
+  const own = columns.filter((c) => c.kind === 'own');
+  const ownIndex = new Map(own.map((c, i) => [c.key, i]));
+  const rankIdx = columns
+    .filter((c) => c.kind === 'rank')
+    .map((c) => ownIndex.get(c.key.slice(6)) as number);
+
+  // Market context from the market symbols' features and bars.
+  const spy = marketIds.find((t) => t.symbol === 'SPY');
+  if (!spy) return { days: 0, rankedTo: after };
+  const spySeries = await loadSeries(sql, spy.id);
+  const days = spySeries.days.filter((d) => (!after || d > after) && d <= readyTo);
+  if (days.length === 0) return { days: 0, rankedTo: after };
+  const marketCols: Float64Array[] = [];
+  const bySymbol = new Map<string, LabBarSeries>();
+  for (const t of marketIds) bySymbol.set(t.symbol, await loadSeries(sql, t.id));
+  for (const m of LAB_MARKET) {
+    const s = bySymbol.get(m.symbol);
+    if (!s || s.days.length === 0) {
+      marketCols.push(new Float64Array(days.length).fill(NaN));
+      continue;
+    }
+    marketCols.push(alignAsOf(days, { days: s.days, values: marketColumn(s, m.feature) }));
+  }
+
+  const periods = await sql<{ instrument_id: string; from_date: string; to_date: string | null }[]>`
+    select instrument_id::text, from_date::text, to_date::text from companion.membership_period
+     where group_id = ${LAB_GROUP} and instrument_id is not null`;
+  const spans = new Map<string, { from: string; to: string | null }[]>();
+  for (const p of periods) {
+    const list = spans.get(p.instrument_id) ?? [];
+    list.push({ from: p.from_date, to: p.to_date });
+    spans.set(p.instrument_id, list);
+  }
+  const memberOn = (id: string, d: string) =>
+    (spans.get(id) ?? []).some((s) => s.from <= d && (s.to === null || d < s.to));
+
+  // Day by day, a year at a time so a backfill never holds every row.
+  let done = 0;
+  for (let i = 0; i < days.length;) {
+    const year = (days[i] as string).slice(0, 4);
+    const chunk: string[] = [];
+    while (i < days.length && (days[i] as string).startsWith(year)) chunk.push(days[i++] as string);
+    const first = chunk[0] as string;
+    const lastDay = chunk[chunk.length - 1] as string;
+    const rows = await sql<{ id: string; day: string; v: (number | null)[] }[]>`
+      select instrument_id::text as id, day::text,
+        array[${sql.unsafe(rankIdx.map((k) => `v[${k + 1}]`).join(', '))}] as v
+        from lab.feature
+       where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} and day between ${first} and ${lastDay}`;
+    const byDay = new Map<string, { id: string; v: (number | null)[] }[]>();
+    for (const r of rows) {
+      if (!memberOn(r.id, r.day)) continue;
+      const list = byDay.get(r.day) ?? [];
+      list.push({ id: r.id, v: r.v });
+      byDay.set(r.day, list);
+    }
+    const rankRows: { id: string; day: string; v: string }[] = [];
+    for (const d of chunk) {
+      const list = byDay.get(d) ?? [];
+      const perCol = rankIdx.map((_, k) => crossRanks(list.map((r) => num(r.v[k]))));
+      list.forEach((r, j) => {
+        const v = perCol.map((col) => real(col[j] as number));
+        rankRows.push({
+          id: r.id,
+          day: d,
+          v: arrayText(v),
+        });
+      });
+    }
+    await sql.begin(async (tx) => {
+      for (let k = 0; k < rankRows.length; k += 2_000) {
+        const part = rankRows.slice(k, k + 2_000);
+        await tx`
+          insert into lab.feature_rank (instrument_id, bar_size, version, day, v)
+          select id, ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
+            ${part.map((r) => r.id)}::uuid[], ${part.map((r) => r.day)}::date[], ${part.map((r) => r.v)}::text[]
+          ) as t(id, day, v)
+          on conflict do nothing`;
+      }
+      const mrows = chunk.map((d) => {
+        const at = days.indexOf(d);
+        const v = marketCols.map((col) => real(col[at] as number));
+        return { day: d, v: arrayText(v) };
+      });
+      await tx`
+        insert into lab.market (bar_size, version, day, v)
+        select ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
+          ${mrows.map((r) => r.day)}::date[], ${mrows.map((r) => r.v)}::text[]) as t(day, v)
+        on conflict do nothing`;
+    });
+    done += chunk.length;
+  }
+  return { days: done, rankedTo: days[days.length - 1] ?? after };
+}
+
+/* ---------- Checks (D1) ---------- */
+
+function pick<T>(list: readonly T[], n: number, random: () => number): T[] {
+  const copy = [...list];
+  const out: T[] = [];
+  while (out.length < n && copy.length > 0)
+    out.push(copy.splice(Math.floor(random() * copy.length), 1)[0] as T);
+  return out;
+}
+
+function toBars(s: LabBarSeries): Bar[] {
+  return s.days.map((d, i) => {
+    const close = regularSession(d)?.close ?? `${d}T21:00:00.000Z`;
+    return {
+      start: `${d}T14:30:00.000Z`,
+      end: close,
+      open: new Decimal(s.open[i] as number),
+      high: new Decimal(s.high[i] as number),
+      low: new Decimal(s.low[i] as number),
+      close: new Decimal(s.close[i] as number),
+      volume: new Decimal(s.volume[i] as number),
+    };
+  });
+}
+
+async function runChecks(
+  sql: postgres.Sql,
+  expected: string,
+  random: () => number,
+): Promise<LabCheckResult[]> {
+  const out: LabCheckResult[] = [];
+  const own = OWN();
+  const priced = await sql<{ id: string; symbol: string }[]>`
+      select s.instrument_id::text as id, i.symbol from lab.bar_state s
+        join companion.instrument i on i.id = s.instrument_id
+       where s.bar_size = ${BAR} and s.last_day is not null`;
+  if (priced.length === 0) return out;
+
+  // 1. Nothing dated after the last closed session (bars, features, ranks).
+  const [future] = await sql<{ bars: number; features: number; ranks: number }[]>`
+    select (select count(*) from lab.bar where day > ${expected})::int as bars,
+      (select count(*) from lab.feature where day > ${expected})::int as features,
+      (select count(*) from lab.feature_rank where day > ${expected})::int as ranks`;
+  const futureN = (future?.bars ?? 0) + (future?.features ?? 0) + (future?.ranks ?? 0);
+  out.push({
+    id: 'no_future_rows',
+    label: 'Nothing dated after the last closed session',
+    passed: futureN === 0,
+    checked: 3,
+    detail:
+      futureN === 0
+        ? `No bar, feature or rank is dated after ${expected}.`
+        : `${futureN} rows are dated after ${expected}.`,
+  });
+
+  // 2. Bars are sessions, in order, and possible.
+  const sample = pick(priced, 12, random);
+  let bad = 0;
+  const badNames: string[] = [];
+  for (const p of sample) {
+    const s = await loadSeries(sql, p.id);
+    const probs = dailyBarProblems(s, expected);
+    const n =
+      probs.offSession.length +
+      probs.disorder.length +
+      probs.impossible.length +
+      probs.future.length;
+    if (n > 0 && p.symbol !== 'VIX') {
+      bad += n;
+      badNames.push(`${p.symbol} ${n}`);
+    }
+  }
+  out.push({
+    id: 'bar_sanity',
+    label: 'Bars are NYSE sessions, in order, with possible prices',
+    passed: bad === 0,
+    checked: sample.length,
+    detail:
+      bad === 0
+        ? `${sample.length} symbols' full histories checked: no off-session, repeated or impossible bars.`
+        : `Problems found: ${badNames.slice(0, 8).join(', ')}.`,
+  });
+
+  // 3. No look-ahead: a stored row equals the row computed from bars cut at its day.
+  const rows = await sql<{ id: string; day: string; v: (number | null)[] }[]>`
+    select instrument_id::text as id, day::text, v from lab.feature
+     where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}
+       and instrument_id = any(${sample.map((p) => p.id)}::uuid[])
+     order by random() limit 16`;
+  let diffs = 0;
+  const diffNames: string[] = [];
+  for (const r of rows) {
+    const cut = await loadSeries(sql, r.id, r.day);
+    const at = cut.days.length - 1;
+    const recomputed = computeOwnFeatures(cut, own).map((col) => col[at] as number);
+    const d = rowDifferences(
+      r.v.map((x) => num(x)),
+      recomputed,
+      1e-5,
+    );
+    if (d.length > 0) {
+      diffs++;
+      diffNames.push(
+        `${r.day}: ${d
+          .slice(0, 3)
+          .map((k) => own[k]?.key)
+          .join(', ')}`,
+      );
+    }
+  }
+  out.push({
+    id: 'no_look_ahead',
+    label: 'No look-ahead: stored features equal features from bars cut at their day',
+    passed: diffs === 0,
+    checked: rows.length,
+    detail:
+      diffs === 0
+        ? `${rows.length} stored rows recomputed from history cut at their own day: all equal.`
+        : `${diffs} of ${rows.length} rows differ (${diffNames.slice(0, 3).join('; ')}).`,
+  });
+
+  // 4. Parity with the app's own measures (F4).
+  const appCols = own.map((c, i) => ({ c, i })).filter(({ c }) => c.app);
+  let compared = 0;
+  let mismatched = 0;
+  const parityNames: string[] = [];
+  for (const p of pick(sample, 3, random)) {
+    const s = await loadSeries(sql, p.id);
+    if (s.days.length < 260) continue;
+    const bars = toBars(s);
+    const view = new MarketView(new Map([[`${p.id}|1d|split_and_dividend|regular`, bars]]));
+    const stored = new Map(
+      (
+        await sql<{ day: string; v: (number | null)[] }[]>`
+          select day::text, v from lab.feature where instrument_id = ${p.id}::uuid
+             and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}
+           order by random() limit 3`
+      ).map((r) => [r.day, r.v]),
+    );
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i] as Bar;
+      view.advance(Date.parse(b.end));
+      const v = stored.get(s.days[i] as string);
+      if (!v) continue;
+      for (const { c, i: k } of appCols) {
+        if (!c.app) continue;
+        const app = computeMetric(c.app, p.id, view);
+        const want = app ? app.toNumber() : NaN;
+        const got = num(v[k]);
+        compared++;
+        if (rowDifferences([want], [got], 1e-5).length > 0) {
+          mismatched++;
+          parityNames.push(`${p.symbol} ${s.days[i]} ${c.key}`);
+        }
+      }
+    }
+  }
+  out.push({
+    id: 'app_parity',
+    label: "Features equal the app's own measures",
+    passed: mismatched === 0,
+    checked: compared,
+    detail:
+      mismatched === 0
+        ? `${compared} stored values compared with the app's own computation: all equal.`
+        : `${mismatched} of ${compared} differ (${parityNames.slice(0, 3).join('; ')}).`,
+  });
+
+  // 5. Ranks only among that day's members.
+  const rankRows = await sql<{ id: string; day: string; member: boolean }[]>`
+    select r.instrument_id::text as id, r.day::text, exists (
+      select 1 from companion.membership_period p where p.group_id = ${LAB_GROUP}
+         and p.instrument_id = r.instrument_id and p.from_date <= r.day
+         and (p.to_date is null or r.day < p.to_date)) as member
+      from lab.feature_rank r order by random() limit 50`;
+  const outsiders = rankRows.filter((r) => !r.member).length;
+  out.push({
+    id: 'members_as_of',
+    label: "Cross-sectional ranks use only that day's members",
+    passed: outsiders === 0,
+    checked: rankRows.length,
+    detail:
+      rankRows.length === 0
+        ? 'No ranks yet (they follow once every current member has its features).'
+        : outsiders === 0
+          ? `${rankRows.length} ranked rows checked: each stock was a member on its day.`
+          : `${outsiders} of ${rankRows.length} ranked rows are for a stock that was not a member that day.`,
+  });
+
+  // 6. Survivorship: former members are in, and every period is accounted for.
+  const [sv] = await sql<
+    { former: number; former_priced: number; unresolved: number; no_data: number }[]
+  >`
+    with former as (
+      select distinct symbol, instrument_id from companion.membership_period
+       where group_id = ${LAB_GROUP} and to_date is not null and to_date > ${LAB_FROM})
+    select count(*)::int as former,
+      count(*) filter (where exists (select 1 from lab.bar_state s
+        where s.instrument_id = former.instrument_id and s.last_day is not null))::int as former_priced,
+      count(*) filter (where instrument_id is null)::int as unresolved,
+      count(*) filter (where exists (select 1 from lab.bar_state s
+        where s.instrument_id = former.instrument_id and s.status = 'no_data'))::int as no_data
+      from former`;
+  out.push({
+    id: 'survivorship',
+    label: 'Former members are included, not just today’s list',
+    passed: (sv?.former_priced ?? 0) > 0 || (sv?.former ?? 0) === 0,
+    checked: sv?.former ?? 0,
+    detail: `${sv?.former_priced ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced; ${sv?.unresolved ?? 0} have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed (mostly delisted).`,
+  });
+
+  for (const c of out)
+    await sql`
+      insert into lab.check_run (id, label, passed, checked, detail, ran_at)
+      values (${c.id}, ${c.label}, ${c.passed}, ${c.checked}, ${c.detail}, now())
+      on conflict (id) do update set label = excluded.label, passed = excluded.passed,
+        checked = excluded.checked, detail = excluded.detail, ran_at = now()`;
+  return out;
+}
+
+/* ---------- Status ---------- */
+
+export async function labStatus(
+  sql: postgres.Sql,
+  options: { now: Date; version: string; platform: string; checks: LabCheckResult[] },
+): Promise<LabStatusPush> {
+  const expected = expectedLastDay(options.now);
+  const columns = labColumns();
+  const [u] = await sql<{ periods: number; symbols: number; resolved: number; priced: number }[]>`
+    with p as (select * from companion.membership_period
+                where group_id = ${LAB_GROUP} and (to_date is null or to_date > ${LAB_FROM}))
+    select count(*)::int as periods, count(distinct symbol)::int as symbols,
+      count(distinct symbol) filter (where instrument_id is not null)::int as resolved,
+      count(distinct symbol) filter (where exists (select 1 from lab.bar_state s
+        where s.instrument_id = p.instrument_id and s.last_day is not null))::int as priced
+      from p`;
+  const [b] = await sql<
+    { symbols: number; rows: number; first: string | null; last: string | null }[]
+  >`
+    select count(distinct instrument_id)::int as symbols, count(*)::int as rows,
+      min(day)::text as first, max(day)::text as last from lab.bar where bar_size = ${BAR}`;
+  const lastDay = b?.last ?? null;
+  const [onLast] = await sql<{ members: number; priced: number; behind: number }[]>`
+    with m as (select distinct instrument_id from companion.membership_period
+                where group_id = ${LAB_GROUP} and instrument_id is not null
+                  and from_date <= ${expected} and (to_date is null or to_date > ${expected}))
+    select (select count(distinct symbol)::int from companion.membership_period
+             where group_id = ${LAB_GROUP} and from_date <= ${expected}
+               and (to_date is null or to_date > ${expected})) as members,
+      count(*) filter (where exists (select 1 from lab.bar x where x.instrument_id = m.instrument_id
+        and x.bar_size = ${BAR} and x.day = ${expected}))::int as priced,
+      count(*) filter (where not exists (select 1 from lab.bar x where x.instrument_id = m.instrument_id
+        and x.bar_size = ${BAR} and x.day = ${expected}))::int as behind
+      from m`;
+  const unpriced = await sql<{ symbol: string }[]>`
+    select distinct p.symbol from companion.membership_period p
+     where p.group_id = ${LAB_GROUP} and (p.to_date is null or p.to_date > ${LAB_FROM})
+       and not exists (select 1 from lab.bar_state s
+         where s.instrument_id = p.instrument_id and s.last_day is not null)
+     order by p.symbol limit 60`;
+  const [pend] = await sql<{ n: number }[]>`
+    select count(distinct p.instrument_id)::int as n from companion.membership_period p
+     where p.group_id = ${LAB_GROUP} and p.instrument_id is not null
+       and (p.to_date is null or p.to_date > ${LAB_FROM})
+       and not exists (select 1 from lab.bar_state s where s.instrument_id = p.instrument_id)`;
+  const gaps = await membershipGaps(sql, expected);
+  const [f] = await sql<{ rows: number; first: string | null; last: string | null }[]>`
+    select count(*)::int as rows, min(day)::text as first, max(day)::text as last from lab.feature
+     where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  const [fp] = await sql<{ n: number }[]>`
+    select count(*)::int as n from lab.bar_state s
+     where s.bar_size = ${BAR} and s.last_day is not null and coalesce((select max(day) from lab.feature x
+       where x.instrument_id = s.instrument_id and x.bar_size = ${BAR}
+         and x.version = ${LAB_LIBRARY_VERSION}), '1900-01-01') < s.last_day`;
+  const [rk] = await sql<{ d: string | null }[]>`
+    select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  const market = await sql<{ symbol: string; last: string | null }[]>`
+    select i.symbol, max(b.day)::text as last from companion.instrument i
+      left join lab.bar b on b.instrument_id = i.id and b.bar_size = ${BAR}
+     where i.symbol in ${sql([...LAB_MARKET_SYMBOLS])}
+     group by i.symbol order by i.symbol`;
+  const [size] = await sql<{ n: string }[]>`select pg_database_size(current_database())::text as n`;
+  const families = [
+    ...LAB_OWN_FAMILIES.map((fam) => {
+      const cols = columns.filter((c) => c.kind === 'own' && c.family === fam.id);
+      return {
+        id: fam.id,
+        label: fam.label,
+        kind: 'own' as const,
+        columns: cols.length,
+        app: cols.filter((c) => c.app).length,
+      };
+    }),
+    {
+      id: 'xrank',
+      label: 'Ranked across the universe that day',
+      kind: 'rank' as const,
+      columns: columns.filter((c) => c.kind === 'rank').length,
+      app: 0,
+    },
+    {
+      id: 'mkt',
+      label: 'Market context (SPY, QQQ, VIX)',
+      kind: 'market' as const,
+      columns: columns.filter((c) => c.kind === 'market').length,
+      app: columns.filter((c) => c.kind === 'market' && c.app).length,
+    },
+  ];
+  return {
+    madeAt: options.now.toISOString(),
+    host: {
+      version: options.version.slice(0, 40),
+      platform: options.platform.slice(0, 40),
+      dataBytes: size ? Number(size.n) : null,
+    },
+    libraryVersion: LAB_LIBRARY_VERSION,
+    universe: {
+      id: LAB_GROUP,
+      label: LAB_GROUP_LABEL,
+      from: LAB_FROM,
+      periods: u?.periods ?? 0,
+      symbols: u?.symbols ?? 0,
+      resolved: u?.resolved ?? 0,
+      priced: u?.priced ?? 0,
+      membersLastDay: onLast?.members ?? 0,
+      pricedLastDay: onLast?.priced ?? 0,
+      unpriced: unpriced.map((r) => r.symbol.slice(0, 40)),
+    },
+    bars: {
+      barSize: '1d',
+      symbols: b?.symbols ?? 0,
+      rows: b?.rows ?? 0,
+      firstDay: b?.first ?? null,
+      lastDay,
+      expectedLastDay: expected,
+      behind: lastDay ? (onLast?.behind ?? 0) : 0,
+      gaps,
+      pending: pend?.n ?? 0,
+    },
+    features: {
+      columns: columns.length,
+      families,
+      rows: f?.rows ?? 0,
+      firstDay: f?.first ?? null,
+      lastDay: f?.last ?? null,
+      pending: fp?.n ?? 0,
+      rankedTo: rk?.d ?? null,
+    },
+    market: market.map((m) => ({ symbol: m.symbol, lastDay: m.last })),
+    checks: options.checks,
+  };
+}
+
+/** Members missing session bars inside their membership (after their first bar), worst first. */
+async function membershipGaps(
+  sql: postgres.Sql,
+  expected: string,
+): Promise<LabStatusPush['bars']['gaps']> {
+  const rows = await sql<{ symbol: string; first: string; last: string; have: number }[]>`
+    with spans as (
+      select p.symbol, p.instrument_id, greatest(p.from_date, s.first_day) as f,
+             least(coalesce(p.to_date - 1, ${expected}::date), s.last_day) as t
+        from companion.membership_period p
+        join lab.bar_state s on s.instrument_id = p.instrument_id and s.bar_size = ${BAR}
+       where p.group_id = ${LAB_GROUP} and s.first_day is not null
+    ), counts as (
+      select sp.symbol, sp.instrument_id, sp.f, sp.t,
+        (select count(*) from lab.bar b where b.instrument_id = sp.instrument_id
+           and b.bar_size = ${BAR} and b.day between sp.f and sp.t) as have
+        from spans sp where sp.t >= sp.f
+    )
+    select symbol, f::text as first, t::text as last, have::int as have from counts`;
+  const sessions = sessionsBetween(LAB_FROM, expected);
+  /** Sessions on or before a day. */
+  const upTo = (d: string) => {
+    let lo = 0;
+    let hi = sessions.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((sessions[mid] as string) <= d) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const out: LabStatusPush['bars']['gaps'] = [];
+  for (const r of rows) {
+    const missing = upTo(r.last) - upTo(addDays(r.first, -1)) - r.have;
+    if (missing > 0) out.push({ symbol: r.symbol.slice(0, 40), missing, first: r.first });
+  }
+  return out.sort((a, b) => b.missing - a.missing || a.symbol.localeCompare(b.symbol)).slice(0, 20);
+}
+
+/** Pushes the status when it changed since the last push, or at least every six hours. */
+async function pushStatus(
+  sql: postgres.Sql,
+  client: CompanionClient,
+  status: LabStatusPush,
+  now: Date,
+): Promise<boolean> {
+  const content = { ...status, madeAt: undefined };
+  const hash = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 16);
+  const bucket = Math.floor(now.getTime() / STATUS_EVERY_MS);
+  const key = `lab_status:${bucket}:${hash}`;
+  const [sent] = await sql`select 1 from companion.pushed where client_key = ${key}`;
+  if (sent) return false;
+  await pushOnce(sql, client, 'lab_status', key, status);
+  return true;
+}
+
+/** One Pattern Lab pass. */
+export async function runLabPass(
+  sql: postgres.Sql,
+  bars: LabBars,
+  client: CompanionClient | undefined,
+  options: LabPassOptions,
+): Promise<LabPassResult> {
+  const now = (options.now ?? (() => new Date()))();
+  const expected = expectedLastDay(now);
+  await ensureManifest(sql, labColumns());
+  const all = await targets(sql);
+  const fetched = await fetchBars(sql, bars, all, expected, options);
+  const features = await computeFeatures(sql, options);
+  const ranks = await computeRanks(sql, all, expected);
+  const checks = await runChecks(sql, expected, options.random ?? Math.random);
+  const status = await labStatus(sql, {
+    now,
+    version: options.version,
+    platform: options.platform,
+    checks,
+  });
+  const statusSent = client ? await pushStatus(sql, client, status, now) : false;
+  return {
+    barsFetched: fetched.fetched,
+    rebased: fetched.rebased,
+    featureRows: features.rows,
+    rankedDays: ranks.days,
+    pendingBars: status.bars.pending,
+    pendingFeatures: status.features.pending,
+    checksFailed: checks.filter((c) => !c.passed).length,
+    statusSent,
+  };
+}

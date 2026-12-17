@@ -1,0 +1,75 @@
+# ADR 0205: Pattern Lab P0 — data lake, feature library and artifacts on the ML host
+
+- **Status:** accepted (P0; P1 waits for Yong's review)
+- **Date:** 2026-12-17
+- **Design refs:** N739–N741, O314–O318. Yong's Pattern Lab requirements v0.1 (Drive, 2026-12-17),
+  P0 items D1–D2, F1–F4 and A1–A4. Builds on ADR 0115 (Core and Research Stores), ADR 0116–0121
+  (Local Companion, pushes, fetches), ADR 0112 (point-in-time S&P 500 membership) and ADR 0170
+  (environment boundary).
+
+## Context
+
+Pattern Lab is discovery learning: the engine searches bar-level feature and parameter
+combinations itself and the only human input is the objective. ML and its data live on the local
+host (the MacBook now, a Mac Studio later); trading stays on Railway and never depends on the host
+being awake. P0 lays the ground: a point-in-time data lake on the host with checks, a first
+feature library, and the outbound artifact path with offline behaviour, shown truthfully in a new
+Pattern Lab section.
+
+The Local Companion (ADR 0116) already runs on the Mac, pairs with a `research_sync` token, says
+hello every 15 minutes, mirrors instruments and the point-in-time membership, asks the cloud for
+bars through the admin's feeds and pushes results outbound only. Building Pattern Lab's host on it
+reuses all of that instead of a second agent.
+
+## Decision
+
+1. **The ML host is the research producer's Local Companion** (O314). A new `lab` job (every 10
+   minutes, producer only) runs the P0 pass: bars, features, ranks, checks, status. Moving the host
+   to another computer is one setting: the Core singleton `lab_host` names the pairing whose
+   pushes count. The first pairing to push claims it; an admin moves it in Pattern Lab › Advanced
+   (`lab_choose_host`, which accepts only the producer's live `research_sync` pairing). Pushes
+   from any other computer are refused with a plain reason (A3).
+2. **Data lake (N741, D1–D2).** Schema `lab` in the companion's own Postgres: `lab.bar` (daily
+   bars, split-and-dividend adjusted plus raw close and volume, from 2016-01-04, the first SIP
+   day), `lab.bar_state`, `lab.feature`, `lab.feature_rank`, `lab.market`, `lab.column_manifest`,
+   `lab.check_run`. The universe is every point-in-time S&P 500 member since 2016-01-04 whose
+   listing the app can match, plus SPY, QQQ and the VIX (O315). Bars come through the cloud's
+   `bars` fetch in batches of 25; updates re-read the last 10 days and compare the stored adjusted
+   closes: if the provider re-based the history (a dividend or split), that instrument is
+   downloaded again in full. Bars stop at the last session whose close has passed.
+3. **Checks (D2).** Each pass records six checks the page shows: no rows after the last closed
+   session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
+   volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored
+   ones), app parity (sampled feature
+   values equal the app's registry measure through `MarketView`/`computeMetric`), members as of
+   each day (ranks only over that day's members), and survivorship (former members are in the
+   lake; unpriced symbols are listed, not hidden).
+4. **Feature library v1 (N739, F1–F4).** `packages/domain/src/lab/library.ts`: per-stock
+   families (returns, distance from and slope of moving averages, volatility, Parkinson range
+   volatility, ATR %, day range, relative and dollar volume, RSI, gap, close location, range
+   position, drawdown, price), cross-sectional ranks over each day's members, and market context
+   (SPY, QQQ, VIX). Every column that the app's registry can express is defined as that measure,
+   held equal to it by a parity test at 1e-9 (`packages/backtest/src/lab-parity.test.ts`), so a
+   pattern found on it can become a strategy condition without translation (F4). Stored as
+   `real[]` per symbol and day with a column manifest; history is computed once, then appended.
+5. **Artifacts (N740, A1–A4).** The host pushes a `lab_status` artifact (zod `LabStatusPush`)
+   through the companion inbox when its content changes and at least every 6 hours (O316). The
+   worker applies it into the Research Store table `lab_artifact`: immutable (update trigger),
+   cloud-only (never part of a data move back to the Mac). The Pattern Lab page reads only the
+   latest artifact and the host's last hello, so it works with the host asleep: online, offline
+   after 35 minutes without a hello ("showing the last results it sent"), or no host yet.
+6. **The page (N740).** `/pattern-lab`, its own item in the navigation (and the phone's More):
+   host line, data and feature lines in plain language, Discovery runs (empty in P0; the button is
+   disabled with its reason), and a collapsed Advanced layer with the paired computers, the data
+   lake's figures, each check's detail and the feature families with how many columns equal an
+   app measure. Everyone signed in can view it; only admins move the host (O318).
+
+## Consequences
+
+- Trading code reads nothing new; the lab job is research work on the host only.
+- Pattern Lab's artifacts sit in the Research Store, which ADR 0170 keeps out of production
+  (O317): before production, they move to a Core table or Pattern Lab stays staging/local-only.
+- The universe inherits O208: former members whose listing the app can't match have no bars;
+  the page names them instead of hiding the gap.
+- Migrations: Core 0173 (`lab_host`, `lab_status` push kind, functions), Research 0007
+  (`lab_artifact`). Companion 0.4.0.
