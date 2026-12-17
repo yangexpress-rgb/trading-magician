@@ -17,9 +17,11 @@ before it, purged at the boundary):
 
 The same pipeline runs again on outcomes shuffled in blocks of dates (the
 null-model control). A candidate is a rule (feature, side, quantile) that
-folds chose; its verdict needs the deflated Sharpe on the effective trial
-count, the control's 95th percentile, 6 of 8 test years, 200 events and the
-O315 worst case (O322).
+folds chose; its verdict needs the deflated Sharpe corrected for the
+candidates tested out of sample (effective count among them), the pooled
+95th percentile of several shuffled control runs, positive in 75% of at least
+3 out-of-sample years, 200 events and the O315 worst case (O322; Yong's
+principles of 2026-12-17).
 """
 
 from __future__ import annotations
@@ -48,13 +50,19 @@ EFFECTIVE_SAMPLE = 400
 EFFECTIVE_ROWS = 20_000
 # O322 ("holds up").
 MIN_DSR = 0.95
-MIN_YEARS_POSITIVE = 6
+# Steadiness: positive in this share of a candidate's out-of-sample years, with at least
+# this many out-of-sample years (Yong 2026-12-17; replaced a fixed 6 of 8).
+MIN_POSITIVE_SHARE = 0.75
+MIN_OOS_YEARS = 3
 MIN_EVENTS = 200
 # Out of sample a rule also needs this many days with events, spread over this many separate
 # holding periods (Yong 2026-12-17, after dry run 2: few-day rules got an easy ride).
 MIN_OOS_DAYS = 60
 MIN_EPISODES = 10
 CONTROL_PERCENTILE = 95.0
+# Shuffled control runs pooled for the control bar, each with the search's own budget
+# (Yong 2026-12-17: one shuffle's 95th percentile moved 2.06-3.03 with the seed).
+CONTROL_RUNS = 4
 EULER_GAMMA = 0.5772156649015329
 
 Progress = Callable[[str, int, int], None]
@@ -420,10 +428,17 @@ def block_shuffle(ds: Dataset, seed: int) -> tuple[np.ndarray, np.ndarray, np.nd
 
 def effective_count(ledger: Ledger, raw: int) -> tuple[float, float]:
     """Trials grouped by how alike their signals are (V3): participation ratio of a sample."""
-    k = len(ledger.reservoir)
-    if k < 2:
+    if len(ledger.reservoir) < 2:
         return float(raw), 1.0
-    M = np.array(ledger.reservoir, dtype=np.float64)
+    return participation(np.array(ledger.reservoir, dtype=np.float64), raw)
+
+
+def participation(M: np.ndarray, raw: int) -> tuple[float, float]:
+    """Effective number of independent rows of M (participation ratio of their correlations),
+    scaled to raw tries: (effective count, ratio)."""
+    k = len(M)
+    if k < 2:
+        return float(max(raw, 1)), 1.0
     sd = M.std(axis=1)
     M = M[sd > 0]
     if len(M) < 2:
@@ -480,11 +495,14 @@ def run_discovery(
     trial_cap: int,
     max_conditions: int,
     progress: Progress = lambda stage, done, total: None,
+    control_runs: int = CONTROL_RUNS,
 ) -> tuple[dict[str, Any], Ledger]:
     folds = [y for y in TEST_YEARS if (ds.year == y).any() and (ds.year < y).any()]
+    # The search's budget per fold is unchanged (O321); each control run gets the same budget,
+    # so its best rules are as selected as the search's.
     per_fold = max(1, trial_cap // (2 * max(len(folds), 1)))
     ledger = Ledger(len(ds.day), seed)
-    total = per_fold * len(folds) * 2
+    total = per_fold * len(folds) * (1 + control_runs)
     done = [0]
 
     def tick(stage: str) -> Callable[[], None]:
@@ -495,13 +513,12 @@ def run_discovery(
 
         return f
 
-    c_excess, c_win, c_ok = block_shuffle(ds, seed)
-    runs: dict[bool, dict[str, Any]] = {}
+    shuffles = [block_shuffle(ds, seed + 1000 * k) for k in range(control_runs)]
+    runs: list[dict[str, Any]] = []
     screens: list[dict[str, Any]] = []
-    for control in (False, True):
-        excess = c_excess if control else ds.excess
-        win = c_win if control else ds.win
-        usable = c_ok if control else np.ones(len(ds.day), bool)
+    for r in range(1 + control_runs):
+        control = r > 0
+        excess, win, usable = shuffles[r - 1] if control else (ds.excess, ds.win, np.ones(len(ds.day), bool))
         picks: list[tuple[int, Trial]] = []
         method: list[np.ndarray] = []
         for y in folds:
@@ -509,7 +526,7 @@ def run_discovery(
             train &= usable
             test &= usable
             progress("control" if control else "screening", done[0], total)
-            sc = screen(ds, train, win, seed + y)
+            sc = screen(ds, train, win, seed + y + 100_000 * r)
             if not control:
                 screens.append({"testYear": y, **{k: v for k, v in sc.items() if k != "importance"}, "_imp": sc["importance"]})
             progress("control" if control else "searching", done[0], total)
@@ -531,7 +548,7 @@ def run_discovery(
                 for a, lv in zip(best.atoms, best.levels):
                     m &= atom_mask(ds.X, a, lv)
                 method.append(day_series(ds, m & test, excess, period_days(ds, test))[0])
-        runs[control] = {"picks": picks, "method": np.concatenate(method) if method else np.zeros(0)}
+        runs.append({"picks": picks, "method": np.concatenate(method) if method else np.zeros(0)})
 
     progress("validating", done[0], total)
     main_trials = [t for t in ledger.trials if not t.control]
@@ -557,6 +574,9 @@ def run_discovery(
         out = []
         for key, t in rule.items():
             series_parts, has_parts, years, events, hits = [], [], [], 0, 0.0
+            # The out-of-sample series on the grid of every session (0 elsewhere): for how alike
+            # the candidates are.
+            grid = np.zeros(len(ds.days))
             for y in folds:
                 train, test = fold_rows(ds, y)
                 train &= usable
@@ -572,6 +592,7 @@ def run_discovery(
                 oos = y >= first[key]
                 if oos:
                     sr, hs = day_series(ds, m, excess, period)
+                    grid[np.flatnonzero(period)] = sr
                     series_parts.append(sr)
                     has_parts.append(hs)
                     events += st.events
@@ -601,15 +622,30 @@ def run_discovery(
                     "t": st.t,
                     "_series": series,
                     "_has": has,
+                    "_grid": grid,
                 }
             )
         out.sort(key=lambda c: -c["t"])
         return out
 
-    real = candidates(runs[False]["picks"], ds.excess, ds.win, np.ones(len(ds.day), bool))
-    ctrl = candidates(runs[True]["picks"], c_excess, c_win, c_ok)
+    real = candidates(runs[0]["picks"], ds.excess, ds.win, np.ones(len(ds.day), bool))
+    ctrls = [candidates(runs[r]["picks"], *shuffles[r - 1]) for r in range(1, 1 + control_runs)]
+    ctrl = sorted((c for cs in ctrls for c in cs), key=lambda c: -c["t"])
+    # Pooled control bar: every shuffle's candidates together.
     ctrl_t = np.array([c["t"] for c in ctrl]) if ctrl else np.zeros(1)
     control_p95 = float(np.percentile(ctrl_t, CONTROL_PERCENTILE))
+    control_p95_each = [
+        float(np.percentile([c["t"] for c in cs], CONTROL_PERCENTILE)) if cs else 0.0 for cs in ctrls
+    ]
+
+    # Out-of-sample correction (Yong 2026-12-17): the candidates tested out of sample are the
+    # tries, grouped by how alike their out-of-sample series are; the Sharpe spread is theirs.
+    # The full training count still ranks rules in sample, and the control prices the search.
+    oos_tested = len(real)
+    oos_effective, oos_ratio = participation(np.array([c["_grid"] for c in real]), oos_tested) if real else (1.0, 1.0)
+    enough = [c["sharpe"] for c in real if c["days"] >= MIN_OOS_DAYS]
+    spread = enough if len(enough) > 1 else [c["sharpe"] for c in real]
+    oos_var_sharpe = float(np.var(spread, ddof=1)) if len(spread) > 1 else 0.0
 
     # O315 bias bound: member-days the lake has no prices for, at the priced events' rate.
     priced_by_year = {int(y): int((ds.year == y).sum()) for y in folds}
@@ -625,26 +661,28 @@ def run_discovery(
         )
         s = c.pop("_series")
         has = c.pop("_has")
+        c.pop("_grid")
         lag = ds.horizon - 1
-        c["dsrRaw"] = deflated_sharpe(s, raw, var_sharpe, lag)
-        c["dsrEffective"] = deflated_sharpe(s, effective, var_sharpe, lag)
+        c["dsrRaw"] = deflated_sharpe(s, oos_tested, oos_var_sharpe, lag)
+        c["dsrEffective"] = deflated_sharpe(s, oos_effective, oos_var_sharpe, lag)
         ws = with_missing(s, has, c["events"], missing, worst)
         avg = with_missing(s, has, c["events"], missing, departed)
         c["bias"] = {
             "missingEvents": missing,
             "worstExcess": worst,
             "worstMean": float(ws.mean()) if len(ws) else 0.0,
-            "worstDsrEffective": deflated_sharpe(ws, effective, var_sharpe, lag),
+            "worstDsrEffective": deflated_sharpe(ws, oos_effective, oos_var_sharpe, lag),
             "departedExcess": departed,
             "averageMean": float(avg.mean()) if len(avg) else 0.0,
         }
         # Steadiness on out-of-sample years only (Yong 2026-12-17).
         c["oosYears"] = sum(1 for yr in c["years"] if yr["outOfSample"])
         c["yearsPositive"] = sum(1 for yr in c["years"] if yr["outOfSample"] and yr["events"] > 0 and yr["mean"] > 0)
-        c["verdict"] = verdict(c, control_p95, len(folds))
+        c["verdict"] = verdict(c, control_p95)
     for c in ctrl:
         c.pop("_series", None)
         c.pop("_has", None)
+        c.pop("_grid", None)
 
     imp = np.array([s.pop("_imp") for s in screens]) if screens else np.zeros((0, ds.X.shape[1]))
     in_top = np.zeros(ds.X.shape[1], dtype=int)
@@ -663,30 +701,42 @@ def run_discovery(
         for c in np.argsort(-in_top, kind="stable")
         if in_top[c] > 0
     ]
-    method_series = runs[False]["method"]
-    ctrl_method = runs[True]["method"]
+    method_series = runs[0]["method"]
+    ctrl_method_t = [hac_t(runs[r]["method"], ds.horizon - 1) for r in range(1, 1 + control_runs)]
     result = {
         "folds": folds,
         "trials": {"total": len(ledger.trials), "search": raw, "control": len(ledger.trials) - raw, "effective": effective, "effectiveRatio": ratio, "perFold": per_fold},
         "varSharpe": var_sharpe,
+        "outOfSample": {"tested": oos_tested, "effective": oos_effective, "effectiveRatio": oos_ratio, "varSharpe": oos_var_sharpe},
         "screens": [{k: (v if k != "top" else [ds.columns[i] for i in v]) for k, v in s.items()} for s in screens],
         "features": features,
         "candidates": real[:20],
-        "control": {"candidates": len(ctrl), "p95": control_p95, "best": ctrl[0]["t"] if ctrl else 0.0},
+        "control": {
+            "candidates": len(ctrl),
+            "p95": control_p95,
+            "best": ctrl[0]["t"] if ctrl else 0.0,
+            "runs": control_runs,
+            "p95Each": control_p95_each,
+        },
         "method": {
             "days": int(len(method_series)),
             "mean": float(method_series.mean()) if len(method_series) else 0.0,
             "t": hac_t(method_series, ds.horizon - 1),
-            "controlT": hac_t(ctrl_method, ds.horizon - 1),
+            # The mean of the control runs' yearly-top-rule t.
+            "controlT": float(np.mean(ctrl_method_t)) if ctrl_method_t else 0.0,
         },
         "dataset": {"rows": int(len(ds.day)), "days": len(ds.days), "features": ds.X.shape[1], "unpricedByYear": ds.unpriced_by_year},
     }
     return result, ledger
 
 
-def verdict(c: dict[str, Any], control_p95: float, n_folds: int) -> dict[str, str]:
+def years_needed(oos_years: int) -> int:
+    """Positive out-of-sample years a candidate needs: 75% of them, rounded up."""
+    return math.ceil(MIN_POSITIVE_SHARE * oos_years - 1e-9)
+
+
+def verdict(c: dict[str, Any], control_p95: float) -> dict[str, str]:
     """The plain-language verdict and the first bar a candidate misses (O322)."""
-    need_years = min(MIN_YEARS_POSITIVE, n_folds)
     if c["events"] < MIN_EVENTS or c["days"] < MIN_OOS_DAYS or c["episodes"] < MIN_EPISODES:
         return {
             "code": "too_few",
@@ -695,10 +745,16 @@ def verdict(c: dict[str, Any], control_p95: float, n_folds: int) -> dict[str, st
                 f"separate holding periods; needs {MIN_EVENTS}, {MIN_OOS_DAYS} and {MIN_EPISODES}"
             ),
         }
+    if c["oosYears"] < MIN_OOS_YEARS:
+        return {
+            "code": "too_few",
+            "text": f"Too few out-of-sample years: {c['oosYears']}; needs {MIN_OOS_YEARS}",
+        }
     if c["dsrEffective"] < MIN_DSR:
         return {"code": "not_significant", "text": "Not significant after correction"}
     if c["t"] <= control_p95:
         return {"code": "control", "text": "No better than the control"}
+    need_years = years_needed(c["oosYears"])
     if c["yearsPositive"] < need_years:
         return {
             "code": "unsteady",

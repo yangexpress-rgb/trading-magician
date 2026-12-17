@@ -20,8 +20,11 @@ export const LAB_SEARCH_LAST_DAY = '2024-12-31';
 export const LAB_LOCKBOX_FIRST_DAY = '2025-01-02';
 /** Combinations of up to this many conditions (O321). */
 export const LAB_MAX_CONDITIONS = 3;
-/** Combinations one run may try, the control run's included (O321). */
+/** Combinations one run may try (O321): half for the search, half for one control run.
+ * Each further pooled control run gets the search's half again (Yong 2026-12-17). */
 export const LAB_TRIAL_CAP = 50_000;
+/** Shuffled control runs pooled for the control bar (the engine's CONTROL_RUNS). */
+export const LAB_CONTROL_RUNS = 4;
 /** The app's back-test slippage per side, in basis points. */
 export const LAB_APP_SLIPPAGE_BPS = 5;
 

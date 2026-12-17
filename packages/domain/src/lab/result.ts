@@ -120,7 +120,18 @@ export const LabRunResult = z.object({
     )
     .max(20),
   candidates: z.array(LabCandidate).max(20),
-  control: z.object({ candidates: z.number().int(), p95: num, best: num }),
+  // Out-of-sample correction (Yong 2026-12-17): the candidates tested out of sample.
+  outOfSample: z
+    .object({ tested: z.number().int(), effective: num, effectiveRatio: num, varSharpe: num })
+    .optional(),
+  control: z.object({
+    candidates: z.number().int(),
+    p95: num,
+    best: num,
+    // Pooled shuffled control runs and each one's 95th percentile (absent: one run).
+    runs: z.number().int().optional(),
+    p95Each: z.array(num).max(20).optional(),
+  }),
   method: z.object({ days: z.number().int(), mean: num, t: num, controlT: num }),
   dataset: z.object({
     rows: z.number().int(),

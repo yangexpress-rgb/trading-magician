@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, episodes_of, hac_t, run_discovery, screen, verdict, Ledger
+from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, episodes_of, hac_t, participation, run_discovery, screen, verdict, years_needed, Ledger
 
 
 def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3, with_market: bool = False) -> Dataset:
@@ -49,14 +49,18 @@ def test_finds_the_planted_rule_and_it_holds_up():
     ds = synthetic()
     stages = []
     result, ledger = run_discovery(ds, seed=7, trial_cap=4_000, max_conditions=3, progress=lambda s, d, t: stages.append(s))
-    assert result["trials"]["total"] <= 4_000
-    assert result["trials"]["search"] > 0 and result["trials"]["control"] > 0
+    # The search keeps its budget (half the cap); each pooled control run gets the same.
+    assert 0 < result["trials"]["search"] <= 2_000
+    assert result["trials"]["control"] > result["trials"]["search"]
+    assert result["control"]["runs"] == 4 and len(result["control"]["p95Each"]) == 4
+    assert min(result["control"]["p95Each"]) <= result["control"]["p95"] <= max(result["control"]["p95Each"]) + 1e-9
+    assert 1 <= result["outOfSample"]["effective"] <= result["outOfSample"]["tested"]
     assert 1 <= result["trials"]["effective"] <= result["trials"]["search"]
     top = result["candidates"][0]
     cols = {a["column"] for a in top["atoms"]}
     assert {"f0", "f1"} <= cols
     assert top["verdict"]["code"] == "holds_up", top["verdict"]
-    assert top["yearsPositive"] >= 6
+    assert top["yearsPositive"] >= years_needed(top["oosYears"])
     assert top["t"] > result["control"]["p95"]
     assert {"screening", "searching", "control", "validating"} <= set(stages)
     stable = {f["column"] for f in result["features"] if f["stable"]}
@@ -171,9 +175,25 @@ def test_few_spells_and_in_sample_years_do_not_pass():
         "events": 5_000, "days": 400, "episodes": 40, "dsrEffective": 0.99, "t": 9.0,
         "yearsPositive": 6, "oosYears": 8, "bias": {"worstDsrEffective": 0.99, "worstMean": 0.001},
     }
-    assert verdict(base, 3.0, 8)["code"] == "holds_up"
-    assert verdict({**base, "episodes": 3}, 3.0, 8)["code"] == "too_few"
-    assert verdict({**base, "days": 21}, 3.0, 8)["code"] == "too_few"
-    # Only out-of-sample years count for steadiness: 1 positive of 1 is not 6.
-    v = verdict({**base, "yearsPositive": 1, "oosYears": 1}, 3.0, 8)
-    assert v["code"] == "unsteady" and "1 of 1 out-of-sample" in v["text"]
+    assert verdict(base, 3.0)["code"] == "holds_up"
+    assert verdict({**base, "episodes": 3}, 3.0)["code"] == "too_few"
+    assert verdict({**base, "days": 21}, 3.0)["code"] == "too_few"
+    # Steadiness counts out-of-sample years only, needs at least 3 of them, and 75% positive.
+    v = verdict({**base, "yearsPositive": 2, "oosYears": 2}, 3.0)
+    assert v["code"] == "too_few" and "out-of-sample years: 2" in v["text"]
+    assert verdict({**base, "yearsPositive": 3, "oosYears": 3}, 3.0)["code"] == "holds_up"
+    assert verdict({**base, "yearsPositive": 3, "oosYears": 4}, 3.0)["code"] == "holds_up"
+    v = verdict({**base, "yearsPositive": 2, "oosYears": 3}, 3.0)
+    assert v["code"] == "unsteady" and "2 of 3 out-of-sample" in v["text"] and "needs 3" in v["text"]
+    assert verdict({**base, "yearsPositive": 5, "oosYears": 8}, 3.0)["code"] == "unsteady"
+    assert [years_needed(n) for n in range(3, 9)] == [3, 3, 4, 5, 6, 6]
+
+
+def test_out_of_sample_correction_counts_alike_candidates_once():
+    rng = np.random.default_rng(3)
+    base = rng.normal(size=500)
+    alike = np.array([base + rng.normal(scale=0.01, size=500) for _ in range(10)])
+    apart = rng.normal(size=(10, 500))
+    eff_alike, _ = participation(alike, 10)
+    eff_apart, _ = participation(apart, 10)
+    assert eff_alike < 2 and eff_apart > 8

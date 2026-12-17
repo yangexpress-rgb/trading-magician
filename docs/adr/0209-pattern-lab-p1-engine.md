@@ -116,6 +116,23 @@ whether anything it found is real, with every try counted.
    of 8" counts out-of-sample years only, so a rule must be chosen by the 2019 fold at the
    latest to pass. The holding period comes from the objective (`win.sessions`).
 
+8. **Principles for the bar (Yong, 2026-12-17, after the P1e acceptance run).** Settled on
+   principle, not to let a rule through; none changed run 3's verdict (nothing held up).
+   - _Correction count._ The deflated Sharpe of a candidate's out-of-sample record is corrected
+     for the candidates actually tested out of sample: their number (raw) and the participation
+     ratio of their out-of-sample daily series on a common grid of sessions (effective), with the
+     spread of their out-of-sample Sharpes (candidates with ≥ 60 signal days). The full training
+     trial count still governs the in-sample ranking and is reported; the control prices the
+     selection effect of the big search.
+   - _Steadiness._ "Positive in 6 of 8" is replaced by positive in at least 75% of a candidate's
+     out-of-sample years (rounded up), with at least 3 out-of-sample years; fewer years is "too
+     few". The events, days and holding-period minimums stay separate gates.
+   - _Control bar._ Four block-shuffled control runs (different shuffles, each with the search's
+     own per-fold budget so its best rules are as selected as the search's) are pooled, and the
+     bar is the 95th percentile of all their candidates' t. Each run's own 95th percentile is
+     reported. The search's budget is unchanged (O321: half of 50,000); total combinations scored
+     rise to about 2.5 times the cap and run time to about 25 minutes on the MacBook.
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315

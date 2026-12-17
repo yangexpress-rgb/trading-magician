@@ -4,6 +4,7 @@ import {
   labHostState,
   LAB_MAX_CONDITIONS,
   LAB_TRIAL_CAP,
+  LAB_CONTROL_RUNS,
   labDay,
   lastClosedDay,
 } from '@tm/domain';
@@ -49,8 +50,9 @@ export default async function NewRunPage() {
         />
       </Card>
       <p className="text-xs text-ink-muted">
-        Each run tries up to {LAB_TRIAL_CAP.toLocaleString('en-US')} combinations of up to{' '}
-        {LAB_MAX_CONDITIONS} conditions, the control run included.
+        Each run tries up to {(LAB_TRIAL_CAP / 2).toLocaleString('en-US')} combinations of up to{' '}
+        {LAB_MAX_CONDITIONS} conditions, and as many again in each of its {LAB_CONTROL_RUNS} control
+        runs on scrambled outcomes.
       </p>
     </div>
   );
