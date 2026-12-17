@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startLocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * A store made by an earlier companion already has the `companion` schema
@@ -13,7 +14,7 @@ import { startLocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 60_000 + Math.floor(Math.random() * 4_000);
+const port = await freePort();
 let dir: string;
 
 describe.skipIf(isRoot)('local store upgrade with the companion schema present', () => {

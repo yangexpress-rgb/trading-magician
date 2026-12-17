@@ -15,6 +15,7 @@ import {
   moveResearchData,
 } from '../src/data-move';
 import { startLocalStore, type LocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * The data move (ADR 0122, S2 step 5), against a real local Postgres: a
@@ -25,7 +26,7 @@ import { startLocalStore, type LocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 60_000 + Math.floor(Math.random() * 4_000);
+const port = await freePort();
 
 let dir: string;
 let store: LocalStore;

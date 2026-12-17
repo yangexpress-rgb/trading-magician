@@ -8,6 +8,7 @@ import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '..
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
 import { startLocalStore, type LocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * Pattern Lab P0 on the ML host (requirements v0.1 §3–§4, N741, ADR 0205),
@@ -18,7 +19,7 @@ import { startLocalStore, type LocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+const port = await freePort();
 const NOW = new Date('2026-12-17T01:00:00Z');
 const LAST = '2026-12-16';
 
@@ -249,13 +250,24 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
   it('keeps vetted former members the app can’t list, by ticker, cut after they left (N749)', async () => {
     const sql = store.sql;
     await sql`insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
-      values ('sp500', 'HOLEY', null, '2016-06-01', '2018-06-01')`;
+      values ('sp500', 'HOLEY', null, '2016-06-01', '2018-06-01'),
+             ('sp500', 'TAILSTOP', null, '2016-06-01', '2018-06-01'),
+             ('sp500', 'OLDRULE', null, '2016-06-01', '2018-06-01')`;
+    // Rejected under the first rule (bars stopped a few days before it left): checked again.
+    await sql`insert into lab.former_member (symbol, instrument_id, status, member_from, member_to, note)
+      values ('OLDRULE', ${formerInstrumentId('OLDRULE')}::uuid, 'rejected', '2016-06-01', '2018-06-01',
+              'bars stop 2018-05-24, before leaving 2018-06-01')`;
+    const [before] = await sql<{ ranked: number }[]>`
+      select count(*)::int as ranked from lab.feature_rank`;
+    expect(before!.ranked).toBeGreaterThan(0);
     const asked: { symbols: string[]; adjustment: string }[] = [];
     const alpaca = (symbol: string, from: string, to: string) =>
       JSON.stringify(
         sessionsBetween(from, to)
           // HOLEY's feed is missing three weeks while it was a member.
           .filter((d) => symbol !== 'HOLEY' || d < '2017-03-01' || d > '2017-03-22')
+          // TAILSTOP and OLDRULE stop trading a week before the index drops them.
+          .filter((d) => !['TAILSTOP', 'OLDRULE'].includes(symbol) || d < '2018-05-23')
           .map((d, k) => ({
             t: `${d}T05:00:00Z`,
             o: 20 + k * 0.01,
@@ -286,9 +298,20 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(vetted.map((v) => [v.symbol, v.status])).toEqual([
       ['HOLEY', 'rejected'],
       ['NOLIST', 'verified'],
+      ['OLDRULE', 'verified'],
+      ['TAILSTOP', 'verified'],
     ]);
     expect(vetted[0]?.note).toMatch(/sessions missing/);
+    expect(vetted[3]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
     const id = vetted[1]!.instrument_id;
+    // Every day was ranked again with the former members in.
+    const [r] = await sql<{ n: number; first: string }[]>`
+      select count(*)::int as n, min(day)::text as first from lab.feature_rank
+       where instrument_id = ${id}::uuid`;
+    expect(r!.n).toBeGreaterThan(200);
+    expect(r!.first).toBe(LAB_FROM);
+    const [state] = await sql<{ n: number }[]>`select count(*)::int as n from lab.rank_state`;
+    expect(state!.n).toBe(1);
     expect(id).toBe(formerInstrumentId('NOLIST'));
     // Adjusted and raw bars were asked for by ticker; the bars stop 100 days after it left.
     expect(asked.some((a) => a.symbols.includes('NOLIST') && a.adjustment === 'all')).toBe(true);

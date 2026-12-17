@@ -7,6 +7,7 @@ import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
 import { labelRun } from '../src/lab-labels';
 import { startLocalStore, type LocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * A run's labels on the ML host (P1b, N746), on a real local Postgres: every
@@ -15,7 +16,7 @@ import { startLocalStore, type LocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+const port = await freePort();
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
 

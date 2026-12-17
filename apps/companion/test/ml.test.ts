@@ -12,6 +12,7 @@ import { runCompanion, type TrainerRunner } from '../src/companion';
 import { newConfig, type CompanionConfig } from '../src/config';
 import type { MinerRunner } from '../src/mining';
 import { startLocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * ML on the companion (ADR 0117, S2 step 3a), against a real local Postgres
@@ -22,7 +23,7 @@ import { startLocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 60_000 + Math.floor(Math.random() * 4_000);
+const port = await freePort();
 
 const MODEL_ID = randomUUID();
 const model = {

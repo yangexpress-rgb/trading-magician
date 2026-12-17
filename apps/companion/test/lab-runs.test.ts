@@ -8,6 +8,7 @@ import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
 import { LabRuns, noEngine, type LabRunExecutor } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * Pattern Lab runs on the ML host (P1a, N744, ADR 0208), on a real local
@@ -17,7 +18,7 @@ import { startLocalStore, type LocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+const port = await freePort();
 const ids = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const spec = (n: number): LabRunSpec => ({

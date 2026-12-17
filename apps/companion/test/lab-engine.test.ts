@@ -14,6 +14,7 @@ import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
 import { labEngine, labLockbox } from '../src/lab-engine';
 import { startLocalStore, type LocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * The engine as the host runs it (N746–N748), with the Python step stood in:
@@ -23,7 +24,7 @@ import { startLocalStore, type LocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+const port = await freePort();
 const RUN = '00000000-0000-4000-8000-000000000101';
 const A = '00000000-0000-4000-8000-00000000000a';
 
