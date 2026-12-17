@@ -102,6 +102,16 @@ whether anything it found is real, with every try counted.
    asked again after an hour. Check `listings_match` names such periods and any member that moved
    more than fourfold in ten sessions. Runs 1–4 predate this and are to be repeated.
 
+   Amended again 2026-12-17 (spin-offs): the feed adjusts some spin-offs as if they were splits,
+   multiplying every earlier split-adjusted (and so fully adjusted) price by a whole number:
+   TGNA 2017-06-01 ×3, WRK 2016-05-16 ×6, APTV 2017-12-05 ×3, CNX 2017-11-29 ×8. A day where
+   the adjusted close moves below 0.4× or above 2.5× while the raw close moves between 0.6× and
+   1.6× is such a break (`lab-spinoff.ts`); every earlier bar's prices are scaled so that day
+   reads flat (a holder keeps both companies' shares) and its volume is scaled back by the feed's
+   multiple. Stored histories holding a break are downloaded again and repaired, and their
+   features and every day's ranks are worked out again. The app's own back tests read the same
+   adjusted prices and are not changed here.
+
 6. **Engine corrections after the first trial on real data (2026-12-17).** A dry run of run 1's
    labels on the Mac (41,086 trials, 8 min 47 s, 4 GB) showed the bar could not be passed: the
    Sharpe spread across tries was 1,583, inflated by rules that fired on a handful of days, and
