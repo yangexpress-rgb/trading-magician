@@ -1212,6 +1212,13 @@
       "when": 1797472522278,
       "tag": "0173_pattern_lab",
       "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1797475167903,
+      "tag": "0174_trigger_event_detail",
+      "breakpoints": true
     }
   ]
 }

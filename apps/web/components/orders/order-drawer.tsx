@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { decisionRows, DecisionValues } from '@/components/orders/order-decision';
+import { TriggerReason } from '@/components/orders/trigger-reason';
 import {
   describeEvent,
   EVENT_SOURCE_LABELS,
@@ -314,7 +315,10 @@ export function OrderDrawer({
                       ? isImmediateTrigger(rule.trigger)
                         ? 'Immediately'
                         : TRIGGER_LABELS[rule.trigger.mode]
-                      : '—',
+                      : d.phase === 'exit'
+                        ? // N742: an exit has no trigger mode; Exit when is read at each Exit check.
+                          'Exit check: Exit when is read at each new close on the Check Exit schedule'
+                        : '—',
                   ],
                 ]}
               />
@@ -322,16 +326,15 @@ export function OrderDrawer({
           </Section>
 
           {d.triggerEvent && (
-            <Section title="Trigger event">
-              <Pairs
-                rows={[
-                  ['Evaluated', when(d.triggerEvent.evaluatedAt)],
-                  ['Data as of', when(d.triggerEvent.dataTime)],
-                  ['Result', d.triggerEvent.result === 'true' ? 'True' : d.triggerEvent.result],
-                  ...Object.entries(d.triggerEvent.values ?? {})
-                    .slice(0, 12)
-                    .map(([k, v]) => [`Value ${k}`, String(v)] as [string, string]),
-                ]}
+            <Section
+              title={
+                d.phase === 'entry' ? 'Why Entry placed this order' : 'Why Exit placed this order'
+              }
+            >
+              <TriggerReason
+                event={d.triggerEvent}
+                phase={d.phase === 'entry' ? 'entry' : 'exit'}
+                when={when}
               />
             </Section>
           )}

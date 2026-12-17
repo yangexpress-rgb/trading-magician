@@ -9,7 +9,8 @@
     "./machine-fixtures": "./src/strategy/machine-fixtures.ts",
     "./iv-gate-fixtures": "./src/strategy/iv-gate-fixtures.ts",
     "./trade-timeline-fixtures": "./src/execution/trade-timeline-fixtures.ts",
-    "./strategy-text": "./src/strategy/text.ts"
+    "./strategy-text": "./src/strategy/text.ts",
+    "./trigger-explain": "./src/strategy/trigger-explain.ts"
   },
   "scripts": {
     "lint": "eslint .",

@@ -1846,6 +1846,12 @@ export const triggerEvents = pgTable(
     qualified: boolean('qualified').notNull(),
     /** Evaluated leaf values by node id. */
     values: jsonb('values').notNull(),
+    /**
+     * Why it came out as it did (N742, ADR 0206): `TriggerExplain` from
+     * @tm/domain/trigger-explain, per comparison and with the holding's
+     * anchors. Null on events recorded before it, and on options-process events.
+     */
+    detail: jsonb('detail'),
   },
   (t) => [
     unique('trigger_event_id_user_uq').on(t.id, t.userId),

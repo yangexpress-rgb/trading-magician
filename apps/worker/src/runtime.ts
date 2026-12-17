@@ -238,6 +238,7 @@ import { isWashRefusal, noteEntryNotTaken, WASH_WAIT_MS, washGaveUpReason } from
 import { batchesAccount, runOpenBatch, syncBatchOrders, type OpeningPrice } from './open-batch';
 import { resendCandidates, resendSession, stepBatchResends } from './open-batch-resend';
 import { AUCTION_OPENS_WARNING } from '@tm/alpaca';
+import { explainCondition } from '@tm/domain/trigger-explain';
 import { planProcessPass } from './wheel-runtime';
 import {
   effectivePriceAgeSec,
@@ -1955,9 +1956,13 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       const move = c.cycle.movesAtEntry?.[id];
       const decimals = (r: Record<string, string>) =>
         Object.fromEntries(Object.entries(r).map(([n, v]) => [n, new Decimal(v)]));
+      const fills = c.legs
+        .filter((l) => l.phase === 'entry' && l.firstFillAt !== undefined)
+        .map((l) => l.firstFillAt as number);
       return {
         quantity: c.positions.get(id) ?? ZERO,
         averagePrice: e.cost.div(e.quantity),
+        ...(fills.length > 0 ? { openedAt: Math.min(...fills) } : {}),
         ...(k ? { peak: new Decimal(k.peak), checkClose: new Decimal(k.close) } : {}),
         ...(k?.at === undefined ? {} : { checkCloseAt: k.at }),
         ...(c.cycle.daysHeld === undefined ? {} : { daysHeld: c.cycle.daysHeld }),
@@ -1993,6 +1998,8 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   const cycles: ActiveCycle[] = [...work.cycles];
   let entryTruth: { truth: Truth } | undefined;
   let entryEventId: string | undefined;
+  /** Selection runs whose Entry reads "this stock": the explanation for each selected member (N742). */
+  let entryByInstrument: Record<string, ReturnType<typeof explainCondition>> | undefined;
   const newCycleIds: string[] = [];
   const rebalanceExits = new Set<string>();
   /** Cycles a timed leg opened that got their Entry trigger this pass. */
@@ -2128,6 +2135,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         result: truth.truth,
         qualified: planned.decision.kind !== 'none',
         values: leafValues(gdef.entry.condition, view),
+        detail: explainCondition(gdef.entry.condition, view, symbolOf, truth.truth),
       });
     }
   } else if (entryDue) {
@@ -2142,6 +2150,13 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       if (readsThisInstrument(def.entry.condition) && template) {
         // Enter when reads "this stock": checked for each selected member (ADR 0073).
         inGroup = ranking.selected.map((instrumentId) => ({ legId: template.id, instrumentId }));
+        entryByInstrument = Object.fromEntries(
+          inGroup.map((c) => {
+            const v = withContext(sview, c.instrumentId);
+            const truth = evaluateCondition(def.entry.condition, v);
+            return [c.instrumentId, explainCondition(def.entry.condition, v, symbolOf, truth)];
+          }),
+        );
         candidates = inGroup.filter(
           (c) =>
             evaluateCondition(def.entry.condition, withContext(sview, c.instrumentId)) === true,
@@ -2194,6 +2209,11 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       result: entryTruth.truth,
       qualified,
       values: leafValues(def.entry.condition, view),
+      detail: {
+        ...explainCondition(def.entry.condition, view, symbolOf, entryTruth.truth),
+        // "This stock" conditions are read for each selected member (N742).
+        ...(entryByInstrument ? { byInstrument: entryByInstrument } : {}),
+      },
     });
   }
 
@@ -2473,6 +2493,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         result: exitTruth.truth,
         qualified: plan.notes.includes('exit_triggered'),
         values: leafValues(cycleDef.exit.condition, cycleView(c)),
+        detail: explainCondition(cycleDef.exit.condition, cycleView(c), symbolOf, exitTruth.truth),
       });
     }
 
