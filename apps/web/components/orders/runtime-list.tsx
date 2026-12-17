@@ -331,8 +331,12 @@ export function runtimeColumns({
     money('equity', 'Current equity', (r) => r.equity, 'Holdings plus cash.'),
     {
       id: 'gainPct',
-      label: 'Gain %',
-      header: <span title="Current equity against the initial capital.">Gain %</span>,
+      label: 'Gain % (this run)',
+      header: (
+        <span title="This run's current equity against this run's initial capital. A restarted strategy starts again at 0%; earlier runs' results are in Realized P/L (all runs).">
+          Gain % (this run)
+        </span>
+      ),
       numeric: true,
       cellClassName: 'tabular-nums',
       cell: (r) =>
@@ -350,18 +354,18 @@ export function runtimeColumns({
     },
     {
       id: 'realizedPnl',
-      label: 'Realized P/L',
+      label: 'Realized P/L (all runs)',
       header: (
         <span title={ALL_RUNS_TITLE('Net P/L of the completed cycles, after fees')}>
-          Realized P/L
+          Realized P/L (all runs)
         </span>
       ),
       numeric: true,
       cellClassName: 'tabular-nums',
       cell: (r) => (
         <Figure
-          label={`Realized P/L ${formatSignedMoney(r.allRuns.realizedPnl)}`}
-          onOpen={detail(r, 'all_completed', 'Realized P/L')}
+          label={`Realized P/L (all runs) ${formatSignedMoney(r.allRuns.realizedPnl)}`}
+          onOpen={detail(r, 'all_completed', 'Realized P/L (all runs)')}
         >
           <span className={signTone(r.allRuns.realizedPnl)}>
             {formatSignedMoney(r.allRuns.realizedPnl)}

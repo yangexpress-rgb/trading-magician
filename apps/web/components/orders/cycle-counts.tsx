@@ -43,7 +43,8 @@ export function SeeStates({
  * tap target that opens the orders behind it. With `allRuns` the track record
  * counts every run of the strategy, as Execution › Strategies' list and the
  * execution page's Results card do (N677): Completed and Rejected, then Win rate
- * and Realized P/L; Active and Entering stay this run's.
+ * and Realized P/L; Active and Entering stay this run's. Realized P/L names its
+ * scope, "(all runs)", beside the run's own Gain % (N751).
  */
 export function CycleCounts({
   cycles,
@@ -150,7 +151,7 @@ export function CycleCounts({
             <span className="font-semibold tabular-nums">
               {rate === null ? '—' : `${formatPct(rate)} (${allRuns.wins} of ${allRuns.completed})`}
             </span>
-            <span className="text-ink-muted"> · Realized P/L </span>
+            <span className="text-ink-muted"> · Realized P/L (all runs) </span>
             <span className={cx('font-semibold tabular-nums', signTone(allRuns.realizedPnl))}>
               {formatSignedMoney(allRuns.realizedPnl)}
             </span>

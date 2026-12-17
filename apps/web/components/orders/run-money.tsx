@@ -6,7 +6,8 @@ import { signTone } from '@/lib/sign-tone';
 /**
  * A run's money on its card (N543): the same Initial capital, Holdings, Cash,
  * Current equity and Gain % as the Strategies list and Performance › Results,
- * each label right above its figure, in two rows (N544).
+ * each label right above its figure, in two rows (N544). Gain % says it is this
+ * run's, beside the all-runs Realized P/L of the cycle counts (N751).
  */
 export function RunMoney({ run }: { run: RuntimeSummaryDto }) {
   const cells: [string, ReactNode][] = [
@@ -15,7 +16,7 @@ export function RunMoney({ run }: { run: RuntimeSummaryDto }) {
     ['Cash', formatMoney(run.cash)],
     ['Current equity', formatMoney(run.equity)],
     [
-      'Gain %',
+      'Gain % (this run)',
       run.gainPct === null ? (
         <span className="text-ink-muted">—</span>
       ) : (
