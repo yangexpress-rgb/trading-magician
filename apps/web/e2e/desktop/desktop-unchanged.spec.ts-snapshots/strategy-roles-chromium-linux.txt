@@ -41,9 +41,6 @@
       - listitem:
         - link:
           - /url:
-      - listitem:
-        - link:
-          - /url:
   - paragraph:
     - link:
       - /url:
