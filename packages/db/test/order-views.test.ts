@@ -1506,7 +1506,7 @@ describe('incidents (§8.5, §8.6)', () => {
   });
 });
 
-describe('order trigger reason (N739)', () => {
+describe('order trigger reason (N742)', () => {
   const offPeak = () => ({
     kind: 'position' as const,
     id: 'peak-x',

@@ -15,7 +15,7 @@ import {
 import { describeExpr, formatCheckValue, OPERATOR_SYMBOLS, type SymbolLookup } from './text';
 
 /**
- * Why a trigger event came out as it did (N739, ADR 0205): each comparison of
+ * Why a trigger event came out as it did (N742, ADR 0206): each comparison of
  * the condition with the measure's words, its reading, what it needed and
  * whether it held, plus the position anchors behind position measures. Written
  * by the runtime when it evaluates, so an order can explain itself later
@@ -93,7 +93,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
  * The explanation of one evaluation, read from the same resolver the runtime
- * decided with (N739). `contextInstrumentId` names the instrument "this
+ * decided with (N742). `contextInstrumentId` names the instrument "this
  * instrument" stands for, when the view binds one.
  */
 export function explainCondition(
@@ -197,7 +197,7 @@ function plainMet(op: ComparisonOperator, left: string | null, right: string | n
 }
 
 /**
- * For trigger events recorded before N739: the stored {expression id: value}
+ * For trigger events recorded before N742: the stored {expression id: value}
  * map joined against the condition the order's version holds. Crossings and
  * ranges can't be re-decided from one reading, so they show the reading only.
  * `anchors` are the holding's numbers when the caller can still find them.
@@ -300,7 +300,7 @@ export function neededText(leaf: ExplainLeaf): string {
 }
 
 /**
- * How a position measure was worked out, from the holding's anchors (N739),
+ * How a position measure was worked out, from the holding's anchors (N742),
  * e.g. "best close $101.03 → close $91.80 = 9.13% given back". Undefined when
  * the anchors that measure needs were not kept.
  */

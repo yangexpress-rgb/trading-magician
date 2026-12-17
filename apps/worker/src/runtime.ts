@@ -1998,7 +1998,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   const cycles: ActiveCycle[] = [...work.cycles];
   let entryTruth: { truth: Truth } | undefined;
   let entryEventId: string | undefined;
-  /** Selection runs whose Entry reads "this stock": the explanation for each selected member (N739). */
+  /** Selection runs whose Entry reads "this stock": the explanation for each selected member (N742). */
   let entryByInstrument: Record<string, ReturnType<typeof explainCondition>> | undefined;
   const newCycleIds: string[] = [];
   const rebalanceExits = new Set<string>();
@@ -2211,7 +2211,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       values: leafValues(def.entry.condition, view),
       detail: {
         ...explainCondition(def.entry.condition, view, symbolOf, entryTruth.truth),
-        // "This stock" conditions are read for each selected member (N739).
+        // "This stock" conditions are read for each selected member (N742).
         ...(entryByInstrument ? { byInstrument: entryByInstrument } : {}),
       },
     });

@@ -1,8 +1,8 @@
-# ADR 0205: Trigger events store why they came out as they did
+# ADR 0206: Trigger events store why they came out as they did
 
 - **Status:** accepted
 - **Date:** 2026-12-17
-- **Design refs:** N739. Yong's request of 2026-12-17 (S00163-SD XYL exit, Dec 16 close). Builds
+- **Design refs:** N742. Yong's request of 2026-12-17 (S00163-SD XYL exit, Dec 16 close). Builds
   on §8.2 trigger events, N657 (exit checks list) and N523 (machine order decisions).
 
 ## Context
@@ -14,7 +14,7 @@ reading.
 
 ## Decision
 
-1. **Store the explanation at evaluation.** New nullable `trigger_event.detail` (migration 0173), a
+1. **Store the explanation at evaluation.** New nullable `trigger_event.detail` (migration 0174), a
    `TriggerExplain` (`@tm/domain/trigger-explain`): the condition's truth, one leaf per comparison
    (measure words as `describeExpr`, with "this instrument" named; reading; operator; what the
    right side says and read; met), and the anchors of each holding a position measure reads (side,

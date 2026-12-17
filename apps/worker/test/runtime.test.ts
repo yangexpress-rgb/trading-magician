@@ -795,7 +795,7 @@ describe('paper runtime: position values in Exit rules', () => {
     const values = exitEvent!.values as Record<string, string | null>;
     expect(Number(values['tp-entry'])).toBeCloseTo(Number(fill!.price), 6);
     expect(values['tp-gain']).not.toBeNull();
-    // N739: the check keeps each condition's words, reading and the holding's anchors.
+    // N742: the check keeps each condition's words, reading and the holding's anchors.
     const detail = exitEvent!.detail as {
       truth: boolean;
       leaves: { leftId: string; reading: string | null; met: boolean | null; measure: string }[];

@@ -77,6 +77,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Stock screener',
     'Deals',
     'Patterns',
+    'Pattern Lab',
     'Theory Library',
     'Sharing',
     'Settings',

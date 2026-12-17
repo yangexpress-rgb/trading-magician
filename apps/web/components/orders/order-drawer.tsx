@@ -316,7 +316,7 @@ export function OrderDrawer({
                         ? 'Immediately'
                         : TRIGGER_LABELS[rule.trigger.mode]
                       : d.phase === 'exit'
-                        ? // N739: an exit has no trigger mode; Exit when is read at each Exit check.
+                        ? // N742: an exit has no trigger mode; Exit when is read at each Exit check.
                           'Exit check: Exit when is read at each new close on the Check Exit schedule'
                         : '—',
                   ],

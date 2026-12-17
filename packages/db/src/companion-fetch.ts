@@ -85,6 +85,8 @@ export const CLOUD_ONLY_TABLES = [
   ...STUDY_TABLES,
   // The IV/RV screen's output (N644): read on the page, never needed on the Mac.
   'option_screen_run',
+  // Pattern Lab artifacts (N740): the host made them; they never go back to it.
+  'lab_artifact',
 ] as const satisfies readonly ResearchTable[];
 type CloudOnly = (typeof CLOUD_ONLY_TABLES)[number];
 export const RESEARCH_EXPORT_TABLES = RESEARCH_TABLES.filter(

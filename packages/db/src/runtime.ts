@@ -1235,7 +1235,7 @@ export interface TriggerEventInput {
   result: boolean | undefined;
   qualified: boolean;
   values: Record<string, string | null>;
-  /** Why it came out as it did (N739): a `TriggerExplain`, per comparison with the holding's anchors. */
+  /** Why it came out as it did (N742): a `TriggerExplain`, per comparison with the holding's anchors. */
   detail?: unknown;
 }
 

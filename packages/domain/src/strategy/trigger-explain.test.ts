@@ -71,7 +71,7 @@ function xylView(): SeriesResolver {
   return withContext(r, XYL);
 }
 
-describe('explainCondition (N739)', () => {
+describe('explainCondition (N742)', () => {
   it('labels each condition of the S00163 XYL exit and names the one that fired', () => {
     const view = xylView();
     const truth = evaluateCondition(exit, view);
@@ -97,7 +97,7 @@ describe('explainCondition (N739)', () => {
   });
 });
 
-describe('explainFromValues (N739, events before it)', () => {
+describe('explainFromValues (N742, events before it)', () => {
   const values = {
     peak: '9.1336722847191640978',
     gain: '-9.1336722847191640978',

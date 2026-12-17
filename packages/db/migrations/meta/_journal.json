@@ -1205,6 +1205,20 @@
       "when": 1797357462729,
       "tag": "0172_open_batch_miss_incident",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "7",
+      "when": 1797472522278,
+      "tag": "0173_pattern_lab",
+      "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1797475167903,
+      "tag": "0174_trigger_event_detail",
+      "breakpoints": true
     }
   ]
 }

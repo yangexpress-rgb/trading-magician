@@ -5,6 +5,8 @@ import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 const TABS = [
   // A new sign-in opens the Watch list (N295).
   { name: 'Quantitative Research', path: '/research/watch-list' },
+  // Pattern Lab's own section (requirements v0.1, N740).
+  { name: 'Pattern Lab', path: '/pattern-lab' },
   { name: 'Trading Strategy', path: '/strategy-lab' },
   { name: 'Execution', path: '/execution/strategies' },
   { name: 'Performance', path: '/performance' },
@@ -37,7 +39,7 @@ async function expectAccessible(page: Page) {
   ).toEqual([]);
 }
 
-test('shows the six tabs in the specified order and marks the current one', async ({ page }) => {
+test('shows the seven tabs in the specified order and marks the current one', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('nav'));
   const nav = page.getByRole('navigation', { name: 'Primary' });
   await expect(nav.getByRole('link')).toHaveText(TABS.map((t) => t.name));

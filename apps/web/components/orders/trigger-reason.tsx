@@ -23,7 +23,7 @@ function status(
 }
 
 /**
- * N739: the order's reason. The verdict names the condition(s) that decided
+ * N742: the order's reason. The verdict names the condition(s) that decided
  * it, then one row per condition: the measure, its reading, what it needed,
  * and whether it held, with the calculation behind position measures. Raw
  * expression ids and values stay in the collapsed advanced layer.

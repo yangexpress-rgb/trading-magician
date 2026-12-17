@@ -730,7 +730,7 @@ export interface OrderDetail extends OrderRow {
     evaluatedAt: string;
     values: unknown;
     /**
-     * Why it came out as it did (N739): the explanation stored at evaluation,
+     * Why it came out as it did (N742): the explanation stored at evaluation,
      * or for older events the stored values joined against the order's
      * version by expression id. Null when neither can be made.
      */
@@ -816,8 +816,8 @@ function storedExplain(detail: unknown, instrumentId: string): TriggerExplain | 
 }
 
 /**
- * N739: why the order's trigger event came out as it did. Events stored
- * before N739 hold only {expression id: value}: they are joined against the
+ * N742: why the order's trigger event came out as it did. Events stored
+ * before N742 hold only {expression id: value}: they are joined against the
  * order's version, and an exit's holding numbers are taken from its cycle
  * when the event is the one that closed the cycle (its closes stop moving
  * then) and from the cycle's Entry fills.
@@ -860,7 +860,7 @@ async function triggerExplainOf(
   };
 }
 
-/** The holding numbers an old exit check read, where the cycle still holds them (N739). */
+/** The holding numbers an old exit check read, where the cycle still holds them (N742). */
 async function exitAnchors(
   tx: Transaction,
   order: OrderRow,

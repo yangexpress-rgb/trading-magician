@@ -297,7 +297,7 @@ export interface OrderDetailDto extends OrderRowDto {
     dataTime: string;
     evaluatedAt: string;
     values: Record<string, unknown>;
-    /** Why it came out as it did (N739); rebuilt from `values` for older events. */
+    /** Why it came out as it did (N742); rebuilt from `values` for older events. */
     explain: TriggerExplain | null;
     explainStored: boolean;
   } | null;
