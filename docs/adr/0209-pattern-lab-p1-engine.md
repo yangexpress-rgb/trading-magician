@@ -118,16 +118,16 @@ whether anything it found is real, with every try counted.
 
 8. **Principles for the bar (Yong, 2026-12-17, after the P1e acceptance run).** Settled on
    principle, not to let a rule through; none changed run 3's verdict (nothing held up).
-   - *Correction count.* The deflated Sharpe of a candidate's out-of-sample record is corrected
+   - _Correction count._ The deflated Sharpe of a candidate's out-of-sample record is corrected
      for the candidates actually tested out of sample: their number (raw) and the participation
      ratio of their out-of-sample daily series on a common grid of sessions (effective), with the
      spread of their out-of-sample Sharpes (candidates with ≥ 60 signal days). The full training
      trial count still governs the in-sample ranking and is reported; the control prices the
      selection effect of the big search.
-   - *Steadiness.* "Positive in 6 of 8" is replaced by positive in at least 75% of a candidate's
+   - _Steadiness._ "Positive in 6 of 8" is replaced by positive in at least 75% of a candidate's
      out-of-sample years (rounded up), with at least 3 out-of-sample years; fewer years is "too
      few". The events, days and holding-period minimums stay separate gates.
-   - *Control bar.* Four block-shuffled control runs (different shuffles, each with the search's
+   - _Control bar._ Four block-shuffled control runs (different shuffles, each with the search's
      own per-fold budget so its best rules are as selected as the search's) are pooled, and the
      bar is the 95th percentile of all their candidates' t. Each run's own 95th percentile is
      reported. The search's budget is unchanged (O321: half of 50,000); total combinations scored
