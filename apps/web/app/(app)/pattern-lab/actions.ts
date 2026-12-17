@@ -1,7 +1,24 @@
 'use server';
 
-import { chooseLabHost, sharedFeedOwner, withTenant } from '@tm/db';
+import { randomInt } from 'node:crypto';
+import {
+  cancelLabRun,
+  chooseLabHost,
+  labHostCandidates,
+  requestLabRun,
+  sharedFeedOwner,
+  withTenant,
+} from '@tm/db';
+import {
+  LAB_LOCKBOX_FIRST_DAY,
+  LAB_MAX_CONDITIONS,
+  LAB_TRIAL_CAP,
+  LabObjective,
+  labHostState,
+  lastClosedDay,
+} from '@tm/domain';
 import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
@@ -34,5 +51,93 @@ export async function chooseHostAction(
     return { error: 'That computer could not be made the ML host. Is it still paired?' };
   }
   revalidatePath('/pattern-lab');
+  return { done: true };
+}
+
+export type RequestRunState = { error?: string; fields?: Record<string, string> };
+
+const num = (v: FormDataEntryValue | null) => (v === null || v === '' ? NaN : Number(v));
+
+/**
+ * Starts a discovery run (P1, N744, ADR 0208): admins only (O318). The
+ * objective and its lockbox are committed on Railway with the server's time
+ * before the ML host can see the run (Yong's condition, 2026-12-17); the
+ * lockbox runs from the first session after the search period to the last
+ * closed session now.
+ */
+export async function requestRunAction(
+  _prev: RequestRunState,
+  form: FormData,
+): Promise<RequestRunState> {
+  const tenant = await requireAdmin();
+  const kind = form.get('winKind') === 'forward_return' ? 'forward_return' : 'triple_barrier';
+  const sessions = num(form.get('sessions'));
+  const candidate = {
+    universe: 'sp500',
+    side: 'long',
+    win:
+      kind === 'triple_barrier'
+        ? {
+            kind,
+            targetPct: num(form.get('targetPct')),
+            stopPct: num(form.get('stopPct')),
+            sessions,
+          }
+        : { kind, sessions },
+    costs: { slippageBps: num(form.get('slippageBps')) },
+    searchFrom: String(form.get('searchFrom') ?? ''),
+    searchTo: String(form.get('searchTo') ?? ''),
+  };
+  const parsed = LabObjective.safeParse(candidate);
+  if (!parsed.success) {
+    const fields: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const key = String(issue.path.at(-1) ?? 'form');
+      fields[key] ??= issue.message;
+    }
+    return { error: 'Some values need fixing.', fields };
+  }
+  const online = await withTenant(appDb(), tenant, async (tx) => {
+    const host = (await labHostCandidates(tx, await sharedFeedOwner(tx))).find((h) => h.chosen);
+    return labHostState(host ? new Date(host.seenAt) : null, new Date()) === 'online';
+  });
+  if (!online) return { error: 'The ML host is offline, so a run can’t start now.' };
+  const lockboxTo = lastClosedDay(Date.now());
+  let runNo: number;
+  try {
+    const run = await withTenant(appDb(), tenant, (tx) =>
+      requestLabRun(tx, {
+        objective: parsed.data,
+        lockbox: { from: LAB_LOCKBOX_FIRST_DAY, to: lockboxTo },
+        seed: randomInt(0, 2_147_483_647),
+        trialCap: LAB_TRIAL_CAP,
+        maxConditions: LAB_MAX_CONDITIONS,
+      }),
+    );
+    runNo = run.runNo;
+  } catch {
+    return { error: 'The run could not be queued. Please try again.' };
+  }
+  revalidatePath('/pattern-lab');
+  redirect(`/pattern-lab/runs/${runNo}`);
+}
+
+export type CancelRunState = { error?: string; done?: boolean };
+
+/** An admin cancels a run that hasn't finished (N744); the host stops at its next check. */
+export async function cancelRunAction(
+  _prev: CancelRunState,
+  form: FormData,
+): Promise<CancelRunState> {
+  const tenant = await requireAdmin();
+  const id = z.uuid().safeParse(form.get('runId'));
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!id.success || !runNo.success) return { error: 'That run could not be found.' };
+  const ok = await withTenant(appDb(), tenant, (tx) => cancelLabRun(tx, id.data)).catch(
+    () => false,
+  );
+  if (!ok) return { error: 'The run has already finished.' };
+  revalidatePath('/pattern-lab');
+  revalidatePath(`/pattern-lab/runs/${runNo.data}`);
   return { done: true };
 }

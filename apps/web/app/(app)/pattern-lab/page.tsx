@@ -1,6 +1,7 @@
 import {
   labHostCandidates,
   latestLabStatus,
+  listLabRuns,
   sharedFeedOwner,
   withTenant,
   type LabHostCandidate,
@@ -12,10 +13,12 @@ import {
   labDay,
   labFeatureLine,
   labHostState,
+  labObjectiveLine,
+  LAB_RUN_STATUS_WORDS,
   type DisplayPreferences,
   type LabHostState,
 } from '@tm/domain';
-import { Alert, Badge, Button, Card, PageHeader, Table, Td, Th } from '@tm/ui';
+import { Alert, Badge, Button, buttonClasses, Card, PageHeader, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -92,10 +95,11 @@ function hostLine(
 export default async function PatternLabPage() {
   const tenant = await requireTenant();
   const now = new Date();
-  const [profile, admin, hosts] = await Promise.all([
+  const [profile, admin, hosts, runs] = await Promise.all([
     getProfile(tenant),
     isAdmin(),
     withTenant(appDb(), tenant, async (tx) => labHostCandidates(tx, await sharedFeedOwner(tx))),
+    withTenant(appDb(), tenant, (tx) => listLabRuns(tx)),
   ]);
   const prefs: DisplayPreferences = { timeZone: profile.timezone, locale: profile.locale };
   const read = await readResearch(() => researchFor(tenant)((tx) => latestLabStatus(tx)));
@@ -105,11 +109,12 @@ export default async function PatternLabPage() {
   const state = labHostState(host ? new Date(host.seenAt) : null, now);
   const line = hostLine(state, host, latest, now, prefs);
   const s = latest?.status;
-  const canRun = false;
-  const runReason =
-    state !== 'online'
+  const canRun = admin && state === 'online';
+  const runReason = !admin
+    ? 'Only admins can start discovery runs for now.'
+    : state !== 'online'
       ? 'Needs the ML host to be online.'
-      : 'Discovery runs arrive in the next stage (P1).';
+      : 'The ML host picks a new run up within five minutes.';
 
   return (
     <div className="space-y-4">
@@ -145,14 +150,48 @@ export default async function PatternLabPage() {
       </Section>
 
       <Section id="lab-runs" title="Discovery runs">
-        <p className="text-sm text-ink-muted">
-          No runs yet. A run takes one objective, such as &ldquo;stocks that rise 5% within 10
-          days&rdquo;, and the ML host searches the feature library for what came before it.
-        </p>
+        {runs.length === 0 ? (
+          <p className="text-sm text-ink-muted">
+            No runs yet. A run takes one objective, such as &ldquo;stocks that gain 6% before they
+            lose 4% within 10 sessions&rdquo;, and the ML host searches the feature library for what
+            came before it.
+          </p>
+        ) : (
+          <Table label="Discovery runs" sortable={false}>
+            <thead>
+              <tr>
+                <Th>Run</Th>
+                <Th>Objective</Th>
+                <Th>Requested</Th>
+                <Th>Status</Th>
+              </tr>
+            </thead>
+            <tbody data-testid="lab-runs">
+              {runs.map((r) => (
+                <tr key={r.id}>
+                  <Td>
+                    <Link href={`/pattern-lab/runs/${r.runNo}`} className="underline">
+                      Run {r.runNo}
+                    </Link>
+                  </Td>
+                  <Td>{labObjectiveLine(r.objective)}</Td>
+                  <Td>{formatDateTime(r.requestedAt, prefs)}</Td>
+                  <Td>{LAB_RUN_STATUS_WORDS[r.status]}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" disabled={!canRun} aria-describedby="lab-run-reason">
-            New discovery run
-          </Button>
+          {canRun ? (
+            <Link href="/pattern-lab/new" className={buttonClasses('primary')}>
+              New discovery run
+            </Link>
+          ) : (
+            <Button variant="primary" disabled aria-describedby="lab-run-reason">
+              New discovery run
+            </Button>
+          )}
           <span id="lab-run-reason" className="text-sm text-ink-muted">
             {runReason}
           </span>

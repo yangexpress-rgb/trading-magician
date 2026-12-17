@@ -1,0 +1,57 @@
+import { labHostCandidates, sharedFeedOwner, withTenant } from '@tm/db';
+import {
+  LAB_LOCKBOX_FIRST_DAY,
+  labHostState,
+  LAB_MAX_CONDITIONS,
+  LAB_TRIAL_CAP,
+  labDay,
+  lastClosedDay,
+} from '@tm/domain';
+import { Card, PageHeader } from '@tm/ui';
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { requireAdmin } from '@/lib/server/admin';
+import { appDb } from '@/lib/server/db';
+import { RunForm } from './run-form';
+
+export const metadata: Metadata = { title: 'New discovery run · Pattern Lab' };
+export const dynamic = 'force-dynamic';
+
+/** Pattern Lab › New discovery run (U3, N744): admins only at first (O318). */
+export default async function NewRunPage() {
+  const tenant = await requireAdmin();
+  const hosts = await withTenant(appDb(), tenant, async (tx) =>
+    labHostCandidates(tx, await sharedFeedOwner(tx)),
+  );
+  const host = hosts.find((h) => h.chosen);
+  const online = labHostState(host ? new Date(host.seenAt) : null, new Date()) === 'online';
+  const lockboxTo = lastClosedDay(Date.now());
+  const lockboxLine = `Lockbox: ${labDay(LAB_LOCKBOX_FIRST_DAY)} to ${labDay(lockboxTo)}. The search never sees it. These dates are recorded with the time when you press Discover, before the ML host gets the run.`;
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="New discovery run"
+        description="Say what counts as a win. The ML host searches the feature library for what came before wins, picks the factors and thresholds itself, and checks every result out of sample and against a control run."
+      />
+      <p className="text-sm">
+        <Link href="/pattern-lab" className="underline">
+          ← Pattern Lab
+        </Link>
+      </p>
+      <Card className="space-y-4">
+        <RunForm
+          lockboxLine={lockboxLine}
+          blocked={
+            online
+              ? null
+              : 'The ML host is offline, so a run can’t start now. Discover works again once it checks in. The last results stay on Pattern Lab.'
+          }
+        />
+      </Card>
+      <p className="text-xs text-ink-muted">
+        Each run tries up to {LAB_TRIAL_CAP.toLocaleString('en-US')} combinations of up to{' '}
+        {LAB_MAX_CONDITIONS} conditions, the control run included.
+      </p>
+    </div>
+  );
+}

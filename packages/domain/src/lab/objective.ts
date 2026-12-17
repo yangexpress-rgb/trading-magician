@@ -1,0 +1,202 @@
+import { z } from 'zod';
+import { labDay } from './status';
+
+/**
+ * Pattern Lab discovery runs (requirements v0.1 §5 L1–L3, §7 V2, §8 U3; P1
+ * plan 2026-12-17; N744, ADR 0208). An objective is the only human input to a
+ * run: universe, win definition, horizon, costs and the search period. The
+ * lockbox (the period the search never sees) is committed on Railway with the
+ * objective, with the server's timestamp, before any run can start (Yong's
+ * condition, 2026-12-17).
+ */
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** The first day of the data lake: the search can't start earlier. */
+export const LAB_SEARCH_FIRST_DAY = '2016-01-04';
+/** The last day a search may read (O320, Yong 2026-12-17). */
+export const LAB_SEARCH_LAST_DAY = '2024-12-31';
+/** The lockbox starts at the first session after the search period (O320). */
+export const LAB_LOCKBOX_FIRST_DAY = '2025-01-02';
+/** Combinations of up to this many conditions (O321). */
+export const LAB_MAX_CONDITIONS = 3;
+/** Combinations one run may try, the control run's included (O321). */
+export const LAB_TRIAL_CAP = 50_000;
+/** The app's back-test slippage per side, in basis points. */
+export const LAB_APP_SLIPPAGE_BPS = 5;
+
+export const LabWin = z.discriminatedUnion('kind', [
+  /**
+   * Triple barrier as the app's exits trade it: after the entry fill, each
+   * close is checked against the target and the stop, and the time limit
+   * counts sessions held; the exit fills at the next session's open.
+   */
+  z.object({
+    kind: z.literal('triple_barrier'),
+    targetPct: z.number().min(0.5).max(50),
+    stopPct: z.number().min(0.5).max(50),
+    sessions: z.number().int().min(1).max(60),
+  }),
+  /** The return from the entry fill to the exit fill `sessions` sessions later. */
+  z.object({
+    kind: z.literal('forward_return'),
+    sessions: z.number().int().min(1).max(60),
+  }),
+]);
+export type LabWin = z.infer<typeof LabWin>;
+
+export const LabObjective = z
+  .object({
+    universe: z.literal('sp500'),
+    /** Long only at P1 (O323). */
+    side: z.literal('long'),
+    win: LabWin,
+    costs: z.object({ slippageBps: z.number().min(0).max(100) }),
+    searchFrom: day,
+    searchTo: day,
+  })
+  .refine((o) => o.searchFrom >= LAB_SEARCH_FIRST_DAY, {
+    message: `The search can't start before ${labDay(LAB_SEARCH_FIRST_DAY)}`,
+    path: ['searchFrom'],
+  })
+  .refine((o) => o.searchTo <= LAB_SEARCH_LAST_DAY, {
+    message: `The search must end by ${labDay(LAB_SEARCH_LAST_DAY)}; later days are the lockbox`,
+    path: ['searchTo'],
+  })
+  .refine((o) => o.searchFrom < o.searchTo, {
+    message: 'The search period must start before it ends',
+    path: ['searchTo'],
+  });
+export type LabObjective = z.infer<typeof LabObjective>;
+
+/** The default objective (§11, Yong 2026-12-17): S&P 500 daily, +6% / −4% / 10 sessions, app costs. */
+export const LAB_DEFAULT_OBJECTIVE: LabObjective = {
+  universe: 'sp500',
+  side: 'long',
+  win: { kind: 'triple_barrier', targetPct: 6, stopPct: 4, sessions: 10 },
+  costs: { slippageBps: LAB_APP_SLIPPAGE_BPS },
+  searchFrom: LAB_SEARCH_FIRST_DAY,
+  searchTo: LAB_SEARCH_LAST_DAY,
+};
+
+const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));
+const UNIVERSE_WORDS: Record<LabObjective['universe'], string> = { sp500: 'S&P 500' };
+
+/** "S&P 500 stocks that gain 6% before they lose 4%, within 10 sessions". */
+export function labObjectiveLine(o: Pick<LabObjective, 'universe' | 'win'>): string {
+  const u = UNIVERSE_WORDS[o.universe];
+  const w = o.win;
+  if (w.kind === 'triple_barrier')
+    return `${u} stocks that gain ${num(w.targetPct)}% before they lose ${num(w.stopPct)}%, within ${w.sessions} sessions`;
+  return `${u} stocks' return over the next ${w.sessions} sessions`;
+}
+
+/** The cost and fill assumptions, in words. */
+export function labCostsLine(o: Pick<LabObjective, 'costs'>): string {
+  return `Buys at the next session's open after the signal, sells at the open after an exit; ${num(o.costs.slippageBps)} bps slippage each way, as the app's back tests.`;
+}
+
+/* ---------- Runs ---------- */
+
+export const LAB_RUN_STATUSES = [
+  'requested',
+  'received',
+  'running',
+  'done',
+  'failed',
+  'cancelled',
+] as const;
+export type LabRunStatus = (typeof LAB_RUN_STATUSES)[number];
+
+/** Where a running run is, in the order a run passes through. */
+export const LAB_RUN_STAGES = [
+  'preparing',
+  'labelling',
+  'screening',
+  'searching',
+  'control',
+  'validating',
+  'reporting',
+] as const;
+export type LabRunStage = (typeof LAB_RUN_STAGES)[number];
+
+const STAGE_WORDS: Record<LabRunStage, string> = {
+  preparing: 'Preparing the data',
+  labelling: 'Marking each bar as a win or not',
+  screening: 'Finding the features that matter',
+  searching: 'Searching combinations',
+  control: 'Running the control search on shuffled outcomes',
+  validating: 'Checking results out of sample',
+  reporting: 'Writing the report',
+};
+
+/**
+ * What the ML host sends while a run moves (O316: on each change of state,
+ * N744). The cloud keeps the latest on the run's row.
+ */
+export const LabRunStatePush = z.object({
+  runId: z.uuid(),
+  madeAt: z.iso.datetime(),
+  status: z.enum(['received', 'running', 'failed']),
+  stage: z.enum(LAB_RUN_STAGES).nullable(),
+  /** Progress within the stage, e.g. combinations tried of the cap. */
+  progress: z.object({ done: z.number().int().min(0), total: z.number().int().min(0) }).nullable(),
+  /** One plain line for the run page. */
+  message: z.string().max(300).nullable(),
+  error: z.string().max(500).nullable(),
+});
+export type LabRunStatePush = z.infer<typeof LabRunStatePush>;
+
+/** A run as the ML host receives it (fetch kind `lab_runs`). */
+export const LabRunSpec = z.object({
+  id: z.uuid(),
+  runNo: z.number().int().min(1),
+  objective: LabObjective,
+  lockbox: z.object({ from: day, to: day, committedAt: z.iso.datetime() }),
+  seed: z.number().int().min(0),
+  trialCap: z.number().int().min(1),
+  maxConditions: z.number().int().min(1).max(5),
+  requestedAt: z.iso.datetime(),
+});
+export type LabRunSpec = z.infer<typeof LabRunSpec>;
+
+export interface LabRunView {
+  status: LabRunStatus;
+  stage: LabRunStage | null;
+  progress: { done: number; total: number } | null;
+  message: string | null;
+  error: string | null;
+}
+
+/** The run's state in one plain line. */
+export function labRunStateLine(r: LabRunView): string {
+  switch (r.status) {
+    case 'requested':
+      return 'Waiting for the ML host to pick it up (it checks every 5 minutes while awake).';
+    case 'received':
+      return 'The ML host has it and will start shortly.';
+    case 'running': {
+      const stage = r.stage ? STAGE_WORDS[r.stage] : 'Running';
+      const p =
+        r.progress && r.progress.total > 0
+          ? `: ${r.progress.done.toLocaleString('en-US')} of ${r.progress.total.toLocaleString('en-US')}`
+          : '';
+      return `${stage}${p}.${r.message ? ` ${r.message}` : ''}`;
+    }
+    case 'done':
+      return 'Finished.';
+    case 'failed':
+      return `Stopped with an error: ${r.error ?? 'no reason given'}`;
+    case 'cancelled':
+      return 'Cancelled.';
+  }
+}
+
+export const LAB_RUN_STATUS_WORDS: Record<LabRunStatus, string> = {
+  requested: 'Waiting',
+  received: 'Received',
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};

@@ -166,12 +166,12 @@ describe('Local Companion data requests (ADR 0118)', () => {
     await asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'members', { universe: 'x' }));
     let inFlight = 0;
     let most = 0;
-    const slow: typeof answer = async (kind, request, userId) => {
+    const slow: typeof answer = async (kind, request, userId, context) => {
       inFlight += 1;
       most = Math.max(most, inFlight);
       await new Promise((r) => setTimeout(r, 30));
       inFlight -= 1;
-      return answer(kind, request as never, userId);
+      return answer(kind, request as never, userId, context);
     };
     const done = await answerCompanionFetches({ core: t.worker.db, answer: slow, concurrency: 4 });
     expect(done).toHaveLength(TRACKB_FETCH_OPEN_LIMIT + 1);

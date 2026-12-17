@@ -20,6 +20,7 @@ import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { COMPANION_OFFLINE_AFTER_MS } from './companion';
+import type { LabRunsAnswer } from './lab';
 import { RESEARCH_TABLES, STUDY_TABLES, type ResearchTable } from './research';
 import { agentConnections, companionFetches } from './schema';
 
@@ -48,9 +49,18 @@ export const COMPANION_FETCH_KINDS = [
   'pattern_decay_due',
   'research_export',
   'trackb_sip',
+  /** Pattern Lab discovery runs waiting for the ML host (P1, N744, ADR 0208). */
+  'lab_runs',
+  /**
+   * Daily bars for listed or delisted symbols by ticker, for the ML host's own
+   * bar store (P1, N745): admins only, through the admin's Alpaca key.
+   */
+  'lab_symbol_bars',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
+/** Symbols in one lab_symbol_bars request, so an answer stays a few MB. */
+export const LAB_SYMBOL_BARS_MAX = 10;
 /** Open requests one companion may have at once. */
 export const COMPANION_FETCH_OPEN_LIMIT = 4;
 /**
@@ -161,6 +171,17 @@ export const FETCH_REQUESTS = {
     end: rfc3339,
     pageToken: z.string().min(1).max(1000).optional(),
   }),
+  /** The runs an admin asked for, handed to the ML host only (P1, N744). */
+  lab_runs: z.object({}),
+  lab_symbol_bars: z.object({
+    symbols: z
+      .array(z.string().regex(/^[A-Z][A-Z0-9.-]{0,11}$/))
+      .min(1)
+      .max(LAB_SYMBOL_BARS_MAX),
+    start: day,
+    end: day,
+    adjustment: z.enum(['raw', 'all']),
+  }),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -270,6 +291,13 @@ export interface FetchAnswers {
   pattern_decay_due: PatternDecayDueAnswer;
   research_export: ResearchExportAnswer;
   trackb_sip: TrackbSipAnswer;
+  lab_runs: LabRunsAnswer;
+  lab_symbol_bars: LabSymbolBarsAnswer;
+}
+
+/** Alpaca's daily bars per symbol, as it delivered them (a JSON array, as text); empty when it has none. */
+export interface LabSymbolBarsAnswer {
+  bars: Record<string, string>;
 }
 
 /** One SIP page as Alpaca delivered its rows (a JSON array, as text), and the next page's token. */
@@ -417,6 +445,8 @@ export type FetchAnswerer = <K extends CompanionFetchKind>(
   kind: K,
   request: FetchRequest<K>,
   userId: string,
+  /** The asking pairing (lab_runs answers only the ML host). */
+  context?: { connectionId: string },
 ) => Promise<FetchAnswers[K]>;
 
 /**
@@ -488,7 +518,9 @@ export async function answerCompanionFetches(options: {
           error = 'The request is malformed';
         } else {
           try {
-            answer = await options.answer(kind, parsed.data as never, claimed.userId);
+            answer = await options.answer(kind, parsed.data as never, claimed.userId, {
+              connectionId: claimed.connectionId,
+            });
           } catch (e) {
             error = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 300);
           }

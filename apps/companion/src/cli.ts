@@ -480,6 +480,41 @@ async function studyUpload(command: string, args: string[], home: string): Promi
   return 0;
 }
 
+/**
+ * Pattern Lab (N745): what Alpaca still holds for former members the app can't
+ * match. `lab-delisted-probe [SYMBOL ...] [--all]`; prints one line a symbol.
+ */
+async function labDelistedProbe(args: string[], home: string): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const { CloudData } = await import('./cloud-data');
+  const probe = await import('./lab-delisted');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const cloud = new CloudData(client, { pollMs: 3_000 });
+    const named = args.filter((a) => !a.startsWith('--')).map((a) => a.toUpperCase());
+    const symbols = named.length > 0 ? named : await probe.unmatchedMembers(store.sql);
+    const end = new Date().toISOString().slice(0, 10);
+    const rows = await probe.probeSymbols(store.sql, cloud, symbols, end);
+    for (const r of rows)
+      out(
+        `${r.symbol.padEnd(6)} member ${r.memberFrom}..${r.memberTo ?? 'now'}  bars ${String(r.bars).padStart(5)}  ${r.first ?? '-'}..${r.last ?? '-'}  ${r.verdict}`,
+      );
+    const count = (v: string) => rows.filter((r) => r.verdict === v).length;
+    out(
+      `covered ${count('covered')}, partial ${count('partial')}, none ${count('none')} of ${rows.length}`,
+    );
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -513,9 +548,11 @@ async function main(argv: string[]): Promise<number> {
     case 'study-register':
     case 'study-results':
       return studyUpload(command, args, home);
+    case 'lab-delisted-probe':
+      return labDelistedProbe(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe>',
       );
       return 2;
   }

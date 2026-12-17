@@ -1,0 +1,127 @@
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { LabRunsAnswer } from '@tm/db';
+import { LAB_DEFAULT_OBJECTIVE, LabRunStatePush, type LabRunSpec } from '@tm/domain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CompanionClient } from '../src/api';
+import { localDatabase } from '../src/features';
+import { LabRuns, noEngine, type LabRunExecutor } from '../src/lab-runs';
+import { startLocalStore, type LocalStore } from '../src/store';
+
+/**
+ * Pattern Lab runs on the ML host (P1a, N744, ADR 0208), on a real local
+ * Postgres with stand-ins for the cloud: the host keeps each run it is
+ * handed, reports every change, works in the background, stops on a cancel,
+ * and reports a failure with its reason.
+ */
+
+const isRoot = process.getuid?.() === 0;
+const port = 55_000 + Math.floor(Math.random() * 5_000);
+const ids = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+const spec = (n: number): LabRunSpec => ({
+  id: ids(n),
+  runNo: n,
+  objective: LAB_DEFAULT_OBJECTIVE,
+  lockbox: { from: '2025-01-02', to: '2026-12-16', committedAt: '2026-12-17T05:00:00.000Z' },
+  seed: 7,
+  trialCap: 50_000,
+  maxConditions: 3,
+  requestedAt: '2026-12-17T05:00:00.000Z',
+});
+
+let dir: string;
+let store: LocalStore;
+let answer: LabRunsAnswer;
+const pushes: LabRunStatePush[] = [];
+const client = {
+  push: async (_kind: string, _key: string, payload: unknown) => {
+    pushes.push(LabRunStatePush.parse(payload));
+    return { pushId: ids(500 + pushes.length), duplicate: false };
+  },
+} as unknown as CompanionClient;
+const cloud = { ask: async <T>() => answer as T };
+
+describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tm-labruns-'));
+    await chmod(dir, 0o700);
+    store = await startLocalStore({ home: join(dir, 'home'), port, password: 'test-password' });
+    localDatabase(store.sql);
+  });
+
+  afterAll(async () => {
+    await store?.stop();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it('does nothing on a computer that is not the ML host', async () => {
+    answer = { host: false, runs: [], cancelled: [] };
+    const runs = new LabRuns(store.sql, client, cloud, noEngine);
+    expect(await runs.pass()).toEqual({ host: false });
+    expect(pushes).toHaveLength(0);
+  });
+
+  it('keeps a run, says it has it, and reports a missing engine as a failure', async () => {
+    answer = { host: true, runs: [spec(1)], cancelled: [] };
+    const runs = new LabRuns(store.sql, client, cloud, noEngine);
+    const out = await runs.pass();
+    expect(out).toMatchObject({ host: true, received: 1, started: ids(1) });
+    await runs.settle();
+    expect(pushes.map((p) => [p.status, p.stage])).toEqual([
+      ['received', null],
+      ['running', 'preparing'],
+      ['failed', 'preparing'],
+    ]);
+    expect(pushes.at(-1)?.error).toMatch(/isn't installed/);
+    const [row] = await store.sql<
+      { status: string }[]
+    >`select status from lab.run where id = ${ids(1)}`;
+    expect(row?.status).toBe('failed');
+    // Handed the same run again (the cloud hasn't applied the push yet), it isn't run twice.
+    pushes.length = 0;
+    expect(await runs.pass()).toMatchObject({ received: 0, started: null });
+    expect(pushes).toHaveLength(0);
+  });
+
+  it('works in the background, reports its stages and stops on a cancel', async () => {
+    pushes.length = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let sawAbort = false;
+    const executor: LabRunExecutor = async (_spec, { report }) => {
+      await report.stage('labelling');
+      await report.progress(10, 100);
+      await gate;
+      sawAbort = report.signal.aborted;
+      await report.stage('searching');
+    };
+    let t = Date.parse('2026-12-17T06:00:00Z');
+    answer = { host: true, runs: [spec(2)], cancelled: [] };
+    const runs = new LabRuns(store.sql, client, cloud, executor, {
+      now: () => new Date((t += 1_000)),
+    });
+    await runs.pass();
+    // The pass came back while the run is still working.
+    expect(runs.running).toBe(ids(2));
+    answer = { host: true, runs: [], cancelled: [ids(2)] };
+    expect(await runs.pass()).toMatchObject({ cancelled: 1 });
+    release();
+    await runs.settle();
+    expect(sawAbort).toBe(true);
+    expect(pushes.map((p) => [p.status, p.stage, p.progress])).toEqual([
+      ['received', null, null],
+      ['running', 'preparing', null],
+      ['running', 'labelling', null],
+      ['running', 'labelling', { done: 10, total: 100 }],
+    ]);
+    const [row] = await store.sql<
+      { status: string }[]
+    >`select status from lab.run where id = ${ids(2)}`;
+    expect(row?.status).toBe('cancelled');
+    expect(runs.running).toBeUndefined();
+  });
+});
