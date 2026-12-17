@@ -1,6 +1,6 @@
 # ADR 0205: Pattern Lab P0 — data lake, feature library and artifacts on the ML host
 
-- **Status:** accepted (P0; P1 waits for Yong's review)
+- **Status:** accepted (P0; O314–O318 and the §11 items decided by Yong 2026-12-17, see design doc §16.9)
 - **Date:** 2026-12-17
 - **Design refs:** N739–N741, O314–O318. Yong's Pattern Lab requirements v0.1 (Drive, 2026-12-17),
   P0 items D1–D2, F1–F4 and A1–A4. Builds on ADR 0115 (Core and Research Stores), ADR 0116–0121
@@ -68,7 +68,7 @@ reuses all of that instead of a second agent.
 
 - Trading code reads nothing new; the lab job is research work on the host only.
 - Pattern Lab's artifacts sit in the Research Store, which ADR 0170 keeps out of production
-  (O317): before production, they move to a Core table or Pattern Lab stays staging/local-only.
+  (O317, deferred past P1 by Yong: staging only until he decides explicitly).
 - The universe inherits O208: former members whose listing the app can't match have no bars;
   the page names them instead of hiding the gap.
 - Migrations: Core 0173 (`lab_host`, `lab_status` push kind, functions), Research 0007
