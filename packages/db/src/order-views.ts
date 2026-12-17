@@ -14,6 +14,7 @@ import {
   valuationSession,
   type OptionOrderDetail,
   type RunSurfaceDetail,
+  type ReferenceDetail,
   CONTEXT_INSTRUMENT_ID,
   walkExpressions,
   type ConditionNode,
@@ -713,6 +714,8 @@ export interface OrderDetail extends OrderRow {
   rawStatus: string | null;
   eligibleAt: string;
   referencePrice: string;
+  /** N743 (ADR 0207): when the reference is a session close, which one, and the last trade beside it. */
+  referenceDetail: ReferenceDetail | null;
   extendedHours: boolean;
   fees: string;
   risk: unknown;
@@ -935,6 +938,7 @@ export async function getOrderDetail(tx: Transaction, intentId: string): Promise
       rawStatus: brokerOrders.rawStatus,
       eligibleAt: orderIntents.eligibleAt,
       referencePrice: orderIntents.referencePrice,
+      referenceDetail: orderIntents.referenceDetail,
       extendedHours: orderIntents.extendedHours,
       fees: brokerOrders.fees,
       risk: orderIntents.risk,
@@ -973,6 +977,7 @@ export async function getOrderDetail(tx: Transaction, intentId: string): Promise
     rawStatus: extra.rawStatus,
     eligibleAt: extra.eligibleAt.toISOString(),
     referencePrice: extra.referencePrice,
+    referenceDetail: (extra.referenceDetail as ReferenceDetail | null) ?? null,
     extendedHours: extra.extendedHours,
     fees: extra.fees,
     risk: extra.risk,

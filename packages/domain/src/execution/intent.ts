@@ -44,10 +44,26 @@ export interface OrderIntent {
   closeReason?: string | undefined;
   /** The data feed whose price `referencePrice` is (ADR 0108), when it came through one. */
   pricedByFeedId?: string | undefined;
+  /** N743 (ADR 0207): what `referencePrice` is, when it is a session close. */
+  referenceDetail?: ReferenceDetail | undefined;
   /** Options orders only (ADR 0123): how the contract and the limit were chosen. */
   optionDetail?: OptionOrderDetail | undefined;
   /** An options combo's own client order id, shared by its legs' intents (Phase O2). */
   orderGroupId?: string | undefined;
+}
+
+/**
+ * N743 (ADR 0207): an order decided while the regular session is closed
+ * records the close of the session it was decided on as its reference price;
+ * the feed's last trade at that moment (often an after-hours or late print)
+ * is kept beside it, labelled, and never used as the reference.
+ */
+export interface ReferenceDetail {
+  basis: 'session_close';
+  /** New York date of the session whose close it is. */
+  session: string;
+  /** The feed's last trade (or midpoint) when the order was recorded, and its time. */
+  lastTrade?: { price: string; at: string } | undefined;
 }
 
 /** What an options order's detail shows (options brief v0.2 §§6.2, 6.3, 7.1, 9). */

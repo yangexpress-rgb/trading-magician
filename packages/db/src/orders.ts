@@ -122,6 +122,7 @@ export async function recordOrderIntent(
       source: intent.source,
       closeReason: intent.closeReason?.trim().slice(0, 1000) ?? null,
       pricedByFeedId: intent.pricedByFeedId ?? null,
+      referenceDetail: intent.referenceDetail ?? null,
       optionDetail: intent.optionDetail ?? null,
       orderGroupId: intent.orderGroupId ?? null,
       // Paper or live as its run (and so its account) is (ADR 0109).

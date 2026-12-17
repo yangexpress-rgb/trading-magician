@@ -1219,6 +1219,13 @@
       "when": 1797475167903,
       "tag": "0174_trigger_event_detail",
       "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1797477287878,
+      "tag": "0175_order_reference_detail",
+      "breakpoints": true
     }
   ]
 }

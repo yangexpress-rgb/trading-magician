@@ -1950,6 +1950,14 @@ export const orderIntents = pgTable(
     /** The data feed whose price this order was placed on (Phase 7 P2, ADR 0108). */
     pricedByFeedId: uuid('priced_by_feed_id'),
     /**
+     * N743 (ADR 0207): what `referencePrice` is. `ReferenceDetail` from
+     * @tm/domain: for an order decided while the regular session is closed,
+     * the session close it was decided on, with the feed's last trade kept
+     * beside it. Null on orders before N743 and on orders decided in session
+     * (their reference is the feed's last trade).
+     */
+    referenceDetail: jsonb('reference_detail'),
+    /**
      * Options legs only (options brief v0.2 §§6.2, 6.3, 7.1; ADR 0123): the
      * contract list version, the decision-time and (if it differs) release-time
      * resolution, the quote the limit came from and any re-price. Null on every
