@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, run_discovery, Ledger
+from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, run_discovery, screen, Ledger
 
 
 def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3) -> Dataset:
@@ -57,6 +57,23 @@ def test_finds_the_planted_rule_and_it_holds_up():
     assert {"screening", "searching", "control", "validating"} <= set(stages)
     stable = {f["column"] for f in result["features"] if f["stable"]}
     assert {"f0", "f1"} <= stable
+
+
+def test_a_feature_empty_in_the_first_years_is_left_out_of_the_screen():
+    # As the Mac's run 1 (2026-12-17): a 252-session look-back has no value in 2016,
+    # so the 2017 fold's screen (fitted on 2016 alone) sees a column with nothing in it.
+    ds = synthetic()
+    year = np.array([int(d[:4]) for d in ds.days])[ds.day]
+    ds.X[year < 2017, 5] = np.nan
+    train = year < 2017
+    out = screen(ds, train, ds.win, seed=7)
+    assert out["importance"][5] == 0
+    assert 5 not in out["top"]
+    assert len(out["importance"]) == 6
+    result, _ = run_discovery(ds, seed=7, trial_cap=4_000, max_conditions=3)
+    assert result["trials"]["search"] > 0
+    top = result["candidates"][0]
+    assert {"f0", "f1"} <= {a["column"] for a in top["atoms"]}
 
 
 def test_nothing_holds_up_without_a_pattern():
