@@ -138,13 +138,13 @@ appTest('installed app opens pages in tabs', async ({ page, baseURL }) => {
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
   await current
     .getByRole('navigation', { name: 'Primary' })
-    .getByRole('link', { name: 'Trading Strategy' })
+    .getByRole('link', { name: 'Strategies' })
     .click();
   await expect(tabs).toHaveCount(2);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.first()).toHaveText('Strategy Lab');
 
-  // A tab on one strategy is not the Lab list: from it, Trading Strategy brings
+  // A tab on one strategy is not the Lab list: from it, the Strategies link brings
   // back the Strategy Lab tab instead of turning the strategy tab into a second Lab.
   await current.getByRole('link', { name: 'Tab test' }).first().click({ button: 'right' });
   await expect(tabs).toHaveCount(3);
@@ -152,7 +152,7 @@ appTest('installed app opens pages in tabs', async ({ page, baseURL }) => {
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
   await current
     .getByRole('navigation', { name: 'Primary' })
-    .getByRole('link', { name: 'Trading Strategy' })
+    .getByRole('link', { name: 'Strategies' })
     .click();
   await expect(tabs).toHaveCount(3);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');

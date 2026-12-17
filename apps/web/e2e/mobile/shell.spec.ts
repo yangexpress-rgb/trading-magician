@@ -76,7 +76,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Option chain',
     'Stock screener',
     'Deals',
-    'Pattern Lab',
+    'Patterns',
     'Theory Library',
     'Sharing',
     'Settings',
@@ -88,8 +88,8 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectTapTargets(page, more);
   await expect(more.getByRole('link', { name: 'Market' })).toHaveCount(0);
-  // Pattern Lab is the only home for patterns: no Patterns tool (Dec 17 2026).
-  await expect(more.getByRole('link', { name: 'Patterns', exact: true })).toHaveCount(0);
+  // Pattern Lab is the only home for patterns: one Patterns row, no Market Patterns tool (Dec 17 2026, N753).
+  await expect(more.getByRole('link', { name: 'Patterns', exact: true })).toHaveCount(1);
   // Running strategies are on the bar now (N693).
   await expect(more.getByRole('link', { name: 'Running strategies' })).toHaveCount(0);
   await more.getByRole('link', { name: 'Sentiment' }).click();

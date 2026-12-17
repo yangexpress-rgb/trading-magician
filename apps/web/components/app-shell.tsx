@@ -24,8 +24,9 @@ import { AppWindowRedirect } from './tabs/app-window-redirect';
 import { EXECUTION_TABS, executionPath } from '@/lib/execution-tabs';
 
 /**
- * Primary navigation, in the order fixed by Design v1.0 §5. Trading Strategy
- * holds Strategy Lab, Theory Library and Sharing as tabs under its title (N156, N194).
+ * Primary navigation, in the order fixed by Design v1.0 §5. Patterns holds
+ * Pattern Lab and the Theory Library as tabs (N755); Trading Strategy (shown as
+ * Strategies, N753) holds Strategy Lab and Sharing (N156, N194).
  */
 interface NavItem {
   href: string;
@@ -60,16 +61,21 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   {
     // Discovery learning on the ML host (Pattern Lab requirements v0.1, N740).
     href: '/pattern-lab',
-    label: 'Pattern Lab',
+    // Sidebar says Patterns; the page keeps its Pattern Lab title (N753).
+    label: 'Patterns',
     icon: <PatternLabIcon />,
+    // The Theory Library is a Patterns tab (N755).
+    also: ['/library'],
+    tabHome: ['/pattern-lab', '/library'],
   },
   {
     href: '/strategy-lab',
-    label: 'Trading Strategy',
+    // Sidebar says Strategies; the section's title stays Trading Strategy (N753).
+    label: 'Strategies',
     icon: <LabIcon />,
-    also: ['/library', '/sharing'],
-    // The lists, not one strategy, theory or share.
-    tabHome: ['/strategy-lab', '/library', '/sharing'],
+    also: ['/sharing'],
+    // The lists, not one strategy or share.
+    tabHome: ['/strategy-lab', '/sharing'],
   },
   {
     // Orders became Execution (brief v0.3 §3.1); its three tabs are its main pages.
@@ -147,7 +153,7 @@ export function AppShell({
                   >
                     {item.icon}
                     {item.label}
-                    {item.label === 'Trading Strategy' && pendingShares > 0 && (
+                    {item.href === '/strategy-lab' && pendingShares > 0 && (
                       <Badge tone="info" icon={false}>
                         {pendingShares}
                         <span className="sr-only"> shares waiting for your answer</span>
