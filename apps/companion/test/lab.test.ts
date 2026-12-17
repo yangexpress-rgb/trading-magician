@@ -5,6 +5,7 @@ import { labDataLine, LabStatusPush, type BarRequest, type BarSeries, type Bar }
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { expectedLastDay, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
+import { localDatabase } from '../src/features';
 import { startLocalStore, type LocalStore } from '../src/store';
 
 /**
@@ -102,6 +103,9 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     dir = await mkdtemp(join(tmpdir(), 'tm-lab-'));
     await chmod(dir, 0o700);
     store = await startLocalStore({ home: join(dir, 'home'), port, password: 'test-password' });
+    // In the companion the other jobs wrap the same client in drizzle, which swaps its date
+    // serializers for pass-through ones; the lab pass must work on such a client too.
+    localDatabase(store.sql);
     const sql = store.sql;
     const instrument = (id: string, symbol: string, assetClass: string) => sql`
       insert into companion.instrument (id, symbol, asset_class, kind, display_name, venue, currency)
