@@ -55,7 +55,8 @@ export interface ListingPass {
  */
 export async function vetListings(
   sql: postgres.Sql,
-  group: string,
+  /** The groups whose members the lake prices; a stock's first day counts across them all. */
+  groups: readonly string[],
   labFrom: string,
   expected: string,
   marketIds: readonly string[],
@@ -73,7 +74,7 @@ export async function vetListings(
         from companion.membership_period p
         left join lab.former_member f
           on p.instrument_id is null and f.symbol = p.symbol and f.status = 'verified'
-       where p.group_id = ${group} and (p.to_date is null or p.to_date > ${labFrom})
+       where p.group_id = any(${groups}::text[]) and (p.to_date is null or p.to_date > ${labFrom})
        group by 1),
     steps as (
       select b.instrument_id, b.day, lag(b.day) over (partition by b.instrument_id order by b.day) as prev
@@ -113,7 +114,7 @@ export async function vetListings(
         from companion.membership_period p
         left join lab.former_member f
           on p.instrument_id is null and f.symbol = p.symbol and f.status = 'verified'
-       where p.group_id = ${group} and (p.to_date is null or p.to_date > ${labFrom})),
+       where p.group_id = any(${groups}::text[]) and (p.to_date is null or p.to_date > ${labFrom})),
     counted as (
       select p.*, (select count(*) from spy where spy.day >= p.a and spy.day < p.b)::int as sessions,
              (select count(*) from lab.bar x where x.instrument_id = p.id and x.bar_size = ${bar}

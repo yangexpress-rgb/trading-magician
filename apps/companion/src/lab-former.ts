@@ -30,6 +30,13 @@ export const LAB_FORMER_SCHEMA = [
    )`,
   // Which vetting rule judged the row: a rejection under an older rule is checked again.
   `ALTER TABLE lab.former_member ADD COLUMN IF NOT EXISTS rule integer NOT NULL DEFAULT 1`,
+  // Tickers priced for context only, read by ticker like former members (ML feature store v1,
+  // ADR 0210): the sector ETFs. No membership, no cut after leaving.
+  `CREATE TABLE IF NOT EXISTS lab.context_symbol (
+     symbol text PRIMARY KEY,
+     instrument_id uuid NOT NULL UNIQUE,
+     added_at timestamptz NOT NULL DEFAULT now()
+   )`,
   // Members as the lake sees them: a vetted former member gets its own id; a period whose
   // listing is another company (lab.listing_check, lab-listing.ts) is unpriced.
   `CREATE OR REPLACE VIEW lab.membership AS
@@ -43,6 +50,23 @@ export const LAB_FORMER_SCHEMA = [
        LEFT JOIN lab.listing_check l
          ON l.group_id = p.group_id AND l.symbol = p.symbol AND l.from_date = p.from_date`,
 ];
+
+/** Registers the context tickers (idempotent); returns their ids. */
+export async function ensureContextSymbols(
+  sql: postgres.Sql,
+  symbols: readonly string[],
+): Promise<string[]> {
+  for (const symbol of symbols)
+    await sql`
+      insert into lab.context_symbol (symbol, instrument_id)
+      values (${symbol}, ${contextInstrumentId(symbol)}::uuid) on conflict (symbol) do nothing`;
+  return symbols.map(contextInstrumentId);
+}
+
+/** A stable id for a context ticker, apart from former members' ids. */
+export function contextInstrumentId(symbol: string): string {
+  return formerInstrumentId(`context:${symbol}`);
+}
 
 /** How long after leaving the index a former member's bars are kept (labels need the days after). */
 export const FORMER_TAIL_DAYS = 100;
@@ -143,12 +167,14 @@ export async function vetFormerMembers(
   end: string,
   sessions: readonly string[],
   maxBatches = 3,
+  /** The groups whose former members are priced (the lake's groups). */
+  groups: readonly string[] = ['sp500'],
 ): Promise<{ vetted: number; remaining: number }> {
   const spans = await sql<{ symbol: string; from: string; to: string | null }[]>`
     select p.symbol, min(p.from_date)::text as from,
            case when bool_or(p.to_date is null) then null else max(p.to_date)::text end as to
       from companion.membership_period p
-     where p.group_id = 'sp500' and p.instrument_id is null
+     where p.group_id = any(${groups}::text[]) and p.instrument_id is null
        and (p.to_date is null or p.to_date > ${from})
        and not exists (select 1 from lab.former_member f where f.symbol = p.symbol
                          and (f.status = 'verified' or f.rule >= ${FORMER_RULE}))
@@ -220,7 +246,9 @@ export function withFormerMembers(
       (
         await sql<{ instrument_id: string; symbol: string; member_to: string | null }[]>`
           select instrument_id::text, symbol, member_to::text from lab.former_member
-           where status = 'verified'`
+           where status = 'verified'
+          union all
+          select instrument_id::text, symbol, null from lab.context_symbol`
       ).map((r) => [r.instrument_id, r]),
     );
     const out: (BarSeries | Error)[] = new Array(requests.length);
