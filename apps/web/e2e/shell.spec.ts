@@ -4,7 +4,7 @@ import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 const TABS = [
   // A new sign-in opens the Watch list (N295).
-  { name: 'Quantitative Research', path: '/research/watch-list' },
+  { name: 'Market', path: '/research/watch-list' },
   // Pattern Lab's own section (requirements v0.1, N740).
   { name: 'Pattern Lab', path: '/pattern-lab' },
   { name: 'Trading Strategy', path: '/strategy-lab' },

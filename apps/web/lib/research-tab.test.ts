@@ -30,7 +30,9 @@ describe('research tab to reopen (N295)', () => {
   });
 
   it('counts a tab’s sub-pages as the tab', () => {
-    expect(researchTabOf('/research/patterns/abc')).toBe('/research/patterns');
+    expect(researchTabOf('/research/screener/iv-rv')).toBe('/research/screener');
+    // Patterns left Research for Pattern Lab: no tab of its own.
+    expect(researchTabOf('/research/patterns/abc')).toBeNull();
     expect(researchTabOf('/research')).toBe('/research');
     expect(researchTabOf('/research/open')).toBeNull();
     expect(researchTabOf('/orders')).toBeNull();

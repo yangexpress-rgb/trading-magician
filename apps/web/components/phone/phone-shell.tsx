@@ -173,7 +173,7 @@ function MoreList({
     // Performance has no tab strip on phones, so its Accounts tab is reached here.
     { href: '/performance/accounts', label: 'Accounts', icon: <ChartIcon /> },
     { href: '/notifications', label: 'Notifications', icon: <InfoIcon /> },
-    // Each Quantitative Research tool on its own row, not grouped (N553); Sentiment among
+    // Each Market tool on its own row, not grouped (N553); Sentiment among
     // them since it left the bar for running strategies (N693).
     ...RESEARCH_TOOLS.map((t) => ({
       href: t.href,

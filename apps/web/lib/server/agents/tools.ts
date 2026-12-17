@@ -459,7 +459,7 @@ const screenStocks = tool({
   name: 'screen_stocks',
   title: 'Screen stocks',
   description:
-    "The stock screener (Quantitative Research): today's prices and key figures for a stock group, filtered and sorted. Each row has the instrumentId strategies use. A screen takes some seconds; if it is still pending, call again with the screenId it returned.",
+    "The stock screener (Market): today's prices and key figures for a stock group, filtered and sorted. Each row has the instrumentId strategies use. A screen takes some seconds; if it is still pending, call again with the screenId it returned.",
   scope: 'read',
   input: z.object({
     universe: z.enum([...STOCK_GROUP_IDS, 'all']).default('sp500'),

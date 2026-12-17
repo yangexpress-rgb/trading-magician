@@ -126,7 +126,7 @@ test('follows symbols in named sections with prices that update', async ({ page 
     .click();
   await expect(page).toHaveURL(/\/research\/screener/);
   await page.goto('/execution/orders');
-  await primary.getByRole('link', { name: 'Quantitative Research' }).click();
+  await primary.getByRole('link', { name: 'Market' }).click();
   await expect(page).toHaveURL(/\/research\/screener$/);
   // …and the Watch list after a break.
   const stale = encodeURIComponent(`/research/screener|${Date.now() - 31 * 60_000}`);
@@ -139,6 +139,6 @@ test('follows symbols in named sections with prices that update', async ({ page 
     },
   ]);
   await page.goto('/execution/orders');
-  await primary.getByRole('link', { name: 'Quantitative Research' }).click();
+  await primary.getByRole('link', { name: 'Market' }).click();
   await expect(page).toHaveURL(/\/research\/watch-list$/);
 });

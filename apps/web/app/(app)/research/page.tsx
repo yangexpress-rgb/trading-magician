@@ -24,7 +24,7 @@ import { appDb } from '@/lib/server/db';
 import { hasMarketSearch } from '@/lib/server/market-search';
 import { requireTenant } from '@/lib/server/session';
 
-export const metadata: Metadata = { title: 'Quantitative Research' };
+export const metadata: Metadata = { title: 'Market' };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 

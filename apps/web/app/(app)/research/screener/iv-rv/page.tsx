@@ -9,7 +9,7 @@ import { readResearch, ResearchUnavailable } from '@/components/research/researc
 import { researchFor } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
 
-export const metadata: Metadata = { title: 'IV/RV screen · Quantitative Research' };
+export const metadata: Metadata = { title: 'IV/RV screen · Market' };
 export const dynamic = 'force-dynamic';
 
 /**

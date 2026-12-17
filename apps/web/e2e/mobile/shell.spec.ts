@@ -69,14 +69,13 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Incidents',
     'Accounts',
     'Notifications',
-    // Each Quantitative Research tool on its own row (N553); Sentiment left the bar (N693).
+    // Each Market tool on its own row (N553); Sentiment left the bar (N693).
     'Sentiment',
     'Watch list',
     'Price charts',
     'Option chain',
     'Stock screener',
     'Deals',
-    'Patterns',
     'Pattern Lab',
     'Theory Library',
     'Sharing',
@@ -88,7 +87,9 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
   await expect(more.getByRole('link', { name: 'Ask AI' })).toBeVisible();
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectTapTargets(page, more);
-  await expect(more.getByRole('link', { name: 'Quantitative Research' })).toHaveCount(0);
+  await expect(more.getByRole('link', { name: 'Market' })).toHaveCount(0);
+  // Pattern Lab is the only home for patterns: no Patterns tool (Dec 17 2026).
+  await expect(more.getByRole('link', { name: 'Patterns', exact: true })).toHaveCount(0);
   // Running strategies are on the bar now (N693).
   await expect(more.getByRole('link', { name: 'Running strategies' })).toHaveCount(0);
   await more.getByRole('link', { name: 'Sentiment' }).click();

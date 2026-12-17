@@ -46,7 +46,7 @@ test('adds SEC EDGAR as a company data feed and reads a company’s financials',
   const sec = companyFeeds.getByRole('listitem', { name: 'SEC EDGAR' });
   await expect(sec.getByText('Healthy')).toBeVisible({ timeout: 15_000 });
   await expect(sec).toContainText('Company data');
-  await expect(sec).toContainText('In use for company pages in Quantitative Research');
+  await expect(sec).toContainText('In use for company pages in Market');
   await expect(sec).toContainText('Uses SEC EDGAR contact');
   // It is not a price feed: no routes, and not offered as one.
   await expect(
