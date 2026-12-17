@@ -65,6 +65,7 @@ import {
   type MachineRow,
   type Quote,
   type RebalancePlan,
+  type SeriesResolver,
 } from '@tm/domain';
 import { ALPACA_DATA_FEED } from '@tm/alpaca';
 import Decimal from 'decimal.js';
@@ -72,6 +73,7 @@ import { equityLimits } from './equity-limits';
 import { effectivePriceAgeSec } from './feed-watch';
 import type { BarFeed } from './routed-history';
 import type { RuntimeCaches } from './runtime';
+import { decisionCloseOf } from './decision-close';
 
 /**
  * A state-machine run on paper (state-machine brief v1.4 §2–§2.4, §2.8,
@@ -113,6 +115,9 @@ export interface MachinePassContext {
 }
 
 const ZERO = new Decimal(0);
+
+/** No bars: the decision close is read from the feed. */
+const EMPTY_VIEW: SeriesResolver = { value: () => undefined, isStale: () => false };
 
 export async function planMachinePass(tx: Transaction, ctx: MachinePassContext): Promise<void> {
   const { work, now } = ctx;
@@ -336,6 +341,7 @@ export async function planMachinePass(tx: Transaction, ctx: MachinePassContext):
     dailyLossHit: limits.dailyLossHit,
     drawdownHit: limits.drawdownHit,
     quoteFor,
+    view,
   };
 
   // The Start rebalance: once, on the first pass after the confirmation.
@@ -390,6 +396,8 @@ interface OrderEnv {
   canTrade: boolean;
   /** The next cycle number of the run (transitions with orders each have a cycle). */
   cycleSeq: number;
+  /** The pass's bars, for the decision close an after-bell order records (N754). */
+  view?: SeriesResolver | undefined;
 }
 
 function stateName(def: MachineDefinition, id: string): string {
@@ -983,6 +991,9 @@ async function placeLegs(
       attempt: a.round,
     });
     const side = sell ? 'sell' : 'buy';
+    // N754 (ADR 0207 amended): a rebalance decided on a close records that
+    // close as its reference, with the feed's last trade beside it.
+    const decided = await decisionCloseOf(ctx, env.view ?? EMPTY_VIEW, leg.instrumentId);
     const recorded = await recordOrderIntent(tx, work.userId, {
       runtimeId: work.id,
       strategyId: work.strategyId,
@@ -1005,8 +1016,17 @@ async function placeLegs(
       stopPrice: undefined,
       timeInForce: 'day',
       extendedHours: false,
-      referencePrice: quote.last.toString(),
+      referencePrice: (decided?.price ?? quote.last).toString(),
       pricedByFeedId: quote.feedId,
+      ...(decided
+        ? {
+            referenceDetail: {
+              basis: 'session_close' as const,
+              session: decided.session,
+              lastTrade: { price: quote.last.toString(), at: quote.at },
+            },
+          }
+        : {}),
       risk: check,
       idempotencyKey: key,
       source: 'strategy',
