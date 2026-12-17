@@ -193,7 +193,15 @@ export function sessionsBetween(from: string, to: string): string[] {
 
 const barDay = (b: Bar) => nyDate(new Date(Date.parse(b.end) - 1));
 const num = (x: number | null | undefined) => (x === null || x === undefined ? NaN : x);
-const real = (x: number) => (Number.isFinite(x) ? x : null);
+/**
+ * A value as Postgres `real` stores it: rounded to single precision first, since
+ * Postgres refuses a double that underflows a real (6e-46) instead of rounding it to 0;
+ * past the real range (or not a number) it is unknown.
+ */
+export const real = (x: number): number | null => {
+  const r = Math.fround(x);
+  return Number.isFinite(r) ? r : null;
+};
 /** A Postgres array literal of numbers, NULL for unknown. */
 const arrayText = (v: readonly (number | null)[]) =>
   `{${v.map((x) => (x === null ? 'NULL' : String(x))).join(',')}}`;
