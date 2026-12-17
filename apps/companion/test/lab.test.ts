@@ -36,6 +36,8 @@ let dir: string;
 let store: LocalStore;
 /** Per symbol, a factor applied to every adjusted price before this day (a dividend's re-basing). */
 const rebase = new Map<string, { before: string; factor: number }>();
+/** Per symbol, the last day the feed has (a halted listing the membership file still names). */
+const stopAfter = new Map<string, string>();
 let calls = 0;
 
 function series(symbol: string, req: BarRequest): BarSeries {
@@ -55,6 +57,7 @@ function series(symbol: string, req: BarRequest): BarSeries {
     const volume = Math.round(1e6 * (1 + rand()));
     price = close;
     if (d < req.from) continue;
+    if (stopAfter.has(symbol) && d > (stopAfter.get(symbol) as string)) break;
     const k = req.adjustment !== 'none' && r && d < r.before ? r.factor : 1;
     bars.push({
       start: `${d}T14:30:00.000Z`,
@@ -170,6 +173,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       'members_as_of',
       'no_future_rows',
       'no_look_ahead',
+      'ranks_current',
       'survivorship',
     ]);
     const status = LabStatusPush.parse(
@@ -221,5 +225,23 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [state] = await store.sql<{ status: string; last: string }[]>`
       select status, last_day::text as last from lab.bar_state where instrument_id = ${MEMBERS[4]!.id}`;
     expect(state).toEqual({ status: 'ok', last: '2026-12-18' });
+  });
+
+  it('ranks the universe without a member whose bars stopped, and names it', async () => {
+    stopAfter.set('S03', '2026-12-18');
+    // Monday Dec 21 closes; S03's feed has nothing after Friday Dec 18.
+    const out = await pass(new Date('2026-12-22T01:00:00Z'));
+    expect(out.checksFailed).toBe(0);
+    const [r] = await store.sql<{ d: string }[]>`
+      select max(day)::text as d from lab.market`;
+    expect(r!.d).toBe('2026-12-21');
+    const [s03] = await store.sql<{ n: number }[]>`
+      select count(*)::int as n from lab.feature_rank
+       where instrument_id = ${MEMBERS[2]!.id} and day = '2026-12-21'`;
+    expect(s03!.n).toBe(0);
+    const [check] = await store.sql<{ passed: boolean; detail: string }[]>`
+      select passed, detail from lab.check_run where id = 'ranks_current'`;
+    expect(check).toMatchObject({ passed: true });
+    expect(check!.detail).toContain('S03 (2026-12-18)');
   });
 });
