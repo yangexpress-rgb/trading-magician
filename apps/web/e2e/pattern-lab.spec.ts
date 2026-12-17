@@ -120,7 +120,9 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   page,
 }) => {
   const email = uniqueEmail('pattern-lab-admin');
-  await signUpAndVerify(page, email);
+  // Its own name: the admin badge sits between name and email, so a shared name would tie in
+  // the admin user list's sort (table-sort.spec.ts).
+  await signUpAndVerify(page, email, 'Lab Admin');
   await makeAdmin(email);
   await page.goto('/pattern-lab');
   // No computer is the ML host in this run: the button says why it is off (U6).
@@ -135,8 +137,8 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   await expect(form.getByLabel('Stop, % down')).toHaveValue('4');
   await expect(form.getByLabel('Time limit, sessions')).toHaveValue('10');
   await expect(form.getByLabel('Slippage each way, bps')).toHaveValue('5');
-  await expect(form.getByLabel('From')).toHaveValue('2016-01-04');
-  await expect(form.getByLabel('To')).toHaveValue('2024-12-31');
+  await expect(form.getByLabel('From', { exact: true })).toHaveValue('2016-01-04');
+  await expect(form.getByLabel('To', { exact: true })).toHaveValue('2024-12-31');
   await expect(page.getByTestId('lab-lockbox-line')).toContainText('Lockbox: Jan 2, 2025 to');
   await expect(form).toContainText('The ML host is offline');
   await expect(form.getByRole('button', { name: 'Discover' })).toBeDisabled();
