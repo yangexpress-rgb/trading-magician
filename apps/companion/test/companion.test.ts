@@ -163,6 +163,11 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
       // Pattern Lab asks for its bars (none here) and pushes its status (N741).
       'POST /api/companion/v1/fetches',
       'GET /api/companion/v1/fetches/fb',
+      // The sector ETFs by ticker (ADR 0210): 11 symbols in two batches, adjusted and raw.
+      ...Array.from({ length: 4 }, () => [
+        'POST /api/companion/v1/fetches',
+        'GET /api/companion/v1/fetches/f1',
+      ]).flat(),
       'POST /api/companion/v1/pushes',
       // Pattern Lab asks for discovery runs (N744): this computer isn't the host here.
       'POST /api/companion/v1/fetches',
