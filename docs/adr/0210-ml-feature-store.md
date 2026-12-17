@@ -2,7 +2,7 @@
 
 - **Status:** accepted (built in steps)
 - **Date:** 2026-12-17
-- **Design refs:** N753 (Nasdaq-100 history). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
+- **Design refs:** N753 (Nasdaq-100 history), N756 (sectors). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
   (Yong, 2026-12-17). Builds on ADR 0205 (Pattern Lab P0) and ADR 0209 (its data checks).
 
 ## Context
@@ -30,6 +30,21 @@ members, factor and rank tables and live data checks on the ML host (Yong's Mac)
    app's published list (101 names). The worker stores it in `group_membership_period` as group
    `ndx` beside `sp500` (migration 0178 widens the group check). The app's own Nasdaq-100 back
    tests still read today's list: `ndx` is not in `POINT_IN_TIME_GROUPS`.
+
+4. **Lake universe (step 1b).** Pattern Lab's lake covers both groups (`LAB_LAKE_GROUPS` =
+   `sp500`, `ndx`): former Nasdaq-100 members go through the same former-member and listing
+   checks, and the eleven Select Sector SPDR ETFs are priced by ticker as context symbols
+   (`lab.context_symbol`, no index membership). Pattern Lab discovery runs still read the S&P 500.
+5. **Sectors (N756, step 1c).** `packages/domain/src/lab/ml-sectors.ts`: today's members take
+   the sector of the app's S&P 500 list (following ticker renames); 277 names that left either
+   index since 2016, or sit in the Nasdaq-100 only, take a hand-made list (`ML_SECTOR_HAND`,
+   Yong chose a hand-made, reviewable list, 2026-12-17), with judgement calls marked for review.
+   `mlSectorOn(symbol, day)` undoes two GICS changes before their dates: before 2018-09-24 the
+   internet and gaming names that formed Communication Services read Information Technology and
+   the media names Consumer Discretionary (telecom reads Communication Services throughout);
+   before 2023-03-17 payments and payroll names read Information Technology and Dollar General,
+   Dollar Tree and Target read Consumer Discretionary. Approximate: smaller single-company
+   reclassifications are not undone.
 
 ## Consequences
 
