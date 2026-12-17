@@ -50,6 +50,10 @@ EFFECTIVE_ROWS = 20_000
 MIN_DSR = 0.95
 MIN_YEARS_POSITIVE = 6
 MIN_EVENTS = 200
+# Out of sample a rule also needs this many days with events, spread over this many separate
+# holding periods (Yong 2026-12-17, after dry run 2: few-day rules got an easy ride).
+MIN_OOS_DAYS = 60
+MIN_EPISODES = 10
 CONTROL_PERCENTILE = 95.0
 EULER_GAMMA = 0.5772156649015329
 
@@ -73,6 +77,9 @@ class Dataset:
     # Columns that are the same for every stock on a day (SPY, QQQ, VIX context). A rule of
     # these alone picks every stock on its days, so its excess is zero by construction.
     market_cols: tuple[int, ...] = ()
+    # Sessions a label is held at most: neighbouring days' outcomes overlap by up to this much,
+    # so t-scores and the deflated Sharpe allow for it (Newey-West, Bartlett weights).
+    horizon: int = 10
     excess: np.ndarray = field(init=False)
     year: np.ndarray = field(init=False)
 
@@ -101,16 +108,20 @@ class Atom:
 @dataclass
 class Stats:
     events: int
-    days: int
-    mean: float  # mean of the per-day average excess
-    sharpe: float  # per event-day
-    t: float
+    days: int  # sessions with events
+    mean: float  # mean daily excess over every session of the period (0 with no signal)
+    sharpe: float  # per session
+    t: float  # allows for overlapping holds
     hit_rate: float
+    sessions: int = 0
+    episodes: int = 0
 
     def as_dict(self) -> dict[str, float | int]:
         return {
             "events": self.events,
             "days": self.days,
+            "sessions": self.sessions,
+            "episodes": self.episodes,
             "mean": self.mean,
             "sharpe": self.sharpe,
             "t": self.t,
@@ -118,25 +129,64 @@ class Stats:
         }
 
 
-def day_series(ds: Dataset, mask: np.ndarray, excess: np.ndarray) -> np.ndarray:
-    """The rule's per-day average excess over days with events (one equal-weight basket a day)."""
+def period_days(ds: Dataset, rows: np.ndarray) -> np.ndarray:
+    """The sessions of a period: days with any row in it (bool over ds.days)."""
+    return np.bincount(ds.day[rows], minlength=len(ds.days)) > 0
+
+
+def day_series(ds: Dataset, mask: np.ndarray, excess: np.ndarray, period: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The rule as one equal-weight basket a day, over every session of the period: the day's
+    average excess where it signals, 0 where it doesn't; and which sessions had events."""
     n_days = len(ds.days)
-    cnt = np.bincount(ds.day[mask], minlength=n_days)
-    tot = np.bincount(ds.day[mask], weights=excess[mask], minlength=n_days)
+    cnt = np.bincount(ds.day[mask], minlength=n_days)[period]
+    tot = np.bincount(ds.day[mask], weights=excess[mask], minlength=n_days)[period]
     has = cnt > 0
-    return tot[has] / cnt[has]
+    out = np.zeros(len(cnt))
+    out[has] = tot[has] / cnt[has]
+    return out, has
 
 
-def stats_of(ds: Dataset, mask: np.ndarray, excess: np.ndarray, win: np.ndarray) -> Stats:
-    events = int(mask.sum())
-    if events == 0:
-        return Stats(0, 0, 0.0, 0.0, 0.0, 0.0)
-    series = day_series(ds, mask, excess)
+def long_run_var(x: np.ndarray, lag: int) -> float:
+    """Newey-West variance of the mean's numerator (Bartlett weights): overlapping holds."""
+    n = len(x)
+    if n < 2:
+        return 0.0
+    xc = x - x.mean()
+    v = float(xc @ xc) / n
+    for k in range(1, min(lag, n - 1) + 1):
+        v += 2 * (1 - k / (lag + 1)) * float(xc[k:] @ xc[:-k]) / n
+    return max(v, 0.0)
+
+
+def hac_t(x: np.ndarray, lag: int) -> float:
+    n = len(x)
+    lrv = long_run_var(x, lag)
+    return float(x.mean() / math.sqrt(lrv / n)) if n > 1 and lrv > 0 else 0.0
+
+
+def episodes_of(has: np.ndarray, horizon: int) -> int:
+    """Independent holding periods with a signal: the period's sessions cut into blocks of one
+    holding period, counting the blocks with any event (a rule on every day of a year has about
+    25; one burst of 21 days has 2 or 3)."""
+    idx = np.flatnonzero(has)
+    return int(len(np.unique(idx // max(horizon, 1))))
+
+
+def series_stats(series: np.ndarray, has: np.ndarray, events: int, hit_rate: float, lag: int, horizon: int) -> Stats:
     n = len(series)
+    if events == 0 or n == 0:
+        return Stats(0, 0, 0.0, 0.0, 0.0, 0.0, n, 0)
     mean = float(series.mean())
     sd = float(series.std(ddof=1)) if n > 1 else 0.0
     sharpe = mean / sd if sd > 0 else 0.0
-    return Stats(events, n, mean, sharpe, sharpe * math.sqrt(n), float(win[mask].mean()))
+    return Stats(events, int(has.sum()), mean, sharpe, hac_t(series, lag), hit_rate, n, episodes_of(has, horizon))
+
+
+def stats_of(ds: Dataset, mask: np.ndarray, excess: np.ndarray, win: np.ndarray, period: np.ndarray) -> Stats:
+    events = int(mask.sum())
+    series, has = day_series(ds, mask, excess, period)
+    hit = float(win[mask].mean()) if events else 0.0
+    return series_stats(series, has, events, hit, ds.horizon - 1, ds.horizon)
 
 
 def thresholds(values: np.ndarray, qs: tuple[float, ...]) -> np.ndarray:
@@ -296,11 +346,13 @@ def beam_search(
     trials: list[Trial] = []
     seen: set[frozenset[int]] = set()
 
+    train_p, test_p = period_days(ds, train), period_days(ds, test)
+
     def score(idx: tuple[int, ...], mask: np.ndarray) -> Trial | None:
         if len(trials) >= budget:
             return None
-        tr = stats_of(ds, mask & train, excess, win)
-        te = stats_of(ds, mask & test, excess, win)
+        tr = stats_of(ds, mask & train, excess, win, train_p)
+        te = stats_of(ds, mask & test, excess, win, test_p)
         trial = Trial(
             len(ledger.trials) + 1, fold, control, tuple(atoms[i] for i in idx), tuple(levels[i] for i in idx), tr, te
         )
@@ -391,8 +443,9 @@ def expected_max_sharpe(n_trials: float, var_sharpe: float) -> float:
     return sd * ((1 - EULER_GAMMA) * norm.ppf(1 - 1 / n_trials) + EULER_GAMMA * norm.ppf(1 - 1 / (n_trials * math.e)))
 
 
-def deflated_sharpe(series: np.ndarray, n_trials: float, var_sharpe: float) -> float:
-    """Probability the true Sharpe beats the best of n_trials unskilled tries (DSR)."""
+def deflated_sharpe(series: np.ndarray, n_trials: float, var_sharpe: float, lag: int = 0) -> float:
+    """Probability the true Sharpe beats the best of n_trials unskilled tries (DSR), on the
+    series' effective length once overlapping holds are allowed for."""
     n = len(series)
     if n < 3:
         return 0.0
@@ -400,6 +453,8 @@ def deflated_sharpe(series: np.ndarray, n_trials: float, var_sharpe: float) -> f
     if sd <= 0:
         return 0.0
     sr = series.mean() / sd
+    lrv = long_run_var(series, lag)
+    n = max(2.0, n * float(series.var()) / lrv) if lrv > 0 else n
     sr0 = expected_max_sharpe(n_trials, var_sharpe)
     g3 = float(skew(series))
     g4 = float(kurtosis(series, fisher=False))
@@ -409,12 +464,14 @@ def deflated_sharpe(series: np.ndarray, n_trials: float, var_sharpe: float) -> f
     return float(norm.cdf((sr - sr0) * math.sqrt(n - 1) / math.sqrt(denom)))
 
 
-def with_missing(series: np.ndarray, events: int, missing: float, value: float) -> np.ndarray:
-    """The per-day series with `missing` events at `value` spread over its days (bias bound)."""
+def with_missing(series: np.ndarray, has: np.ndarray, events: int, missing: float, value: float) -> np.ndarray:
+    """The daily series with `missing` events at `value` spread over its signal days (bias bound)."""
     if events <= 0 or missing <= 0 or len(series) == 0:
         return series
     share = missing / (events + missing)
-    return series * (1 - share) + value * share
+    out = series.copy()
+    out[has] = series[has] * (1 - share) + value * share
+    return out
 
 
 def run_discovery(
@@ -473,7 +530,7 @@ def run_discovery(
                 m = np.ones(len(ds.day), bool)
                 for a, lv in zip(best.atoms, best.levels):
                     m &= atom_mask(ds.X, a, lv)
-                method.append(day_series(ds, m & test, excess))
+                method.append(day_series(ds, m & test, excess, period_days(ds, test))[0])
         runs[control] = {"picks": picks, "method": np.concatenate(method) if method else np.zeros(0)}
 
     progress("validating", done[0], total)
@@ -499,26 +556,30 @@ def run_discovery(
             chosen_by[k] = chosen_by.get(k, 0) + 1
         out = []
         for key, t in rule.items():
-            series_parts, years, events = [], [], 0
+            series_parts, has_parts, years, events, hits = [], [], [], 0, 0.0
             for y in folds:
                 train, test = fold_rows(ds, y)
                 train &= usable
-                m = test & usable
+                test &= usable
+                period = period_days(ds, test)
+                m = test.copy()
                 levels = []
                 for a in t.atoms:
                     lv = float(thresholds(ds.X[train, a.col], (a.q,))[0])
                     levels.append(lv)
                     m &= atom_mask(ds.X, a, lv) if np.isfinite(lv) else np.zeros(len(m), bool)
-                st = stats_of(ds, m, excess, win)
+                st = stats_of(ds, m, excess, win, period)
                 oos = y >= first[key]
                 if oos:
-                    series_parts.append(day_series(ds, m, excess))
+                    sr, hs = day_series(ds, m, excess, period)
+                    series_parts.append(sr)
+                    has_parts.append(hs)
                     events += st.events
+                    hits += st.hit_rate * st.events
                 years.append({"year": y, **st.as_dict(), "levels": levels, "outOfSample": oos})
             series = np.concatenate(series_parts) if series_parts else np.zeros(0)
-            n = len(series)
-            sd = float(series.std(ddof=1)) if n > 1 else 0.0
-            sharpe = float(series.mean() / sd) if sd > 0 else 0.0
+            has = np.concatenate(has_parts) if has_parts else np.zeros(0, bool)
+            st = series_stats(series, has, events, hits / events if events else 0.0, ds.horizon - 1, ds.horizon)
             out.append(
                 {
                     "key": key,
@@ -532,11 +593,14 @@ def run_discovery(
                     "firstChosen": first[key],
                     "years": years,
                     "events": events,
-                    "days": n,
-                    "mean": float(series.mean()) if n else 0.0,
-                    "sharpe": sharpe,
-                    "t": sharpe * math.sqrt(n),
+                    "days": st.days,
+                    "sessions": st.sessions,
+                    "episodes": st.episodes,
+                    "mean": st.mean,
+                    "sharpe": st.sharpe,
+                    "t": st.t,
                     "_series": series,
+                    "_has": has,
                 }
             )
         out.sort(key=lambda c: -c["t"])
@@ -560,22 +624,27 @@ def run_discovery(
             if yr["outOfSample"]
         )
         s = c.pop("_series")
-        c["dsrRaw"] = deflated_sharpe(s, raw, var_sharpe)
-        c["dsrEffective"] = deflated_sharpe(s, effective, var_sharpe)
-        ws = with_missing(s, c["events"], missing, worst)
-        avg = with_missing(s, c["events"], missing, departed)
+        has = c.pop("_has")
+        lag = ds.horizon - 1
+        c["dsrRaw"] = deflated_sharpe(s, raw, var_sharpe, lag)
+        c["dsrEffective"] = deflated_sharpe(s, effective, var_sharpe, lag)
+        ws = with_missing(s, has, c["events"], missing, worst)
+        avg = with_missing(s, has, c["events"], missing, departed)
         c["bias"] = {
             "missingEvents": missing,
             "worstExcess": worst,
             "worstMean": float(ws.mean()) if len(ws) else 0.0,
-            "worstDsrEffective": deflated_sharpe(ws, effective, var_sharpe),
+            "worstDsrEffective": deflated_sharpe(ws, effective, var_sharpe, lag),
             "departedExcess": departed,
             "averageMean": float(avg.mean()) if len(avg) else 0.0,
         }
-        c["yearsPositive"] = sum(1 for yr in c["years"] if yr["events"] > 0 and yr["mean"] > 0)
+        # Steadiness on out-of-sample years only (Yong 2026-12-17).
+        c["oosYears"] = sum(1 for yr in c["years"] if yr["outOfSample"])
+        c["yearsPositive"] = sum(1 for yr in c["years"] if yr["outOfSample"] and yr["events"] > 0 and yr["mean"] > 0)
         c["verdict"] = verdict(c, control_p95, len(folds))
     for c in ctrl:
         c.pop("_series", None)
+        c.pop("_has", None)
 
     imp = np.array([s.pop("_imp") for s in screens]) if screens else np.zeros((0, ds.X.shape[1]))
     in_top = np.zeros(ds.X.shape[1], dtype=int)
@@ -607,33 +676,34 @@ def run_discovery(
         "method": {
             "days": int(len(method_series)),
             "mean": float(method_series.mean()) if len(method_series) else 0.0,
-            "t": _t(method_series),
-            "controlT": _t(ctrl_method),
+            "t": hac_t(method_series, ds.horizon - 1),
+            "controlT": hac_t(ctrl_method, ds.horizon - 1),
         },
         "dataset": {"rows": int(len(ds.day)), "days": len(ds.days), "features": ds.X.shape[1], "unpricedByYear": ds.unpriced_by_year},
     }
     return result, ledger
 
 
-def _t(series: np.ndarray) -> float:
-    n = len(series)
-    if n < 2:
-        return 0.0
-    sd = float(series.std(ddof=1))
-    return float(series.mean() / sd * math.sqrt(n)) if sd > 0 else 0.0
-
-
 def verdict(c: dict[str, Any], control_p95: float, n_folds: int) -> dict[str, str]:
     """The plain-language verdict and the first bar a candidate misses (O322)."""
     need_years = min(MIN_YEARS_POSITIVE, n_folds)
-    if c["events"] < MIN_EVENTS:
-        return {"code": "too_few", "text": f"Too few events ({c['events']:,} out of sample; needs {MIN_EVENTS})"}
+    if c["events"] < MIN_EVENTS or c["days"] < MIN_OOS_DAYS or c["episodes"] < MIN_EPISODES:
+        return {
+            "code": "too_few",
+            "text": (
+                f"Too few out of sample: {c['events']:,} events on {c['days']:,} days in {c['episodes']:,} "
+                f"separate holding periods; needs {MIN_EVENTS}, {MIN_OOS_DAYS} and {MIN_EPISODES}"
+            ),
+        }
     if c["dsrEffective"] < MIN_DSR:
         return {"code": "not_significant", "text": "Not significant after correction"}
     if c["t"] <= control_p95:
         return {"code": "control", "text": "No better than the control"}
     if c["yearsPositive"] < need_years:
-        return {"code": "unsteady", "text": f"Positive in {c['yearsPositive']} of {n_folds} test years; needs {need_years}"}
+        return {
+            "code": "unsteady",
+            "text": f"Positive in {c['yearsPositive']} of {c['oosYears']} out-of-sample years; needs {need_years}",
+        }
     if c["bias"]["worstDsrEffective"] < MIN_DSR or c["bias"]["worstMean"] <= 0:
         return {"code": "bias", "text": "Not trusted: missing former-member prices"}
     return {"code": "holds_up", "text": "Holds up"}
@@ -646,9 +716,9 @@ def lockbox_figures(ds: Dataset, atoms: list[dict[str, Any]]) -> dict[str, Any]:
         if a["column"] not in ds.columns:
             raise ValueError(f"column {a['column']} is not in this library")
         m &= atom_mask(ds.X, Atom(ds.columns.index(a["column"]), a["side"], float(a["q"])), float(a["level"]))
-    st = stats_of(ds, m, ds.excess, ds.win)
+    st = stats_of(ds, m, ds.excess, ds.win, period_days(ds, np.ones(len(ds.day), bool)))
     years = []
     for y in sorted({int(v) for v in ds.year}):
-        ys = stats_of(ds, m & (ds.year == y), ds.excess, ds.win)
+        ys = stats_of(ds, m & (ds.year == y), ds.excess, ds.win, period_days(ds, ds.year == y))
         years.append({"year": y, **ys.as_dict()})
     return {"rows": int(len(ds.day)), **st.as_dict(), "years": years}

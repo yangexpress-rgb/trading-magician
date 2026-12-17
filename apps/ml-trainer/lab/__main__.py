@@ -57,6 +57,7 @@ def main() -> None:
         ds = db.load_dataset(conn, a.run_id, obj["searchFrom"], obj["searchTo"])
         if len(ds.day) == 0:
             raise SystemExit("No labelled member rows in the search period")
+        ds.horizon = int(obj["win"]["sessions"])
         loaded = time.time()
         fp = db.fingerprint(ds, spec)
         emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features")
@@ -89,6 +90,7 @@ def lockbox(label_run_id: str, task: dict, out: str) -> None:
         ds = db.load_dataset(conn, label_run_id, task["from"], task["to"])
     if len(ds.day) == 0:
         raise SystemExit("No labelled member rows in the lockbox")
+    ds.horizon = int(task.get("sessions", ds.horizon))
     figures = {"from": task["from"], "to": task["to"], **lockbox_figures(ds, task["atoms"])}
     with open(out, "w") as f:
         json.dump(clean(figures), f, allow_nan=False)

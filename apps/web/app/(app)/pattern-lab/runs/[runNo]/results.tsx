@@ -96,7 +96,8 @@ function CandidateCard({
         <li>
           Chosen by {c.foldsChosen} of the yearly searches
           {c.firstChosen ? `, first for ${c.firstChosen}` : ''}; positive in {c.yearsPositive} of{' '}
-          {c.years.length} test years, each with thresholds from the years before it.
+          {c.oosYears ?? c.years.length} out-of-sample years (each year's thresholds from the years
+          before it).
         </li>
       </ul>
       <table className="text-xs" data-testid="lab-candidate-years">

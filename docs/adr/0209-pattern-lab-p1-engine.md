@@ -106,6 +106,16 @@ whether anything it found is real, with every try counted.
    - The model screen leaves out a feature with no value in the fit rows (the 2017 fold is fitted
      on 2016 alone, before 200/252-session look-backs exist).
 
+7. **Significance on every session, allowing for overlap (Yong's choice, 2026-12-17).** Dry
+   run 2 showed 10-session holds counted as independent (control p95 t 5.03 where about 1.6
+   was expected) and few-day rules almost passing. Now a rule is measured as one equal-weight
+   basket a day over every session of the period, 0 on days without a signal; t-scores use
+   Newey-West with a lag of one holding period less a day, and the deflated Sharpe uses the
+   series' effective length. Out of sample a candidate also needs 60 days with events in 10
+   separate holding periods (blocks of one holding period with a signal), and "positive in 6
+   of 8" counts out-of-sample years only, so a rule must be chosen by the 2019 fold at the
+   latest to pass. The holding period comes from the objective (`win.sessions`).
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315

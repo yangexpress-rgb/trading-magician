@@ -61,7 +61,13 @@ export const LabCandidate = z.object({
   t: num,
   dsrRaw: num,
   dsrEffective: num,
+  /** Positive out-of-sample years (O322 steadiness counts these only). */
   yearsPositive: z.number().int(),
+  oosYears: z.number().int().optional(),
+  /** Separate holding periods with a signal, out of sample. */
+  episodes: z.number().int().optional(),
+  /** Every session of the out-of-sample years (no signal counts as 0). */
+  sessions: z.number().int().optional(),
   bias: z.object({
     missingEvents: num,
     worstExcess: num,
