@@ -5,6 +5,7 @@ import { runResearchMigrations } from '@tm/db/research-migrate';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
+import { LAB_SCHEMA } from './lab';
 import { pgDataDir } from './paths';
 
 /**
@@ -180,7 +181,7 @@ export async function startLocalStore(options: LocalStoreOptions): Promise<Local
       await migrator.end({ timeout: 5 });
     }
     const sql = postgres(url, { max: 4, onnotice: () => undefined });
-    for (const statement of COMPANION_SCHEMA) await sql.unsafe(statement);
+    for (const statement of [...COMPANION_SCHEMA, ...LAB_SCHEMA]) await sql.unsafe(statement);
     log('Local research database is up to date.');
     return {
       sql,

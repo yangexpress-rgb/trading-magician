@@ -4421,7 +4421,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -4462,6 +4462,53 @@ export const companionFetches = pgTable(
       'companion_fetch_kind',
       sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip')`,
     ),
+  ],
+);
+
+/**
+ * Pattern Lab (requirements v0.1, N740, ADR 0205): which paired companion is
+ * the ML host. One row; the host's status pushes are accepted only from this
+ * connection, so moving to another computer (MacBook to Mac Studio, §9 M1) is
+ * one change here. Empty until the first host pushes, which then claims it.
+ */
+export const labHost = pgTable(
+  'lab_host',
+  {
+    id: smallint('id').primaryKey().default(1),
+    connectionId: uuid('connection_id').references(() => agentConnections.id, {
+      onDelete: 'set null',
+    }),
+    chosenAt: timestamp('chosen_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The admin who chose it; null when the first host claimed it. */
+    chosenBy: uuid('chosen_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [check('lab_host_one', sql`${t.id} = 1`)],
+);
+
+/**
+ * Pattern Lab artifacts (N740, ADR 0205): every versioned output the ML host
+ * pushes (P0: its status; P1 on: discovery runs and their evidence), kept as
+ * sent so the Pattern Lab page works with the host asleep (A4). Lives in the
+ * Research Store; cloud-resident only (never part of the companion's data
+ * move). Written once (a trigger refuses changes).
+ */
+export const labArtifacts = pgTable(
+  'lab_artifact',
+  {
+    id: id(),
+    kind: text('kind').notNull(),
+    /** The pairing that pushed it (not a foreign key: the Research Store has no connections). */
+    connectionId: uuid('connection_id').notNull(),
+    /** e.g. "Local companion 0.4.0 (darwin-arm64)". */
+    source: text('source').notNull(),
+    /** When the host made it. */
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [
+    index('lab_artifact_kind_idx').on(t.kind, t.madeAt),
+    check('lab_artifact_kind', sql`${t.kind} in ('status')`),
   ],
 );
 

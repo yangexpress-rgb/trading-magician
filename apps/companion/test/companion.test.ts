@@ -22,6 +22,7 @@ let home: string;
 let config: CompanionConfig;
 const calls: string[] = [];
 let revoked = false;
+let barRequests = 0;
 
 const instruments = Array.from({ length: 3 }, (_, i) => ({
   id: `00000000-0000-4000-8000-00000000000${i + 1}`,
@@ -79,13 +80,32 @@ const cloud = (async (input: string | URL | Request, init?: RequestInit) => {
     });
   }
   if (url.pathname.endsWith('/ml/state')) return Response.json({ models: [], runs: [] });
-  // The factor store asks for its members; there are none here.
-  if (url.pathname.endsWith('/fetches')) return Response.json({ fetchId: 'f1' }, { status: 202 });
+  // The factor store asks for its members (none here); Pattern Lab asks for bars (none here).
+  if (url.pathname.endsWith('/fetches')) {
+    const body = JSON.parse(String(init?.body)) as {
+      kind: string;
+      request: { requests?: unknown[] };
+    };
+    if (body.kind === 'bars') {
+      barRequests = body.request.requests?.length ?? 0;
+      return Response.json({ fetchId: 'fb' }, { status: 202 });
+    }
+    return Response.json({ fetchId: 'f1' }, { status: 202 });
+  }
+  if (url.pathname.endsWith('/fetches/fb')) {
+    return Response.json({
+      status: 'done',
+      answer: { series: Array.from({ length: barRequests }, () => ({ error: 'no bars here' })) },
+    });
+  }
   if (url.pathname.endsWith('/fetches/f1')) {
     return Response.json({
       status: 'done',
       answer: { members: [], sessionMembers: [], refs: [], from: '2025-01-02' },
     });
+  }
+  if (url.pathname.endsWith('/pushes') && init?.method === 'POST') {
+    return Response.json({ pushId: '00000000-0000-4000-8000-0000000000aa', duplicate: false });
   }
   if (url.pathname.endsWith('/pushes')) return Response.json({ pushes: [] });
   return new Response('not found', { status: 404 });
@@ -132,6 +152,10 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
       'GET /api/companion/v1/ml/state',
       'POST /api/companion/v1/fetches',
       'GET /api/companion/v1/fetches/f1',
+      // Pattern Lab asks for its bars (none here) and pushes its status (N741).
+      'POST /api/companion/v1/fetches',
+      'GET /api/companion/v1/fetches/fb',
+      'POST /api/companion/v1/pushes',
       'GET /api/companion/v1/ml/state',
       'GET /api/companion/v1/pushes?open=1',
     ]);
@@ -164,11 +188,13 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
         // The flow factor fill (N558): nothing to fill in an empty store, and no cloud call.
         ['flow-fill', null],
         ['hello', null],
+        ['lab', null],
         ['ml', null],
         ['reference', null],
       ]);
       expect(states[2]!.detail).toMatchObject({ closeDone: true, volumeDone: true });
-      expect(states[5]!.detail).toEqual({ instruments: 3, periods: 2 });
+      expect(states[4]!.detail).toMatchObject({ statusSent: true });
+      expect(states[6]!.detail).toEqual({ instruments: 3, periods: 2 });
     } finally {
       await store.stop();
     }

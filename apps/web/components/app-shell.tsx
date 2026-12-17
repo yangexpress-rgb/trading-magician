@@ -6,6 +6,7 @@ import {
   LabIcon,
   ModeBadge,
   OrdersIcon,
+  PatternLabIcon,
   ResearchIcon,
   SettingsIcon,
 } from '@tm/ui';
@@ -56,6 +57,12 @@ export const PRIMARY_NAV: readonly NavItem[] = [
       '/research/patterns',
       '/research/sentiment',
     ],
+  },
+  {
+    // Discovery learning on the ML host (Pattern Lab requirements v0.1, N740).
+    href: '/pattern-lab',
+    label: 'Pattern Lab',
+    icon: <PatternLabIcon />,
   },
   {
     href: '/strategy-lab',

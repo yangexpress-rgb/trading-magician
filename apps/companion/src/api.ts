@@ -96,7 +96,8 @@ export type PushKind =
   | 'pattern_decay'
   | 'factor_coverage_report'
   | 'study_register'
-  | 'study_results';
+  | 'study_results'
+  | 'lab_status';
 
 export type FetchKind =
   | 'members'

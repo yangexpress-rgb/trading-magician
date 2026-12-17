@@ -9,10 +9,11 @@ import { pushCoverageReport, runFactorPass, runFeaturePass } from './features';
 import { FLOW_FILL_EVERY_MS, FLOW_FILL_JOB, runFlowFill } from './flow';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
+import { runLabPass } from './lab';
 import { ensurePython, runTrainer, type RunResult } from './python';
 
 /** The companion's version, sent with each hello. */
-export const COMPANION_VERSION = '0.3.0';
+export const COMPANION_VERSION = '0.4.0';
 /** The cloud counts a companion offline after 48 hours; a hello every 15 minutes keeps it current. */
 export const HELLO_EVERY_MS = 15 * 60_000;
 /** Instruments and membership change slowly; once a day, and at every start. */
@@ -26,6 +27,8 @@ export const FEATURES_EVERY_MS = 10 * 60_000;
 export const FACTORS_EVERY_MS = 10 * 60_000;
 /** Queued pattern scans, like the cloud's miner: looked for every five minutes. */
 export const MINING_EVERY_MS = 5 * 60_000;
+/** Pattern Lab's data lake and features (N741): new bars are looked for every ten minutes. */
+export const LAB_EVERY_MS = 10 * 60_000;
 
 export const platformName = () => `${platform()}-${arch()}`;
 
@@ -136,6 +139,26 @@ export function companionJobs(
           },
         ]
       : []),
+    {
+      // Pattern Lab (requirements v0.1, N741, ADR 0205): bars, features, checks, status.
+      name: 'lab',
+      everyMs: LAB_EVERY_MS,
+      run: async () => {
+        try {
+          return {
+            ...(await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
+              version: COMPANION_VERSION,
+              platform: platformName(),
+            })),
+          };
+        } catch (error) {
+          if (error instanceof CompanionApiError && error.code === 'not_producer') {
+            return { skipped: 'not the research producer' };
+          }
+          throw error;
+        }
+      },
+    },
     {
       // ML (ADR 0117): mirror the cloud's runs, train locally, push what is new.
       name: 'ml',

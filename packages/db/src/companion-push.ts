@@ -1,10 +1,11 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { StudyRegisterUpload, StudyResultsUpload } from '@tm/domain';
+import { LabStatusPush, StudyRegisterUpload, StudyResultsUpload } from '@tm/domain';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
+import { applyLabStatus, LabRefused } from './lab';
 import {
   agentConnections,
   companionPushes,
@@ -38,6 +39,8 @@ export const COMPANION_PUSH_KINDS = [
   /** Study records (brief v0.2 §6.1, N568): before the run, and after it. */
   'study_register',
   'study_results',
+  /** Pattern Lab's host and data status (N740, ADR 0205). */
+  'lab_status',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -215,6 +218,7 @@ export const PUSH_SCHEMAS = {
   factor_coverage_report: FactorCoverageReportPush,
   study_register: StudyRegisterUpload,
   study_results: StudyResultsUpload,
+  lab_status: LabStatusPush,
 } as const;
 
 export interface PushSummary {
@@ -724,6 +728,12 @@ export async function applyCompanionPushes(options: {
               StudyResultsUpload.parse(push.payload),
               await companionLabel(sp, push.connectionId),
             );
+          } else if (push.kind === 'lab_status') {
+            applied = await applyLabStatus(sp, options.research, {
+              connectionId: push.connectionId,
+              source: await companionLabel(sp, push.connectionId),
+              payload: push.payload,
+            });
           } else {
             throw new PushRefused(`Unknown push kind ${push.kind}`);
           }
@@ -740,6 +750,7 @@ export async function applyCompanionPushes(options: {
         if (
           error instanceof PushRefused ||
           error instanceof StudyRefused ||
+          error instanceof LabRefused ||
           error instanceof z.ZodError
         ) {
           return finish(

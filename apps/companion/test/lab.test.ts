@@ -1,0 +1,211 @@
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { labDataLine, LabStatusPush, type BarRequest, type BarSeries, type Bar } from '@tm/domain';
+import Decimal from 'decimal.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { expectedLastDay, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
+import { startLocalStore, type LocalStore } from '../src/store';
+
+/**
+ * Pattern Lab P0 on the ML host (requirements v0.1 §3–§4, N741, ADR 0205),
+ * on a real local Postgres with a stand-in for the cloud's bars: the point-in-
+ * time universe with former and unresolved members, the bar download and its
+ * re-based-history rule, features computed once and appended, ranks over each
+ * day's members, and the checks. Postgres refuses root, so it skips there.
+ */
+
+const isRoot = process.getuid?.() === 0;
+const port = 55_000 + Math.floor(Math.random() * 5_000);
+const NOW = new Date('2026-12-17T01:00:00Z');
+const LAST = '2026-12-16';
+
+const ids = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** 24 members (one left in 2020), SPY, QQQ and the VIX, plus a member the feed has nothing for. */
+const MEMBERS = Array.from({ length: 24 }, (_, i) => ({
+  id: ids(i + 1),
+  symbol: `S${String(i + 1).padStart(2, '0')}`,
+}));
+const SPY = ids(901);
+const QQQ = ids(902);
+const VIX = ids(903);
+const NODATA = ids(999);
+
+let dir: string;
+let store: LocalStore;
+/** Per symbol, a factor applied to every adjusted price before this day (a dividend's re-basing). */
+const rebase = new Map<string, { before: string; factor: number }>();
+let calls = 0;
+
+function series(symbol: string, req: BarRequest): BarSeries {
+  let seed = [...symbol].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
+  const rand = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+  let price = 50 + (seed % 100);
+  const bars: Bar[] = [];
+  const r = rebase.get(symbol);
+  for (const d of sessionsBetween(LAB_FROM, req.to)) {
+    const open = price * (1 + (rand() - 0.5) * 0.01);
+    const close = open * (1 + (rand() - 0.5) * 0.04);
+    const high = Math.max(open, close) * (1 + rand() * 0.01);
+    const low = Math.min(open, close) * (1 - rand() * 0.01);
+    const volume = Math.round(1e6 * (1 + rand()));
+    price = close;
+    if (d < req.from) continue;
+    const k = req.adjustment !== 'none' && r && d < r.before ? r.factor : 1;
+    bars.push({
+      start: `${d}T14:30:00.000Z`,
+      end: `${d}T21:00:00.000Z`,
+      open: new Decimal(open * k),
+      high: new Decimal(high * k),
+      low: new Decimal(low * k),
+      close: new Decimal(close * k),
+      volume: new Decimal(volume),
+    });
+  }
+  return { bars, dataVersion: 'test', warnings: [] } as unknown as BarSeries;
+}
+
+const symbolOf = new Map<string, string>([
+  ...MEMBERS.map((m) => [m.id, m.symbol] as [string, string]),
+  [SPY, 'SPY'],
+  [QQQ, 'QQQ'],
+  [VIX, 'VIX'],
+]);
+
+const bars = async (requests: readonly BarRequest[]) => {
+  calls++;
+  return requests.map((req) =>
+    req.instrumentId === NODATA
+      ? new Error('no bars for this symbol')
+      : series(symbolOf.get(req.instrumentId) ?? 'X', req),
+  );
+};
+
+const pass = (now = NOW) =>
+  runLabPass(store.sql, bars, undefined, {
+    now: () => now,
+    version: '0.4.0',
+    platform: 'test',
+    maxBarBatches: 10,
+    maxFeatureInstruments: 100,
+    random: (() => {
+      let s = 1;
+      return () => (s = (s * 48_271) % 2_147_483_647) / 2_147_483_647;
+    })(),
+  });
+
+describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tm-lab-'));
+    await chmod(dir, 0o700);
+    store = await startLocalStore({ home: join(dir, 'home'), port, password: 'test-password' });
+    const sql = store.sql;
+    const instrument = (id: string, symbol: string, assetClass: string) => sql`
+      insert into companion.instrument (id, symbol, asset_class, kind, display_name, venue, currency)
+      values (${id}, ${symbol}, ${assetClass}, ${assetClass}, ${symbol}, 'X', 'USD')`;
+    for (const m of MEMBERS) await instrument(m.id, m.symbol, 'stock');
+    await instrument(NODATA, 'GONE', 'stock');
+    await instrument(SPY, 'SPY', 'etf');
+    await instrument(QQQ, 'QQQ', 'etf');
+    await instrument(VIX, 'VIX', 'index');
+    const period = (symbol: string, id: string | null, from: string, to: string | null) => sql`
+      insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
+      values ('sp500', ${symbol}, ${id}, ${from}, ${to})`;
+    for (const [i, m] of MEMBERS.entries())
+      await period(m.symbol, m.id, '1990-01-02', i === 0 ? '2020-06-22' : null);
+    await period('GONE', NODATA, '2005-01-03', '2018-03-19');
+    await period('NOLIST', null, '2001-01-02', '2017-01-03');
+  });
+
+  afterAll(async () => {
+    await store?.stop();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it('expects bars through the last closed session', () => {
+    expect(expectedLastDay(NOW)).toBe(LAST);
+    expect(expectedLastDay(new Date('2026-12-16T20:00:00Z'))).toBe('2026-12-15');
+  });
+
+  it('downloads, computes and checks everything on the first pass', async () => {
+    const out = await pass();
+    expect(out.barsFetched).toBeGreaterThan(20 * 2_700);
+    expect(out.pendingBars).toBe(0);
+    expect(out.pendingFeatures).toBe(0);
+    expect(out.rankedDays).toBeGreaterThan(2_700);
+    expect(out.checksFailed).toBe(0);
+    const [r] = await store.sql<{ n: number; d: string }[]>`
+      select count(*)::int as n, max(day)::text as d from lab.feature_rank`;
+    expect(r!.d).toBe(LAST);
+    // The member that left on 2020-06-22 is ranked before it left and never after.
+    const [left] = await store.sql<{ last: string }[]>`
+      select max(day)::text as last from lab.feature_rank where instrument_id = ${MEMBERS[0]!.id}`;
+    expect(left!.last).toBe('2020-06-19');
+  });
+
+  it('reports the universe, gaps and checks truthfully', async () => {
+    const { labStatus } = await import('../src/lab');
+    const checks = await store.sql<{ id: string; passed: boolean }[]>`
+      select id, passed from lab.check_run order by id`;
+    expect(checks.map((c) => c.id)).toEqual([
+      'app_parity',
+      'bar_sanity',
+      'members_as_of',
+      'no_future_rows',
+      'no_look_ahead',
+      'survivorship',
+    ]);
+    const status = LabStatusPush.parse(
+      await labStatus(store.sql, { now: NOW, version: '0.4.0', platform: 'test', checks: [] }),
+    );
+    expect(status.universe).toMatchObject({
+      symbols: 26,
+      resolved: 25,
+      priced: 24,
+      membersLastDay: 23,
+      pricedLastDay: 23,
+    });
+    expect(status.universe.unpriced).toEqual(['GONE', 'NOLIST']);
+    expect(status.bars).toMatchObject({
+      lastDay: LAST,
+      expectedLastDay: LAST,
+      behind: 0,
+      gaps: [],
+    });
+    expect(status.features.rankedTo).toBe(LAST);
+    expect(status.market.map((m) => [m.symbol, m.lastDay])).toEqual([
+      ['QQQ', LAST],
+      ['SPY', LAST],
+      ['VIX', LAST],
+    ]);
+    expect(labDataLine(status)).toContain('24 of 26 members since Jan 4, 2016 priced');
+  });
+
+  it('appends the next day without recomputing history', async () => {
+    const before = calls;
+    const [f0] = await store.sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
+    const out = await pass(new Date('2026-12-18T01:00:00Z'));
+    expect(calls - before).toBeGreaterThan(0);
+    // Every priced instrument got one new day: 23 current members, the one that left and 3 market symbols.
+    const [f1] = await store.sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
+    expect(f1!.n - f0!.n).toBe(out.featureRows);
+    expect(out.featureRows).toBe(27);
+    expect(out.rankedDays).toBe(1);
+    expect(out.checksFailed).toBe(0);
+  });
+
+  it('downloads a re-based adjusted history again in full, and stored features stay right', async () => {
+    rebase.set('S05', { before: '2026-12-17', factor: 0.98 });
+    const first = await pass(new Date('2026-12-19T01:00:00Z'));
+    expect(first.rebased).toBe(1);
+    const second = await pass(new Date('2026-12-19T01:00:00Z'));
+    expect(second.rebased).toBe(0);
+    expect(second.checksFailed).toBe(0);
+    const [state] = await store.sql<{ status: string; last: string }[]>`
+      select status, last_day::text as last from lab.bar_state where instrument_id = ${MEMBERS[4]!.id}`;
+    expect(state).toEqual({ status: 'ok', last: '2026-12-18' });
+  });
+});
