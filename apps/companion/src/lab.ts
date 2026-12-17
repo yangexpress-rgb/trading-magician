@@ -937,26 +937,48 @@ async function runChecks(
           : `${outsiders} of ${rankRows.length} ranked rows are for a stock that was not a member that day.`,
   });
 
-  // 6. Survivorship: former members are in, and every period is accounted for.
+  // 6. Survivorship: former members are in, and every period is accounted for. A former
+  // member counts as priced only where its bars cover its time in the index (ten sessions'
+  // slack, vetting rule 2); member-days without a bar are what the O315 bound must cover.
   const [sv] = await sql<
-    { former: number; former_priced: number; unresolved: number; no_data: number }[]
+    {
+      former: number;
+      covered: number;
+      partly: number;
+      unresolved: number;
+      no_data: number;
+      days: number;
+      priced_days: number;
+    }[]
   >`
-    with former as (
-      select distinct symbol, instrument_id from lab.membership
-       where group_id = ${LAB_GROUP} and to_date is not null and to_date > ${LAB_FROM})
-    select count(*)::int as former,
-      count(*) filter (where exists (select 1 from lab.bar_state s
-        where s.instrument_id = former.instrument_id and s.last_day is not null))::int as former_priced,
-      count(*) filter (where instrument_id is null)::int as unresolved,
-      count(*) filter (where exists (select 1 from lab.bar_state s
-        where s.instrument_id = former.instrument_id and s.status = 'no_data'))::int as no_data
-      from former`;
+    with periods as (
+      select symbol, instrument_id, greatest(from_date, ${LAB_FROM}::date) as a, to_date as b
+        from lab.membership
+       where group_id = ${LAB_GROUP} and to_date is not null and to_date > ${LAB_FROM}),
+    sess as (select distinct day from lab.market where bar_size = ${BAR}),
+    per as (
+      select p.symbol, p.instrument_id, count(*)::int as days,
+             count(*) filter (where exists (select 1 from lab.bar x
+               where x.instrument_id = p.instrument_id and x.bar_size = ${BAR}
+                 and x.day = s.day))::int as priced
+        from periods p join sess s on s.day >= p.a and s.day < p.b
+       group by p.symbol, p.instrument_id),
+    former as (select distinct symbol, instrument_id from periods)
+    select (select count(*) from former)::int as former,
+      (select count(*) from per where days > 0 and priced >= days - 10)::int as covered,
+      (select count(*) from per where priced > 0 and priced < days - 10)::int as partly,
+      (select count(*) from former where instrument_id is null)::int as unresolved,
+      (select count(*) from former f where exists (select 1 from lab.bar_state s
+        where s.instrument_id = f.instrument_id and s.status = 'no_data'))::int as no_data,
+      coalesce((select sum(days) from per), 0)::int as days,
+      coalesce((select sum(priced) from per), 0)::int as priced_days`;
+  const share = sv && sv.days > 0 ? (100 * sv.priced_days) / sv.days : 100;
   out.push({
     id: 'survivorship',
     label: 'Former members are included, not just today’s list',
-    passed: (sv?.former_priced ?? 0) > 0 || (sv?.former ?? 0) === 0,
+    passed: (sv?.covered ?? 0) + (sv?.partly ?? 0) > 0 || (sv?.former ?? 0) === 0,
     checked: sv?.former ?? 0,
-    detail: `${sv?.former_priced ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced; ${sv?.unresolved ?? 0} (mostly delisted) have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed. Results can still lean on survivors until those are priced or the bias is measured (O315).`,
+    detail: `${sv?.covered ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced for their whole time in it and ${sv?.partly ?? 0} for part of it; ${share.toFixed(1)}% of their member-days have prices. ${sv?.unresolved ?? 0} (mostly delisted) have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed. The missing member-days are counted in the O315 bound.`,
   });
 
   // 7. Ranks and market context reach the last session the bars reach; members whose bars
