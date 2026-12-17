@@ -342,7 +342,9 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
             "sha256": sha,
         }
         written.append(year)
+    labels_written = build_labels(conn, out, symbol, periods, manifest)
     manifest = {
+        **manifest,
         "feature_version": VERSION,
         "spec": "docs/ml/ml_features_spec_v1.md",
         "columns": columns,
@@ -357,10 +359,115 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
     return {
         "version": VERSION,
         "written": written,
+        "labels_written": labels_written,
+        "labels_through": manifest.get("labels", {}).get("through"),
         "last_day": last_day,
         "rows_by_day": dict(sorted(rows_by_day.items())[-10:]),
         "seconds": round(time.time() - started, 1),
     }
+
+
+LABEL_COLUMNS = [
+    "date",
+    "instrument_id",
+    "symbol",
+    "universe",
+    "y_fwd_ret_5",
+    "y_fwd_ret_10",
+    "y_fwd_ret_5_xs",
+    "y_hit_up3_dn3_10",
+    "label_end_date_5",
+    "label_end_date_10",
+]
+
+
+def label_rows(
+    day: str,
+    rows: list[tuple[str, float, float, float | None, str, str]],
+    universe: str,
+    members: set[str],
+    symbol: dict[str, str],
+) -> dict[str, list[Any]]:
+    """One (day, universe)'s label rows; y_fwd_ret_5_xs is against that universe's median that day."""
+    picked = [r for r in rows if r[0] in members]
+    if not picked:
+        return {}
+    f5 = np.array([r[1] for r in picked], dtype=float)
+    med = float(np.median(f5))
+    return {
+        "date": [day] * len(picked),
+        "instrument_id": [r[0] for r in picked],
+        "symbol": [symbol.get(r[0], "") for r in picked],
+        "universe": [universe] * len(picked),
+        "y_fwd_ret_5": f5.tolist(),
+        "y_fwd_ret_10": [r[2] for r in picked],
+        "y_fwd_ret_5_xs": (f5 - med).tolist(),
+        "y_hit_up3_dn3_10": [float("nan") if r[3] is None else r[3] for r in picked],
+        "label_end_date_5": [r[4] for r in picked],
+        "label_end_date_10": [r[5] for r in picked],
+    }
+
+
+def build_labels(conn: Any, out: Path, symbol: dict[str, str], periods: list, manifest: dict[str, Any]) -> list[int]:
+    """Labels in their own files (spec §9: never joined into the features by date t+k)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    last = conn.execute("select max(day)::text from lab.ml_label where version = %s", (VERSION,)).fetchone()[0]
+    if not last:
+        return []
+    first = conn.execute("select min(day)::text from lab.ml_label where version = %s", (VERSION,)).fetchone()[0]
+    years_meta: dict[str, Any] = manifest.setdefault("labels", {}).setdefault("years", {})
+    written = []
+    for year in range(int(first[:4]), int(last[:4]) + 1):
+        meta = years_meta.get(str(year))
+        if meta and year < int(last[:4]) and meta.get("complete"):
+            continue
+        by_day: dict[str, list] = {}
+        for iid, day, f5, f10, hit, e5, e10 in conn.execute(
+            """select instrument_id::text, day::text, y_fwd_ret_5, y_fwd_ret_10, y_hit_up3_dn3_10,
+                      label_end_5::text, label_end_10::text from lab.ml_label
+                where version = %s and day between %s and %s order by day, instrument_id""",
+            (VERSION, f"{year}-01-01", f"{year}-12-31"),
+        ):
+            by_day.setdefault(day, []).append((iid, f5, f10, hit, e5, e10))
+        table: dict[str, list[Any]] = {k: [] for k in LABEL_COLUMNS}
+        for day in sorted(by_day):
+            for universe in GROUPS:
+                part = label_rows(day, by_day[day], universe, members_on(periods, universe, day), symbol)
+                for k in LABEL_COLUMNS:
+                    table[k].extend(part.get(k, []))
+        if not table["date"]:
+            continue
+        arrays = []
+        fields = []
+        for k in LABEL_COLUMNS:
+            if k in ("instrument_id", "symbol", "universe"):
+                fields.append(pa.field(k, pa.string()))
+                arrays.append(pa.array(table[k], type=pa.string()))
+            elif k in ("date", "label_end_date_5", "label_end_date_10"):
+                fields.append(pa.field(k, pa.date32()))
+                arrays.append(pa.array([date.fromisoformat(d) for d in table[k]], type=pa.date32()))
+            else:
+                fields.append(pa.field(k, pa.float64()))
+                arrays.append(pa.array(np.array(table[k], dtype=float), type=pa.float64(), from_pandas=True))
+        path = out / VERSION / "labels" / f"year={year}" / "data.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        pq.write_table(pa.Table.from_arrays(arrays, schema=pa.schema(fields)), tmp, compression="zstd")
+        os.replace(tmp, path)
+        years_meta[str(year)] = {
+            "rows": len(table["date"]),
+            "first": table["date"][0],
+            "last": table["date"][-1],
+            "complete": year < int(last[:4]),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        written.append(year)
+    manifest["labels"]["columns"] = LABEL_COLUMNS
+    manifest["labels"]["through"] = last
+    manifest["labels"]["entry"] = "open of t+1; a day touching both barriers counts as -3% first"
+    return written
 
 
 def nan_shares(path: Path, day: str) -> dict[str, float]:

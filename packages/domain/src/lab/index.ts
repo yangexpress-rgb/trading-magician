@@ -7,3 +7,4 @@ export * from './result';
 export * from './ml-features';
 export * from './ml-sectors';
 export * from './ml-v1';
+export * from './ml-labels';

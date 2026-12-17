@@ -132,6 +132,8 @@ create table lab.ml_feature (version text, instrument_id uuid, day date, v doubl
 create table lab.ml_column (version text, idx int, key text, family text, app jsonb, plain text);
 create table lab.ml_instrument (instrument_id uuid primary key, symbol text, role text, sector text,
   sector_before_2023 text, sector_before_2018 text);
+create table lab.ml_label (version text, instrument_id uuid, day date, y_fwd_ret_5 double precision,
+  y_fwd_ret_10 double precision, y_hit_up3_dn3_10 double precision, label_end_5 date, label_end_10 date);
 create table companion.membership_period (group_id text, instrument_id uuid, symbol text, from_date date, to_date date);
 create view lab.membership as select group_id, symbol, instrument_id, from_date, to_date from companion.membership_period;
 """
@@ -174,6 +176,13 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
                 for i in list(range(25)) + [900]:
                     v = rng.normal(size=len(KEYS)).tolist()
                     c.execute("insert into lab.ml_feature values ('ml_v1', %s, %s, %s)", (uid(i), d, v))
+            # Labels for the first two days, S00 hitting nothing (NaN)
+            for d, e5, e10 in [("2016-12-29", "2017-01-06", "2017-01-13"), ("2016-12-30", "2017-01-09", "2017-01-17")]:
+                for i in range(25):
+                    c.execute(
+                        "insert into lab.ml_label values ('ml_v1', %s, %s, %s, %s, %s, %s, %s)",
+                        (uid(i), d, i / 100, i / 50, None if i == 0 else float(i % 2), e5, e10),
+                    )
         env = {**os.environ, "DATABASE_URL": url}
         out = tmp_path / "ml"
         run = subprocess.run(
@@ -191,6 +200,14 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
         assert t.num_rows == 2 * (19 + 5)  # S03 is out from 2017-06-01 (to_date is exclusive)
         assert "aux_close" not in t.column_names and "mkt_vix" in t.column_names
         assert set(t["universe"].to_pylist()) == {"sp500", "ndx"}
+        assert status["labels_written"] == [2016] and status["labels_through"] == "2016-12-30"
+        lab = pq.read_table(out / "ml_v1" / "labels" / "year=2016" / "data.parquet").to_pylist()
+        assert len(lab) == 2 * (20 + 5)
+        sp = [r for r in lab if r["universe"] == "sp500" and str(r["date"]) == "2016-12-29"]
+        assert sorted(r["y_fwd_ret_5_xs"] for r in sp)[10] == pytest.approx(0.005)  # median of 0..0.19 is 0.095
+        assert all(str(r["label_end_date_10"]) == "2017-01-13" for r in sp)
+        assert any(r["y_hit_up3_dn3_10"] is None for r in sp)  # unknown kept as null
+        assert manifest["labels"]["columns"][-1] == "label_end_date_10"
         before = (out / "ml_v1" / "year=2016" / "data.parquet").stat().st_mtime_ns
         # The next day: a finished year is not written again.
         subprocess.run(

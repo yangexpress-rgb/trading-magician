@@ -2,7 +2,7 @@
 
 - **Status:** accepted (built in steps)
 - **Date:** 2026-12-17
-- **Design refs:** N756 (Nasdaq-100 history), N757 (sectors), N759 (features and Parquet). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
+- **Design refs:** N756 (Nasdaq-100 history), N757 (sectors), N759 (features and Parquet), N760 (labels). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
   (Yong, 2026-12-17). Builds on ADR 0205 (Pattern Lab P0) and ADR 0209 (its data checks).
 
 ## Context
@@ -65,6 +65,16 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    Each build's status line (rows per day, NaN share per column on the last day, seconds) is kept
    in `lab.ml_export`. The companion's Python environment installs the trainer's requirements
    again whenever they change.
+
+7. **Labels (N760, step 3).** `computeMlLabels` (`packages/domain/src/lab/ml-labels.ts`) per stock
+   and day t, entry at the open of t+1 on the stock's own next bars: `y_fwd_ret_5`,
+   `y_fwd_ret_10`, `y_hit_up3_dn3_10` (+3% high before −3% low over t+1..t+10; a day touching
+   both counts as −3% first; neither is unknown), each with its end day (`label_end_5`,
+   `label_end_10`). The companion stores a row in `lab.ml_label` once bar t+10 exists, so rows
+   never change and the labels end ten sessions before the features. The Parquet job writes them
+   to their own files, `lab/ml/ml_v1/labels/year=YYYY/data.parquet`, one row per (day, stock,
+   universe), adding `y_fwd_ret_5_xs` against that universe's median that day; the manifest's
+   `labels` section lists them. Labels are never joined into the feature files.
 
 ## Consequences
 
