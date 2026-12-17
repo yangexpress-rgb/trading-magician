@@ -266,7 +266,8 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     await sql`insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
       values ('sp500', 'HOLEY', null, '2016-06-01', '2018-06-01'),
              ('sp500', 'TAILSTOP', null, '2016-06-01', '2018-06-01'),
-             ('sp500', 'OLDRULE', null, '2016-06-01', '2018-06-01')`;
+             ('sp500', 'OLDRULE', null, '2016-06-01', '2018-06-01'),
+             ('ndx', 'NDXGONE', null, '2016-06-01', '2018-06-01')`;
     // Rejected under the first rule (bars stopped a few days before it left): checked again.
     await sql`insert into lab.former_member (symbol, instrument_id, status, member_from, member_to, note)
       values ('OLDRULE', ${formerInstrumentId('OLDRULE')}::uuid, 'rejected', '2016-06-01', '2018-06-01',
@@ -311,13 +312,15 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       select symbol, status, note, instrument_id::text from lab.former_member order by symbol`;
     expect(vetted.map((v) => [v.symbol, v.status])).toEqual([
       ['HOLEY', 'rejected'],
+      // A Nasdaq-100 former member is priced like an S&P 500 one (ADR 0210).
+      ['NDXGONE', 'verified'],
       ['NOLIST', 'verified'],
       ['OLDRULE', 'verified'],
       ['TAILSTOP', 'verified'],
     ]);
     expect(vetted[0]?.note).toMatch(/sessions missing/);
-    expect(vetted[3]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
-    const id = vetted[1]!.instrument_id;
+    expect(vetted[4]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
+    const id = vetted[2]!.instrument_id;
     // Every day was ranked again with the former members in.
     const [r] = await sql<{ n: number; first: string }[]>`
       select count(*)::int as n, min(day)::text as first from lab.feature_rank
@@ -340,6 +343,16 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [m] = await sql<{ n: number }[]>`
       select count(*)::int as n from lab.membership where symbol = 'NOLIST' and instrument_id = ${id}::uuid`;
     expect(m!.n).toBe(1);
+    // The sector ETFs are priced by ticker as market context (ADR 0210).
+    expect(asked.some((a) => a.symbols.includes('XLK') && a.adjustment === 'all')).toBe(true);
+    const [xlk] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.bar b join lab.context_symbol c on c.instrument_id = b.instrument_id
+       where c.symbol = 'XLK'`;
+    expect(xlk!.n).toBeGreaterThan(250);
+    const [ndx] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.bar b join lab.former_member f on f.instrument_id = b.instrument_id
+       where f.symbol = 'NDXGONE'`;
+    expect(ndx!.n).toBeGreaterThan(250);
     // A second pass doesn't vet again.
     asked.length = 0;
     await run();

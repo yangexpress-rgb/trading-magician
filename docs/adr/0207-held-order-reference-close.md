@@ -29,6 +29,14 @@ the price the decision was made on.
    latest price, and the open re-check (N459) is unchanged. Orders recorded before this keep their
    stored reference and show it as before.
 
+## Amendment (2026-12-17, N754)
+
+State-machine rebalance orders placed after the bell (decided on the day's close, sent overnight
+as day orders) record the decision close the same way, with the last trade in `reference_detail`
+(Yong's choice after the first staging check showed S00096-AD SQQQ and S00069-AD QQQ still carried
+the last trade). `decisionCloseOf` moved to `apps/worker/src/decision-close.ts`, shared by both
+paths. No migration.
+
 ## Consequences
 
 The open batch's collar and account risk's pending-entry gross read the stored reference, so for

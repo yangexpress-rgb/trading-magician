@@ -4,3 +4,4 @@ export * from './checks';
 export * from './objective';
 export * from './labels';
 export * from './result';
+export * from './ml-features';

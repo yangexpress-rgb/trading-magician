@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import { dailyClose, type SeriesResolver } from '@tm/domain';
 import { describe, expect, it, vi } from 'vitest';
-import { decisionCloseOf } from './runtime';
+import { decisionCloseOf } from './decision-close';
 
 const XYL = '189a4c15-88cb-49ec-87bd-4b9b6bb84804';
 // Wednesday 2026-12-16: the session closed at 21:00Z (4:00 PM ET).
