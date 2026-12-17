@@ -61,11 +61,14 @@ function CandidateCard({
   c,
   rank,
   controlP95,
+  pooled,
   lockbox,
 }: {
   c: LabCandidate;
   rank: number;
   controlP95: number;
+  /** Results scored under ADR 0209 §8 (out-of-sample count, pooled controls); older ones not. */
+  pooled: boolean;
   lockbox: LockboxProps;
 }) {
   return (
@@ -82,13 +85,15 @@ function CandidateCard({
           index average after costs (t {c.t.toFixed(2)}).
         </li>
         <li>
-          Corrected for the search: {pct(c.dsrEffective, 0)} chance it is real (deflated Sharpe on
-          the effective number of candidates tested out of sample; {pct(c.dsrRaw, 0)} counting
-          each).
+          Corrected for the search: {pct(c.dsrEffective, 0)} chance it is real (deflated Sharpe on{' '}
+          {pooled
+            ? `the effective number of candidates tested out of sample; ${pct(c.dsrRaw, 0)} counting each`
+            : `the effective tries; ${pct(c.dsrRaw, 0)} on every try`}
+          ).
         </li>
         <li>
-          Control runs: {c.t > controlP95 ? 'above' : 'not above'} their pooled 95th percentile (t{' '}
-          {controlP95.toFixed(2)}).
+          {pooled ? 'Control runs' : 'Control run'}: {c.t > controlP95 ? 'above' : 'not above'}{' '}
+          {pooled ? 'their pooled' : 'its'} 95th percentile (t {controlP95.toFixed(2)}).
         </li>
         <li>
           Missing former-member prices could lower the daily figure to {pct(c.bias.worstMean)}{' '}
@@ -169,6 +174,7 @@ export function RunResults({ result, lockbox }: { result: LabRunResult; lockbox:
           c={c}
           rank={i + 1}
           controlP95={result.control.p95}
+          pooled={result.outOfSample !== undefined}
           lockbox={lockbox}
         />
       ))}
