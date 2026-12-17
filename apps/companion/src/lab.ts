@@ -471,7 +471,7 @@ async function computeFeatures(
       await sql`
         insert into lab.feature (instrument_id, bar_size, version, day, v)
         select id, ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
-          ${chunk.map((r) => r.instrument_id)}::uuid[], ${chunk.map((r) => r.day)}::date[],
+          ${chunk.map((r) => r.instrument_id)}::uuid[], ${chunk.map((r) => r.day)}::text[]::date[],
           ${chunk.map((r) => arrayText(r.v))}::text[]
         ) as t(id, day, v)
         on conflict do nothing`;
@@ -591,7 +591,7 @@ async function computeRanks(
         await tx`
           insert into lab.feature_rank (instrument_id, bar_size, version, day, v)
           select id, ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
-            ${part.map((r) => r.id)}::uuid[], ${part.map((r) => r.day)}::date[], ${part.map((r) => r.v)}::text[]
+            ${part.map((r) => r.id)}::uuid[], ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => r.v)}::text[]
           ) as t(id, day, v)
           on conflict do nothing`;
       }
@@ -603,7 +603,7 @@ async function computeRanks(
       await tx`
         insert into lab.market (bar_size, version, day, v)
         select ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
-          ${mrows.map((r) => r.day)}::date[], ${mrows.map((r) => r.v)}::text[]) as t(day, v)
+          ${mrows.map((r) => r.day)}::text[]::date[], ${mrows.map((r) => r.v)}::text[]) as t(day, v)
         on conflict do nothing`;
     });
     done += chunk.length;
