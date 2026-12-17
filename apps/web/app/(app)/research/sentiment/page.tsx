@@ -32,7 +32,7 @@ import { appDb } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 
-export const metadata: Metadata = { title: 'Sentiment · Quantitative Research' };
+export const metadata: Metadata = { title: 'Sentiment · Market' };
 export const dynamic = 'force-dynamic';
 
 const STRIP_ATTRIBUTION =

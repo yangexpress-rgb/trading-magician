@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 import { researchTabCookie, researchTabOf } from '@/lib/research-tab';
 
-/** Quantitative Research's tools; the phone's More lists them one by one (N553). */
+/** Market's tools (the Research section, shown as Market); the phone's More lists them one by one (N553). */
 export const RESEARCH_TOOLS = [
   { href: '/research/watch-list', label: 'Watch list' },
   { href: '/research', label: 'Price charts' },
@@ -16,13 +16,12 @@ export const RESEARCH_TOOLS = [
   // Alpaca's most active and top movers lists (N665, ADR 0181).
   { href: '/research/movers', label: 'Movers' },
   { href: '/research/deals', label: 'Deals' },
-  { href: '/research/patterns', label: 'Patterns' },
   // Sentiment series, CNN's Fear & Greed Index first (N498, ADR 0140).
   { href: '/research/sentiment', label: 'Sentiment' },
 ] as const;
 
 /**
- * The tools of Quantitative Research (§11), one page each. The tabs are the
+ * The tools of Market (§11; formerly Quantitative Research), one page each. The tabs are the
  * page's heading (N484): no title or description above them.
  */
 export function ResearchNav() {
@@ -40,7 +39,7 @@ export function ResearchNav() {
   }, [pathname]);
   return (
     // On phones, no tab strip: the bottom bar and More name each tool (N553).
-    <PageTabs title="Quantitative Research" label="Tools" phoneHideTabs>
+    <PageTabs title="Market" label="Tools" phoneHideTabs>
       {RESEARCH_TOOLS.map((t) => {
         const active = pathname === t.href;
         return (

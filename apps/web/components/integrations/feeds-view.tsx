@@ -223,7 +223,7 @@ export function FeedsView({
             {company && (
               <p className="mt-1">
                 {f.id === companyInUse
-                  ? 'In use for company pages in Quantitative Research and the screener’s company columns'
+                  ? 'In use for company pages in Market and the screener’s company columns'
                   : f.isActive
                     ? 'Standing by: another company data feed is in use'
                     : 'Not in use while off'}
@@ -316,8 +316,8 @@ export function FeedsView({
         </div>
         <p className="text-sm text-ink-muted">
           Where company financials come from: revenue, earnings, cash flow, balance sheet, profile
-          and filings. They fill the company section in Quantitative Research and the screener’s
-          market cap, P/E, revenue and earnings columns. They give no prices.
+          and filings. They fill the company section in Market and the screener’s market cap, P/E,
+          revenue and earnings columns. They give no prices.
         </p>
         {data && companyFeeds.length === 0 && (
           <div className="rounded-lg border border-dashed border-line p-4 text-sm">
@@ -348,8 +348,8 @@ export function FeedsView({
           by the app from Alpaca’s OPRA option chains (Alpaca’s indicative chains until 2026-12-05;
           CBOE’s delayed chains until 2026-11-19), once a day after the close. The chains are
           recorded for everyone; this feed turns them on for your strategies, the screener and
-          Quantitative Research. Options are never traded, and only the app’s own computed values
-          are shown, never the source’s quotes or greeks.
+          Market. Options are never traded, and only the app’s own computed values are shown, never
+          the source’s quotes or greeks.
         </p>
         {data && optionsFeeds.length === 0 && (
           <div className="rounded-lg border border-dashed border-line p-4 text-sm">

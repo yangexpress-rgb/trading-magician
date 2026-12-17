@@ -1,5 +1,5 @@
 /**
- * Which Research tab the sidebar's Quantitative Research link opens (N295):
+ * Which Research tab the sidebar's Market link opens (N295):
  * the tab last viewed, while the person comes back within a while in the same
  * sign-in; otherwise, after a break or a new sign-in, the Watch list.
  * Remembered per browser in a cookie the Research tabs renew while open.
@@ -17,7 +17,6 @@ export const RESEARCH_TABS = [
   '/research/screener',
   '/research/movers',
   '/research/deals',
-  '/research/patterns',
   '/research/sentiment',
 ] as const;
 

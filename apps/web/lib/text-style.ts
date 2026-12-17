@@ -106,7 +106,7 @@ export const ROLE_INFO: readonly RoleInfo[] = [
     normally:
       'The Interface font, 14 px for the links (17 px base on screens 1680 px wide or more), sidebar 232 px wide',
     defaultFont: 'system',
-    sample: 'Quantitative Research · Execution · Settings',
+    sample: 'Market · Execution · Settings',
   },
   {
     id: 'heading',

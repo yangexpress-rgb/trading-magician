@@ -44,17 +44,16 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   {
     // Reopens the last Research tab, or the Watch list after a break (N295).
     href: '/research/open',
-    label: 'Quantitative Research',
+    label: 'Market',
     icon: <ResearchIcon />,
     also: ['/research'],
-    // Research's own tabs (ResearchNav), not a pattern or scan's page.
+    // Research's own tabs (ResearchNav).
     tabHome: [
       '/research',
       '/research/watch-list',
       '/research/options',
       '/research/screener',
       '/research/deals',
-      '/research/patterns',
       '/research/sentiment',
     ],
   },

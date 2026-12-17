@@ -9,7 +9,7 @@ import { ResearchNav } from '@/components/research/research-nav';
 import { appDb } from '@/lib/server/db';
 import { requireTenant } from '@/lib/server/session';
 
-export const metadata: Metadata = { title: 'Movers · Quantitative Research' };
+export const metadata: Metadata = { title: 'Movers · Market' };
 export const dynamic = 'force-dynamic';
 
 const KINDS = new Set<string>(['most_active_volume', 'most_active_trades', 'gainers', 'losers']);

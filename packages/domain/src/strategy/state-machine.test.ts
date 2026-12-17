@@ -545,6 +545,7 @@ describe('the worked example on a walk (§4, §2.7)', () => {
         expect(other.steps.slice(0, t + 1)).toEqual(replay.steps.slice(0, t + 1));
       }
     }
-    // Six replays of up to 1,200 days: about 2 s here, slower on a loaded CI runner.
-  }, 30_000);
+    // Six replays of up to 1,200 days: about 2 s alone, but 11–30 s on a loaded CI runner
+    // (Dec 17 2026 runs on main), so 30 s timed out; allow two minutes.
+  }, 120_000);
 });
