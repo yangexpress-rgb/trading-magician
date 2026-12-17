@@ -254,6 +254,11 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       select f.v[(select idx + 1 from lab.ml_column where key = 'vol_beta_spy_120')] as beta
         from lab.ml_feature f where f.instrument_id = ${SPY} and f.day = '2026-12-17'`;
     expect(spy!.beta).toBeCloseTo(1, 12);
+    // Labels (spec §9): a row once bar t+10 exists, stocks only, ending ten sessions later.
+    const [l] = await sql<{ ids: number; end10: string; last: string }[]>`
+      select count(distinct instrument_id)::int as ids, max(label_end_10)::text as end10,
+             max(day)::text as last from lab.ml_label`;
+    expect(l).toMatchObject({ ids: 24, end10: '2026-12-17', last: '2026-12-03' });
     // The Parquet build runs once per new day, and not again while nothing changed.
     const { exportMlParquet } = await import('../src/lab-ml');
     let runs = 0;

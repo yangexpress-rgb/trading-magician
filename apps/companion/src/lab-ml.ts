@@ -1,4 +1,5 @@
 import {
+  computeMlLabels,
   computeMlV1,
   GICS_2018_FROM,
   GICS_2023_FROM,
@@ -39,6 +40,19 @@ export const LAB_ML_SCHEMA = [
   // One row per instrument the store reads: its symbol, whether it is a stock or
   // context (sector ETF or market symbol), and its GICS sector in today's scheme and
   // before the 2023 and 2018 changes (ml-sectors.ts, approximate).
+  // Labels (spec §9): entry at the open of t+1; a row once bar t+10 exists, never changed.
+  `CREATE TABLE IF NOT EXISTS lab.ml_label (
+     version text NOT NULL,
+     instrument_id uuid NOT NULL,
+     day date NOT NULL,
+     y_fwd_ret_5 double precision NOT NULL,
+     y_fwd_ret_10 double precision NOT NULL,
+     y_hit_up3_dn3_10 double precision,
+     label_end_5 date NOT NULL,
+     label_end_10 date NOT NULL,
+     PRIMARY KEY (version, instrument_id, day)
+   )`,
+  `CREATE INDEX IF NOT EXISTS lab_ml_label_day_idx ON lab.ml_label (version, day)`,
   // The last Parquet build (python -m lab.features): through which day, and its status line.
   `CREATE TABLE IF NOT EXISTS lab.ml_export (
      id integer PRIMARY KEY DEFAULT 1,
@@ -197,6 +211,48 @@ export async function computeMlFeatures(
         on conflict do nothing`;
     }
     rows += out.length;
+  }
+  return { rows, pending: Math.max(0, behind.length - limit) };
+}
+
+/** Label rows for stocks whose bars reach past their stored labels (spec §9). */
+export async function computeMlLabelRows(
+  sql: postgres.Sql,
+  load: (id: string) => Promise<LabBarSeries>,
+  bar: string,
+  limit: number,
+): Promise<{ rows: number; pending: number }> {
+  // A stock is behind when its bars reach more than ten sessions past its last label.
+  const behind = await sql<{ id: string; after: string | null }[]>`
+    select s.instrument_id::text as id, l.last::text as after
+      from lab.bar_state s
+      join lab.ml_instrument m on m.instrument_id = s.instrument_id and m.role = 'stock'
+      left join lateral (
+        select max(day) as last, max(label_end_10) as end10 from lab.ml_label
+         where version = ${ML_FEATURE_VERSION} and instrument_id = s.instrument_id
+      ) l on true
+     where s.bar_size = ${bar} and s.last_day is not null
+       and (l.end10 is null or l.end10 < s.last_day)
+       and s.first_day is not null and s.last_day - s.first_day > 20
+     order by s.instrument_id`;
+  let rows = 0;
+  for (const { id, after } of behind.slice(0, limit)) {
+    const series = await load(id);
+    const labels = computeMlLabels(series).filter((r) => !after || r.day > after);
+    for (let i = 0; i < labels.length; i += 1_000) {
+      const part = labels.slice(i, i + 1_000);
+      await sql`
+        insert into lab.ml_label (version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10,
+          y_hit_up3_dn3_10, label_end_5, label_end_10)
+        select ${ML_FEATURE_VERSION}, ${id}::uuid, day, f5, f10, hit, e5, e10 from unnest(
+          ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => r.fwd5)}::float8[],
+          ${part.map((r) => r.fwd10)}::float8[],
+          ${part.map((r) => (Number.isNaN(r.hit) ? null : r.hit))}::float8[],
+          ${part.map((r) => r.end5)}::text[]::date[], ${part.map((r) => r.end10)}::text[]::date[]
+        ) as t(day, f5, f10, hit, e5, e10)
+        on conflict do nothing`;
+    }
+    rows += labels.length;
   }
   return { rows, pending: Math.max(0, behind.length - limit) };
 }

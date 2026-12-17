@@ -41,7 +41,13 @@ import {
   type LabSymbolBars,
 } from './lab-former';
 import { LAB_LISTING_SCHEMA, realStart, vetListings } from './lab-listing';
-import { computeMlFeatures, ensureMlColumns, LAB_ML_SCHEMA, refreshMlInstruments } from './lab-ml';
+import {
+  computeMlFeatures,
+  computeMlLabelRows,
+  ensureMlColumns,
+  LAB_ML_SCHEMA,
+  refreshMlInstruments,
+} from './lab-ml';
 import { markSpinoffRebases, SPINOFF_NOTE, spinoffBreaks, spinoffScales } from './lab-spinoff';
 import { pushOnce } from './ml';
 
@@ -208,6 +214,7 @@ export interface LabPassResult {
   /** ML feature store rows written this pass (ADR 0210). */
   mlFeatureRows: number;
   pendingMlFeatures: number;
+  mlLabelRows: number;
   rankedDays: number;
   pendingBars: number;
   pendingFeatures: number;
@@ -511,6 +518,7 @@ async function storeBars(
       // every day's ranks. (A dividend re-basing scales prices only; features hold.)
       await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
       await tx`delete from lab.ml_feature where instrument_id = ${id}::uuid`;
+      await tx`delete from lab.ml_label where instrument_id = ${id}::uuid`;
       await tx`delete from lab.rank_state where bar_size = ${BAR}`;
     }
     const rows = fresh.map(([day, b], i) => {
@@ -1410,7 +1418,16 @@ export async function runLabPass(
     BAR,
     options.maxFeatureInstruments ?? 200,
   );
-  if (ml.rows) options.log?.(`lab ml_v1: ${ml.rows} feature rows, ${ml.pending} instruments to go`);
+  const mlLabels = await computeMlLabelRows(
+    sql,
+    (id) => loadSeries(sql, id),
+    BAR,
+    options.maxFeatureInstruments ?? 200,
+  );
+  if (ml.rows || mlLabels.rows)
+    options.log?.(
+      `lab ml_v1: ${ml.rows} feature rows, ${mlLabels.rows} label rows, ${ml.pending + mlLabels.pending} instruments to go`,
+    );
   const ranks = await computeRanks(
     sql,
     all,
@@ -1431,7 +1448,8 @@ export async function runLabPass(
     rebased: fetched.rebased,
     featureRows: features.rows,
     mlFeatureRows: ml.rows,
-    pendingMlFeatures: ml.pending,
+    pendingMlFeatures: ml.pending + mlLabels.pending,
+    mlLabelRows: mlLabels.rows,
     rankedDays: ranks.days,
     pendingBars: status.bars.pending,
     pendingFeatures: status.features.pending,
