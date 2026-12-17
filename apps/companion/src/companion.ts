@@ -11,9 +11,11 @@ import { FLOW_FILL_EVERY_MS, FLOW_FILL_JOB, runFlowFill } from './flow';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { runLabPass } from './lab';
+import { exportMlParquet, type MlExport } from './lab-ml';
+import { join } from 'node:path';
 import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
-import { ensurePython, runTrainer, type RunResult } from './python';
+import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 
 /** The companion's version, sent with each hello. */
 export const COMPANION_VERSION = '0.4.0';
@@ -48,6 +50,8 @@ export function companionJobs(
   miner?: MinerRunner,
   labRuns: LabRuns = new LabRuns(store.sql, client, cloud, noEngine),
   log?: (line: string) => void,
+  /** The ML feature store's Parquet build (ADR 0210); tests leave it out. */
+  mlExport?: MlExport,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -152,15 +156,19 @@ export function companionJobs(
       everyMs: LAB_EVERY_MS,
       run: async () => {
         try {
-          return {
-            ...(await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
-              version: COMPANION_VERSION,
-              platform: platformName(),
-              ...(log ? { log } : {}),
-              symbolBars: async (request) =>
-                (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
-            })),
-          };
+          const pass = await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
+            version: COMPANION_VERSION,
+            platform: platformName(),
+            ...(log ? { log } : {}),
+            symbolBars: async (request) =>
+              (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
+          });
+          // The feature store's Parquet files, once every instrument has caught up.
+          const parquet =
+            mlExport && pass.pendingBars === 0 && pass.pendingMlFeatures === 0
+              ? await exportMlParquet(store.sql, mlExport, log)
+              : null;
+          return { ...pass, mlParquetThrough: parquet?.last_day ?? null };
         } catch (error) {
           if (error instanceof CompanionApiError && error.code === 'not_producer') {
             return { skipped: 'not the research producer' };
@@ -289,12 +297,26 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       python: () => ensurePython(options.home, options.log),
       log: options.log,
     };
+    // The ML feature store's Parquet files go in the companion's data folder (ADR 0210).
+    const mlExport: MlExport | undefined =
+      options.labExecutor || options.trainer
+        ? undefined
+        : async () =>
+            runProcess(
+              await ensurePython(options.home, options.log),
+              ['-m', 'lab.features', '--out', join(options.home, 'lab', 'ml')],
+              {
+                cwd: TRAINER_DIR,
+                env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+                log: options.log,
+              },
+            );
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     return await runJobs(
-      companionJobs(store, client, trainer, cloud, miner, labRuns, options.log),
+      companionJobs(store, client, trainer, cloud, miner, labRuns, options.log, mlExport),
       options.signal,
       {
         ...options.hooks,

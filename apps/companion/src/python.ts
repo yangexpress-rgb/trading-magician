@@ -62,26 +62,30 @@ export function runProcess(
 export async function ensurePython(home: string, log: (line: string) => void): Promise<string> {
   const python = venvPython(home);
   const marker = join(venvDir(home), '.tm-requirements-ok');
-  if (existsSync(python) && existsSync(marker)) return python;
-  const base =
-    process.env.TM_COMPANION_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  log(`Setting up the trainer's Python environment with ${base} (first run only)…`);
-  const made = await runProcess(base, ['-m', 'venv', venvDir(home)], { log });
-  if (made.code !== 0) {
-    throw new Error(
-      `Could not make a Python environment with ${base}: ${made.tail.at(-1) ?? 'failed'}`,
-    );
-  }
+  const requirements = join(TRAINER_DIR, 'requirements.txt');
+  const { readFile, writeFile } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  // The marker holds the requirements' hash: a changed list (pyarrow for the feature
+  // store, ADR 0210) is installed again into the same environment.
+  const want = createHash('sha256')
+    .update(await readFile(requirements))
+    .digest('hex');
+  const have = existsSync(marker) ? (await readFile(marker, 'utf8')).trim() : null;
+  if (existsSync(python) && have === want) return python;
+  if (!existsSync(python)) {
+    const base =
+      process.env.TM_COMPANION_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    log(`Setting up the trainer's Python environment with ${base} (first run only)…`);
+    const made = await runProcess(base, ['-m', 'venv', venvDir(home)], { log });
+    if (made.code !== 0) {
+      throw new Error(
+        `Could not make a Python environment with ${base}: ${made.tail.at(-1) ?? 'failed'}`,
+      );
+    }
+  } else log("The trainer's requirements changed: installing them…");
   const installed = await runProcess(
     python,
-    [
-      '-m',
-      'pip',
-      'install',
-      '--disable-pip-version-check',
-      '-r',
-      join(TRAINER_DIR, 'requirements.txt'),
-    ],
+    ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', requirements],
     { log },
   );
   if (installed.code !== 0) {
@@ -89,8 +93,7 @@ export async function ensurePython(home: string, log: (line: string) => void): P
       `Could not install the trainer's requirements: ${installed.tail.at(-1) ?? 'failed'}`,
     );
   }
-  const { writeFile } = await import('node:fs/promises');
-  await writeFile(marker, new Date().toISOString());
+  await writeFile(marker, want);
   return python;
 }
 

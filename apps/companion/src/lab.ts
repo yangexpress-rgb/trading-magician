@@ -41,6 +41,7 @@ import {
   type LabSymbolBars,
 } from './lab-former';
 import { LAB_LISTING_SCHEMA, realStart, vetListings } from './lab-listing';
+import { computeMlFeatures, ensureMlColumns, LAB_ML_SCHEMA, refreshMlInstruments } from './lab-ml';
 import { markSpinoffRebases, SPINOFF_NOTE, spinoffBreaks, spinoffScales } from './lab-spinoff';
 import { pushOnce } from './ml';
 
@@ -182,6 +183,7 @@ export const LAB_SCHEMA = [
    )`,
   ...LAB_LISTING_SCHEMA,
   ...LAB_FORMER_SCHEMA,
+  ...LAB_ML_SCHEMA,
 ];
 
 export interface LabPassOptions {
@@ -203,6 +205,9 @@ export interface LabPassResult {
   barsFetched: number;
   rebased: number;
   featureRows: number;
+  /** ML feature store rows written this pass (ADR 0210). */
+  mlFeatureRows: number;
+  pendingMlFeatures: number;
   rankedDays: number;
   pendingBars: number;
   pendingFeatures: number;
@@ -505,6 +510,7 @@ async function storeBars(
       // A history on a new basis: its features are worked out again, and with them
       // every day's ranks. (A dividend re-basing scales prices only; features hold.)
       await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+      await tx`delete from lab.ml_feature where instrument_id = ${id}::uuid`;
       await tx`delete from lab.rank_state where bar_size = ${BAR}`;
     }
     const rows = fresh.map(([day, b], i) => {
@@ -1395,6 +1401,16 @@ export async function runLabPass(
   // New first downloads are judged in the same pass.
   if (fetched.fetched) await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
   const features = await computeFeatures(sql, options);
+  // The ML feature store's per-stock features (ADR 0210), beside the discovery library.
+  await ensureMlColumns(sql);
+  await refreshMlInstruments(sql, LAB_LAKE_GROUPS, LAB_MARKET_SYMBOLS);
+  const ml = await computeMlFeatures(
+    sql,
+    (id) => loadSeries(sql, id),
+    BAR,
+    options.maxFeatureInstruments ?? 200,
+  );
+  if (ml.rows) options.log?.(`lab ml_v1: ${ml.rows} feature rows, ${ml.pending} instruments to go`);
   const ranks = await computeRanks(
     sql,
     all,
@@ -1414,6 +1430,8 @@ export async function runLabPass(
     barsFetched: fetched.fetched,
     rebased: fetched.rebased,
     featureRows: features.rows,
+    mlFeatureRows: ml.rows,
+    pendingMlFeatures: ml.pending,
     rankedDays: ranks.days,
     pendingBars: status.bars.pending,
     pendingFeatures: status.features.pending,
