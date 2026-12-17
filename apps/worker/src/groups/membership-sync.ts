@@ -8,6 +8,9 @@ import {
 } from '@tm/db';
 import {
   currentSymbolFor,
+  NDX_HISTORY_SOURCE,
+  NDX_PERIODS,
+  NDX_PERIODS_THROUGH,
   SP500_HISTORY_SOURCE,
   SP500_PERIODS,
   SP500_PERIODS_THROUGH,
@@ -25,6 +28,32 @@ import type { Logger } from 'pino';
  * history begins, or whose symbol no feed lists, is stored without an
  * instrument.
  */
+
+/** A group with an imported point-in-time history. */
+export interface HistoryGroup {
+  id: 'sp500' | 'ndx';
+  source: string;
+  through: string;
+  periods: readonly MembershipPeriod[];
+}
+
+export const SP500_HISTORY_GROUP: HistoryGroup = {
+  id: 'sp500',
+  source: SP500_HISTORY_SOURCE,
+  through: SP500_PERIODS_THROUGH,
+  periods: SP500_PERIODS,
+};
+
+/**
+ * The Nasdaq-100's history (ML feature store v1, 2026-12-17), stored for
+ * Pattern Lab; the app's Nasdaq-100 back tests still read today's list.
+ */
+export const NDX_HISTORY_GROUP: HistoryGroup = {
+  id: 'ndx',
+  source: NDX_HISTORY_SOURCE,
+  through: NDX_PERIODS_THROUGH,
+  periods: NDX_PERIODS,
+};
 
 export interface MembershipReport extends MembershipSyncResult {
   group: string;
@@ -53,8 +82,11 @@ export async function syncSp500Membership(options: {
   now: () => Date;
   logger: Pick<Logger, 'info' | 'warn'>;
   periods?: readonly MembershipPeriod[];
+  /** Which group's history; the S&P 500 when absent. */
+  group?: HistoryGroup;
 }): Promise<MembershipReport> {
-  const periods = options.periods ?? SP500_PERIODS;
+  const group = options.group ?? SP500_HISTORY_GROUP;
+  const periods = options.periods ?? group.periods;
   const inBars = (p: MembershipPeriod) => p.to === null || p.to > options.barsFrom;
   const targets = new Map<MembershipPeriod, string | undefined>();
   for (const p of periods) targets.set(p, inBars(p) ? currentSymbolFor(p) : undefined);
@@ -70,8 +102,8 @@ export async function syncSp500Membership(options: {
     };
   });
   const sync = await syncMembershipPeriods(options.db, {
-    groupId: 'sp500',
-    source: SP500_HISTORY_SOURCE,
+    groupId: group.id,
+    source: group.source,
     periods: rows,
   });
   const unresolved = [
@@ -79,18 +111,18 @@ export async function syncSp500Membership(options: {
   ].sort();
   const year = Number(options.barsFrom.slice(0, 4));
   const report: MembershipReport = {
-    group: 'sp500',
-    through: SP500_PERIODS_THROUGH,
+    group: group.id,
+    through: group.through,
     ...sync,
     periods: rows.length,
     beforeBars: periods.filter((p) => !inBars(p)).length,
     unresolved,
     byYear:
-      options.factorStore === false
+      options.factorStore === false || group.id !== 'sp500'
         ? []
         : await membershipCoverageByYear(
             options.db,
-            'sp500',
+            group.id,
             year,
             options.now().getUTCFullYear(),
             options.research ?? options.db,
@@ -130,7 +162,8 @@ export function startMembershipSync(
   const run = async () => {
     let wait = options.everyMs ?? DAY_MS;
     try {
-      await syncSp500Membership(options);
+      for (const group of [SP500_HISTORY_GROUP, NDX_HISTORY_GROUP])
+        await syncSp500Membership({ ...options, group });
     } catch (error) {
       // A worker can start before the web deploy has added the table: try again soon.
       wait = options.retryMs ?? RETRY_MS;

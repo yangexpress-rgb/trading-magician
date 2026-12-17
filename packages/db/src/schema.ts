@@ -3865,7 +3865,7 @@ export const groupMembershipPeriod = pgTable(
     primaryKey({ name: 'group_membership_period_pk', columns: [t.groupId, t.symbol, t.fromDate] }),
     index('group_membership_period_dates_idx').on(t.groupId, t.fromDate, t.toDate),
     index('group_membership_period_instrument_idx').on(t.instrumentId),
-    check('group_membership_period_group', sql`${t.groupId} = 'sp500'`),
+    check('group_membership_period_group', sql`${t.groupId} in ('sp500', 'ndx')`),
     check('group_membership_period_dates', sql`${t.toDate} is null or ${t.toDate} > ${t.fromDate}`),
   ],
 );

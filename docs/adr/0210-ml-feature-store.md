@@ -1,0 +1,39 @@
+# ADR 0210: ML feature store v1 inside Pattern Lab
+
+- **Status:** accepted (built in steps)
+- **Date:** 2026-12-17
+- **Design refs:** N753 (Nasdaq-100 history). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
+  (Yong, 2026-12-17). Builds on ADR 0205 (Pattern Lab P0) and ADR 0209 (its data checks).
+
+## Context
+
+The spec asks for a daily point-in-time feature table (families 1–6, cross-sectional ranks, four
+interactions), a labels table, Parquet storage with a feature_version manifest, a daily job and
+CI tests, for the S&P 500 and the Nasdaq-100 from 2010. It proposed a separate Railway service.
+Pattern Lab already keeps a vetted bar store, point-in-time S&P 500 membership with former
+members, factor and rank tables and live data checks on the ML host (Yong's Mac).
+
+## Decision
+
+1. **Location.** The store lives in Pattern Lab on the ML host, not in a Railway service (Yong,
+   2026-12-17). Railway receives only status rows and, later, model scores. Raw vendor prices
+   never leave the host.
+2. **Choices Yong accepted (2026-12-17):** one shared holdout from 2025-01-02, the same as the
+   Pattern Lab lockbox; the §8 interactions are kept and every model result is also reported
+   without them; sectors are today's GICS sector with a hand-made remap of the 2018 and 2023 GICS
+   changes, marked approximate; the store starts 2016-01-04 (the first day of the SIP history);
+   2010–2015 only if a vendor is bought.
+3. **Nasdaq-100 history (N753).** Imported from jmccarrell/n100tickers (MIT licence; yearly files
+   2003-01-01 to 2026-11-17, tickers as traded at the time) by
+   `pnpm --filter @tm/domain groups:ndx-history --dir <folder> --through <day>` into
+   `packages/domain/src/market/groups/ndx-history.ts`. Its members on its last day equal the
+   app's published list (101 names). The worker stores it in `group_membership_period` as group
+   `ndx` beside `sp500` (migration 0178 widens the group check). The app's own Nasdaq-100 back
+   tests still read today's list: `ndx` is not in `POINT_IN_TIME_GROUPS`.
+
+## Consequences
+
+- Removed Nasdaq-100 names without an app listing go through Pattern Lab's former-member and
+  listing checks like S&P 500 names.
+- Further steps (universe for both indexes, sectors, sector ETFs, the ml_v1 feature set, labels,
+  Parquet, the daily job) amend this ADR as they land.

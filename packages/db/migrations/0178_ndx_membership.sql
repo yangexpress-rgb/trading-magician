@@ -1,0 +1,2 @@
+ALTER TABLE "group_membership_period" DROP CONSTRAINT "group_membership_period_group";--> statement-breakpoint
+ALTER TABLE "group_membership_period" ADD CONSTRAINT "group_membership_period_group" CHECK ("group_membership_period"."group_id" in ('sp500', 'ndx'));
