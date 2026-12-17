@@ -41,6 +41,13 @@ import {
   type LabSymbolBars,
 } from './lab-former';
 import { LAB_LISTING_SCHEMA, realStart, vetListings } from './lab-listing';
+import {
+  computeMlFeatures,
+  computeMlLabelRows,
+  ensureMlColumns,
+  LAB_ML_SCHEMA,
+  refreshMlInstruments,
+} from './lab-ml';
 import { markSpinoffRebases, SPINOFF_NOTE, spinoffBreaks, spinoffScales } from './lab-spinoff';
 import { pushOnce } from './ml';
 
@@ -65,6 +72,23 @@ import { pushOnce } from './ml';
  */
 
 export const LAB_GROUP = 'sp500';
+
+/**
+ * Fourfold moves within ten sessions that were checked and are real (crashes, not a
+ * wrong listing): the listings check names them but does not fail on them.
+ */
+export const LAB_REVIEWED_MOVES: readonly {
+  symbol: string;
+  from: string;
+  to: string;
+  why: string;
+}[] = [
+  { symbol: 'FRC', from: '2023-03-01', to: '2023-05-31', why: 'First Republic collapse' },
+  { symbol: 'OKE', from: '2020-03-01', to: '2020-04-30', why: 'March 2020 crash' },
+  { symbol: 'NCLH', from: '2020-03-01', to: '2020-04-30', why: 'March 2020 crash' },
+  { symbol: 'APA', from: '2020-03-01', to: '2020-04-30', why: 'March 2020 crash' },
+  { symbol: 'NBL', from: '2020-03-01', to: '2020-04-30', why: 'March 2020 crash' },
+];
 export const LAB_GROUP_LABEL = 'S&P 500';
 /**
  * The groups whose members the lake prices (ML feature store v1, ADR 0210): the
@@ -165,6 +189,7 @@ export const LAB_SCHEMA = [
    )`,
   ...LAB_LISTING_SCHEMA,
   ...LAB_FORMER_SCHEMA,
+  ...LAB_ML_SCHEMA,
 ];
 
 export interface LabPassOptions {
@@ -186,6 +211,10 @@ export interface LabPassResult {
   barsFetched: number;
   rebased: number;
   featureRows: number;
+  /** ML feature store rows written this pass (ADR 0210). */
+  mlFeatureRows: number;
+  pendingMlFeatures: number;
+  mlLabelRows: number;
   rankedDays: number;
   pendingBars: number;
   pendingFeatures: number;
@@ -488,6 +517,8 @@ async function storeBars(
       // A history on a new basis: its features are worked out again, and with them
       // every day's ranks. (A dividend re-basing scales prices only; features hold.)
       await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+      await tx`delete from lab.ml_feature where instrument_id = ${id}::uuid`;
+      await tx`delete from lab.ml_label where instrument_id = ${id}::uuid`;
       await tx`delete from lab.rank_state where bar_size = ${BAR}`;
     }
     const rows = fresh.map(([day, b], i) => {
@@ -993,45 +1024,61 @@ async function runChecks(
   // 6. Survivorship: former members are in, and every period is accounted for. A former
   // member counts as priced only where its bars cover its time in the index (ten sessions'
   // slack, vetting rule 2); member-days without a bar are what the O315 bound must cover.
-  const [sv] = await sql<
-    {
-      former: number;
-      covered: number;
-      partly: number;
-      unresolved: number;
-      no_data: number;
-      days: number;
-      priced_days: number;
-    }[]
-  >`
-    with periods as (
-      select symbol, instrument_id, greatest(from_date, ${LAB_FROM}::date) as a, to_date as b
-        from lab.membership
-       where group_id = ${LAB_GROUP} and to_date is not null and to_date > ${LAB_FROM}),
-    sess as (select distinct day from lab.market where bar_size = ${BAR}),
-    per as (
-      select p.symbol, p.instrument_id, count(*)::int as days,
-             count(*) filter (where exists (select 1 from lab.bar x
-               where x.instrument_id = p.instrument_id and x.bar_size = ${BAR}
-                 and x.day = s.day))::int as priced
-        from periods p join sess s on s.day >= p.a and s.day < p.b
-       group by p.symbol, p.instrument_id),
-    former as (select distinct symbol, instrument_id from periods)
-    select (select count(*) from former)::int as former,
-      (select count(*) from per where days > 0 and priced >= days - 10)::int as covered,
-      (select count(*) from per where priced > 0 and priced < days - 10)::int as partly,
-      (select count(*) from former where instrument_id is null)::int as unresolved,
-      (select count(*) from former f where exists (select 1 from lab.bar_state s
-        where s.instrument_id = f.instrument_id and s.status = 'no_data'))::int as no_data,
-      coalesce((select sum(days) from per), 0)::int as days,
-      coalesce((select sum(priced) from per), 0)::int as priced_days`;
-  const share = sv && sv.days > 0 ? (100 * sv.priced_days) / sv.days : 100;
+  const survivorship = async (group: string) => {
+    const [sv] = await sql<
+      {
+        former: number;
+        covered: number;
+        partly: number;
+        unresolved: number;
+        no_data: number;
+        days: number;
+        priced_days: number;
+      }[]
+    >`
+      with periods as (
+        select symbol, instrument_id, greatest(from_date, ${LAB_FROM}::date) as a, to_date as b
+          from lab.membership
+         where group_id = ${group} and to_date is not null and to_date > ${LAB_FROM}),
+      sess as (select distinct day from lab.market where bar_size = ${BAR}),
+      per as (
+        select p.symbol, p.instrument_id, count(*)::int as days,
+               count(*) filter (where exists (select 1 from lab.bar x
+                 where x.instrument_id = p.instrument_id and x.bar_size = ${BAR}
+                   and x.day = s.day))::int as priced
+          from periods p join sess s on s.day >= p.a and s.day < p.b
+         group by p.symbol, p.instrument_id),
+      former as (select distinct symbol, instrument_id from periods)
+      select (select count(*) from former)::int as former,
+        (select count(*) from per where days > 0 and priced >= days - 10)::int as covered,
+        (select count(*) from per where priced > 0 and priced < days - 10)::int as partly,
+        (select count(*) from former where instrument_id is null)::int as unresolved,
+        (select count(*) from former f where exists (select 1 from lab.bar_state s
+          where s.instrument_id = f.instrument_id and s.status = 'no_data'))::int as no_data,
+        coalesce((select sum(days) from per), 0)::int as days,
+        coalesce((select sum(priced) from per), 0)::int as priced_days`;
+    return sv;
+  };
+  const groupNames: Record<string, string> = { sp500: 'S&P 500', ndx: 'Nasdaq-100' };
+  const svs = await Promise.all(
+    LAB_LAKE_GROUPS.map(async (g) => [g, await survivorship(g)] as const),
+  );
+  const share = (x: Awaited<ReturnType<typeof survivorship>>) =>
+    x && x.days > 0 ? (100 * x.priced_days) / x.days : 100;
   out.push({
     id: 'survivorship',
     label: 'Former members are included, not just today’s list',
-    passed: (sv?.covered ?? 0) + (sv?.partly ?? 0) > 0 || (sv?.former ?? 0) === 0,
-    checked: sv?.former ?? 0,
-    detail: `${sv?.covered ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced for their whole time in it and ${sv?.partly ?? 0} for part of it; ${share.toFixed(1)}% of their member-days have prices. ${sv?.unresolved ?? 0} (mostly delisted) have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed. The missing member-days are counted in the O315 bound.`,
+    passed: svs.every(
+      ([, x]) => (x?.covered ?? 0) + (x?.partly ?? 0) > 0 || (x?.former ?? 0) === 0,
+    ),
+    checked: svs.reduce((n, [, x]) => n + (x?.former ?? 0), 0),
+    detail:
+      svs
+        .map(
+          ([g, x]) =>
+            `${groupNames[g] ?? g}: ${x?.covered ?? 0} of ${x?.former ?? 0} stocks that left since ${LAB_FROM} are priced for their whole time in it and ${x?.partly ?? 0} for part of it; ${share(x).toFixed(1)}% of their member-days have prices; ${x?.unresolved ?? 0} unmatched, ${x?.no_data ?? 0} without bars.`,
+        )
+        .join(' ') + ' The missing member-days are counted in the O315 bound.',
   });
 
   // 6b. Listings are the companies that were in the index (lab-listing.ts): periods judged
@@ -1047,7 +1094,7 @@ async function runChecks(
     m as (
       select b.instrument_id, b.day, b.close / b.before as ratio from b
        where b.before > 0 and (b.close / b.before > 4 or b.close / b.before < 0.25)
-         and exists (select 1 from lab.membership p where p.group_id = ${LAB_GROUP}
+         and exists (select 1 from lab.membership p where p.group_id = any(${LAB_LAKE_GROUPS}::text[])
                       and p.instrument_id = b.instrument_id and p.from_date <= b.day
                       and (p.to_date is null or b.day < p.to_date)))
     select distinct on (m.instrument_id) coalesce(i.symbol, f.symbol, m.instrument_id::text) as symbol,
@@ -1055,10 +1102,14 @@ async function runChecks(
       from m left join companion.instrument i on i.id = m.instrument_id
       left join lab.former_member f on f.instrument_id = m.instrument_id
      order by m.instrument_id, m.day`;
+  const reviewed = (j: { symbol: string; day: string }) =>
+    LAB_REVIEWED_MOVES.some((r) => r.symbol === j.symbol && j.day >= r.from && j.day <= r.to);
+  const newJumps = jumps.filter((j) => !reviewed(j));
+  const knownJumps = jumps.filter(reviewed);
   out.push({
     id: 'listings_match',
     label: 'Each member is priced with its own company’s history',
-    passed: jumps.length === 0,
+    passed: newJumps.length === 0,
     checked: rejected.length + jumps.length,
     detail: [
       rejected.length
@@ -1067,13 +1118,18 @@ async function runChecks(
             .map((r) => r.symbol)
             .join(', ')}.`
         : 'No membership period was judged another company’s listing.',
-      jumps.length
-        ? `${jumps.length} members moved more than fourfold within ten sessions while in the index: ${jumps
+      newJumps.length
+        ? `${newJumps.length} members moved more than fourfold within ten sessions while in the index, not yet reviewed: ${newJumps
             .slice(0, 12)
             .map((j) => `${j.symbol} (${j.day}, x${Number(j.ratio).toFixed(1)})`)
             .join(', ')}.`
-        : 'No member moved fourfold within ten sessions while in the index.',
-    ].join(' '),
+        : 'No unreviewed fourfold move within ten sessions while in the index.',
+      knownJumps.length
+        ? `Reviewed as real moves: ${knownJumps.map((j) => j.symbol).join(', ')}.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
   });
 
   // 7. Ranks and market context reach the last session the bars reach; members whose bars
@@ -1353,6 +1409,25 @@ export async function runLabPass(
   // New first downloads are judged in the same pass.
   if (fetched.fetched) await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
   const features = await computeFeatures(sql, options);
+  // The ML feature store's per-stock features (ADR 0210), beside the discovery library.
+  await ensureMlColumns(sql);
+  await refreshMlInstruments(sql, LAB_LAKE_GROUPS, LAB_MARKET_SYMBOLS);
+  const ml = await computeMlFeatures(
+    sql,
+    (id) => loadSeries(sql, id),
+    BAR,
+    options.maxFeatureInstruments ?? 200,
+  );
+  const mlLabels = await computeMlLabelRows(
+    sql,
+    (id) => loadSeries(sql, id),
+    BAR,
+    options.maxFeatureInstruments ?? 200,
+  );
+  if (ml.rows || mlLabels.rows)
+    options.log?.(
+      `lab ml_v1: ${ml.rows} feature rows, ${mlLabels.rows} label rows, ${ml.pending + mlLabels.pending} instruments to go`,
+    );
   const ranks = await computeRanks(
     sql,
     all,
@@ -1372,6 +1447,9 @@ export async function runLabPass(
     barsFetched: fetched.fetched,
     rebased: fetched.rebased,
     featureRows: features.rows,
+    mlFeatureRows: ml.rows,
+    pendingMlFeatures: ml.pending + mlLabels.pending,
+    mlLabelRows: mlLabels.rows,
     rankedDays: ranks.days,
     pendingBars: status.bars.pending,
     pendingFeatures: status.features.pending,

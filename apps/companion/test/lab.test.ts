@@ -190,7 +190,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [sv] = await store.sql<{ detail: string }[]>`
       select detail from lab.check_run where id = 'survivorship'`;
     expect(sv?.detail).toMatch(
-      /^1 of 3 stocks .* whole time in it and 0 for part of it; \d+\.\d% of their member-days/,
+      /^S&P 500: 1 of 3 stocks .* whole time in it and 0 for part of it; \d+\.\d% of their member-days/,
     );
     const status = LabStatusPush.parse(
       await labStatus(store.sql, { now: NOW, version: '0.4.0', platform: 'test', checks: [] }),
@@ -231,6 +231,57 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(out.checksFailed).toBe(0);
   });
 
+  it('keeps the ML feature store’s ml_v1 rows beside the library, appended day by day (ADR 0210)', async () => {
+    const sql = store.sql;
+    const [f] = await sql<{ n: number; ids: number; last: string }[]>`
+      select count(*)::int as n, count(distinct instrument_id)::int as ids, max(day)::text as last
+        from lab.ml_feature where version = 'ml_v1'`;
+    expect(f!.ids).toBe(27);
+    expect(f!.last).toBe('2026-12-17');
+    const [lab] = await sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
+    expect(f!.n).toBe(lab!.n);
+    const roles = await sql<{ role: string; n: number }[]>`
+      select role, count(*)::int as n from lab.ml_instrument group by role order by role`;
+    expect(roles).toEqual([
+      { role: 'context', n: 3 },
+      { role: 'stock', n: 25 }, // the member the feed has nothing for included
+    ]);
+    // Full precision, in the column order the Parquet job reads.
+    const [cols] = await sql<{ n: number; first: string }[]>`
+      select count(*)::int as n, min(key) filter (where idx = 0) as first from lab.ml_column`;
+    expect(cols).toMatchObject({ n: 39, first: 'mom_ret_21' }); // 35 spec columns + 4 helpers
+    const [spy] = await sql<{ beta: number }[]>`
+      select f.v[(select idx + 1 from lab.ml_column where key = 'vol_beta_spy_120')] as beta
+        from lab.ml_feature f where f.instrument_id = ${SPY} and f.day = '2026-12-17'`;
+    expect(spy!.beta).toBeCloseTo(1, 12);
+    // Labels (spec §9): a row once bar t+10 exists, stocks only, ending ten sessions later.
+    const [l] = await sql<{ ids: number; end10: string; last: string }[]>`
+      select count(distinct instrument_id)::int as ids, max(label_end_10)::text as end10,
+             max(day)::text as last from lab.ml_label`;
+    expect(l).toMatchObject({ ids: 24, end10: '2026-12-17', last: '2026-12-03' });
+    // The Parquet build runs once per new day, and not again while nothing changed.
+    const { exportMlParquet } = await import('../src/lab-ml');
+    let runs = 0;
+    const run = async () => {
+      runs++;
+      return {
+        code: 0,
+        tail: [
+          JSON.stringify({
+            version: 'ml_v1',
+            written: [2026],
+            last_day: '2026-12-17',
+            rows_by_day: {},
+            seconds: 1,
+          }),
+        ],
+      };
+    };
+    expect((await exportMlParquet(sql, run))?.last_day).toBe('2026-12-17');
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    expect(runs).toBe(1);
+  });
+
   it('downloads a re-based adjusted history again in full, and stored features stay right', async () => {
     rebase.set('S05', { before: '2026-12-17', factor: 0.98 });
     const first = await pass(new Date('2026-12-19T01:00:00Z'));
@@ -267,7 +318,9 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       values ('sp500', 'HOLEY', null, '2016-06-01', '2018-06-01'),
              ('sp500', 'TAILSTOP', null, '2016-06-01', '2018-06-01'),
              ('sp500', 'OLDRULE', null, '2016-06-01', '2018-06-01'),
-             ('ndx', 'NDXGONE', null, '2016-06-01', '2018-06-01')`;
+             ('ndx', 'NDXGONE', null, '2016-06-01', '2018-06-01'),
+             ('ndx', 'DELISTED', null, '2016-06-01', '2018-06-01'),
+             ('ndx', 'LONGGONE', null, '2016-06-01', '2018-06-01')`;
     // Rejected under the first rule (bars stopped a few days before it left): checked again.
     await sql`insert into lab.former_member (symbol, instrument_id, status, member_from, member_to, note)
       values ('OLDRULE', ${formerInstrumentId('OLDRULE')}::uuid, 'rejected', '2016-06-01', '2018-06-01',
@@ -283,6 +336,10 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
           .filter((d) => symbol !== 'HOLEY' || d < '2017-03-01' || d > '2017-03-22')
           // TAILSTOP and OLDRULE stop trading a week before the index drops them.
           .filter((d) => !['TAILSTOP', 'OLDRULE'].includes(symbol) || d < '2018-05-23')
+          // DELISTED stops trading about 50 sessions before the file drops it (rule 3);
+          // LONGGONE about 100.
+          .filter((d) => symbol !== 'DELISTED' || d < '2018-03-20')
+          .filter((d) => symbol !== 'LONGGONE' || d < '2018-01-08')
           .map((d, k) => ({
             t: `${d}T05:00:00Z`,
             o: 20 + k * 0.01,
@@ -311,16 +368,20 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     >`
       select symbol, status, note, instrument_id::text from lab.former_member order by symbol`;
     expect(vetted.map((v) => [v.symbol, v.status])).toEqual([
+      ['DELISTED', 'verified'],
       ['HOLEY', 'rejected'],
+      ['LONGGONE', 'rejected'],
       // A Nasdaq-100 former member is priced like an S&P 500 one (ADR 0210).
       ['NDXGONE', 'verified'],
       ['NOLIST', 'verified'],
       ['OLDRULE', 'verified'],
       ['TAILSTOP', 'verified'],
     ]);
-    expect(vetted[0]?.note).toMatch(/sessions missing/);
-    expect(vetted[4]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
-    const id = vetted[2]!.instrument_id;
+    expect(vetted[1]?.note).toMatch(/sessions missing/);
+    expect(vetted[6]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
+    expect(vetted[0]?.note).toMatch(/trading stopped 5\d sessions before leaving 2018-06-01/);
+    expect(vetted[2]?.note).toMatch(/bars stop 2018-01-05/);
+    const id = vetted[4]!.instrument_id;
     // Every day was ranked again with the former members in.
     const [r] = await sql<{ n: number; first: string }[]>`
       select count(*)::int as n, min(day)::text as first from lab.feature_rank

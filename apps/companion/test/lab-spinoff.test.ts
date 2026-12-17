@@ -28,6 +28,16 @@ describe('spin-offs the feed adjusts as splits', () => {
     expect(breaks[0]!.volumeFactor).toBe(3);
   });
 
+  it('leaves a move whose feed multiple is not near-whole (a merger, not a split-style adjustment)', () => {
+    // POM 2026-10-20: raw +25%, adjusted x0.379, multiple about 3.3.
+    const series = [
+      { day: '2026-10-19', close: 100, closeRaw: 30 },
+      { day: '2026-10-20', close: 37.9, closeRaw: 37.53 },
+    ];
+    expect(isSpinoffBreak(0.379, 1.251)).toBe(true);
+    expect(spinoffBreaks(series)).toHaveLength(0);
+  });
+
   it('scales earlier bars so the break day reads flat and later bars are unchanged', () => {
     const series = TGNA.map(([day, close, closeRaw]) => ({ day, close, closeRaw }));
     const breaks = spinoffBreaks(series);
