@@ -18,10 +18,11 @@ import {
   type DisplayPreferences,
   type LabHostState,
 } from '@tm/domain';
-import { Alert, Badge, Button, buttonClasses, Card, PageHeader, Table, Td, Th } from '@tm/ui';
+import { Alert, Badge, Button, buttonClasses, Card, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { PatternsNav } from '@/components/patterns/patterns-nav';
 import { readResearch } from '@/components/research/research-unavailable';
 import { isAdmin } from '@/lib/server/admin';
 import { appDb, researchFor } from '@/lib/server/db';
@@ -118,10 +119,14 @@ export default async function PatternLabPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Pattern Lab"
-        description="Set an objective and the ML host searches price history for patterns that meet it. Everything here runs on the research computer; trading never waits on it."
-      />
+      {/* Patterns › Pattern Lab: the tabs are the heading (N484, N754). */}
+      <div>
+        <PatternsNav heading />
+        <p className="-mt-2 text-sm text-ink-muted">
+          Set an objective and the ML host searches price history for patterns that meet it.
+          Everything here runs on the research computer; trading never waits on it.
+        </p>
+      </div>
 
       <div data-testid="lab-host-line" data-state={state}>
         <Alert tone={line.tone}>{line.text}</Alert>
