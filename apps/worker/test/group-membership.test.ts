@@ -7,10 +7,10 @@ import {
   syncMembershipPeriods,
 } from '@tm/db';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
-import { nyDate, SP500_PERIODS, SP500_PERIODS_THROUGH } from '@tm/domain';
+import { NDX_PERIODS, nyDate, SP500_PERIODS, SP500_PERIODS_THROUGH } from '@tm/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 import { processNextRun } from '../src/backtests';
-import { syncSp500Membership } from '../src/groups/membership-sync';
+import { NDX_HISTORY_GROUP, syncSp500Membership } from '../src/groups/membership-sync';
 import { resolveBuiltinUniverse } from '../src/universes';
 import { createScenario, syntheticFeed } from './earnings-breakout-scenario';
 
@@ -41,6 +41,33 @@ async function register(db: TestDatabase, symbols: readonly string[]) {
     .returning({ id: schema.instruments.id, symbol: schema.instruments.symbol });
   return new Map(rows.map((r) => [r.symbol, r.id]));
 }
+
+describe('Nasdaq-100 membership import (ML feature store v1)', () => {
+  it('stores the Nasdaq-100 history as its own group beside the S&P 500', async () => {
+    t = await createTestDatabase();
+    const listed = await register(t, ['AAPL', 'TSLA']);
+    const report = await syncSp500Membership({
+      db: t.owner.db,
+      resolve: async (symbols) => new Map([...listed].filter(([s]) => symbols.includes(s))),
+      barsFrom: '2016-01-04',
+      now: () => new Date('2026-12-17T15:00:00Z'),
+      logger: silent,
+      group: NDX_HISTORY_GROUP,
+    });
+    expect(report.group).toBe('ndx');
+    expect(report.inserted).toBe(NDX_PERIODS.length);
+    expect(report.byYear).toEqual([]);
+    const on = async (date: string) =>
+      (await membersAsOf(t!.owner.db, 'ndx', date)).map((m) => m.symbol);
+    // Contemporaneous tickers: Priceline was PCLN in 2010; Tesla joined in 2013.
+    expect(await on('2010-06-01')).toContain('PCLN');
+    expect(await on('2010-06-01')).not.toContain('TSLA');
+    expect(await on('2020-06-01')).toContain('TSLA');
+    expect((await on('2026-11-17')).length).toBeGreaterThanOrEqual(100);
+    expect(await on('2020-06-01')).not.toContain('XOM');
+    expect((await storedPeriods(t.owner.db, 'sp500')).length).toBe(0);
+  });
+});
 
 describe('S&P 500 membership import (N324)', () => {
   it('stores every period, resolves renames to one instrument, and answers as of a date (C1, C3)', async () => {

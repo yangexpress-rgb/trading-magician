@@ -1,3 +1,4 @@
+import { NDX_HISTORY_PERIODS, NDX_HISTORY_THROUGH } from './groups/ndx-history';
 import { SP500_HISTORY_PERIODS, SP500_HISTORY_THROUGH } from './groups/sp500-history';
 import { stockGroup, type StockGroupId } from './stock-groups';
 
@@ -33,6 +34,16 @@ export const SP500_PERIODS: readonly MembershipPeriod[] = SP500_HISTORY_PERIODS.
 
 /** The last day the imported file describes; later changes arrive with the next import. */
 export const SP500_PERIODS_THROUGH = SP500_HISTORY_THROUGH;
+
+/**
+ * Point-in-time Nasdaq-100 membership (ML feature store v1, 2026-12-17). Stored
+ * beside the S&P 500's for Pattern Lab; the app's own Nasdaq-100 back tests still
+ * read today's list (the group is not in POINT_IN_TIME_GROUPS).
+ */
+export const NDX_PERIODS: readonly MembershipPeriod[] = NDX_HISTORY_PERIODS.map(
+  ([symbol, from, to]) => ({ symbol, from, to }),
+);
+export const NDX_PERIODS_THROUGH = NDX_HISTORY_THROUGH;
 
 /**
  * How current a group's member data is, as a back test or pattern scan reads
@@ -129,3 +140,4 @@ export function currentSymbolFor(period: MembershipPeriod): string | undefined {
   }
 }
 export { SP500_HISTORY_SOURCE } from './groups/sp500-history';
+export { NDX_HISTORY_SOURCE } from './groups/ndx-history';
