@@ -14,6 +14,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { listCycleExitChecks } from '../src/cycle-exit-checks';
+import { listStrategyEntryChecks } from '../src/run-entry-checks';
 import { recordTriggerEvent } from '../src/runtime';
 import { leafCalculation, verdictText } from '@tm/domain/trigger-explain';
 import { listOpenIncidents, openIncident, resolveIncident } from '../src/incidents';
@@ -1649,5 +1650,81 @@ describe('cycle exit checks (N657)', () => {
     expect(out.checks[0]!.dataTime).toBe(day('2026-12-08').toISOString());
 
     await expect(as(userB, (tx) => listCycleExitChecks(tx, c.cycleId))).rejects.toThrow(OrderError);
+  });
+});
+
+describe('strategy entry checks (N750, O-054)', () => {
+  it('lists every Entry check of the strategy, also those that entered nothing', async () => {
+    const c = await startCycle('Entry checks');
+    const day = (d: string) => new Date(`${d}T21:00:00Z`);
+    const member = {
+      v: 1,
+      truth: false,
+      leaves: [
+        {
+          id: 'rsi',
+          leftId: 'rsi-l',
+          measure: 'RSI(2, 1d) of DEMO-A',
+          reading: '23.4',
+          operator: 'lt',
+          needed: '10',
+          threshold: '10',
+          met: false,
+        },
+      ],
+      anchors: [],
+    };
+    await asA(async (tx) => {
+      // Before N742: no detail, only values.
+      await recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        phase: 'entry',
+        dataTime: day('2026-12-15'),
+        evaluatedAt: new Date(day('2026-12-15').getTime() + 5 * 60_000),
+        result: false,
+        qualified: false,
+        values: {},
+      });
+      await recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        phase: 'entry',
+        dataTime: day('2026-12-17'),
+        evaluatedAt: new Date(day('2026-12-17').getTime() + 5 * 60_000),
+        result: false,
+        qualified: false,
+        values: {},
+        detail: { v: 1, truth: false, leaves: [], anchors: [], byInstrument: { [demoA]: member } },
+      });
+      // Exit checks are not entry checks.
+      await recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        cycleId: c.cycleId,
+        phase: 'exit',
+        dataTime: day('2026-12-16'),
+        evaluatedAt: day('2026-12-16'),
+        result: false,
+        qualified: false,
+        values: {},
+      });
+    });
+
+    const out = await asA((tx) => listStrategyEntryChecks(tx, c.strategyId));
+    expect(out.more).toBe(false);
+    expect(out.checks.map((x) => [x.dataTime, x.result, x.acted])).toEqual([
+      [day('2026-12-17').toISOString(), 'false', false],
+      [day('2026-12-15').toISOString(), 'false', false],
+    ]);
+    expect(out.checks[0]!.explainStored).toBe(true);
+    expect(out.checks[0]!.members).toEqual([
+      { instrumentId: demoA, symbol: 'DEMO-A', explain: member },
+    ]);
+    expect(out.checks[1]!.members).toBeNull();
+    expect(out.checks[1]!.explainStored).toBe(false);
+
+    const other = await as(userB, (tx) => listStrategyEntryChecks(tx, c.strategyId));
+    expect(other.checks).toEqual([]);
   });
 });
