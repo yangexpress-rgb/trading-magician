@@ -242,7 +242,7 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   const card = page.getByTestId('lab-candidate');
   await expect(card).toHaveAttribute('data-verdict', 'holds_up');
   await expect(card).toContainText('at or below 18.50 (its 20th percentile)');
-  await expect(card).toContainText('99% chance it is real');
+  await expect(card).toContainText('Score after correcting for the search: 99%, needs 95%');
   await expect(card.getByTestId('lab-candidate-years')).toContainText('2018');
   await card.getByRole('button', { name: 'Open the lockbox' }).click();
   await expect(card.getByTestId('lab-lockbox-result')).toContainText('waiting for the ML host');
