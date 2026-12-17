@@ -203,6 +203,7 @@ const orders = (runtimeId: string) =>
   asUser((tx) =>
     tx
       .select({
+        id: schema.orderIntents.id,
         phase: schema.orderIntents.phase,
         label: schema.orderIntents.legLabel,
         direction: schema.orderIntents.direction,
@@ -456,6 +457,23 @@ describe('state machine on paper (ADR 0124 P3a)', LIFECYCLE, () => {
     expect(sells).toHaveLength(1);
     expect(sells[0]).toMatchObject({ instrumentId: demoA, phase: 'exit' });
     expect(o.filter((x) => x.direction === 'buy' && x.instrumentId === demoB)).toHaveLength(0);
+    // N754: the sell decided on Oct 8's close records that close ($1) as its
+    // reference, with the feed's last trade beside it.
+    const [sellRef] = await asUser((tx) =>
+      tx
+        .select({
+          price: schema.orderIntents.referencePrice,
+          detail: schema.orderIntents.referenceDetail,
+        })
+        .from(schema.orderIntents)
+        .where(eq(schema.orderIntents.id, sells[0]!.id)),
+    );
+    expect(Number(sellRef!.price)).toBe(1);
+    expect(sellRef!.detail).toMatchObject({
+      basis: 'session_close',
+      session: '2026-10-08',
+      lastTrade: { price: expect.any(String) },
+    });
     const transitions = await asUser((tx) => listTransitions(tx, runtimeId));
     expect(transitions.at(-1)).toMatchObject({
       kind: 'switch',
