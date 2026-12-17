@@ -47,6 +47,7 @@ export function companionJobs(
   cloud: CloudData = new CloudData(client),
   miner?: MinerRunner,
   labRuns: LabRuns = new LabRuns(store.sql, client, cloud, noEngine),
+  log?: (line: string) => void,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -155,6 +156,7 @@ export function companionJobs(
             ...(await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
               version: COMPANION_VERSION,
               platform: platformName(),
+              ...(log ? { log } : {}),
               symbolBars: async (request) =>
                 (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
             })),
@@ -292,7 +294,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     return await runJobs(
-      companionJobs(store, client, trainer, cloud, miner, labRuns),
+      companionJobs(store, client, trainer, cloud, miner, labRuns, options.log),
       options.signal,
       {
         ...options.hooks,
