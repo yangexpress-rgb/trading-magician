@@ -6,6 +6,7 @@ import { runCompanion } from '../src/companion';
 import { newConfig, type CompanionConfig } from '../src/config';
 import { startLocalStore } from '../src/store';
 import { jobStates } from '../src/sync';
+import { freePort } from './free-port';
 
 /**
  * The companion core end to end (ADR 0116, S2 step 2): a real local Postgres
@@ -15,7 +16,7 @@ import { jobStates } from '../src/sync';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+const port = await freePort();
 
 let dir: string;
 let home: string;

@@ -8,6 +8,7 @@ import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '..
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
 import { startLocalStore, type LocalStore } from '../src/store';
+import { freePort } from './free-port';
 
 /**
  * Pattern Lab P0 on the ML host (requirements v0.1 §3–§4, N741, ADR 0205),
@@ -18,7 +19,7 @@ import { startLocalStore, type LocalStore } from '../src/store';
  */
 
 const isRoot = process.getuid?.() === 0;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+const port = await freePort();
 const NOW = new Date('2026-12-17T01:00:00Z');
 const LAST = '2026-12-16';
 
