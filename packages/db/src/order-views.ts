@@ -14,7 +14,16 @@ import {
   valuationSession,
   type OptionOrderDetail,
   type RunSurfaceDetail,
+  CONTEXT_INSTRUMENT_ID,
+  walkExpressions,
+  type ConditionNode,
 } from '@tm/domain';
+import {
+  explainFromValues,
+  isTriggerExplain,
+  type ExplainAnchor,
+  type TriggerExplain,
+} from '@tm/domain/trigger-explain';
 import Decimal from 'decimal.js';
 import { and, asc, count, desc, eq, inArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { accountFeedChains, fallbackInUse } from './account-feeds';
@@ -720,6 +729,14 @@ export interface OrderDetail extends OrderRow {
     dataTime: string;
     evaluatedAt: string;
     values: unknown;
+    /**
+     * Why it came out as it did (N739): the explanation stored at evaluation,
+     * or for older events the stored values joined against the order's
+     * version by expression id. Null when neither can be made.
+     */
+    explain: TriggerExplain | null;
+    /** Whether `explain` was stored at evaluation (false: rebuilt from the values). */
+    explainStored: boolean;
   } | null;
   fills: { id: string; quantity: string; price: string; fee: string; filledAt: string }[];
   timeline: OrderTimelineItem[];
@@ -788,6 +805,118 @@ async function orderDecision(
         }
       : null,
   };
+}
+
+/** The stored explanation for this order's instrument: a selection run keeps one per member. */
+function storedExplain(detail: unknown, instrumentId: string): TriggerExplain | null {
+  if (!isTriggerExplain(detail)) return null;
+  const by = (detail as { byInstrument?: Record<string, unknown> }).byInstrument;
+  const own = by?.[instrumentId];
+  return isTriggerExplain(own) ? own : detail;
+}
+
+/**
+ * N739: why the order's trigger event came out as it did. Events stored
+ * before N739 hold only {expression id: value}: they are joined against the
+ * order's version, and an exit's holding numbers are taken from its cycle
+ * when the event is the one that closed the cycle (its closes stop moving
+ * then) and from the cycle's Entry fills.
+ */
+async function triggerExplainOf(
+  tx: Transaction,
+  order: OrderRow,
+  trigger: typeof triggerEvents.$inferSelect,
+  condition: ConditionNode | null,
+): Promise<{ explain: TriggerExplain | null; explainStored: boolean }> {
+  const stored = storedExplain(trigger.detail, order.instrumentId);
+  if (stored) return { explain: stored, explainStored: true };
+  const values = trigger.values;
+  if (!condition || typeof values !== 'object' || values === null || 'kind' in values)
+    return { explain: null, explainStored: false };
+  const ids = new Set<string>();
+  for (const e of walkExpressions(condition))
+    if ('instrumentId' in e && e.instrumentId !== CONTEXT_INSTRUMENT_ID) ids.add(e.instrumentId);
+  const names = new Map<string, string>([[order.instrumentId, order.symbol]]);
+  if (ids.size > 0)
+    for (const r of await tx
+      .select({ id: instruments.id, symbol: instruments.symbol })
+      .from(instruments)
+      .where(inArray(instruments.id, [...ids])))
+      names.set(r.id, r.symbol);
+  const anchors = order.phase === 'exit' ? await exitAnchors(tx, order, trigger) : [];
+  const truth = trigger.result === 'true' ? true : trigger.result === 'false' ? false : null;
+  return {
+    explain: explainFromValues(
+      condition,
+      values as Record<string, unknown>,
+      (id) => names.get(id),
+      truth,
+      {
+        contextInstrumentId: order.instrumentId,
+        anchors,
+      },
+    ),
+    explainStored: false,
+  };
+}
+
+/** The holding numbers an old exit check read, where the cycle still holds them (N739). */
+async function exitAnchors(
+  tx: Transaction,
+  order: OrderRow,
+  trigger: typeof triggerEvents.$inferSelect,
+): Promise<ExplainAnchor[]> {
+  const [cycle] = await tx
+    .select({ state: strategyCycles.state, exitTriggerEventId: strategyCycles.exitTriggerEventId })
+    .from(strategyCycles)
+    .where(eq(strategyCycles.id, order.cycleId));
+  if (!cycle) return [];
+  const entryFills = await tx
+    .select({
+      instrumentId: orderIntents.instrumentId,
+      side: orderIntents.side,
+      quantity: fills.quantity,
+      price: fills.price,
+      filledAt: fills.filledAt,
+    })
+    .from(fills)
+    .innerJoin(orderIntents, eq(orderIntents.id, fills.intentId))
+    .where(and(eq(orderIntents.cycleId, order.cycleId), eq(orderIntents.phase, 'entry')));
+  const state = (cycle.state ?? {}) as {
+    peaks?: Record<string, { peak: string; close: string; at?: number }>;
+    daysHeld?: number;
+  };
+  // The cycle's kept closes and days held are those of its last check while
+  // open: the check that closed it, and only that one, can borrow them.
+  const decided = cycle.exitTriggerEventId === trigger.id;
+  const byInstrument = new Map<string, typeof entryFills>();
+  for (const f of entryFills)
+    byInstrument.set(f.instrumentId, [...(byInstrument.get(f.instrumentId) ?? []), f]);
+  const out: ExplainAnchor[] = [];
+  for (const [id, rows] of byInstrument) {
+    let qty = new Decimal(0);
+    let cost = new Decimal(0);
+    for (const r of rows) {
+      qty = qty.plus(r.quantity);
+      cost = cost.plus(new Decimal(r.quantity).times(r.price));
+    }
+    if (qty.isZero()) continue;
+    const short = rows[0]?.side === 'sell_short';
+    const first = Math.min(...rows.map((r) => r.filledAt.getTime()));
+    const k = decided ? state.peaks?.[id] : undefined;
+    out.push({
+      instrumentId: id,
+      symbol: id === order.instrumentId ? order.symbol : '?',
+      side: short ? 'short' : 'long',
+      quantity: (short ? qty.negated() : qty).toString(),
+      entryPrice: cost.div(qty).toString(),
+      entryAt: new Date(first).toISOString(),
+      ...(k ? { bestClose: k.peak, close: k.close } : {}),
+      ...(k?.at !== undefined ? { closeAt: new Date(k.at).toISOString() } : {}),
+      ...(decided && state.daysHeld !== undefined ? { daysHeld: state.daysHeld } : {}),
+    });
+  }
+  return out;
 }
 
 export async function getOrderDetail(tx: Transaction, intentId: string): Promise<OrderDetail> {
@@ -860,6 +989,7 @@ export async function getOrderDetail(tx: Transaction, intentId: string): Promise
           dataTime: trigger.dataTime.toISOString(),
           evaluatedAt: trigger.evaluatedAt.toISOString(),
           values: trigger.values,
+          ...(await triggerExplainOf(tx, order, trigger, phaseRule?.condition ?? null)),
         }
       : null,
     fills: fillRows.map((f) => ({

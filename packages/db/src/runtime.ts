@@ -1235,6 +1235,8 @@ export interface TriggerEventInput {
   result: boolean | undefined;
   qualified: boolean;
   values: Record<string, string | null>;
+  /** Why it came out as it did (N739): a `TriggerExplain`, per comparison with the holding's anchors. */
+  detail?: unknown;
 }
 
 export async function recordTriggerEvent(tx: Transaction, e: TriggerEventInput): Promise<string> {
@@ -1251,6 +1253,7 @@ export async function recordTriggerEvent(tx: Transaction, e: TriggerEventInput):
       result: e.result === undefined ? 'unknown' : String(e.result),
       qualified: e.qualified,
       values: e.values,
+      detail: e.detail ?? null,
     })
     .returning({ id: triggerEvents.id });
   if (!row) throw new Error('Failed to record the trigger event');

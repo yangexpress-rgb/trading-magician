@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { listCycleExitChecks } from '../src/cycle-exit-checks';
 import { recordTriggerEvent } from '../src/runtime';
+import { leafCalculation, verdictText } from '@tm/domain/trigger-explain';
 import { listOpenIncidents, openIncident, resolveIncident } from '../src/incidents';
 import { issueLabNumber } from '../src/library-lab';
 import { listenForExecutionChanges } from '../src/notify';
@@ -1502,6 +1503,103 @@ describe('incidents (§8.5, §8.6)', () => {
       tx.select().from(auditEvents).where(eq(auditEvents.resourceId, first.incidentId)),
     );
     expect(audit.map((a) => a.action).sort()).toEqual(['incident.opened', 'incident.resolved']);
+  });
+});
+
+describe('order trigger reason (N739)', () => {
+  const offPeak = () => ({
+    kind: 'position' as const,
+    id: 'peak-x',
+    field: 'off_peak_pct' as const,
+    instrumentId: demoA,
+    interval: '1d' as const,
+    adjustment: 'split_and_dividend' as const,
+    session: 'regular' as const,
+  });
+  function exitDefinition(): StrategyDefinition {
+    const def = definition();
+    def.exit.condition = {
+      kind: 'group',
+      id: 'exit-g',
+      op: 'or',
+      negate: false,
+      children: [
+        {
+          kind: 'comparison',
+          id: 'peak-c',
+          operator: 'gte',
+          left: offPeak(),
+          right: { kind: 'constant', id: 'peak-k', value: '8' },
+        },
+      ],
+    };
+    return def;
+  }
+
+  it('labels an older exit check from the version and borrows the cycle kept closes', async () => {
+    const c = await startCycle('Reason (old)', exitDefinition());
+    const eventId = await asA((tx) =>
+      recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        cycleId: c.cycleId,
+        phase: 'exit',
+        dataTime: new Date('2026-12-16T21:00:00Z'),
+        evaluatedAt: new Date('2026-12-16T21:05:02Z'),
+        result: true,
+        qualified: true,
+        values: { 'peak-x': '9.1336722847191640978' },
+      }),
+    );
+    await t.ownerSql`update strategy_cycle set exit_trigger_event_id = ${eventId},
+      state = state || ${t.ownerSql.json({ peaks: { [demoA]: { peak: '101.0277', close: '91.8' } }, daysHeld: 7 })}
+      where id = ${c.cycleId}`;
+    await roundTrip(c, c.cycleId, {
+      buy: '101.0277',
+      sell: '91.8',
+      exit: { triggerEventId: eventId },
+    });
+    const [exitOrder] = await t.ownerSql<{ id: string }[]>`
+      select id from order_intent where cycle_id = ${c.cycleId} and phase = 'exit'`;
+    const d = await asA((tx) => getOrderDetail(tx, exitOrder!.id));
+    const x = d.triggerEvent!.explain!;
+    expect(d.triggerEvent!.explainStored).toBe(false);
+    expect(x.leaves).toEqual([
+      expect.objectContaining({
+        measure: 'DEMO-A position off best close since entry %',
+        met: true,
+      }),
+    ]);
+    expect(verdictText(x, 'exit')).toBe(
+      'Exit fired: DEMO-A position off best close since entry % was 9.13, needed ≥ 8',
+    );
+    expect(leafCalculation(x.leaves[0]!, x.anchors)).toBe(
+      'best close $101.03 → close $91.80 = 9.13% given back',
+    );
+  });
+
+  it('serves the explanation stored at evaluation, the order instrument first', async () => {
+    const c = await startCycle('Reason (stored)', exitDefinition());
+    const own = { v: 1, truth: true, leaves: [], anchors: [] };
+    const eventId = await asA((tx) =>
+      recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        cycleId: c.cycleId,
+        phase: 'exit',
+        dataTime: new Date(),
+        evaluatedAt: new Date(),
+        result: true,
+        qualified: true,
+        values: {},
+        detail: { v: 1, truth: false, leaves: [], anchors: [], byInstrument: { [demoA]: own } },
+      }),
+    );
+    await roundTrip(c, c.cycleId, { buy: '100', sell: '101', exit: { triggerEventId: eventId } });
+    const [exitOrder] = await t.ownerSql<{ id: string }[]>`
+      select id from order_intent where cycle_id = ${c.cycleId} and phase = 'exit'`;
+    const d = await asA((tx) => getOrderDetail(tx, exitOrder!.id));
+    expect(d.triggerEvent).toMatchObject({ explainStored: true, explain: own });
   });
 });
 

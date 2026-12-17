@@ -6,6 +6,7 @@ import {
   type StrategyDefinition,
   type MachineDefinition,
 } from '@tm/domain';
+import type { TriggerExplain } from '@tm/domain/trigger-explain';
 import { z } from 'zod';
 
 /**
@@ -296,6 +297,9 @@ export interface OrderDetailDto extends OrderRowDto {
     dataTime: string;
     evaluatedAt: string;
     values: Record<string, unknown>;
+    /** Why it came out as it did (N739); rebuilt from `values` for older events. */
+    explain: TriggerExplain | null;
+    explainStored: boolean;
   } | null;
   fills: { id: string; quantity: string; price: string; fee: string; filledAt: string }[];
   timeline: {

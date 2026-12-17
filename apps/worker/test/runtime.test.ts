@@ -451,6 +451,7 @@ describe('paper runtime: Entry first, Exit second (§6.9)', { timeout: 30_000 },
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ phase: 'entry', result: 'true', qualified: false });
     expect(Object.keys(events[0]!.values as object)).toEqual(['in-px']);
+    expect(events[0]!.detail).toMatchObject({ v: 1, truth: true, leaves: [{ leftId: 'in-px' }] });
     await stopAll();
   });
 });
@@ -794,6 +795,19 @@ describe('paper runtime: position values in Exit rules', () => {
     const values = exitEvent!.values as Record<string, string | null>;
     expect(Number(values['tp-entry'])).toBeCloseTo(Number(fill!.price), 6);
     expect(values['tp-gain']).not.toBeNull();
+    // N739: the check keeps each condition's words, reading and the holding's anchors.
+    const detail = exitEvent!.detail as {
+      truth: boolean;
+      leaves: { leftId: string; reading: string | null; met: boolean | null; measure: string }[];
+      anchors: { entryPrice: string; entryAt?: string }[];
+    };
+    expect(detail.truth).toBe(true);
+    expect(detail.leaves.find((l) => l.leftId === 'tp-gain')).toMatchObject({
+      reading: values['tp-gain'],
+    });
+    expect(detail.leaves.some((l) => l.met === true)).toBe(true);
+    expect(Number(detail.anchors[0]!.entryPrice)).toBeCloseTo(Number(fill!.price), 6);
+    expect(detail.anchors[0]!.entryAt).toBeDefined();
     await stopAll();
   });
 });
