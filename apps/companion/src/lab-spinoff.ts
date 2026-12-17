@@ -43,6 +43,9 @@ export interface SpinoffPoint {
   closeRaw: number | null;
 }
 
+/** How far the feed's multiple may sit from a whole number (3% of it). */
+export const SPINOFF_WHOLE_TOLERANCE = 0.03;
+
 export function isSpinoffBreak(adjRatio: number, rawRatio: number): boolean {
   return (
     (adjRatio < SPINOFF_ADJ_LOW || adjRatio > SPINOFF_ADJ_HIGH) &&
@@ -62,9 +65,12 @@ export function spinoffBreaks(series: readonly SpinoffPoint[]): SpinoffBreak[] {
     const adj = b.close / a.close;
     const raw = b.closeRaw / a.closeRaw;
     if (!isSpinoffBreak(adj, raw)) continue;
-    // The feed's multiple: raw ÷ adjusted move, a whole number (or its inverse).
+    // The feed's multiple: raw ÷ adjusted move, a whole number (or its inverse). A move
+    // whose multiple is not near-whole is no split-style adjustment (a merger, say): kept.
     const m = raw / adj;
-    const volumeFactor = m >= 1 ? Math.round(m) : 1 / Math.round(1 / m);
+    const whole = m >= 1 ? Math.round(m) : Math.round(1 / m);
+    if (whole < 2 || Math.abs((m >= 1 ? m : 1 / m) / whole - 1) > SPINOFF_WHOLE_TOLERANCE) continue;
+    const volumeFactor = m >= 1 ? whole : 1 / whole;
     out.push({ index: i, day: b.day, priceFactor: adj, volumeFactor });
   }
   return out;

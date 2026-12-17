@@ -190,7 +190,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [sv] = await store.sql<{ detail: string }[]>`
       select detail from lab.check_run where id = 'survivorship'`;
     expect(sv?.detail).toMatch(
-      /^1 of 3 stocks .* whole time in it and 0 for part of it; \d+\.\d% of their member-days/,
+      /^S&P 500: 1 of 3 stocks .* whole time in it and 0 for part of it; \d+\.\d% of their member-days/,
     );
     const status = LabStatusPush.parse(
       await labStatus(store.sql, { now: NOW, version: '0.4.0', platform: 'test', checks: [] }),
@@ -267,7 +267,9 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       values ('sp500', 'HOLEY', null, '2016-06-01', '2018-06-01'),
              ('sp500', 'TAILSTOP', null, '2016-06-01', '2018-06-01'),
              ('sp500', 'OLDRULE', null, '2016-06-01', '2018-06-01'),
-             ('ndx', 'NDXGONE', null, '2016-06-01', '2018-06-01')`;
+             ('ndx', 'NDXGONE', null, '2016-06-01', '2018-06-01'),
+             ('ndx', 'DELISTED', null, '2016-06-01', '2018-06-01'),
+             ('ndx', 'LONGGONE', null, '2016-06-01', '2018-06-01')`;
     // Rejected under the first rule (bars stopped a few days before it left): checked again.
     await sql`insert into lab.former_member (symbol, instrument_id, status, member_from, member_to, note)
       values ('OLDRULE', ${formerInstrumentId('OLDRULE')}::uuid, 'rejected', '2016-06-01', '2018-06-01',
@@ -283,6 +285,10 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
           .filter((d) => symbol !== 'HOLEY' || d < '2017-03-01' || d > '2017-03-22')
           // TAILSTOP and OLDRULE stop trading a week before the index drops them.
           .filter((d) => !['TAILSTOP', 'OLDRULE'].includes(symbol) || d < '2018-05-23')
+          // DELISTED stops trading about 50 sessions before the file drops it (rule 3);
+          // LONGGONE about 100.
+          .filter((d) => symbol !== 'DELISTED' || d < '2018-03-20')
+          .filter((d) => symbol !== 'LONGGONE' || d < '2018-01-08')
           .map((d, k) => ({
             t: `${d}T05:00:00Z`,
             o: 20 + k * 0.01,
@@ -311,16 +317,20 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     >`
       select symbol, status, note, instrument_id::text from lab.former_member order by symbol`;
     expect(vetted.map((v) => [v.symbol, v.status])).toEqual([
+      ['DELISTED', 'verified'],
       ['HOLEY', 'rejected'],
+      ['LONGGONE', 'rejected'],
       // A Nasdaq-100 former member is priced like an S&P 500 one (ADR 0210).
       ['NDXGONE', 'verified'],
       ['NOLIST', 'verified'],
       ['OLDRULE', 'verified'],
       ['TAILSTOP', 'verified'],
     ]);
-    expect(vetted[0]?.note).toMatch(/sessions missing/);
-    expect(vetted[4]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
-    const id = vetted[2]!.instrument_id;
+    expect(vetted[1]?.note).toMatch(/sessions missing/);
+    expect(vetted[6]?.note).toMatch(/trading stopped 6 sessions before leaving 2018-06-01/);
+    expect(vetted[0]?.note).toMatch(/trading stopped 5\d sessions before leaving 2018-06-01/);
+    expect(vetted[2]?.note).toMatch(/bars stop 2018-01-05/);
+    const id = vetted[4]!.instrument_id;
     // Every day was ranked again with the former members in.
     const [r] = await sql<{ n: number; first: string }[]>`
       select count(*)::int as n, min(day)::text as first from lab.feature_rank

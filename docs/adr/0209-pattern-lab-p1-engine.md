@@ -112,6 +112,16 @@ whether anything it found is real, with every try counted.
    features and every day's ranks are worked out again. The app's own back tests read the same
    adjusted prices and are not changed here.
 
+   Amended again 2026-12-17 (after the Nasdaq-100 pass): a break counts only when the feed's
+   multiple is within 3% of a whole number of 2 or more (POM 2026-10-20 moved ×3.3, a merger, not
+   a split-style adjustment). `listings_match` fails only on fourfold moves nobody has reviewed;
+   reviewed real moves (`LAB_REVIEWED_MOVES`: FRC 2023, OKE, NCLH, APA and NBL in March 2020) are
+   named but pass, and the check looks at both lake groups. Vetting rule 3: a former member's
+   trading may end up to 60 sessions before its recorded exit (the listing was delisted and the
+   index file's exit is late: WBD stopped 2026-10-05, the Nasdaq-100 file drops it 2026-12-16);
+   the sessions after its last bar stay unpriced and count in the O315 bound. `survivorship`
+   reports each lake group (S&P 500 and Nasdaq-100).
+
 6. **Engine corrections after the first trial on real data (2026-12-17).** A dry run of run 1's
    labels on the Mac (41,086 trials, 8 min 47 s, 4 GB) showed the bar could not be passed: the
    Sharpe spread across tries was 1,583, inflated by rules that fired on a handful of days, and
