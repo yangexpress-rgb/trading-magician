@@ -97,7 +97,8 @@ export type PushKind =
   | 'factor_coverage_report'
   | 'study_register'
   | 'study_results'
-  | 'lab_status';
+  | 'lab_status'
+  | 'lab_run_state';
 
 export type FetchKind =
   | 'members'
@@ -109,7 +110,9 @@ export type FetchKind =
   | 'pattern_scan'
   | 'pattern_decay_due'
   | 'research_export'
-  | 'trackb_sip';
+  | 'trackb_sip'
+  | 'lab_runs'
+  | 'lab_symbol_bars';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

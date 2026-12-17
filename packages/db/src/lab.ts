@@ -1,4 +1,11 @@
-import { LabStatusPush } from '@tm/domain';
+import {
+  LabObjective,
+  LabRunSpec,
+  LabRunStatePush,
+  LabStatusPush,
+  type LabRunStage,
+  type LabRunStatus,
+} from '@tm/domain';
 import { sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 
@@ -136,4 +143,240 @@ export async function chooseLabHost(
   await db.execute(
     sql`select lab_choose_host(${input.producerUserId}::uuid, ${input.connectionId}::uuid, ${input.byUserId}::uuid)`,
   );
+}
+
+/* ---------- Discovery runs (P1, N744, ADR 0208) ---------- */
+
+export interface LabRunRow {
+  id: string;
+  runNo: number;
+  objectiveId: string;
+  objective: LabObjective;
+  lockbox: { from: string; to: string; committedAt: string };
+  requestedBy: string | null;
+  requestedAt: string;
+  seed: number;
+  trialCap: number;
+  maxConditions: number;
+  status: LabRunStatus;
+  stage: LabRunStage | null;
+  progress: { done: number; total: number } | null;
+  message: string | null;
+  error: string | null;
+  hostConnectionId: string | null;
+  receivedAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  stateAt: string | null;
+}
+
+const iso = (v: Date | string | null): string | null => (v ? new Date(v).toISOString() : null);
+const dayText = (v: Date | string): string =>
+  typeof v === 'string' ? v.slice(0, 10) : v.toISOString().slice(0, 10);
+
+type RunDbRow = {
+  id: string;
+  run_no: number;
+  objective_id: string;
+  definition: unknown;
+  lockbox_from: Date | string;
+  lockbox_to: Date | string;
+  committed_at: Date | string;
+  requested_by: string | null;
+  requested_at: Date | string;
+  seed: number;
+  trial_cap: number;
+  max_conditions: number;
+  status: string;
+  stage: string | null;
+  progress: unknown;
+  message: string | null;
+  error: string | null;
+  host_connection_id: string | null;
+  received_at: Date | string | null;
+  started_at: Date | string | null;
+  finished_at: Date | string | null;
+  state_at: Date | string | null;
+};
+
+const RUN_COLUMNS = sql`r.id::text, r.run_no, r.objective_id::text, o.definition,
+  o.lockbox_from::text, o.lockbox_to::text, o.committed_at, r.requested_by::text,
+  r.requested_at, r.seed, r.trial_cap, r.max_conditions, r.status, r.stage, r.progress,
+  r.message, r.error, r.host_connection_id::text, r.received_at, r.started_at,
+  r.finished_at, r.state_at`;
+
+function toRun(r: RunDbRow): LabRunRow | undefined {
+  const objective = LabObjective.safeParse(r.definition);
+  if (!objective.success) return undefined;
+  const progress =
+    r.progress && typeof r.progress === 'object'
+      ? (r.progress as { done: number; total: number })
+      : null;
+  return {
+    id: r.id,
+    runNo: r.run_no,
+    objectiveId: r.objective_id,
+    objective: objective.data,
+    lockbox: {
+      from: dayText(r.lockbox_from),
+      to: dayText(r.lockbox_to),
+      committedAt: new Date(r.committed_at).toISOString(),
+    },
+    requestedBy: r.requested_by,
+    requestedAt: new Date(r.requested_at).toISOString(),
+    seed: r.seed,
+    trialCap: r.trial_cap,
+    maxConditions: r.max_conditions,
+    status: r.status as LabRunStatus,
+    stage: (r.stage as LabRunStage | null) ?? null,
+    progress,
+    message: r.message,
+    error: r.error,
+    hostConnectionId: r.host_connection_id,
+    receivedAt: iso(r.received_at),
+    startedAt: iso(r.started_at),
+    finishedAt: iso(r.finished_at),
+    stateAt: iso(r.state_at),
+  };
+}
+
+/**
+ * An admin asks for a run: the objective and its lockbox are committed (the
+ * server stamps the time) and the run is queued, in one database function
+ * that checks again that the caller is an admin (O318).
+ */
+export async function requestLabRun(
+  tx: Transaction,
+  input: {
+    objective: LabObjective;
+    lockbox: { from: string; to: string };
+    seed: number;
+    trialCap: number;
+    maxConditions: number;
+  },
+): Promise<{ runId: string; runNo: number; objectiveId: string; committedAt: string }> {
+  const o = LabObjective.parse(input.objective);
+  const rows = await tx.execute<{
+    run_id: string;
+    run_no: number;
+    objective_id: string;
+    committed_at: Date | string;
+  }>(sql`select run_id::text, run_no, objective_id::text, committed_at from lab_request_run(
+      ${JSON.stringify(o)}::text::jsonb, ${o.searchFrom}::date, ${o.searchTo}::date,
+      ${input.lockbox.from}::date, ${input.lockbox.to}::date,
+      ${input.seed}::integer, ${input.trialCap}::integer, ${input.maxConditions}::smallint)`);
+  const r = rows[0];
+  if (!r) throw new Error('The run was not stored');
+  return {
+    runId: r.run_id,
+    runNo: r.run_no,
+    objectiveId: r.objective_id,
+    committedAt: new Date(r.committed_at).toISOString(),
+  };
+}
+
+/** An admin cancels a run that hasn't finished; false when there was nothing to cancel. */
+export async function cancelLabRun(tx: Transaction, runId: string): Promise<boolean> {
+  const rows = await tx.execute<{ ok: boolean }>(sql`select lab_cancel_run(${runId}::uuid) as ok`);
+  return rows[0]?.ok ?? false;
+}
+
+/** The newest runs first, for the Pattern Lab page. */
+export async function listLabRuns(db: Db, limit = 50): Promise<LabRunRow[]> {
+  const rows = await db.execute<RunDbRow>(sql`
+    select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
+     order by r.run_no desc limit ${limit}`);
+  return rows.flatMap((r) => toRun(r) ?? []);
+}
+
+export async function labRunByNo(db: Db, runNo: number): Promise<LabRunRow | undefined> {
+  const rows = await db.execute<RunDbRow>(sql`
+    select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
+     where r.run_no = ${runNo}`);
+  return rows[0] ? toRun(rows[0]) : undefined;
+}
+
+export interface LabRunsAnswer {
+  /** Whether the asking computer is the ML host; only the host gets runs. */
+  host: boolean;
+  /** Runs waiting for the host, oldest first. */
+  runs: LabRunSpec[];
+  /** Runs the host may hold that an admin cancelled since. */
+  cancelled: string[];
+}
+
+/** What the ML host is handed when it asks (fetch kind `lab_runs`). */
+export async function labRunsForHost(db: Db, connectionId: string): Promise<LabRunsAnswer> {
+  const [host] = await db.execute<{ connection_id: string | null }>(
+    sql`select connection_id::text from lab_host where id = 1`,
+  );
+  if (!host || host.connection_id !== connectionId) return { host: false, runs: [], cancelled: [] };
+  const rows = await db.execute<RunDbRow>(sql`
+    select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
+     where r.status = 'requested' order by r.run_no limit 5`);
+  const runs = rows.flatMap((r) => {
+    const run = toRun(r);
+    if (!run) return [];
+    return [
+      LabRunSpec.parse({
+        id: run.id,
+        runNo: run.runNo,
+        objective: run.objective,
+        lockbox: run.lockbox,
+        seed: run.seed,
+        trialCap: run.trialCap,
+        maxConditions: run.maxConditions,
+        requestedAt: run.requestedAt,
+      }),
+    ];
+  });
+  const cancelled = await db.execute<{ id: string }>(sql`
+    select id::text from lab_run
+     where status = 'cancelled' and finished_at > now() - interval '7 days'
+       and (host_connection_id is null or host_connection_id = ${connectionId}::uuid)
+     order by run_no`);
+  return { host: true, runs, cancelled: cancelled.map((r) => r.id) };
+}
+
+const ORDER: Record<string, number> = { requested: 0, received: 1, running: 2 };
+
+/**
+ * Applies a run-state push (O316: on each change). Only the ML host may move a
+ * run; a run that is finished or cancelled stays as it is, and the reply says
+ * so, so the host stops working on a cancelled run.
+ */
+export async function applyLabRunState(
+  core: Transaction,
+  input: { connectionId: string; payload: unknown },
+): Promise<Record<string, unknown>> {
+  const state = LabRunStatePush.parse(input.payload);
+  const [host] = await core.execute<{ connection_id: string | null }>(
+    sql`select connection_id::text from lab_host where id = 1`,
+  );
+  if (!host || host.connection_id !== input.connectionId)
+    throw new LabRefused('Only the ML host can report on discovery runs.');
+  const [run] = await core.execute<{ status: string; host_connection_id: string | null }>(
+    sql`select status, host_connection_id::text from lab_run where id = ${state.runId}::uuid for update`,
+  );
+  if (!run) throw new LabRefused('That discovery run does not exist.');
+  if (run.host_connection_id && run.host_connection_id !== input.connectionId)
+    throw new LabRefused('Another computer is running this discovery run.');
+  if (!(run.status in ORDER)) return { runId: state.runId, status: run.status, ignored: true };
+  if (state.status !== 'failed' && (ORDER[state.status] ?? 0) < (ORDER[run.status] ?? 0))
+    return { runId: state.runId, status: run.status, ignored: true };
+  await core.execute(sql`
+    update lab_run set
+      status = ${state.status},
+      stage = ${state.stage},
+      progress = ${state.progress ? JSON.stringify(state.progress) : null}::text::jsonb,
+      message = ${state.message},
+      error = ${state.error},
+      host_connection_id = ${input.connectionId}::uuid,
+      received_at = coalesce(received_at, ${state.madeAt}::timestamptz),
+      started_at = case when ${state.status} = 'running'
+        then coalesce(started_at, ${state.madeAt}::timestamptz) else started_at end,
+      finished_at = case when ${state.status} = 'failed' then ${state.madeAt}::timestamptz else finished_at end,
+      state_at = ${state.madeAt}::timestamptz
+    where id = ${state.runId}::uuid`);
+  return { runId: state.runId, status: state.status, stage: state.stage };
 }

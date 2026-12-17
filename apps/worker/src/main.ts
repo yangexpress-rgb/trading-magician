@@ -119,7 +119,7 @@ import { startMlSnapshotLoop, type MlSnapshotLoop } from './ml/loop';
 import { startCompanionInboxLoop, type CompanionInboxLoop } from './companion-inbox';
 import { startEventPathLoop, type EventPathLoop } from './patterns/event-paths';
 import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fetch';
-import { fetchSipPage } from './trackb-sip';
+import { fetchLabSymbolBars, fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
@@ -766,6 +766,12 @@ if (databaseUrl) {
       ? (
           (c) => (req) =>
             fetchSipPage(c, req)
+        )(sipClient)
+      : undefined,
+    labSymbolBars: sipClient
+      ? (
+          (c) => (req) =>
+            fetchLabSymbolBars(c, req)
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),

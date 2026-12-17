@@ -1,0 +1,266 @@
+import { sql } from 'drizzle-orm';
+import { LAB_DEFAULT_OBJECTIVE, type LabRunStatePush } from '@tm/domain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Transaction } from '../src/client';
+import { companionHello, pairCompanion } from '../src/companion';
+import {
+  answerCompanionFetches,
+  queueCompanionFetch,
+  takeCompanionFetch,
+} from '../src/companion-fetch';
+import { applyCompanionPushes, queueCompanionPush } from '../src/companion-push';
+import {
+  cancelLabRun,
+  chooseLabHost,
+  labRunByNo,
+  labRunsForHost,
+  listLabRuns,
+  requestLabRun,
+} from '../src/lab';
+import { users } from '../src/schema';
+import { withTenant } from '../src/tenant';
+import { createTestDatabase, type TestDatabase } from './harness';
+
+/**
+ * Pattern Lab P1a (N744, ADR 0208): an admin's run request commits the
+ * objective and lockbox with the server's time and can never be changed; only
+ * the ML host is handed runs and may move them; cancels reach the host.
+ */
+
+let t: TestDatabase;
+let admin: string;
+let member: string;
+let host: string;
+let other: string;
+let seq = 0;
+
+const asUser = <T>(userId: string, fn: (tx: Transaction) => Promise<T>) =>
+  withTenant(t.app.db, { userId }, fn);
+const apply = () => applyCompanionPushes({ core: t.worker.db, research: t.research!.worker.db });
+
+async function createUser(email: string): Promise<string> {
+  const [row] = await t.auth.db
+    .insert(users)
+    .values({ name: email.split('@')[0] ?? email, email })
+    .returning({ id: users.id });
+  return row!.id;
+}
+
+async function pairAndHello(platform: string): Promise<string> {
+  const conn = (await asUser(admin, (tx) => pairCompanion(tx, admin))).connection.id;
+  await asUser(admin, (tx) =>
+    companionHello(tx, { connectionId: conn, userId: admin }, { version: '0.5.0', platform }),
+  );
+  return conn;
+}
+
+async function pushState(conn: string, state: Omit<LabRunStatePush, 'madeAt'>, madeAt: string) {
+  seq += 1;
+  await asUser(admin, (tx) =>
+    queueCompanionPush(
+      tx,
+      { connectionId: conn, userId: admin },
+      { kind: 'lab_run_state', clientKey: `lab_run_state:${seq}`, payload: { ...state, madeAt } },
+    ),
+  );
+  const [out] = await apply();
+  return out!;
+}
+
+const request = (userId: string) =>
+  asUser(userId, (tx) =>
+    requestLabRun(tx, {
+      objective: LAB_DEFAULT_OBJECTIVE,
+      lockbox: { from: '2025-01-02', to: '2026-12-16' },
+      seed: 42,
+      trialCap: 50_000,
+      maxConditions: 3,
+    }),
+  );
+
+beforeAll(async () => {
+  t = await createTestDatabase({ research: true });
+  admin = await createUser('lab-runs-admin@example.com');
+  member = await createUser('lab-runs-member@example.com');
+  await t.owner.db.execute(sql`insert into platform_admin (user_id) values (${admin})`);
+  host = await pairAndHello('darwin-arm64');
+  other = await pairAndHello('darwin-arm64-studio');
+  await chooseLabHost(t.app.db, { producerUserId: admin, connectionId: host, byUserId: admin });
+});
+
+afterAll(async () => {
+  await t?.drop();
+});
+
+describe('Pattern Lab runs (N744)', () => {
+  it('lets only an admin request a run, and commits the lockbox with the server time', async () => {
+    await expect(request(member)).rejects.toThrow();
+    const before = Date.now();
+    const run = await request(admin);
+    expect(run.runNo).toBe(1);
+    expect(Date.parse(run.committedAt)).toBeGreaterThanOrEqual(before - 5_000);
+    const second = await request(admin);
+    expect(second.runNo).toBe(2);
+    const stored = await asUser(member, (tx) => labRunByNo(tx, 1));
+    expect(stored?.status).toBe('requested');
+    expect(stored?.lockbox).toEqual({
+      from: '2025-01-02',
+      to: '2026-12-16',
+      committedAt: run.committedAt,
+    });
+    expect(stored?.objective.win).toEqual(LAB_DEFAULT_OBJECTIVE.win);
+    expect((await asUser(member, (tx) => listLabRuns(tx))).map((r) => r.runNo)).toEqual([2, 1]);
+  });
+
+  it('never changes or removes a committed objective', async () => {
+    const refused = await t.owner.db
+      .execute(sql`update lab_objective set lockbox_to = '2026-12-01'`)
+      .catch((e: { cause?: { message?: string } }) => e.cause?.message);
+    expect(refused).toMatch(/never changed or removed/);
+    await expect(t.owner.db.execute(sql`delete from lab_objective`)).rejects.toThrow();
+    // A lockbox that overlaps the search is refused outright.
+    await expect(
+      asUser(admin, (tx) =>
+        requestLabRun(tx, {
+          objective: LAB_DEFAULT_OBJECTIVE,
+          lockbox: { from: '2024-06-03', to: '2026-12-16' },
+          seed: 1,
+          trialCap: 10,
+          maxConditions: 3,
+        }),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('hands runs to the ML host only, through the fetch queue', async () => {
+    expect((await labRunsForHost(t.worker.db, other)).host).toBe(false);
+    const answer = await labRunsForHost(t.worker.db, host);
+    expect(answer.host).toBe(true);
+    expect(answer.runs.map((r) => r.runNo)).toEqual([1, 2]);
+    expect(answer.runs[0]?.lockbox.from).toBe('2025-01-02');
+
+    const queued = await asUser(admin, (tx) =>
+      queueCompanionFetch(tx, { connectionId: host, userId: admin }, 'lab_runs', {}),
+    );
+    await answerCompanionFetches({
+      core: t.worker.db,
+      answer: (async (
+        kind: string,
+        _req: unknown,
+        _user: string,
+        ctx?: { connectionId: string },
+      ) => (kind === 'lab_runs' ? labRunsForHost(t.worker.db, ctx!.connectionId) : null)) as never,
+    });
+    const state = await asUser(admin, (tx) => takeCompanionFetch(tx, host, queued.id));
+    expect(state?.status).toBe('done');
+    expect((state as { answer: { runs: unknown[] } }).answer.runs).toHaveLength(2);
+  });
+
+  it('moves a run only from the ML host and never backwards', async () => {
+    const run = (await asUser(admin, (tx) => labRunByNo(tx, 1)))!;
+    const refused = await pushState(
+      other,
+      {
+        runId: run.id,
+        status: 'received',
+        stage: null,
+        progress: null,
+        message: null,
+        error: null,
+      },
+      '2026-12-17T05:00:00.000Z',
+    );
+    expect(refused.error).toMatch(/Only the ML host/);
+
+    const ok = await pushState(
+      host,
+      {
+        runId: run.id,
+        status: 'received',
+        stage: null,
+        progress: null,
+        message: null,
+        error: null,
+      },
+      '2026-12-17T05:00:00.000Z',
+    );
+    expect(ok.error).toBeUndefined();
+    await pushState(
+      host,
+      {
+        runId: run.id,
+        status: 'running',
+        stage: 'searching',
+        progress: { done: 1200, total: 50_000 },
+        message: null,
+        error: null,
+      },
+      '2026-12-17T05:10:00.000Z',
+    );
+    const late = await pushState(
+      host,
+      {
+        runId: run.id,
+        status: 'received',
+        stage: null,
+        progress: null,
+        message: null,
+        error: null,
+      },
+      '2026-12-17T05:11:00.000Z',
+    );
+    expect(late.result).toMatchObject({ ignored: true });
+    const now = (await asUser(member, (tx) => labRunByNo(tx, 1)))!;
+    expect(now.status).toBe('running');
+    expect(now.stage).toBe('searching');
+    expect(now.progress).toEqual({ done: 1200, total: 50_000 });
+    expect(now.receivedAt).toBe('2026-12-17T05:00:00.000Z');
+    expect(now.startedAt).toBe('2026-12-17T05:10:00.000Z');
+    expect(now.hostConnectionId).toBe(host);
+    // The host is no longer handed a run it has.
+    expect((await labRunsForHost(t.worker.db, host)).runs.map((r) => r.runNo)).toEqual([2]);
+  });
+
+  it('lets an admin cancel, tells the host, and ignores the host after that', async () => {
+    const run = (await asUser(admin, (tx) => labRunByNo(tx, 1)))!;
+    expect(await asUser(member, (tx) => cancelLabRun(tx, run.id)).catch(() => 'refused')).toBe(
+      'refused',
+    );
+    expect(await asUser(admin, (tx) => cancelLabRun(tx, run.id))).toBe(true);
+    expect(await asUser(admin, (tx) => cancelLabRun(tx, run.id))).toBe(false);
+    expect((await labRunsForHost(t.worker.db, host)).cancelled).toEqual([run.id]);
+    const after = await pushState(
+      host,
+      {
+        runId: run.id,
+        status: 'failed',
+        stage: 'searching',
+        progress: null,
+        message: null,
+        error: 'x',
+      },
+      '2026-12-17T05:20:00.000Z',
+    );
+    expect(after.result).toMatchObject({ ignored: true, status: 'cancelled' });
+  });
+
+  it('records a failure with its reason', async () => {
+    const run = (await asUser(admin, (tx) => labRunByNo(tx, 2)))!;
+    await pushState(
+      host,
+      {
+        runId: run.id,
+        status: 'failed',
+        stage: 'preparing',
+        progress: null,
+        message: null,
+        error: "The discovery engine isn't installed on this computer yet",
+      },
+      '2026-12-17T05:30:00.000Z',
+    );
+    const failed = (await asUser(member, (tx) => labRunByNo(tx, 2)))!;
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toMatch(/isn't installed/);
+    expect(failed.finishedAt).toBe('2026-12-17T05:30:00.000Z');
+  });
+});

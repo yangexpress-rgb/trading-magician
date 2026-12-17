@@ -8,12 +8,14 @@ import {
   encodeBars,
   encodeEvents,
   instrumentRefs,
+  labRunsForHost,
   loadEventData,
   loadOptionSignals,
   type Database,
   type FetchAnswerer,
   type FetchAnswers,
   type FetchRequest,
+  type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
 } from '@tm/db';
 import type { HistoricalDataProvider } from '@tm/domain';
@@ -43,12 +45,20 @@ export interface CompanionFetchDeps {
   releaseStalledScans?: boolean;
   /** Track B SIP pages (N559, ADR 0153) through the admin's Alpaca feed key; absent when there is none. */
   sip?: ((request: FetchRequest<'trackb_sip'>) => Promise<TrackbSipAnswer>) | undefined;
+  /** Pattern Lab's bars by ticker (N745) through the admin's Alpaca key; absent when there is none. */
+  labSymbolBars?:
+    ((request: FetchRequest<'lab_symbol_bars'>) => Promise<LabSymbolBarsAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
   isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
 }
 
 export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer {
-  const answer = async (kind: string, request: unknown, userId: string): Promise<unknown> => {
+  const answer = async (
+    kind: string,
+    request: unknown,
+    userId: string,
+    context?: { connectionId: string },
+  ): Promise<unknown> => {
     switch (kind) {
       case 'members': {
         const { universe } = request as { universe: string };
@@ -117,6 +127,15 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
           deps.research ?? deps.db,
           request as Parameters<typeof exportResearchSlice>[1],
         );
+      case 'lab_symbol_bars': {
+        if (!deps.labSymbolBars) throw new Error('No Alpaca key is available for these bars');
+        if (!(await deps.isAdmin?.(userId)))
+          throw new Error('Only a platform admin may ask for bars by ticker');
+        return deps.labSymbolBars(request as FetchRequest<'lab_symbol_bars'>);
+      }
+      case 'lab_runs':
+        if (!context) throw new Error('The asking computer is unknown');
+        return labRunsForHost(deps.db, context.connectionId);
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }

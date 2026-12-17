@@ -1,11 +1,16 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { LabStatusPush, StudyRegisterUpload, StudyResultsUpload } from '@tm/domain';
+import {
+  LabRunStatePush,
+  LabStatusPush,
+  StudyRegisterUpload,
+  StudyResultsUpload,
+} from '@tm/domain';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
-import { applyLabStatus, LabRefused } from './lab';
+import { applyLabRunState, applyLabStatus, LabRefused } from './lab';
 import {
   agentConnections,
   companionPushes,
@@ -41,6 +46,8 @@ export const COMPANION_PUSH_KINDS = [
   'study_results',
   /** Pattern Lab's host and data status (N740, ADR 0205). */
   'lab_status',
+  /** A discovery run's state, on each change (P1, N744, ADR 0208). */
+  'lab_run_state',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -219,6 +226,7 @@ export const PUSH_SCHEMAS = {
   study_register: StudyRegisterUpload,
   study_results: StudyResultsUpload,
   lab_status: LabStatusPush,
+  lab_run_state: LabRunStatePush,
 } as const;
 
 export interface PushSummary {
@@ -732,6 +740,11 @@ export async function applyCompanionPushes(options: {
             applied = await applyLabStatus(sp, options.research, {
               connectionId: push.connectionId,
               source: await companionLabel(sp, push.connectionId),
+              payload: push.payload,
+            });
+          } else if (push.kind === 'lab_run_state') {
+            applied = await applyLabRunState(sp, {
+              connectionId: push.connectionId,
               payload: push.payload,
             });
           } else {

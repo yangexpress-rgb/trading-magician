@@ -4435,7 +4435,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -4457,7 +4457,7 @@ export const companionFetches = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** `members`, `bars`, `filings`, `events`, `pattern_members`, `option_signals`, `pattern_scan`, `pattern_decay_due`, `research_export` or `trackb_sip`. */
+    /** `members`, `bars`, `filings`, `events`, `pattern_members`, `option_signals`, `pattern_scan`, `pattern_decay_due`, `research_export`, `trackb_sip`, `lab_runs` or `lab_symbol_bars`. */
     kind: text('kind').notNull(),
     request: jsonb('request').notNull(),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
@@ -4474,7 +4474,7 @@ export const companionFetches = pgTable(
     index('companion_fetch_connection_idx').on(t.connectionId, t.requestedAt),
     check(
       'companion_fetch_kind',
-      sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip')`,
+      sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip', 'lab_runs', 'lab_symbol_bars')`,
     ),
   ],
 );
@@ -4497,6 +4497,80 @@ export const labHost = pgTable(
     chosenBy: uuid('chosen_by').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [check('lab_host_one', sql`${t.id} = 1`)],
+);
+
+/**
+ * Pattern Lab objectives (P1, N744, ADR 0208): the only human input to a
+ * discovery run, with its lockbox. The row is the lockbox commitment: written
+ * once with the server's time (a trigger refuses changes and deletes), so
+ * "the search never saw the lockbox" can be shown, not trusted (Yong's
+ * condition, 2026-12-17).
+ */
+export const labObjectives = pgTable(
+  'lab_objective',
+  {
+    id: id(),
+    /** The objective as the form gave it (LabObjective in @tm/domain). */
+    definition: jsonb('definition').notNull(),
+    searchFrom: date('search_from').notNull(),
+    searchTo: date('search_to').notNull(),
+    lockboxFrom: date('lockbox_from').notNull(),
+    lockboxTo: date('lockbox_to').notNull(),
+    /** The commitment's time: the server's clock when the row was written. */
+    committedAt: timestamp('committed_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    check(
+      'lab_objective_periods',
+      sql`${t.searchFrom} < ${t.searchTo} and ${t.searchTo} < ${t.lockboxFrom} and ${t.lockboxFrom} <= ${t.lockboxTo}`,
+    ),
+  ],
+);
+
+/**
+ * Pattern Lab discovery runs (P1, N744, ADR 0208): requested in the app by an
+ * admin (O318), picked up by the ML host on its next check-in (it asks; it
+ * never accepts connections, A2), and moved along by the host's pushes.
+ */
+export const labRuns = pgTable(
+  'lab_run',
+  {
+    id: id(),
+    runNo: integer('run_no').notNull(),
+    objectiveId: uuid('objective_id')
+      .notNull()
+      .references(() => labObjectives.id, { onDelete: 'restrict' }),
+    requestedBy: uuid('requested_by').references(() => users.id, { onDelete: 'set null' }),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    seed: integer('seed').notNull(),
+    trialCap: integer('trial_cap').notNull(),
+    maxConditions: smallint('max_conditions').notNull(),
+    /** requested, received, running, done, failed or cancelled. */
+    status: text('status').notNull().default('requested'),
+    stage: text('stage'),
+    progress: jsonb('progress'),
+    message: text('message'),
+    error: text('error'),
+    /** The ML host that took it. */
+    hostConnectionId: uuid('host_connection_id').references(() => agentConnections.id, {
+      onDelete: 'set null',
+    }),
+    receivedAt: timestamp('received_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /** When the host last reported on it. */
+    stateAt: timestamp('state_at', { withTimezone: true }),
+    cancelledBy: uuid('cancelled_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    uniqueIndex('lab_run_no_uq').on(t.runNo),
+    index('lab_run_status_idx').on(t.status, t.requestedAt),
+    check(
+      'lab_run_status',
+      sql`${t.status} in ('requested', 'received', 'running', 'done', 'failed', 'cancelled')`,
+    ),
+  ],
 );
 
 /**

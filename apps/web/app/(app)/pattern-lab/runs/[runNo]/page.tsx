@@ -1,0 +1,140 @@
+import { labRunByNo, withTenant } from '@tm/db';
+import {
+  formatDateTime,
+  LAB_RUN_STATUS_WORDS,
+  labCostsLine,
+  labDay,
+  labObjectiveLine,
+  labRunStateLine,
+  type DisplayPreferences,
+} from '@tm/domain';
+import { Alert, Badge, Card, PageHeader } from '@tm/ui';
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { isAdmin } from '@/lib/server/admin';
+import { appDb } from '@/lib/server/db';
+import { getProfile } from '@/lib/server/profile';
+import { requireTenant } from '@/lib/server/session';
+import { CancelRunButton } from './cancel-run';
+
+export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ runNo: string }>;
+}): Promise<Metadata> {
+  const { runNo } = await params;
+  return { title: `Run ${runNo} · Pattern Lab` };
+}
+
+const TONE = {
+  requested: 'neutral',
+  received: 'info',
+  running: 'info',
+  done: 'ok',
+  failed: 'danger',
+  cancelled: 'neutral',
+} as const;
+
+/**
+ * One discovery run (U4, N744): its objective, the lockbox commitment, and
+ * where the ML host is with it, read only from what Railway holds (A4).
+ */
+export default async function LabRunPage({ params }: { params: Promise<{ runNo: string }> }) {
+  const { runNo: raw } = await params;
+  const runNo = Number(raw);
+  if (!Number.isInteger(runNo) || runNo < 1) notFound();
+  const tenant = await requireTenant();
+  const [profile, admin, run] = await Promise.all([
+    getProfile(tenant),
+    isAdmin(),
+    withTenant(appDb(), tenant, (tx) => labRunByNo(tx, runNo)),
+  ]);
+  if (!run) notFound();
+  const prefs: DisplayPreferences = { timeZone: profile.timezone, locale: profile.locale };
+  const o = run.objective;
+  const open = run.status === 'requested' || run.status === 'received' || run.status === 'running';
+  return (
+    <div className="space-y-4">
+      <PageHeader title={`Discovery run ${run.runNo}`} description={labObjectiveLine(o)} />
+      <p className="text-sm">
+        <Link href="/pattern-lab" className="underline">
+          ← Pattern Lab
+        </Link>
+      </p>
+      <div data-testid="lab-run-state" data-status={run.status}>
+        <Alert tone={run.status === 'failed' ? 'danger' : 'info'}>
+          <Badge tone={TONE[run.status]}>{LAB_RUN_STATUS_WORDS[run.status]}</Badge>{' '}
+          {labRunStateLine(run)}
+          {run.stateAt && (
+            <span className="text-ink-muted">
+              {' '}
+              Last report {formatDateTime(run.stateAt, prefs)}.
+            </span>
+          )}
+        </Alert>
+      </div>
+      {admin && open && <CancelRunButton runId={run.id} runNo={run.runNo} />}
+
+      <Card className="space-y-2">
+        <h2 className="section-title">Objective</h2>
+        <ul className="space-y-1 text-sm">
+          <li>{labObjectiveLine(o)}.</li>
+          <li>{labCostsLine(o)}</li>
+          <li>
+            Searches {labDay(o.searchFrom)} to {labDay(o.searchTo)}.
+          </li>
+          <li data-testid="lab-run-lockbox">
+            Lockbox {labDay(run.lockbox.from)} to {labDay(run.lockbox.to)}, committed{' '}
+            {formatDateTime(run.lockbox.committedAt, prefs)}
+            {run.startedAt
+              ? `, before the run started ${formatDateTime(run.startedAt, prefs)}`
+              : ', before the run started'}
+            . The search never sees it.
+          </li>
+        </ul>
+      </Card>
+
+      <Card className="space-y-2">
+        <h2 className="section-title">Results</h2>
+        <p className="text-sm text-ink-muted">
+          {run.status === 'done'
+            ? 'Results arrive with the discovery engine.'
+            : 'Ranked factor combinations appear here when the run finishes.'}
+        </p>
+      </Card>
+
+      <details
+        className="rounded-lg border border-line bg-surface p-4"
+        data-testid="lab-run-advanced"
+      >
+        <summary className="cursor-pointer text-sm font-semibold">Advanced</summary>
+        <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-ink-muted">Run id</dt>
+          <dd className="font-mono">{run.id}</dd>
+          <dt className="text-ink-muted">Objective id</dt>
+          <dd className="font-mono">{run.objectiveId}</dd>
+          <dt className="text-ink-muted">Seed</dt>
+          <dd>{run.seed}</dd>
+          <dt className="text-ink-muted">Search size</dt>
+          <dd>
+            up to {run.trialCap.toLocaleString('en-US')} combinations of up to {run.maxConditions}{' '}
+            conditions
+          </dd>
+          <dt className="text-ink-muted">Requested</dt>
+          <dd>{formatDateTime(run.requestedAt, prefs)}</dd>
+          <dt className="text-ink-muted">Received by the host</dt>
+          <dd>{run.receivedAt ? formatDateTime(run.receivedAt, prefs) : '—'}</dd>
+          <dt className="text-ink-muted">Started</dt>
+          <dd>{run.startedAt ? formatDateTime(run.startedAt, prefs) : '—'}</dd>
+          <dt className="text-ink-muted">Finished</dt>
+          <dd>{run.finishedAt ? formatDateTime(run.finishedAt, prefs) : '—'}</dd>
+          <dt className="text-ink-muted">Host</dt>
+          <dd className="font-mono">{run.hostConnectionId ?? '—'}</dd>
+        </dl>
+      </details>
+    </div>
+  );
+}

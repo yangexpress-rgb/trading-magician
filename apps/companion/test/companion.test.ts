@@ -86,6 +86,7 @@ const cloud = (async (input: string | URL | Request, init?: RequestInit) => {
       kind: string;
       request: { requests?: unknown[] };
     };
+    if (body.kind === 'lab_runs') return Response.json({ fetchId: 'fl' }, { status: 202 });
     if (body.kind === 'bars') {
       barRequests = body.request.requests?.length ?? 0;
       return Response.json({ fetchId: 'fb' }, { status: 202 });
@@ -97,6 +98,9 @@ const cloud = (async (input: string | URL | Request, init?: RequestInit) => {
       status: 'done',
       answer: { series: Array.from({ length: barRequests }, () => ({ error: 'no bars here' })) },
     });
+  }
+  if (url.pathname.endsWith('/fetches/fl')) {
+    return Response.json({ status: 'done', answer: { host: false, runs: [], cancelled: [] } });
   }
   if (url.pathname.endsWith('/fetches/f1')) {
     return Response.json({
@@ -156,6 +160,9 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
       'POST /api/companion/v1/fetches',
       'GET /api/companion/v1/fetches/fb',
       'POST /api/companion/v1/pushes',
+      // Pattern Lab asks for discovery runs (N744): this computer isn't the host here.
+      'POST /api/companion/v1/fetches',
+      'GET /api/companion/v1/fetches/fl',
       'GET /api/companion/v1/ml/state',
       'GET /api/companion/v1/pushes?open=1',
     ]);
@@ -189,12 +196,14 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
         ['flow-fill', null],
         ['hello', null],
         ['lab', null],
+        ['lab-runs', null],
         ['ml', null],
         ['reference', null],
       ]);
       expect(states[2]!.detail).toMatchObject({ closeDone: true, volumeDone: true });
       expect(states[4]!.detail).toMatchObject({ statusSent: true });
-      expect(states[6]!.detail).toEqual({ instruments: 3, periods: 2 });
+      expect(states[5]!.detail).toEqual({ host: false });
+      expect(states[7]!.detail).toEqual({ instruments: 3, periods: 2 });
     } finally {
       await store.stop();
     }

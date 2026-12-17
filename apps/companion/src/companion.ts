@@ -10,6 +10,7 @@ import { FLOW_FILL_EVERY_MS, FLOW_FILL_JOB, runFlowFill } from './flow';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { runLabPass } from './lab';
+import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { ensurePython, runTrainer, type RunResult } from './python';
 
 /** The companion's version, sent with each hello. */
@@ -29,6 +30,8 @@ export const FACTORS_EVERY_MS = 10 * 60_000;
 export const MINING_EVERY_MS = 5 * 60_000;
 /** Pattern Lab's data lake and features (N741): new bars are looked for every ten minutes. */
 export const LAB_EVERY_MS = 10 * 60_000;
+/** Pattern Lab discovery runs (N744): the ML host asks for queued runs every five minutes. */
+export const LAB_RUNS_EVERY_MS = 5 * 60_000;
 
 export const platformName = () => `${platform()}-${arch()}`;
 
@@ -41,6 +44,7 @@ export function companionJobs(
   trainer: TrainerRunner,
   cloud: CloudData = new CloudData(client),
   miner?: MinerRunner,
+  labRuns: LabRuns = new LabRuns(store.sql, client, cloud, noEngine),
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -160,6 +164,22 @@ export function companionJobs(
       },
     },
     {
+      // Pattern Lab discovery runs (N744, ADR 0208): ask for queued runs, start one in
+      // the background, hand on cancels. The run itself never holds up the other jobs.
+      name: 'lab-runs',
+      everyMs: LAB_RUNS_EVERY_MS,
+      run: async () => {
+        try {
+          return await labRuns.pass();
+        } catch (error) {
+          if (error instanceof CompanionApiError && error.code === 'not_producer') {
+            return { skipped: 'not the research producer' };
+          }
+          throw error;
+        }
+      },
+    },
+    {
       // ML (ADR 0117): mirror the cloud's runs, train locally, push what is new.
       name: 'ml',
       everyMs: ML_EVERY_MS,
@@ -202,6 +222,8 @@ export interface RunOptions {
   trainer?: TrainerRunner;
   /** Stand-in for the Python pattern miner (tests); without either, the real one runs. */
   miner?: MinerRunner;
+  /** Does a Pattern Lab run's work (N744); until the engine ships, runs stop with a reason. */
+  labExecutor?: LabRunExecutor;
   /** How data requests to the cloud are polled (tests make it quick). */
   cloud?: Omit<CloudDataOptions, 'signal'>;
 }
@@ -243,11 +265,18 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
               signal: options.signal,
               mode: 'miner',
             }));
-    return await runJobs(companionJobs(store, client, trainer, cloud, miner), options.signal, {
-      ...options.hooks,
+    const labRuns = new LabRuns(store.sql, client, cloud, options.labExecutor ?? noEngine, {
       log: options.log,
-      onResult: (job, outcome) => recordJob(store.sql, job, outcome),
     });
+    return await runJobs(
+      companionJobs(store, client, trainer, cloud, miner, labRuns),
+      options.signal,
+      {
+        ...options.hooks,
+        log: options.log,
+        onResult: (job, outcome) => recordJob(store.sql, job, outcome),
+      },
+    );
   } finally {
     await store.stop();
   }
