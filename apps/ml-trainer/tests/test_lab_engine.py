@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, run_discovery, screen, Ledger
+from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, episodes_of, hac_t, run_discovery, screen, verdict, Ledger
 
 
 def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3, with_market: bool = False) -> Dataset:
@@ -150,3 +150,30 @@ def test_lockbox_scores_the_frozen_rule_only():
     ])
     assert figs["events"] > 1_000 and figs["mean"] > 0.01 and figs["t"] > 10
     assert [y["year"] for y in figs["years"]][0] == 2016
+
+
+def test_overlapping_holds_shrink_t_and_the_deflated_sharpe():
+    # A 10-session hold: each day's outcome shares most of its path with its neighbours'.
+    rng = np.random.default_rng(1)
+    shocks = rng.normal(0.0004, 0.01, 2_010)
+    series = np.convolve(shocks, np.ones(10), "valid")
+    iid_t = series.mean() / series.std(ddof=1) * np.sqrt(len(series))
+    assert hac_t(series, 9) < iid_t / 2
+    # Above the benchmark, fewer independent days mean less certainty that it is real.
+    assert 0.5 < deflated_sharpe(series, 2, 1e-8, lag=9) < deflated_sharpe(series, 2, 1e-8, lag=0)
+
+
+def test_few_spells_and_in_sample_years_do_not_pass():
+    has = np.zeros(500, bool)
+    has[100:121] = True  # one burst of 21 sessions
+    assert episodes_of(has, 10) <= 3
+    base = {
+        "events": 5_000, "days": 400, "episodes": 40, "dsrEffective": 0.99, "t": 9.0,
+        "yearsPositive": 6, "oosYears": 8, "bias": {"worstDsrEffective": 0.99, "worstMean": 0.001},
+    }
+    assert verdict(base, 3.0, 8)["code"] == "holds_up"
+    assert verdict({**base, "episodes": 3}, 3.0, 8)["code"] == "too_few"
+    assert verdict({**base, "days": 21}, 3.0, 8)["code"] == "too_few"
+    # Only out-of-sample years count for steadiness: 1 positive of 1 is not 6.
+    v = verdict({**base, "yearsPositive": 1, "oosYears": 1}, 3.0, 8)
+    assert v["code"] == "unsteady" and "1 of 1 out-of-sample" in v["text"]
