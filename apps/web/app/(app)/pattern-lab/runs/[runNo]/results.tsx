@@ -85,7 +85,8 @@ function CandidateCard({
           index average after costs (t {c.t.toFixed(2)}).
         </li>
         <li>
-          Corrected for the search: {pct(c.dsrEffective, 0)} chance it is real (deflated Sharpe on{' '}
+          Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95% (deflated
+          Sharpe on{' '}
           {pooled
             ? `the effective number of candidates tested out of sample; ${pct(c.dsrRaw, 0)} counting each`
             : `the effective tries; ${pct(c.dsrRaw, 0)} on every try`}
