@@ -1,7 +1,7 @@
 import {
   labColumns,
   labResultLine,
-  labRuleWords,
+  labRuleLines,
   type LabCandidate,
   type LabRunResult,
   type LabVerdictCode,
@@ -74,11 +74,17 @@ function CandidateCard({
   return (
     <Card className="space-y-2" data-testid="lab-candidate" data-verdict={c.verdict.code}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">
-          {rank}. {labRuleWords(c, label)}
-        </h3>
+        <h3 className="text-sm font-semibold">Candidate {rank}</h3>
         <Badge tone={TONE[c.verdict.code]}>{c.verdict.text}</Badge>
       </div>
+      <ul className="space-y-0.5 text-sm font-semibold" data-testid="lab-candidate-rule">
+        {labRuleLines(c, label).map((line, i) => (
+          <li key={i}>
+            {i > 0 && <span className="font-normal text-ink-muted">And </span>}
+            {line}
+          </li>
+        ))}
+      </ul>
       <ul className="space-y-1 text-sm">
         <li>
           Out of sample: {n(c.events)} events on {n(c.days)} days, {pct(c.mean)} a day above the
