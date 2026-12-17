@@ -2,7 +2,7 @@
 
 - **Status:** accepted (built in steps)
 - **Date:** 2026-12-17
-- **Design refs:** N756 (Nasdaq-100 history), N757 (sectors). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
+- **Design refs:** N756 (Nasdaq-100 history), N757 (sectors), N759 (features and Parquet). Spec: [docs/ml/ml_features_spec_v1.md](../ml/ml_features_spec_v1.md)
   (Yong, 2026-12-17). Builds on ADR 0205 (Pattern Lab P0) and ADR 0209 (its data checks).
 
 ## Context
@@ -45,6 +45,26 @@ members, factor and rank tables and live data checks on the ML host (Yong's Mac)
    before 2023-03-17 payments and payroll names read Information Technology and Dollar General,
    Dollar Tree and Target read Consumer Discretionary. Approximate: smaller single-company
    reclassifications are not undone.
+
+6. **Features and Parquet (N759, step 2).** The companion works out `ml_v1`
+   (`packages/domain/src/lab/ml-v1.ts`: the 35 per-stock columns of spec §1–§4 plus four
+   helpers) for every instrument in the lake, stocks, sector ETFs, SPY, QQQ and VIX alike, and
+   keeps them at full precision in `lab.ml_feature` (order in `lab.ml_column`; symbols, roles and
+   sector eras in `lab.ml_instrument`). Columns marked "= engine" reuse the library's code or the
+   app's formula and are held to the app's metrics at 1e-9 (`packages/backtest`
+   `lab-ml-parity.test.ts`); `mom_days_since_high_252` reads the lake's dividend-adjusted highs,
+   where the app reads split-adjusted ones, so on real data it can differ by a day or two around a
+   dividend. Once every instrument has caught up, the lab job runs `python -m lab.features`
+   (apps/ml-trainer/lab/features.py, pyarrow): one row per (day, stock, universe) for members with
+   a bar that day, relative strength against SPY and the sector's ETF on that day's sector,
+   market regime (breadth over the row's universe), the four interactions, `__rank` over the
+   universe and `__srank` within the sector where it has 10 or more members that day (percentile,
+   ties averaged, NaN kept). Files go to the companion's data folder, `lab/ml/ml_v1/year=YYYY/
+data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-256 per year).
+   A finished year is never written again; the current year is written again with each new day.
+   Each build's status line (rows per day, NaN share per column on the last day, seconds) is kept
+   in `lab.ml_export`. The companion's Python environment installs the trainer's requirements
+   again whenever they change.
 
 ## Consequences
 

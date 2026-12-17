@@ -231,6 +231,52 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(out.checksFailed).toBe(0);
   });
 
+  it('keeps the ML feature store’s ml_v1 rows beside the library, appended day by day (ADR 0210)', async () => {
+    const sql = store.sql;
+    const [f] = await sql<{ n: number; ids: number; last: string }[]>`
+      select count(*)::int as n, count(distinct instrument_id)::int as ids, max(day)::text as last
+        from lab.ml_feature where version = 'ml_v1'`;
+    expect(f!.ids).toBe(27);
+    expect(f!.last).toBe('2026-12-17');
+    const [lab] = await sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
+    expect(f!.n).toBe(lab!.n);
+    const roles = await sql<{ role: string; n: number }[]>`
+      select role, count(*)::int as n from lab.ml_instrument group by role order by role`;
+    expect(roles).toEqual([
+      { role: 'context', n: 3 },
+      { role: 'stock', n: 25 }, // the member the feed has nothing for included
+    ]);
+    // Full precision, in the column order the Parquet job reads.
+    const [cols] = await sql<{ n: number; first: string }[]>`
+      select count(*)::int as n, min(key) filter (where idx = 0) as first from lab.ml_column`;
+    expect(cols).toMatchObject({ n: 39, first: 'mom_ret_21' }); // 35 spec columns + 4 helpers
+    const [spy] = await sql<{ beta: number }[]>`
+      select f.v[(select idx + 1 from lab.ml_column where key = 'vol_beta_spy_120')] as beta
+        from lab.ml_feature f where f.instrument_id = ${SPY} and f.day = '2026-12-17'`;
+    expect(spy!.beta).toBeCloseTo(1, 12);
+    // The Parquet build runs once per new day, and not again while nothing changed.
+    const { exportMlParquet } = await import('../src/lab-ml');
+    let runs = 0;
+    const run = async () => {
+      runs++;
+      return {
+        code: 0,
+        tail: [
+          JSON.stringify({
+            version: 'ml_v1',
+            written: [2026],
+            last_day: '2026-12-17',
+            rows_by_day: {},
+            seconds: 1,
+          }),
+        ],
+      };
+    };
+    expect((await exportMlParquet(sql, run))?.last_day).toBe('2026-12-17');
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    expect(runs).toBe(1);
+  });
+
   it('downloads a re-based adjusted history again in full, and stored features stay right', async () => {
     rebase.set('S05', { before: '2026-12-17', factor: 0.98 });
     const first = await pass(new Date('2026-12-19T01:00:00Z'));

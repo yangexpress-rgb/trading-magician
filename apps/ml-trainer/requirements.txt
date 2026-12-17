@@ -4,3 +4,5 @@ numpy==2.5.3
 scipy==1.18.1
 scikit-learn==1.9.1
 psycopg[binary]==3.3.9
+# Parquet files of the ML feature store (ADR 0210).
+pyarrow==26.0.1
