@@ -37,6 +37,7 @@ import {
   withFormerMembers,
   type LabSymbolBars,
 } from './lab-former';
+import { LAB_LISTING_SCHEMA, realStart, vetListings } from './lab-listing';
 import { pushOnce } from './ml';
 
 /**
@@ -152,6 +153,7 @@ export const LAB_SCHEMA = [
      detail text NOT NULL,
      ran_at timestamptz NOT NULL DEFAULT now()
    )`,
+  ...LAB_LISTING_SCHEMA,
   ...LAB_FORMER_SCHEMA,
 ];
 
@@ -274,6 +276,8 @@ interface BarStateRow {
   last_day: string | null;
   tried_for: string | null;
   adjustment: 'split_and_dividend' | 'split_only';
+  /** A first download that came back empty, an hour or more ago: asked again (DOW, Dec 17). */
+  retry: boolean;
 }
 
 const NOT_POSITIVE_NOTE = 'dividend-adjusted prices not positive: split-adjusted only';
@@ -302,7 +306,9 @@ async function fetchBars(
   const states = new Map(
     (
       await sql<BarStateRow[]>`
-        select instrument_id::text, status, last_day::text, tried_for::text, adjustment
+        select instrument_id::text, status, last_day::text, tried_for::text, adjustment,
+               (status = 'no_data' and last_day is null
+                and updated_at < now() - interval '1 hour') as retry
           from lab.bar_state where bar_size = ${BAR}`
     ).map((r) => [r.instrument_id, r]),
   );
@@ -310,7 +316,10 @@ async function fetchBars(
     .map((t) => ({ t, s: states.get(t.id) }))
     .filter(
       ({ s }) =>
-        !s || s.status === 'rebase' || ((s.last_day ?? '') < expected && s.tried_for !== expected),
+        !s ||
+        s.status === 'rebase' ||
+        s.retry ||
+        ((s.last_day ?? '') < expected && s.tried_for !== expected),
     )
     // First downloads first, then the ones that only need new days.
     .sort((a, b) => Number(!!a.s?.last_day) - Number(!!b.s?.last_day));
@@ -391,7 +400,16 @@ async function storeBars(
   const byDay = new Map<string, Bar>();
   for (const b of adjusted.bars) {
     const d = barDay(b);
-    if (d <= expected) byDay.set(d, b);
+    // A stock's zero-volume bar is no bar (lab-listing.ts rule 1); market context is kept.
+    if (d <= expected && (plan.t.market || b.volume.gt(0))) byDay.set(d, b);
+  }
+  if (plan.full && !plan.t.market && byDay.size) {
+    // Rule 2: bars before a long gap that ends as it joined are another company's.
+    const [m] = await sql<{ first: string | null }[]>`
+      select min(greatest(from_date, ${LAB_FROM}::date))::text as first from lab.membership
+       where group_id = ${LAB_GROUP} and instrument_id = ${id}::uuid`;
+    const start = realStart([...byDay.keys()].sort(), m?.first ?? null);
+    if (start) for (const d of [...byDay.keys()]) if (d < start) byDay.delete(d);
   }
   const rawByDay = new Map<string, Bar>();
   if (raw && !(raw instanceof Error)) for (const b of raw.bars) rawByDay.set(barDay(b), b);
@@ -981,6 +999,48 @@ async function runChecks(
     detail: `${sv?.covered ?? 0} of ${sv?.former ?? 0} stocks that left the index since ${LAB_FROM} are priced for their whole time in it and ${sv?.partly ?? 0} for part of it; ${share.toFixed(1)}% of their member-days have prices. ${sv?.unresolved ?? 0} (mostly delisted) have no listing the app could match and ${sv?.no_data ?? 0} got no bars from the feed. The missing member-days are counted in the O315 bound.`,
   });
 
+  // 6b. Listings are the companies that were in the index (lab-listing.ts): periods judged
+  // another company's, and moves no stock makes in ten sessions (x4 or a quarter).
+  const rejected = await sql<{ symbol: string; note: string | null }[]>`
+    select symbol, note from lab.listing_check
+     where group_id = ${LAB_GROUP} and status = 'rejected' order by symbol`;
+  const jumps = await sql<{ symbol: string; day: string; ratio: number }[]>`
+    with b as (
+      select x.instrument_id, x.day, x.close,
+             lag(x.close, 10) over (partition by x.instrument_id order by x.day) as before
+        from lab.bar x where x.bar_size = ${BAR}),
+    m as (
+      select b.instrument_id, b.day, b.close / b.before as ratio from b
+       where b.before > 0 and (b.close / b.before > 4 or b.close / b.before < 0.25)
+         and exists (select 1 from lab.membership p where p.group_id = ${LAB_GROUP}
+                      and p.instrument_id = b.instrument_id and p.from_date <= b.day
+                      and (p.to_date is null or b.day < p.to_date)))
+    select distinct on (m.instrument_id) coalesce(i.symbol, f.symbol, m.instrument_id::text) as symbol,
+           m.day::text, m.ratio
+      from m left join companion.instrument i on i.id = m.instrument_id
+      left join lab.former_member f on f.instrument_id = m.instrument_id
+     order by m.instrument_id, m.day`;
+  out.push({
+    id: 'listings_match',
+    label: 'Each member is priced with its own company’s history',
+    passed: jumps.length === 0,
+    checked: rejected.length + jumps.length,
+    detail: [
+      rejected.length
+        ? `${rejected.length} membership periods are unpriced because the listing traded on under half of their sessions (likely a reused ticker): ${rejected
+            .slice(0, 12)
+            .map((r) => r.symbol)
+            .join(', ')}.`
+        : 'No membership period was judged another company’s listing.',
+      jumps.length
+        ? `${jumps.length} members moved more than fourfold within ten sessions while in the index: ${jumps
+            .slice(0, 12)
+            .map((j) => `${j.symbol} (${j.day}, x${Number(j.ratio).toFixed(1)})`)
+            .join(', ')}.`
+        : 'No member moved fourfold within ten sessions while in the index.',
+    ].join(' '),
+  });
+
   // 7. Ranks and market context reach the last session the bars reach; members whose bars
   // stopped early are named (they are left out of the days they have no bar).
   const [reach] = await sql<{ bars: string | null; ranked: string | null }[]>`
@@ -1233,8 +1293,20 @@ export async function runLabPass(
     if (vet.vetted) options.log?.(`lab former members: ${vet.vetted} tickers checked`);
     bars = withFormerMembers(sql, bars, options.symbolBars);
   }
+  const marketIds = (
+    await sql<{ id: string }[]>`
+      select id::text from companion.instrument
+       where symbol in ${sql([...LAB_MARKET_SYMBOLS])} and asset_class in ('stock', 'etf', 'index')`
+  ).map((r) => r.id);
+  const before = await vetListings(sql, LAB_GROUP, LAB_FROM, expected, marketIds, BAR);
+  if (before.cleaned.length || before.changed)
+    options.log?.(
+      `lab listings: ${before.cleaned.length} histories cleaned, ${before.changed} periods re-judged`,
+    );
   const all = await targets(sql);
   const fetched = await fetchBars(sql, bars, all, expected, options);
+  // New first downloads are judged in the same pass.
+  if (fetched.fetched) await vetListings(sql, LAB_GROUP, LAB_FROM, expected, marketIds, BAR);
   const features = await computeFeatures(sql, options);
   const ranks = await computeRanks(
     sql,

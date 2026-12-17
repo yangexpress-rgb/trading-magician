@@ -30,13 +30,18 @@ export const LAB_FORMER_SCHEMA = [
    )`,
   // Which vetting rule judged the row: a rejection under an older rule is checked again.
   `ALTER TABLE lab.former_member ADD COLUMN IF NOT EXISTS rule integer NOT NULL DEFAULT 1`,
-  // Members as the lake sees them: a vetted former member gets its own id.
+  // Members as the lake sees them: a vetted former member gets its own id; a period whose
+  // listing is another company (lab.listing_check, lab-listing.ts) is unpriced.
   `CREATE OR REPLACE VIEW lab.membership AS
-     SELECT p.group_id, p.symbol, coalesce(p.instrument_id, f.instrument_id) AS instrument_id,
+     SELECT p.group_id, p.symbol,
+            CASE WHEN l.status = 'rejected' THEN NULL
+                 ELSE coalesce(p.instrument_id, f.instrument_id) END AS instrument_id,
             p.from_date, p.to_date
        FROM companion.membership_period p
        LEFT JOIN lab.former_member f
-         ON p.instrument_id IS NULL AND f.symbol = p.symbol AND f.status = 'verified'`,
+         ON p.instrument_id IS NULL AND f.symbol = p.symbol AND f.status = 'verified'
+       LEFT JOIN lab.listing_check l
+         ON l.group_id = p.group_id AND l.symbol = p.symbol AND l.from_date = p.from_date`,
 ];
 
 /** How long after leaving the index a former member's bars are kept (labels need the days after). */
