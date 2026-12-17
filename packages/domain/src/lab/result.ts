@@ -49,7 +49,9 @@ export const LabCandidate = z.object({
   years: z.array(
     stats.extend({
       year: z.number().int(),
-      levels: z.array(num),
+      /** That year's training thresholds; null where the feature had no value yet
+       * (a 252-session look-back in 2017). */
+      levels: z.array(num.nullable()),
       /** Scored after a search that never saw it chose the rule (significance uses these). */
       outOfSample: z.boolean().optional(),
     }),
