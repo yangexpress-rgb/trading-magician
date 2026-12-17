@@ -256,9 +256,9 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     await sql`insert into lab.former_member (symbol, instrument_id, status, member_from, member_to, note)
       values ('OLDRULE', ${formerInstrumentId('OLDRULE')}::uuid, 'rejected', '2016-06-01', '2018-06-01',
               'bars stop 2018-05-24, before leaving 2018-06-01')`;
-    const [{ ranked }] = await sql<{ ranked: number }[]>`
+    const [before] = await sql<{ ranked: number }[]>`
       select count(*)::int as ranked from lab.feature_rank`;
-    expect(ranked).toBeGreaterThan(0);
+    expect(before!.ranked).toBeGreaterThan(0);
     const asked: { symbols: string[]; adjustment: string }[] = [];
     const alpaca = (symbol: string, from: string, to: string) =>
       JSON.stringify(
