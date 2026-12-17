@@ -97,6 +97,9 @@ export const LAB_SCHEMA = [
      updated_at timestamptz NOT NULL DEFAULT now(),
      PRIMARY KEY (instrument_id, bar_size)
    )`,
+  // The adjusted series' basis: split_only where the feed's dividend-adjusted
+  // history is not positive (International Paper, 2026-12-17).
+  `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS adjustment text NOT NULL DEFAULT 'split_and_dividend'`,
   `CREATE TABLE IF NOT EXISTS lab.feature (
      instrument_id uuid NOT NULL,
      bar_size text NOT NULL,
@@ -270,6 +273,14 @@ interface BarStateRow {
   status: string;
   last_day: string | null;
   tried_for: string | null;
+  adjustment: 'split_and_dividend' | 'split_only';
+}
+
+const NOT_POSITIVE_NOTE = 'dividend-adjusted prices not positive: split-adjusted only';
+
+/** Any stored price at or below zero: such a history is no history (ranks, features, labels). */
+function notPositive(bars: readonly Bar[]): boolean {
+  return bars.some((b) => !(b.open.gt(0) && b.high.gt(0) && b.low.gt(0) && b.close.gt(0)));
 }
 
 /** Downloads what is missing, batch by batch. */
@@ -280,10 +291,18 @@ async function fetchBars(
   expected: string,
   options: LabPassOptions,
 ): Promise<{ fetched: number; rebased: number; pending: number }> {
+  // A stored dividend-adjusted history with a price at or below zero is
+  // downloaded again, split-adjusted only.
+  await sql`
+    update lab.bar_state s set status = 'rebase', adjustment = 'split_only',
+           note = ${NOT_POSITIVE_NOTE}, updated_at = now()
+     where s.bar_size = ${BAR} and s.adjustment = 'split_and_dividend'
+       and exists (select 1 from lab.bar b where b.instrument_id = s.instrument_id
+                     and b.bar_size = ${BAR} and least(b.open, b.high, b.low, b.close) <= 0)`;
   const states = new Map(
     (
       await sql<BarStateRow[]>`
-        select instrument_id::text, status, last_day::text, tried_for::text
+        select instrument_id::text, status, last_day::text, tried_for::text, adjustment
           from lab.bar_state where bar_size = ${BAR}`
     ).map((r) => [r.instrument_id, r]),
   );
@@ -306,9 +325,10 @@ async function fetchBars(
       t,
       from: s?.last_day && s.status !== 'rebase' ? addDays(s.last_day, -OVERLAP_DAYS) : LAB_FROM,
       full: !s?.last_day || s.status === 'rebase',
+      adjustment: s?.adjustment ?? ('split_and_dividend' as const),
     }));
-    const requests: BarRequest[] = plans.flatMap(({ t, from }) =>
-      (['split_and_dividend', 'none'] as const).map((adjustment) => ({
+    const requests: BarRequest[] = plans.flatMap(({ t, from, adjustment: basis }) =>
+      ([basis, 'none'] as const).map((adjustment) => ({
         instrumentId: t.id,
         symbol: t.symbol,
         assetClass: t.assetClass as BarRequest['assetClass'],
@@ -351,7 +371,12 @@ async function setState(
 
 async function storeBars(
   sql: postgres.Sql,
-  plan: { t: Target; from: string; full: boolean },
+  plan: {
+    t: Target;
+    from: string;
+    full: boolean;
+    adjustment: 'split_and_dividend' | 'split_only';
+  },
   adjusted: BarSeries | Error | undefined,
   raw: BarSeries | Error | undefined,
   expected: string,
@@ -371,6 +396,20 @@ async function storeBars(
   const rawByDay = new Map<string, Bar>();
   if (raw && !(raw instanceof Error)) for (const b of raw.bars) rawByDay.set(barDay(b), b);
   const fresh = [...byDay].sort((a, b) => a[0].localeCompare(b[0]));
+  if (notPositive(fresh.map(([, b]) => b))) {
+    if (plan.adjustment === 'split_and_dividend') {
+      // Next pass downloads the whole history again, split-adjusted only.
+      await sql`
+        insert into lab.bar_state (instrument_id, bar_size, status, tried_for, note, adjustment, updated_at)
+        values (${id}::uuid, ${BAR}, 'rebase', null, ${NOT_POSITIVE_NOTE}, 'split_only', now())
+        on conflict (instrument_id, bar_size) do update set status = 'rebase',
+          adjustment = 'split_only', note = excluded.note, updated_at = now()`;
+      return 'rebase';
+    }
+    await sql`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+    await setState(sql, id, 'no_data', expected, 'split-adjusted prices not positive');
+    return 0;
+  }
   if (!plan.full) {
     const stored = new Map(
       (
@@ -399,6 +438,12 @@ async function storeBars(
   await sql.begin(async (tx) => {
     if (plan.full)
       await tx`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+    if (plan.full && plan.adjustment === 'split_only') {
+      // A history on a new basis: its features are worked out again, and with them
+      // every day's ranks. (A dividend re-basing scales prices only; features hold.)
+      await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+      await tx`delete from lab.rank_state where bar_size = ${BAR}`;
+    }
     const rows = fresh.map(([day, b]) => {
       const r = rawByDay.get(day);
       return {
@@ -538,7 +583,9 @@ async function computeRanks(
     select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   let reranked = false;
   if (last?.d && state?.members !== members) {
-    if (!settled) return { days: 0, rankedTo: last.d, reranked };
+    // Stored ranks stay until every day can be ranked again in the same pass.
+    if (!settled || !(await rankReadyTo(sql, expected)))
+      return { days: 0, rankedTo: last.d, reranked };
     await sql.begin(async (tx) => {
       await tx`delete from lab.feature_rank where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
       await tx`delete from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
@@ -556,12 +603,8 @@ async function computeRanks(
   return { ...ranked, reranked };
 }
 
-async function rankDays(
-  sql: postgres.Sql,
-  all: readonly Target[],
-  expected: string,
-  after: string | null,
-): Promise<{ days: number; rankedTo: string | null }> {
+/** The last day ranks can be worked out through, or null while anything is still coming. */
+async function rankReadyTo(sql: postgres.Sql, expected: string): Promise<string | null> {
   // Ready through the last day every current member (and market symbol) has features for.
   // A member whose feed was asked for the last session and has nothing newer (a halted or
   // delisted listing the membership file still names) is left out, so one stale stock
@@ -582,10 +625,19 @@ async function rankDays(
     select min(last)::text as d, count(*) filter (where last is null)::int as missing from reach`;
   const pendingFirst = await sql<{ n: number }[]>`
     select count(*)::int as n from lab.bar_state where bar_size = ${BAR} and status = 'rebase'`;
+  if (!ready?.d || (ready.missing ?? 0) > 0 || (pendingFirst[0]?.n ?? 0) > 0) return null;
+  return ready.d < expected ? ready.d : expected;
+}
+
+async function rankDays(
+  sql: postgres.Sql,
+  all: readonly Target[],
+  expected: string,
+  after: string | null,
+): Promise<{ days: number; rankedTo: string | null }> {
   const marketIds = all.filter((t) => t.market);
-  if (!ready?.d || (ready.missing ?? 0) > 0 || (pendingFirst[0]?.n ?? 0) > 0)
-    return { days: 0, rankedTo: after };
-  const readyTo = ready.d < expected ? ready.d : expected;
+  const readyTo = await rankReadyTo(sql, expected);
+  if (!readyTo) return { days: 0, rankedTo: after };
   if (after && after >= readyTo) return { days: 0, rankedTo: after };
 
   const columns = labColumns();
@@ -756,6 +808,18 @@ async function runChecks(
       badNames.push(`${p.symbol} ${n}`);
     }
   }
+  // Every stock, not only the sample: no price at or below zero.
+  const nonPositive = await sql<{ symbol: string; n: number }[]>`
+    select coalesce(i.symbol, f.symbol, b.instrument_id::text) as symbol, count(*)::int as n
+      from lab.bar b
+      left join companion.instrument i on i.id = b.instrument_id
+      left join lab.former_member f on f.instrument_id = b.instrument_id
+     where b.bar_size = ${BAR} and least(b.open, b.high, b.low, b.close) <= 0
+     group by 1 order by 1`;
+  for (const r of nonPositive) {
+    bad += r.n;
+    badNames.push(`${r.symbol} ${r.n} not positive`);
+  }
   out.push({
     id: 'bar_sanity',
     label: 'Bars are NYSE sessions, in order, with possible prices',
@@ -763,7 +827,7 @@ async function runChecks(
     checked: sample.length,
     detail:
       bad === 0
-        ? `${sample.length} symbols' full histories checked: no off-session, repeated or impossible bars.`
+        ? `${sample.length} symbols' full histories checked: no off-session, repeated or impossible bars; no price at or below zero in any stock.`
         : `Problems found: ${badNames.slice(0, 8).join(', ')}.`,
   });
 

@@ -84,6 +84,13 @@ whether anything it found is real, with every try counted.
    (`lab.rank_state` keeps its fingerprint) every stored day is ranked again, once vetting, bar
    fetches and features have all caught up.
 
+   Amended again 2026-12-17: International Paper's dividend-adjusted daily history from the feed
+   was negative for 2,747 of 2,755 sessions. A stock whose dividend-adjusted bars have any price
+   at or below zero is downloaded again split-adjusted only (`lab.bar_state.adjustment =
+'split_only'`, with a note); its features are worked out again and every day re-ranked. The
+   bar check now looks at every stock for prices at or below zero, not only the 12-stock sample.
+   Stored ranks are dropped only in the pass that can rank every day again.
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315

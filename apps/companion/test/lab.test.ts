@@ -41,6 +41,8 @@ const rebase = new Map<string, { before: string; factor: number }>();
 /** Per symbol, the last day the feed has (a halted listing the membership file still names). */
 const stopAfter = new Map<string, string>();
 let calls = 0;
+/** Every bar request made: symbol and adjustment. */
+const requested: { symbol: string; adjustment: string }[] = [];
 
 function series(symbol: string, req: BarRequest): BarSeries {
   let seed = [...symbol].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
@@ -51,6 +53,7 @@ function series(symbol: string, req: BarRequest): BarSeries {
   let price = 50 + (seed % 100);
   const bars: Bar[] = [];
   const r = rebase.get(symbol);
+  requested.push({ symbol, adjustment: req.adjustment });
   for (const d of sessionsBetween(LAB_FROM, req.to)) {
     const open = price * (1 + (rand() - 0.5) * 0.01);
     const close = open * (1 + (rand() - 0.5) * 0.04);
@@ -332,5 +335,39 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(asked.filter((a) => a.adjustment === 'raw' && a.symbols.includes('HOLEY'))).toHaveLength(
       0,
     );
+  });
+
+  it('downloads a dividend-adjusted history with prices at or below zero again, split-adjusted only', async () => {
+    const sql = store.sql;
+    const s05 = MEMBERS[4]!.id;
+    // As International Paper's on the Mac (2026-12-17): the feed's dividend adjustment went negative.
+    await sql`update lab.bar set open = open - 500, high = high - 500, low = low - 500,
+                close = close - 500 where instrument_id = ${s05}::uuid and day < '2020-01-01'`;
+    requested.length = 0;
+    const out = await pass(new Date('2026-12-22T01:00:00Z'));
+    expect(requested.filter((r) => r.symbol === 'S05').map((r) => r.adjustment)).toEqual([
+      'split_only',
+      'none',
+    ]);
+    expect(out.rebased + out.barsFetched).toBeGreaterThan(0);
+    const [state] = await sql<{ status: string; adjustment: string; note: string | null }[]>`
+      select status, adjustment, note from lab.bar_state where instrument_id = ${s05}::uuid`;
+    expect(state).toMatchObject({ status: 'ok', adjustment: 'split_only' });
+    const [bad] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.bar where least(open, high, low, close) <= 0`;
+    expect(bad!.n).toBe(0);
+    // Its features changed, so every day was ranked again.
+    // Another pass once the other stocks' re-based histories are in: features, then ranks.
+    const again = await pass(new Date('2026-12-22T01:00:00Z'));
+    expect(again.rankedDays).toBeGreaterThan(2_000);
+    const [feat] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.feature where instrument_id = ${s05}::uuid`;
+    expect(feat!.n).toBeGreaterThan(2_000);
+    const [rs] = await sql<{ n: number }[]>`select count(*)::int as n from lab.rank_state`;
+    expect(rs!.n).toBe(1);
+    const [check] = await sql<{ passed: boolean; detail: string }[]>`
+      select passed, detail from lab.check_run where id = 'bar_sanity'`;
+    expect(check).toMatchObject({ passed: true });
+    expect(check!.detail).toContain('no price at or below zero');
   });
 });
