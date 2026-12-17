@@ -3,6 +3,7 @@ import {
   getStrategyVersion,
   listCloseDecisions,
   listCycleTrades,
+  listStrategyEntryChecks,
   listProcessRuns,
   listTenantInstruments,
   listWheelSales,
@@ -46,6 +47,7 @@ import {
   type TimelineCycle,
 } from '@/components/execution/options-execution';
 import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats';
+import { EntryChecksSection } from '@/components/execution/entry-checks';
 import { RejectedToday } from '@/components/execution/rejected-today';
 import { RetainedPositions } from '@/components/execution/retained-positions';
 import { RunStrip } from '@/components/execution/run-strip';
@@ -175,6 +177,11 @@ export default async function StrategyExecutionPage({
               tx,
               strategy.runs.map((r) => r.runtimeId),
             ),
+      // N750 (O-054): every close's Entry check, also those that entered nothing.
+      entryChecks:
+        strategy.form === 'state_machine' || strategy.definition.process
+          ? null
+          : await listStrategyEntryChecks(tx, strategy.id),
       tradeRecords,
       cycleHeads: await cycleHeads(tx, tradeRecords?.intents.map((i) => i.cycleId) ?? []),
       decisionStates: strategy.definition.process
@@ -372,6 +379,13 @@ export default async function StrategyExecutionPage({
           </h2>
           <p className="mt-2 text-sm text-ink-muted">No cycles yet.</p>
         </section>
+      )}
+      {loaded.entryChecks && (
+        <EntryChecksSection
+          checks={loaded.entryChecks.checks}
+          more={loaded.entryChecks.more}
+          prefs={prefs}
+        />
       )}
       {machine && (
         <MachineTransitions
