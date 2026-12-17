@@ -91,6 +91,17 @@ whether anything it found is real, with every try counted.
    bar check now looks at every stock for prices at or below zero, not only the 12-stock sample.
    Stored ranks are dropped only in the pass that can rank every day again.
 
+   Amended again 2026-12-17 (listings): the app links membership periods to listings by ticker,
+   and tickers are reused. CBS/ViacomCBS/Paramount (2016–2025) was priced with today's PARA
+   (zero volume on 2,210 member-days, a 49-fold jump in Feb 2021 that moved the daily universe
+   average by ~9.8 points), and Dow Inc. carried Dow Chemical's prices and a frozen stretch. Now
+   a stock's zero-volume bar is no bar; bars before a gap of more than 60 days that ends by 30 days
+   after the stock joined are another company's and are dropped; a membership period whose
+   listing has bars on under half of its sessions is unpriced (`lab.listing_check`, read by
+   `lab.membership`) and counts in the O315 bound. A first download that came back empty is
+   asked again after an hour. Check `listings_match` names such periods and any member that moved
+   more than fourfold in ten sessions. Runs 1–4 predate this and are to be repeated.
+
 6. **Engine corrections after the first trial on real data (2026-12-17).** A dry run of run 1's
    labels on the Mac (41,086 trials, 8 min 47 s, 4 GB) showed the bar could not be passed: the
    Sharpe spread across tries was 1,583, inflated by rules that fired on a handful of days, and

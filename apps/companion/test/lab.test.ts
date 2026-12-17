@@ -41,6 +41,8 @@ const rebase = new Map<string, { before: string; factor: number }>();
 /** Per symbol, the last day the feed has (a halted listing the membership file still names). */
 const stopAfter = new Map<string, string>();
 let calls = 0;
+/** Per symbol, the days the feed reports with zero volume (a dead or reused ticker). */
+const zeroVolume = new Map<string, (day: string) => boolean>();
 /** Every bar request made: symbol and adjustment. */
 const requested: { symbol: string; adjustment: string }[] = [];
 
@@ -59,7 +61,7 @@ function series(symbol: string, req: BarRequest): BarSeries {
     const close = open * (1 + (rand() - 0.5) * 0.04);
     const high = Math.max(open, close) * (1 + rand() * 0.01);
     const low = Math.min(open, close) * (1 - rand() * 0.01);
-    const volume = Math.round(1e6 * (1 + rand()));
+    const volume = zeroVolume.get(symbol)?.(d) ? 0 : Math.round(1e6 * (1 + rand()));
     price = close;
     if (d < req.from) continue;
     if (stopAfter.has(symbol) && d > (stopAfter.get(symbol) as string)) break;
@@ -82,6 +84,8 @@ const symbolOf = new Map<string, string>([
   [SPY, 'SPY'],
   [QQQ, 'QQQ'],
   [VIX, 'VIX'],
+  [ids(950), 'WRONG'],
+  [ids(951), 'REUSE'],
 ]);
 
 const bars = async (requests: readonly BarRequest[]) => {
@@ -175,6 +179,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(checks.map((c) => c.id)).toEqual([
       'app_parity',
       'bar_sanity',
+      'listings_match',
       'members_as_of',
       'no_future_rows',
       'no_look_ahead',
@@ -375,5 +380,58 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       select passed, detail from lab.check_run where id = 'bar_sanity'`;
     expect(check).toMatchObject({ passed: true });
     expect(check!.detail).toContain('no price at or below zero');
+  });
+
+  it('prices a member only with its own company: zero volume, older histories and reused tickers', async () => {
+    const sql = store.sql;
+    // WRONG: the ticker's listing barely traded while the member was in the index (as PARA for
+    // CBS/ViacomCBS/Paramount). REUSE: an older company's bars, then a dead stretch, then the
+    // member's own from shortly before it joined (as DOW: Dow Chemical, then Dow Inc.).
+    zeroVolume.set('WRONG', (d) => d < '2025-07-01');
+    zeroVolume.set('REUSE', (d) => d >= '2017-09-01' && d < '2019-03-20');
+    for (const [id, symbol] of [
+      [ids(950), 'WRONG'],
+      [ids(951), 'REUSE'],
+    ] as const)
+      await sql`
+        insert into companion.instrument (id, symbol, asset_class, kind, display_name, venue, currency)
+        values (${id}, ${symbol}, 'stock', 'stock', ${symbol}, 'X', 'USD')`;
+    await sql`insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
+      values ('sp500', 'WRONG', ${ids(950)}, '2016-01-04', '2025-08-07'),
+             ('sp500', 'REUSE', ${ids(951)}, '2019-04-02', null)`;
+    await pass(new Date('2026-12-22T01:00:00Z'));
+    await pass(new Date('2026-12-22T01:00:00Z'));
+
+    const listings = await sql<{ symbol: string; status: string; note: string | null }[]>`
+      select symbol, status, note from lab.listing_check
+       where symbol in ('WRONG', 'REUSE') order by symbol`;
+    expect(listings.map((l) => [l.symbol, l.status])).toEqual([
+      ['REUSE', 'ok'],
+      ['WRONG', 'rejected'],
+    ]);
+    expect(listings[1]?.note).toMatch(/likely another company/);
+    const [m] = await sql<{ id: string | null }[]>`
+      select instrument_id::text as id from lab.membership where symbol = 'WRONG'`;
+    expect(m!.id).toBeNull();
+    const [wrongRanks] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.feature_rank where instrument_id = ${ids(950)}::uuid`;
+    expect(wrongRanks!.n).toBe(0);
+
+    // REUSE keeps only its own history: from its first real day, none with zero volume.
+    const [r] = await sql<{ first: string; zero: number }[]>`
+      select min(day)::text as first, count(*) filter (where volume <= 0)::int as zero
+        from lab.bar where instrument_id = ${ids(951)}::uuid`;
+    expect(r).toEqual({ first: '2019-03-20', zero: 0 });
+    const [ranked] = await sql<{ first: string }[]>`
+      select min(day)::text as first from lab.feature_rank where instrument_id = ${ids(951)}::uuid`;
+    expect(ranked!.first).toBe('2019-04-02');
+    const [none] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.bar b where b.volume <= 0
+         and b.instrument_id not in (${SPY}::uuid, ${QQQ}::uuid, ${VIX}::uuid)`;
+    expect(none!.n).toBe(0);
+
+    const [check] = await sql<{ passed: boolean; detail: string }[]>`
+      select passed, detail from lab.check_run where id = 'listings_match'`;
+    expect(check!.detail).toContain('WRONG');
   });
 });
