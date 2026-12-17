@@ -1,1 +1,0 @@
-ALTER TABLE "trigger_event" ADD COLUMN "detail" jsonb;
