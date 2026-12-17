@@ -13,7 +13,7 @@ import numpy as np
 from lab.engine import Dataset, block_shuffle, deflated_sharpe, effective_count, run_discovery, screen, Ledger
 
 
-def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3) -> Dataset:
+def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3, with_market: bool = False) -> Dataset:
     rng = np.random.default_rng(seed)
     days = []
     d = np.datetime64("2016-01-04")
@@ -27,6 +27,9 @@ def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3) -> Dataset:
     n = len(day)
     X = rng.normal(size=(n, 6)).astype(np.float32)
     X[rng.random(n) < 0.02, 2] = np.nan
+    if with_market:
+        # Two market-wide columns (same for every stock on a day), as SPY/QQQ context.
+        X = np.concatenate([X, rng.normal(size=(n_days, 2)).astype(np.float32)[day]], axis=1)
     market = rng.normal(0, 0.01, n_days)[day]
     ret = market + rng.normal(0, 0.03, n)
     if planted:
@@ -36,8 +39,9 @@ def synthetic(planted: bool = True, n_inst: int = 60, seed: int = 3) -> Dataset:
     return Dataset(
         X=X[keep], ret=ret[keep], win=ret[keep] > 0.01,
         day=day[keep], exit_day=exit_day[keep], inst=inst[keep], days=days,
-        columns=[f"f{i}" for i in range(6)],
+        columns=[f"f{i}" for i in range(X.shape[1])],
         left_index=(inst[keep] % 10 == 0), unpriced_by_year={y: 200 for y in range(2016, 2025)},
+        market_cols=(6, 7) if with_market else (),
     )
 
 
@@ -74,6 +78,23 @@ def test_a_feature_empty_in_the_first_years_is_left_out_of_the_screen():
     assert result["trials"]["search"] > 0
     top = result["candidates"][0]
     assert {"f0", "f1"} <= {a["column"] for a in top["atoms"]}
+
+
+def test_market_only_rules_are_never_picked_and_every_year_is_scored():
+    # Run 1's trial on the Mac (2026-12-17): market-only rules (excess zero by construction)
+    # and rules over a handful of days won the ranking and blew up the Sharpe spread, so no
+    # rule could pass. A planted rule must still hold up with market columns present.
+    ds = synthetic(with_market=True)
+    result, ledger = run_discovery(ds, seed=7, trial_cap=4_000, max_conditions=3)
+    for c in result["candidates"]:
+        assert any(a["col"] not in (6, 7) for a in c["atoms"]), c["key"]
+        assert [y["year"] for y in c["years"]] == result["folds"]
+        oos = [y["year"] for y in c["years"] if y["outOfSample"]]
+        assert oos == [y for y in result["folds"] if y >= c["firstChosen"]]
+    assert result["varSharpe"] < 1.0
+    top = result["candidates"][0]
+    assert {"f0", "f1"} <= {a["column"] for a in top["atoms"]}
+    assert top["verdict"]["code"] == "holds_up", top["verdict"]
 
 
 def test_nothing_holds_up_without_a_pattern():

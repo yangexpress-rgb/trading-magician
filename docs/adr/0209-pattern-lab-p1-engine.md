@@ -91,6 +91,21 @@ whether anything it found is real, with every try counted.
    bar check now looks at every stock for prices at or below zero, not only the 12-stock sample.
    Stored ranks are dropped only in the pass that can rank every day again.
 
+6. **Engine corrections after the first trial on real data (2026-12-17).** A dry run of run 1's
+   labels on the Mac (41,086 trials, 8 min 47 s, 4 GB) showed the bar could not be passed: the
+   Sharpe spread across tries was 1,583, inflated by rules that fired on a handful of days, and
+   rules of market columns alone (SPY, QQQ context: every stock on a day, excess zero by
+   construction) topped the ranking. Now:
+   - a rule is ranked, kept in the beam and counted in the Sharpe spread only with at least one
+     stock-level condition, 200 training events and 60 training days with events;
+   - every candidate is scored in every test year, each year with thresholds from that fold's
+     own training rows. Years from the first fold that chose it on are out of sample and carry
+     the events, t, deflated Sharpe, control comparison and bias bound; all years count for
+     "positive in 6 of 8" (O322), shown with the years before it was chosen marked. The lockbox
+     stays the only untouched test.
+   - The model screen leaves out a feature with no value in the fit rows (the 2017 fold is fitted
+     on 2016 alone, before 200/252-session look-backs exist).
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315

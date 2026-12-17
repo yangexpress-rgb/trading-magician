@@ -141,6 +141,7 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
         columns=columns,
         left_index=left_index,
         unpriced_by_year=unpriced,
+        market_cols=tuple(range(len(own) + len(rank), len(columns))),
     )
 
 

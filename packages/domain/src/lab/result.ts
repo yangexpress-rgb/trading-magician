@@ -44,7 +44,16 @@ export const LabCandidate = z.object({
     .min(1)
     .max(5),
   foldsChosen: z.number().int(),
-  years: z.array(stats.extend({ year: z.number().int(), levels: z.array(num) })),
+  /** The first test year whose search chose it: from then on its years are out of sample. */
+  firstChosen: z.number().int().optional(),
+  years: z.array(
+    stats.extend({
+      year: z.number().int(),
+      levels: z.array(num),
+      /** Scored after a search that never saw it chose the rule (significance uses these). */
+      outOfSample: z.boolean().optional(),
+    }),
+  ),
   events: z.number().int(),
   days: z.number().int(),
   mean: num,

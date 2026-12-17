@@ -94,7 +94,9 @@ function CandidateCard({
           (worst case, {n(c.bias.missingEvents)} events they might have added).
         </li>
         <li>
-          Chosen by {c.foldsChosen} of the yearly searches; positive in {c.yearsPositive} of them.
+          Chosen by {c.foldsChosen} of the yearly searches
+          {c.firstChosen ? `, first for ${c.firstChosen}` : ''}; positive in {c.yearsPositive} of{' '}
+          {c.years.length} test years, each with thresholds from the years before it.
         </li>
       </ul>
       <table className="text-xs" data-testid="lab-candidate-years">
@@ -109,7 +111,10 @@ function CandidateCard({
         <tbody>
           {c.years.map((y) => (
             <tr key={y.year}>
-              <td className="pr-4">{y.year}</td>
+              <td className="pr-4">
+                {y.year}
+                {y.outOfSample === false ? ' (before it was chosen)' : ''}
+              </td>
               <td className="pr-4 text-right">{n(y.events)}</td>
               <td className="pr-4 text-right">{pct(y.mean)}</td>
               <td className="text-right">{pct(y.hitRate, 0)}</td>

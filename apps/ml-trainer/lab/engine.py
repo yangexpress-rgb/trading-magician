@@ -38,6 +38,9 @@ LOW_QUANTILES = (0.1, 0.2, 0.3)
 HIGH_QUANTILES = (0.7, 0.8, 0.9)
 FOLD_TOP_RULES = 5
 MIN_TRAIN_EVENTS = 200
+# A rule is ranked, kept in the beam and counted in the Sharpe spread only with this many
+# training days with events: a Sharpe over a handful of days says nothing (run 1, 2026-12-17).
+MIN_TRAIN_DAYS = 60
 SCREEN_ROWS = 150_000
 VALID_ROWS = 50_000
 CONTROL_BLOCK = 20
@@ -67,6 +70,9 @@ class Dataset:
     columns: list[str]
     left_index: np.ndarray | None = None  # (N,) bool: the stock later left the index
     unpriced_by_year: dict[int, int] = field(default_factory=dict)  # member-days without prices
+    # Columns that are the same for every stock on a day (SPY, QQQ, VIX context). A rule of
+    # these alone picks every stock on its days, so its excess is zero by construction.
+    market_cols: tuple[int, ...] = ()
     excess: np.ndarray = field(init=False)
     year: np.ndarray = field(init=False)
 
@@ -224,6 +230,15 @@ class Trial:
         return "&".join(sorted(a.key for a in self.atoms))
 
 
+def qualifies(t: Trial, market_cols: frozenset[int]) -> bool:
+    """A rule that can be ranked: a stock-level condition and enough training days and events."""
+    return (
+        any(a.col not in market_cols for a in t.atoms)
+        and t.train.events >= MIN_TRAIN_EVENTS
+        and t.train.days >= MIN_TRAIN_DAYS
+    )
+
+
 class Ledger:
     """Every combination scored is one trial (E6); a reservoir keeps masks for the effective count."""
 
@@ -294,6 +309,7 @@ def beam_search(
         on_trial()
         return trial
 
+    market = frozenset(ds.market_cols)
     a_n = len(atoms)
     remaining = max(0, budget - a_n)
     widths = {2: max(1, int(remaining * 0.6 / max(a_n, 1))), 3: max(1, int(remaining * 0.4 / max(a_n, 1)))}
@@ -303,7 +319,7 @@ def beam_search(
         if t is None:
             break
         seen.add(frozenset((i,)))
-        if t.train.events >= MIN_TRAIN_EVENTS:
+        if qualifies(t, market):
             beam.append(((i,), masks[i], t))
     for level in range(2, max_conditions + 1):
         beam.sort(key=lambda b: -b[2].train.t)
@@ -322,10 +338,10 @@ def beam_search(
                 t = score((*idx, j), m)
                 if t is None:
                     break
-                if t.train.events >= MIN_TRAIN_EVENTS:
+                if qualifies(t, market):
                     nxt.append(((*idx, j), m, t))
         beam = nxt
-    ranked = [t for t in trials if t.train.events >= MIN_TRAIN_EVENTS]
+    ranked = [t for t in trials if qualifies(t, market)]
     ranked.sort(key=lambda t: -t.train.t)
     return ranked
 
@@ -464,31 +480,45 @@ def run_discovery(
     main_trials = [t for t in ledger.trials if not t.control]
     raw = len(main_trials)
     effective, ratio = effective_count(ledger, raw)
-    sharpes = np.array([t.train.sharpe for t in main_trials if t.train.days > 1])
+    # The spread of Sharpe across the tries that could have been picked (same bar as the ranking).
+    market = frozenset(ds.market_cols)
+    sharpes = np.array([t.train.sharpe for t in main_trials if qualifies(t, market)])
     var_sharpe = float(sharpes.var(ddof=1)) if len(sharpes) > 1 else 0.0
 
     def candidates(picks: list[tuple[int, Trial]], excess: np.ndarray, win: np.ndarray, usable: np.ndarray) -> list[dict[str, Any]]:
-        by_rule: dict[str, list[tuple[int, Trial]]] = {}
+        """Every rule a fold chose, scored in every test year with that year's own training
+        thresholds. Years from the first fold that chose it on are out of sample: they carry
+        the significance figures; all years count for steadiness (O322: 6 of 8)."""
+        first: dict[str, int] = {}
+        rule: dict[str, Trial] = {}
+        chosen_by: dict[str, int] = {}
         for y, t in picks:
-            by_rule.setdefault(t.rule_key(), []).append((y, t))
+            k = t.rule_key()
+            first[k] = min(first.get(k, y), y)
+            rule.setdefault(k, t)
+            chosen_by[k] = chosen_by.get(k, 0) + 1
         out = []
-        for key, chosen in by_rule.items():
+        for key, t in rule.items():
             series_parts, years, events = [], [], 0
-            for y, t in chosen:
-                _, test = fold_rows(ds, y)
+            for y in folds:
+                train, test = fold_rows(ds, y)
+                train &= usable
                 m = test & usable
-                for a, lv in zip(t.atoms, t.levels):
-                    m &= atom_mask(ds.X, a, lv)
-                s = day_series(ds, m, excess)
-                series_parts.append(s)
+                levels = []
+                for a in t.atoms:
+                    lv = float(thresholds(ds.X[train, a.col], (a.q,))[0])
+                    levels.append(lv)
+                    m &= atom_mask(ds.X, a, lv) if np.isfinite(lv) else np.zeros(len(m), bool)
                 st = stats_of(ds, m, excess, win)
-                events += st.events
-                years.append({"year": y, **st.as_dict(), "levels": list(t.levels)})
+                oos = y >= first[key]
+                if oos:
+                    series_parts.append(day_series(ds, m, excess))
+                    events += st.events
+                years.append({"year": y, **st.as_dict(), "levels": levels, "outOfSample": oos})
             series = np.concatenate(series_parts) if series_parts else np.zeros(0)
             n = len(series)
             sd = float(series.std(ddof=1)) if n > 1 else 0.0
             sharpe = float(series.mean() / sd) if sd > 0 else 0.0
-            last = chosen[-1][1]
             out.append(
                 {
                     "key": key,
@@ -496,9 +526,10 @@ def run_discovery(
                     "atoms": [
                         {"col": a.col, "column": ds.columns[a.col], "side": a.side, "q": a.q,
                          "level": float(thresholds(ds.X[:, a.col], (a.q,))[0])}
-                        for a in last.atoms
+                        for a in t.atoms
                     ],
-                    "foldsChosen": len(chosen),
+                    "foldsChosen": chosen_by[key],
+                    "firstChosen": first[key],
                     "years": years,
                     "events": events,
                     "days": n,
@@ -526,6 +557,7 @@ def run_discovery(
         missing = sum(
             yr["events"] * ds.unpriced_by_year.get(yr["year"], 0) / max(priced_by_year.get(yr["year"], 1), 1)
             for yr in c["years"]
+            if yr["outOfSample"]
         )
         s = c.pop("_series")
         c["dsrRaw"] = deflated_sharpe(s, raw, var_sharpe)
@@ -540,7 +572,7 @@ def run_discovery(
             "departedExcess": departed,
             "averageMean": float(avg.mean()) if len(avg) else 0.0,
         }
-        c["yearsPositive"] = sum(1 for yr in c["years"] if yr["mean"] > 0)
+        c["yearsPositive"] = sum(1 for yr in c["years"] if yr["events"] > 0 and yr["mean"] > 0)
         c["verdict"] = verdict(c, control_p95, len(folds))
     for c in ctrl:
         c.pop("_series", None)
