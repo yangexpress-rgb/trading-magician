@@ -91,7 +91,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     .getByRole('link', { name: 'Patterns' })
     .click();
   await expect(page).toHaveURL(/\/pattern-lab$/);
-  // Patterns › Pattern Lab: the tabs are the heading (N754).
+  // Patterns › Pattern Lab: the tabs are the heading (N755).
   await expect(page.getByRole('heading', { level: 1, name: 'Patterns' })).toBeVisible();
   await expect(
     page.getByRole('navigation', { name: 'Patterns' }).getByRole('link', { name: 'Pattern Lab' }),

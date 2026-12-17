@@ -181,7 +181,7 @@ function MoreList({
       icon: t.href === '/research/sentiment' ? <SentimentIcon /> : <ResearchIcon />,
     })),
     { href: '/pattern-lab', label: 'Patterns', icon: <PatternLabIcon /> },
-    // The Theory Library sits with Patterns (N754).
+    // The Theory Library sits with Patterns (N755).
     { href: '/library', label: 'Theory Library', icon: <LibraryIcon /> },
     { href: '/strategy-lab', label: 'Strategy Lab', icon: <LabIcon /> },
     { href: '/sharing', label: 'Sharing', icon: <LibraryIcon />, badge: pendingShares },

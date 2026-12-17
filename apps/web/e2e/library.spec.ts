@@ -10,7 +10,7 @@ import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 test('lists the seed, registers with a previewed number, edits and retires', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('library'));
   await page.goto('/library');
-  // The Library is a Patterns tab (N754).
+  // The Library is a Patterns tab (N755).
   await expect(page.getByRole('heading', { level: 1, name: 'Patterns' })).toBeVisible();
   const rows = page.getByRole('table', { name: 'Theory Library entries' }).locator('tbody tr');
   await expect(rows.first()).toContainText('T00001-SD');

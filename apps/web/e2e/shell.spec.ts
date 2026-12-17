@@ -79,7 +79,7 @@ test('Trading Strategy holds Strategy Lab and Sharing as tabs under its title', 
   await page.screenshot({ path: 'test-results/trading-strategy-tabs.png' });
 });
 
-test('Patterns holds Pattern Lab and Theory Library as tabs under its title (N754)', async ({
+test('Patterns holds Pattern Lab and Theory Library as tabs under its title (N755)', async ({
   page,
 }) => {
   await signUpAndVerify(page, uniqueEmail('patterns-tabs'));

@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { NavLink } from '@/components/nav-link';
 
 /**
- * The Patterns section's tabs (N754): Pattern Lab and the Theory Library,
+ * The Patterns section's tabs (N755): Pattern Lab and the Theory Library,
  * under the title "Patterns", the sidebar's name for the section (N753).
  * The URLs stay as they were.
  */

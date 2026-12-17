@@ -119,7 +119,7 @@ export default async function PatternLabPage() {
 
   return (
     <div className="space-y-4">
-      {/* Patterns › Pattern Lab: the tabs are the heading (N484, N754). */}
+      {/* Patterns › Pattern Lab: the tabs are the heading (N484, N755). */}
       <div>
         <PatternsNav heading />
         <p className="-mt-2 text-sm text-ink-muted">

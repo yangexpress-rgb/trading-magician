@@ -8,6 +8,7 @@ import {
   crossRanks,
   dailyBarProblems,
   isTradingDay,
+  LAB_CHECK_DETAIL_MAX,
   LAB_LIBRARY_VERSION,
   LAB_MARKET,
   LAB_MARKET_SYMBOLS,
@@ -38,6 +39,7 @@ import {
   type LabSymbolBars,
 } from './lab-former';
 import { LAB_LISTING_SCHEMA, realStart, vetListings } from './lab-listing';
+import { markSpinoffRebases, SPINOFF_NOTE, spinoffBreaks, spinoffScales } from './lab-spinoff';
 import { pushOnce } from './ml';
 
 /**
@@ -303,6 +305,9 @@ async function fetchBars(
      where s.bar_size = ${BAR} and s.adjustment = 'split_and_dividend'
        and exists (select 1 from lab.bar b where b.instrument_id = s.instrument_id
                      and b.bar_size = ${BAR} and least(b.open, b.high, b.low, b.close) <= 0)`;
+  // A stored history that still holds a spin-off the feed adjusted as a split
+  // (lab-spinoff.ts) is downloaded again in full, which repairs it.
+  await markSpinoffRebases(sql, BAR);
   const states = new Map(
     (
       await sql<BarStateRow[]>`
@@ -414,6 +419,15 @@ async function storeBars(
   const rawByDay = new Map<string, Bar>();
   if (raw && !(raw instanceof Error)) for (const b of raw.bars) rawByDay.set(barDay(b), b);
   const fresh = [...byDay].sort((a, b) => a[0].localeCompare(b[0]));
+  // Spin-offs the feed adjusted as splits: earlier bars are scaled so the day reads flat.
+  const breaks = spinoffBreaks(
+    fresh.map(([day, b]) => ({
+      day,
+      close: b.close.toNumber(),
+      closeRaw: rawByDay.get(day)?.close.toNumber() ?? null,
+    })),
+  );
+  const scale = spinoffScales(fresh.length, breaks);
   if (notPositive(fresh.map(([, b]) => b))) {
     if (plan.adjustment === 'split_and_dividend') {
       // Next pass downloads the whole history again, split-adjusted only.
@@ -438,7 +452,7 @@ async function storeBars(
     );
     const same = sameBasis(
       stored,
-      fresh.map(([day, b]) => ({ day, close: b.close.toNumber() })),
+      fresh.map(([day, b], i) => ({ day, close: b.close.toNumber() * (scale.price[i] ?? 1) })),
     );
     if (!same) {
       await sql`
@@ -456,23 +470,24 @@ async function storeBars(
   await sql.begin(async (tx) => {
     if (plan.full)
       await tx`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
-    if (plan.full && plan.adjustment === 'split_only') {
+    if (plan.full && (plan.adjustment === 'split_only' || breaks.length > 0)) {
       // A history on a new basis: its features are worked out again, and with them
       // every day's ranks. (A dividend re-basing scales prices only; features hold.)
       await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
       await tx`delete from lab.rank_state where bar_size = ${BAR}`;
     }
-    const rows = fresh.map(([day, b]) => {
+    const rows = fresh.map(([day, b], i) => {
       const r = rawByDay.get(day);
+      const p = scale.price[i] ?? 1;
       return {
         instrument_id: id,
         bar_size: BAR,
         day,
-        open: b.open.toNumber(),
-        high: b.high.toNumber(),
-        low: b.low.toNumber(),
-        close: b.close.toNumber(),
-        volume: b.volume.toNumber(),
+        open: b.open.toNumber() * p,
+        high: b.high.toNumber() * p,
+        low: b.low.toNumber() * p,
+        close: b.close.toNumber() * p,
+        volume: b.volume.toNumber() * (scale.volume[i] ?? 1),
         close_raw: r ? r.close.toNumber() : null,
         volume_raw: r ? r.volume.toNumber() : null,
       };
@@ -484,7 +499,13 @@ async function storeBars(
           high = excluded.high, low = excluded.low, close = excluded.close,
           volume = excluded.volume, close_raw = excluded.close_raw, volume_raw = excluded.volume_raw`;
   });
-  await setState(sql, id, 'ok', expected, null);
+  await setState(
+    sql,
+    id,
+    'ok',
+    expected,
+    breaks.length ? `${SPINOFF_NOTE}: ${breaks.map((b) => b.day).join(', ')}` : null,
+  );
   return fresh.length;
 }
 
@@ -1072,6 +1093,11 @@ async function runChecks(
     } ${staleText}`,
   });
 
+  // A detail that lists names can outgrow what the app accepts; trim it so the
+  // status push is never refused for one long line.
+  for (const c of out)
+    if (c.detail.length > LAB_CHECK_DETAIL_MAX)
+      c.detail = `${c.detail.slice(0, LAB_CHECK_DETAIL_MAX - 1).trimEnd()}…`;
   for (const c of out)
     await sql`
       insert into lab.check_run (id, label, passed, checked, detail, ran_at)

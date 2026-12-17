@@ -8,7 +8,7 @@ import { NavLink } from '@/components/nav-link';
 /**
  * The Trading Strategy tab's sections (N156), styled like Market's tools
  * (N194): the page title "Trading Strategy", then these tabs. The Theory
- * Library moved to Patterns (N754). The URLs stay as they were.
+ * Library moved to Patterns (N755). The URLs stay as they were.
  */
 export const TRADING_SECTIONS = [
   { href: '/strategy-lab', label: 'Strategy Lab' },

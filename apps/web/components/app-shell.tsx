@@ -25,7 +25,7 @@ import { EXECUTION_TABS, executionPath } from '@/lib/execution-tabs';
 
 /**
  * Primary navigation, in the order fixed by Design v1.0 §5. Patterns holds
- * Pattern Lab and the Theory Library as tabs (N754); Trading Strategy (shown as
+ * Pattern Lab and the Theory Library as tabs (N755); Trading Strategy (shown as
  * Strategies, N753) holds Strategy Lab and Sharing (N156, N194).
  */
 interface NavItem {
@@ -64,7 +64,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     // Sidebar says Patterns; the page keeps its Pattern Lab title (N753).
     label: 'Patterns',
     icon: <PatternLabIcon />,
-    // The Theory Library is a Patterns tab (N754).
+    // The Theory Library is a Patterns tab (N755).
     also: ['/library'],
     tabHome: ['/pattern-lab', '/library'],
   },
