@@ -94,7 +94,7 @@ export function StrategyRunCard({
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-ink-muted">Realized</dt>
+                <dt className="text-xs text-ink-muted">Realized (this run)</dt>
                 <dd className={cx('tabular-nums', tone(r.realizedPnl))}>
                   {formatSignedMoney(r.realizedPnl)}
                 </dd>
