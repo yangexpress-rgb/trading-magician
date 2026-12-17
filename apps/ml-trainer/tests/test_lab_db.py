@@ -31,6 +31,7 @@ create table lab.column_manifest (version int, idx int, key text, kind text, fam
 create table lab.feature (instrument_id uuid, bar_size text, version int, day date, v real[]);
 create table lab.feature_rank (instrument_id uuid, bar_size text, version int, day date, v real[]);
 create table lab.market (bar_size text, version int, day date, v real[]);
+create table lab.bar (instrument_id uuid, bar_size text, day date, close double precision);
 create table lab.label (run_id text, instrument_id uuid, day date, exit_day date, ret double precision, win boolean, reason text);
 create table companion.membership_period (group_id text, instrument_id uuid, symbol text, from_date date, to_date date);
 create table lab.former_member (symbol text primary key, instrument_id uuid, status text);
@@ -88,6 +89,11 @@ def test_runs_end_to_end(store_url: str, tmp_path: Path):
         c.cursor().executemany("insert into lab.feature_rank values (%s,%s,%s,%s,%s)", rows_r)
         c.cursor().executemany("insert into lab.label values (%s,%s,%s,%s,%s,%s,%s)", rows_l)
         c.cursor().executemany("insert into lab.market values ('1d', 1, %s, %s)", [(d, [0.5]) for d in days])
+        # Bars for every member-day, except stock 3 before 2017 (a listing whose bars start late).
+        c.cursor().executemany(
+            "insert into lab.bar values (%s, '1d', %s, 1)",
+            [(uid(i), d) for i in range(5) for d in days if not (i == 3 and d < "2017-01-01")],
+        )
 
     out = tmp_path / "result.json"
     proc = subprocess.run(
@@ -103,7 +109,11 @@ def test_runs_end_to_end(store_url: str, tmp_path: Path):
     assert result["dataset"]["features"] == 4
     member_rows = 4 * (len(days) - 11) + sum(1 for d in days[:-11] if d < "2017-07-01")
     assert result["dataset"]["rows"] == member_rows
-    assert result["dataset"]["unpricedByYear"]["2017"] > 200
+    # Unpriced member-days: GONE (no listing) on every label day, and stock 3 before its bars start.
+    label_days = days[:-11]
+    by_year = result["dataset"]["unpricedByYear"]
+    assert by_year["2016"] == 2 * sum(1 for d in label_days if d < "2017-01-01")
+    assert by_year["2017"] == sum(1 for d in label_days if d.startswith("2017"))
     assert len(result["fingerprint"]) == 16
     assert result["candidates"] and result["candidates"][0]["atoms"][0]["column"] in {"a", "b", "xrank:a", "mkt:SPY:a"}
     with psycopg.connect(store_url) as c:

@@ -117,14 +117,17 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
     inst = np.asarray(parts["inst"], dtype=np.int64)
     left_index = np.array([by_ix[i] in left for i in range(len(by_ix))], dtype=bool)[inst] if len(inst) else np.zeros(0, bool)
 
-    # Member-days of members the lake has no prices for, by year (O315 bias bound).
+    # Member-days without a daily bar, by year (O315 bias bound): members with no listing, and
+    # listed members on days their bars don't reach (late starts, early stops, empty feeds).
     unpriced: dict[int, int] = {}
     for y, n in conn.execute(
         """select extract(year from d)::int, count(*)::int
              from lab.membership p,
                   lateral unnest(%s::text[]::date[]) as d
-            where p.group_id = %s and p.instrument_id is null
+            where p.group_id = %s
               and p.from_date <= d and (p.to_date is null or d < p.to_date)
+              and not exists (select 1 from lab.bar b
+                               where b.instrument_id = p.instrument_id and b.bar_size = '1d' and b.day = d)
             group by 1""",
         (days, GROUP),
     ).fetchall():

@@ -181,6 +181,12 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       'ranks_current',
       'survivorship',
     ]);
+    // Survivorship counts a former member as priced only where its bars cover its time in it.
+    const [sv] = await store.sql<{ detail: string }[]>`
+      select detail from lab.check_run where id = 'survivorship'`;
+    expect(sv?.detail).toMatch(
+      /^1 of 3 stocks .* whole time in it and 0 for part of it; \d+\.\d% of their member-days/,
+    );
     const status = LabStatusPush.parse(
       await labStatus(store.sql, { now: NOW, version: '0.4.0', platform: 'test', checks: [] }),
     );
