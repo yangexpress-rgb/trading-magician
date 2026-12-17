@@ -72,11 +72,18 @@ export function contextInstrumentId(symbol: string): string {
 export const FORMER_TAIL_DAYS = 100;
 const MAX_HOLE_SESSIONS = 10;
 /**
+ * How many sessions before its recorded exit a former member's trading may end. The
+ * listing has no later bars (it was delisted), so the index file's exit is late; the
+ * sessions after the last bar stay unpriced and count in the O315 bound.
+ */
+export const MAX_TAIL_SESSIONS = 60;
+/**
  * Vetting rule version. 2: bars may stop up to ten sessions before the
  * member left (trading often ends a few days before the index drops a name:
- * a takeover closing, a failed bank).
+ * a takeover closing, a failed bank). 3: up to 60 sessions (WBD's trading ended
+ * 2026-10-05, the Nasdaq-100 file drops it 2026-12-16).
  */
-export const FORMER_RULE = 2;
+export const FORMER_RULE = 3;
 const BATCH = 10;
 
 export type LabSymbolBars = (request: {
@@ -130,7 +137,7 @@ export function vetFormer(
       last,
     };
   const tail = inSpan.filter((d) => d > last).length;
-  if (tail > MAX_HOLE_SESSIONS)
+  if (tail > MAX_TAIL_SESSIONS)
     return {
       status: 'rejected',
       note: `bars stop ${last}, ${tail} sessions before leaving ${end}`,
