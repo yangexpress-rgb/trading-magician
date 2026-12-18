@@ -83,3 +83,15 @@ Dec 3 lost their Entry to the redeploy's request burst while waiting for the ope
   since 09:31 ET, and the run paused before one came, so …") instead of dropping the leg. A
   `no_price` refusal never counts toward the rejections-in-a-row pause (`UNCOUNTED_RISK_CODES`);
   the feed watch already covers the feed itself.
+
+## Amendment, 2026-12-17: a waiting leg holds its cash in the session (N763)
+
+O-042 (Yong, 2026-12-17). At the 9:30 open S00112's rank-2 and rank-3 picks (ACN, LEN) had no
+regular-session trade yet, so they waited without recording anything, and ranks 4 to 6 used the
+cash first; ACN and LEN were refused for buying power 20 seconds later.
+
+- **N763.** Once the regular session is open, an opening leg that passes its checks but still
+  waits for its first session price adds its estimated notional (quantity at the latest quote) to
+  the pass's pending opening total, as a recorded order does. Later legs of the same pass, in cycle
+  (rank) order, are checked against what is left. Nothing is held outside the session, and nothing
+  is recorded for the waiting leg; the hold lasts only for that pass.
