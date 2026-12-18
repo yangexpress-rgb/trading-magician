@@ -12,6 +12,8 @@ describe('macro release table (index outlook §5)', () => {
       expect(count(year, 'CPI')).toBe(y === 2025 ? 11 : 12);
       expect(count(year, 'NFP')).toBe(y === 2025 ? 11 : 12);
     }
+    expect(count('2027', 'FOMC')).toBe(7);
+    expect(macroEventsOn('2027-10-27')).toEqual([]);
     expect(macroEventsOn('2020-03-15')).toEqual([
       { day: '2020-03-15', kind: 'FOMC', time: '17:00', note: 'unscheduled cut, Sunday' },
     ]);

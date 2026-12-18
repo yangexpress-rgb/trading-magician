@@ -23,7 +23,11 @@ export interface MacroEvent {
   note?: string;
 }
 
-/** Through this day the table is complete (every release of each kind). */
+/**
+ * Through this day the table is complete (every release of each kind). FOMC
+ * statements are listed through 2027 (the Fed's revised schedule of
+ * 2026-11-12; its 2027-10-27 meeting is strategy-only, with no policy decision).
+ */
 export const MACRO_EVENTS_THROUGH = '2026-12-31';
 
 const ROWS: readonly (readonly [string, MacroEventKind, string, string?])[] = [
@@ -378,6 +382,13 @@ const ROWS: readonly (readonly [string, MacroEventKind, string, string?])[] = [
   ['2026-12-04', 'NFP', '08:30'],
   ['2026-12-09', 'FOMC', '14:00'],
   ['2026-12-10', 'CPI', '08:30'],
+  ['2027-01-27', 'FOMC', '14:00'],
+  ['2027-03-17', 'FOMC', '14:00'],
+  ['2027-04-28', 'FOMC', '14:00'],
+  ['2027-06-09', 'FOMC', '14:00'],
+  ['2027-07-28', 'FOMC', '14:00'],
+  ['2027-09-15', 'FOMC', '14:00'],
+  ['2027-11-17', 'FOMC', '14:00'],
 ];
 
 export const MACRO_EVENTS: readonly MacroEvent[] = ROWS.map(([day, kind, time, note]) =>
