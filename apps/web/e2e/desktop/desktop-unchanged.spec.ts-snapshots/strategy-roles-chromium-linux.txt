@@ -296,6 +296,8 @@
       - definition:
       - term:
       - definition:
+      - term:
+      - definition:
       - group:
       - button
       - term:
