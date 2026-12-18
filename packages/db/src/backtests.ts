@@ -76,7 +76,12 @@ export interface BacktestRunSummary {
   inputs: BacktestInputs;
   dataSource: string;
   engineVersion: string | null;
-  dataVersions: string[];
+  /**
+   * The versions of the data the run read (one per series). N775 (spec Dec 18 Q5):
+   * a list leaves them out unless asked, as a group run has thousands; the count stays.
+   */
+  dataVersions?: string[];
+  dataVersionCount: number;
   metrics: BacktestMetrics | null;
   error: string | null;
   cancelRequested: boolean;
@@ -92,15 +97,15 @@ export interface BacktestRunSummary {
    */
   outcome: RunOutcome | null;
   /**
-   * N774 (spec Dec 18 Q4): a queued run's place in the queue, 1 = next; null
+   * N775 (spec Dec 18 Q4): a queued run's place in the queue, 1 = next; null
    * once it is no longer queued.
    */
   queuePosition: number | null;
-  /** N774: a running run's last heartbeat; null before the first one. */
+  /** N775: a running run's last heartbeat; null before the first one. */
   progress: BacktestProgress | null;
 }
 
-/** N774: what a running back test last reported. */
+/** N775: what a running back test last reported. */
 export interface BacktestProgress {
   stage: 'loading' | 'simulating' | 'saving';
   /** Bars stepped through, and the run's total; 0 of 0 while loading. */
@@ -114,6 +119,8 @@ export interface BacktestProgress {
 export type BacktestRunResult = Omit<BacktestResult, 'trades' | 'metrics'>;
 
 export interface BacktestRunDetail extends BacktestRunSummary {
+  /** A single run always has its data versions (N775 leaves them out of lists only). */
+  dataVersions: string[];
   result: BacktestRunResult | null;
 }
 
@@ -149,13 +156,14 @@ const summaryColumns = {
   dataSource: backtestRuns.dataSource,
   engineVersion: backtestRuns.engineVersion,
   dataVersions: backtestRuns.dataVersions,
+  dataVersionCount: sql<number>`coalesce(cardinality(${backtestRuns.dataVersions}), 0)::int`,
   metrics: backtestRuns.summary,
   error: backtestRuns.error,
   cancelRequested: backtestRuns.cancelRequested,
   createdAt: backtestRuns.createdAt,
   startedAt: backtestRuns.startedAt,
   finishedAt: backtestRuns.finishedAt,
-  // N774: only a queued run has a place; the function shows a caller only its own.
+  // N775: only a queued run has a place; the function shows a caller only its own.
   queuePosition: sql<number | null>`case when ${backtestRuns.status} = 'queued'
     then backtest_queue_position(${backtestRuns.id}) end`,
   progress: backtestRuns.progress,
@@ -194,6 +202,10 @@ function selectRuns(tx: Transaction) {
     .from(backtestRuns)
     .innerJoin(strategyVersions, eq(strategyVersions.id, backtestRuns.versionId));
 }
+
+/** N775: the list's columns without the data versions themselves. */
+const { dataVersions: _dataVersions, ...listColumns } = summaryColumns;
+void _dataVersions;
 
 // ---------------------------------------------------------------------------
 // Requests from the app
@@ -372,7 +384,11 @@ export async function getBacktest(tx: Transaction, runId: string): Promise<Backt
     .where(eq(backtestRuns.id, runId));
   if (!row) throw new StrategyError('not_found', 'Back test not found');
   const { result, ...summary } = row;
-  return { ...toSummary(summary), result: (result ?? null) as BacktestRunResult | null };
+  return {
+    ...toSummary(summary),
+    dataVersions: summary.dataVersions,
+    result: (result ?? null) as BacktestRunResult | null,
+  };
 }
 
 /** A strategy's runs, newest first. */
@@ -380,8 +396,20 @@ export async function listBacktests(
   tx: Transaction,
   strategyId: string,
   limit = 20,
+  /** N775: each run's data versions too; left out by default (a group run has thousands). */
+  options: { includeDataVersions?: boolean } = {},
 ): Promise<BacktestRunSummary[]> {
-  const rows = await selectRuns(tx)
+  if (options.includeDataVersions) {
+    const rows = await selectRuns(tx)
+      .where(eq(backtestRuns.strategyId, strategyId))
+      .orderBy(desc(backtestRuns.createdAt))
+      .limit(limit);
+    return rows.map(toSummary);
+  }
+  const rows = await tx
+    .select(listColumns)
+    .from(backtestRuns)
+    .innerJoin(strategyVersions, eq(strategyVersions.id, backtestRuns.versionId))
     .where(eq(backtestRuns.strategyId, strategyId))
     .orderBy(desc(backtestRuns.createdAt))
     .limit(limit);
@@ -600,7 +628,7 @@ export async function renewLease(
 }
 
 /**
- * N774 (spec Dec 18 Q4): the running attempt's heartbeat. Extends the lease and
+ * N775 (spec Dec 18 Q4): the running attempt's heartbeat. Extends the lease and
  * keeps the progress the worker reported. Returns whether a cancel was asked,
  * or null if the lease is gone (another worker took over or the run ended).
  */

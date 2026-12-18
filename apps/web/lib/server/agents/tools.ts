@@ -349,13 +349,20 @@ const listBacktestsTool = tool({
   name: 'list_backtests',
   title: 'List back tests',
   description:
-    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words.',
+    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest.',
   scope: 'read',
-  input: z.object({ strategy: strategyRef }),
+  input: z.object({
+    strategy: strategyRef,
+    includeDataVersions: z
+      .boolean()
+      .default(false)
+      .describe('Also list each run’s data versions (large for group strategies)'),
+  }),
   run: async (ctx, a) =>
     ctx.tx(async (t) => {
       const id = await resolveStrategy(t, a.strategy);
-      const runs = await listBacktests(t, id);
+      // N775 (spec Dec 18 Q5): the versions only when asked; the count always.
+      const runs = await listBacktests(t, id, 20, { includeDataVersions: a.includeDataVersions });
       return { strategyId: id, runs: asJson(runs) };
     }),
 });
@@ -817,7 +824,7 @@ const runBacktestTool = tool({
   },
 });
 
-// N774 (spec Dec 18 Q4): cancel a queued or running back test, as the run page's Cancel does.
+// N775 (spec Dec 18 Q4): cancel a queued or running back test, as the run page's Cancel does.
 const cancelBacktestTool = tool({
   name: 'cancel_backtest',
   title: 'Cancel a back test',

@@ -422,6 +422,23 @@ describe('the queue', () => {
     expect((await latest())?.dataEra).toBe('iex');
   });
 
+  it('lists runs without their data versions unless asked, with the count (N775)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    const many = Array.from({ length: 1200 }, (_, i) => `alpaca-sip-1d:${i}:2025-12-17:abc`);
+    await asA((tx) =>
+      completeRun(tx, userA, run.id, 'w1', { ...fakeResult(), dataVersions: many }),
+    );
+    const [listed] = await asA((tx) => listBacktests(tx, s.id));
+    expect(listed?.dataVersions).toBeUndefined();
+    expect(listed?.dataVersionCount).toBe(1200);
+    const [full] = await asA((tx) => listBacktests(tx, s.id, 20, { includeDataVersions: true }));
+    expect(full?.dataVersions).toEqual(many);
+    // The run itself keeps them.
+    expect((await asA((tx) => getBacktest(tx, run.id))).dataVersions).toHaveLength(1200);
+  });
+
   it('stores whether a run traded, and lists it beside the metrics (N766)', async () => {
     const s = await newStrategy();
     const traded = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
@@ -501,7 +518,7 @@ describe('the queue', () => {
     expect(failed.error).toMatch(/stopped responding/);
   });
 
-  it('shows a queued run its place in line, moving up as runs ahead are taken (N774)', async () => {
+  it('shows a queued run its place in line, moving up as runs ahead are taken (N775)', async () => {
     const s = await newStrategy();
     const first = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
     const second = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
@@ -526,7 +543,7 @@ describe('the queue', () => {
     expect(await place(third.id)).toBe(2);
   });
 
-  it('stores a running run’s heartbeat: its lease and its progress (N774)', async () => {
+  it('stores a running run’s heartbeat: its lease and its progress (N775)', async () => {
     const s = await newStrategy();
     const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
     await claimBacktestRun(t.app.db, 'w1', QUEUE);
