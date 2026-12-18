@@ -740,6 +740,27 @@ describe('library', () => {
     });
     expect(named.definition).toEqual(s.definition);
   });
+
+  it('marks notes a copy carries over and checks notes against the rules (N787)', async () => {
+    const s = await asA((tx) =>
+      createStrategy(tx, userA, {
+        name: 'Noted',
+        description: 'Runs on $5,000 initial capital.',
+        definition: readyDefinition(),
+      }),
+    );
+    const codes = async (id: string) =>
+      (await asA((tx) => validateStoredStrategy(tx, id))).validation.warnings.map((w) => w.code);
+    expect(await codes(s.id)).toContain('notes_mismatch');
+    const copy = await asA((tx) => duplicateStrategy(tx, userA, s.id));
+    expect(copy.description).toMatch(/^Copied notes from S\d{5}/);
+    expect(copy.description).toContain('Runs on $5,000 initial capital.');
+    expect(await codes(copy.id)).toContain('notes_copied');
+    const own = await asA((tx) =>
+      duplicateStrategy(tx, userA, s.id, { name: 'Own notes', description: 'Fresh words' }),
+    );
+    expect(own.description).toBe('Fresh words');
+  });
 });
 
 describe('account deletion', () => {

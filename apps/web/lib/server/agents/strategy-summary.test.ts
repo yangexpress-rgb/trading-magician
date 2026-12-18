@@ -1,6 +1,7 @@
 import { createDefinition, newWheelDefinition } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
-import { strategySummary } from './strategy-summary';
+import { QQQ, TQQQ, workedExample } from '@tm/domain/machine-fixtures';
+import { machineSummary, strategySummary } from './strategy-summary';
 
 const riskLine = (lines: string[]) => lines.find((l) => l.startsWith('Risk limits:'));
 
@@ -44,5 +45,27 @@ describe('the strategy summary agents read: options processes (N786)', () => {
       'put options, strike nearest 0.5 delta, expiry nearest 30 days out (at least 28)',
     );
     expect(lines.find((l) => l.startsWith('Block 2'))).toContain('strike 2% out of the money');
+  });
+});
+
+describe('the strategy summary agents read: P2-8 (N787)', () => {
+  it('reads a state machine as its states and rows', () => {
+    const lines = machineSummary(workedExample(), (id) =>
+      id === QQQ ? 'QQQ' : id === TQQQ ? 'TQQQ' : undefined,
+    );
+    expect(lines[0]).toMatch(/^State machine reading QQQ/);
+    expect(lines.some((l) => /^State ".+": /.test(l))).toBe(true);
+    const row1 = lines.find((l) => l.startsWith('Row 1'));
+    expect(row1).toMatch(/: when .+, (go to ".+"|stay in the current state)\.$/);
+    expect(lines.filter((l) => /^Row \d+/.test(l))).toHaveLength(
+      workedExample().machine.rows.length,
+    );
+  });
+  it('says a trailing stop flagged as set with no percentage is off on purpose', () => {
+    const def = createDefinition();
+    def.risk = { ...def.risk, trailingStopSet: true };
+    expect(riskLine(strategySummary(def, () => undefined))).toContain(
+      'no whole-strategy trailing stop (turned off on purpose)',
+    );
   });
 });

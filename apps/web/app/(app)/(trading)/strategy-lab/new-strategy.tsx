@@ -254,7 +254,7 @@ export function NewStrategyButton({
             }}
           />
           <TextField
-            label="Description (optional)"
+            label="Notes (optional)"
             name="new-strategy-description"
             maxLength={2000}
             value={description}
