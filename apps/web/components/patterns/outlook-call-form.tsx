@@ -15,10 +15,20 @@ import {
 
 /**
  * The owner's pre-open call (ML spec v1.4 §6b, N793): Up or Down with a
- * confidence for each index not yet called, and one short reason. Entering it
- * freezes it.
+ * confidence for each index, and one short reason. Until the 09:30 open a new
+ * entry replaces the call for that index; every entry is kept with its time
+ * and the last one is scored (N794).
  */
-export function OutlookCallForm({ day, indexes }: { day: string; indexes: OutlookIndex[] }) {
+export function OutlookCallForm({
+  day,
+  indexes,
+  called,
+}: {
+  day: string;
+  indexes: readonly OutlookIndex[];
+  /** The indexes that already have a call: entering one again replaces it. */
+  called: readonly OutlookIndex[];
+}) {
   const [state, action, pending] = useActionState<OutlookCallState, FormData>(
     recordOutlookCallAction,
     {},
@@ -34,7 +44,7 @@ export function OutlookCallForm({ day, indexes }: { day: string; indexes: Outloo
               name={`${index}-direction`}
               defaultValue=""
             >
-              <option value="">No call</option>
+              <option value="">{called.includes(index) ? 'Keep my call' : 'No call'}</option>
               <option value="up">Up</option>
               <option value="down">Down</option>
             </SelectField>
@@ -60,10 +70,11 @@ export function OutlookCallForm({ day, indexes }: { day: string; indexes: Outloo
       />
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={pending}>
-          Freeze my call
+          {called.length > 0 ? 'Replace my call' : 'Freeze my call'}
         </Button>
         <span className="text-xs text-ink-muted">
-          Once entered, a call can&rsquo;t be changed or removed.
+          You can replace a call until the 09:30 open (New York). Every entry is kept with its time;
+          the last one is scored.
         </span>
       </div>
       {state.error && (

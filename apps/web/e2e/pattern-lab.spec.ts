@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import { createDb, setPlatformAdmin, sql } from '@tm/db';
+import { outlookShownDay } from '@tm/domain';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 async function makeAdmin(email: string): Promise<void> {
@@ -111,6 +112,22 @@ const status = (madeAt: string) => ({
   ],
 });
 
+/** One evening snapshot of the index outlook (N794): baselines only, SPX with a setup. */
+const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
+  index,
+  predictions: [
+    { label: 'cc', source: 'base', pUp: 0.54 },
+    { label: 'cc', source: 'vix', pUp: 0.57 },
+    { label: 'oc', source: 'base', pUp: 0.53 },
+    { label: 'co', source: 'base', pUp: 0.55 },
+  ],
+  setups: index === 'spx' ? [{ key: 'washout', name: 'Washout bounce' }] : [],
+  vix: 20,
+  impliedMove: null,
+  coverage: null,
+  rebuiltClose: false,
+}));
+
 test('Pattern Lab is its own section and says plainly what the host holds', async ({ page }) => {
   const url = process.env.RESEARCH_DATABASE_URL;
   if (!url) throw new Error('RESEARCH_DATABASE_URL is required');
@@ -130,6 +147,25 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   } finally {
     await research.close();
   }
+  // The index outlook's frozen numbers for the session shown, and a finished session (N794).
+  const shown = outlookShownDay(new Date());
+  if (!shown) throw new Error('No session to show');
+  const core = createDb(process.env.DATABASE_URL ?? '', { max: 1 });
+  try {
+    await core.db.execute(sql`
+      insert into index_outlook_snapshot
+        (day, snapshot, received_at, frozen_at, version, code_version, indexes)
+      values (${shown}::date, 'close', now(), now(), 'baselines-e2e', 'index-outlook 1',
+              ${JSON.stringify(outlookIndexes)}::text::jsonb)
+      on conflict do nothing`);
+    await core.db.execute(sql`
+      insert into index_outlook_outcome
+        (day, index_id, cc, co, oc, rebuilt_close, code_version, received_at)
+      values ('2026-01-05', 'spx', -0.004, 0.001, -0.005, false, 'index-outlook 1', now())
+      on conflict do nothing`);
+  } finally {
+    await core.close();
+  }
 
   await signUpAndVerify(page, uniqueEmail('pattern-lab'));
   await page
@@ -148,6 +184,23 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByRole('heading', { name: 'Index outlook' })).toBeVisible();
   await expect(outlook).toContainText('not a trading signal');
   await expect(outlook.getByTestId('outlook-call-form')).toHaveCount(0);
+  // The frozen numbers (N794): baselines named as such, "opens higher" from the evening,
+  // the setups that fired, and how the last finished session went.
+  const numbers = outlook.getByTestId('outlook-numbers');
+  await expect(numbers.getByRole('region', { name: 'SPX' })).toContainText(
+    'Closes higher than the prior close: 57%',
+  );
+  await expect(numbers).toContainText('VIX only, evening');
+  await expect(numbers).toContainText('Opens higher: 55%');
+  await expect(numbers).toContainText('Expected one-day range ±1.26% (VIX 20.00)');
+  await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
+    'Washout bounce (not yet proven)',
+  );
+  await expect(outlook).toContainText('No model has passed its tests yet');
+  await expect(outlook.getByTestId('outlook-received')).toContainText('Evening numbers received');
+  await expect(outlook.getByTestId('outlook-result')).toContainText(
+    'SPX closed down −0.40% (overnight +0.10%, session −0.50%)',
+  );
 
   // No computer is the ML host in this run, so the page says so and shows the last report.
   const host = page.getByTestId('lab-host-line');
@@ -217,13 +270,17 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
     await spx.selectOption('up');
     await outlook.getByLabel('SPX confidence').selectOption('70');
     await outlook.getByLabel('Reason (optional)').fill('e2e call');
-    await outlook.getByRole('button', { name: 'Freeze my call' }).click();
+    await outlook.getByRole('button', { name: /Freeze my call|Replace my call/ }).click();
     const calls = outlook.getByTestId('outlook-calls');
     await expect(calls).toContainText('Your call, SPX: Up 70%');
     await expect(calls).toContainText('e2e call');
-    // Frozen: SPX can't be called again; NDX is still open.
-    await expect(outlook.getByLabel('SPX direction')).toHaveCount(0);
-    await expect(outlook.getByLabel('NDX direction')).toBeVisible();
+    // Until the open a new entry replaces the call; the record says it was revised (N794).
+    await outlook.getByLabel('SPX direction').selectOption('down');
+    await outlook.getByLabel('SPX confidence').selectOption('60');
+    await outlook.getByRole('button', { name: 'Replace my call' }).click();
+    await expect(calls).toContainText('Your call, SPX: Down 60%');
+    await expect(calls).toContainText(/revised (once|\d+ times)/);
+    await expect(calls).not.toContainText('Up 70%');
   } else if ((await outlook.getByTestId('outlook-calls').count()) === 0) {
     await expect(outlook.getByTestId('outlook-call-closed')).toContainText('09:30 open');
   }

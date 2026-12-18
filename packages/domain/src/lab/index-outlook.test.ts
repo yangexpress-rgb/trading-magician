@@ -2,9 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   OUTLOOK_SERIES,
   OutlookCallInput,
+  OutlookOutcomePush,
+  OutlookSnapshotPush,
   outlookCallPUp,
   outlookCallTier,
   outlookCallWindow,
+  outlookExpectedRange,
+  outlookLead,
+  outlookResultLines,
+  outlookRevisedWords,
+  outlookScore,
+  outlookShownDay,
+  outlookShownNumbers,
+  outlookSnapshotCounts,
   outlookTier,
 } from './index-outlook';
 
@@ -74,5 +84,148 @@ describe('daily index outlook (N793)', () => {
       'strong',
       'strong',
     ]);
+  });
+});
+
+describe('frozen snapshots and scoring (N794)', () => {
+  it('counts a snapshot by the server arrival time: 09:30 for the day, 04:00 for the overnight call', () => {
+    // 2026-12-18 is in winter time: 09:30 New York is 14:30Z, 04:00 is 09:00Z.
+    const day = '2026-12-18';
+    expect(outlookSnapshotCounts(day, 'preopen', 'cc', '2026-12-18T14:29:59Z')).toBe(true);
+    expect(outlookSnapshotCounts(day, 'preopen', 'cc', '2026-12-18T14:30:00Z')).toBe(false);
+    expect(outlookSnapshotCounts(day, 'preopen', 'oc', '2026-12-18T14:10:00Z')).toBe(true);
+    expect(outlookSnapshotCounts(day, 'preopen', 'co', '2026-12-18T14:10:00Z')).toBe(false);
+    expect(outlookSnapshotCounts(day, 'close', 'co', '2026-12-17T21:40:00Z')).toBe(true);
+    expect(outlookSnapshotCounts(day, 'close', 'co', '2026-12-18T08:59:59Z')).toBe(true);
+    expect(outlookSnapshotCounts(day, 'close', 'co', '2026-12-18T09:00:00Z')).toBe(false);
+    // A late evening snapshot still counts for the day itself until the open.
+    expect(outlookSnapshotCounts(day, 'close', 'cc', '2026-12-18T09:00:00Z')).toBe(true);
+    // Summer time: 09:30 New York is 13:30Z.
+    expect(outlookSnapshotCounts('2026-07-01', 'preopen', 'cc', '2026-07-01T13:29:00Z')).toBe(true);
+    expect(outlookSnapshotCounts('2026-07-01', 'preopen', 'cc', '2026-07-01T13:30:00Z')).toBe(
+      false,
+    );
+  });
+
+  it('scores a probability against the return, a tie counting as down', () => {
+    expect(outlookScore(0.7, 0.004)).toMatchObject({ up: true, hit: true });
+    expect(outlookScore(0.7, 0.004).brier).toBeCloseTo(0.09, 10);
+    expect(outlookScore(0.7, 0.004).logLoss).toBeCloseTo(-Math.log(0.7), 10);
+    expect(outlookScore(0.7, 0)).toMatchObject({ up: false, hit: false });
+    expect(outlookScore(0.5, 0.01).hit).toBeNull();
+    expect(Number.isFinite(outlookScore(1, -0.01).logLoss)).toBe(true);
+  });
+
+  it('accepts a snapshot push and refuses a probability outside 0 to 1', () => {
+    const push = {
+      day: '2026-12-21',
+      snapshot: 'preopen',
+      frozenAt: '2026-12-21T14:10:05.000Z',
+      version: 'baselines-2026-12',
+      codeVersion: 'index-outlook 1',
+      indexes: [
+        {
+          index: 'spx',
+          predictions: [
+            { label: 'cc', source: 'base', pUp: 0.541 },
+            { label: 'cc', source: 'premarket', pUp: 0.71 },
+            { label: 'oc', source: 'base', pUp: 0.534 },
+          ],
+          setups: [{ key: 'premarket_up', name: 'Strong pre-market, up' }],
+          vix: 20.4,
+          impliedMove: 0.0113,
+          coverage: 0.93,
+          rebuiltClose: false,
+        },
+      ],
+    };
+    const parsed = OutlookSnapshotPush.parse(push);
+    expect(outlookLead(parsed.indexes[0]!.predictions, 'cc')).toEqual({
+      source: 'premarket',
+      pUp: 0.71,
+    });
+    expect(outlookLead(parsed.indexes[0]!.predictions, 'oc')).toEqual({
+      source: 'base',
+      pUp: 0.534,
+    });
+    expect(outlookLead(parsed.indexes[0]!.predictions, 'co')).toBeUndefined();
+    const bad = structuredClone(push);
+    bad.indexes[0]!.predictions[0]!.pUp = 1.2;
+    expect(OutlookSnapshotPush.safeParse(bad).success).toBe(false);
+    expect(outlookExpectedRange(20.4)).toBeCloseTo(0.01285, 4);
+    expect(
+      OutlookOutcomePush.safeParse({
+        day: '2026-12-21',
+        codeVersion: 'index-outlook 1',
+        outcomes: [{ index: 'ndx', cc: 0.004, co: null, oc: null, rebuiltClose: true }],
+      }).success,
+    ).toBe(true);
+  });
+
+  it('shows the session under way during the day and the next one once calls are taken', () => {
+    // Friday 2026-12-18: 11:00 New York is during the session; 17:00 is after the close.
+    expect(outlookShownDay(new Date('2026-12-18T16:00:00Z'))).toBe('2026-12-18');
+    expect(outlookShownDay(new Date('2026-12-18T22:00:00Z'))).toBe('2026-12-21');
+    expect(outlookShownDay(new Date('2026-12-21T13:00:00Z'))).toBe('2026-12-21');
+  });
+
+  it('scores the lead numbers that arrived in time and the call that stands', () => {
+    const index = (cc: number) => ({
+      index: 'spx' as const,
+      predictions: [
+        { label: 'cc' as const, source: 'base' as const, pUp: 0.54 },
+        { label: 'cc' as const, source: 'vix' as const, pUp: cc },
+        { label: 'co' as const, source: 'base' as const, pUp: 0.55 },
+      ],
+      setups: [],
+      vix: 19,
+      impliedMove: null,
+      coverage: null,
+      rebuiltClose: false,
+    });
+    const stored = (snapshot: 'close' | 'preopen', receivedAt: string, cc: number) => ({
+      day: '2026-12-18',
+      snapshot,
+      frozenAt: receivedAt,
+      receivedAt,
+      version: 'baselines-2026-11',
+      codeVersion: 'index-outlook 1',
+      indexes: [index(cc)],
+    });
+    const evening = stored('close', '2026-12-17T21:31:00Z', 0.56);
+    const lateOpen = stored('preopen', '2026-12-18T14:31:00Z', 0.4);
+    // The pre-open number is the newest, so it is shown, marked as too late.
+    expect(outlookShownNumbers([evening, lateOpen], 'spx')).toEqual([
+      { label: 'cc', snapshot: 'preopen', source: 'vix', pUp: 0.4, counts: false },
+      { label: 'co', snapshot: 'close', source: 'base', pUp: 0.55, counts: true },
+    ]);
+    expect(outlookShownNumbers([evening], 'ndx')).toEqual([]);
+    const outcome = {
+      day: '2026-12-18',
+      index: 'spx' as const,
+      cc: -0.004,
+      co: 0.001,
+      oc: -0.005,
+      rebuiltClose: false,
+    };
+    const call = {
+      day: '2026-12-18',
+      index: 'spx' as const,
+      direction: 'down' as const,
+      confidence: 70,
+      reason: null,
+      enteredAt: '2026-12-18T13:00:00Z',
+      revisions: 2,
+    };
+    expect(outlookResultLines(outcome, [evening, lateOpen], [call])).toEqual([
+      { who: 'close', source: 'vix', pUp: 0.56, hit: false },
+      { who: 'call', pUp: 1 - 0.7, hit: true },
+    ]);
+    expect(outlookScore(0.5, 0.01).hit).toBeNull();
+    // A flat day counts as down.
+    expect(outlookScore(0.4, 0).hit).toBe(true);
+    expect(outlookRevisedWords(0)).toBe('');
+    expect(outlookRevisedWords(1)).toBe('revised once');
+    expect(outlookRevisedWords(3)).toBe('revised 3 times');
   });
 });

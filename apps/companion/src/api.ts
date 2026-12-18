@@ -100,7 +100,9 @@ export type PushKind =
   | 'lab_status'
   | 'lab_run_state'
   | 'lab_run_result'
-  | 'lab_lockbox_result';
+  | 'lab_lockbox_result'
+  | 'index_outlook_snapshot'
+  | 'index_outlook_outcome';
 
 export type FetchKind =
   | 'members'
