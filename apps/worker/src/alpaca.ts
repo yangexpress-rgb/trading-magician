@@ -21,6 +21,7 @@ import {
   screenUniverse,
   createAlpacaQuotes,
   listAlpacaAssets,
+  listAlpacaInactiveAssets,
   fetchAlpacaNews,
   lookupAlpacaAsset,
   searchInstruments,
@@ -186,6 +187,17 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
     }
     return assets.list;
   };
+  let inactive: { at: number; list: Promise<DiscoveredInstrument[]> } | undefined;
+  const inactiveList = (client: AlpacaClient, nowMs: number) => {
+    if (!inactive || nowMs - inactive.at > ASSET_LIST_TTL_MS) {
+      const list = listAlpacaInactiveAssets(client);
+      inactive = { at: nowMs, list };
+      list.catch(() => {
+        if (inactive?.list === list) inactive = undefined;
+      });
+    }
+    return inactive.list;
+  };
   // A month of daily bars for the screener changes once a day; the latest two
   // sessions come fresh with every screen's snapshots. Kept per key and per
   // symbol, so the S&P 500 screen fills part of what the whole market needs.
@@ -245,6 +257,16 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
     listings: async (ctx, symbols) => {
       const wanted = new Set(symbols);
       const list = await assetList(clientFor(ctx), ctx.now().getTime());
+      return list.filter((a) => wanted.has(a.symbol)).map(toListing);
+    },
+    formerListings: async (ctx, symbols) => {
+      const client = clientFor(ctx);
+      const nowMs = ctx.now().getTime();
+      // A symbol that trades today belongs to today's company, never to a former member.
+      const active = new Set((await assetList(client, nowMs)).map((a) => a.symbol));
+      const wanted = new Set(symbols.filter((s) => !active.has(s)));
+      if (wanted.size === 0) return [];
+      const list = await inactiveList(client, nowMs);
       return list.filter((a) => wanted.has(a.symbol)).map(toListing);
     },
     search: async (ctx, query) => {

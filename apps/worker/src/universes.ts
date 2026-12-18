@@ -38,7 +38,14 @@ interface ResolveOptions {
  * from the result.
  */
 export async function resolveStockSymbols(
-  options: ResolveOptions,
+  options: ResolveOptions & {
+    /**
+     * Also register symbols that no longer trade but the feed keeps a record of (N769):
+     * delisted former index members, so back tests read their old bars. Only the stored
+     * membership histories ask for this; a person's lookup never finds a delisted symbol.
+     */
+    former?: boolean;
+  },
   symbols: readonly string[],
 ): Promise<Map<string, string>> {
   const { db, userId } = options;
@@ -74,7 +81,11 @@ export async function resolveStockSymbols(
             }),
           )
         : undefined;
-    const found = await provider.listings({ now: options.now, credential }, missing);
+    const ctx = { now: options.now, credential };
+    const found = await provider.listings(ctx, missing);
+    const left = missing.filter((s) => !found.some((l) => l.symbol === s));
+    if (options.former && provider.formerListings && left.length > 0)
+      found.push(...(await provider.formerListings(ctx, left)));
     for (const listing of found) {
       known.set(
         listing.symbol,

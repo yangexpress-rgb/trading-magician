@@ -1682,6 +1682,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N762                                               | ML feature store status row and 5% row-drop alert                                                                           | §16.9               |
 | N765                                               | Nasdaq-100 back tests read point-in-time members                                                                            | §16.9               |
 | N766                                               | Back test outcome: no trades / orders rejected flagged                                                                      | §11.3               |
+| N769                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N675                                               | Live figures for open cycles: Now, open Net P/L and Return, price ladder                                                    | §12.9               |
 | N677                                               | Strategies list track-record columns count every run of the strategy                                                        | §12.7               |
 | N678                                               | Cycles list: price ladder in its own Evaluation column after Asset                                                          | §12.9               |

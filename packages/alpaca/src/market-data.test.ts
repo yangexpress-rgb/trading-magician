@@ -1,7 +1,12 @@
 import { inspect } from 'node:util';
 import { describeHistoryContract, describeLiveQuoteContract } from '@tm/market-data/testing';
 import { describe, expect, it } from 'vitest';
-import { discoverAlpacaAccount, lookupAlpacaAsset } from './account';
+import {
+  discoverAlpacaAccount,
+  listAlpacaAssets,
+  listAlpacaInactiveAssets,
+  lookupAlpacaAsset,
+} from './account';
 import { AlpacaClient } from './client';
 import { assertPaperTradingUrl, assertTradingUrl, LiveEndpointError } from './endpoints';
 import { checkAlpacaData, createAlpacaHistory, createAlpacaQuotes } from './market-data';
@@ -137,6 +142,18 @@ describe('Alpaca checks and discovery', () => {
     expect(await lookupAlpacaAsset(client, 'ZTSTX')).toMatchObject({ assetClass: 'etf' });
     expect(await lookupAlpacaAsset(client, 'NOSUCH')).toBeUndefined();
     expect(await lookupAlpacaAsset(client, '../v2/account')).toBeUndefined();
+  });
+
+  it('lists delisted stocks apart from the active ones (N769)', async () => {
+    const { fake, client } = setup({ t: new Date() });
+    fake.addInactiveAsset('ATVI', 'Activision Blizzard, Inc. Common Stock', 'NASDAQ');
+    const former = await listAlpacaInactiveAssets(client);
+    expect(former).toEqual([
+      expect.objectContaining({ symbol: 'ATVI', venue: 'NASDAQ', tradable: false }),
+    ]);
+    expect((await listAlpacaAssets(client)).map((a) => a.symbol)).not.toContain('ATVI');
+    // A delisted stock is not one a person can look up and trade.
+    expect(await lookupAlpacaAsset(client, 'ATVI')).toBeUndefined();
   });
 });
 

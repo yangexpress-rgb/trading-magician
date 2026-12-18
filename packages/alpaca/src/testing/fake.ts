@@ -183,6 +183,7 @@ export class FakeAlpaca {
   private closePrices = new Map<string, string>();
   private latestTrades = new Map<string, { p: number; t: string }>();
   private feeActivities: AlpacaNonTradeActivity[] = [];
+  private readonly inactiveAssets = new Map<string, AlpacaAsset>();
   /** Non-trade options activities (OPASN, OPEXC, OPEXP), as Alpaca posts them the next day. */
   private readonly optionActivities: {
     id: string;
@@ -270,6 +271,19 @@ export class FakeAlpaca {
   /** N627: a symbol's latest trade, e.g. an after-hours print (none to clear). */
   setLatestTrades(trades: Record<string, { p: number; t: string }> | undefined) {
     this.latestTrades = new Map(Object.entries(trades ?? {}));
+  }
+
+  /** N769: a delisted stock Alpaca still keeps a record of, listed with status inactive. */
+  addInactiveAsset(symbol: string, name: string, exchange = 'NYSE') {
+    this.inactiveAssets.set(symbol, {
+      ...assetFixture,
+      id: crypto.randomUUID(),
+      symbol,
+      name,
+      exchange,
+      status: 'inactive',
+      tradable: false,
+    });
   }
 
   /** O-013 (N541): the FEE activities Alpaca reports, in full. */
@@ -478,7 +492,10 @@ export class FakeAlpaca {
     }
     if (method === 'GET' && path === '/v2/assets') {
       // Every listed asset, filtered as Alpaca filters by status and class.
-      const all = Object.keys(FAKE_ALPACA_ASSETS).flatMap((s) => this.asset(s) ?? []);
+      const all = [
+        ...Object.keys(FAKE_ALPACA_ASSETS).flatMap((s) => this.asset(s) ?? []),
+        ...this.inactiveAssets.values(),
+      ];
       return json(
         200,
         all.filter(
