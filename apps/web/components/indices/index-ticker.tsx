@@ -124,11 +124,11 @@ function SidebarBanner() {
         <div key={r.symbol} className="pb-2 pt-[7px] first:pt-0 last:pb-0" data-symbol={r.symbol}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-semibold text-ink">{r.symbol}</span>
-            <span className="font-semibold text-ink tabular-nums">{level(r, prefs.locale)}</span>
+            <span className="text-ink tabular-nums">{level(r, prefs.locale)}</span>
           </div>
           <div className="flex items-baseline justify-between gap-2 text-ink-muted">
             <span className="truncate">{tickerAsOf(r, prefs)}</span>
-            <span className={`tabular-nums ${tone(r.changePct)}`}>
+            <span className={`shrink-0 text-sm font-bold tabular-nums ${tone(r.changePct)}`}>
               {pct(r.changePct, prefs.locale)}
             </span>
           </div>
