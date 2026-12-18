@@ -13,6 +13,7 @@ import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { runLabPass } from './lab';
 import { exportMlParquet, type MlExport } from './lab-ml';
+import { mlSummaryFile, refreshMlSummary, type MlSummaryJob } from './lab-summary';
 import { join } from 'node:path';
 import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
@@ -55,6 +56,8 @@ export function companionJobs(
   mlExport?: MlExport,
   /** Copies the Parquet files to the backup folder after a build (ml-backup.ts). */
   mlBackup?: () => Promise<MlBackupResult>,
+  /** Pattern Lab's daily summary, built after the Parquet files (lab-summary.ts). */
+  mlSummary?: MlSummaryJob,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -165,6 +168,7 @@ export function companionJobs(
             ...(log ? { log } : {}),
             symbolBars: async (request) =>
               (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
+            ...(mlSummary ? { mlSummaryFile: mlSummary.file } : {}),
           });
           // The feature store's Parquet files, once every instrument has caught up.
           const parquet =
@@ -173,7 +177,12 @@ export function companionJobs(
               : null;
           const backup = parquet && mlBackup ? await mlBackup() : null;
           if (backup) log?.(`lab ml_v1 backup: ${backup.status}, ${backup.note}`);
+          const summary =
+            mlSummary && pass.pendingBars === 0 && pass.pendingMlFeatures === 0
+              ? await refreshMlSummary(mlSummary, parquet !== null, log)
+              : null;
           return {
+            ...(summary ? { mlSummary: summary } : {}),
             ...pass,
             mlParquetThrough: parquet?.last_day ?? null,
             ...(backup ? { mlBackup: backup.status } : {}),
@@ -326,12 +335,38 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       mlExport && backupDir
         ? () => backupMlStore(join(options.home, 'lab', 'ml'), backupDir)
         : undefined;
+    const mlSummary: MlSummaryJob | undefined = mlExport
+      ? {
+          file: mlSummaryFile(options.home),
+          build: async () =>
+            runProcess(
+              await ensurePython(options.home, options.log),
+              ['-m', 'lab.meta', 'summary', '--home', options.home],
+              {
+                cwd: TRAINER_DIR,
+                env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+                log: options.log,
+              },
+            ),
+        }
+      : undefined;
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     return await runJobs(
-      companionJobs(store, client, trainer, cloud, miner, labRuns, options.log, mlExport, mlBackup),
+      companionJobs(
+        store,
+        client,
+        trainer,
+        cloud,
+        miner,
+        labRuns,
+        options.log,
+        mlExport,
+        mlBackup,
+        mlSummary,
+      ),
       options.signal,
       {
         ...options.hooks,

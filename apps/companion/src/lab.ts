@@ -1,3 +1,4 @@
+import { readMlSummary } from './lab-summary';
 import { createHash } from 'node:crypto';
 import { MarketView } from '@tm/backtest';
 import {
@@ -209,6 +210,8 @@ export interface LabPassOptions {
   random?: () => number;
   /** Alpaca bars by ticker, for former members the app has no listing for (N749). */
   symbolBars?: LabSymbolBars;
+  /** Pattern Lab's daily summary file (lab-summary.ts, ADR 0213), sent with the status. */
+  mlSummaryFile?: string;
 }
 
 export interface LabPassResult {
@@ -1459,6 +1462,7 @@ export async function runLabPass(
   const checks = await runChecks(sql, expected, options.random ?? Math.random);
   const mlStore = await mlStoreStatus(sql);
   checks.push(mlStoreCheck(mlStore));
+  const mlSummary = options.mlSummaryFile ? await readMlSummary(options.mlSummaryFile) : null;
   const status = {
     ...(await labStatus(sql, {
       now,
@@ -1467,6 +1471,7 @@ export async function runLabPass(
       checks,
     })),
     mlStore,
+    ...(mlSummary ? { mlSummary } : {}),
   };
   // A refused status push is logged, not thrown: the pass's own work (and the
   // Parquet export after it) must not wait on the app accepting the status.
