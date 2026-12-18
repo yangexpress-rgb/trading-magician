@@ -155,3 +155,21 @@ def test_rule_gets_own_cutoff_only_with_30_signal_days(monkeypatch) -> None:
     assert got["cap_strict"]["p_star"] == got["pooled"]["p_star"]
     assert abs(got["cap_strict"]["own"]["p_star"] - 0.5) < 0.03
     assert got["pooled"]["rules"] == list(mm.MODEL_RULES)
+
+
+def test_main_runs_a_stage_whose_result_has_its_own_seconds(monkeypatch, tmp_path) -> None:
+    # The Mac's first walk crashed here: walk's result carries "seconds" too.
+    monkeypatch.setattr(mm, "stage_walk", lambda home, url, s: {"series": s.key, "seconds": 1.5, "refits": 72})
+    assert mm.main(["walk", "--home", str(tmp_path)]) == 0
+
+
+def test_report_notes_folds_with_fewer_trees_than_the_refits() -> None:
+    r = {
+        "series": "win", "objective": "binary", "excluded_signals": [], "counts": {},
+        "settings": {"chosen_by": "x", "trees": 50}, "fold_trees": {"2019": 1, "2020": 1, "2021": 40},
+        "cv_grid": [], "thresholds": {}, "walk": {"first_refit": "2019-01-02", "started_late": False, "refits": 72, "scored": 1},
+        "auc_by_year": {}, "rules": {}, "calibration": [], "importance": {},
+    }
+    mm.meta.counts_markdown = lambda c: ""  # noqa: ARG005
+    md = mm.markdown(r)
+    assert "1 tree in 2019" in md and "40 trees in 2021" in md and "narrower range" in md

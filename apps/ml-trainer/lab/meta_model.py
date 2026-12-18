@@ -433,6 +433,9 @@ def stage_cv(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, Any]
         "params": {**FIXED_COMMON, **{k: chosen[k] for k in GRID[0]}, "num_threads": threads},
         "trees": max(cv_trees, MIN_TREES),
         "cv_trees": cv_trees,
+        # Folds whose early stopping kept fewer trees than the refits use (MIN_TREES) scored on a
+        # narrower scale than the walk-forward: the cut-offs were tuned on that scale (report note).
+        "fold_trees": {str(f["year"]): f["best_iteration"] for f in chosen["folds"]},
         "grid": results,
         "chosen_by": f"mean validation AUC (of y_win) over folds {', '.join(map(str, CV_YEARS))}; early stopping on {s.metric}",
         "thresholds": thresholds,
@@ -662,6 +665,7 @@ def stage_report(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, 
         "counts": meta.counts(rows.sig),
         "excluded_signals": [{"rule": r, "symbol": sym, "day": d} for r, sym, d in sorted(meta.BAD_ADJUSTMENTS)],
         "settings": {k: settings[k] for k in ("params", "trees", "cv_trees", "chosen_by")},
+        "fold_trees": settings.get("fold_trees"),
         "cv_grid": [{**{k: g[k] for k in GRID[0]}, "mean_auc": g["mean_auc"], "folds": [(f["year"], f["auc"], f["best_iteration"]) for f in g["folds"]]}
                     for g in settings["grid"]],
         "thresholds": {
@@ -746,6 +750,11 @@ def markdown(r: dict[str, Any]) -> str:
     L += [f"- {e['rule']} {e['symbol']} {e['day']}: false signal from a bad vendor adjustment after a 2020 spin-off" for e in r["excluded_signals"]]
     L += ["", "## Signal counts (first true days)", "", meta.counts_markdown(r["counts"]), "",
           "## Settings", "", f"Chosen by {r['settings']['chosen_by']}; {r['settings']['trees']} trees.", "",
+          *([f"Note: in the chosen settings, early stopping kept "
+             f"{', '.join(f'{t} tree{chr(115) if t != 1 else chr(32)}'.strip() + f' in {y}' for y, t in r['fold_trees'].items())}; "
+             f"the walk-forward refits use at least {MIN_TREES}. Folds with fewer trees scored on a narrower range, so the "
+             "cut-offs were tuned on a different score scale than they are used on.", ""]
+            if r.get("fold_trees") and min(r["fold_trees"].values()) < MIN_TREES else []),
           "| leaves | min in leaf | L2 | mean AUC |", "| --- | --- | --- | --- |"]
     L += [f"| {g['num_leaves']} | {g['min_data_in_leaf']} | {g['lambda_l2']} | {fmt(g['mean_auc'])} |" for g in r["cv_grid"]]
     L += ["", "## Cut-offs (chosen on 2019-2021)", "", "| rule | distinct signal days 2019-2021 | cut-off from | p* | p*_high | own p* (if it had enough days) |",
@@ -801,7 +810,9 @@ def main(argv: list[str] | None = None) -> int:
         result = stage_walk(home, a.store_url, s)
     else:
         result = stage_report(home, a.store_url, s)
-    m.emit(stage=a.stage, done=True, seconds=round(time.time() - started, 1), **result)
+    # A stage's result may carry its own "seconds" (walk): the run's total goes under its own key.
+    extra = {k: v for k, v in result.items() if k not in ("stage", "done", "total_seconds")}
+    m.emit(stage=a.stage, done=True, total_seconds=round(time.time() - started, 1), **extra)
     return 0
 
 
