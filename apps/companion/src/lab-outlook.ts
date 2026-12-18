@@ -44,7 +44,7 @@ import { runProcess, TRAINER_DIR } from './python';
  * and the server's arrival time decides whether a snapshot counts.
  */
 
-const RECORD_TABLES = [
+export const OUTLOOK_RECORD_TABLES = [
   'outlook_version',
   'outlook_snapshot',
   'outlook_arrival',
@@ -139,7 +139,7 @@ export const LAB_OUTLOOK_SCHEMA = [
    BEGIN
      RAISE EXCEPTION 'The index outlook record is append-only (lab.%)', TG_TABLE_NAME;
    END $$`,
-  ...RECORD_TABLES.map(
+  ...OUTLOOK_RECORD_TABLES.map(
     (t) =>
       `CREATE OR REPLACE TRIGGER outlook_keep BEFORE UPDATE OR DELETE ON lab.${t}
          FOR EACH ROW EXECUTE FUNCTION lab.outlook_keep()`,
