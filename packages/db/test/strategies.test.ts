@@ -407,6 +407,49 @@ describe('lifecycle', () => {
       details: ['no_backtest'],
     });
 
+    // N767 (spec Dec 18 Q2): acknowledged with a reason, kept with the start in the history,
+    // with who did it and when.
+    s = await asA((tx) =>
+      startStrategy(tx, userA, s.id, {
+        rowVersion: s.rowVersion,
+        confirmed: true,
+        acknowledgements: [{ code: 'no_backtest', reason: '  Paper smoke test only  ' }],
+      }),
+    );
+    expect(s.statusHistory[0]?.acknowledgedWarnings).toEqual(['no_backtest']);
+    const started = s.runHistory.find((e) => e.kind === 'started');
+    expect(started).toMatchObject({
+      by: { type: 'person' },
+      acknowledged: [
+        {
+          code: 'no_backtest',
+          message: 'This strategy has not been back tested',
+          reason: 'Paper smoke test only',
+        },
+      ],
+    });
+    expect(started?.at).toBeInstanceOf(Date);
+  });
+
+  it('records a start acknowledged by code alone with no reason (N767)', async () => {
+    let s = await asA((tx) =>
+      createStrategy(tx, userA, { name: 'Codes only', definition: readyDefinition() }),
+    );
+    s = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+    // A reason for some other code does not acknowledge no_backtest.
+    const other = await expectStrategyError(
+      asA((tx) =>
+        startStrategy(tx, userA, s.id, {
+          rowVersion: s.rowVersion,
+          confirmed: true,
+          acknowledgements: [{ code: 'something_else', reason: 'x' }],
+        }),
+      ),
+      'transition_blocked',
+    );
+    expect(other.details).toMatchObject({ reason: 'unacknowledged_warnings' });
     s = await asA((tx) =>
       startStrategy(tx, userA, s.id, {
         rowVersion: s.rowVersion,
@@ -414,7 +457,15 @@ describe('lifecycle', () => {
         acknowledgedWarnings: ['no_backtest'],
       }),
     );
-    expect(s.statusHistory[0]?.acknowledgedWarnings).toEqual(['no_backtest']);
+    expect(s.runHistory.find((e) => e.kind === 'started')?.acknowledged).toEqual([
+      {
+        code: 'no_backtest',
+        message: 'This strategy has not been back tested',
+        reason: null,
+      },
+    ]);
+    // Leave room under the plan's running limit for the tests after this one.
+    await asA((tx) => stopStrategy(tx, userA, s.id, { rowVersion: s.rowVersion }));
   });
 
   it('keeps the starting capital chosen at Start on the run, $10,000 when none is (N400)', async () => {

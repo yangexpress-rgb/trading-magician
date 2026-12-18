@@ -177,6 +177,8 @@ function readableValidation(v: ValidationResult, def: StrategyDefinition) {
   });
   return {
     canRun: v.errors.length === 0,
+    // N767 (spec Dec 18 Q2): Start is refused until each of these is acknowledged with a reason.
+    mustAcknowledgeToStart: [...new Set(v.warnings.map((w) => w.code))],
     errors: v.errors.map(issue),
     warnings: v.warnings.map(issue),
   };
@@ -313,7 +315,7 @@ const getStrategyTool = tool({
   name: 'get_strategy',
   title: 'Get a strategy',
   description:
-    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, whether it can run and why not, and its versions. Use rowVersion when updating.",
+    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>

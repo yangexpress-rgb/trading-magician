@@ -1,6 +1,9 @@
 import type { RunHistoryEntryDto } from '@tm/contracts';
 
-type Entry = Pick<RunHistoryEntryDto, 'kind' | 'by' | 'accountName' | 'canceledOrders' | 'reason'>;
+type Entry = Pick<
+  RunHistoryEntryDto,
+  'kind' | 'by' | 'accountName' | 'canceledOrders' | 'reason' | 'acknowledged'
+>;
 
 const VERBS: Record<Entry['kind'], string> = {
   started: 'Started',
@@ -54,6 +57,15 @@ export function RunEventDetail({ entry }: { entry: Entry }) {
         )}
       </span>
       {orders && <span className="block text-ink-muted">{orders}</span>}
+      {entry.kind === 'started' && entry.acknowledged && entry.acknowledged.length > 0 && (
+        // N767 (spec Dec 18 Q2): which warnings were acknowledged at the start, and why.
+        <span className="block text-ink-muted" data-testid="run-event-acknowledged">
+          Acknowledged:{' '}
+          {entry.acknowledged
+            .map((a) => `${a.message} — ${a.reason ?? 'no reason given'}`)
+            .join('; ')}
+        </span>
+      )}
     </>
   );
 }

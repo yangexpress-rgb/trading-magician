@@ -282,7 +282,12 @@ function StartDialog({
   positions: StartPositions;
   busy: boolean;
   error: string | null;
-  onConfirm: (acknowledged: string[], account: AccountOption, startingCapital: string) => void;
+  /** N767: each warning's code with the reason the person gave for acknowledging it. */
+  onConfirm: (
+    acknowledged: { code: string; reason: string }[],
+    account: AccountOption,
+    startingCapital: string,
+  ) => void;
 }) {
   const { instruments, baseCurrency, optionUnderlyings = [] } = useEditor();
   // The run's capital starts as the strategy's initial capital (N535). Changed here, it
@@ -300,6 +305,8 @@ function StartDialog({
   const limitPreview =
     capitalChanged && !machine ? capitalChangePreview(definition, typedCapital) : undefined;
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
+  // N767 (spec Dec 18 Q2): each acknowledged warning needs a reason, kept with the start.
+  const [reasons, setReasons] = useState<Readonly<Record<string, string>>>({});
   const [realMoney, setRealMoney] = useState(false);
   const [accountId, setAccountId] = useState(initialAccountId ?? choices[0]?.id ?? '');
   const accountFieldId = useId();
@@ -338,7 +345,9 @@ function StartDialog({
   const unique = uniqueWarnings(
     accountCheck?.key === checkKey && accountCheck.warnings ? accountCheck.warnings : warnings,
   );
-  const allAcknowledged = unique.every((w) => acknowledged.has(w.code));
+  const allAcknowledged = unique.every(
+    (w) => acknowledged.has(w.code) && (reasons[w.code] ?? '').trim() !== '',
+  );
   const chosen = choices.find((a) => a.id === accountId);
   const live = chosen?.mode === 'live';
   const grouped = groupAccounts(choices);
@@ -443,7 +452,7 @@ function StartDialog({
           e.preventDefault();
           if (!checking && !capitalProblem && allAcknowledged && chosen && (!live || realMoney))
             onConfirm(
-              unique.map((w) => w.code),
+              unique.map((w) => ({ code: w.code, reason: (reasons[w.code] ?? '').trim() })),
               chosen,
               capital.trim().replace(/,/g, ''),
             );
@@ -554,7 +563,9 @@ function StartDialog({
         )}
         {unique.length > 0 && (
           <fieldset className="mt-4 rounded-md border border-warn/40 bg-warn-soft p-3">
-            <legend className="px-1 text-sm font-semibold">Acknowledge each warning</legend>
+            <legend className="px-1 text-sm font-semibold">
+              Acknowledge each warning, with your reason
+            </legend>
             <ul className="space-y-2">
               {unique.map((w) => (
                 <li key={w.code}>
@@ -575,6 +586,18 @@ function StartDialog({
                       {w.count > 1 && ` (${w.count} places)`}
                     </span>
                   </label>
+                  {acknowledged.has(w.code) && (
+                    <input
+                      type="text"
+                      required
+                      maxLength={500}
+                      aria-label={`Reason: ${w.message}`}
+                      placeholder="Why it's OK to start anyway"
+                      className="mt-1 ml-6 w-[calc(100%-1.5rem)] rounded-md border border-line bg-surface px-2 py-1 text-sm"
+                      value={reasons[w.code] ?? ''}
+                      onChange={(e) => setReasons({ ...reasons, [w.code]: e.target.value })}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -1249,13 +1272,13 @@ export function ExecutionSection({
           initialAccountId={initialAccountId}
           busy={busy === 'start'}
           error={error}
-          onConfirm={(acknowledgedWarnings, account, startingCapital) =>
+          onConfirm={(acknowledgements, account, startingCapital) =>
             act('start', () =>
               apiClient.strategies.start(strategyId, {
                 rowVersion,
                 mode: account.mode,
                 confirmed: true,
-                acknowledgedWarnings,
+                acknowledgements,
                 accountId: account.id,
                 startingCapital,
                 ...(account.mode === 'live' ? { liveConfirmed: true as const } : {}),

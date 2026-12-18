@@ -721,7 +721,36 @@ export interface RunHistoryEntry {
   accountName: string | null;
   canceledOrders: number | null;
   reason: string | null;
+  /**
+   * N767: a start's acknowledged warnings and the reason given for each (null when none
+   * was given: starts before reasons were asked for, or a request without one).
+   */
+  acknowledged?: { code: string; message: string; reason: string | null }[];
   at: Date;
+}
+
+/** N767: a start's acknowledgements as its audit record keeps them, old records included. */
+function acknowledgementsOf(c: Record<string, unknown>): RunHistoryEntry['acknowledged'] {
+  if (Array.isArray(c.acknowledgements)) {
+    return c.acknowledgements.flatMap((a) => {
+      const r = a as { code?: unknown; message?: unknown; reason?: unknown };
+      return typeof r.code === 'string'
+        ? [
+            {
+              code: r.code,
+              message: typeof r.message === 'string' ? r.message : r.code,
+              reason: typeof r.reason === 'string' && r.reason ? r.reason : null,
+            },
+          ]
+        : [];
+    });
+  }
+  if (Array.isArray(c.acknowledgedWarnings)) {
+    return c.acknowledgedWarnings
+      .filter((code): code is string => typeof code === 'string')
+      .map((code) => ({ code, message: code, reason: null }));
+  }
+  return undefined;
 }
 
 const STRATEGY_RUN_ACTIONS: Record<string, RunHistoryKind> = {
@@ -857,6 +886,12 @@ export async function runHistoryOf(
       accountName,
       canceledOrders: typeof c.canceledOrders === 'number' ? c.canceledOrders : null,
       reason: rawReason ? (REASON_WORDS[rawReason] ?? rawReason) : null,
+      ...(r.action === 'strategy.started' || r.action === 'strategy.run_started'
+        ? (() => {
+            const acknowledged = acknowledgementsOf(c);
+            return acknowledged && acknowledged.length > 0 ? { acknowledged } : {};
+          })()
+        : {}),
       at: r.at,
     };
   });
@@ -1678,6 +1713,8 @@ export interface StartStrategyInput {
   /** N672: the surface the person started it through, kept on the record. */
   via?: RunSurfaceDetail | undefined;
   acknowledgedWarnings?: readonly string[] | undefined;
+  /** N767: warnings acknowledged with the person's reason; their codes count as acknowledged. */
+  acknowledgements?: readonly { code: string; reason: string }[] | undefined;
   confirmed?: boolean | undefined;
   /**
    * The account the run trades on (N308). Defaults to the account the strategy's legs
@@ -1912,7 +1949,10 @@ export async function startStrategy(
     from: adding ? 'off' : row.status,
     to: 'actively_executing',
     validation,
-    acknowledgedWarnings: input.acknowledgedWarnings ?? [],
+    acknowledgedWarnings: [
+      ...(input.acknowledgedWarnings ?? []),
+      ...(input.acknowledgements ?? []).map((a) => a.code),
+    ],
     confirmed: input.confirmed ?? false,
   });
   if (!plan.ok) {
@@ -1947,6 +1987,13 @@ export async function startStrategy(
     versionId = version.id;
   }
   const acknowledged = [...new Set(validation.warnings.map((w) => w.code))];
+  // N767: each acknowledged warning with the reason given for it, for the history.
+  const reasons = new Map((input.acknowledgements ?? []).map((a) => [a.code, a.reason.trim()]));
+  const acknowledgements = acknowledged.map((code) => ({
+    code,
+    message: validation.warnings.find((w) => w.code === code)?.message ?? code,
+    reason: reasons.get(code) || null,
+  }));
 
   if (!adding) {
     await updateRow(tx, id, expectedRowVersion, {
@@ -1993,6 +2040,7 @@ export async function startStrategy(
       versionId,
       fromStatus: row.status,
       acknowledgedWarnings: acknowledged,
+      acknowledgements,
       latestBacktestId: backtest?.runId ?? null,
       runtimeId,
       accountId: account.id,

@@ -169,6 +169,9 @@ test('back test a pair strategy, read the results beside their assumptions, and 
   await expect(dialog.getByText(/\(version 1\)$/)).toBeVisible();
   await expect(dialog.getByText('Changed since the latest back test')).toBeVisible();
   for (const box of await dialog.getByRole('checkbox').all()) await box.check();
+  // N767: each acknowledged warning takes a reason.
+  for (const reason of await dialog.getByRole('textbox', { name: /^Reason: / }).all())
+    await reason.fill('Checked in the e2e fixture');
   await dialog.getByRole('button', { name: 'Start on paper' }).click();
   await expect(execution.getByText('Status: Actively executing')).toBeVisible();
   const started = await (await page.request.get(`/api/v1/strategies/${strategy.id}`)).json();

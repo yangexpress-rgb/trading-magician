@@ -21,6 +21,7 @@ export const POST = api<{ id: string }>(async (request, { tx, userId }, { id }) 
           rowVersion: body.rowVersion,
           confirmed: body.confirmed,
           acknowledgedWarnings: body.acknowledgedWarnings,
+          acknowledgements: body.acknowledgements,
           accountId: body.accountId,
           mode: body.mode,
           liveConfirmed: body.liveConfirmed,

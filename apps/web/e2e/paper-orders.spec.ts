@@ -47,6 +47,9 @@ async function startFromLab(page: Page, strategyId: string) {
   const dialog = page.getByRole('dialog', { name: 'Start on paper?' });
   await expect(dialog.getByText('Existing positions')).toBeVisible();
   for (const box of await dialog.getByRole('checkbox').all()) await box.check();
+  // N767: each acknowledged warning takes a reason.
+  for (const reason of await dialog.getByRole('textbox', { name: /^Reason: / }).all())
+    await reason.fill('Checked in the e2e fixture');
   await dialog.getByRole('button', { name: 'Start on paper' }).click();
   await expect(dialog).toBeHidden();
   return execution;
