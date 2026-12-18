@@ -8,11 +8,11 @@ import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { CompanionPanel } from './companion-panel';
 
-export const metadata: Metadata = { title: 'Local research storage' };
+export const metadata: Metadata = { title: 'Local research companion' };
 export const dynamic = 'force-dynamic';
 
 /**
- * Settings › Local research storage (storage separation S2, ADR 0116): pair
+ * Settings › Local research companion (storage separation S2, ADR 0116): pair
  * or unpair the Local Companion that keeps research data on your own
  * computer. Trading never depends on it.
  */
@@ -27,7 +27,7 @@ export default async function ResearchStoragePage() {
   return (
     <Card aria-labelledby="research-storage-heading">
       <h2 id="research-storage-heading" className="section-title">
-        Local research storage
+        Local research companion
       </h2>
       <p className="mt-1 mb-4 text-sm text-ink-muted">
         The Local Companion keeps research data, such as ML training data and pattern scans, on your

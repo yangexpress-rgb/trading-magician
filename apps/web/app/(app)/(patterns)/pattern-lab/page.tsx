@@ -129,8 +129,18 @@ export default async function PatternLabPage() {
         </p>
       </div>
 
-      <div data-testid="lab-host-line" data-state={state}>
+      <div data-testid="lab-host-line" data-state={state} className="space-y-1">
         <Alert tone={line.tone}>{line.text}</Alert>
+        {/* Pairing stays in Settings: the companion also trains the ML models and runs other research. */}
+        <p className="text-sm text-ink-muted">
+          <Link
+            href="/settings/research-storage"
+            className="underline"
+            data-testid="lab-companion-settings"
+          >
+            Manage the Local Companion in Settings › Local research companion
+          </Link>
+        </p>
       </div>
       {unreachable && (
         <Alert tone="warn">
@@ -216,7 +226,7 @@ export default async function PatternLabPage() {
               <p className="text-ink-muted">
                 No Local Companion is paired. Pair one in{' '}
                 <Link href="/settings/research-storage" className="underline">
-                  Settings › Local research storage
+                  Settings › Local research companion
                 </Link>
                 .
               </p>

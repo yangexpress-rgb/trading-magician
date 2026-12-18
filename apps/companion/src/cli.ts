@@ -66,7 +66,7 @@ async function pair(args: string[], home: string): Promise<number> {
   const token = flag(args, 'token') ?? (await readToken());
   if (!token.startsWith('tma_')) {
     err(
-      'That is not a pairing token. Copy it from Settings › Local research storage › Pair a companion.',
+      'That is not a pairing token. Copy it from Settings › Local research companion › Pair a companion.',
     );
     return 2;
   }
@@ -446,7 +446,7 @@ async function forget(home: string): Promise<number> {
   const { configPath } = await import('./paths');
   await rm(configPath(home), { force: true });
   out('This computer no longer holds the pairing token. The local research data is kept.');
-  out('Also unpair it in Trading Magician › Settings › Local research storage.');
+  out('Also unpair it in Trading Magician › Settings › Local research companion.');
   return 0;
 }
 

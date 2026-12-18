@@ -75,7 +75,7 @@ mechanics.
    Brokers (Rotate): staging's stored keys were sealed with its KMS key and cannot be opened
    here. Keys never go through chat or documents.
 7. Re-pair the research companion: `tm-companion pair --api http://localhost:3000` with a new
-   token from Settings › Local research storage.
+   token from Settings › Local research companion.
 8. `./tm open` (starts the worker). Watch `./tm logs worker` through the first valuation pass and
    the next morning's open.
 9. The parity gate (named back tests to the cent, record continuity, paper-fleet continuity)

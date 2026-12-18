@@ -64,9 +64,9 @@ const refuse = (status: number, code: string, message: string) =>
 
 const STATE_MESSAGES: Record<Exclude<ResolvedAgentCredential['state'], 'ok'>, string> = {
   revoked:
-    'This companion was unpaired. Pair it again in Trading Magician › Settings › Local research storage.',
+    'This companion was unpaired. Pair it again in Trading Magician › Settings › Local research companion.',
   expired:
-    'This companion pairing has expired. Pair it again in Trading Magician › Settings › Local research storage.',
+    'This companion pairing has expired. Pair it again in Trading Magician › Settings › Local research companion.',
   closed: 'This Trading Magician account is closed or locked.',
 };
 
