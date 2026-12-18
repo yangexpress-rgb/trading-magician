@@ -70,3 +70,15 @@ definition (defaults $10,000 and $25,000), unrelated to any capital.
 - Paper runs size from the session quote (N459), so a paper fill can land a little over a % leg's
   target when the price moves between decision and fill; back tests size at the fill price.
 - New legs round down, unlike the round-up default of N273, so a % leg never exceeds its target.
+
+## Amendment: per-run capital and its source (N783, 2026-12-18)
+
+Spec Dec 18 P1-4 asked that a back test can be run at another amount without changing the
+strategy, and that a strategy with no amount of its own stops silently testing at $10,000. So a
+back test request may now carry a capital: it is that run's own, stored on the run's inputs with
+`capitalSource: 'override'`, and never written to the definition or a version. Without one the
+server picks, in order: the definition's initial capital (`strategy`); the starting capital of the
+strategy's run that isn't stopped, its allocation on the account (`allocation`); the current equity
+of the account it last ran on (`account`); else $10,000 (`default`). Runs record the source; runs
+made before carry none and used the definition's amount or the default. Start is unchanged: a run
+still starts at the definition's amount, and starting at another amount still writes it back.

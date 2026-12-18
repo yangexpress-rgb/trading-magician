@@ -7,10 +7,11 @@ import {
 } from '@tm/domain';
 import { and, eq, ne } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { startBacktest } from '../src/backtests';
+import { backtestCapital, startBacktest } from '../src/backtests';
 import type { Transaction } from '../src/client';
 import { provisionWorkspace } from '../src/provision';
 import {
+  backtestRuns,
   brokerConnections,
   instruments,
   strategies,
@@ -400,6 +401,82 @@ describe('back tests at the definition capital (§3.4, check 4)', () => {
       }),
     );
     expect(run.inputs.initialCapital).toBe('20000');
+  });
+});
+
+describe('back test capital: source and per-run override (N783, spec Dec 18 P1-4)', () => {
+  it('takes the strategy, else its allocation, else its account, else $10,000, and says which', async () => {
+    const s = await created('No capital of its own');
+    const capital = () =>
+      asA(async (tx) => {
+        const { definition } = await getStrategy(tx, s.id);
+        return backtestCapital(tx, s.id, definition as StrategyDefinition);
+      });
+    // Never run on an account: the default.
+    expect(await capital()).toEqual({ amount: '10000', source: 'default' });
+    // Running: its allocation on the account, the run's own starting capital.
+    await start(s.id, s.rowVersion, { accountId: accountA });
+    expect(await capital()).toEqual({ amount: '10000', source: 'allocation' });
+    // Stopped: the equity of the account it last ran on.
+    await t.owner.db
+      .update(strategyRuntimes)
+      .set({ status: 'stopped', stoppedAt: new Date() })
+      .where(eq(strategyRuntimes.strategyId, s.id));
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({ brokerEquity: '123456.78' })
+      .where(eq(tradingAccounts.id, accountA));
+    expect(await capital()).toEqual({ amount: '123456.78', source: 'account' });
+    const run = await asA((tx) =>
+      startBacktest(tx, userA, s.id, {
+        ...DEFAULT_BACKTEST_INPUTS,
+        from: '2024-01-02',
+        to: '2024-06-28',
+      }),
+    );
+    expect(run.inputs).toMatchObject({ initialCapital: '123456.78', capitalSource: 'account' });
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({ brokerEquity: null })
+      .where(eq(tradingAccounts.id, accountA));
+  });
+
+  it('runs at a capital sent for this run only and saves nothing to the strategy', async () => {
+    const def = readyDefinition();
+    def.initialCapital = '20000';
+    def.risk.maxOrderNotional = '20000';
+    def.risk.maxStrategyExposure = '50000';
+    const s = await created('Override', def);
+    // Earlier tests leave runs queued; the plan allows 2 at a time.
+    await t.owner.db
+      .update(backtestRuns)
+      .set({ status: 'canceled', finishedAt: new Date() })
+      .where(eq(backtestRuns.status, 'queued'));
+    const before = await asA((tx) => getStrategy(tx, s.id));
+    const run = await asA((tx) =>
+      startBacktest(tx, userA, s.id, {
+        ...DEFAULT_BACKTEST_INPUTS,
+        initialCapital: '100000000',
+        capitalSource: 'override',
+        from: '2024-01-02',
+        to: '2024-06-28',
+      }),
+    );
+    expect(run.inputs).toMatchObject({ initialCapital: '100000000', capitalSource: 'override' });
+    const after = await asA((tx) => getStrategy(tx, s.id));
+    expect(after.definition).toEqual(before.definition);
+    expect(after.definition.initialCapital).toBe('20000');
+    await expect(
+      asA((tx) =>
+        startBacktest(tx, userA, s.id, {
+          ...DEFAULT_BACKTEST_INPUTS,
+          initialCapital: '50',
+          capitalSource: 'override',
+          from: '2024-01-02',
+          to: '2024-06-28',
+        }),
+      ),
+    ).rejects.toThrow('Some back test inputs need attention');
   });
 });
 

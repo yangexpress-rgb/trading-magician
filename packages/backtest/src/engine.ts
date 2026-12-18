@@ -3035,6 +3035,7 @@ export function simulate({
         returnPct: c.entryValue.gt(0)
           ? net.div(c.entryValue).times(HUNDRED).toDecimalPlaces(2).toString()
           : null,
+        ...(c.entryValue.gt(0) ? { entryValue: c.entryValue.toDecimalPlaces(2).toString() } : {}),
         ...(v12 && status === 'closed' ? { exitReason: c.exitReason ?? 'condition' } : {}),
         // Two-sided strategies say which group and direction each trade took (v1.2 item 8).
         ...(twoSided ? { direction: groupOf(c).direction, group: groupOf(c).label } : {}),

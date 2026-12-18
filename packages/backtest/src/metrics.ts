@@ -1,6 +1,6 @@
 import { maxDrawdown, nyDate, sharpe, tradeStats } from '@tm/domain';
 import Decimal from 'decimal.js';
-import type { BacktestMetrics, BacktestTrade, EquityPoint } from './results';
+import type { BacktestMetrics, BacktestTrade, EquityPoint, PerTradeMetrics } from './results';
 
 const HUNDRED = new Decimal(100);
 
@@ -65,5 +65,61 @@ export function computeMetrics(m: MetricsInput): BacktestMetrics {
     slippage: m.slippage.toDecimalPlaces(2).toString(),
     borrow: m.borrow.toDecimalPlaces(2).toString(),
     averageExposurePct: pct(avgExposure),
+    perTrade: perTradeMetrics(closed),
   };
+}
+
+const DAY_MS = 86_400_000;
+
+/** N783 (spec Dec 18 P1-4): the per-trade figures of a run's closed trades. */
+export function perTradeMetrics(closed: readonly BacktestTrade[]): PerTradeMetrics {
+  const n = closed.length;
+  if (n === 0)
+    return {
+      trades: 0,
+      averageReturnPct: null,
+      expectancy: null,
+      expectancyPct: null,
+      medianHoldDays: null,
+    };
+  const zero = new Decimal(0);
+  const returns = closed.flatMap((t) => (t.returnPct === null ? [] : [new Decimal(t.returnPct)]));
+  const total = closed.reduce((a, t) => a.plus(t.netPnl), zero);
+  let valueSum = zero;
+  let valuedNet = zero;
+  for (const t of closed) {
+    if (t.entryValue === undefined || !new Decimal(t.entryValue).gt(0)) continue;
+    valueSum = valueSum.plus(t.entryValue);
+    valuedNet = valuedNet.plus(t.netPnl);
+  }
+  const holds = closed
+    .flatMap((t) =>
+      t.entryTime && t.exitTime
+        ? [(Date.parse(t.exitTime) - Date.parse(t.entryTime)) / DAY_MS]
+        : [],
+    )
+    .sort((a, b) => a - b);
+  return {
+    trades: n,
+    averageReturnPct:
+      returns.length > 0
+        ? returns
+            .reduce((a, b) => a.plus(b), zero)
+            .div(returns.length)
+            .toDecimalPlaces(2)
+            .toString()
+        : null,
+    expectancy: total.div(n).toDecimalPlaces(2).toString(),
+    expectancyPct: valueSum.gt(0) ? pct(valuedNet.div(valueSum)) : null,
+    medianHoldDays: median(holds),
+  };
+}
+
+/** The middle of sorted numbers (the mean of the two middle ones), 2 decimals; null when empty. */
+function median(sorted: readonly number[]): string | null {
+  const mid = sorted.length >> 1;
+  const at = (i: number) => sorted[i] ?? 0;
+  if (sorted.length === 0) return null;
+  const m = sorted.length % 2 === 1 ? at(mid) : (at(mid - 1) + at(mid)) / 2;
+  return new Decimal(m).toDecimalPlaces(2).toString();
 }

@@ -82,6 +82,14 @@ describe('metrics', () => {
       slippage: '2',
       borrow: '1',
       averageExposurePct: '25',
+      // N783: these trades carry no times or entry values, so only the dollar figure shows.
+      perTrade: {
+        trades: 3,
+        averageReturnPct: null,
+        expectancy: '16.67',
+        expectancyPct: null,
+        medianHoldDays: null,
+      },
     });
   });
 });

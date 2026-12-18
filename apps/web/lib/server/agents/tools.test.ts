@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { headerText, summarizeArgs } from './mcp';
-import { AGENT_TOOLS, NO_CAPITAL_INPUT, toolListing } from './tools';
+import { AGENT_TOOLS, toolListing } from './tools';
 
 /**
  * The tool list is the security boundary (Bring your own AI agent brief §4,
@@ -108,10 +108,13 @@ describe('run_backtest inputs (N728)', () => {
   const runBacktest = AGENT_TOOLS.find((t) => t.name === 'run_backtest');
   if (!runBacktest) throw new Error('run_backtest is listed');
 
-  it('refuses initialCapital with a clear error instead of dropping it', () => {
-    const parsed = runBacktest.input.safeParse({ strategy: 'S00394', initialCapital: '100000' });
-    expect(parsed.success).toBe(false);
-    expect(parsed.error?.issues.map((i) => i.message)).toEqual([NO_CAPITAL_INPUT]);
+  it('takes initialCapital for one run (N783), within the app range', () => {
+    expect(
+      runBacktest.input.safeParse({ strategy: 'S00394', initialCapital: '100000' }).success,
+    ).toBe(true);
+    const small = runBacktest.input.safeParse({ strategy: 'S00394', initialCapital: '50' });
+    expect(small.success).toBe(false);
+    expect(small.error?.issues[0]?.message).toBe('Enter at least $100');
   });
 
   it('refuses any other unknown field by name', () => {
@@ -129,7 +132,7 @@ describe('run_backtest inputs (N728)', () => {
 
   it('says so in the listing', () => {
     const listing = toolListing(runBacktest);
-    expect(listing.description).toContain('initialCapital field here is refused');
+    expect(listing.description).toContain('used for this run only and never saved');
     expect(listing.inputSchema.additionalProperties).toBe(false);
   });
 });

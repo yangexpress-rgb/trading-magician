@@ -28,6 +28,7 @@ import {
   capitalOf,
   DEFAULT_INITIAL_CAPITAL,
   groupMembersAsOf,
+  initialCapitalProblem,
   nyDate,
   stockGroup,
 } from '@tm/domain';
@@ -67,6 +68,7 @@ import {
   membershipText,
   metricTiles,
   orderedWarnings,
+  PER_TRADE_LABELS,
   RUN_STATUS,
   thin,
   withOutcome,
@@ -201,6 +203,8 @@ type FormValues = Record<MoneyKey, string> & {
   /** Whole group, or only the symbols typed (N235). */
   scope: 'all' | 'some';
   symbols: string;
+  /** N783: a capital for this run only; empty takes the strategy's (or the fallbacks). */
+  capital: string;
 };
 type FieldErrors = Partial<Record<keyof BacktestInputs | keyof FormValues, string>>;
 
@@ -215,7 +219,7 @@ function defaultLookback(to: string, interval: BacktestInterval): BacktestLookba
 }
 
 function defaultValues(interval: BacktestInterval): FormValues {
-  // The capital is the strategy's own (N537): the form has no field for it.
+  // The capital is the strategy's own unless this run names one (N783).
   const { interval: _bars, initialCapital: _capital, ...rest } = DEFAULT_BACKTEST_INPUTS;
   void _bars;
   void _capital;
@@ -226,7 +230,18 @@ function defaultValues(interval: BacktestInterval): FormValues {
     lookback: defaultLookback(today, interval),
     scope: 'all',
     symbols: '',
+    capital: '',
   };
+}
+
+/**
+ * N783 (spec Dec 18 P1-4): what a run without a typed capital starts with. The server
+ * decides the fallbacks and the run's summary names the one used.
+ */
+export function capitalHint(own: string | undefined): string {
+  return own
+    ? `Empty runs at the strategy's own ${formatCapital(capitalOf({ initialCapital: own }))}. An amount typed here is for this run only; the strategy keeps its own.`
+    : `This strategy has no initial capital, so an empty box runs at its allocation (its running run's capital), else its account's equity, else ${formatCapital(DEFAULT_INITIAL_CAPITAL)}. An amount typed here is for this run only.`;
 }
 
 const formatCapital = (v: string) =>
@@ -321,7 +336,7 @@ export function BacktestInputsForm({
   blocked: string | null;
   /** The rules being tested: they set the bars (N233) and the group (N235). */
   definition?: StrategyDefinition | undefined;
-  /** The saved initial capital the run starts with (N537); else the rules' own. */
+  /** A state machine's saved initial capital (N537); else the rules' own. */
   capital?: string | undefined;
   /** Instruments the editor knows, to name a list group's members. */
   instruments?: readonly { id: string; symbol: string }[] | undefined;
@@ -357,12 +372,17 @@ export function BacktestInputsForm({
           : null
       : null;
   const dates = runDates(values.endDate, values.lookback, today);
-  const runCapital = capital ?? (definition ? capitalOf(definition) : DEFAULT_INITIAL_CAPITAL);
+  // N783 (spec Dec 18 P1-4): the strategy's own capital, if it has one; a typed amount
+  // replaces it for this run only.
+  const ownCapital = capital ?? definition?.initialCapital;
+  const typedCapital = values.capital.trim();
+  const capitalProblem = typedCapital ? initialCapitalProblem(typedCapital) : null;
 
   const runBlocked =
     blocked ??
     (state.active ? 'A back test of this strategy is running.' : null) ??
-    (symbolsProblem ? 'Fix the instruments to test first.' : null);
+    (symbolsProblem ? 'Fix the instruments to test first.' : null) ??
+    (capitalProblem ? 'Fix the capital for this run first.' : null);
 
   async function run() {
     setBusy(true);
@@ -381,6 +401,7 @@ export function BacktestInputsForm({
         maxVolumePct: values.maxVolumePct,
         borrowRatePct: values.borrowRatePct,
         ...(group && values.scope === 'some' ? { symbols: picked } : {}),
+        ...(typedCapital ? { initialCapital: typedCapital.replace(/,/g, '') } : {}),
       });
     } catch (e) {
       const fields = fieldErrorsFrom(e);
@@ -447,13 +468,16 @@ export function BacktestInputsForm({
             </option>
           ))}
         </SelectField>
-        <div>
-          <p className="text-sm font-semibold">Initial capital</p>
-          <p className="mt-1 text-sm text-content">{formatCapital(runCapital)}</p>
-          <p className="mt-1 text-xs text-ink-muted">
-            The strategy&rsquo;s own, from What to trade. To test another amount, change it there.
-          </p>
-        </div>
+        <TextField
+          name="bt-capital"
+          label="Capital for this run"
+          inputMode="decimal"
+          value={values.capital}
+          placeholder={ownCapital ? formatCapital(capitalOf({ initialCapital: ownCapital })) : ''}
+          onChange={set('capital')}
+          error={capitalProblem ?? errors.initialCapital ?? errors.capital}
+          hint={capitalHint(ownCapital)}
+        />
         <SelectField
           name="bt-adjustment"
           label="Price adjustment"
@@ -847,11 +871,13 @@ export function BacktestResults({
   const baseTiles = run.metrics
     ? ledger
       ? processMetricTiles(metricTiles(run.metrics), ledger)
-      : metricTiles(run.metrics).map((t) =>
-          report && MACHINE_NOT_APPLICABLE.has(t.label)
-            ? { label: t.label, value: 'Not applicable', detail: 'State machine' }
-            : t,
-        )
+      : metricTiles(run.metrics)
+          .filter((t) => !(report && PER_TRADE_LABELS.has(t.label)))
+          .map((t) =>
+            report && MACHINE_NOT_APPLICABLE.has(t.label)
+              ? { label: t.label, value: 'Not applicable', detail: 'State machine' }
+              : t,
+          )
     : [];
   const tiles = withOutcome(baseTiles, outcome);
   const assumptions =

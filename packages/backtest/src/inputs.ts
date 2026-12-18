@@ -52,6 +52,16 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
  * date (today by default) and one of these, and the run covers the period
  * before it. Months and years are calendar ones.
  */
+/** N783: where a run's capital came from, in the order a run without an override looks. */
+export const CAPITAL_SOURCES = [
+  'override',
+  'strategy',
+  'allocation',
+  'account',
+  'default',
+] as const;
+export type CapitalSource = (typeof CAPITAL_SOURCES)[number];
+
 export const BACKTEST_LOOKBACKS = [
   '1w',
   '2w',
@@ -143,6 +153,13 @@ export const backtestInputsSchema = z
       .max(MAX_BACKTEST_SYMBOLS, `At most ${MAX_BACKTEST_SYMBOLS} instruments`)
       .optional(),
     initialCapital: decimalString.refine((v) => Number(v) >= 100, 'Start with at least 100'),
+    /**
+     * N783 (spec Dec 18 P1-4): where the capital came from. `override` is one sent for this run
+     * only; otherwise the strategy's initial capital, its allocation on its account (the running
+     * run's starting capital), the account's equity, or the $10,000 default. Absent on runs made
+     * before it existed (they used the strategy's own, or the default).
+     */
+    capitalSource: z.enum(CAPITAL_SOURCES).optional(),
     /** Price basis for fills and valuation. Conditions keep their own adjustment. */
     adjustment: z.enum(PRICE_ADJUSTMENTS),
     slippageBps: nonNegative.refine((v) => Number(v) <= 500, 'At most 500 basis points'),

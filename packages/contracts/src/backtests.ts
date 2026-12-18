@@ -15,15 +15,26 @@ import { z } from 'zod';
  * left out of a request take the proposed defaults (§20 #5, #6).
  */
 
-export const startBacktestRequest = z.preprocess(
-  (v) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? // The capital is the version's own (N537): a request can't choose it, so any sent is dropped.
-        { ...DEFAULT_BACKTEST_INPUTS, ...v, initialCapital: DEFAULT_BACKTEST_INPUTS.initialCapital }
-      : v,
-  backtestInputsSchema,
-);
-export type StartBacktestRequest = Partial<Omit<BacktestInputs, 'initialCapital'>> &
+export const startBacktestRequest = z.preprocess((v) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  // N783 (spec Dec 18 P1-4): a capital sent is this run's own override and is never saved to
+  // the strategy. Without one the server picks it (strategy, allocation, account, $10,000);
+  // the placeholder below is replaced there. A source sent by the caller is ignored.
+  const { initialCapital, capitalSource: _sent, ...rest } = v as Record<string, unknown>;
+  void _sent;
+  return initialCapital === undefined || initialCapital === null || initialCapital === ''
+    ? { ...DEFAULT_BACKTEST_INPUTS, ...rest }
+    : {
+        ...DEFAULT_BACKTEST_INPUTS,
+        ...rest,
+        initialCapital:
+          typeof initialCapital === 'string'
+            ? initialCapital.trim().replace(/,/g, '')
+            : initialCapital,
+        capitalSource: 'override',
+      };
+}, backtestInputsSchema);
+export type StartBacktestRequest = Partial<Omit<BacktestInputs, 'capitalSource'>> &
   Pick<BacktestInputs, 'from' | 'to'>;
 
 export const BACKTEST_RUN_STATUSES = [
