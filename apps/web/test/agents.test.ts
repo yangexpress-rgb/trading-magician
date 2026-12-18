@@ -1,5 +1,7 @@
 import {
   aiKeySealKey,
+  claimBacktestRun,
+  completeRun,
   clearAiAssistant,
   createTokenConnection,
   getAiAssistant,
@@ -337,6 +339,67 @@ describe('tools', () => {
     expect(listed.data.runs.map((r: { id: string }) => r.id)).toContain(run.data.runId);
     const read = await call(token, 'get_backtest', { runId: run.data.runId });
     expect(read.data).toMatchObject({ status: 'queued', cycles: { total: 0, items: [] } });
+
+    // N766 (spec Dec 18 Q1): the run sends a $25,000 order into its $10,000 account
+    // and makes no fill; the connector says so instead of a bare 0%.
+    for (let i = 0; i < 20; i++) {
+      const claimed = await claimBacktestRun(t.app.db, 'w-n766', {
+        leaseSeconds: 60,
+        maxAttempts: 2,
+      });
+      if (!claimed || claimed.runId === run.data.runId) break;
+    }
+    const zero = {
+      initialCapital: '10000',
+      finalEquity: '10000',
+      netReturnPct: '0',
+      grossReturnPct: '0',
+      maxDrawdownPct: '0',
+      winRatePct: null,
+      profitFactor: null,
+      sharpe: null,
+      cycles: 0,
+      closedCycles: 0,
+      orders: 0,
+      fills: 0,
+      commission: '0',
+      slippage: '0',
+      borrow: '0',
+      averageExposurePct: '0',
+    };
+    expect(
+      await as(userA, (tx) =>
+        completeRun(tx, userA, run.data.runId, 'w-n766', {
+          engineVersion: 'engine@1',
+          dataVersions: [],
+          assumptions: [],
+          sharpeMethod: 'test',
+          metrics: zero,
+          equity: [],
+          trades: [],
+          fills: [],
+          contributions: [],
+          warnings: [
+            {
+              code: 'buying_power',
+              message: 'Orders were rejected for lack of buying power (no leverage)',
+              count: 1,
+            },
+          ],
+        }),
+      ),
+    ).toBe('completed');
+    const relisted = await call(token, 'list_backtests', { strategy: made.data.number });
+    const mine = relisted.data.runs.find((r: { id: string }) => r.id === run.data.runId);
+    expect(mine.outcome).toMatchObject({
+      outcome: 'orders_rejected',
+      reason: '0 trades — orders rejected for buying power',
+    });
+    const done = await call(token, 'get_backtest', { runId: run.data.runId });
+    expect(done.data.outcome).toMatchObject({
+      outcome: 'orders_rejected',
+      flags: ['no_trades', 'orders_rejected'],
+    });
   });
 
   it('returns the validation errors the app shows for an invalid definition, and creates nothing', async () => {
