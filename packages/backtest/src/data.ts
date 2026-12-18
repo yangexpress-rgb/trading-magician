@@ -60,6 +60,8 @@ export interface LoadedData {
   series: Map<string, Bar[]>;
   dataVersions: string[];
   warnings: string[];
+  /** N788: series left out of the run (a group member whose bars failed), with why. */
+  leftOut?: { symbol: string; reason: string }[];
   /** Point-in-time company filings by instrument id (v1.2 item 6), when the strategy reads any. */
   fundamentals?: Map<string, FundamentalObservation[]>;
   /** End-of-day options signals by underlying id (options brief v2 §5.3), when the strategy reads any. */
@@ -355,7 +357,21 @@ export async function loadData(
       ),
     );
   }
-  return { series, dataVersions: [...versions].sort(), warnings: [...warnings] };
+  return {
+    series,
+    dataVersions: [...versions].sort(),
+    warnings: [...warnings],
+    ...(leftOut.size > 0
+      ? {
+          leftOut: [...leftOut.values()].map((v) => {
+            const at = v.indexOf(' (');
+            return at < 0
+              ? { symbol: v, reason: 'its bars could not be loaded' }
+              : { symbol: v.slice(0, at), reason: v.slice(at + 2, -1) };
+          }),
+        }
+      : {}),
+  };
 }
 
 /** Minutes in each bar size, to compare them. */

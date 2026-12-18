@@ -395,6 +395,9 @@ describe('the queue', () => {
       status: 'completed',
       engineVersion: ENGINE_VERSION,
       dataVersions: ['demo-history@1'],
+      // N788: the source its data versions name, and one label for it.
+      dataSource: 'demo',
+      provenance: { key: 'demo', vendor: 'Demo data' },
       metrics: { netReturnPct: '0.01', cycles: 1 },
       result: { assumptions: ['Results are estimates, not guarantees'] },
     });

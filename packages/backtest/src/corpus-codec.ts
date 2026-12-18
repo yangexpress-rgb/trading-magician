@@ -76,7 +76,16 @@ export function behaviour(r: BacktestResult): string {
   const stripExit = (p: Report) => ({ ...strip(p), bars: p.bars.map(stripInputs) });
   // The position timeline (N452) and the end-of-test book (N460) record the
   // book and change no behaviour.
-  const { cycles: _cycles, plan: _plan, timeline: _timeline, endBook: _endBook, ...rest } = r;
+  // N788: the data-quality report describes the data and changes no decision.
+  const {
+    cycles: _cycles,
+    plan: _plan,
+    timeline: _timeline,
+    endBook: _endBook,
+    dataQuality: _dataQuality,
+    ...rest
+  } = r;
+  void _dataQuality;
   void _cycles;
   void _plan;
   void _timeline;

@@ -1,3 +1,4 @@
+import type { DataQuality } from './provenance';
 import type {
   RiskSizing,
   ConditionNode,
@@ -551,6 +552,8 @@ export interface BacktestResult {
   membership?: MembershipCoverage;
   /** State-machine runs only (ADR 0124 P2b): the transitions and time in each state. */
   machine?: MachineRunReport;
+  /** N788: what the run's data was missing (series dropped, gaps, stale days). Absent on older runs. */
+  dataQuality?: DataQuality;
   /**
    * The book after each fill of a rules or state-machine run (ADR 0133, N452):
    * the engine's output only. The worker stores it in pages of

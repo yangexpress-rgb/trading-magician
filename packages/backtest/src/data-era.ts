@@ -3,9 +3,10 @@
  * Trader Plus (N609, ADR 0160, PR #453) the worker read IEX bars: one exchange's
  * prints, about 2-3% of consolidated volume. The SIP worker went live on staging
  * at 2026-12-05 14:46:17 UTC (the worker deploy that replaced the IEX one). A
- * run's record keeps no feed of its own (its data versions read `alpaca-iex-…`
- * in both eras, a provider id kept on purpose), so the era is read from when the
- * run was created.
+ * run's record kept no feed of its own until N788 (its data versions read
+ * `alpaca-iex-…` in both eras, the quote provider's id), so for those runs the
+ * era is read from when the run was created. Runs from N788 on carry
+ * `alpaca-sip-…` versions and a `dataSource` key (see `provenance.ts`).
  */
 export const SIP_SWITCH_AT = new Date('2026-12-05T14:46:17Z');
 

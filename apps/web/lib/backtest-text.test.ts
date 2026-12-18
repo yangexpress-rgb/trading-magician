@@ -385,3 +385,35 @@ describe('activeRunText (N774)', () => {
     );
   });
 });
+
+describe('data quality and the one-click rerun (N788)', () => {
+  it('lists what was dropped, missing and stale, or says none were', async () => {
+    const { dataQualityLines } = await import('./backtest-text');
+    expect(
+      dataQualityLines({
+        dropped: [{ symbol: 'ZZZ', reason: 'no bars' }],
+        gaps: [{ symbol: 'SPY', missingSessions: 2, first: '2025-03-05' }],
+        staleDays: [{ symbol: 'SPY', days: 1 }],
+        seriesChecked: 3,
+      }),
+    ).toEqual([
+      'Left out (1): ZZZ, no bars.',
+      'Missing sessions in 1 of 3 daily series: SPY 2 sessions (first 2025-03-05).',
+      'Days with no volume (a price carried, not traded): SPY 1 day.',
+    ]);
+    expect(dataQualityLines({ dropped: [], gaps: [], staleDays: [], seriesChecked: 2 })).toEqual([
+      'No rows dropped, gaps or days without volume in 2 daily series.',
+    ]);
+  });
+  it('reruns with the same dates and costs, and a capital only when it was typed', async () => {
+    const { rerunInputs } = await import('./backtest-text');
+    const { DEFAULT_BACKTEST_INPUTS } = await import('@tm/backtest');
+    const base = { ...DEFAULT_BACKTEST_INPUTS, from: '2025-01-02', to: '2025-06-30' };
+    expect(rerunInputs({ ...base, capitalSource: 'strategy' })).not.toHaveProperty(
+      'initialCapital',
+    );
+    expect(
+      rerunInputs({ ...base, initialCapital: '25000', capitalSource: 'override' }),
+    ).toMatchObject({ from: '2025-01-02', to: '2025-06-30', initialCapital: '25000' });
+  });
+});

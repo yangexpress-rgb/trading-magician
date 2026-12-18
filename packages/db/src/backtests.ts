@@ -22,6 +22,9 @@ import {
   type CapitalSource,
   runFailure,
   type RunFailure,
+  provenanceKey,
+  runProvenance,
+  type Provenance,
 } from '@tm/backtest';
 import {
   listMembers,
@@ -71,7 +74,10 @@ import type { ResearchTx } from './research';
 
 export type BacktestRunStatus = (typeof backtestRuns.$inferSelect)['status'];
 
-/** The only data source until a real provider is chosen (§20 #1). */
+/**
+ * A queued run's data source until it completes; completeRun then stores the key
+ * its data versions name (N788).
+ */
 export const BACKTEST_DATA_SOURCE = 'demo-history';
 
 export interface BacktestRunSummary {
@@ -113,6 +119,8 @@ export interface BacktestRunSummary {
   progress: BacktestProgress | null;
   /** N785 (spec Dec 18 P2-6): a failed run's cause and whether it was retried; else null. */
   failure: RunFailure | null;
+  /** N788 (spec Dec 18 P2-9): where the run's data came from, as one label. */
+  provenance: Provenance;
 }
 
 /** N775: what a running back test last reported. */
@@ -182,7 +190,7 @@ const summaryColumns = {
 
 type SummaryRow = Omit<
   BacktestRunSummary,
-  'inputs' | 'metrics' | 'dataEra' | 'outcome' | 'progress' | 'failure'
+  'inputs' | 'metrics' | 'dataEra' | 'outcome' | 'progress' | 'failure' | 'provenance'
 > & {
   inputs: unknown;
   metrics: unknown;
@@ -202,6 +210,12 @@ const toSummary = ({ attempts, ...r }: SummaryRow): BacktestRunSummary => {
     inputs: r.inputs as BacktestInputs,
     metrics: stored ? metrics : null,
     dataEra: backtestDataEra(r.createdAt),
+    provenance: runProvenance({
+      dataSource: r.dataSource,
+      dataVersions: r.dataVersions,
+      createdAt: r.createdAt,
+      inputs: r.inputs as BacktestInputs,
+    }),
     outcome: r.status === 'completed' && stored ? (outcome ?? summaryOutcome(stored)) : null,
     queuePosition: r.queuePosition === null ? null : Number(r.queuePosition),
     // A heartbeat only means something while the run is running.
@@ -726,6 +740,8 @@ export async function completeRun(
       status: 'completed',
       engineVersion: result.engineVersion,
       dataVersions: result.dataVersions,
+      // N788 (spec Dec 18 P2-9): the source the run's data versions name, one key per run.
+      dataSource: provenanceKey(result.dataVersions, new Date()),
       // N766: the outcome rides with the headline metrics, so run lists have it.
       summary: { ...metrics, outcome: runOutcome(result) } satisfies StoredSummary,
       result: rest,

@@ -371,7 +371,7 @@ const listBacktestsTool = tool({
   name: 'list_backtests',
   title: 'List back tests',
   description:
-    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried and retryText. atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest.',
+    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried and retryText. Each run has provenance: where its data came from (key, vendor, feed, adjustment, from, to, label). atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest.',
   scope: 'read',
   input: z.object({
     strategy: strategyRef,

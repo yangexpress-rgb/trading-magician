@@ -15,3 +15,4 @@ export * from './workload';
 export { conditionChecks, entryCheckWords, machineConditionChecks } from './explain';
 export * from './data-era';
 export * from './outcome';
+export * from './provenance';

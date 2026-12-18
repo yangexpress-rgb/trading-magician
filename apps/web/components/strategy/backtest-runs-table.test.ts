@@ -41,6 +41,16 @@ function run(
     queuePosition: null,
     progress: null,
     failure: null,
+    provenance: {
+      key: 'alpaca-sip',
+      vendor: 'Alpaca',
+      feed: 'SIP (all US exchanges)',
+      adjustment: 'split and dividend adjusted',
+      from: '2025-01-02',
+      to: '2025-12-31',
+      label:
+        'Alpaca · SIP (all US exchanges) · split and dividend adjusted · 2025-01-02 to 2025-12-31',
+    },
   };
 }
 

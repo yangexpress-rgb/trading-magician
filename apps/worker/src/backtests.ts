@@ -3,6 +3,7 @@ import {
   estimateWorkload,
   workloadProblem,
   dataCoverage,
+  dataQuality,
   loadData,
   dealsBeforeFirstDate,
   earningsBeforeFirstDate,
@@ -523,6 +524,13 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
             : await simulateWithOptions(simulation, contracts, optionsHistory)
           : simulate(simulation);
       if (membership) result.membership = { ...membership, priceable: priced(members, data) };
+      // N788 (spec Dec 18 P2-9): what the data was missing, for the Data quality section.
+      result.dataQuality = dataQuality(
+        data,
+        plans,
+        (id) => instruments.get(id)?.symbol,
+        work.inputs.to,
+      );
       done({
         steps: result.equity.length,
         instruments: members.length || instruments.size,
@@ -605,6 +613,12 @@ async function runMachine(
     inputs: work.inputs,
     data,
   });
+  result.dataQuality = dataQuality(
+    data,
+    plans,
+    (id) => work.instruments.get(id)?.symbol,
+    work.inputs.to,
+  );
   done({ steps: result.equity.length, transitions: result.machine?.transitions.length ?? 0 });
   done = trace.stage('save_result');
   const toResearch = options.research?.separate
