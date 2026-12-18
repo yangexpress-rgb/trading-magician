@@ -18,6 +18,11 @@ describe('foreign filers’ results releases (index outlook §5)', () => {
     expect(azn.every((r) => r.source === 'london_0700' && r.session === 'before_open')).toBe(true);
   });
 
+  it('keeps the printed date and flags releases whose volume peak fell elsewhere', () => {
+    const count = (c: string) => FOREIGN_EARNINGS.filter((r) => r.volumeCheck === c).length;
+    expect([count('match'), count('off'), count('unchecked')]).toEqual([184, 86, 65]);
+  });
+
   it('reads a release after the close on the next session', () => {
     const arm = FOREIGN_EARNINGS.find((r) => r.symbol === 'ARM' && r.day === '2024-02-07')!;
     expect(firstSessionAfter(arm, nextTradingDay)).toBe('2024-02-08');
