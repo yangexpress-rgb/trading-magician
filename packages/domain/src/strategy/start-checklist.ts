@@ -29,8 +29,15 @@ export const BACKTEST_CHECK_CODES: readonly string[] = [
   'backtest_iex_era',
   'backtest_old',
 ];
-/** A sold option's block that ends the process holding assigned shares (C2). */
-export const ASSIGNMENT_CHECK_CODES: readonly string[] = ['process_end_holding'];
+/**
+ * A sold option's block that ends the process holding assigned shares (C2), or
+ * (N786, spec Dec 18 P2-7) one that keeps holding them with nothing that sells
+ * them or writes calls on them: either is "hold", acknowledged with a reason.
+ */
+export const ASSIGNMENT_CHECK_CODES: readonly string[] = [
+  'process_end_holding',
+  'process_put_waits',
+];
 /** A test strategy started with no run-until date and no stop after its first cycle. */
 export const RUN_UNTIL_CHECK_CODE = 'test_without_run_until';
 

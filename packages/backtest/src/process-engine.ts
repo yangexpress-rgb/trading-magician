@@ -78,9 +78,13 @@ import { MarketView } from './market';
 import { describeAssumptions, usedAuctionOpens, type BacktestInputs } from './inputs';
 import { computeMetrics } from './metrics';
 import {
+  checkOptionFill,
   intrinsicValue,
+  OPTION_FILL_ADJUSTED_CODE,
+  optionFillAdjustedText,
   optionInstrumentId,
   pickContract,
+  type OptionFillProblem,
   type OptionsBacktestData,
 } from './options';
 import {
@@ -274,6 +278,28 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     else warnings.set(code, { message, count: 1 });
   };
   for (const w of data.warnings) warn(`data:${w}`, w);
+  // N786 (spec Dec 18 P2-7): option fills moved inside what was possible that day, by why.
+  const fillProblems = new Map<OptionFillProblem, number>();
+  const saneFill = (
+    bar: { open: Decimal; low: Decimal; high: Decimal },
+    direction: 'buy' | 'sell',
+    contract: { right: 'call' | 'put'; strike: string },
+    underlyingOpen: Decimal | undefined,
+    /** False for a look ahead (a set's reserve) that is not itself a fill. */
+    count = true,
+  ): Decimal => {
+    const checked = checkOptionFill({
+      price: optionFillPrice(bar.open, direction, slipPct),
+      direction,
+      slippagePct: slipPct,
+      bar,
+      option: contract,
+      underlying: underlyingOpen,
+    });
+    if (checked.problem && count)
+      fillProblems.set(checked.problem, (fillProblems.get(checked.problem) ?? 0) + 1);
+    return checked.price;
+  };
   warn('options_trade_prices', OPTIONS_BACKTEST_LABEL);
   if (hasSoldSet(def))
     warn(
@@ -830,7 +856,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         right: o.contract.right,
         strike: o.contract.strike,
         sign: sold ? -1 : 1,
-        price: optionFillPrice(bar.open, sold ? 'sell' : 'buy', slipPct),
+        price: saneFill(bar, sold ? 'sell' : 'buy', o.contract, u.open, false),
       });
       openingSets.set(key, set);
     }
@@ -871,7 +897,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         const dir = o.holding.quantity < 0 ? 'buy' : 'sell';
         closeHolding(
           o.holding,
-          optionFillPrice(b.open, dir, slipPct),
+          saneFill(b, dir, o.holding.contract, u.open),
           b.open,
           openAt,
           o.outcome,
@@ -895,7 +921,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         continue;
       }
       const sold = o.leg.side === 'sell_short';
-      const price = optionFillPrice(b.open, sold ? 'sell' : 'buy', slipPct);
+      const price = saneFill(b, sold ? 'sell' : 'buy', o.contract, u.open);
       const m = new Decimal(o.contract.multiplier);
       const fees = fee(o.count);
       const value = price.times(m).times(o.count);
@@ -1857,7 +1883,15 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     trades: [],
     fills,
     contributions: [],
-    warnings: [...warnings].map(([code, w]) => ({ code, ...w })),
+    warnings: (() => {
+      const adjusted = [...fillProblems.values()].reduce((a, b) => a + b, 0);
+      if (adjusted > 0)
+        warnings.set(OPTION_FILL_ADJUSTED_CODE, {
+          message: optionFillAdjustedText(fillProblems),
+          count: adjusted,
+        });
+      return [...warnings].map(([code, w]) => ({ code, ...w }));
+    })(),
     symbols: {
       [underlyingId]: underlyingSymbol,
       // N734: the Entry conditions' instruments, for their Why lines.

@@ -115,9 +115,13 @@ import { MarketView } from './market';
 import {
   contractRef,
   heldOption,
+  checkOptionFill,
   intrinsicValue,
+  OPTION_FILL_ADJUSTED_CODE,
+  optionFillAdjustedText,
   OPTIONS_BACKTEST_LABEL,
   OPTIONS_OPENING_VWAP_ASSUMPTION,
+  type OptionFillProblem,
   optionExitOf,
   optionInstrumentId,
   pickContract,
@@ -475,6 +479,8 @@ export function simulate({
   // "% of initial capital" legs trade as the dollars they come to at this run's capital (N534).
   const def = bindCapital(stored, inputs.initialCapital);
   const warnings = new Warnings();
+  // N786: option fills moved inside what was possible that day, by why.
+  const fillProblems = new Map<OptionFillProblem, number>();
   // Options (ADR 0123): contracts become instruments as the resolver picks them.
   const optionLegs =
     !!optionsData && [...def.entry.orders, ...def.exit.orders].some((o) => isOptionLeg(o));
@@ -1592,7 +1598,21 @@ export function simulate({
       let qty = order.quantity.minus(order.filled);
       if (order.closing)
         qty = Decimal.min(qty, position(order.cycle, order.instrumentId).quantity.abs());
-      const price = optionFillPrice(bar.open, order.direction, optionsData.slippagePct);
+      const contract = instruments.get(order.instrumentId)?.option;
+      const u = contract ? view.latest(execKey(contract.underlyingId)) : undefined;
+      const checked = contract
+        ? checkOptionFill({
+            price: optionFillPrice(bar.open, order.direction, optionsData.slippagePct),
+            direction: order.direction,
+            slippagePct: optionsData.slippagePct,
+            bar,
+            option: contract,
+            underlying: u && nyDate(u.start) === nyDate(bar.start) ? u.open : undefined,
+          })
+        : { price: optionFillPrice(bar.open, order.direction, optionsData.slippagePct) };
+      if (checked.problem)
+        fillProblems.set(checked.problem, (fillProblems.get(checked.problem) ?? 0) + 1);
+      const price = checked.price;
       if (qty.gt(0) && price.gt(0)) applyFill(order, qty, price, bar.open, at);
       return;
     }
@@ -3231,7 +3251,12 @@ export function simulate({
     trades,
     fills,
     contributions,
-    warnings: warnings.list(),
+    warnings: (() => {
+      const adjusted = [...fillProblems.values()].reduce((a, b) => a + b, 0);
+      if (adjusted > 0)
+        warnings.add(OPTION_FILL_ADJUSTED_CODE, optionFillAdjustedText(fillProblems), adjusted);
+      return warnings.list();
+    })(),
     ...(mode !== 'none' ? { selections: selectionLog() } : {}),
     cycles: cycleDetails,
     plan: runPlan(),

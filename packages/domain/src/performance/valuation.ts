@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 import { nyDate, regularSession, addDays } from '../market/calendar';
+import { quoteMid, type OptionQuote } from '../options/quotes';
 import type { Ledger } from './ledger';
 
 /**
@@ -51,6 +52,20 @@ export function markFromQuote(
   const until = Math.min(now.getTime(), Date.parse(sessionClose));
   const at = new Date(quote.at);
   return { price: quote.last, at, stale: (until - at.getTime()) / 1000 > MARK_STALE_SEC };
+}
+
+/**
+ * An option's mark (N786, spec Dec 18 P2-7): the bid/ask mid at the quote's
+ * time, aged as `markFromQuote` ages a price, so a quote older than the
+ * stale-data limit is flagged. Undefined when the quote has no usable bid and ask.
+ */
+export function markFromOptionQuote(
+  quote: OptionQuote,
+  now: Date,
+  sessionClose: string,
+): Mark | undefined {
+  const mid = quoteMid(quote);
+  return mid ? markFromQuote({ last: mid, at: quote.at }, now, sessionClose) : undefined;
 }
 
 const ZERO = new Decimal(0);

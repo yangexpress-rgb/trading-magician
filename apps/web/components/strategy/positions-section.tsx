@@ -112,7 +112,15 @@ function RunPositionsCard({
                   )}
                   {l.markStale && !l.unmarked && (
                     <span className="ml-2 text-xs text-ink-muted">
-                      (price from {l.markAt ? formatDateTime(l.markAt, prefs) : 'earlier'})
+                      ({l.option ? 'quote' : 'price'} from{' '}
+                      {l.markAt ? formatDateTime(l.markAt, prefs) : 'earlier'}
+                      {l.option ? ', older than 60 seconds' : ''})
+                    </span>
+                  )}
+                  {/* N786 (spec Dec 18 P2-7): an option's mark is the bid/ask mid at its quote's time. */}
+                  {l.option && !l.unmarked && !l.brokerPriced && !l.markStale && l.markAt && (
+                    <span className="ml-2 text-xs text-ink-muted" data-testid="option-mark-time">
+                      (bid/ask mid, quoted {formatDateTime(l.markAt, prefs)})
                     </span>
                   )}
                   {l.brokerPriced && !l.markStale && l.markAt && (

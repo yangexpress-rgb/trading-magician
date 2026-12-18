@@ -6,14 +6,35 @@ import {
 } from '@tm/domain/strategy-text';
 import {
   awaitsEntry,
+  blockTitle,
+  outcomesOf,
+  outcomeWordsOf,
+  targetWords,
   isAssetBlock,
   isUndefinedRiskSet,
   processBlocks,
   stockGroup,
   UNDEFINED_RISK_START_REFUSAL,
   ivGateWords,
+  type PlannedOrder,
   type StrategyDefinition,
 } from '@tm/domain';
+
+/** N786: a leg in words, with its option's right, strike rule and expiry rule. */
+function legWords(o: PlannedOrder, symbol: SymbolLookup, currency: string): string {
+  const base = describeLeg(o, symbol, currency);
+  if (!o.option) return base;
+  const r = o.option.strikeRule;
+  const strike =
+    r.type === 'atm'
+      ? 'at the money'
+      : r.type === 'delta'
+        ? `strike nearest ${r.delta} delta`
+        : r.pct >= 0
+          ? `strike ${r.pct}% out of the money`
+          : `strike ${-r.pct}% in the money`;
+  return `${base} · ${o.option.right} options, ${strike}, expiry nearest ${o.option.expiryRule.targetDte} days out (at least ${o.option.expiryRule.minDte})`;
+}
 
 /**
  * A strategy in plain words, for `get_strategy` (brief §4): the app's own
@@ -74,9 +95,26 @@ export function strategySummary(
       lines.push(
         `Entry when (checked while a unit waits, at the start and after an outcome set to wait): ${describeCondition(p.condition, symbol)}. Fires: ${describeTrigger(p.trigger).toLowerCase()}.`,
       );
+    // N786 (spec Dec 18 P2-7): a process's Entry legs are its blocks, taken one at a time
+    // as each outcome leads, never all at once; they read as blocks below.
+    if (def.process && name === 'Entry') return;
     for (const o of p.orders)
-      lines.push(`${name} leg "${o.legLabel}": ${describeLeg(o, symbol, currency)}.`);
+      lines.push(`${name} leg "${o.legLabel}": ${legWords(o, symbol, currency)}.`);
   };
+  if (def.process) {
+    lines.push(
+      `Options process, ${def.process.units} ${def.process.units === 1 ? 'unit' : 'units'}: each unit starts at Block 1 and moves block by block as each outcome leads; one block's position at a time, never its legs all at once.`,
+    );
+    for (const b of processBlocks(def)) {
+      const legs = b.legs.map((l) => `"${l.legLabel}": ${legWords(l, symbol, currency)}`);
+      const outcomes = outcomesOf(b)
+        .filter((o) => b.block.on[o] !== undefined)
+        .map((o) => `${outcomeWordsOf(b, o)}: ${targetWords(def, b.block.on[o])}`);
+      lines.push(
+        `Block ${b.index + 1} (${blockTitle(b)}): ${legs.join('; ')}.${outcomes.length > 0 ? ` ${outcomes.join('; ')}.` : ''}`,
+      );
+    }
+  }
   phase('Entry', def.entry);
   phase('Exit', def.exit);
   if (def.exit.orders.length === 0 && def.exit.mirrorEntry)

@@ -7,6 +7,7 @@ import {
   createFeed,
   createPlatform,
   createStrategy,
+  desc,
   eq,
   generateCredentialKeyPair,
   listPlatforms,
@@ -396,6 +397,30 @@ describe('a long call on paper (O1)', LIFECYCLE, () => {
     rows = await intents(s.id);
     expect(rows[0]).toMatchObject({ state: 'filled', filled: '1', averagePrice: '2.1' });
     expect((await cycles(s.id))[0]?.status).toBe('open');
+
+    // N786 (spec Dec 18 P2-7): the valuation marks the held call at the bid/ask mid,
+    // with the quote's own time, not at a last trade and not left at cost.
+    fake.setOptionQuote(chosen, { bid: '2.40', ask: '2.60' });
+    await valueAccount(
+      { db: t.worker.db, providers, brokers, privateKey: keys.privateKey, logger: quiet, now },
+      accountId,
+      userId,
+    );
+    const [held] = await as((tx) =>
+      tx
+        .select({
+          mark: schema.bookValuations.mark,
+          markAt: schema.bookValuations.markAt,
+          markStale: schema.bookValuations.markStale,
+        })
+        .from(schema.bookValuations)
+        .where(eq(schema.bookValuations.instrumentId, inst!.id))
+        .orderBy(desc(schema.bookValuations.asOf))
+        .limit(1),
+    );
+    expect(new Decimal(held!.mark!).toFixed(2)).toBe('2.50');
+    expect(held!.markAt).toBeInstanceOf(Date);
+    expect(held!.markStale).toBe(false);
 
     // 50% on the premium: the profit target closes it at the mid, checked as
     // Check Exit is (here on the next completed hourly bar, 11:30).

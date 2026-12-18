@@ -2,6 +2,7 @@ import {
   appDelta,
   chooseExpiry,
   OPTIONS_BACKTEST_LABEL,
+  optionFillPrice,
   optionExitReason,
   nyDate,
   resolveContract,
@@ -232,6 +233,53 @@ export function intrinsicValue(
   const v = option.right === 'call' ? underlyingClose.minus(k) : k.minus(underlyingClose);
   return Decimal.max(v, 0);
 }
+
+/**
+ * N786 (spec Dec 18 P2-7): back test option fill sanity. A back test has no
+ * historical bid and ask, only trades, so a fill is checked against the day's
+ * trade range (with the run's slippage applied to its ends) and against the
+ * contract's intrinsic value on the underlying's price then, and capped at
+ * what the contract can be worth at all (a call at most the underlying, a put
+ * at most its strike). A fill outside is moved to the nearest possible price
+ * and counted, so an impossible credit never reaches the results.
+ */
+export type OptionFillProblem = 'above_range' | 'below_range' | 'below_intrinsic' | 'above_max';
+
+export function checkOptionFill(input: {
+  price: Decimal;
+  direction: 'buy' | 'sell';
+  slippagePct: Decimal.Value;
+  bar: { low: Decimal; high: Decimal };
+  option: { right: 'call' | 'put'; strike: string };
+  underlying?: Decimal | undefined;
+}): { price: Decimal; problem?: OptionFillProblem } {
+  const { price, direction, slippagePct, bar, option, underlying } = input;
+  const lo = optionFillPrice(bar.low, direction, slippagePct);
+  const hi = optionFillPrice(bar.high, direction, slippagePct);
+  const cap = option.right === 'call' ? underlying : new Decimal(option.strike);
+  const floor = underlying ? intrinsicValue(option, underlying) : undefined;
+  // A cent either way is rounding, not a problem.
+  const CENT = new Decimal('0.01');
+  if (cap && price.gt(cap.plus(CENT))) return { price: cap, problem: 'above_max' };
+  if (floor && floor.gt(0) && price.lt(floor.minus(CENT)))
+    return { price: Decimal.min(floor, cap ?? floor), problem: 'below_intrinsic' };
+  if (bar.high.gt(0) && price.gt(hi.plus(CENT))) return { price: hi, problem: 'above_range' };
+  if (bar.low.gt(0) && price.lt(lo.minus(CENT))) return { price: lo, problem: 'below_range' };
+  return { price };
+}
+
+/** The warning an options back test carries when fills were moved (N786). */
+export const OPTION_FILL_ADJUSTED_CODE = 'option_fill_adjusted';
+export const optionFillAdjustedText = (problems: ReadonlyMap<OptionFillProblem, number>) => {
+  const words: Record<OptionFillProblem, string> = {
+    above_range: "above the day's trade range",
+    below_range: "below the day's trade range",
+    below_intrinsic: 'below intrinsic value',
+    above_max: 'above what the contract can be worth',
+  };
+  const parts = [...problems].map(([p, n]) => `${n} ${words[p]}`);
+  return `Option fills were moved to the nearest possible price: ${parts.join(', ')}`;
+};
 
 /** Converts Alpaca's daily option bars (t, o, h, l, c, v) to engine bars on the NYSE day. */
 /** Shown on an options back test whose fills use the first 30 minutes' trades (N664). */
