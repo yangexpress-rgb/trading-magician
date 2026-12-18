@@ -16,7 +16,15 @@ import { pushOnce } from './ml';
  * extended (a later `servesTo`) is pushed again; the cloud adds only its new days.
  */
 
-export const LAB_MODEL_SERIES = ['ml_v1-lgbm-xs5-sp500', 'ml_v1-lgbm-xs5-sp500-noix'] as const;
+export const LAB_MODEL_SERIES = [
+  'ml_v1-lgbm-xs5-sp500',
+  'ml_v1-lgbm-xs5-sp500-noix',
+  // v2 (docs/ml/ml_model_spec_v2.md): pre-registered, S&P 500 only.
+  'ml_v2-rank-xs5-sp500',
+  'ml_v2-rank-xs10-sp500',
+  'ml_v2-event-hit10-sp500',
+  'ml_v2-event-fwd5-sp500',
+] as const;
 export const LAB_MODEL_STAGES = [
   'cv',
   'walk',
@@ -25,6 +33,7 @@ export const LAB_MODEL_STAGES = [
   'daily',
   'repro',
   'events',
+  'summary',
 ] as const;
 
 export const labModelDir = (home: string, series: string) =>

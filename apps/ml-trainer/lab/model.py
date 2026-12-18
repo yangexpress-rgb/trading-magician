@@ -68,22 +68,18 @@ class Series:
     label_end: str
     interactions: bool
     settings_from: str | None = None  # a series that copies another's frozen settings
+    # v2 (docs/ml/ml_model_spec_v2.md): everything below keeps v1's behaviour by default.
+    spec: str = "v1"
+    objective: str = "regression"  # regression | lambdarank | binary
+    features: str = "v1"  # v1: every column (ix per `interactions`); rank: ranks + ix (§3); all: every column
+    events_only: bool = False  # rows limited to v2 event rows (§4)
+    hold_days: int = 5
+    grid: tuple[dict[str, Any], ...] | None = None  # None = GRID
+    fixed: dict[str, Any] | None = None  # None = FIXED
+    max_trees: int | None = None  # None = MAX_TREES
+    min_trees: int = 0
+    cv_metric: str = "ic"  # ic | auc
 
-
-SERIES: dict[str, Series] = {
-    s.key: s
-    for s in (
-        Series("ml_v1-lgbm-xs5-sp500", "sp500", "y_fwd_ret_5_xs", "label_end_date_5", True),
-        Series(
-            "ml_v1-lgbm-xs5-sp500-noix",
-            "sp500",
-            "y_fwd_ret_5_xs",
-            "label_end_date_5",
-            False,
-            settings_from="ml_v1-lgbm-xs5-sp500",
-        ),
-    )
-}
 
 GRID = [
     {"num_leaves": nl, "min_data_in_leaf": md, "lambda_l2": l2}
@@ -103,6 +99,65 @@ FIXED = {
     "force_row_wise": True,
     "verbose": -1,
 }
+
+# v2 (docs/ml/ml_model_spec_v2.md §3, §4): grids, fixed settings and the four pre-registered series.
+V2_RANK_GRID = tuple(
+    {"num_leaves": nl, "min_data_in_leaf": md, "learning_rate": lr, "lambda_l2": l2}
+    for nl in (7, 15)
+    for md in (1000, 3000)
+    for lr in (0.02, 0.05)
+    for l2 in (1.0, 10.0)
+)
+V2_RANK_FIXED = {
+    **FIXED,
+    "objective": "lambdarank",
+    "label_gain": [0, 1, 2, 3, 4],
+    "lambdarank_truncation_level": 50,
+    "eval_at": [50],
+    "feature_fraction": 0.5,
+    "bagging_fraction": 0.7,
+}
+V2_EVENT_GRID = tuple(
+    {"num_leaves": nl, "min_data_in_leaf": md, "lambda_l2": l2} for nl in (7, 15) for md in (100, 300) for l2 in (1.0, 10.0)
+)
+V2_EVENT_FIXED = {**FIXED, "learning_rate": 0.03, "feature_fraction": 0.7, "bagging_fraction": 0.7}
+V2_MIN_TREES = 50
+
+SERIES: dict[str, Series] = {
+    s.key: s
+    for s in (
+        Series("ml_v1-lgbm-xs5-sp500", "sp500", "y_fwd_ret_5_xs", "label_end_date_5", True),
+        Series(
+            "ml_v1-lgbm-xs5-sp500-noix",
+            "sp500",
+            "y_fwd_ret_5_xs",
+            "label_end_date_5",
+            False,
+            settings_from="ml_v1-lgbm-xs5-sp500",
+        ),
+        Series(
+            "ml_v2-rank-xs5-sp500", "sp500", "y_fwd_ret_5_xs", "label_end_date_5", True, spec="v2",
+            objective="lambdarank", features="rank", grid=V2_RANK_GRID, fixed=V2_RANK_FIXED, max_trees=800,
+            min_trees=V2_MIN_TREES,
+        ),
+        Series(
+            "ml_v2-rank-xs10-sp500", "sp500", "y_fwd_ret_10_xs", "label_end_date_10", True, spec="v2",
+            objective="lambdarank", features="rank", hold_days=10, grid=V2_RANK_GRID, fixed=V2_RANK_FIXED,
+            max_trees=800, min_trees=V2_MIN_TREES,
+        ),
+        Series(
+            "ml_v2-event-hit10-sp500", "sp500", "y_hit_up3_dn3_10", "label_end_date_10", True, spec="v2",
+            objective="binary", features="all", events_only=True, grid=V2_EVENT_GRID,
+            fixed={**V2_EVENT_FIXED, "objective": "binary"}, max_trees=600, min_trees=V2_MIN_TREES, cv_metric="auc",
+        ),
+        Series(
+            "ml_v2-event-fwd5-sp500", "sp500", "y_fwd_ret_5_xs", "label_end_date_5", True, spec="v2",
+            features="all", events_only=True, grid=V2_EVENT_GRID, fixed=V2_EVENT_FIXED, max_trees=600,
+            min_trees=V2_MIN_TREES,
+        ),
+    )
+}
+
 
 
 def emit(**fields: object) -> None:
@@ -186,9 +241,15 @@ class Data:
     ret5: np.ndarray  # y_fwd_ret_5 (raw, for the portfolio)
     label_end: np.ndarray  # datetime64[D], NaT where none
     files: dict[str, str] = field(default_factory=dict)  # Parquet path -> sha256
+    hold: int = 5  # trading days a position is held (the portfolio's return label)
+    extra: dict[str, np.ndarray] = field(default_factory=dict)  # columns read but not trained on
+    yq: np.ndarray | None = None  # lambdarank: within-day quintile of y (0-4), NaN where y is
+    calendar: np.ndarray | None = None  # every trading day of the universe (event series keep fewer days)
 
     def col(self, name: str) -> np.ndarray:
-        return self.X[:, self.features.index(name)]
+        if name in self.features:
+            return self.X[:, self.features.index(name)]
+        return self.extra[name]
 
 
 def store_dir(home: Path) -> Path:
@@ -207,11 +268,55 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def feature_columns(names: Iterable[str], interactions: bool) -> list[str]:
+def feature_columns(names: Iterable[str], series: Series) -> list[str]:
     out = [n for n in names if n not in IDS]
-    if not interactions:
+    if series.features == "rank":
+        # v2 §3 and reading 1: cross-sectional ranks, the two 0/1 flags as they are, and the two
+        # continuous ix products as within-day ranks (added by load as <name>__rank). No sector.
+        ranks = [n for n in out if n.endswith(("__rank", "__srank"))]
+        return [*ranks, *IX_FLAGS, *(f"{n}__rank" for n in IX_PRODUCTS)]
+    if series.features == "v1" and not series.interactions:
         out = [n for n in out if not n.startswith("ix_")]
     return ["sector", *out]
+
+
+# Columns kept beside the features for baselines, event rows, regimes and the SPY benchmark.
+AUX = (
+    "rev_ret_1", "rev_ret_5_1", "rev_rsi_2", "rev_ma_dist_5", "mkt_spy_ma_dist_200", "mkt_spy_ret_1", "mkt_vix",
+    "ix_capitulation", "ix_oversold_uptrend",
+)
+IX_FLAGS = ("ix_capitulation", "ix_oversold_uptrend")
+# Labels read beside the target for a secondary IC (v2: hit10 also against the 5-day excess return).
+SECONDARY = {"y_hit_up3_dn3_10": ("y_fwd_ret_5_xs",)}
+IX_PRODUCTS = ("ix_drop_x_relvol", "ix_drop_x_regime")
+
+
+def day_pct_rank(day_ix: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Within-day percentile rank in [0, 1] (NaN stays NaN); rows sorted by day."""
+    out = np.full(len(x), np.nan)
+    bounds = np.flatnonzero(np.r_[True, day_ix[1:] != day_ix[:-1], True])
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        v = x[a:b]
+        ok = np.isfinite(v)
+        n = int(ok.sum())
+        if n == 0:
+            continue
+        r = np.full(b - a, np.nan)
+        r[ok] = rank(v[ok]) / max(1, n - 1)  # rank() is 0-based
+        out[a:b] = r
+    return out
+
+
+def day_quintile(day_ix: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Within-day quintile (0-4) of y by rank; NaN where y is NaN; rows sorted by day."""
+    pr = day_pct_rank(day_ix, y)
+    return np.where(np.isfinite(pr), np.minimum(np.floor(pr * 5), 4), np.nan)
+
+
+def label_columns(series: Series) -> tuple[str, str]:
+    """(target column in the labels files, portfolio return column)."""
+    base = "y_fwd_ret_10" if series.target == "y_fwd_ret_10_xs" else series.target
+    return base, f"y_fwd_ret_{series.hold_days}"
 
 
 def load(home: Path, series: Series, through: str | None = None) -> Data:
@@ -222,6 +327,7 @@ def load(home: Path, series: Series, through: str | None = None) -> Data:
     root = store_dir(home)
     files: dict[str, str] = {}
     feats, labels = [], []
+    target_col, ret_col = label_columns(series)
     for path in sorted(root.glob("year=*/data.parquet")):
         files[str(path.relative_to(root))] = sha256(path)
         t = pq.read_table(path)
@@ -230,7 +336,7 @@ def load(home: Path, series: Series, through: str | None = None) -> Data:
         files[str(path.relative_to(root))] = sha256(path)
         t = pq.read_table(
             path,
-            columns=["date", "instrument_id", "universe", series.target, "y_fwd_ret_5", series.label_end],
+            columns=sorted({"date", "instrument_id", "universe", target_col, ret_col, series.label_end, *SECONDARY.get(series.target, ())}),
         )
         labels.append(t.filter(pc.equal(t["universe"], series.universe)))
     if not feats:
@@ -244,38 +350,63 @@ def load(home: Path, series: Series, through: str | None = None) -> Data:
         keep &= dates <= np.datetime64(through)
     order = np.argsort(dates, kind="stable")
     order = order[keep[order]]
-    names = feature_columns(f.column_names, series.interactions)
-    sectors = np.array(f["sector"].to_pylist(), dtype=object)
-    codes = sorted({s for s in sectors if s})
-    sector_code = np.array(
-        [codes.index(s) if s else np.nan for s in sectors], dtype=np.float32
-    )
+    row_dates = dates[order]
+    _, all_day_ix = np.unique(row_dates, return_inverse=True)
+    column = lambda name: f[name].to_numpy(zero_copy_only=False).astype(np.float64)[order]  # noqa: E731
+    names = feature_columns(f.column_names, series)
     X = np.empty((len(order), len(names)), dtype=np.float32)
-    X[:, 0] = sector_code[order]
-    for j, name in enumerate(names[1:], start=1):
-        X[:, j] = f[name].to_numpy(zero_copy_only=False).astype(np.float32)[order]
+    categorical: list[int] = []
+    for j, name in enumerate(names):
+        if name == "sector":
+            sectors = np.array(f["sector"].to_pylist(), dtype=object)
+            codes = sorted({s for s in sectors if s})
+            X[:, j] = np.array([codes.index(s) if s else np.nan for s in sectors], dtype=np.float32)[order]
+            categorical.append(j)
+        elif name.endswith("__rank") and name[: -len("__rank")] in IX_PRODUCTS:
+            X[:, j] = day_pct_rank(all_day_ix, column(name[: -len("__rank")]))
+        else:
+            X[:, j] = column(name)
+    extra = {n: column(n) for n in AUX if n in f.column_names}
     instrument = np.array(f["instrument_id"].to_pylist(), dtype=object)[order]
     symbol = np.array(f["symbol"].to_pylist(), dtype=object)[order]
-    row_dates = dates[order]
     # Labels by (date, instrument).
     y = np.full(len(order), np.nan)
-    ret5 = np.full(len(order), np.nan)
+    ret = np.full(len(order), np.nan)
     end = np.full(len(order), np.datetime64("NaT", "D"), dtype="datetime64[D]")
     if labels:
         lt = pa.concat_tables(labels, promote_options="default")
-        lkey = {
-            (d, i): k
-            for k, (d, i) in enumerate(zip(lt["date"].to_pylist(), lt["instrument_id"].to_pylist()))
-        }
-        ly = lt[series.target].to_numpy(zero_copy_only=False).astype(float)
-        lr = lt["y_fwd_ret_5"].to_numpy(zero_copy_only=False).astype(float)
+        ldates = lt["date"].to_pylist()
+        lkey = {(d, i): k for k, (d, i) in enumerate(zip(ldates, lt["instrument_id"].to_pylist()))}
+        ly = lt[target_col].to_numpy(zero_copy_only=False).astype(float)
+        if series.target == "y_fwd_ret_10_xs":
+            # v2 §2: y_fwd_ret_10 less that day's universe median, computed here (ml_v1 unchanged).
+            ld = np.array(ldates, dtype="datetime64[D]")
+            for d in np.unique(ld):
+                m = (ld == d) & np.isfinite(ly)
+                if m.any():
+                    ly[m] = ly[m] - np.median(ly[m])
+        lr = lt[ret_col].to_numpy(zero_copy_only=False).astype(float)
         le = np.array(lt[series.label_end].to_pylist(), dtype="datetime64[D]")
+        second = {n: lt[n].to_numpy(zero_copy_only=False).astype(float) for n in SECONDARY.get(series.target, ())}
+        for n in second:
+            extra[n] = np.full(len(order), np.nan)
         for r, (d, i) in enumerate(zip(row_dates.astype(object), instrument)):
             k = lkey.get((d, i))
             if k is not None:
-                y[r], ret5[r], end[r] = ly[k], lr[k], le[k]
+                y[r], ret[r], end[r] = ly[k], lr[k], le[k]
+                for n, v in second.items():
+                    extra[n][r] = v[k]
+    calendar = np.unique(row_dates)
+    keep_rows = np.ones(len(order), dtype=bool)
+    if series.events_only:
+        keep_rows = event_condition({**extra, **{n: X[:, j] for j, n in enumerate(names)}})
+    if not keep_rows.all():
+        X, y, ret, end, instrument, symbol, row_dates = (
+            X[keep_rows], y[keep_rows], ret[keep_rows], end[keep_rows], instrument[keep_rows], symbol[keep_rows], row_dates[keep_rows]
+        )
+        extra = {k: v[keep_rows] for k, v in extra.items()}
     days, day_ix = np.unique(row_dates, return_inverse=True)
-    emit(stage="load", rows=len(order), days=len(days), features=len(names), files=len(files))
+    emit(stage="load", series=series.key, rows=len(y), days=len(days), features=len(names), files=len(files))
     return Data(
         days=days,
         day_ix=day_ix,
@@ -283,16 +414,16 @@ def load(home: Path, series: Series, through: str | None = None) -> Data:
         symbol=symbol,
         X=X,
         features=names,
-        categorical=[0],
+        categorical=categorical,
         y=y,
-        ret5=ret5,
+        ret5=ret,
         label_end=end,
         files=files,
+        hold=series.hold_days,
+        extra=extra,
+        yq=day_quintile(day_ix, y) if series.objective == "lambdarank" else None,
+        calendar=calendar,
     )
-
-
-# ---------------------------------------------------------------------------
-# Training windows (§3)
 
 
 def refit_days(days: np.ndarray) -> list[int]:
@@ -485,13 +616,13 @@ def benchmark_sleeves(data: Data, rows: np.ndarray, kind: str) -> dict[int, floa
     for d, r in first_row.items():
         daily[d] = spy[r]
     for d in sorted(first_row):
-        nxt = daily[d + 1 : d + 1 + HOLD_DAYS]
-        if len(nxt) == HOLD_DAYS and np.isfinite(nxt).all():
+        nxt = daily[d + 1 : d + 1 + data.hold]
+        if len(nxt) == data.hold and np.isfinite(nxt).all():
             out[d] = float(np.prod(1 + nxt) - 1)
     return out
 
 
-def sleeve_risk(sleeves: dict[int, float]) -> dict[str, Any]:
+def sleeve_risk(sleeves: dict[int, float], hold: int = HOLD_DAYS) -> dict[str, Any]:
     """Volatility, Sharpe and drawdown from non-overlapping 5-day returns.
 
     The daily curve in equity_stats spreads each sleeve's 5-day return evenly over its days, which
@@ -503,14 +634,14 @@ def sleeve_risk(sleeves: dict[int, float]) -> dict[str, Any]:
     """
     first, last = min(sleeves), max(sleeves)
     vols, sharpes, dds = [], [], []
-    for o in range(HOLD_DAYS):
-        R = np.array([sleeves.get(d, 0.0) for d in range(first + o, last + 1, HOLD_DAYS)])
+    for o in range(hold):
+        R = np.array([sleeves.get(d, 0.0) for d in range(first + o, last + 1, hold)])
         if len(R) < 2:
             continue
         sd = R.std(ddof=1)
-        vols.append(sd * math.sqrt(252 / HOLD_DAYS))
+        vols.append(sd * math.sqrt(252 / hold))
         if sd > 0:
-            sharpes.append(R.mean() / sd * math.sqrt(252 / HOLD_DAYS))
+            sharpes.append(R.mean() / sd * math.sqrt(252 / hold))
         eq = np.cumprod(1 + R)
         dds.append(float((1 - eq / np.maximum.accumulate(np.r_[1.0, eq])[1:]).max()))
     return {
@@ -526,17 +657,17 @@ def equity_stats(data: Data, sleeves: dict[int, float], turnover: list[float] | 
     if not sleeves:
         return {"sleeves": 0}
     first = min(sleeves)
-    daily = np.zeros(max(sleeves) - first + HOLD_DAYS)  # index k = day first + 1 + k
+    daily = np.zeros(max(sleeves) - first + data.hold)  # index k = day first + 1 + k
     for d, R in sleeves.items():
-        g = (1 + R) ** (1 / HOLD_DAYS) - 1
-        daily[d - first : d - first + HOLD_DAYS] += g / HOLD_DAYS
+        g = (1 + R) ** (1 / data.hold) - 1
+        daily[d - first : d - first + data.hold] += g / data.hold
     equity = np.cumprod(1 + daily)
     years = len(daily) / 252
     peak = np.maximum.accumulate(equity)
     ix = np.minimum(first + 1 + np.arange(len(daily)), len(data.days) - 1)
     day_years = data.days[ix].astype("datetime64[Y]").astype(int) + 1970
     by_year = {str(int(y)): float(np.prod(1 + daily[day_years == y]) - 1) for y in np.unique(day_years)}
-    risk = sleeve_risk(sleeves)
+    risk = sleeve_risk(sleeves, data.hold)
     return {
         "sleeves": len(sleeves),
         "annual_return": float(equity[-1] ** (1 / years) - 1) if years > 0 else None,
@@ -566,21 +697,46 @@ def frozen_settings(home: Path, series: Series) -> dict[str, Any]:
     return json.loads(path.read_text())
 
 
+METRIC = {"regression": "l2", "binary": "binary_logloss", "lambdarank": "ndcg"}
+
+
+def lgb_dataset(lgb, data: Data, mask: np.ndarray, objective: str, reference=None):
+    """Rows of mask (in day order). lambdarank: within-day quintile labels, one query per day and
+    no row weights (v2 reading 2: every query already counts equally); otherwise per-day weights."""
+    rows = np.nonzero(mask)[0]
+    common = {"categorical_feature": data.categorical or "auto", "free_raw_data": True}
+    if reference is not None:
+        common["reference"] = reference
+    if objective == "lambdarank":
+        assert data.yq is not None
+        rows = rows[np.isfinite(data.yq[rows])]
+        _, counts = np.unique(data.day_ix[rows], return_counts=True)
+        return lgb.Dataset(data.X[rows], data.yq[rows].astype(np.int32), group=counts, **common)
+    return lgb.Dataset(data.X[rows], data.y[rows], weight=day_weights(data.day_ix[rows]), **common)
+
+
 def fit(lgb, data: Data, mask: np.ndarray, params: dict[str, Any], trees: int, valid: np.ndarray | None = None):
-    X, y = data.X[mask], data.y[mask]
-    w = day_weights(data.day_ix[mask])
-    train = lgb.Dataset(X, y, weight=w, categorical_feature=data.categorical, free_raw_data=True)
+    objective = params.get("objective", FIXED["objective"])
+    train = lgb_dataset(lgb, data, mask, objective)
     kwargs: dict[str, Any] = {}
     if valid is not None:
-        vset = lgb.Dataset(
-            data.X[valid], data.y[valid], weight=day_weights(data.day_ix[valid]), reference=train,
-            categorical_feature=data.categorical,
-        )
+        vset = lgb_dataset(lgb, data, valid, objective, reference=train)
         kwargs = {
             "valid_sets": [vset],
             "callbacks": [lgb.early_stopping(EARLY_STOP, verbose=False)],
         }
-    return lgb.train({**FIXED, **params, "metric": "l2"}, train, num_boost_round=trees, **kwargs)
+    return lgb.train({**FIXED, **params, "metric": METRIC[objective]}, train, num_boost_round=trees, **kwargs)
+
+
+def auc(score: np.ndarray, y: np.ndarray) -> float:
+    """Area under the ROC curve of a 0/1 label (Mann-Whitney, ties shared)."""
+    ok = np.isfinite(score) & np.isfinite(y)
+    s, t = score[ok], y[ok] > 0.5
+    n1, n0 = int(t.sum()), int((~t).sum())
+    if n1 == 0 or n0 == 0:
+        return math.nan
+    r = rank(s) + 1  # 1-based for Mann-Whitney
+    return float((r[t].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 
 def stage_cv(home: Path, series: Series) -> dict[str, Any]:
@@ -592,9 +748,12 @@ def stage_cv(home: Path, series: Series) -> dict[str, Any]:
     lgb = lightgbm()
     data = load(home, series, through=f"{max(CV_YEARS)}-12-31")
     threads = os.cpu_count() or 4
+    grid = list(series.grid or GRID)
+    fixed = series.fixed or FIXED
+    max_trees = series.max_trees or MAX_TREES
     results = []
     started = time.time()
-    for gi, point in enumerate(GRID):
+    for gi, point in enumerate(grid):
         folds = []
         for year in CV_YEARS:
             t0 = time.time()
@@ -605,22 +764,32 @@ def stage_cv(home: Path, series: Series) -> dict[str, Any]:
                 & (data.days[data.day_ix] <= np.datetime64(f"{year}-12-31"))
                 & np.isfinite(data.y)
             )
-            model = fit(lgb, data, train, {**point, "num_threads": threads}, MAX_TREES, valid)
-            best = int(model.best_iteration or MAX_TREES)
+            model = fit(lgb, data, train, {**fixed, **point, "num_threads": threads}, max_trees, valid)
+            best = int(model.best_iteration or max_trees)
             pred = model.predict(data.X[valid], num_iteration=best)
             _, ics, spreads = daily_ic(data.day_ix[valid], pred, data.y[valid])
-            folds.append({"year": year, "best_iteration": best, "seconds": round(time.time() - t0, 1), **ic_summary(ics, spreads)})
-            emit(stage="cv", point=gi + 1, of=len(GRID), year=year, best=best, ic=folds[-1]["mean_ic"], seconds=folds[-1]["seconds"])
-        ic = [f["mean_ic"] for f in folds if f["mean_ic"] is not None]
-        results.append({**point, "folds": folds, "mean_ic": float(np.mean(ic)) if ic else None})
-    chosen = max(results, key=lambda r: -math.inf if r["mean_ic"] is None else r["mean_ic"])
-    trees = int(np.median([f["best_iteration"] for f in chosen["folds"]]))
+            fold = {"year": year, "best_iteration": best, "seconds": round(time.time() - t0, 1), **ic_summary(ics, spreads)}
+            if series.cv_metric == "auc":
+                fold["auc"] = auc(pred, data.y[valid])
+            folds.append(fold)
+            emit(stage="cv", point=gi + 1, of=len(grid), year=year, best=best, ic=fold["mean_ic"], auc=fold.get("auc"), seconds=fold["seconds"])
+        metric = "auc" if series.cv_metric == "auc" else "mean_ic"
+        vals = [f[metric] for f in folds if f.get(metric) is not None and math.isfinite(f[metric])]
+        results.append({**point, "folds": folds, "mean_ic": mean_of([f["mean_ic"] for f in folds]),
+                        **({"mean_auc": float(np.mean(vals)) if vals else None} if metric == "auc" else {})})
+    pick = "mean_auc" if series.cv_metric == "auc" else "mean_ic"
+    chosen = max(results, key=lambda r: -math.inf if r[pick] is None else r[pick])
+    cv_trees = int(np.median([f["best_iteration"] for f in chosen["folds"]]))
+    trees = max(cv_trees, series.min_trees)
+    stop_on = {"regression": "weighted L2", "binary": "weighted log loss", "lambdarank": "NDCG@50"}[fixed["objective"]]
     settings = {
         "series": series.key,
-        "params": {**FIXED, "num_leaves": chosen["num_leaves"], "min_data_in_leaf": chosen["min_data_in_leaf"], "lambda_l2": chosen["lambda_l2"], "num_threads": threads},
+        "params": {**fixed, **{k: v for k, v in chosen.items() if k in point}, "num_threads": threads},
         "trees": trees,
+        "cv_trees": cv_trees,
+        "min_trees_applied": trees != cv_trees,
         "grid": results,
-        "chosen_by": "mean validation rank IC over folds 2019, 2020, 2021 (early stopping on weighted L2)",
+        "chosen_by": f"mean validation {'AUC' if pick == 'mean_auc' else 'rank IC'} over folds 2019, 2020, 2021 (early stopping on {stop_on})",
         "frozen_at": datetime.now(timezone.utc).isoformat(),
         "files": data.files,
         "code_version": CODE_VERSION,
@@ -628,8 +797,13 @@ def stage_cv(home: Path, series: Series) -> dict[str, Any]:
         "cv_seconds": round(time.time() - started, 1),
     }
     write_json(path, settings)
-    emit(stage="cv", done=True, trees=trees, chosen={k: chosen[k] for k in ("num_leaves", "min_data_in_leaf", "lambda_l2")}, mean_ic=chosen["mean_ic"])
+    emit(stage="cv", done=True, trees=trees, cv_trees=cv_trees, chosen={k: chosen[k] for k in grid[0]}, mean_ic=chosen["mean_ic"], mean_auc=chosen.get("mean_auc"))
     return settings
+
+
+def mean_of(xs: list[Any]) -> float | None:
+    v = [x for x in xs if x is not None and math.isfinite(x)]
+    return float(np.mean(v)) if v else None
 
 
 def libraries(lgb) -> dict[str, str]:
@@ -742,6 +916,12 @@ def stage_holdout(home: Path, series: Series) -> dict[str, Any]:
         raise SystemExit("The holdout was scored already and is scored once (spec §7)")
     if not (models_dir(home, series.key) / "walk.json").exists():
         raise SystemExit("Finish the walk-forward first")
+    if series.spec == "v2":
+        # v2 §6: the holdout is scored only for a series that passed §5 on 2022-2024.
+        report = models_dir(home, series.key) / "report.json"
+        passed = report.exists() and json.loads(report.read_text()).get("pass", {}).get("passed") is True
+        if not passed:
+            raise SystemExit("v2 §6: the holdout is scored only for a series that passed §5 (run report first)")
     lgb = lightgbm()
     data = load(home, series)
     plan = refit_plan(data, int(np.searchsorted(data.days, np.datetime64(HOLDOUT_FROM))), None)
@@ -920,6 +1100,10 @@ def importance(lgb, data: Data, series: Series, settings: dict[str, Any], walk_e
 
 
 def stage_report(home: Path, series: Series, store_url: str | None) -> dict[str, Any]:
+    if series.spec == "v2":
+        from lab.model_v2 import stage_report_v2  # noqa: PLC0415
+
+        return stage_report_v2(home, series)
     settings = frozen_settings(home, series)
     holdout = models_dir(home, series.key) / "holdout.json"
     holdout_done = holdout.exists() and "finished_at" in json.loads(holdout.read_text())
@@ -1103,15 +1287,24 @@ def equity_svg(r: dict[str, Any]) -> str:
 EVENT_TYPES = ("drop", "rsi2", "ma5", "capitulation")
 
 
-def event_masks(data: Data) -> dict[str, np.ndarray]:
+def event_type_masks(col: Callable[[str], np.ndarray]) -> dict[str, np.ndarray]:
     """Per row, which v2 event conditions hold (NaN counts as false)."""
     with np.errstate(invalid="ignore"):
         return {
-            "drop": data.col("rev_ret_1") <= -0.04,
-            "rsi2": data.col("rev_rsi_2") < 10,
-            "ma5": data.col("rev_ma_dist_5") <= -0.03,
-            "capitulation": data.col("ix_capitulation") == 1,
+            "drop": col("rev_ret_1") <= -0.04,
+            "rsi2": col("rev_rsi_2") < 10,
+            "ma5": col("rev_ma_dist_5") <= -0.03,
+            "capitulation": col("ix_capitulation") == 1,
         }
+
+
+def event_condition(columns: dict[str, np.ndarray]) -> np.ndarray:
+    m = event_type_masks(columns.__getitem__)
+    return m["drop"] | m["rsi2"] | m["ma5"] | m["capitulation"]
+
+
+def event_masks(data: Data) -> dict[str, np.ndarray]:
+    return event_type_masks(data.col)
 
 
 def event_rows(data: Data) -> np.ndarray:
@@ -1150,7 +1343,7 @@ def stage_events(home: Path) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m lab.model")
-    ap.add_argument("stage", choices=["cv", "walk", "holdout", "report", "daily", "repro", "events"])
+    ap.add_argument("stage", choices=["cv", "walk", "holdout", "report", "daily", "repro", "events", "summary"])
     ap.add_argument("--home", required=True, help="the companion's home folder")
     ap.add_argument("--series", default="ml_v1-lgbm-xs5-sp500")
     ap.add_argument("--month", help="repro: YYYY-MM of a stored run")
@@ -1168,6 +1361,7 @@ def main(argv: list[str] | None = None) -> int:
         "daily": lambda: stage_daily(home, series),
         "repro": lambda: stage_repro(home, series, a.month or ""),
         "events": lambda: stage_events(home),
+        "summary": lambda: {"text": __import__("lab.model_v2", fromlist=["summary"]).summary(home)},
     }
     result = stages[a.stage]()
     emit(stage=a.stage, finished=True, seconds=round(time.time() - started, 1), series=series.key,

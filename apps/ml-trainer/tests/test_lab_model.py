@@ -36,7 +36,8 @@ def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -
     ids = [f"00000000-0000-4000-8000-{k:012d}" for k in range(n_stocks)]
     rows = {k: [] for k in ["date", "instrument_id", "symbol", "universe", "sector", "rev_ret_5_1", "rev_ret_1", "mom_ret_21",
                             "mkt_spy_ma_dist_200", "mkt_spy_ret_1", "mkt_vix", "ix_capitulation", "rev_ret_5_1__rank",
-                            "rev_rsi_2", "rev_ma_dist_5"]}
+                            "rev_rsi_2", "rev_ma_dist_5", "ix_oversold_uptrend", "ix_drop_x_relvol", "ix_drop_x_regime",
+                            "rev_ret_5_1__srank", "rev_ret_1__rank"]}
     labels = {k: [] for k in m_labels()}
     for t, d in enumerate(days):
         spy = rng.normal(0, 0.01)
@@ -61,6 +62,11 @@ def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -
             rows["rev_ret_5_1__rank"].append(float(k))
             rows["rev_rsi_2"].append(float(rng.uniform(0, 100)))
             rows["rev_ma_dist_5"].append(float(rng.normal(0, 0.02)))
+            rows["ix_oversold_uptrend"].append(float(rng.random() < 0.05))
+            rows["ix_drop_x_relvol"].append(float(rng.normal(0, 0.02)))
+            rows["ix_drop_x_regime"].append(float(rng.normal(0, 0.02)))
+            rows["rev_ret_5_1__srank"].append(float(np.argsort(np.argsort(sig))[k] / (n_stocks - 1)))
+            rows["rev_ret_1__rank"].append(float(rng.random()))
             if t + 10 < len(days):
                 labels["date"].append(d)
                 labels["instrument_id"].append(iid)
@@ -245,3 +251,94 @@ def test_walk_only_verdict_is_not_promoted_and_names_the_numbers() -> None:
     v = m.verdict({"periods": {"walk_2019_2024": walk}}, holdout_done=False)
     assert v["promoted"] is False
     assert "0.0041" in v["why"] and "does not beat" in v["why"] and "holdout kept sealed" in v["why"]
+
+
+V2_RANK = ("ml_v2-rank-xs5-sp500", "ml_v2-rank-xs10-sp500")
+V2_EVENT = ("ml_v2-event-hit10-sp500", "ml_v2-event-fwd5-sp500")
+
+
+@pytest.fixture()
+def v2_fast(monkeypatch):
+    """Two grid points and few trees per v2 series, so the stages run in seconds."""
+    import dataclasses
+
+    series = dict(m.SERIES)
+    for key in (*V2_RANK, *V2_EVENT):
+        s = series[key]
+        grid = s.grid[:2] if key in V2_RANK else tuple({**g, "min_data_in_leaf": 20} for g in s.grid[:2])
+        series[key] = dataclasses.replace(s, grid=grid, max_trees=60, min_trees=12)
+    monkeypatch.setattr(m, "SERIES", series)
+    monkeypatch.setattr(m, "EARLY_STOP", 10)
+
+
+def test_v2_rank_features_are_ranks_and_flags_only(tmp_path: Path) -> None:
+    write_store(tmp_path, end=date(2019, 12, 31))
+    data = m.load(tmp_path, m.SERIES["ml_v2-rank-xs5-sp500"])
+    assert "sector" not in data.features and data.categorical == []
+    assert all(f.endswith(("__rank", "__srank")) or f in m.IX_FLAGS for f in data.features)
+    assert "ix_drop_x_relvol__rank" in data.features and "rev_ret_5_1" not in data.features
+    q = data.yq[np.isfinite(data.yq)]
+    assert set(np.unique(q)) == {0, 1, 2, 3, 4}
+    # xs10: the 10-day return less the day's median, purged on its 10-day end.
+    d10 = m.load(tmp_path, m.SERIES["ml_v2-rank-xs10-sp500"])
+    day = d10.day_ix == 5
+    assert abs(np.nanmedian(d10.y[day])) < 1e-12 and d10.hold == 10
+
+
+def test_v2_event_series_keep_event_rows_only(tmp_path: Path) -> None:
+    write_store(tmp_path, end=date(2019, 12, 31))
+    full = m.load(tmp_path, m.SERIES[MAIN_SERIES])
+    ev = m.load(tmp_path, m.SERIES["ml_v2-event-hit10-sp500"])
+    assert len(ev.y) == int(m.event_rows(full).sum()) and m.event_rows(ev).all()
+    assert len(ev.calendar) == len(full.days)
+    assert set(np.unique(ev.y[np.isfinite(ev.y)])) <= {0.0, 1.0}
+    assert "y_fwd_ret_5_xs" in ev.extra
+
+
+def test_event_portfolio_limits_open_positions_and_skips() -> None:
+    days = np.array([np.datetime64("2022-01-03") + np.timedelta64(i, "D") for i in range(30)])
+    n = 4 * 20  # 4 events on each of the first 20 days
+    data = m.Data(days=days, day_ix=np.repeat(np.arange(20), 4), instrument=np.array([str(i) for i in range(n)], dtype=object),
+                  symbol=np.array(["S"] * n, dtype=object), X=np.zeros((n, 1), dtype=np.float32), features=["x"], categorical=[],
+                  y=np.zeros(n), ret5=np.full(n, 0.01), label_end=np.full(n, np.datetime64("NaT", "D")), calendar=days)
+    from lab import model_v2 as v2
+    pf = v2.event_portfolio(data, np.arange(n), np.tile([4.0, 3.0, 2.0, 1.0], 20), cost=0.0)
+    # Day 0: 3 picks; day 1: 2 (5 open); days 2-4: full; day 5: the first 3 exit -> 3 new ...
+    assert pf["trades"] == 20
+    assert pf["total_return"] == pytest.approx(20 * 2000 * 0.01 / 10000)
+    assert pf["max_drawdown"] == 0
+
+
+def test_v2_stages_end_to_end_and_holdout_needs_a_pass(tmp_path: Path, v2_fast) -> None:
+    write_store(tmp_path)
+    for key in (*V2_RANK, *V2_EVENT):
+        m.main(["cv", "--home", str(tmp_path), "--series", key])
+        settings = json.loads((tmp_path / "lab/ml/models" / key / "settings.json").read_text())
+        assert settings["trees"] >= 12
+        m.main(["walk", "--home", str(tmp_path), "--series", key])
+        m.main(["report", "--home", str(tmp_path), "--series", key])
+        report = json.loads((tmp_path / "lab/ml/models" / key / "report.json").read_text())
+        assert report["spec"] == "v2" and "holdout" not in report["periods"]
+        assert set(report["pass"]) == {"ic", "portfolio", "years", "passed"}
+        recent = report["periods"]["walk_2022_2024"]
+        if key in V2_EVENT:
+            assert recent["extra"]["monthly_pooled_ic"]["months"] > 0
+            assert "all event rows, random order (20 seeds)" in recent["portfolio"]
+            assert report["event_counts"]["2019"]["event_rows"] > 0
+        else:
+            assert "SPY" in recent["portfolio"] and "equal-weighted universe" in recent["portfolio"]
+        md = (tmp_path / "lab/ml/models" / key / "report.md").read_text()
+        assert "§5 pass bar" in md
+        if not report["pass"]["passed"]:
+            with pytest.raises(SystemExit):
+                m.main(["holdout", "--home", str(tmp_path), "--series", key])
+            assert not (tmp_path / "lab/ml/models" / key / "holdout.json").exists()
+    m.main(["summary", "--home", str(tmp_path)])
+    assert (tmp_path / "lab/ml/models/ml_v2-summary.md").exists()
+
+
+def test_auc_and_day_ranks() -> None:
+    assert m.auc(np.array([0.1, 0.2, 0.8, 0.9]), np.array([0, 0, 1, 1])) == pytest.approx(1.0)
+    assert m.auc(np.array([0.9, 0.8, 0.2, 0.1]), np.array([0, 0, 1, 1])) == pytest.approx(0.0)
+    r = m.day_pct_rank(np.array([0, 0, 0, 1, 1]), np.array([3.0, 1.0, 2.0, 5.0, np.nan]))
+    assert list(r[:3]) == [1.0, 0.0, 0.5] and r[3] == 0.0 and np.isnan(r[4])
