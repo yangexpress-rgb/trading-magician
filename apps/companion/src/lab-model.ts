@@ -17,7 +17,15 @@ import { pushOnce } from './ml';
  */
 
 export const LAB_MODEL_SERIES = ['ml_v1-lgbm-xs5-sp500', 'ml_v1-lgbm-xs5-sp500-noix'] as const;
-export const LAB_MODEL_STAGES = ['cv', 'walk', 'holdout', 'report', 'daily', 'repro'] as const;
+export const LAB_MODEL_STAGES = [
+  'cv',
+  'walk',
+  'holdout',
+  'report',
+  'daily',
+  'repro',
+  'events',
+] as const;
 
 export const labModelDir = (home: string, series: string) =>
   join(home, 'lab', 'ml', 'models', series);
