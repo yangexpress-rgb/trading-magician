@@ -1,5 +1,6 @@
 import { DEFAULT_BACKTEST_INPUTS } from '@tm/backtest';
 import {
+  claimBacktestRun,
   createStrategy,
   getBacktest,
   listBacktestTrades,
@@ -13,6 +14,7 @@ import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import { createDefinition, type HistoricalDataProvider, type StrategyDefinition } from '@tm/domain';
 import { createDemoHistoryProvider } from '@tm/market-data';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startHeartbeat } from '../src/backtest-heartbeat';
 import {
   backtestSlots,
   processNextRun,
@@ -289,4 +291,134 @@ describe('back-test worker', () => {
       { slots: 1, reason: 'production' },
     );
   });
+});
+
+/** Holds the thread, as a long simulation does, calling `each` between slices. */
+function busy(ms: number, each?: (i: number) => void) {
+  const end = Date.now() + ms;
+  let i = 0;
+  while (Date.now() < end) {
+    const slice = Date.now() + 5;
+    while (Date.now() < slice) {
+      /* spin */
+    }
+    each?.(++i);
+  }
+}
+
+const leaseOf = async (id: string) => {
+  const [row] = await t.ownerSql<
+    { left: number; progress: { stage: string; done: number; total: number } | null }[]
+  >`select extract(epoch from lease_expires_at - now())::float as left, progress from backtest_run where id = ${id}`;
+  return row!;
+};
+
+describe('back test heartbeat (N773, spec Dec 18 Q4)', () => {
+  it('keeps the lease while the main thread is held by a simulation, and stores progress', async () => {
+    const run = await queueRun();
+    const claim = await claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 5, maxAttempts: 2 });
+    expect(claim?.runId).toBe(run.id);
+    await t.ownerSql`update backtest_run set lease_expires_at = now() + interval '1 second' where id = ${run.id}`;
+    const beat = startHeartbeat({
+      databaseUrl: t.appUrl,
+      runId: run.id,
+      userId,
+      workerId: 'w1',
+      leaseSeconds: 2,
+      everyMs: 100,
+    });
+    beat.stage('simulating');
+    // 3 s of a held thread: well past the 1-second lease it was claimed on.
+    busy(3_000, (i) => beat.progress(i, 10_000));
+    await new Promise((r) => setTimeout(r, 300));
+    const held = await leaseOf(run.id);
+    expect(held.left).toBeGreaterThan(0.5);
+    expect(held.progress).toMatchObject({ stage: 'simulating', total: 10_000 });
+    expect(held.progress!.done).toBeGreaterThan(10);
+    // No other worker can take it while it beats.
+    expect(await claimBacktestRun(t.app.db, 'w2', { leaseSeconds: 5, maxAttempts: 2 })).toBeNull();
+    await beat.stop();
+  }, 20_000);
+
+  it('stops beating when the held thread stops moving, so the lease lapses', async () => {
+    const run = await queueRun();
+    await claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 5, maxAttempts: 2 });
+    await t.ownerSql`update backtest_run set lease_expires_at = now() + interval '1 second' where id = ${run.id}`;
+    const events: string[] = [];
+    const beat = startHeartbeat({
+      databaseUrl: t.appUrl,
+      runId: run.id,
+      userId,
+      workerId: 'w1',
+      leaseSeconds: 1,
+      everyMs: 100,
+      stallMs: 400,
+      onEvent: (e) => events.push(e.type),
+    });
+    // Stuck: the thread is held and nothing moves.
+    busy(2_500);
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await leaseOf(run.id)).left).toBeLessThan(0);
+    expect(events).toContain('stalled');
+    await beat.stop();
+  }, 20_000);
+
+  it('reports a cancel request to the run', async () => {
+    const run = await queueRun();
+    await claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 5, maxAttempts: 2 });
+    await t.ownerSql`update backtest_run set cancel_requested = true where id = ${run.id}`;
+    const beat = startHeartbeat({
+      databaseUrl: t.appUrl,
+      runId: run.id,
+      userId,
+      workerId: 'w1',
+      leaseSeconds: 5,
+      everyMs: 100,
+    });
+    // The thread takes a moment to start.
+    for (let i = 0; i < 100 && !beat.cancelRequested; i++)
+      await new Promise((r) => setTimeout(r, 50));
+    expect(beat.cancelRequested).toBe(true);
+    await beat.stop();
+  }, 20_000);
+
+  it('runs a back test with its heartbeat and clears the progress when done', async () => {
+    const run = await queueRun();
+    const outcome = await processNextRun({
+      db: t.app.db,
+      provider,
+      workerId: 'w1',
+      logger: quiet,
+      databaseUrl: t.appUrl,
+      heartbeat: { everyMs: 100 },
+    });
+    expect(outcome).toBe('completed');
+    const stored = await asUser((tx) => getBacktest(tx, run.id));
+    expect(stored?.status).toBe('completed');
+    expect(stored?.progress).toBeNull();
+  }, 30_000);
+
+  it('tries a run whose worker stopped responding once more, then fails it', async () => {
+    const lapse = (id: string) =>
+      t.ownerSql`update backtest_run set lease_expires_at = now() - interval '1 second' where id = ${id}`;
+    // First attempt lapses; the default retry picks it up and finishes it.
+    const retried = await queueRun();
+    await claimBacktestRun(t.app.db, 'dead', { leaseSeconds: 60, maxAttempts: 2 });
+    await lapse(retried.id);
+    expect(await processNextRun({ db: t.app.db, provider, workerId: 'w1', logger: quiet })).toBe(
+      'completed',
+    );
+    // Two lapsed attempts: the run fails instead of a third.
+    const dead = await queueRun();
+    await claimBacktestRun(t.app.db, 'dead', { leaseSeconds: 60, maxAttempts: 2 });
+    await lapse(dead.id);
+    await claimBacktestRun(t.app.db, 'dead', { leaseSeconds: 60, maxAttempts: 2 });
+    await lapse(dead.id);
+    expect(await processNextRun({ db: t.app.db, provider, workerId: 'w1', logger: quiet })).toBe(
+      'idle',
+    );
+    const failed = await asUser((tx) => getBacktest(tx, dead.id));
+    expect(failed?.status).toBe('failed');
+    expect(failed?.error).toMatch(/stopped responding/);
+  }, 30_000);
 });

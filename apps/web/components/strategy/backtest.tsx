@@ -54,6 +54,7 @@ import { endBookOf } from '@/lib/backtest-cycles';
 import { apiClient } from '@/lib/api-client';
 import {
   barsFromStrategy,
+  activeRunText,
   describeRun,
   formatDay,
   formatMarketTime,
@@ -616,9 +617,8 @@ export function ActiveRun({ state }: { state: BacktestsState }) {
       {run && (
         <div className="flex flex-wrap items-center gap-3 rounded-md bg-surface-2 p-3">
           <RunStatusBadge status={run.status} />
-          <span>
-            {run.status === 'queued' ? 'Waiting for a worker…' : 'Running the back test…'}{' '}
-            {describeRun(run)}
+          <span data-testid="backtest-active">
+            {activeRunText(run)} {describeRun(run)}
           </span>
           <Button
             size="sm"

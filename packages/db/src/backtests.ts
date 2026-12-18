@@ -91,6 +91,23 @@ export interface BacktestRunSummary {
    * Null for a run that has not completed.
    */
   outcome: RunOutcome | null;
+  /**
+   * N773 (spec Dec 18 Q4): a queued run's place in the queue, 1 = next; null
+   * once it is no longer queued.
+   */
+  queuePosition: number | null;
+  /** N773: a running run's last heartbeat; null before the first one. */
+  progress: BacktestProgress | null;
+}
+
+/** N773: what a running back test last reported. */
+export interface BacktestProgress {
+  stage: 'loading' | 'simulating' | 'saving';
+  /** Bars stepped through, and the run's total; 0 of 0 while loading. */
+  done: number;
+  total: number;
+  /** When the worker reported it (ISO). */
+  at: string;
 }
 
 /** What the results view needs besides the trade list. */
@@ -138,11 +155,19 @@ const summaryColumns = {
   createdAt: backtestRuns.createdAt,
   startedAt: backtestRuns.startedAt,
   finishedAt: backtestRuns.finishedAt,
+  // N773: only a queued run has a place; the function shows a caller only its own.
+  queuePosition: sql<number | null>`case when ${backtestRuns.status} = 'queued'
+    then backtest_queue_position(${backtestRuns.id}) end`,
+  progress: backtestRuns.progress,
 };
 
-type SummaryRow = Omit<BacktestRunSummary, 'inputs' | 'metrics' | 'dataEra' | 'outcome'> & {
+type SummaryRow = Omit<
+  BacktestRunSummary,
+  'inputs' | 'metrics' | 'dataEra' | 'outcome' | 'progress'
+> & {
   inputs: unknown;
   metrics: unknown;
+  progress: unknown;
 };
 
 /** The stored summary: the headline metrics, with the run's outcome beside them (N766). */
@@ -157,6 +182,9 @@ const toSummary = (r: SummaryRow): BacktestRunSummary => {
     metrics: stored ? metrics : null,
     dataEra: backtestDataEra(r.createdAt),
     outcome: r.status === 'completed' && stored ? (outcome ?? summaryOutcome(stored)) : null,
+    queuePosition: r.queuePosition === null ? null : Number(r.queuePosition),
+    // A heartbeat only means something while the run is running.
+    progress: r.status === 'running' ? ((r.progress as BacktestProgress | null) ?? null) : null,
   };
 };
 
@@ -566,6 +594,29 @@ export async function renewLease(
   const [row] = await tx
     .update(backtestRuns)
     .set({ leaseExpiresAt: sql`now() + make_interval(secs => ${leaseSeconds})` })
+    .where(ownedBy(runId, worker))
+    .returning({ cancelRequested: backtestRuns.cancelRequested });
+  return row ?? null;
+}
+
+/**
+ * N773 (spec Dec 18 Q4): the running attempt's heartbeat. Extends the lease and
+ * keeps the progress the worker reported. Returns whether a cancel was asked,
+ * or null if the lease is gone (another worker took over or the run ended).
+ */
+export async function heartbeatRun(
+  tx: Transaction,
+  runId: string,
+  worker: string,
+  leaseSeconds: number,
+  progress: Omit<BacktestProgress, 'at'>,
+): Promise<{ cancelRequested: boolean } | null> {
+  const [row] = await tx
+    .update(backtestRuns)
+    .set({
+      leaseExpiresAt: sql`now() + make_interval(secs => ${leaseSeconds})`,
+      progress: sql`jsonb_build_object('stage', ${progress.stage}::text, 'done', ${progress.done}::int, 'total', ${progress.total}::int, 'at', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`,
+    })
     .where(ownedBy(runId, worker))
     .returning({ cancelRequested: backtestRuns.cancelRequested });
   return row ?? null;

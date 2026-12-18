@@ -7,6 +7,7 @@ import {
   membersAsOfText,
   DIRECTION_WORDS,
   tradeDirection,
+  activeRunText,
   formatMarketTime,
   formatPct,
   formatSignedMoney,
@@ -281,5 +282,47 @@ describe('runs that never traded (N766)', () => {
       ['data:VIX: a', 'data'],
       ['data:SPY: b', 'data'],
     ]);
+  });
+});
+
+describe('activeRunText (N773)', () => {
+  const at = '2026-12-18T02:00:00.000Z';
+  it('gives a queued run its place in line', () => {
+    expect(activeRunText({ status: 'queued', queuePosition: 1, progress: null })).toBe(
+      'Waiting for a worker — next in line',
+    );
+    expect(activeRunText({ status: 'queued', queuePosition: 4, progress: null })).toBe(
+      'Waiting for a worker — 4 in line, 3 ahead',
+    );
+    expect(activeRunText({ status: 'queued', queuePosition: null, progress: null })).toBe(
+      'Waiting for a worker…',
+    );
+  });
+
+  it('gives a running run its stage and bars done of total', () => {
+    expect(
+      activeRunText({
+        status: 'running',
+        queuePosition: null,
+        progress: { stage: 'simulating', done: 1234, total: 5000, at },
+      }),
+    ).toBe('Running the back test — 1,234 of 5,000 bars simulated (24%)');
+    expect(
+      activeRunText({
+        status: 'running',
+        queuePosition: null,
+        progress: { stage: 'loading', done: 0, total: 0, at },
+      }),
+    ).toBe('Running the back test — loading bars…');
+    expect(
+      activeRunText({
+        status: 'running',
+        queuePosition: null,
+        progress: { stage: 'saving', done: 5000, total: 5000, at },
+      }),
+    ).toBe('Running the back test — saving the results…');
+    expect(activeRunText({ status: 'running', queuePosition: null, progress: null })).toBe(
+      'Running the back test — loading bars…',
+    );
   });
 });
