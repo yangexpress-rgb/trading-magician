@@ -104,12 +104,12 @@ const bars = async (requests: readonly BarRequest[]) => {
   );
 };
 
-const pass = (now = NOW) =>
+const pass = (now = NOW, maxBarBatches = 10) =>
   runLabPass(store.sql, bars, undefined, {
     now: () => now,
     version: '0.4.0',
     platform: 'test',
-    maxBarBatches: 10,
+    maxBarBatches,
     maxFeatureInstruments: 100,
     random: (() => {
       let s = 1;
@@ -232,8 +232,10 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
   it('appends the next day without recomputing history', async () => {
     const before = calls;
     const [f0] = await store.sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
-    const out = await pass(new Date('2026-12-18T01:00:00Z'));
-    expect(calls - before).toBeGreaterThan(0);
+    // One batch of first downloads at most, but the new day is not held back by that limit:
+    // all 28 instruments (two batches of 25) get it in this one pass (reading 34).
+    const out = await pass(new Date('2026-12-18T01:00:00Z'), 1);
+    expect(calls - before).toBe(2);
     // Every priced instrument got one new day: 23 current members, the one that left and 3 market symbols.
     const [f1] = await store.sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
     expect(f1!.n - f0!.n).toBe(out.featureRows);

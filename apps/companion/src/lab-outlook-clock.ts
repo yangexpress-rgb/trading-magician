@@ -47,6 +47,8 @@ export const OUTLOOK_CLOCK = {
   awakeAfterCloseMin: 47,
   /** Sessions looked back over for outcomes and misses after time offline. */
   lookbackSessions: 6,
+  /** How often the record is compared with its newest backup copy. */
+  backupMin: 5,
 } as const;
 
 /** The clock's own notes: when it last ran, and why a snapshot is still waiting. Not part of the record. */
@@ -105,6 +107,8 @@ export interface OutlookClockDeps extends OutlookDeps {
   holdAwake?: HoldAwake;
   /** Reads the publishers' files (tests pass a stand-in). */
   readFiles?: (sql: postgres.Sql) => Promise<unknown>;
+  /** Copies the daily record to the backup folder when it has changed (outlook-backup.ts). */
+  backup?: () => Promise<{ status: string; note: string }>;
 }
 
 export interface OutlookClockState {
@@ -117,6 +121,8 @@ export interface OutlookClockState {
   /** Why a snapshot is still waiting, by `day:kind`. */
   waiting: Map<string, string>;
   awake?: { until: number; stop: () => void };
+  /** How the last look at the backup ended, so a standing problem is logged once. */
+  backup?: string;
   /** The clock's look before this one (from its notes after a restart): where time away shows. */
   lastSeen?: Date | null;
   /** When the clock first ran on this computer: nothing before it is a miss. */
@@ -358,6 +364,19 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
   }
 
   await noteMisses(deps, state, now);
+
+  // A copy of the record whenever it has changed (reading 22), looked at every five minutes.
+  if (deps.backup && (state.next.get('backup') ?? 0) <= t) {
+    state.next.set('backup', t + OUTLOOK_CLOCK.backupMin * MIN);
+    const r = await deps
+      .backup()
+      .catch((error: unknown) => ({ status: 'failed', note: message(error) }));
+    // A copy is always logged; anything else once, when it starts (a drive not plugged in).
+    const quiet = r.status === 'unchanged' || r.status === 'empty';
+    if (r.status === 'copied' || (!quiet && r.status !== state.backup))
+      deps.log?.(`index outlook backup: ${r.note}`);
+    state.backup = r.status;
+  }
   await saveClock(sql, state, now);
 }
 

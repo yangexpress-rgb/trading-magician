@@ -9,6 +9,7 @@ import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
 import { backupMlStore, backupRefusal, ML_BACKUP_ENV, mlBackupDir } from './ml-backup';
+import type * as OutlookBackup from './outlook-backup';
 
 /**
  * The companion's command line, until S3's setup flow wraps it:
@@ -888,6 +889,15 @@ async function mlOutlookLive(
         ? `The clock last looked at ${seen.toISOString()} (it looks every 30 seconds while the companion runs).`
         : 'The clock has not run on this computer yet.',
     );
+    const { outlookBackupState } = await import('./outlook-backup');
+    const full = await readConfig(home);
+    const backup = await outlookBackupState(store.sql, mlBackupDir(full?.mlBackupDir), new Date());
+    out(
+      backup.newest
+        ? `Backup: newest copy ${backup.newest} (${backup.copiedRows ?? '?'} of ${backup.rows} rows).`
+        : `Backup: no copy yet (${backup.rows} rows in the record).`,
+    );
+    if (backup.warning) out(`WARNING: ${backup.warning}`);
     out('session     snapshot  frozen (New York)    reached the server   in time for   version');
     for (const r of await outlook.outlookStatus(store.sql)) {
       const inTime = r.counts
@@ -971,6 +981,24 @@ async function mlOutlookLive(
 }
 
 /** Sets, clears, shows or runs the ML feature store's backup copy (ml-backup.ts). */
+/** Opens the local store for the index outlook's record and its backup functions. */
+async function withOutlookRecord(
+  home: string,
+  config: { pgPort: number; pgPassword: string },
+  work: (sql: LocalStore['sql'], backup: typeof OutlookBackup) => Promise<void>,
+): Promise<void> {
+  const backup = await import('./outlook-backup');
+  const { ensureOutlookSchema } = await import('./lab-outlook');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    await ensureOutlookSchema(store.sql);
+    await work(store.sql, backup);
+  } finally {
+    await store.stop();
+  }
+}
+
 async function mlBackup(home: string, args: string[]): Promise<number> {
   const config = await readConfig(home);
   if (!config) {
@@ -985,7 +1013,28 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
         ? `ML backup folder: ${dir}${process.env[ML_BACKUP_ENV] ? ` (from ${ML_BACKUP_ENV})` : ''}`
         : 'ML backup: off',
     );
+    await withOutlookRecord(home, config, async (sql, backup) => {
+      const state = await backup.outlookBackupState(sql, dir, new Date());
+      out(
+        `Index outlook record: ${state.rows} rows; ${state.copies} cop${state.copies === 1 ? 'y' : 'ies'}${state.newest ? `, newest ${state.newest} (${state.copiedRows ?? '?'} rows)` : ''}.`,
+      );
+      if (state.warning) out(`WARNING: ${state.warning}`);
+    });
     return 0;
+  }
+  if (arg === 'restore-outlook') {
+    const from = args[1];
+    if (!from) {
+      err('Usage: tm-companion ml-backup restore-outlook <folder of one copy>');
+      return 2;
+    }
+    let code = 1;
+    await withOutlookRecord(home, config, async (sql, backup) => {
+      const result = await backup.restoreOutlookRecord(sql, home, from);
+      out(`Index outlook record: ${result.status}, ${result.note}`);
+      code = result.status === 'restored' ? 0 : 1;
+    });
+    return code;
   }
   if (arg === 'now') {
     const dir = mlBackupDir(config.mlBackupDir);
@@ -997,7 +1046,14 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
     }
     const result = await backupMlStore(join(home, 'lab', 'ml'), dir);
     out(`ML backup: ${result.status}, ${result.note}`);
-    return result.status === 'copied' ? 0 : 1;
+    let record = 'copied';
+    await withOutlookRecord(home, config, async (sql, backup) => {
+      const r = await backup.backupOutlookRecord(sql, home, dir);
+      out(`Index outlook record: ${r.status}, ${r.note}`);
+      record = r.status;
+    });
+    const fine = ['copied', 'unchanged', 'empty'].includes(record);
+    return result.status === 'copied' && fine ? 0 : 1;
   }
   if (arg === 'off') {
     const rest = { ...config };
@@ -1018,6 +1074,89 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
   return 0;
 }
 
+/** Starting the companion at login on a Mac (login-start.ts). */
+async function agent(args: string[], home: string): Promise<number> {
+  const { agentState, installAgent, removeAgent } = await import('./login-start');
+  const stage = args[0];
+  if (stage === 'install') {
+    const config = await readConfig(home);
+    if (!config) {
+      err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+      return 2;
+    }
+    const result = await installAgent(
+      { home },
+      {
+        running: async () => {
+          const store = await connectRunningStore({
+            home,
+            port: config.pgPort,
+            password: config.pgPassword,
+          });
+          await store?.stop();
+          return store !== null;
+        },
+      },
+    );
+    if (result.status === 'unsupported') {
+      err('Starting at login is set up on a Mac only.');
+      return 2;
+    }
+    if (result.status === 'failed') {
+      err(
+        `The file is written (${result.plan.plistPath}) but macOS did not start it: ${result.message}`,
+      );
+      return 1;
+    }
+    if (result.status === 'written') {
+      out(`Written: ${result.plan.plistPath}`);
+      out(
+        'The companion (or one of its commands) is running now, started by hand, so nothing was started. Stop it (Ctrl-C, or `kill` its process), then run `tm-companion agent install` again.',
+      );
+      return 3;
+    }
+    out(`The companion now starts by itself when you log in, and it is running now.`);
+    out(`Its log: ${result.plan.logPath}`);
+    out('After a restart of the Mac it starts once you have logged in.');
+    return 0;
+  }
+  if (stage === 'remove') {
+    const result = await removeAgent({ home });
+    if (result.status === 'unsupported') {
+      err('Starting at login is set up on a Mac only.');
+      return 2;
+    }
+    out(
+      result.status === 'removed'
+        ? 'The companion no longer starts at login, and the one it started is stopped. Data and pairing are kept.'
+        : 'Starting at login was not set up.',
+    );
+    return 0;
+  }
+  if (stage === 'status') {
+    const state = await agentState({ home });
+    if (!state.supported) {
+      out('Starting at login is set up on a Mac only.');
+      return 0;
+    }
+    if (!state.installed) out('Starting at login: not set up (`tm-companion agent install`).');
+    else if (!state.loaded) {
+      out(
+        'Starting at login: set up, and it takes effect at the next login. Nothing is started by it now.',
+      );
+    } else out('Starting at login: on.');
+    if (state.outdated) {
+      out(
+        'Its file starts another copy of the companion than this one: run `tm-companion agent install` again.',
+      );
+    }
+    if (state.installed) out(`Log: ${state.plan.logPath}`);
+    return 0;
+  }
+  err('Usage: tm-companion agent <install|remove|status>');
+  return 2;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1028,6 +1167,8 @@ async function main(argv: string[]): Promise<number> {
       return run(home);
     case 'status':
       return status(home);
+    case 'agent':
+      return agent(args, home);
     case 'forget':
       return forget(home);
     case 'move-data':
@@ -1069,7 +1210,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
       );
       return 2;
   }

@@ -200,7 +200,12 @@ export const LAB_SCHEMA = [
 export interface LabPassOptions {
   now?: () => Date;
   log?: (line: string) => void;
-  /** Bar requests in one pass, so a first download yields to the other jobs. */
+  /**
+   * Batches of first (full-history) downloads in one pass, so a first download yields to the
+   * other jobs. Batches that only add the newest days are not limited: after the close every
+   * member's new day comes in one pass of a minute or two (the index outlook's evening
+   * snapshot needs them by 16:31; reading 34).
+   */
   maxBarBatches?: number;
   /** Instruments whose features are computed in one pass. */
   maxFeatureInstruments?: number;
@@ -391,10 +396,13 @@ async function fetchBars(
   let fetched = 0;
   let rebased = 0;
   let batches = 0;
+  let fullBatches = 0;
   for (let i = 0; i < need.length; i += BAR_BATCH) {
-    if (batches >= (options.maxBarBatches ?? 4)) break;
-    batches++;
     const batch = need.slice(i, i + BAR_BATCH);
+    const full = batch.some(({ s }) => !s?.last_day || s.status === 'rebase');
+    if (full && fullBatches >= (options.maxBarBatches ?? 4)) break;
+    if (full) fullBatches++;
+    batches++;
     const plans = batch.map(({ t, s }) => ({
       t,
       from: s?.last_day && s.status !== 'rebase' ? addDays(s.last_day, -OVERLAP_DAYS) : LAB_FROM,
@@ -423,8 +431,9 @@ async function fetchBars(
     }
     options.log?.(`lab bars: batch ${batches}, ${batch.length} instruments`);
   }
-  const pending = need.filter(({ s }) => !s).length - Math.min(need.length, batches * BAR_BATCH);
-  return { fetched, rebased, pending: Math.max(0, pending) };
+  // First downloads left for a later pass (the list is in order: first downloads come first).
+  const pending = need.slice(batches * BAR_BATCH).filter(({ s }) => !s).length;
+  return { fetched, rebased, pending };
 }
 
 async function setState(
