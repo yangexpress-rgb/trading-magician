@@ -2,7 +2,6 @@ import {
   AdminIcon,
   Badge,
   ChartIcon,
-  HelpIcon,
   LabIcon,
   ModeBadge,
   OrdersIcon,
@@ -95,9 +94,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     tabHome: ['/performance', '/performance/accounts'],
   },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon />, tabHome: ['/settings/*'] },
-  // The new-user guide's permanent home (N248).
-  // Ask AI is Help's second tab (N701).
-  { href: '/help', label: 'Help', icon: <HelpIcon />, tabHome: ['/help', '/help/ask-ai'] },
+  // No Help: its Help and Ask AI tabs are under Admin (N769).
 ];
 
 /** Shown only to admins (ADR 0037), after the primary tabs. */

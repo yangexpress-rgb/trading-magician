@@ -19,14 +19,23 @@ async function makeAdmin(email: string): Promise<void> {
 
 const collator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
 
-/** The text of one column's cells, top to bottom. */
+/**
+ * The text of one column's cells, top to bottom, without the Admin badge: the
+ * Person column sorts by name and email, and other tests make admins too (N769).
+ */
 async function column(table: Locator, index: number): Promise<string[]> {
-  return table
-    .locator('tbody tr')
-    .evaluateAll(
-      (rows, i) => rows.map((r) => (r as HTMLTableRowElement).cells[i]?.textContent?.trim() ?? ''),
-      index,
-    );
+  return table.locator('tbody tr').evaluateAll(
+    (rows, i) =>
+      rows.map((r) => {
+        const cell = (r as HTMLTableRowElement).cells[i];
+        if (!cell) return '';
+        const copy = cell.cloneNode(true) as HTMLElement;
+        for (const el of Array.from(copy.querySelectorAll('*')))
+          if (el.textContent?.trim() === 'Admin') el.remove();
+        return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+      }),
+    index,
+  );
 }
 
 const users = (page: Page) => page.getByRole('table', { name: 'Users' });

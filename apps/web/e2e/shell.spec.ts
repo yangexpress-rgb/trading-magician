@@ -12,7 +12,6 @@ const TABS = [
   { name: 'Execution', path: '/execution/strategies' },
   { name: 'Performance', path: '/performance' },
   { name: 'Settings', path: '/settings/profile' },
-  { name: 'Help', path: '/help' },
 ];
 
 const OTHER_PAGES = [

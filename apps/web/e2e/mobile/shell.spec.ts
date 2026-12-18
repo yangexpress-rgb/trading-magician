@@ -80,11 +80,11 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Theory Library',
     'Sharing',
     'Settings',
-    'Help',
   ])
     await expect(more.getByRole('link', { name })).toBeVisible();
-  // Help's Ask AI tab (N701).
-  await expect(more.getByRole('link', { name: 'Ask AI' })).toBeVisible();
+  // Help and Ask AI are Admin tabs now (N769).
+  await expect(more.getByRole('link', { name: 'Help' })).toHaveCount(0);
+  await expect(more.getByRole('link', { name: 'Ask AI' })).toHaveCount(0);
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectTapTargets(page, more);
   await expect(more.getByRole('link', { name: 'Market' })).toHaveCount(0);

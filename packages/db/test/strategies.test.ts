@@ -407,7 +407,7 @@ describe('lifecycle', () => {
       details: ['no_backtest'],
     });
 
-    // N767 (spec Dec 18 Q2): acknowledged with a reason, kept with the start in the history,
+    // N771 (spec Dec 18 Q2): acknowledged with a reason, kept with the start in the history,
     // with who did it and when.
     s = await asA((tx) =>
       startStrategy(tx, userA, s.id, {
@@ -431,7 +431,7 @@ describe('lifecycle', () => {
     expect(started?.at).toBeInstanceOf(Date);
   });
 
-  it('records a start acknowledged by code alone with no reason (N767)', async () => {
+  it('records a start acknowledged by code alone with no reason (N771)', async () => {
     let s = await asA((tx) =>
       createStrategy(tx, userA, { name: 'Codes only', definition: readyDefinition() }),
     );

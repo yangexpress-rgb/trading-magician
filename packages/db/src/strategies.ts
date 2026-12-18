@@ -722,14 +722,14 @@ export interface RunHistoryEntry {
   canceledOrders: number | null;
   reason: string | null;
   /**
-   * N767: a start's acknowledged warnings and the reason given for each (null when none
+   * N771: a start's acknowledged warnings and the reason given for each (null when none
    * was given: starts before reasons were asked for, or a request without one).
    */
   acknowledged?: { code: string; message: string; reason: string | null }[];
   at: Date;
 }
 
-/** N767: a start's acknowledgements as its audit record keeps them, old records included. */
+/** N771: a start's acknowledgements as its audit record keeps them, old records included. */
 function acknowledgementsOf(c: Record<string, unknown>): RunHistoryEntry['acknowledged'] {
   if (Array.isArray(c.acknowledgements)) {
     return c.acknowledgements.flatMap((a) => {
@@ -1713,7 +1713,7 @@ export interface StartStrategyInput {
   /** N672: the surface the person started it through, kept on the record. */
   via?: RunSurfaceDetail | undefined;
   acknowledgedWarnings?: readonly string[] | undefined;
-  /** N767: warnings acknowledged with the person's reason; their codes count as acknowledged. */
+  /** N771: warnings acknowledged with the person's reason; their codes count as acknowledged. */
   acknowledgements?: readonly { code: string; reason: string }[] | undefined;
   confirmed?: boolean | undefined;
   /**
@@ -1987,7 +1987,7 @@ export async function startStrategy(
     versionId = version.id;
   }
   const acknowledged = [...new Set(validation.warnings.map((w) => w.code))];
-  // N767: each acknowledged warning with the reason given for it, for the history.
+  // N771: each acknowledged warning with the reason given for it, for the history.
   const reasons = new Map((input.acknowledgements ?? []).map((a) => [a.code, a.reason.trim()]));
   const acknowledgements = acknowledged.map((code) => ({
     code,

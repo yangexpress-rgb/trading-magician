@@ -149,7 +149,7 @@ export const startStrategyRequest = z
     confirmed: z.literal(true, { error: 'Confirm to start this strategy' }),
     acknowledgedWarnings: z.array(z.string().max(64)).max(50).default([]),
     /**
-     * N767 (spec Dec 18 Q2): each warning acknowledged with the person's reason, kept
+     * N771 (spec Dec 18 Q2): each warning acknowledged with the person's reason, kept
      * with the start in the strategy's history. Its codes count as acknowledged too.
      */
     acknowledgements: z
@@ -206,7 +206,7 @@ export type StopStrategyRequest = z.input<typeof stopStrategyRequest>;
 export interface RunHistoryEntryDto {
   kind: 'started' | 'paused' | 'kept_paused' | 'unpaused' | 'resumed' | 'stopped';
   /**
-   * N767: a start's acknowledged warnings, with the reason given for each (null on
+   * N771: a start's acknowledged warnings, with the reason given for each (null on
    * starts before reasons were asked for, or one sent without one).
    */
   acknowledged?: { code: string; message: string; reason: string | null }[];

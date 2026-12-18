@@ -282,7 +282,7 @@ function StartDialog({
   positions: StartPositions;
   busy: boolean;
   error: string | null;
-  /** N767: each warning's code with the reason the person gave for acknowledging it. */
+  /** N771: each warning's code with the reason the person gave for acknowledging it. */
   onConfirm: (
     acknowledged: { code: string; reason: string }[],
     account: AccountOption,
@@ -305,7 +305,7 @@ function StartDialog({
   const limitPreview =
     capitalChanged && !machine ? capitalChangePreview(definition, typedCapital) : undefined;
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
-  // N767 (spec Dec 18 Q2): each acknowledged warning needs a reason, kept with the start.
+  // N771 (spec Dec 18 Q2): each acknowledged warning needs a reason, kept with the start.
   const [reasons, setReasons] = useState<Readonly<Record<string, string>>>({});
   const [realMoney, setRealMoney] = useState(false);
   const [accountId, setAccountId] = useState(initialAccountId ?? choices[0]?.id ?? '');

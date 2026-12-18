@@ -6,7 +6,6 @@ import {
   type BacktestResult,
   type BacktestTradeLeg,
   type PositionTimelineRow,
-  type RunOutcome,
 } from '@tm/backtest';
 import { z } from 'zod';
 
@@ -54,8 +53,6 @@ export interface BacktestRunSummaryDto {
   finishedAt: string | null;
   /** N634: 'iex' for runs created before the SIP switch (2026-12-05 14:46:17 UTC). */
   dataEra: 'iex' | 'sip';
-  /** N766: whether a completed run traded, or why not; null until it completes. */
-  outcome: RunOutcome | null;
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {

@@ -43,7 +43,7 @@ describe('request schemas', () => {
     });
   });
 
-  it('takes each acknowledged warning with a non-empty reason (N767)', () => {
+  it('takes each acknowledged warning with a non-empty reason (N771)', () => {
     const base = { rowVersion: 1, mode: 'paper', confirmed: true } as const;
     expect(
       startStrategyRequest.parse({

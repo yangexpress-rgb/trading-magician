@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  listMlModelRows,
   listMlModels,
   loadMlPredictions,
   mlModelByKey,
@@ -10,6 +11,10 @@ import {
 } from '../src/ml';
 import { instruments, mlModelRuns, mlPredictions } from '../src/schema';
 import { createTestDatabase, type TestDatabase } from './harness';
+
+/** The lab series seeded by migration 0180. */
+const LAB_SERIES = 'ml_v1-lgbm-xs5-sp500';
+const LAB_NOIX_SERIES = `${LAB_SERIES}-noix`;
 
 /**
  * ML prediction storage (ML brief v1 §4, ADR 0086): the seeded model series,
@@ -72,7 +77,18 @@ describe('ML prediction storage', () => {
     expect(m).toMatchObject({ universe: 'sp500', algorithm: 'ridge', status: 'registered' });
     expect(m?.featureSet).toHaveLength(11);
     expect(await listMlModels(t.app.db)).toEqual([
-      expect.objectContaining({ modelKey: 'mf-ranker-ridge', latestTrainingEnd: null }),
+      expect.objectContaining({
+        modelKey: 'mf-ranker-ridge',
+        latestTrainingEnd: null,
+        stage: 'promoted',
+      }),
+      // The Pattern Lab series (ADR 0212): experimental until their holdout passes.
+      expect.objectContaining({ modelKey: LAB_SERIES, stage: 'experimental' }),
+      expect.objectContaining({ modelKey: LAB_NOIX_SERIES, stage: 'experimental' }),
+    ]);
+    // Only registry series get snapshots and ridge runs.
+    expect((await listMlModelRows(t.worker.db, true, 'registry')).map((r) => r.modelKey)).toEqual([
+      'mf-ranker-ridge',
     ]);
   });
 

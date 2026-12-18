@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { RunEventDetail } from './run-history';
 
-describe('a start in the status history (N767, spec Dec 18 Q2)', () => {
+describe('a start in the status history (N771, spec Dec 18 Q2)', () => {
   const by = { type: 'person', name: 'Yong (U0001)', surface: 'Web app' } as const;
 
   it('names each acknowledged warning with its reason', () => {
