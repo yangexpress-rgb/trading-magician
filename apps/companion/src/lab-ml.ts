@@ -5,8 +5,12 @@ import {
   GICS_2023_FROM,
   ML_FEATURE_VERSION,
   ML_V1_COLUMNS,
+  ML_ROW_DROP_ALERT_PCT,
+  mlRowDrop,
   mlSectorOn,
   type LabBarSeries,
+  type LabCheckResult,
+  type LabMlStore,
 } from '@tm/domain';
 import type postgres from 'postgres';
 
@@ -267,6 +271,81 @@ export interface MlExportSummary {
   rows_by_day: Record<string, number>;
   seconds: number;
   nan?: Record<string, number | null>;
+  labels_through?: string | null;
+  carried_days?: string[];
+  rank_failures?: string[];
+}
+
+/** The last Parquet build as the status push carries it (spec §11 status row; N762). */
+export async function mlStoreStatus(sql: postgres.Sql): Promise<LabMlStore | null> {
+  const [row] = await sql<
+    {
+      through: string | null;
+      ok: boolean;
+      summary: MlExportSummary | null;
+      error: string | null;
+      ran_at: Date;
+    }[]
+  >`select through::text, ok, summary, error, ran_at from lab.ml_export where id = 1`;
+  if (!row) return null;
+  // A failed build keeps the last good summary beside its error.
+  // The shared client may hand back jsonb as text and timestamps as strings.
+  const summary =
+    typeof row.summary === 'string' ? (JSON.parse(row.summary) as MlExportSummary) : row.summary;
+  const s = row.ok ? summary : null;
+  const rows = mlRowDrop(s?.rows_by_day ?? {});
+  const nan = Object.entries(s?.nan ?? {})
+    .filter((e): e is [string, number] => typeof e[1] === 'number')
+    .map(([column, share]) => ({
+      column: column.slice(0, 60),
+      share: Math.min(1, Math.max(0, share)),
+    }))
+    .sort((a, b) => b.share - a.share || a.column.localeCompare(b.column))
+    .slice(0, 200);
+  return {
+    version: ML_FEATURE_VERSION,
+    ok: row.ok,
+    ranAt: new Date(row.ran_at).toISOString(),
+    through: row.through,
+    seconds: s?.seconds ?? null,
+    error: row.error ? row.error.slice(-400) : null,
+    rowsLastDay: rows.last,
+    rowsDayBefore: rows.before,
+    rowDropPct: rows.dropPct,
+    labelsThrough: s?.labels_through ?? null,
+    carriedDays: (s?.carried_days ?? []).slice(-10),
+    rankFailures: (s?.rank_failures ?? []).slice(0, 20).map((r) => r.slice(0, 80)),
+    nan,
+  };
+}
+
+/** The check the status carries for the feature store: built, no row drop over 5%, ranks sane. */
+export function mlStoreCheck(store: LabMlStore | null): LabCheckResult {
+  const base = { id: 'ml_store', label: 'ML feature store build' };
+  if (!store) return { ...base, passed: true, detail: 'No feature store build yet.', checked: 0 };
+  if (!store.ok)
+    return {
+      ...base,
+      passed: false,
+      detail: `The last build failed: ${store.error ?? 'no message'}`.slice(0, 400),
+      checked: 0,
+    };
+  const problems: string[] = [];
+  if (store.rowDropPct !== null && store.rowDropPct > ML_ROW_DROP_ALERT_PCT)
+    problems.push(
+      `${store.rowsLastDay} rows on ${store.through}, ${store.rowDropPct}% fewer than the ${store.rowsDayBefore} the day before (alert above ${ML_ROW_DROP_ALERT_PCT}%)`,
+    );
+  if (store.rankFailures.length)
+    problems.push(`rank columns off: ${store.rankFailures.slice(0, 5).join(', ')}`);
+  return {
+    ...base,
+    passed: problems.length === 0,
+    detail: (problems.length
+      ? problems.join('; ')
+      : `${store.rowsLastDay ?? 0} rows on ${store.through ?? 'no day'}${store.rowDropPct !== null ? ` (${store.rowDropPct <= 0 ? 'no drop' : `${store.rowDropPct}% fewer than the day before`})` : ''}, every rank column in [0, 1] with a median near 0.5.`
+    ).slice(0, 400),
+    checked: store.rowsLastDay ?? 0,
+  };
 }
 
 /**
@@ -283,11 +362,11 @@ export async function exportMlParquet(
       join lab.ml_instrument i on i.instrument_id = f.instrument_id and i.symbol = 'SPY'
      where f.version = ${ML_FEATURE_VERSION}`;
   if (!reach?.last) return null;
-  const [done] = await sql<{ through: string | null; ok: boolean; ran_at: Date }[]>`
+  const [done] = await sql<{ through: string | null; ok: boolean; ran_at: Date | string }[]>`
     select through::text, ok, ran_at from lab.ml_export where id = 1`;
   if (done?.ok && done.through && done.through >= reach.last) return null;
   // A failed build is tried again an hour later, not every pass.
-  if (done && !done.ok && Date.now() - done.ran_at.getTime() < 3_600_000) return null;
+  if (done && !done.ok && Date.now() - new Date(done.ran_at).getTime() < 3_600_000) return null;
   const result = await run();
   const last = result.tail.at(-1) ?? '';
   let summary: MlExportSummary | null = null;

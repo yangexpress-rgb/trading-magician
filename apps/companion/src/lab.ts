@@ -46,6 +46,8 @@ import {
   computeMlLabelRows,
   ensureMlColumns,
   LAB_ML_SCHEMA,
+  mlStoreCheck,
+  mlStoreStatus,
   refreshMlInstruments,
 } from './lab-ml';
 import { markSpinoffRebases, SPINOFF_NOTE, spinoffBreaks, spinoffScales } from './lab-spinoff';
@@ -1436,12 +1438,17 @@ export async function runLabPass(
   );
   if (ranks.reranked) options.log?.(`lab ranks: every day ranked again with former members`);
   const checks = await runChecks(sql, expected, options.random ?? Math.random);
-  const status = await labStatus(sql, {
-    now,
-    version: options.version,
-    platform: options.platform,
-    checks,
-  });
+  const mlStore = await mlStoreStatus(sql);
+  checks.push(mlStoreCheck(mlStore));
+  const status = {
+    ...(await labStatus(sql, {
+      now,
+      version: options.version,
+      platform: options.platform,
+      checks,
+    })),
+    mlStore,
+  };
   const statusSent = client ? await pushStatus(sql, client, status, now) : false;
   return {
     barsFetched: fetched.fetched,

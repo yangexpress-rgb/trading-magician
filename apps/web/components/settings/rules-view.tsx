@@ -70,6 +70,8 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
   account_close: 'Judged at each final close, when the app compares its figures with the broker’s.',
   connection_health: 'Judged at each health check of a broker platform or data feed you turned on.',
   storage: 'Judged at each storage check of the worker, every 15 minutes.',
+  lab_status:
+    'Judged when the ML host reports a feature-store build, after the close each trading day.',
   run_options: 'Judged on each options decision day of the run.',
   run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
   run_broker:

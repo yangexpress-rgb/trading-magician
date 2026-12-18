@@ -34,6 +34,7 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   option_sit_outs: 'An options process has sat out 3 or more days as too wide to trade',
   corporate_action:
     'A stock you hold has a split, merger, spin-off, name change or delisting coming up',
+  lab_alert: "The ML feature store's newest day lost more than 5% of its rows (platform admins)",
   account_alert:
     'An account is short of buying power for orders not yet sent, the broker refuses an order for it, or a rule such as “Books over the account” raises an alert',
 };

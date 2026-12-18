@@ -14,6 +14,7 @@ import {
   type LabRunStatus,
 } from '@tm/domain';
 import { sql } from 'drizzle-orm';
+import { evaluateRules } from './alert-rules';
 import type { Database, Transaction } from './client';
 
 /**
@@ -36,7 +37,13 @@ export class LabRefused extends Error {}
 export async function applyLabStatus(
   core: Transaction,
   research: Database,
-  input: { connectionId: string; source: string; payload: unknown },
+  input: {
+    connectionId: string;
+    source: string;
+    payload: unknown;
+    /** The producer the push is applied as; its admin rule on the feature store's rows is judged (N762). */
+    userId?: string;
+  },
 ): Promise<Record<string, unknown>> {
   const status = LabStatusPush.parse(input.payload);
   const [host] = await core.execute<{ connection_id: string | null }>(
@@ -58,8 +65,38 @@ export async function applyLabStatus(
     values ('status', ${input.connectionId}::uuid, ${input.source}, ${status.madeAt}::timestamptz,
       ${JSON.stringify(status)}::text::jsonb)
     returning id::text`);
-  return { artifact: row?.id, madeAt: status.madeAt, claimedHost: !host?.connection_id };
+  const ml = status.mlStore;
+  let mlRule: string | undefined;
+  if (input.userId && ml?.ok && ml.through && ml.rowDropPct !== null) {
+    const judged = await evaluateRules(
+      core,
+      {
+        userId: input.userId,
+        scope: 'system',
+        subjectId: LAB_ML_STORE_SUBJECT,
+        label: `ML feature store ${ml.version}`,
+        link: '/pattern-lab',
+        readings: { ml_rows_drop_pct: ml.rowDropPct.toFixed(2) },
+        detail:
+          `${(ml.rowsLastDay ?? 0).toLocaleString('en-US')} rows on ${ml.through} against ` +
+          `${(ml.rowsDayBefore ?? 0).toLocaleString('en-US')} the session before.`,
+      },
+      'lab_status',
+      new Date(),
+      { onlySupplied: true },
+    );
+    mlRule = judged.map((j) => j.band).join(',') || undefined;
+  }
+  return {
+    artifact: row?.id,
+    madeAt: status.madeAt,
+    claimedHost: !host?.connection_id,
+    ...(mlRule ? { mlRowsRule: mlRule } : {}),
+  };
 }
+
+/** The subject of the admin's "ML feature store rows dropped" rule: the store itself (N762). */
+export const LAB_ML_STORE_SUBJECT = '00000000-0000-4000-8000-00000000c0a1';
 
 export interface LabStatusArtifact {
   id: string;

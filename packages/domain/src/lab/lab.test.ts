@@ -13,6 +13,10 @@ import {
   rowDifferences,
   sameBasis,
   type LabBarSeries,
+  labMlLine,
+  type LabMlStore,
+  ML_ROW_DROP_ALERT_PCT,
+  mlRowDrop,
 } from './index';
 
 describe('Pattern Lab feature library (N739)', () => {
@@ -161,5 +165,42 @@ describe('status lines (N740)', () => {
     expect(labHostState(null, now)).toBe('never');
     expect(labHostState(new Date(now.getTime() - 60_000), now)).toBe('online');
     expect(labHostState(new Date(now.getTime() - LAB_HOST_OFFLINE_AFTER_MS), now)).toBe('offline');
+  });
+});
+
+describe('ML feature store status row (spec §11, N762)', () => {
+  it('measures the drop from the day before', () => {
+    expect(mlRowDrop({ '2026-12-16': 600, '2026-12-17': 540 })).toEqual({
+      last: 540,
+      before: 600,
+      dropPct: 10,
+    });
+    expect(mlRowDrop({ '2026-12-17': 540 })).toEqual({ last: 540, before: null, dropPct: null });
+    expect(mlRowDrop({})).toEqual({ last: null, before: null, dropPct: null });
+    expect(mlRowDrop({ '2026-12-16': 590, '2026-12-17': 600 }).dropPct).toBeCloseTo(-1.69, 2);
+  });
+
+  it('says it in one line, naming a drop over the alert level', () => {
+    const m: LabMlStore = {
+      version: 'ml_v1',
+      ok: true,
+      ranAt: '2026-12-17T22:00:00.000Z',
+      through: '2026-12-17',
+      seconds: 85,
+      error: null,
+      rowsLastDay: 540,
+      rowsDayBefore: 600,
+      rowDropPct: 10,
+      labelsThrough: '2026-12-03',
+      carriedDays: ['2026-12-17'],
+      rankFailures: [],
+      nan: [],
+    };
+    expect(ML_ROW_DROP_ALERT_PCT).toBe(5);
+    expect(labMlLine(m)).toBe(
+      'ML feature store ml_v1: files to Dec 17, 2026 · 540 rows that day · 10% fewer than the day before · labels to Dec 3, 2026 · market context carried on 1 day.',
+    );
+    expect(labMlLine({ ...m, rowDropPct: 2 })).not.toMatch(/fewer/);
+    expect(labMlLine({ ...m, ok: false })).toMatch(/last build failed/);
   });
 });
