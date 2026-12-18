@@ -60,6 +60,7 @@
     - button
     - combobox:
   - paragraph:
+  - group:
   - button [disabled]
   - button [disabled]
   - text
