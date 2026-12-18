@@ -437,6 +437,44 @@ describe('paper runtime: Entry first, Exit second (§6.9)', { timeout: 30_000 },
     await stopAll();
   });
 
+  it('stops a run set to stop after its first cycle once that cycle closes (N772)', async () => {
+    clock = T0;
+    const { runtimeId, strategy } = await startPaper('One cycle', pairDefinition());
+    await t.ownerSql`update strategy_runtime set stop_after_first_cycle = true where id = ${runtimeId}`;
+    for (const at of [T0, T0 + 5_000, T0 + 60_000, T0 + 3_600_000]) {
+      clock = at;
+      await pass();
+    }
+    expect((await cycles(runtimeId)).map((c) => c.status)).toEqual(['exit_working']);
+    // The Exit fills on this pass: the cycle closes and the run stops itself, before a second cycle.
+    clock = T0 + 3_605_000;
+    await pass();
+    expect((await cycles(runtimeId)).map((c) => c.status)).toEqual(['closed']);
+    const [rt] = await t.ownerSql<{ status: string }[]>`
+      select status from strategy_runtime where id = ${runtimeId}`;
+    expect(rt!.status).toBe('stopped');
+    const s = await asUser((tx) => getStrategy(tx, strategy.id));
+    expect(s.status).toBe('off');
+    // Nothing more is claimed or placed.
+    clock = T0 + 7_200_000;
+    expect(await pass()).toBe(0);
+    expect(await cycles(runtimeId)).toHaveLength(1);
+    await stopAll();
+  });
+
+  it('stops a run at its run-until time without opening a cycle (N772)', async () => {
+    clock = T0;
+    const { runtimeId } = await startPaper('Ends', pairDefinition());
+    await t.ownerSql`update strategy_runtime set run_until = ${new Date(T0 - 1_000)} where id = ${runtimeId}`;
+    await pass();
+    expect(await orders(runtimeId)).toEqual([]);
+    expect(await cycles(runtimeId)).toEqual([]);
+    const [rt] = await t.ownerSql<{ status: string }[]>`
+      select status from strategy_runtime where id = ${runtimeId}`;
+    expect(rt!.status).toBe('stopped');
+    await stopAll();
+  });
+
   it('records each evaluation once per new bar as a trigger event', async () => {
     clock = T0 + 86_400_000; // Wednesday
     const def = pairDefinition();

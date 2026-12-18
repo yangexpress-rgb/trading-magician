@@ -175,6 +175,17 @@ export const startStrategyRequest = z
       .refine((v) => Number(v) >= 100, 'Enter at least $100')
       .refine((v) => Number(v) <= 100_000_000, 'Enter at most $100,000,000')
       .optional(),
+    /**
+     * N772 (spec Dec 18 Q3): the New York date the run stops itself after; null for
+     * none. Absent: a strategy tagged test gets 7 days, others none.
+     */
+    runUntil: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+      .nullable()
+      .optional(),
+    /** N772: the run stops itself once its first cycle has closed. */
+    stopAfterFirstCycle: z.boolean().optional(),
   })
   .strict()
   .refine((b) => b.mode === 'paper' || (b.liveConfirmed === true && b.accountId !== undefined), {
@@ -235,6 +246,10 @@ export interface StrategyRunStateDto {
   versionNo: number | null;
   /** The capital the run sizes and limits against, chosen at Start (N400). */
   startingCapital: string;
+  /** N772: the New York date the run stops itself after, or null. */
+  runUntil?: string | null;
+  /** N772: the run stops itself once its first cycle has closed. */
+  stopAfterFirstCycle?: boolean;
   /** Started but still waiting on Confirm Start (N462): it has placed no orders. */
   awaitingConfirmation: boolean;
   /**

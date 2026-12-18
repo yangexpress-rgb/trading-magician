@@ -26,6 +26,8 @@ export const POST = api<{ id: string }>(async (request, { tx, userId }, { id }) 
           mode: body.mode,
           liveConfirmed: body.liveConfirmed,
           startingCapital: body.startingCapital,
+          runUntil: body.runUntil,
+          stopAfterFirstCycle: body.stopAfterFirstCycle,
           via: requestSurface(request),
         }),
       ),

@@ -70,6 +70,8 @@ import { tradedAssets } from '@/lib/slot-edits';
 interface Props {
   strategyId: string;
   strategyName: string;
+  /** N772: a test-tagged strategy's runs stop themselves 7 days after Start by default. */
+  tags?: readonly string[] | undefined;
   status: StrategyStatus;
   /** Its paper run while it has one; paused shows in the Execution section (N286). */
   run?: StrategyRunStateDto | null;
@@ -116,6 +118,7 @@ const NO_MODELS: MlModelOption[] = [];
 export function StrategyEditor({
   strategyId,
   strategyName,
+  tags,
   status,
   run = null,
   runs,
@@ -464,6 +467,7 @@ export function StrategyEditor({
           <ExecutionSection
             strategyId={strategyId}
             strategyName={strategyName}
+            tags={tags}
             status={status}
             run={run}
             runs={runs}
