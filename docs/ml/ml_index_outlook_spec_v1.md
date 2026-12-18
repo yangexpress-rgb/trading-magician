@@ -288,12 +288,14 @@ Data check notes: part 1 (Drive "Index outlook – §5 data check, part 1") and 
     - A count more than 1.5 times off the diluted share count implied by the same filings (trailing net income over diluted EPS) is rejected (COP's cover count ~1,000 times, WFC's August 2023 count half). `lab-shares rejected` lists them.
     - Former holding companies' SEC numbers are read besides today's ticker's: XOM 34088, BLK 1364742, DIS 1001039, AVGO 1649338, CI 701221, FOX 1308161, APA 6769, DD 30554, DOW 29915.
     - Companies that report the cover count by share class only (GOOGL, V, BRK.B) need their classes added by hand; `lab-shares gaps` lists them.
-17. **Member rebuild: NDX weight caps** (Nasdaq-100 methodology and its change log, read 2026-12-18; proposed to the owner).
-    - Quarterly (March, June, September, December), per company (all share classes together, GOOGL + GOOG): if a company is above 24%, it is cut to 20%; if the companies above 4.5% together exceed 48%, they are cut to 40% together. Smaller companies may move to keep rank order.
-    - December (annual), per security (share classes apart): a security above 15% is cut to 14%; if the five largest exceed 40% together, they are cut to 38.5%, and every other security is capped at the lesser of 4.4% and the fifth-largest weight.
-    - The 2023-07-24 special rebalance used the quarterly rule (companies above 4.5% together to 40%), on shares as of 2023-07-03.
-    - Multipliers are held between rebalances.
+17. **Member rebuild: NDX weight caps** (Nasdaq-100 methodology as quoted in an index supplement filed with the SEC on 2026-02-25, before the May 2026 change; change log read 2026-12-18).
+    - Quarterly (March, June, September): each security's index shares move with its change in total shares outstanding (TSO and last sale prices as of the prior month-end), keeping the earlier adjustments. The resulting company weights (share classes together, GOOGL + GOOG) are tested: no company above 24%, and the companies above 4.5% together at most 48%. If neither is broken, "no further adjustments are made".
+    - If a limit is broken, or in December, the company-level two-stage process runs: a company above 24% is cut to 20%; if the companies above 4.5% exceed 48% together, they are cut to 40% together (smaller companies may move to keep rank order); repeated until both hold.
+    - December then applies the security-level step (share classes apart), starting from the quarterly final weights: a security above 15% is cut to 14%; if the five largest securities exceed 40% together, they are cut to 38.5%, and every other security is capped at the lesser of 4.4% and the fifth-largest weight. The supplement does not say whether December's company-level step starts from capped or uncapped weights; the rebuild uses uncapped market values, the reading that fits best (measured, 8 combinations tried).
+    - ADRs and New York registry shares (e.g. ASML, AZN) are weighted on the depositary/US-listed shares only, not the company's global share count.
+    - The 2023-07-24 special rebalance used the company-level process (companies above 4.5% together to 40%), on shares as of 2023-07-03.
     - From 2026-05-01 weights use Modified Market Cap (direct listings and ADRs: price times the lesser of reported shares and three times float shares); the live rebuild follows it from that date.
+    - Measured with these rules: NDX 2024 agreement 99.6% (mean miss 4.8 bp); every year 2016–2024 at 98.8% or better.
 18. **Healthy-market dip (§6a), agreed 2026-12-18 (v1.4).**
     - Each series uses its own index's days and members. "Down days" are close-to-close down days of that index; a flat day counts as down. The VIX 1-day change is a percentage change.
     - It is checked on the prior close, so it serves both snapshots. BAA10Y keeps the 2-day lag. Next-day close-to-close decides "established"; the 3-day return and open-to-close are shown for information.
