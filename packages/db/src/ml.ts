@@ -34,7 +34,7 @@ export interface MlModelRow {
   status: 'registered' | 'retired';
   /** `registry` (ADR 0086 snapshot pipeline) or `lab` (Pattern Lab, ADR 0212). */
   source: 'registry' | 'lab';
-  stage: 'experimental' | 'promoted';
+  stage: MlModelStage;
   snapshotsFrom: string;
   availability: Record<string, string | null> | null;
 }
@@ -78,13 +78,16 @@ export async function mlModelByKey(db: Db, modelKey: string): Promise<MlModelRow
   return row ? modelRow(row) : undefined;
 }
 
+/** A series' stage (ADR 0212, N791): `not_promoted` = trained, reported and failed its pass bar. */
+export type MlModelStage = 'experimental' | 'promoted' | 'not_promoted';
+
 /** A model series as the builder's picker shows it (brief §8). */
 export interface MlModelChoice {
   modelKey: string;
   name: string;
   status: 'registered' | 'retired';
-  /** `experimental` series are kept out of the picker unless a strategy already reads them (ADR 0212). */
-  stage: 'experimental' | 'promoted';
+  /** Only `promoted` series are offered in the picker; others only where a strategy already reads them (ADR 0212, N791). */
+  stage: MlModelStage;
   /** The latest active run's training end, or null before the first run. */
   latestTrainingEnd: string | null;
   /** The latest prediction date with an active run, or null. */

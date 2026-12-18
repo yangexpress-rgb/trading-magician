@@ -22,6 +22,46 @@ async function makeAdmin(email: string): Promise<void> {
  * shown when no host is awake (the page reads only what was pushed).
  */
 
+const summary = {
+  version: 1,
+  asOf: '2026-12-17',
+  regime: {
+    days: ['2026-12-16', '2026-12-17'],
+    spyVsSma200: [-0.025, -0.0199],
+    spyRet20: [-0.06, -0.0495],
+    spyRet1: [-0.01, 0.0329],
+    vix: [25.1, 23.77],
+    vixVsMa20: [1.03, 0.9858],
+    breadth200: [0.49, 0.504],
+  },
+  rules: [
+    {
+      rule: 'cap_strict',
+      signals: 0,
+      members: 503,
+      rows: [
+        {
+          symbol: 'ORCL',
+          sector: 'Information Technology',
+          signal: false,
+          met: 4,
+          of: 5,
+          missed: ['mkt_spy_ret_1'],
+          ret1: -0.061,
+          ret5: -0.08,
+          ret60: -0.31,
+          maDist200: null,
+          rsi2: 3.2,
+          relVolume: 2.4,
+          rankValue: -0.22,
+        },
+      ],
+    },
+    { rule: 'cap_ndx', signals: 0, members: 101, rows: [] },
+    { rule: 'pullback_v3b', signals: 0, members: 503, rows: [] },
+  ],
+};
+
 const status = (madeAt: string) => ({
   madeAt,
   host: { version: '0.4.0', platform: 'darwin-arm64', dataBytes: 2_500_000_000 },
@@ -81,6 +121,11 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
       insert into lab_artifact (kind, connection_id, source, made_at, payload)
       values ('status', ${randomUUID()}::uuid, 'e2e', ${madeAt}::timestamptz,
               ${JSON.stringify(status(madeAt))}::text::jsonb)`);
+    // The daily summary (N791): 2026-12-17 as the ML host computed it, one near miss.
+    await research.db.execute(sql`
+      insert into lab_artifact (kind, connection_id, source, made_at, payload)
+      values ('ml_summary', ${randomUUID()}::uuid, 'e2e', ${madeAt}::timestamptz,
+              ${JSON.stringify(summary)}::text::jsonb)`);
   } finally {
     await research.close();
   }
@@ -104,6 +149,22 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   const data = page.getByTestId('lab-data-lines');
   await expect(data).toContainText('781 of 812 members since Jan 4, 2016 priced');
   await expect(data).toContainText('all 1 point-in-time checks passed');
+
+  // Market regime and today's rule signals (UI spec v1 §2, §3; N791).
+  const regime = page.getByTestId('lab-regime');
+  await expect(regime).toContainText('as of the Dec 17, 2026 close');
+  await expect(regime.locator('[data-tile="spy200"]')).toContainText('−1.99%');
+  await expect(regime.locator('[data-tile="vix"]')).toContainText('23.77');
+  await expect(regime.locator('[data-tile="breadth"]')).toContainText('50.40%');
+  await expect(regime.locator('[data-gate]')).toHaveCount(3);
+  await expect(regime.locator('[data-gate][data-on="false"]')).toHaveCount(3);
+  const signals = page.getByTestId('lab-signals');
+  await expect(signals.getByTestId('lab-rule-line')).toContainText('0 signals today');
+  await expect(signals.locator('tr[data-signal="false"]')).toContainText(
+    'missed: SPY down on the day',
+  );
+  await signals.getByRole('tab', { name: /S00402 pullback/ }).click();
+  await expect(signals).toContainText('No stock met the conditions');
 
   const run = page.getByRole('button', { name: 'New discovery run' });
   await expect(run).toBeDisabled();

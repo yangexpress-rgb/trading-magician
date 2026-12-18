@@ -33,8 +33,8 @@ export interface MlModelOption {
   /** When the latest run was made and where: "Cloud" or the Local Companion (A5, ADR 0117). */
   latestMadeAt?: string | null;
   latestSource?: string | null;
-  /** Experimental series (ADR 0212) are listed only where a strategy already reads them. */
-  stage?: 'experimental' | 'promoted';
+  /** Series not promoted (experimental or not promoted, ADR 0212, N791) are listed only where a strategy already reads them. */
+  stage?: 'experimental' | 'promoted' | 'not_promoted';
 }
 
 /** The series the picker offers: promoted ones, plus the one already chosen. */
@@ -42,7 +42,7 @@ export function pickableMlModels<T extends MlModelOption>(
   models: readonly T[],
   chosen?: unknown,
 ): T[] {
-  return models.filter((m) => m.stage !== 'experimental' || m.modelKey === chosen);
+  return models.filter((m) => (m.stage ?? 'promoted') === 'promoted' || m.modelKey === chosen);
 }
 
 export interface AccountOption {

@@ -1019,7 +1019,7 @@ export function MetricRefFields({
                 )}
                 {pickableMlModels(mlModels, v).map((m) => (
                   <option key={m.modelKey} value={m.modelKey}>
-                    {`${m.name} (${m.modelKey})${m.stage === 'experimental' ? ' — experimental' : ''}${m.latestTrainingEnd ? ` — trained through ${m.latestTrainingEnd}` : ' — not trained yet'}`}
+                    {`${m.name} (${m.modelKey})${m.stage === 'experimental' ? ' — experimental' : m.stage === 'not_promoted' ? ' — not promoted' : ''}${m.latestTrainingEnd ? ` — trained through ${m.latestTrainingEnd}` : ' — not trained yet'}`}
                   </option>
                 ))}
               </MiniSelect>
@@ -1029,7 +1029,7 @@ export function MetricRefFields({
                       chosen.latestMadeAt && chosen.latestSource
                         ? `, made ${chosen.latestMadeAt.slice(0, 16).replace('T', ' ')} UTC by ${chosen.latestSource}`
                         : ''
-                    } (${chosen.stage === 'experimental' ? 'daily, experimental' : 'monthly'}; a score over 45 days old reads unknown).`
+                    } (${chosen.stage === 'experimental' ? 'daily, experimental' : chosen.stage === 'not_promoted' ? 'not promoted' : 'monthly'}; a score over 45 days old reads unknown).`
                   : 'No scores stored for this model yet.'}
               </p>
             </Fragment>

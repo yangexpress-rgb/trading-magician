@@ -287,12 +287,12 @@ describe('Local Companion inbox (ADR 0117)', () => {
       first: '2021-03-01',
       last: '2021-03-03',
     });
-    // Lab series stay out of the ridge mirror, and are experimental in the picker's list.
+    // Lab series stay out of the ridge mirror, and are listed as not promoted (N791).
     const state = await asUser(admin, (tx) => companionMlState(tx));
     expect(state.models.map((m) => m.modelKey)).not.toContain(LAB_SERIES);
     expect(state.runs.map((r) => r.id)).not.toContain(id);
     const listed = (await listMlModels(t.app.db)).find((m) => m.modelKey === LAB_SERIES);
-    expect(listed).toMatchObject({ stage: 'experimental', latestPrediction: '2021-03-03' });
+    expect(listed).toMatchObject({ stage: 'not_promoted', latestPrediction: '2021-03-03' });
   });
 
   it('writes a pattern scan the companion ran into the cloud, once (ADR 0120)', async () => {
