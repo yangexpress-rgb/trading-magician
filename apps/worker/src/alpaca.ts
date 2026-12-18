@@ -162,6 +162,11 @@ export const ASSET_LIST_TTL_MS = 6 * 60 * 60 * 1000;
 /** The screener's month of daily bars is asked for again at most this often within a day. */
 export const SCREEN_HISTORY_TTL_MS = 2 * 60 * 60 * 1000;
 
+/** Where a former member with no asset record left looks for bars: the SIP history's first day. */
+const FORMER_BARS_FROM = '2016-01-04';
+/** A former member known only by its bars has no exchange on record; any US venue route serves it. */
+const FORMER_VENUE = 'US';
+
 const toListing = (found: DiscoveredInstrument) => ({
   assetClass: found.assetClass,
   symbol: found.symbol,
@@ -266,8 +271,28 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
       const active = new Set((await assetList(client, nowMs)).map((a) => a.symbol));
       const wanted = new Set(symbols.filter((s) => !active.has(s)));
       if (wanted.size === 0) return [];
-      const list = await inactiveList(client, nowMs);
-      return list.filter((a) => wanted.has(a.symbol)).map(toListing);
+      const listed = (await inactiveList(client, nowMs))
+        .filter((a) => wanted.has(a.symbol))
+        .map(toListing);
+      // Alpaca drops the asset record of some delisted stocks but still serves their old
+      // bars by symbol (ATVI, SGEN, SPLK...). Those register from the bars alone (N773).
+      const left = [...wanted].filter((s) => !listed.some((l) => l.symbol === s)).sort();
+      if (left.length === 0) return listed;
+      const fetched = await fetchDailyHistory(client, left, FORMER_BARS_FROM, {
+        sleep: options.sleep,
+      });
+      for (const symbol of left) {
+        if ((fetched.found.get(symbol)?.length ?? 0) === 0) continue;
+        listed.push({
+          assetClass: 'stock' as const,
+          symbol,
+          venue: FORMER_VENUE,
+          displayName: symbol,
+          providerId: symbol,
+          shortable: false,
+        });
+      }
+      return listed;
     },
     search: async (ctx, query) => {
       const list = await assetList(clientFor(ctx), ctx.now().getTime());

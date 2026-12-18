@@ -1686,6 +1686,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N772                                               | Runs that stop themselves: run-until date, stop after first cycle, Test badge                                               | §11.4               |
+| N773                                               | Former members known only by their bars registered                                                                          | §16.9               |
 | N675                                               | Live figures for open cycles: Now, open Net P/L and Return, price ladder                                                    | §12.9               |
 | N677                                               | Strategies list track-record columns count every run of the strategy                                                        | §12.7               |
 | N678                                               | Cycles list: price ladder in its own Evaluation column after Asset                                                          | §12.9               |
