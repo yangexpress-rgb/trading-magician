@@ -833,7 +833,15 @@ if (databaseUrl) {
         const owner = await db.transaction((tx) => sharedFeedOwner(tx));
         if (!owner) return db.transaction((tx) => instrumentsBySymbol(tx, [...symbols]));
         return resolveStockSymbols(
-          { db, userId: owner, providers, privateKey: credentialKey, now: () => new Date() },
+          {
+            db,
+            userId: owner,
+            providers,
+            privateKey: credentialKey,
+            now: () => new Date(),
+            // Delisted former members too (N770), so back tests read their old bars.
+            former: true,
+          },
           symbols,
         );
       },

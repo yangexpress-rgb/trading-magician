@@ -91,6 +91,22 @@ export async function listAlpacaAssets(client: AlpacaClient): Promise<Discovered
 }
 
 const SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
+
+/**
+ * US stocks Alpaca no longer trades but still keeps a record of: mostly companies delisted
+ * after a merger or buy-out (N770). Back tests read their old bars by these symbols; nothing
+ * trades them.
+ */
+export async function listAlpacaInactiveAssets(
+  client: AlpacaClient,
+): Promise<DiscoveredInstrument[]> {
+  const assets = await client.trading<AlpacaAsset[]>('GET', '/v2/assets', {
+    query: { status: 'inactive', asset_class: 'us_equity' },
+  });
+  return assets
+    .filter((a) => a.class === 'us_equity' && a.status === 'inactive' && SYMBOL.test(a.symbol))
+    .map((a) => ({ ...toDiscovered(a), tradable: false, shortable: false }));
+}
 const NAME_NOISE =
   /\b(inc|corp|corporation|co|company|ltd|plc|holdings?|group|common stock|class [a-z]|the)\b\.?/gi;
 const simplify = (s: string) =>

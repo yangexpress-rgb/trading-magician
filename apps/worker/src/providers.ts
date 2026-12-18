@@ -61,6 +61,12 @@ export interface MarketDataProvider {
    * Selection group ranks (v1.2 item 1); symbols the provider lacks are left out.
    */
   listings?(ctx: ProviderContext, symbols: readonly string[]): Promise<InstrumentListing[]>;
+  /**
+   * Listings for symbols that no longer trade (delisted former index members, N770), so back
+   * tests can read their old bars; symbols the provider keeps no record of, or that trade
+   * today, are left out.
+   */
+  formerListings?(ctx: ProviderContext, symbols: readonly string[]): Promise<InstrumentListing[]>;
   /** The best few listings for a symbol or company name, as a person typed it. */
   search?(ctx: ProviderContext, query: string): Promise<InstrumentListing[]>;
   /**

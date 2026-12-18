@@ -1680,8 +1680,9 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N761                                               | ML feature store tests (§12), late-feed carry, S&P 500 changes since import                                                 | §16.9               |
 | N762                                               | ML feature store status row and 5% row-drop alert                                                                           | §16.9               |
 | N765                                               | Nasdaq-100 back tests read point-in-time members                                                                            | §16.9               |
-| N767                                               | LightGBM series trained in Pattern Lab (ml_v1)                                                                              | §16.9               |
 | N766                                               | Back test outcome: no trades / orders rejected flagged                                                                      | §11.3               |
+| N767                                               | LightGBM series trained in Pattern Lab (ml_v1)                                                                              | §16.9               |
+| N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N675                                               | Live figures for open cycles: Now, open Net P/L and Return, price ladder                                                    | §12.9               |
 | N677                                               | Strategies list track-record columns count every run of the strategy                                                        | §12.7               |
