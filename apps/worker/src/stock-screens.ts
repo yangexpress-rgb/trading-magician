@@ -4,6 +4,7 @@ import {
   claimStockScreens,
   feedScope,
   finishStockScreen,
+  instrumentsBySymbol,
   listTenantInstruments,
   loadPendingScreen,
   loadRouting,
@@ -117,6 +118,14 @@ export async function runStockScreens(options: StockScreenOptions): Promise<numb
       for (const i of await listTenantInstruments(tx)) {
         if (!known.has(i.symbol)) known.set(i.symbol, i.id);
       }
+      // A built-in group's members resolve the way its back tests do, so every row carries
+      // the instrumentId a strategy's own list needs (2026-12-18).
+      if (!pending.symbols?.length && isStockGroupId(pending.universe))
+        for (const [symbol, id] of await instrumentsBySymbol(
+          tx,
+          [...stockGroup(pending.universe).members],
+        ))
+          if (!known.has(symbol)) known.set(symbol, id);
       // The company columns come from the company data feed, when one is on.
       let company: CompanySource | undefined;
       const facts = await inCompanies(activeFundamentalsFeed);
