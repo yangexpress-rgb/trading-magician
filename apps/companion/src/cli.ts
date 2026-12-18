@@ -627,6 +627,10 @@ async function labPremarket(args: string[], home: string): Promise<number> {
       out(`Fetched again ${repair.refetched} row(s) under the member's ticker for the day.`);
       out(`Emptied ${repair.emptied.length} stored row(s) that were another company's.`);
       for (const line of repair.emptied) out(`  ${line}`);
+      out(
+        `${repair.otherCompanies.length} member(s) held another company's bars throughout (every such row emptied).`,
+      );
+      for (const line of repair.otherCompanies) out(`  ${line}`);
       return 0;
     }
     for (const statement of premarket.LAB_PREMARKET_SCHEMA) await store.sql.unsafe(statement);
