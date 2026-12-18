@@ -44,6 +44,7 @@ import {
   registerLibraryEntry,
   requestStockScreen,
   schema,
+  setStrategiesArchived,
   sql,
   updateStrategy,
   validateStoredStrategy,
@@ -836,6 +837,48 @@ const runBacktestTool = tool({
   },
 });
 
+/**
+ * N784 (spec Dec 18 P2-5): archive or restore one strategy, as the strategy page's Archive and
+ * Restore do (N726). Archiving hides it from the default list and is undone by Restore; it never
+ * stops a run, so a running strategy is refused.
+ */
+function archiveTool(archived: boolean) {
+  return tool({
+    name: archived ? 'archive_strategy' : 'unarchive_strategy',
+    title: archived ? 'Archive a strategy' : 'Restore an archived strategy',
+    description: archived
+      ? "Archives a strategy, as the strategy page's Archive does: it leaves the Strategy Lab's default list and can't start or be back tested until restored (unarchive_strategy). Archiving keeps everything (versions, back tests, runs) and is undone by restoring. A running strategy is refused: stop it in the app first. Already archived: says so and changes nothing."
+      : "Restores an archived strategy to the Strategy Lab list, as the strategy page's Restore does. Not archived: says so and changes nothing.",
+    scope: 'operate',
+    input: z.strictObject({ strategy: strategyRef }),
+    run: async (ctx, a) =>
+      ctx.tx(async (t) => {
+        const id = await resolveStrategy(t, a.strategy);
+        const result = await setStrategiesArchived(t, ctx.userId, [id], archived);
+        const changed = result.changed[0];
+        const skipped = result.skipped[0];
+        const label = (e: { labNumber: string | null; name: string }) =>
+          e.labNumber ? `${e.labNumber} (${e.name})` : e.name;
+        if (skipped?.reason === 'running')
+          throw new HttpError(
+            'invalid_state',
+            `${label(skipped)} is running, so it can't be archived. Stop it in the app first; archiving never stops a run.`,
+          );
+        if (skipped?.reason === 'not_found') throw new HttpError('not_found', 'Strategy not found');
+        return {
+          strategyId: id,
+          archived,
+          changed: changed !== undefined,
+          message: changed
+            ? `${label(changed)} is ${archived ? 'archived' : 'restored'}.`
+            : `${skipped ? label(skipped) : 'The strategy'} was already ${archived ? 'archived' : 'not archived'}; nothing changed.`,
+        };
+      }),
+  });
+}
+const archiveStrategyTool = archiveTool(true);
+const unarchiveStrategyTool = archiveTool(false);
+
 // N775 (spec Dec 18 Q4): cancel a queued or running back test, as the run page's Cancel does.
 const cancelBacktestTool = tool({
   name: 'cancel_backtest',
@@ -1074,6 +1117,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   updateStrategyTool,
   runBacktestTool,
   cancelBacktestTool,
+  archiveStrategyTool,
+  unarchiveStrategyTool,
   createTheoryTool,
 ];
 

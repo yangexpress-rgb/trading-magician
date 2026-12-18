@@ -36,6 +36,7 @@ import {
   runUntilProblem,
   runUntilWarning,
   startChecklist,
+  copyNameProblem,
   TEST_RUN_DAYS,
   type ChecklistItem,
 } from '@tm/domain';
@@ -424,7 +425,9 @@ function StartDialog({
     sellsOptions: guards?.sellsOptions ?? false,
     test: isTestStrategy(tags),
   });
-  const blocked = checklist.some((i) => i.state === 'blocked');
+  // N784 (spec Dec 18 P2-5): an unrenamed copy can't start.
+  const copyName = copyNameProblem(strategyName);
+  const blocked = checklist.some((i) => i.state === 'blocked') || copyName !== null;
   const allAcknowledged = unique.every(
     (w) => acknowledged.has(w.code) && (reasons[w.code] ?? '').trim() !== '',
   );
@@ -685,6 +688,11 @@ function StartDialog({
         {positions.notice && (
           <div className="mt-3">
             <Alert tone="warn">{positions.notice}</Alert>
+          </div>
+        )}
+        {copyName && (
+          <div className="mt-3" data-testid="start-copy-name">
+            <Alert tone="danger">{copyName}</Alert>
           </div>
         )}
         <StartChecklist items={checklist} />

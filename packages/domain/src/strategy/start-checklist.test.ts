@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checklistReady, runUntilWarning, startChecklist } from './start-checklist';
+import {
+  checklistReady,
+  copyNameProblem,
+  runUntilWarning,
+  startChecklist,
+} from './start-checklist';
 import { validateStrategy } from './validate';
 import { createDefinition } from './defaults';
 
@@ -104,5 +109,14 @@ describe('the pre-start checklist (N782, spec Dec 18 P1-3)', () => {
     expect(codes({ completedAt: new Date('2026-11-01T00:00:00Z'), dataEra: 'iex' })).toEqual(
       expect.arrayContaining(['backtest_old', 'backtest_iex_era']),
     );
+  });
+});
+
+describe('copy names (N784, spec Dec 18 P2-5)', () => {
+  it('refuses a name still starting "Copy of", whatever its case', () => {
+    expect(copyNameProblem('Copy of Wheel SPY P14 C30')).toContain('Rename this copy');
+    expect(copyNameProblem('  copy of x')).not.toBeNull();
+    expect(copyNameProblem('Wheel SPY P14 C30 (copy of S00083)')).toBeNull();
+    expect(copyNameProblem('Copycat momentum')).toBeNull();
   });
 });
