@@ -306,3 +306,7 @@ Data check notes: part 1 (Drive "Index outlook – §5 data check, part 1") and 
     - Quantile cut points are frozen from the discovery years (1990–2020 for member-free rules). The optional pre-market condition uses only years with ≥ 50% pre-market coverage.
     - One Benjamini–Hochberg correction covers every rule × the four series.
     - Retirement is checked at the quarterly run: a setup retires when its Wilson 90% interval over the validation years plus live days no longer clears 55% (45% for down setups).
+20. **Setup bar and the 2021 check, agreed 2026-12-18 (v1.4).**
+    - An up setup must beat both 55% and the index's base up rate over the same days: its Wilson 90% lower bound clears both. A down setup must be below both 45% and the base rate. This applies to the next-day and the 3-day outcome, for named and discovered setups.
+    - A discovered rule with fewer than 15 days in 2021 skips the confirm stage and goes straight to validation. It still counts in the Benjamini–Hochberg correction. The shuffled-label test applies the same skip. Such setups carry a "not checked in 2021" tag in reports and on the card.
+    - Reading 19 stands: the model gets stage-2 survivors only. Final survivors may join later as a challenger (§10b).
