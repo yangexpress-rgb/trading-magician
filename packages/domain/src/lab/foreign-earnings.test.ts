@@ -34,10 +34,13 @@ describe('foreign filers’ results releases (index outlook §5)', () => {
 
   it('grades every row confirmed, assumed or flagged', () => {
     const count = (c: string) => FOREIGN_EARNINGS.filter((r) => r.confidence === c).length;
-    expect([count('confirmed'), count('assumed'), count('flagged')]).toEqual([164, 129, 43]);
+    expect([count('confirmed'), count('assumed'), count('flagged')]).toEqual([164, 123, 49]);
     const of = (symbol: string) => FOREIGN_EARNINGS.filter((r) => r.symbol === symbol);
     expect(of('ASML').every((r) => r.confidence === 'confirmed')).toBe(true);
-    expect(of('AZN').every((r) => r.confidence !== 'flagged')).toBe(true);
+    // Assumed timing with the volume peak on another day is flagged, London 07:00 included.
+    for (const r of FOREIGN_EARNINGS) {
+      if (r.confidence === 'assumed') expect(r.volumeCheck, `${r.symbol} ${r.day}`).not.toBe('off');
+    }
     // Thomson Reuters 2025: the results filing, not the follow-up a day later.
     expect(of('TRI').map((r) => r.day)).toEqual(
       expect.arrayContaining(['2025-05-01', '2025-08-06', '2025-11-04']),

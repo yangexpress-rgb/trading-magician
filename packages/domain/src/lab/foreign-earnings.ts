@@ -26,8 +26,10 @@
  * before the open), `assumed` (the date is printed but before the open or after
  * the close is assumed, or taken from the SEC filing time), `flagged` (a doubt
  * is open: the release mentions another recent date, or assumed timing meets a
- * volume peak on another day). 164 / 129 / 43 rows; by NDX weight on release
- * days 2016-2024: 42% / 55% / 3%. The reason per row is in the Mac's table.
+ * volume peak on another day). A filing the SEC accepted before the open on the
+ * printed date proves the release was out before the open, so it confirms the
+ * session; an acceptance after the close does not prove an after-close release.
+ * 164 / 123 / 49 rows. The reason per row is in the Mac's table.
  */
 
 export type ForeignEarningsSession = 'before_open' | 'after_close' | 'during_session';
@@ -179,10 +181,10 @@ const ROWS: readonly (readonly [
   ['AZN', '2022-04-29', 'before_open', 'london_0700', '0001654954-22-005571', 'match', 'confirmed'],
   ['AZN', '2022-07-29', 'before_open', 'london_0700', '0001104659-22-083922', 'off', 'confirmed'],
   ['AZN', '2022-11-10', 'before_open', 'london_0700', '0001654954-22-014930', 'match', 'confirmed'],
-  ['AZN', '2023-02-09', 'before_open', 'london_0700', '0001654954-23-001503', 'off', 'assumed'],
+  ['AZN', '2023-02-09', 'before_open', 'london_0700', '0001654954-23-001503', 'off', 'flagged'],
   ['AZN', '2023-04-27', 'before_open', 'london_0700', '0001654954-23-005296', 'off', 'confirmed'],
   ['AZN', '2023-07-28', 'before_open', 'london_0700', '0001104659-23-085104', 'off', 'confirmed'],
-  ['AZN', '2023-11-09', 'before_open', 'london_0700', '0001654954-23-013969', 'off', 'assumed'],
+  ['AZN', '2023-11-09', 'before_open', 'london_0700', '0001654954-23-013969', 'off', 'flagged'],
   ['AZN', '2024-02-08', 'before_open', 'london_0700', '0001654954-24-001467', 'match', 'assumed'],
   ['AZN', '2024-04-25', 'before_open', 'london_0700', '0001654954-24-004975', 'match', 'confirmed'],
   ['AZN', '2024-07-25', 'before_open', 'london_0700', '0001104659-24-082531', 'match', 'confirmed'],
@@ -802,12 +804,12 @@ const ROWS: readonly (readonly [
   ['VOD', '2016-02-04', 'before_open', 'london_0700', '0001104659-16-097180', 'match', 'assumed'],
   ['VOD', '2016-05-17', 'before_open', 'london_0700', '0001104659-16-121561', 'match', 'assumed'],
   ['VOD', '2016-07-22', 'before_open', 'london_0700', '0001104659-16-133973', 'match', 'assumed'],
-  ['VOD', '2016-11-15', 'before_open', 'london_0700', '0001104659-16-157591', 'off', 'assumed'],
-  ['VOD', '2017-02-02', 'before_open', 'london_0700', '0001104659-17-006008', 'off', 'assumed'],
+  ['VOD', '2016-11-15', 'before_open', 'london_0700', '0001104659-16-157591', 'off', 'flagged'],
+  ['VOD', '2017-02-02', 'before_open', 'london_0700', '0001104659-17-006008', 'off', 'flagged'],
   ['VOD', '2017-05-16', 'before_open', 'london_0700', '0001104659-17-033083', 'off', 'confirmed'],
   ['VOD', '2017-07-21', 'before_open', 'london_0700', '0001104659-17-046124', 'match', 'confirmed'],
-  ['VOD', '2017-11-14', 'before_open', 'london_0700', '0001104659-17-068556', 'off', 'assumed'],
-  ['VOD', '2018-02-01', 'before_open', 'london_0700', '0001104659-18-006002', 'off', 'assumed'],
+  ['VOD', '2017-11-14', 'before_open', 'london_0700', '0001104659-17-068556', 'off', 'flagged'],
+  ['VOD', '2018-02-01', 'before_open', 'london_0700', '0001104659-18-006002', 'off', 'flagged'],
   ['VOD', '2018-05-15', 'before_open', 'london_0700', '0001104659-18-033623', 'match', 'assumed'],
   ['VOD', '2018-07-25', 'before_open', 'london_0700', '0001104659-18-046841', 'off', 'confirmed'],
   ['VOD', '2018-11-13', 'before_open', 'london_0700', '0001104659-18-067684', 'off', 'confirmed'],
