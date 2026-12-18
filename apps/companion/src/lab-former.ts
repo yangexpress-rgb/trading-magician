@@ -16,6 +16,19 @@ import type postgres from 'postgres';
  * later by another company). A ticker that fails stays out, with the reason.
  */
 
+/**
+ * How a membership period finds its priced id (`p` = companion.membership_period):
+ * a member with a hand-kept price source is read by ticker (its former-member id);
+ * otherwise the app's listing, else a vetted former member's id. Shared by the
+ * `lab.membership` view and the listing checks.
+ */
+export const PERIOD_JOINS = `LEFT JOIN lab.price_source ps ON ps.symbol = p.symbol
+       LEFT JOIN lab.former_member f
+         ON (p.instrument_id IS NULL OR ps.symbol IS NOT NULL) AND f.symbol = p.symbol
+        AND f.status = 'verified'`;
+export const PERIOD_ID = `CASE WHEN ps.symbol IS NOT NULL THEN f.instrument_id
+                 ELSE coalesce(p.instrument_id, f.instrument_id) END`;
+
 export const LAB_FORMER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS lab.former_member (
      symbol text PRIMARY KEY,
@@ -30,6 +43,13 @@ export const LAB_FORMER_SCHEMA = [
    )`,
   // Which vetting rule judged the row: a rejection under an older rule is checked again.
   `ALTER TABLE lab.former_member ADD COLUMN IF NOT EXISTS rule integer NOT NULL DEFAULT 1`,
+  // Which tickers a stitched member was vetted with (LAB_PRICE_SOURCES): a change vets it again.
+  `ALTER TABLE lab.former_member ADD COLUMN IF NOT EXISTS source text`,
+  // The hand-kept price sources (LAB_PRICE_SOURCES), copied here each pass for the views.
+  `CREATE TABLE IF NOT EXISTS lab.price_source (
+     symbol text PRIMARY KEY,
+     source text NOT NULL
+   )`,
   // Tickers priced for context only, read by ticker like former members (ML feature store v1,
   // ADR 0210): the sector ETFs. No membership, no cut after leaving.
   `CREATE TABLE IF NOT EXISTS lab.context_symbol (
@@ -37,16 +57,16 @@ export const LAB_FORMER_SCHEMA = [
      instrument_id uuid NOT NULL UNIQUE,
      added_at timestamptz NOT NULL DEFAULT now()
    )`,
-  // Members as the lake sees them: a vetted former member gets its own id; a period whose
-  // listing is another company (lab.listing_check, lab-listing.ts) is unpriced.
+  // Members as the lake sees them: a vetted former member gets its own id; a member with a
+  // hand-kept price source is read by ticker even where the app links a listing; a period
+  // whose listing is another company (lab.listing_check, lab-listing.ts) is unpriced.
   `CREATE OR REPLACE VIEW lab.membership AS
      SELECT p.group_id, p.symbol,
-            CASE WHEN l.status = 'rejected' THEN NULL
-                 ELSE coalesce(p.instrument_id, f.instrument_id) END AS instrument_id,
+            CASE WHEN l.status = 'rejected' AND l.instrument_id = ${PERIOD_ID} THEN NULL
+                 ELSE ${PERIOD_ID} END AS instrument_id,
             p.from_date, p.to_date
        FROM companion.membership_period p
-       LEFT JOIN lab.former_member f
-         ON p.instrument_id IS NULL AND f.symbol = p.symbol AND f.status = 'verified'
+       ${PERIOD_JOINS}
        LEFT JOIN lab.listing_check l
          ON l.group_id = p.group_id AND l.symbol = p.symbol AND l.from_date = p.from_date`,
 ];
@@ -66,6 +86,141 @@ export async function ensureContextSymbols(
 /** A stable id for a context ticker, apart from former members' ids. */
 export function contextInstrumentId(symbol: string): string {
   return formerInstrumentId(`context:${symbol}`);
+}
+
+/** One ticker's stretch of a member's prices, and how it joins the next stretch. */
+export interface LabPriceSegment {
+  ticker: string;
+  /** The first day the next segment's ticker is read (absent on the last segment). */
+  until?: string;
+  /**
+   * How this stretch's adjusted prices join the next one's (adjusted bars only; raw
+   * bars are left as traded). `continue`: the same shares under a new ticker, so the
+   * later stretch's adjustments carry back. `{ dividend }`: also a cash payment per share
+   * on the join day. `flat`: a share distribution the feed doesn't adjust: the join day
+   * reads flat (that one day's own move is lost).
+   */
+  join?: 'continue' | 'flat' | { dividend: number };
+}
+
+/**
+ * Members the feed keeps under other tickers (early 2016 gap, 2026-12-18): the
+ * imported file names each by its later ticker, but the feed has the earlier
+ * years under the ticker it traded as then, or the app links the ticker to
+ * another company. Read by ticker, stretch by stretch, and vetted like former
+ * members. Hand-kept: add one only after checking the bars on both sides.
+ */
+export const LAB_PRICE_SOURCES: readonly {
+  symbol: string;
+  segments: readonly LabPriceSegment[];
+  note: string;
+}[] = [
+  {
+    symbol: 'AABA',
+    segments: [{ ticker: 'YHOO', until: '2017-06-19' }, { ticker: 'AABA' }],
+    note: 'Yahoo traded as YHOO to 2017-06-16 and as Altaba (AABA) from 2017-06-19',
+  },
+  {
+    symbol: 'ANDV',
+    segments: [{ ticker: 'TSO', until: '2017-08-01' }, { ticker: 'ANDV' }],
+    note: 'Tesoro traded as TSO to 2017-07-31 and as Andeavor (ANDV) from 2017-08-01',
+  },
+  {
+    symbol: 'BHGE',
+    segments: [{ ticker: 'BHI', until: '2017-07-05', join: { dividend: 17.5 } }, { ticker: 'BKR' }],
+    note: 'Baker Hughes (BHI, to 2017-07-03) became BHGE with a $17.50 special dividend; the feed keeps BHGE under BKR',
+  },
+  {
+    symbol: 'UAA',
+    segments: [{ ticker: 'UA', until: '2016-04-08', join: 'flat' }, { ticker: 'UAA' }],
+    note: 'Under Armour class A traded as UA to 2016-04-07 and as UAA after the class C share dividend of 2016-04-08',
+  },
+  {
+    symbol: 'WYND',
+    segments: [{ ticker: 'TNL' }],
+    note: 'Wyndham Worldwide: the feed keeps its history under TNL (Travel + Leisure)',
+  },
+  {
+    symbol: 'CBS',
+    segments: [{ ticker: 'CBS' }],
+    note: 'CBS by its own ticker (to 2019-12-04): the app links CBS to another company',
+  },
+  {
+    symbol: 'LB',
+    segments: [{ ticker: 'LB' }],
+    note: 'L Brands by its own ticker (to 2021-08-02): BBWI bars start only in 2021',
+  },
+];
+
+const sourceKey = (segments: readonly LabPriceSegment[]) => JSON.stringify(segments);
+
+/** Copies the hand-kept price sources into `lab.price_source` (for the views). */
+export async function syncPriceSources(sql: postgres.Sql): Promise<void> {
+  const rows = LAB_PRICE_SOURCES.map((p) => ({ symbol: p.symbol, source: sourceKey(p.segments) }));
+  await sql.begin(async (tx) => {
+    await tx`delete from lab.price_source where symbol <> all(${rows.map((r) => r.symbol)}::text[])`;
+    for (const r of rows)
+      await tx`
+        insert into lab.price_source (symbol, source) values (${r.symbol}, ${r.source})
+        on conflict (symbol) do update set source = excluded.source`;
+  });
+}
+
+export interface StitchInput {
+  /** Bars as requested (raw or adjusted), per ticker. */
+  bars: Record<string, readonly AlpacaBar[]>;
+  /** Raw bars per ticker (needed only for adjusted requests). */
+  raw: Record<string, readonly AlpacaBar[]>;
+  adjusted: boolean;
+}
+
+/**
+ * One series from a member's stretches: each ticker gives the days before its
+ * `until` (and from the previous `until`); earlier stretches are scaled so the
+ * adjusted prices join (see LabPriceSegment.join).
+ */
+export function stitchSegments(
+  segments: readonly LabPriceSegment[],
+  input: StitchInput,
+): AlpacaBar[] {
+  const parts: AlpacaBar[][] = segments.map((seg, i) => {
+    const from = i > 0 ? segments[i - 1]?.until : undefined;
+    return (input.bars[seg.ticker] ?? []).filter((b) => {
+      const d = barDay(b.t);
+      return (!from || d >= from) && (!seg.until || d < seg.until);
+    });
+  });
+  // Backwards: each later stretch is already on the final scale when its earlier one joins it.
+  for (let i = segments.length - 2; i >= 0; i--) {
+    const seg = segments[i] as LabPriceSegment;
+    const prev = parts[i] as AlpacaBar[];
+    const next = parts[i + 1] as AlpacaBar[];
+    const b = prev.at(-1);
+    const a = next[0];
+    let m = 1;
+    if (input.adjusted && a && b) {
+      const rawOf = (ticker: string, t: string) =>
+        input.raw[ticker]?.find((r) => r.t === t)?.c ?? null;
+      const ra = rawOf((segments[i + 1] as LabPriceSegment).ticker, a.t);
+      const rb = rawOf(seg.ticker, b.t);
+      const join = seg.join ?? 'continue';
+      if (join === 'flat') m = a.c / b.c;
+      else if (ra && rb) {
+        m = a.c / ra / (b.c / rb);
+        if (typeof join === 'object') m *= (rb - join.dividend) / rb;
+      }
+    }
+    const volumeFactor = input.adjusted && seg.join === 'flat' ? 1 / m : 1;
+    parts[i] = prev.map((r) => ({
+      ...r,
+      o: r.o * m,
+      h: r.h * m,
+      l: r.l * m,
+      c: r.c * m,
+      v: r.v * volumeFactor,
+    }));
+  }
+  return parts.flat();
 }
 
 /** How long after leaving the index a former member's bars are kept (labels need the days after). */
@@ -93,7 +248,7 @@ export type LabSymbolBars = (request: {
   adjustment: 'raw' | 'all';
 }) => Promise<Record<string, string>>;
 
-interface AlpacaBar {
+export interface AlpacaBar {
   t: string;
   o: number;
   h: number;
@@ -177,26 +332,31 @@ export async function vetFormerMembers(
   /** The groups whose former members are priced (the lake's groups). */
   groups: readonly string[] = ['sp500'],
 ): Promise<{ vetted: number; remaining: number }> {
-  const spans = await sql<{ symbol: string; from: string; to: string | null }[]>`
+  await syncPriceSources(sql);
+  const spans = await sql<
+    { symbol: string; from: string; to: string | null; source: string | null }[]
+  >`
     select p.symbol, min(p.from_date)::text as from,
-           case when bool_or(p.to_date is null) then null else max(p.to_date)::text end as to
+           case when bool_or(p.to_date is null) then null else max(p.to_date)::text end as to,
+           max(ps.source) as source
       from companion.membership_period p
-     where p.group_id = any(${groups}::text[]) and p.instrument_id is null
+      left join lab.price_source ps on ps.symbol = p.symbol
+     where p.group_id = any(${groups}::text[]) and (p.instrument_id is null or ps.symbol is not null)
        and (p.to_date is null or p.to_date > ${from})
        and not exists (select 1 from lab.former_member f where f.symbol = p.symbol
+                         and f.source is not distinct from ps.source
                          and (f.status = 'verified' or f.rule >= ${FORMER_RULE}))
      group by p.symbol order by p.symbol`;
   let vetted = 0;
   for (let i = 0; i < spans.length && i / BATCH < maxBatches; i += BATCH) {
     const batch = spans.slice(i, i + BATCH);
-    const bars = await symbolBars({
-      symbols: batch.map((s) => s.symbol),
-      start: from,
-      end,
-      adjustment: 'raw',
-    });
+    const tickers = [...new Set(batch.flatMap((s) => tickersOf(s.symbol)))];
+    const bars = await symbolBars({ symbols: tickers, start: from, end, adjustment: 'raw' });
+    const parsed = Object.fromEntries(
+      tickers.map((t) => [t, JSON.parse(bars[t] ?? '[]') as AlpacaBar[]]),
+    );
     for (const s of batch) {
-      const rows = JSON.parse(bars[s.symbol] ?? '[]') as AlpacaBar[];
+      const rows = rowsFor(s.symbol, parsed, parsed, false);
       const span = { from: s.from < from ? from : s.from, to: s.to };
       const v = vetFormer(
         rows.map((r) => barDay(r.t)),
@@ -205,21 +365,42 @@ export async function vetFormerMembers(
       );
       await sql`
         insert into lab.former_member (symbol, instrument_id, status, member_from, member_to,
-          first_day, last_day, note, rule)
+          first_day, last_day, note, rule, source)
         values (${s.symbol}, ${formerInstrumentId(s.symbol)}::uuid, ${v.status}, ${span.from}::date,
-          ${s.to}::date, ${v.first}::date, ${v.last}::date, ${v.note}, ${FORMER_RULE})
+          ${s.to}::date, ${v.first}::date, ${v.last}::date, ${v.note}, ${FORMER_RULE}, ${s.source})
         on conflict (symbol) do update set status = excluded.status,
           member_from = excluded.member_from, member_to = excluded.member_to,
           first_day = excluded.first_day, last_day = excluded.last_day, note = excluded.note,
-          rule = excluded.rule, checked_at = now()`;
+          rule = excluded.rule, source = excluded.source, checked_at = now()`;
       vetted++;
     }
   }
   return { vetted, remaining: spans.length - vetted };
 }
 
-function toSeries(json: string, cutAfter: string | null, adjustment: string): BarSeries {
-  const rows = JSON.parse(json) as AlpacaBar[];
+const sourceOf = (symbol: string) => LAB_PRICE_SOURCES.find((p) => p.symbol === symbol);
+
+/** The tickers a member's bars are read from: its price source's, else its own. */
+export const tickersOf = (symbol: string): string[] =>
+  sourceOf(symbol)?.segments.map((s) => s.ticker) ?? [symbol];
+
+/** A member's bars from the tickers' bars (stitched when it has a price source). */
+function rowsFor(
+  symbol: string,
+  bars: Record<string, readonly AlpacaBar[]>,
+  raw: Record<string, readonly AlpacaBar[]>,
+  adjusted: boolean,
+): AlpacaBar[] {
+  const source = sourceOf(symbol);
+  if (!source) return [...(bars[symbol] ?? [])];
+  return stitchSegments(source.segments, { bars, raw, adjusted });
+}
+
+function toSeries(
+  rows: readonly AlpacaBar[],
+  cutAfter: string | null,
+  adjustment: string,
+): BarSeries {
   const bars: Bar[] = [];
   for (const r of rows) {
     const day = barDay(r.t);
@@ -277,15 +458,25 @@ export function withFormerMembers(
       const [start, end, adjustment] = key.split('|') as [string, string, 'raw' | 'all'];
       for (let j = 0; j < idx.length; j += BATCH) {
         const part = idx.slice(j, j + BATCH);
-        const symbols = part.map(
+        const members = part.map(
           (i) => former.get((requests[i] as BarRequest).instrumentId)?.symbol ?? '',
         );
+        const symbols = [...new Set(members.flatMap(tickersOf))];
+        const stitched = members.some((m) => sourceOf(m));
         try {
           const answer = await symbolBars({ symbols, start, end, adjustment });
+          const parse = (a: Record<string, string>) =>
+            Object.fromEntries(symbols.map((t) => [t, JSON.parse(a[t] ?? '[]') as AlpacaBar[]]));
+          const bars = parse(answer);
+          const raw =
+            stitched && adjustment === 'all'
+              ? parse(await symbolBars({ symbols, start, end, adjustment: 'raw' }))
+              : bars;
           for (const i of part) {
             const f = former.get((requests[i] as BarRequest).instrumentId);
             const cut = f?.member_to ? addDays(f.member_to, FORMER_TAIL_DAYS) : null;
-            out[i] = toSeries(answer[f?.symbol ?? ''] ?? '[]', cut, adjustment);
+            const rows = rowsFor(f?.symbol ?? '', bars, raw, adjustment === 'all');
+            out[i] = toSeries(rows, cut, adjustment);
           }
         } catch (error) {
           for (const i of part) out[i] = error instanceof Error ? error : new Error(String(error));

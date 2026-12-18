@@ -1,4 +1,5 @@
 import type postgres from 'postgres';
+import { PERIOD_ID, PERIOD_JOINS } from './lab-former';
 
 /**
  * Is a member's listing the company that was in the index? (2026-12-17)
@@ -69,11 +70,10 @@ export async function vetListings(
     returning instrument_id::text as id`;
   const cut = await sql<{ id: string }[]>`
     with joined as (
-      select coalesce(p.instrument_id, f.instrument_id) as id,
+      select ${sql.unsafe(PERIOD_ID)} as id,
              min(greatest(p.from_date, ${labFrom}::date)) as first
         from companion.membership_period p
-        left join lab.former_member f
-          on p.instrument_id is null and f.symbol = p.symbol and f.status = 'verified'
+        ${sql.unsafe(PERIOD_JOINS)}
        where p.group_id = any(${groups}::text[]) and (p.to_date is null or p.to_date > ${labFrom})
        group by 1),
     steps as (
@@ -108,12 +108,11 @@ export async function vetListings(
          and b.instrument_id = (select id from companion.instrument
                                  where symbol = 'SPY' and id = any(${market}::uuid[]) limit 1)),
     periods as (
-      select p.group_id, p.symbol, p.from_date, coalesce(p.instrument_id, f.instrument_id) as id,
+      select p.group_id, p.symbol, p.from_date, ${sql.unsafe(PERIOD_ID)} as id,
              greatest(p.from_date, ${labFrom}::date) as a,
              least(coalesce(p.to_date, ${expected}::date + 1), ${expected}::date + 1) as b
         from companion.membership_period p
-        left join lab.former_member f
-          on p.instrument_id is null and f.symbol = p.symbol and f.status = 'verified'
+        ${sql.unsafe(PERIOD_JOINS)}
        where p.group_id = any(${groups}::text[]) and (p.to_date is null or p.to_date > ${labFrom})),
     counted as (
       select p.*, (select count(*) from spy where spy.day >= p.a and spy.day < p.b)::int as sessions,

@@ -10,6 +10,9 @@ import {
   membersOn,
   SP500_CHANGES_AFTER_IMPORT,
   SP500_PERIODS,
+  SP500_HISTORY_SPLITS,
+  quarterlyRebalanceAfter,
+  sp500ChangesDue,
   SP500_PERIODS_THROUGH,
   SYMBOL_RENAMES,
   spanCovers,
@@ -83,7 +86,9 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     const added = SP500_CHANGES_AFTER_IMPORT.filter(
       (c) => c.add && c.on > SP500_HISTORY_THROUGH,
     ).length;
-    expect(SP500_PERIODS.length).toBe(SP500_HISTORY_PERIODS.length + added);
+    expect(SP500_PERIODS.length).toBe(
+      SP500_HISTORY_PERIODS.length + added + SP500_HISTORY_SPLITS.length,
+    );
   });
 
   it('every rename is a same-day swap in the file', () => {
@@ -109,6 +114,21 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     expect(of('SYMC', '2018-01-02')).toBe('GEN');
     expect(of('HCP', '2018-01-02')).toBe('DOC');
     expect(of('SIVB', '2023-01-03')).toBe('SIVB');
+  });
+
+  it('IR before 2020-03-03 is Ingersoll-Rand plc (today TT); IR after is Gardner Denver', () => {
+    const of = (symbol: string, date: string) =>
+      currentSymbolFor(SP500_PERIODS.find((p) => p.symbol === symbol && spanCovers(p, date))!);
+    expect(of('IR', '2016-01-04')).toBe('TT');
+    expect(of('IR', '2020-03-02')).toBe('TT');
+    expect(of('IR', '2020-03-03')).toBe('IR');
+    expect(of('TT', '2020-03-03')).toBe('TT');
+    // One company, one member: no day with both IR-as-Trane and TT.
+    for (const d of ['2016-01-04', '2020-03-02', '2020-03-03', '2024-01-02'])
+      expect(
+        SP500_PERIODS.filter((p) => spanCovers(p, d) && currentSymbolFor(p) === 'TT').length,
+        d,
+      ).toBe(1);
   });
 
   it('a symbol another company used before stays apart', () => {
@@ -160,5 +180,20 @@ describe('point-in-time Nasdaq-100 membership (N765)', () => {
       expect(n, day).toBeGreaterThanOrEqual(100);
       expect(n, day).toBeLessThanOrEqual(110);
     }
+  });
+});
+
+describe('hand-kept S&P 500 changes: rebalance reminder', () => {
+  it('quarterly rebalances take effect the Monday after the third Friday', () => {
+    expect(quarterlyRebalanceAfter('2026-12-17')).toBe('2026-12-21');
+    expect(quarterlyRebalanceAfter('2026-12-21')).toBe('2027-03-22');
+    expect(quarterlyRebalanceAfter('2026-08-18')).toBe('2026-09-21');
+  });
+
+  it('is due once the next rebalance after the last check and change has passed', () => {
+    const { next } = sp500ChangesDue('2026-12-18');
+    expect(next > '2026-12-21').toBe(true);
+    expect(sp500ChangesDue('2026-12-18').due).toBe(false);
+    expect(sp500ChangesDue(next).due).toBe(true);
   });
 });
