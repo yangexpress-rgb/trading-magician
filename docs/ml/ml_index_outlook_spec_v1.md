@@ -294,3 +294,15 @@ Data check notes: part 1 (Drive "Index outlook – §5 data check, part 1") and 
     - The 2023-07-24 special rebalance used the quarterly rule (companies above 4.5% together to 40%), on shares as of 2023-07-03.
     - Multipliers are held between rebalances.
     - From 2026-05-01 weights use Modified Market Cap (direct listings and ADRs: price times the lesser of reported shares and three times float shares); the live rebuild follows it from that date.
+18. **Healthy-market dip (§6a), agreed 2026-12-18 (v1.4).**
+    - Each series uses its own index's days and members. "Down days" are close-to-close down days of that index; a flat day counts as down. The VIX 1-day change is a percentage change.
+    - It is checked on the prior close, so it serves both snapshots. BAA10Y keeps the 2-day lag. Next-day close-to-close decides "established"; the 3-day return and open-to-close are shown for information.
+    - Before 2016 it runs without the breadth filter, reported separately: SPX 1990–2015 and NDX 1990–2015 (FRED NASDAQ100 closes), both with VIX as frozen. An NDX 2001–2015 run with VXN in place of VIX (same thresholds) is shown for information only.
+    - Dec 17, 2026 is checked on data through the Dec 16 close and marked "noted afterwards".
+19. **Setup discovery (§6c), agreed 2026-12-18 (v1.4).**
+    - Expected false finds come from rerunning the whole search on up/down labels shuffled in month blocks, 100 times. The report shows the distribution, not only the mean.
+    - The model gets the stage-2 survivors (chosen on data through 2021) as features; the card shows only the stage-3 survivors.
+    - The windows (discover 2016–2020, confirm 2021, validate 2022–2024) stay fixed until a series passes. Live days serve only as the live check (≥ 30 firing days). Once a series passes and the holdout is scored, a proposal for rolling the windows goes to the owner.
+    - Quantile cut points are frozen from the discovery years (1990–2020 for member-free rules). The optional pre-market condition uses only years with ≥ 50% pre-market coverage.
+    - One Benjamini–Hochberg correction covers every rule × the four series.
+    - Retirement is checked at the quarterly run: a setup retires when its Wilson 90% interval over the validation years plus live days no longer clears 55% (45% for down setups).
