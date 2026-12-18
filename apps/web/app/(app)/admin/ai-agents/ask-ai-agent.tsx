@@ -7,7 +7,7 @@ import { ASK_AI_PROVIDERS, type AskAiProviderId } from '@/lib/ask-ai';
 import { clearAskAiAgent, saveAskAiAgent, type AskAiAgentState } from './actions';
 
 /**
- * Settings › AI agents › Your agent for Ask AI (N274, ADR 0094): the one
+ * Admin › AI agents › Your agent for Ask AI (N274, ADR 0094): the one
  * agent the Ask AI panel talks to. Its key is stored sealed and never shown
  * again; leaving the key empty keeps the stored one.
  */

@@ -56,7 +56,7 @@ const CAPABILITY = {
 } as const;
 
 /**
- * Settings › AI agents in three layers (N271): each agent shows its name, one
+ * Admin › AI agents in three layers (N271): each agent shows its name, one
  * plain line, one Connect or Disconnect button and its status; Connection
  * details and Advanced are collapsed. Only Advanced uses technical words.
  */

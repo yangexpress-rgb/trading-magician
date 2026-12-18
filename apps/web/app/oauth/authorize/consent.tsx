@@ -68,7 +68,7 @@ export function Consent({
       </fieldset>
       <p className="text-sm text-ink-muted">
         It can never start strategies, place or cancel orders, share, delete, or change billing,
-        keys or data feeds. You can revoke it any time in Settings › AI agents, where everything it
+        keys or data feeds. You can revoke it any time in Admin › AI agents, where everything it
         does is listed.
       </p>
       {error && <Alert>{error}</Alert>}

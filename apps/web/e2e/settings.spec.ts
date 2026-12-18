@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { createStrategyWithRules, group, leg, series } from './backtest-fixtures';
+import { makeAdmin } from './admin-helpers';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
@@ -49,7 +50,7 @@ test('settings sections, profile formats and notification preferences', async ({
   await signUpAndVerify(page, uniqueEmail('settings'));
   const headers = { origin: baseURL! };
 
-  // The five sections of §15.4 plus AI agents (N262) and Local research storage (N335), in order.
+  // The five sections of §15.4 plus Local research storage (N335), in order; AI agents is under Admin (N792).
   await page.goto('/settings/profile');
   await expect(
     page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link'),
@@ -59,7 +60,6 @@ test('settings sections, profile formats and notification preferences', async ({
     'Trading platforms and accounts',
     'Errors and notifications',
     'Subscription and billing',
-    'AI agents',
     'Local research storage',
     'Notifications and security',
   ]);
@@ -141,8 +141,12 @@ test('AI agents: one plain row per agent, details and Advanced collapsed (N271)'
   page,
   baseURL,
 }) => {
-  await signUpAndVerify(page, uniqueEmail('agents'));
+  const email = uniqueEmail('agents');
+  await signUpAndVerify(page, email);
+  // AI agents is an Admin tab (N792).
+  await makeAdmin(email);
   await page.goto('/settings/ai-agents');
+  await expect(page).toHaveURL(/\/admin\/ai-agents$/);
   const endpoint = `${new URL(baseURL!).origin}/api/mcp`;
   const technical = /\b(mcp|oauth|tokens?|endpoints?|scopes?|redirects?)\b/i;
 

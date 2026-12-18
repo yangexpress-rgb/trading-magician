@@ -101,7 +101,7 @@ const TOOL_WORDS: Record<string, string> = {
 
 /**
  * The Ask AI side panel (N272, N274, N275; ADR 0093–0095): a chat with the one
- * AI agent the person chose in Settings › AI agents, beside whatever screen they
+ * AI agent the person chose in Admin › AI agents, beside whatever screen they
  * are on. Each message carries the screen. Muse and Claude on a claude.ai plan
  * have no API for the app, so for them the panel has one Ask button that opens
  * the agent with the question filled in.
@@ -317,8 +317,8 @@ export function AskAiPanel({
             Claude on your claude.ai plan or Muse opens in its own tab with your question and this
             screen filled in. An agent with an API key chats with you right here.
           </p>
-          <Link href="/settings/ai-agents#ask-ai" className="font-medium underline">
-            Choose your agent in Settings › AI agents
+          <Link href="/admin/ai-agents#ask-ai" className="font-medium underline">
+            Choose your agent in Admin › AI agents
           </Link>
         </div>
       ) : (
@@ -352,7 +352,7 @@ export function AskAiPanel({
                 ) : (
                   <>
                     {' '}
-                    <Link href="/settings/ai-agents" className="underline">
+                    <Link href="/admin/ai-agents" className="underline">
                       Connect {agent.name}
                     </Link>{' '}
                     so it can read the whole screen.

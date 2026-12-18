@@ -138,10 +138,10 @@ async function runAnthropic(
 
 function anthropicErrorText(error: unknown): string {
   if (error instanceof Anthropic.AuthenticationError) {
-    return 'Claude refused the API key. Check it in Settings › AI agents.';
+    return 'Claude refused the API key. Check it in Admin › AI agents.';
   }
   if (error instanceof Anthropic.NotFoundError) {
-    return 'Claude does not know that model. Check the model in Settings › AI agents.';
+    return 'Claude does not know that model. Check the model in Admin › AI agents.';
   }
   if (error instanceof Anthropic.RateLimitError) {
     return 'Claude is rate limiting this key. Wait a moment and try again.';
@@ -213,7 +213,7 @@ async function runOpenAi(
     } | null;
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
-        throw new ChatError('The agent refused the API key. Check it in Settings › AI agents.');
+        throw new ChatError('The agent refused the API key. Check it in Admin › AI agents.');
       }
       throw new ChatError(
         `The agent did not answer (error ${res.status}${body?.error?.message ? `: ${body.error.message.slice(0, 200)}` : ''}).`,

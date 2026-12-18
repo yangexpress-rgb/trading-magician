@@ -106,8 +106,8 @@ describe('activity argument summaries', () => {
 
 describe('headerText', () => {
   it('keeps WWW-Authenticate descriptions ASCII and readable', () => {
-    expect(headerText('Connect again in Trading Magician › Settings › AI agents.')).toBe(
-      'Connect again in Trading Magician > Settings > AI agents.',
+    expect(headerText('Connect again in Trading Magician › Admin › AI agents.')).toBe(
+      'Connect again in Trading Magician > Admin > AI agents.',
     );
     expect(headerText('say "hi" — ok')).toBe('say hi  ok');
   });
