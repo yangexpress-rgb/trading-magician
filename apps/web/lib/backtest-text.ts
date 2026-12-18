@@ -1,3 +1,4 @@
+import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
 import type { BacktestRunStatusDto, BacktestRunSummaryDto, BacktestTradeDto } from '@tm/contracts';
 import {
   BACKTEST_INTERVAL_NAMES,
@@ -74,7 +75,7 @@ export function formatSignedMoney(value: string | number, currency = 'USD'): str
 export function formatPct(value: string | number | null, signed = false): string {
   if (value === null) return '—';
   const n = Number(value);
-  const body = `${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
+  const body = `${Math.abs(n).toLocaleString('en-US', TWO_DECIMALS)}%`;
   if (!signed) return n < 0 ? `−${body}` : body;
   return n > 0 ? `+${body}` : n < 0 ? `−${body}` : body;
 }
@@ -124,12 +125,12 @@ export function metricTiles(m: BacktestMetrics, currency = 'USD'): MetricTile[] 
     },
     {
       label: 'Profit factor',
-      value: m.profitFactor ?? '—',
+      value: shownDecimal(m.profitFactor),
       detail: m.profitFactor === null ? 'No losing cycles' : 'Gains ÷ losses',
     },
     {
       label: 'Sharpe ratio',
-      value: m.sharpe ?? '—',
+      value: shownDecimal(m.sharpe),
       detail: m.sharpe === null ? 'Needs 20 trading days' : 'Annualised, daily returns',
     },
     {
@@ -244,7 +245,7 @@ export function atrStopText(stop: NonNullable<BacktestTradeDto['atrStop']>): str
 export function expectedMoveText(m: NonNullable<BacktestTradeDto['expectedMove']>): string {
   const pct = (Number(m.movePct) * 100).toFixed(2);
   const side = { either: 'either way', gain: 'gain only', loss: 'loss only' }[m.side];
-  return `Band ${m.lower}–${m.upper} = entry ${m.entryPrice} ± ${m.multiple} × ${pct}% (${m.horizon}-day expected move), ${side}`;
+  return `Band ${shownDecimal(m.lower)}–${shownDecimal(m.upper)} = entry ${shownDecimal(m.entryPrice)} ± ${shownDecimal(m.multiple)} × ${pct}% (${m.horizon}-day expected move), ${side}`;
 }
 
 export type TradeDirection = 'long' | 'short' | 'long_short';

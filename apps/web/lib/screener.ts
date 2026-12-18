@@ -1,3 +1,4 @@
+import { TWO_DECIMALS } from '@tm/domain';
 import {
   getMetric,
   isStockGroupId,
@@ -590,7 +591,7 @@ export function screenPresets(iexVolumes: boolean): ScreenPreset[] {
 
 // --- Formatting --------------------------------------------------------------
 
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', ...TWO_DECIMALS });
 
 export function formatCell(value: number | null, format: ColumnFormat): string {
   if (value === null) return '—';
@@ -598,7 +599,7 @@ export function formatCell(value: number | null, format: ColumnFormat): string {
     case 'price':
       return `${value < 0 ? '−' : ''}$${Math.abs(value).toLocaleString('en-US', {
         minimumFractionDigits: 2,
-        maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2,
+        maximumFractionDigits: 2,
       })}`;
     case 'pct':
       return `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)}%`;

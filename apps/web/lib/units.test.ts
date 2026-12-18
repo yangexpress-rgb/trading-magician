@@ -12,11 +12,11 @@ describe('units on the value (N284)', () => {
     expect(formatPrice('123.4')).toBe('$123.40');
     expect(formatPrice('-2')).toBe('−$2.00');
     expect(formatCell(12.3, 'price')).toBe('$12.30');
-    expect(formatCell(1.2e9, 'money')).toBe('$1.2B');
+    expect(formatCell(1.2e9, 'money')).toBe('$1.20B');
   });
 
   it('percentages carry %', () => {
-    expect(formatPct('-2.8', true)).toBe('−2.8%');
+    expect(formatPct('-2.8', true)).toBe('−2.80%');
     expect(formatPct('0.03', true)).toBe('+0.03%');
     expect(formatCell(2.5, 'pct')).toBe('+2.50%');
   });

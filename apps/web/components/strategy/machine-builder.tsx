@@ -1,5 +1,6 @@
 'use client';
 
+import { twoDecimalsPlain } from '@tm/domain';
 import { ApiError, type StrategyDetailDto } from '@tm/contracts';
 import {
   machineDefinitionSchema,
@@ -310,9 +311,10 @@ export function MachineBuilder({
                       ? '100% cash'
                       : [
                           ...s.targets.map(
-                            (t) => `${symbol(t.instrumentId) ?? '?'} ${t.weightPct || 0}%`,
+                            (t) =>
+                              `${symbol(t.instrumentId) ?? '?'} ${twoDecimalsPlain(Number(t.weightPct || 0))}%`,
                           ),
-                          ...(held < 100 ? [`cash ${+(100 - held).toFixed(4)}%`] : []),
+                          ...(held < 100 ? [`cash ${twoDecimalsPlain(100 - held)}%`] : []),
                         ].join(' + ')}
                   </p>
                   <ul className="mt-2 space-y-2">

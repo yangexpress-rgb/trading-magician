@@ -1,3 +1,4 @@
+import { TWO_DECIMALS, twoDecimals } from '@tm/domain';
 import type {
   BacktestOrder,
   ConditionCheck,
@@ -56,11 +57,11 @@ export const ORDER_OUTCOMES: Record<OrderOutcome, { label: string; tone: Tone }>
   not_sent: { label: 'Not sent', tone: 'neutral' },
 };
 
-/** A stored value as written in the tables: 2 decimals, or 4 below 1, grouped. */
+/** A stored value as written in the tables: 2 decimals when not whole (N776), grouped. */
 export function formatValue(v: string | null | undefined): string {
   if (v === null || v === undefined) return 'no data';
   const n = Number(v);
-  return n.toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) >= 1 ? 2 : 4 });
+  return n.toLocaleString('en-US', TWO_DECIMALS);
 }
 
 /** The comparisons of a tree, in the order they appear. */
@@ -110,11 +111,11 @@ export function describeValues(c: Comparison, check: ConditionCheck | undefined)
   return notes.length > 0 ? `${values} (${notes.join('; ')})` : values;
 }
 
-/** "(percentile 93.1 among 252 earlier values)" for an own standing's check (N440). */
+/** "(percentile 93.10 among 252 earlier values)" for an own standing's check (N440). */
 function standingText(check: ConditionCheck): string {
   const s = check.standing;
   if (!s || s.percentile === null) return '(too few earlier values to rank)';
-  const pct = Math.round(s.percentile * 1000) / 10;
+  const pct = twoDecimals(s.percentile * 100);
   return `(percentile ${pct} among ${s.window} earlier values)`;
 }
 

@@ -711,8 +711,7 @@ async function judgeOptionExits(
             ? (sold ? mid.openPrice.minus(touch.priceNow) : touch.priceNow.minus(mid.openPrice))
                 .div(mid.openPrice)
                 .times(100)
-                .toDecimalPlaces(1)
-                .toString()
+                .toFixed(2)
             : undefined;
         lines.push(
           `${args.blockLabel} profit target ${e.pct}%: ${sold ? 'credit' : 'paid'} ${d(mid.openPrice)} · ${

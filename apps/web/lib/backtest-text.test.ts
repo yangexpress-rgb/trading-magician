@@ -39,7 +39,7 @@ const metrics: BacktestMetrics = {
 describe('back-test text', () => {
   it('signs returns and amounts in words, not only colour', () => {
     expect(formatPct('4.25', true)).toBe('+4.25%');
-    expect(formatPct('-1.5', true)).toBe('−1.5%');
+    expect(formatPct('-1.5', true)).toBe('−1.50%');
     expect(formatPct(null)).toBe('—');
     expect(formatSignedMoney('-22')).toBe('−$22.00');
     expect(formatSignedMoney('97.9')).toBe('+$97.90');

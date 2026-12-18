@@ -151,7 +151,7 @@ describe('describeOrder', () => {
 describe('describeValues', () => {
   it('shows both sides, and the previous bar for crosses', () => {
     expect(describeValues(cmp('gt'), { id: 'c', truth: true, left: '101.5', right: '100' })).toBe(
-      '101.5 vs 100',
+      '101.50 vs 100',
     );
     expect(
       describeValues(cmp('crosses_above'), {
@@ -220,7 +220,7 @@ describe('own standings in the Why line (N440)', () => {
       standing: { percentile: 0.931, window: 252 },
     };
     expect(describeValues(cmp('own_high'), check)).toBe(
-      '0.0451 (percentile 93.1 among 252 earlier values)',
+      '0.05 (percentile 93.10 among 252 earlier values)',
     );
   });
   it('says when there are too few earlier values', () => {

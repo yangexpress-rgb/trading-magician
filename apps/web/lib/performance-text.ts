@@ -1,3 +1,4 @@
+import { shownDecimal } from '@tm/domain';
 import {
   PERFORMANCE_ASSET_CLASSES,
   performanceQuery,
@@ -159,7 +160,7 @@ export function performanceTiles(s: PerformanceSummaryDto): MetricTile[] {
         { text: t.averageLoss ? formatSignedMoney(t.averageLoss) : '—', sign: t.averageLoss },
       ],
     },
-    { label: 'Profit factor', value: t.profitFactor ?? '—' },
+    { label: 'Profit factor', value: shownDecimal(t.profitFactor) },
     {
       label: 'Trades',
       value: String(t.count),
@@ -183,7 +184,7 @@ export function performanceTiles(s: PerformanceSummaryDto): MetricTile[] {
   if (!s.filtered) {
     tiles.push({
       label: 'Sharpe ratio',
-      value: s.equity.sharpe ?? '—',
+      value: shownDecimal(s.equity.sharpe),
       ...(s.equity.sharpe ? {} : { detail: 'Needs 20 sessions' }),
     });
   }

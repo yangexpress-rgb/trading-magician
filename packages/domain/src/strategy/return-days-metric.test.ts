@@ -53,7 +53,7 @@ describe('Return (days), N732', () => {
   it('1 day ending today is today over yesterday', () => {
     const v = computeMetric(days(1, 0), SPY, reader(CLOSES), 0);
     expect(v?.toString()).toBe(new Decimal('396.00').div('400.40').minus(1).toString());
-    expect(formatMetric(days(1, 0), v)).toBe('-1.1%');
+    expect(formatMetric(days(1, 0), v)).toBe('-1.10%');
   });
 
   it('5 days ending 1 day ago is close[t−1] / close[t−6] − 1', () => {

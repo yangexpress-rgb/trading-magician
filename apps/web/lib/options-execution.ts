@@ -1,3 +1,4 @@
+import { shownDecimal } from '@tm/domain';
 import type { PositionLine } from '@tm/db';
 import type { ProcessExit, TradeOrder } from '@tm/domain';
 
@@ -222,7 +223,7 @@ export function heldSets(input: {
 export function exitShortWords(e: ProcessExit): string {
   switch (e.kind) {
     case 'optionTarget':
-      return `profit target ${e.pct}%`;
+      return `profit target ${shownDecimal(e.pct)}%`;
     case 'optionDte':
       return `time close ${e.days} ${e.days === 1 ? 'day' : 'days'} before expiry`;
     case 'optionRoll':
@@ -232,7 +233,7 @@ export function exitShortWords(e: ProcessExit): string {
     case 'optionDelta':
       return `delta exit at ${e.delta}${e.scope === 'leg' ? ' (touched leg)' : ''}`;
     case 'optionPin':
-      return `expiry-day close from ${e.time}${Number(e.bufferPct) > 0 ? ` (within ${e.bufferPct}%)` : ''}`;
+      return `expiry-day close from ${e.time}${Number(e.bufferPct) > 0 ? ` (within ${shownDecimal(e.bufferPct)}%)` : ''}`;
   }
 }
 

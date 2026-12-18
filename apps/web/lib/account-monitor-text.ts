@@ -15,7 +15,7 @@ export function dollars(value: string | number): string {
 
 /** "2.7×" */
 export function multipleText(multiple: string | null): string | null {
-  return multiple === null ? null : `${Number(multiple).toFixed(1)}×`;
+  return multiple === null ? null : `${Number(multiple).toFixed(2)}×`;
 }
 
 /** A ratio as a whole percentage: "139%". */

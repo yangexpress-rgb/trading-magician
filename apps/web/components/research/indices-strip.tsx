@@ -130,7 +130,7 @@ function RangeBar({
   if (low === null || high === null) return <span>—</span>;
   const at =
     last === null || high <= low ? null : Math.min(1, Math.max(0, (last - low) / (high - low)));
-  const pct = at === null ? null : `${(at * 100).toFixed(1)}%`;
+  const pct = at === null ? null : `${(at * 100).toFixed(2)}%`;
   return (
     <div
       className={wide ? 'w-full' : 'w-44 min-w-[9rem]'}
@@ -265,8 +265,8 @@ export function IndicesStrip({
           'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day, corrected by how far that ran from Cboe’s official values earlier today; they can differ from the official index by a few points. '}
         {accuracy.map((a) => (
           <span key={a.symbol} data-testid="strip-accuracy">
-            {a.symbol} est. vs official on {a.date}: average gap {a.meanAbsPct.toFixed(3)}%, largest{' '}
-            {a.maxAbsPct.toFixed(3)}% ({a.n} readings).{' '}
+            {a.symbol} est. vs official on {a.date}: average gap {a.meanAbsPct.toFixed(2)}%, largest{' '}
+            {a.maxAbsPct.toFixed(2)}% ({a.n} readings).{' '}
           </span>
         ))}
         Indices can&rsquo;t be traded. Strategies read their daily closes, never these quotes. No

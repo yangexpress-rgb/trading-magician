@@ -20,7 +20,7 @@ describe('IV percentile gate (N566)', () => {
       percentile: 57.49,
       asOf: '2026-12-03',
       historyDays: 247,
-      words: "SPY's IV percentile 57.5 on 2026-12-03 (247 days of history) is at or above 50",
+      words: "SPY's IV percentile 57.49 on 2026-12-03 (247 days of history) is at or above 50",
     });
   });
 
@@ -28,7 +28,7 @@ describe('IV percentile gate (N566)', () => {
     expect(ivGateCheck(gate, signal(50, 200), 'SPY').pass).toBe(true);
     const low = ivGateCheck(gate, signal(49.9, 200), 'SPY');
     expect(low).toMatchObject({ pass: false, unknown: false });
-    expect(low.words).toBe("sat out: SPY's IV percentile 49.9 on 2026-12-03 is below 50");
+    expect(low.words).toBe("sat out: SPY's IV percentile 49.90 on 2026-12-03 is below 50");
   });
 
   it('UNKNOWN never opens: warming up, or no reading in the last 5 trading days', () => {
@@ -107,7 +107,7 @@ describe('IV percentile range (N716)', () => {
     for (const v of [0, 49.9, 50, 50.1, 100])
       expect(ivGateCheck(floor, signal(v), 'SPY').pass).toBe(v >= 50);
     expect(ivGateCheck(floor, signal(49.9), 'SPY').words).toBe(
-      "sat out: SPY's IV percentile 49.9 on 2026-12-12 is below 50",
+      "sat out: SPY's IV percentile 49.90 on 2026-12-12 is below 50",
     );
     expect(ivGateNeeds(floor)).toBe('at least 50');
   });

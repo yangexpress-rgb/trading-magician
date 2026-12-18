@@ -46,7 +46,7 @@ test('fonts and text sizes change at once, show the real size and survive a relo
 
   await content.getByLabel('Font').selectOption('georgia');
   await content.getByLabel('Size').selectOption('120');
-  await expect(content.getByText('Now: Georgia, 16.8 px')).toBeVisible();
+  await expect(content.getByText('Now: Georgia, 16.80 px')).toBeVisible();
   // The whole app: the interface size scales every rem.
   await page
     .getByRole('listitem')
@@ -88,7 +88,7 @@ test('the sidebar takes its own font and size', async ({ page }) => {
   await expect
     .poll(() => link.evaluate((el) => getComputedStyle(el).fontFamily))
     .toMatch(/Georgia/);
-  await expect(sidebar.getByText('Now: Georgia, 16.8 px')).toBeVisible();
+  await expect(sidebar.getByText('Now: Georgia, 16.80 px')).toBeVisible();
   // The rest of the interface is unchanged.
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))

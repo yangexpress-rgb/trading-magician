@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
 import {
   capitalChangePreview,
   capitalOf,
@@ -19,8 +20,7 @@ const dollars = (v: string) =>
   new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
+    ...TWO_DECIMALS,
   }).format(Number(v));
 
 const LIMIT_NAMES = {
@@ -143,7 +143,7 @@ export function InitialCapitalField({
           <ul className="mt-1 list-disc pl-5">
             {shown.legs.map((l) => (
               <li key={l.id}>
-                {l.label}: {l.pct}% = {dollars(l.from)} → {dollars(l.to)}
+                {l.label}: {shownDecimal(l.pct)}% = {dollars(l.from)} → {dollars(l.to)}
               </li>
             ))}
             {shown.limits.map((l) => (

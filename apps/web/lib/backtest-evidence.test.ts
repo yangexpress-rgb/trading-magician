@@ -36,11 +36,11 @@ describe('comparisonEvidence (N218)', () => {
       symbol,
     );
     expect(ev.elements).toEqual([
-      { label: 'this instrument close', value: '105.2' },
+      { label: 'this instrument close', value: '105.20' },
       { label: '(this instrument close 1 bar ago × 1.03)', value: '103' },
       { label: 'this instrument close 1 bar ago', value: '100', inside: true },
     ]);
-    expect(ev.reason).toBe('105.2 ≥ 103');
+    expect(ev.reason).toBe('105.20 ≥ 103');
   });
 
   it('says why a comparison did not hold, and which records it read', () => {
@@ -112,7 +112,7 @@ describe('comparisonEvidence (N218)', () => {
     );
     expect(ev.elements.slice(1)).toEqual([
       { label: 'Entry price', value: '53.08', inside: true },
-      { label: 'Best close since entry', value: '53.3', inside: true },
+      { label: 'Best close since entry', value: '53.30', inside: true },
       { label: 'Close checked', value: '52.73', inside: true },
     ]);
     expect(ev.reason).toBe('1.07 > 1');

@@ -1,3 +1,4 @@
+import { shownDecimal } from '@tm/domain';
 import type { PhaseName, StrategyDefinition } from '@tm/domain';
 import { Card } from '@tm/ui';
 import {
@@ -116,7 +117,13 @@ export function VersionSummary({
             if (v === undefined) return [label, 'Not set'];
             return [
               label,
-              unit === 'money' ? `${baseCurrency} ${v}` : unit === 'pct' ? `${v}%` : String(v),
+              unit === 'money'
+                ? `${baseCurrency} ${shownDecimal(String(v))}`
+                : unit === 'pct'
+                  ? `${shownDecimal(String(v))}%`
+                  : typeof v === 'boolean'
+                    ? String(v)
+                    : shownDecimal(v),
             ];
           })}
         />

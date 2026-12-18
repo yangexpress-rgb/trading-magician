@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '../decimals';
 import Decimal from 'decimal.js';
 
 /**
@@ -309,9 +310,9 @@ export function cycleLadder(
   return null;
 }
 
-/** "670", "63.5": a strike without trailing zeros, for the short "670P" form. */
+/** "670", "63.50": a whole strike stays whole, otherwise two decimals (N776), for the "670P" form. */
 function trimStrike(d: Decimal): string {
-  return d.toDecimalPlaces(2).toString();
+  return twoDecimalsPlain(d.toNumber());
 }
 
 /**
@@ -385,7 +386,7 @@ export function cycleNow(input: {
         : (r.kind === 'credit' ? r.open.minus(r.touch) : r.touch.minus(r.open))
             .div(r.open)
             .times(100)
-            .toDecimalPlaces(1));
+            .toDecimalPlaces(2));
     return {
       source: 'exit_check',
       at: r.at.toISOString(),
@@ -395,7 +396,7 @@ export function cycleNow(input: {
       openPnl: money(openPnl),
       realised: realised ? money(realised) : null,
       net: money(net),
-      returnPct: captured ? captured.toFixed(1) : null,
+      returnPct: captured ? captured.toFixed(2) : null,
       returnBasis: r.kind === 'credit' ? 'credit_captured' : 'debit_paid',
       note: null,
       ladder,

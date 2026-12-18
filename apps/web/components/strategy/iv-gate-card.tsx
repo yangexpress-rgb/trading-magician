@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '@tm/domain';
 import {
   ivGateCheck,
   ivGateNeeds,
@@ -34,9 +35,7 @@ export function IvGateCard({
           <>
             Latest stored reading for {symbol}:{' '}
             <span className="text-content">
-              {pct === null || pct === undefined
-                ? 'unknown'
-                : (Math.round(pct * 10) / 10).toString()}
+              {pct === null || pct === undefined ? 'unknown' : twoDecimalsPlain(pct)}
             </span>{' '}
             on {signal.asOfDate}, over {signal.ivHistoryDays} days of IV history (it needs 120).
           </>

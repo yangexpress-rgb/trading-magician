@@ -727,7 +727,7 @@ describe('where an open cycle stands now (N675, Cycles live-data brief)', () => 
       price: '-1.10',
       value: '-110.00',
       openPnl: '139.35',
-      returnPct: '56.0',
+      returnPct: '56.00',
       returnBasis: 'credit_captured',
     });
     expect(trade?.now?.ladder?.breakevenHigh).toBe('112.50');

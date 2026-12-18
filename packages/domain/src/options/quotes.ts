@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { twoDecimalsPlain } from '../decimals';
 import { OPTIONS_DEFAULTS } from './trading';
 
 /**
@@ -68,8 +69,8 @@ export function optionQuoteProblem(input: {
   if (spreadPct.gt(maxSpread))
     return {
       code: 'option_spread_wide',
-      message: `The order for the ${contract} wasn't sent because its spread was ${spreadPct.toDecimalPlaces(1).toString()}% of the mid (the limit is ${maxSpread.toString()}%)`,
-      why: `its spread was ${spreadPct.toDecimalPlaces(1).toString()}% of the mid (the limit is ${maxSpread.toString()}%)`,
+      message: `The order for the ${contract} wasn't sent because its spread was ${twoDecimalsPlain(spreadPct.toNumber())}% of the mid (the limit is ${maxSpread.toString()}%)`,
+      why: `its spread was ${twoDecimalsPlain(spreadPct.toNumber())}% of the mid (the limit is ${maxSpread.toString()}%)`,
       detail: {
         spreadPct: spreadPct.toDecimalPlaces(2).toString(),
         limitPct: maxSpread.toString(),

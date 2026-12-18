@@ -379,7 +379,7 @@ export function MoodChart({
                 textAnchor="end"
                 fill="var(--tm-ink-muted)"
               >
-                {formatPercent(v, 1)}
+                {formatPercent(v)}
               </text>
             </g>
           ))}
@@ -565,7 +565,7 @@ function Chip({
       <span className="inline-block h-2 w-2 rounded-full" style={{ background: color }} />
       <span className="text-ink-muted">{label}</span>
       <span>{value ?? '—'}</span>
-      {pct != null && <span className="text-ink-muted">({formatPercent(pct, 2)})</span>}
+      {pct != null && <span className="text-ink-muted">({formatPercent(pct)})</span>}
     </span>
   );
 }

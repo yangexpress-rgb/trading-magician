@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal, twoDecimalsPlain } from '@tm/domain';
 import {
   actionWords,
   addBlockLeg,
@@ -919,7 +920,7 @@ function BlockCard({
                   const s = exitOf('optionStop');
                   if (!s) return undefined;
                   const m = Number(s.multiple);
-                  return `Fires when buying ${set ? 'the set' : 'it'} back costs ${m} × the credit taken, a net loss of ${Number((m - 1).toFixed(4))} × the credit. A $6.20 credit fires at $${(6.2 * m).toFixed(2)}.`;
+                  return `Fires when buying ${set ? 'the set' : 'it'} back costs ${twoDecimalsPlain(m)} × the credit taken, a net loss of ${twoDecimalsPlain(m - 1)} × the credit. A $6.20 credit fires at $${(6.2 * m).toFixed(2)}.`;
                 })()}
                 onChange={(v) =>
                   setExit(
@@ -1012,7 +1013,7 @@ function BlockCard({
                   if (!p) return undefined;
                   const buffer =
                     Number(p.bufferPct) > 0
-                      ? `in the money or within ${p.bufferPct}% of its strike`
+                      ? `in the money or within ${shownDecimal(p.bufferPct)}% of its strike`
                       : 'in the money (0 = strictly in the money)';
                   return `From ${p.time} ET on its expiry day, a sold leg ${buffer} is bought back; the other legs ride to expiry.${set ? ' This replaces the app’s 3:00 PM close of the whole set on expiry day.' : ''} Back tests judge it on the expiry day’s close.`;
                 })()}

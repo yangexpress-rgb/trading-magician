@@ -144,9 +144,9 @@ describe('fundamental metrics (v1.2 item 6)', () => {
   });
 
   it('formats dollar amounts', () => {
-    expect(formatMetric({ metric: 'revenue_ttm', params: {} }, new Decimal(3.2e9))).toBe('$3.2B');
+    expect(formatMetric({ metric: 'revenue_ttm', params: {} }, new Decimal(3.2e9))).toBe('$3.20B');
     expect(formatMetric({ metric: 'net_income_ttm', params: {} }, new Decimal(-4.5e6))).toBe(
-      '−$4.5M',
+      '−$4.50M',
     );
   });
 

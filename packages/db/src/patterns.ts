@@ -674,7 +674,7 @@ export async function factorStoreHasRows(db: Db): Promise<boolean> {
   return Boolean(rows[0]?.any);
 }
 
-const pctText = (v: number) => `${(v * 100).toFixed(1)}%`;
+const pctText = (v: number) => `${(v * 100).toFixed(2)}%`;
 
 function windowLine(label: string, w: PatternStats['discovery']): string {
   return `- ${label}: ${hitRateWords(w)} hit; base rate ${pctText(w.baseRate)}; lift ${w.lift.toFixed(2)}; Wilson 95% lower bound ${pctText(w.wilsonLower)}${w.pValue !== null && w.pValue !== undefined ? `; one-sided binomial p ${w.pValue.toPrecision(2)}` : ''}.`;

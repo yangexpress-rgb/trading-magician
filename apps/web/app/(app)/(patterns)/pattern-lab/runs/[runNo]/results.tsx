@@ -180,7 +180,7 @@ export function RunResults({ result, lockbox }: { result: LabRunResult; lockbox:
             {n(result.trials.search)} combinations tried ({n(result.trials.effective)} once alike
             ones are grouped)
             {result.outOfSample
-              ? `; ${n(result.outOfSample.tested)} candidates tested out of sample (${result.outOfSample.effective.toFixed(1)} once alike ones are grouped)`
+              ? `; ${n(result.outOfSample.tested)} candidates tested out of sample (${result.outOfSample.effective.toFixed(2)} once alike ones are grouped)`
               : ''}
             ; {result.control.runs ?? 1} control run{(result.control.runs ?? 1) === 1 ? '' : 's'}{' '}
             tried {n(result.trials.control)} on scrambled outcomes.
@@ -225,7 +225,7 @@ export function ResultAdvanced({ result }: { result: LabRunResult }) {
       <dt className="text-ink-muted">Trials</dt>
       <dd>
         {n(result.trials.total)} in all, {n(result.trials.perFold)} per yearly search; effective
-        ratio {result.trials.effectiveRatio.toFixed(3)}
+        ratio {result.trials.effectiveRatio.toFixed(2)}
       </dd>
       <dt className="text-ink-muted">Control</dt>
       <dd>
@@ -245,7 +245,7 @@ export function ResultAdvanced({ result }: { result: LabRunResult }) {
         {result.screens
           .map(
             (s) =>
-              `${s.testYear}: trees ${s.aucTrees?.toFixed(3) ?? '—'}, logistic ${s.aucLogistic?.toFixed(3) ?? '—'}`,
+              `${s.testYear}: trees ${s.aucTrees?.toFixed(2) ?? '—'}, logistic ${s.aucLogistic?.toFixed(2) ?? '—'}`,
           )
           .join('; ')}
       </dd>

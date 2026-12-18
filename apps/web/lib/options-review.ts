@@ -55,10 +55,10 @@ export function optionsReviews(trades: readonly PerformanceTradeDto[]): OptionsR
       strategyNumber: first?.strategyNumber ?? null,
       completed: n,
       wins,
-      winRatePct: n === 0 ? null : ((wins / n) * 100).toFixed(1),
+      winRatePct: n === 0 ? null : ((wins / n) * 100).toFixed(2),
       net: cents(total),
       averageNet: n === 0 ? null : (total / n / 100).toFixed(2),
-      averageDaysHeld: n === 0 ? null : (done.reduce((s, t) => s + t.daysHeld, 0) / n).toFixed(1),
+      averageDaysHeld: n === 0 ? null : (done.reduce((s, t) => s + t.daysHeld, 0) / n).toFixed(2),
       byEnding: [...groups.entries()]
         .map(([label, g]) => ({ label, cycles: g.cycles, net: cents(g.cents) }))
         .sort((a, b) => Math.abs(toCents(b.net)) - Math.abs(toCents(a.net)) || b.cycles - a.cycles),

@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal } from '@tm/domain';
 import type {
   AccountAdjustmentDto,
   AccountHoldingRowDto,
@@ -454,7 +455,7 @@ function Books({ card }: { card: AccountMonitorCardDto }) {
               <Td>{RUN_STATUS[b.status]}</Td>
               <Td numeric>{formatMoney(b.cash)}</Td>
               <Td numeric>{formatMoney(b.equity)}</Td>
-              <Td numeric>{b.pctOfAccount === null ? '—' : `${b.pctOfAccount}%`}</Td>
+              <Td numeric>{b.pctOfAccount === null ? '—' : `${shownDecimal(b.pctOfAccount)}%`}</Td>
               <Td numeric>{formatMoney(b.startingCapital)}</Td>
             </tr>
           ))}
@@ -778,7 +779,7 @@ function Corrections({
   );
 }
 
-const pctText = (v: string | null) => (v === null ? '' : ` (${v}%)`);
+const pctText = (v: string | null) => (v === null ? '' : ` (${shownDecimal(v)}%)`);
 
 /**
  * What the account holds (N514): cash against invested, as a bar and in
@@ -869,7 +870,7 @@ function Holdings({ card, when }: { card: AccountMonitorCardDto; when: (iso: str
                 >
                   <GainPct value={r.unrealizedPct} />
                 </Td>
-                <Td numeric>{r.pctOfEquity === null ? '—' : `${r.pctOfEquity}%`}</Td>
+                <Td numeric>{r.pctOfEquity === null ? '—' : `${shownDecimal(r.pctOfEquity)}%`}</Td>
                 {h.source === 'broker' && (
                   <Td numeric>
                     {r.differs ? (
@@ -906,7 +907,7 @@ export function CompositionBar({ holdings: h }: { holdings: AccountHoldingsDto }
   return (
     <div
       role="img"
-      aria-label={`Cash ${h.cashPct ?? '—'}%, long ${h.longPct ?? '—'}%${short > 0 ? `, short ${short.toFixed(1)}%` : ''} of ${dollars(h.equity)} equity`}
+      aria-label={`Cash ${shownDecimal(h.cashPct)}%, long ${shownDecimal(h.longPct)}%${short > 0 ? `, short ${short.toFixed(2)}%` : ''} of ${dollars(h.equity)} equity`}
       className="space-y-1"
     >
       <div className="flex h-3 w-full overflow-hidden rounded bg-line">

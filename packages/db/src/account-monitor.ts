@@ -570,7 +570,7 @@ export async function accountCard(
       equity: money(bookEquity),
       pctOfAccount:
         equity && equity.gt(0)
-          ? bookEquity.div(equity).times(100).toDecimalPlaces(1).toFixed(1)
+          ? bookEquity.div(equity).times(100).toDecimalPlaces(2).toFixed(2)
           : null,
     };
   });

@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '@tm/domain';
 import {
   COMPLETION_DAYS,
   loadData,
@@ -832,7 +833,7 @@ export function nextAttemptText(
 
 /**
  * N647: each holding the move still has to change, as held vs target: "SQQQ:
- * holds 32 (30.1% of $4,998.20) vs target 80% (54 still to buy)".
+ * holds 32 (30.07% of $4,998.20) vs target 80% (54 still to buy)".
  */
 export function holdingsVsTarget(
   def: MachineDefinition,
@@ -855,10 +856,10 @@ export function holdingsVsTarget(
     .filter((l) => !l.quantity.isZero())
     .map((l) => {
       const target = targets.get(l.instrumentId) ?? new Decimal(0);
-      const nowPct = target.minus(l.fraction.times(100)).toDecimalPlaces(1);
+      const nowPct = target.minus(l.fraction.times(100)).toDecimalPlaces(2);
       const left = l.quantity.abs().toString();
       const todo = l.quantity.isNegative() ? `${left} still to sell` : `${left} still to buy`;
-      return `${symbol(l.instrumentId)}: holds ${held(l.instrumentId).toString()} (${nowPct.toString()}% of $${equity}) vs target ${target.toString()}% (${todo})`;
+      return `${symbol(l.instrumentId)}: holds ${held(l.instrumentId).toString()} (${twoDecimalsPlain(nowPct.toNumber())}% of $${equity}) vs target ${twoDecimalsPlain(target.toNumber())}% (${todo})`;
     });
   return parts.join('; ');
 }

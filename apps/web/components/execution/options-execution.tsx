@@ -1,3 +1,4 @@
+import { shownDecimal } from '@tm/domain';
 import {
   formatDateTime,
   netPriceText,
@@ -361,7 +362,7 @@ function OrderLife({ order: o, prefs }: { order: TradeOrder; prefs: DisplayPrefe
           <span className="tabular-nums text-ink-muted">{time(s.at, prefs)}</span> —{' '}
           {s.net
             ? `Stepped to ${netPriceText(s.net)}`
-            : `Re-priced the ${s.leg?.words ?? 'leg'} leg to $${s.leg?.limit ?? '—'}`}
+            : `Re-priced the ${s.leg?.words ?? 'leg'} leg to $${shownDecimal(s.leg?.limit)}`}
           {s.step !== null && s.steps !== null ? ` (step ${s.step} of ${s.steps})` : ''}.
         </li>
       ))}

@@ -153,7 +153,7 @@ describe('Cycles list live figures (N675)', () => {
 
   it('an open condor: NOW from its exit check with time and basis, RETURN captured, NET open', () => {
     expect(cell('now', condor)).toBe('−2.14 debit at the touch · exit check Dec 9, 3:45 PM ET');
-    expect(cell('return', condor)).toBe('+7.8% of the credit captured so far');
+    expect(cell('return', condor)).toBe('+7.80% of the credit captured so far');
     expect(cell('net', condor)).toBe('+$18.00 · open');
   });
 
