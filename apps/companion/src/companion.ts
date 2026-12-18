@@ -20,6 +20,7 @@ import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
 import { runOutlookClock } from './lab-outlook-clock';
+import { backupOutlookRecord } from './outlook-backup';
 
 /** The companion's version, sent with each hello. */
 export const COMPANION_VERSION = '0.4.0';
@@ -385,6 +386,9 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
               }),
               prepare: outlookPrepare(store.sql, outlookCloud, options.log),
               log: options.log,
+              ...(backupDir
+                ? { backup: () => backupOutlookRecord(store.sql, options.home, backupDir) }
+                : {}),
             },
             clockStop.signal,
           );

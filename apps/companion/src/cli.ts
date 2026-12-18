@@ -9,6 +9,7 @@ import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
 import { backupMlStore, backupRefusal, ML_BACKUP_ENV, mlBackupDir } from './ml-backup';
+import type * as OutlookBackup from './outlook-backup';
 
 /**
  * The companion's command line, until S3's setup flow wraps it:
@@ -888,6 +889,15 @@ async function mlOutlookLive(
         ? `The clock last looked at ${seen.toISOString()} (it looks every 30 seconds while the companion runs).`
         : 'The clock has not run on this computer yet.',
     );
+    const { outlookBackupState } = await import('./outlook-backup');
+    const full = await readConfig(home);
+    const backup = await outlookBackupState(store.sql, mlBackupDir(full?.mlBackupDir), new Date());
+    out(
+      backup.newest
+        ? `Backup: newest copy ${backup.newest} (${backup.copiedRows ?? '?'} of ${backup.rows} rows).`
+        : `Backup: no copy yet (${backup.rows} rows in the record).`,
+    );
+    if (backup.warning) out(`WARNING: ${backup.warning}`);
     out('session     snapshot  frozen (New York)    reached the server   in time for   version');
     for (const r of await outlook.outlookStatus(store.sql)) {
       const inTime = r.counts
@@ -971,6 +981,24 @@ async function mlOutlookLive(
 }
 
 /** Sets, clears, shows or runs the ML feature store's backup copy (ml-backup.ts). */
+/** Opens the local store for the index outlook's record and its backup functions. */
+async function withOutlookRecord(
+  home: string,
+  config: { pgPort: number; pgPassword: string },
+  work: (sql: LocalStore['sql'], backup: typeof OutlookBackup) => Promise<void>,
+): Promise<void> {
+  const backup = await import('./outlook-backup');
+  const { ensureOutlookSchema } = await import('./lab-outlook');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    await ensureOutlookSchema(store.sql);
+    await work(store.sql, backup);
+  } finally {
+    await store.stop();
+  }
+}
+
 async function mlBackup(home: string, args: string[]): Promise<number> {
   const config = await readConfig(home);
   if (!config) {
@@ -985,7 +1013,28 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
         ? `ML backup folder: ${dir}${process.env[ML_BACKUP_ENV] ? ` (from ${ML_BACKUP_ENV})` : ''}`
         : 'ML backup: off',
     );
+    await withOutlookRecord(home, config, async (sql, backup) => {
+      const state = await backup.outlookBackupState(sql, dir, new Date());
+      out(
+        `Index outlook record: ${state.rows} rows; ${state.copies} cop${state.copies === 1 ? 'y' : 'ies'}${state.newest ? `, newest ${state.newest} (${state.copiedRows ?? '?'} rows)` : ''}.`,
+      );
+      if (state.warning) out(`WARNING: ${state.warning}`);
+    });
     return 0;
+  }
+  if (arg === 'restore-outlook') {
+    const from = args[1];
+    if (!from) {
+      err('Usage: tm-companion ml-backup restore-outlook <folder of one copy>');
+      return 2;
+    }
+    let code = 1;
+    await withOutlookRecord(home, config, async (sql, backup) => {
+      const result = await backup.restoreOutlookRecord(sql, home, from);
+      out(`Index outlook record: ${result.status}, ${result.note}`);
+      code = result.status === 'restored' ? 0 : 1;
+    });
+    return code;
   }
   if (arg === 'now') {
     const dir = mlBackupDir(config.mlBackupDir);
@@ -997,7 +1046,14 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
     }
     const result = await backupMlStore(join(home, 'lab', 'ml'), dir);
     out(`ML backup: ${result.status}, ${result.note}`);
-    return result.status === 'copied' ? 0 : 1;
+    let record = 'copied';
+    await withOutlookRecord(home, config, async (sql, backup) => {
+      const r = await backup.backupOutlookRecord(sql, home, dir);
+      out(`Index outlook record: ${r.status}, ${r.note}`);
+      record = r.status;
+    });
+    const fine = ['copied', 'unchanged', 'empty'].includes(record);
+    return result.status === 'copied' && fine ? 0 : 1;
   }
   if (arg === 'off') {
     const rest = { ...config };

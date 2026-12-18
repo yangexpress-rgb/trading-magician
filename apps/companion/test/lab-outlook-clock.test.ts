@@ -289,4 +289,32 @@ describe.skipIf(isRoot)('the clock on the host', () => {
       ['2027-01-15', 'preopen', away],
     ]);
   });
+
+  it("looks at the record's backup every five minutes, and logs a standing problem once", async () => {
+    const results = [
+      { status: 'copied', note: 'copied to the drive (12 rows)' },
+      { status: 'unchanged', note: 'no change' },
+      { status: 'skipped', note: 'the drive is not there' },
+      { status: 'skipped', note: 'the drive is not there' },
+    ];
+    let calls = 0;
+    const withBackup = () => ({ ...deps(), backup: async () => results[calls++] ?? results[3]! });
+    const mine = newOutlookClockState();
+    const from = lines.length;
+    for (const iso of [
+      '2027-01-15T15:10:00Z',
+      '2027-01-15T15:12:00Z', // too soon: not looked at
+      '2027-01-15T15:15:00Z',
+      '2027-01-15T15:20:00Z',
+      '2027-01-15T15:25:00Z',
+    ]) {
+      now = at(iso);
+      await outlookTick(withBackup(), mine);
+    }
+    expect(calls).toBe(4);
+    expect(lines.slice(from).filter((l) => l.includes('backup'))).toEqual([
+      'index outlook backup: copied to the drive (12 rows)',
+      'index outlook backup: the drive is not there',
+    ]);
+  });
 });
