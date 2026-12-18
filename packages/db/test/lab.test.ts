@@ -5,7 +5,13 @@ import type { Transaction } from '../src/client';
 import { companionHello, pairCompanion } from '../src/companion';
 import { CLOUD_ONLY_TABLES, RESEARCH_EXPORT_TABLES } from '../src/companion-fetch';
 import { applyCompanionPushes, queueCompanionPush } from '../src/companion-push';
-import { chooseLabHost, labHostCandidates, latestLabStatus } from '../src/lab';
+import {
+  chooseLabHost,
+  labHostCandidates,
+  latestLabStatus,
+  latestMlSummary,
+  ruleStrategiesLive,
+} from '../src/lab';
 import { users } from '../src/schema';
 import { withTenant } from '../src/tenant';
 import { createTestDatabase, type TestDatabase } from './harness';
@@ -145,6 +151,55 @@ describe('Pattern Lab artifacts (N740)', () => {
   it('refuses a malformed status', async () => {
     const out = await push(studio, { madeAt: 'yesterday' });
     expect(out.error).toBe('The push is malformed');
+  });
+
+  it('N791: keeps the daily summary apart from the status, once per session and content', async () => {
+    const summary = (asOf: string, signals = 0) => ({
+      version: 1,
+      asOf,
+      regime: {
+        days: [asOf],
+        spyVsSma200: [-0.0199],
+        spyRet20: [-0.0495],
+        spyRet1: [0.0329],
+        vix: [23.77],
+        vixVsMa20: [0.9858],
+        breadth200: [0.504],
+      },
+      rules: [{ rule: 'cap_strict', signals, members: 503, rows: [] }],
+    });
+    expect(await latestMlSummary(t.research!.app.db)).toBeUndefined();
+    const first = await push(studio, {
+      ...status('2026-12-17T05:00:00.000Z'),
+      mlSummary: summary('2026-12-16'),
+    });
+    expect(first.result).toMatchObject({ mlSummary: 'stored' });
+    const again = await push(studio, {
+      ...status('2026-12-17T05:05:00.000Z'),
+      mlSummary: summary('2026-12-16'),
+    });
+    expect(again.result).toMatchObject({ mlSummary: 'unchanged' });
+    await push(studio, {
+      ...status('2026-12-17T05:10:00.000Z'),
+      mlSummary: summary('2026-12-17', 2),
+    });
+    const latest = await latestMlSummary(t.research!.app.db);
+    expect(latest?.summary.asOf).toBe('2026-12-17');
+    expect(latest?.summary.rules[0]?.signals).toBe(2);
+    // A broken summary is refused on its own: the status still lands.
+    const broken = await push(studio, {
+      ...status('2026-12-17T05:15:00.000Z'),
+      mlSummary: { version: 9 },
+    });
+    expect(broken.error).toBeUndefined();
+    expect(broken.result).toMatchObject({ mlSummary: 'refused' });
+    expect((await latestLabStatus(t.research!.app.db))?.madeAt).toBe('2026-12-17T05:15:00.000Z');
+    expect((await latestMlSummary(t.research!.app.db))?.summary.asOf).toBe('2026-12-17');
+  });
+
+  it('N791: finds no live strategy where the person has none of the rule strategies', async () => {
+    const live = await asUser(admin, (tx) => ruleStrategiesLive(tx, ['S00429', 'S00402']));
+    expect(live.size).toBe(0);
   });
 
   it('N762: a feature-store build with more than 5% fewer rows alerts the admin once', async () => {

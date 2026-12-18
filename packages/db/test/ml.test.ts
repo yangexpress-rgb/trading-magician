@@ -82,9 +82,9 @@ describe('ML prediction storage', () => {
         latestTrainingEnd: null,
         stage: 'promoted',
       }),
-      // The Pattern Lab series (ADR 0212): experimental until their holdout passes.
-      expect.objectContaining({ modelKey: LAB_SERIES, stage: 'experimental' }),
-      expect.objectContaining({ modelKey: LAB_NOIX_SERIES, stage: 'experimental' }),
+      // The Pattern Lab v1 series (ADR 0212) failed their pass bar: not promoted (N791).
+      expect.objectContaining({ modelKey: LAB_SERIES, stage: 'not_promoted' }),
+      expect.objectContaining({ modelKey: LAB_NOIX_SERIES, stage: 'not_promoted' }),
     ]);
     // Only registry series get snapshots and ridge runs.
     expect((await listMlModelRows(t.worker.db, true, 'registry')).map((r) => r.modelKey)).toEqual([

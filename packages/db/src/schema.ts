@@ -4018,7 +4018,7 @@ export const mlModels = pgTable(
     check('ml_model_status', sql`${t.status} in ('registered', 'retired')`),
     check('ml_model_key', sql`${t.modelKey} ~ '^[a-z0-9_]+(-[a-z0-9_]+)*$'`),
     check('ml_model_source', sql`${t.source} in ('registry', 'lab')`),
-    check('ml_model_stage', sql`${t.stage} in ('experimental', 'promoted')`),
+    check('ml_model_stage', sql`${t.stage} in ('experimental', 'promoted', 'not_promoted')`),
   ],
 );
 
@@ -4681,7 +4681,7 @@ export const labArtifacts = pgTable(
   },
   (t) => [
     index('lab_artifact_kind_idx').on(t.kind, t.madeAt),
-    check('lab_artifact_kind', sql`${t.kind} in ('status', 'run_result')`),
+    check('lab_artifact_kind', sql`${t.kind} in ('status', 'run_result', 'ml_summary')`),
   ],
 );
 

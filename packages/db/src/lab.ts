@@ -9,6 +9,7 @@ import {
   labResultLine,
   LabRunStatePush,
   type LabRunResult,
+  LabMlSummary,
   LabStatusPush,
   type LabRunStage,
   type LabRunStatus,
@@ -65,6 +66,7 @@ export async function applyLabStatus(
     values ('status', ${input.connectionId}::uuid, ${input.source}, ${status.madeAt}::timestamptz,
       ${JSON.stringify(status)}::text::jsonb)
     returning id::text`);
+  const summary = await storeMlSummary(research, input.connectionId, input.source, input.payload);
   const ml = status.mlStore;
   let mlRule: string | undefined;
   if (input.userId && ml?.ok && ml.through && ml.rowDropPct !== null) {
@@ -92,7 +94,59 @@ export async function applyLabStatus(
     madeAt: status.madeAt,
     claimedHost: !host?.connection_id,
     ...(mlRule ? { mlRowsRule: mlRule } : {}),
+    ...(summary ? { mlSummary: summary } : {}),
   };
+}
+
+/**
+ * The daily summary riding on a status push (UI spec v1 §8, N791, ADR 0213), checked apart
+ * from the status: a summary that fails its check is left out and noted, never refusing the
+ * status. One artifact per (session, content): the host repeats the same summary on every
+ * pass, and only a new session or a rebuilt store adds a row.
+ */
+async function storeMlSummary(
+  research: Database,
+  connectionId: string,
+  source: string,
+  payload: unknown,
+): Promise<string | undefined> {
+  const raw = (payload as { mlSummary?: unknown } | null)?.mlSummary;
+  if (raw === undefined || raw === null) return undefined;
+  const parsed = LabMlSummary.safeParse(raw);
+  if (!parsed.success) return 'refused';
+  const summary = parsed.data;
+  const text = JSON.stringify(summary);
+  const [same] = await research.execute<{ id: string }>(sql`
+    select id::text from lab_artifact
+     where kind = 'ml_summary' and payload->>'asOf' = ${summary.asOf} and payload = ${text}::text::jsonb
+     limit 1`);
+  if (same) return 'unchanged';
+  await research.execute(sql`
+    insert into lab_artifact (kind, connection_id, source, made_at, payload)
+    values ('ml_summary', ${connectionId}::uuid, ${source}, now(), ${text}::text::jsonb)`);
+  return 'stored';
+}
+
+export interface LabMlSummaryArtifact {
+  id: string;
+  receivedAt: string;
+  summary: LabMlSummary;
+}
+
+/** The newest daily summary (latest session, then latest received), or undefined. */
+export async function latestMlSummary(research: Db): Promise<LabMlSummaryArtifact | undefined> {
+  const rows = await research.execute<{
+    id: string;
+    received_at: Date | string;
+    payload: unknown;
+  }>(sql`
+    select id::text, received_at, payload from lab_artifact
+     where kind = 'ml_summary' order by payload->>'asOf' desc, received_at desc limit 1`);
+  const r = rows[0];
+  if (!r) return undefined;
+  const parsed = LabMlSummary.safeParse(r.payload);
+  if (!parsed.success) return undefined;
+  return { id: r.id, receivedAt: new Date(r.received_at).toISOString(), summary: parsed.data };
 }
 
 /** The subject of the admin's "ML feature store rows dropped" rule: the store itself (N762). */
@@ -591,4 +645,47 @@ export async function labRunResult(
     receivedAt: new Date(r.received_at).toISOString(),
     result: parsed.data.result,
   };
+}
+
+export interface RuleStrategyLive {
+  /** The strategy's own number (e.g. S00429-SD) and id, for links. */
+  number: string;
+  strategyId: string;
+  /** Its running (or paused) run, or null when it isn't running. */
+  runtimeId: string | null;
+  /** What the run's open positions are worth now (marked holdings), or null without a run. */
+  exposure: number | null;
+}
+
+/**
+ * The live strategies behind Pattern Lab's rule signals (UI spec v1 §3, N791), by the
+ * number's S part (S00429): each one's running run and what its open positions are worth,
+ * so the page can say how many of today's signals it could fund. Read in the person's own
+ * tenant; a strategy they can't see is simply absent.
+ */
+export async function ruleStrategiesLive(
+  tx: Transaction,
+  numbers: readonly string[],
+): Promise<Map<string, RuleStrategyLive>> {
+  const out = new Map<string, RuleStrategyLive>();
+  if (numbers.length === 0) return out;
+  const patterns = numbers.map((n) => `${n}-%`);
+  const rows = await tx.execute<{ id: string; lab_number: string; runtime_id: string | null }>(sql`
+    select s.id::text, s.lab_number,
+      (select r.id::text from strategy_runtime r
+        where r.strategy_id = s.id and r.status in ('running', 'paused')
+        order by r.started_at desc limit 1) as runtime_id
+      from strategy s
+     where s.lab_number like any(string_to_array(${patterns.join(',')}, ','))`);
+  const { runPositions } = await import('./run-positions');
+  for (const r of rows) {
+    const key = r.lab_number.split('-')[0] ?? r.lab_number;
+    let exposure: number | null = null;
+    if (r.runtime_id) {
+      const p = await runPositions(tx, r.runtime_id);
+      exposure = p.lines.reduce((sum, l) => sum + Math.abs(Number(l.marketValue ?? 0)), 0);
+    }
+    out.set(key, { number: r.lab_number, strategyId: r.id, runtimeId: r.runtime_id, exposure });
+  }
+  return out;
 }

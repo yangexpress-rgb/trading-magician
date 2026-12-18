@@ -1,7 +1,9 @@
 import {
   labHostCandidates,
   latestLabStatus,
+  latestMlSummary,
   listLabRuns,
+  ruleStrategiesLive,
   sharedFeedOwner,
   withTenant,
   type LabHostCandidate,
@@ -16,6 +18,8 @@ import {
   labMlLine,
   labObjectiveLine,
   LAB_RUN_STATUS_WORDS,
+  ML_SUMMARY_RULE_INFO,
+  nyDate,
   type DisplayPreferences,
   type LabHostState,
 } from '@tm/domain';
@@ -23,6 +27,7 @@ import { Alert, Badge, Button, buttonClasses, Card, Table, Td, Th } from '@tm/ui
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { RegimeCard, SignalsCard, type RuleLive } from '@/components/patterns/lab-today';
 import { PatternsNav } from '@/components/patterns/patterns-nav';
 import { readResearch } from '@/components/research/research-unavailable';
 import { isAdmin } from '@/lib/server/admin';
@@ -97,14 +102,29 @@ function hostLine(
 export default async function PatternLabPage() {
   const tenant = await requireTenant();
   const now = new Date();
-  const [profile, admin, hosts, runs] = await Promise.all([
+  const strategyNumbers = Object.values(ML_SUMMARY_RULE_INFO).map((i) => i.strategy);
+  const [profile, admin, hosts, runs, liveMap] = await Promise.all([
     getProfile(tenant),
     isAdmin(),
     withTenant(appDb(), tenant, async (tx) => labHostCandidates(tx, await sharedFeedOwner(tx))),
     withTenant(appDb(), tenant, (tx) => listLabRuns(tx)),
+    withTenant(appDb(), tenant, (tx) => ruleStrategiesLive(tx, strategyNumbers)),
   ]);
+  const live: Record<string, RuleLive> = {};
+  for (const [key, v] of liveMap)
+    live[key] = {
+      number: v.number,
+      strategyId: v.strategyId,
+      running: v.runtimeId !== null,
+      exposure: v.exposure,
+    };
   const prefs: DisplayPreferences = { timeZone: profile.timezone, locale: profile.locale };
-  const read = await readResearch(() => researchFor(tenant)((tx) => latestLabStatus(tx)));
+  const [read, summaryRead] = await Promise.all([
+    readResearch(() => researchFor(tenant)((tx) => latestLabStatus(tx))),
+    readResearch(() => researchFor(tenant)((tx) => latestMlSummary(tx))),
+  ]);
+  const summary = summaryRead?.summary;
+  const today = nyDate(now);
   const unreachable = read === undefined;
   const latest = read ?? undefined;
   const host = hosts.find((h) => h.chosen);
@@ -139,16 +159,23 @@ export default async function PatternLabPage() {
         </Alert>
       )}
 
+      <RegimeCard summary={summary} today={today} />
+      <SignalsCard summary={summary} today={today} live={live} />
+
       <Section id="lab-data" title="Data">
         {s ? (
-          <ul className="space-y-1 text-sm" data-testid="lab-data-lines">
-            <li>{labDataLine(s)}</li>
-            <li>{labFeatureLine(s)}</li>
-            {s.mlStore && <li data-testid="lab-ml-line">{labMlLine(s.mlStore)}</li>}
-            <li className="text-ink-muted">
-              Report made {formatDateTime(latest.madeAt, prefs)}; details under Advanced.
-            </li>
-          </ul>
+          <details className="text-sm" data-testid="lab-data-lines">
+            <summary className="cursor-pointer">
+              {labDataLine(s)} <span className="text-ink-muted">Details</span>
+            </summary>
+            <ul className="mt-2 space-y-1">
+              <li>{labFeatureLine(s)}</li>
+              {s.mlStore && <li data-testid="lab-ml-line">{labMlLine(s.mlStore)}</li>}
+              <li className="text-ink-muted">
+                Report made {formatDateTime(latest.madeAt, prefs)}; more under Advanced.
+              </li>
+            </ul>
+          </details>
         ) : (
           <p className="text-sm text-ink-muted">
             Nothing yet. The ML host reports what it holds once it has downloaded its first prices.
