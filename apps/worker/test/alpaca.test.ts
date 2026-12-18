@@ -336,7 +336,7 @@ describe('delisted former index members (N770)', () => {
     expect(row).toMatchObject({ symbol: 'ATVI', venue: 'NASDAQ', assetClass: 'stock' });
   });
 
-  it('registers one Alpaca keeps bars for but no asset record (N771)', async () => {
+  it('registers one Alpaca keeps bars for but no asset record (N773)', async () => {
     fake.addBarsOnly('SGEN');
     const found = await resolveStockSymbols(
       {

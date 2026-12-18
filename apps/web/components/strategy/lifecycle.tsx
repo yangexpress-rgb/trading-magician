@@ -30,6 +30,10 @@ import {
   normaliseCapital,
   sameCapital,
   withCapital,
+  defaultRunUntilDate,
+  isTestStrategy,
+  runUntilProblem,
+  TEST_RUN_DAYS,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, Dialog } from '@tm/ui';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
@@ -251,6 +255,7 @@ function StartDialog({
   onClose,
   strategyId,
   strategyName,
+  tags,
   definition,
   machine,
   warnings,
@@ -267,6 +272,7 @@ function StartDialog({
   onClose: () => void;
   strategyId: string;
   strategyName: string;
+  tags: readonly string[];
   definition: StrategyDefinition;
   /** Another run of a strategy already running (N308): its runs keep their version. */
   adding?: boolean;
@@ -282,7 +288,14 @@ function StartDialog({
   positions: StartPositions;
   busy: boolean;
   error: string | null;
-  onConfirm: (acknowledged: string[], account: AccountOption, startingCapital: string) => void;
+  /** N771: each warning's code with the reason the person gave for acknowledging it. */
+  onConfirm: (
+    acknowledged: { code: string; reason: string }[],
+    account: AccountOption,
+    startingCapital: string,
+    /** N772: when the run stops itself. */
+    limits: { runUntil: string | null; stopAfterFirstCycle: boolean },
+  ) => void;
 }) {
   const { instruments, baseCurrency, optionUnderlyings = [] } = useEditor();
   // The run's capital starts as the strategy's initial capital (N535). Changed here, it
@@ -300,7 +313,14 @@ function StartDialog({
   const limitPreview =
     capitalChanged && !machine ? capitalChangePreview(definition, typedCapital) : undefined;
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
+  // N771 (spec Dec 18 Q2): each acknowledged warning needs a reason, kept with the start.
+  const [reasons, setReasons] = useState<Readonly<Record<string, string>>>({});
   const [realMoney, setRealMoney] = useState(false);
+  // N772 (spec Dec 18 Q3): a test strategy's run stops itself 7 days out unless changed here.
+  const [runUntil, setRunUntil] = useState(() => defaultRunUntilDate(tags, new Date()) ?? '');
+  const [stopAfterFirstCycle, setStopAfterFirstCycle] = useState(false);
+  const runUntilFieldId = useId();
+  const runUntilRefused = runUntil ? runUntilProblem(runUntil, new Date()) : null;
   const [accountId, setAccountId] = useState(initialAccountId ?? choices[0]?.id ?? '');
   const accountFieldId = useId();
   // The chosen account's own checks (N398): a run on it can add warnings, such as a
@@ -338,7 +358,9 @@ function StartDialog({
   const unique = uniqueWarnings(
     accountCheck?.key === checkKey && accountCheck.warnings ? accountCheck.warnings : warnings,
   );
-  const allAcknowledged = unique.every((w) => acknowledged.has(w.code));
+  const allAcknowledged = unique.every(
+    (w) => acknowledged.has(w.code) && (reasons[w.code] ?? '').trim() !== '',
+  );
   const chosen = choices.find((a) => a.id === accountId);
   const live = chosen?.mode === 'live';
   const grouped = groupAccounts(choices);
@@ -441,11 +463,19 @@ function StartDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!checking && !capitalProblem && allAcknowledged && chosen && (!live || realMoney))
+          if (
+            !checking &&
+            !capitalProblem &&
+            !runUntilRefused &&
+            allAcknowledged &&
+            chosen &&
+            (!live || realMoney)
+          )
             onConfirm(
-              unique.map((w) => w.code),
+              unique.map((w) => ({ code: w.code, reason: (reasons[w.code] ?? '').trim() })),
               chosen,
               capital.trim().replace(/,/g, ''),
+              { runUntil: runUntil || null, stopAfterFirstCycle },
             );
         }}
       >
@@ -539,6 +569,44 @@ function StartDialog({
             </p>
           )}
         </div>
+        <fieldset className="mb-3" data-testid="run-limits">
+          <legend className="text-sm font-semibold">When it stops itself</legend>
+          <label htmlFor={runUntilFieldId} className="mt-1 block text-sm">
+            Run until (New York date; leave empty to run until you stop it)
+          </label>
+          <input
+            id={runUntilFieldId}
+            type="date"
+            value={runUntil}
+            onChange={(e) => setRunUntil(e.target.value)}
+            aria-invalid={runUntilRefused ? true : undefined}
+            aria-describedby={`${runUntilFieldId}-help`}
+            className="mt-1 block w-44 rounded-md border border-line bg-surface px-3 py-2 text-sm"
+          />
+          <p id={`${runUntilFieldId}-help`} className="mt-1 text-xs text-ink-muted">
+            {runUntilRefused ? (
+              <span className="text-danger">{runUntilRefused}</span>
+            ) : runUntil ? (
+              <>
+                The run stops itself at the end of {runUntil}. Working orders and positions are left
+                as a stop leaves them.
+                {isTestStrategy(tags)
+                  ? ` Test strategies get ${TEST_RUN_DAYS} days by default.`
+                  : ''}
+              </>
+            ) : (
+              'No end date: it runs until you stop it.'
+            )}
+          </p>
+          <label className="mt-2 flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={stopAfterFirstCycle}
+              onChange={(e) => setStopAfterFirstCycle(e.target.checked)}
+            />
+            Stop after its first cycle (once its first position has closed)
+          </label>
+        </fieldset>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           {rows.map(([term, value]) => (
             <div key={term} className="contents">
@@ -554,7 +622,9 @@ function StartDialog({
         )}
         {unique.length > 0 && (
           <fieldset className="mt-4 rounded-md border border-warn/40 bg-warn-soft p-3">
-            <legend className="px-1 text-sm font-semibold">Acknowledge each warning</legend>
+            <legend className="px-1 text-sm font-semibold">
+              Acknowledge each warning, with your reason
+            </legend>
             <ul className="space-y-2">
               {unique.map((w) => (
                 <li key={w.code}>
@@ -575,6 +645,18 @@ function StartDialog({
                       {w.count > 1 && ` (${w.count} places)`}
                     </span>
                   </label>
+                  {acknowledged.has(w.code) && (
+                    <input
+                      type="text"
+                      required
+                      maxLength={500}
+                      aria-label={`Reason: ${w.message}`}
+                      placeholder="Why it's OK to start anyway"
+                      className="mt-1 ml-6 w-[calc(100%-1.5rem)] rounded-md border border-line bg-surface px-2 py-1 text-sm"
+                      value={reasons[w.code] ?? ''}
+                      onChange={(e) => setReasons({ ...reasons, [w.code]: e.target.value })}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -617,6 +699,7 @@ function StartDialog({
             disabled={
               checking ||
               capitalProblem !== null ||
+              runUntilRefused !== null ||
               !allAcknowledged ||
               !chosen ||
               (live && !realMoney) ||
@@ -894,6 +977,8 @@ function RunList({
             {formatDateTime(r.startedAt, prefs, { month: 'short', day: 'numeric' })}
             {r.versionNo !== null && ` · version ${r.versionNo}`}
             {` · ${dollars(r.startingCapital)} starting capital`}
+            {r.runUntil ? ` · stops itself after ${r.runUntil}` : ''}
+            {r.stopAfterFirstCycle ? ' · stops after its first cycle' : ''}
           </span>
           {/* N671: Pause / Unpause per run, next to Stop. */}
           <span className="ml-auto flex flex-wrap items-center gap-2">
@@ -918,6 +1003,7 @@ function RunList({
 export function ExecutionSection({
   strategyId,
   strategyName,
+  tags = [],
   status,
   run = null,
   runs: runsProp,
@@ -933,6 +1019,8 @@ export function ExecutionSection({
 }: {
   strategyId: string;
   strategyName: string;
+  /** N772: a test-tagged strategy's runs stop themselves 7 days after Start by default. */
+  tags?: readonly string[] | undefined;
   status: StrategyStatus;
   /** Its paper run; a pause shows here with its reason and a Resume button (N286). */
   run?: StrategyRunStateDto | null;
@@ -1236,6 +1324,7 @@ export function ExecutionSection({
           onClose={() => setDialog(null)}
           strategyId={strategyId}
           strategyName={strategyName}
+          tags={tags}
           definition={definition}
           machine={machine}
           adding={running}
@@ -1249,15 +1338,17 @@ export function ExecutionSection({
           initialAccountId={initialAccountId}
           busy={busy === 'start'}
           error={error}
-          onConfirm={(acknowledgedWarnings, account, startingCapital) =>
+          onConfirm={(acknowledgements, account, startingCapital, limits) =>
             act('start', () =>
               apiClient.strategies.start(strategyId, {
                 rowVersion,
                 mode: account.mode,
                 confirmed: true,
-                acknowledgedWarnings,
+                acknowledgements,
                 accountId: account.id,
                 startingCapital,
+                runUntil: limits.runUntil,
+                stopAfterFirstCycle: limits.stopAfterFirstCycle,
                 ...(account.mode === 'live' ? { liveConfirmed: true as const } : {}),
               }),
             )

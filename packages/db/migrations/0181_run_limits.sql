@@ -1,0 +1,2 @@
+ALTER TABLE "strategy_runtime" ADD COLUMN "run_until" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "strategy_runtime" ADD COLUMN "stop_after_first_cycle" boolean DEFAULT false NOT NULL;

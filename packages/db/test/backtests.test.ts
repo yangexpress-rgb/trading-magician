@@ -421,6 +421,57 @@ describe('the queue', () => {
     expect((await latest())?.dataEra).toBe('iex');
   });
 
+  it('stores whether a run traded, and lists it beside the metrics (N766)', async () => {
+    const s = await newStrategy();
+    const traded = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    await asA((tx) => completeRun(tx, userA, traded.id, 'w1', fakeResult()));
+    const refused = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    const base = fakeResult();
+    // S00041 Dec 18: a $25,000 order into a $10,000 account, 0 fills.
+    const noTrades: BacktestResult = {
+      ...base,
+      metrics: { ...base.metrics, fills: 0, orders: 0, netReturnPct: '0', cycles: 0 },
+      trades: [],
+      warnings: [
+        { code: 'data:VIX: note', message: 'VIX note', count: 1 },
+        {
+          code: 'buying_power',
+          message: 'Orders were rejected for lack of buying power (no leverage)',
+          count: 1,
+        },
+      ],
+    };
+    await asA((tx) => completeRun(tx, userA, refused.id, 'w1', noTrades));
+
+    const [last, first] = await asA((tx) => listBacktests(tx, s.id));
+    expect(last?.id).toBe(refused.id);
+    expect(last?.outcome).toEqual({
+      outcome: 'orders_rejected',
+      flags: ['no_trades', 'orders_rejected'],
+      rejected: [{ code: 'buying_power', count: 1 }],
+      reason: '0 trades — orders rejected for buying power',
+    });
+    expect(first?.outcome).toMatchObject({ outcome: 'traded', reason: null });
+    // The outcome rides beside the metrics, not inside them.
+    expect(last?.metrics).not.toHaveProperty('outcome');
+    expect((await asA((tx) => getBacktest(tx, refused.id))).outcome?.outcome).toBe(
+      'orders_rejected',
+    );
+    // A run stored before N766 reads from its fill count alone.
+    await asA((tx) =>
+      tx
+        .update(backtestRuns)
+        .set({ summary: noTrades.metrics })
+        .where(eq(backtestRuns.id, refused.id)),
+    );
+    expect((await asA((tx) => getBacktest(tx, refused.id))).outcome).toMatchObject({
+      outcome: 'no_trades',
+      reason: '0 trades — no order filled',
+    });
+  });
+
   it('lets another worker take over a run whose lease lapsed, and shuts out the first', async () => {
     const s = await newStrategy();
     const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createDefinition, STRATEGY_SCHEMA_VERSION, type StrategyDefinition } from '@tm/domain';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { provisionWorkspace } from '../src/provision';
 import {
@@ -23,6 +23,7 @@ import {
   setStrategiesArchived,
   startStrategy,
   stopStrategy,
+  stopRunAtLimit,
   StrategyError,
   updateStrategy,
   validateStoredStrategy,
@@ -407,6 +408,49 @@ describe('lifecycle', () => {
       details: ['no_backtest'],
     });
 
+    // N771 (spec Dec 18 Q2): acknowledged with a reason, kept with the start in the history,
+    // with who did it and when.
+    s = await asA((tx) =>
+      startStrategy(tx, userA, s.id, {
+        rowVersion: s.rowVersion,
+        confirmed: true,
+        acknowledgements: [{ code: 'no_backtest', reason: '  Paper smoke test only  ' }],
+      }),
+    );
+    expect(s.statusHistory[0]?.acknowledgedWarnings).toEqual(['no_backtest']);
+    const started = s.runHistory.find((e) => e.kind === 'started');
+    expect(started).toMatchObject({
+      by: { type: 'person' },
+      acknowledged: [
+        {
+          code: 'no_backtest',
+          message: 'This strategy has not been back tested',
+          reason: 'Paper smoke test only',
+        },
+      ],
+    });
+    expect(started?.at).toBeInstanceOf(Date);
+  });
+
+  it('records a start acknowledged by code alone with no reason (N771)', async () => {
+    let s = await asA((tx) =>
+      createStrategy(tx, userA, { name: 'Codes only', definition: readyDefinition() }),
+    );
+    s = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+    // A reason for some other code does not acknowledge no_backtest.
+    const other = await expectStrategyError(
+      asA((tx) =>
+        startStrategy(tx, userA, s.id, {
+          rowVersion: s.rowVersion,
+          confirmed: true,
+          acknowledgements: [{ code: 'something_else', reason: 'x' }],
+        }),
+      ),
+      'transition_blocked',
+    );
+    expect(other.details).toMatchObject({ reason: 'unacknowledged_warnings' });
     s = await asA((tx) =>
       startStrategy(tx, userA, s.id, {
         rowVersion: s.rowVersion,
@@ -414,7 +458,15 @@ describe('lifecycle', () => {
         acknowledgedWarnings: ['no_backtest'],
       }),
     );
-    expect(s.statusHistory[0]?.acknowledgedWarnings).toEqual(['no_backtest']);
+    expect(s.runHistory.find((e) => e.kind === 'started')?.acknowledged).toEqual([
+      {
+        code: 'no_backtest',
+        message: 'This strategy has not been back tested',
+        reason: null,
+      },
+    ]);
+    // Leave room under the plan's running limit for the tests after this one.
+    await asA((tx) => stopStrategy(tx, userA, s.id, { rowVersion: s.rowVersion }));
   });
 
   it('keeps the starting capital chosen at Start on the run, $10,000 when none is (N400)', async () => {
@@ -793,5 +845,129 @@ describe('bulk archive and restore (N727)', () => {
     expect(restored.changed.map((c) => c.id).sort()).toEqual([d1!.id, d2!.id].sort());
     expect(restored.skipped.map((s) => [s.id, s.reason])).toEqual([[keeper!.id, 'unchanged']]);
     expect(await archived(d1!.id)).toBe(false);
+  });
+});
+
+describe('runs that stop themselves (N772, spec Dec 18 Q3)', () => {
+  // Dec 17, 9 PM in New York.
+  const now = new Date('2026-12-18T02:00:00Z');
+
+  // Room under the plan's running limit: earlier tests leave runs going.
+  beforeEach(async () => {
+    await t.ownerSql`update strategy_runtime set status = 'stopped', stopped_at = now() where user_id = ${userA} and status <> 'stopped'`;
+    await t.ownerSql`update strategy set status = 'off' where user_id = ${userA} and status = 'actively_executing'`;
+  });
+
+  async function ready(name: string, tags: string[] = []) {
+    const s = await asA((tx) =>
+      createStrategy(tx, userA, { name, tags, definition: readyDefinition() }),
+    );
+    return asA((tx) =>
+      updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+  }
+  const start = (
+    s: { id: string; rowVersion: number },
+    extra: { runUntil?: string | null; stopAfterFirstCycle?: boolean } = {},
+  ) =>
+    asA((tx) =>
+      startStrategy(tx, userA, s.id, {
+        rowVersion: s.rowVersion,
+        confirmed: true,
+        acknowledgedWarnings: ['no_backtest'],
+        now,
+        ...extra,
+      }),
+    );
+  const runtimeOf = async (strategyId: string) => {
+    const [row] = await t.ownerSql<
+      {
+        id: string;
+        run_until: Date | null;
+        stop_after_first_cycle: boolean;
+        status: string;
+      }[]
+    >`select id, run_until, stop_after_first_cycle, status from strategy_runtime
+      where strategy_id = ${strategyId} order by started_at desc limit 1`;
+    return row!;
+  };
+  const stop = (s: { id: string; rowVersion: number }) =>
+    asA((tx) => stopStrategy(tx, userA, s.id, { rowVersion: s.rowVersion }));
+
+  it('gives a strategy tagged test a run-until date 7 days out, and others none', async () => {
+    const tested = await start(await ready('Tagged', ['open-batch', 'test']));
+    const rt = await runtimeOf(tested.id);
+    // The end of Dec 24 in New York.
+    expect(rt.run_until?.toISOString()).toBe('2026-12-25T05:00:00.000Z');
+    expect(tested.runs[0]).toMatchObject({ runUntil: '2026-12-24', stopAfterFirstCycle: false });
+    await stop(tested);
+
+    const plain = await start(await ready('Untagged'));
+    expect((await runtimeOf(plain.id)).run_until).toBeNull();
+    expect(plain.runs[0]?.runUntil).toBeNull();
+    await stop(plain);
+  });
+
+  it('keeps the person’s own choice: another date, none, or stop after the first cycle', async () => {
+    const none = await start(await ready('No end', ['test']), { runUntil: null });
+    expect((await runtimeOf(none.id)).run_until).toBeNull();
+    await stop(none);
+
+    const chosen = await start(await ready('Own date', ['test']), {
+      runUntil: '2027-01-15',
+      stopAfterFirstCycle: true,
+    });
+    const rt = await runtimeOf(chosen.id);
+    expect(rt.run_until?.toISOString()).toBe('2027-01-16T05:00:00.000Z');
+    expect(rt.stop_after_first_cycle).toBe(true);
+    await stop(chosen);
+
+    const past = await ready('Past date');
+    const refused = await expectStrategyError(
+      start(past, { runUntil: '2026-12-01' }),
+      'transition_blocked',
+    );
+    expect(refused.details).toMatchObject({ reason: 'run_until' });
+  });
+
+  it('stops a run at its run-until date, leaving positions as a stop does', async () => {
+    const s = await start(await ready('Ends', ['test']));
+    const rt = await runtimeOf(s.id);
+    const run = {
+      id: rt.id,
+      userId: userA,
+      strategyId: s.id,
+      limits: { runUntil: rt.run_until, stopAfterFirstCycle: false },
+    };
+    expect(await asA((tx) => stopRunAtLimit(tx, run, now))).toBeNull();
+    expect((await runtimeOf(s.id)).status).not.toBe('stopped');
+    const reason = await asA((tx) => stopRunAtLimit(tx, run, rt.run_until!));
+    expect(reason).toBe('It reached its run-until date, 2026-12-24');
+    expect((await runtimeOf(s.id)).status).toBe('stopped');
+    const after = await asA((tx) => getStrategy(tx, s.id));
+    expect(after.status).toBe('off');
+    const [audit] = await t.ownerSql<{ actor_type: string; context: { reason?: string } }[]>`
+      select actor_type, context from audit_event
+      where resource_id = ${s.id} and action = 'strategy.stopped' order by occurred_at desc limit 1`;
+    expect(audit).toMatchObject({ actor_type: 'system', context: { reason } });
+    // Once stopped, it isn't stopped again.
+    expect(await asA((tx) => stopRunAtLimit(tx, run, rt.run_until!))).toBeNull();
+  });
+
+  it('stops a run set to stop after its first cycle once that cycle has closed', async () => {
+    const s = await start(await ready('One cycle'), { stopAfterFirstCycle: true });
+    const rt = await runtimeOf(s.id);
+    const run = {
+      id: rt.id,
+      userId: userA,
+      strategyId: s.id,
+      limits: { runUntil: null, stopAfterFirstCycle: true },
+    };
+    await t.ownerSql`insert into strategy_cycle (user_id, runtime_id, seq, status, entry_triggered_at, state)
+      values (${userA}, ${rt.id}, 1, 'exit_working', now(), '{}'::jsonb)`;
+    expect(await asA((tx) => stopRunAtLimit(tx, run, now))).toBeNull();
+    await t.ownerSql`update strategy_cycle set status = 'closed', closed_at = now() where runtime_id = ${rt.id}`;
+    expect(await asA((tx) => stopRunAtLimit(tx, run, now))).toMatch(/first cycle closed/);
+    expect((await runtimeOf(s.id)).status).toBe('stopped');
   });
 });

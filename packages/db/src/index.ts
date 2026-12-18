@@ -44,6 +44,7 @@ export {
   publishVersion,
   startStrategy,
   stopStrategy,
+  stopRunAtLimit,
   STRATEGY_SORTS,
   StrategyError,
   updateStrategy,

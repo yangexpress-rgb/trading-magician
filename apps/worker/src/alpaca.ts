@@ -275,7 +275,7 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
         .filter((a) => wanted.has(a.symbol))
         .map(toListing);
       // Alpaca drops the asset record of some delisted stocks but still serves their old
-      // bars by symbol (ATVI, SGEN, SPLK...). Those register from the bars alone (N771).
+      // bars by symbol (ATVI, SGEN, SPLK...). Those register from the bars alone (N773).
       const left = [...wanted].filter((s) => !listed.some((l) => l.symbol === s)).sort();
       if (left.length === 0) return listed;
       const fetched = await fetchDailyHistory(client, left, FORMER_BARS_FROM, {

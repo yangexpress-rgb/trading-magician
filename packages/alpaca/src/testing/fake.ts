@@ -276,7 +276,7 @@ export class FakeAlpaca {
 
   /** N770: a delisted stock Alpaca still keeps a record of, listed with status inactive. */
   /**
-   * N771: a delisted stock Alpaca keeps no asset record for but still serves bars for, by
+   * N773: a delisted stock Alpaca keeps no asset record for but still serves bars for, by
    * symbol, priced like a demo instrument.
    */
   addBarsOnly(symbol: string, demo = 'DEMO-A') {

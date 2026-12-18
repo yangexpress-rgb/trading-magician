@@ -5,7 +5,10 @@ import {
   RANGE_LIMIT_WORDS,
   type BacktestInterval,
   type BacktestMetrics,
+  type BacktestWarning,
+  isRejectionWarning,
   type MembershipCoverage,
+  type RunOutcome,
 } from '@tm/backtest';
 import type { BarInterval } from '@tm/domain';
 import { INTERVAL_LABELS } from '@tm/domain/strategy-text';
@@ -312,4 +315,49 @@ export function membersAsOfText(
   return pointInTime
     ? `${label} members as of ${when}: each day uses that day’s members (point in time); later index changes arrive with the next import.`
     : `${label} members as of ${when}: today’s list on every day, so earlier years leave out companies that have since left (survivorship bias).`;
+}
+
+// ---------------------------------------------------------------------------
+// N766 (spec Dec 18 Q1): runs that never traded, or whose orders were refused
+
+/** The Net return tile reads the outcome, not "0%", for a run that made no fills. */
+export function withOutcome(tiles: MetricTile[], outcome: RunOutcome | null): MetricTile[] {
+  if (!outcome?.flags.includes('no_trades')) return tiles;
+  return tiles.map((t) =>
+    t.label === 'Net return'
+      ? {
+          label: t.label,
+          value: '0 trades',
+          sign: -1,
+          ...(outcome.reason ? { detail: outcome.reason } : {}),
+        }
+      : t,
+  );
+}
+
+export interface RunWarningLine {
+  code: string;
+  message: string;
+  count: number;
+  kind: 'order' | 'data' | 'other';
+}
+
+/**
+ * The run's warnings with order and fill problems first, then the rest, then
+ * data notes (`data:` codes), which only describe the bars the run read.
+ */
+export function orderedWarnings(warnings: readonly BacktestWarning[]): RunWarningLine[] {
+  const kind = (code: string): RunWarningLine['kind'] =>
+    isRejectionWarning(code) ||
+    ['leg_failed', 'flattened', 'not_funded'].includes(code) ||
+    code.startsWith('options_uncovered')
+      ? 'order'
+      : code.startsWith('data:')
+        ? 'data'
+        : 'other';
+  const rank = { order: 0, other: 1, data: 2 } as const;
+  return warnings
+    .map((w, i) => ({ ...w, kind: kind(w.code), i }))
+    .sort((a, b) => rank[a.kind] - rank[b.kind] || a.i - b.i)
+    .map(({ i: _i, ...w }) => w);
 }

@@ -80,6 +80,7 @@ import {
   recordIncidentEvent,
   openIncidentOf,
   entryHoldRefusal,
+  stopRunAtLimit,
 } from '@tm/db';
 import { RuntimeBarCache, RuntimeSideData, RuntimeUniverses } from './runtime-cache';
 import {
@@ -202,6 +203,7 @@ import {
   type BuiltinUniverse,
   type RiskCheckInput,
   wheelDecisionDue,
+  runLimitReached,
 } from '@tm/domain';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
@@ -673,6 +675,10 @@ export async function runRuntimePass(
     } else {
       await saveRuntimeState(tx, work.id, work.state, now);
     }
+    // N772: a run at its run-until date, or whose first cycle closed, stops itself.
+    const limitReason = await stopRunAtLimit(tx, work, now);
+    if (limitReason)
+      logger.info({ runtimeId, reason: limitReason }, 'run limit reached: run stopped');
     // The next pass waits `passEveryMs` (ADR 0087), so a runtime's requests to
     // its feed and broker stay within the key's limit.
     await releaseRuntime(tx, runtimeId, workerId, options.passEveryMs ?? 0);
@@ -2000,7 +2006,9 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     drawdownHit ||
     !limits.complete ||
     trailClosing ||
-    Boolean(work.entryHold);
+    Boolean(work.entryHold) ||
+    // N772: a run at its run-until date, or past its first cycle, opens nothing new.
+    runLimitReached(work.limits, work.closedCycles, new Date(t)) !== null;
   const cycles: ActiveCycle[] = [...work.cycles];
   let entryTruth: { truth: Truth } | undefined;
   let entryEventId: string | undefined;

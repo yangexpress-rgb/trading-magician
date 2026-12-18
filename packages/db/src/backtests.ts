@@ -14,6 +14,9 @@ import {
   type BacktestMetrics,
   type BacktestResult,
   type PositionTimelineRow,
+  runOutcome,
+  type RunOutcome,
+  summaryOutcome,
   TIMELINE_PAGE_ROWS,
   type InstrumentRef,
 } from '@tm/backtest';
@@ -82,6 +85,12 @@ export interface BacktestRunSummary {
   finishedAt: Date | null;
   /** N634: from createdAt; the run record keeps no feed of its own. */
   dataEra: BacktestDataEra;
+  /**
+   * N766: whether a completed run traded, or why not. Stored with the
+   * headline metrics; runs from before it read only from their fill count.
+   * Null for a run that has not completed.
+   */
+  outcome: RunOutcome | null;
 }
 
 /** What the results view needs besides the trade list. */
@@ -131,17 +140,25 @@ const summaryColumns = {
   finishedAt: backtestRuns.finishedAt,
 };
 
-type SummaryRow = Omit<BacktestRunSummary, 'inputs' | 'metrics' | 'dataEra'> & {
+type SummaryRow = Omit<BacktestRunSummary, 'inputs' | 'metrics' | 'dataEra' | 'outcome'> & {
   inputs: unknown;
   metrics: unknown;
 };
 
-const toSummary = (r: SummaryRow): BacktestRunSummary => ({
-  ...r,
-  inputs: r.inputs as BacktestInputs,
-  metrics: r.metrics as BacktestMetrics | null,
-  dataEra: backtestDataEra(r.createdAt),
-});
+/** The stored summary: the headline metrics, with the run's outcome beside them (N766). */
+type StoredSummary = BacktestMetrics & { outcome?: RunOutcome };
+
+const toSummary = (r: SummaryRow): BacktestRunSummary => {
+  const stored = r.metrics as StoredSummary | null;
+  const { outcome, ...metrics } = stored ?? ({} as StoredSummary);
+  return {
+    ...r,
+    inputs: r.inputs as BacktestInputs,
+    metrics: stored ? metrics : null,
+    dataEra: backtestDataEra(r.createdAt),
+    outcome: r.status === 'completed' && stored ? (outcome ?? summaryOutcome(stored)) : null,
+  };
+};
 
 function selectRuns(tx: Transaction) {
   return tx
@@ -576,7 +593,8 @@ export async function completeRun(
       status: 'completed',
       engineVersion: result.engineVersion,
       dataVersions: result.dataVersions,
-      summary: metrics,
+      // N766: the outcome rides with the headline metrics, so run lists have it.
+      summary: { ...metrics, outcome: runOutcome(result) } satisfies StoredSummary,
       result: rest,
       finishedAt: sql`now()`,
       leaseOwner: null,

@@ -148,6 +148,21 @@ export const startStrategyRequest = z
     mode: z.enum(['paper', 'live']),
     confirmed: z.literal(true, { error: 'Confirm to start this strategy' }),
     acknowledgedWarnings: z.array(z.string().max(64)).max(50).default([]),
+    /**
+     * N771 (spec Dec 18 Q2): each warning acknowledged with the person's reason, kept
+     * with the start in the strategy's history. Its codes count as acknowledged too.
+     */
+    acknowledgements: z
+      .array(
+        z
+          .object({
+            code: z.string().max(64),
+            reason: z.string().trim().min(1, 'Give a reason for each warning').max(500),
+          })
+          .strict(),
+      )
+      .max(50)
+      .default([]),
     /** The account the run trades on (N308); the legs' account when absent. */
     accountId: z.uuid().optional(),
     /** A live run's own confirmation, separate from paper (ADR 0109). */
@@ -160,6 +175,17 @@ export const startStrategyRequest = z
       .refine((v) => Number(v) >= 100, 'Enter at least $100')
       .refine((v) => Number(v) <= 100_000_000, 'Enter at most $100,000,000')
       .optional(),
+    /**
+     * N772 (spec Dec 18 Q3): the New York date the run stops itself after; null for
+     * none. Absent: a strategy tagged test gets 7 days, others none.
+     */
+    runUntil: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+      .nullable()
+      .optional(),
+    /** N772: the run stops itself once its first cycle has closed. */
+    stopAfterFirstCycle: z.boolean().optional(),
   })
   .strict()
   .refine((b) => b.mode === 'paper' || (b.liveConfirmed === true && b.accountId !== undefined), {
@@ -190,6 +216,11 @@ export type StopStrategyRequest = z.input<typeof stopStrategyRequest>;
  */
 export interface RunHistoryEntryDto {
   kind: 'started' | 'paused' | 'kept_paused' | 'unpaused' | 'resumed' | 'stopped';
+  /**
+   * N771: a start's acknowledged warnings, with the reason given for each (null on
+   * starts before reasons were asked for, or one sent without one).
+   */
+  acknowledged?: { code: string; message: string; reason: string | null }[];
   /** "Yong (U0001)" and "Installed app on phone (Safari on iPhone)", or the app. */
   by: { type: 'person'; name: string; surface: string } | { type: 'app' };
   runtimeId: string | null;
@@ -215,6 +246,10 @@ export interface StrategyRunStateDto {
   versionNo: number | null;
   /** The capital the run sizes and limits against, chosen at Start (N400). */
   startingCapital: string;
+  /** N772: the New York date the run stops itself after, or null. */
+  runUntil?: string | null;
+  /** N772: the run stops itself once its first cycle has closed. */
+  stopAfterFirstCycle?: boolean;
   /** Started but still waiting on Confirm Start (N462): it has placed no orders. */
   awaitingConfirmation: boolean;
   /**

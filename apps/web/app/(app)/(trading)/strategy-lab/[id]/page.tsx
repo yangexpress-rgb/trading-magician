@@ -24,6 +24,7 @@ import {
   signalAt,
   optionsTradingEnabled,
   STATUS_LABELS,
+  isTestStrategy,
 } from '@tm/domain';
 import { Alert, Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -227,6 +228,8 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
         actions={
           <>
             {strategy.archivedAt && <Badge tone="neutral">Archived</Badge>}
+            {/* N772: a test strategy stops itself 7 days after Start unless chosen otherwise. */}
+            {isTestStrategy(strategy.tags) && <Badge tone="warn">Test</Badge>}
             {strategy.currentVersion && <Badge>Version {strategy.currentVersion.versionNo}</Badge>}
             <StrategyStatusBadge status={strategy.displayStatus} />
             <RunStateBadge run={strategy.run} />
@@ -293,6 +296,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           strategyName={
             strategy.labNumber ? `${strategy.labNumber} ${strategy.name}` : strategy.name
           }
+          tags={strategy.tags}
           status={strategy.status}
           run={strategy.run && runDto(strategy.run)}
           runs={strategy.runs.map(runDto)}
@@ -312,6 +316,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           strategyName={
             strategy.labNumber ? `${strategy.labNumber} ${strategy.name}` : strategy.name
           }
+          tags={strategy.tags}
           status={strategy.status}
           run={strategy.run && runDto(strategy.run)}
           runs={strategy.runs.map(runDto)}

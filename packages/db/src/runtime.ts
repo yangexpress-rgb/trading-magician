@@ -504,6 +504,11 @@ export async function createRuntime(
   tradesOptions = false,
   /** The capital the run sizes and limits against (N400). */
   startingCapital: string = DEFAULT_STARTING_CAPITAL,
+  /** N772: when the run stops itself. */
+  limits: { runUntil: Date | null; stopAfterFirstCycle: boolean } = {
+    runUntil: null,
+    stopAfterFirstCycle: false,
+  },
 ): Promise<string> {
   const state: RuntimeState = { trigger: newRuntimeTriggerState() };
   const [row] = await tx
@@ -518,6 +523,8 @@ export async function createRuntime(
       state,
       ...(tradesOptions ? { tradesOptions } : {}),
       startingCapital,
+      runUntil: limits.runUntil,
+      stopAfterFirstCycle: limits.stopAfterFirstCycle,
     })
     .returning({ id: strategyRuntimes.id });
   if (!row) throw new Error('Failed to create the runtime');
@@ -914,6 +921,9 @@ export interface RuntimeWork {
   nextSeq: number;
   /** The capital chosen at Start (N400); equity is this plus the book. */
   startingCapital: string;
+  /** N772: when the run stops itself, and how many of its cycles have closed. */
+  limits: { runUntil: Date | null; stopAfterFirstCycle: boolean };
+  closedCycles: number;
   /** Every fill of the runtime, for equity and exposure. */
   book: {
     cash: Decimal;
@@ -1202,6 +1212,11 @@ export async function loadRuntimeWork(
     cycles,
     nextSeq: (cycleRows.at(-1)?.seq ?? 0) + 1,
     startingCapital: rt.runtime.startingCapital,
+    limits: {
+      runUntil: rt.runtime.runUntil,
+      stopAfterFirstCycle: rt.runtime.stopAfterFirstCycle,
+    },
+    closedCycles: cycleRows.filter((c) => c.status === 'closed').length,
     book,
     working,
   };
