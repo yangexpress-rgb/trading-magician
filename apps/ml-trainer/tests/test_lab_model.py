@@ -165,3 +165,15 @@ def test_stages_end_to_end(tmp_path: Path, fast) -> None:
     noix = m.load(tmp_path, m.SERIES[NOIX_SERIES])
     assert not any(f.startswith("ix_") for f in noix.features)
     assert m.frozen_settings(tmp_path, m.SERIES[NOIX_SERIES])["trees"] == settings["trees"]
+
+
+def test_sleeve_risk_reads_the_swings_inside_five_days() -> None:
+    """Alternating +-4% 5-day sleeves: the smoothed daily curve looks calm, non-overlapping returns don't."""
+    sleeves = {d: (0.04 if (d // 5) % 2 == 0 else -0.04) for d in range(0, 500)}
+    risk = m.sleeve_risk(sleeves)
+    assert risk["volatility"] == pytest.approx(0.04 * np.sqrt(252 / 5), rel=0.02)
+    assert abs(risk["sharpe"]) < 0.2
+    assert risk["max_drawdown"] >= 0.04
+    # A day without a sleeve is cash at 0, not skipped.
+    gaps = m.sleeve_risk({0: 0.10, 10: 0.10})
+    assert gaps["volatility"] > 0

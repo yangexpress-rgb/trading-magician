@@ -476,6 +476,36 @@ def benchmark_sleeves(data: Data, rows: np.ndarray, kind: str) -> dict[int, floa
     return out
 
 
+def sleeve_risk(sleeves: dict[int, float]) -> dict[str, Any]:
+    """Volatility, Sharpe and drawdown from non-overlapping 5-day returns.
+
+    The daily curve in equity_stats spreads each sleeve's 5-day return evenly over its days, which
+    is right for the return but hides the swings inside the 5 days: its volatility and Sharpe came
+    out 2-3x too smooth. Here each of the 5 start offsets (sleeves d, d+5, d+10, ...) is a series of
+    back-to-back 5-day returns, a day without a sleeve (regime filter, no picks) being cash at 0;
+    volatility and Sharpe are annualised with sqrt(252/5) and averaged over the offsets, max
+    drawdown is the median over the offsets' compounded curves.
+    """
+    first, last = min(sleeves), max(sleeves)
+    vols, sharpes, dds = [], [], []
+    for o in range(HOLD_DAYS):
+        R = np.array([sleeves.get(d, 0.0) for d in range(first + o, last + 1, HOLD_DAYS)])
+        if len(R) < 2:
+            continue
+        sd = R.std(ddof=1)
+        vols.append(sd * math.sqrt(252 / HOLD_DAYS))
+        if sd > 0:
+            sharpes.append(R.mean() / sd * math.sqrt(252 / HOLD_DAYS))
+        eq = np.cumprod(1 + R)
+        dds.append(float((1 - eq / np.maximum.accumulate(np.r_[1.0, eq])[1:]).max()))
+    return {
+        "volatility": float(np.mean(vols)) if vols else None,
+        "sharpe": float(np.mean(sharpes)) if sharpes else None,
+        "max_drawdown": float(np.median(dds)) if dds else None,
+        "risk_from": "non-overlapping 5-day returns, mean over 5 start offsets",
+    }
+
+
 def equity_stats(data: Data, sleeves: dict[int, float], turnover: list[float] | None = None) -> dict[str, Any]:
     """Daily returns of overlapping sleeves: sleeve d earns over days d+1..d+5, 1/5 of capital each."""
     if not sleeves:
@@ -491,13 +521,13 @@ def equity_stats(data: Data, sleeves: dict[int, float], turnover: list[float] | 
     ix = np.minimum(first + 1 + np.arange(len(daily)), len(data.days) - 1)
     day_years = data.days[ix].astype("datetime64[Y]").astype(int) + 1970
     by_year = {str(int(y)): float(np.prod(1 + daily[day_years == y]) - 1) for y in np.unique(day_years)}
-    sd = daily.std()
+    risk = sleeve_risk(sleeves)
     return {
         "sleeves": len(sleeves),
         "annual_return": float(equity[-1] ** (1 / years) - 1) if years > 0 else None,
-        "volatility": float(sd * math.sqrt(252)),
-        "sharpe": float(daily.mean() / sd * math.sqrt(252)) if sd > 0 else None,
-        "max_drawdown": float((1 - equity / peak).max()),
+        **risk,
+        # From the smoothed curve above (each 5-day return spread over its days): a floor.
+        "max_drawdown_smoothed": float((1 - equity / peak).max()),
         "turnover": float(np.mean(turnover)) if turnover else None,
         "total_return": float(equity[-1] - 1),
         "by_year": by_year,
@@ -812,7 +842,21 @@ def ridge_scores(data: Data, store_url: str | None) -> np.ndarray | None:
         r = key.get((d, iid))
         if r is not None:
             out[r] = s
-    return out
+    # Say why the baseline row is empty when it is: no runs in the store, no dates in the
+    # store's range, or dates that match but instrument ids that don't.
+    dates = sorted({d for _, d, _ in rows})
+    store_days = {str(x) for x in data.days}
+    emit(
+        stage="report",
+        ridge="read",
+        predictions=len(rows),
+        dates=len(dates),
+        first=dates[0] if dates else None,
+        last=dates[-1] if dates else None,
+        dates_in_store=sum(d in store_days for d in dates),
+        matched=int(np.isfinite(out).sum()),
+    )
+    return out if np.isfinite(out).any() else None
 
 
 def periods(data: Data, holdout_ok: bool) -> dict[str, np.ndarray]:
@@ -888,6 +932,7 @@ def stage_report(home: Path, series: Series, store_url: str | None) -> dict[str,
         "settings_from": series.settings_from,
         "files": data.files,
         "periods": {},
+        "ridge_baseline": "used" if ridge is not None else ("no overlapping predictions in the store" if store_url else "no store given"),
     }
     for name, rows in sets.items():
         block: dict[str, Any] = {"model": evaluate(data, rows, score, series.key), "baselines": {}, "portfolio": {}}
@@ -963,7 +1008,9 @@ def markdown(r: dict[str, Any]) -> str:
     for name, b in r["periods"].items():
         for lab, e in [(r["series"], b["model"]), *b["baselines"].items()]:
             lines.append(f"| {name} | {lab} | {e['days']} | {fmt(e['mean_ic'], 4)} | {fmt(e['nw_t'], 2)} | {pct(e['pct_positive'])} | {pct(e['decile_spread'])} |")
-    lines += ["", "## Portfolio, top 10 daily, 5-day hold, 5 bp a side (§6)", "", "| Period | Portfolio | Annual | Vol | Sharpe | Max DD | Turnover |", "|---|---|---|---|---|---|---|"]
+    if r.get("ridge_baseline", "used") != "used":
+        lines += ["", f"mf-ranker-ridge baseline: {r['ridge_baseline']}."]
+    lines += ["", "## Portfolio, top 10 daily, 5-day hold, 5 bp a side (§6)", "", "Annual return from the daily curve of overlapping sleeves; volatility, Sharpe and max drawdown from non-overlapping 5-day returns (mean over the 5 start days; drawdown the median).", "", "| Period | Portfolio | Annual | Vol | Sharpe | Max DD | Turnover |", "|---|---|---|---|---|---|---|"]
     for name, b in r["periods"].items():
         for lab, p in b["portfolio"].items():
             lines.append(f"| {name} | {lab} | {pct(p.get('annual_return'))} | {pct(p.get('volatility'))} | {fmt(p.get('sharpe'), 2)} | {pct(p.get('max_drawdown'))} | {pct(p.get('turnover'))} |")
