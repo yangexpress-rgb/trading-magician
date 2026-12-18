@@ -49,7 +49,7 @@ test('settings sections, profile formats and notification preferences', async ({
   await signUpAndVerify(page, uniqueEmail('settings'));
   const headers = { origin: baseURL! };
 
-  // The five sections of §15.4 plus AI agents (N262) and Local research storage (N335), in order.
+  // The five sections of §15.4 plus AI agents (N262) and Local research companion (N335), in order.
   await page.goto('/settings/profile');
   await expect(
     page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link'),
@@ -60,7 +60,7 @@ test('settings sections, profile formats and notification preferences', async ({
     'Errors and notifications',
     'Subscription and billing',
     'AI agents',
-    'Local research storage',
+    'Local research companion',
     'Notifications and security',
   ]);
 

@@ -347,7 +347,7 @@ lookups, storage upkeep on Core (retention trims and the Core 80% alert) and the
 log. On start the worker logs `worker jobs` with the profile and every loop marked on or off, and
 `/healthz` reports the same list.
 
-**Web**: the Quantitative Research section, Settings › Local research storage and every back-test
+**Web**: the Quantitative Research section, Settings › Local research companion and every back-test
 surface (the strategy page's Back test section and the back test API) are hidden and answer
 404; the companion API (`/api/companion/*`) answers 404 and pairing a companion is refused; the AI
 agent tools that run or read back tests or screens are refused. Theories, strategies, runs,
@@ -360,7 +360,7 @@ never pairs one (ADR 0170 A2): under the production profile pairing is refused.
 
 `RESEARCH_MODE` on web is `cloud` (the default): research runs in the cloud and nothing changes.
 Set it to `companion` only once the producing companion (the platform admin's) is paired in
-Settings › Local research storage and has caught up; research pages then say local research storage
+Settings › Local research companion and has caught up; research pages then say local research storage
 isn't connected whenever that companion has not said hello for 48 hours. Trading ignores it.
 
 The companion runs on the admin's own computer (Node 22 and pnpm; not as root):

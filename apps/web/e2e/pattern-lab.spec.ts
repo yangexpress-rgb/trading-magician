@@ -101,6 +101,11 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   const host = page.getByTestId('lab-host-line');
   await expect(host).toHaveAttribute('data-state', /never|offline/);
   await expect(host).toContainText('Trading is unaffected');
+  // Pairing stays in Settings; the page links there whatever the host's state.
+  await expect(page.getByTestId('lab-companion-settings')).toHaveAttribute(
+    'href',
+    '/settings/research-storage',
+  );
   const data = page.getByTestId('lab-data-lines');
   await expect(data).toContainText('781 of 812 members since Jan 4, 2016 priced');
   await expect(data).toContainText('all 1 point-in-time checks passed');

@@ -7,7 +7,7 @@ import { useState, useTransition } from 'react';
 import { pairResearchCompanion, unpairResearchCompanion } from './actions';
 
 /**
- * Settings › Local research storage (ADR 0116): one clear action and a plain
+ * Settings › Local research companion (ADR 0116): one clear action and a plain
  * status; the token and the API address sit in a collapsed Advanced layer.
  */
 export function CompanionPanel({
