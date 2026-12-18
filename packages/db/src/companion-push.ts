@@ -4,6 +4,8 @@ import {
   LabRunResultPush,
   LabRunStatePush,
   LabStatusPush,
+  OutlookOutcomePush,
+  OutlookSnapshotPush,
   StudyRegisterUpload,
   StudyResultsUpload,
 } from '@tm/domain';
@@ -12,6 +14,7 @@ import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
+import { OutlookRefused, storeOutlookOutcome, storeOutlookSnapshot } from './index-outlook';
 import {
   applyLabLockboxResult,
   applyLabRunResult,
@@ -58,6 +61,9 @@ export const COMPANION_PUSH_KINDS = [
   'lab_run_state',
   'lab_run_result',
   'lab_lockbox_result',
+  /** Daily index outlook: a frozen snapshot, and what the session did (N794, ADR 0215). */
+  'index_outlook_snapshot',
+  'index_outlook_outcome',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -252,6 +258,8 @@ export const PUSH_SCHEMAS = {
   lab_run_state: LabRunStatePush,
   lab_run_result: LabRunResultPush,
   lab_lockbox_result: LabLockboxResultPush,
+  index_outlook_snapshot: OutlookSnapshotPush,
+  index_outlook_outcome: OutlookOutcomePush,
 } as const;
 
 export interface PushSummary {
@@ -778,6 +786,7 @@ export async function applyCompanionPushes(options: {
           userId: companionPushes.userId,
           kind: companionPushes.kind,
           payload: companionPushes.payload,
+          receivedAt: companionPushes.receivedAt,
         })
         .from(companionPushes)
         .where(and(isNull(companionPushes.appliedAt), isNull(companionPushes.error)))
@@ -875,6 +884,19 @@ export async function applyCompanionPushes(options: {
               connectionId: push.connectionId,
               payload: push.payload,
             });
+          } else if (push.kind === 'index_outlook_snapshot') {
+            // The arrival time is the push row's own: the server's clock, never the sender's.
+            applied = await storeOutlookSnapshot(
+              sp,
+              OutlookSnapshotPush.parse(push.payload),
+              push.receivedAt,
+            );
+          } else if (push.kind === 'index_outlook_outcome') {
+            applied = await storeOutlookOutcome(
+              sp,
+              OutlookOutcomePush.parse(push.payload),
+              push.receivedAt,
+            );
           } else {
             throw new PushRefused(`Unknown push kind ${push.kind}`);
           }
@@ -892,6 +914,7 @@ export async function applyCompanionPushes(options: {
           error instanceof PushRefused ||
           error instanceof StudyRefused ||
           error instanceof LabRefused ||
+          error instanceof OutlookRefused ||
           error instanceof z.ZodError
         ) {
           return finish(

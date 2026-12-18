@@ -1,11 +1,26 @@
-import { addDays, nyDate } from '@tm/domain';
+import {
+  addDays,
+  nyDate,
+  outlookResultLines,
+  outlookShownNumbers,
+  type OutlookOutcomePush,
+  type OutlookSnapshotPush,
+} from '@tm/domain';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
+import { companionHello, pairCompanion } from '../src/companion';
 import {
-  OutlookCallRefused,
+  applyCompanionPushes,
+  PUSH_SCHEMAS,
+  queueCompanionPush,
+  type CompanionPushKind,
+} from '../src/companion-push';
+import {
+  latestOutlookResult,
   outlookCallsOn,
   outlookCallsSince,
+  outlookSnapshotsOn,
   recordOutlookCall,
 } from '../src/index-outlook';
 import { users } from '../src/schema';
@@ -38,7 +53,7 @@ const ahead = addDays(nyDate(new Date()), 3);
 const passed = addDays(nyDate(new Date()), -1);
 
 beforeAll(async () => {
-  t = await createTestDatabase();
+  t = await createTestDatabase({ research: true });
   admin = await createUser('outlook-admin@example.com');
   member = await createUser('outlook-member@example.com');
   await t.owner.db.execute(sql`insert into platform_admin (user_id) values (${admin})`);
@@ -73,16 +88,44 @@ describe('index outlook: the owner’s pre-open call (N793)', () => {
         confidence: 70,
         reason: 'Oversold bounce',
         enteredAt,
+        revisions: 0,
       },
       expect.objectContaining({ index: 'ndx', direction: 'down', confidence: 55, reason: null }),
     ]);
   });
 
-  it('refuses a second call, a late call and anyone but an admin', async () => {
+  it('lets a later entry replace the call until the open, keeping every entry (N794)', async () => {
+    const first = (await asUser(member, (tx) => outlookCallsOn(tx, ahead))).find(
+      (c) => c.index === 'spx',
+    )!;
+    expect(first.revisions).toBe(0);
+    for (const confidence of [80, 60] as const)
+      await asUser(admin, (tx) =>
+        recordOutlookCall(tx, { day: ahead, index: 'spx', direction: 'down', confidence }),
+      );
+    const calls = await asUser(member, (tx) => outlookCallsOn(tx, ahead));
+    expect(calls.map((c) => [c.index, c.direction, c.confidence, c.revisions])).toEqual([
+      ['spx', 'down', 60, 2],
+      ['ndx', 'down', 55, 0],
+    ]);
+    // The ML host gets the call that stands and every entry, oldest first.
+    const answer = await outlookCallsSince(t.worker.db, ahead);
+    expect(answer.calls.map((c) => [c.index, c.confidence, c.revisions])).toEqual([
+      ['spx', 60, 2],
+      ['ndx', 55, 0],
+    ]);
+    expect(
+      answer.entries.filter((c) => c.index === 'spx').map((c) => [c.confidence, c.revisions]),
+    ).toEqual([
+      [70, 0],
+      [80, 1],
+      [60, 2],
+    ]);
+    expect(answer.entries[0]!.enteredAt).toBe(first.enteredAt);
+  });
+
+  it('refuses a late call and anyone but an admin', async () => {
     const call = { index: 'spx', direction: 'down', confidence: 80 } as const;
-    await expect(
-      asUser(admin, (tx) => recordOutlookCall(tx, { day: ahead, ...call })),
-    ).rejects.toThrow(OutlookCallRefused);
     await expect(
       asUser(admin, (tx) => recordOutlookCall(tx, { day: passed, ...call })),
     ).rejects.toThrow(/09:30 open has passed/);
@@ -121,5 +164,137 @@ describe('index outlook: the owner’s pre-open call (N793)', () => {
       [addDays(ahead, 2), 'spx'],
     ]);
     expect(Date.parse(calls[2]!.enteredAt)).toBeGreaterThan(Date.parse('2026-01-01T00:00:00Z'));
+  });
+});
+
+describe('index outlook: frozen snapshots and outcomes (N794)', () => {
+  let conn: string;
+  let seq = 0;
+  // A session long past, so the arrival time below is far too late to count.
+  const late = '2026-12-16';
+
+  const snapshot = (
+    day: string,
+    kind: 'close' | 'preopen',
+    spxUp: number,
+  ): OutlookSnapshotPush => ({
+    day,
+    snapshot: kind,
+    frozenAt: '2026-12-15T21:30:05.000Z',
+    version: 'baselines-2026-11',
+    codeVersion: 'index-outlook 1',
+    indexes: [
+      {
+        index: 'spx',
+        predictions: [
+          { label: 'cc', source: 'base', pUp: 0.54 },
+          { label: 'cc', source: 'vix', pUp: spxUp },
+          { label: 'co', source: 'base', pUp: 0.55 },
+        ],
+        setups: [{ key: 'washout', name: 'Washout bounce' }],
+        vix: 19.3,
+        impliedMove: null,
+        coverage: null,
+        rebuiltClose: false,
+      },
+    ],
+  });
+
+  async function push(kind: CompanionPushKind, payload: unknown) {
+    seq += 1;
+    const checked = PUSH_SCHEMAS[kind].safeParse(payload);
+    await asUser(admin, (tx) =>
+      queueCompanionPush(
+        tx,
+        { connectionId: conn, userId: admin },
+        { kind, clientKey: `${kind}:${seq}`, payload: checked.success ? checked.data : payload },
+      ),
+    );
+    const [out] = await applyCompanionPushes({
+      core: t.worker.db,
+      research: t.research!.worker.db,
+    });
+    return out!;
+  }
+
+  beforeAll(async () => {
+    conn = (await asUser(admin, (tx) => pairCompanion(tx, admin))).connection.id;
+    await asUser(admin, (tx) =>
+      companionHello(
+        tx,
+        { connectionId: conn, userId: admin },
+        { version: '0.4.0', platform: 'darwin-arm64' },
+      ),
+    );
+  });
+
+  it('stores a snapshot with the server’s arrival time; the first one stands', async () => {
+    const before = Date.now();
+    const out = await push('index_outlook_snapshot', snapshot(ahead, 'close', 0.57));
+    expect(out.error).toBeUndefined();
+    expect(out.result).toMatchObject({ day: ahead, snapshot: 'close', counts: true });
+    const again = await push('index_outlook_snapshot', snapshot(ahead, 'close', 0.9));
+    expect(again.error).toMatch(/already frozen/);
+    const [stored] = await asUser(member, (tx) => outlookSnapshotsOn(tx, ahead));
+    expect(stored!.indexes[0]!.predictions[1]).toEqual({ label: 'cc', source: 'vix', pUp: 0.57 });
+    // The sender's own clock is kept as information; the server's decides.
+    expect(stored!.frozenAt).toBe('2026-12-15T21:30:05.000Z');
+    expect(Date.parse(stored!.receivedAt)).toBeGreaterThanOrEqual(before - 5_000);
+    expect(outlookShownNumbers([stored!], 'spx')).toEqual([
+      { label: 'cc', snapshot: 'close', source: 'vix', pUp: 0.57, counts: true },
+      { label: 'co', snapshot: 'close', source: 'base', pUp: 0.55, counts: true },
+    ]);
+    // Nothing changes or removes one, even as the owner role.
+    await expect(
+      t.owner.db.execute(sql`update index_outlook_snapshot set version = 'x'`),
+    ).rejects.toThrow();
+    await expect(t.owner.db.execute(sql`delete from index_outlook_snapshot`)).rejects.toThrow();
+    // A malformed one is refused.
+    const bad = await push('index_outlook_snapshot', { ...snapshot(ahead, 'preopen', 2), day: 1 });
+    expect(bad.error).toBe('The push is malformed');
+  });
+
+  it('keeps a snapshot that arrives after the open, marked as not counting', async () => {
+    const out = await push('index_outlook_snapshot', snapshot(late, 'preopen', 0.61));
+    expect(out.result).toMatchObject({ day: late, snapshot: 'preopen', counts: false });
+    const [stored] = await asUser(member, (tx) => outlookSnapshotsOn(tx, late));
+    expect(outlookShownNumbers([stored!], 'spx')[0]).toMatchObject({ label: 'cc', counts: false });
+  });
+
+  it('stores an outcome once; the official close replaces a rebuilt one, once', async () => {
+    const outcome = (cc: number, rebuiltClose: boolean): OutlookOutcomePush => ({
+      day: late,
+      outcomes: [{ index: 'spx', cc, co: 0.001, oc: 0.003, rebuiltClose }],
+      codeVersion: 'index-outlook 1',
+    });
+    expect((await push('index_outlook_outcome', outcome(0.004, true))).result).toEqual({
+      day: late,
+      stored: ['spx'],
+      kept: [],
+    });
+    expect((await push('index_outlook_outcome', outcome(0.0042, false))).result).toMatchObject({
+      stored: ['spx'],
+    });
+    expect((await push('index_outlook_outcome', outcome(-0.02, false))).result).toMatchObject({
+      stored: [],
+      kept: ['spx'],
+    });
+    await expect(
+      t.owner.db.execute(sql`update index_outlook_outcome set cc = 1`),
+    ).rejects.toThrow();
+    const result = await asUser(member, (tx) => latestOutlookResult(tx, ahead));
+    expect(result!.day).toBe(late);
+    expect(result!.outcomes).toEqual([
+      { day: late, index: 'spx', cc: 0.0042, co: 0.001, oc: 0.003, rebuiltClose: false },
+    ]);
+    // The late pre-open snapshot is not scored; there is no call for that session.
+    expect(outlookResultLines(result!.outcomes[0]!, result!.snapshots, result!.calls)).toEqual([]);
+    // The ML host reads back what arrived and when.
+    const answer = await outlookCallsSince(t.worker.db, late);
+    expect(answer.snapshots.map((s) => [s.day, s.snapshot])).toEqual([
+      [late, 'preopen'],
+      [ahead, 'close'],
+    ]);
+    expect(answer.outcomes).toEqual([{ day: late, index: 'spx', rebuiltClose: false }]);
   });
 });

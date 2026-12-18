@@ -4491,7 +4491,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result', 'index_outlook_snapshot', 'index_outlook_outcome')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -4635,6 +4635,8 @@ export const labRuns = pgTable(
  * entered before that session's 09:30 New York open. Frozen at entry: the
  * server stamps the time and refuses one at or after the open, and a trigger
  * refuses changes and deletes, so the call can be scored like a prediction.
+ * A call may be replaced until the open (N794): each entry is its own row,
+ * every one is kept, and the last one for a session and index is the one scored.
  */
 export const indexOutlookCalls = pgTable(
   'index_outlook_call',
@@ -4653,11 +4655,70 @@ export const indexOutlookCalls = pgTable(
     enteredBy: uuid('entered_by').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [
-    uniqueIndex('index_outlook_call_day_uq').on(t.day, t.indexId),
+    index('index_outlook_call_day_idx').on(t.day, t.indexId, t.enteredAt),
     check('index_outlook_call_index', sql`${t.indexId} in ('spx', 'ndx')`),
     check('index_outlook_call_direction', sql`${t.direction} in ('up', 'down')`),
     check('index_outlook_call_confidence', sql`${t.confidence} in (55, 60, 65, 70, 75, 80)`),
     check('index_outlook_call_reason', sql`char_length(${t.reason}) <= 500`),
+  ],
+);
+
+/**
+ * A frozen snapshot of the daily index outlook (ML spec v1.4 §4, N794,
+ * ADR 0215): the ML host's numbers for one session, as they arrived. One row
+ * per session and snapshot; `received_at` is the server's clock when the push
+ * came in, which alone decides whether the numbers count (reading 12). A
+ * trigger refuses changes and deletes.
+ */
+export const indexOutlookSnapshots = pgTable(
+  'index_outlook_snapshot',
+  {
+    id: id(),
+    /** The session predicted (New York date). */
+    day: date('day').notNull(),
+    /** close (16:30 the session before) or preopen (09:10 on the day). */
+    snapshot: text('snapshot').notNull(),
+    /** The server's clock when the snapshot arrived. */
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    /** The ML host's own clock (information only). */
+    frozenAt: timestamp('frozen_at', { withTimezone: true }).notNull(),
+    version: text('version').notNull(),
+    codeVersion: text('code_version').notNull(),
+    /** Per index: probabilities by label and source, setups fired, VIX, implied move. */
+    indexes: jsonb('indexes').notNull(),
+  },
+  (t) => [
+    uniqueIndex('index_outlook_snapshot_day_uq').on(t.day, t.snapshot),
+    check('index_outlook_snapshot_kind', sql`${t.snapshot} in ('close', 'preopen')`),
+  ],
+);
+
+/**
+ * What a session did, per index (N794, ADR 0215): derived returns only, sent
+ * by the ML host after the close, so the app scores the frozen numbers and the
+ * owner's calls itself. A row is written once; one made from the rebuilt close
+ * may be replaced once by the official one, and nothing else changes.
+ */
+export const indexOutlookOutcomes = pgTable(
+  'index_outlook_outcome',
+  {
+    id: id(),
+    day: date('day').notNull(),
+    indexId: text('index_id').notNull(),
+    /** Close against the prior close. */
+    cc: doublePrecision('cc').notNull(),
+    /** Prior close to the rebuilt 09:35 level; null when too little weight had a 09:35 price. */
+    co: doublePrecision('co'),
+    /** Rebuilt 09:35 level to the close. */
+    oc: doublePrecision('oc'),
+    /** The close-to-close return is from the member rebuild, not yet the official close. */
+    rebuiltClose: boolean('rebuilt_close').notNull().default(false),
+    codeVersion: text('code_version').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('index_outlook_outcome_day_uq').on(t.day, t.indexId),
+    check('index_outlook_outcome_index', sql`${t.indexId} in ('spx', 'ndx')`),
   ],
 );
 

@@ -8,7 +8,6 @@ import {
   labRunResult,
   openLabLockbox,
   OutlookCallRefused,
-  outlookCallsOn,
   recordOutlookCall,
   requestLabRun,
   sharedFeedOwner,
@@ -193,8 +192,9 @@ export type OutlookCallState = { error?: string; done?: boolean };
  * The owner's pre-open call on the index outlook (ML spec v1.4 §6b, N793,
  * ADR 0214): direction and confidence for SPX, NDX or both, for the next
  * session to open, taken from the prior close until 09:30 New York. Admins
- * only. Frozen at entry: the database stamps the time and refuses a call at
- * or after the open, a second call, and any later change.
+ * only. The database stamps the time and refuses a call at or after the open.
+ * An entry never changes; a later one replaces it until the open, every entry
+ * is kept, and the last is the call scored (N794).
  */
 export async function recordOutlookCallAction(
   _prev: OutlookCallState,
@@ -225,11 +225,7 @@ export async function recordOutlookCallAction(
   if (calls.length === 0) return { error: 'Pick Up or Down for at least one index.' };
   try {
     await withTenant(appDb(), tenant, async (tx) => {
-      const entered = new Set((await outlookCallsOn(tx, callWindow.day)).map((c) => c.index));
-      const fresh = calls.filter((c) => !entered.has(c.index));
-      if (fresh.length === 0)
-        throw new OutlookCallRefused('Your call for this session is already entered.');
-      for (const call of fresh)
+      for (const call of calls)
         await recordOutlookCall(tx, { day: callWindow.day, reason: reason || null, ...call });
     });
   } catch (error) {
