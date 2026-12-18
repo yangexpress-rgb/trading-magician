@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LabSymbolBarsAnswer } from '@tm/db';
+import { tradingDays } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
@@ -82,7 +83,11 @@ describe.skipIf(isRoot)('pre-market loader on the host (index outlook reading 23
       update lab.premarket set ticker = 'IR', open_0930 = 31, pre_last = 31 where symbol = 'IR'`;
     await store.sql`update lab.premarket set open_0930 = 10 where symbol = 'MSFT'`;
     const repair = await repairPremarket(store.sql, cloud);
-    expect(repair).toEqual({ refetched: 1, emptied: [`${DAY} MSFT as MSFT`] });
+    expect(repair).toEqual({
+      refetched: 1,
+      emptied: [`${DAY} MSFT as MSFT`],
+      otherCompanies: [],
+    });
     const rows = await store.sql<
       { symbol: string; ticker: string; pre_bars: number; open_0930: number | null }[]
     >`select symbol, ticker, pre_bars, open_0930 from lab.premarket order by symbol`;
@@ -93,7 +98,11 @@ describe.skipIf(isRoot)('pre-market loader on the host (index outlook reading 23
     const [day] = await store.sql<{ with_bars: number }[]>`select with_bars from lab.premarket_day`;
     expect(day?.with_bars).toBe(1);
     // Once clean, a second pass changes nothing.
-    expect(await repairPremarket(store.sql, cloud)).toEqual({ refetched: 0, emptied: [] });
+    expect(await repairPremarket(store.sql, cloud)).toEqual({
+      refetched: 0,
+      emptied: [],
+      otherCompanies: [],
+    });
   });
 
   it('leaves another company’s bars out at fetch time and names them', async () => {
@@ -103,5 +112,37 @@ describe.skipIf(isRoot)('pre-market loader on the host (index outlook reading 23
     expect(r.withBars).toBe(1);
     expect(r.dropped).toHaveLength(1);
     expect(r.dropped[0]).toContain('IR as TT');
+  });
+
+  it('repair empties a member whose opens sit away from its own on most days', async () => {
+    // 25 days of a member 26% below its own open (inside the one-day tolerance),
+    // and a clean member beside it.
+    const OTHER = '00000000-0000-4000-8000-00000000000c';
+    const CLEAN = '00000000-0000-4000-8000-00000000000d';
+    await store.sql`
+      insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
+      values ('sp500', 'OLDCO', ${OTHER}, '2000-01-03', null),
+             ('sp500', 'FINE', ${CLEAN}, '2000-01-03', null)`;
+    const days = tradingDays('2019-01-02', '2019-02-06');
+    expect(days).toHaveLength(25);
+    for (const day of days) {
+      await store.sql`
+        insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw)
+        values (${OTHER}, '1d', ${day}, 50, 51, 49, 50, 1000, 50, 1000),
+               (${CLEAN}, '1d', ${day}, 20, 21, 19, 20, 1000, 20, 1000)`;
+      await store.sql`
+        insert into lab.premarket (day, symbol, ticker, pre_bars, pre_last, pre_volume, open_0930, close_0935)
+        values (${day}, 'OLDCO', 'OLDCO', 3, 37, 500, 37, 37.1),
+               (${day}, 'FINE', 'FINE', 3, 20.1, 500, 20.2, 20.3)`;
+    }
+    const repair = await repairPremarket(store.sql, cloud);
+    expect(repair.emptied).toEqual([]);
+    expect(repair.otherCompanies).toEqual(['OLDCO as OLDCO (25 days)']);
+    const [left] = await store.sql<{ oldco: number; fine: number }[]>`
+      select count(*) filter (where symbol = 'OLDCO' and open_0930 is not null)::int as oldco,
+             count(*) filter (where symbol = 'FINE' and open_0930 is not null)::int as fine
+        from lab.premarket`;
+    expect(left).toEqual({ oldco: 0, fine: 25 });
+    expect((await repairPremarket(store.sql, cloud)).otherCompanies).toEqual([]);
   });
 });

@@ -72,6 +72,10 @@ describe('members’ pre-market summary (index outlook §5)', () => {
     // From 2020-03-03 the member IR is Gardner Denver itself.
     expect(tickerOn('IR', '2020-03-03')).toBe('IR');
     expect(tickerOn('TT', '2020-03-03')).toBe('TT');
+    // BB&T is today's Truist; "BBT" on the feed is another company.
+    expect(tickerOn('BBT', '2016-01-04')).toBe('TFC');
+    expect(tickerOn('BBT', '2019-12-06')).toBe('TFC');
+    expect(tickerOn('TFC', '2019-12-09')).toBe('TFC');
   });
 
   it('judges a row another company’s by the day’s own open, not the prior close', () => {

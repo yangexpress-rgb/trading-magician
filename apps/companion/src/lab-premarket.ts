@@ -96,10 +96,23 @@ export const PREMARKET_REUSED_TICKERS: readonly {
   /** The first day the member's own symbol is read again. */
   until: string;
   ticker: string;
-}[] = [{ symbol: 'IR', until: '2020-03-03', ticker: 'TT' }];
+}[] = [
+  { symbol: 'IR', until: '2020-03-03', ticker: 'TT' },
+  // BB&T became Truist (TFC) on 2019-12-09; "BBT" on the feed is another company
+  // (about 26% below BB&T's price, inside the one-day tolerance below).
+  { symbol: 'BBT', until: '2019-12-09', ticker: 'TFC' },
+];
 
 /** Further than this from the day's own open, a 09:30 open is another company's (30%). */
 export const PREMARKET_OPEN_TOLERANCE = 0.3;
+/**
+ * A member read under one ticker whose 09:30 open is further than this (3%) from
+ * its own open on most of its days is another company throughout, even where
+ * no single day breaks the 30% tolerance (BBT).
+ */
+export const PREMARKET_PAIR_TOLERANCE = 0.03;
+/** The pair check needs this many days with both opens. */
+export const PREMARKET_PAIR_MIN_DAYS = 20;
 
 /**
  * The ticker the feed keeps a member's bars under on a day: a reused ticker's
@@ -296,13 +309,19 @@ export interface PremarketRepair {
   refetched: number;
   /** Stored rows emptied as another company's, as `day symbol as ticker`. */
   emptied: string[];
+  /**
+   * Members whose rows under one ticker were all emptied because the 09:30 open
+   * sat away from the member's own open on most days, as `symbol as ticker (days)`.
+   */
+  otherCompanies: string[];
 }
 
 /**
  * Puts stored days right after a ticker fix (2026-12-18): rows stored under a
  * ticker that is no longer the member's for that day are fetched again, then
  * every stored row is held against the day's own open and another company's
- * is emptied. Idempotent.
+ * is emptied; last, a member whose opens under one ticker sit away from its own
+ * on most days has all of those rows emptied. Idempotent.
  */
 export async function repairPremarket(
   sql: postgres.Sql,
@@ -366,14 +385,44 @@ export async function repairPremarket(
      where own.day = p.day and own.symbol = p.symbol and own.open > 0
        and abs(p.open_0930 / own.open - 1) > ${PREMARKET_OPEN_TOLERANCE}
     returning p.day::text as day, p.symbol, p.ticker`;
-  if (emptiedRows.length > 0)
+  const pairs = await sql<{ symbol: string; ticker: string; days: number }[]>`
+    with own as (
+      select p.day, p.symbol, p.ticker, p.open_0930, max(b.open * b.close_raw / b.close) as open
+        from lab.premarket p
+        join lab.membership m
+          on m.symbol = p.symbol and m.group_id = any(${LAB_LAKE_GROUPS as string[]}::text[])
+         and m.from_date <= p.day and (m.to_date is null or m.to_date > p.day)
+        join lab.bar b on b.instrument_id = m.instrument_id and b.bar_size = '1d' and b.day = p.day
+       where p.open_0930 is not null and b.close > 0 and b.close_raw is not null
+       group by p.day, p.symbol, p.ticker, p.open_0930)
+    select symbol, ticker, count(*)::int as days
+      from own where open > 0
+     group by symbol, ticker
+    having count(*) >= ${PREMARKET_PAIR_MIN_DAYS}
+       and avg((abs(open_0930 / open - 1) > ${PREMARKET_PAIR_TOLERANCE})::int) > 0.5
+     order by symbol, ticker`;
+  const pairDays: string[] = [];
+  for (const pair of pairs) {
+    const rows = await sql<{ day: string }[]>`
+      update lab.premarket
+         set pre_bars = 0, pre_first_t = null, pre_last_t = null, pre_last = null, pre_high = null,
+             pre_low = null, pre_volume = 0, pre_vwap = null, open_0930 = null, close_0935 = null,
+             volume_0930 = null
+       where symbol = ${pair.symbol} and ticker = ${pair.ticker}
+         and (pre_bars > 0 or open_0930 is not null)
+      returning day::text as day`;
+    pairDays.push(...rows.map((r) => r.day));
+  }
+  const touched = [...new Set([...emptiedRows.map((r) => r.day), ...pairDays])];
+  if (touched.length > 0)
     await sql`
       update lab.premarket_day d set with_bars = (
         select count(*) from lab.premarket p where p.day = d.day and p.pre_bars > 0)
-       where d.day::text = any(${[...new Set(emptiedRows.map((r) => r.day))]}::text[])`;
+       where d.day::text = any(${touched}::text[])`;
   return {
     refetched,
     emptied: emptiedRows.map((r) => `${r.day} ${r.symbol} as ${r.ticker}`).sort(),
+    otherCompanies: pairs.map((p) => `${p.symbol} as ${p.ticker} (${p.days} days)`),
   };
 }
 
