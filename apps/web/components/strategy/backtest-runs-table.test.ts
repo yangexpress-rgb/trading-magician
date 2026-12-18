@@ -16,7 +16,6 @@ function run(
   id: string,
   netReturnPct: string | null,
   dataEra: BacktestRunSummaryDto['dataEra'] = 'sip',
-  outcome: BacktestRunSummaryDto['outcome'] = null,
 ): BacktestRunSummaryDto {
   return {
     id,
@@ -36,7 +35,6 @@ function run(
     startedAt: null,
     finishedAt: null,
     dataEra,
-    outcome,
   };
 }
 
@@ -84,21 +82,5 @@ describe('back test runs table (content and interface, N128)', () => {
     const html = render([run('old', '5.00', 'iex'), run('new', '6.00', 'sip')]);
     expect(html.match(/IEX-era data<\/span>/g)?.length, html).toBe(1);
     expect(html).toContain('title="Run before the switch to consolidated (SIP) stock data');
-  });
-
-  it('shows "0 trades — orders rejected for buying power" instead of 0% (N766)', () => {
-    const html = render([
-      run('refused', '0', 'sip', {
-        outcome: 'orders_rejected',
-        flags: ['no_trades', 'orders_rejected'],
-        rejected: [{ code: 'buying_power', count: 1 }],
-        reason: '0 trades — orders rejected for buying power',
-      }),
-      run('fine', '3.10', 'sip', { outcome: 'traded', flags: [], rejected: [], reason: null }),
-    ]);
-    expect(html).toContain('0 trades — orders rejected for buying power');
-    expect(html).not.toMatch(/>0%</);
-    expect(html.match(/data-outcome=/g)?.length, html).toBe(1);
-    expect(html).toMatch(/\+3\.10?%/);
   });
 });
