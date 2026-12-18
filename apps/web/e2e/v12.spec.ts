@@ -269,7 +269,8 @@ test('a filtered group explains each pick: filter values, ranking, Enter when fo
   await expect(results.getByText('Completed')).toBeVisible({ timeout: 60_000 });
   await expect(
     results.getByText(
-      /^Version \d+ · Dec 30, 2022 to Jun 30, 2023 · Daily bars · DEMO-\w+, DEMO-\w+$/,
+      // N783: the line ends with the run's capital and where it came from.
+      /^Version \d+ · Dec 30, 2022 to Jun 30, 2023 · Daily bars · DEMO-\w+, DEMO-\w+ · \$[\d,.]+ capital \(.+\)$/,
     ),
   ).toBeVisible();
   // Only the two picked members are ever traded.

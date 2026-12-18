@@ -284,8 +284,9 @@
         - paragraph:
         - text
         - combobox:
-        - paragraph:
-        - paragraph:
+        - text
+        - text
+          - /placeholder:
         - paragraph:
         - text
         - combobox:
