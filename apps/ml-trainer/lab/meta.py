@@ -400,8 +400,10 @@ def app_account(
     exposure_cap: float = APP_EXPOSURE,
     loss_limit: float | None = None,
     cost: float = m.COST_PER_SIDE,
+    sizes: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """The account over calendar days c_from..c_to, each day in the app's order:
+    """The account over calendar days c_from..c_to, each day in the app's order (``sizes``: a
+    dollar size per signal row in place of $2,000, for meta-labeling's two-tier sizing, §5):
 
     1. sell positions marked for exit at the open (a name without a bar: its last close);
     2. fill the buys accepted at the previous close, in rank order, at open × (1 + 5 bp): the room
@@ -430,8 +432,9 @@ def app_account(
             continue
         v = float(sig["rank_value"][k])
         key = (-v if rule.rank_desc else v) if np.isfinite(v) else np.inf
-        days.setdefault(c, []).append((key, str(sig["symbol"][k]), i))
-    symbol_of = {i: s for c in days for _, s, i in days[c]}
+        days.setdefault(c, []).append((key, str(sig["symbol"][k]), i, float(sizes[k]) if sizes is not None else size))
+    symbol_of = {i: s for c in days for _, s, i, _ in days[c]}
+    want: dict[int, float] = {}
     instrument_of = {i: iid for iid, i in bars.index.items()}
     cash = capital
     held: dict[int, dict[str, Any]] = {}
@@ -456,7 +459,7 @@ def app_account(
             e = float(o) * (1 + cost)
             gross = sum(p["shares"] * value(j, c) for j, p in held.items())
             room = min(exposure_cap, cash + gross) - gross
-            q = int(np.floor(min(size, room) / e)) if room > 0 else 0
+            q = int(np.floor(min(want.get(i, size), room) / e)) if room > 0 else 0
             if q <= 0:
                 not_funded += 1
                 continue
@@ -481,16 +484,17 @@ def app_account(
         if halted or c >= c_to:
             continue
         exposure = sum(p["shares"] * value(i, c) for i, p in held.items() if not p["marked"])
-        for _, sym, i in sorted(days.get(c, [])):
+        for _, sym, i, sz in sorted(days.get(c, [])):
             if i in held or i in pending:
                 continue
             close = float(bars.close[i, c])
-            q = int(np.floor(size / close))
+            q = int(np.floor(sz / close))
             if q <= 0:
                 continue
             need = q * close
             if need <= exposure_cap - exposure and need <= equity - exposure:
                 pending.append(i)
+                want[i] = sz
                 exposure += need
     for i, p in held.items():
         trades.append({**p["trade"], "exit_day": None, "exit_px": None})

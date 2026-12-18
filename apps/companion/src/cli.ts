@@ -582,15 +582,18 @@ async function mlModel(args: string[], home: string): Promise<number> {
 }
 
 /**
- * Meta-labeling v1 §1-§2 (docs/ml/ml_meta_label_spec_v1.md): `ml-meta <signals|match|account> [...]`
- * runs `python -m lab.meta` on this computer against the local store; other arguments pass through
- * (--through, --app-trades FILE, --rule, --from, --to, --loss-limit, --include-bad-adjustments).
+ * Meta-labeling v1 (docs/ml/ml_meta_label_spec_v1.md): `ml-meta <signals|match|account> [...]`
+ * runs `python -m lab.meta` (§1-§2) and `ml-meta <cv|walk|report> [--series win|ret]` runs
+ * `python -m lab.meta_model` (§3-§9) on this computer against the local store; other arguments
+ * pass through (--through, --app-trades FILE, --rule, --from, --to, --loss-limit,
+ * --include-bad-adjustments, --series).
  */
 async function mlMeta(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
-  if (!['signals', 'match', 'account'].includes(stage)) {
+  const model = ['cv', 'walk', 'report'].includes(stage);
+  if (!model && !['signals', 'match', 'account'].includes(stage)) {
     err(
-      'Usage: tm-companion ml-meta <signals|match|account> [--through DAY] [--app-trades FILE] [--rule R --from DAY --to DAY]',
+      'Usage: tm-companion ml-meta <signals|match|account|cv|walk|report> [--through DAY] [--app-trades FILE] [--rule R --from DAY --to DAY] [--series win|ret]',
     );
     return 2;
   }
@@ -605,7 +608,7 @@ async function mlMeta(args: string[], home: string): Promise<number> {
     const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
     const result = await runProcess(
       await ensurePython(home, out),
-      ['-m', 'lab.meta', stage, '--home', home, ...args.slice(1)],
+      ['-m', model ? 'lab.meta_model' : 'lab.meta', stage, '--home', home, ...args.slice(1)],
       {
         cwd: TRAINER_DIR,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },

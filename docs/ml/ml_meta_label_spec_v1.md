@@ -141,3 +141,23 @@ ones that change this spec:
 8. Three false signals from bad vendor adjustments after 2020 spin-offs (RTX 2020-04-03 in
    `cap_strict` and `cap_loose`, ARNC 2020-04-02 in `cap_loose`) are left out of training and
    testing and named in the report; stored prices are unchanged (Yong, 2026-12-18).
+
+### Build readings (model code, 2026-12-18; told to Yong with the PR)
+
+9. The filter cut-off `p*` (and `p*_high`) is chosen **per portfolio rule** (`cap_strict`, `cap_ndx`,
+   `pullback_v3b`), each by the mean Sharpe of that rule's app-mode account over the 2019, 2020 and
+   2021 folds; ties go to the lower cut-off. Candidate cut-offs: 0.30 to 0.70 in steps of 0.025 for
+   `win`, −2% to +2% in steps of 0.25% of predicted return for `ret`.
+10. The 2022–2024 portfolio for §7 is the three fresh-$10,000 years chained day by day: Sharpe and
+    max drawdown over the 3 years together, total return compounded. "Positive years" counts
+    2022, 2023 and 2024 separately.
+11. §7 test 4 when the rule loses over 2022–2024: 90% of a negative total would ask the filter to
+    beat the rule, so it reads "no more than 10% of the rule's total worse" (filtered ≥ rule −
+    0.1 × |rule|). For a positive total it is exactly 90%.
+12. Signal features: a margin per tested column (beyond the threshold, positive when met), the
+    smallest margin scaled by its threshold, crowding = other true days of the **same rule** that
+    day, days since the stock's previous first true day of the same rule.
+13. §3 rule weights: when one rule has more than 60% of a training set, its rows share 50% of the
+    weight and the other rules share the rest in proportion; mean weight 1.
+14. AUC for §7 test 1 and the calibration table use first true days with a label (the training
+    rows); the bootstrap draws 2,000 resamples of calendar months.
