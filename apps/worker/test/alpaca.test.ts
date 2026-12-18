@@ -22,6 +22,7 @@ import { runInstrumentLookups } from '../src/instrument-lookups';
 import { demoProvider, type ProviderRegistry } from '../src/providers';
 import { createRoutedHistory } from '../src/routed-history';
 import { createRoutedQuotes } from '../src/routed-quotes';
+import { resolveStockSymbols } from '../src/universes';
 
 /**
  * Alpaca through the worker (ADR 0017), against the fake: symbol lookups
@@ -303,5 +304,35 @@ describe('routing a real instrument', () => {
       session: 'regular',
     });
     expect(dataVersion).not.toMatch(/alpaca/);
+  });
+});
+
+describe('delisted former index members (N770)', () => {
+  it('registers a delisted stock only when the membership history asks for it', async () => {
+    fake.addInactiveAsset('ATVI', 'Activision Blizzard, Inc. Common Stock', 'NASDAQ');
+    const resolve = (former: boolean) =>
+      resolveStockSymbols(
+        {
+          db: t.worker.db,
+          userId: userA,
+          providers,
+          privateKey: keys.privateKey,
+          now: () => NOW,
+          former,
+        },
+        ['ZTSTA', 'ATVI', 'NOSUCH'],
+      );
+    // A Selection universe or a person's lookup never finds it.
+    const today = await resolve(false);
+    expect([...today.keys()].sort()).toEqual(['ZTSTA']);
+    expect((await lookUp(userA, 'ATVI')).status).toBe('not_found');
+    // The stored membership history does, so back tests read its old bars.
+    const history = await resolve(true);
+    expect([...history.keys()].sort()).toEqual(['ATVI', 'ZTSTA']);
+    const [row] = await t.owner.db
+      .select()
+      .from(schema.instruments)
+      .where(eq(schema.instruments.id, history.get('ATVI')!));
+    expect(row).toMatchObject({ symbol: 'ATVI', venue: 'NASDAQ', assetClass: 'stock' });
   });
 });

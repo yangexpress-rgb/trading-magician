@@ -65,3 +65,12 @@ every change since 1996 ("S&P 500 Historical Components & Changes (Updated).csv"
   runs keep today's list. As with the S&P 500, former members that no feed lists are left out and
   counted: 34 symbols at the change, 11 of them never in the S&P 500 (CTRP, LMCA, LMCK, LSXMA,
   LSXMK, QRTEA, QVCA, SGEN, SHPG, SPLK, YHOO).
+- Amended 2026-12-18 (N770, Yong): former members that were delisted are registered as
+  instruments when the price feed still keeps a record of them. Alpaca lists these as `inactive`
+  assets. The membership sync is the only caller that asks for them (`resolveStockSymbols` with
+  `former`), so a person's symbol lookup, the screener and today's lists never offer a delisted
+  stock. A symbol that trades today is never taken for a former member, because it belongs to
+  today's company. Back tests then read the old bars by that symbol over the member's days.
+  Former members the feed keeps no record of stay unresolved, and the run's warning still counts
+  them. Known gap: SNDK in the Nasdaq-100 from 2016-01-04 to 2016-03-15 (SanDisk, acquired by
+  Western Digital; the ticker now belongs to the 2025 spin-off).

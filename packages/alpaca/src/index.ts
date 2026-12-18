@@ -44,6 +44,7 @@ export {
   alpacaCapabilities,
   discoverAlpacaAccount,
   listAlpacaAssets,
+  listAlpacaInactiveAssets,
   lookupAlpacaAsset,
   searchInstruments,
   maskAccountNumber,
