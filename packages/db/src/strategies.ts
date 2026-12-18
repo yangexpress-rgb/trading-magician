@@ -5,6 +5,7 @@ import {
   canonicalJson,
   isTestStrategy,
   runUntilWarning,
+  copyNameProblem,
   startChecklist,
   type AllocationResult,
   type ChecklistItem,
@@ -2072,6 +2073,13 @@ export async function startStrategy(
   let row = await loadStrategyRow(tx, id);
   if (row.archivedAt)
     throw new StrategyError('invalid_state', 'Restore this strategy before starting it');
+  // N784 (spec Dec 18 P2-5): an unrenamed copy can't start.
+  const copyName = copyNameProblem(row.name);
+  if (copyName)
+    throw new StrategyError('transition_blocked', copyName, {
+      reason: 'copy_not_renamed',
+      details: [copyName],
+    });
   // The definition's initial capital, unless the Start dialog changed it (N535, ADR 0148).
   const savedDef = parseStoredOrThrow(row.draftDefinition);
   let startingCapital: string;

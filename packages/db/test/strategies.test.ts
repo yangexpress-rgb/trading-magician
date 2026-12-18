@@ -1021,6 +1021,21 @@ describe('account budget and daily loss limits at Start (N781, spec Dec 18 P1-2)
       }),
     );
 
+  it('refuses an unrenamed copy until it is renamed (N784, spec Dec 18 P2-5)', async () => {
+    const copy = await ready('Copy of Wheel SPY P14 C30');
+    const refused = await start(copy).catch((e: unknown) => e);
+    expect(refused).toMatchObject({
+      code: 'transition_blocked',
+      details: { reason: 'copy_not_renamed' },
+    });
+    expect((refused as Error).message).toContain('Rename this copy before starting it');
+    const renamed = await asA((tx) =>
+      updateStrategy(tx, userA, copy.id, { rowVersion: copy.rowVersion, name: 'Wheel SPY review' }),
+    );
+    const detail = await start(renamed);
+    expect(detail.status).toBe('actively_executing');
+  });
+
   it('refuses a run that takes the allocations past equity × headroom, with the numbers', async () => {
     // The demo account's equity is $100,000.
     await start(await ready('Budget one'), '60000');

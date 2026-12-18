@@ -171,3 +171,13 @@ export function checklistReady(
 ): boolean {
   return items.every((i) => i.state !== 'blocked' && i.codes.every((c) => acknowledged.has(c)));
 }
+
+/**
+ * N784 (spec Dec 18 P2-5): a copy keeps the name "Copy of …" until someone renames it, and it
+ * can't start until they do, so a run is never one nobody looked at after copying.
+ */
+export function copyNameProblem(name: string): string | null {
+  return /^\s*copy of\b/i.test(name)
+    ? `Rename this copy before starting it: a strategy named "${name.trim()}" can't start. Give it a name of its own (double-click the name to rename it).`
+    : null;
+}

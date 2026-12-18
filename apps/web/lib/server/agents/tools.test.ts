@@ -26,15 +26,24 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
   update_strategy: 'operate',
   run_backtest: 'operate',
   cancel_backtest: 'operate',
+  archive_strategy: 'operate',
+  unarchive_strategy: 'operate',
   create_theory: 'operate',
 };
 
 /**
  * Names that match FORBIDDEN on a word but act on no order, execution or account:
  * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended);
- * list_orders only reads a strategy's orders (N778, spec Dec 18 P1-1; read scope).
+ * list_orders only reads a strategy's orders (N778, spec Dec 18 P1-1; read scope);
+ * archive_strategy and unarchive_strategy hide and restore a strategy that isn't running and
+ * delete nothing (N784, spec Dec 18 P2-5).
  */
-const ALLOWED = new Set(['cancel_backtest', 'list_orders']);
+const ALLOWED = new Set([
+  'cancel_backtest',
+  'list_orders',
+  'archive_strategy',
+  'unarchive_strategy',
+]);
 
 /** What no agent tool may ever do, at any scope (brief §4). */
 const FORBIDDEN =

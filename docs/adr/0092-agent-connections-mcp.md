@@ -92,3 +92,12 @@ Five read tools let an agent see live results: `get_positions`, `list_orders`, `
 show and change nothing. The boundary is now worded as what it always meant: no tool places,
 changes or cancels an order, or starts or stops a run; reading orders and fills is allowed.
 The snapshot test lets `list_orders` through its "order" word by name, at read scope.
+
+## Amendment (2026-12-18, N784, spec Dec 18 P2-5)
+
+`archive_strategy(strategy)` and `unarchive_strategy(strategy)` join the operate tools, so an
+agent can clean up the review copies it made. They do what the strategy page's Archive and
+Restore do: archiving hides a strategy from the default list, keeps everything, and is undone
+by restoring. Neither deletes anything, and archiving a running strategy is refused (it never
+stops a run), so the boundary above still holds. The snapshot test lets these two through its
+"archive" word by name.

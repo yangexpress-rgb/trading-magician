@@ -471,6 +471,33 @@ describe('tools', () => {
     expect(after[0]!.n).toBe(before[0]!.n);
   });
 
+  it('archives and restores a strategy, and refuses a running one (N784, spec Dec 18 P2-5)', async () => {
+    const { token } = await mint(userA, 'operate');
+    const made = await call(token, 'create_strategy', {
+      name: 'Agent archive test',
+      definition: simpleDefinition(accountA),
+    });
+    const archived = await call(token, 'archive_strategy', { strategy: made.data.number });
+    expect(archived.isError).toBe(false);
+    expect(archived.data).toMatchObject({ archived: true, changed: true });
+    const [row] = await t.ownerSql`select archived_at from strategy where id = ${made.data.id}`;
+    expect(row!.archived_at).not.toBeNull();
+    const again = await call(token, 'archive_strategy', { strategy: made.data.id });
+    expect(again.data).toMatchObject({ changed: false });
+    expect(again.data.message).toContain('already archived');
+    const restored = await call(token, 'unarchive_strategy', { strategy: made.data.id });
+    expect(restored.data).toMatchObject({ archived: false, changed: true });
+
+    // A running strategy is refused with a clear message, and stays as it is.
+    await t.ownerSql`update strategy set status = 'actively_executing' where id = ${made.data.id}`;
+    const refused = await call(token, 'archive_strategy', { strategy: made.data.id });
+    expect(refused.isError).toBe(true);
+    expect(refused.data.error.code).toBe('invalid_state');
+    expect(refused.data.error.message).toContain("is running, so it can't be archived");
+    const [still] = await t.ownerSql`select archived_at from strategy where id = ${made.data.id}`;
+    expect(still!.archived_at).toBeNull();
+  });
+
   it('finds theories and reads one', async () => {
     const { token } = await mint(userA, 'read');
     const found = await call(token, 'search_theories', { limit: 3 });
