@@ -264,7 +264,7 @@ export function parseFng(json: unknown, now: Date): ParsedFng {
   const years = Math.max((lastMs - firstMs) / (365.25 * 86_400_000), 1 / 12);
   if (points.length < Math.min(MIN_POINTS_PER_YEAR * years, MIN_POINTS_PER_YEAR) * 0.8)
     throw new FngShapeError(
-      `The history has ${points.length} points over ${years.toFixed(1)} years, too few for daily data`,
+      `The history has ${points.length} points over ${years.toFixed(2)} years, too few for daily data`,
     );
   const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   return { reading, days, droppedDates };

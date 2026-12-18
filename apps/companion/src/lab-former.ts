@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { addDays, regularSession, type Bar, type BarRequest, type BarSeries } from '@tm/domain';
+import { LAB_SYMBOL_BARS_MAX } from '@tm/db';
 import Decimal from 'decimal.js';
 import type postgres from 'postgres';
 
@@ -248,6 +249,22 @@ export type LabSymbolBars = (request: {
   adjustment: 'raw' | 'all';
 }) => Promise<Record<string, string>>;
 
+/**
+ * Asks for bars at most LAB_SYMBOL_BARS_MAX tickers at a time and merges the
+ * answers. A batch of members can name more tickers than members, since a
+ * price source stitches two tickers (YHOO+AABA, TSO+ANDV, ...).
+ */
+export function chunkedSymbolBars(symbolBars: LabSymbolBars): LabSymbolBars {
+  return async (request) => {
+    const merged: Record<string, string> = {};
+    for (let i = 0; i < request.symbols.length; i += LAB_SYMBOL_BARS_MAX) {
+      const symbols = request.symbols.slice(i, i + LAB_SYMBOL_BARS_MAX);
+      Object.assign(merged, await symbolBars({ ...request, symbols }));
+    }
+    return merged;
+  };
+}
+
 export interface AlpacaBar {
   t: string;
   o: number;
@@ -324,7 +341,7 @@ export function vetFormer(
  */
 export async function vetFormerMembers(
   sql: postgres.Sql,
-  symbolBars: LabSymbolBars,
+  fetchBars: LabSymbolBars,
   from: string,
   end: string,
   sessions: readonly string[],
@@ -332,6 +349,7 @@ export async function vetFormerMembers(
   /** The groups whose former members are priced (the lake's groups). */
   groups: readonly string[] = ['sp500'],
 ): Promise<{ vetted: number; remaining: number }> {
+  const symbolBars = chunkedSymbolBars(fetchBars);
   await syncPriceSources(sql);
   const spans = await sql<
     { symbol: string; from: string; to: string | null; source: string | null }[]
@@ -427,8 +445,9 @@ function toSeries(
 export function withFormerMembers(
   sql: postgres.Sql,
   inner: (requests: readonly BarRequest[]) => Promise<(BarSeries | Error)[]>,
-  symbolBars: LabSymbolBars,
+  fetchBars: LabSymbolBars,
 ): (requests: readonly BarRequest[]) => Promise<(BarSeries | Error)[]> {
+  const symbolBars = chunkedSymbolBars(fetchBars);
   return async (requests) => {
     const former = new Map(
       (

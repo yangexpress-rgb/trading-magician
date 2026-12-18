@@ -112,7 +112,7 @@ function describe(symbol: string, assetClass: string | undefined) {
 }
 
 const pct = (value: Decimal, equity: Decimal | undefined) =>
-  equity && equity.gt(0) ? value.div(equity).times(100).toDecimalPlaces(1).toFixed(1) : null;
+  equity && equity.gt(0) ? value.div(equity).times(100).toDecimalPlaces(2).toFixed(2) : null;
 
 /** The holdings list from its parts (pure, for tests). */
 export function buildHoldings(input: HoldingsInput): AccountHoldings {

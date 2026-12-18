@@ -53,7 +53,7 @@ describe('options exit reading (N668)', () => {
     expect(touch.priceNow?.toString()).toBe('0.73');
     expect(hit).toBeUndefined();
     expect(r.lines[1]).toBe(
-      'EEM 55 put (long): bid 1.35 · ask 2.00 · mid 1.675 · spread 38.8% · 2 s old',
+      'EEM 55 put (long): bid 1.35 · ask 2.00 · mid 1.68 · spread 38.81% · 2 s old',
     );
   });
 

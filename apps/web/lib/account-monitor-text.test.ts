@@ -76,7 +76,7 @@ const when = () => '7:20 AM';
 describe('account status line (§3, N468)', () => {
   it('reads like the brief for the 2026-12-01 main account', () => {
     expect(statusLine(card(), when)).toBe(
-      'Main account: $99,672 equity · $268,973 invested (2.7×) · $209,622 of orders not yet sent, $59,622 more than this account can fill.',
+      'Main account: $99,672 equity · $268,973 invested (2.70×) · $209,622 of orders not yet sent, $59,622 more than this account can fill.',
     );
     expect(statusTone(card())).toBe('warn');
   });

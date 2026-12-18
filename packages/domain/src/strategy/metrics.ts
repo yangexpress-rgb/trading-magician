@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '../decimals';
 import Decimal from 'decimal.js';
 import {
   FUNDAMENTAL_MAX_AGE_DAYS,
@@ -1620,17 +1621,17 @@ export function metricRequirements(ref: MetricRef, instrumentId: string): DailyS
   return spec.requirements(instrumentId, resolveMetricParams(spec, ref.params));
 }
 
-/** How a metric value reads to a person, e.g. "12.34%" or "47.1". */
+/** How a metric value reads to a person, e.g. "12.34%" or "47.10" (N777: two decimals unless whole). */
 export function formatMetric(ref: MetricRef, value: Decimal | undefined): string {
   if (!value) return '—';
   const spec = getMetric(ref.metric);
-  if (spec?.unit === 'fraction') return `${value.times(100).toDecimalPlaces(2).toString()}%`;
+  if (spec?.unit === 'fraction') return `${twoDecimalsPlain(value.times(100).toNumber())}%`;
   if (spec?.unit === 'usd') {
     const abs = value.abs();
     const [div, suffix] = abs.gte(1e9) ? [1e9, 'B'] : abs.gte(1e6) ? [1e6, 'M'] : [1, ''];
-    return `${value.isNeg() ? '−' : ''}$${abs.div(div).toDecimalPlaces(2).toString()}${suffix}`;
+    return `${value.isNeg() ? '−' : ''}$${twoDecimalsPlain(abs.div(div).toNumber())}${suffix}`;
   }
-  return value.toDecimalPlaces(2).toString();
+  return twoDecimalsPlain(value.toNumber());
 }
 
 /**

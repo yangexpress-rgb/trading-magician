@@ -359,7 +359,7 @@ export default async function PatternLabPage() {
                       {s.mlStore.nan
                         .filter((n) => n.share > 0)
                         .slice(0, 12)
-                        .map((n) => `${n.column} ${(n.share * 100).toFixed(1)}%`)
+                        .map((n) => `${n.column} ${(n.share * 100).toFixed(2)}%`)
                         .join(', ') || 'none'}
                       .
                     </p>

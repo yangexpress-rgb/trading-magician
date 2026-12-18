@@ -46,7 +46,7 @@ describe('order timeline text', () => {
     expect(describeHolding('10')).toBe('Long 10');
     expect(describeHolding('-5')).toBe('Short 5');
     expect(formatPrice(null)).toBe('—');
-    expect(formatPrice('99.12345')).toBe('$99.1235');
+    expect(formatPrice('99.12345')).toBe('$99.12');
   });
 });
 

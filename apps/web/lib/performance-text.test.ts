@@ -57,10 +57,10 @@ describe('performanceTiles', () => {
   it("leads with today's P/L in dollars and per cent, each coloured (N296)", () => {
     expect(performanceTiles(summary())[0]).toEqual({
       label: 'Today',
-      value: '+$200.00 / +0.2%',
+      value: '+$200.00 / +0.20%',
       parts: [
         { text: '+$200.00', sign: '200.00' },
-        { text: '+0.2%', sign: '0.20' },
+        { text: '+0.20%', sign: '0.20' },
       ],
       detail: 'NYSE session of Oct 7, 2026',
     });

@@ -371,7 +371,7 @@ describe('performanceSummary', () => {
   });
 });
 
-describe('each account split into its strategies and what is left (N778, spec Dec 18 P1-1)', () => {
+describe('each account split into its strategies and what is left (N779, spec Dec 18 P1-1)', () => {
   it('adds the strategies and the line no strategy accounts for up to the account, to the cent', async () => {
     const s = await asA((tx) => performanceSummary(tx, {}));
     const mine = s.portfolio.find((p) => p.accountId === account)!;

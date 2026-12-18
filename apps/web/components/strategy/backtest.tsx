@@ -1,5 +1,6 @@
 'use client';
 
+import { TWO_DECIMALS } from '@tm/domain';
 import {
   ALPACA_FIRST_DAY,
   BACKTEST_LOOKBACK_NAMES,
@@ -232,8 +233,7 @@ const formatCapital = (v: string) =>
   new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 0,
+    ...TWO_DECIMALS,
   }).format(Number(v));
 
 /** Symbols typed for a run, upper case, in order, once each. */

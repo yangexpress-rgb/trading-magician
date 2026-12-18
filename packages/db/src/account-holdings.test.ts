@@ -48,7 +48,7 @@ describe('Account holdings (N514)', () => {
     expect(h.rows.map((r) => r.symbol)).toEqual(['SQQQ', 'QQQ261231C00666000']);
     expect(h.rows[0]).toMatchObject({
       value: '12070.00',
-      pctOfEquity: '12.1',
+      pctOfEquity: '12.07',
       differs: false,
       // N515: 284 × (42.50 − 42.70) = −56.80, −0.47% of $12,126.80 paid.
       unrealized: '-56.80',
@@ -65,9 +65,9 @@ describe('Account holdings (N514)', () => {
     });
     expect(h).toMatchObject({
       cash: '85920.00',
-      cashPct: '85.9',
+      cashPct: '85.92',
       long: '14080.00',
-      longPct: '14.1',
+      longPct: '14.08',
       short: '0.00',
       differences: 0,
     });

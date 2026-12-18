@@ -14,7 +14,7 @@ const eps = (v: number | null) =>
   v === null ? '—' : `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
 const signed = (v: number | null, digits = 2) =>
   v === null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`;
-const pct = (v: number | null) => (v === null ? '—' : `${signed(v * 100, 1)}%`);
+const pct = (v: number | null) => (v === null ? '—' : `${signed(v * 100, 2)}%`);
 
 type Release = EarningsDto['releases'][number];
 

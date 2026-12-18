@@ -1,3 +1,4 @@
+import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
 import type {
   BacktestFill,
   EquityPoint,
@@ -118,7 +119,7 @@ export function legCloseWords(
     const c = legClose(fill);
     if (c.slippagePct === 0) return `Closing trade ${money4(Number(fill.price))}`;
     const sign = kind === 'expiry_close' ? '+' : '−';
-    return `Closing trade ${money4(c.base)} ${sign} ${c.slippagePct}% = ${money4(Number(fill.price))}`;
+    return `Closing trade ${money4(c.base)} ${sign} ${shownDecimal(c.slippagePct)}% = ${money4(Number(fill.price))}`;
   }
   if (kind === 'proximity') {
     // Leg-specific: the opening trade this leg closed at, with its slippage.
@@ -128,7 +129,7 @@ export function legCloseWords(
     const verb = buying ? 'Bought back' : 'Sold';
     if (c.slippagePct === 0)
       return `${verb} at the expiry-day open: opening trade ${money4(Number(fill.price))}`;
-    return `${verb} at the expiry-day open: opening trade ${money4(c.base)} ${buying ? '+' : '−'} ${c.slippagePct}% = ${money4(Number(fill.price))}`;
+    return `${verb} at the expiry-day open: opening trade ${money4(c.base)} ${buying ? '+' : '−'} ${shownDecimal(c.slippagePct)}% = ${money4(Number(fill.price))}`;
   }
   if (kind === 'open') return null;
   return sale.closeWhy && sale.closeWhy !== CLOSE_LABELS[kind] ? sale.closeWhy : null;
@@ -234,7 +235,7 @@ const round = (n: number, places = 2) => {
 const cents = (v: string | number) => Math.round(Number(v) * 100);
 const fromCents = (c: number) => c / 100;
 const money4 = (n: number) =>
-  `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+  `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const nyDay = (iso: string) =>
   new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/New_York',
@@ -638,9 +639,7 @@ export function processMetricTiles(
       return {
         label: t.label,
         value:
-          s.winRatePct === null
-            ? '—'
-            : `${s.winRatePct.toLocaleString('en-US', { maximumFractionDigits: 2 })}%`,
+          s.winRatePct === null ? '—' : `${s.winRatePct.toLocaleString('en-US', TWO_DECIMALS)}%`,
         detail: `${s.won} of ${s.closed} closed ${s.closed === 1 ? 'cycle' : 'cycles'} made money`,
       };
     if (t.label === 'Profit factor')

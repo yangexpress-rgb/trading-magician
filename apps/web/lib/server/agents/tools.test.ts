@@ -32,7 +32,7 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
 /**
  * Names that match FORBIDDEN on a word but act on no order, execution or account:
  * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended);
- * list_orders only reads a strategy's orders (N777, spec Dec 18 P1-1; read scope).
+ * list_orders only reads a strategy's orders (N778, spec Dec 18 P1-1; read scope).
  */
 const ALLOWED = new Set(['cancel_backtest', 'list_orders']);
 

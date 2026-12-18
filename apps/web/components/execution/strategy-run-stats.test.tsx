@@ -24,12 +24,12 @@ const metrics: BacktestMetrics = {
 };
 const bt = { runId: 'r1', versionNo: 3, finishedAt: '2026-12-10T21:00:00Z', metrics };
 
-describe('live beside the back test (N779, spec Dec 18 P1-1)', () => {
+describe('live beside the back test (N780, spec Dec 18 P1-1)', () => {
   it('sets the figures both measure the same way side by side', () => {
     const rows = liveBesideBacktest(strategyRunStats([]), bt);
     expect(rows).toEqual([
       { label: 'Completed cycles', live: '0', backtest: '8' },
-      { label: 'Win rate', live: '—', backtest: '62.5%' },
+      { label: 'Win rate', live: '—', backtest: '62.50%' },
       { label: 'Profit factor', live: '—', backtest: '1.84' },
       { label: 'Net P/L', live: '$0.00', backtest: '+$1,250.50' },
     ]);

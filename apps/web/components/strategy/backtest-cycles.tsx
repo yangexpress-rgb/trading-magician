@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal } from '@tm/domain';
 import type {
   BacktestOrder,
   ConditionBar,
@@ -1035,7 +1036,7 @@ function ExitSignal({
           <KeyRow label={short ? 'Lowest close since entry' : 'Best close since entry'}>
             {formatMoney(ts.peak)}
           </KeyRow>
-          <KeyRow label={`Stop level (${ts.percent}% ${short ? 'above' : 'below'})`}>
+          <KeyRow label={`Stop level (${shownDecimal(ts.percent)}% ${short ? 'above' : 'below'})`}>
             {formatMoney(ts.level)}
           </KeyRow>
           <KeyRow label={`${formatMarketTime(ts.time, interval)} close`}>

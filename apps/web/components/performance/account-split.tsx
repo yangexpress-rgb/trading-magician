@@ -3,7 +3,7 @@ import { Table, Td, TdNumeric, Th } from '@tm/ui';
 import { formatDay, formatSignedMoney } from '@/lib/backtest-text';
 
 /**
- * N778 (spec Dec 18 P1-1): each account's P/L as its strategies' sum plus what no
+ * N779 (spec Dec 18 P1-1): each account's P/L as its strategies' sum plus what no
  * strategy accounts for, so the lines add up to the account to the cent. On the
  * broker's equity when it reported it, else on the app's own valuation.
  */

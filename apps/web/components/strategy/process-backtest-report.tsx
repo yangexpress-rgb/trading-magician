@@ -108,7 +108,7 @@ function saleColumnsFor(blocks: number): ListColumn<Sale>[] {
 const fullPrice = (v: string | null) =>
   v === null || v === ''
     ? '—'
-    : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 })}`;
+    : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const SHARE_TRADE_COLUMNS: ListColumn<ShareTrade>[] = [
   dayColumn<ShareTrade>('day', 'Day', (t) => t.on),

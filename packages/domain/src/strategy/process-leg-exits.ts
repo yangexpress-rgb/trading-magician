@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '../decimals';
 import Decimal from 'decimal.js';
 import { regularSession } from '../market/calendar';
 import { SAFETY_CLOSE_LABELS } from '../execution/safety-close';
@@ -162,7 +163,7 @@ export function pinLegWords(
   const k = new Decimal(leg.strike);
   const itm = leg.right === 'put' ? s.lt(k) : s.gt(k);
   if (itm) return 'in the money';
-  return `${s.minus(k).abs().div(k).times(100).toDecimalPlaces(2).toString()}% from its strike`;
+  return `${twoDecimalsPlain(s.minus(k).abs().div(k).times(100).toNumber())}% from its strike`;
 }
 
 /**

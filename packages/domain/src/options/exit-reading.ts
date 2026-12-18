@@ -54,10 +54,10 @@ export function readExitQuotes(legs: readonly ExitLegQuote[], now: Date): ExitRe
     } else {
       const age = Math.max(0, Math.round((now.getTime() - Date.parse(q.at)) / 1000));
       const spread = mid.gt(0)
-        ? new Decimal(q.ask).minus(q.bid).div(mid).times(100).toDecimalPlaces(1).toString()
+        ? new Decimal(q.ask).minus(q.bid).div(mid).times(100).toFixed(2)
         : '—';
       lines.push(
-        `${l.words} (${side}): bid ${money(q.bid)} · ask ${money(q.ask)} · mid ${mid.toFixed(3)} · spread ${spread}% · ${age} s old`,
+        `${l.words} (${side}): bid ${money(q.bid)} · ask ${money(q.ask)} · mid ${mid.toFixed(2)} · spread ${spread}% · ${age} s old`,
       );
     }
     if (problem) gate ??= `${l.words}: ${problem.why}`;

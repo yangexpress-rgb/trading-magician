@@ -1,3 +1,4 @@
+import { TWO_DECIMALS } from '@tm/domain';
 import {
   formatClock,
   formatDateTime,
@@ -70,7 +71,7 @@ const compactUsd = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   notation: 'compact',
-  maximumFractionDigits: 1,
+  ...TWO_DECIMALS,
 });
 const usd = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -80,8 +81,8 @@ const usd = new Intl.NumberFormat('en-US', {
 });
 
 /** A percentage from a fraction: 0.2134 → "21.3%". */
-export function formatPct(v: number | null | undefined, digits = 1): string {
-  return v == null || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(digits)}%`;
+export function formatPct(v: number | null | undefined): string {
+  return v == null || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(2)}%`;
 }
 
 export function formatOptionFigure(field: OptionSignalField, v: number | null | undefined): string {
@@ -89,7 +90,7 @@ export function formatOptionFigure(field: OptionSignalField, v: number | null | 
   switch (KIND[field]) {
     case 'vol':
     case 'pct':
-      return formatPct(v, field.startsWith('expected') || field === 'straddle_move_pct' ? 2 : 1);
+      return formatPct(v);
     case 'usd':
       return usd.format(v);
     case 'rank':
@@ -97,7 +98,7 @@ export function formatOptionFigure(field: OptionSignalField, v: number | null | 
     case 'ratio':
       return `${v.toFixed(2)}×`;
     case 'points':
-      return `${(v * 100).toFixed(1)} pts`;
+      return `${(v * 100).toFixed(2)} pts`;
     case 'gex':
       return `${compactUsd.format(v)} per 1%`;
     case 'strike':
@@ -151,8 +152,8 @@ export function formatExpiry(expiry: string, days: number): string {
   return `${text} (${days} day${days === 1 ? '' : 's'})`;
 }
 
-export function formatGreek(v: number | null | undefined, digits = 3): string {
-  return v == null || !Number.isFinite(v) ? '—' : v.toFixed(digits);
+export function formatGreek(v: number | null | undefined): string {
+  return v == null || !Number.isFinite(v) ? '—' : v.toFixed(2);
 }
 
 export function formatCount(v: number | null | undefined): string {

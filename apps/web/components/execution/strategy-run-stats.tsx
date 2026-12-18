@@ -1,4 +1,5 @@
 import type { BacktestMetrics } from '@tm/backtest';
+import { shownDecimal } from '@tm/domain';
 import { Card } from '@tm/ui';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -13,7 +14,7 @@ const signed = (v: string | null) =>
  * A strategy's run statistics on its execution page (N615): cycles, win rate,
  * realised net P/L and the averages, over every run's live cycles.
  */
-/** The latest completed back test of the version a run trades (N779). */
+/** The latest completed back test of the version a run trades (N780). */
 export interface RunBacktest {
   runId: string;
   versionNo: number;
@@ -22,7 +23,7 @@ export interface RunBacktest {
 }
 
 /**
- * N779 (spec Dec 18 P1-1): the live figures beside the latest completed back
+ * N780 (spec Dec 18 P1-1): the live figures beside the latest completed back
  * test of the version the strategy runs, the ones both measure the same way.
  */
 export function liveBesideBacktest(s: StrategyRunStats, bt: RunBacktest) {
@@ -35,7 +36,11 @@ export function liveBesideBacktest(s: StrategyRunStats, bt: RunBacktest) {
       backtest: m.closedCycles.toLocaleString('en-US'),
     },
     { label: 'Win rate', live: formatPct(s.winRatePct), backtest: formatPct(m.winRatePct) },
-    { label: 'Profit factor', live: s.profitFactor ?? '—', backtest: m.profitFactor ?? '—' },
+    {
+      label: 'Profit factor',
+      live: shownDecimal(s.profitFactor),
+      backtest: shownDecimal(m.profitFactor),
+    },
     { label: 'Net P/L', live: formatSignedMoney(s.net), backtest: formatSignedMoney(backtestNet) },
   ];
 }
@@ -53,7 +58,10 @@ export function StrategyRunStatsCard({
     ['Cycles', s.cycles.toLocaleString('en-US')],
     ['Completed', s.completed.toLocaleString('en-US')],
     ['Running', s.open.toLocaleString('en-US')],
-    ['Win rate', s.winRatePct === null ? '—' : `${s.winRatePct}% (${s.wins} of ${s.completed})`],
+    [
+      'Win rate',
+      s.winRatePct === null ? '—' : `${shownDecimal(s.winRatePct)}% (${s.wins} of ${s.completed})`,
+    ],
     ['Wins / losses', `${s.wins} / ${s.losses}`],
     ['Net P/L (realised)', signed(s.net)],
     ['Average net P/L', signed(s.averageNet)],
@@ -69,8 +77,11 @@ export function StrategyRunStatsCard({
     ],
     ['Best cycle', signed(s.best)],
     ['Worst cycle', signed(s.worst)],
-    ['Profit factor', s.profitFactor ?? '—'],
-    ['Average held', s.averageDaysHeld === null ? '—' : `${s.averageDaysHeld} trading days`],
+    ['Profit factor', shownDecimal(s.profitFactor)],
+    [
+      'Average held',
+      s.averageDaysHeld === null ? '—' : `${shownDecimal(s.averageDaysHeld)} trading days`,
+    ],
   ];
   return (
     <Card aria-labelledby="run-stats-heading" className="mb-6">

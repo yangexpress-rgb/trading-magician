@@ -63,3 +63,16 @@ alone, and names repeat ("NKE-buy low", "Copy of …").
   summaries (`byStrategy`) and trades, which are additive.
 - Theory revision notes ("The Strategy Lab strategy “…” now uses T…") are history and keep the
   name alone.
+
+## Amendment (N777, 2026-12-18): two decimals on every fractional number
+
+Yong saw some figures with one decimal and others with two. From now on a shown number with a
+fractional part always has exactly two decimals ("+3.10%", "$12,500.50", "1.20M", "2.70×"); a
+whole number stays whole ("12 shares", "$10,000", "5%"). The shared helpers live in
+`packages/domain/src/decimals.ts` (`TWO_DECIMALS` for `Intl.NumberFormat` /
+`toLocaleString`, `twoDecimals`, `twoDecimalsPlain`, `shownDecimal` for stored decimal strings).
+
+- Former 4-decimal displays (sub-dollar prices, fractional share counts, deltas at 3 places) now
+  show 2. Option gamma keeps 4 decimals, since most gammas round to 0.00 or 0.01 at 2.
+- Stored values are unchanged; only how they read. Reasons and notifications already written keep
+  their text.

@@ -872,7 +872,7 @@ const createTheoryTool = tool({
     }),
 });
 
-// Spec Dec 18 P1-1 (N777): live results through the connector. Read only: the
+// Spec Dec 18 P1-1 (N778): live results through the connector. Read only: the
 // same rows the Execution pages show, nothing that places, changes or cancels.
 
 const sinceInput = z

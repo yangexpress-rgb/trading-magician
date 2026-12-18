@@ -399,7 +399,7 @@ export function PriceChart({
   const axisScale = firstBar && lastBar ? axisScaleFor(firstBar.t, lastBar.t, sameDay) : range;
   const timeTicks = timeTickIndexes(vis.length, width < 560 ? 3 : 6);
   const up = bar ? bar.close >= bar.open : true;
-  const fmtAxis = (v: number) => (comparing ? formatPercent(v, 1) : formatPrice(v));
+  const fmtAxis = (v: number) => (comparing ? formatPercent(v) : formatPrice(v));
   const span =
     firstBar && lastBar
       ? `${formatBarTime(firstBar.t, interval, prefs)} to ${formatBarTime(lastBar.t, interval, prefs)}`
@@ -709,7 +709,7 @@ export function PriceChart({
                 dominantBaseline="middle"
                 className="fill-ink text-[11px] font-medium tabular-nums"
               >
-                {formatPercent(l.v, 1)}
+                {formatPercent(l.v)}
               </text>
             </g>
           ))}

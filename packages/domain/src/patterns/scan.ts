@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '../decimals';
 import { z } from 'zod';
 import { STOCK_GROUP_IDS, stockGroup, type StockGroupId } from '../market/stock-groups';
 import {
@@ -83,7 +84,7 @@ export function universeLabel(u: PatternUniverse): string {
   return u.kind === 'options' ? 'Options universe' : stockGroup(u.id as StockGroupId).label;
 }
 
-const pct = (v: number) => `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
+const pct = (v: number) => `${twoDecimalsPlain(v)}%`;
 
 export function outcomeWords(o: PatternOutcome): string {
   return o.direction === 'spike'

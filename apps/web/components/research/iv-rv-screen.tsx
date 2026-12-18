@@ -71,7 +71,7 @@ function putText(p: PutPick | null): string {
 
 function Liquidity({ row, limit }: { row: IvRvRow; limit: number }) {
   const p = row.put;
-  const spread = p?.found ? `${p.spreadPct.toFixed(1)}%` : null;
+  const spread = p?.found ? `${p.spreadPct.toFixed(2)}%` : null;
   return (
     <span title={putText(p)}>
       {row.liquid ? 'Pass' : 'Fail'}

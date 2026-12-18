@@ -467,7 +467,7 @@ describe('tools', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('reads live positions, orders, fills, performance and reconciliation (N777)', async () => {
+  it('reads live positions, orders, fills, performance and reconciliation (N778)', async () => {
     const { token: op } = await mint(userA, 'operate');
     const made = (
       await call(op, 'create_strategy', {

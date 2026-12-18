@@ -1,7 +1,14 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { labDataLine, LabStatusPush, type BarRequest, type BarSeries, type Bar } from '@tm/domain';
+import {
+  labDataLine,
+  LabCheckResult,
+  LabStatusPush,
+  type BarRequest,
+  type BarSeries,
+  type Bar,
+} from '@tm/domain';
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
@@ -184,9 +191,12 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       'no_future_rows',
       'no_look_ahead',
       'ranks_current',
-      'sp500_changes_current',
+      'sp_changes_current',
       'survivorship',
     ]);
+    // Every check id fits the app's status format (a digit once got every push refused).
+    for (const c of checks)
+      expect(LabCheckResult.shape.id.safeParse(c.id).success, c.id).toBe(true);
     // Survivorship counts a former member as priced only where its bars cover its time in it.
     const [sv] = await store.sql<{ detail: string }[]>`
       select detail from lab.check_run where id = 'survivorship'`;

@@ -50,7 +50,7 @@ describe('options process ledger (fixture 1, S00181-ED cycles 50-53)', () => {
     });
     expect(structureWords(c!)).toBe('SPY 740P / 775C · exp Nov 25, 2026');
     expect(c!.legs.map((l) => [l.result, l.closeWords])).toEqual([
-      ['-2365.63', 'Closing trade $25.72 + 5% = $27.006'],
+      ['-2365.63', 'Closing trade $25.72 + 5% = $27.01'],
       ['145.78', 'No trade on expiry day: worth $0.00, expired worthless'],
     ]);
   });

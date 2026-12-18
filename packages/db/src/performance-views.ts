@@ -492,7 +492,7 @@ export interface PerformanceSummary {
   /** Net P/L by strategy type, for the rows in view (N413). */
   byType: { category: StrategyCategory; net: string; strategies: number }[];
   /**
-   * N778 (spec Dec 18 P1-1): each account's P/L over the range split into its
+   * N779 (spec Dec 18 P1-1): each account's P/L over the range split into its
    * strategies' P/L and what no strategy accounts for, so the lines add up to the
    * account's to the cent. Measured on the broker's equity when the broker
    * reported it at both ends of the range, else on the app's; empty when filtered
@@ -856,7 +856,7 @@ export async function performanceSummary(
       },
     ];
   });
-  // N778: each account's P/L beside its strategies', with what is left over.
+  // N779: each account's P/L beside its strategies', with what is left over.
   const portfolio: PortfolioAccount[] = scope.filtered
     ? []
     : [...groupBy(accounts, (a) => a.accountId).entries()].flatMap(([accountId, g]) => {

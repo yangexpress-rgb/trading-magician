@@ -123,7 +123,7 @@ export default async function StrategyExecutionPage({
           ...new Set([...strategy.runs.map((r) => r.runtimeId), ...trades.map((t) => t.runtimeId)]),
         ])
       : null;
-    // N779: the latest completed back test of the version the strategy runs now.
+    // N780: the latest completed back test of the version the strategy runs now.
     const runningVersion = strategy.runs[0]?.versionNo ?? null;
     const latestBacktest =
       runningVersion === null

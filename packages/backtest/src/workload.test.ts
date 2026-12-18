@@ -34,7 +34,7 @@ describe('back test workload (ADR 0081)', () => {
 
   it('refuses the S&P 500 with a year of 5-minute bars, saying what drives the size', () => {
     expect(workloadProblem(earningsBreakout(502, '2025-11-08'))).toMatch(
-      /^This back test needs about 10\.\d million price bars, mostly 5-minute bars for 502 instruments over about 12 months\. A back test can hold up to 1\.2 million\. Shorten the dates or test fewer stocks\.$/,
+      /^This back test needs about 10\.\d\d million price bars, mostly 5-minute bars for 502 instruments over about 12 months\. A back test can hold up to 1\.20 million\. Shorten the dates or test fewer stocks\.$/,
     );
   });
 

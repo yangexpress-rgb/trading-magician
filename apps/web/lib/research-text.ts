@@ -1,3 +1,4 @@
+import { TWO_DECIMALS } from '@tm/domain';
 import type { ChartBar } from '@tm/contracts';
 import {
   formatDateTime,
@@ -186,23 +187,19 @@ export function formatPrice(value: number): string {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,
-    maximumFractionDigits: value < 1 ? 4 : 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
 export function formatVolume(value: number): string {
-  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(
-    value,
-  );
+  return new Intl.NumberFormat('en-US', { notation: 'compact', ...TWO_DECIMALS }).format(value);
 }
 
 export function formatChange(change: number, pct: number | null): string {
   const sign = change > 0 ? '+' : change < 0 ? '−' : '';
   const money = formatPrice(Math.abs(change));
   const percent =
-    pct === null
-      ? ''
-      : ` (${sign}${Math.abs(pct).toLocaleString('en-US', { maximumFractionDigits: 2 })}%)`;
+    pct === null ? '' : ` (${sign}${Math.abs(pct).toLocaleString('en-US', TWO_DECIMALS)}%)`;
   return `${sign}${money}${percent}`;
 }
 

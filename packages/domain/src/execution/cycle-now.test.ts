@@ -163,7 +163,7 @@ describe('cycleNow', () => {
     expect(now.price).toBe('-2.14');
     expect(now.value).toBe('-214.00');
     expect(now.openPnl).toBe('18.00');
-    expect(now.returnPct).toBe('7.8');
+    expect(now.returnPct).toBe('7.80');
     expect(now.returnBasis).toBe('credit_captured');
     expect(now.at).toBe(at.toISOString());
   });

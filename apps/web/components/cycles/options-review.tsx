@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal } from '@tm/domain';
 import { Table, Td, Th } from '@tm/ui';
 import { Signed } from '@/components/signed';
 import { formatSignedMoney } from '@/lib/backtest-text';
@@ -21,7 +22,10 @@ export function OptionsReviewStrip({
   const label = `${named ? `${r.strategyNumber ? `${r.strategyNumber} ` : ''}${r.strategyName}: ` : ''}options review`;
   const figures: [string, React.ReactNode][] = [
     ['Cycles completed', r.completed.toLocaleString('en-US')],
-    ['Win rate', r.winRatePct === null ? '—' : `${r.winRatePct}% (${r.wins} of ${r.completed})`],
+    [
+      'Win rate',
+      r.winRatePct === null ? '—' : `${shownDecimal(r.winRatePct)}% (${r.wins} of ${r.completed})`,
+    ],
     [
       'Average net P/L',
       r.averageNet === null ? (
@@ -30,7 +34,10 @@ export function OptionsReviewStrip({
         <Signed value={r.averageNet}>{formatSignedMoney(r.averageNet)}</Signed>
       ),
     ],
-    ['Average held', r.averageDaysHeld === null ? '—' : `${r.averageDaysHeld} trading days`],
+    [
+      'Average held',
+      r.averageDaysHeld === null ? '—' : `${shownDecimal(r.averageDaysHeld)} trading days`,
+    ],
     ['Net P/L', <Signed value={r.net}>{formatSignedMoney(r.net)}</Signed>],
   ];
   return (

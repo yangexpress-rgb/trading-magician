@@ -50,7 +50,7 @@ test('shows a stock’s options figures, charts and computed chain', async ({ pa
   await openSection(page, 'Options');
   await expect(options.getByTestId('options-figures')).toBeVisible({ timeout: 30_000 });
   const iv30 = options.getByTestId('options-figures').locator('div', { hasText: /^IV30/ });
-  await expect(iv30.getByRole('definition')).toHaveText(/^\d+\.\d%$/);
+  await expect(iv30.getByRole('definition')).toHaveText(/^\d+\.\d\d%$/);
   await expect(options.getByText(/Chain at .* ET/)).toBeVisible();
   await expect(options.getByText('Options from Alpaca OPRA options (daily)')).toBeVisible();
   await expect(options.getByRole('figure', { name: /IV smile/ })).toBeVisible();

@@ -182,7 +182,7 @@ export interface PerformanceSummaryDto {
   /** Net P/L by strategy type, for the rows in view (N413). */
   byType: { category: StrategyCategory; net: string; strategies: number }[];
   /**
-   * N778 (spec Dec 18 P1-1): each account's P/L over the range as its strategies'
+   * N779 (spec Dec 18 P1-1): each account's P/L over the range as its strategies'
    * sum plus what no strategy accounts for (total = strategies + notAssigned, to
    * the cent). `broker` basis when the broker reported equity at both ends.
    * Empty when a strategy, instrument, version or type filter is on.

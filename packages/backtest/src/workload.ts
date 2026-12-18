@@ -1,4 +1,5 @@
 import type { StrategyDefinition } from '@tm/domain';
+import { twoDecimalsPlain } from '@tm/domain';
 import { planSeries, type SeriesPlan } from './data';
 import type { BacktestInputs } from './inputs';
 
@@ -89,7 +90,7 @@ const INTERVAL_WORDS: Record<string, string> = {
 };
 
 const millions = (n: number) =>
-  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} million` : n.toLocaleString('en-US');
+  n >= 1_000_000 ? `${twoDecimalsPlain(n / 1_000_000)} million` : n.toLocaleString('en-US');
 
 /**
  * Why a run's plan is too big to back test, or undefined when it fits. The

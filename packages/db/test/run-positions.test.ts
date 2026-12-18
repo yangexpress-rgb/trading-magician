@@ -728,7 +728,7 @@ describe('where an open cycle stands now (N675, Cycles live-data brief)', () => 
       price: '-1.10',
       value: '-110.00',
       openPnl: '139.35',
-      returnPct: '56.0',
+      returnPct: '56.00',
       returnBasis: 'credit_captured',
     });
     expect(trade?.now?.ladder?.breakevenHigh).toBe('112.50');
@@ -806,7 +806,7 @@ describe('stopped runs that kept their holdings (N725)', () => {
   });
 });
 
-describe('the connector live reads (N777, spec Dec 18 P1-1)', () => {
+describe('the connector live reads (N778, spec Dec 18 P1-1)', () => {
   it('lists a strategy’s fills newest first, with symbol, side, price and fee', async () => {
     const rows = await asA((tx) => listStrategyFills(tx, r1.strategyId));
     // The run's first two fills, oldest last (later tests in this file add more).

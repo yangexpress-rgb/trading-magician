@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AccountSplit } from './account-split';
 
-describe('AccountSplit (N778, spec Dec 18 P1-1)', () => {
+describe('AccountSplit (N779, spec Dec 18 P1-1)', () => {
   it('shows each account as its strategies plus what no strategy accounts for', () => {
     const html = renderToStaticMarkup(
       <AccountSplit

@@ -85,7 +85,7 @@ it places, changes or cancels no order and stops no strategy, so the boundary ab
 holds. The snapshot test lets this one name through its "cancel" word by name; every other
 name matching the forbidden words still fails it.
 
-## Amendment (2026-12-18, N777, spec Dec 18 P1-1)
+## Amendment (2026-12-18, N778, spec Dec 18 P1-1)
 
 Five read tools let an agent see live results: `get_positions`, `list_orders`, `list_fills`,
 `get_strategy_performance` and `get_reconciliation`. They read the rows the Execution pages
