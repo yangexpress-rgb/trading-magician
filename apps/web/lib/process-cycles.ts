@@ -7,7 +7,12 @@ import type {
   ProcessExpiryClose,
   ProcessRunReport,
 } from '@tm/backtest';
-import { filledParts, formatSignedMoney, type MetricTile } from '@/lib/backtest-text';
+import {
+  filledParts,
+  formatSignedMoney,
+  PER_TRADE_LABELS,
+  type MetricTile,
+} from '@/lib/backtest-text';
 
 /**
  * Options process back tests read by cycle (brief v0.1 P1, N702, ADR 0192).
@@ -634,28 +639,31 @@ export function processMetricTiles(
   const s = ledger.summary;
   const money = (n: number) =>
     new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
-  const out = tiles.map((t): MetricTile => {
-    if (t.label === 'Win rate')
-      return {
-        label: t.label,
-        value:
-          s.winRatePct === null ? '—' : `${s.winRatePct.toLocaleString('en-US', TWO_DECIMALS)}%`,
-        detail: `${s.won} of ${s.closed} closed ${s.closed === 1 ? 'cycle' : 'cycles'} made money`,
-      };
-    if (t.label === 'Profit factor')
-      return {
-        label: t.label,
-        value: s.profitFactor === null ? '—' : s.profitFactor.toFixed(2),
-        detail: s.profitFactor === null ? 'No losing cycles' : 'Gains ÷ losses, closed cycles',
-      };
-    if (t.label === 'Cycles')
-      return {
-        label: t.label,
-        value: String(s.cycles),
-        detail: `Filled: ${filledParts(s.closed, s.open)}`,
-      };
-    return t;
-  });
+  // N783: a process run reads per cycle in its own ledger, not per trade.
+  const out = tiles
+    .filter((t) => !PER_TRADE_LABELS.has(t.label))
+    .map((t): MetricTile => {
+      if (t.label === 'Win rate')
+        return {
+          label: t.label,
+          value:
+            s.winRatePct === null ? '—' : `${s.winRatePct.toLocaleString('en-US', TWO_DECIMALS)}%`,
+          detail: `${s.won} of ${s.closed} closed ${s.closed === 1 ? 'cycle' : 'cycles'} made money`,
+        };
+      if (t.label === 'Profit factor')
+        return {
+          label: t.label,
+          value: s.profitFactor === null ? '—' : s.profitFactor.toFixed(2),
+          detail: s.profitFactor === null ? 'No losing cycles' : 'Gains ÷ losses, closed cycles',
+        };
+      if (t.label === 'Cycles')
+        return {
+          label: t.label,
+          value: String(s.cycles),
+          detail: `Filled: ${filledParts(s.closed, s.open)}`,
+        };
+      return t;
+    });
   return [
     ...out,
     {

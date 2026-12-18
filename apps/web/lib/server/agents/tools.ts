@@ -64,6 +64,7 @@ import {
   type ConditionNode,
   type StrategyDefinition,
   type ValidationResult,
+  initialCapitalSchema,
 } from '@tm/domain';
 import {
   describeCondition,
@@ -394,15 +395,11 @@ function whyLines(
   });
 }
 
-/** N728: run_backtest refuses a capital instead of running on another one. */
-export const NO_CAPITAL_INPUT =
-  "initialCapital is not a run_backtest input: a back test always runs at the strategy's own initial capital (definition.initialCapital, shown by get_strategy). Change it with update_strategy, then run the back test again.";
-
 const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status, inputs, metrics (dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed.',
+    'A back test run: status, inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), metrics (metrics.perTrade: closed trades, average return per trade on its entry value, expectancy in $ and %, median hold in days; dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed.',
   scope: 'read',
   input: z.object({
     runId: z.uuid(),
@@ -761,13 +758,16 @@ const runBacktestTool = tool({
   name: 'run_backtest',
   title: 'Run a back test',
   description:
-    "Queues a back test of a strategy's saved rules, as the Back test panel's Run does. The bar size follows the strategy, and the run starts with the strategy's own initial capital (definition field initialCapital, default 10000; change it with update_strategy to test at another amount; an initialCapital field here is refused, as is any field not listed). The run covers the look-back period before the end date (default: today, and the longest look-back up to 1 year the bars allow). Returns the run id at once; read the result with get_backtest until its status is completed.",
+    "Queues a back test of a strategy's saved rules, as the Back test panel's Run does. The bar size follows the strategy. Capital: initialCapital here is used for this run only and never saved to the strategy; without it the run takes the strategy's own initial capital (definition.initialCapital), else its allocation (the starting capital of its run that isn't stopped), else the current equity of the account it last ran on, else 10000; inputs.capitalSource says which (override, strategy, allocation, account, default). Any field not listed is refused. The run covers the look-back period before the end date (default: today, and the longest look-back up to 1 year the bars allow). Returns the run id at once; read the result with get_backtest until its status is completed.",
   scope: 'operate',
   // Unknown fields are refused, not dropped (N728): a run never starts on other
-  // inputs than the ones the caller sent. The capital is the strategy's own (N537).
+  // inputs than the ones the caller sent. N783: a capital sent is this run's own.
   input: z.strictObject(
     {
       strategy: strategyRef,
+      initialCapital: initialCapitalSchema
+        .optional()
+        .describe('This run only, not saved; $100 to $100,000,000. Default: see above'),
       endDate: date.optional().describe('Default today; a run ending today reads up to yesterday'),
       lookBack: z.enum(BACKTEST_LOOKBACKS).optional(),
       slippageBps: z.string().optional().describe('Default 5'),
@@ -782,9 +782,7 @@ const runBacktestTool = tool({
     {
       error: (issue) =>
         issue.code === 'unrecognized_keys'
-          ? issue.keys.includes('initialCapital')
-            ? NO_CAPITAL_INPUT
-            : `Not run_backtest inputs: ${issue.keys.join(', ')}`
+          ? `Not run_backtest inputs: ${issue.keys.join(', ')}`
           : undefined,
     },
   ),
@@ -812,6 +810,7 @@ const runBacktestTool = tool({
         ...(a.commissionPerShare !== undefined ? { commissionPerShare: a.commissionPerShare } : {}),
         ...(a.commissionMin !== undefined ? { commissionMin: a.commissionMin } : {}),
         ...(a.symbols ? { symbols: a.symbols.map((s) => s.trim().toUpperCase()) } : {}),
+        ...(a.initialCapital !== undefined ? { initialCapital: a.initialCapital } : {}),
       });
       if (!parsed.success) {
         throw new HttpError(

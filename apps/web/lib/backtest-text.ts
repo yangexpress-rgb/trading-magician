@@ -4,6 +4,7 @@ import {
   BACKTEST_INTERVAL_NAMES,
   coarserThan,
   RANGE_LIMIT_WORDS,
+  type BacktestInputs,
   type BacktestInterval,
   type BacktestMetrics,
   type BacktestWarning,
@@ -154,8 +155,56 @@ export function metricTiles(m: BacktestMetrics, currency = 'USD'): MetricTile[] 
       detail: `Commission ${formatMoney(m.commission, currency)}, slippage ${formatMoney(m.slippage, currency)}, borrow ${formatMoney(m.borrow, currency)}`,
     },
     { label: 'Average exposure', value: formatPct(m.averageExposurePct), detail: 'Of equity' },
+    ...perTradeTiles(m, currency),
   ];
 }
+
+/** N783: the per-trade tiles' labels; state machines and options processes leave them out. */
+export const PER_TRADE_LABELS = new Set(['Return per trade', 'Expectancy', 'Median hold']);
+
+/**
+ * N783 (spec Dec 18 P1-4): each closed trade judged on its own entry value, so runs at
+ * different capital compare. Runs made before these figures existed show none.
+ */
+function perTradeTiles(m: BacktestMetrics, currency: string): MetricTile[] {
+  const p = m.perTrade;
+  if (!p) return [];
+  const trades = `${p.trades.toLocaleString('en-US')} closed ${p.trades === 1 ? 'trade' : 'trades'}`;
+  return [
+    {
+      label: 'Return per trade',
+      value: formatPct(p.averageReturnPct, true),
+      ...(p.averageReturnPct !== null ? { sign: p.averageReturnPct } : {}),
+      detail: `Average, on each trade's entry value · ${trades}`,
+    },
+    {
+      label: 'Expectancy',
+      value: p.expectancy === null ? '—' : formatSignedMoney(p.expectancy, currency),
+      ...(p.expectancy !== null ? { sign: p.expectancy } : {}),
+      detail:
+        p.expectancyPct === null
+          ? 'Average net P/L per closed trade'
+          : `Average net P/L per closed trade · ${formatPct(p.expectancyPct, true)} of the money put in`,
+    },
+    {
+      label: 'Median hold',
+      value:
+        p.medianHoldDays === null
+          ? '—'
+          : `${shownDecimal(p.medianHoldDays)} ${p.medianHoldDays === '1' ? 'day' : 'days'}`,
+      detail: 'Entry fill to exit fill, calendar days',
+    },
+  ];
+}
+
+/** N783: where a run's capital came from, in words. */
+export const CAPITAL_SOURCE_WORDS: Record<NonNullable<BacktestInputs['capitalSource']>, string> = {
+  override: 'typed for this run only',
+  strategy: "the strategy's initial capital",
+  allocation: 'its allocation on its account',
+  account: "its account's equity",
+  default: 'the default; the strategy has no initial capital',
+};
 
 /** One line naming what a run tested: version, dates and resolution. */
 export function describeRun(run: Pick<BacktestRunSummaryDto, 'versionNo' | 'inputs'>): string {
@@ -163,9 +212,13 @@ export function describeRun(run: Pick<BacktestRunSummaryDto, 'versionNo' | 'inpu
   const only = inputs.symbols
     ? ` · ${inputs.symbols.length <= 3 ? inputs.symbols.join(', ') : `${inputs.symbols.length} instruments`}`
     : '';
+  // N783: the capital the run used, and where it came from.
+  const capital = inputs.capitalSource
+    ? ` · ${formatMoney(inputs.initialCapital)} capital (${CAPITAL_SOURCE_WORDS[inputs.capitalSource]})`
+    : '';
   return `Version ${run.versionNo} · ${formatDay(inputs.from)} to ${formatDay(inputs.to)} · ${
     BACKTEST_INTERVAL_NAMES[inputs.interval]
-  } bars${only}`;
+  } bars${only}${capital}`;
 }
 
 export interface ChartGeometry {

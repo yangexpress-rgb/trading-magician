@@ -381,7 +381,8 @@ describe('the queue', () => {
     expect(claim?.runId).toBe(run.id);
 
     const work = await asA((tx) => loadRunWork(tx, run.id, 'w1'));
-    expect(work?.inputs).toEqual(inputs);
+    // N783: no capital sent and none of its own: the default, and the run says so.
+    expect(work?.inputs).toEqual({ ...inputs, capitalSource: 'default' });
     expect(work?.definition.entry.orders[0]?.id).toBe('buy');
     expect(work?.instruments.get(demoA)?.symbol).toBe('DEMO-A');
     expect(await asA((tx) => loadRunWork(tx, run.id, 'other'))).toBeNull();

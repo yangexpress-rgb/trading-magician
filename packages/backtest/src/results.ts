@@ -52,6 +52,8 @@ export interface BacktestTrade {
   netPnl: string;
   /** Net P/L as a percentage of the Entry value. */
   returnPct: string | null;
+  /** N783: what the Entry legs cost (or took in), $; rules runs only. */
+  entryValue?: string;
   /** Which rule closed the cycle, for strategies using v1.2 rules. */
   exitReason?:
     | 'condition'
@@ -185,6 +187,25 @@ export interface BacktestMetrics {
   slippage: string;
   borrow: string;
   averageExposurePct: string;
+  /** N783 (spec Dec 18 P1-4): figures per closed trade; absent on runs made before it. */
+  perTrade?: PerTradeMetrics;
+}
+
+/**
+ * N783: closed trades judged one by one, so runs at different capital compare. Returns are
+ * net P/L over the trade's own entry value, so they don't depend on the account's size.
+ */
+export interface PerTradeMetrics {
+  /** Closed trades (cycles back to flat). */
+  trades: number;
+  /** Mean of each closed trade's net return on its entry value, %. Null with no trades. */
+  averageReturnPct: string | null;
+  /** Mean net P/L per closed trade, $. Null with no trades. */
+  expectancy: string | null;
+  /** Total net P/L over total entry value of the closed trades, %: the dollar-weighted return. */
+  expectancyPct: string | null;
+  /** Median calendar days from entry fill to exit fill. Null with no trades. */
+  medianHoldDays: string | null;
 }
 
 /** Three-valued truth as stored: null means unknown (missing data). */

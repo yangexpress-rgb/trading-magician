@@ -896,7 +896,7 @@ export function BackTestSection({
           state={backtests}
           blocked={blockedByChecks(dirty, validation, 'running a back test')}
           definition={definition}
-          capital={machine ? capitalOf(machine) : undefined}
+          capital={machine ? machine.initialCapital : undefined}
           instruments={instruments}
         />
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">

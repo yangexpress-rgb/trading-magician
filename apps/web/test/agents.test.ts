@@ -325,15 +325,28 @@ describe('tools', () => {
       ['run_until', 'not_applicable'],
     ]);
 
-    // The tool has no capital argument (N537): one sent is refused, never dropped (N730).
-    const refused = await call(token, 'run_backtest', {
+    // N783 (spec Dec 18 P1-4): a capital sent is used for that run only, never saved.
+    const beforeRun = await call(token, 'get_strategy', { strategy: made.data.id });
+    const override = await call(token, 'run_backtest', {
       strategy: made.data.id,
       endDate: '2026-09-30',
       lookBack: '3m',
       initialCapital: '100000',
     });
-    expect(refused.isError).toBe(true);
-    expect(JSON.stringify(refused.data)).toContain('initialCapital is not a run_backtest input');
+    expect(override.isError).toBe(false);
+    expect(override.data.inputs).toMatchObject({
+      initialCapital: '100000',
+      capitalSource: 'override',
+    });
+    const afterRun = await call(token, 'get_strategy', { strategy: made.data.id });
+    expect(afterRun.data.definition).toEqual(beforeRun.data.definition);
+    expect(afterRun.data.definition.initialCapital).toBeUndefined();
+    await call(token, 'cancel_backtest', { runId: override.data.runId });
+    const tooSmall = await call(token, 'run_backtest', {
+      strategy: made.data.id,
+      initialCapital: '50',
+    });
+    expect(tooSmall.isError).toBe(true);
 
     const run = await call(token, 'run_backtest', {
       strategy: made.data.id,
@@ -343,8 +356,8 @@ describe('tools', () => {
     expect(run.isError).toBe(false);
     expect(run.data.status).toBe('queued');
     expect(run.data.inputs).toMatchObject({ from: '2026-06-30', to: '2026-09-30', interval: '1d' });
-    // It runs at the strategy's own initial capital, the default $10,000 here.
-    expect(run.data.inputs.initialCapital).toBe('10000');
+    // No initial capital, never run on an account: the $10,000 default, and it says so.
+    expect(run.data.inputs).toMatchObject({ initialCapital: '10000', capitalSource: 'default' });
 
     const listed = await call(token, 'list_backtests', { strategy: made.data.number });
     expect(listed.data.runs.map((r: { id: string }) => r.id)).toContain(run.data.runId);

@@ -43,6 +43,12 @@ export function decode(value: unknown): unknown {
  * and the report-only links for the cycle card (N166): the cycle number on Entry
  * bars and the per-cycle detail, which explain decisions without changing them.
  */
+function stripPerTrade(m: BacktestResult['metrics']): BacktestResult['metrics'] {
+  const { perTrade: _perTrade, ...rest } = m;
+  void _perTrade;
+  return rest;
+}
+
 export function behaviour(r: BacktestResult): string {
   const strip = (p: { condition?: unknown; trigger?: unknown }) => {
     const { condition: _c, trigger: _t, ...rest } = p;
@@ -98,6 +104,13 @@ export function behaviour(r: BacktestResult): string {
       entry: stripEntry(g.entry),
       exit: stripExit(g.exit),
     })),
+    // N783: per-trade figures and each trade's entry value are read from the trades and
+    // change no decision.
+    metrics: stripPerTrade(rest.metrics),
+    trades: rest.trades.map(({ entryValue: _entryValue, ...t }) => {
+      void _entryValue;
+      return t;
+    }),
   };
   return createHash('sha256').update(JSON.stringify(picked)).digest('hex').slice(0, 16);
 }

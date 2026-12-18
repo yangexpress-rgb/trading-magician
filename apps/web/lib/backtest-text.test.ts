@@ -15,6 +15,7 @@ import {
   atrStopText,
   sizingText,
   metricTiles,
+  PER_TRADE_LABELS,
   orderedWarnings,
   thin,
   withOutcome,
@@ -74,6 +75,49 @@ describe('back-test text', () => {
     expect(c?.detail).toBe('Filled: 1,366 closed, 2 open at the end · 4,000 orders, 2,800 fills');
     const old = metricTiles({ ...metrics, closedCycles: undefined as unknown as number });
     expect(old.find((x) => x.label === 'Cycles')?.detail).toBe('18 orders, 18 fills');
+  });
+
+  it('shows per-trade figures beside the portfolio ones (N783, spec Dec 18 P1-4)', () => {
+    const tiles = Object.fromEntries(
+      metricTiles({
+        ...metrics,
+        perTrade: {
+          trades: 9,
+          averageReturnPct: '1.2',
+          expectancy: '-15.5',
+          expectancyPct: '-0.31',
+          medianHoldDays: '3.5',
+        },
+      }).map((t) => [t.label, t]),
+    );
+    expect(tiles['Return per trade']).toMatchObject({
+      value: '+1.20%',
+      detail: "Average, on each trade's entry value · 9 closed trades",
+    });
+    expect(tiles['Expectancy']).toMatchObject({
+      value: '−$15.50',
+      detail: 'Average net P/L per closed trade · −0.31% of the money put in',
+    });
+    expect(tiles['Median hold']?.value).toBe('3.50 days');
+    // Runs from before these figures show none.
+    expect(metricTiles(metrics).some((t) => PER_TRADE_LABELS.has(t.label))).toBe(false);
+  });
+
+  it('names the capital a run used and where it came from (N783)', () => {
+    expect(
+      describeRun({
+        versionNo: 3,
+        inputs: {
+          from: '2023-01-03',
+          to: '2023-12-29',
+          interval: '1d',
+          initialCapital: '123456.78',
+          capitalSource: 'account',
+        } as never,
+      }),
+    ).toBe(
+      "Version 3 · Jan 3, 2023 to Dec 29, 2023 · Daily bars · $123,456.78 capital (its account's equity)",
+    );
   });
 
   it('names the run and shows market times in New York', () => {

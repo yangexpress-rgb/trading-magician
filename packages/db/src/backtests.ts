@@ -19,6 +19,7 @@ import {
   summaryOutcome,
   TIMELINE_PAGE_ROWS,
   type InstrumentRef,
+  type CapitalSource,
 } from '@tm/backtest';
 import {
   listMembers,
@@ -31,6 +32,9 @@ import {
   type MachineDefinition,
   type StrategyDefinition,
   capitalOf,
+  DEFAULT_INITIAL_CAPITAL,
+  initialCapitalProblem,
+  normaliseCapital,
 } from '@tm/domain';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
@@ -41,9 +45,11 @@ import {
   backtestRuns,
   backtestTrades,
   instruments,
+  strategyRuntimes,
   strategyVersions,
 } from './schema';
 import {
+  accountGuardrails,
   isMachineDefinition,
   loadValidationContext,
   pinDraftVersion,
@@ -243,9 +249,18 @@ export async function startBacktest(
     );
   }
 
-  // A back test runs at the version's own initial capital, whatever the request sent
-  // (N537, ADR 0148): no form or tool chooses it any more.
-  const atCapital = { ...inputs, initialCapital: capitalOf(stored) };
+  // N783 (spec Dec 18 P1-4): a capital sent for this run is used for this run only (never
+  // saved); without one the run takes the strategy's initial capital, else its allocation,
+  // else its account's equity, else $10,000, and says which.
+  if (inputs.capitalSource === 'override') {
+    const problem = initialCapitalProblem(inputs.initialCapital);
+    if (problem) throw inputsError('initialCapital', problem);
+  }
+  const capital =
+    inputs.capitalSource === 'override'
+      ? { amount: normaliseCapital(inputs.initialCapital), source: 'override' as const }
+      : await backtestCapital(tx, strategyId, stored);
+  const atCapital = { ...inputs, initialCapital: capital.amount, capitalSource: capital.source };
   const runInputs = machine
     ? fitMachineInputs(atCapital)
     : await fitInputs(tx, rules as StrategyDefinition, atCapital);
@@ -289,6 +304,38 @@ export async function startBacktest(
     context: { strategyId, versionId: pinned.versionId, versionNo: pinned.versionNo },
   });
   return getBacktest(tx, run.id);
+}
+
+/**
+ * N783 (spec Dec 18 P1-4): the capital a back test runs at when the request names none, and
+ * where it came from: the strategy's own initial capital; else its allocation, the starting
+ * capital of its run that isn't stopped; else the current equity of the account it last ran
+ * on (the broker's, else the app's latest valuation, else the starting equity); else $10,000.
+ */
+export async function backtestCapital(
+  tx: Transaction,
+  strategyId: string,
+  stored: { initialCapital?: string | undefined },
+): Promise<{ amount: string; source: CapitalSource }> {
+  if (stored.initialCapital) return { amount: capitalOf(stored), source: 'strategy' };
+  const [run] = await tx
+    .select({
+      status: strategyRuntimes.status,
+      accountId: strategyRuntimes.accountId,
+      capital: strategyRuntimes.startingCapital,
+    })
+    .from(strategyRuntimes)
+    .where(eq(strategyRuntimes.strategyId, strategyId))
+    .orderBy(sql`${strategyRuntimes.status} = 'stopped'`, desc(strategyRuntimes.createdAt))
+    .limit(1);
+  if (run && run.status !== 'stopped')
+    return { amount: normaliseCapital(run.capital), source: 'allocation' };
+  if (run?.accountId) {
+    const { equity } = await accountGuardrails(tx, run.accountId);
+    if (equity && Number(equity) >= 100 && !initialCapitalProblem(normaliseCapital(equity)))
+      return { amount: normaliseCapital(equity), source: 'account' };
+  }
+  return { amount: DEFAULT_INITIAL_CAPITAL, source: 'default' };
 }
 
 /** A field problem in a back test request, shaped like the request's own checks. */
