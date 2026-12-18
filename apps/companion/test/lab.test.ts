@@ -184,6 +184,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       'no_future_rows',
       'no_look_ahead',
       'ranks_current',
+      'sp500_changes_current',
       'survivorship',
     ]);
     // Survivorship counts a former member as priced only where its bars cover its time in it.

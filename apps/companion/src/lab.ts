@@ -21,6 +21,7 @@ import {
   regularSession,
   rowDifferences,
   sameBasis,
+  sp500ChangesDue,
   tradingDays,
   type Bar,
   type BarRequest,
@@ -1165,6 +1166,19 @@ async function runChecks(
         ? `Ranks and market context reach ${reach?.ranked}.`
         : `Ranks reach ${reach?.ranked ?? 'no day yet'}, bars reach ${reach?.bars ?? 'no day yet'}.`
     } ${staleText}`,
+  });
+
+  // The hand-kept S&P 500 changes after the imported file (N761): due again each quarterly
+  // rebalance. Warns once a rebalance has taken effect with no check of the announcements since.
+  const changes = sp500ChangesDue(nyDate(new Date()));
+  out.push({
+    id: 'sp500_changes_current',
+    label: 'Hand-kept S&P 500 changes are up to date',
+    passed: !changes.due,
+    checked: 1,
+    detail: changes.due
+      ? `The ${changes.next} rebalance has taken effect, but SP500_CHANGES_AFTER_IMPORT was last checked ${changes.checked}: add the announced changes (packages/domain/src/market/membership.ts) and move SP500_CHANGES_CHECKED.`
+      : `Checked ${changes.checked}; next due at the ${changes.next} rebalance.`,
   });
 
   // A detail that lists names can outgrow what the app accepts; trim it so the
