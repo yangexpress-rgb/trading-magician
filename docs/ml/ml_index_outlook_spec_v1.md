@@ -1,0 +1,219 @@
+# ML spec — Daily index outlook (SPX, NDX) v1.3
+
+Owner: Yong · Author: Claude · Date: 2026-12-18 · Status: for build
+Change in v1.1 (owner decision): the targets are the S&P 500 index (SPX) and the Nasdaq-100 index (NDX) themselves, not the SPY/QQQ ETFs. ETFs are not used as targets or as stand-ins anywhere. The pre-open view is built bottom-up from the member stocks.
+Change in v1.2 (owner input): most days are near 50/50, but some setups are much more predictable (example: the owner was over 70% confident before the Dec 17 open that both indexes would rise, and they did). The design must let high probabilities through when history supports them, find and show those setups explicitly, and log the owner's own pre-open call so the two can be compared. New sections 6a, 6b and 10a; changes in sections 6, 8, 10 and 11.
+Change in v1.3 (owner input): keep a permanent record of every day's predictions vs what happened, and feed it back to the ML on a schedule so it can find what would make predictions more accurate. New section 10b (feedback loop, champion/challenger); section 9 step 4 changed.
+Related: ADR 0086 (frozen predictions), ADR 0210 (ml_v1 store), ml_regime_timing_spec_v1.md, ml_ui_spec_v1.md
+
+## 1. Goal
+
+Every trading day, before the 9:30 ET open, show for SPX and NDX:
+
+- the probability that today closes up (for example "Up 58%"),
+- the expected range for the day (± move),
+- the model's live track record, scored every day after the close.
+
+The model is trained on all available history. Every daily prediction is frozen before the open and scored after the close. We judge it on that forward record, not on back tests alone.
+
+## 2. Expectations (put this in the UI's info text too)
+
+On an average day, index direction is close to a coin flip, and over all days a good model reaches about 52–56% accuracy. But the edge is not spread evenly: it sits on a minority of days with a clear setup (for example after a sharp multi-day drop with high VIX and a strong member pre-market bounce). On those days 65–75% can be real. The design therefore aims to be (a) close to 50% and honest on ordinary days, and (b) confident on the setup days where history backs it. Calibration still comes first: a day shown as 70% must be up about 70% of the time across such days.
+
+NDX and SPX move together (daily correlation about 0.9), so the two predictions will usually agree.
+
+## 3. Targets (four series)
+
+| Key             | Index                        | Label                 | Meaning                                         |
+| --------------- | ---------------------------- | --------------------- | ----------------------------------------------- |
+| index-v1-spx-cc | SPX (S&P 500 index level)    | close(t) > close(t−1) | "Is today an up day?" (what people mean)        |
+| index-v1-spx-oc | SPX                          | close(t) > open(t)    | "Does the session itself go up after the open?" |
+| index-v1-ndx-cc | NDX (Nasdaq-100 index level) | close(t) > close(t−1) |                                                 |
+| index-v1-ndx-oc | NDX                          | close(t) > open(t)    |                                                 |
+
+- Labels come from the official index levels (the published daily open and close of SPX and NDX), loaded the same way VIX was (index instrument, indicator-only). **SPY and QQQ are not used for labels, features or display.**
+- If official SPX/NDX daily history is not available for the full training period, rebuild the index return from the members: point-in-time membership (already in the store) × point-in-time index weights (free-float market cap from shares outstanding × price, capped per each index's rules where known). Validate the rebuild against the official levels on every day where both exist and report the daily return correlation and the up/down agreement rate. Train on official levels wherever they exist.
+- Index open: note that the official index "open" is often close to the prior close, because many members have not traded yet at 9:30. Define open(t) as the index level at 09:35 ET if intraday index bars exist; otherwise as the member-rebuilt level from each member's first trade. State which one is used.
+- Ties (exact zero return) count as down.
+- Also store the realized return for each label, used for scoring and the range display.
+
+The close-to-close series is the one the owner asked for. But the pre-market moves of the members already contain part of that day's answer, so it **must** beat the "implied pre-market index move" baseline (section 7). The open-to-close series is the honest test of whether we know anything about the session itself.
+
+## 4. Two snapshots per day
+
+| Snapshot | Time (ET)    | Uses                                       | Purpose                                                          |
+| -------- | ------------ | ------------------------------------------ | ---------------------------------------------------------------- |
+| close    | 16:30 on t−1 | data through the t−1 close                 | evening view; available even if the Mac is asleep in the morning |
+| preopen  | 09:10 on t   | the above plus pre-market data up to 09:05 | the main daily prediction                                        |
+
+Both are frozen into ml_prediction (ADR 0086) with `as_of` timestamp, snapshot name and model run id. If the 09:10 job misses, the UI shows the close snapshot and labels it so. A prediction written after 09:30 is invalid and must never be shown or scored as preopen.
+
+## 5. Features (all known at snapshot time)
+
+Lag anything published with delay (FRED etc.) by its real release lag. Each feature gets a family tag so the report can show the gain from each family.
+
+1. **Own index (SPX / NDX levels, and the other index):** returns 1/2/5/10/20/60d; distance from SMA 10/20/50/200; RSI(2), RSI(14); 5/20-day realized vol; up-day streak; gap of the t−1 open; NDX−SPX 5d return spread.
+2. **Volatility:** VIX level, 1d and 5d change, VIX / 20-day average; VIX9D and VIX3M term ratios if available; VVIX if available.
+3. **Member stocks (from ml_v1, point-in-time membership and weights)** — the index is its members, so this is a main family:
+   - breadth: % of members above 50d and 200d average; advance−decline share; new 52-week highs minus lows;
+   - weight-aware: cap-weighted vs equal-weighted 1d/5d/20d member return (concentration effect); return and RSI(2) of the top-10 weights as a group; share of index weight that is oversold (RSI(2) < 10) or overbought (> 90);
+   - sector contributions: each GICS sector's weight × its 1d and 5d return;
+   - earnings: share of index weight reporting after the prior close or before today's open, and that group's pre-market move (preopen snapshot).
+     All of it for SPX members and NDX members separately.
+4. **Cross-asset (daily ETFs):** TLT, HYG, LQD, GLD, UUP, USO 1d/5d returns; HYG−LQD spread change; FRED BAA10Y and 10y−2y (lagged).
+5. **Calendar:** day of week, turn of month (last 1 / first 3 days), OPEX week and day, FOMC day and the day after, CPI and NFP days, half days, days after a holiday. Keep a static, versioned table of event dates in the repo.
+6. **Pre-market, built from the members (preopen snapshot only):** the index itself does not trade before 9:30, so compute an **implied pre-market index move** = Σ weight_i × (last pre-market price_i / prior close_i − 1) over members with a pre-market trade, at 09:05. Also: share of index weight that has traded pre-market (coverage), weighted pre-market volume vs its 20-day pre-market average, the dispersion of member pre-market moves, and the same for the top-10 weights alone. Members without a pre-market trade count as 0% move and lower the coverage figure.
+7. **Optional, only if obtainable cleanly:** ES/NQ futures overnight return (best pre-open signal); overnight Asia/Europe index returns. Do not add a new paid vendor without asking.
+
+Data checks Claude Code must do before training:
+
+- **Official SPX and NDX daily open/close:** source, start date, and whether intraday (5-minute) index bars exist. Same lookup path as VIX (instrument-lookups).
+- **Index weights:** do we have point-in-time shares outstanding (or float) for members since 2016? If not, what is the best approximation, and how well does the member rebuild match the official daily index return?
+- Does our Alpaca feed give **member pre-market bars for 2016+**? IEX-only data has thin pre-market volume; say which feed is used and the typical share of index weight with a pre-market trade by 09:05, by year. If pre-market history starts later, train the preopen model only on the period that has it, and report that.
+- How far back official SPX/NDX and VIX history goes. More years matter a lot with about 250 rows a year; pre-2016 index-level history can feed the own-index and volatility families even where member data starts in 2016.
+
+## 6. Models
+
+For each of the four series and each snapshot:
+
+- **Main:** L1-regularized logistic regression on standardized features.
+- **Challenger:** small LightGBM (depth ≤ 3, ≤ 200 trees, strong min_child_samples).
+- **Calibration:** Platt scaling fitted inside each walk-forward fold, on that fold's last training year only.
+- **Shrink:** final p = 0.5 + k·(p_cal − 0.5), with k ≤ 1 chosen in CV to minimize log loss. Report it, but also test a version without a global shrink where calibration is isotonic or fitted with a spline, so that confident tails are not flattened. Pick the version with better log loss **and** better calibration in the ≥ 65 / ≤ 35 buckets. A global shrink must not be what keeps the model from ever reaching 70%.
+- The LightGBM challenger is where interactions live (e.g. "oversold × high VIX × positive implied pre-market move"); keep depth ≤ 3 but allow it.
+- Walk-forward with yearly refits, a 1-day purge and a 5-day embargo. Settings (C, k, LightGBM params, feature families) frozen on 2016–2021 CV, the same convention as the other specs.
+
+## 6a. Setup library (explicit, rule-based conditional probabilities)
+
+Alongside the model, keep a small library of named pre-open setups, each a plain rule using section 5 features, for example:
+
+- **Washout bounce:** index 5-day return ≤ −3%, RSI(2) ≤ 10, VIX ≥ 20, implied pre-market move ≥ +0.3%.
+- **Capitulation follow-through:** prior day down ≥ 1.5% with VIX up ≥ 10%, and implied pre-market move ≥ +0.3% with ≥ 60% of index weight traded.
+- **Strong pre-market against trend:** implied pre-market move ≥ +0.8% (or ≤ −0.8%) with top-10 weights moving the same way.
+- **Overbought exhaustion:** index 5-day return ≥ +3%, RSI(2) ≥ 95, implied pre-market move ≤ 0.
+- **Event day:** FOMC/CPI/NFP day with VIX ≥ 20 (expected to be _less_ predictable; useful as a "low confidence" flag).
+- Plus any setup the owner names (section 6b).
+
+For each setup and each of the four series, report on 2016–2024 (and pre-2016 where index-level data allows): number of days, up rate, Wilson 90% interval, average return, and the same split by year. A setup is "established" only if it has ≥ 40 days, its interval's lower bound is above 55% (or the upper bound is below 45% for down setups), and it holds in at least 2 of 3 of 2022–2024. Freeze rule thresholds on 2016–2021 like everything else; no tuning thresholds on 2022–2024.
+
+Setups are not traded and not added to the model as hand-made labels. They are features the model may use, and a separate, explainable display.
+
+## 6b. Owner's pre-open call
+
+The owner wants to test his own read against the model. Add an optional input on the card, available until 09:30: direction (up/down) and confidence (55/60/65/70/75/80%) for SPX and NDX, plus a short free-text reason. It is frozen at entry time, after which it cannot be edited, and scored like a model prediction. If the owner tags a reason often, Claude Code proposes it as a section 6a setup so it can be tested on history.
+
+The Dec 17, 2026 owner read ("over 70% up for both before the open") is the first example to test: reconstruct the 09:05 features for that morning and report which established setups fired and what the model would have said.
+
+## 7. Baselines (every metric is reported against all of these)
+
+1. **Base rate:** p = share of up days in the training window (about 0.53–0.55).
+2. **Yesterday:** p = base rate ± 0.02 toward the sign of yesterday's return.
+3. **Implied pre-market index move (preopen cc series only):** logistic model on the member-built implied pre-market move alone (section 5.6). This is the bar the cc series must beat.
+4. **VIX-only:** logistic on VIX level and change.
+
+## 8. Pass bar (judged on 2022–2024; holdout 2025-01-02+ stays sealed)
+
+A series passes only if all of these hold:
+
+- Brier skill score vs the base rate > 0, with Diebold–Mariano t ≥ 2 on the daily Brier differences.
+- Log loss better than **every** baseline in section 7 (for cc preopen, specifically the implied pre-market baseline).
+- Calibration: slope of outcome on predicted p between 0.7 and 1.3; no 10-point probability bucket with ≥ 30 days off by more than 8 points.
+- At least 2 of 3 years (2022, 2023, 2024) beat the base rate on Brier.
+- Calibration in the tails: in 2022–2024 the days with p ≥ 0.65 or ≤ 0.35 (if ≥ 20 such days) must have an actual rate within 10 points of the average prediction. If the model never goes beyond 0.40–0.60, say so plainly in the report.
+- Report accuracy and AUC, but they are **not** pass criteria on their own.
+
+Holdout 2025-01-02 onward is scored once, only for series that pass, and the result is reported as-is.
+
+## 9. Daily live run (shadow mode from day one)
+
+The live process runs every trading day for all four series, **whether or not they passed**. Series that did not pass run as "Experimental — not passed" so the forward record builds up.
+
+1. 16:30 ET: compute and freeze the close snapshot for t+1.
+2. 09:10 ET: compute and freeze the preopen snapshot.
+3. After the close (16:30 ET) score the day: outcome, Brier, log loss, hit.
+4. Retraining and changes follow section 10b. No change ever rewrites a past prediction or its score.
+
+Scoring table `ml_index_outlook_score` (or the existing scoring path if one fits): date, series, snapshot, model_run_id, p_up, outcome, return, brier, logloss, baseline p values.
+
+## 10. Track record (what we look at to decide if it works)
+
+Per series and snapshot, from the go-live date, plus the same over 2022–2024 out-of-sample for comparison:
+
+- Days scored; accuracy; Brier skill vs base rate; log loss vs each baseline.
+- Rolling 20, 60 and 250 days.
+- Calibration table: buckets <45, 45–50, 50–55, 55–60, 60–65, ≥65 with counts and actual up rate.
+- Hit rate on "confident" days (p ≥ 0.60 or ≤ 0.40) and how many such days there were.
+- A plain statement of statistical uncertainty. At 60 live days, the standard error of accuracy is about ±6.5 points, so a 55% month means very little. Show a "too early to judge" label until 250 live days, and also show the DM t-stat vs the base rate.
+
+## 10a. Confidence tiers
+
+Every prediction is shown with a tier, so the owner can focus on the days that matter:
+
+- **Strong:** p ≥ 0.65 or ≤ 0.35, or an established setup fired.
+- **Lean:** 0.55–0.65 or 0.35–0.45.
+- **No edge:** 0.45–0.55.
+  The track record is reported per tier, because the useful question is "how often is it right on Strong days?", not overall accuracy. The same tiers apply to the owner's own calls (75%+ = Strong).
+
+## 10b. Feedback loop (daily record → periodic learning)
+
+**The daily record (permanent, append-only).** One row per trading day, series and snapshot, never edited after scoring:
+date · series · snapshot · model version · p_up · tier · setups fired · top drivers · full feature vector as of the snapshot (so the day can be replayed exactly) · owner's call, confidence and reason (if entered) · outcome · close-to-close and open-to-close return · intraday high/low · Brier · log loss · baseline p values. Plus a day-context row: events (FOMC/CPI/NFP/earnings weight), VIX, implied pre-market move and coverage. Back up the record with the ml_v1 store; it stays on the Mac like other raw data (ADR 0210), and only summaries go in mlSummary.
+
+**Monthly refresh (first trading day of each month), automatic:**
+
+1. Retrain the current model (the champion) on all data up to the prior month-end, same frozen settings, expanding window. New model version id. It goes live only if its last-24-month walk-forward log loss is not worse than the previous version's by more than 1%; otherwise the previous version stays live and the report says why.
+2. Recompute every setup's history including the new month. A setup becomes established, or loses that status, by the section 6a rules.
+3. **Error review**, written to a monthly note in the Drive specs folder:
+   - forward record by tier, model vs owner vs baselines, calibration table;
+   - the biggest misses (confident and wrong) with their features and setups;
+   - a residual scan: which features, setups, events or owner-reason tags are linked to the model's errors over the full forward record plus 2022–2024 out-of-sample (e.g. "on CPI days with VIX ≥ 20 the model was 12 points too bullish"). Use a fixed list of candidate splits declared in advance plus a shallow tree on residuals; correct for multiple testing (Benjamini–Hochberg, q = 0.10) and only report what survives;
+   - proposals: each surviving finding becomes a concrete candidate change (new feature, new setup, new interaction, recalibration).
+
+**Challengers (how insight becomes an improvement):**
+
+- Every proposal is built as a challenger model with its own version id. It is first tested walk-forward on history with the section 8 rules, and must not be judged on the same days that produced the finding. Use only days _before_ the finding's window, or the next forward days.
+- Challengers that pass on history run in shadow every day next to the champion, frozen and scored the same way, but not shown as the main number.
+- A challenger replaces the champion only after at least 120 forward trading days where it beats the champion on log loss (Diebold–Mariano t ≥ 1.65), and is not worse in the Strong tier. Keep at most 3 challengers live at once.
+- The owner's call becomes a candidate feature itself once there are ≥ 250 scored owner calls.
+
+**Guards against fooling ourselves:**
+
+- The 2025-01-02+ holdout stays sealed until a series first passes (section 8). After that, the forward record is the test that matters.
+- A change log lists every version, what changed, why (which monthly finding), and its forward record. Retired versions keep their records.
+- If the champion's rolling 250-day Brier skill goes below 0 with DM t ≤ −2, flag it on the card ("model currently not beating the base rate") and in the monthly note.
+
+## 11. UI (Pattern Lab, top of the page, above Discovery runs)
+
+**Card: "Today's index outlook"** — as of the snapshot time
+
+- Two tiles, SPX and NDX. In each:
+  - big "Up 57%" or "Down 54%": show the larger side, colored only when ≥ 55%, grey otherwise;
+  - smaller "open-to-close: up 52%";
+  - expected range for the day: ± VIX/√252 for SPX; for NDX ± VXN/√252 if VXN is available, else VIX/√252 × NDX/SPX 20-day realized-vol ratio; plus the implied pre-market index move so far;
+  - snapshot label ("pre-open 09:10" or "prior close — pre-open run missing"), model status badge ("Passed" or "Experimental — not passed").
+- Tier badge (Strong / Lean / No edge) and the names of any established setups that fired, each with its history ("Washout bounce: 58 days, up 71%, 90% range 61–79%"). Setups that fired but are not established are shown greyed with "not yet proven".
+- Top 3 drivers for today only if the series passed (same rule as the ML UI spec).
+- Owner's call input (section 6b) next to the model's number until 09:30; after that, both side by side.
+- Yesterday's result line: "Yesterday: said Up 56% → closed −0.42% ✗".
+
+**Track record panel** (expand from the card): the section 10 numbers by tier, a calibration chart, a rolling Brier-skill line, and model vs owner's calls side by side, for each series.
+
+**Info text:** the section 2 paragraph in plain words. This is information only, not a trading signal; nothing here places orders.
+
+mlSummary push: add `indexOutlook` (today's 4×2 predictions, yesterday's outcome, track-record summary). Keep it within the existing < 200 KB budget. Raw prices stay on the Mac (ADR 0210).
+
+## 12. Deliverables
+
+1. Data check note (section 5 questions answered, including the member-rebuild validation) before training.
+   1a. Setup library report (section 6a) and the Dec 17, 2026 reconstruction (section 6b), before or together with the model report.
+   1b. Daily record table and replay test (a scored day can be recomputed bit-for-bit from its stored feature vector and model version); monthly refresh job; monthly error-review note; challenger shadow runs; version change log (section 10b).
+2. Feature build + training + walk-forward report in the Drive specs folder: per series and snapshot, all section 8 metrics, baseline comparison, feature-family ablation, calibration tables.
+3. Live job (close, preopen, scoring), frozen per ADR 0086.
+4. UI card + track record panel + mlSummary field.
+5. Tests: no feature uses data after its snapshot time (randomized timestamp check); labels rebuild exactly from bars; a preopen prediction stamped after 09:30 is rejected.
+
+## 13. Out of scope for v1
+
+- Trading on the outlook (no orders, no strategy gate). If a series passes and keeps a positive forward record for 250 days, a separate spec can test it as a gate for S00181/S00429.
+- Intraday updates after the open.
+- Magnitude prediction beyond the volatility-based range.
