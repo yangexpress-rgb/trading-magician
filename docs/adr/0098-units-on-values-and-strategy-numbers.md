@@ -64,7 +64,7 @@ alone, and names repeat ("NKE-buy low", "Copy of …").
 - Theory revision notes ("The Strategy Lab strategy “…” now uses T…") are history and keep the
   name alone.
 
-## Amendment (N776, 2026-12-18): two decimals on every fractional number
+## Amendment (N777, 2026-12-18): two decimals on every fractional number
 
 Yong saw some figures with one decimal and others with two. From now on a shown number with a
 fractional part always has exactly two decimals ("+3.10%", "$12,500.50", "1.20M", "2.70×"); a

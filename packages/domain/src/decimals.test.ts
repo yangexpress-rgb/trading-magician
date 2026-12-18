@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { shownDecimal, twoDecimals, twoDecimalsPlain } from './decimals';
 
-/** N776: a number with a fractional part shows exactly two decimals; a whole number stays whole. */
-describe('two decimals (N776)', () => {
+/** N777: a number with a fractional part shows exactly two decimals; a whole number stays whole. */
+describe('two decimals (N777)', () => {
   it('pads one decimal to two and rounds longer ones', () => {
     expect(twoDecimals(3.1)).toBe('3.10');
     expect(twoDecimals(12500.5)).toBe('12,500.50');

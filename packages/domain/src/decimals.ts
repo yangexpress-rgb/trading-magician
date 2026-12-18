@@ -1,5 +1,5 @@
 /**
- * N776 (Yong, 2026-12-18): a shown number that has a fractional part always shows exactly
+ * N777 (Yong, 2026-12-18): a shown number that has a fractional part always shows exactly
  * two decimals (+3.1% reads +3.10%); a whole number stays whole (12 shares, $1,000).
  * Values are rounded to two places first, so 2.999 shows as 3.
  */

@@ -57,7 +57,7 @@ export const ORDER_OUTCOMES: Record<OrderOutcome, { label: string; tone: Tone }>
   not_sent: { label: 'Not sent', tone: 'neutral' },
 };
 
-/** A stored value as written in the tables: 2 decimals when not whole (N776), grouped. */
+/** A stored value as written in the tables: 2 decimals when not whole (N777), grouped. */
 export function formatValue(v: string | null | undefined): string {
   if (v === null || v === undefined) return 'no data';
   const n = Number(v);

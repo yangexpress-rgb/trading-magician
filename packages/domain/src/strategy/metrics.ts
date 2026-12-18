@@ -1621,7 +1621,7 @@ export function metricRequirements(ref: MetricRef, instrumentId: string): DailyS
   return spec.requirements(instrumentId, resolveMetricParams(spec, ref.params));
 }
 
-/** How a metric value reads to a person, e.g. "12.34%" or "47.10" (N776: two decimals unless whole). */
+/** How a metric value reads to a person, e.g. "12.34%" or "47.10" (N777: two decimals unless whole). */
 export function formatMetric(ref: MetricRef, value: Decimal | undefined): string {
   if (!value) return '—';
   const spec = getMetric(ref.metric);

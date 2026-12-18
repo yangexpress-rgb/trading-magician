@@ -28,8 +28,8 @@ describe('units on the value (N284)', () => {
   });
 });
 
-/** N776 (Yong 2026-12-18): a value with decimals always shows two of them. */
-describe('two decimals on every number (N776)', () => {
+/** N777 (Yong 2026-12-18): a value with decimals always shows two of them. */
+describe('two decimals on every number (N777)', () => {
   it('never shows one decimal', () => {
     expect(formatPct('3.1', true)).toBe('+3.10%');
     expect(formatPct('5')).toBe('5%');

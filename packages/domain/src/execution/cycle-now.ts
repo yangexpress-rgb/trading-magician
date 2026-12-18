@@ -310,7 +310,7 @@ export function cycleLadder(
   return null;
 }
 
-/** "670", "63.50": a whole strike stays whole, otherwise two decimals (N776), for the "670P" form. */
+/** "670", "63.50": a whole strike stays whole, otherwise two decimals (N777), for the "670P" form. */
 function trimStrike(d: Decimal): string {
   return twoDecimalsPlain(d.toNumber());
 }
