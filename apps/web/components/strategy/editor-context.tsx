@@ -38,7 +38,10 @@ export interface MlModelOption {
 }
 
 /** The series the picker offers: promoted ones, plus the one already chosen. */
-export function pickableMlModels<T extends MlModelOption>(models: readonly T[], chosen?: unknown): T[] {
+export function pickableMlModels<T extends MlModelOption>(
+  models: readonly T[],
+  chosen?: unknown,
+): T[] {
   return models.filter((m) => m.stage !== 'experimental' || m.modelKey === chosen);
 }
 
