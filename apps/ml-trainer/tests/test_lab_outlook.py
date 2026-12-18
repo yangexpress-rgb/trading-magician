@@ -1,0 +1,262 @@
+"""The index outlook's member rebuild (docs/ml/ml_index_outlook_spec_v1.md, reading 25)."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import numpy as np
+
+from lab import outlook as o
+
+
+def grid(start: str, n: int) -> np.ndarray:
+    """n weekdays from ``start``."""
+    days, d = [], dt.date.fromisoformat(start)
+    while len(days) < n:
+        if d.weekday() < 5:
+            days.append(d)
+        d += dt.timedelta(days=1)
+    return np.array(days, dtype="datetime64[D]")
+
+
+def test_split_factor_reads_a_split_and_ignores_a_dividend():
+    raw = np.array([400.0, 404.0, 101.0, 100.0, 99.0])
+    # A 4:1 split on the third day; an ordinary 1% dividend on the fourth.
+    adjusted = np.array([99.0, 99.99, 99.99, 100.0, 99.0])
+    assert o.split_factor(adjusted, raw).tolist() == [1, 1, 4, 4, 4]
+    # A 30% special dividend is no common split ratio: left alone.
+    assert o.split_factor(np.array([70.0, 70.0]), np.array([100.0, 70.0])).tolist() == [1, 1]
+
+
+def test_share_path_uses_a_count_from_the_day_after_it_was_filed_and_follows_splits():
+    days = grid("2020-01-06", 10)
+    cum = np.array([1, 1, 1, 1, 1, 1, 4, 4, 4, 4.0])
+    D = np.datetime64
+    counts = [o.Count(D("2019-12-20"), D("2019-12-13"), 100.0), o.Count(days[2], days[1], 110.0)]
+    shares, src, rejected = o.share_path("AAA", counts, days, cum)
+    assert shares.tolist() == [100, 100, 100, 110, 110, 110, 440, 440, 440, 440]
+    assert set(src.tolist()) == {o.SRC_FILED} and rejected == []
+    # Before a company's first filing its first count is carried back, and marked so.
+    late, src, _ = o.share_path("AAA", [o.Count(days[4], days[3], 50.0)], days, np.ones(10))
+    assert late.tolist() == [50.0] * 10 and src.tolist() == [o.SRC_BACKFILLED] * 5 + [o.SRC_FILED] * 5
+
+
+def test_counts_filed_on_the_other_side_of_a_split_are_converted_and_wild_ones_rejected():
+    days = grid("2020-01-06", 30)
+    cum = np.r_[np.ones(15), np.full(15, 4.0)]
+    D = np.datetime64
+    counts = [o.Count(days[k], days[k], 100.0) for k in (1, 3, 5, 7, 9, 11)]
+    # Filed after the split but still in the old units' date: reads 4 times too high.
+    counts.append(o.Count(days[13], days[13], 400.0))
+    # A typo a thousand times too large.
+    counts.append(o.Count(days[20], days[20], 400_000.0))
+    kept, rejected = o.clean_counts(counts, days, cum)
+    assert [round(v) for _, v in kept] == [100] * 7
+    assert [c.shares for c in rejected] == [400_000.0]
+    assert D("2020-01-07") == kept[0][0]
+
+
+def test_estimates_are_dated_and_do_not_stretch_with_the_loaded_period():
+    short, long = grid("2024-12-30", 3), grid("2024-12-30", 400)
+    a, b = o.estimate_path("V", short), o.estimate_path("V", long)
+    assert a is not None and b is not None
+    assert a[1] == b[1] == 1.98e9  # 2024-12-31, whatever else is loaded
+    assert b[-1] == 1.93e9 and o.estimate_path("MSFT", short) is None
+    shares, src, _ = o.share_path("GOOGL", [o.Count(short[0], short[0], 5.0)], short, np.ones(3))
+    assert src.tolist() == [o.SRC_ESTIMATE] * 3 and shares[1] == 6.13e8
+
+
+def test_two_member_classes_share_the_company_value_evenly():
+    R = np.array([[10.0, 10.0, 10.0], [12.0, 12.0, 12.0], [5.0, 5.0, 5.0]])
+    SH = np.full((3, 3), 100.0)
+    M = np.ones((3, 3), bool)
+    M[1, 1] = False  # the second class is a member on the last day only
+    cap = o.base_caps(SH, R, M, np.array([0, 0, 2]))
+    assert cap[:, 0].tolist() == [0, 0, 0]
+    assert cap[:, 1].tolist() == [1000, 0, 500]
+    assert cap[:, 2].tolist() == [500, 600, 500]
+    # A last day still to trade is weighted from the prior close alone.
+    R[:, 2] = np.nan
+    assert o.base_caps(SH, R, M, np.array([0, 0, 2]), priced_today=False)[:, 2].tolist() == [500, 600, 500]
+    assert o.base_caps(SH, R, M, np.array([0, 0, 2]))[:, 2].tolist() == [0, 0, 0]
+
+
+def test_ndx_company_step_caps_the_large_companies_and_keeps_rank_order():
+    x = np.array([0.26, 0.14, 0.10, 0.05, 0.044, 0.043] + [0.363 / 33] * 33)
+    company = np.arange(len(x))
+    assert o.ndx_limits_broken(x, company)
+    y = o.ndx_company_step(x, company)
+    assert abs(y.sum() - 1) < 1e-9
+    assert y[0] <= 0.20 + 1e-9 and y[:4].sum() <= 0.40 + 1e-9
+    assert (np.diff(y[:6]) <= 1e-12).all()  # nobody overtakes a larger company
+    assert not o.ndx_limits_broken(y, company)
+    # Two classes are one company at this step.
+    two = np.array([0.13, 0.13, 0.10] + [0.64 / 40] * 40)
+    comp = np.r_[0, 0, np.arange(1, 42)]
+    assert o.ndx_limits_broken(two, comp) and not o.ndx_limits_broken(two, np.arange(43))
+    z = o.ndx_company_step(two, comp)
+    assert abs(z[0] + z[1] - 0.20) < 1e-9 and abs(z[0] - z[1]) < 1e-12
+
+
+def test_ndx_security_step_in_december():
+    y = np.array([0.16, 0.10, 0.09, 0.08, 0.07, 0.06] + [0.44 / 44] * 44)
+    z = o.ndx_security_step(y)
+    top = np.argsort(-z)[:5]
+    assert abs(z.sum() - 1) < 1e-9 and z.max() <= 0.14 + 1e-9
+    assert abs(z[top].sum() - 0.385) < 1e-9
+    assert z[5] <= min(0.044, z[top].min()) + 1e-9
+
+
+def test_ndx_rebalance_days_and_reference_month_ends():
+    days = [d.astype(object) for d in grid("2023-01-02", 300)]
+    events = o.ndx_events(days)
+    by_day = {days[t]: (dec, days[ref]) for t, (dec, ref) in events.items()}
+    assert by_day[dt.date(2023, 3, 20)] == (False, dt.date(2023, 2, 28))
+    assert by_day[dt.date(2023, 12, 18)] == (True, dt.date(2023, 11, 30))
+    assert by_day[dt.date(2023, 7, 24)] == (False, dt.date(2023, 7, 3))
+    assert events[1] == (True, 1)
+
+
+def test_ndx_weights_keep_a_cap_between_rebalances_and_drift_with_price():
+    days = [d.astype(object) for d in grid("2023-11-27", 40)]
+    N, T = 50, len(days)
+    cap = np.tile(np.r_[30.0, np.full(N - 1, 70.0 / (N - 1))][:, None], (1, T))
+    cap[:, 0] = 0
+    w = o.ndx_weights(cap, np.arange(N), days)
+    assert abs(w[:, 5].sum() - 1) < 1e-9
+    assert w[0, 5] <= 0.14 + 1e-9  # the first day starts from a December rebalance
+    cap[0, 10:] *= 1.5  # the big one rallies: its weight drifts up, uncapped until the next rebalance
+    assert o.ndx_weights(cap, np.arange(N), days)[0, 12] > w[0, 12]
+
+
+def lake_of(days, R, C=None, member=None, shares=100.0, symbols=None):
+    N, T = R.shape
+    C = R.copy() if C is None else C
+    member = {"spx": np.ones((N, T), bool), "ndx": np.ones((N, T), bool)} if member is None else member
+    symbols = symbols or [f"S{k}" for k in range(N)]
+    SH = np.full((N, T), shares) if np.isscalar(shares) else shares
+    return o.Lake(days, [str(k) for k in range(N)], symbols, C.copy(), C, R, member, np.arange(N), SH, np.ones((N, T), int), [], lambda k, t: symbols[k])
+
+
+def test_member_day_builds_the_overnight_and_session_moves_and_counts_coverage():
+    days = grid("2024-03-04", 3)
+    R = np.array([[100.0, 100.0, 102.0], [50.0, 50.0, 49.0]])
+    lake = lake_of(days, R)
+    w = o.weights(lake, "spx")
+    assert np.allclose(w[:, 2], [2 / 3, 1 / 3])
+    pm = {"S0": (4, 101.0, 101.5), "S1": (0, None, 49.5)}
+    m = o.member_day(lake, w, 2, pm)
+    assert np.isclose(m.coverage, 2 / 3) and np.isclose(m.pre, 2 / 3 * 0.01)
+    assert np.isclose(m.weight_0935, 1.0)
+    assert np.isclose(m.overnight, 2 / 3 * 0.015 + 1 / 3 * -0.01)
+    assert np.isclose(m.close, 2 / 3 * 0.02 + 1 / 3 * -0.02)
+    assert np.isclose((1 + m.overnight) * (1 + m.session), 1 + m.close)
+    # A member without a 09:35 price is left out of the level, and the rest is reweighted.
+    m2 = o.member_day(lake, w, 2, {"S0": (4, 101.0, 101.5)})
+    assert np.isclose(m2.weight_0935, 2 / 3) and np.isclose(m2.overnight, 0.015)
+    # A price more than 50% from the prior close is a bad price, not a move.
+    m3 = o.member_day(lake, w, 2, {"S0": (4, 30.0, 101.5), "S1": (1, 49.5, 49.5)})
+    assert m3.left_out == 1 and np.isclose(m3.pre, 1 / 3 * -0.01)
+
+
+def test_member_day_puts_the_prior_close_in_todays_units_on_a_split_day():
+    days = grid("2024-03-04", 3)
+    R = np.array([[400.0, 400.0, 101.0], [50.0, 50.0, 50.0]])
+    C = np.array([[100.0, 100.0, 101.0], [50.0, 50.0, 50.0]])
+    lake = lake_of(days, R, C)
+    w = o.weights(lake, "spx")
+    m = o.member_day(lake, w, 2, {"S0": (3, 100.5, 100.8), "S1": (1, 50.0, 50.0)})
+    assert np.isclose(m.pre, w[0, 2] * 0.005) and np.isclose(m.close, w[0, 2] * 0.01)
+    assert np.allclose(o.member_returns(C, R)[0], [0, 0, 0.01])
+
+
+def test_breadth_needs_200_bars_for_most_members():
+    days = grid("2020-01-01", 260)
+    C = np.vstack([np.linspace(100, 200, 260), np.linspace(200, 100, 260), np.full(260, 50.0)])
+    C[2, :100] = np.nan
+    lake = lake_of(days, C.copy(), C)
+    b = o.breadth(lake, "spx")
+    assert np.isnan(b[199])  # not yet 200 bars
+    assert np.isnan(b[210])  # two of three members have 200 bars: under the 80% line
+    C[2, :100] = 50.0
+    b = o.breadth(lake_of(days, C.copy(), C), "spx")
+    assert np.isclose(b[250], 1 / 3)  # rising one above its average, falling one below, flat one not above
+
+
+def test_credit_change_skips_the_newest_observation():
+    start = dt.date(2024, 1, 1)
+    baa = {start + dt.timedelta(days=k): 1.5 + 0.01 * k for k in range(40)}
+    day = start + dt.timedelta(days=30)
+    # Usable at that close: the value dated the day before, against 20 observations earlier.
+    assert np.isclose(o.credit_change(baa, day), 0.2)
+    assert np.isnan(o.credit_change(baa, start + dt.timedelta(days=5)))
+
+
+def prior(**over):
+    base = dict(day=dt.date(2024, 5, 1), r1=-0.004, r5=-0.012, rsi2=30.0, vix=18.0, vix_change=0.05, down_days=3, credit=0.05, breadth=0.6)
+    return o.PriorClose(**{**base, **over})
+
+
+def test_setups_follow_section_6a():
+    e = o.evening_setups(prior(), False)
+    assert e == {"washout": False, "capitulation": False, "overbought": False, "event_vix20": False, "dip_loose": True, "dip_middle": False, "dip_strict": False}
+    assert o.evening_setups(prior(r5=-0.016), False)["dip_middle"]
+    assert not o.evening_setups(prior(r5=-0.016, vix_change=0.25), False)["dip_middle"]
+    assert o.evening_setups(prior(r5=-0.02, down_days=4), False)["dip_strict"]
+    assert not o.evening_setups(prior(r5=-0.02, down_days=4, breadth=0.45), False)["dip_strict"]
+    assert not o.evening_setups(prior(breadth=float("nan")), False)["dip_loose"]
+    assert o.evening_setups(prior(breadth=float("nan")), False, with_breadth=False)["dip_loose"]
+    wash = prior(r5=-0.035, rsi2=8.0, vix=24.0)
+    assert o.evening_setups(wash, True)["washout"] and o.evening_setups(wash, True)["event_vix20"]
+    p = o.preopen_setups(wash, False, 0.004, 0.006, 0.7)
+    assert p["washout_bounce"] and not p["premarket_up"]
+    assert not o.preopen_setups(wash, False, 0.002, 0.006, 0.7)["washout_bounce"]
+    cap = prior(r1=-0.02, vix_change=0.12)
+    assert o.preopen_setups(cap, False, 0.004, 0.0, 0.7)["capitulation_follow"]
+    assert not o.preopen_setups(cap, False, 0.004, 0.0, 0.5)["capitulation_follow"]
+    assert o.preopen_setups(prior(), False, 0.009, 0.01, 0.9)["premarket_up"]
+    assert not o.preopen_setups(prior(), False, 0.009, -0.001, 0.9)["premarket_up"]
+    assert o.preopen_setups(prior(), False, -0.009, -0.01, 0.9)["premarket_down"]
+    assert o.preopen_setups(prior(r5=0.035, rsi2=96.0), False, -0.001, 0.0, 0.9)["overbought_exhaustion"]
+
+
+def test_prior_close_table_counts_flat_days_as_down_and_reads_rsi():
+    days = [d.astype(object) for d in grid("2024-01-01", 12)]
+    px = dict(zip(days, [100, 101, 101, 100, 99, 99.5, 99, 98, 98, 97, 96, 97.0]))
+    vix = dict(zip(days, [15.0] * 10 + [18.0, 17.0]))
+    table = o.prior_close_table(px, vix, {}, {})
+    c = table[days[10]]
+    assert c.down_days == 5 and np.isclose(c.r5, 96 / 99.5 - 1) and np.isclose(c.vix_change, 0.2)
+    assert c.rsi2 < 5 and np.isnan(c.credit) and np.isnan(c.breadth)
+    assert table[days[11]].down_days == 4 and days[5] not in table
+
+
+def test_wilson_interval():
+    lo, hi = o.wilson(31, 42)
+    assert round(lo, 1) == 61.5 and round(hi, 1) == 83.3  # the report's SPX washout bounce line
+
+
+def test_rebuild_check_and_setup_table_run_end_to_end():
+    rng = np.random.default_rng(3)
+    days = grid("2016-01-04", 320)
+    dates = [d.astype(object) for d in days]
+    N, T = 12, len(days)
+    ret = rng.normal(0.0003, 0.01, (N, T))
+    R = 50 * np.cumprod(1 + ret, 1)
+    lake = lake_of(days, R, shares=np.tile(rng.uniform(1e8, 5e8, (N, 1)), (1, T)))
+    w = o.weights(lake, "spx")
+    index_ret = (w * o.member_returns(lake.C, lake.R)).sum(0)
+    level = 2000 * np.cumprod(1 + index_ret)
+    official = dict(zip(dates, level.tolist()))
+    check = o.rebuild_check(lake, {"spx": official, "ndx": official})
+    year = check["spx"]["years"][0]
+    assert year["year"] == 2016 and year["agreement"] == 100.0 and year["passes"] and year["mean_miss_bp"] == 0
+    assert check["spx"]["weight_by_source_last_day"]["filed"] == 100.0
+    vix = dict(zip(dates, (18 + rng.normal(0, 1, T)).tolist()))
+    pm = {d: {f"S{k}": (3, R[k, t - 1] * 1.001, R[k, t - 1] * 1.002) for k in range(N)} for t, d in enumerate(dates) if t}
+    rows = o.outlook_days(lake, "spx", official, vix, {}, pm, set())
+    assert len(rows) == T - 7 and all(r.labelled for r in rows)
+    assert np.isclose(rows[0].members.pre, 0.001) and np.isclose(rows[0].members.overnight, 0.002)
+    table = o.setup_table(rows)
+    assert table["days"] == len([r for r in rows if r.day.year <= 2024]) and table["ordinary"]["overnight"]["up"] == 100.0
+    assert set(table["evening"]) == {"washout", "capitulation", "overbought", "event_vix20", "dip_loose", "dip_middle", "dip_strict"}

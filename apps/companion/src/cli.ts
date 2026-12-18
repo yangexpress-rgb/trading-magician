@@ -646,6 +646,49 @@ async function labPremarket(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * The index outlook's daily series (spec §3, §5): `lab-index fetch [--series a,b]` reads Cboe's
+ * and FRED's free files (SPX and NDX closes, the volatility indexes, two spreads) and stores
+ * the days not yet held; `lab-index status` lists what is held.
+ */
+async function labIndex(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'status') {
+    err('Usage: tm-companion lab-index <fetch|status> [--series a,b]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const index = await import('./lab-index');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (action === 'fetch') {
+      const only = flag(args, 'series')?.split(',').filter(Boolean);
+      const results = await index.fetchIndexSeries(store.sql, {
+        ...(only ? { only } : {}),
+        log: out,
+      });
+      for (const r of results)
+        out(
+          `${r.series.padEnd(9)} ${String(r.rows).padStart(6)} days in the file, ${r.added} new, ${r.changed} changed, newest ${r.last ?? 'none'}${r.error ? `  FAILED: ${r.error}` : ''}`,
+        );
+      return results.some((r) => r.error) ? 1 : 0;
+    }
+    out('series     first       newest      days   last new day seen');
+    for (const s of await index.indexSeriesStatus(store.sql))
+      out(
+        `${s.series.padEnd(9)}  ${s.first}  ${s.last}  ${String(s.days).padStart(5)}  ${s.lastSeen}`,
+      );
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
  * LightGBM series on the ml_v1 store (ADR 0212): `ml-model <stage> [--series KEY] [--month YYYY-MM]`.
  * Stages cv, walk, holdout, report, daily and repro run `python -m lab.model` on this computer;
  * `publish` pushes the stored runs and the report to the cloud.
@@ -746,6 +789,49 @@ async function mlMeta(args: string[], home: string): Promise<number> {
   }
 }
 
+/**
+ * Daily index outlook (docs/ml/ml_index_outlook_spec_v1.md): `ml-outlook <check|setups> [--through DAY]`
+ * runs `python -m lab.outlook` on this computer against the local store. `check` holds the
+ * member rebuild against the official closes by year (reading 2); `setups` prints the setup
+ * report's tables. Both read the index series `lab-index fetch` stores.
+ */
+async function mlOutlook(args: string[], home: string): Promise<number> {
+  const stage = args[0] ?? '';
+  if (!['check', 'setups'].includes(stage)) {
+    err('Usage: tm-companion ml-outlook <check|setups> [--through DAY]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const { MACRO_EVENTS } = await import('@tm/domain');
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const dir = join(home, 'lab', 'ml', 'outlook');
+    await mkdir(dir, { recursive: true });
+    // The repo's FOMC, CPI and NFP table, for the "event day" setup.
+    const events = join(dir, 'events.json');
+    await writeFile(events, JSON.stringify([...new Set(MACRO_EVENTS.map((e) => e.day))].sort()));
+    const result = await runProcess(
+      await ensurePython(home, out),
+      ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
+      {
+        cwd: TRAINER_DIR,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+        log: out,
+      },
+    );
+    return result.code;
+  } finally {
+    await store.stop();
+  }
+}
+
 /** Sets, clears, shows or runs the ML feature store's backup copy (ml-backup.ts). */
 async function mlBackup(home: string, args: string[]): Promise<number> {
   const config = await readConfig(home);
@@ -833,15 +919,19 @@ async function main(argv: string[]): Promise<number> {
       return labPremarket(args, home);
     case 'lab-shares':
       return labShares(args, home);
+    case 'lab-index':
+      return labIndex(args, home);
     case 'ml-model':
       return mlModel(args, home);
+    case 'ml-outlook':
+      return mlOutlook(args, home);
     case 'ml-meta':
       return mlMeta(args, home);
     case 'ml-backup':
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|ml-model|ml-meta|ml-backup>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
       );
       return 2;
   }
