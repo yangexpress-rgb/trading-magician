@@ -156,6 +156,7 @@ function IndexNumbers({
   const pre = newest.find((i) => i.impliedMove !== null);
   const setups = newest[0]?.setups ?? [];
   const rebuilt = newest.some((i) => i.rebuiltClose);
+  const estimated = newest.find((i) => i.weightsEstimated)?.weightsEstimated ?? null;
   const range = outlookExpectedRange(vix);
   return (
     <section aria-label={OUTLOOK_INDEX_NAMES[index]} className="space-y-1 text-sm">
@@ -197,6 +198,13 @@ function IndexNumbers({
       {rebuilt && (
         <p className="text-ink-muted">
           The prior close is the rebuilt one: the official close had not arrived.
+        </p>
+      )}
+      {estimated && (
+        <p className="text-ink-muted" data-testid={`outlook-weights-estimated-${index}`}>
+          Weights estimated: {estimated.members.join(', ')} (
+          {pctText(estimated.weight).replace('+', '')} of the index), until index fund holdings
+          confirm them.
         </p>
       )}
     </section>

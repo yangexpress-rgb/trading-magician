@@ -126,6 +126,8 @@ const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
   impliedMove: null,
   coverage: null,
   rebuiltClose: false,
+  // NDX carries members whose weight is not yet confirmed (reading 35).
+  weightsEstimated: index === 'ndx' ? { members: ['ANT', 'SPCX'], weight: 0.081 } : null,
 }));
 
 test('Pattern Lab is its own section and says plainly what the host holds', async ({ page }) => {
@@ -196,6 +198,10 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
     'Washout bounce (not yet proven)',
   );
+  await expect(outlook.getByTestId('outlook-weights-estimated-ndx')).toContainText(
+    'Weights estimated: ANT, SPCX (8.10% of the index)',
+  );
+  await expect(outlook.getByTestId('outlook-weights-estimated-spx')).toHaveCount(0);
   await expect(outlook).toContainText('No model has passed its tests yet');
   await expect(outlook.getByTestId('outlook-received')).toContainText('Evening numbers received');
   await expect(outlook.getByTestId('outlook-result')).toContainText(

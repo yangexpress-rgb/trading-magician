@@ -24,17 +24,17 @@ import { freePort } from './free-port';
 const at = (iso: string) => new Date(iso);
 
 describe('holding the Mac awake', () => {
-  it('runs from 08:58 to 47 minutes after the close on trading days', () => {
+  it('runs from 08:58 to at most four hours after the close on trading days', () => {
     expect(awakeWindow(at('2027-01-12T13:57:59Z'))).toBeUndefined();
     expect(awakeWindow(at('2027-01-12T13:58:00Z'))).toEqual({
       from: Date.parse('2027-01-12T13:58:00Z'),
-      until: Date.parse('2027-01-12T21:47:00Z'),
+      until: Date.parse('2027-01-13T01:00:00Z'),
     });
-    expect(awakeWindow(at('2027-01-12T21:46:59Z'))).toBeDefined();
-    expect(awakeWindow(at('2027-01-12T21:47:00Z'))).toBeUndefined();
+    expect(awakeWindow(at('2027-01-13T00:59:59Z'))).toBeDefined();
+    expect(awakeWindow(at('2027-01-13T01:00:00Z'))).toBeUndefined();
     // A Saturday; and Christmas Eve 2026, which closes at 13:00.
     expect(awakeWindow(at('2027-01-16T16:00:00Z'))).toBeUndefined();
-    expect(awakeWindow(at('2026-12-24T16:00:00Z'))?.until).toBe(Date.parse('2026-12-24T18:47:00Z'));
+    expect(awakeWindow(at('2026-12-24T16:00:00Z'))?.until).toBe(Date.parse('2026-12-24T22:00:00Z'));
   });
 });
 
@@ -95,6 +95,7 @@ describe.skipIf(isRoot)('the clock on the host', () => {
   const stageCalls: string[] = [];
   const lines: string[] = [];
   const holds: number[] = [];
+  let stops = 0;
   let stage: (stage: string, args: { day: string; snapshot?: string }) => StageResult;
   let now = at('2027-01-12T15:00:00Z');
   let admin = true;
@@ -121,7 +122,7 @@ describe.skipIf(isRoot)('the clock on the host', () => {
     log: (l) => lines.push(l),
     holdAwake: (seconds) => {
       holds.push(Math.round(seconds));
-      return { stop: () => undefined };
+      return { stop: () => void stops++ };
     },
     readFiles: async () => undefined,
   });
@@ -171,7 +172,9 @@ describe.skipIf(isRoot)('the clock on the host', () => {
   it('holds the Mac awake once for the rest of the trading day', async () => {
     await tick('2027-01-12T15:00:00Z');
     await tick('2027-01-12T15:00:30Z');
-    expect(holds).toEqual([6 * 3600 + 47 * 60]);
+    // Until 20:00 at the latest; let go earlier once the evening's work is done.
+    expect(holds).toEqual([10 * 3600]);
+    expect(stops).toBe(0);
     expect(stageCalls).toHaveLength(0);
     expect(await missed()).toHaveLength(0);
     expect((await outlookClockSeen(store.sql))?.toISOString()).toBe('2027-01-12T15:00:30.000Z');
@@ -202,9 +205,14 @@ describe.skipIf(isRoot)('the clock on the host', () => {
     await tick('2027-01-12T21:45:00Z');
     expect(stageCalls).toEqual(['snapshot:2027-01-13:close']);
     expect(pushes).toEqual([{ kind: 'index_outlook_snapshot', key: 'outlook:2027-01-13:close' }]);
-    expect(lines.at(-1)).toBe(
-      'index outlook: 2027-01-13 close snapshot frozen (15 min after 16:30, with the data held then), sent',
+    expect(lines.at(-2)).toBe(
+      'index outlook: 2027-01-13 close snapshot frozen at 12 Jan, 16:45 New York time (15 min after 16:30, with the data held then), sent',
     );
+    // 2027-01-12 had no snapshot of its own, so nothing is left to score: the Mac may sleep.
+    expect(lines.at(-1)).toBe(
+      "index outlook: the evening's work is done (snapshot for 2027-01-13 frozen at 12 Jan, 16:44 New York time); the Mac may sleep again",
+    );
+    expect(stops).toBe(1);
     // Frozen once: later looks start nothing.
     await tick('2027-01-12T21:48:00Z');
     await tick('2027-01-13T03:00:00Z');
@@ -288,6 +296,50 @@ describe.skipIf(isRoot)('the clock on the host', () => {
       ['2027-01-15', 'close', away],
       ['2027-01-15', 'preopen', away],
     ]);
+  });
+
+  it('keeps the Mac awake after the close until the session is scored, and at most until 20:00', async () => {
+    // Wednesday 2027-01-20: a pre-open snapshot, so the session must be scored before the Mac may sleep.
+    state = newOutlookClockState();
+    const from = lines.length;
+    const awake = () => lines.slice(from).filter((l) => /evening's work|awake hold/.test(l));
+    const notYet = (name: string, a: { day: string; snapshot?: string }): StageResult =>
+      name === 'snapshot'
+        ? snapshotResult(a.day, a.snapshot as 'close' | 'preopen')
+        : { ready: false, reason: 'bars not in yet' };
+    for (const day of ['2027-01-19', '2027-01-20', '2027-01-21'])
+      for (const series of ['spx', 'ndx', 'vix']) await close(series, day, 100, 'cboe');
+    stage = notYet;
+    await tick('2027-01-20T14:12:00Z');
+    const held = stops;
+    // 16:31: the evening snapshot freezes, but the session's outcome is not ready yet.
+    await tick('2027-01-20T21:31:00Z');
+    expect(stageCalls).toContain('outcome:2027-01-20:');
+    expect(awake()).toHaveLength(0);
+    expect(stops).toBe(held);
+    // Tried every two minutes while held; at 16:33 it is ready, and the Mac may sleep.
+    stage = (name, a) =>
+      name === 'outcome' ? outcomeResult(a.day, true) : snapshotResult(a.day, 'close');
+    await tick('2027-01-20T21:33:00Z');
+    expect(awake()).toEqual([
+      "index outlook: the evening's work is done (snapshot for 2027-01-21 frozen at 12 Jan, 16:44 New York time, 2027-01-20 scored); the Mac may sleep again",
+    ]);
+    expect(stops).toBe(held + 1);
+    // Not held again that day.
+    const count = holds.length;
+    await tick('2027-01-20T21:40:00Z');
+    expect(holds).toHaveLength(count);
+
+    // Thursday: the outcome never becomes ready; at 20:00 the hold ends and says what is owed.
+    stage = notYet;
+    await tick('2027-01-21T14:12:00Z');
+    await tick('2027-01-21T21:31:00Z');
+    await tick('2027-01-22T00:59:30Z');
+    expect(awake()).toHaveLength(1);
+    await tick('2027-01-22T01:00:00Z');
+    expect(awake().at(-1)).toBe(
+      'index outlook: the awake hold ended at its latest time with the outcome of 2027-01-21 still owed; it is tried again whenever the Mac is awake',
+    );
   });
 
   it("looks at the record's backup every five minutes, and logs a standing problem once", async () => {

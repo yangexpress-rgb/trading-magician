@@ -197,6 +197,18 @@ const OutlookIndexSnapshot = z.object({
   coverage: PROBABILITY.nullable(),
   /** The prior close was rebuilt from the members: the official one had not arrived (reading 11). */
   rebuiltClose: z.boolean(),
+  /**
+   * Members whose weight rests on an estimated float or share count, not yet confirmed by an
+   * index fund's published holdings, and their weight together (reading 35). Absent or null
+   * when every weight is confirmed (and in snapshots frozen before this field existed).
+   */
+  weightsEstimated: z
+    .object({
+      members: z.array(z.string().min(1).max(12)).min(1).max(10),
+      weight: PROBABILITY,
+    })
+    .nullable()
+    .optional(),
 });
 export type OutlookIndexSnapshot = z.infer<typeof OutlookIndexSnapshot>;
 

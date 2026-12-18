@@ -367,3 +367,13 @@ def test_a_company_with_an_unlisted_class_is_counted_on_its_listed_class():
     # Anthropic enters under the low-float rule: three times the shares sold in its offering.
     limit = o.low_float_limits(lake_of(days, np.full((1, 4), 10.0), symbols=["ANT"]))["ANT"]
     assert np.isinf(limit[1]) and limit[2] == 3 * 1.127e9
+
+
+def test_a_day_with_an_unconfirmed_weight_is_marked_estimated():
+    # Reading 35: SPCX and ANT weights rest on estimated floats until fund holdings confirm them.
+    days = grid("2026-12-17", 3)
+    R = np.full((3, 3), 10.0)
+    lake = lake_of(days, R, symbols=["SPCX", "ANT", "MSFT"])
+    w = o.weights(lake, "spx")
+    assert o.estimated_weights(lake, w, 2) == {"members": ["ANT", "SPCX"], "weight": round(2 / 3, 4)}
+    assert o.estimated_weights(lake_of(days, R, symbols=["AAA", "BBB", "MSFT"]), w, 2) is None

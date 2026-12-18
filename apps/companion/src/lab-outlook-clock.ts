@@ -43,8 +43,12 @@ export const OUTLOOK_CLOCK = {
   slowRetryMin: 15,
   /** The Mac is held awake from this long before the open (08:58). */
   awakeBeforeOpenMin: 32,
-  /** ... until this long after the close (16:47). */
-  awakeAfterCloseMin: 47,
+  /**
+   * ... until the evening snapshot is frozen and the session is scored, at the latest this long
+   * after the close (20:00; owner, 2026-12-18: on Dec 18 the members' closes were complete
+   * only at 17:19). While it is held the evening snapshot is tried every two minutes.
+   */
+  awakeUntilAfterCloseMin: 240,
   /** Sessions looked back over for outcomes and misses after time offline. */
   lookbackSessions: 6,
   /** How often the record is compared with its newest backup copy. */
@@ -76,16 +80,18 @@ const nyTime = new Intl.DateTimeFormat('en-GB', {
 });
 
 /**
- * The stretch the Mac is held awake on a trading day: from 08:58 to 47 minutes
- * after the close. macOS keeps one repeating wake time only (the 08:55 the
- * owner set), so nothing could wake it again for the evening snapshot: it is
- * kept from idling to sleep in between. A closed lid still puts it to sleep.
+ * The longest stretch the Mac is held awake on a trading day: from 08:58 to four
+ * hours after the close (20:00). The clock lets go earlier, once the evening
+ * snapshot is frozen and the session is scored. macOS keeps one repeating wake
+ * time only (the 08:55 the owner set), so nothing could wake it again for the
+ * evening snapshot: it is kept from idling to sleep in between. A closed lid
+ * still puts it to sleep.
  */
 export function awakeWindow(now: Date): { from: number; until: number } | undefined {
   const session = regularSession(nyDate(now));
   if (!session) return undefined;
   const from = at(session.open, -OUTLOOK_CLOCK.awakeBeforeOpenMin);
-  const until = at(session.close, OUTLOOK_CLOCK.awakeAfterCloseMin);
+  const until = at(session.close, OUTLOOK_CLOCK.awakeUntilAfterCloseMin);
   return now.getTime() >= from && now.getTime() < until ? { from, until } : undefined;
 }
 
@@ -120,7 +126,7 @@ export interface OutlookClockState {
   done: Set<string>;
   /** Why a snapshot is still waiting, by `day:kind`. */
   waiting: Map<string, string>;
-  awake?: { until: number; stop: () => void };
+  awake?: { until: number; stop: () => void } | undefined;
   /** How the last look at the backup ended, so a standing problem is logged once. */
   backup?: string;
   /** The clock's look before this one (from its notes after a restart): where time away shows. */
@@ -236,7 +242,7 @@ async function trySnapshot(
     }
     if (r.status === 'frozen')
       deps.log?.(
-        `index outlook: ${day} ${kind} snapshot frozen${r.note ? ` (${r.note})` : ''}, ${r.pushed ? 'sent' : 'not sent yet'}`,
+        `index outlook: ${day} ${kind} snapshot frozen at ${nyTime.format(now)} New York time${r.note ? ` (${r.note})` : ''}, ${r.pushed ? 'sent' : 'not sent yet'}`,
       );
     return;
   }
@@ -295,15 +301,16 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
   }
   if (!state.enabled) return;
 
-  // Hold the Mac awake over the trading day.
+  const today = nyDate(now);
+  const session = regularSession(today);
+
+  // Hold the Mac awake over the trading day, until the evening's work is done (at most 20:00).
   const window = awakeWindow(now);
-  if (window && (!state.awake || state.awake.until <= t)) {
+  const released = `awake:${today}`;
+  if (window && !state.done.has(released) && (!state.awake || state.awake.until <= t)) {
     const hold = (deps.holdAwake ?? caffeinate)((window.until - t) / 1000);
     state.awake = { until: window.until, stop: hold.stop };
   }
-
-  const today = nyDate(now);
-  const session = regularSession(today);
 
   // 09:10 to the open: the pre-open snapshot for today.
   if (
@@ -323,7 +330,7 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
   const nextOpen = at(regularSession(next)?.open, 0);
   const eveningFrom = at(lastClose, OUTLOOK_CLOCK.eveningAfterCloseMin);
   if (t >= eveningFrom && t < nextOpen) {
-    const hour = t < at(lastClose, OUTLOOK_CLOCK.awakeAfterCloseMin);
+    const hour = t < at(lastClose, OUTLOOK_CLOCK.awakeUntilAfterCloseMin);
     await trySnapshot(deps, state, 'close', next, now, {
       // Until 16:44 both indexes' own closes are waited for; after it the member rebuild stands in.
       waitForCloses: t < at(lastClose, OUTLOOK_CLOCK.waitForClosesMin),
@@ -333,7 +340,13 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
 
   // What finished sessions did: first on the rebuilt close, again when the official closes arrive.
   if (t >= eveningFrom && (state.next.get('outcomes') ?? 0) <= t) {
-    state.next.set('outcomes', t + OUTLOOK_CLOCK.slowRetryMin * MIN);
+    // While the Mac is held awake for it, the finished session is tried every two minutes.
+    const holding =
+      !state.done.has(`awake:${today}`) && t < at(lastClose, OUTLOOK_CLOCK.awakeUntilAfterCloseMin);
+    state.next.set(
+      'outcomes',
+      t + (holding ? OUTLOOK_CLOCK.retryMin : OUTLOOK_CLOCK.slowRetryMin) * MIN,
+    );
     const owed = await outcomesOwed(sql, last);
     if (owed.length) {
       await (deps.readFiles ?? ((s) => fetchIndexSeries(s, {})))(sql).catch(() => undefined);
@@ -364,6 +377,7 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
   }
 
   await noteMisses(deps, state, now);
+  await releaseAwake(deps, state, now, { last, next, eveningFrom });
 
   // A copy of the record whenever it has changed (reading 22), looked at every five minutes.
   if (deps.backup && (state.next.get('backup') ?? 0) <= t) {
@@ -378,6 +392,55 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
     state.backup = r.status;
   }
   await saveClock(sql, state, now);
+}
+
+/**
+ * Lets the Mac sleep again once the evening's work is done: the snapshot for the next session
+ * frozen and sent, and the finished session scored (when it had a snapshot). At the hard stop
+ * with work still owed, says what was still owed; the work goes on whenever the Mac is awake.
+ */
+async function releaseAwake(
+  deps: OutlookClockDeps,
+  state: OutlookClockState,
+  now: Date,
+  at_: { last: string; next: string; eveningFrom: number },
+): Promise<void> {
+  const t = now.getTime();
+  const today = nyDate(now);
+  const released = `awake:${today}`;
+  if (state.done.has(released) || at_.last !== today || t < at_.eveningFrom) return;
+  const frozen = state.done.has(key(at_.next, 'close'));
+  const [row] = await deps.sql<{ snapshot: boolean; scored: boolean; frozen_at: Date | null }[]>`
+    select exists (select 1 from lab.outlook_snapshot where day = ${at_.last}::date) as snapshot,
+           exists (select 1 from lab.outlook_outcome where day = ${at_.last}::date) as scored,
+           (select frozen_at from lab.outlook_snapshot
+             where day = ${at_.next}::date and snapshot = 'close') as frozen_at`;
+  const scored = !row?.snapshot || !!row?.scored;
+  const frozenAt = row?.frozen_at ? nyTime.format(new Date(row.frozen_at)) : null;
+  if (frozen && scored) {
+    state.awake?.stop();
+    state.awake = undefined;
+    state.done.add(released);
+    deps.log?.(
+      `index outlook: the evening's work is done (snapshot for ${at_.next} frozen at ${frozenAt} New York time${row?.snapshot ? `, ${at_.last} scored` : ''}); the Mac may sleep again`,
+    );
+    return;
+  }
+  if (state.awake && state.awake.until <= t) {
+    state.awake = undefined;
+    state.done.add(released);
+    const owed = [
+      ...(frozen
+        ? []
+        : [
+            `the snapshot for ${at_.next} (${state.waiting.get(key(at_.next, 'close')) ?? 'not tried yet'})`,
+          ]),
+      ...(scored ? [] : [`the outcome of ${at_.last}`]),
+    ];
+    deps.log?.(
+      `index outlook: the awake hold ended at its latest time with ${owed.join(' and ')} still owed; it is tried again whenever the Mac is awake`,
+    );
+  }
 }
 
 /** Runs the clock until the signal stops it. A failed tick is logged and the next one tries again. */
