@@ -54,8 +54,18 @@ export interface AccountSummary {
   /** Account limits (ADR 0107); null when the account has none. */
   maxExposure: string | null;
   dailyLossLimit: string | null;
+  /** N781: % below the high-water mark that holds new entries; null for none. */
+  maxDrawdownPct: string | null;
+  /** N781: running allocations may add up to this % of equity (100 = the whole account). */
+  allocationHeadroomPct: string;
+  /** N781: symbols beyond the built-in leveraged ETFs whose strategies need a daily loss limit. */
+  lossLimitSymbols: string[];
   /** The halt in force, if any: its kill switch, or its daily loss limit for today. */
-  halt: { kind: 'kill_switch' | 'daily_loss'; at: string; reason: string | null } | null;
+  halt: {
+    kind: 'kill_switch' | 'daily_loss' | 'drawdown';
+    at: string;
+    reason: string | null;
+  } | null;
   /**
    * The account's own data feeds in order, the first its primary (ADR 0108); empty means it
    * prices through the data routes.
@@ -189,6 +199,9 @@ export async function listPlatforms(tx: Transaction): Promise<PlatformSummary[]>
           })),
         maxExposure: a.maxExposure,
         dailyLossLimit: a.dailyLossLimit,
+        maxDrawdownPct: a.maxDrawdownPct,
+        allocationHeadroomPct: a.allocationHeadroomPct,
+        lossLimitSymbols: a.lossLimitSymbols,
         halt: haltSummary(a),
         feeds: chains.get(a.id)?.feeds ?? [],
         onFeedFailure: a.feedFailure,
@@ -512,6 +525,10 @@ export interface AccountUpdate {
   /** Account limits (ADR 0107); null clears one. */
   maxExposure?: string | null | undefined;
   dailyLossLimit?: string | null | undefined;
+  /** N781 guardrails. */
+  maxDrawdownPct?: string | null | undefined;
+  allocationHeadroomPct?: string | undefined;
+  lossLimitSymbols?: string[] | undefined;
 }
 
 export interface AccountUpdateResult {
@@ -605,10 +622,19 @@ export async function updateAccount(
       resourceId: account.id,
     });
   }
-  if (input.maxExposure !== undefined || input.dailyLossLimit !== undefined) {
+  if (
+    input.maxExposure !== undefined ||
+    input.dailyLossLimit !== undefined ||
+    input.maxDrawdownPct !== undefined ||
+    input.allocationHeadroomPct !== undefined ||
+    input.lossLimitSymbols !== undefined
+  ) {
     await setAccountLimits(tx, input.userId, account.id, {
       maxExposure: input.maxExposure,
       dailyLossLimit: input.dailyLossLimit,
+      maxDrawdownPct: input.maxDrawdownPct,
+      allocationHeadroomPct: input.allocationHeadroomPct,
+      lossLimitSymbols: input.lossLimitSymbols,
     });
   }
   return { account: await getAccount(tx, account.id), migrated, skipped };

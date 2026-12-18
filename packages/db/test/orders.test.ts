@@ -41,10 +41,12 @@ import {
   users,
 } from '../src/schema';
 import { createStrategy, pinDraftVersion } from '../src/strategies';
+import { accountEntryHold, entryHoldRefusal } from '../src/alert-rules';
 import {
   accountExposureBook,
   activeHalt,
   checkAccountDailyLoss,
+  checkAccountDrawdown,
   setAccountKillSwitch,
   setAccountLimits,
 } from '../src/account-risk';
@@ -707,8 +709,8 @@ describe('the account risk layer (Phase 7 P1, ADR 0107)', () => {
     expect(await runStatus(onB.runtimeId)).toMatchObject({ status: 'running' });
   });
 
-  it("the daily loss limit halts that account's runs for the day, and no other (A3)", async () => {
-    const { accountB, onA, onB } = await twoAccounts();
+  it("the daily loss limit holds that account's new entries for the day, and no other's (A3, N781)", async () => {
+    const { accountB, onA, onB, orderA, orderB } = await twoAccounts();
     await asA((tx) => setAccountLimits(tx, userA, accountB, { dailyLossLimit: '1000' }));
     const now = new Date();
     const today = nyDate(now);
@@ -742,42 +744,146 @@ describe('the account risk layer (Phase 7 P1, ADR 0107)', () => {
     // A holding without a price: not judged.
     expect(await check(-600, 1)).toBeUndefined();
     expect((await check(-600))?.toString()).toBe('1100');
-    expect(await runStatus(onB.runtimeId)).toMatchObject({
-      status: 'paused',
-      reason: expect.stringContaining('daily loss limit'),
-    });
+    // N781 (spec Dec 18 P1-2): every run keeps running, so its exits work...
+    expect(await runStatus(onB.runtimeId)).toMatchObject({ status: 'running' });
     expect(await runStatus(onA.runtimeId)).toMatchObject({ status: 'running' });
+    // ...but B's new entries are held, and A's are not.
+    const hold = await asA((tx) => accountEntryHold(tx, accountB, now));
+    expect(hold?.reason).toContain('Account daily loss limit');
+    expect(await asA((tx) => entryHoldRefusal(tx, accountB, [orderB]))).toContain(
+      'Account daily loss limit',
+    );
+    expect(await asA((tx) => accountEntryHold(tx, accountA, now))).toBeNull();
+    expect(await asA((tx) => entryHoldRefusal(tx, accountA, [orderA]))).toBeNull();
+    // An exit on B still goes.
+    const exitB = await asA(async (tx) => {
+      const key = idempotencyKey({
+        runtimeId: onB.runtimeId,
+        cycleId: onB.cycleId,
+        phase: 'exit',
+        legId: 'sell',
+        attempt: 1,
+      });
+      const { intentId } = await recordOrderIntent(
+        tx,
+        userA,
+        intentFor(onB, {
+          idempotencyKey: key,
+          phase: 'exit',
+          plannedOrderId: 'sell',
+          side: 'sell',
+          legLabel: 'Sell A',
+        }),
+      );
+      return intentId;
+    });
+    expect(await asA((tx) => entryHoldRefusal(tx, accountB, [exitB]))).toBeNull();
     // The halt and its reason are in B's incidents and notifications.
     const [incident] = await asA((tx) =>
       tx.select().from(executionIncidents).where(eq(executionIncidents.accountId, accountB)),
     );
-    expect(incident).toMatchObject({ kind: 'account_daily_loss', pausedRuntimes: 1 });
+    expect(incident).toMatchObject({
+      kind: 'account_daily_loss',
+      pausedRuntimes: 0,
+      holdsEntries: true,
+    });
     // It is the rule "Account daily loss limit" (inventory 2.6; N614), as a Hard error.
     const [rule] = await asA((tx) =>
       tx.select().from(alertRules).where(eq(alertRules.id, incident!.ruleId!)),
     );
-    expect(rule).toMatchObject({ key: 'account_daily_loss' });
+    expect(rule).toMatchObject({ key: 'account_daily_loss', consequence: 'hold_entries' });
     expect(incident).toMatchObject({ band: 'hard' });
     expect(incident!.summary).toContain('$1,100.00');
+    expect(incident!.summary).toContain('exits keep working');
     const notes = await asA((tx) =>
       tx.select().from(notifications).where(eq(notifications.resourceId, incident!.id)),
     );
     expect(notes.map((n) => n.title)).toEqual(['Account daily loss limit reached']);
-    // Once halted it is not halted again, and nothing resumes today.
+    // Once halted it is not halted again.
     expect(await check(-2000)).toBeUndefined();
-    await expect(asA((tx) => resumeRuntimeByUser(tx, userA, onB.runtimeId))).rejects.toMatchObject({
-      code: 'invalid_state',
-      message: expect.stringContaining('daily loss'),
-    });
-    // The halt ends with the day.
+    // The halt ends with the day, and so does the hold on entries.
     const [row] = await asA((tx) =>
       tx.select().from(tradingAccounts).where(eq(tradingAccounts.id, accountB)),
     );
     expect(activeHalt(row!, now)).toMatchObject({ kind: 'daily_loss', date: today });
-    expect(activeHalt(row!, new Date(now.getTime() + 36 * 3600_000))).toBeNull();
+    const tomorrow = new Date(now.getTime() + 36 * 3600_000);
+    expect(activeHalt(row!, tomorrow)).toBeNull();
+    expect(await asA((tx) => accountEntryHold(tx, accountB, tomorrow))).toBeNull();
+    // The next day's first valuation closes the incident.
+    await asA((tx) =>
+      checkAccountDailyLoss(tx, {
+        userId: userA,
+        accountId: accountB,
+        sessionDate: nyDate(tomorrow),
+        pnl: new Decimal(-600),
+        staleMarks: 0,
+        now: tomorrow,
+      }),
+    );
+    const [closed] = await asA((tx) =>
+      tx.select().from(executionIncidents).where(eq(executionIncidents.id, incident!.id)),
+    );
+    expect(closed!.resolvedAt).not.toBeNull();
     // The account's limits are checked by the database too.
     await expectPgError(
       t.ownerSql`update trading_account set daily_loss_limit = 0 where id = ${accountB}`,
+      '23514',
+    );
+  });
+
+  it('the maximum drawdown holds new entries until released (N781)', async () => {
+    const { accountB, onB, orderB } = await twoAccounts();
+    await t.ownerSql`update trading_account set starting_equity = 100000 where id = ${accountB}`;
+    await asA((tx) => setAccountLimits(tx, userA, accountB, { maxDrawdownPct: '10' }));
+    const now = new Date();
+    const today = nyDate(now);
+    // The high-water mark: an earlier close at $120,000.
+    await t.owner.db.insert(accountValuations).values({
+      userId: userA,
+      accountId: accountB,
+      sessionDate: '2000-01-04',
+      asOf: new Date('2000-01-04T21:00:00Z'),
+      final: true,
+      startingEquity: '100000',
+      appEquity: '120000',
+      realized: '20000',
+      unrealized: '0',
+      fees: '0',
+      marketValue: '0',
+    });
+    const check = (pnl: number) =>
+      asA((tx) =>
+        checkAccountDrawdown(tx, {
+          userId: userA,
+          accountId: accountB,
+          sessionDate: today,
+          pnl: new Decimal(pnl),
+          staleMarks: 0,
+          now,
+        }),
+      );
+    // $110,000 is 8.33% below $120,000: within 10%.
+    expect(await check(10_000)).toBeUndefined();
+    // $107,000 is 10.83% below.
+    expect((await check(7_000))?.toFixed(2)).toBe('10.83');
+    expect(await runStatus(onB.runtimeId)).toMatchObject({ status: 'running' });
+    expect(await asA((tx) => entryHoldRefusal(tx, accountB, [orderB]))).toContain(
+      'Account maximum drawdown',
+    );
+    const [incident] = await asA((tx) =>
+      tx.select().from(executionIncidents).where(eq(executionIncidents.kind, 'account_drawdown')),
+    );
+    expect(incident).toMatchObject({ accountId: accountB, holdsEntries: true, band: 'hard' });
+    expect(incident!.summary).toContain('10.83% below its high-water mark of $120,000.00');
+    const account = await asA((tx) => getAccount(tx, accountB));
+    expect(account).toMatchObject({ halt: { kind: 'drawdown' }, maxDrawdownPct: '10' });
+    // It holds on another day too, until a person releases it.
+    const later = new Date(now.getTime() + 72 * 3600_000);
+    expect(await asA((tx) => accountEntryHold(tx, accountB, later))).not.toBeNull();
+    await asA((tx) => setAccountKillSwitch(tx, userA, accountB, false));
+    expect(await asA((tx) => accountEntryHold(tx, accountB, now))).toBeNull();
+    await expectPgError(
+      t.ownerSql`update trading_account set max_drawdown_pct = 101 where id = ${accountB}`,
       '23514',
     );
   });

@@ -1,8 +1,13 @@
 import { createHash } from 'node:crypto';
 import { backtestDataEra, paperWorkloadProblem, type BacktestDataEra } from '@tm/backtest';
 import {
+  allocationBudget,
   canonicalJson,
   collectInstrumentUses,
+  lossLimitRequirement,
+  sellsOptions,
+  strategyDailyLossLimit,
+  type AllocationRun,
   createDefinition,
   optionsTrailingStopDefault,
   strategyCategory,
@@ -95,6 +100,7 @@ import { cancelWorkingOrders, closePositions, listPositions } from './order-view
 import { createRuntime, startingCapitalOf, stopRuntime } from './runtime';
 import type { Transaction } from './client';
 import {
+  accountValuations,
   auditEvents,
   brokerConnections,
   backtestRuns,
@@ -1880,6 +1886,81 @@ async function currentVersionHash(
   return v?.hash;
 }
 
+/**
+ * N781: what the Start checks read from the account: its equity (the broker's
+ * when known, else the app's latest valuation, else its starting equity), the
+ * allocation headroom, and the extra symbols that need a daily loss limit.
+ */
+export async function accountGuardrails(
+  tx: Transaction,
+  accountId: string,
+): Promise<{ equity: string | null; headroomPct: string; lossLimitSymbols: string[] }> {
+  const [a] = await tx
+    .select({
+      brokerEquity: tradingAccounts.brokerEquity,
+      startingEquity: tradingAccounts.startingEquity,
+      headroomPct: tradingAccounts.allocationHeadroomPct,
+      lossLimitSymbols: tradingAccounts.lossLimitSymbols,
+    })
+    .from(tradingAccounts)
+    .where(eq(tradingAccounts.id, accountId));
+  if (!a) return { equity: null, headroomPct: '100', lossLimitSymbols: [] };
+  let equity = a.brokerEquity;
+  if (!equity) {
+    const [v] = await tx
+      .select({ appEquity: accountValuations.appEquity })
+      .from(accountValuations)
+      .where(eq(accountValuations.accountId, accountId))
+      .orderBy(desc(accountValuations.sessionDate))
+      .limit(1);
+    equity = v?.appEquity ?? a.startingEquity;
+  }
+  return { equity, headroomPct: a.headroomPct, lossLimitSymbols: a.lossLimitSymbols };
+}
+
+/** N781: the allocation (starting capital) of each run on the account that isn't stopped. */
+export async function accountAllocations(
+  tx: Transaction,
+  accountId: string,
+  exceptStrategyId?: string,
+): Promise<AllocationRun[]> {
+  const rows = await tx
+    .select({
+      name: strategies.name,
+      labNumber: strategies.labNumber,
+      capital: strategyRuntimes.startingCapital,
+    })
+    .from(strategyRuntimes)
+    .innerJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+    .where(
+      and(
+        eq(strategyRuntimes.accountId, accountId),
+        ne(strategyRuntimes.status, 'stopped'),
+        exceptStrategyId ? ne(strategyRuntimes.strategyId, exceptStrategyId) : undefined,
+      ),
+    )
+    .orderBy(strategies.labNumber);
+  return rows.map((r) => ({ label: r.labNumber ?? r.name, capital: r.capital }));
+}
+
+/** N781: the symbols a definition places orders in (not those it only reads). */
+async function orderedSymbols(tx: Transaction, def: StoredDefinition): Promise<string[]> {
+  const ids = new Set<string>();
+  if (isMachineDefinition(def)) {
+    for (const u of machineInstrumentUses(def)) if (u.role === 'order') ids.add(u.instrumentId);
+  } else {
+    for (const u of collectInstrumentUses(def)) if (u.role === 'order') ids.add(u.instrumentId);
+    if (def.trade.kind === 'group' && def.trade.universe.type !== 'builtin')
+      for (const i of def.trade.universe.instrumentIds) ids.add(i);
+  }
+  if (ids.size === 0) return [];
+  const rows = await tx
+    .select({ symbol: instruments.symbol })
+    .from(instruments)
+    .where(inArray(instruments.id, [...ids]));
+  return rows.map((r) => r.symbol);
+}
+
 export async function startStrategy(
   tx: Transaction,
   userId: string,
@@ -1962,6 +2043,35 @@ export async function startStrategy(
       reason: 'undefined_risk',
       details: [],
     });
+  }
+  // N781 (spec Dec 18 P1-2): a strategy that sells options or trades a leveraged or
+  // volatility ETF needs its own daily loss limit; the runs on the account fit its budget.
+  const guard = await accountGuardrails(tx, account.id);
+  const lossProblem = lossLimitRequirement({
+    sellsOptions: !machine && sellsOptions(stored),
+    symbols: await orderedSymbols(tx, stored),
+    extra: guard.lossLimitSymbols,
+    dailyLossLimit: strategyDailyLossLimit(stored),
+  });
+  if (lossProblem) {
+    throw new StrategyError('transition_blocked', lossProblem, {
+      reason: 'loss_limit_required',
+      details: [lossProblem],
+    });
+  }
+  if (guard.equity) {
+    const fit = allocationBudget({
+      equity: guard.equity,
+      headroomPct: guard.headroomPct,
+      running: await accountAllocations(tx, account.id, id),
+      adding: startingCapital,
+    });
+    if (!fit.ok) {
+      throw new StrategyError('transition_blocked', fit.message, {
+        reason: 'allocation_budget',
+        details: [fit.message],
+      });
+    }
   }
   // O276: a Wheel is the only run on its account trading its stock (ADR 0126).
   // ADR 0169: state-machine runs count on both sides of the check.

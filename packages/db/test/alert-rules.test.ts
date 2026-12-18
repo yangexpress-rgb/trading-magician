@@ -229,6 +229,7 @@ describe('the seed rule (check 1)', () => {
     // Since group 2, the safety pauses judged in code are rules too.
     expect(rules.map((r) => r.key).sort()).toEqual([
       'account_daily_loss',
+      'account_drawdown',
       'account_feeds_stopped',
       'books_over_account',
       'broker_silent',

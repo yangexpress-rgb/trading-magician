@@ -200,3 +200,26 @@ export function capitalChangePreview(
     })),
   };
 }
+
+/**
+ * N781 (spec Dec 18 P1-2, S00011): a daily loss limit larger than the initial
+ * capital can never stop anything the capital could lose, so it is a warning
+ * the person acknowledges at Start.
+ */
+export function lossLimitAboveCapital(
+  dailyLossLimit: string | undefined,
+  initialCapital: string | undefined,
+  add: (severity: 'warning', code: string, message: string, path: (string | number)[]) => void,
+): void {
+  if (!dailyLossLimit) return;
+  const capital = capitalOf({ initialCapital });
+  if (!new Decimal(dailyLossLimit).gt(capital)) return;
+  const usd = (v: string) =>
+    `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  add(
+    'warning',
+    'loss_limit_above_capital',
+    `The daily loss limit (${usd(dailyLossLimit)}) is larger than the initial capital (${usd(capital)}), so it would never stop a day's loss`,
+    ['risk', 'dailyLossLimit'],
+  );
+}

@@ -27,9 +27,13 @@ import {
  *   it would take the account's gross exposure past the limit (the worker's
  *   pre-trade check, `risk_account_exposure`).
  * - Daily loss limit: when the account's loss for the New York trading day
- *   reaches the limit, every run on the account is paused for the rest of the
- *   day. Positions stay and nothing is canceled; an incident and a
- *   notification say why. Runs on other accounts carry on.
+ *   reaches the limit, new entries on the account are held for the rest of the
+ *   day (N781, spec Dec 18 P1-2; it paused every run before). Runs keep
+ *   running so their exits work; positions stay and nothing is canceled; an
+ *   incident and a notification say why. Runs on other accounts carry on.
+ * - Maximum drawdown (N781): when the account's app equity falls this % below
+ *   its high-water mark (the highest it closed at, or now), new entries are
+ *   held the same way until a person releases the hold.
  *
  * The account kill switch pauses every run on the account and cancels its
  * working orders, until it is released. A halted account starts and resumes
@@ -37,7 +41,7 @@ import {
  * purpose (as with the global kill switch, §8.1).
  */
 
-export type AccountHaltKind = 'kill_switch' | 'daily_loss';
+export type AccountHaltKind = 'kill_switch' | 'daily_loss' | 'drawdown';
 
 export interface AccountHalt {
   kind: AccountHaltKind;
@@ -63,9 +67,11 @@ export function activeHalt(row: HaltColumns, now: Date = new Date()): AccountHal
 
 /** Why runs on the account cannot trade, in words. */
 export function haltText(nickname: string, halt: AccountHalt): string {
-  return halt.kind === 'kill_switch'
-    ? `The kill switch is engaged on ${nickname}. Release it in Settings › Accounts first`
-    : `${nickname} reached its daily loss limit and is halted for the rest of today`;
+  if (halt.kind === 'kill_switch')
+    return `The kill switch is engaged on ${nickname}. Release it in Settings › Accounts first`;
+  return halt.kind === 'drawdown'
+    ? `${nickname} fell past its maximum drawdown: new entries are held until you release the hold in Settings › Accounts`
+    : `${nickname} reached its daily loss limit: new entries are held for the rest of today`;
 }
 
 async function accountRow(tx: Transaction, accountId: string) {
@@ -75,6 +81,8 @@ async function accountRow(tx: Transaction, accountId: string) {
       nickname: tradingAccounts.nickname,
       maxExposure: tradingAccounts.maxExposure,
       dailyLossLimit: tradingAccounts.dailyLossLimit,
+      maxDrawdownPct: tradingAccounts.maxDrawdownPct,
+      startingEquity: tradingAccounts.startingEquity,
       haltKind: tradingAccounts.haltKind,
       haltedAt: tradingAccounts.haltedAt,
       haltReason: tradingAccounts.haltReason,
@@ -155,7 +163,7 @@ export async function setAccountKillSwitch(
       .where(
         and(
           eq(executionIncidents.accountId, accountId),
-          eq(executionIncidents.kind, 'account_daily_loss'),
+          inArray(executionIncidents.kind, ['account_daily_loss', 'account_drawdown']),
           isNull(executionIncidents.resolvedAt),
         ),
       );
@@ -225,16 +233,40 @@ export async function setAccountKillSwitch(
   return { paused: paused.length, canceled: working.length };
 }
 
+export interface AccountLimits {
+  maxExposure?: string | null | undefined;
+  dailyLossLimit?: string | null | undefined;
+  /** N781: % below the high-water mark that holds new entries; null for none. */
+  maxDrawdownPct?: string | null | undefined;
+  /** N781: running allocations may add up to this % of equity (default 100). */
+  allocationHeadroomPct?: string | undefined;
+  /** N781: more symbols whose strategies need a daily loss limit to start. */
+  lossLimitSymbols?: string[] | undefined;
+}
+
 /** Sets or clears an account's limits; null clears one (D4). */
 export async function setAccountLimits(
   tx: Transaction,
   userId: string,
   accountId: string,
-  limits: { maxExposure?: string | null | undefined; dailyLossLimit?: string | null | undefined },
+  limits: AccountLimits,
 ): Promise<void> {
-  const set: { maxExposure?: string | null; dailyLossLimit?: string | null } = {};
+  const set: {
+    maxExposure?: string | null;
+    dailyLossLimit?: string | null;
+    maxDrawdownPct?: string | null;
+    allocationHeadroomPct?: string;
+    lossLimitSymbols?: string[];
+  } = {};
   if (limits.maxExposure !== undefined) set.maxExposure = limits.maxExposure;
   if (limits.dailyLossLimit !== undefined) set.dailyLossLimit = limits.dailyLossLimit;
+  if (limits.maxDrawdownPct !== undefined) set.maxDrawdownPct = limits.maxDrawdownPct;
+  if (limits.allocationHeadroomPct !== undefined)
+    set.allocationHeadroomPct = limits.allocationHeadroomPct;
+  if (limits.lossLimitSymbols !== undefined)
+    set.lossLimitSymbols = [
+      ...new Set(limits.lossLimitSymbols.map((x) => x.trim().toUpperCase()).filter(Boolean)),
+    ];
   if (Object.keys(set).length === 0) return;
   await tx.update(tradingAccounts).set(set).where(eq(tradingAccounts.id, accountId));
   await recordAudit(tx, {
@@ -294,35 +326,70 @@ export interface DailyLossCheck {
   now: Date;
 }
 
-/**
- * Halts the account for the rest of the day when its loss reaches its daily
- * loss limit (A3): every running run on it pauses, an incident records why
- * and a notification goes out. Returns the loss when it halted.
- */
-export async function checkAccountDailyLoss(
-  tx: Transaction,
-  input: DailyLossCheck,
-): Promise<Decimal | undefined> {
-  const account = await accountRow(tx, input.accountId);
-  if (!account?.dailyLossLimit) return undefined;
-  // A holding without a current price makes the figure uncertain; judge the next valuation.
-  if (input.staleMarks > 0) return undefined;
-  if (input.sessionDate !== nyDate(input.now)) return undefined;
-  const loss = (await accountDayPnl(tx, input.accountId, input.sessionDate, input.pnl)).negated();
-  if (loss.lt(account.dailyLossLimit)) return undefined;
-  const halt = activeHalt(account, input.now);
-  if (halt) return undefined;
+const money = (d: Decimal.Value) =>
+  `$${new Decimal(d).toNumber().toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 
-  const money = (d: Decimal.Value) =>
-    `$${new Decimal(d).toNumber().toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
-  const summary = `${account.nickname} lost ${money(loss)} today, past its daily loss limit of ${money(account.dailyLossLimit)}. Its runs are paused for the rest of the day; positions stay open.`;
+/**
+ * Ends a daily-loss halt once its New York day is over (N781): the halt
+ * clears and its incident resolves, so new entries go again.
+ */
+async function endPastDailyLossHalt(
+  tx: Transaction,
+  userId: string,
+  account: { id: string; haltKind: AccountHaltKind | null; haltDate: string | null },
+  sessionDate: string,
+): Promise<void> {
+  if (account.haltKind !== 'daily_loss' || !account.haltDate || account.haltDate >= sessionDate)
+    return;
+  await tx
+    .update(tradingAccounts)
+    .set({ haltKind: null, haltedAt: null, haltReason: null, haltDate: null })
+    .where(eq(tradingAccounts.id, account.id));
+  const open = await tx
+    .select({ id: executionIncidents.id })
+    .from(executionIncidents)
+    .where(
+      and(
+        eq(executionIncidents.accountId, account.id),
+        eq(executionIncidents.kind, 'account_daily_loss'),
+        isNull(executionIncidents.resolvedAt),
+      ),
+    );
+  for (const i of open)
+    await resolveIncident(tx, {
+      userId,
+      incidentId: i.id,
+      by: 'system',
+      note: 'A new trading day began; new entries go again',
+    });
+  account.haltKind = null;
+}
+
+/**
+ * Holds the account's new entries (N781, spec Dec 18 P1-2): the halt columns
+ * say why, an incident that holds entries is opened (the account card, the
+ * Start refusal and the order refusal all read it) and a notification goes
+ * out. Nothing is paused or canceled, so exits keep working.
+ */
+async function holdAccountEntries(
+  tx: Transaction,
+  input: {
+    userId: string;
+    accountId: string;
+    kind: 'daily_loss' | 'drawdown';
+    summary: string;
+    sessionDate: string;
+    now: Date;
+    details: Record<string, string>;
+  },
+): Promise<void> {
   await tx
     .update(tradingAccounts)
     .set({
-      haltKind: 'daily_loss',
+      haltKind: input.kind,
       haltedAt: input.now,
-      haltReason: summary.slice(0, 500),
-      haltDate: input.sessionDate,
+      haltReason: input.summary.slice(0, 500),
+      haltDate: input.kind === 'daily_loss' ? input.sessionDate : null,
     })
     .where(eq(tradingAccounts.id, input.accountId));
   const running = await tx
@@ -331,32 +398,135 @@ export async function checkAccountDailyLoss(
     .where(
       and(eq(strategyRuntimes.accountId, input.accountId), eq(strategyRuntimes.status, 'running')),
     );
-  // The rule "Account daily loss limit" (inventory 2.6; N614): the limit is the account's own (D5).
-  const rule = await codeRule(tx, input.userId, 'account_daily_loss');
+  const key = input.kind === 'daily_loss' ? 'account_daily_loss' : 'account_drawdown';
+  // The rule "Account daily loss limit" (inventory 2.6; N614) or "Account maximum drawdown".
+  const rule = await codeRule(tx, input.userId, key);
   await openIncident(tx, {
     userId: input.userId,
-    kind: 'account_daily_loss',
+    kind: key,
     accountId: input.accountId,
     ruleId: rule.ruleId,
     band: rule.ruleId ? 'hard' : undefined,
-    summary,
+    holdsEntries: true,
+    summary: input.summary,
     details: {
-      loss: loss.toFixed(2),
-      limit: account.dailyLossLimit,
+      ...input.details,
+      ruleName:
+        input.kind === 'daily_loss' ? 'Account daily loss limit' : 'Account maximum drawdown',
       sessionDate: input.sessionDate,
     },
-    pause: running.map((r) => r.id),
     link: `/orders?account=${input.accountId}`,
   });
   await recordAudit(tx, {
     userId: input.userId,
     actorType: 'system',
-    action: 'trading_account.daily_loss_halt',
+    action:
+      input.kind === 'daily_loss'
+        ? 'trading_account.daily_loss_halt'
+        : 'trading_account.drawdown_halt',
     resourceType: 'trading_account',
     resourceId: input.accountId,
-    context: { loss: loss.toFixed(2), limit: account.dailyLossLimit, runtimes: running.length },
+    context: { ...input.details, runtimes: running.length, entriesHeld: true },
+  });
+}
+
+/**
+ * Holds new entries for the rest of the day when the account's loss reaches
+ * its daily loss limit (A3; N781 holds entries where it paused runs). Returns
+ * the loss when it halted.
+ */
+export async function checkAccountDailyLoss(
+  tx: Transaction,
+  input: DailyLossCheck,
+): Promise<Decimal | undefined> {
+  const account = await accountRow(tx, input.accountId);
+  if (!account) return undefined;
+  if (input.sessionDate === nyDate(input.now))
+    await endPastDailyLossHalt(tx, input.userId, account, input.sessionDate);
+  if (!account.dailyLossLimit) return undefined;
+  // A holding without a current price makes the figure uncertain; judge the next valuation.
+  if (input.staleMarks > 0) return undefined;
+  if (input.sessionDate !== nyDate(input.now)) return undefined;
+  const loss = (await accountDayPnl(tx, input.accountId, input.sessionDate, input.pnl)).negated();
+  if (loss.lt(account.dailyLossLimit)) return undefined;
+  if (activeHalt(account, input.now)) return undefined;
+
+  const summary = `${account.nickname} lost ${money(loss)} today, past its daily loss limit of ${money(account.dailyLossLimit)}. New entries are held for the rest of the day; exits keep working and positions stay open.`;
+  await holdAccountEntries(tx, {
+    userId: input.userId,
+    accountId: input.accountId,
+    kind: 'daily_loss',
+    summary,
+    sessionDate: input.sessionDate,
+    now: input.now,
+    details: { loss: loss.toFixed(2), limit: account.dailyLossLimit },
   });
   return loss;
+}
+
+/**
+ * The account's fall from its high-water mark (N781): its app equity now
+ * (starting equity plus the app's P&L) against the highest app equity it
+ * valued at on an earlier session, or now if higher.
+ */
+export async function accountDrawdown(
+  tx: Transaction,
+  input: { accountId: string; startingEquity: Decimal.Value; sessionDate: string; pnl: Decimal },
+): Promise<{ equity: Decimal; highWater: Decimal; pct: Decimal }> {
+  const equity = new Decimal(input.startingEquity).plus(input.pnl);
+  const [row] = await tx
+    .select({ high: sql<string | null>`max(${accountValuations.appEquity})` })
+    .from(accountValuations)
+    .where(
+      and(
+        eq(accountValuations.accountId, input.accountId),
+        lt(accountValuations.sessionDate, input.sessionDate),
+      ),
+    );
+  const highWater = Decimal.max(equity, new Decimal(row?.high ?? equity));
+  const pct = highWater.gt(0) ? highWater.minus(equity).div(highWater).times(100) : new Decimal(0);
+  return { equity, highWater, pct };
+}
+
+/**
+ * Holds new entries until a person releases the hold when the account falls
+ * past its maximum drawdown (N781, spec Dec 18 P1-2). Returns the drawdown %
+ * when it halted.
+ */
+export async function checkAccountDrawdown(
+  tx: Transaction,
+  input: DailyLossCheck,
+): Promise<Decimal | undefined> {
+  const account = await accountRow(tx, input.accountId);
+  if (!account?.maxDrawdownPct || !account.startingEquity) return undefined;
+  if (input.staleMarks > 0) return undefined;
+  if (input.sessionDate !== nyDate(input.now)) return undefined;
+  const dd = await accountDrawdown(tx, {
+    accountId: input.accountId,
+    startingEquity: account.startingEquity,
+    sessionDate: input.sessionDate,
+    pnl: input.pnl,
+  });
+  if (dd.pct.lt(account.maxDrawdownPct)) return undefined;
+  // A kill switch or a daily-loss hold already stops entries.
+  if (activeHalt(account, input.now)) return undefined;
+  const pct = dd.pct.toDecimalPlaces(2).toFixed(2);
+  const summary = `${account.nickname} is ${pct}% below its high-water mark of ${money(dd.highWater)} (equity ${money(dd.equity)}), past its maximum drawdown of ${new Decimal(account.maxDrawdownPct).toFixed(2)}%. New entries are held until you release the hold; exits keep working and positions stay open.`;
+  await holdAccountEntries(tx, {
+    userId: input.userId,
+    accountId: input.accountId,
+    kind: 'drawdown',
+    summary,
+    sessionDate: input.sessionDate,
+    now: input.now,
+    details: {
+      drawdownPct: pct,
+      limitPct: account.maxDrawdownPct,
+      highWater: dd.highWater.toFixed(2),
+      equity: dd.equity.toFixed(2),
+    },
+  });
+  return dd.pct;
 }
 
 /** One run's net holding of one option contract on the account (O244). */

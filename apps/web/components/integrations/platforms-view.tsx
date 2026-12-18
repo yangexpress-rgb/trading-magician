@@ -585,7 +585,11 @@ export function PlatformsView({
         open={releasing !== null}
         onClose={() => setReleasing(null)}
         title={`Release the halt on ${releasing?.nickname ?? 'this account'}?`}
-        description="Runs on this account can then be started and resumed again. Paused runs stay paused until you resume each one."
+        description={
+          releasing?.halt?.kind === 'kill_switch'
+            ? 'Runs on this account can then be started and resumed again. Paused runs stay paused until you resume each one.'
+            : 'New entries on this account go again and runs can be started. If the account is still past its limit, the next valuation holds entries again.'
+        }
       >
         <div className="flex gap-2">
           <Button
@@ -938,6 +942,10 @@ function AccountLimitsText({ account: a }: { account: AccountDto }) {
   const limits = [
     a.maxExposure ? `Exposure ${dollars(a.maxExposure)}` : null,
     a.dailyLossLimit ? `Daily loss ${dollars(a.dailyLossLimit)}` : null,
+    a.maxDrawdownPct ? `Drawdown ${Number(a.maxDrawdownPct).toFixed(2)}%` : null,
+    Number(a.allocationHeadroomPct) !== 100
+      ? `Allocations ${Number(a.allocationHeadroomPct).toFixed(2)}% of equity`
+      : null,
   ].filter(Boolean);
   return (
     <>
@@ -947,7 +955,11 @@ function AccountLimitsText({ account: a }: { account: AccountDto }) {
       {a.halt && (
         <span className="mt-1 block">
           <Badge tone="danger">
-            {a.halt.kind === 'kill_switch' ? 'HALTED: kill switch' : 'HALTED today: daily loss'}
+            {a.halt.kind === 'kill_switch'
+              ? 'HALTED: kill switch'
+              : a.halt.kind === 'drawdown'
+                ? 'Entries held: maximum drawdown'
+                : 'Entries held today: daily loss'}
           </Badge>
         </span>
       )}
@@ -966,12 +978,25 @@ function LimitsDialog({
 }) {
   const [exposure, setExposure] = useState('');
   const [loss, setLoss] = useState('');
+  const [drawdown, setDrawdown] = useState('');
+  const [headroom, setHeadroom] = useState('100');
+  const [symbols, setSymbols] = useState('');
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setExposure(account?.maxExposure ?? '');
     setLoss(account?.dailyLossLimit ?? '');
+    setDrawdown(account?.maxDrawdownPct ?? '');
+    setHeadroom(account?.allocationHeadroomPct ?? '100');
+    setSymbols((account?.lossLimitSymbols ?? []).join(', '));
     setError(null);
-  }, [account?.id, account?.maxExposure, account?.dailyLossLimit]);
+  }, [
+    account?.id,
+    account?.maxExposure,
+    account?.dailyLossLimit,
+    account?.maxDrawdownPct,
+    account?.allocationHeadroomPct,
+    account?.lossLimitSymbols,
+  ]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -981,6 +1006,12 @@ function LimitsDialog({
         rowVersion: account.rowVersion,
         maxExposure: amount(exposure),
         dailyLossLimit: amount(loss),
+        maxDrawdownPct: amount(drawdown.replaceAll('%', '')),
+        allocationHeadroomPct: amount(headroom.replaceAll('%', '')) ?? '100',
+        lossLimitSymbols: symbols
+          .split(/[\s,]+/)
+          .map((x) => x.trim())
+          .filter(Boolean),
       });
       onDone();
     } catch (err) {
@@ -1008,10 +1039,33 @@ function LimitsDialog({
         <TextField
           name="account-daily-loss"
           label="Daily loss limit ($)"
-          hint="When the account loses this much in one trading day, every run on it pauses for the rest of the day. Positions stay open."
+          hint="When the account loses this much in one trading day, new entries on it are held for the rest of the day. Exits keep working and positions stay open."
           inputMode="decimal"
           value={loss}
           onChange={(e) => setLoss(e.target.value)}
+        />
+        <TextField
+          name="account-max-drawdown"
+          label="Maximum drawdown (%)"
+          hint="When the account falls this far below its high-water mark, new entries on it are held until you release the hold. Exits keep working."
+          inputMode="decimal"
+          value={drawdown}
+          onChange={(e) => setDrawdown(e.target.value)}
+        />
+        <TextField
+          name="account-allocation-headroom"
+          label="Allocation budget (% of equity)"
+          hint="Start is refused when the initial capital of every run on the account together would pass this share of its equity. 100 is the whole account."
+          inputMode="decimal"
+          value={headroom}
+          onChange={(e) => setHeadroom(e.target.value)}
+        />
+        <TextField
+          name="account-loss-limit-symbols"
+          label="Also need a daily loss limit"
+          hint="Strategies that sell options or trade SQQQ, TQQQ, UVXY, SVXY or VXX need their own daily loss limit to start. Add more symbols here, separated by commas."
+          value={symbols}
+          onChange={(e) => setSymbols(e.target.value)}
         />
         <div className="flex gap-2">
           <Button type="submit" variant="primary">

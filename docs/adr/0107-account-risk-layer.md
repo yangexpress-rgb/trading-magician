@@ -74,3 +74,24 @@ valuation carries its account. An account is also its own netting universe at th
   holds from outside the app.
 - **O184:** the daily-loss halt ends with the New York day by itself, but runs stay paused until a
   person resumes them.
+
+## Amendment: entries held, drawdown and budget (N781, 2026-12-18)
+
+Spec Dec 18 P1-2 asked that an account guardrail block new entries for every strategy on the
+account while exits keep working. The daily-loss halt therefore no longer pauses runs: it opens
+its incident as one that holds entries (`holds_entries`, the N606 mechanism), so the order
+refusal, the Start refusal and the account card all read one record, and runs keep managing what
+they hold. The hold ends with the New York day; the day's first valuation closes the incident.
+This replaces O184's paused runs.
+
+An account can also carry a maximum drawdown (`max_drawdown_pct`): when the app's equity on the
+account (starting equity plus the app's P&L) is that % below its high-water mark (the highest app
+equity valued on an earlier session, or now), entries are held the same way, halt kind
+`drawdown`, until a person releases it. App equity is used on both ends so trades outside the app
+can't trip it.
+
+Start refuses a run whose starting capital, added to the account's other running and paused
+runs', passes the account's equity × `allocation_headroom_pct` (default 100). A strategy that
+sells options or orders a leveraged or volatility ETF (SQQQ, TQQQ, UVXY, SVXY, VXX, plus the
+account's `loss_limit_symbols`) must carry its own daily loss limit to start; runs already going
+are not changed.

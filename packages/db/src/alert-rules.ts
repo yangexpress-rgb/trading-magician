@@ -1,5 +1,6 @@
 import {
   brokerFiguresStaleAfterMs,
+  nyDate,
   RULE_READING_TEXT,
   readingsUsed,
   ALL_SEED_RULES,
@@ -600,10 +601,12 @@ export interface EntryHold {
 export async function accountEntryHold(
   tx: Transaction,
   accountId: string,
+  now: Date = new Date(),
 ): Promise<EntryHold | null> {
-  const [row] = await tx
+  const rows = await tx
     .select({
       id: executionIncidents.id,
+      kind: executionIncidents.kind,
       details: executionIncidents.details,
       openedAt: executionIncidents.openedAt,
     })
@@ -615,8 +618,14 @@ export async function accountEntryHold(
         isNull(executionIncidents.resolvedAt),
       ),
     )
-    .orderBy(desc(executionIncidents.openedAt))
-    .limit(1);
+    .orderBy(desc(executionIncidents.openedAt));
+  // N781: a daily-loss hold ends with its New York day, even before its incident is closed.
+  const today = nyDate(now);
+  const row = rows.find(
+    (r) =>
+      r.kind !== 'account_daily_loss' ||
+      (r.details as { sessionDate?: string }).sessionDate === today,
+  );
   if (!row) return null;
   const name = (row.details as { ruleName?: string }).ruleName ?? 'A rule';
   return {

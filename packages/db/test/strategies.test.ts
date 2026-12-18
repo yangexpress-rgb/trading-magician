@@ -1,5 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { createDefinition, STRATEGY_SCHEMA_VERSION, type StrategyDefinition } from '@tm/domain';
+import {
+  createDefinition,
+  DEFAULT_MACHINE_EXECUTION,
+  DEFAULT_MACHINE_RISK,
+  type MachineRisk,
+  lossLimitRequirement,
+  STRATEGY_SCHEMA_VERSION,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
@@ -969,5 +977,136 @@ describe('runs that stop themselves (N772, spec Dec 18 Q3)', () => {
     await t.ownerSql`update strategy_cycle set status = 'closed', closed_at = now() where runtime_id = ${rt.id}`;
     expect(await asA((tx) => stopRunAtLimit(tx, run, now))).toMatch(/first cycle closed/);
     expect((await runtimeOf(s.id)).status).toBe('stopped');
+  });
+});
+
+describe('account budget and daily loss limits at Start (N781, spec Dec 18 P1-2)', () => {
+  beforeEach(async () => {
+    await t.ownerSql`update strategy_runtime set status = 'stopped', stopped_at = now() where user_id = ${userA} and status <> 'stopped'`;
+    await t.ownerSql`update strategy set status = 'off' where user_id = ${userA} and status = 'actively_executing'`;
+    await t.ownerSql`update trading_account set allocation_headroom_pct = 100, loss_limit_symbols = '{}' where id = ${accountA}`;
+  });
+
+  async function ready(name: string, edit: (d: StrategyDefinition) => void = () => {}) {
+    const definition = readyDefinition();
+    edit(definition);
+    const s = await asA((tx) => createStrategy(tx, userA, { name, definition }));
+    return asA((tx) =>
+      updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+  }
+  const start = (s: { id: string; rowVersion: number }, startingCapital?: string) =>
+    asA((tx) =>
+      startStrategy(tx, userA, s.id, {
+        rowVersion: s.rowVersion,
+        confirmed: true,
+        acknowledgedWarnings: ['no_backtest', 'loss_limit_above_capital'],
+        ...(startingCapital ? { startingCapital } : {}),
+      }),
+    );
+
+  it('refuses a run that takes the allocations past equity × headroom, with the numbers', async () => {
+    // The demo account's equity is $100,000.
+    await start(await ready('Budget one'), '60000');
+    const second = await ready('Budget two');
+    const refused = await start(second, '50000').catch((e: unknown) => e);
+    expect(refused).toMatchObject({
+      code: 'transition_blocked',
+      details: { reason: 'allocation_budget' },
+    });
+    const message = (refused as Error).message;
+    expect(message).toContain("This run's allocation of $50,000.00");
+    expect(message).toContain('comes to $110,000.00');
+    expect(message).toContain('budget of $100,000.00 (equity $100,000.00 × 100.00%)');
+    // Within the budget it starts; a larger headroom makes room.
+    await t.ownerSql`update trading_account set allocation_headroom_pct = 150 where id = ${accountA}`;
+    const reread = await asA((tx) => getStrategy(tx, second.id));
+    await expect(
+      start({ id: second.id, rowVersion: reread.rowVersion }, '50000'),
+    ).resolves.toMatchObject({
+      status: 'actively_executing',
+    });
+  });
+
+  it('refuses a state machine on a leveraged ETF or a listed symbol without a daily loss limit', async () => {
+    // DEMO-A stands for a leveraged ETF: the account lists it beside SQQQ, TQQQ, UVXY, SVXY, VXX.
+    await t.ownerSql`update trading_account set loss_limit_symbols = '{demo-a}' where id = ${accountA}`;
+    const machine = (risk: MachineRisk) => ({
+      form: 'state_machine',
+      machineVersion: 1,
+      trade: { kind: 'signals', instrumentIds: [demoA] },
+      machine: {
+        states: [
+          { id: 'NORMAL', name: 'Normal', targets: [{ instrumentId: demoA, weightPct: '99' }] },
+          { id: 'CASH', name: 'Cash', targets: [] },
+        ],
+        rows: [{ id: 'r1', outcome: { kind: 'go', stateId: 'NORMAL' } }],
+      },
+      execution: { ...DEFAULT_MACHINE_EXECUTION },
+      risk,
+    });
+    const make = async (name: string, risk: MachineRisk) => {
+      const s = await asA((tx) =>
+        createStrategy(tx, userA, {
+          name,
+          definition: machine(risk) as unknown as StrategyDefinition,
+        }),
+      );
+      return asA((tx) =>
+        updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+      );
+    };
+    const bare = await make('Machine no loss limit', { ...DEFAULT_MACHINE_RISK });
+    const refused = await start(bare).catch((e: unknown) => e);
+    expect(refused).toMatchObject({
+      code: 'transition_blocked',
+      details: { reason: 'loss_limit_required' },
+    });
+    expect((refused as Error).message).toBe(
+      'This strategy trades a leveraged or volatility ETF (DEMO-A), so it needs its own daily loss limit to start. Set one under Risk.',
+    );
+    // With its own daily loss limit, this check passes (whatever else Start then asks).
+    const limited = await make('Machine with loss limit', {
+      ...DEFAULT_MACHINE_RISK,
+      dailyLossLimit: '500',
+    });
+    const after = await start(limited).catch((e: unknown) => e);
+    expect((after as { details?: { reason?: string } }).details?.reason).not.toBe(
+      'loss_limit_required',
+    );
+  });
+
+  it('refuses an options strategy that sells to open without a daily loss limit', () => {
+    // A rules strategy can't be saved ready without every risk limit (missing_risk_limit), so
+    // the Start rule is checked where it is decided.
+    const problem = lossLimitRequirement({
+      sellsOptions: true,
+      symbols: ['SPY'],
+      dailyLossLimit: undefined,
+    });
+    expect(problem).toBe(
+      'This strategy sells options, so it needs its own daily loss limit to start. Set one under Risk.',
+    );
+    expect(
+      lossLimitRequirement({ sellsOptions: true, symbols: ['SPY'], dailyLossLimit: '500' }),
+    ).toBeNull();
+    expect(
+      lossLimitRequirement({
+        sellsOptions: false,
+        symbols: ['TQQQ', 'SQQQ'],
+        dailyLossLimit: undefined,
+      }),
+    ).toContain('leveraged or volatility ETFs (TQQQ, SQQQ)');
+  });
+
+  it('warns when the daily loss limit is larger than the initial capital (S00011)', async () => {
+    const s = await ready('Loss over capital', (d) => {
+      d.initialCapital = '1000';
+      d.risk.dailyLossLimit = '1500';
+    });
+    const { validation } = await asA((tx) => validateStoredStrategy(tx, s.id));
+    expect(validation.warnings.find((w) => w.code === 'loss_limit_above_capital')?.message).toBe(
+      "The daily loss limit ($1,500.00) is larger than the initial capital ($1,000.00), so it would never stop a day's loss",
+    );
   });
 });

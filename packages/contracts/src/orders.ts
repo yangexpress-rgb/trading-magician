@@ -514,6 +514,7 @@ export const INCIDENT_KINDS = [
   'broker_disconnected',
   'safety_close',
   'account_daily_loss',
+  'account_drawdown',
   'account_feed',
   // Account monitoring (N469, ADR 0139).
   'account_shortfall',

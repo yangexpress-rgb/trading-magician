@@ -18,6 +18,7 @@ export const DECISION_KINDS: readonly IncidentKindDto[] = [
   'broker_disconnected',
   'safety_close',
   'account_daily_loss',
+  'account_drawdown',
 ];
 
 /** Feed incidents close themselves; they count only once open this long. */

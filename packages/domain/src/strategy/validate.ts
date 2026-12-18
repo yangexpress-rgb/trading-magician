@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { capitalOf, pctOfCapital } from './capital';
+import { capitalOf, lossLimitAboveCapital, pctOfCapital } from './capital';
 import { stockGroup } from '../market/stock-groups';
 import { assertAllowedTradingMode } from '../trading-mode';
 import { DEMO_VENUE_CODE } from '../integrations/providers';
@@ -1912,6 +1912,7 @@ function checkRisk(def: StrategyDefinition, _ctx: ValidationContext, add: Add) {
       ['risk', 'maxOrderNotional'],
     );
   }
+  lossLimitAboveCapital(def.risk.dailyLossLimit, def.initialCapital, add);
 }
 
 export const RISK_LABELS: Record<(typeof REQUIRED_RISK_LIMITS)[number], string> = {

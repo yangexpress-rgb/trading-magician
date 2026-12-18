@@ -323,7 +323,7 @@ const getStrategyTool = tool({
   name: 'get_strategy',
   title: 'Get a strategy',
   description:
-    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
+    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, for a state machine its own limits (stateMachineRisk: % of equity per order and per strategy, daily loss limit, drawdown, which definition leaves out), whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
@@ -345,6 +345,9 @@ const getStrategyTool = tool({
         summary: strategySummary(detail.definition, symbol),
         validation: readableValidation(validation, detail.definition),
         definition: detail.definition,
+        // N781 (spec Dec 18 P1-2): a state machine's own limits, which its run carrier
+        // (`definition`) leaves out; the runs are held to these.
+        ...(detail.machine ? { stateMachineRisk: detail.machine.risk } : {}),
         currentVersion: asJson(detail.currentVersion),
         hasUnpublishedChanges: detail.hasUnpublishedChanges,
         url: strategyUrl(ctx, id),

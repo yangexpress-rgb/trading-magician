@@ -274,6 +274,12 @@ const accountLimit = z
   .regex(/^\d+(\.\d{1,2})?$/, 'Enter an amount in dollars, such as 25000')
   .refine((v) => Number(v) > 0, 'Enter an amount above zero');
 
+const accountPct = z
+  .string()
+  .trim()
+  .regex(/^\d+(\.\d{1,2})?$/, 'Enter a percentage, such as 20')
+  .refine((v) => Number(v) > 0, 'Enter a percentage above zero');
+
 export const updateAccountRequest = z.object({
   rowVersion: z.number().int().positive(),
   nickname: z.string().trim().min(1).max(100).optional(),
@@ -285,6 +291,22 @@ export const updateAccountRequest = z.object({
   /** Account limits in dollars (ADR 0107); null clears one. */
   maxExposure: accountLimit.nullable().optional(),
   dailyLossLimit: accountLimit.nullable().optional(),
+  /** N781: % below the high-water mark that holds new entries; null clears it. */
+  maxDrawdownPct: accountPct.nullable().optional(),
+  /** N781: the budget for running allocations as a % of equity. */
+  allocationHeadroomPct: accountPct
+    .refine((v) => Number(v) <= 1000, 'Enter at most 1000%')
+    .optional(),
+  /** N781: more symbols whose strategies need a daily loss limit to start. */
+  lossLimitSymbols: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z][A-Za-z0-9.]{0,9}$/, 'Enter symbols such as SOXL'),
+    )
+    .max(50)
+    .optional(),
 });
 export type UpdateAccountRequest = z.infer<typeof updateAccountRequest>;
 
@@ -316,8 +338,18 @@ export interface AccountDto {
   /** Account limits in dollars (ADR 0107); null when the account has none. */
   maxExposure: string | null;
   dailyLossLimit: string | null;
+  /** N781: % below the high-water mark that holds new entries; null for none. */
+  maxDrawdownPct: string | null;
+  /** N781: running allocations may add up to this % of equity (100 = the whole account). */
+  allocationHeadroomPct: string;
+  /** N781: symbols beyond the built-in leveraged ETFs whose strategies need a daily loss limit. */
+  lossLimitSymbols: string[];
   /** The halt in force: the account's kill switch, or its daily loss limit for today. */
-  halt: { kind: 'kill_switch' | 'daily_loss'; at: string; reason: string | null } | null;
+  halt: {
+    kind: 'kill_switch' | 'daily_loss' | 'drawdown';
+    at: string;
+    reason: string | null;
+  } | null;
   /**
    * The account's own data feeds in order, the first its primary (ADR 0108); empty means it
    * prices through the data routes.
