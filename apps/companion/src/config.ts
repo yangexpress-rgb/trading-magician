@@ -18,6 +18,8 @@ export const CompanionConfig = z.object({
   /** The local Postgres password, made at pairing; never leaves this computer. */
   pgPassword: z.string().min(24),
   pairedAt: z.string(),
+  /** Where the ML feature store's Parquet files are copied after each build (ml-backup.ts); off when absent. */
+  mlBackupDir: z.string().min(1).optional(),
 });
 export type CompanionConfig = z.infer<typeof CompanionConfig>;
 
@@ -58,6 +60,7 @@ export function newConfig(
     pgPort: existing?.pgPort ?? DEFAULT_PG_PORT,
     pgPassword: existing?.pgPassword ?? randomBytes(24).toString('base64url'),
     pairedAt: now.toISOString(),
+    ...(existing?.mlBackupDir ? { mlBackupDir: existing.mlBackupDir } : {}),
   };
 }
 

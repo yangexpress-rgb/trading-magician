@@ -6,6 +6,8 @@ import { COMPANION_VERSION, platformName, runCompanion } from './companion';
 import { newConfig, readConfig, tokenHint, writeConfig } from './config';
 import { connectRunningStore, startLocalStore } from './store';
 import { jobStates } from './sync';
+import { join } from 'node:path';
+import { backupMlStore, backupRefusal, ML_BACKUP_ENV, mlBackupDir } from './ml-backup';
 
 /**
  * The companion's command line, until S3's setup flow wraps it:
@@ -31,6 +33,9 @@ import { jobStates } from './sync';
  *   tm-companion study-register <file.json>              (study records: register a study and lock its bar, before the run)
  *   tm-companion study-results <file.json>               (study records: send a study's results, after the run;
  *                                                         a flow-eval result file becomes STUDY-1's results)
+ *   tm-companion ml-backup [<folder>|off|now]            (ML feature store: the folder its Parquet files are copied
+ *                                                         to after each build, one previous copy kept; restart
+ *                                                         `run` to apply; with no argument, shows the setting)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -515,6 +520,54 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
   }
 }
 
+/** Sets, clears, shows or runs the ML feature store's backup copy (ml-backup.ts). */
+async function mlBackup(home: string, args: string[]): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet: run `tm-companion pair` first.');
+    return 1;
+  }
+  const [arg] = args;
+  if (!arg) {
+    const dir = mlBackupDir(config.mlBackupDir);
+    out(
+      dir
+        ? `ML backup folder: ${dir}${process.env[ML_BACKUP_ENV] ? ` (from ${ML_BACKUP_ENV})` : ''}`
+        : 'ML backup: off',
+    );
+    return 0;
+  }
+  if (arg === 'now') {
+    const dir = mlBackupDir(config.mlBackupDir);
+    if (!dir) {
+      err(
+        'ML backup is off: set a folder first, e.g. tm-companion ml-backup "/Volumes/My Drive/TM backup"',
+      );
+      return 1;
+    }
+    const result = await backupMlStore(join(home, 'lab', 'ml'), dir);
+    out(`ML backup: ${result.status}, ${result.note}`);
+    return result.status === 'copied' ? 0 : 1;
+  }
+  if (arg === 'off') {
+    const rest = { ...config };
+    delete rest.mlBackupDir;
+    await writeConfig(home, rest);
+    out('ML backup: off (restart `tm-companion run` to apply)');
+    return 0;
+  }
+  const refused = backupRefusal(arg);
+  if (refused) {
+    err(`Not set: ${refused}.`);
+    return 1;
+  }
+  await writeConfig(home, { ...config, mlBackupDir: arg });
+  out(
+    `ML backup folder set: ${arg} (restart \`tm-companion run\` to apply; \`ml-backup now\` copies at once)`,
+  );
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -550,9 +603,11 @@ async function main(argv: string[]): Promise<number> {
       return studyUpload(command, args, home);
     case 'lab-delisted-probe':
       return labDelistedProbe(args, home);
+    case 'ml-backup':
+      return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|ml-backup>',
       );
       return 2;
   }
