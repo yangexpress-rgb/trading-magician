@@ -45,7 +45,9 @@ export interface BacktestRunSummaryDto {
   inputs: BacktestInputs;
   dataSource: string;
   engineVersion: string | null;
-  dataVersions: string[];
+  /** N775: left out of lists unless asked (includeDataVersions); dataVersionCount always. */
+  dataVersions?: string[];
+  dataVersionCount: number;
   metrics: BacktestMetrics | null;
   error: string | null;
   cancelRequested: boolean;
@@ -56,9 +58,9 @@ export interface BacktestRunSummaryDto {
   dataEra: 'iex' | 'sip';
   /** N766: whether a completed run traded, or why not; null until it completes. */
   outcome: RunOutcome | null;
-  /** N774: a queued run's place in the queue (1 = next); null once it isn't queued. */
+  /** N775: a queued run's place in the queue (1 = next); null once it isn't queued. */
   queuePosition: number | null;
-  /** N774: a running run's last heartbeat: stage and bars done out of the total. */
+  /** N775: a running run's last heartbeat: stage and bars done out of the total. */
   progress: {
     stage: 'loading' | 'simulating' | 'saving';
     done: number;
@@ -68,6 +70,8 @@ export interface BacktestRunSummaryDto {
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {
+  /** A single run always has its data versions (N775 leaves them out of lists only). */
+  dataVersions: string[];
   result: Omit<BacktestResult, 'trades' | 'metrics'> | null;
 }
 
