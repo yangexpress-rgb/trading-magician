@@ -83,8 +83,31 @@ export interface PremarketRow {
   volume0930: number | null;
 }
 
-/** The ticker a member traded under on a day: its price source's stretch, else its own symbol. */
+/**
+ * Tickers another company holds on the feed for part of a member's time in the
+ * index (2026-12-18). The feed files a company's history under its ticker of
+ * today, so "IR" before 2020-03-03 answers with Gardner Denver (listed
+ * 2017-05-12, took the name and ticker then), while the S&P 500 member was
+ * Ingersoll-Rand plc, today's Trane Technologies (TT). Hand-kept, like the
+ * daily lake's IR split (ADR 0210); `otherCompany` catches the ones not listed.
+ */
+export const PREMARKET_REUSED_TICKERS: readonly {
+  symbol: string;
+  /** The first day the member's own symbol is read again. */
+  until: string;
+  ticker: string;
+}[] = [{ symbol: 'IR', until: '2020-03-03', ticker: 'TT' }];
+
+/** Further than this from the day's own open, a 09:30 open is another company's (30%). */
+export const PREMARKET_OPEN_TOLERANCE = 0.3;
+
+/**
+ * The ticker the feed keeps a member's bars under on a day: a reused ticker's
+ * rightful holder, else its price source's stretch, else its own symbol.
+ */
 export function tickerOn(symbol: string, day: string): string {
+  const reused = PREMARKET_REUSED_TICKERS.find((r) => r.symbol === symbol && day < r.until);
+  if (reused) return reused.ticker;
   const source = LAB_PRICE_SOURCES.find((p) => p.symbol === symbol);
   if (!source) return symbol;
   for (const s of source.segments) if (!s.until || day < s.until) return s.ticker;
@@ -128,6 +151,36 @@ export function summarizeBars(
   };
 }
 
+/**
+ * Is this row another company's? True when its 09:30 open is further than the
+ * tolerance from the member's own open that day (the daily lake's bar, as
+ * traded). The same day's open, never the prior close, so real overnight moves
+ * stay (ABMD 2022-11-01, FRC March 2023). No 09:30 bar or no daily bar: not judged.
+ */
+export function otherCompany(row: PremarketRow, dayOpen: number | null | undefined): boolean {
+  if (row.open0930 === null || !dayOpen || dayOpen <= 0) return false;
+  return Math.abs(row.open0930 / dayOpen - 1) > PREMARKET_OPEN_TOLERANCE;
+}
+
+/** The row with its bars left out: the member had no usable bars that day. */
+function emptied(row: PremarketRow): PremarketRow {
+  return summarizeBars(row.day, row.symbol, row.ticker, [], 0, 0);
+}
+
+/** The members' own opens on a day as traded (the daily bar's open, adjustment undone). */
+async function dayOpens(sql: postgres.Sql, day: string): Promise<Map<string, number>> {
+  const rows = await sql<{ symbol: string; open: number }[]>`
+    select m.symbol, max(b.open * b.close_raw / b.close)::float8 as open
+      from lab.membership m
+      join lab.bar b on b.instrument_id = m.instrument_id and b.bar_size = '1d'
+                    and b.day = ${day}::date
+     where m.group_id = any(${LAB_LAKE_GROUPS as string[]}::text[])
+       and m.from_date <= ${day}::date and (m.to_date is null or m.to_date > ${day}::date)
+       and b.close > 0 and b.close_raw is not null
+     group by m.symbol`;
+  return new Map(rows.map((r) => [r.symbol, r.open]));
+}
+
 /** The New York wall time on a day as a UTC instant (ms). */
 function nyInstant(day: string, hhmm: string): number {
   const session = regularSession(day);
@@ -160,16 +213,17 @@ export type AskBars = (request: {
   to: string;
 }) => Promise<LabSymbolBarsAnswer>;
 
-/** Fetches and stores one day; returns its counts. */
-export async function fetchPremarketDay(
+/** One day's rows for these members, another company's bars left out (named in `dropped`). */
+async function askDay(
   sql: postgres.Sql,
   ask: AskBars,
   day: string,
-): Promise<{ members: number; withBars: number }> {
-  const members = await membersOn(sql, day);
+  members: readonly { symbol: string; ticker: string }[],
+): Promise<{ rows: PremarketRow[]; dropped: string[] }> {
   const cutoff = nyInstant(day, PREMARKET_CUTOFF);
   const open = nyInstant(day, '09:30');
   const rows: PremarketRow[] = [];
+  if (members.length === 0) return { rows, dropped: [] };
   for (let i = 0; i < members.length; i += LAB_INTRADAY_SYMBOLS_MAX) {
     const batch = members.slice(i, i + LAB_INTRADAY_SYMBOLS_MAX);
     const tickers = [...new Set(batch.map((m) => m.ticker))];
@@ -187,35 +241,140 @@ export async function fetchPremarketDay(
       rows.push(summarizeBars(day, m.symbol, m.ticker, bars, cutoff, open));
     }
   }
+  const opens = await dayOpens(sql, day);
+  const dropped: string[] = [];
+  const kept = rows.map((r) => {
+    if (!otherCompany(r, opens.get(r.symbol))) return r;
+    dropped.push(
+      `${r.symbol} as ${r.ticker} (09:30 open ${r.open0930}, the day's open ${opens.get(r.symbol)?.toFixed(2)})`,
+    );
+    return emptied(r);
+  });
+  return { rows: kept, dropped };
+}
+
+const storedRow = (r: PremarketRow) => ({
+  day: r.day,
+  symbol: r.symbol,
+  ticker: r.ticker,
+  pre_bars: r.preBars,
+  pre_first_t: r.preFirstT,
+  pre_last_t: r.preLastT,
+  pre_last: r.preLast,
+  pre_high: r.preHigh,
+  pre_low: r.preLow,
+  pre_volume: r.preVolume,
+  pre_vwap: r.preVwap,
+  open_0930: r.open0930,
+  close_0935: r.close0935,
+  volume_0930: r.volume0930,
+});
+
+/** Fetches and stores one day; returns its counts and the rows left out as another company's. */
+export async function fetchPremarketDay(
+  sql: postgres.Sql,
+  ask: AskBars,
+  day: string,
+): Promise<{ members: number; withBars: number; dropped: string[] }> {
+  const { rows, dropped } = await askDay(sql, ask, day, await membersOn(sql, day));
   const withBars = rows.filter((r) => r.preBars > 0).length;
   await sql.begin(async (tx) => {
     await tx`delete from lab.premarket where day = ${day}::date`;
-    for (let i = 0; i < rows.length; i += 500) {
-      const chunk = rows.slice(i, i + 500).map((r) => ({
-        day: r.day,
-        symbol: r.symbol,
-        ticker: r.ticker,
-        pre_bars: r.preBars,
-        pre_first_t: r.preFirstT,
-        pre_last_t: r.preLastT,
-        pre_last: r.preLast,
-        pre_high: r.preHigh,
-        pre_low: r.preLow,
-        pre_volume: r.preVolume,
-        pre_vwap: r.preVwap,
-        open_0930: r.open0930,
-        close_0935: r.close0935,
-        volume_0930: r.volume0930,
-      }));
-      await tx`insert into lab.premarket ${tx(chunk)}`;
-    }
+    for (let i = 0; i < rows.length; i += 500)
+      await tx`insert into lab.premarket ${tx(rows.slice(i, i + 500).map(storedRow))}`;
     await tx`
       insert into lab.premarket_day (day, members, with_bars)
       values (${day}::date, ${rows.length}, ${withBars})
       on conflict (day) do update set members = excluded.members, with_bars = excluded.with_bars,
         fetched_at = now()`;
   });
-  return { members: rows.length, withBars };
+  return { members: rows.length, withBars, dropped };
+}
+
+export interface PremarketRepair {
+  /** Rows fetched again because the member's ticker for the day changed. */
+  refetched: number;
+  /** Stored rows emptied as another company's, as `day symbol as ticker`. */
+  emptied: string[];
+}
+
+/**
+ * Puts stored days right after a ticker fix (2026-12-18): rows stored under a
+ * ticker that is no longer the member's for that day are fetched again, then
+ * every stored row is held against the day's own open and another company's
+ * is emptied. Idempotent.
+ */
+export async function repairPremarket(
+  sql: postgres.Sql,
+  cloud: Pick<CloudData, 'ask'>,
+  options: { concurrency?: number; log?: (line: string) => void } = {},
+): Promise<PremarketRepair> {
+  for (const statement of LAB_PREMARKET_SCHEMA) await sql.unsafe(statement);
+  const ask: AskBars = (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request);
+  const symbols = [...new Set(PREMARKET_REUSED_TICKERS.map((r) => r.symbol))];
+  const stale = (
+    await sql<{ day: string; symbol: string; ticker: string }[]>`
+      select day::text as day, symbol, ticker from lab.premarket
+       where symbol = any(${symbols}::text[]) order by day`
+  ).filter((r) => r.ticker !== tickerOn(r.symbol, r.day));
+  const byDay = new Map<string, { symbol: string; ticker: string }[]>();
+  for (const r of stale)
+    byDay.set(r.day, [
+      ...(byDay.get(r.day) ?? []),
+      { symbol: r.symbol, ticker: tickerOn(r.symbol, r.day) },
+    ]);
+  const days = [...byDay.keys()];
+  let next = 0;
+  let refetched = 0;
+  const worker = async () => {
+    for (;;) {
+      const day = days[next++];
+      if (day === undefined) return;
+      const { rows, dropped } = await askDay(sql, ask, day, byDay.get(day) ?? []);
+      await sql.begin(async (tx) => {
+        for (const r of rows) {
+          await tx`delete from lab.premarket where day = ${day}::date and symbol = ${r.symbol}`;
+          await tx`insert into lab.premarket ${tx([storedRow(r)])}`;
+        }
+        await tx`
+          update lab.premarket_day d set with_bars = (
+            select count(*) from lab.premarket p where p.day = d.day and p.pre_bars > 0)
+           where d.day = ${day}::date`;
+      });
+      refetched += rows.length;
+      for (const d of dropped) options.log?.(`${day}: left out ${d}`);
+      if (refetched % 100 === 0) options.log?.(`fetched again ${refetched}/${stale.length} rows`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 8) }, worker));
+
+  const emptiedRows = await sql<{ day: string; symbol: string; ticker: string }[]>`
+    with own as (
+      select p.day, p.symbol, max(b.open * b.close_raw / b.close) as open
+        from lab.premarket p
+        join lab.membership m
+          on m.symbol = p.symbol and m.group_id = any(${LAB_LAKE_GROUPS as string[]}::text[])
+         and m.from_date <= p.day and (m.to_date is null or m.to_date > p.day)
+        join lab.bar b on b.instrument_id = m.instrument_id and b.bar_size = '1d' and b.day = p.day
+       where p.open_0930 is not null and b.close > 0 and b.close_raw is not null
+       group by p.day, p.symbol)
+    update lab.premarket p
+       set pre_bars = 0, pre_first_t = null, pre_last_t = null, pre_last = null, pre_high = null,
+           pre_low = null, pre_volume = 0, pre_vwap = null, open_0930 = null, close_0935 = null,
+           volume_0930 = null
+      from own
+     where own.day = p.day and own.symbol = p.symbol and own.open > 0
+       and abs(p.open_0930 / own.open - 1) > ${PREMARKET_OPEN_TOLERANCE}
+    returning p.day::text as day, p.symbol, p.ticker`;
+  if (emptiedRows.length > 0)
+    await sql`
+      update lab.premarket_day d set with_bars = (
+        select count(*) from lab.premarket p where p.day = d.day and p.pre_bars > 0)
+       where d.day::text = any(${[...new Set(emptiedRows.map((r) => r.day))]}::text[])`;
+  return {
+    refetched,
+    emptied: emptiedRows.map((r) => `${r.day} ${r.symbol} as ${r.ticker}`).sort(),
+  };
 }
 
 /**
@@ -253,6 +412,7 @@ export async function fetchPremarket(
       if (day === undefined) return;
       const r = await fetchPremarketDay(sql, ask, day);
       stored += 1;
+      for (const d of r.dropped) options.log?.(`${day}: left out ${d}`);
       options.log?.(
         `${day}: ${r.withBars}/${r.members} members traded before 09:05 (${stored}/${days.length})`,
       );
