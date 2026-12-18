@@ -121,10 +121,9 @@ export async function runStockScreens(options: StockScreenOptions): Promise<numb
       // A built-in group's members resolve the way its back tests do, so every row carries
       // the instrumentId a strategy's own list needs (2026-12-18).
       if (!pending.symbols?.length && isStockGroupId(pending.universe))
-        for (const [symbol, id] of await instrumentsBySymbol(
-          tx,
-          [...stockGroup(pending.universe).members],
-        ))
+        for (const [symbol, id] of await instrumentsBySymbol(tx, [
+          ...stockGroup(pending.universe).members,
+        ]))
           if (!known.has(symbol)) known.set(symbol, id);
       // The company columns come from the company data feed, when one is on.
       let company: CompanySource | undefined;
