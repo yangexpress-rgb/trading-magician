@@ -61,6 +61,14 @@ export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
 /** Symbols in one lab_symbol_bars request, so an answer stays a few MB. */
 export const LAB_SYMBOL_BARS_MAX = 10;
+/**
+ * Symbols in one intraday lab_symbol_bars request (one day, one time window):
+ * 100 symbols of 5-minute bars over 04:00-09:05 is at most ~6,100 rows
+ * (index outlook spec v1.3 §5, member pre-market bars).
+ */
+export const LAB_INTRADAY_SYMBOLS_MAX = 100;
+/** Bar sizes the ML host may ask for by ticker: daily, or 1- and 5-minute within one day. */
+export const LAB_BAR_TIMEFRAMES = ['1Day', '5Min', '1Min'] as const;
 /** Open requests one companion may have at once. */
 export const COMPANION_FETCH_OPEN_LIMIT = 4;
 /**
@@ -77,6 +85,8 @@ export const COMPANION_FETCH_KEEP_MS = 3_600_000;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const uuid = z.uuid();
 /** An RFC 3339 UTC instant with up to nanosecond precision. */
+/** A New York wall-clock time within the extended session, 04:00 to 20:00. */
+const hhmm = z.string().regex(/^(0[4-9]|1\d|20):[0-5]\d$/);
 const rfc3339 = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/);
 /** The Track B study's symbols (brief v0.2 §2): SPY first, QQQ second. */
 export const TRACKB_SYMBOLS = ['SPY', 'QQQ'] as const;
@@ -173,15 +183,41 @@ export const FETCH_REQUESTS = {
   }),
   /** The runs an admin asked for, handed to the ML host only (P1, N744). */
   lab_runs: z.object({}),
-  lab_symbol_bars: z.object({
-    symbols: z
-      .array(z.string().regex(/^[A-Z][A-Z0-9.-]{0,11}$/))
-      .min(1)
-      .max(LAB_SYMBOL_BARS_MAX),
-    start: day,
-    end: day,
-    adjustment: z.enum(['raw', 'all']),
-  }),
+  /**
+   * Daily bars by ticker (N745), or minute bars within one New York day and
+   * time window (`from`..`to`, 04:00-20:00, ET), e.g. the members' pre-market
+   * 04:00-09:05 for the index outlook (spec v1.3 §5).
+   */
+  lab_symbol_bars: z
+    .object({
+      symbols: z
+        .array(z.string().regex(/^[A-Z][A-Z0-9.-]{0,11}$/))
+        .min(1)
+        .max(LAB_INTRADAY_SYMBOLS_MAX),
+      start: day,
+      end: day,
+      adjustment: z.enum(['raw', 'all']),
+      timeframe: z.enum(LAB_BAR_TIMEFRAMES).optional(),
+      from: hhmm.optional(),
+      to: hhmm.optional(),
+    })
+    .superRefine((r, ctx) => {
+      const intraday = r.timeframe !== undefined && r.timeframe !== '1Day';
+      if (!intraday) {
+        if (r.symbols.length > LAB_SYMBOL_BARS_MAX)
+          ctx.addIssue({
+            code: 'custom',
+            message: `At most ${LAB_SYMBOL_BARS_MAX} symbols for daily bars`,
+          });
+        if (r.from !== undefined || r.to !== undefined)
+          ctx.addIssue({ code: 'custom', message: 'A time window needs a minute bar size' });
+        return;
+      }
+      if (r.start !== r.end)
+        ctx.addIssue({ code: 'custom', message: 'Minute bars are asked for one day at a time' });
+      if (r.from === undefined || r.to === undefined || r.from >= r.to)
+        ctx.addIssue({ code: 'custom', message: 'Minute bars need a time window, from before to' });
+    }),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -381,6 +417,16 @@ export function decodeEvents(answer: EventsAnswer): EventData {
 
 /* ---------- The queue ---------- */
 
+/** Minute bars by ticker (index outlook §5): a bulk download like Track B's pages. */
+export function isBulkFetch(kind: CompanionFetchKind, request: unknown): boolean {
+  if (kind === 'trackb_sip') return true;
+  if (kind !== 'lab_symbol_bars') return false;
+  const timeframe = (request as { timeframe?: string } | null)?.timeframe;
+  return timeframe === '5Min' || timeframe === '1Min';
+}
+
+const BULK_FETCH_SQL = sql`(${companionFetches.kind} = 'trackb_sip' or (${companionFetches.kind} = 'lab_symbol_bars' and ${companionFetches.request}->>'timeframe' in ('5Min', '1Min')))`;
+
 export class FetchRefused extends Error {}
 
 /** Queues one request as the person; refused while the companion already has too many open. */
@@ -390,7 +436,9 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
   kind: K,
   request: FetchRequest<K>,
 ): Promise<{ id: string }> {
-  const study = kind === 'trackb_sip';
+  // Bulk downloads (Track B pages, the index outlook's minute bars) wait in their own
+  // lane, so a long load never blocks the companion's own requests (lab passes).
+  const study = isBulkFetch(kind, request);
   const limit = study ? TRACKB_FETCH_OPEN_LIMIT : COMPANION_FETCH_OPEN_LIMIT;
   const [open] = await tx
     .select({ n: sql<number>`count(*)::int` })
@@ -400,9 +448,7 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
         eq(companionFetches.connectionId, who.connectionId),
         isNull(companionFetches.answeredAt),
         isNull(companionFetches.error),
-        study
-          ? eq(companionFetches.kind, 'trackb_sip')
-          : sql`${companionFetches.kind} <> 'trackb_sip'`,
+        study ? BULK_FETCH_SQL : sql`not (${BULK_FETCH_SQL})`,
       ),
     );
   if ((open?.n ?? 0) >= limit) {

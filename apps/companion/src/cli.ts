@@ -565,6 +565,57 @@ async function labShares(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * Members' pre-market and 09:30 bars for the index outlook (spec v1.3 §5):
+ * `lab-premarket fetch [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]`
+ * stores every trading day not yet stored (resumable); `lab-premarket coverage`
+ * prints the share of members with a pre-market trade by 09:05, by year.
+ */
+async function labPremarket(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'coverage') {
+    err(
+      'Usage: tm-companion lab-premarket <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const premarket = await import('./lab-premarket');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (action === 'fetch') {
+      const { CloudData } = await import('./cloud-data');
+      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+      const cloud = new CloudData(client, { pollMs: 2_000 });
+      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const from = flag(args, 'from');
+      const stored = await premarket.fetchPremarket(store.sql, cloud, {
+        ...(from ? { from } : {}),
+        to: flag(args, 'to') ?? yesterday,
+        concurrency: Number(flag(args, 'concurrency') ?? 8),
+        ...(flag(args, 'sample') ? { samplePerYear: Number(flag(args, 'sample')) } : {}),
+        log: out,
+      });
+      out(`Stored ${stored} day(s).`);
+      return 0;
+    }
+    for (const statement of premarket.LAB_PREMARKET_SCHEMA) await store.sql.unsafe(statement);
+    out('year  days  median share traded by 09:05  lowest day  median with a 09:30 bar');
+    for (const y of await premarket.premarketCoverage(store.sql))
+      out(
+        `${y.year}  ${String(y.days).padStart(4)}  ${(y.medianShare * 100).toFixed(2).padStart(29)}%  ${(y.minShare * 100).toFixed(2).padStart(9)}%  ${(y.medianOpenShare * 100).toFixed(2).padStart(22)}%`,
+      );
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
  * LightGBM series on the ml_v1 store (ADR 0212): `ml-model <stage> [--series KEY] [--month YYYY-MM]`.
  * Stages cv, walk, holdout, report, daily and repro run `python -m lab.model` on this computer;
  * `publish` pushes the stored runs and the report to the cloud.
@@ -748,6 +799,8 @@ async function main(argv: string[]): Promise<number> {
       return studyUpload(command, args, home);
     case 'lab-delisted-probe':
       return labDelistedProbe(args, home);
+    case 'lab-premarket':
+      return labPremarket(args, home);
     case 'lab-shares':
       return labShares(args, home);
     case 'ml-model':
@@ -758,7 +811,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-shares|ml-model|ml-meta|ml-backup>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|ml-model|ml-meta|ml-backup>',
       );
       return 2;
   }
