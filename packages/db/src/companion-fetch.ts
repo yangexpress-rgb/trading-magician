@@ -59,6 +59,12 @@ export const COMPANION_FETCH_KINDS = [
   'lab_symbol_bars',
   /** The owner's pre-open calls on the index outlook, for the ML host's daily record (N793). */
   'index_outlook_calls',
+  /**
+   * The indices strip's Cboe quotes for SPX, NDX and the VIX, read now (ADR 0146): after the
+   * close they are the day's closing values, hours before the publishers' daily files carry
+   * them. The index outlook's 16:30 snapshot reads them (N795, ADR 0216).
+   */
+  'index_quotes',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
@@ -232,6 +238,8 @@ export const FETCH_REQUESTS = {
     }),
   /** The owner's calls for sessions from `from` on (N793, ADR 0214). */
   index_outlook_calls: z.object({ from: day }),
+  /** The strip's index quotes, read now (N795). */
+  index_quotes: z.object({}),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -344,6 +352,20 @@ export interface FetchAnswers {
   lab_runs: LabRunsAnswer;
   lab_symbol_bars: LabSymbolBarsAnswer;
   index_outlook_calls: OutlookCallsAnswer;
+  index_quotes: IndexQuotesAnswer;
+}
+
+/** Cboe's quote per index as read at `fetchedAt`; an index whose read failed carries the error. */
+export interface IndexQuotesAnswer {
+  fetchedAt: string;
+  quotes: {
+    symbol: string;
+    last: number | null;
+    prevClose: number | null;
+    /** When Cboe struck the value. */
+    lastTradeAt: string | null;
+    error: string | null;
+  }[];
 }
 
 /** Alpaca's daily bars per symbol, as it delivered them (a JSON array, as text); empty when it has none. */

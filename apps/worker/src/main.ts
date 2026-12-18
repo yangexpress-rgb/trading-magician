@@ -94,6 +94,7 @@ import { cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
+import { indexQuotesReader } from './indices/quote';
 import { alpacaEtfPrices } from './indices/etf-prices';
 import { startMarketListLoop, type MarketListLoop } from './market-lists/job';
 import {
@@ -777,6 +778,12 @@ if (databaseUrl) {
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
+    // The ML host's after-close read of the strip's quotes (N795); INDEX_QUOTES=off refuses it.
+    indexQuotes: indexQuotesReader({
+      quotes: env.INDEX_QUOTES === 'on',
+      fetch: cboeFetch,
+      quoteUrl: env.INDEX_QUOTE_URL,
+    }),
     patternMembers: async () => {
       const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
       return {
