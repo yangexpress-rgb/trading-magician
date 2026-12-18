@@ -110,6 +110,12 @@ export interface CycleState {
    * a record once it has waited `NO_PRICE_WAIT_MS` in the session.
    */
   noPriceSince?: Record<string, number> | undefined;
+  /**
+   * N764 (O-042): a Selection pick met but not funded: buying power or the
+   * strategy's exposure room ran out at the higher-ranked picks. No order was
+   * placed; `needed` is what its Entry would have cost and `left` what remained.
+   */
+  notFunded?: { at: number; when: 'close' | 'open'; needed: string; left: string } | undefined;
 }
 
 export const legKey = (phase: LegPhase, legId: string, attempt: number) =>

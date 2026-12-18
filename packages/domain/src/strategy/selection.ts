@@ -721,3 +721,79 @@ export function mlReads(
 export function usesMl(def: StrategyDefinition): boolean {
   return mlReads(def).size > 0;
 }
+
+// ---------------------------------------------------------------------------
+// Funding in rank order (O-042, N764, ADR 0211)
+// ---------------------------------------------------------------------------
+
+/** A new Selection pick to fund: its slot and what its Entry would cost at the decision price. */
+export interface FundingPick<T> {
+  pick: T;
+  /** Undefined when the pick can't be priced: it is passed on and its order path decides. */
+  cost: Decimal | undefined;
+}
+
+export interface NotFundedPick<T> {
+  pick: T;
+  /** What the pick's Entry would have cost. */
+  needed: Decimal;
+  /** What was left for it after the higher-ranked picks. */
+  left: Decimal;
+}
+
+/**
+ * N764 (ADR 0211): new Selection picks are funded in rank order. Each pick,
+ * highest rank first, is funded when its cost fits in what is left of `room`
+ * (buying power and the strategy's exposure room after holdings, orders still
+ * working and what this pass closes); a pick that doesn't fit is met, not
+ * funded, and a later, cheaper pick may still fit, as each order's own
+ * check would let it. Paper (at the close) and the back test cut the same way.
+ */
+export function fundInRankOrder<T>(
+  picks: readonly FundingPick<T>[],
+  room: Decimal,
+): { funded: T[]; notFunded: NotFundedPick<T>[] } {
+  let left = Decimal.max(room, 0);
+  const funded: T[] = [];
+  const notFunded: NotFundedPick<T>[] = [];
+  for (const { pick, cost } of picks) {
+    if (cost === undefined) {
+      funded.push(pick);
+      continue;
+    }
+    if (cost.lte(left)) {
+      funded.push(pick);
+      left = left.minus(cost);
+    } else notFunded.push({ pick, needed: cost, left });
+  }
+  return { funded, notFunded };
+}
+
+/**
+ * The room new picks may use (N764): the lower of buying power (equity) and
+ * the strategy exposure limit, less what is already committed.
+ */
+export function fundingRoom(input: {
+  equity: Decimal;
+  committed: Decimal;
+  maxStrategyExposure?: string | undefined;
+}): Decimal {
+  const cap = input.maxStrategyExposure
+    ? Decimal.min(input.equity, new Decimal(input.maxStrategyExposure))
+    : input.equity;
+  return cap.minus(input.committed);
+}
+
+/** What a Selection run's Entry check keeps about funding (N764), in `detail.funding`. */
+export interface EntryFunding {
+  /** New picks funded at this close, in rank order. */
+  funded: { instrumentId: string; rank: number | null }[];
+  /** Picks met but not funded at this close: what each would have cost and what was left. */
+  notFunded: {
+    instrumentId: string;
+    rank: number | null;
+    needed: string;
+    left: string;
+    when: 'close' | 'open';
+  }[];
+}
