@@ -886,7 +886,7 @@ async function mlOutlookLive(
     const seen = await outlookClockSeen(store.sql);
     out(
       seen
-        ? `The clock last looked at ${seen.toISOString()} (it looks every 30 seconds while the companion runs).`
+        ? `The clock last looked at ${new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'medium' }).format(seen)} New York time (it looks every 30 seconds while the companion runs).`
         : 'The clock has not run on this computer yet.',
     );
     const { outlookBackupState } = await import('./outlook-backup');
