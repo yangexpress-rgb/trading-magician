@@ -131,26 +131,30 @@ export function RegimeCard({
         className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
         data-testid="lab-regime-tiles"
       >
-        {tiles.map((t) => (
-          <li key={t.id} className="rounded-md border border-line p-3" data-tile={t.id}>
-            <div className="text-xs text-ink-muted">{t.label}</div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-xl font-semibold tabular-nums">{tileValue(t)}</span>
-              {tileChange(t) && (
-                <span className="text-xs text-ink-muted tabular-nums">
-                  {tileChange(t)} on the day
-                </span>
-              )}
-            </div>
-            {t.note && <div className="text-xs text-ink-muted">{t.note}</div>}
-            {t.id === 'vix' && summary.vixCarried && (
-              <div className="text-xs text-ink-muted">
-                Carried from the session before (the feed is a day late).
+        {tiles.map((t) => {
+          // A carried VIX repeats the day before, so its change would read 0: leave it out.
+          const change = t.id === 'vix' && summary.vixCarried ? null : tileChange(t);
+          return (
+            <li key={t.id} className="rounded-md border border-line p-3" data-tile={t.id}>
+              <div className="text-xs text-ink-muted">{t.label}</div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-xl font-semibold tabular-nums">{tileValue(t)}</span>
+                {change && (
+                  <span className="text-xs text-ink-muted tabular-nums" data-testid="tile-change">
+                    {change} on the day
+                  </span>
+                )}
               </div>
-            )}
-            <Sparkline values={t.series} label={t.label} />
-          </li>
-        ))}
+              {t.note && <div className="text-xs text-ink-muted">{t.note}</div>}
+              {t.id === 'vix' && summary.vixCarried && (
+                <div className="text-xs text-ink-muted">
+                  Carried from the session before (the feed is a day late).
+                </div>
+              )}
+              <Sparkline values={t.series} label={t.label} />
+            </li>
+          );
+        })}
       </ul>
       <ul className="space-y-1 text-sm" data-testid="lab-regime-gates">
         {gates.map((g) => (

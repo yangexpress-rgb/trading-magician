@@ -25,6 +25,7 @@ async function makeAdmin(email: string): Promise<void> {
 const summary = {
   version: 1,
   asOf: '2026-12-17',
+  vixCarried: true,
   regime: {
     days: ['2026-12-16', '2026-12-17'],
     spyVsSma200: [-0.025, -0.0199],
@@ -155,6 +156,12 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(regime).toContainText('as of the Dec 17, 2026 close');
   await expect(regime.locator('[data-tile="spy200"]')).toContainText('−1.99%');
   await expect(regime.locator('[data-tile="vix"]')).toContainText('23.77');
+  // A carried VIX shows the note and no day change (it would read 0).
+  await expect(regime.locator('[data-tile="vix"]')).toContainText(
+    'Carried from the session before',
+  );
+  await expect(regime.locator('[data-tile="vix"]').getByTestId('tile-change')).toHaveCount(0);
+  await expect(regime.locator('[data-tile="spy200"]').getByTestId('tile-change')).toHaveCount(1);
   await expect(regime.locator('[data-tile="breadth"]')).toContainText('50.40%');
   await expect(regime.locator('[data-gate]')).toHaveCount(3);
   await expect(regime.locator('[data-gate][data-on="false"]')).toHaveCount(3);
