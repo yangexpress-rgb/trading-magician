@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   fundableSignals,
   LabMlSummary,
+  missedText,
   mlSummaryStale,
   pctText,
   regimeGates,
   regimeTiles,
   type MlSummaryRegime,
+  type MlSummaryRow,
 } from './ml-summary';
 
 // 2026-12-17 as the ML host computed it (spec acceptance values).
@@ -75,5 +77,38 @@ describe('Pattern Lab daily summary (N791)', () => {
       rules: [{ rule: 'cap_loose', signals: 0, members: 503, rows: [] }],
     });
     expect(bad.success).toBe(false);
+  });
+
+  it('says which condition failed, with its value', () => {
+    const row: MlSummaryRow = {
+      symbol: 'LEN',
+      sector: null,
+      signal: false,
+      met: 4,
+      of: 5,
+      missed: ['mkt_spy_ret_1'],
+      ret1: -0.061,
+      ret5: -0.05,
+      ret60: -0.2,
+      maDist200: 0.25,
+      rsi2: 12.5,
+      relVolume: 1.5,
+      rankValue: -0.1,
+    };
+    // No missedValues (an older summary): market conditions read the regime, stock ones the row.
+    expect(missedText('mkt_spy_ret_1', row, regime)).toBe('SPY not down on the day (+3.29%)');
+    expect(missedText('rev_rsi_2', row, regime)).toBe('RSI(2) not below 10 (12.50)');
+    expect(missedText('mom_ma_dist_200', row, regime)).toBe(
+      'close below 1.20 × its 200-day average (1.25 ×)',
+    );
+    // Sent values win, and the pullback's 5-day distance and top-20% only come that way.
+    const sent = { ...row, missedValues: { rev_ma_dist_5: -0.02, top_20pct: 0.18 } };
+    expect(missedText('rev_ma_dist_5', sent, regime)).toBe(
+      'close above 0.97 × its 5-day average (0.98 ×)',
+    );
+    expect(missedText('top_20pct', sent, regime)).toBe(
+      'not in the top 20% by 12-month return (+18%)',
+    );
+    expect(missedText('rev_ma_dist_5', row, regime)).toBe('close above 0.97 × its 5-day average');
   });
 });

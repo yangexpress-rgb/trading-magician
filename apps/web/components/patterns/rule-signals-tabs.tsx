@@ -2,9 +2,11 @@
 
 import {
   fundableSignals,
+  missedText,
   pctText,
   twoDecimals,
   type ML_SUMMARY_RULE_INFO,
+  type MlSummaryRegime,
   type MlSummaryRow,
   type MlSummaryRule,
 } from '@tm/domain';
@@ -16,6 +18,8 @@ export interface RuleTab {
   rule: MlSummaryRule;
   info: (typeof ML_SUMMARY_RULE_INFO)[keyof typeof ML_SUMMARY_RULE_INFO];
   live: { number: string; strategyId: string; running: boolean; exposure: number | null } | null;
+  /** For near misses on a market condition (SPY's day, 20-day return, 200-day distance). */
+  regime: MlSummaryRegime;
 }
 
 const SHOWN_SIGNALS = 10;
@@ -72,7 +76,7 @@ function Rows({ rows, tab }: { rows: MlSummaryRow[]; tab: RuleTab }) {
             <Td>
               {r.met}/{r.of}
               {r.missed.length > 0 &&
-                ` — missed: ${r.missed.map((m) => tab.info.conditions[m] ?? m).join(', ')}`}
+                ` — missed: ${r.missed.map((m) => missedText(m, r, tab.regime)).join(', ')}`}
             </Td>
           </tr>
         ))}

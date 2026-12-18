@@ -51,6 +51,8 @@ export const MlSummaryRow = z.object({
   of: z.number().int().min(1).max(10),
   /** The condition ids that failed (near misses: exactly one). */
   missed: z.array(z.string().max(40)).max(10),
+  /** Each missed condition's own value (older summaries have none). */
+  missedValues: z.record(z.string().max(40), num).optional(),
   ret1: num,
   /** The 5 sessions before the day. */
   ret5: num,
@@ -148,6 +150,55 @@ export const ML_SUMMARY_RULE_INFO: Record<
     },
   },
 };
+
+/**
+ * A failed condition in words with its value (Yong, 2026-12-18): "SPY not down on the day
+ * (+3.29%)". `kind` says how the value reads: a return or distance in %, a multiple of an
+ * average, or a plain number.
+ */
+export const ML_SUMMARY_FAILED: Record<string, { text: string; kind: 'pct' | 'ratio' | 'number' }> =
+  {
+    rev_ret_1: { text: '1-day return above −5%', kind: 'pct' },
+    rev_ret_5_1: { text: 'prior 5-day return above −3%', kind: 'pct' },
+    mkt_spy_ret_20_1: { text: 'SPY prior 20-day return above −3.5%', kind: 'pct' },
+    rev_ret_60_1: { text: 'prior 60-day return above −14%', kind: 'pct' },
+    mkt_spy_ret_1: { text: 'SPY not down on the day', kind: 'pct' },
+    mkt_spy_ma_dist_200: { text: 'SPY below 1.05 × its 200-day average', kind: 'ratio' },
+    mom_ma_dist_200: { text: 'close below 1.20 × its 200-day average', kind: 'ratio' },
+    rev_rsi_2: { text: 'RSI(2) not below 10', kind: 'number' },
+    rev_ma_dist_5: { text: 'close above 0.97 × its 5-day average', kind: 'ratio' },
+    top_20pct: { text: 'not in the top 20% by 12-month return', kind: 'pct' },
+  };
+
+/** Values the regime holds for market conditions, for summaries made before missedValues. */
+const REGIME_VALUE: Record<string, keyof MlSummaryRegime> = {
+  mkt_spy_ret_1: 'spyRet1',
+  mkt_spy_ret_20_1: 'spyRet20',
+  mkt_spy_ma_dist_200: 'spyVsSma200',
+};
+const ROW_VALUE: Record<string, keyof MlSummaryRow> = {
+  rev_ret_1: 'ret1',
+  rev_ret_5_1: 'ret5',
+  rev_ret_60_1: 'ret60',
+  mom_ma_dist_200: 'maDist200',
+  rev_rsi_2: 'rsi2',
+};
+
+/** "SPY not down on the day (+3.29%)": the failed condition and its value, when known. */
+export function missedText(id: string, row: MlSummaryRow, regime: MlSummaryRegime): string {
+  const f = ML_SUMMARY_FAILED[id];
+  if (!f) return id;
+  let v: number | null | undefined = row.missedValues?.[id];
+  if (v === undefined) {
+    const rk = REGIME_VALUE[id];
+    const ck = ROW_VALUE[id];
+    v = rk ? last(regime[rk] as (number | null)[]) : ck ? (row[ck] as number | null) : null;
+  }
+  if (v === null || v === undefined || !Number.isFinite(v)) return f.text;
+  const shown =
+    f.kind === 'pct' ? pctText(v) : f.kind === 'ratio' ? `${ratioText(1 + v)} ×` : ratioText(v);
+  return `${f.text} (${shown})`;
+}
 
 export interface RegimeGate {
   id: string;
