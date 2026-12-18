@@ -26,6 +26,7 @@ import { usePhone } from '@/lib/phone';
 import { Signed, TileValue } from '@/components/signed';
 import { apiClient } from '@/lib/api-client';
 import { formatDay, formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { AccountSplit } from './account-split';
 import { subscribeLive } from '@/lib/live-events';
 import {
   ASSET_CLASS_LABELS,
@@ -721,6 +722,7 @@ export function PerformanceView({
                   }
                 />
               )}
+              <AccountSplit rows={summary.portfolio} />
               {summary.byStrategy.length > 1 && (
                 <p className="text-xs text-ink-muted">
                   {contributionView === 'cards' && phone

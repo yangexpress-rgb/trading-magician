@@ -405,6 +405,22 @@ async function tradesFor(tx: Transaction, f: PerformanceFilter, scope: Scope) {
   return trades.filter((t) => inRange(nyDate(t.closedAt ?? t.openedAt), f));
 }
 
+export interface PortfolioAccount {
+  accountId: string;
+  accountName: string;
+  accountMode: 'paper' | 'live';
+  /** The last session the account was valued in the range. */
+  sessionDate: string;
+  /** `broker`: the broker's equity at both ends; `app`: the app's own valuation. */
+  basis: 'broker' | 'app';
+  /** The account's P/L over the range: equity change less deposits and corrections. */
+  total: string;
+  /** The sum of its strategy rows' Net. */
+  strategies: string;
+  /** total − strategies: what no strategy's books account for. */
+  notAssigned: string;
+}
+
 export interface PerformanceSummary {
   currency: 'USD';
   from: string | null;
@@ -475,6 +491,14 @@ export interface PerformanceSummary {
   byAsset: { instrumentId: string; symbol: string; assetClass: string; net: string }[];
   /** Net P/L by strategy type, for the rows in view (N413). */
   byType: { category: StrategyCategory; net: string; strategies: number }[];
+  /**
+   * N778 (spec Dec 18 P1-1): each account's P/L over the range split into its
+   * strategies' P/L and what no strategy accounts for, so the lines add up to the
+   * account's to the cent. Measured on the broker's equity when the broker
+   * reported it at both ends of the range, else on the app's; empty when filtered
+   * by strategy, instrument, version or type (the account total is then not in view).
+   */
+  portfolio: PortfolioAccount[];
   /**
    * Today's results (N296): P/L over the current NYSE session (or the last
    * one before the open), whatever From and To say; the other filters apply.
@@ -832,6 +856,37 @@ export async function performanceSummary(
       },
     ];
   });
+  // N778: each account's P/L beside its strategies', with what is left over.
+  const portfolio: PortfolioAccount[] = scope.filtered
+    ? []
+    : [...groupBy(accounts, (a) => a.accountId).entries()].flatMap(([accountId, g]) => {
+        const valued = g.rows.filter((r) => r.appEquity !== null && r.startingEquity !== null);
+        const end = valued.filter((r) => inRange(r.sessionDate, f)).at(-1);
+        if (!end) return [];
+        const from = f.from;
+        const prior = from ? valued.filter((r) => r.sessionDate < from).at(-1) : undefined;
+        const broker = end.brokerEquity !== null && (!prior || prior.brokerEquity !== null);
+        // Gain over starting equity (which carries deposits and corrections, N542).
+        const gain = (r: (typeof valued)[number]) =>
+          new Decimal((broker ? r.brokerEquity : r.appEquity) ?? 0).minus(r.startingEquity ?? 0);
+        // To the cent first, so the three lines add up exactly as shown.
+        const total = new Decimal(money(gain(end).minus(prior ? gain(prior) : ZERO)));
+        const strategies = byStrategy
+          .filter((row) => row.accountId === accountId)
+          .reduce((sum, row) => sum.plus(row.net), ZERO);
+        return [
+          {
+            accountId,
+            accountName: end.accountName,
+            accountMode: accountInfo.get(accountId)?.mode ?? 'paper',
+            sessionDate: end.sessionDate,
+            basis: broker ? 'broker' : 'app',
+            total: money(total),
+            strategies: money(strategies),
+            notAssigned: money(total.minus(strategies)),
+          } satisfies PortfolioAccount,
+        ];
+      });
   const byAsset = [...groupBy(books, (b) => b.instrumentId).entries()].map(([id, g]) => ({
     instrumentId: id,
     symbol: g.rows[0]?.symbol ?? '?',
@@ -919,6 +974,7 @@ export async function performanceSummary(
     byStrategy: byStrategy.sort((a, b) => new Decimal(b.net).cmp(a.net)),
     byAsset: byAsset.sort((a, b) => new Decimal(b.net).cmp(a.net)),
     byType,
+    portfolio,
     today: { sessionDate: today, pnl: money(todayAll.change), pct: todayPct },
     assetClasses,
     dataQuality: {
