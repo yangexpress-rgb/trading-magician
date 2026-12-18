@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { LAB_PRICE_SOURCES, stitchSegments, tickersOf, type AlpacaBar } from '../src/lab-former';
+import { LAB_SYMBOL_BARS_MAX } from '@tm/db';
+import {
+  LAB_PRICE_SOURCES,
+  chunkedSymbolBars,
+  stitchSegments,
+  tickersOf,
+  type AlpacaBar,
+} from '../src/lab-former';
 
 const bar = (day: string, c: number, v = 100): AlpacaBar => ({
   t: `${day}T05:00:00Z`,
@@ -85,5 +92,29 @@ describe('price sources: members kept under other tickers (2016 gap)', () => {
     }
     expect(tickersOf('AABA')).toEqual(['YHOO', 'AABA']);
     expect(tickersOf('MSFT')).toEqual(['MSFT']);
+  });
+});
+
+describe('bar requests stay within the fetch limit', () => {
+  it('ten members with four two-ticker sources ask in chunks and merge', async () => {
+    const stitched = LAB_PRICE_SOURCES.slice(0, 4).map((p) => p.symbol);
+    const members = [...stitched, 'AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF'];
+    const tickers = [...new Set(members.flatMap(tickersOf))];
+    expect(tickers.length).toBeGreaterThan(LAB_SYMBOL_BARS_MAX);
+    const asked: string[][] = [];
+    const fetch = chunkedSymbolBars(async ({ symbols }) => {
+      if (symbols.length > LAB_SYMBOL_BARS_MAX) throw new Error('malformed');
+      asked.push(symbols);
+      return Object.fromEntries(symbols.map((s) => [s, `[${JSON.stringify({ s })}]`]));
+    });
+    const answer = await fetch({
+      symbols: tickers,
+      start: '2016-01-04',
+      end: '2016-02-01',
+      adjustment: 'raw',
+    });
+    expect(asked.every((a) => a.length <= LAB_SYMBOL_BARS_MAX)).toBe(true);
+    expect(asked.flat()).toEqual(tickers);
+    expect(Object.keys(answer).sort()).toEqual([...tickers].sort());
   });
 });
