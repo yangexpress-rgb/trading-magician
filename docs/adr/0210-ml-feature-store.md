@@ -106,7 +106,10 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    can be edited in Settings like any other. Pattern Lab's Data section shows the store's line, and
    Advanced the build's numbers and the columns most often missing. The backfill from 2016-01-04
    (step 5's first half) ran on the Mac with steps 2–3: 1,662,428 feature rows and 1,655,446 label
-   rows through 2026-12-17.
+   rows through 2026-12-17. A membership change (a new import, a hand-kept change, a re-judged
+   listing) ranks every Pattern Lab day again (its fingerprint joins `lab.rank_state`) and builds
+   the files again (`lab.ml_export.members`); only the current year's file is rewritten, so a
+   change reaching into a finished year needs a new `feature_version`.
 
 ## Consequences
 
