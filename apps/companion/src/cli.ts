@@ -521,6 +521,50 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * Members' share counts as filed, for the index outlook's member rebuild (spec v1.3 §5):
+ * `lab-shares fetch [--refresh]` asks the cloud's company feed for every member not yet
+ * fetched; `lab-shares gaps` lists members without a filed count on days they were in an index.
+ */
+async function labShares(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'gaps') {
+    err('Usage: tm-companion lab-shares <fetch|gaps> [--refresh]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const shares = await import('./lab-shares');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (action === 'fetch') {
+      const { CloudData } = await import('./cloud-data');
+      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+      const cloud = new CloudData(client, { pollMs: 2_000 });
+      const r = await shares.fetchShareCounts(store.sql, cloud, {
+        refresh: args.includes('--refresh'),
+        log: out,
+      });
+      out(`${r.withCounts} of ${r.members} member(s) asked have filed share counts.`);
+      return 0;
+    }
+    const gaps = await shares.shareGaps(store.sql);
+    out('symbol    member-days without a filed count   first .. last');
+    for (const g of gaps)
+      out(
+        `${g.symbol.padEnd(9)} ${String(g.memberDays).padStart(10)}   ${g.firstGap} .. ${g.lastGap}`,
+      );
+    out(`${gaps.length} member(s) with gaps.`);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
  * LightGBM series on the ml_v1 store (ADR 0212): `ml-model <stage> [--series KEY] [--month YYYY-MM]`.
  * Stages cv, walk, holdout, report, daily and repro run `python -m lab.model` on this computer;
  * `publish` pushes the stored runs and the report to the cloud.
@@ -704,6 +748,8 @@ async function main(argv: string[]): Promise<number> {
       return studyUpload(command, args, home);
     case 'lab-delisted-probe':
       return labDelistedProbe(args, home);
+    case 'lab-shares':
+      return labShares(args, home);
     case 'ml-model':
       return mlModel(args, home);
     case 'ml-meta':
@@ -712,7 +758,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|ml-model|ml-meta|ml-backup>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-shares|ml-model|ml-meta|ml-backup>',
       );
       return 2;
   }

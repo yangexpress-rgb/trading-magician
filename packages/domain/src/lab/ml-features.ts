@@ -19,5 +19,14 @@ export const ML_SECTOR_ETFS = {
 } as const;
 export type MlSector = keyof typeof ML_SECTOR_ETFS;
 
-/** Tickers the lake prices for context only (no index membership): the sector ETFs. */
-export const ML_CONTEXT_SYMBOLS: readonly string[] = Object.values(ML_SECTOR_ETFS);
+/**
+ * The index outlook's cross-asset ETFs (spec v1.3 §5 family 4): long Treasuries,
+ * high-yield and investment-grade credit, gold, the dollar and oil.
+ */
+export const ML_OUTLOOK_CROSS_ASSET = ['TLT', 'HYG', 'LQD', 'GLD', 'UUP', 'USO'] as const;
+
+/** Tickers the lake prices for context only (no index membership): the sector ETFs and the outlook's cross-asset ETFs. */
+export const ML_CONTEXT_SYMBOLS: readonly string[] = [
+  ...Object.values(ML_SECTOR_ETFS),
+  ...ML_OUTLOOK_CROSS_ASSET,
+];
