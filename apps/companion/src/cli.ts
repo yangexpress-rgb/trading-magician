@@ -581,6 +581,43 @@ async function mlModel(args: string[], home: string): Promise<number> {
   }
 }
 
+/**
+ * Meta-labeling v1 §1-§2 (docs/ml/ml_meta_label_spec_v1.md): `ml-meta <signals|match|account> [...]`
+ * runs `python -m lab.meta` on this computer against the local store; other arguments pass through
+ * (--through, --app-trades FILE, --rule, --from, --to, --loss-limit, --exclude-bad-adjustments).
+ */
+async function mlMeta(args: string[], home: string): Promise<number> {
+  const stage = args[0] ?? '';
+  if (!['signals', 'match', 'account'].includes(stage)) {
+    err(
+      'Usage: tm-companion ml-meta <signals|match|account> [--through DAY] [--app-trades FILE] [--rule R --from DAY --to DAY]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const result = await runProcess(
+      await ensurePython(home, out),
+      ['-m', 'lab.meta', stage, '--home', home, ...args.slice(1)],
+      {
+        cwd: TRAINER_DIR,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+        log: out,
+      },
+    );
+    return result.code;
+  } finally {
+    await store.stop();
+  }
+}
+
 /** Sets, clears, shows or runs the ML feature store's backup copy (ml-backup.ts). */
 async function mlBackup(home: string, args: string[]): Promise<number> {
   const config = await readConfig(home);
@@ -666,11 +703,13 @@ async function main(argv: string[]): Promise<number> {
       return labDelistedProbe(args, home);
     case 'ml-model':
       return mlModel(args, home);
+    case 'ml-meta':
+      return mlMeta(args, home);
     case 'ml-backup':
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|ml-model|ml-backup>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|ml-model|ml-meta|ml-backup>',
       );
       return 2;
   }

@@ -81,22 +81,27 @@ def make_bars(calendar: np.ndarray, series: dict[str, list[tuple[str, float, flo
 
 def load_bars(store_url: str | None, data: m.Data) -> Bars:
     """The lab store's daily bars (lab.bar, 1d, adjusted) for the series' instruments."""
+    cal = data.calendar if data.calendar is not None else data.days
+    return load_bars_for(store_url, sorted({str(x) for x in data.instrument}), cal)
+
+
+def load_bars_for(store_url: str | None, ids: list[str], cal: np.ndarray, until: str | None = None) -> Bars:
+    """Daily adjusted bars (lab.bar, 1d) for these instruments on the calendar, none after ``until``."""
     if not store_url:
-        raise SystemExit("The v2 portfolios read daily bars from the lab store: pass --store-url (the companion does)")
+        raise SystemExit("The simulators read daily bars from the lab store: pass --store-url (the companion does)")
     import psycopg  # noqa: PLC0415
 
-    ids = sorted({str(x) for x in data.instrument})
-    cal = data.calendar if data.calendar is not None else data.days
+    last = min(str(cal[-1]), until) if until else str(cal[-1])
     out: dict[str, list[tuple[str, float, float]]] = {i: [] for i in ids}
     with psycopg.connect(store_url) as conn:
         rows = conn.execute(
             "select instrument_id::text, to_char(day, 'YYYY-MM-DD'), open, close from lab.bar "
             "where bar_size = '1d' and instrument_id = any(%s::text[]::uuid[]) and day between %s::date and %s::date",
-            (ids, str(cal[0]), str(cal[-1])),
+            (ids, str(cal[0]), last),
         ).fetchall()
     for iid, day, o, c in rows:
         out[iid].append((day, float(o), float(c)))
-    m.emit(stage="report", bars=len(rows), instruments=len(ids))
+    m.emit(stage="bars", bars=len(rows), instruments=len(ids), until=last)
     return make_bars(cal, out)
 
 

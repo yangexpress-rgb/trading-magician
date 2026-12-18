@@ -112,3 +112,29 @@ section only if run. Put it in the Drive folder "Trading Magician – Claude Cod
 ## 10. Out of scope
 
 New data sources, other rules, automatic changes to running strategies.
+
+---
+
+## 11. Readings agreed with Yong (2026-12-18)
+
+Yong agreed all six decisions and the 23 smaller readings in the pre-build checks (Drive: "ML
+meta-labeling v1 and regime timing v1: checks before building"), plus four app-side points. The
+ones that change this spec:
+
+1. `pullback_v3b` keeps S00402's ranking filter: the day's top 20% of S&P 500 rows by
+   `mom_ret_252_21` (12-month return skipping the last month), count rounded down, ties by symbol.
+2. Signals: the model trains on the first true day (§1). Scores are made for **every** day a rule
+   is true, and the portfolio test buys as the app does: on any true day while the stock isn't held,
+   so a signal not funded one day can be bought on a later true day.
+3. Pass or fail is judged on 2022–2024 only; 2019–2021 are shown, labelled "used for tuning". If
+   `cap_strict` fails, the report says whether that is for lack of data (43 signal days in 2022–2024).
+4. Series keys use hyphens only: `meta-v1-cap-strict`, `meta-v1-cap-ndx`, `meta-v1-pullback-v3b`.
+5. Meta scores count only on the day they were made (no 45-day carry-forward); an ml_model registry
+   row is added only for a series that passes.
+6. The portfolio test is the app-mode account (`python -m lab.meta account`): fills sized at the
+   fill against the day's close, $10,000 exposure, the strategy's ranking, whole shares, and the
+   daily loss limit ($1,000; S00402 $400). Close vs SMA5 / SMA200 is compared with a 1e-9 relative
+   tolerance.
+7. No holdout price is read for results: bars stop at 2024-12-31 and trades exiting later have no
+   label. A name without a bar on its exit open is sold at its last close; no bar at the entry
+   open means no trade.
