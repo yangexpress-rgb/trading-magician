@@ -14,6 +14,7 @@ import {
   outlookScore,
   outlookShownDay,
   outlookShownNumbers,
+  outlookShownRange,
   outlookSnapshotCounts,
   outlookTier,
 } from './index-outlook';
@@ -153,6 +154,24 @@ describe('frozen snapshots and scoring (N794)', () => {
     bad.indexes[0]!.predictions[0]!.pUp = 1.2;
     expect(OutlookSnapshotPush.safeParse(bad).success).toBe(false);
     expect(outlookExpectedRange(20.4)).toBeCloseTo(0.01285, 4);
+    // Each index's own range, named by its source (owner, 2026-12-18). A snapshot frozen before
+    // ranges were sent gives SPX its VIX range and NDX none, never SPX's.
+    const vxn = { move: 0.01482, source: 'vxn' as const, level: 23.53 };
+    expect(outlookShownRange('ndx', [{ vix: 17.39, expectedRange: vxn }])).toEqual(vxn);
+    expect(outlookShownRange('ndx', [{ vix: 17.39 }, { vix: 17.39, expectedRange: vxn }])).toEqual(
+      vxn,
+    );
+    expect(outlookShownRange('ndx', [{ vix: 17.39 }])).toBeNull();
+    expect(outlookShownRange('spx', [{ vix: 17.39 }])).toMatchObject({
+      source: 'vix',
+      level: 17.39,
+    });
+    expect(
+      OutlookSnapshotPush.safeParse({
+        ...push,
+        indexes: [{ ...push.indexes[0], expectedRange: { ...vxn, source: 'vxx' } }],
+      }).success,
+    ).toBe(false);
     expect(
       OutlookOutcomePush.safeParse({
         day: '2026-12-21',
