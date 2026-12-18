@@ -238,3 +238,10 @@ def test_events_counts_v2_event_rows_per_year_before_the_holdout(tmp_path: Path)
     assert max(y[t] for t in m.EVENT_TYPES) <= y["event_rows"] <= sum(y[t] for t in m.EVENT_TYPES)
     # rsi2 < 10 alone is ~10% of rows (uniform 0-100 in the fixture).
     assert 0.07 < y["rsi2"] / y["member_days"] < 0.13
+
+
+def test_walk_only_verdict_is_not_promoted_and_names_the_numbers() -> None:
+    walk = {"model": {"mean_ic": 0.0041, "nw_t": 0.48}, "portfolio": {"top10": {"annual_return": -0.039}, "ew_universe": {"annual_return": 0.105}}}
+    v = m.verdict({"periods": {"walk_2019_2024": walk}}, holdout_done=False)
+    assert v["promoted"] is False
+    assert "0.0041" in v["why"] and "does not beat" in v["why"] and "holdout kept sealed" in v["why"]

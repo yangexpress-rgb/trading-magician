@@ -151,6 +151,16 @@ export const LAB_PRICE_SOURCES: readonly {
     segments: [{ ticker: 'LB' }],
     note: 'L Brands by its own ticker (to 2021-08-02): BBWI bars start only in 2021',
   },
+  {
+    symbol: 'CDAY',
+    segments: [{ ticker: 'CDAY', until: '2024-02-01' }, { ticker: 'DAY' }],
+    note: 'Ceridian traded as CDAY to 2024-01-31 and as Dayforce (DAY) from 2024-02-01; the feed keeps DAY only from the rename',
+  },
+  {
+    symbol: 'COG',
+    segments: [{ ticker: 'COG', until: '2021-10-04' }, { ticker: 'CTRA' }],
+    note: 'Cabot Oil & Gas traded as COG to 2021-10-01 and as Coterra (CTRA) from 2021-10-04, same shares',
+  },
 ];
 
 const sourceKey = (segments: readonly LabPriceSegment[]) => JSON.stringify(segments);
