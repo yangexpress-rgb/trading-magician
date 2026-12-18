@@ -92,7 +92,7 @@ describe('index outlook: the owner’s pre-open call (N793)', () => {
     // A confidence off the six steps never reaches the database.
     await expect(
       asUser(admin, (tx) =>
-        recordOutlookCall(tx, { day: addDays(ahead, 1), ...call, confidence: 72 }),
+        recordOutlookCall(tx, { day: addDays(ahead, 1), ...call, confidence: 72 as 70 }),
       ),
     ).rejects.toThrow();
   });
