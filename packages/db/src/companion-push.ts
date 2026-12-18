@@ -64,6 +64,9 @@ export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const uuid = z.uuid();
 
+/** A lab run serves about a month: ~23 days × ~505 members (ADR 0212). */
+export const ML_RUN_MAX_PREDICTIONS = 30_000;
+
 export const MlRunPush = z.object({
   run: z.object({
     id: uuid,
@@ -77,9 +80,19 @@ export const MlRunPush = z.object({
     hyperparams: z.record(z.string(), z.unknown()),
     coefficients: z.record(z.string(), z.number().nullable()),
     codeVersion: z.string().min(1).max(120),
+    /**
+     * A lab run's last served day (ADR 0212): one fitted model scores every day
+     * from predictionDate to servesTo, each prediction with its own date.
+     */
+    servesTo: day.optional(),
   }),
-  /** [instrumentId, score] for each scored member. */
-  predictions: z.array(z.tuple([uuid, z.number()])).max(5_000),
+  /**
+   * [instrumentId, score] for each scored member on the prediction date, or
+   * [instrumentId, score, asOf] for a run that serves a range (ADR 0212).
+   */
+  predictions: z
+    .array(z.union([z.tuple([uuid, z.number()]), z.tuple([uuid, z.number(), day])]))
+    .max(ML_RUN_MAX_PREDICTIONS),
 });
 export type MlRunPush = z.infer<typeof MlRunPush>;
 
@@ -362,7 +375,10 @@ export async function companionMlState(
       availability: mlModels.availability,
     })
     .from(mlModels)
+    // Lab series (ADR 0212) are not trained by the companion's ridge trainer: keep them out of its mirror.
+    .where(eq(mlModels.source, 'registry'))
     .orderBy(asc(mlModels.modelKey));
+  const registry = models.map((m) => m.id);
   const runs = await tx
     .select({
       id: mlModelRuns.id,
@@ -381,7 +397,12 @@ export async function companionMlState(
       createdAt: mlModelRuns.createdAt,
     })
     .from(mlModelRuns)
-    .where(eq(mlModelRuns.status, 'active'))
+    .where(
+      and(
+        eq(mlModelRuns.status, 'active'),
+        registry.length > 0 ? inArray(mlModelRuns.modelId, registry) : sql`false`,
+      ),
+    )
     .orderBy(asc(mlModelRuns.modelId), asc(mlModelRuns.predictionDate));
   return { models, runs: runs.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })) };
 }
@@ -420,14 +441,58 @@ async function companionLabel(tx: Transaction, connectionId: string): Promise<st
   return row ? `Local companion ${row.version} (${row.platform})` : 'Local companion';
 }
 
-async function modelIdByKey(tx: Transaction, key: string): Promise<string> {
+async function modelByKey(tx: Transaction, key: string): Promise<{ id: string; source: string }> {
   const [model] = await tx
-    .select({ id: mlModels.id, status: mlModels.status })
+    .select({ id: mlModels.id, status: mlModels.status, source: mlModels.source })
     .from(mlModels)
     .where(eq(mlModels.modelKey, key));
   if (!model) throw new PushRefused(`No model ${key}`);
   if (model.status !== 'registered') throw new PushRefused(`Model ${key} is retired`);
-  return model.id;
+  return { id: model.id, source: model.source };
+}
+
+async function modelIdByKey(tx: Transaction, key: string): Promise<string> {
+  return (await modelByKey(tx, key)).id;
+}
+
+/** An active run of the model already serving a day in [from, to], if any. */
+async function servedWithin(tx: Transaction, modelId: string, from: string, to: string) {
+  const [served] = await tx
+    .select({ id: mlModelRuns.id, runNo: mlModelRuns.runNo })
+    .from(mlModelRuns)
+    .where(
+      and(
+        eq(mlModelRuns.modelId, modelId),
+        eq(mlModelRuns.status, 'active'),
+        sql`${mlModelRuns.predictionDate} <= ${to}`,
+        sql`coalesce(${mlModelRuns.servesTo}, ${mlModelRuns.predictionDate}) >= ${from}`,
+      ),
+    );
+  return served;
+}
+
+async function insertPredictions(
+  tx: Transaction,
+  research: Database,
+  modelId: string,
+  runId: string,
+  rows: [string, number, string][],
+) {
+  // Each date is frozen in the Research Store before its predictions exist (ADR 0115).
+  for (const asOf of [...new Set(rows.map((r) => r[2]))].sort())
+    await research.execute(
+      sql`insert into ml_frozen_as_of (model_id, as_of) values (${modelId}, ${asOf}) on conflict do nothing`,
+    );
+  for (let i = 0; i < rows.length; i += 1000) {
+    await tx.insert(mlPredictions).values(
+      rows.slice(i, i + 1000).map(([instrumentId, score, asOf]) => ({
+        modelRunId: runId,
+        instrumentId,
+        asOf,
+        score,
+      })),
+    );
+  }
 }
 
 async function applyRun(
@@ -436,47 +501,93 @@ async function applyRun(
   push: Pending,
   payload: MlRunPush,
 ): Promise<Record<string, unknown>> {
-  const { run, predictions } = payload;
-  const modelId = await modelIdByKey(tx, run.modelKey);
+  const { run } = payload;
+  const model = await modelByKey(tx, run.modelKey);
+  const modelId = model.id;
+  const lab = model.source === 'lab';
+  const servesTo = run.servesTo ?? run.predictionDate;
+  if (servesTo < run.predictionDate)
+    throw new PushRefused('servesTo is before the prediction date');
+  if (!lab && servesTo !== run.predictionDate)
+    throw new PushRefused('Only lab series serve a date range');
+  const predictions = payload.predictions.map((p): [string, number, string] => [
+    p[0],
+    p[1],
+    p[2] ?? run.predictionDate,
+  ]);
+  if (predictions.some(([, , d]) => d < run.predictionDate || d > servesTo))
+    throw new PushRefused("A prediction date is outside the run's range");
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`ml_model_run:${modelId}`}))`);
+  // Former members priced by ticker in Pattern Lab have no app instrument: their
+  // scores are left out for lab series (ADR 0212); registry runs must name known ones.
+  const ids = [...new Set(predictions.map(([iid]) => iid))];
+  const known = new Set(
+    ids.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: instruments.id })
+            .from(instruments)
+            .where(inArray(instruments.id, ids))
+        ).map((r) => r.id),
+  );
+  if (!lab && known.size !== ids.length)
+    throw new PushRefused('Predictions name unknown instruments');
+  const usable = predictions.filter(([iid]) => known.has(iid));
+  const unknown = predictions.length - usable.length;
   const [same] = await tx
-    .select({ id: mlModelRuns.id, runNo: mlModelRuns.runNo })
+    .select({
+      id: mlModelRuns.id,
+      runNo: mlModelRuns.runNo,
+      modelId: mlModelRuns.modelId,
+      predictionDate: mlModelRuns.predictionDate,
+      servesTo: mlModelRuns.servesTo,
+      status: mlModelRuns.status,
+    })
     .from(mlModelRuns)
     .where(eq(mlModelRuns.id, run.id));
-  if (same) return { runNo: same.runNo, skipped: 'already applied' };
-  const [served] = await tx
-    .select({ id: mlModelRuns.id, runNo: mlModelRuns.runNo })
-    .from(mlModelRuns)
-    .where(
-      and(
-        eq(mlModelRuns.modelId, modelId),
-        eq(mlModelRuns.predictionDate, run.predictionDate),
-        eq(mlModelRuns.status, 'active'),
-      ),
+  if (same) {
+    const stored = same.servesTo ?? same.predictionDate;
+    if (
+      !lab ||
+      same.status !== 'active' ||
+      same.modelId !== modelId ||
+      same.predictionDate !== run.predictionDate ||
+      servesTo <= stored
+    )
+      return { runNo: same.runNo, skipped: 'already applied' };
+    // Daily operation (§8): the month's run scores each new day. Days already
+    // stored are never rewritten; only later days are added.
+    const fromNext = usable.filter(([, , d]) => d > stored);
+    const clash = await servedWithin(
+      tx,
+      modelId,
+      fromNext.map((p) => p[2]).sort()[0] ?? servesTo,
+      servesTo,
     );
-  if (served) return { skipped: 'date already served', servedBy: served.id, runNo: served.runNo };
-  if (predictions.length > 0) {
-    const ids = [...new Set(predictions.map(([iid]) => iid))];
-    const known = await tx
-      .select({ id: instruments.id })
-      .from(instruments)
-      .where(inArray(instruments.id, ids));
-    if (known.length !== ids.length) throw new PushRefused('Predictions name unknown instruments');
+    if (clash && clash.id !== run.id)
+      return { skipped: 'date already served', servedBy: clash.id, runNo: clash.runNo };
+    await insertPredictions(tx, research, modelId, run.id, fromNext);
+    await tx.update(mlModelRuns).set({ servesTo }).where(eq(mlModelRuns.id, run.id));
+    return { runNo: same.runNo, extendedTo: servesTo, predictions: fromNext.length, unknown };
   }
+  const served = await servedWithin(tx, modelId, run.predictionDate, servesTo);
+  if (served) return { skipped: 'date already served', servedBy: served.id, runNo: served.runNo };
   const [next] = await tx
     .select({ n: sql<number>`coalesce(max(${mlModelRuns.runNo}), 0) + 1` })
     .from(mlModelRuns)
     .where(eq(mlModelRuns.modelId, modelId));
   const runNo = Number(next?.n ?? 1);
-  // The date is frozen in the Research Store before its predictions exist (ADR 0115).
-  await research.execute(
-    sql`insert into ml_frozen_as_of (model_id, as_of) values (${modelId}, ${run.predictionDate}) on conflict do nothing`,
-  );
+  if (usable.length === 0)
+    await research.execute(
+      sql`insert into ml_frozen_as_of (model_id, as_of) values (${modelId}, ${run.predictionDate}) on conflict do nothing`,
+    );
   await tx.insert(mlModelRuns).values({
     id: run.id,
     modelId,
     runNo,
     predictionDate: run.predictionDate,
+    servesTo: run.servesTo ?? null,
     trainingStart: run.trainingStart,
     trainingEnd: run.trainingEnd,
     maxLabelEnd: run.maxLabelEnd,
@@ -488,17 +599,10 @@ async function applyRun(
     source: 'companion',
     sourceDetail: await companionLabel(tx, push.connectionId),
   });
-  for (let i = 0; i < predictions.length; i += 1000) {
-    await tx.insert(mlPredictions).values(
-      predictions.slice(i, i + 1000).map(([instrumentId, score]) => ({
-        modelRunId: run.id,
-        instrumentId,
-        asOf: run.predictionDate,
-        score,
-      })),
-    );
-  }
-  return { runNo, predictions: predictions.length };
+  await insertPredictions(tx, research, modelId, run.id, usable);
+  return lab
+    ? { runNo, predictions: usable.length, unknown }
+    : { runNo, predictions: usable.length };
 }
 
 async function applyEvaluation(

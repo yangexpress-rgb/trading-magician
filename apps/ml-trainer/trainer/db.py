@@ -34,9 +34,16 @@ def connect(url: str) -> psycopg.Connection:
 
 def registered_models(conn: psycopg.Connection) -> list[Model]:
     with conn.cursor() as cur:
+        # Lab series (ADR 0212) train in Pattern Lab from the ml_v1 store, not here. The
+        # companion's local mirror has no `source` column and holds registry models only.
+        cur.execute(
+            "select 1 from information_schema.columns "
+            "where table_name = 'ml_model' and column_name = 'source' and table_schema = current_schema()"
+        )
+        registry_only = " and source = 'registry'" if cur.fetchone() else ""
         cur.execute(
             "select id::text, model_key, name, universe, feature_set, availability "
-            "from ml_model where status = 'registered' order by model_key"
+            f"from ml_model where status = 'registered'{registry_only} order by model_key"
         )
         return [
             Model(id=r[0], key=r[1], name=r[2], universe=r[3], feature_names=list(r[4]), availability=r[5] or {})

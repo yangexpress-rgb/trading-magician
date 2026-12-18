@@ -6,3 +6,6 @@ scikit-learn==1.9.1
 psycopg[binary]==3.3.9
 # Parquet files of the ML feature store (ADR 0210).
 pyarrow==26.0.1
+# Gradient-boosted series on the ml_v1 store (ADR 0212). macOS needs OpenMP: brew install libomp
+# (lab.model also tries scikit-learn's bundled copy).
+lightgbm==4.7.0
