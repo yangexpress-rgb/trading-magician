@@ -46,6 +46,7 @@ import {
   computeMlLabelRows,
   ensureMlColumns,
   LAB_ML_SCHEMA,
+  membershipSignature,
   mlStoreCheck,
   mlStoreStatus,
   refreshMlInstruments,
@@ -662,7 +663,8 @@ async function computeRanks(
     select md5(coalesce(string_agg(instrument_id::text || ':' || coalesce(member_to::text, ''),
                                    ',' order by instrument_id), '')) as members
       from lab.former_member where status = 'verified'`;
-  const members = sig?.members ?? '';
+  // Membership changes (a new import, a hand-kept change) re-rank every day too.
+  const members = `${sig?.members ?? ''}:${await membershipSignature(sql, [LAB_GROUP])}`;
   const [state] = await sql<{ members: string }[]>`
     select members from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   let [last] = await sql<{ d: string | null }[]>`
