@@ -988,3 +988,221 @@ describe('OAuth 2.1', () => {
     expect(noSecret.status).toBe(401);
   });
 });
+
+/**
+ * Tool contracts (N789, spec Dec 18 P3-10): every tool the connector lists is
+ * called once with a minimal valid input and must answer with the top-level
+ * fields it documents. A new tool fails here until it has a contract of its own.
+ */
+describe('tool contracts', () => {
+  type Ctx = { strategy: string; runId: string; theory: string; snapshot: string };
+  const CONTRACTS: Record<
+    string,
+    { args: (c: Ctx) => Record<string, unknown>; keys: readonly string[] }
+  > = {
+    search_theories: { args: () => ({ limit: 1 }), keys: ['total', 'offset', 'items'] },
+    get_theory: {
+      args: (c) => ({ number: c.theory }),
+      keys: [
+        'id',
+        'registrationNumber',
+        'sequenceNo',
+        'conventionVersion',
+        'recordTypeCode',
+        'timeframeCode',
+        'assetClassCode',
+        'name',
+        'category',
+        'tags',
+        'status',
+        'builtStatus',
+        'shortDescription',
+        'assets',
+        'registeredAt',
+        'formerNumbers',
+        'direction',
+        'maturity',
+        'dataNeeds',
+        'longDescription',
+        'dataRequirements',
+        'entry',
+        'exit',
+        'frequency',
+        'turnaround',
+        'usedBy',
+        'trackRecord',
+        'backtestSummary',
+        'sources',
+        'parameters',
+        'positionSizing',
+        'stopLoss',
+        'rebalanceSchedule',
+        'keyRisks',
+        'universe',
+        'relatedEntries',
+        'builtStrategyId',
+        'builtStrategy',
+        'referringStrategies',
+        'copiedFrom',
+        'sharedBy',
+        'retiredReason',
+        'retiredAt',
+        'registeredBy',
+        'updatedBy',
+        'updatedAt',
+        'rowVersion',
+        'letters',
+        'revisions',
+        'url',
+      ],
+    },
+    list_strategies: { args: () => ({ limit: 1 }), keys: ['total', 'offset', 'items'] },
+    get_strategy: {
+      args: (c) => ({ strategy: c.strategy }),
+      keys: [
+        'id',
+        'number',
+        'name',
+        'description',
+        'notes',
+        'tags',
+        'status',
+        'theory',
+        'rowVersion',
+        'summary',
+        'validation',
+        'definition',
+        'startChecklist',
+        'currentVersion',
+        'hasUnpublishedChanges',
+        'url',
+      ],
+    },
+    list_backtests: {
+      args: (c) => ({ strategy: c.strategy }),
+      keys: ['strategyId', 'atOnce', 'runs'],
+    },
+    get_backtest: {
+      args: (c) => ({ runId: c.runId }),
+      keys: [
+        'id',
+        'strategyId',
+        'versionId',
+        'versionNo',
+        'definitionHash',
+        'status',
+        'inputs',
+        'dataSource',
+        'engineVersion',
+        'dataVersions',
+        'dataVersionCount',
+        'metrics',
+        'error',
+        'cancelRequested',
+        'createdAt',
+        'startedAt',
+        'finishedAt',
+        'queuePosition',
+        'progress',
+        'failure',
+        'dataEra',
+        'provenance',
+        'outcome',
+        'cycles',
+      ],
+    },
+    screen_stocks: { args: () => ({ limit: 1 }), keys: ['status', 'screenId', 'next'] },
+    get_paper_accounts: { args: () => ({}), keys: ['platforms'] },
+    get_positions: { args: () => ({}), keys: ['positions'] },
+    list_orders: { args: (c) => ({ strategy: c.strategy }), keys: ['orders', 'scheduled'] },
+    list_fills: { args: (c) => ({ strategy: c.strategy }), keys: ['fills'] },
+    get_strategy_performance: {
+      args: (c) => ({ strategy: c.strategy }),
+      keys: ['strategy', 'live', 'positions', 'runs', 'url'],
+    },
+    get_reconciliation: { args: () => ({ account: accountA }), keys: ['reconciliation'] },
+    get_screen_context: {
+      args: (c) => ({ code: c.snapshot }),
+      keys: ['code', 'question', 'content', 'createdAt', 'expiresAt', 'appUrl'],
+    },
+    create_strategy: {
+      args: () => ({ name: 'Contract made', definition: simpleDefinition(accountA) }),
+      keys: ['id', 'number', 'name', 'theory', 'validation', 'url'],
+    },
+    update_strategy: {
+      args: (c) => ({ strategy: c.strategy, name: 'Contract renamed' }),
+      keys: ['id', 'number', 'name', 'rowVersion', 'validation', 'url'],
+    },
+    run_backtest: {
+      args: (c) => ({ strategy: c.strategy }),
+      keys: ['runId', 'strategyId', 'status', 'inputs', 'next'],
+    },
+    cancel_backtest: { args: (c) => ({ runId: c.runId }), keys: ['runId', 'status', 'next'] },
+    archive_strategy: {
+      args: (c) => ({ strategy: c.strategy }),
+      keys: ['strategyId', 'archived', 'changed', 'message'],
+    },
+    unarchive_strategy: {
+      args: (c) => ({ strategy: c.strategy }),
+      keys: ['strategyId', 'archived', 'changed', 'message'],
+    },
+    create_theory: {
+      args: () => ({
+        name: 'Contract theory',
+        category: 'trend',
+        shortDescription: 'x',
+        longDescription: 'x',
+        assets: 'x',
+        entry: 'x',
+        exit: 'x',
+        frequency: { kind: 'every', value: 1, unit: 'days' },
+        turnaround: { kind: 'unknown' },
+        timeframeCode: 'D',
+        assetClassCode: 'S',
+      }),
+      keys: ['number', 'name', 'status', 'url'],
+    },
+  };
+
+  it('has a contract for every tool, and each tool answers it', async () => {
+    const { AGENT_TOOLS } = await import('@/lib/server/agents/tools');
+    expect(Object.keys(CONTRACTS).sort()).toEqual(AGENT_TOOLS.map((x) => x.name).sort());
+    const { token } = await mint(userA, 'operate');
+    const made = await call(token, 'create_strategy', {
+      name: 'Contract subject',
+      definition: simpleDefinition(accountA),
+    });
+    const run = await call(token, 'run_backtest', { strategy: made.data.id });
+    const theory = (await call(token, 'search_theories', { limit: 1 })).data.items[0];
+    const snapshot = await as(userA, (tx) =>
+      saveScreenSnapshot(tx, userA, {
+        question: 'Contract?',
+        content: {
+          title: 'Strategy Lab',
+          path: '/strategy-lab',
+          url: `${APP_URL}/strategy-lab`,
+          focus: [],
+          text: 'x',
+          capturedAt: '2026-12-18T00:00:00.000Z',
+        },
+      }),
+    );
+    const c: Ctx = {
+      strategy: made.data.id,
+      runId: run.data.runId,
+      theory: theory?.number,
+      snapshot: snapshot.code,
+    };
+    const got: Record<string, string[]> = {};
+    for (const [name, contract] of Object.entries(CONTRACTS)) {
+      const r = await call(token, name, contract.args(c));
+      // A refused call answers as an error, never as its contract's fields.
+      got[name] = r.isError
+        ? [`error: ${JSON.stringify(r.data).slice(0, 200)}`]
+        : Object.keys(r.data);
+    }
+    for (const [name, contract] of Object.entries(CONTRACTS)) {
+      expect(got[name], name).toEqual(expect.arrayContaining([...contract.keys]));
+    }
+  });
+});
