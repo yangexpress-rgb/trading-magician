@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { tradingDays } from '@tm/domain';
-import { sampleDays, summarizeBars, tickerOn, type IntradayBar } from '../src/lab-premarket';
+import {
+  otherCompany,
+  sampleDays,
+  summarizeBars,
+  tickerOn,
+  type IntradayBar,
+} from '../src/lab-premarket';
 
 // 2016-01-04: New York is UTC-5, so 09:05 = 14:05Z and 09:30 = 14:30Z.
 const CUTOFF = Date.parse('2016-01-04T14:05:00Z');
@@ -58,6 +64,37 @@ describe('members’ pre-market summary (index outlook §5)', () => {
     expect(tickerOn('AABA', '2017-06-16')).toBe('YHOO');
     expect(tickerOn('AABA', '2017-06-19')).toBe('AABA');
     expect(tickerOn('MSFT', '2016-01-04')).toBe('MSFT');
+  });
+
+  it('reads Ingersoll-Rand plc as TT while Gardner Denver holds the IR ticker on the feed', () => {
+    expect(tickerOn('IR', '2016-01-04')).toBe('TT');
+    expect(tickerOn('IR', '2020-03-02')).toBe('TT');
+    // From 2020-03-03 the member IR is Gardner Denver itself.
+    expect(tickerOn('IR', '2020-03-03')).toBe('IR');
+    expect(tickerOn('TT', '2020-03-03')).toBe('TT');
+  });
+
+  it('judges a row another company’s by the day’s own open, not the prior close', () => {
+    const row = summarizeBars(
+      '2016-01-04',
+      'IR',
+      'IR',
+      [bar('13:00', 30.9, 500), bar('14:30', 31, 9000)],
+      CUTOFF,
+      OPEN,
+    );
+    expect(row.open0930).toBeCloseTo(30.9, 9);
+    // Ingersoll-Rand plc opened near 54 that day: the bars are someone else's.
+    expect(otherCompany(row, 54.2)).toBe(true);
+    // A real overnight move opens where the daily bar opens, whatever the prior close was.
+    expect(otherCompany(row, 31.2)).toBe(false);
+    expect(otherCompany(row, 30.9 / 1.29)).toBe(false);
+    expect(otherCompany(row, 30.9 / 0.69)).toBe(true);
+    // No daily bar, or no 09:30 bar: not judged.
+    expect(otherCompany(row, undefined)).toBe(false);
+    expect(otherCompany(row, null)).toBe(false);
+    const noOpen = summarizeBars('2016-01-04', 'IR', 'IR', [bar('13:00', 30.9, 500)], CUTOFF, OPEN);
+    expect(otherCompany(noOpen, 54.2)).toBe(false);
   });
 
   it('samples the same evenly spread days of each year', () => {

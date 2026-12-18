@@ -579,13 +579,15 @@ async function labShares(args: string[], home: string): Promise<number> {
  * Members' pre-market and 09:30 bars for the index outlook (spec v1.3 §5):
  * `lab-premarket fetch [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]`
  * stores every trading day not yet stored (resumable); `lab-premarket coverage`
- * prints the share of members with a pre-market trade by 09:05, by year.
+ * prints the share of members with a pre-market trade by 09:05, by year;
+ * `lab-premarket repair [--concurrency N]` fetches again the rows whose ticker
+ * for the day changed and empties stored rows that are another company's.
  */
 async function labPremarket(args: string[], home: string): Promise<number> {
   const action = args[0];
-  if (action !== 'fetch' && action !== 'coverage') {
+  if (action !== 'fetch' && action !== 'coverage' && action !== 'repair') {
     err(
-      'Usage: tm-companion lab-premarket <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]',
+      'Usage: tm-companion lab-premarket <fetch|coverage|repair> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]',
     );
     return 2;
   }
@@ -612,6 +614,19 @@ async function labPremarket(args: string[], home: string): Promise<number> {
         log: out,
       });
       out(`Stored ${stored} day(s).`);
+      return 0;
+    }
+    if (action === 'repair') {
+      const { CloudData } = await import('./cloud-data');
+      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+      const cloud = new CloudData(client, { pollMs: 2_000 });
+      const repair = await premarket.repairPremarket(store.sql, cloud, {
+        concurrency: Number(flag(args, 'concurrency') ?? 8),
+        log: out,
+      });
+      out(`Fetched again ${repair.refetched} row(s) under the member's ticker for the day.`);
+      out(`Emptied ${repair.emptied.length} stored row(s) that were another company's.`);
+      for (const line of repair.emptied) out(`  ${line}`);
       return 0;
     }
     for (const statement of premarket.LAB_PREMARKET_SCHEMA) await store.sql.unsafe(statement);
