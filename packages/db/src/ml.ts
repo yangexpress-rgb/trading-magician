@@ -32,6 +32,9 @@ export interface MlModelRow {
   featureSetVersion: number;
   algorithm: string;
   status: 'registered' | 'retired';
+  /** `registry` (ADR 0086 snapshot pipeline) or `lab` (Pattern Lab, ADR 0212). */
+  source: 'registry' | 'lab';
+  stage: 'experimental' | 'promoted';
   snapshotsFrom: string;
   availability: Record<string, string | null> | null;
 }
@@ -46,15 +49,26 @@ const modelRow = (r: typeof mlModels.$inferSelect): MlModelRow => ({
   featureSetVersion: r.featureSetVersion,
   algorithm: r.algorithm,
   status: r.status as MlModelRow['status'],
+  source: r.source as MlModelRow['source'],
+  stage: r.stage as MlModelRow['stage'],
   snapshotsFrom: r.snapshotsFrom,
   availability: (r.availability as Record<string, string | null> | null) ?? null,
 });
 
-export async function listMlModelRows(db: Db, registeredOnly = true): Promise<MlModelRow[]> {
+export async function listMlModelRows(
+  db: Db,
+  registeredOnly = true,
+  source?: MlModelRow['source'],
+): Promise<MlModelRow[]> {
   const rows = await db
     .select()
     .from(mlModels)
-    .where(registeredOnly ? eq(mlModels.status, 'registered') : sql`true`)
+    .where(
+      and(
+        registeredOnly ? eq(mlModels.status, 'registered') : sql`true`,
+        source ? eq(mlModels.source, source) : sql`true`,
+      ),
+    )
     .orderBy(asc(mlModels.modelKey));
   return rows.map(modelRow);
 }
@@ -69,6 +83,8 @@ export interface MlModelChoice {
   modelKey: string;
   name: string;
   status: 'registered' | 'retired';
+  /** `experimental` series are kept out of the picker unless a strategy already reads them (ADR 0212). */
+  stage: 'experimental' | 'promoted';
   /** The latest active run's training end, or null before the first run. */
   latestTrainingEnd: string | null;
   /** The latest prediction date with an active run, or null. */
@@ -85,7 +101,9 @@ export async function listMlModels(db: Db): Promise<MlModelChoice[]> {
     .select({
       modelId: mlModelRuns.modelId,
       trainingEnd: sql<string | null>`max(${mlModelRuns.trainingEnd})::text`,
-      prediction: sql<string | null>`max(${mlModelRuns.predictionDate})::text`,
+      prediction: sql<
+        string | null
+      >`max(coalesce(${mlModelRuns.servesTo}, ${mlModelRuns.predictionDate}))::text`,
     })
     .from(mlModelRuns)
     .where(eq(mlModelRuns.status, 'active'))
@@ -108,6 +126,7 @@ export async function listMlModels(db: Db): Promise<MlModelChoice[]> {
       modelKey: m.modelKey,
       name: m.name,
       status: m.status,
+      stage: m.stage,
       latestTrainingEnd: byModel.get(m.id)?.trainingEnd ?? null,
       latestPrediction: byModel.get(m.id)?.prediction ?? null,
       latestMadeAt: run?.createdAt.toISOString() ?? null,
@@ -183,7 +202,9 @@ export async function mlPredictionRange(
   const [row] = await db
     .select({
       first: sql<string | null>`min(${mlModelRuns.predictionDate})::text`,
-      last: sql<string | null>`max(${mlModelRuns.predictionDate})::text`,
+      last: sql<
+        string | null
+      >`max(coalesce(${mlModelRuns.servesTo}, ${mlModelRuns.predictionDate}))::text`,
     })
     .from(mlModelRuns)
     .innerJoin(mlModels, eq(mlModels.id, mlModelRuns.modelId))

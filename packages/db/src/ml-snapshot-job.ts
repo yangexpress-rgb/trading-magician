@@ -147,7 +147,8 @@ export async function runSnapshotPass(options: SnapshotJobOptions): Promise<Snap
     pendingSnapshots: 0,
     pendingLabels: 0,
   };
-  const models = (await listMlModelRows(options.db)).filter(
+  // Lab series (ADR 0212) train from the ml_v1 store, not from snapshots.
+  const models = (await listMlModelRows(options.db, true, 'registry')).filter(
     (m) => !options.modelKeys || options.modelKeys.includes(m.modelKey),
   );
   for (const model of models) {

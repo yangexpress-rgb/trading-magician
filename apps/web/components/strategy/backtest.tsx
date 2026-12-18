@@ -9,7 +9,6 @@ import {
   lookbackFits,
   lookbackStart,
   matchingBacktestInterval,
-  runOutcome,
   type BacktestInputs,
   type BacktestInterval,
   type BacktestLookback,
@@ -64,10 +63,8 @@ import {
   membersAsOfText,
   membershipText,
   metricTiles,
-  orderedWarnings,
   RUN_STATUS,
   thin,
-  withOutcome,
 } from '@/lib/backtest-text';
 import { ADJUSTMENT_LABELS } from '@/lib/strategy-text';
 import { Signed, TileValue } from '@/components/signed';
@@ -698,25 +695,11 @@ export function RunHistory({ state }: { state: BacktestsState }) {
         numeric: true,
         sortValue: netReturn,
         filter: { kind: 'number', value: netReturn, pnl: true },
-        // N766: a run with no fills reads why, not "0%"; refused orders are named under it.
         cell: (r) =>
           r.metrics ? (
-            r.outcome?.flags.includes('no_trades') ? (
-              <span className="text-danger" data-outcome={r.outcome.outcome}>
-                {r.outcome.reason}
-              </span>
-            ) : (
-              <>
-                <Signed value={r.metrics.netReturnPct}>
-                  {formatPct(r.metrics.netReturnPct, true)}
-                </Signed>
-                {r.outcome?.reason && (
-                  <div className="text-xs text-danger" data-outcome={r.outcome.outcome}>
-                    {r.outcome.reason}
-                  </div>
-                )}
-              </>
-            )
+            <Signed value={r.metrics.netReturnPct}>
+              {formatPct(r.metrics.netReturnPct, true)}
+            </Signed>
           ) : (
             '—'
           ),
@@ -838,13 +821,7 @@ export function BacktestResults({
           finalEquity: run.metrics.finalEquity,
         })
       : null;
-  // N766: whether the run traded, from its own result (old runs too).
-  const outcome =
-    run.status === 'completed' && run.result && run.metrics
-      ? runOutcome({ ...run.result, metrics: run.metrics })
-      : null;
-  const warningLines = run.result ? orderedWarnings(run.result.warnings) : [];
-  const baseTiles = run.metrics
+  const tiles = run.metrics
     ? ledger
       ? processMetricTiles(metricTiles(run.metrics), ledger)
       : metricTiles(run.metrics).map((t) =>
@@ -853,7 +830,6 @@ export function BacktestResults({
             : t,
         )
     : [];
-  const tiles = withOutcome(baseTiles, outcome);
   const assumptions =
     run.result && processReport
       ? processAssumptions(run.result.assumptions, run.result.warnings, processReport.sales)
@@ -876,19 +852,6 @@ export function BacktestResults({
           </a>
         )}
       </div>
-      {/* N766: refused orders and runs that never traded, before anything else. */}
-      {outcome?.reason && (
-        <div className="mt-2" data-testid="backtest-outcome">
-          <Alert tone={outcome.rejected.length > 0 ? 'danger' : 'warn'}>
-            {outcome.reason}
-            {outcome.rejected.length > 0 &&
-              `. ${warningLines
-                .filter((w) => w.kind === 'order')
-                .map((w) => `${w.message}${w.count > 1 ? ` (${w.count} times)` : ''}`)
-                .join('. ')}.`}
-          </Alert>
-        </div>
-      )}
       {/* A group run's members and the priced subset, never hidden (O208). */}
       {run.result?.membership && (
         <p className="mt-2 text-sm text-content">{membershipText(run.result.membership)}</p>
@@ -1115,15 +1078,9 @@ export function BacktestResults({
               <Section title="Warnings">
                 {run.result.warnings.length > 0 ? (
                   <ul className="space-y-1 text-sm">
-                    {warningLines.map((w) => (
+                    {run.result.warnings.map((w) => (
                       <li key={w.code} className="flex gap-2">
-                        {w.kind === 'order' ? (
-                          <Badge tone="danger">Orders</Badge>
-                        ) : w.kind === 'data' ? (
-                          <Badge tone="neutral">Data note</Badge>
-                        ) : (
-                          <Badge tone="warn">Warning</Badge>
-                        )}
+                        <Badge tone="warn">Warning</Badge>
                         <span>
                           {w.message}
                           {w.count > 1 ? ` (${w.count} times)` : ''}
