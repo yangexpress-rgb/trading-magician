@@ -1289,6 +1289,13 @@
       "when": 1797599709760,
       "tag": "0184_ml_not_promoted",
       "breakpoints": true
+    },
+    {
+      "idx": 184,
+      "version": "7",
+      "when": 1797615630230,
+      "tag": "0185_index_outlook_call",
+      "breakpoints": true
     }
   ]
 }

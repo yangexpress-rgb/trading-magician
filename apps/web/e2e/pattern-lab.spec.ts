@@ -143,6 +143,12 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     page.getByRole('navigation', { name: 'Patterns' }).getByRole('link', { name: 'Pattern Lab' }),
   ).toHaveAttribute('aria-current', 'page');
 
+  // The index outlook card (N793): everyone sees it; only admins get the call form.
+  const outlook = page.getByTestId('lab-outlook');
+  await expect(outlook.getByRole('heading', { name: 'Index outlook' })).toBeVisible();
+  await expect(outlook).toContainText('not a trading signal');
+  await expect(outlook.getByTestId('outlook-call-form')).toHaveCount(0);
+
   // No computer is the ML host in this run, so the page says so and shows the last report.
   const host = page.getByTestId('lab-host-line');
   await expect(host).toHaveAttribute('data-state', /never|offline/);
@@ -202,6 +208,25 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   // No computer is the ML host in this run: the button says why it is off (U6).
   await expect(page.getByRole('button', { name: 'New discovery run' })).toBeDisabled();
   await expect(page.locator('#lab-run-reason')).toContainText('Needs the ML host to be online');
+
+  // The owner's pre-open call (N793): taken from the prior close until 09:30 New York, then
+  // frozen. During a session the card says when calls open instead.
+  const outlook = page.getByTestId('lab-outlook');
+  const spx = outlook.getByLabel('SPX direction');
+  if (await spx.isVisible()) {
+    await spx.selectOption('up');
+    await outlook.getByLabel('SPX confidence').selectOption('70');
+    await outlook.getByLabel('Reason (optional)').fill('e2e call');
+    await outlook.getByRole('button', { name: 'Freeze my call' }).click();
+    const calls = outlook.getByTestId('outlook-calls');
+    await expect(calls).toContainText('Your call, SPX: Up 70%');
+    await expect(calls).toContainText('e2e call');
+    // Frozen: SPX can't be called again; NDX is still open.
+    await expect(outlook.getByLabel('SPX direction')).toHaveCount(0);
+    await expect(outlook.getByLabel('NDX direction')).toBeVisible();
+  } else if ((await outlook.getByTestId('outlook-calls').count()) === 0) {
+    await expect(outlook.getByTestId('outlook-call-closed')).toContainText('09:30 open');
+  }
 
   await page.goto('/pattern-lab/new');
   await expect(page.getByRole('heading', { level: 1, name: 'New discovery run' })).toBeVisible();

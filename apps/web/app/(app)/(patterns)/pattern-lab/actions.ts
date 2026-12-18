@@ -7,6 +7,9 @@ import {
   labHostCandidates,
   labRunResult,
   openLabLockbox,
+  OutlookCallRefused,
+  outlookCallsOn,
+  recordOutlookCall,
   requestLabRun,
   sharedFeedOwner,
   withTenant,
@@ -18,6 +21,11 @@ import {
   LabObjective,
   labHostState,
   lastClosedDay,
+  OUTLOOK_CALL_REASON_MAX,
+  OUTLOOK_INDEXES,
+  OUTLOOK_INDEX_NAMES,
+  OutlookCallInput,
+  outlookCallWindow,
 } from '@tm/domain';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
@@ -176,5 +184,58 @@ export async function openLockboxAction(
     };
   }
   revalidatePath(`/pattern-lab/runs/${runNo.data}`);
+  return { done: true };
+}
+
+export type OutlookCallState = { error?: string; done?: boolean };
+
+/**
+ * The owner's pre-open call on the index outlook (ML spec v1.4 §6b, N793,
+ * ADR 0214): direction and confidence for SPX, NDX or both, for the next
+ * session to open, taken from the prior close until 09:30 New York. Admins
+ * only. Frozen at entry: the database stamps the time and refuses a call at
+ * or after the open, a second call, and any later change.
+ */
+export async function recordOutlookCallAction(
+  _prev: OutlookCallState,
+  form: FormData,
+): Promise<OutlookCallState> {
+  const tenant = await requireAdmin();
+  const callWindow = outlookCallWindow(new Date());
+  if (!callWindow?.open)
+    return { error: 'Calls are taken from the prior close until the 09:30 open (New York).' };
+  if (form.get('day') !== callWindow.day)
+    return { error: 'That session has opened. Reload the page for the next one.' };
+  const reason = String(form.get('reason') ?? '').trim();
+  if (reason.length > OUTLOOK_CALL_REASON_MAX)
+    return { error: `Keep the reason within ${OUTLOOK_CALL_REASON_MAX} characters.` };
+  const calls: OutlookCallInput[] = [];
+  for (const index of OUTLOOK_INDEXES) {
+    const direction = form.get(`${index}-direction`);
+    if (direction === null || direction === '') continue;
+    const call = OutlookCallInput.safeParse({
+      index,
+      direction,
+      confidence: Number(form.get(`${index}-confidence`)),
+    });
+    if (!call.success)
+      return { error: `Pick a direction and a confidence for ${OUTLOOK_INDEX_NAMES[index]}.` };
+    calls.push(call.data);
+  }
+  if (calls.length === 0) return { error: 'Pick Up or Down for at least one index.' };
+  try {
+    await withTenant(appDb(), tenant, async (tx) => {
+      const entered = new Set((await outlookCallsOn(tx, callWindow.day)).map((c) => c.index));
+      const fresh = calls.filter((c) => !entered.has(c.index));
+      if (fresh.length === 0)
+        throw new OutlookCallRefused('Your call for this session is already entered.');
+      for (const call of fresh)
+        await recordOutlookCall(tx, { day: callWindow.day, reason: reason || null, ...call });
+    });
+  } catch (error) {
+    if (error instanceof OutlookCallRefused) return { error: error.message };
+    return { error: 'The call could not be saved. Try again.' };
+  }
+  revalidatePath('/pattern-lab');
   return { done: true };
 }
