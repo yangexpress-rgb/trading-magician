@@ -103,7 +103,7 @@ export default async function StrategyLabPage({
       />
 
       {/* The new-user guide until it is dismissed or watched to the end (N248). */}
-      {profile.guideVideoDoneAt === null && <GuideVideoCard />}
+      {profile.guideVideoDoneAt === null && <GuideVideoCard isAdmin={admin} />}
 
       {/* Filters apply as they are picked; the rarer ones wait in the Filter menu (N195). */}
       {/* The list's Layout controls sit on the filter row (N602). */}
