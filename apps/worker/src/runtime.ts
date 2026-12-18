@@ -3116,7 +3116,18 @@ async function placeLeg(
   // the leg stays due and is decided again on the first pass with a price from
   // the session it trades in: a dollar amount then buys its shares at that
   // price, and Maximum order size and exposure are checked at it, as in a back test.
-  if (risk.ok && waiting) return false;
+  if (risk.ok && waiting) {
+    // O-042 (N763): once the session is open, a leg still waiting for its first
+    // session price holds its cash for the rest of this pass, so a later leg
+    // (a lower-ranked Selection pick) can't take it. Picks are funded in order.
+    if (!sized.closing && regularSessionOpenAt(now.getTime()))
+      input.onOpeningRecorded?.(
+        sized.quantity.times(
+          effectivePrice(quote.last, work.instruments.get(order.instrumentId)?.multiplier),
+        ),
+      );
+    return false;
+  }
 
   const key = idempotencyKey({
     runtimeId: work.id,

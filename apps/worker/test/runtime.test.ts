@@ -1143,6 +1143,50 @@ describe('paper runtime: orders decided while closed wait for a session price (Â
     }
   });
 
+  it('O-042 (N763): a leg still waiting for its first session price holds its cash, so a later leg cannot take it', async () => {
+    const friday = Date.parse('2026-10-16T20:05:00Z');
+    const monday = Date.parse('2026-10-19T13:30:05Z');
+    // DEMO-A (first leg) has no trade yet today; DEMO-B (second leg) does.
+    const hook = (stamp: () => number) => (q: Quote) =>
+      q.instrumentId === demoA
+        ? priced(q, '100', friday)
+        : q.instrumentId === demoB
+          ? priced(q, '100', stamp())
+          : q;
+    quoteHook = hook(() => friday);
+    try {
+      clock = friday;
+      const def = pairDefinition();
+      def.entry.orders = [
+        leg('a', { legLabel: 'Buy A' }),
+        leg('b', { legLabel: 'Buy B', instrumentId: demoB }),
+      ];
+      def.exit.condition = never();
+      def.exit.orders = [
+        leg('sa', { legLabel: 'Sell A', side: 'close' }),
+        leg('sb', { legLabel: 'Sell B', instrumentId: demoB, side: 'close' }),
+      ];
+      def.execution.onLegFailure = 'leave_and_alert';
+      // Room for one $1,000 leg, not two.
+      def.risk.maxStrategyExposure = '1500';
+      const { runtimeId } = await startPaper('Waiting holds cash', def);
+      await pass();
+      expect(await orders(runtimeId)).toEqual([]);
+      quoteHook = hook(() => clock);
+      clock = monday;
+      await pass();
+      // A waits but holds its $1,000; B would pass $1,500 only without that hold.
+      expect(await sent(runtimeId)).toBe(0);
+      const rows = await orders(runtimeId);
+      expect(rows.map((r) => [r.legLabel, r.state, r.reason])).toEqual([
+        ['Buy B', 'rejected', 'Risk check failed: risk_exposure'],
+      ]);
+    } finally {
+      quoteHook = undefined;
+      await stopAll();
+    }
+  });
+
   it('A3: an order decided and sent in the session goes out at once, as before', async () => {
     // Tuesday 2026-10-20, 10:31 New York: in the session.
     clock = Date.parse('2026-10-20T14:31:00Z');
