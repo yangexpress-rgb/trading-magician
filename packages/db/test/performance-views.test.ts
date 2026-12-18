@@ -371,6 +371,58 @@ describe('performanceSummary', () => {
   });
 });
 
+describe('each account split into its strategies and what is left (N779, spec Dec 18 P1-1)', () => {
+  it('adds the strategies and the line no strategy accounts for up to the account, to the cent', async () => {
+    const s = await asA((tx) => performanceSummary(tx, {}));
+    const mine = s.portfolio.find((p) => p.accountId === account)!;
+    // App basis (no broker equity stored): S1 +200 and S2 -50 are the whole 150.
+    expect(mine).toMatchObject({
+      basis: 'app',
+      total: '150.00',
+      strategies: '150.00',
+      notAssigned: '0.00',
+    });
+  });
+
+  it('on the broker’s equity, the gap the strategies do not explain is its own line', async () => {
+    // The broker reports $37.45 more than the app at every close.
+    // Final closes can't change (a trigger guards them); this test sets the broker's
+    // figure on stored rows, so it lifts the guard for its own update only.
+    const setBroker = (to: 'gap' | 'none') =>
+      t.ownerSql.begin(async (sql) => {
+        await sql`set local session_replication_role = replica`;
+        await (to === 'gap'
+          ? sql`update account_valuation set broker_equity = app_equity + 37.45 where account_id = ${account}`
+          : sql`update account_valuation set broker_equity = null where account_id = ${account}`);
+      });
+    await setBroker('gap');
+    try {
+      const s = await asA((tx) => performanceSummary(tx, {}));
+      const mine = s.portfolio.find((p) => p.accountId === account)!;
+      expect(mine).toMatchObject({
+        basis: 'broker',
+        total: '187.45',
+        strategies: '150.00',
+        notAssigned: '37.45',
+      });
+      const sum = new Decimal(mine.strategies).plus(mine.notAssigned);
+      expect(sum.toFixed(2)).toBe(mine.total);
+      // Over a range the gap that was already there at its start is not counted again.
+      const ranged = await asA((tx) => performanceSummary(tx, { from: '2026-10-06' }));
+      const part = ranged.portfolio.find((p) => p.accountId === account)!;
+      expect(part.notAssigned).toBe('0.00');
+      expect(new Decimal(part.strategies).plus(part.notAssigned).toFixed(2)).toBe(part.total);
+    } finally {
+      await setBroker('none');
+    }
+  });
+
+  it('is left out when a filter takes the account total out of view', async () => {
+    const s = await asA((tx) => performanceSummary(tx, { strategyIds: [s1.strategyId] }));
+    expect(s.portfolio).toEqual([]);
+  });
+});
+
 describe('accounts that cannot be chosen (N503)', () => {
   it('leave the combined view but keep their own', async () => {
     // A second account, turned off, flat at its $100,000 start since day 1:

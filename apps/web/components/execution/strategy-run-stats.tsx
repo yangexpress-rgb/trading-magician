@@ -1,8 +1,10 @@
+import type { BacktestMetrics } from '@tm/backtest';
 import { shownDecimal } from '@tm/domain';
 import { Card } from '@tm/ui';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Signed } from '@/components/signed';
-import { formatPct, formatSignedMoney } from '@/lib/backtest-text';
+import { formatDay, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import type { StrategyRunStats } from '@/lib/strategy-run-stats';
 
 const signed = (v: string | null) =>
@@ -12,7 +14,46 @@ const signed = (v: string | null) =>
  * A strategy's run statistics on its execution page (N615): cycles, win rate,
  * realised net P/L and the averages, over every run's live cycles.
  */
-export function StrategyRunStatsCard({ stats: s }: { stats: StrategyRunStats }) {
+/** The latest completed back test of the version a run trades (N780). */
+export interface RunBacktest {
+  runId: string;
+  versionNo: number;
+  finishedAt: string | null;
+  metrics: BacktestMetrics;
+}
+
+/**
+ * N780 (spec Dec 18 P1-1): the live figures beside the latest completed back
+ * test of the version the strategy runs, the ones both measure the same way.
+ */
+export function liveBesideBacktest(s: StrategyRunStats, bt: RunBacktest) {
+  const m = bt.metrics;
+  const backtestNet = (Number(m.finalEquity) - Number(m.initialCapital)).toFixed(2);
+  return [
+    {
+      label: 'Completed cycles',
+      live: s.completed.toLocaleString('en-US'),
+      backtest: m.closedCycles.toLocaleString('en-US'),
+    },
+    { label: 'Win rate', live: formatPct(s.winRatePct), backtest: formatPct(m.winRatePct) },
+    {
+      label: 'Profit factor',
+      live: shownDecimal(s.profitFactor),
+      backtest: shownDecimal(m.profitFactor),
+    },
+    { label: 'Net P/L', live: formatSignedMoney(s.net), backtest: formatSignedMoney(backtestNet) },
+  ];
+}
+
+export function StrategyRunStatsCard({
+  stats: s,
+  backtest,
+  strategyId,
+}: {
+  stats: StrategyRunStats;
+  backtest?: RunBacktest | null | undefined;
+  strategyId?: string | undefined;
+}) {
   const figures: [string, ReactNode][] = [
     ['Cycles', s.cycles.toLocaleString('en-US')],
     ['Completed', s.completed.toLocaleString('en-US')],
@@ -55,6 +96,53 @@ export function StrategyRunStatsCard({ stats: s }: { stats: StrategyRunStats }) 
           </div>
         ))}
       </dl>
+      {backtest && (
+        <div className="mt-4" data-testid="live-beside-backtest">
+          <h3 className="text-sm font-medium">
+            Beside the back test of version {backtest.versionNo}
+            {backtest.finishedAt && (
+              <span className="font-normal text-ink-muted">
+                {' '}
+                · run {formatDay(backtest.finishedAt.slice(0, 10))}
+              </span>
+            )}
+          </h3>
+          <table className="mt-1 text-sm tabular-nums">
+            <thead>
+              <tr className="text-ink-muted">
+                <th className="pr-6 text-left font-normal" scope="col">
+                  <span className="sr-only">Figure</span>
+                </th>
+                <th className="pr-6 text-right font-normal" scope="col">
+                  Live
+                </th>
+                <th className="text-right font-normal" scope="col">
+                  Back test
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {liveBesideBacktest(s, backtest).map((r) => (
+                <tr key={r.label}>
+                  <th className="pr-6 text-left font-normal text-ink-muted" scope="row">
+                    {r.label}
+                  </th>
+                  <td className="pr-6 text-right">{r.live}</td>
+                  <td className="text-right">{r.backtest}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {strategyId && (
+            <Link
+              className="text-xs text-accent underline"
+              href={`/strategy-lab/${strategyId}?run=${backtest.runId}`}
+            >
+              Open that back test
+            </Link>
+          )}
+        </div>
+      )}
       <p className="mt-2 text-xs text-ink-muted">
         Over every run&apos;s cycles. Net P/L is after every fee; win rate and averages count
         completed cycles only.

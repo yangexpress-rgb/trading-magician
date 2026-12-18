@@ -16,6 +16,7 @@ import {
   updateStrategyRequest,
   type BacktestRunDto,
   type BacktestTradeDto,
+  type PerformanceTradeDto,
 } from '@tm/contracts';
 import {
   createStrategy,
@@ -29,6 +30,11 @@ import {
   listAccountValuations,
   listBacktests,
   listBacktestTrades,
+  listCycleTrades,
+  listOrders,
+  listPositions,
+  listStrategyFills,
+  accountReconciliation,
   listLibraryEntries,
   listPlatforms,
   listStrategies,
@@ -67,6 +73,7 @@ import { z } from 'zod';
 import { buildCycles, cycleCounts, type CycleView } from '@/lib/backtest-cycles';
 import { comparisonEvidence, comparisonsOf } from '@/lib/backtest-explain';
 import { processRunCycles } from '@/lib/process-cycles';
+import { strategyRunStats } from '@/lib/strategy-run-stats';
 import {
   COLUMN_BY_KEY,
   filterRows,
@@ -865,6 +872,183 @@ const createTheoryTool = tool({
     }),
 });
 
+// Spec Dec 18 P1-1 (N778): live results through the connector. Read only: the
+// same rows the Execution pages show, nothing that places, changes or cancels.
+
+const sinceInput = z
+  .string()
+  .datetime({ offset: true })
+  .optional()
+  .describe('Only rows at or after this instant (ISO 8601), such as 2026-12-01T00:00:00Z');
+
+/** An account by its id, or by the last four characters of its number (••••4BD4 → 4BD4). */
+async function resolveAccount(t: Transaction, ref: string): Promise<string> {
+  const wanted = ref
+    .trim()
+    .replace(/^[•*.\s]+/, '')
+    .toUpperCase();
+  const accounts = (await listPlatforms(t)).flatMap((p) => p.accounts);
+  const found = accounts.filter(
+    (a) =>
+      a.id === ref.trim() ||
+      (wanted.length >= 4 && a.maskedExternalId.toUpperCase().endsWith(wanted)),
+  );
+  const [only] = found;
+  if (only && found.length === 1) return only.id;
+  throw new HttpError(
+    found.length === 0 ? 'not_found' : 'bad_request',
+    found.length === 0
+      ? `No account matches "${ref}". get_paper_accounts lists them.`
+      : `More than one account matches "${ref}"; give its id.`,
+  );
+}
+
+const getPositionsTool = tool({
+  name: 'get_positions',
+  title: 'Get positions',
+  description:
+    "What the person's strategy runs hold now, one row per run and instrument: quantity (negative is short), average cost, the latest mark and its time (lastPriceStale when the mark is old), market value and unrealized gain. Give strategy for one strategy's runs, account for one account, or neither for everything. The same rows as Execution › Positions.",
+  scope: 'read',
+  input: z.object({
+    strategy: strategyRef.optional(),
+    account: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .optional()
+      .describe('An account id, or the last four characters of its number'),
+  }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const strategyId = a.strategy ? await resolveStrategy(t, a.strategy) : null;
+      const accountId = a.account ? await resolveAccount(t, a.account) : null;
+      const rows = (await listPositions(t)).filter(
+        (p) =>
+          (!strategyId || p.strategyId === strategyId) && (!accountId || p.accountId === accountId),
+      );
+      return { positions: asJson(rows) };
+    }),
+});
+
+const listStrategyOrdersTool = tool({
+  name: 'list_orders',
+  title: 'List orders',
+  description:
+    "A strategy's orders across its runs, newest first: side, quantity, type, limit, state, filled quantity and average price, and reason (why the broker rejected it, or why the app refused it before sending: those have state rejected and no submittedAt). Read only: nothing here places, changes or cancels an order.",
+  scope: 'read',
+  input: z.object({
+    strategy: strategyRef,
+    since: sinceInput,
+    limit: z.number().int().min(1).max(200).default(50),
+  }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const strategyId = await resolveStrategy(t, a.strategy);
+      const list = await listOrders(t, {
+        strategyId,
+        since: a.since,
+        limit: a.limit,
+        includeUnsent: true,
+      });
+      return { orders: asJson(list.orders), scheduled: asJson(list.scheduled) };
+    }),
+});
+
+const listFillsTool = tool({
+  name: 'list_fills',
+  title: 'List fills',
+  description:
+    "A strategy's fills across its runs, newest first: symbol, side, quantity, price, fee and kind (trade, or expiry, assignment or exercise for options), with the order and cycle each belongs to.",
+  scope: 'read',
+  input: z.object({
+    strategy: strategyRef,
+    since: sinceInput,
+    limit: z.number().int().min(1).max(500).default(100),
+  }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const strategyId = await resolveStrategy(t, a.strategy);
+      return { fills: await listStrategyFills(t, strategyId, { since: a.since, limit: a.limit }) };
+    }),
+});
+
+const getStrategyPerformanceTool = tool({
+  name: 'get_strategy_performance',
+  title: 'Get strategy performance',
+  description:
+    "A strategy's live results across all its runs, as its execution page shows them: cycles, completed, open, win rate, realized net P/L, average net and return per cycle, best, worst and profit factor; open positions with their unrealized gain; each running run with the headline metrics of the latest completed back test of the version it runs, to set beside the live figures. Money in dollars, percentages as numbers.",
+  scope: 'read',
+  input: z.object({ strategy: strategyRef }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const id = await resolveStrategy(t, a.strategy);
+      const strategy = await getStrategy(t, id);
+      const trades = asJson<PerformanceTradeDto[]>(await listCycleTrades(t, { strategyIds: [id] }));
+      const stats = strategyRunStats(trades);
+      const positions = (await listPositions(t)).filter((p) => p.strategyId === id);
+      const cents = (v: string | null) => Math.round(Number(v ?? 0) * 100);
+      const unrealized = positions.reduce((s, p) => s + cents(p.unrealized), 0);
+      const runs = await listBacktests(t, id, 50, { includeDataVersions: false });
+      const latestFor = (versionNo: number | null) =>
+        runs.find((r) => r.status === 'completed' && r.metrics && r.versionNo === versionNo) ??
+        null;
+      return {
+        strategy: { id, number: strategy.labNumber, name: strategy.name },
+        live: {
+          ...stats,
+          unrealized: (unrealized / 100).toFixed(2),
+          unpricedPositions: positions.filter((p) => p.unrealized === null).length,
+        },
+        positions: asJson(positions),
+        runs: strategy.runs.map((r) => {
+          const bt = latestFor(r.versionNo);
+          return {
+            runtimeId: r.runtimeId,
+            status: r.status,
+            accountName: r.accountName,
+            versionNo: r.versionNo,
+            startedAt: r.startedAt.toISOString(),
+            startingCapital: r.startingCapital,
+            backtest: bt && {
+              runId: bt.id,
+              finishedAt: bt.finishedAt?.toISOString() ?? null,
+              metrics: asJson(bt.metrics),
+              outcome: asJson(bt.outcome),
+            },
+          };
+        }),
+        url: `${ctx.appUrl}/execution/strategy/${id}`,
+      };
+    }),
+});
+
+const getReconciliationTool = tool({
+  name: 'get_reconciliation',
+  title: 'Get reconciliation',
+  description:
+    "An account's close reconciliation against its broker for a session date (YYYY-MM-DD; the latest on or before it, or the latest of all without one): the app's and the broker's equity and cash, the difference, the part explained by options held at cost, instruments whose quantities differ, the close split into cash and per-instrument lines, whether it was flagged, and whether the close is provisional or final.",
+  scope: 'read',
+  input: z.object({
+    account: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .describe('An account id, or the last four characters of its number'),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe('A New York session date, YYYY-MM-DD'),
+  }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const accountId = await resolveAccount(t, a.account);
+      return { reconciliation: await accountReconciliation(t, accountId, a.date) };
+    }),
+});
+
 /** Every tool an agent can call, in the order tools/list gives them. */
 export const AGENT_TOOLS: readonly AgentTool[] = [
   searchTheories,
@@ -875,6 +1059,11 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   getBacktestTool,
   screenStocks,
   getPaperAccounts,
+  getPositionsTool,
+  listStrategyOrdersTool,
+  listFillsTool,
+  getStrategyPerformanceTool,
+  getReconciliationTool,
   getScreenContext,
   createStrategyTool,
   updateStrategyTool,
