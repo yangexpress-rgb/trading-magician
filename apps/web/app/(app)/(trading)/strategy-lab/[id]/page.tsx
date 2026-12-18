@@ -3,6 +3,7 @@ import {
   getStrategy,
   listMlModels,
   listTenantInstruments,
+  loadValidationContext,
   loadOptionSignals,
   optionUnderlyingOptions,
   pilotOf,
@@ -48,6 +49,8 @@ import { MachineView } from '@/components/strategy/machine-view';
 import { machineRunsOf } from '@/lib/server/machine-runs';
 import { IvGateCard } from '@/components/strategy/iv-gate-card';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
+import { StrategyDescription } from '@/components/strategy/strategy-description';
+import { machineSummary, strategySummary } from '@/lib/server/agents/strategy-summary';
 import { strategyTitle } from '@/lib/strategy-title';
 import { StrategyEditor } from './strategy-editor';
 
@@ -72,8 +75,14 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   const prefs = { timeZone: profile.timezone, locale: profile.locale };
   const loaded = await withTenant(appDb(), tenant, async (tx) => {
     const strategy = await getStrategy(tx, id);
+    // N787 (spec Dec 18 P2-8): the rules in words lead the description; free text is Notes.
+    const symbols = (await loadValidationContext(tx)).instruments;
+    const symbol = (instrumentId: string) => symbols.get(instrumentId)?.symbol;
     return {
       strategy,
+      summary: strategy.machine
+        ? machineSummary(strategy.machine, symbol)
+        : strategySummary(strategy.definition, symbol),
       machineRuns: await machineRunsOf(tx, strategy),
       // Positions, Sales, Process and Trades moved to the strategy's execution page (N615).
       instruments: await listTenantInstruments(tx),
@@ -224,7 +233,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
             editable={strategy.status !== 'actively_executing'}
           />
         }
-        description={strategy.description || undefined}
+        description={<StrategyDescription summary={loaded.summary} notes={strategy.description} />}
         actions={
           <>
             {strategy.archivedAt && <Badge tone="neutral">Archived</Badge>}

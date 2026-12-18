@@ -33,6 +33,8 @@ import {
   type DisplayStatus,
   validateMachine,
   validateStrategy,
+  notesProblems,
+  copiedNotes,
   type AccountCapabilities,
   type MachineDefinition,
   type AccountInfo,
@@ -1210,6 +1212,36 @@ async function latestBacktestFor(
  * Validates the saved draft. With `accountId`, the rules are checked as a run on that
  * account trades them (N308): every leg on that account, against its capabilities.
  */
+/**
+ * N787 (spec Dec 18 P2-8): the notes (the strategy's free text) checked against
+ * its rules; each place they disagree is a warning.
+ */
+function withNotesCheck(
+  result: ValidationResult,
+  notes: string,
+  def: StrategyDefinition,
+  instruments: ReadonlyMap<string, { symbol: string }>,
+): ValidationResult {
+  const bySymbol = new Set([...instruments.values()].map((i) => i.symbol.toUpperCase()));
+  const problems = notesProblems(notes, def, {
+    of: (id) => instruments.get(id)?.symbol,
+    known: (s) => bySymbol.has(s),
+  });
+  if (problems.length === 0) return result;
+  return {
+    ...result,
+    warnings: [
+      ...result.warnings,
+      ...problems.map((p) => ({
+        severity: 'warning' as const,
+        code: p.code,
+        message: p.message,
+        path: ['description'],
+      })),
+    ],
+  };
+}
+
 export async function validateStoredStrategy(
   tx: Transaction,
   id: string,
@@ -1248,7 +1280,12 @@ export async function validateStoredStrategy(
   return {
     validation: isMachineDefinition(draft)
       ? await withMachineStartChecks(tx, id, draft, accountId, validateMachine(draft, full))
-      : validateStrategy(accountId ? bindDefinitionToAccount(draft, accountId) : draft, full),
+      : withNotesCheck(
+          validateStrategy(accountId ? bindDefinitionToAccount(draft, accountId) : draft, full),
+          row.description,
+          draft,
+          ctx.instruments,
+        ),
     definitionHash: hash,
     backtest,
   };
@@ -1743,7 +1780,12 @@ export async function duplicateStrategy(
   const theory = await strategyLibraryRecord(tx, source.libraryEntryId);
   const copy = await createStrategy(tx, userId, {
     name,
-    description: input.description ?? source.description,
+    // N787 (spec Dec 18 P2-8): notes carried over unchanged are marked as copied
+    // (a warning until edited); notes typed for the copy are its own.
+    description:
+      input.description === undefined || input.description.trim() === source.description.trim()
+        ? copiedNotes(source.labNumber ?? source.name, source.description)
+        : input.description,
     tags: source.tags,
     definition: source.draftDefinition,
     ...(theory?.status === 'registered'

@@ -88,7 +88,7 @@ import {
 } from '@/lib/screener';
 import { HttpError } from '../api-errors';
 import { queueBacktest } from '../backtest-start';
-import { strategySummary } from './strategy-summary';
+import { machineSummary, strategySummary } from './strategy-summary';
 
 /**
  * The agent tool catalogue (Bring your own AI agent brief §4, ADR 0092).
@@ -328,7 +328,7 @@ const getStrategyTool = tool({
   name: 'get_strategy',
   title: 'Get a strategy',
   description:
-    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, for a state machine its own limits (stateMachineRisk: % of equity per order and per strategy, daily loss limit, drawdown, which definition leaves out), the pre-start checklist (startChecklist: six items, each pass, acknowledge (its warning codes, each with a reason at Start), blocked or not_applicable: back tested on this version on SIP data within 30 days, no open warnings, allocation within the account budget, daily loss limit where required, short options' assignment action, test strategies' run-until date), whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
+    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules (the primary description; for a state machine its states and rows in order), notes (the person's free text, also as description; validation warns with notes_mismatch where the notes' amounts, percentages or symbols disagree with the rules, and notes_copied while a copy's notes are unedited), for a state machine its own limits (stateMachineRisk: % of equity per order and per strategy, daily loss limit, drawdown, which definition leaves out), the pre-start checklist (startChecklist: six items, each pass, acknowledge (its warning codes, each with a reason at Start), blocked or not_applicable: back tested on this version on SIP data within 30 days, no open warnings, allocation within the account budget, daily loss limit where required, short options' assignment action, test strategies' run-until date), whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
@@ -343,11 +343,16 @@ const getStrategyTool = tool({
         number: detail.labNumber,
         name: detail.name,
         description: detail.description,
+        // N787: the free text is the strategy's notes; summary is what its rules do.
+        notes: detail.description,
         tags: detail.tags,
         status: detail.status,
         theory: detail.library?.registrationNumber ?? null,
         rowVersion: row.rowVersion,
-        summary: strategySummary(detail.definition, symbol),
+        // N787 (spec Dec 18 P2-8): a state machine reads as its states and rows.
+        summary: detail.machine
+          ? machineSummary(detail.machine, symbol)
+          : strategySummary(detail.definition, symbol),
         validation: readableValidation(validation, detail.definition),
         definition: detail.definition,
         // N781 (spec Dec 18 P1-2): a state machine's own limits, which its run carrier

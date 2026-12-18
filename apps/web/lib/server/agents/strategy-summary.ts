@@ -1,6 +1,7 @@
 import {
   describeCondition,
   describeLeg,
+  describeMachineCondition,
   describeTrigger,
   type SymbolLookup,
 } from '@tm/domain/strategy-text';
@@ -16,6 +17,7 @@ import {
   stockGroup,
   UNDEFINED_RISK_START_REFUSAL,
   ivGateWords,
+  type MachineDefinition,
   type PlannedOrder,
   type StrategyDefinition,
 } from '@tm/domain';
@@ -136,6 +138,10 @@ export function strategySummary(
     // The whole-strategy trailing stop closes everything (N291): an agent must see it (S00039 review).
     r.trailingStopPct &&
       `${r.trailingStopPct}% trailing stop on the whole strategy (closes every position)`,
+    // N787 (spec Dec 18 P2-8): the flag with no percentage is an off chosen on purpose.
+    !r.trailingStopPct &&
+      r.trailingStopSet &&
+      'no whole-strategy trailing stop (turned off on purpose)',
   ].filter(Boolean);
   if (risk.length > 0) lines.push(`Risk limits: ${risk.join(', ')}.`);
   // N560: an undefined-risk set is named wherever the strategy's risk is summarised.
@@ -148,5 +154,52 @@ export function strategySummary(
   for (const b of processBlocks(def))
     if (b.block.ivGate)
       lines.push(`Entry condition, Block ${b.index + 1}: ${ivGateWords(b.block.ivGate)}.`);
+  return lines;
+}
+
+/**
+ * A state machine in plain words (N787, spec Dec 18 P2-8): its states with
+ * their targets, then its rows in order, each with its rule and where it
+ * leads, and its own limits, so `get_strategy` reads the rows, not only JSON.
+ */
+export function machineSummary(m: MachineDefinition, symbol: SymbolLookup): string[] {
+  const { states, rows } = m.machine;
+  const stateName = (id: string) => states.find((s) => s.id === id)?.name;
+  const rowName = (id: string) => {
+    const i = rows.findIndex((r) => r.id === id);
+    return i < 0 ? 'a removed row' : `Row ${i + 1}${rows[i]?.label ? ` "${rows[i]?.label}"` : ''}`;
+  };
+  const lines: string[] = [
+    `State machine reading ${m.trade.instrumentIds.map((id) => symbol(id) ?? id).join(', ') || 'no instruments'}: ${states.length} states and ${rows.length} rows. At each daily close the rows are tested from the top; the first true row decides the day.`,
+  ];
+  for (const st of states) {
+    const held = st.targets.map(
+      (t) => `${t.weightPct}% ${symbol(t.instrumentId) ?? t.instrumentId}`,
+    );
+    const cash = 100 - st.targets.reduce((n, t) => n + Number(t.weightPct), 0);
+    lines.push(
+      `State "${st.name}": ${held.length > 0 ? `${held.join(', ')}${cash > 0 ? `, ${Number(cash.toFixed(2))}% cash` : ''}` : '100% cash'}.`,
+    );
+  }
+  rows.forEach((row, i) => {
+    const when =
+      row.condition && row.condition.children.length > 0
+        ? `when ${describeMachineCondition(row.condition, symbol, stateName, rowName)}`
+        : 'otherwise (always true)';
+    const then =
+      row.outcome.kind === 'go'
+        ? `go to "${stateName(row.outcome.stateId) ?? 'a removed state'}"`
+        : 'stay in the current state';
+    lines.push(`Row ${i + 1}${row.label ? ` "${row.label}"` : ''}: ${when}, ${then}.`);
+  });
+  const r = m.risk;
+  const risk = [
+    r.maxOrderPctEquity && `at most ${r.maxOrderPctEquity}% of equity per order`,
+    r.maxStrategyPctEquity && `${r.maxStrategyPctEquity}% of equity in the strategy`,
+    r.maxActiveOrders && `${r.maxActiveOrders} active orders`,
+    r.dailyLossLimit && `USD ${r.dailyLossLimit} daily loss`,
+    r.maxDrawdownPct && `${r.maxDrawdownPct}% drawdown`,
+  ].filter(Boolean);
+  if (risk.length > 0) lines.push(`Risk limits: ${risk.join(', ')}.`);
   return lines;
 }
