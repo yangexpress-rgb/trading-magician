@@ -1012,10 +1012,24 @@ export const tradingAccounts = pgTable(
     maxExposure: numeric('max_exposure'),
     dailyLossLimit: numeric('daily_loss_limit'),
     /**
-     * A halt stops every run on the account: the account kill switch until it
-     * is released, or the daily loss limit for the rest of `haltDate`.
+     * N781 (spec Dec 18 P1-2): the largest fall from the account's high-water
+     * mark, in %, before new entries are held; null for none. The budget for
+     * running allocations as a % of equity (100 = the whole account). Symbols
+     * beyond the built-in leveraged and volatility ETFs whose strategies need a
+     * daily loss limit to start.
      */
-    haltKind: text('halt_kind').$type<'kill_switch' | 'daily_loss'>(),
+    maxDrawdownPct: numeric('max_drawdown_pct'),
+    allocationHeadroomPct: numeric('allocation_headroom_pct').notNull().default('100'),
+    lossLimitSymbols: text('loss_limit_symbols')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /**
+     * A halt: the account kill switch stops every run until it is released;
+     * the daily loss limit holds new entries for the rest of `haltDate`; the
+     * drawdown limit holds new entries until a person releases it (N781).
+     */
+    haltKind: text('halt_kind').$type<'kill_switch' | 'daily_loss' | 'drawdown'>(),
     haltedAt: timestamp('halted_at', { withTimezone: true }),
     haltReason: text('halt_reason'),
     /** New York date of a daily-loss halt; it ends with that day. */
@@ -1093,8 +1107,12 @@ export const tradingAccounts = pgTable(
       sql`(${t.maxExposure} is null or ${t.maxExposure} > 0) and (${t.dailyLossLimit} is null or ${t.dailyLossLimit} > 0)`,
     ),
     check(
+      'trading_account_guardrails',
+      sql`(${t.maxDrawdownPct} is null or (${t.maxDrawdownPct} > 0 and ${t.maxDrawdownPct} <= 100)) and ${t.allocationHeadroomPct} > 0 and ${t.allocationHeadroomPct} <= 1000`,
+    ),
+    check(
       'trading_account_halt',
-      sql`(${t.haltKind} is null) = (${t.haltedAt} is null) and (${t.haltKind} is null or ${t.haltKind} in ('kill_switch', 'daily_loss')) and ((coalesce(${t.haltKind}, '') = 'daily_loss') = (${t.haltDate} is not null))`,
+      sql`(${t.haltKind} is null) = (${t.haltedAt} is null) and (${t.haltKind} is null or ${t.haltKind} in ('kill_switch', 'daily_loss', 'drawdown')) and ((coalesce(${t.haltKind}, '') = 'daily_loss') = (${t.haltDate} is not null))`,
     ),
     foreignKey({
       columns: [t.brokerConnectionId, t.userId],
@@ -2594,6 +2612,8 @@ export const INCIDENT_KINDS = [
   'broker_disconnected',
   'safety_close',
   'account_daily_loss',
+  // N781: the account fell past its maximum drawdown; new entries held until released.
+  'account_drawdown',
   'account_feed',
   // Account monitoring (N469, ADR 0139): one open per account and kind; they pause nothing.
   'account_shortfall',
@@ -2669,7 +2689,7 @@ export const executionIncidents = pgTable(
     index('execution_incident_user_idx').on(t.userId, t.openedAt),
     check(
       'execution_incident_kind',
-      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked', 'entry_not_taken', 'open_batch_miss')`,
+      sql`${t.kind} in ('reconciliation_mismatch', 'repeated_rejects', 'stale_data', 'feed_loss', 'broker_disconnected', 'safety_close', 'account_daily_loss', 'account_drawdown', 'account_feed', 'account_shortfall', 'account_buying_power', 'account_oversubscribed', 'account_drift', 'rule_alert', 'strategy_loss_stop', 'feed_failover', 'close_blocked', 'entry_not_taken', 'open_batch_miss')`,
     ),
     check('execution_incident_summary_length', sql`char_length(${t.summary}) <= 500`),
     check('execution_incident_resolution_length', sql`char_length(${t.resolution}) <= 500`),

@@ -32,6 +32,7 @@ export const RULE_READINGS = [
   'prices_stale',
   'feeds_stopped',
   'daily_loss_reached',
+  'drawdown_reached',
 ] as const;
 export type RuleReading = (typeof RULE_READINGS)[number];
 
@@ -232,6 +233,16 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     shown: ['the daily loss limit is reached', 'within the daily loss limit'],
     detail:
       "Daily loss: the account's loss since the New York day began, against its own daily loss limit, set in Settings › Trading platforms and accounts (D5), not here.",
+  },
+  drawdown_reached: {
+    name: 'maximum drawdown reached',
+    unit: 'flag',
+    source: 'account_loss',
+    lead: 'maximum drawdown reached is',
+    whenSet: 'the account’s fall from its high-water mark reaches its own maximum drawdown',
+    shown: ['the maximum drawdown is reached', 'within the maximum drawdown'],
+    detail:
+      "Drawdown: the account's equity now against the highest it closed at, as a %, against its own maximum drawdown, set in Settings › Trading platforms and accounts (N781), not here.",
   },
 };
 
@@ -564,20 +575,41 @@ export const CODE_RULES: readonly SeedRule[] = [
     key: 'account_daily_loss',
     name: 'Account daily loss limit',
     description:
-      "The account's loss today reached its own daily loss limit. The account halts for the rest of the New York day and its running runs pause; positions stay.",
+      "The account's loss today reached its own daily loss limit. New entries on the account are held for the rest of the New York day; exits keep working and positions stay.",
     scope: 'account',
     watches: 'Watches each of your broker accounts with a daily loss limit.',
     inventory: '2.6',
     notificationKind: 'risk_pause',
     codeDriven: {
       editable: 'none',
-      resumeTerms:
-        'The halt ends with the New York day; the runs stay paused until a person resumes them.',
+      resumeTerms: 'The hold ends with the New York day; runs keep running and their exits work.',
     },
     definition: {
       notify: null,
       hard: { conditions: [{ reading: 'daily_loss_reached', op: 'gte', value: '1' }] },
-      consequence: 'pause_runs',
+      consequence: 'hold_entries',
+      autoClose: false,
+    },
+  },
+  {
+    // N781 (spec Dec 18 P1-2): the account's own maximum drawdown from its high-water mark.
+    key: 'account_drawdown',
+    name: 'Account maximum drawdown',
+    description:
+      'The account fell from its high-water mark by its own maximum drawdown. New entries on the account are held until you release the hold; exits keep working and positions stay.',
+    scope: 'account',
+    watches: 'Watches each of your broker accounts with a maximum drawdown.',
+    inventory: '2.6',
+    notificationKind: 'risk_pause',
+    codeDriven: {
+      editable: 'none',
+      resumeTerms:
+        'Held until you release it in Settings › Trading platforms and accounts; runs keep running and their exits work.',
+    },
+    definition: {
+      notify: null,
+      hard: { conditions: [{ reading: 'drawdown_reached', op: 'gte', value: '1' }] },
+      consequence: 'hold_entries',
       autoClose: false,
     },
   },

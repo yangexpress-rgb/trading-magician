@@ -211,7 +211,9 @@ async function stop(id: string) {
 
 async function start(name: string, def: StrategyDefinition, startingCapital = '100000') {
   return as(async (tx) => {
-    let s = await createStrategy(tx, userId, { name, definition: def });
+    // N781: a strategy that sells options needs its own daily loss limit to start.
+    const definition = { ...def, risk: { dailyLossLimit: '100000', ...def.risk } };
+    let s = await createStrategy(tx, userId, { name, definition });
     s = await updateStrategy(tx, userId, s.id, {
       rowVersion: s.rowVersion,
       status: 'under_testing',

@@ -420,7 +420,11 @@ export interface AccountMonitorCardDto {
   nickname: string;
   maskedExternalId: string;
   mode: 'paper' | 'live';
-  halt: { kind: 'kill_switch' | 'daily_loss'; since: string; reason: string | null } | null;
+  halt: {
+    kind: 'kill_switch' | 'daily_loss' | 'drawdown';
+    since: string;
+    reason: string | null;
+  } | null;
   maxExposure: string | null;
   broker: AccountBrokerFiguresDto;
   holdings: AccountHoldingsDto;

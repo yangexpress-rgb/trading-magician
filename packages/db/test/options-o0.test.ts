@@ -292,14 +292,14 @@ describe('the options level is read from the broker, never assumed (§5.4)', () 
   it('keeps what the broker last reported and nothing when it says nothing', async () => {
     await setLevel(optionsAccount, null);
     await asWorker((tx) =>
-      recordBrokerFigures(tx, optionsAccount, { currency: 'USD', cash: '1', equity: '1' }),
+      recordBrokerFigures(tx, optionsAccount, { currency: 'USD', cash: '1', equity: '100000' }),
     );
     expect((await as((tx) => optionsAccountView(tx, optionsAccount))).optionsLevel).toBeUndefined();
     await asWorker((tx) =>
       recordBrokerFigures(tx, optionsAccount, {
         currency: 'USD',
         cash: '1',
-        equity: '1',
+        equity: '100000',
         optionsLevel: 3,
       }),
     );

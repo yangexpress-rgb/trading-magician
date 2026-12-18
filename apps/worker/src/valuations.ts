@@ -1,6 +1,7 @@
 import { PaperBroker } from '@tm/broker';
 import {
   checkAccountDailyLoss,
+  checkAccountDrawdown,
   claimValuations,
   closeMissedValuation,
   missedCloses,
@@ -292,19 +293,30 @@ export async function valueAccount(
       marks,
       broker,
     });
-    // The account's daily loss limit (ADR 0107): judged on each valuation.
+    // The account's daily loss limit (ADR 0107) and maximum drawdown (N781): judged on each
+    // valuation; either holds new entries, exits keep working.
     if (valued.recorded) {
       const totals = totalBooks(valued.books);
-      const loss = await checkAccountDailyLoss(tx, {
+      const check = {
         userId,
         accountId,
         sessionDate: session.date,
         pnl: totals.pnl,
         staleMarks: totals.staleMarks,
         now,
-      });
+      };
+      const loss = await checkAccountDailyLoss(tx, check);
       if (loss)
-        options.logger.info({ accountId, loss: loss.toFixed(2) }, 'account halted: daily loss');
+        options.logger.info(
+          { accountId, loss: loss.toFixed(2) },
+          'account entries held: daily loss',
+        );
+      const drawdown = await checkAccountDrawdown(tx, check);
+      if (drawdown)
+        options.logger.info(
+          { accountId, drawdownPct: drawdown.toFixed(2) },
+          'account entries held: drawdown',
+        );
     }
   });
 }

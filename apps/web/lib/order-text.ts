@@ -288,6 +288,7 @@ export const INCIDENT_LABELS: Record<IncidentKindDto, string> = {
   broker_disconnected: 'Broker not responding',
   safety_close: 'Safety close',
   account_daily_loss: 'Account daily loss',
+  account_drawdown: 'Account maximum drawdown',
   account_feed: 'Account data feed',
   account_shortfall: 'Account short of buying power',
   account_buying_power: 'Buying power refusal',

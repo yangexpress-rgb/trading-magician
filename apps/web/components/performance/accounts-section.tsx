@@ -166,7 +166,13 @@ function AccountCard({
           {card.alerts.map((a) => (
             <li key={a.id}>
               <Alert
-                tone={a.kind === 'account_daily_loss' || a.band === 'hard' ? 'danger' : 'warn'}
+                tone={
+                  a.kind === 'account_daily_loss' ||
+                  a.kind === 'account_drawdown' ||
+                  a.band === 'hard'
+                    ? 'danger'
+                    : 'warn'
+                }
               >
                 <strong>
                   {a.kind in INCIDENT_LABELS

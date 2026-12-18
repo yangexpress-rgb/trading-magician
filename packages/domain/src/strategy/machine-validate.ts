@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { lossLimitAboveCapital } from './capital';
 import { CONTEXT_INSTRUMENT_ID } from './evaluate';
 import {
   fallbackStateId,
@@ -385,4 +386,5 @@ function checkRisk(def: MachineDefinition, add: Add) {
         ['risk', key],
       );
   }
+  lossLimitAboveCapital(def.risk.dailyLossLimit, def.initialCapital, add);
 }

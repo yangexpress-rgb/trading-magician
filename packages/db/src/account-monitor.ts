@@ -269,7 +269,11 @@ export interface AccountMonitorCard {
   nickname: string;
   maskedExternalId: string;
   mode: 'paper' | 'live';
-  halt: { kind: 'kill_switch' | 'daily_loss'; since: string; reason: string | null } | null;
+  halt: {
+    kind: 'kill_switch' | 'daily_loss' | 'drawdown';
+    since: string;
+    reason: string | null;
+  } | null;
   /** The account's own max exposure (ADR 0107), when set. */
   maxExposure: string | null;
   broker: AccountBrokerFigures;
@@ -348,6 +352,7 @@ const ACCOUNT_ALERT_KINDS: IncidentKind[] = [
   'account_oversubscribed',
   'account_drift',
   'account_daily_loss',
+  'account_drawdown',
   'account_feed',
   // Configured rules on the account (N605, ADR 0159).
   'rule_alert',

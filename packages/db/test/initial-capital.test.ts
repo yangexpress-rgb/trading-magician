@@ -407,6 +407,8 @@ describe('the initial capital migration (§3.7, check 6)', () => {
   it('gives a strategy its running run capital and leaves the rest at $10,000', async () => {
     // A run going at $100,000, from before the definition held the amount.
     const running = await created('Running at 100k');
+    // Earlier tests leave runs on the $100,000 account: room for this one's (N781).
+    await t.ownerSql`update trading_account set allocation_headroom_pct = 1000 where id = ${accountA}`;
     await start(running.id, running.rowVersion, { accountId: accountA, startingCapital: '100000' });
     // Take the amount back out of the draft, as every strategy was before this build.
     const strip = async (id: string) => {

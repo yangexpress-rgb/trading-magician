@@ -32,6 +32,7 @@ const NOTIFICATION_FOR: Record<IncidentKind, NotificationKind> = {
   broker_disconnected: 'disconnect',
   safety_close: 'triggered',
   account_daily_loss: 'risk_pause',
+  account_drawdown: 'risk_pause',
   account_feed: 'disconnect',
   // Account monitoring (N469): warnings, never pauses.
   account_shortfall: 'account_alert',
@@ -58,6 +59,7 @@ export const INCIDENT_TITLES: Record<IncidentKind, string> = {
   broker_disconnected: 'The paper broker is not responding',
   safety_close: 'Safety close: positions were sold',
   account_daily_loss: 'Account daily loss limit reached',
+  account_drawdown: 'Account maximum drawdown reached',
   account_feed: 'An account’s data feed stopped',
   account_shortfall: 'Orders not yet sent are more than the account can fill',
   account_buying_power: 'The broker refused an order for buying power',
