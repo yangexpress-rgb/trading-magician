@@ -286,6 +286,8 @@ export interface StrategySummaryDto {
   currentVersionNo: number | null;
   accountMode: 'paper' | 'live' | null;
   instruments: { id: string; symbol: string }[];
+  /** What a group strategy trades, in words (N790); null for named instruments. */
+  universe: string | null;
   latestBacktest: {
     runId: string;
     status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled';

@@ -17,6 +17,7 @@ import {
   createDefinition,
   optionsTrailingStopDefault,
   strategyCategory,
+  strategyUniverse,
   groupMemberCount,
   machineCarrier,
   machineInstrumentUses,
@@ -238,6 +239,15 @@ export function definitionHash(def: StoredDefinition): string {
   return createHash('sha256').update(canonicalJson(def)).digest('hex');
 }
 
+/** A list row's universe in words (N790); a draft this version cannot read shows none. */
+function universeOf(draft: unknown): string | null {
+  try {
+    return strategyUniverse(parseAnyDefinition(draft).definition);
+  } catch {
+    return null;
+  }
+}
+
 /** Either form, for the places that store, list and start strategies (brief §2.5). */
 function parseStoredOrThrow(input: unknown): StoredDefinition {
   try {
@@ -304,6 +314,11 @@ export interface StrategySummary {
   currentVersionNo: number | null;
   accountMode: 'paper' | 'live' | null;
   instruments: { id: string; symbol: string }[];
+  /**
+   * What a group strategy trades, in words ("S&P 500 members", N790); null when
+   * it trades the named instruments. Lists show this in place of the anchor symbol.
+   */
+  universe: string | null;
   /** The newest back test of any version, or null when none has run. */
   latestBacktest: StrategyLatestBacktest | null;
   /** A copy received by sharing (ADR 0056): the list shows a Shared badge. */
@@ -677,6 +692,7 @@ export async function listStrategies(
       instruments: uses
         .filter((u) => u.strategyId === s.id)
         .map((u) => ({ id: u.id, symbol: u.symbol })),
+      universe: universeOf(s.draftDefinition),
       latestBacktest: latestByStrategy.get(s.id) ?? null,
       shared: s.receivedShareId !== null,
       displayStatus: strategyDisplayStatus(s.status, runs.get(s.id) ?? []),

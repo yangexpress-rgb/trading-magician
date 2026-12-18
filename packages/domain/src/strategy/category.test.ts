@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { strategyCategory } from './category';
+import { strategyCategory, strategyUniverse } from './category';
 import { workedExample } from './machine-fixtures';
 import type { PlannedOrder, StrategyDefinition } from './schema';
 import { order, STOCK_A, validDefinition } from './test-fixtures';
@@ -90,5 +90,30 @@ describe('strategy type (T1, T2)', () => {
       added,
     );
     expect(strategyCategory(removed)).toBe('stock_etf');
+  });
+});
+
+describe('strategy universe in words (N790)', () => {
+  const group = (universe: unknown): StrategyDefinition =>
+    ({ ...validDefinition(), trade: { kind: 'group', universe } }) as unknown as StrategyDefinition;
+
+  it('names a built-in group as its members', () => {
+    expect(strategyUniverse(group({ type: 'builtin', id: 'sp500' }))).toBe('S&P 500 members');
+    expect(strategyUniverse(group({ type: 'builtin', id: 'ndx' }))).toBe('Nasdaq 100 members');
+  });
+
+  it('counts an own list', () => {
+    const ids = ['a', 'b', 'c'].map((c) => `00000000-0000-4000-8000-00000000000${c}`);
+    expect(strategyUniverse(group({ type: 'list', instrumentIds: ids }))).toBe(
+      'Own list of 3 stocks',
+    );
+    expect(strategyUniverse(group({ type: 'list', instrumentIds: [ids[0]] }))).toBe(
+      'Own list of 1 stock',
+    );
+  });
+
+  it('is null for named assets and state machines', () => {
+    expect(strategyUniverse(validDefinition())).toBeNull();
+    expect(strategyUniverse(workedExample() as never)).toBeNull();
   });
 });

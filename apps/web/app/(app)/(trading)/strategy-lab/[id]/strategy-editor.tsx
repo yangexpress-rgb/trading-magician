@@ -47,6 +47,7 @@ import { PageSection, SectionNav } from '@/components/strategy/page-sections';
 import { useRowVersion } from '@/components/strategy/row-version';
 import { OrdersEditor } from '@/components/strategy/orders-editor';
 import { ProcessEditor } from '@/components/strategy/process-editor';
+import { LegIdNotice } from '@/components/strategy/leg-id-notice';
 import { issueWhere } from '@/components/strategy/issue-where';
 import {
   ExitRulesEditor,
@@ -372,6 +373,8 @@ export function StrategyEditor({
           description="What it trades, when it enters and exits, how orders are sent and the limits they must stay inside."
         >
           {/* Its theory is changed from the line under its name (N191, N192). */}
+          {/* A leg whose internal id reads as another leg gets a new one on request (N790). */}
+          <LegIdNotice definition={definition} onChange={edit} editable={editable} />
           {definition.process ? (
             <ProcessEditor definition={definition} onChange={edit} />
           ) : (

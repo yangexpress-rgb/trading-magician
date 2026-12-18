@@ -702,8 +702,19 @@ describe('library', () => {
       accountMode: 'paper',
       latestBacktest: null,
       currentVersionNo: null,
+      universe: null,
     });
     expect(alpha.id).toBe(summary?.id);
+
+    // A group strategy names its universe, not its anchor symbol (N790).
+    await mk('Group dip', {
+      definition: {
+        ...readyDefinition(),
+        trade: { kind: 'group', universe: { type: 'builtin', id: 'sp500' } },
+      },
+    });
+    const [grouped] = (await as(owner, (tx) => listStrategies(tx, { search: 'Group dip' }))).items;
+    expect(grouped?.universe).toBe('S&P 500 members');
   });
 
   it('duplicates as a new Created strategy without history', async () => {

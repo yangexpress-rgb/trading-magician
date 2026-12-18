@@ -52,6 +52,13 @@ const selectItem = (s: StrategySummary): SelectItem => ({
   },
 });
 
+/**
+ * What a row trades (N790): a group strategy's universe ("S&P 500 members"),
+ * never its anchor symbol, else its instruments.
+ */
+const assetsText = (s: StrategySummary): string | null =>
+  s.universe ?? (s.instruments.length ? s.instruments.map((i) => i.symbol).join(', ') : null);
+
 /** The rows the filter bar and the header filters keep, on every page, for select-all (N727). */
 const MatchingRows = createContext<StrategySummary[]>([]);
 
@@ -222,14 +229,16 @@ function strategyColumns(prefs: DisplayPreferences, admin: boolean): ListColumn<
       id: 'assets',
       label: 'Assets',
       cellClassName: 'text-xs',
-      sortValue: (s) =>
-        s.instruments.length ? s.instruments.map((i) => i.symbol).join(', ') : null,
-      filter: {
-        kind: 'values',
-        value: (s) => (s.instruments.length ? s.instruments.map((i) => i.symbol).join(', ') : null),
-      },
+      sortValue: assetsText,
+      filter: { kind: 'values', value: assetsText },
       cell: (s) =>
-        s.instruments.length ? <TickerList symbols={s.instruments.map((i) => i.symbol)} /> : '—',
+        s.universe ? (
+          <span data-testid="strategy-universe">{s.universe}</span>
+        ) : s.instruments.length ? (
+          <TickerList symbols={s.instruments.map((i) => i.symbol)} />
+        ) : (
+          '—'
+        ),
     },
     {
       id: 'version',
