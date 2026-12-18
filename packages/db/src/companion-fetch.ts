@@ -417,6 +417,16 @@ export function decodeEvents(answer: EventsAnswer): EventData {
 
 /* ---------- The queue ---------- */
 
+/** Minute bars by ticker (index outlook §5): a bulk download like Track B's pages. */
+export function isBulkFetch(kind: CompanionFetchKind, request: unknown): boolean {
+  if (kind === 'trackb_sip') return true;
+  if (kind !== 'lab_symbol_bars') return false;
+  const timeframe = (request as { timeframe?: string } | null)?.timeframe;
+  return timeframe === '5Min' || timeframe === '1Min';
+}
+
+const BULK_FETCH_SQL = sql`(${companionFetches.kind} = 'trackb_sip' or (${companionFetches.kind} = 'lab_symbol_bars' and ${companionFetches.request}->>'timeframe' in ('5Min', '1Min')))`;
+
 export class FetchRefused extends Error {}
 
 /** Queues one request as the person; refused while the companion already has too many open. */
@@ -426,7 +436,9 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
   kind: K,
   request: FetchRequest<K>,
 ): Promise<{ id: string }> {
-  const study = kind === 'trackb_sip';
+  // Bulk downloads (Track B pages, the index outlook's minute bars) wait in their own
+  // lane, so a long load never blocks the companion's own requests (lab passes).
+  const study = isBulkFetch(kind, request);
   const limit = study ? TRACKB_FETCH_OPEN_LIMIT : COMPANION_FETCH_OPEN_LIMIT;
   const [open] = await tx
     .select({ n: sql<number>`count(*)::int` })
@@ -436,9 +448,7 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
         eq(companionFetches.connectionId, who.connectionId),
         isNull(companionFetches.answeredAt),
         isNull(companionFetches.error),
-        study
-          ? eq(companionFetches.kind, 'trackb_sip')
-          : sql`${companionFetches.kind} <> 'trackb_sip'`,
+        study ? BULK_FETCH_SQL : sql`not (${BULK_FETCH_SQL})`,
       ),
     );
   if ((open?.n ?? 0) >= limit) {

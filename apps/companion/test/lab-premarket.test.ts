@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeBars, tickerOn, type IntradayBar } from '../src/lab-premarket';
+import { tradingDays } from '@tm/domain';
+import { sampleDays, summarizeBars, tickerOn, type IntradayBar } from '../src/lab-premarket';
 
 // 2016-01-04: New York is UTC-5, so 09:05 = 14:05Z and 09:30 = 14:30Z.
 const CUTOFF = Date.parse('2016-01-04T14:05:00Z');
@@ -57,5 +58,14 @@ describe('members’ pre-market summary (index outlook §5)', () => {
     expect(tickerOn('AABA', '2017-06-16')).toBe('YHOO');
     expect(tickerOn('AABA', '2017-06-19')).toBe('AABA');
     expect(tickerOn('MSFT', '2016-01-04')).toBe('MSFT');
+  });
+
+  it('samples the same evenly spread days of each year', () => {
+    const days = tradingDays('2016-01-04', '2017-12-29');
+    const got = sampleDays(days, 12);
+    expect(got).toHaveLength(24);
+    expect(got.filter((d) => d.startsWith('2016'))).toHaveLength(12);
+    expect(sampleDays(days, 12)).toEqual(got);
+    expect(new Set(got.map((d) => d.slice(0, 7))).size).toBe(24); // one a month
   });
 });

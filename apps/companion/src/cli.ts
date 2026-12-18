@@ -522,7 +522,7 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
 
 /**
  * Members' pre-market and 09:30 bars for the index outlook (spec v1.3 §5):
- * `lab-premarket fetch [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N]`
+ * `lab-premarket fetch [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]`
  * stores every trading day not yet stored (resumable); `lab-premarket coverage`
  * prints the share of members with a pre-market trade by 09:05, by year.
  */
@@ -530,7 +530,7 @@ async function labPremarket(args: string[], home: string): Promise<number> {
   const action = args[0];
   if (action !== 'fetch' && action !== 'coverage') {
     err(
-      'Usage: tm-companion lab-premarket <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N]',
+      'Usage: tm-companion lab-premarket <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]',
     );
     return 2;
   }
@@ -552,7 +552,8 @@ async function labPremarket(args: string[], home: string): Promise<number> {
       const stored = await premarket.fetchPremarket(store.sql, cloud, {
         ...(from ? { from } : {}),
         to: flag(args, 'to') ?? yesterday,
-        concurrency: Number(flag(args, 'concurrency') ?? 4),
+        concurrency: Number(flag(args, 'concurrency') ?? 8),
+        ...(flag(args, 'sample') ? { samplePerYear: Number(flag(args, 'sample')) } : {}),
         log: out,
       });
       out(`Stored ${stored} day(s).`);

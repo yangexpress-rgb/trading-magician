@@ -225,7 +225,14 @@ export async function fetchPremarketDay(
 export async function fetchPremarket(
   sql: postgres.Sql,
   cloud: Pick<CloudData, 'ask'>,
-  options: { from?: string; to: string; concurrency?: number; log?: (line: string) => void },
+  options: {
+    from?: string;
+    to: string;
+    concurrency?: number;
+    /** Only this many days a year, evenly spread (a quick coverage sample). */
+    samplePerYear?: number;
+    log?: (line: string) => void;
+  },
 ): Promise<number> {
   for (const statement of LAB_PREMARKET_SCHEMA) await sql.unsafe(statement);
   const done = new Set(
@@ -233,7 +240,10 @@ export async function fetchPremarket(
       (r) => r.day,
     ),
   );
-  const days = tradingDays(options.from ?? LAB_FROM, options.to).filter((d) => !done.has(d));
+  const all = tradingDays(options.from ?? LAB_FROM, options.to);
+  const days = (options.samplePerYear ? sampleDays(all, options.samplePerYear) : all).filter(
+    (d) => !done.has(d),
+  );
   const ask: AskBars = (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request);
   let next = 0;
   let stored = 0;
@@ -248,8 +258,21 @@ export async function fetchPremarket(
       );
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 4) }, worker));
+  await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 8) }, worker));
   return stored;
+}
+
+/** `perYear` days of each year, evenly spread over its trading days (always the same ones). */
+export function sampleDays(days: readonly string[], perYear: number): string[] {
+  const byYear = new Map<string, string[]>();
+  for (const d of days) byYear.set(d.slice(0, 4), [...(byYear.get(d.slice(0, 4)) ?? []), d]);
+  const out: string[] = [];
+  for (const list of byYear.values()) {
+    const n = Math.min(perYear, list.length);
+    for (let i = 0; i < n; i += 1)
+      out.push(list[Math.floor(((i + 0.5) * list.length) / n)] as string);
+  }
+  return out;
 }
 
 export interface CoverageYear {
