@@ -1,11 +1,11 @@
 import { Worker } from 'node:worker_threads';
 
 /**
- * N773 (spec Dec 18 Q4): a running back test beats at least every 30 seconds on
+ * N774 (spec Dec 18 Q4): a running back test beats at least every 30 seconds on
  * a lease of 3 minutes, so a run whose worker died is taken back within 3–4
  * minutes and tried once more, then fails. The beat runs on its own thread
  * (`backtest-heartbeat-thread.ts`), because the simulation holds the main
- * thread for as long as it runs; before N773 the run took a 10-minute lease
+ * thread for as long as it runs; before N774 the run took a 10-minute lease
  * instead, and a simulation longer than that lost its run to another worker
  * (S00417, Dec 15: abandoned after three 10-minute leases).
  */

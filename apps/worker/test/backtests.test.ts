@@ -313,7 +313,7 @@ const leaseOf = async (id: string) => {
   return row!;
 };
 
-describe('back test heartbeat (N773, spec Dec 18 Q4)', () => {
+describe('back test heartbeat (N774, spec Dec 18 Q4)', () => {
   it('keeps the lease while the main thread is held by a simulation, and stores progress', async () => {
     const run = await queueRun();
     const claim = await claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 5, maxAttempts: 2 });

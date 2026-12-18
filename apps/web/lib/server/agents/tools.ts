@@ -817,7 +817,7 @@ const runBacktestTool = tool({
   },
 });
 
-// N773 (spec Dec 18 Q4): cancel a queued or running back test, as the run page's Cancel does.
+// N774 (spec Dec 18 Q4): cancel a queued or running back test, as the run page's Cancel does.
 const cancelBacktestTool = tool({
   name: 'cancel_backtest',
   title: 'Cancel a back test',

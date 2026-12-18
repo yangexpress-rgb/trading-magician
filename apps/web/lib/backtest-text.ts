@@ -178,7 +178,7 @@ export interface ChartGeometry {
  * Pure so it can be tested; the chart component only draws it.
  */
 /**
- * N773 (spec Dec 18 Q4): what a queued or running run is doing — its place in
+ * N774 (spec Dec 18 Q4): what a queued or running run is doing — its place in
  * the queue, or its stage and how many bars it has simulated.
  */
 export function activeRunText(

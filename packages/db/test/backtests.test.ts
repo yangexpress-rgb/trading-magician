@@ -501,7 +501,7 @@ describe('the queue', () => {
     expect(failed.error).toMatch(/stopped responding/);
   });
 
-  it('shows a queued run its place in line, moving up as runs ahead are taken (N773)', async () => {
+  it('shows a queued run its place in line, moving up as runs ahead are taken (N774)', async () => {
     const s = await newStrategy();
     const first = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
     const second = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
@@ -526,7 +526,7 @@ describe('the queue', () => {
     expect(await place(third.id)).toBe(2);
   });
 
-  it('stores a running run’s heartbeat: its lease and its progress (N773)', async () => {
+  it('stores a running run’s heartbeat: its lease and its progress (N774)', async () => {
     const s = await newStrategy();
     const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
     await claimBacktestRun(t.app.db, 'w1', QUEUE);

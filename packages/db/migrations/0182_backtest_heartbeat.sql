@@ -1,4 +1,4 @@
--- N773 (spec Dec 18 Q4): a running back test's heartbeat (stage, bars done out of the total).
+-- N774 (spec Dec 18 Q4): a running back test's heartbeat (stage, bars done out of the total).
 ALTER TABLE "backtest_run" ADD COLUMN "progress" jsonb;--> statement-breakpoint
 -- A queued run's place in the queue, across every tenant, as claim_backtest_run takes them:
 -- oldest first, counting queued runs and running ones whose lease has lapsed. Callers see

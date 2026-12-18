@@ -92,15 +92,15 @@ export interface BacktestRunSummary {
    */
   outcome: RunOutcome | null;
   /**
-   * N773 (spec Dec 18 Q4): a queued run's place in the queue, 1 = next; null
+   * N774 (spec Dec 18 Q4): a queued run's place in the queue, 1 = next; null
    * once it is no longer queued.
    */
   queuePosition: number | null;
-  /** N773: a running run's last heartbeat; null before the first one. */
+  /** N774: a running run's last heartbeat; null before the first one. */
   progress: BacktestProgress | null;
 }
 
-/** N773: what a running back test last reported. */
+/** N774: what a running back test last reported. */
 export interface BacktestProgress {
   stage: 'loading' | 'simulating' | 'saving';
   /** Bars stepped through, and the run's total; 0 of 0 while loading. */
@@ -155,7 +155,7 @@ const summaryColumns = {
   createdAt: backtestRuns.createdAt,
   startedAt: backtestRuns.startedAt,
   finishedAt: backtestRuns.finishedAt,
-  // N773: only a queued run has a place; the function shows a caller only its own.
+  // N774: only a queued run has a place; the function shows a caller only its own.
   queuePosition: sql<number | null>`case when ${backtestRuns.status} = 'queued'
     then backtest_queue_position(${backtestRuns.id}) end`,
   progress: backtestRuns.progress,
@@ -600,7 +600,7 @@ export async function renewLease(
 }
 
 /**
- * N773 (spec Dec 18 Q4): the running attempt's heartbeat. Extends the lease and
+ * N774 (spec Dec 18 Q4): the running attempt's heartbeat. Extends the lease and
  * keeps the progress the worker reported. Returns whether a cancel was asked,
  * or null if the lease is gone (another worker took over or the run ended).
  */

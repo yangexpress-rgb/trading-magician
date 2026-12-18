@@ -1392,7 +1392,7 @@ export const backtestRuns = pgTable(
     leaseOwner: text('lease_owner'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
     /**
-     * N773 (spec Dec 18 Q4): the running attempt's last heartbeat: its stage and bars
+     * N774 (spec Dec 18 Q4): the running attempt's last heartbeat: its stage and bars
      * done out of the total (`BacktestProgress`). Null until a worker reports.
      */
     progress: jsonb('progress'),

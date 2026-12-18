@@ -115,11 +115,11 @@ export interface BacktestWorkerOptions {
   /** How often a running attempt logs its stage and memory (0 turns it off). */
   heartbeatMs?: number;
   /**
-   * N773 (spec Dec 18 Q4): the worker's database address, for the run's heartbeat
+   * N774 (spec Dec 18 Q4): the worker's database address, for the run's heartbeat
    * thread. Without it the run keeps the older renewals and the long simulate lease.
    */
   databaseUrl?: string;
-  /** N773: the heartbeat's timings (tests shorten them). */
+  /** N774: the heartbeat's timings (tests shorten them). */
   heartbeat?: Partial<{ everyMs: number; leaseSeconds: number; stallMs: number }>;
 }
 
@@ -191,7 +191,7 @@ class LeaseEnded extends Error {
 
 export async function processNextRun(options: BacktestWorkerOptions): Promise<ProcessOutcome> {
   const { db, workerId, logger } = options;
-  // N773: with a heartbeat thread the lease is 3 minutes; a run is tried twice.
+  // N774: with a heartbeat thread the lease is 3 minutes; a run is tried twice.
   const leaseSeconds =
     options.leaseSeconds ??
     (options.databaseUrl
@@ -468,7 +468,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       // The simulation can't renew while it runs, so it starts on a longer lease
       // and no other worker can claim the run under it (ADR 0081).
       done = trace.stage('renew_before_simulate');
-      // N773: a heartbeat thread keeps the lease while the simulation runs.
+      // N774: a heartbeat thread keeps the lease while the simulation runs.
       const simulateLease = heartbeat.active
         ? leaseSeconds
         : Math.max(leaseSeconds, options.simulateLeaseSeconds ?? 600);
@@ -685,7 +685,7 @@ export function startBacktestLoops(
   const { slots, ...rest } = options;
   if (slots <= 1) return startBacktestLoop(rest);
   // One slot's simulation holds the thread every slot shares, so without heartbeat threads
-  // each slot's lease must outlast it (N773: with them, each run keeps its own lease).
+  // each slot's lease must outlast it (N774: with them, each run keeps its own lease).
   const leaseSeconds = rest.databaseUrl
     ? rest.leaseSeconds
     : Math.max(rest.leaseSeconds ?? 120, rest.simulateLeaseSeconds ?? 600);

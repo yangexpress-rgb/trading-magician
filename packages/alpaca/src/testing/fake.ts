@@ -184,6 +184,7 @@ export class FakeAlpaca {
   private latestTrades = new Map<string, { p: number; t: string }>();
   private feeActivities: AlpacaNonTradeActivity[] = [];
   private readonly inactiveAssets = new Map<string, AlpacaAsset>();
+  private readonly barsOnly = new Map<string, string>();
   /** Non-trade options activities (OPASN, OPEXC, OPEXP), as Alpaca posts them the next day. */
   private readonly optionActivities: {
     id: string;
@@ -274,6 +275,14 @@ export class FakeAlpaca {
   }
 
   /** N770: a delisted stock Alpaca still keeps a record of, listed with status inactive. */
+  /**
+   * N773: a delisted stock Alpaca keeps no asset record for but still serves bars for, by
+   * symbol, priced like a demo instrument.
+   */
+  addBarsOnly(symbol: string, demo = 'DEMO-A') {
+    this.barsOnly.set(symbol, demo);
+  }
+
   addInactiveAsset(symbol: string, name: string, exchange = 'NYSE') {
     this.inactiveAssets.set(symbol, {
       ...assetFixture,
@@ -1344,12 +1353,12 @@ export class FakeAlpaca {
     end: string,
     adjustment: string,
   ): Promise<AlpacaBar[]> {
-    const asset = FAKE_ALPACA_ASSETS[symbol];
-    if (!asset) return [];
+    const demo = FAKE_ALPACA_ASSETS[symbol]?.demo ?? this.barsOnly.get(symbol);
+    if (!demo) return [];
     const history = createDemoHistoryProvider({ now: this.now });
     const series = await history.getBars({
       instrumentId: symbol,
-      symbol: asset.demo,
+      symbol: demo,
       assetClass: 'stock',
       interval: timeframe === '1Day' ? '1d' : timeframe === '5Min' ? '5m' : '1h',
       from: start,

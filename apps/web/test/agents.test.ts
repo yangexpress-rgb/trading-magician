@@ -400,7 +400,7 @@ describe('tools', () => {
       outcome: 'orders_rejected',
       flags: ['no_trades', 'orders_rejected'],
     });
-    // N773: a run can be canceled from the connector; a finished one is refused.
+    // N774: a run can be canceled from the connector; a finished one is refused.
     const another = await call(token, 'run_backtest', {
       strategy: made.data.id,
       endDate: '2026-09-30',

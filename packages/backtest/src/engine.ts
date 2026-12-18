@@ -425,7 +425,7 @@ export interface SimulationInput {
   /** Told the contracts whose bars a pick needed and didn't have, so the loader can fetch them. */
   onOptionBarsNeeded?: (symbols: readonly string[]) => void;
   /**
-   * N773 (spec Dec 18 Q4): called on each step with the bars done and the total, so the
+   * N774 (spec Dec 18 Q4): called on each step with the bars done and the total, so the
    * worker can show progress and its heartbeat can tell a long run from a stuck one.
    * Must be cheap: it runs synchronously inside the loop.
    */

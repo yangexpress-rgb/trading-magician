@@ -26,7 +26,7 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
 
 /**
  * Names that match FORBIDDEN on a word but act on no order, execution or account:
- * canceling a back test stops a simulation (N773, spec Dec 18 Q4; ADR 0092 amended).
+ * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended).
  */
 const ALLOWED = new Set(['cancel_backtest']);
 
@@ -128,7 +128,7 @@ describe('run_backtest inputs (N728)', () => {
   });
 });
 
-describe('cancel_backtest (N773)', () => {
+describe('cancel_backtest (N774)', () => {
   const cancel = AGENT_TOOLS.find((t) => t.name === 'cancel_backtest');
   if (!cancel) throw new Error('cancel_backtest is listed');
 

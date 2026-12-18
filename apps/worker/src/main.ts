@@ -284,7 +284,7 @@ if (databaseUrl) {
   );
   loop = startBacktestLoops({
     slots: slots.slots,
-    // N773: each run's heartbeat thread opens its own connection with this address.
+    // N774: each run's heartbeat thread opens its own connection with this address.
     databaseUrl,
     optionsHistory: () => optionsHistory,
     db,

@@ -3,7 +3,7 @@ import { createDb, heartbeatRun, withTenant } from '@tm/db';
 import { SLOT, STAGES, type HeartbeatSettings } from './backtest-heartbeat';
 
 /**
- * N773 (spec Dec 18 Q4): the back test heartbeat, on its own thread with its own
+ * N774 (spec Dec 18 Q4): the back test heartbeat, on its own thread with its own
  * connection, so it keeps beating while the simulation holds the main thread.
  * It beats while the run moves: the main thread bumps a counter as it works (each
  * simulated bar, and a timer while it awaits). A counter that stops moving for

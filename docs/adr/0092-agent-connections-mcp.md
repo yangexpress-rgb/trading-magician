@@ -77,7 +77,7 @@ snippetTemplate}`. Settings › AI agents and the consent screen render from it,
   not logged (O167).
 - The endpoint is off until `AGENT_API_ENABLED=true` is set on the web service.
 
-## Amendment (2026-12-18, N773, spec Dec 18 Q4)
+## Amendment (2026-12-18, N774, spec Dec 18 Q4)
 
 `cancel_backtest(runId)` joins the operate tools. It cancels a queued or running back test, as
 the run page's Cancel does, and refuses a finished one. A back test is a simulation: canceling
