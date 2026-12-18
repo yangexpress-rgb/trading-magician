@@ -138,3 +138,6 @@ ones that change this spec:
 7. No holdout price is read for results: bars stop at 2024-12-31 and trades exiting later have no
    label. A name without a bar on its exit open is sold at its last close; no bar at the entry
    open means no trade.
+8. Three false signals from bad vendor adjustments after 2020 spin-offs (RTX 2020-04-03 in
+   `cap_strict` and `cap_loose`, ARNC 2020-04-01 in `cap_loose`) are left out of training and
+   testing and named in the report; stored prices are unchanged (Yong, 2026-12-18).

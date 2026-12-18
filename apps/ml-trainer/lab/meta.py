@@ -130,8 +130,9 @@ EXIT_COLUMNS = ("rev_ma_dist_5", "rev_rsi_2", "mom_ma_dist_200")
 TIE = 1e-9
 
 # (rule, symbol, signal day): false signals from bad vendor adjustments after 2020 spin-offs (RTX's
-# adjusted close falls 71% on 2020-04-03, raw 42%; ARNC's 89% on 2020-04-01, raw 57%). Left out only
-# with --exclude-bad-adjustments (stored prices are never changed); the report lists them by name.
+# adjusted close falls 71% on 2020-04-03, raw 42%; ARNC's 89% on 2020-04-01, raw 57%). Left out of
+# training and testing by default (Yong, 2026-12-18; --include-bad-adjustments keeps them). Stored
+# prices are never changed; the report lists them by name.
 BAD_ADJUSTMENTS: frozenset[tuple[str, str, str]] = frozenset(
     {("cap_strict", "RTX", "2020-04-03"), ("cap_loose", "RTX", "2020-04-03"), ("cap_loose", "ARNC", "2020-04-01")}
 )
@@ -638,21 +639,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from", dest="day_from", help="account: first day (YYYY-MM-DD)")
     ap.add_argument("--to", dest="day_to", help="account: last day (YYYY-MM-DD, at most 2024-12-31)")
     ap.add_argument("--loss-limit", type=float, help="account: daily loss limit in $ (default the rule's: S00402 400, else 1,000)")
-    ap.add_argument("--exclude-bad-adjustments", action="store_true", help="leave out the RTX/ARNC 2020 spin-off signals")
+    ap.add_argument("--include-bad-adjustments", action="store_true", help="keep the RTX/ARNC 2020 spin-off signals (left out by default)")
     ap.add_argument("--store-url", default=os.environ.get("DATABASE_URL"), help="local store, for daily bars")
     a = ap.parse_args(argv)
     home = Path(a.home)
     started = time.time()
     if a.stage == "signals":
-        result = stage_signals(home, a.store_url, a.through, a.exclude_bad_adjustments)
+        result = stage_signals(home, a.store_url, a.through, not a.include_bad_adjustments)
     elif a.stage == "match":
         if not a.app_trades:
             raise SystemExit("match needs --app-trades <file.csv>")
-        result = stage_match(home, a.store_url, a.through, Path(a.app_trades), a.exclude_bad_adjustments)
+        result = stage_match(home, a.store_url, a.through, Path(a.app_trades), not a.include_bad_adjustments)
     else:
         if not (a.rule and a.day_from and a.day_to):
             raise SystemExit("account needs --rule, --from and --to")
-        result = stage_account(home, a.store_url, a.rule, a.day_from, a.day_to, a.loss_limit, a.exclude_bad_adjustments)
+        result = stage_account(home, a.store_url, a.rule, a.day_from, a.day_to, a.loss_limit, not a.include_bad_adjustments)
     m.emit(stage=a.stage, finished=True, seconds=round(time.time() - started, 1), summary=result)
     return 0
 

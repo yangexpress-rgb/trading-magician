@@ -584,7 +584,7 @@ async function mlModel(args: string[], home: string): Promise<number> {
 /**
  * Meta-labeling v1 §1-§2 (docs/ml/ml_meta_label_spec_v1.md): `ml-meta <signals|match|account> [...]`
  * runs `python -m lab.meta` on this computer against the local store; other arguments pass through
- * (--through, --app-trades FILE, --rule, --from, --to, --loss-limit, --exclude-bad-adjustments).
+ * (--through, --app-trades FILE, --rule, --from, --to, --loss-limit, --include-bad-adjustments).
  */
 async function mlMeta(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
