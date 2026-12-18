@@ -40,7 +40,7 @@ interface ResolveOptions {
 export async function resolveStockSymbols(
   options: ResolveOptions & {
     /**
-     * Also register symbols that no longer trade but the feed keeps a record of (N769):
+     * Also register symbols that no longer trade but the feed keeps a record of (N770):
      * delisted former index members, so back tests read their old bars. Only the stored
      * membership histories ask for this; a person's lookup never finds a delisted symbol.
      */

@@ -1,10 +1,11 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, type Page } from '@playwright/test';
+import { makeAdmin } from './admin-helpers';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
- * Ask AI (N272, N274; ADR 0093, 0094), now Help's second tab (N701): a chat
+ * Ask AI (N272, N274; ADR 0093, 0094), a tab (N701) under Admin (N769): a chat
  * with the one AI agent the person chose in Settings › AI agents. A stand-in OpenAI-compatible
  * service on this machine plays the agent; Muse's own page is not opened.
  */
@@ -55,20 +56,22 @@ test.afterAll(async () => {
   await new Promise((r) => server.close(r));
 });
 
-/** Help › Ask AI (N701): the sidebar button and side panel are gone. */
+/** Admin › Ask AI (N701, N769): the sidebar button and side panel are gone. */
 async function openPanel(page: Page) {
-  await page.goto('/help');
+  await page.goto('/admin');
   await page
-    .getByRole('navigation', { name: 'Help sections' })
+    .getByRole('navigation', { name: 'Admin sections' })
     .getByRole('link', { name: 'Ask AI' })
     .click();
-  await expect(page).toHaveURL(/\/help\/ask-ai$/);
+  await expect(page).toHaveURL(/\/admin\/ask-ai$/);
   await expect(page.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
   return page.getByRole('region', { name: /^Ask / });
 }
 
-test('chats with the chosen agent under Help, using the app tools', async ({ page }) => {
-  await signUpAndVerify(page, uniqueEmail('askai-chat'));
+test('chats with the chosen agent under Admin, using the app tools', async ({ page }) => {
+  const email = uniqueEmail('askai-chat');
+  await signUpAndVerify(page, email);
+  await makeAdmin(email);
 
   // Before an agent is chosen, the tab points to Settings.
   let panel = await openPanel(page);
@@ -155,7 +158,9 @@ for (const agent of linkAgents) {
   }) => {
     // The agent's own page is not loaded in tests.
     await standInForNewTab(page);
-    await signUpAndVerify(page, uniqueEmail(`askai-${agent.name.toLowerCase()}`));
+    const email = uniqueEmail(`askai-${agent.name.toLowerCase()}`);
+    await signUpAndVerify(page, email);
+    await makeAdmin(email);
     await page.goto('/settings/ai-agents');
     const card = page.locator('#ask-ai');
     await expect(async () => {

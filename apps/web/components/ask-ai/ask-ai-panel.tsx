@@ -106,7 +106,7 @@ export function AskAiPanel({
 }: {
   agent: AskAgent;
   /**
-   * The chat as the Ask AI tab under Help (N701, Yong 2026-12-10): always shown,
+   * The chat as the Ask AI tab (N701, Yong 2026-12-10; under Admin since N769): always shown,
    * in the page, with no other screen beside it to share.
    */
   embedded?: boolean;
@@ -195,7 +195,7 @@ export function AskAiPanel({
           turns: history
             .slice(-MAX_CHAT_TURNS)
             .map((t) => ({ role: t.role, content: t.content.slice(0, MAX_CHAT_MESSAGE) })),
-          // The Help tab has no other screen to share (N701).
+          // The Ask AI tab has no other screen to share (N701).
           ...(embedded ? {} : { screen: shared() }),
         }),
       });

@@ -3,7 +3,7 @@
 import { Button, Card } from '@tm/ui';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
-import { markGuideVideoDone } from '@/app/(app)/help/actions';
+import { markGuideVideoDone } from './actions';
 import { GuideVideo } from './guide-video';
 
 /**
@@ -11,7 +11,7 @@ import { GuideVideo } from './guide-video';
  * shows until the person dismisses it or watches the guide to the end; the
  * choice is kept on their profile (server-side), so it holds on every device.
  */
-export function GuideVideoCard() {
+export function GuideVideoCard({ isAdmin = false }: { isAdmin?: boolean }) {
   const [dismissed, setDismissed] = useState(false);
   const recorded = useRef(false);
 
@@ -30,8 +30,15 @@ export function GuideVideoCard() {
             Welcome to Trading Magician
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            A short tour of designing, testing and running a strategy on paper. It stays under{' '}
-            <Link href="/help">Help</Link> after you close this card.
+            A short tour of designing, testing and running a strategy on paper.
+            {/* Its permanent copy is an Admin tab (N769). */}
+            {isAdmin && (
+              <>
+                {' '}
+                It stays under <Link href="/admin/help">Admin › Help</Link> after you close this
+                card.
+              </>
+            )}
           </p>
         </div>
         <Button

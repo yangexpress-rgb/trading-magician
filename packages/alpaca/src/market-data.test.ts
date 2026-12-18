@@ -144,7 +144,7 @@ describe('Alpaca checks and discovery', () => {
     expect(await lookupAlpacaAsset(client, '../v2/account')).toBeUndefined();
   });
 
-  it('lists delisted stocks apart from the active ones (N769)', async () => {
+  it('lists delisted stocks apart from the active ones (N770)', async () => {
     const { fake, client } = setup({ t: new Date() });
     fake.addInactiveAsset('ATVI', 'Activision Blizzard, Inc. Common Stock', 'NASDAQ');
     const former = await listAlpacaInactiveAssets(client);

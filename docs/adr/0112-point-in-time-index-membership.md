@@ -65,7 +65,7 @@ every change since 1996 ("S&P 500 Historical Components & Changes (Updated).csv"
   runs keep today's list. As with the S&P 500, former members that no feed lists are left out and
   counted: 34 symbols at the change, 11 of them never in the S&P 500 (CTRP, LMCA, LMCK, LSXMA,
   LSXMK, QRTEA, QVCA, SGEN, SHPG, SPLK, YHOO).
-- Amended 2026-12-18 (N769, Yong): former members that were delisted are registered as
+- Amended 2026-12-18 (N770, Yong): former members that were delisted are registered as
   instruments when the price feed still keeps a record of them. Alpaca lists these as `inactive`
   assets. The membership sync is the only caller that asks for them (`resolveStockSymbols` with
   `former`), so a person's symbol lookup, the screener and today's lists never offer a delisted

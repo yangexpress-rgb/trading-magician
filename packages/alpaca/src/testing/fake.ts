@@ -273,7 +273,7 @@ export class FakeAlpaca {
     this.latestTrades = new Map(Object.entries(trades ?? {}));
   }
 
-  /** N769: a delisted stock Alpaca still keeps a record of, listed with status inactive. */
+  /** N770: a delisted stock Alpaca still keeps a record of, listed with status inactive. */
   addInactiveAsset(symbol: string, name: string, exchange = 'NYSE') {
     this.inactiveAssets.set(symbol, {
       ...assetFixture,

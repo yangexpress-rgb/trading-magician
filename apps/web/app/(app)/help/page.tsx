@@ -1,17 +1,6 @@
-import { Card } from '@tm/ui';
-import type { Metadata } from 'next';
-import { GuideVideo } from '@/components/guide/guide-video';
+import { redirect } from 'next/navigation';
 
-export const metadata: Metadata = { title: 'Help' };
-
-/** The guide's permanent home (N248); the welcome card on Strategy Lab can be dismissed. */
+/** Help moved into Admin (N769, Yong 2026-12-17); old links land on its tab there. */
 export default function HelpPage() {
-  return (
-    <Card aria-labelledby="guide-title">
-      <h2 id="guide-title" className="mb-4 section-title">
-        New-user guide
-      </h2>
-      <GuideVideo />
-    </Card>
-  );
+  redirect('/admin/help');
 }

@@ -839,7 +839,7 @@ if (databaseUrl) {
             providers,
             privateKey: credentialKey,
             now: () => new Date(),
-            // Delisted former members too (N769), so back tests read their old bars.
+            // Delisted former members too (N770), so back tests read their old bars.
             former: true,
           },
           symbols,

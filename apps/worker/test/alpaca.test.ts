@@ -307,7 +307,7 @@ describe('routing a real instrument', () => {
   });
 });
 
-describe('delisted former index members (N769)', () => {
+describe('delisted former index members (N770)', () => {
   it('registers a delisted stock only when the membership history asks for it', async () => {
     fake.addInactiveAsset('ATVI', 'Activision Blizzard, Inc. Common Stock', 'NASDAQ');
     const resolve = (former: boolean) =>

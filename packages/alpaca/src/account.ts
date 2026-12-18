@@ -94,7 +94,7 @@ const SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
 
 /**
  * US stocks Alpaca no longer trades but still keeps a record of: mostly companies delisted
- * after a merger or buy-out (N769). Back tests read their old bars by these symbols; nothing
+ * after a merger or buy-out (N770). Back tests read their old bars by these symbols; nothing
  * trades them.
  */
 export async function listAlpacaInactiveAssets(
