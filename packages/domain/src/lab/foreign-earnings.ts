@@ -1,17 +1,23 @@
 /**
  * Results releases of the foreign filers among SPX/NDX members (6-K filers,
  * whose releases the events store's 8-K earnings times miss), 2016 on, for the
- * index outlook's earnings features (spec v1.3 §5, data check part 2). Built on
- * the owner's Mac (2026-12-18). The printed release date decides (owner,
- * 2026-12-18); each day's volume peak is a check only, and a release whose peak
- * falls elsewhere keeps its date and is flagged `off`. The live daily fill uses
- * the printed date alone.
+ * index outlook's earnings features (spec v1.4 §5, data check part 2). Built on
+ * the owner's Mac (2026-12-18); every date was checked against the date printed
+ * in the release. The printed release date decides (owner, 2026-12-18); each
+ * day's volume peak is a check only, and a release whose peak falls elsewhere
+ * keeps its date and is flagged `off`. The live daily fill uses the printed
+ * date alone.
  *
- * The SEC acceptance time is late for some filers: JD, PDD and Baidu often file
- * the 6-K days after the release, so their date comes from the date line inside
- * the release (`release_text`). London filers (AZN, VOD) release at 07:00 London,
- * before the US open (`london_0700`). NXP is not covered for 2016-2018 (0.5% of
- * NDX weight at most).
+ * `sec_time`: the printed date is the SEC filing day and the session comes from
+ * the 6-K's acceptance time. `release_text`: the SEC time is late, so the date
+ * comes from the release itself: JD, PDD and Baidu often file days later, and
+ * NetEase and Trip.com (to 2021) released in the New York evening before the
+ * filing, after the close (confirmed from company notices for some 2019
+ * quarters, assumed for the rest; the trading day affected is the same either
+ * way). `london_0700`: London filers (AZN, VOD) release at 07:00 London, before
+ * the US open. Some ASML, AZN and CCEP filings also mention the day before;
+ * those keep the filing date. NXP is not covered for 2016-2018 (0.5% of NDX
+ * weight at most).
  */
 
 export type ForeignEarningsSession = 'before_open' | 'after_close' | 'during_session';
@@ -204,7 +210,7 @@ const ROWS: readonly (readonly [
   ['CHKP', '2021-04-26', 'before_open', 'sec_time', '0001178913-21-001446', 'match'],
   ['CHKP', '2021-07-26', 'before_open', 'sec_time', '0001178913-21-002348', 'match'],
   ['CHKP', '2021-10-28', 'before_open', 'sec_time', '0001178913-21-003289', 'off'],
-  ['FER', '2025-02-28', 'after_close', 'sec_time', '0001468522-25-000037', 'unchecked'],
+  ['FER', '2025-02-27', 'after_close', 'release_text', '0001468522-25-000037', 'unchecked'],
   ['FER', '2025-05-13', 'after_close', 'sec_time', '0001468522-25-000064', 'unchecked'],
   ['FER', '2025-07-29', 'after_close', 'sec_time', '0001468522-25-000087', 'unchecked'],
   ['FER', '2025-10-28', 'after_close', 'sec_time', '0001468522-25-000112', 'unchecked'],
@@ -264,23 +270,23 @@ const ROWS: readonly (readonly [
   ['NBIS', '2026-05-13', 'during_session', 'sec_time', '0001104659-26-059872', 'unchecked'],
   ['NBIS', '2026-08-12', 'before_open', 'sec_time', '0001104659-26-094568', 'unchecked'],
   ['NBIS', '2026-11-12', 'before_open', 'sec_time', '0001104659-26-126008', 'unchecked'],
-  ['NTES', '2016-02-25', 'before_open', 'sec_time', '0001104659-16-099733', 'match'],
-  ['NTES', '2016-05-12', 'before_open', 'sec_time', '0001104659-16-120187', 'match'],
-  ['NTES', '2016-08-18', 'before_open', 'sec_time', '0001104659-16-140332', 'match'],
-  ['NTES', '2016-11-10', 'before_open', 'sec_time', '0001104659-16-155959', 'match'],
-  ['NTES', '2017-02-16', 'before_open', 'sec_time', '0001104659-17-009724', 'match'],
-  ['NTES', '2017-05-11', 'during_session', 'sec_time', '0001104659-17-031811', 'match'],
-  ['NTES', '2017-08-10', 'before_open', 'sec_time', '0001104659-17-050802', 'match'],
-  ['NTES', '2017-11-16', 'before_open', 'sec_time', '0001104659-17-068956', 'off'],
-  ['NTES', '2018-02-08', 'before_open', 'sec_time', '0001104659-18-007394', 'match'],
-  ['NTES', '2018-05-17', 'before_open', 'sec_time', '0001104659-18-033924', 'match'],
-  ['NTES', '2018-08-09', 'before_open', 'sec_time', '0001104659-18-050675', 'match'],
-  ['NTES', '2018-11-15', 'before_open', 'sec_time', '0001104659-18-068630', 'match'],
-  ['NTES', '2019-02-21', 'before_open', 'sec_time', '0001104659-19-009698', 'match'],
-  ['NTES', '2019-05-16', 'before_open', 'sec_time', '0001104659-19-029849', 'match'],
-  ['NTES', '2019-08-08', 'before_open', 'sec_time', '0001104659-19-044672', 'match'],
-  ['NTES', '2019-11-21', 'before_open', 'sec_time', '0001104659-19-066003', 'match'],
-  ['NTES', '2020-02-27', 'before_open', 'sec_time', '0001104659-20-025639', 'off'],
+  ['NTES', '2016-02-24', 'after_close', 'release_text', '0001104659-16-099733', 'match'],
+  ['NTES', '2016-05-11', 'after_close', 'release_text', '0001104659-16-120187', 'match'],
+  ['NTES', '2016-08-17', 'after_close', 'release_text', '0001104659-16-140332', 'match'],
+  ['NTES', '2016-11-09', 'after_close', 'release_text', '0001104659-16-155959', 'match'],
+  ['NTES', '2017-02-15', 'after_close', 'release_text', '0001104659-17-009724', 'match'],
+  ['NTES', '2017-05-10', 'after_close', 'release_text', '0001104659-17-031811', 'match'],
+  ['NTES', '2017-08-09', 'after_close', 'release_text', '0001104659-17-050802', 'match'],
+  ['NTES', '2017-11-15', 'after_close', 'release_text', '0001104659-17-068956', 'off'],
+  ['NTES', '2018-02-07', 'after_close', 'release_text', '0001104659-18-007394', 'match'],
+  ['NTES', '2018-05-16', 'after_close', 'release_text', '0001104659-18-033924', 'match'],
+  ['NTES', '2018-08-08', 'after_close', 'release_text', '0001104659-18-050675', 'match'],
+  ['NTES', '2018-11-14', 'after_close', 'release_text', '0001104659-18-068630', 'match'],
+  ['NTES', '2019-02-20', 'after_close', 'release_text', '0001104659-19-009698', 'match'],
+  ['NTES', '2019-05-15', 'after_close', 'release_text', '0001104659-19-029849', 'match'],
+  ['NTES', '2019-08-07', 'after_close', 'release_text', '0001104659-19-044672', 'match'],
+  ['NTES', '2019-11-20', 'after_close', 'release_text', '0001104659-19-066003', 'match'],
+  ['NTES', '2020-02-26', 'after_close', 'release_text', '0001104659-20-025639', 'off'],
   ['NTES', '2020-05-29', 'before_open', 'sec_time', '0001104659-20-067311', 'off'],
   ['NTES', '2020-08-13', 'before_open', 'sec_time', '0001104659-20-094271', 'off'],
   ['NTES', '2020-11-19', 'before_open', 'sec_time', '0001104659-20-127089', 'match'],
@@ -320,30 +326,30 @@ const ROWS: readonly (readonly [
   ['PDD', '2026-05-27', 'before_open', 'release_text', '0001104659-26-067186', 'unchecked'],
   ['PDD', '2026-08-24', 'before_open', 'release_text', '0001104659-26-100534', 'unchecked'],
   ['PDD', '2026-11-19', 'before_open', 'release_text', '0001104659-26-130116', 'unchecked'],
-  ['TCOM', '2016-03-17', 'before_open', 'sec_time', '0001104659-16-105644', 'match'],
-  ['TCOM', '2016-06-16', 'before_open', 'sec_time', '0001104659-16-127524', 'off'],
-  ['TCOM', '2016-09-06', 'before_open', 'sec_time', '0001047469-16-015259', 'off'],
-  ['TCOM', '2016-11-25', 'before_open', 'sec_time', '0001104659-16-158991', 'match'],
-  ['TCOM', '2017-02-23', 'before_open', 'sec_time', '0001104659-17-010972', 'match'],
-  ['TCOM', '2017-05-11', 'before_open', 'sec_time', '0001104659-17-031710', 'match'],
-  ['TCOM', '2017-08-31', 'before_open', 'sec_time', '0001104659-17-054715', 'match'],
-  ['TCOM', '2017-11-02', 'before_open', 'sec_time', '0001104659-17-065352', 'match'],
-  ['TCOM', '2018-03-15', 'before_open', 'sec_time', '0001104659-18-017607', 'off'],
-  ['TCOM', '2018-05-23', 'before_open', 'sec_time', '0001104659-18-035234', 'match'],
-  ['TCOM', '2018-09-06', 'before_open', 'sec_time', '0001104659-18-055465', 'match'],
-  ['TCOM', '2018-11-08', 'before_open', 'sec_time', '0001104659-18-066783', 'match'],
-  ['TCOM', '2019-03-05', 'before_open', 'sec_time', '0001104659-19-012681', 'match'],
-  ['TCOM', '2019-05-23', 'before_open', 'sec_time', '0001104659-19-031253', 'match'],
-  ['TCOM', '2019-09-10', 'before_open', 'sec_time', '0001193125-19-241446', 'match'],
-  ['TCOM', '2019-11-14', 'before_open', 'sec_time', '0001193125-19-291693', 'match'],
-  ['TCOM', '2020-03-19', 'before_open', 'sec_time', '0001193125-20-078045', 'off'],
-  ['TCOM', '2020-05-29', 'before_open', 'sec_time', '0001193125-20-154820', 'match'],
-  ['TCOM', '2020-09-25', 'before_open', 'sec_time', '0001193125-20-253847', 'match'],
-  ['TCOM', '2020-12-02', 'before_open', 'sec_time', '0001193125-20-307771', 'off'],
-  ['TCOM', '2021-03-04', 'before_open', 'sec_time', '0001193125-21-068392', 'off'],
-  ['TCOM', '2021-05-19', 'before_open', 'sec_time', '0001193125-21-165951', 'match'],
-  ['TCOM', '2021-09-24', 'before_open', 'sec_time', '0001193125-21-281208', 'off'],
-  ['TCOM', '2021-12-16', 'before_open', 'sec_time', '0001193125-21-358481', 'off'],
+  ['TCOM', '2016-03-16', 'after_close', 'release_text', '0001104659-16-105644', 'match'],
+  ['TCOM', '2016-06-15', 'after_close', 'release_text', '0001104659-16-127524', 'off'],
+  ['TCOM', '2016-08-31', 'after_close', 'release_text', '0001104659-16-142425', 'off'],
+  ['TCOM', '2016-11-23', 'after_close', 'release_text', '0001104659-16-158991', 'match'],
+  ['TCOM', '2017-02-22', 'after_close', 'release_text', '0001104659-17-010972', 'match'],
+  ['TCOM', '2017-05-10', 'after_close', 'release_text', '0001104659-17-031710', 'match'],
+  ['TCOM', '2017-08-30', 'after_close', 'release_text', '0001104659-17-054715', 'match'],
+  ['TCOM', '2017-11-01', 'after_close', 'release_text', '0001104659-17-065352', 'match'],
+  ['TCOM', '2018-03-14', 'after_close', 'release_text', '0001104659-18-017607', 'off'],
+  ['TCOM', '2018-05-22', 'after_close', 'release_text', '0001104659-18-035234', 'match'],
+  ['TCOM', '2018-09-05', 'after_close', 'release_text', '0001104659-18-055465', 'match'],
+  ['TCOM', '2018-11-07', 'after_close', 'release_text', '0001104659-18-066783', 'match'],
+  ['TCOM', '2019-03-04', 'after_close', 'release_text', '0001104659-19-012681', 'match'],
+  ['TCOM', '2019-05-22', 'after_close', 'release_text', '0001104659-19-031253', 'match'],
+  ['TCOM', '2019-09-09', 'after_close', 'release_text', '0001193125-19-241446', 'match'],
+  ['TCOM', '2019-11-13', 'after_close', 'release_text', '0001193125-19-291693', 'match'],
+  ['TCOM', '2020-03-18', 'after_close', 'release_text', '0001193125-20-078045', 'off'],
+  ['TCOM', '2020-05-28', 'after_close', 'release_text', '0001193125-20-154820', 'match'],
+  ['TCOM', '2020-09-24', 'after_close', 'release_text', '0001193125-20-253847', 'match'],
+  ['TCOM', '2020-12-01', 'after_close', 'release_text', '0001193125-20-307771', 'off'],
+  ['TCOM', '2021-03-03', 'after_close', 'release_text', '0001193125-21-068392', 'off'],
+  ['TCOM', '2021-05-18', 'after_close', 'release_text', '0001193125-21-165951', 'match'],
+  ['TCOM', '2021-09-23', 'after_close', 'release_text', '0001193125-21-281208', 'off'],
+  ['TCOM', '2021-12-15', 'after_close', 'release_text', '0001193125-21-358481', 'off'],
   ['TEAM', '2020-01-23', 'after_close', 'sec_time', '0001650372-20-000003', 'match'],
   ['TEAM', '2020-04-30', 'after_close', 'sec_time', '0001650372-20-000010', 'off'],
   ['TEAM', '2020-07-30', 'after_close', 'sec_time', '0001650372-20-000025', 'match'],
@@ -363,15 +369,16 @@ const ROWS: readonly (readonly [
   ['TRI', '2026-05-05', 'before_open', 'sec_time', '0001193125-26-205012', 'unchecked'],
   ['TRI', '2026-08-05', 'before_open', 'sec_time', '0001193125-26-333835', 'unchecked'],
   ['TRI', '2026-11-03', 'before_open', 'sec_time', '0001193125-26-444408', 'unchecked'],
-  ['VOD', '2016-02-16', 'before_open', 'london_0700', '0001104659-16-097180', 'off'],
+  ['VOD', '2016-02-04', 'before_open', 'london_0700', '0001104659-16-097180', 'match'],
   ['VOD', '2016-05-17', 'before_open', 'london_0700', '0001104659-16-121561', 'match'],
-  ['VOD', '2016-11-16', 'before_open', 'london_0700', '0001104659-16-157591', 'off'],
+  ['VOD', '2016-07-22', 'before_open', 'london_0700', '0001104659-16-133973', 'match'],
+  ['VOD', '2016-11-15', 'before_open', 'london_0700', '0001104659-16-157591', 'off'],
   ['VOD', '2017-02-02', 'before_open', 'london_0700', '0001104659-17-006008', 'off'],
   ['VOD', '2017-05-16', 'before_open', 'london_0700', '0001104659-17-033083', 'off'],
   ['VOD', '2017-07-21', 'before_open', 'london_0700', '0001104659-17-046124', 'match'],
   ['VOD', '2017-11-14', 'before_open', 'london_0700', '0001104659-17-068556', 'off'],
-  ['VOD', '2018-02-02', 'before_open', 'london_0700', '0001104659-18-006002', 'off'],
-  ['VOD', '2018-05-16', 'before_open', 'london_0700', '0001104659-18-033623', 'off'],
+  ['VOD', '2018-02-01', 'before_open', 'london_0700', '0001104659-18-006002', 'off'],
+  ['VOD', '2018-05-15', 'before_open', 'london_0700', '0001104659-18-033623', 'match'],
   ['VOD', '2018-07-25', 'before_open', 'london_0700', '0001104659-18-046841', 'off'],
   ['VOD', '2018-11-13', 'before_open', 'london_0700', '0001104659-18-067684', 'off'],
 ];
