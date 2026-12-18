@@ -92,6 +92,8 @@ describe('price sources: members kept under other tickers (2016 gap)', () => {
     }
     expect(tickersOf('AABA')).toEqual(['YHOO', 'AABA']);
     expect(tickersOf('MSFT')).toEqual(['MSFT']);
+    expect(tickersOf('CDAY')).toEqual(['CDAY', 'DAY']);
+    expect(tickersOf('COG')).toEqual(['COG', 'CTRA']);
   });
 });
 

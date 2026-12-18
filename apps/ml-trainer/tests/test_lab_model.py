@@ -224,3 +224,10 @@ def test_lightgbm_reruns_with_sklearn_libomp_on_a_mac(monkeypatch):
     except RuntimeError as e:
         assert "libomp" in str(e)
     assert len(calls) == 1
+
+
+def test_walk_only_verdict_is_not_promoted_and_names_the_numbers() -> None:
+    walk = {"model": {"mean_ic": 0.0041, "nw_t": 0.48}, "portfolio": {"top10": {"annual_return": -0.039}, "ew_universe": {"annual_return": 0.105}}}
+    v = m.verdict({"periods": {"walk_2019_2024": walk}}, holdout_done=False)
+    assert v["promoted"] is False
+    assert "0.0041" in v["why"] and "does not beat" in v["why"] and "holdout kept sealed" in v["why"]
