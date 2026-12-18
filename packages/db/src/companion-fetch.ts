@@ -146,6 +146,8 @@ export const FETCH_REQUESTS = {
       )
       .min(1)
       .max(COMPANION_FETCH_MAX_ITEMS),
+    /** Read a company's filings again when they were last read before this instant (a new field since). */
+    syncedSince: z.string().datetime().optional(),
   }),
   /** The events metrics read for every id; earnings (all the ML feature set reads) by default. */
   events: z.object({

@@ -104,6 +104,14 @@ const CONCEPTS = {
   },
   /** The balance sheet's share count, for filers whose cover page gives none (EL). */
   balanceSheetShares: { tags: ['CommonStockSharesOutstanding'], unit: 'shares', instant: true },
+  /** The income statement's weighted-average share count for a period: diluted, else basic. */
+  weightedShares: {
+    tags: [
+      'WeightedAverageNumberOfDilutedSharesOutstanding',
+      'WeightedAverageNumberOfSharesOutstandingBasic',
+    ],
+    unit: 'shares',
+  },
 } as const satisfies Record<string, Concept>;
 type ConceptName = keyof typeof CONCEPTS;
 
@@ -541,6 +549,17 @@ export function pointInTimeObservations(
       emit(filing, 'ebitda_ttm', oi.value + da.value, oi.periodEnd);
     }
     if (shares) emit(filing, 'shares', shares.value, shares.end);
+    // The weighted-average count of the newest period this filing reports, the shortest
+    // such period (the quarter, not the year to date): the nearest thing to a count on
+    // a date for a company whose cover page lists each share class apart.
+    const weighted = (filing.facts.get('weightedShares') ?? [])
+      .filter((f) => f.start !== undefined && f.val > 0)
+      .sort(
+        (a, b) =>
+          b.end.localeCompare(a.end) ||
+          days(a.start as string, a.end) - days(b.start as string, b.end),
+      )[0];
+    if (weighted) emit(filing, 'weighted_shares', weighted.val, weighted.end);
     for (const [field, name] of [
       ['equity', 'equity'],
       ['cash', 'cash'],

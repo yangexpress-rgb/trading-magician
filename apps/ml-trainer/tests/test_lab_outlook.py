@@ -260,3 +260,64 @@ def test_rebuild_check_and_setup_table_run_end_to_end():
     table = o.setup_table(rows)
     assert table["days"] == len([r for r in rows if r.day.year <= 2024]) and table["ordinary"]["overnight"]["up"] == 100.0
     assert set(table["evening"]) == {"washout", "capitulation", "overbought", "event_vix20", "dip_loose", "dip_middle", "dip_strict"}
+
+
+def test_an_old_filed_count_gives_way_to_the_weighted_average_count():
+    days = grid("2020-01-06", 700)  # weekdays: about 980 calendar days
+    D = np.datetime64
+    filed = [o.Count(D("2019-12-20"), D("2019-12-13"), 100.0)]
+    # The income statement's count, reported each quarter from mid-2020 to mid-2021.
+    weighted = [o.Count(days[k], days[k - 20], 100.0 + k / 10) for k in (120, 185, 250, 315, 380)]
+    shares, src, rejected = o.share_path("AAA", filed, days, np.ones(700), weighted)
+    assert rejected == []
+    age = (days - D("2019-12-20")).astype(int)
+    # The filed count stands for 400 days, though newer weighted counts exist.
+    last_filed = int(np.flatnonzero(age <= o.COUNT_MAX_AGE_DAYS)[-1])
+    assert set(src[: last_filed + 1].tolist()) == {o.SRC_FILED} and shares[last_filed] == 100.0
+    # Then the newest weighted count in force takes over, from the day after it was filed.
+    assert src[last_filed + 1] == o.SRC_WEIGHTED and shares[last_filed + 1] == 125.0
+    assert shares[381] == 138.0 and src[381] == o.SRC_WEIGHTED
+    # Once that is over 400 days old too, the more recent of the two is kept and marked stale.
+    assert src[-1] == o.SRC_STALE and shares[-1] == 138.0
+    # Without the weighted counts the old filed count is all there is: stale, never dropped.
+    alone, src_alone, _ = o.share_path("AAA", filed, days, np.ones(700))
+    assert alone[-1] == 100.0 and src_alone[-1] == o.SRC_STALE
+
+
+def test_a_member_with_weighted_counts_only_is_weighted_and_backfilled_before_the_first():
+    days = grid("2020-01-06", 60)
+    weighted = [o.Count(days[20], days[10], 2600.0), o.Count(days[50], days[40], 2580.0)]
+    shares, src, _ = o.share_path("META", [], days, np.ones(60), weighted)
+    assert shares[0] == shares[20] == 2600.0 and shares[21] == 2600.0 and shares[51] == 2580.0
+    assert src[:21].tolist() == [o.SRC_BACKFILLED] * 21 and set(src[21:].tolist()) == {o.SRC_WEIGHTED}
+
+
+def test_a_jump_in_the_newest_filed_count_stands_when_the_weighted_count_shows_it_too():
+    days = grid("2016-01-04", 300)
+    filed = [o.Count(days[k], days[k], 112.0) for k in (5, 60, 110)]
+    # A merger: the next cover page gives 2.4 times as many shares, and no later filing follows.
+    filed.append(o.Count(days[160], days[158], 270.9))
+    _, _, rejected = o.share_path("CHTR", filed, days, np.ones(300))
+    assert [c.shares for c in rejected] == [270.9]
+    weighted = [o.Count(days[k], days[k - 20], v) for k, v in ((60, 112.0), (110, 112.0), (225, 271.0))]
+    shares, src, rejected = o.share_path("CHTR", filed, days, np.ones(300), weighted)
+    assert rejected == [] and shares[161] == 270.9 and src[161] == o.SRC_FILED
+    # A typo is not confirmed by anything and stays out.
+    wild = filed[:3] + [o.Count(days[160], days[158], 270_900.0)]
+    _, _, rejected = o.share_path("CHTR", wild, days, np.ones(300), weighted)
+    assert [c.shares for c in rejected] == [270_900.0]
+
+
+def test_build_lake_joins_share_classes_through_their_weighted_counts_too():
+    days = grid("2020-01-06", 5)
+    R = np.full((3, 5), 10.0)
+    member = {"spx": np.ones((3, 5), bool), "ndx": np.zeros((3, 5), bool)}
+    f = np.datetime64("2019-12-20")
+    counts = {"c": [(f, f, 50.0, "acc-c")]}
+    weighted = {"a": [(f, f, 100.0, "acc-1")], "b": [(f, f, 100.0, "acc-1")]}
+    lake = o.build_lake(days, ["a", "b", "c"], ["FOXA", "FOX", "CCC"], R, R, R, member, counts, None, weighted)
+    assert lake.company[0] == lake.company[1] != lake.company[2]
+    assert lake.SRC[0, -1] == o.SRC_WEIGHTED and lake.SRC[2, -1] == o.SRC_FILED
+    w = o.weights(lake, "spx")
+    # The two classes share one company's value: 100 x 10 split evenly, against 50 x 10.
+    assert np.allclose(w[:, -1], [1 / 3, 1 / 3, 1 / 3])

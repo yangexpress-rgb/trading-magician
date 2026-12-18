@@ -19,6 +19,8 @@ const UNITS: Record<string, string> = {
   EarningsPerShareBasicAndDiluted: 'USD/shares',
   EntityCommonStockSharesOutstanding: 'shares',
   CommonStockSharesOutstanding: 'shares',
+  WeightedAverageNumberOfDilutedSharesOutstanding: 'shares',
+  WeightedAverageNumberOfSharesOutstandingBasic: 'shares',
 };
 
 function companyFacts(filings: F[]): SecCompanyFacts {
@@ -574,5 +576,56 @@ describe('cash flow (pattern brief §4: FCF margin)', () => {
     // Q2–Q4 2024 (40 + 30 + 50) plus Q1 2025 (40).
     expect(asOf(obs, 'ocf_ttm', '2025-05-02')).toBe(160);
     expect(asOf(obs, 'capex_ttm', '2025-05-02')).toBe(31);
+  });
+});
+
+describe('weighted-average shares (index outlook reading 27)', () => {
+  // A company whose cover page lists each class apart: the feed sees no count on a date.
+  const classes: F[] = [
+    {
+      accn: 'W-Q1',
+      form: '10-Q',
+      filed: '2024-05-01',
+      facts: {
+        WeightedAverageNumberOfDilutedSharesOutstanding: [['2024-01-01', '2024-03-31', 2600]],
+        // Basic is tagged too: diluted is the one read.
+        WeightedAverageNumberOfSharesOutstandingBasic: [['2024-01-01', '2024-03-31', 2550]],
+      },
+    },
+    {
+      accn: 'W-Q2',
+      form: '10-Q',
+      filed: '2024-08-01',
+      facts: {
+        // The quarter and the half year to date: the quarter is the nearer to a count on a date.
+        WeightedAverageNumberOfDilutedSharesOutstanding: [
+          ['2024-01-01', '2024-06-30', 2590],
+          ['2024-04-01', '2024-06-30', 2580],
+          ['2023-04-01', '2023-06-30', 2700],
+        ],
+      },
+    },
+    {
+      accn: 'W-Q3',
+      form: '10-Q',
+      filed: '2024-11-01',
+      facts: {
+        WeightedAverageNumberOfSharesOutstandingBasic: [['2024-07-01', '2024-09-30', 2500]],
+      },
+    },
+  ];
+  const obs = pointInTimeObservations(companyFacts(classes));
+  it('gives the newest period a filing reports, the quarter before the year to date', () => {
+    expect(asOf(obs, 'shares', '2025-01-01')).toBeUndefined();
+    expect(asOf(obs, 'weighted_shares', '2024-04-30')).toBeUndefined();
+    expect(asOf(obs, 'weighted_shares', '2024-05-02')).toBe(2600);
+    expect(asOf(obs, 'weighted_shares', '2024-08-02')).toBe(2580);
+    // Basic stands in when a filing tags no diluted count.
+    expect(asOf(obs, 'weighted_shares', '2024-11-02')).toBe(2500);
+    expect(obs.filter((o) => o.field === 'weighted_shares').map((o) => o.periodEnd)).toEqual([
+      '2024-03-31',
+      '2024-06-30',
+      '2024-09-30',
+    ]);
   });
 });

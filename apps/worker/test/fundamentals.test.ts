@@ -132,6 +132,19 @@ describe('point-in-time fundamentals sync', () => {
     expect(result.byId.get('old')?.length).toBeGreaterThan(0);
   });
 
+  it('reads a company again inside the day when it was last read before a given instant', async () => {
+    const one = [{ id: 'a', symbol: 'ZTSTA' }];
+    await load()(user, one);
+    const before = sec.requests.length;
+    // Read before the instant: fetched again although the day has not passed.
+    await load()(user, one, { syncedSince: new Date(nowMs + 1) });
+    expect(sec.requests.filter((p, i) => i >= before && /companyfacts/.test(p))).toHaveLength(1);
+    // Read after the instant: left alone until the day has passed.
+    const after = sec.requests.length;
+    await load()(user, one, { syncedSince: new Date(nowMs - 1) });
+    expect(sec.requests.filter((p, i) => i >= after && /companyfacts/.test(p))).toHaveLength(0);
+  });
+
   it('is out of reach of the web login', async () => {
     await expect(t.appSql`select count(*) from fundamental_observation`).rejects.toThrow(
       /permission denied/,

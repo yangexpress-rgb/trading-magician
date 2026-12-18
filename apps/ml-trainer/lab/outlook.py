@@ -31,7 +31,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 1"
+CODE_VERSION = "index-outlook 2"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -51,6 +51,14 @@ ADJUSTED_RETURN_GAP = 0.03
 BAD_MOVE = 0.5
 #: A filed count this many times off its neighbours is rejected.
 COUNT_REJECT = 1.8
+# A count is used for this many calendar days after its filing; then a newer source is looked for.
+COUNT_MAX_AGE_DAYS = 400
+# A filed count below this is a placeholder (a shell company before a merger or spin-off), not a count.
+MIN_COUNT = 1e6
+# A count the neighbours reject stands when a weighted-average count this near, for a period
+# ending from 100 days before it to 400 days after, shows the same level (a merger's new count).
+CONFIRM_NEAR = 1.5
+CONFIRM_DAYS = (-100, 400)
 #: Share of index weight that needs a 09:35 price for the co and oc labels (reading 23).
 LABEL_WEIGHT = 0.95
 #: Breadth needs this share of members with 200 bars.
@@ -97,7 +105,15 @@ ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float], ...]] = {
 ALWAYS_ESTIMATED = frozenset({"GOOGL", "GOOG", "V", "BRK.B", "CNX", "PDD", "BIDU", "AZN", "VOD"})
 
 #: Where a member's share count on a day comes from.
-SRC_NONE, SRC_FILED, SRC_ESTIMATE, SRC_BACKFILLED = 0, 1, 2, 3
+SRC_NONE, SRC_FILED, SRC_ESTIMATE, SRC_BACKFILLED, SRC_WEIGHTED, SRC_STALE = 0, 1, 2, 3, 4, 5
+SOURCE_NAMES = (
+    ("filed", SRC_FILED),
+    ("weighted", SRC_WEIGHTED),
+    ("stale", SRC_STALE),
+    ("estimate", SRC_ESTIMATE),
+    ("backfilled", SRC_BACKFILLED),
+    ("none", SRC_NONE),
+)
 
 
 def emit(**fields: object) -> None:
@@ -141,12 +157,20 @@ def _after(days: np.ndarray, d: np.datetime64) -> int:
     return int(np.searchsorted(days, d, side="right"))
 
 
-def clean_counts(counts: Iterable[Count], days: np.ndarray, cum: np.ndarray, ratio: float = 1.0) -> tuple[list[tuple[np.datetime64, float]], list[Count]]:
+def clean_counts(
+    counts: Iterable[Count],
+    days: np.ndarray,
+    cum: np.ndarray,
+    ratio: float = 1.0,
+    confirm: list[tuple[np.datetime64, float]] | None = None,
+) -> tuple[list[tuple[np.datetime64, float]], list[Count]]:
     """Filed counts on one share basis (the units of the grid's first day), outliers removed.
 
     A count far from its neighbours that a split of this stock brings back in line was
     filed on the other side of that split and is converted; one still 1.8 times off is
-    rejected (a real jump that large comes back with the next filing, which confirms it).
+    rejected (a real jump that large comes back with the next filing, which confirms it),
+    unless a count in ``confirm`` (as-of day, shares on the same basis: the weighted-average
+    counts) around its date shows the same level.
     Returns (filed day, shares) oldest first, and the rejected counts.
     """
     newest: list[Count] = []
@@ -175,8 +199,11 @@ def clean_counts(counts: Iterable[Count], days: np.ndarray, cum: np.ndarray, rat
         if near(v) > math.log(1.5) and near(other) < math.log(1.2):
             v = other
         if near(v) > math.log(COUNT_REJECT):
-            rejected.append(c)
-            continue
+            lo, hi = (c.as_of + np.timedelta64(d, "D") for d in CONFIRM_DAYS)
+            backed = any(lo <= at <= hi and abs(math.log(v / w)) < math.log(CONFIRM_NEAR) for at, w in confirm or [] if w > 0)
+            if not backed:
+                rejected.append(c)
+                continue
         kept.append((c.filed, v))
     return kept, rejected
 
@@ -191,21 +218,49 @@ def estimate_path(symbol: str, days: np.ndarray) -> np.ndarray | None:
     return np.interp(days.astype("datetime64[D]").astype("int64"), x, y)
 
 
-def share_path(symbol: str, counts: list[Count], days: np.ndarray, cum: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[Count]]:
+def _in_force(rows: list[tuple[np.datetime64, float]], days: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The newest count in force per day (from the day after its filing) and its age in calendar days."""
+    T = len(days)
+    day_no = days.astype("datetime64[D]").astype("int64").astype(float)
+    v = np.full(T, np.nan)
+    age = np.full(T, np.inf)
+    for filed, shares in rows:
+        k = _after(days, filed)
+        v[k:] = shares
+        age[k:] = day_no[k:] - float(filed.astype("datetime64[D]").astype("int64"))
+    return v, age
+
+
+def share_path(
+    symbol: str,
+    counts: list[Count],
+    days: np.ndarray,
+    cum: np.ndarray,
+    weighted: list[Count] | None = None,
+) -> tuple[np.ndarray, np.ndarray, list[Count]]:
     """Shares outstanding per day (today's units), where each came from, and the rejected counts.
 
-    A filed count is used from the day after it was filed. Before a company's first
-    filing its first count is carried back (not point in time: source "backfilled").
+    A filed count is used from the day after it was filed, for at most 400 days. When
+    the newest filed count is older (a cover page that lists each class apart reaches
+    the store once or never), the newest weighted-average count stands in (source
+    "weighted"); when that is too old as well, the more recent of the two is kept and
+    marked "stale". Before a company's first count its first one is carried back (not
+    point in time: source "backfilled").
     """
     T = len(days)
+    weighted = weighted or []
     estimate = estimate_path(symbol, days)
-    if estimate is not None and (symbol in ALWAYS_ESTIMATED or not counts):
+    if estimate is not None and (symbol in ALWAYS_ESTIMATED or not (counts or weighted)):
         return estimate * cum, np.full(T, SRC_ESTIMATE), []
-    kept, rejected = clean_counts(counts, days, cum, ADR_RATIO.get(symbol, 1.0))
-    v = np.full(T, np.nan)
-    for filed, shares in kept:
-        v[_after(days, filed) :] = shares
-    src = np.where(np.isfinite(v), SRC_FILED, SRC_NONE)
+    ratio = ADR_RATIO.get(symbol, 1.0)
+    confirm = [(c.as_of, c.shares / cum[_at(days, c.as_of)] * ratio) for c in weighted]
+    kept, rejected = clean_counts(counts, days, cum, ratio, confirm)
+    kept_weighted, _ = clean_counts(weighted, days, cum, ratio)
+    fv, fa = _in_force(kept, days)
+    wv, wa = _in_force(kept_weighted, days)
+    fresh_f, fresh_w = fa <= COUNT_MAX_AGE_DAYS, wa <= COUNT_MAX_AGE_DAYS
+    v = np.where(fresh_f, fv, np.where(fresh_w, wv, np.where(fa <= wa, fv, wv)))
+    src = np.where(fresh_f, SRC_FILED, np.where(fresh_w, SRC_WEIGHTED, np.where(np.isfinite(v), SRC_STALE, SRC_NONE)))
     have = np.flatnonzero(np.isfinite(v))
     if len(have):
         v[: have[0]] = v[have[0]]
@@ -463,18 +518,25 @@ def build_lake(
     member: dict[str, np.ndarray],
     counts: dict[str, list[tuple[np.datetime64, np.datetime64, float, str]]],
     symbol_on: Callable[[int, int], str] | None = None,
+    weighted: dict[str, list[tuple[np.datetime64, np.datetime64, float, str]]] | None = None,
 ) -> Lake:
     """Share paths and companies on top of prices and membership."""
     N, T = R.shape
     SH = np.full((N, T), np.nan)
     SRC = np.zeros((N, T), int)
     rejected: list[tuple[str, str, float]] = []
+    weighted = weighted or {}
     for k, iid in enumerate(ids):
         cum = split_factor(C[k], R[k])
         rows = [Count(f, e, v) for f, e, v, _ in counts.get(iid, [])]
-        SH[k], SRC[k], bad = share_path(symbol[k], rows, days, cum)
+        averages = [Count(f, e, v) for f, e, v, _ in weighted.get(iid, [])]
+        SH[k], SRC[k], bad = share_path(symbol[k], rows, days, cum, averages)
         rejected += [(symbol[k], str(c.filed), c.shares) for c in bad]
-    company = companies(ids, symbol, {i: {a for *_, a in rows} for i, rows in counts.items()})
+    filings: dict[str, set[str]] = defaultdict(set)
+    for table in (counts, weighted):
+        for i, rows in table.items():
+            filings[i] |= {a for *_, a in rows}
+    company = companies(ids, symbol, filings)
     return Lake(days, ids, symbol, O, C, R, member, company, SH, SRC, rejected, symbol_on or (lambda k, t: symbol[k]))
 
 
@@ -542,12 +604,29 @@ def load_lake(conn: Any, through: str | None = None) -> Lake:
     for i, acc, end, filed, shares in conn.execute(
         "select instrument_id::text, accession, period_end, "
         "(available_from at time zone 'America/New_York')::date, shares from lab.share_count "
-        "where share_check <> 'off_diluted' and instrument_id = any(%s::text[]::uuid[])",
-        (ids,),
+        "where share_check <> 'off_diluted' and shares >= %s and instrument_id = any(%s::text[]::uuid[])",
+        (MIN_COUNT, ids),
     ).fetchall():
         counts[i].append((np.datetime64(filed), np.datetime64(end), float(shares), acc))
-    emit(stage="lake", instruments=N, days=T, bars=len(rows), counts=sum(len(v) for v in counts.values()))
-    return build_lake(days, ids, symbol, O, C, R, member, counts, symbol_on)
+    weighted: dict[str, list[tuple[np.datetime64, np.datetime64, float, str]]] = defaultdict(list)
+    # A store filled before the weighted-average counts existed has no such table yet.
+    if conn.execute("select to_regclass('lab.share_weighted')").fetchone()[0]:
+        for i, acc, end, filed, shares in conn.execute(
+            "select instrument_id::text, accession, period_end, "
+            "(available_from at time zone 'America/New_York')::date, shares from lab.share_weighted "
+            "where shares >= %s and instrument_id = any(%s::text[]::uuid[])",
+            (MIN_COUNT, ids),
+        ).fetchall():
+            weighted[i].append((np.datetime64(filed), np.datetime64(end), float(shares), acc))
+    emit(
+        stage="lake",
+        instruments=N,
+        days=T,
+        bars=len(rows),
+        counts=sum(len(v) for v in counts.values()),
+        weighted_counts=sum(len(v) for v in weighted.values()),
+    )
+    return build_lake(days, ids, symbol, O, C, R, member, counts, symbol_on, weighted)
 
 
 def load_series(conn: Any, names: Iterable[str]) -> dict[str, dict[dt.date, float]]:
@@ -847,6 +926,9 @@ def rebuild_check(lake: Lake, official: dict[str, dict[dt.date, float]]) -> dict
         px = official[OFFICIAL[index]]
         r = np.array([np.nan] + [px[b] / px[a] - 1 if a in px and b in px else np.nan for a, b in zip(dates[:-1], dates[1:])])
         years = []
+        # The share count behind day t's weight is the one in force on t-1.
+        lagged = np.zeros_like(lake.SRC)
+        lagged[:, 1:] = lake.SRC[:, :-1]
         for y in sorted(set(year.tolist())):
             k = np.isfinite(r) & (year == y) & (np.arange(len(dates)) > 0) & (w.sum(0) > 0)
             if k.sum() < 20:
@@ -856,6 +938,11 @@ def rebuild_check(lake: Lake, official: dict[str, dict[dt.date, float]]) -> dict
             years.append(
                 {
                     "year": int(y),
+                    "weight_by_source": {
+                        name: round(100 * float((w[:, k] * (lagged[:, k] == code)).sum(0).mean()), 2)
+                        for name, code in SOURCE_NAMES
+                        if code not in (SRC_FILED, SRC_NONE)
+                    },
                     "days": int(k.sum()),
                     "correlation": round(float(np.corrcoef(a, b)[0, 1]), 4),
                     "agreement": round(100 * float(agree.mean()), 1),
@@ -865,15 +952,10 @@ def rebuild_check(lake: Lake, official: dict[str, dict[dt.date, float]]) -> dict
                     "passes": bool(np.corrcoef(a, b)[0, 1] >= 0.995 and agree.mean() >= 0.97),
                 }
             )
-        lagged = np.zeros_like(lake.SRC)
-        lagged[:, 1:] = lake.SRC[:, :-1]
         last = w[:, -1]
         out[index] = {
             "years": years,
-            "weight_by_source_last_day": {
-                name: round(100 * float(last[lagged[:, -1] == code].sum()), 2)
-                for name, code in (("filed", SRC_FILED), ("estimate", SRC_ESTIMATE), ("backfilled", SRC_BACKFILLED), ("none", SRC_NONE))
-            },
+            "weight_by_source_last_day": {name: round(100 * float(last[lagged[:, -1] == code].sum()), 2) for name, code in SOURCE_NAMES},
             "members_last_day": int((last > 0).sum()),
             "unweighted_members_last_day": sorted(
                 lake.symbol[k] for k in np.flatnonzero(lake.member[index][:, -1] & ~(last > 0))
@@ -949,11 +1031,13 @@ def main(argv: list[str] | None = None) -> int:
             result = rebuild_check(lake, series)
             (out_dir / "check.json").write_text(json.dumps(result, indent=1))
             for index in INDEXES:
-                print(f"\n{index.upper()}: year  days  correlation  up/down agreement  mean miss  largest  passes")
+                print(f"\n{index.upper()}: year  days  correlation  up/down agreement  mean miss  largest  passes  weight on weighted / stale / estimate / backfilled counts")
                 for y in result[index]["years"]:
+                    by = y["weight_by_source"]
                     print(
                         f"  {y['year']}  {y['days']:4d}  {y['correlation']:.4f}  {y['agreement']:5.1f}% ({y['disagree']})"
-                        f"  {y['mean_miss_bp']:5.1f} bp  {y['largest_miss_bp']:4.0f} bp  {'yes' if y['passes'] else 'NO'}"
+                        f"  {y['mean_miss_bp']:5.1f} bp  {y['largest_miss_bp']:4.0f} bp  {'yes' if y['passes'] else 'NO '}"
+                        f"  {by['weighted']:5.2f}% / {by['stale']:5.2f}% / {by['estimate']:5.2f}% / {by['backfilled']:5.2f}%"
                     )
                 print(f"  weight by share-count source on the last day: {result[index]['weight_by_source_last_day']}")
                 if result[index]["unweighted_members_last_day"]:
