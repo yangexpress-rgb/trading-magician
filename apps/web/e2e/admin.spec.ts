@@ -1,30 +1,20 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
-import { createDb, setPlatformAdmin } from '@tm/db';
+import { makeAdmin } from './admin-helpers';
 import { PASSWORD, signIn, signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /** The admin page (ADR 0037). */
 
 const sections = (page: Page) => page.getByRole('navigation', { name: 'Admin sections' });
 
-async function makeAdmin(email: string): Promise<void> {
-  const ownerUrl = process.env.DATABASE_URL;
-  const authUrl = process.env.DATABASE_AUTH_URL;
-  if (!ownerUrl || !authUrl) throw new Error('DATABASE_URL and DATABASE_AUTH_URL are required');
-  const owner = createDb(ownerUrl, { max: 1 });
-  const auth = createDb(authUrl, { max: 1 });
-  try {
-    expect(await setPlatformAdmin(owner.db, auth.db, email, true)).toMatchObject({ changed: true });
-  } finally {
-    await Promise.all([owner.close(), auth.close()]);
-  }
-}
-
 test('only admins see the admin page', async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail('not-admin'));
   await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(0);
   const res = await page.goto('/admin/users');
   expect(res?.status()).toBe(404);
+  // Help and Ask AI are Admin tabs (N769); the old addresses lead there too.
+  for (const path of ['/admin/help', '/admin/ask-ai', '/help', '/help/ask-ai'])
+    expect((await page.goto(path))?.status()).toBe(404);
 });
 
 test('an admin creates invite codes, locks and unlocks a tester, and resets a password', async ({
@@ -40,7 +30,7 @@ test('an admin creates invite codes, locks and unlocks a tester, and resets a pa
   await makeAdmin(adminEmail);
 
   await page.goto('/strategy-lab');
-  await page.getByRole('link', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'System health' })).toBeVisible();
 
   // Invite codes: shown once after creating, then listed in full (N238).

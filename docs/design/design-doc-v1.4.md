@@ -55,7 +55,7 @@ The product has five work areas, each a primary tab:
 4. **Performance**: results by strategy, account, asset and period (§13).
 5. **Settings**: profile, data feeds, trading platforms and accounts, AI agents, billing, notifications and security (§15).
 
-Help (the new-user guide) follows Settings; platform admins also see Admin (§5.1). Help has two tabs, Help and **Ask AI** (§5.5, N701).
+Platform admins also see Admin after Settings (§5.1); its last two tabs are Help (the new-user guide) and **Ask AI** (§5.5, N701, N769).
 
 ### 1.1 Core product principles
 
@@ -180,10 +180,9 @@ The sidebar, in order:
 3. **Orders** (`/orders`).
 4. **Performance** (`/performance`).
 5. **Settings** (`/settings`): Profile, Data feeds, Trading platforms and accounts, AI agents, Subscription and billing, Notifications and security.
-6. **Help** (`/help`): the new-user guide video, where later help topics can join (N248, O154).
-7. **Admin** (`/admin`), for platform admins only (N25).
+6. **Admin** (`/admin`), for platform admins only (N25). Its tabs: Overview, Users, Invite codes, Audit log, then **Help** (`/admin/help`, the new-user guide video, N248, O154) and **Ask AI** (`/admin/ask-ai`, §5.5, N701). There is no Help item in the sidebar or the phone's More list (N769, Yong 2026-12-17); `/help` and `/help/ask-ai` lead to the Admin tabs. Members who are not admins see the guide only as the welcome card on Strategy Lab, which names Admin › Help only for admins.
 
-The header holds Notifications with an unread count; the sidebar also has **Install desktop app** (§5.4); Ask AI is a tab under Help (§5.5, N701).
+The header holds Notifications with an unread count; the sidebar also has **Install desktop app** (§5.4); Ask AI is a tab under Admin (§5.5, N701, N769).
 
 - **Phones (N553, N554, N693).** The phone's bottom bar reads Home · Strategies · Orders · Performance · More (N693, 2026-12-10: running strategies took Sentiment's place); More lists each Market tool (formerly Quantitative Research) on its own row, Sentiment included, and the research tab strip is hidden on phones. The indices strip shows one card per index on phones. Desktop is unchanged. The phone's Home has no title row: no "Home" title or "Updated" time, so the indices block starts the page (N696). On phones Home's Holdings section is called Runs (N697): per broker account, the cash/long/short bar, the holdings folded under a Holdings button (closed by default), then the account's cycles as Execution › Cycles cards, latest activity first (a close, or the entry while open), ten shown with Show all for the rest; Details opens the cycle record. Desktop Home keeps Holdings. Phone cycle cards fit the screen width (lines wrap instead of pushing the page sideways), and Details is a small button at each card's bottom right beside Net P/L and Return (N698).
 
@@ -221,7 +220,7 @@ Content (what the person entered and what the app produced: names, descriptions,
 
 ### 5.5 Ask AI panel
 
-**Since N701 (Yong 2026-12-10):** Ask AI is Help's second tab (/help/ask-ai), the chat shown in the page; the sidebar button and the side panel described below are gone, and no screen is shared (the tab is the page). The rest (one agent, chat or link agents, tools) is unchanged.
+**Since N701 (Yong 2026-12-10):** Ask AI is a tab, under Admin since N769 (/admin/ask-ai; Help's second tab /help/ask-ai before that), the chat shown in the page; the sidebar button and the side panel described below are gone, and no screen is shared (the tab is the page). The rest (one agent, chat or link agents, tools) is unchanged.
 
 An **Ask AI** button in the sidebar opens a panel on the right of every signed-in page (beside the page on wide screens, over it on narrow ones; open or closed is remembered per browser). It reads the screen: page heading and title, focus chips from the address (strategy, theory, pattern, scan, symbol, back test) and the page text, which the person can leave out or trim (N272, ADR 0093).
 
