@@ -15,8 +15,12 @@ test('the rules page lists the rule in words, saves a threshold edit and lists t
   await page.goto('/settings/rules');
 
   const card = page.getByRole('region', { name: 'Books over the account' });
-  await expect(card).toContainText('Notify when invested is over 50% and books are over 200%.');
-  await expect(card).toContainText('Hard error when invested is over 80% and books are over 150%.');
+  await expect(card).toContainText(
+    'Notify when invested is over 50.00% and books are over 200.00%.',
+  );
+  await expect(card).toContainText(
+    'Hard error when invested is over 80.00% and books are over 150.00%.',
+  );
 
   // Step 5 (N613): the group 1 conversions are rules too, each on its own readings.
   const sitOut = page.getByRole('region', { name: 'Options sat out as too wide to trade' });
@@ -49,12 +53,12 @@ test('the rules page lists the rule in words, saves a threshold edit and lists t
   const editor = page.getByRole('region', { name: 'Edit Books over the account' });
   const hard = editor.getByRole('group', { name: 'Hard error' });
   await hard.getByLabel('Percent').first().fill('75');
-  await expect(hard).toContainText('invested is over 75% and books are over 150%');
+  await expect(hard).toContainText('invested is over 75.00% and books are over 150.00%');
   await editor.getByRole('button', { name: 'Save rule' }).click();
 
   const saved = page.getByRole('region', { name: 'Books over the account' });
   await expect(saved).toContainText(
-    'Hard error when invested is over 75% and books are over 150%.',
+    'Hard error when invested is over 75.00% and books are over 150.00%.',
   );
 
   const builtIns = page.getByRole('region', { name: 'Built-in rules' });

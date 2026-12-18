@@ -104,7 +104,7 @@ function CandidateCard({
           after costs (t {c.t.toFixed(2)}).
         </li>
         <li>
-          Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95% (deflated
+          Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95.00% (deflated
           Sharpe on{' '}
           {pooled
             ? `the effective number of candidates tested out of sample; ${pct(c.dsrRaw, 0)} counting each`

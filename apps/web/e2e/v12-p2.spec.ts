@@ -300,7 +300,7 @@ test('risk % of equity sized from ATR, with an ATR stop, explained per trade', a
     .getByRole('region', { name: 'Back test results' })
     .getByRole('region', { name: 'Cycle 1', exact: true });
   await expect(card.getByText('Sized from risk % of equity')).toBeVisible({ timeout: 15_000 });
-  await expect(card.getByText(/^Risk 1% of \$[\d,.]+ equity = /)).toBeVisible();
+  await expect(card.getByText(/^Risk 1\.00% of \$[\d,.]+ equity = /)).toBeVisible();
   await card.getByText(/^While open/).click();
   await expect(
     card.getByText(/^Stop [\d.]+ = entry [\d.]+ − 1 × ATR [\d.]+$/).first(),
