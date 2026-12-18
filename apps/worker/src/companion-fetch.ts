@@ -84,10 +84,14 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         return encodeBars(results);
       }
       case 'filings': {
-        const { instruments } = request as {
+        const { instruments, syncedSince } = request as {
           instruments: { id: string; symbol: string; cik?: number }[];
+          syncedSince?: string;
         };
-        const filings = await deps.fundamentals(userId, instruments, { perSymbolWarnings: false });
+        const filings = await deps.fundamentals(userId, instruments, {
+          perSymbolWarnings: false,
+          ...(syncedSince ? { syncedSince: new Date(syncedSince) } : {}),
+        });
         return { byId: [...filings.byId] } satisfies FetchAnswers['filings'];
       }
       case 'events': {

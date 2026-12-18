@@ -40,6 +40,8 @@ export interface FundamentalsLoadOptions {
   budgetMs?: number;
   /** One warning per symbol without filings (default); false leaves them out. */
   perSymbolWarnings?: boolean;
+  /** Read a company again, whatever its age, when it was last read before this instant. */
+  syncedSince?: Date;
 }
 
 export type FundamentalsLoader = (
@@ -109,7 +111,8 @@ export function fundamentalsLoader(options: FundamentalsLoaderOptions): Fundamen
     }
     for (const cik of unique) {
       const last = synced.get(cik);
-      if (last && now().getTime() - last.getTime() < ttlMs) continue;
+      const stale = load.syncedSince !== undefined && last !== undefined && last < load.syncedSince;
+      if (last && !stale && now().getTime() - last.getTime() < ttlMs) continue;
       if (load.budgetMs !== undefined && Date.now() - started >= load.budgetMs) {
         unsynced++;
         continue;

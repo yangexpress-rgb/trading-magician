@@ -45,7 +45,12 @@ import {
 export type SnapshotFilings = (
   userId: string,
   instruments: readonly { id: string; symbol: string; cik?: number }[],
-  load?: { perSymbolWarnings?: boolean; onProgress?: () => Promise<void> },
+  load?: {
+    perSymbolWarnings?: boolean;
+    onProgress?: () => Promise<void>;
+    /** Read a company again when it was last read before this instant. */
+    syncedSince?: Date;
+  },
 ) => Promise<{ byId: Map<string, FundamentalObservation[]> }>;
 
 /**

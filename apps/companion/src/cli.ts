@@ -549,7 +549,9 @@ async function labShares(args: string[], home: string): Promise<number> {
         refresh: args.includes('--refresh'),
         log: out,
       });
-      out(`${r.withCounts} of ${r.members} member(s) asked have filed share counts.`);
+      out(
+        `${r.withCounts} of ${r.members} member(s) asked have filed share counts; ${r.withWeighted} have weighted-average counts.`,
+      );
       return 0;
     }
     if (action === 'rejected') {
@@ -563,7 +565,7 @@ async function labShares(args: string[], home: string): Promise<number> {
       return 0;
     }
     const gaps = await shares.shareGaps(store.sql);
-    out('symbol    member-days without a filed count   first .. last');
+    out('symbol    member-days without a filed or weighted count   first .. last');
     for (const g of gaps)
       out(
         `${g.symbol.padEnd(9)} ${String(g.memberDays).padStart(10)}   ${g.firstGap} .. ${g.lastGap}`,

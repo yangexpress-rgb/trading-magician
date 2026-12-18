@@ -36,6 +36,12 @@ export const FUNDAMENTAL_FIELDS = [
   'ocf_ttm',
   /** Payments to acquire property, plant and equipment, trailing twelve months. */
   'capex_ttm',
+  /**
+   * Weighted-average diluted shares of the newest period a filing reports (basic where diluted is
+   * not tagged). Not a count on a date: it stands in where the cover page gives none the feed can
+   * read, as for companies that list each share class apart (index outlook reading 27).
+   */
+  'weighted_shares',
 ] as const;
 export type FundamentalField = (typeof FUNDAMENTAL_FIELDS)[number];
 
