@@ -53,7 +53,7 @@ export async function mintAgentToken(
   const { token, connection } = await withTenant(appDb(), tenant, (tx) =>
     createTokenConnection(tx, tenant.userId, parsed.data),
   );
-  revalidatePath('/settings/ai-agents');
+  revalidatePath('/admin/ai-agents');
   return { status: 'created', token, connection };
 }
 
@@ -90,7 +90,7 @@ export async function connectWithKey(
       expiry: '90d',
     }),
   );
-  revalidatePath('/settings/ai-agents');
+  revalidatePath('/admin/ai-agents');
   return { ok: true, token };
 }
 
@@ -104,7 +104,7 @@ export async function disconnectAgent(profileId: string): Promise<void> {
       }
     }
   });
-  revalidatePath('/settings/ai-agents');
+  revalidatePath('/admin/ai-agents');
 }
 
 /** Revokes a connection with immediate effect. */
@@ -112,7 +112,7 @@ export async function revokeAgent(id: string): Promise<void> {
   const tenant = await requireTenant();
   if (!z.uuid().safeParse(id).success) return;
   await withTenant(appDb(), tenant, (tx) => revokeAgentConnection(tx, tenant.userId, id));
-  revalidatePath('/settings/ai-agents');
+  revalidatePath('/admin/ai-agents');
 }
 
 export interface AskAiAgentState {

@@ -113,16 +113,16 @@ function unauthorized(appUrl: string, id: JsonRpcId, message: string, invalid: b
   return json(rpcError(id, -32001, message), 401, { 'www-authenticate': challenge });
 }
 
-/** "Settings › AI agents" → "Settings > AI agents": headers carry ASCII only, no quotes. */
+/** "Admin › AI agents" → "Admin > AI agents": headers carry ASCII only, no quotes. */
 export function headerText(message: string): string {
   return message.replace(/›/g, '>').replace(/[^\x20-\x7e]|"/g, '');
 }
 
 const REFUSALS: Record<Exclude<ResolvedAgentCredential['state'], 'ok'>, string> = {
   revoked:
-    'This agent connection was revoked. Connect again in Trading Magician › Settings › AI agents.',
+    'This agent connection was revoked. Connect again in Trading Magician › Admin › AI agents.',
   expired:
-    'This agent connection has expired. Connect again in Trading Magician › Settings › AI agents.',
+    'This agent connection has expired. Connect again in Trading Magician › Admin › AI agents.',
   closed: 'This Trading Magician account is closed or locked.',
 };
 
@@ -325,7 +325,7 @@ async function callTool(
           error: {
             code: 'insufficient_scope',
             message:
-              'This connection is read only. To let this agent create and change strategies and run back tests, connect it again with "Can view and make changes" in Trading Magician › Settings › AI agents.',
+              'This connection is read only. To let this agent create and change strategies and run back tests, connect it again with "Can view and make changes" in Trading Magician › Admin › AI agents.',
           },
         },
         true,

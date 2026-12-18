@@ -21,18 +21,18 @@ export const POST = api(async (request, { tx, userId }) => {
   if (!agent || isLinkProvider(agent.provider)) {
     return errorResponse(
       'invalid_state',
-      'Choose an AI agent with an API key in Settings › AI agents to chat here.',
+      'Choose an AI agent with an API key in Admin › AI agents to chat here.',
     );
   }
   if (!agent.apiKey) {
     return errorResponse(
       'invalid_state',
-      "Your AI agent's key can no longer be read. Enter it again in Settings › AI agents.",
+      "Your AI agent's key can no longer be read. Enter it again in Admin › AI agents.",
     );
   }
   const model = agent.model || DEFAULT_MODELS[agent.provider];
   if (!model) {
-    return errorResponse('invalid_state', 'Name the model in Settings › AI agents.');
+    return errorResponse('invalid_state', 'Name the model in Admin › AI agents.');
   }
   const turns = body.turns.map((t, i) =>
     i === body.turns.length - 1 && body.screen

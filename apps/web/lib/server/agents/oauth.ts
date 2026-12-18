@@ -61,7 +61,7 @@ export function protectedResourceMetadata(appUrl: string) {
     scopes_supported: SCOPES,
     bearer_methods_supported: ['header'],
     resource_name: 'Trading Magician',
-    resource_documentation: `${origin(appUrl)}/settings/ai-agents`,
+    resource_documentation: `${origin(appUrl)}/admin/ai-agents`,
   };
 }
 

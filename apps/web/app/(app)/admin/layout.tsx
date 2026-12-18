@@ -14,6 +14,8 @@ const SECTIONS = [
   // Help's two tabs moved here; the sidebar has no Help (N769, Yong 2026-12-17).
   { href: '/admin/help', label: 'Help' },
   { href: '/admin/ask-ai', label: 'Ask AI' },
+  // Moved from Settings (N792, Yong 2026-12-18).
+  { href: '/admin/ai-agents', label: 'AI agents' },
 ];
 
 /** The admin page (ADR 0037). Anyone who is not an admin gets a 404. */

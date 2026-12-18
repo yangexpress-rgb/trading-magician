@@ -6,7 +6,7 @@ import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
  * Ask AI (N272, N274; ADR 0093, 0094), a tab (N701) under Admin (N769): a chat
- * with the one AI agent the person chose in Settings › AI agents. A stand-in OpenAI-compatible
+ * with the one AI agent the person chose in Admin › AI agents. A stand-in OpenAI-compatible
  * service on this machine plays the agent; Muse's own page is not opened.
  */
 
@@ -77,7 +77,7 @@ test('chats with the chosen agent under Admin, using the app tools', async ({ pa
   let panel = await openPanel(page);
   await expect(panel.getByRole('link', { name: /Choose your agent/ })).toBeVisible();
 
-  await page.goto('/settings/ai-agents');
+  await page.goto('/admin/ai-agents');
   const card = page.locator('#ask-ai');
   // Checked again until the page has hydrated and shows the service's fields.
   await expect(async () => {
@@ -118,7 +118,7 @@ test('chats with the chosen agent under Admin, using the app tools', async ({ pa
   expect(followUp?.slice(0, 4)).toEqual(['system', 'user', 'assistant', 'user']);
 
   // The panel's tool calls show in Activity.
-  await page.goto('/settings/ai-agents#activity');
+  await page.goto('/admin/ai-agents#activity');
   await expect(page.getByText('Ask AI panel').first()).toBeVisible();
 
   // New chat starts afresh.
@@ -161,7 +161,7 @@ for (const agent of linkAgents) {
     const email = uniqueEmail(`askai-${agent.name.toLowerCase()}`);
     await signUpAndVerify(page, email);
     await makeAdmin(email);
-    await page.goto('/settings/ai-agents');
+    await page.goto('/admin/ai-agents');
     const card = page.locator('#ask-ai');
     await expect(async () => {
       await card.getByRole('radio', { name: agent.radio }).check();

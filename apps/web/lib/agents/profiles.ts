@@ -2,7 +2,7 @@
  * Agent profiles (Bring your own AI agent brief §2a, ADR 0092): which AI
  * agents the app knows how to connect, and what each one's connect panel
  * shows. Profiles are data: a new agent is a new entry here, not new
- * plumbing. Settings › AI agents and the consent screen render from this list.
+ * plumbing. Admin › AI agents and the consent screen render from this list.
  */
 
 export type AgentAuth = 'oauth' | 'token';
