@@ -1,6 +1,7 @@
 import { listStrategiesQuery } from '@tm/contracts';
 import {
   eq,
+  getCurrentConvention,
   listStrategies,
   loadStrategyRow,
   optionUnderlyingOptions,
@@ -28,6 +29,7 @@ import { requireTenant } from '@/lib/server/session';
 import { type CopySource, NewStrategyButton, type WheelChoices } from './new-strategy';
 import { BulkArchiveActions } from './bulk-archive';
 import { StrategiesTable } from './strategies-table';
+import { NumberLegend } from '@/components/strategy/number-legend';
 import { ToolbarSlotProvider } from '@/components/list/toolbar-slot';
 import { TradingStrategyNav } from '@/components/trading/trading-strategy-nav';
 
@@ -61,7 +63,7 @@ export default async function StrategyLabPage({
   const q = parsed.success ? parsed.data : listStrategiesQuery.parse({});
   const updated = one('updated') as keyof typeof UPDATED_PRESETS | undefined;
   const days = updated ? UPDATED_PRESETS[updated] : undefined;
-  const { items, total, instrumentOptions, copySources, wheel } = await withTenant(
+  const { items, total, instrumentOptions, copySources, wheel, convention } = await withTenant(
     appDb(),
     tenant,
     async (tx) => ({
@@ -86,6 +88,8 @@ export default async function StrategyLabPage({
       copySources: await copySourcesFor(tx, one('copy')),
       // A Wheel (ADR 0126) needs an underlying in the options recording and an account.
       wheel: optionsTradingEnabled() ? await wheelChoices(tx) : undefined,
+      // The number legend's letters (N790); none in effect means no legend.
+      convention: await getCurrentConvention(tx).catch(() => undefined),
     }),
   );
   const filtered = Boolean(
@@ -198,9 +202,19 @@ export default async function StrategyLabPage({
         ) : (
           <ShareSelection>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm text-ink-muted" aria-live="polite">
-                {total === 1 ? '1 strategy' : `${total} strategies`}
-              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm text-ink-muted" aria-live="polite">
+                  {total === 1 ? '1 strategy' : `${total} strategies`}
+                </p>
+                {/* What S00417-SD's letters mean, from the convention in effect (N790). */}
+                {convention && (
+                  <NumberLegend
+                    assetClass={convention.tables.assetClass}
+                    timeframe={convention.tables.timeframe}
+                    example={items.find((i) => i.labNumber)?.labNumber}
+                  />
+                )}
+              </div>
               {/* Bulk Archive and Restore beside Share selected (N727). */}
               <ShareSelectedBar
                 isAdmin={admin}

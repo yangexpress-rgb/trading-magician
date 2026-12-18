@@ -279,7 +279,7 @@ const listStrategiesTool = tool({
   name: 'list_strategies',
   title: 'List strategies',
   description:
-    "The person's Strategy Lab strategies, by number. `total` counts every match; page with limit and offset.",
+    'The person\'s Strategy Lab strategies, by number. `total` counts every match; page with limit and offset. A group strategy\'s `universe` says what it trades ("S&P 500 members"); `instruments` then holds only its anchor symbol.',
   scope: 'read',
   input: z.object({
     query: z
@@ -315,6 +315,7 @@ const listStrategiesTool = tool({
         theory: s.theoryNumber,
         status: s.status,
         instruments: s.instruments.map((i) => i.symbol),
+        universe: s.universe,
         versionNo: s.currentVersionNo,
         latestBacktest: s.latestBacktest,
         archived: s.archivedAt !== null,

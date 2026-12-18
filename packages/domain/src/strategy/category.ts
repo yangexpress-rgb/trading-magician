@@ -1,4 +1,5 @@
 import { MACHINE_FORM } from './machine-schema';
+import { stockGroup } from '../market/stock-groups';
 import type { StrategyDefinition } from './schema';
 import { hasOptionLegs, hasOptionRules } from './validate-options';
 
@@ -35,3 +36,23 @@ export function strategyCategory(
 
 export const isStrategyCategory = (v: unknown): v is StrategyCategory =>
   typeof v === 'string' && (STRATEGY_CATEGORIES as readonly string[]).includes(v);
+
+/**
+ * What a group strategy trades, in words for lists (N790, spec Dec 18 P3-11):
+ * "S&P 500 members" for a built-in group, "Own list of 12 stocks" for the
+ * person's own list. Null for strategies that trade named assets (their
+ * instruments say it) and for state machines. A group strategy also keeps an
+ * anchor instrument (often SPY), so lists showed that symbol, which read as if
+ * the strategy traded SPY.
+ */
+export function strategyUniverse(
+  def: StrategyDefinition | { form: typeof MACHINE_FORM },
+): string | null {
+  if ((def as { form?: unknown }).form === MACHINE_FORM) return null;
+  const trade = (def as StrategyDefinition).trade;
+  if (!trade || trade.kind !== 'group') return null;
+  const u = trade.universe;
+  if (u.type === 'builtin') return `${stockGroup(u.id).label} members`;
+  const n = u.instrumentIds.length;
+  return `Own list of ${n} ${n === 1 ? 'stock' : 'stocks'}`;
+}
