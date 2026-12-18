@@ -14,9 +14,7 @@ import {
   atrStopText,
   sizingText,
   metricTiles,
-  orderedWarnings,
   thin,
-  withOutcome,
 } from './backtest-text';
 
 const metrics: BacktestMetrics = {
@@ -224,62 +222,5 @@ describe('members as of and priceable (O207, O208)', () => {
     expect(membersAsOfText('Dow 30', { asOf: '', pointInTime: false })).toMatch(
       /as of its first refresh: today’s list/,
     );
-  });
-});
-
-describe('runs that never traded (N766)', () => {
-  const zero: BacktestMetrics = {
-    initialCapital: '10000',
-    finalEquity: '10000',
-    netReturnPct: '0',
-    grossReturnPct: '0',
-    maxDrawdownPct: '0',
-    winRatePct: null,
-    profitFactor: null,
-    sharpe: null,
-    cycles: 0,
-    closedCycles: 0,
-    orders: 0,
-    fills: 0,
-    commission: '0',
-    slippage: '0',
-    borrow: '0',
-    averageExposurePct: '0',
-  };
-
-  it('shows the reason instead of 0% on the Net return tile', () => {
-    const tiles = withOutcome(metricTiles(zero), {
-      outcome: 'orders_rejected',
-      flags: ['no_trades', 'orders_rejected'],
-      rejected: [{ code: 'buying_power', count: 1 }],
-      reason: '0 trades — orders rejected for buying power',
-    });
-    expect(tiles[0]).toMatchObject({
-      label: 'Net return',
-      value: '0 trades',
-      detail: '0 trades — orders rejected for buying power',
-    });
-  });
-
-  it('leaves a normal run untouched', () => {
-    const tiles = metricTiles({ ...zero, fills: 2 });
-    expect(
-      withOutcome(tiles, { outcome: 'traded', flags: [], rejected: [], reason: null }),
-    ).toEqual(tiles);
-  });
-
-  it('puts order problems before data notes', () => {
-    const lines = orderedWarnings([
-      { code: 'data:VIX: a', message: 'VIX a', count: 1 },
-      { code: 'data:SPY: b', message: 'SPY b', count: 1 },
-      { code: 'no_bars', message: 'No bars', count: 1 },
-      { code: 'buying_power', message: 'Buying power', count: 1 },
-    ]);
-    expect(lines.map((l) => [l.code, l.kind])).toEqual([
-      ['buying_power', 'order'],
-      ['no_bars', 'other'],
-      ['data:VIX: a', 'data'],
-      ['data:SPY: b', 'data'],
-    ]);
   });
 });
