@@ -83,7 +83,9 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         return encodeBars(results);
       }
       case 'filings': {
-        const { instruments } = request as { instruments: { id: string; symbol: string }[] };
+        const { instruments } = request as {
+          instruments: { id: string; symbol: string; cik?: number }[];
+        };
         const filings = await deps.fundamentals(userId, instruments, { perSymbolWarnings: false });
         return { byId: [...filings.byId] } satisfies FetchAnswers['filings'];
       }

@@ -126,6 +126,12 @@ describe('point-in-time fundamentals sync', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  it("reads a given SEC number in place of today's ticker's (a former holding company)", async () => {
+    const result = await load()(user, [{ id: 'old', symbol: 'NOPE', cik: 9_900_002 }]);
+    expect(result.warnings).toEqual([]);
+    expect(result.byId.get('old')?.length).toBeGreaterThan(0);
+  });
+
   it('is out of reach of the web login', async () => {
     await expect(t.appSql`select count(*) from fundamental_observation`).rejects.toThrow(
       /permission denied/,

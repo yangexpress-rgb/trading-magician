@@ -1,9 +1,10 @@
-# ML spec — Daily index outlook (SPX, NDX) v1.3
+# ML spec — Daily index outlook (SPX, NDX) v1.4
 
 Owner: Yong · Author: Claude · Date: 2026-12-18 · Status: for build
 Change in v1.1 (owner decision): the targets are the S&P 500 index (SPX) and the Nasdaq-100 index (NDX) themselves, not the SPY/QQQ ETFs. ETFs are not used as targets or as stand-ins anywhere. The pre-open view is built bottom-up from the member stocks.
 Change in v1.2 (owner input): most days are near 50/50, but some setups are much more predictable (example: the owner was over 70% confident before the Dec 17 open that both indexes would rise, and they did). The design must let high probabilities through when history supports them, find and show those setups explicitly, and log the owner's own pre-open call so the two can be compared. New sections 6a, 6b and 10a; changes in sections 6, 8, 10 and 11.
 Change in v1.3 (owner input): keep a permanent record of every day's predictions vs what happened, and feed it back to the ML on a schedule so it can find what would make predictions more accurate. New section 10b (feedback loop, champion/challenger); section 9 step 4 changed.
+Change in v1.4 (owner input): the purpose is to build up, over time, the kind of judgment an experienced trader uses on setup days, and get it right most of the time on those days. Besides testing setups the owner names, the system must discover setups on its own. New section 6c; section 10b monthly job extended. Also adds the owner's first named setup, "Healthy-market dip" (section 6a).
 Related: ADR 0086 (frozen predictions), ADR 0210 (ml_v1 store), ml_regime_timing_spec_v1.md, ml_ui_spec_v1.md
 
 ## 1. Goal
@@ -92,11 +93,34 @@ Alongside the model, keep a small library of named pre-open setups, each a plain
 - **Strong pre-market against trend:** implied pre-market move ≥ +0.8% (or ≤ −0.8%) with top-10 weights moving the same way.
 - **Overbought exhaustion:** index 5-day return ≥ +3%, RSI(2) ≥ 95, implied pre-market move ≤ 0.
 - **Event day:** FOMC/CPI/NFP day with VIX ≥ 20 (expected to be _less_ predictable; useful as a "low confidence" flag).
+- **Healthy-market dip** (owner, from his Dec 17 read), three variants frozen now:
+  - Loose: ≥3 down days in last 5; 5d return ≤ −1.0%; VIX 13–32; BAA10Y 20d change ≤ +0.20; ≥35% of members above 200d.
+  - Middle: ≥3 down days in last 5; 5d return ≤ −1.5%; VIX 15–30 and 1d VIX change ≤ +20%; BAA10Y 20d change ≤ +0.15; ≥40% of members above 200d.
+  - Strict: ≥4 down days in last 5; 5d return ≤ −2.0%; same VIX/credit filters as Middle; ≥50% of members above 200d.
+    Outcomes: next-day close-to-close (main) and next 3-day return. Pre-2016 tested without the breadth filter, reported separately.
 - Plus any setup the owner names (section 6b).
 
 For each setup and each of the four series, report on 2016–2024 (and pre-2016 where index-level data allows): number of days, up rate, Wilson 90% interval, average return, and the same split by year. A setup is "established" only if it has ≥ 40 days, its interval's lower bound is above 55% (or the upper bound is below 45% for down setups), and it holds in at least 2 of 3 of 2022–2024. Freeze rule thresholds on 2016–2021 like everything else; no tuning thresholds on 2022–2024.
 
 Setups are not traded and not added to the model as hand-made labels. They are features the model may use, and a separate, explainable display.
+
+## 6c. Automated setup discovery
+
+The machine searches for setups itself, so the library is not limited to what people think of.
+
+**Search space.** Rules of 1 to 3 conditions, each a threshold on one section 5 feature at fixed quantile cut points (10/20/30/70/80/90th percentile from the training period), combined with AND. Optionally a 4th condition from the pre-market family only. Use a rule learner (e.g. shallow decision trees on many bootstrap samples, or RuleFit/SIRUS-style extraction) to propose candidates; brute force over a capped list is fine too. Log the total number of candidates tried.
+
+**Three stages, never reused:**
+
+1. _Discover_ on 2016–2020 (member-free rules may use 1990–2020): keep candidates with ≥ 60 days and an up rate ≥ 60% or ≤ 40%.
+2. _Confirm_ on 2021: keep those whose up rate stays on the same side of 55/45 with ≥ 15 days. Then collapse near-duplicates: rules whose fired days overlap > 70% keep only the simplest.
+3. _Validate_ on 2022–2024: Wilson 90% interval clear of 55% (or 45%), holds in 2 of 3 years, and Benjamini–Hochberg at q = 0.10 over everything that reached this stage. The adjustment must also reflect the size of the stage-1 search, so report the expected number of false finds.
+
+A rule that passes all three becomes an established setup under a plain-English name and description written from its conditions (for example "Down 4 of 5 days, VIX 18–28, credit calm, ≥ 60% of weight up pre-market"). It is then treated like any other section 6a setup: shown on the card when it fires, used as a model feature, tracked live, and retired if its live and updated history falls below the section 6a bar.
+
+**Cadence.** First run with the Phase 2 model. Then the monthly job (section 10b) reruns discovery once a quarter with the window rolled forward; new finds start as "candidate — live check" and need ≥ 30 live firing days before they show as established on the card. The holdout (2025-01-02+) is never used for discovery or validation until a series passes.
+
+**Report.** Each run writes a note to the Drive specs folder: how many candidates were tried and how many survived each stage, the survivors with their full history, the near-misses, and how the owner's named setups compare with the machine's.
 
 ## 6b. Owner's pre-open call
 
@@ -162,7 +186,7 @@ date · series · snapshot · model version · p_up · tier · setups fired · t
 **Monthly refresh (first trading day of each month), automatic:**
 
 1. Retrain the current model (the champion) on all data up to the prior month-end, same frozen settings, expanding window. New model version id. It goes live only if its last-24-month walk-forward log loss is not worse than the previous version's by more than 1%; otherwise the previous version stays live and the report says why.
-2. Recompute every setup's history including the new month. A setup becomes established, or loses that status, by the section 6a rules.
+2. Recompute every setup's history including the new month. A setup becomes established, or loses that status, by the section 6a rules. Once a quarter, rerun section 6c discovery.
 3. **Error review**, written to a monthly note in the Drive specs folder:
    - forward record by tier, model vs owner vs baselines, calibration table;
    - the biggest misses (confident and wrong) with their features and setups;
@@ -205,7 +229,8 @@ mlSummary push: add `indexOutlook` (today's 4×2 predictions, yesterday's outcom
 ## 12. Deliverables
 
 1. Data check note (section 5 questions answered, including the member-rebuild validation) before training.
-   1a. Setup library report (section 6a) and the Dec 17, 2026 reconstruction (section 6b), before or together with the model report.
+   1a. Setup library report (section 6a, including Healthy-market dip) and the Dec 17, 2026 reconstruction (section 6b), before or together with the model report.
+   1c. Automated setup discovery (section 6c): first run with the Phase 2 model, then quarterly; one Drive note per run.
    1b. Daily record table and replay test (a scored day can be recomputed bit-for-bit from its stored feature vector and model version); monthly refresh job; monthly error-review note; challenger shadow runs; version change log (section 10b).
 2. Feature build + training + walk-forward report in the Drive specs folder: per series and snapshot, all section 8 metrics, baseline comparison, feature-family ablation, calibration tables.
 3. Live job (close, preopen, scoring), frozen per ADR 0086.
@@ -258,3 +283,30 @@ Data check notes: part 1 (Drive "Index outlook – §5 data check, part 1") and 
     - Phase 1 starts with the data step: members' pre-market bars, share counts as filed, TLT/HYG/LQD/GLD/UUP/USO, and the FOMC/CPI/NFP table.
     - The 09:10 and 16:30 live jobs also run in Phase 1, recording baselines, setups and the owner's calls before the model exists.
     - The pass bar (§8) is unchanged.
+16. **Member rebuild: filed share counts** (measured on the Mac 2026-12-18; proposed to the owner).
+    - Each filing's count is the newest period it gives; later filings restating older quarters never replace a filed count.
+    - A count more than 1.5 times off the diluted share count implied by the same filings (trailing net income over diluted EPS) is rejected (COP's cover count ~1,000 times, WFC's August 2023 count half). `lab-shares rejected` lists them.
+    - Former holding companies' SEC numbers are read besides today's ticker's: XOM 34088, BLK 1364742, DIS 1001039, AVGO 1649338, CI 701221, FOX 1308161, APA 6769, DD 30554, DOW 29915.
+    - Companies that report the cover count by share class only (GOOGL, V, BRK.B) need their classes added by hand; `lab-shares gaps` lists them.
+17. **Member rebuild: NDX weight caps** (Nasdaq-100 methodology and its change log, read 2026-12-18; proposed to the owner).
+    - Quarterly (March, June, September, December), per company (all share classes together, GOOGL + GOOG): if a company is above 24%, it is cut to 20%; if the companies above 4.5% together exceed 48%, they are cut to 40% together. Smaller companies may move to keep rank order.
+    - December (annual), per security (share classes apart): a security above 15% is cut to 14%; if the five largest exceed 40% together, they are cut to 38.5%, and every other security is capped at the lesser of 4.4% and the fifth-largest weight.
+    - The 2023-07-24 special rebalance used the quarterly rule (companies above 4.5% together to 40%), on shares as of 2023-07-03.
+    - Multipliers are held between rebalances.
+    - From 2026-05-01 weights use Modified Market Cap (direct listings and ADRs: price times the lesser of reported shares and three times float shares); the live rebuild follows it from that date.
+18. **Healthy-market dip (§6a), agreed 2026-12-18 (v1.4).**
+    - Each series uses its own index's days and members. "Down days" are close-to-close down days of that index; a flat day counts as down. The VIX 1-day change is a percentage change.
+    - It is checked on the prior close, so it serves both snapshots. BAA10Y keeps the 2-day lag. Next-day close-to-close decides "established"; the 3-day return and open-to-close are shown for information.
+    - Before 2016 it runs without the breadth filter, reported separately: SPX 1990–2015 and NDX 1990–2015 (FRED NASDAQ100 closes), both with VIX as frozen. An NDX 2001–2015 run with VXN in place of VIX (same thresholds) is shown for information only.
+    - Dec 17, 2026 is checked on data through the Dec 16 close and marked "noted afterwards".
+19. **Setup discovery (§6c), agreed 2026-12-18 (v1.4).**
+    - Expected false finds come from rerunning the whole search on up/down labels shuffled in month blocks, 100 times. The report shows the distribution, not only the mean.
+    - The model gets the stage-2 survivors (chosen on data through 2021) as features; the card shows only the stage-3 survivors.
+    - The windows (discover 2016–2020, confirm 2021, validate 2022–2024) stay fixed until a series passes. Live days serve only as the live check (≥ 30 firing days). Once a series passes and the holdout is scored, a proposal for rolling the windows goes to the owner.
+    - Quantile cut points are frozen from the discovery years (1990–2020 for member-free rules). The optional pre-market condition uses only years with ≥ 50% pre-market coverage.
+    - One Benjamini–Hochberg correction covers every rule × the four series.
+    - Retirement is checked at the quarterly run: a setup retires when its Wilson 90% interval over the validation years plus live days no longer clears 55% (45% for down setups).
+20. **Setup bar and the 2021 check, agreed 2026-12-18 (v1.4).**
+    - An up setup must beat both 55% and the index's base up rate over the same days: its Wilson 90% lower bound clears both. A down setup must be below both 45% and the base rate. This applies to the next-day and the 3-day outcome, for named and discovered setups.
+    - A discovered rule with fewer than 15 days in 2021 skips the confirm stage and goes straight to validation. It still counts in the Benjamini–Hochberg correction. The shuffled-label test applies the same skip. Such setups carry a "not checked in 2021" tag in reports and on the card.
+    - Reading 19 stands: the model gets stage-2 survivors only. Final survivors may join later as a challenger (§10b).

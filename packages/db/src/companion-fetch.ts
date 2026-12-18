@@ -133,7 +133,14 @@ export const FETCH_REQUESTS = {
   bars: z.object({ requests: z.array(BarRequestSchema).min(1).max(COMPANION_FETCH_MAX_ITEMS) }),
   filings: z.object({
     instruments: z
-      .array(z.object({ id: uuid, symbol: z.string().min(1).max(40) }))
+      .array(
+        z.object({
+          id: uuid,
+          symbol: z.string().min(1).max(40),
+          /** A company's SEC number, in place of today's ticker's (a former holding company's filings). */
+          cik: z.number().int().positive().max(9_999_999_999).optional(),
+        }),
+      )
       .min(1)
       .max(COMPANION_FETCH_MAX_ITEMS),
   }),

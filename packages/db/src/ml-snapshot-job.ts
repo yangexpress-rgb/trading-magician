@@ -44,7 +44,7 @@ import {
  */
 export type SnapshotFilings = (
   userId: string,
-  instruments: readonly { id: string; symbol: string }[],
+  instruments: readonly { id: string; symbol: string; cik?: number }[],
   load?: { perSymbolWarnings?: boolean; onProgress?: () => Promise<void> },
 ) => Promise<{ byId: Map<string, FundamentalObservation[]> }>;
 
