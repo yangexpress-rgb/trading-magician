@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -37,65 +39,296 @@ T_MIN = 2.0
 
 
 # ---------------------------------------------------------------------------
-# Event portfolio (§5, reading 4)
+# Daily bars (reconciled with the app's back tester, 2026-12-18)
+#
+# The first v2 reports booked each position's y_fwd_ret_5 label at the close of t+5, dropped
+# rows without a label (halted or delisted names), allowed buying a name already held, and
+# divided each year by what was left of one multi-year account. Run with S00429's rules, the
+# version below reproduces the app's trades (2022: 64/64, 2023: 18/18): real bars from the lab
+# store, buy at the open of t+1, sell at the open of t+6, a halted name sold at its last close,
+# whole shares, cash kept, equity marked to the close every day.
+
+LIMIT_DAY = "2024-12-31"  # no bar from the holdout is read for the walk-forward periods
 
 
-def calendar_ix(data: m.Data) -> np.ndarray:
-    """Per row, its day's index in the full trading calendar."""
+@dataclass
+class Bars:
+    """Daily adjusted open/close per instrument on the trading calendar (NaN where no bar)."""
+
+    calendar: np.ndarray  # datetime64[D]
+    index: dict[str, int]  # instrument id -> row
+    open: np.ndarray  # instruments x days
+    close: np.ndarray
+    last_close: np.ndarray  # close carried forward (a halted name keeps its last close)
+
+
+def make_bars(calendar: np.ndarray, series: dict[str, list[tuple[str, float, float]]]) -> Bars:
+    ids = sorted(series)
+    O = np.full((len(ids), len(calendar)), np.nan)
+    C = np.full((len(ids), len(calendar)), np.nan)
+    pos = {str(d): k for k, d in enumerate(calendar)}
+    for i, iid in enumerate(ids):
+        for day, o, c in series[iid]:
+            k = pos.get(day)
+            if k is not None:
+                O[i, k], C[i, k] = o, c
+    L = C.copy()
+    for k in range(1, L.shape[1]):
+        miss = np.isnan(L[:, k])
+        L[miss, k] = L[miss, k - 1]
+    return Bars(calendar=calendar, index={iid: i for i, iid in enumerate(ids)}, open=O, close=C, last_close=L)
+
+
+def load_bars(store_url: str | None, data: m.Data) -> Bars:
+    """The lab store's daily bars (lab.bar, 1d, adjusted) for the series' instruments."""
+    if not store_url:
+        raise SystemExit("The v2 portfolios read daily bars from the lab store: pass --store-url (the companion does)")
+    import psycopg  # noqa: PLC0415
+
+    ids = sorted({str(x) for x in data.instrument})
     cal = data.calendar if data.calendar is not None else data.days
-    return np.searchsorted(cal, data.days[data.day_ix])
+    out: dict[str, list[tuple[str, float, float]]] = {i: [] for i in ids}
+    with psycopg.connect(store_url) as conn:
+        rows = conn.execute(
+            "select instrument_id::text, to_char(day, 'YYYY-MM-DD'), open, close from lab.bar "
+            "where bar_size = '1d' and instrument_id = any(%s::text[]::uuid[]) and day between %s::date and %s::date",
+            (ids, str(cal[0]), str(cal[-1])),
+        ).fetchall()
+    for iid, day, o, c in rows:
+        out[iid].append((day, float(o), float(c)))
+    m.emit(stage="report", bars=len(rows), instruments=len(ids))
+    return make_bars(cal, out)
 
 
-def event_portfolio(data: m.Data, rows: np.ndarray, score: np.ndarray, *, cost: float = m.COST_PER_SIDE) -> dict[str, Any]:
-    """Each signal day buy the top 3 rows by score at the next open, $2,000 each, held 5 trading
-    days (exit at the close of day t+5, return y_fwd_ret_5 less 5 bp a side), at most 5 open.
-    Picks that don't fit are skipped, not queued. P&L is booked at exit on $10,000 (no compounding
-    of the position size, as S00429)."""
-    hold = data.hold
-    cal = data.calendar if data.calendar is not None else data.days
-    cix = calendar_ix(data)
-    rows = rows[np.isfinite(score[rows]) & np.isfinite(data.ret5[rows])]
-    if len(rows) == 0:
-        return {"trades": 0}
-    order = rows[np.lexsort((-score[rows], cix[rows]))]  # by day, best score first
-    bounds = np.flatnonzero(np.r_[True, cix[order][1:] != cix[order][:-1], True])
-    entries: list[int] = []  # signal calendar index of each open-or-closed position
-    pnl = np.zeros(len(cal) + hold + 1)
-    picked: list[int] = []
-    for a, b in zip(bounds[:-1], bounds[1:]):
-        c = int(cix[order[a]])
-        entries = [e for e in entries if e > c - hold]  # still open at this day's close
-        open_now = len(entries)
-        k = min(EVENT_TOP, EVENT_SLOTS - open_now, b - a)
-        for r in order[a : a + max(0, k)]:
-            entries.append(c)
-            picked.append(int(r))
-            pnl[c + hold] += EVENT_SIZE * ((1 + data.ret5[r]) * (1 - cost) / (1 + cost) - 1)
-    first = int(cix[order[0]]) + 1
-    last = min(int(cix[order[-1]]) + hold, len(cal) - 1)
-    daily = pnl[first : last + 1]
-    equity = EVENT_CAPITAL + np.cumsum(daily)
-    years = len(daily) / 252
-    peak = np.maximum.accumulate(np.r_[EVENT_CAPITAL, equity])[1:]
-    prev = np.r_[EVENT_CAPITAL, equity[:-1]]
-    ret = daily / prev
-    day_years = cal[first : last + 1].astype("datetime64[Y]").astype(int) + 1970
+def nav_stats(cal: np.ndarray, first: int, nav: np.ndarray, start: float) -> dict[str, Any]:
+    """Annual return, volatility, Sharpe and max drawdown of a daily marked equity curve."""
+    if len(nav) == 0:
+        return {"annual_return": None}
+    curve = np.r_[start, nav]
+    ret = curve[1:] / curve[:-1] - 1
+    years = len(nav) / 252
+    peak = np.maximum.accumulate(curve)
+    sd = ret.std()
+    day_years = cal[first : first + len(nav)].astype("datetime64[Y]").astype(int) + 1970
     by_year = {}
     for y in np.unique(day_years):
         sel = np.flatnonzero(day_years == y)
-        by_year[str(int(y))] = float(daily[sel].sum() / prev[sel[0]])
-    sd = ret.std()
+        base = curve[sel[0]]
+        by_year[str(int(y))] = float(nav[sel[-1]] / base - 1)
     return {
-        "trades": len(picked),
-        "annual_return": float((equity[-1] / EVENT_CAPITAL) ** (1 / years) - 1) if years > 0 and equity[-1] > 0 else None,
-        "total_return": float(equity[-1] / EVENT_CAPITAL - 1),
+        "annual_return": float((nav[-1] / start) ** (1 / years) - 1) if years > 0 and nav[-1] > 0 else None,
+        "total_return": float(nav[-1] / start - 1),
         "volatility": float(sd * np.sqrt(252)),
         "sharpe": float(ret.mean() / sd * np.sqrt(252)) if sd > 0 else None,
-        "max_drawdown": float((1 - equity / peak).max()),
-        "risk_from": "daily equity with P&L booked at exit",
+        "max_drawdown": float((1 - curve / peak).max()),
+        "risk_from": "daily equity marked to the close",
         "by_year": by_year,
-        "picked": picked,
     }
+
+
+def signals_by_day(data: m.Data, bars: Bars, rows: np.ndarray, score: np.ndarray) -> dict[int, np.ndarray]:
+    """Rows with a score, grouped by calendar day, best score first."""
+    rows = rows[np.isfinite(score[rows])]
+    cix = np.searchsorted(bars.calendar, data.days[data.day_ix[rows]])
+    order = np.lexsort((-score[rows], cix))
+    rows, cix = rows[order], cix[order]
+    out: dict[int, np.ndarray] = {}
+    bounds = np.flatnonzero(np.r_[True, cix[1:] != cix[:-1], True])
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        out[int(cix[a])] = rows[a:b]
+    return out
+
+
+def data_limit(cal: np.ndarray, c_to: int) -> int:
+    """The last calendar day a run may read: 2024-12-31 for a period ending by then (the holdout's
+    bars stay unread), else the last day."""
+    if str(cal[c_to]) <= LIMIT_DAY:
+        return int(np.searchsorted(cal, np.datetime64(LIMIT_DAY), side="right")) - 1
+    return len(cal) - 1
+
+
+def sell_price(bars: Bars, i: int, c: int) -> float:
+    """The open of day c, or the last close for a name with no bar that day (halted, delisted)."""
+    o = bars.open[i, c]
+    return float(o) if np.isfinite(o) else float(bars.last_close[i, c - 1] if c > 0 else np.nan)
+
+
+# ---------------------------------------------------------------------------
+# Rank portfolio (§5: top 10 daily, overlapping sleeves) on daily bars
+
+
+def sleeve_portfolio(
+    data: m.Data,
+    bars: Bars,
+    rows: np.ndarray,
+    score: np.ndarray | None,
+    period: tuple[str, str],
+    *,
+    top_n: int = m.TOP_N,
+    cost: float = m.COST_PER_SIDE,
+) -> dict[str, Any]:
+    """Top N each day (score None = every name: the equal-weighted universe), bought at the next
+    open and sold at the open ``hold`` sessions later. Capital is ``hold`` slots of 1/hold each; a
+    slot's proceeds buy the next sleeve, a name with no bar at the open stays in cash, a halted
+    name is sold at its last close. Marked to the close daily."""
+    hold = data.hold
+    cal = bars.calendar
+    if score is None:
+        score = np.zeros(len(data.y))
+        top_n = 10**9
+    signals = signals_by_day(data, bars, rows, score)
+    c0 = int(np.searchsorted(cal, np.datetime64(period[0])))
+    c1 = int(np.searchsorted(cal, np.datetime64(period[1]), side="right")) - 1
+    limit = data_limit(cal, c1)
+    end = min(c1 + hold + 1, limit)
+    slot_cash = [1.0 / hold] * hold
+    slot_pos: list[tuple[np.ndarray, np.ndarray, int] | None] = [None] * hold  # (bar rows, shares, exit day)
+    pending: list[np.ndarray | None] = [None] * hold
+    nav = []
+    for c in range(c0, end + 1):
+        k = c % hold
+        pos = slot_pos[k]
+        if pos is not None and pos[2] == c:
+            idx, sh, _ = pos
+            px = np.where(np.isfinite(bars.open[idx, c]), bars.open[idx, c], bars.last_close[idx, c - 1])
+            slot_cash[k] += float(np.nansum(sh * px)) * (1 - cost)
+            slot_pos[k] = None
+        if pending[k] is not None and slot_pos[k] is None:
+            idx = pending[k]
+            o = bars.open[idx, c]
+            ok = np.isfinite(o) & (o > 0)
+            if ok.any():
+                each = slot_cash[k] / len(idx)
+                sh = np.where(ok, each / (np.where(ok, o, 1.0) * (1 + cost)), 0.0)
+                slot_cash[k] -= float((sh * np.where(ok, o, 0.0)).sum()) * (1 + cost)
+                slot_pos[k] = (idx, sh, c + hold)
+        pending[k] = None
+        mark = sum(slot_cash)
+        for p in slot_pos:
+            if p is not None:
+                mark += float(np.nansum(p[1] * bars.last_close[p[0], c]))
+        nav.append(mark)
+        if c > c1 or c + hold + 1 > limit:
+            continue
+        rws = signals.get(c)
+        if rws is None:
+            continue
+        idx = [bars.index.get(str(data.instrument[r])) for r in rws[:top_n]]
+        idx = np.array([i for i in idx if i is not None], dtype=int)
+        if len(idx):
+            pending[(c + 1) % hold] = idx
+    return nav_stats(cal, c0, np.array(nav), 1.0)
+
+
+def spy_portfolio(data: m.Data, bars: Bars, period: tuple[str, str]) -> dict[str, Any]:
+    """SPY held throughout, from its daily close-to-close returns (mkt_spy_ret_1)."""
+    cal = bars.calendar
+    c0 = int(np.searchsorted(cal, np.datetime64(period[0])))
+    c1 = int(np.searchsorted(cal, np.datetime64(period[1]), side="right")) - 1
+    by_day = np.full(len(cal), np.nan)
+    cix = np.searchsorted(cal, data.days[data.day_ix])
+    spy = data.col("mkt_spy_ret_1")
+    by_day[cix] = spy
+    r = np.nan_to_num(by_day[c0 + 1 : c1 + 1])
+    return nav_stats(cal, c0 + 1, np.cumprod(1 + r), 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Event portfolio (§5, reading 4)
+
+
+def event_run(
+    data: m.Data,
+    bars: Bars,
+    signals: dict[int, np.ndarray],
+    c_from: int,
+    c_to: int,
+    *,
+    top: int = EVENT_TOP,
+    slots: int = EVENT_SLOTS,
+    cost: float = m.COST_PER_SIDE,
+    stop_at_end: bool = False,
+) -> dict[str, Any]:
+    """One account on $10,000 over calendar days c_from..c_to (signals at those closes).
+
+    Each signal close: up to ``top`` rows by score that aren't already held, while fewer than
+    ``slots`` positions stay open past the next open (a position due out at the next open frees
+    its slot). Fills at the next open, min($2,000, cash) in whole shares, 5 bp a side; no bar at
+    that open = no fill. Exit at the open five sessions later (t+6), or the last close for a name
+    with no bar that day. Signals whose exit would need a bar past the data limit (2024-12-31 for
+    the walk-forward) aren't taken. Equity is marked to the close daily. ``stop_at_end``: the
+    account ends at c_to's close with open positions marked there (the app's 1-year runs);
+    otherwise it runs on until the last position is sold.
+    """
+    hold = data.hold
+    cal = bars.calendar
+    limit = data_limit(cal, c_to)
+    end = c_to if stop_at_end else min(c_to + hold + 1, limit)
+    cash = EVENT_CAPITAL
+    held: dict[int, tuple[float, int]] = {}  # bar row -> (shares, exit day)
+    pending: list[int] = []  # bar rows to buy at the next open
+    picked: list[int] = []
+    nav = []
+    trades = 0
+    for c in range(c_from, end + 1):
+        for i in [i for i, (_, x) in held.items() if x == c]:
+            shares, _ = held.pop(i)
+            cash += shares * sell_price(bars, i, c) * (1 - cost)
+        for i in pending:
+            o = bars.open[i, c]
+            if not np.isfinite(o) or o <= 0:
+                continue
+            shares = math.floor(min(EVENT_SIZE, cash) / (o * (1 + cost)))
+            if shares <= 0:
+                continue
+            cash -= shares * o * (1 + cost)
+            held[i] = (shares, c + hold)
+            trades += 1
+        pending = []
+        mark = cash + sum(sh * bars.last_close[i, c] for i, (sh, _) in held.items() if np.isfinite(bars.last_close[i, c]))
+        nav.append(mark)
+        if c > c_to or c + hold + 1 > limit:
+            continue
+        rows = signals.get(c)
+        if rows is None:
+            continue
+        open_after = sum(1 for _, x in held.values() if x > c + 1)
+        room = min(top, slots - open_after)
+        for r in rows:
+            if room <= 0:
+                break
+            i = bars.index.get(str(data.instrument[r]))
+            if i is None or i in held or i in pending:
+                continue
+            pending.append(i)
+            picked.append(int(r))
+            room -= 1
+    stats = nav_stats(cal, c_from, np.array(nav), EVENT_CAPITAL)
+    return {**stats, "trades": trades, "picked": picked}
+
+
+def event_portfolio(data: m.Data, bars: Bars, rows: np.ndarray, score: np.ndarray, period: tuple[str, str], **kw: Any) -> dict[str, Any]:
+    """The continuous run over the period (annual return, risk and drawdown for the pass bar) and
+    each calendar year as a fresh $10,000 run ending at the year's last close (by_year, as the
+    app's 1-year back tests)."""
+    signals = signals_by_day(data, bars, rows, score)
+    cal = bars.calendar
+    c0 = int(np.searchsorted(cal, np.datetime64(period[0])))
+    c1 = int(np.searchsorted(cal, np.datetime64(period[1]), side="right")) - 1
+    if c0 > c1:
+        return {"trades": 0, "picked": []}
+    run = event_run(data, bars, signals, c0, c1, **kw)
+    run["by_year_continuous"] = run.pop("by_year")
+    years: dict[str, Any] = {}
+    for y in range(int(str(cal[c0])[:4]), int(str(cal[c1])[:4]) + 1):
+        a = max(c0, int(np.searchsorted(cal, np.datetime64(f"{y}-01-01"))))
+        b = min(c1, int(np.searchsorted(cal, np.datetime64(f"{y}-12-31"), side="right")) - 1)
+        if a <= b:
+            yr = event_run(data, bars, signals, a, b, stop_at_end=True, **kw)
+            years[str(y)] = {"return": yr.get("total_return"), "max_drawdown": yr.get("max_drawdown"), "trades": yr["trades"]}
+    run["years_fresh"] = years
+    run["by_year"] = {y: v["return"] for y, v in years.items()}
+    return run
 
 
 def mean_portfolios(runs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -189,36 +422,64 @@ def pass_tests(block: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def period_block(data: m.Data, series: m.Series, rows: np.ndarray, score: np.ndarray, home: Path) -> dict[str, Any]:
+CAP_FLAG = "ix_capitulation flag (3 of S00429's 5 entry conditions)"
+OVERSOLD_FLAG = "ix_oversold_uptrend (S00402-style flag)"
+DEEPEST = "−rev_ret_1 (deepest drop first)"
+S00429_RULE = "S00429 rule (5 conditions, by 1-month return ascending; information only)"
+
+
+def s00429_rows(data: m.Data, rows: np.ndarray) -> np.ndarray:
+    """S00429's entry: the capitulation flag plus a 60-day fall of 14% and SPY down on the day."""
+    with np.errstate(invalid="ignore"):
+        ok = (data.col("ix_capitulation")[rows] == 1) & (data.col("rev_ret_60_1")[rows] <= -0.14) & (data.col("mkt_spy_ret_1")[rows] < 0)
+    return rows[ok]
+
+
+def period_block(
+    data: m.Data,
+    series: m.Series,
+    rows: np.ndarray,
+    sim_rows: np.ndarray,
+    period: tuple[str, str],
+    score: np.ndarray,
+    home: Path,
+    bars: Bars,
+) -> dict[str, Any]:
+    """IC on ``rows`` (labelled, as v1); portfolios on ``sim_rows`` (every row of the period on or
+    before the data limit, labelled or not: a halted name still trades as the app would)."""
     scored = rows[np.isfinite(score[rows])]
-    block: dict[str, Any] = {"model": m.evaluate(data, scored, score, series.key), "baselines": {}, "portfolio": {}, "extra": {}}
+    sim_scored = sim_rows[np.isfinite(score[sim_rows])]
+    block: dict[str, Any] = {"model": m.evaluate(data, scored, score, series.key), "baselines": {}, "portfolio": {}, "portfolio_info": {}, "extra": {}}
     if series.events_only:
         baselines = {
-            "ix_capitulation (S00429 flag)": flag_score(data, "ix_capitulation"),
-            "ix_oversold_uptrend (S00402 flag)": flag_score(data, "ix_oversold_uptrend"),
-            "−rev_ret_1 (deepest drop first)": -data.col("rev_ret_1").astype(float),
+            CAP_FLAG: flag_score(data, "ix_capitulation"),
+            OVERSOLD_FLAG: flag_score(data, "ix_oversold_uptrend"),
+            DEEPEST: -data.col("rev_ret_1").astype(float),
         }
         for name, b in baselines.items():
             block["baselines"][name] = m.evaluate(data, rows[np.isfinite(b[rows])], b, name)
-        pf = event_portfolio(data, scored, score)
+        pf = event_portfolio(data, bars, sim_scored, score, period)
         block["event_types_in_picks"] = type_share(data, pf.pop("picked", []))
         block["portfolio"]["model"] = pf
         rng_runs = []
         for seed in range(RANDOM_SEEDS):
             rnd = np.random.default_rng(m.SEED + seed).random(len(data.y))
-            r = event_portfolio(data, rows, rnd)
+            r = event_portfolio(data, bars, sim_rows, rnd, period)
             r.pop("picked", None)
             rng_runs.append(r)
         block["portfolio"]["all event rows, random order (20 seeds)"] = mean_portfolios(rng_runs)
         for name, b in baselines.items():
-            sel = rows
-            if "flag" in name:
-                # A flag as a strategy buys only flagged rows (S00429 / S00402 shape).
-                col = "ix_capitulation" if "S00429" in name else "ix_oversold_uptrend"
-                sel = rows[data.col(col)[rows] == 1]
-            r = event_portfolio(data, sel, b)
+            sel = sim_rows
+            if name in (CAP_FLAG, OVERSOLD_FLAG):
+                # A flag as a strategy buys only flagged rows.
+                col = "ix_capitulation" if name == CAP_FLAG else "ix_oversold_uptrend"
+                sel = sim_rows[data.col(col)[sim_rows] == 1]
+            r = event_portfolio(data, bars, sel, b, period)
             r.pop("picked", None)
             block["portfolio"][name] = r
+        r = event_portfolio(data, bars, s00429_rows(data, sim_rows), -data.col("mom_ret_21").astype(float), period, top=EVENT_SLOTS)
+        r.pop("picked", None)
+        block["portfolio_info"][S00429_RULE] = r
         block["extra"]["monthly_pooled_ic"] = monthly_pooled_ic(data, scored, score, data.y)
         for name, col in m.SECONDARY.items():
             if series.target == name:
@@ -232,12 +493,23 @@ def period_block(data: m.Data, series: m.Series, rows: np.ndarray, score: np.nda
         baselines[f"{V1_BEST} (v1 best)"] = v1
     for name, b in baselines.items():
         block["baselines"][name] = m.evaluate(data, rows[np.isfinite(b[rows])], b, name)
-    block["portfolio"]["model"] = m.portfolio(data, scored, score)
+    block["portfolio"]["model"] = sleeve_portfolio(data, bars, sim_scored, score, period)
     for name, b in baselines.items():
-        block["portfolio"][f"top10 by {name}"] = m.portfolio(data, rows[np.isfinite(b[rows])], b)
-    block["portfolio"]["equal-weighted universe"] = m.equity_stats(data, m.benchmark_sleeves(data, scored, "ew"))
-    block["portfolio"]["SPY"] = m.equity_stats(data, m.benchmark_sleeves(data, scored, "spy"))
+        block["portfolio"][f"top10 by {name}"] = sleeve_portfolio(data, bars, sim_rows[np.isfinite(b[sim_rows])], b, period)
+    block["portfolio"]["equal-weighted universe"] = sleeve_portfolio(data, bars, sim_rows, None, period)
+    block["portfolio"]["SPY"] = spy_portfolio(data, bars, period)
     return block
+
+
+def sim_periods(data: m.Data, holdout_ok: bool) -> dict[str, tuple[np.ndarray, tuple[str, str]]]:
+    """Each report period's portfolio rows and dates: every row of the period (labelled or not),
+    the walk-forward periods ending at the data limit."""
+    d = data.days[data.day_ix]
+    last = str(data.days[-1])
+    spans = {"walk_2019_2024": (m.WALK_REPORT_FROM, LIMIT_DAY), "walk_2022_2024": (m.RECENT_FROM, LIMIT_DAY)}
+    if holdout_ok:
+        spans["holdout"] = (m.HOLDOUT_FROM, last)
+    return {k: (np.nonzero((d >= np.datetime64(a)) & (d <= np.datetime64(b)))[0], (a, b)) for k, (a, b) in spans.items()}
 
 
 def event_counts(data: m.Data) -> dict[str, dict[str, int]]:
@@ -265,7 +537,7 @@ def holdout_checks(report: dict[str, Any]) -> dict[str, Any]:
             "baseline_annual": pf_best and pf_best["annual_return"]}, "passed": bool(ic_ok and pf_ok)}
 
 
-def stage_report_v2(home: Path, series: m.Series) -> dict[str, Any]:
+def stage_report_v2(home: Path, series: m.Series, store_url: str | None = None) -> dict[str, Any]:
     settings = m.frozen_settings(home, series)
     holdout = m.models_dir(home, series.key) / "holdout.json"
     holdout_done = holdout.exists() and "finished_at" in json.loads(holdout.read_text())
@@ -273,6 +545,8 @@ def stage_report_v2(home: Path, series: m.Series) -> dict[str, Any]:
     data = m.load(home, series)
     score = m.stored_scores(home, series, data)
     sets = m.periods(data, holdout_done)
+    sims = sim_periods(data, holdout_done)
+    bars = load_bars(store_url, data)
     report: dict[str, Any] = {
         "series": series.key,
         "spec": "v2",
@@ -280,10 +554,12 @@ def stage_report_v2(home: Path, series: m.Series) -> dict[str, Any]:
         "grid": settings["grid"],
         "files": data.files,
         "event_counts": event_counts(data) if series.events_only else None,
+        "portfolio_method": "daily bars from the lab store: buy next open, sell at the open after the hold, halted names at their last close, marked to the close daily (reconciled with the app's back tester 2026-12-18)",
         "periods": {},
     }
     for name, rows in sets.items():
-        report["periods"][name] = period_block(data, series, rows, score, home)
+        sim_rows, span = sims[name]
+        report["periods"][name] = period_block(data, series, rows, sim_rows, span, score, home, bars)
         m.emit(stage="report", period=name, ic=report["periods"][name]["model"]["mean_ic"])
     report["pass"] = pass_tests(report["periods"]["walk_2022_2024"])
     walk_end = int(np.searchsorted(data.days, np.datetime64(m.HOLDOUT_FROM))) - 1
@@ -349,9 +625,12 @@ def markdown_v2(r: dict[str, Any]) -> str:
     if extra_lines:
         lines += ["", "Secondary IC numbers (not used by the pass bar):", "", "| Period | IC | Count | Mean IC | NW t |", "|---|---|---|---|---|", *extra_lines]
     title = "event portfolio: top 3 a day, $2,000 each on $10,000, at most 5 open, 5-day hold" if r.get("event_counts") else "top 10 daily, overlapping sleeves"
-    lines += ["", f"## Portfolio, {title}, 5 bp a side", "", "| Period | Portfolio | Annual | Vol | Sharpe | Max DD | 2022 | 2023 | 2024 |", "|---|---|---|---|---|---|---|---|---|"]
+    lines += ["", f"## Portfolio, {title}, 5 bp a side", "",
+              "Daily bars from the lab store: buy at the next open, sell at the open after the hold, a halted name at its last close, marked to the close daily. "
+              + ("Years are fresh $10,000 runs, as the app's 1-year back tests; Annual, Vol, Sharpe and Max DD are the continuous run. " if r.get("event_counts") else "")
+              + "The information row is not a baseline for the pass bar.", "", "| Period | Portfolio | Annual | Vol | Sharpe | Max DD | 2022 | 2023 | 2024 |", "|---|---|---|---|---|---|---|---|---|"]
     for name, b in r["periods"].items():
-        for lab, pf in b["portfolio"].items():
+        for lab, pf in [*b["portfolio"].items(), *b.get("portfolio_info", {}).items()]:
             by = pf.get("by_year", {})
             lines.append(f"| {name} | {r['series'] if lab == 'model' else lab} | {p(pf.get('annual_return'))} | {p(pf.get('volatility'))} | {f(pf.get('sharpe'), 2)} | {p(pf.get('max_drawdown'))} | {p(by.get('2022'))} | {p(by.get('2023'))} | {p(by.get('2024'))} |")
     if r.get("event_counts"):

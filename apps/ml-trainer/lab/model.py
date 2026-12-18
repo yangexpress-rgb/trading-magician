@@ -1103,7 +1103,7 @@ def stage_report(home: Path, series: Series, store_url: str | None) -> dict[str,
     if series.spec == "v2":
         from lab.model_v2 import stage_report_v2  # noqa: PLC0415
 
-        return stage_report_v2(home, series)
+        return stage_report_v2(home, series, store_url)
     settings = frozen_settings(home, series)
     holdout = models_dir(home, series.key) / "holdout.json"
     holdout_done = holdout.exists() and "finished_at" in json.loads(holdout.read_text())
