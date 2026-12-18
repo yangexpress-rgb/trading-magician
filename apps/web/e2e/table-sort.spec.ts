@@ -31,7 +31,7 @@ async function column(table: Locator, index: number): Promise<string[]> {
         if (!cell) return '';
         const copy = cell.cloneNode(true) as HTMLElement;
         for (const el of Array.from(copy.querySelectorAll('*')))
-          if (el.childElementCount === 0 && el.textContent?.trim() === 'Admin') el.remove();
+          if (el.textContent?.trim() === 'Admin') el.remove();
         return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
       }),
     index,
