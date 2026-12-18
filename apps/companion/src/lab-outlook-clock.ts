@@ -144,23 +144,43 @@ export const newOutlookClockState = (): OutlookClockState => ({
 const key = (day: string, kind: string) => `${day}:${kind}`;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * The companion's connection is shared with drizzle (`localDatabase`), which swaps postgres.js's
+ * date serializers and parsers for its own: a Date sent as a parameter is refused and a timestamp
+ * comes back as text. So the clock sends ISO text and reads either form back.
+ */
+const iso = (d: Date) => d.toISOString();
+const asDate = (v: Date | string | null | undefined): Date | null => {
+  if (v === null || v === undefined) return null;
+  const d = v instanceof Date ? v : new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 async function loadClock(sql: postgres.Sql, state: OutlookClockState, now: Date): Promise<void> {
   await ensureOutlookSchema(sql);
   for (const statement of LAB_OUTLOOK_CLOCK_SCHEMA) await sql.unsafe(statement);
   const [row] = await sql<
-    { started_at: Date; seen_at: Date; waiting: Record<string, string>; enabled: boolean }[]
+    {
+      started_at: Date | string;
+      seen_at: Date | string;
+      waiting: Record<string, string> | string | null;
+      enabled: boolean;
+    }[]
   >`select started_at, seen_at, waiting, enabled from lab.outlook_clock where id = 1`;
-  state.lastSeen = row?.seen_at ?? null;
-  state.startedAt = row?.started_at ?? now;
+  state.lastSeen = asDate(row?.seen_at);
+  state.startedAt = asDate(row?.started_at) ?? now;
   if (row?.enabled) state.enabled = true;
-  for (const [k, v] of Object.entries(row?.waiting ?? {})) state.waiting.set(k, v);
+  const waiting = typeof row?.waiting === 'string' ? JSON.parse(row.waiting) : row?.waiting;
+  for (const [k, v] of Object.entries((waiting ?? {}) as Record<string, string>))
+    state.waiting.set(k, v);
 }
 
 async function saveClock(sql: postgres.Sql, state: OutlookClockState, now: Date): Promise<void> {
   const waiting = JSON.stringify(Object.fromEntries(state.waiting));
   await sql`
     insert into lab.outlook_clock (id, started_at, seen_at, waiting, enabled)
-    values (1, ${state.startedAt ?? now}, ${now}, ${waiting}::text::jsonb, ${state.enabled === true})
+    values (1, ${iso(state.startedAt ?? now)}::timestamptz, ${iso(now)}::timestamptz,
+            ${waiting}::text::jsonb, ${state.enabled === true})
     on conflict (id) do update
       set seen_at = excluded.seen_at, waiting = excluded.waiting, enabled = excluded.enabled`;
   state.lastSeen = now;
@@ -410,13 +430,16 @@ async function releaseAwake(
   const released = `awake:${today}`;
   if (state.done.has(released) || at_.last !== today || t < at_.eveningFrom) return;
   const frozen = state.done.has(key(at_.next, 'close'));
-  const [row] = await deps.sql<{ snapshot: boolean; scored: boolean; frozen_at: Date | null }[]>`
+  const [row] = await deps.sql<
+    { snapshot: boolean; scored: boolean; frozen_at: Date | string | null }[]
+  >`
     select exists (select 1 from lab.outlook_snapshot where day = ${at_.last}::date) as snapshot,
            exists (select 1 from lab.outlook_outcome where day = ${at_.last}::date) as scored,
            (select frozen_at from lab.outlook_snapshot
              where day = ${at_.next}::date and snapshot = 'close') as frozen_at`;
   const scored = !row?.snapshot || !!row?.scored;
-  const frozenAt = row?.frozen_at ? nyTime.format(new Date(row.frozen_at)) : null;
+  const frozenDate = asDate(row?.frozen_at);
+  const frozenAt = frozenDate ? nyTime.format(frozenDate) : null;
   if (frozen && scored) {
     state.awake?.stop();
     state.awake = undefined;
@@ -480,6 +503,8 @@ export async function runOutlookClock(
 export async function outlookClockSeen(sql: postgres.Sql): Promise<Date | null> {
   for (const statement of ['CREATE SCHEMA IF NOT EXISTS lab', ...LAB_OUTLOOK_CLOCK_SCHEMA])
     await sql.unsafe(statement);
-  const [row] = await sql<{ seen_at: Date }[]>`select seen_at from lab.outlook_clock where id = 1`;
-  return row?.seen_at ?? null;
+  const [row] = await sql<
+    { seen_at: Date | string }[]
+  >`select seen_at from lab.outlook_clock where id = 1`;
+  return asDate(row?.seen_at);
 }

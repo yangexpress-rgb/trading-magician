@@ -196,17 +196,26 @@ def source_weights(lake: ol.Lake, w: np.ndarray, t: int) -> dict[str, float]:
 
 def member_gate(lake: ol.Lake, index: str, w: np.ndarray, t: int, close_col: int, day: dt.date) -> dict[str, Any]:
     """Whether enough of the index's members on day ``t`` have a close in column ``close_col``
-    and a weight; raises NotReady otherwise. Returns the counts and the members without a weight."""
+    and a weight; raises NotReady otherwise. Returns the counts and names the members without a
+    close (``members_unpriced``) and those with a close but without a weight (``members_unweighted``)."""
     member = lake.member[index][:, t]
+    priced = np.isfinite(lake.R[:, close_col])
     members = int(member.sum())
-    closed = int((member & np.isfinite(lake.R[:, close_col])).sum())
+    closed = int((member & priced).sum())
     weighted = int((w[:, t] > 0).sum())
+    unpriced = sorted(lake.symbol_on(int(k), t) for k in np.flatnonzero(member & ~priced))
     if members == 0 or closed < MIN_MEMBERS_PRICED * members:
-        raise NotReady(f"{index.upper()}: only {closed} of {members} members have a close for {day}")
-    unweighted = sorted(lake.symbol_on(int(k), t) for k in np.flatnonzero(member & ~(w[:, t] > 0) & np.isfinite(lake.R[:, close_col])))
+        raise NotReady(f"{index.upper()}: only {closed} of {members} members have a close for {day} (without one: {', '.join(unpriced[:12])})")
+    unweighted = sorted(lake.symbol_on(int(k), t) for k in np.flatnonzero(member & ~(w[:, t] > 0) & priced))
     if weighted < MIN_MEMBERS_WEIGHTED * members:
         raise NotReady(f"{index.upper()}: only {weighted} of {members} members have a share count (without one: {', '.join(unweighted[:12])})")
-    return {"members": members, "members_priced": closed, "members_weighted": weighted, "members_unweighted": unweighted}
+    return {
+        "members": members,
+        "members_priced": closed,
+        "members_weighted": weighted,
+        "members_unpriced": unpriced,
+        "members_unweighted": unweighted,
+    }
 
 
 def index_context(

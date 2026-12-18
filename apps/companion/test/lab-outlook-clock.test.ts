@@ -10,6 +10,7 @@ import {
   outlookTick,
   type OutlookClockDeps,
 } from '../src/lab-outlook-clock';
+import { localDatabase } from '../src/features';
 import { LAB_INDEX_SCHEMA } from '../src/lab-index';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
@@ -145,6 +146,9 @@ describe.skipIf(isRoot)('the clock on the host', () => {
     dir = await mkdtemp(join(tmpdir(), 'tm-outlook-clock-'));
     await chmod(dir, 0o700);
     store = await startLocalStore({ home: join(dir, 'home'), port, password: 'test-password' });
+    // As in the companion: drizzle shares this connection and swaps its date serializers and
+    // parsers, so a Date parameter is refused and timestamps come back as text (Mac, 2026-12-18).
+    localDatabase(store.sql);
     for (const statement of LAB_INDEX_SCHEMA) await store.sql.unsafe(statement);
   }, 120_000);
   afterAll(async () => {

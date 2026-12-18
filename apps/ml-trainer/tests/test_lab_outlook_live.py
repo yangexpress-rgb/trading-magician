@@ -187,6 +187,22 @@ def test_a_split_on_a_day_still_to_close_is_read_from_the_pre_market_price():
     assert np.isclose(m.coverage, 1 - w[3, 2])
 
 
+def test_members_without_a_close_are_named(monkeypatch):
+    # Mac, 2026-12-18: two new NDX members had no close yet at the freeze and were left out
+    # without a word; the record now names them, and so does a run stopped for want of closes.
+    lake, _, dates, _, _, _ = world()
+    R = lake.R.copy()
+    R[2, -2] = np.nan  # the last full session; the lake's last column is the one to come
+    one = lake_of(lake.days, R)
+    w = o.weights(one, "spx", priced_today=False)
+    t = len(one.dates) - 1
+    with pytest.raises(live.NotReady, match=r"only 11 of 12 members have a close .*\(without one: S2\)"):
+        live.member_gate(one, "spx", w, t, t - 1, dates[-2])
+    monkeypatch.setattr(live, "MIN_MEMBERS_PRICED", 0.9)
+    gate = live.member_gate(one, "spx", w, t, t - 1, dates[-2])
+    assert gate["members_priced"] == 11 and gate["members_unpriced"] == ["S2"]
+
+
 def test_a_member_without_a_share_count_is_named_and_does_not_stop_the_run(tmp_path):
     lake, _, dates, official, vix, pm = world()
     day, last = dates[-1], dates[-2]
@@ -198,6 +214,7 @@ def test_a_member_without_a_share_count_is_named_and_does_not_stop_the_run(tmp_p
     one = lake_of(lake.days, lake.R.copy(), shares=shares)
     f = live.snapshot(one, series, pm, set(), day, last, "close", tmp_path, now)["features"]["spx"]
     assert f["members"] == 12 and f["members_priced"] == 12 and f["members_weighted"] == 11 and f["members_unweighted"] == ["S3"]
+    assert f["members_unpriced"] == []
     # Two of twelve is below the 90% the weights need: a gap in the tables, named as such.
     shares[5] = np.nan
     with pytest.raises(live.NotReady, match="only 10 of 12 members have a share count .*S3, S5"):
