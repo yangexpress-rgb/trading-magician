@@ -313,12 +313,34 @@ const leaseOf = async (id: string) => {
   return row!;
 };
 
+/**
+ * The heartbeat thread starts its own runtime and database connection, which can
+ * take seconds on a busy CI runner: tests that hold the thread wait for its first
+ * beat, as a real run's lease (3 minutes) easily outlasts that start.
+ */
+function firstBeat() {
+  let seen!: () => void;
+  const beaten = new Promise<void>((r) => (seen = r));
+  return {
+    beaten: Promise.race([
+      beaten,
+      new Promise<void>((_, no) =>
+        setTimeout(() => no(new Error('no first beat in 15 s')), 15_000),
+      ),
+    ]),
+    onEvent: (e: { type: string }) => {
+      if (e.type === 'beat') seen();
+    },
+  };
+}
+
 describe('back test heartbeat (N774, spec Dec 18 Q4)', () => {
   it('keeps the lease while the main thread is held by a simulation, and stores progress', async () => {
     const run = await queueRun();
     const claim = await claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 5, maxAttempts: 2 });
     expect(claim?.runId).toBe(run.id);
     await t.ownerSql`update backtest_run set lease_expires_at = now() + interval '1 second' where id = ${run.id}`;
+    const first = firstBeat();
     const beat = startHeartbeat({
       databaseUrl: t.appUrl,
       runId: run.id,
@@ -326,7 +348,9 @@ describe('back test heartbeat (N774, spec Dec 18 Q4)', () => {
       workerId: 'w1',
       leaseSeconds: 2,
       everyMs: 100,
+      onEvent: first.onEvent,
     });
+    await first.beaten;
     beat.stage('simulating');
     // 3 s of a held thread: well past the 1-second lease it was claimed on.
     busy(3_000, (i) => beat.progress(i, 10_000));
@@ -345,6 +369,7 @@ describe('back test heartbeat (N774, spec Dec 18 Q4)', () => {
     await claimBacktestRun(t.app.db, 'w1', { leaseSeconds: 5, maxAttempts: 2 });
     await t.ownerSql`update backtest_run set lease_expires_at = now() + interval '1 second' where id = ${run.id}`;
     const events: string[] = [];
+    const first = firstBeat();
     const beat = startHeartbeat({
       databaseUrl: t.appUrl,
       runId: run.id,
@@ -353,8 +378,12 @@ describe('back test heartbeat (N774, spec Dec 18 Q4)', () => {
       leaseSeconds: 1,
       everyMs: 100,
       stallMs: 400,
-      onEvent: (e) => events.push(e.type),
+      onEvent: (e) => {
+        events.push(e.type);
+        first.onEvent(e);
+      },
     });
+    await first.beaten;
     // Stuck: the thread is held and nothing moves.
     busy(2_500);
     await new Promise((r) => setTimeout(r, 300));
