@@ -403,6 +403,15 @@ export interface ValidateStrategyDto extends ValidationResult {
   definitionHash: string;
   /** The latest completed back test, shown before Start (§7.4). */
   latestBacktest: { runId: string; definitionHash: string; finishedAt: string } | null;
+  /**
+   * N781 (spec Dec 18 P1-3): with an account, its budget check and the daily loss limit
+   * rule, for the Start dialog's checklist; null without one.
+   */
+  startGuards: {
+    allocation: { ok: boolean; message: string } | null;
+    lossLimit: { required: boolean; problem: string | null };
+    sellsOptions: boolean;
+  } | null;
 }
 
 export interface PublishVersionDto {

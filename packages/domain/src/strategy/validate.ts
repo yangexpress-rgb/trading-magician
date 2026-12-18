@@ -135,7 +135,12 @@ export interface ValidationContext {
   demoInstrumentsRemoved?: boolean;
   now: Date;
   /** Latest successful back test for this strategy; arrives with Phase 2. */
-  backtest?: { definitionHash: string; completedAt: Date } | null;
+  backtest?: {
+    definitionHash: string;
+    completedAt: Date;
+    /** N781: the data the run read; IEX before the SIP switch (Dec 5, 2026). */
+    dataEra?: 'iex' | 'sip' | undefined;
+  } | null;
   /** Hash of the definition being validated, compared with the back test's. */
   definitionHash?: string;
   /**
@@ -1979,12 +1984,32 @@ function checkSessionValues(def: StrategyDefinition, add: Add) {
     ]);
 }
 
-function checkBacktest(ctx: ValidationContext, add: Add) {
+/** N781 (spec Dec 18 P1-3): a back test older than this is out of date at Start. */
+export const BACKTEST_FRESH_DAYS = 30;
+
+export function checkBacktest(ctx: ValidationContext, add: Add) {
   if (ctx.backtest === undefined) return; // back testing arrives in Phase 2
   if (ctx.backtest === null) {
     add('warning', 'no_backtest', 'This strategy has not been back tested', []);
   } else if (ctx.definitionHash && ctx.backtest.definitionHash !== ctx.definitionHash) {
     add('warning', 'stale_backtest', 'The strategy changed after its latest back test', []);
+  } else {
+    // N781: on this version, but on IEX-era data or more than 30 days old.
+    if (ctx.backtest.dataEra === 'iex')
+      add(
+        'warning',
+        'backtest_iex_era',
+        'The latest back test ran on IEX-era data (before the switch to consolidated SIP data on Dec 5, 2026). Run it again.',
+        [],
+      );
+    const days = Math.floor((ctx.now.getTime() - ctx.backtest.completedAt.getTime()) / 86_400_000);
+    if (days > BACKTEST_FRESH_DAYS)
+      add(
+        'warning',
+        'backtest_old',
+        `The latest back test is ${days} days old, more than ${BACKTEST_FRESH_DAYS}. Run it again.`,
+        [],
+      );
   }
 }
 

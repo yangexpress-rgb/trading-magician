@@ -3,6 +3,11 @@ import { backtestDataEra, paperWorkloadProblem, type BacktestDataEra } from '@tm
 import {
   allocationBudget,
   canonicalJson,
+  isTestStrategy,
+  runUntilWarning,
+  startChecklist,
+  type AllocationResult,
+  type ChecklistItem,
   collectInstrumentUses,
   lossLimitRequirement,
   sellsOptions,
@@ -1175,6 +1180,7 @@ export interface LatestBacktest {
   runId: string;
   definitionHash: string;
   finishedAt: Date;
+  createdAt: Date;
 }
 
 /**
@@ -1190,6 +1196,7 @@ async function latestBacktestFor(
       runId: backtestRuns.id,
       definitionHash: backtestRuns.definitionHash,
       finishedAt: backtestRuns.finishedAt,
+      createdAt: backtestRuns.createdAt,
     })
     .from(backtestRuns)
     .where(and(eq(backtestRuns.strategyId, strategyId), eq(backtestRuns.status, 'completed')))
@@ -1233,6 +1240,7 @@ export async function validateStoredStrategy(
     backtest: backtest && {
       definitionHash: backtest.definitionHash,
       completedAt: backtest.finishedAt,
+      dataEra: backtestDataEra(backtest.createdAt),
     },
   };
   // A state machine's orders always go to the run's account (§2.5): nothing to bind.
@@ -1961,6 +1969,100 @@ async function orderedSymbols(tx: Transaction, def: StoredDefinition): Promise<s
   return rows.map((r) => r.symbol);
 }
 
+/** N780/N781: the account budget and the daily loss limit rule, as Start judges them. */
+export interface StartGuards {
+  allocation: AllocationResult | null;
+  lossLimit: { required: boolean; problem: string | null };
+  sellsOptions: boolean;
+}
+
+export async function startGuards(
+  tx: Transaction,
+  strategyId: string,
+  def: StoredDefinition,
+  accountId: string,
+  startingCapital: string,
+): Promise<StartGuards> {
+  const guard = await accountGuardrails(tx, accountId);
+  const sells = !isMachineDefinition(def) && sellsOptions(def);
+  const rule = {
+    sellsOptions: sells,
+    symbols: await orderedSymbols(tx, def),
+    extra: guard.lossLimitSymbols,
+  };
+  const allocation = guard.equity
+    ? allocationBudget({
+        equity: guard.equity,
+        headroomPct: guard.headroomPct,
+        running: await accountAllocations(tx, accountId, strategyId),
+        adding: startingCapital,
+      })
+    : null;
+  return {
+    allocation,
+    lossLimit: {
+      required: lossLimitRequirement({ ...rule, dailyLossLimit: undefined }) !== null,
+      problem: lossLimitRequirement({ ...rule, dailyLossLimit: strategyDailyLossLimit(def) }),
+    },
+    sellsOptions: sells,
+  };
+}
+
+/** N781: the guards for a start on the account, at this capital (the strategy's own when absent). */
+export async function startGuardsFor(
+  tx: Transaction,
+  id: string,
+  accountId: string,
+  capital?: string | undefined,
+): Promise<StartGuards> {
+  const row = await loadStrategyRow(tx, id);
+  const def = parseStoredOrThrow(row.draftDefinition);
+  return startGuards(tx, id, def, accountId, capital ?? capitalOf(def));
+}
+
+/**
+ * N781 (spec Dec 18 P1-3): the pre-start checklist for a start on the account
+ * (the strategy's own when none is named), at its initial capital, with the
+ * run-until date a start would get unless one is given.
+ */
+export async function strategyStartChecklist(
+  tx: Transaction,
+  id: string,
+  input: {
+    accountId?: string | undefined;
+    runUntil?: string | null | undefined;
+    stopAfterFirstCycle?: boolean | undefined;
+    now?: Date | undefined;
+  } = {},
+): Promise<ChecklistItem[]> {
+  const row = await loadStrategyRow(tx, id);
+  const def = parseStoredOrThrow(row.draftDefinition);
+  let accountId: string | null = null;
+  try {
+    accountId = (await runAccountFor(tx, row.draftDefinition, input.accountId)).id;
+  } catch {
+    accountId = null;
+  }
+  const { validation } = await validateStoredStrategy(tx, id, accountId ?? undefined);
+  const runUntil =
+    input.runUntil === undefined
+      ? defaultRunUntilDate(row.tags, input.now ?? new Date())
+      : input.runUntil;
+  const extra = runUntilWarning({
+    tags: row.tags,
+    runUntil,
+    stopAfterFirstCycle: input.stopAfterFirstCycle,
+  });
+  const guards = accountId ? await startGuards(tx, id, def, accountId, capitalOf(def)) : null;
+  return startChecklist({
+    warnings: [...validation.warnings, ...(extra ? [extra] : [])],
+    allocation: guards?.allocation ?? null,
+    lossLimit: guards?.lossLimit ?? { required: false, problem: null },
+    sellsOptions: guards?.sellsOptions ?? false,
+    test: isTestStrategy(row.tags),
+  });
+}
+
 export async function startStrategy(
   tx: Transaction,
   userId: string,
@@ -2046,32 +2148,18 @@ export async function startStrategy(
   }
   // N781 (spec Dec 18 P1-2): a strategy that sells options or trades a leveraged or
   // volatility ETF needs its own daily loss limit; the runs on the account fit its budget.
-  const guard = await accountGuardrails(tx, account.id);
-  const lossProblem = lossLimitRequirement({
-    sellsOptions: !machine && sellsOptions(stored),
-    symbols: await orderedSymbols(tx, stored),
-    extra: guard.lossLimitSymbols,
-    dailyLossLimit: strategyDailyLossLimit(stored),
-  });
-  if (lossProblem) {
-    throw new StrategyError('transition_blocked', lossProblem, {
+  const guards = await startGuards(tx, id, stored, account.id, startingCapital);
+  if (guards.lossLimit.problem) {
+    throw new StrategyError('transition_blocked', guards.lossLimit.problem, {
       reason: 'loss_limit_required',
-      details: [lossProblem],
+      details: [guards.lossLimit.problem],
     });
   }
-  if (guard.equity) {
-    const fit = allocationBudget({
-      equity: guard.equity,
-      headroomPct: guard.headroomPct,
-      running: await accountAllocations(tx, account.id, id),
-      adding: startingCapital,
+  if (guards.allocation && !guards.allocation.ok) {
+    throw new StrategyError('transition_blocked', guards.allocation.message, {
+      reason: 'allocation_budget',
+      details: [guards.allocation.message],
     });
-    if (!fit.ok) {
-      throw new StrategyError('transition_blocked', fit.message, {
-        reason: 'allocation_budget',
-        details: [fit.message],
-      });
-    }
   }
   // O276: a Wheel is the only run on its account trading its stock (ADR 0126).
   // ADR 0169: state-machine runs count on both sides of the check.
@@ -2136,6 +2224,13 @@ export async function startStrategy(
     runDef = next;
   }
   const { validation, backtest } = await validateStoredStrategy(tx, id, account.id);
+  // N781 (spec Dec 18 P1-3): a test strategy that would run without an end is acknowledged.
+  const noEnd = runUntilWarning({
+    tags: row.tags,
+    runUntil: runUntilDay,
+    stopAfterFirstCycle: limits.stopAfterFirstCycle,
+  });
+  if (noEnd) validation.warnings.push(noEnd);
   const plan = planTransition({
     // Another run starts from the same checks as a first start (N308).
     from: adding ? 'off' : row.status,

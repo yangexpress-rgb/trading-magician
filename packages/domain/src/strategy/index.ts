@@ -42,3 +42,4 @@ export * from './wheel';
 export * from './wheel-sales';
 export * from './wheel-campaigns';
 export * from './account-budget';
+export * from './start-checklist';

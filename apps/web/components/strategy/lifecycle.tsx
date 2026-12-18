@@ -34,7 +34,10 @@ import {
   defaultRunUntilDate,
   isTestStrategy,
   runUntilProblem,
+  runUntilWarning,
+  startChecklist,
   TEST_RUN_DAYS,
+  type ChecklistItem,
 } from '@tm/domain';
 import { Alert, Button, Card, cx, Dialog } from '@tm/ui';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
@@ -190,6 +193,54 @@ export function ValidationPanel({
   );
 }
 
+const CHECK_MARK: Record<ChecklistItem['state'], string> = {
+  pass: '✓',
+  acknowledge: '!',
+  blocked: '✕',
+  not_applicable: '–',
+};
+const CHECK_WORD: Record<ChecklistItem['state'], string> = {
+  pass: 'Passes',
+  acknowledge: 'Acknowledge below',
+  blocked: 'Start refused',
+  not_applicable: 'Not applicable',
+};
+
+/**
+ * N781 (spec Dec 18 P1-3): the pre-start checklist, six items, each passing, to
+ * acknowledge with a reason below, refused, or not applicable.
+ */
+export function StartChecklist({ items }: { items: readonly ChecklistItem[] }) {
+  return (
+    <section aria-label="Pre-start checklist" className="mt-4">
+      <h3 className="text-sm font-semibold">Pre-start checklist</h3>
+      <ul className="mt-1 space-y-1 text-sm">
+        {items.map((i) => (
+          <li key={i.id} className="flex items-start gap-2" data-state={i.state}>
+            <span
+              aria-hidden
+              className={cx(
+                'mt-0.5 inline-block w-4 text-center font-semibold',
+                i.state === 'pass' && 'text-ok',
+                i.state === 'acknowledge' && 'text-warn',
+                i.state === 'blocked' && 'text-danger',
+                i.state === 'not_applicable' && 'text-ink-muted',
+              )}
+            >
+              {CHECK_MARK[i.state]}
+            </span>
+            <span>
+              <span className="font-medium">{i.label}</span>
+              <span className="sr-only">: {CHECK_WORD[i.state]}</span>
+              <span className="block text-xs text-ink-muted">{i.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** One entry per warning code; the server acknowledges by code. */
 function uniqueWarnings(warnings: readonly ValidationIssue[]) {
   const byCode = new Map<string, { code: string; message: string; count: number }>();
@@ -329,6 +380,8 @@ function StartDialog({
   const [accountCheck, setAccountCheck] = useState<{
     key: string;
     warnings: readonly ValidationIssue[] | null;
+    /** N781: the account budget and daily loss limit rule for the checklist. */
+    guards?: ValidateStrategyDto['startGuards'];
   } | null>(null);
   // Checked at the capital shown when it changed, as Start would write it back (N535):
   // a back test made at the old capital then reads as out of date here.
@@ -343,7 +396,8 @@ function StartDialog({
       () => {
         setAccountCheck({ key, warnings: null });
         apiClient.strategies.validate(strategyId, accountId, checkCapital).then(
-          (v) => !cancelled && setAccountCheck({ key, warnings: v.warnings }),
+          (v) =>
+            !cancelled && setAccountCheck({ key, warnings: v.warnings, guards: v.startGuards }),
           // The server checks again at Start; a failed check falls back to the page's warnings.
           () => !cancelled && setAccountCheck({ key, warnings: warnings }),
         );
@@ -356,9 +410,21 @@ function StartDialog({
     };
   }, [strategyId, accountId, checkCapital, warnings]);
   const checking = accountCheck?.key !== checkKey || accountCheck.warnings === null;
-  const unique = uniqueWarnings(
-    accountCheck?.key === checkKey && accountCheck.warnings ? accountCheck.warnings : warnings,
-  );
+  // N781 (spec Dec 18 P1-3): a test strategy started with no end is a warning too.
+  const noEnd = runUntilWarning({ tags, runUntil: runUntil || null, stopAfterFirstCycle });
+  const unique = uniqueWarnings([
+    ...(accountCheck?.key === checkKey && accountCheck.warnings ? accountCheck.warnings : warnings),
+    ...(noEnd ? [noEnd] : []),
+  ]);
+  const guards = accountCheck?.key === checkKey ? accountCheck.guards : undefined;
+  const checklist = startChecklist({
+    warnings: unique,
+    allocation: guards?.allocation ?? null,
+    lossLimit: guards?.lossLimit ?? { required: false, problem: null },
+    sellsOptions: guards?.sellsOptions ?? false,
+    test: isTestStrategy(tags),
+  });
+  const blocked = checklist.some((i) => i.state === 'blocked');
   const allAcknowledged = unique.every(
     (w) => acknowledged.has(w.code) && (reasons[w.code] ?? '').trim() !== '',
   );
@@ -621,6 +687,7 @@ function StartDialog({
             <Alert tone="warn">{positions.notice}</Alert>
           </div>
         )}
+        <StartChecklist items={checklist} />
         {unique.length > 0 && (
           <fieldset className="mt-4 rounded-md border border-warn/40 bg-warn-soft p-3">
             <legend className="px-1 text-sm font-semibold">
@@ -702,6 +769,7 @@ function StartDialog({
               capitalProblem !== null ||
               runUntilRefused !== null ||
               !allAcknowledged ||
+              blocked ||
               !chosen ||
               (live && !realMoney) ||
               busy

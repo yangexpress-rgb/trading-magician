@@ -1,4 +1,4 @@
-import { validateStoredStrategy } from '@tm/db';
+import { startGuardsFor, validateStoredStrategy } from '@tm/db';
 import { initialCapitalProblem, normaliseCapital } from '@tm/domain';
 import { HttpError } from '@/lib/server/api-errors';
 import { api } from '@/lib/server/api';
@@ -20,8 +20,10 @@ export const POST = api<{ id: string }>(async (request, { tx }, { id }) => {
     ]);
   }
   const capital = raw === undefined ? undefined : normaliseCapital(raw);
-  const { validation, definitionHash, backtest } = await tx((t) =>
-    validateStoredStrategy(t, id, accountId, capital),
-  );
-  return Response.json({ ...validation, definitionHash, latestBacktest: backtest });
+  const { validation, definitionHash, backtest, startGuards } = await tx(async (t) => ({
+    ...(await validateStoredStrategy(t, id, accountId, capital)),
+    // N781: the account budget and daily loss limit rule, for the Start dialog's checklist.
+    startGuards: accountId ? await startGuardsFor(t, id, accountId, capital) : null,
+  }));
+  return Response.json({ ...validation, definitionHash, latestBacktest: backtest, startGuards });
 });
