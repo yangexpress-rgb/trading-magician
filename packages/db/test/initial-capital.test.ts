@@ -6,7 +6,7 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import { and, eq, ne } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startBacktest } from '../src/backtests';
 import type { Transaction } from '../src/client';
 import { provisionWorkspace } from '../src/provision';
@@ -277,7 +277,11 @@ describe('initial capital while running (§3.5, D-e)', () => {
       updateStrategy(tx, userA, s.id, { rowVersion: detail.rowVersion, definition: other }),
     ).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(StrategyError);
-    expect((error as StrategyError).message).toMatch(/Only its initial capital can change/);
+    // N776: says what is locked, what changed, and what may change.
+    expect((error as StrategyError).message).toBe(
+      "This strategy is running, so its rules can't change until you stop it. This save changes entry. While it runs you can change its initial capital on its own (send only initialCapital changed), or its name, description and tags.",
+    );
+    expect((error as StrategyError).details).toMatchObject({ parts: ['entry'] });
 
     detail = await asA((tx) =>
       updateStrategy(tx, userA, s.id, {
@@ -293,6 +297,90 @@ describe('initial capital while running (§3.5, D-e)', () => {
     expect(detail.currentVersion?.versionNo).toBe(2);
     const runs = await runsOf(s.id);
     expect(runs.map((r) => [r.versionNo, r.capital])).toEqual([[1, '10000']]);
+  });
+});
+
+describe('capital-only saves of a running strategy from an agent (N776, spec Dec 18 Q6)', () => {
+  // Room under the plan's running limit: earlier tests leave runs going.
+  beforeEach(async () => {
+    await t.ownerSql`update strategy_runtime set status = 'stopped', stopped_at = now() where user_id = ${userA} and status <> 'stopped'`;
+    await t.ownerSql`update strategy set status = 'off' where user_id = ${userA} and status = 'actively_executing'`;
+  });
+
+  // An agent edits the definition get_strategy gave it: only the initialCapital field.
+  const bareCapital = (def: StrategyDefinition, capital: string) => ({
+    ...def,
+    initialCapital: capital,
+  });
+
+  it('allows the initial capital changed alone, saving it the editor’s way', async () => {
+    const s = await created('Agent capital');
+    const detail = await start(s.id, s.rowVersion, { accountId: accountA });
+    const def = detail.definition as StrategyDefinition;
+    const saved = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: detail.rowVersion,
+        definition: bareCapital(def, '20000'),
+      }),
+    );
+    expect(saved.status).toBe('actively_executing');
+    const { withCapital } = await import('@tm/domain');
+    // The default limits follow the capital, as when the person changes it in the editor.
+    expect(saved.definition).toEqual(withCapital(def, '20000'));
+    expect(saved.versions[0]).toMatchObject({ versionNo: 2, capitalChange: true });
+    expect((await runsOf(s.id)).map((r) => r.capital)).toEqual(['10000']);
+  });
+
+  it('allows a capital written out where the definition had none, at the same amount', async () => {
+    const s = await created('Capital added');
+    const detail = await start(s.id, s.rowVersion, { accountId: accountA });
+    const { initialCapital: _gone, ...withoutField } = detail.definition as StrategyDefinition & {
+      initialCapital?: string;
+    };
+    void _gone;
+    // Stored as before the field existed (N535): no initialCapital at all.
+    await t.ownerSql`update strategy set draft_definition = ${t.ownerSql.json(withoutField as never)} where id = ${s.id}`;
+    const saved = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: detail.rowVersion,
+        definition: { ...withoutField, initialCapital: '10000' } as StrategyDefinition,
+        description: 'Capital written out',
+      }),
+    );
+    expect(saved.description).toBe('Capital written out');
+    expect(saved.versions).toHaveLength(1);
+  });
+
+  it('refuses the capital together with a rule change, naming the rule part', async () => {
+    const s = await created('Capital plus rule');
+    const detail = await start(s.id, s.rowVersion, { accountId: accountA });
+    const def = detail.definition as StrategyDefinition;
+    const error = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: detail.rowVersion,
+        definition: {
+          ...bareCapital(def, '20000'),
+          risk: { ...def.risk, maxOrderNotional: '1234' },
+        },
+      }),
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(StrategyError);
+    expect((error as StrategyError).message).toMatch(/^This strategy is running/);
+    expect((error as StrategyError).message).toMatch(/This save changes risk\./);
+  });
+
+  it('allows a description change sent with the rules as they are', async () => {
+    const s = await created('Description only');
+    const detail = await start(s.id, s.rowVersion, { accountId: accountA });
+    const saved = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: detail.rowVersion,
+        description: 'Only the words changed',
+        definition: detail.definition,
+      }),
+    );
+    expect(saved.description).toBe('Only the words changed');
+    expect(saved.versions).toHaveLength(1);
   });
 });
 

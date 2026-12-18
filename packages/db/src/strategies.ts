@@ -173,9 +173,51 @@ export function withStoredCapital(def: StoredDefinition, capital: string): Store
  * strategy allows.
  */
 export function isCapitalOnlyChange(previous: StoredDefinition, next: StoredDefinition): boolean {
+  return capitalChangeOf(previous, next).kind === 'capital';
+}
+
+/**
+ * N776 (spec Dec 18 Q6): what a save changes in a definition, read the way a
+ * running strategy allows. `none`: nothing that matters, such as the same rules
+ * sent back or an initial capital written out at the amount it already had.
+ * `capital`: only the initial capital, whether sent the editor's way (default
+ * limits rescaled, `withStoredCapital`) or as the bare `initialCapital` field an
+ * agent edits; `definition` is then the editor's form, so both save the same.
+ * `rules`: anything else, with the top-level parts that differ.
+ */
+export function capitalChangeOf(
+  previous: StoredDefinition,
+  next: StoredDefinition,
+):
+  | { kind: 'none' }
+  | { kind: 'capital'; definition: StoredDefinition }
+  | { kind: 'rules'; parts: string[] } {
   const capital = capitalOf(next);
-  if (sameCapital(capitalOf(previous), capital)) return false;
-  return definitionHash(withStoredCapital(previous, capital)) === definitionHash(next);
+  const nextHash = definitionHash(next);
+  if (nextHash === definitionHash(previous)) return { kind: 'none' };
+  const bare = { ...previous, initialCapital: normaliseCapital(capital) } as StoredDefinition;
+  const editorWay = withStoredCapital(previous, capital);
+  if (sameCapital(capitalOf(previous), capital)) {
+    // The capital written out at the amount it had (a definition from before the field).
+    if (nextHash === definitionHash(bare)) return { kind: 'none' };
+  } else if (nextHash === definitionHash(editorWay) || nextHash === definitionHash(bare)) {
+    return { kind: 'capital', definition: editorWay };
+  }
+  // The parts that differ however the capital was changed (limits that only followed it aren't named).
+  const now = next as unknown as Record<string, unknown>;
+  const differs = (base: StoredDefinition, k: string) =>
+    canonicalJson((base as unknown as Record<string, unknown>)[k] ?? null) !==
+    canonicalJson(now[k] ?? null);
+  const parts = [...new Set([...Object.keys(previous), ...Object.keys(now)])]
+    .filter((k) => k !== 'initialCapital' && differs(bare, k) && differs(editorWay, k))
+    .sort();
+  return { kind: 'rules', parts };
+}
+
+/** N776: the refusal when a save changes a running strategy's rules, naming what changed. */
+export function runningRulesMessage(parts: readonly string[]): string {
+  const what = parts.length ? ` This save changes ${parts.join(', ')}.` : '';
+  return `This strategy is running, so its rules can't change until you stop it.${what} While it runs you can change its initial capital on its own (send only initialCapital changed), or its name, description and tags.`;
 }
 
 export function definitionHash(def: StoredDefinition): string {
@@ -1438,15 +1480,21 @@ export async function updateStrategy(
       isMachineDefinition(next) || isMachineDefinition(previous)
         ? next
         : optionsTrailingStopDefault(previous, next);
+    // N776: the rules sent back as they are (an agent's get_strategy, then a save of
+    // its name) are no change, even where the stored draft predates a parse default.
+    const change = capitalChangeOf(previous, def);
+    if (change.kind === 'none') def = previous;
+    // A bare initialCapital edit saves the way the editor's does (default limits follow it).
+    if (change.kind === 'capital') def = change.definition;
     hash = definitionHash(def);
-    if (hash !== before.draftHash) {
+    if (hash !== before.draftHash && change.kind !== 'none') {
       // A running strategy's rules are locked, except its initial capital (D-e, N535): that
       // change becomes a new version below, and its live runs stay on theirs.
-      if (before.status === 'actively_executing' && !isCapitalOnlyChange(previous, def)) {
-        throw new StrategyError(
-          'invalid_state',
-          'Stop this strategy before changing its rules. Only its initial capital can change while it runs.',
-        );
+      if (before.status === 'actively_executing' && change.kind === 'rules') {
+        throw new StrategyError('invalid_state', runningRulesMessage(change.parts), {
+          reason: 'running_rules_locked',
+          parts: change.parts,
+        });
       }
       values.draftDefinition = def;
       values.draftSchemaVersion = schemaVersionOf(def);
