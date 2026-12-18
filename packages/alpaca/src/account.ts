@@ -91,6 +91,8 @@ export async function listAlpacaAssets(client: AlpacaClient): Promise<Discovered
 }
 
 const SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
+/** The venues the registry accepts (register_instrument). */
+const VENUE = /^[A-Z]{2,12}$/;
 
 /**
  * US stocks Alpaca no longer trades but still keeps a record of: mostly companies delisted
@@ -104,8 +106,20 @@ export async function listAlpacaInactiveAssets(
     query: { status: 'inactive', asset_class: 'us_equity' },
   });
   return assets
-    .filter((a) => a.class === 'us_equity' && a.status === 'inactive' && SYMBOL.test(a.symbol))
-    .map((a) => ({ ...toDiscovered(a), tradable: false, shortable: false }));
+    .filter(
+      (a) =>
+        a.class === 'us_equity' &&
+        a.status === 'inactive' &&
+        SYMBOL.test(a.symbol) &&
+        VENUE.test(a.exchange ?? ''),
+    )
+    .map((a) => ({
+      ...toDiscovered({ ...a, name: a.name ?? '' }),
+      // Old records can carry no name; the symbol stands in, as the registry needs one.
+      displayName: (a.name ?? '').trim().slice(0, 200) || a.symbol,
+      tradable: false,
+      shortable: false,
+    }));
 }
 const NAME_NOISE =
   /\b(inc|corp|corporation|co|company|ltd|plc|holdings?|group|common stock|class [a-z]|the)\b\.?/gi;
