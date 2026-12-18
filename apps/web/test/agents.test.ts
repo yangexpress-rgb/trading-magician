@@ -467,6 +467,45 @@ describe('tools', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('reads live positions, orders, fills, performance and reconciliation (N777)', async () => {
+    const { token: op } = await mint(userA, 'operate');
+    const made = (
+      await call(op, 'create_strategy', {
+        name: 'Agent live reads',
+        definition: simpleDefinition(accountA),
+      })
+    ).data;
+    const { token } = await mint(userA, 'read');
+    const accounts = (await call(token, 'get_paper_accounts')).data.platforms.flatMap(
+      (p: { accounts: { id: string; account: string }[] }) => p.accounts,
+    );
+    // The same rows Execution › Positions reads, filtered as asked.
+    const all = await call(token, 'get_positions');
+    expect(all.isError).toBe(false);
+    expect(Array.isArray(all.data.positions)).toBe(true);
+    const byAccount = await call(token, 'get_positions', { account: accounts[0].id });
+    expect(byAccount.isError).toBe(false);
+    for (const tool of ['list_orders', 'list_fills'] as const) {
+      const r = await call(token, tool, { strategy: made.number });
+      expect(r.isError, tool).toBe(false);
+    }
+    const perf = await call(token, 'get_strategy_performance', { strategy: made.number });
+    expect(perf.isError).toBe(false);
+    expect(perf.data.live).toMatchObject({
+      cycles: 0,
+      completed: 0,
+      net: '0.00',
+      unrealized: '0.00',
+    });
+    // By the last four of the account number, as the app shows it (••••4BD4).
+    const last4 = accounts[0].account.slice(-4);
+    const rec = await call(token, 'get_reconciliation', { account: last4 });
+    expect(rec.isError).toBe(false);
+    expect(rec.data).toHaveProperty('reconciliation');
+    const nobody = await call(token, 'get_reconciliation', { account: 'ZZZZ' });
+    expect(nobody).toMatchObject({ isError: true, data: { error: { code: 'not_found' } } });
+  });
+
   it('reads the screen snapshot the person saved from Ask AI, and only theirs (N272)', async () => {
     const content = {
       title: 'Strategy Lab',
