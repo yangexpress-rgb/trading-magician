@@ -1,4 +1,4 @@
-import { createDefinition } from '@tm/domain';
+import { createDefinition, newWheelDefinition } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
 import { strategySummary } from './strategy-summary';
 
@@ -16,5 +16,33 @@ describe('the strategy summary agents read: risk limits', () => {
     const def = createDefinition();
     expect(def.risk.trailingStopPct).toBeUndefined();
     expect(riskLine(strategySummary(def, () => undefined))).not.toContain('trailing stop');
+  });
+});
+
+describe('the strategy summary agents read: options processes (N786)', () => {
+  const wheel = newWheelDefinition({
+    underlyingId: '00000000-0000-4000-8000-00000000000a',
+    accountId: '00000000-0000-4000-8000-0000000000a1',
+    price: 100,
+  });
+  const lines = strategySummary(wheel, (id) =>
+    id === '00000000-0000-4000-8000-00000000000a' ? 'SPYM' : undefined,
+  );
+  it('reads the blocks one at a time with their outcomes, not as concurrent Entry legs', () => {
+    expect(lines.some((l) => l.startsWith('Entry leg'))).toBe(false);
+    expect(lines).toContainEqual(expect.stringContaining('Options process, 1 unit'));
+    const block1 = lines.find((l) => l.startsWith('Block 1'));
+    expect(block1).toContain('When the put is assigned: go to Block 2 (Sell call)');
+    expect(block1).toContain('When the put expires worthless: repeat this block');
+    expect(lines.find((l) => l.startsWith('Block 2'))).toContain(
+      'When the call is called away: go to Block 1 (Sell put)',
+    );
+  });
+  it('names each option leg’s right, strike rule and expiry rule', () => {
+    const block1 = lines.find((l) => l.startsWith('Block 1'));
+    expect(block1).toContain(
+      'put options, strike nearest 0.5 delta, expiry nearest 30 days out (at least 28)',
+    );
+    expect(lines.find((l) => l.startsWith('Block 2'))).toContain('strike 2% out of the money');
   });
 });
