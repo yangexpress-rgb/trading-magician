@@ -28,12 +28,73 @@ export type PointInTimeGroupId = (typeof POINT_IN_TIME_GROUPS)[number];
 export const isPointInTimeGroup = (id: string): id is PointInTimeGroupId =>
   (POINT_IN_TIME_GROUPS as readonly string[]).includes(id);
 
-export const SP500_PERIODS: readonly MembershipPeriod[] = SP500_HISTORY_PERIODS.map(
-  ([symbol, from, to]) => ({ symbol, from, to }),
+/** One index change: who joins and who leaves, effective before the open on `on`. */
+export interface IndexChange {
+  on: string;
+  add?: string;
+  remove?: string;
+}
+
+/**
+ * S&P 500 changes after the imported file's last day (N761), kept by hand from
+ * S&P Dow Jones Indices' announcements until the next import covers them; a
+ * change on or before the import's last day is ignored. Announced changes with
+ * a later date may be listed ahead: the period simply ends or starts that day.
+ */
+export const SP500_CHANGES_AFTER_IMPORT: readonly IndexChange[] = [
+  { on: '2026-09-21', add: 'BE', remove: 'TAP' },
+  { on: '2026-09-21', add: 'P', remove: 'TTD' },
+  { on: '2026-09-21', add: 'ILMN', remove: 'BLDR' },
+  { on: '2026-10-01', add: 'VYLR' },
+  { on: '2026-10-06', add: 'TWLO', remove: 'WBD' },
+  { on: '2026-10-06', remove: 'CTVA' },
+  { on: '2026-10-06', add: 'SKYD', remove: 'PSKY' }, // a rename: Paramount Skydance became Skydance
+  { on: '2026-11-04', add: 'OKTA', remove: 'KVUE' },
+  { on: '2026-12-02', add: 'SN', remove: 'AES' },
+  { on: '2026-12-04', add: 'RKT', remove: 'TECH' },
+  { on: '2026-12-21', add: 'LNG', remove: 'ARE' },
+  { on: '2026-12-21', add: 'ROIV', remove: 'MOS' },
+];
+/** The last day the hand-kept changes were checked against the announcements. */
+export const SP500_CHANGES_CHECKED = '2026-12-17';
+
+/**
+ * Periods with later changes applied: a removal ends the symbol's open period,
+ * an addition opens one. Throws when a change does not fit the periods, so a
+ * typo never passes silently.
+ */
+export function applyIndexChanges(
+  periods: readonly MembershipPeriod[],
+  changes: readonly IndexChange[],
+  after: string,
+): MembershipPeriod[] {
+  const out = periods.map((p) => ({ ...p }));
+  for (const c of [...changes]
+    .filter((x) => x.on > after)
+    .sort((a, b) => a.on.localeCompare(b.on))) {
+    if (c.remove) {
+      const open = out.find((p) => p.symbol === c.remove && p.to === null);
+      if (!open || open.from >= c.on) throw new Error(`${c.remove} is not a member before ${c.on}`);
+      open.to = c.on;
+    }
+    if (c.add) {
+      if (out.some((p) => p.symbol === c.add && p.to === null))
+        throw new Error(`${c.add} is already a member on ${c.on}`);
+      out.push({ symbol: c.add, from: c.on, to: null });
+    }
+  }
+  return out;
+}
+
+export const SP500_PERIODS: readonly MembershipPeriod[] = applyIndexChanges(
+  SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+  SP500_CHANGES_AFTER_IMPORT,
+  SP500_HISTORY_THROUGH,
 );
 
-/** The last day the imported file describes; later changes arrive with the next import. */
-export const SP500_PERIODS_THROUGH = SP500_HISTORY_THROUGH;
+/** The last day the periods describe: the import's, or the hand-kept changes' check when later. */
+export const SP500_PERIODS_THROUGH =
+  SP500_CHANGES_CHECKED > SP500_HISTORY_THROUGH ? SP500_CHANGES_CHECKED : SP500_HISTORY_THROUGH;
 
 /**
  * Point-in-time Nasdaq-100 membership (ML feature store v1, 2026-12-17). Stored
@@ -106,6 +167,7 @@ export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[]
   { from: 'FI', to: 'FISV', on: '2025-11-11' },
   { from: 'MMC', to: 'MRSH', on: '2026-01-14' },
   { from: 'BK', to: 'BNY', on: '2026-05-21' },
+  { from: 'PSKY', to: 'SKYD', on: '2026-10-06' },
 ];
 
 /**

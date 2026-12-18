@@ -106,6 +106,45 @@ describe('ml_v1 features equal the engine metrics they name (spec §0.5)', () =>
     }
   });
 
+  it('spec §12.1: 50 random (stock, day) pairs read the same on bars cut at that day', () => {
+    let seed = 20261217;
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const spy = { days: series.days, close: series.close };
+    for (let k = 0; k < 5; k++) {
+      // A stock of its own: SPY's bars times a random walk, its own volume.
+      let walk = 1;
+      const scale = Float64Array.from(
+        series.close,
+        () => (walk *= Math.exp((rand() - 0.5) * 0.04)),
+      );
+      const vol = Float64Array.from(series.volume, (v) => v * (0.5 + rand()));
+      const times = (a: Float64Array) => Float64Array.from(a, (v, i) => v * scale[i]!);
+      const stock: LabBarSeries = {
+        days: series.days,
+        open: times(series.open),
+        high: times(series.high),
+        low: times(series.low),
+        close: times(series.close),
+        volume: vol,
+        closeRaw: times(series.closeRaw),
+        volumeRaw: vol,
+      };
+      const full = computeMlV1(stock, spy);
+      for (let j = 0; j < 10; j++) {
+        const at = Math.floor(rand() * stock.days.length);
+        const part = computeMlV1(cut(stock, at), {
+          days: spy.days.slice(0, at + 1),
+          close: spy.close.slice(0, at + 1),
+        });
+        ML_V1_COLUMNS.forEach((c, i) =>
+          expect(sameValue(full[i]![at]!, part[i]![at]!, 0), `stock ${k} ${c.key} at ${at}`).toBe(
+            true,
+          ),
+        );
+      }
+    }
+  });
+
   it('is unknown until its full look-back (spec §0.4)', () => {
     const at = (key: string) => values[ML_V1_COLUMNS.findIndex((c) => c.key === key)]!;
     expect(Number.isNaN(at('mom_ret_252_21')[251]!)).toBe(true);

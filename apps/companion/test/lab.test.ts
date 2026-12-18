@@ -170,7 +170,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [left] = await store.sql<{ last: string }[]>`
       select max(day)::text as last from lab.feature_rank where instrument_id = ${MEMBERS[0]!.id}`;
     expect(left!.last).toBe('2020-06-19');
-  });
+  }, 180_000); // ~42 s on CI before the ML feature store; a slow runner passed 60 s
 
   it('reports the universe, gaps and checks truthfully', async () => {
     const { labStatus } = await import('../src/lab');
