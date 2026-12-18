@@ -120,3 +120,23 @@ describe('copy names (N784, spec Dec 18 P2-5)', () => {
     expect(copyNameProblem('Copycat momentum')).toBeNull();
   });
 });
+
+describe('assignment action (N786, spec Dec 18 P2-7)', () => {
+  it('asks to acknowledge a sold put that keeps assigned shares with nothing selling them', () => {
+    const items = startChecklist({
+      ...base,
+      warnings: [
+        {
+          code: 'process_put_waits',
+          message: 'Block 1 sells puts and can be reached holding assigned shares',
+        },
+      ],
+      sellsOptions: true,
+    });
+    const assignment = items.find((i) => i.id === 'assignment');
+    expect(assignment).toMatchObject({ state: 'acknowledge', codes: ['process_put_waits'] });
+    expect(items.find((i) => i.id === 'warnings')).toMatchObject({ state: 'pass' });
+    expect(checklistReady(items, new Set())).toBe(false);
+    expect(checklistReady(items, new Set(['process_put_waits']))).toBe(true);
+  });
+});
