@@ -1734,3 +1734,71 @@ describe('Wait for Entry conditions (N734)', () => {
     expect(fired[1]?.time).toBe(regularSession(day(24))?.close);
   });
 });
+
+describe('option fill sanity (N786, spec Dec 18 P2-7)', () => {
+  const C102 = contract(E1, 'call', 102);
+  const P110 = contract(E1, 'put', 110);
+  const sellCall = leg(
+    'c',
+    'Sell call',
+    'sell_short',
+    spec('call', { type: 'moneynessPct', pct: 2 }),
+  );
+  const sellPut = leg(
+    'p',
+    'Sell put',
+    'sell_short',
+    spec('put', { type: 'moneynessPct', pct: -10 }),
+  );
+
+  it('flags an impossible call credit and moves it to what the call can be worth', async () => {
+    // A call credit spread on a bad print: the 102 call "trades" at 150 with the stock at 100.
+    const C105 = contract(E1, 'call', 105);
+    const buyCall = leg('b', 'Buy call', 'buy', spec('call', { type: 'moneynessPct', pct: 5 }));
+    const { result, report } = await run(
+      oneBlock([sellCall, buyCall], {
+        on: { expired: { kind: 'end' }, assigned: { kind: 'end' }, closedEarly: { kind: 'end' } },
+      }),
+      underlying(25, () => 100),
+      [C102, C105],
+      {
+        [C102.symbol]: contractBars(0, 24, () => 150),
+        [C105.symbol]: contractBars(0, 24, () => 1),
+      },
+      day(24),
+    );
+    expect(report.sales.find((x) => x.symbol === C102.symbol)).toMatchObject({
+      openPrice: '100',
+    });
+    const w = result.warnings.find((x) => x.code === 'option_fill_adjusted');
+    // The sale at 150 and the buy-back at 150 before expiry: both moved to 100.
+    expect(w).toMatchObject({ count: 2 });
+    expect(w?.message).toContain('2 above what the contract can be worth');
+  });
+
+  it('moves a sold put filled below its intrinsic value up to it', async () => {
+    // The 110 put with the stock at 100 is worth at least 10; a print of 3 cannot be.
+    const { result, report } = await run(
+      oneBlock([sellPut], { on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' } } }),
+      underlying(25, () => 100),
+      [P110],
+      { [P110.symbol]: contractBars(0, 24, () => 3) },
+      day(24),
+    );
+    expect(report.sales[0]).toMatchObject({ symbol: P110.symbol, openPrice: '10' });
+    expect(result.warnings.find((x) => x.code === 'option_fill_adjusted')?.message).toContain(
+      '1 below intrinsic value',
+    );
+  });
+
+  it('leaves possible fills alone and adds no warning', async () => {
+    const { result } = await run(
+      oneBlock([sellCall], { on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' } } }),
+      underlying(25, () => 100),
+      [C102],
+      { [C102.symbol]: contractBars(0, 24, () => 2) },
+      day(24),
+    );
+    expect(result.warnings.some((x) => x.code === 'option_fill_adjusted')).toBe(false);
+  });
+});

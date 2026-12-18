@@ -2,7 +2,7 @@ import { regularSession, tradingDays, type Bar, type ContractListEntry } from '@
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { simulate } from './engine';
-import { OPTIONS_BACKTEST_LABEL, type OptionsBacktestData } from './options';
+import { checkOptionFill, OPTIONS_BACKTEST_LABEL, type OptionsBacktestData } from './options';
 import {
   A,
   INSTRUMENTS,
@@ -365,5 +365,59 @@ describe('options combos in back tests (ADR 0123 Phase O2)', () => {
     ]);
     // Took in 1.00, paid 0.50 to close: $50.
     expect(trade?.netPnl).toBe('50');
+  });
+});
+
+describe('checkOptionFill (N786, spec Dec 18 P2-7)', () => {
+  const d = (v: number) => new Decimal(v);
+  const call = { right: 'call' as const, strike: '100' };
+  const base = { direction: 'sell' as const, slippagePct: '0', option: call };
+  it('leaves a fill inside the day’s range and above intrinsic as it is', () => {
+    const r = checkOptionFill({
+      ...base,
+      price: d(5),
+      bar: { low: d(4), high: d(6) },
+      underlying: d(103),
+    });
+    expect(r).toEqual({ price: d(5) });
+  });
+  it('moves a fill above the day’s range to its top', () => {
+    const r = checkOptionFill({
+      ...base,
+      price: d(9),
+      bar: { low: d(4), high: d(6) },
+      underlying: d(103),
+    });
+    expect(r.problem).toBe('above_range');
+    expect(r.price.toString()).toBe('6');
+  });
+  it('moves a fill below intrinsic value up to it', () => {
+    const r = checkOptionFill({
+      ...base,
+      price: d(1),
+      bar: { low: d(1), high: d(1) },
+      underlying: d(110),
+    });
+    expect(r.problem).toBe('below_intrinsic');
+    expect(r.price.toString()).toBe('10');
+  });
+  it('caps a call at the underlying and a put at its strike', () => {
+    expect(
+      checkOptionFill({
+        ...base,
+        price: d(150),
+        bar: { low: d(150), high: d(150) },
+        underlying: d(100),
+      }),
+    ).toMatchObject({ problem: 'above_max' });
+    const put = checkOptionFill({
+      ...base,
+      option: { right: 'put', strike: '50' },
+      price: d(60),
+      bar: { low: d(60), high: d(60) },
+      underlying: d(40),
+    });
+    expect(put.problem).toBe('above_max');
+    expect(put.price.toString()).toBe('50');
   });
 });
