@@ -33,7 +33,7 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import type postgres from 'postgres';
-import type { CompanionClient } from './api';
+import { CompanionApiError, type CompanionClient } from './api';
 import {
   ensureContextSymbols,
   LAB_FORMER_SCHEMA,
@@ -224,6 +224,8 @@ export interface LabPassResult {
   pendingFeatures: number;
   checksFailed: number;
   statusSent: boolean;
+  /** Why the status push was refused, when it was; the pass carries on. */
+  statusError: string | null;
 }
 
 /** Fetches daily bars; the cloud answers through the admin's feeds. */
@@ -1172,7 +1174,8 @@ async function runChecks(
   // rebalance. Warns once a rebalance has taken effect with no check of the announcements since.
   const changes = sp500ChangesDue(nyDate(new Date()));
   out.push({
-    id: 'sp500_changes_current',
+    // Letters and underscores only: the app's status format refuses digits in check ids.
+    id: 'sp_changes_current',
     label: 'Hand-kept S&P 500 changes are up to date',
     passed: !changes.due,
     checked: 1,
@@ -1465,7 +1468,19 @@ export async function runLabPass(
     })),
     mlStore,
   };
-  const statusSent = client ? await pushStatus(sql, client, status, now) : false;
+  // A refused status push is logged, not thrown: the pass's own work (and the
+  // Parquet export after it) must not wait on the app accepting the status.
+  let statusSent = false;
+  let statusError: string | null = null;
+  if (client) {
+    try {
+      statusSent = await pushStatus(sql, client, status, now);
+    } catch (error) {
+      if (error instanceof CompanionApiError && error.code === 'not_producer') throw error;
+      statusError = error instanceof Error ? error.message : String(error);
+      options.log?.(`lab status push failed: ${statusError}`);
+    }
+  }
   return {
     barsFetched: fetched.fetched,
     rebased: fetched.rebased,
@@ -1478,5 +1493,6 @@ export async function runLabPass(
     pendingFeatures: status.features.pending,
     checksFailed: checks.filter((c) => !c.passed).length,
     statusSent,
+    statusError,
   };
 }
