@@ -1,0 +1,980 @@
+"""Daily index outlook (docs/ml/ml_index_outlook_spec_v1.md): the member rebuild behind it.
+
+    python -m lab.outlook check  --home <companion home> [--through DAY]
+    python -m lab.outlook setups --home <companion home> [--through DAY]
+
+SPX and NDX have no intraday bars in our sources, so the 09:35 level, the implied
+pre-market move and the rebuilt close come from the members: point-in-time
+membership, weights from share counts as filed times price (NDX with its caps,
+reading 17), and the members' daily and pre-market bars (readings 1-3, 16, 23, 24).
+
+This module is the repo's one definition of that rebuild. It was ported from the
+measurement scripts behind the data check and the Phase 1 setup report
+(reading 25 lists what was kept and what was changed); `check` measures it against
+the official closes and `setups` prints the setup report's tables, so the Mac can
+hold both against the numbers in those reports.
+
+Everything reads the companion's own store (DATABASE_URL); nothing leaves the computer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import os
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+import numpy as np
+
+CODE_VERSION = "index-outlook 1"
+DATA_FROM = "2016-01-04"
+#: Index key -> the membership group it is rebuilt from.
+INDEXES = {"spx": "sp500", "ndx": "ndx"}
+#: Official close series (lab.index_series) per index.
+OFFICIAL = {"spx": "spx", "ndx": "ndx"}
+
+# --- thresholds, as measured (reading 25) -----------------------------------------------
+
+#: A jump in adjusted/raw price this large is looked up as a split...
+SPLIT_JUMP = (0.84, 1.2)
+#: ...and counts as one within this log distance of a common split ratio.
+SPLIT_TOLERANCE = 0.02
+#: Raw and adjusted returns this far apart mean a split, spin-off or large special dividend:
+#: the adjusted return is used that day (ordinary dividends stay a price fall, as in a price index).
+ADJUSTED_RETURN_GAP = 0.03
+#: A member move this large against the prior close is left out as a bad price.
+BAD_MOVE = 0.5
+#: A filed count this many times off its neighbours is rejected.
+COUNT_REJECT = 1.8
+#: Share of index weight that needs a 09:35 price for the co and oc labels (reading 23).
+LABEL_WEIGHT = 0.95
+#: Breadth needs this share of members with 200 bars.
+BREADTH_COVERAGE = 0.8
+BREADTH_BARS = 200
+
+_SPLIT_PARTS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 50)
+SPLIT_RATIOS = sorted(
+    {a / b for a in _SPLIT_PARTS for b in _SPLIT_PARTS if a == 1 or b == 1 or (a, b) in ((3, 2), (4, 3), (5, 4), (2, 3))}
+    - {1.0}
+)
+
+# --- hand tables (reading 25) ------------------------------------------------------------
+
+#: Ordinary shares -> depositary shares, for filed counts of foreign filers.
+ADR_RATIO = {"NTES": 1 / 25, "JD": 1 / 2, "SHPG": 1 / 3, "BIDU": 1 / 8, "VOD": 1 / 10, "PDD": 1 / 4}
+#: NDX weights ADRs and New York registry shares on the US-listed shares only (reading 17).
+NDX_US_LISTED_SHARE = {"ASML": 0.22, "AZN": 0.187}
+#: Share classes of one company that the store's filings do not tie together.
+SAME_COMPANY = (("GOOGL", "GOOG"),)
+
+#: Estimated share counts, dated, in the share units of DATA_FROM (later splits are applied
+#: from prices). They stand in where no usable count is filed: companies whose cover page
+#: gives each class apart (Alphabet, Visa, Berkshire) and foreign filers. Estimates, not
+#: filings: `check` reports the weight that rests on them.
+ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float], ...]] = {
+    "GOOGL": (("2016-01-04", 6.88e8), ("2018-04-02", 6.95e8), ("2020-07-01", 6.81e8), ("2022-10-03", 6.50e8), ("2024-12-31", 6.13e8), ("2025-12-31", 6.05e8)),
+    "GOOG": (("2016-01-04", 6.88e8), ("2018-04-02", 6.95e8), ("2020-07-01", 6.81e8), ("2022-10-03", 6.50e8), ("2024-12-31", 6.13e8), ("2025-12-31", 6.05e8)),
+    "V": (("2016-01-04", 2.40e9), ("2024-12-31", 1.98e9), ("2025-12-31", 1.93e9)),
+    "BRK.B": (("2016-01-04", 2.3e9),),
+    "XOM": (("2016-01-04", 4.2e9),),
+    "STZ": (("2016-01-04", 1.95e8),),
+    "FRC": (("2016-01-04", 1.6e8),),
+    "ERIE": (("2016-01-04", 5.2e7),),
+    "ENDP": (("2016-01-04", 2.24e8),),
+    "SBNY": (("2016-01-04", 5.6e7),),
+    "CNX": (("2016-01-04", 2.3e8),),
+    "PDD": (("2016-01-04", 1.3e9),),
+    "BIDU": (("2016-01-04", 3.47e8),),
+    "AZN": (("2016-01-04", 3.1e9),),
+    "VOD": (("2016-01-04", 2.66e9),),
+}
+#: These always use the estimate, whatever is filed (class-only cover pages, ADR filers).
+ALWAYS_ESTIMATED = frozenset({"GOOGL", "GOOG", "V", "BRK.B", "CNX", "PDD", "BIDU", "AZN", "VOD"})
+
+#: Where a member's share count on a day comes from.
+SRC_NONE, SRC_FILED, SRC_ESTIMATE, SRC_BACKFILLED = 0, 1, 2, 3
+
+
+def emit(**fields: object) -> None:
+    print(json.dumps(fields, default=str), flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Splits and share counts
+
+
+def split_factor(adjusted: np.ndarray, raw: np.ndarray) -> np.ndarray:
+    """Cumulative split factor per day from jumps in adjusted/raw price (1 before any split)."""
+    fac = adjusted / raw
+    ok = np.flatnonzero(np.isfinite(fac) & (fac > 0))
+    step = np.ones(len(adjusted))
+    for a, b in zip(ok[:-1], ok[1:]):
+        j = fac[b] / fac[a]
+        if j > SPLIT_JUMP[1] or j < SPLIT_JUMP[0]:
+            q = min(SPLIT_RATIOS, key=lambda x: abs(math.log(x / j)))
+            if abs(math.log(q / j)) < SPLIT_TOLERANCE:
+                step[b] = q
+    return np.cumprod(step)
+
+
+@dataclass
+class Count:
+    """One filed share count: the day it was filed, the day it is as of, and the count."""
+
+    filed: np.datetime64
+    as_of: np.datetime64
+    shares: float
+
+
+def _at(days: np.ndarray, d: np.datetime64) -> int:
+    """The last day on or before ``d`` (clamped into the grid)."""
+    return min(max(int(np.searchsorted(days, d, side="right")) - 1, 0), len(days) - 1)
+
+
+def _after(days: np.ndarray, d: np.datetime64) -> int:
+    """The first day after ``d``."""
+    return int(np.searchsorted(days, d, side="right"))
+
+
+def clean_counts(counts: Iterable[Count], days: np.ndarray, cum: np.ndarray, ratio: float = 1.0) -> tuple[list[tuple[np.datetime64, float]], list[Count]]:
+    """Filed counts on one share basis (the units of the grid's first day), outliers removed.
+
+    A count far from its neighbours that a split of this stock brings back in line was
+    filed on the other side of that split and is converted; one still 1.8 times off is
+    rejected (a real jump that large comes back with the next filing, which confirms it).
+    Returns (filed day, shares) oldest first, and the rejected counts.
+    """
+    newest: list[Count] = []
+    latest = None
+    for c in sorted(counts, key=lambda c: (c.filed, c.as_of)):
+        # Only a filing's newest period: later filings also restate older ones.
+        if latest is None or c.as_of > latest:
+            newest.append(c)
+            latest = c.as_of
+    series = [(c, c.shares / cum[_at(days, c.as_of)] * ratio) for c in newest]
+    values = np.array([v for _, v in series])
+    splits = [q for q in np.unique(np.r_[1.0, cum[1:] / cum[:-1]]) if q != 1.0]
+    kept: list[tuple[np.datetime64, float]] = []
+    rejected: list[Count] = []
+    for n, (c, v) in enumerate(series):
+        around = [np.median(values[max(0, n - 4) : n + 5]), np.median(values[max(0, n - 2) : n + 1])]
+        # The newest count has no later one to back it: it is held against the earlier ones alone,
+        # so a wild newest count (the one live weights would use) cannot vouch for itself.
+        if n + 1 < len(values) or n == 0:
+            around.append(np.median(values[n : n + 3]))
+
+        def near(x: float) -> float:
+            return min(abs(math.log(x / q)) for q in around)
+
+        other = min([v] + [v * q for q in splits] + [v / q for q in splits], key=near)
+        if near(v) > math.log(1.5) and near(other) < math.log(1.2):
+            v = other
+        if near(v) > math.log(COUNT_REJECT):
+            rejected.append(c)
+            continue
+        kept.append((c.filed, v))
+    return kept, rejected
+
+
+def estimate_path(symbol: str, days: np.ndarray) -> np.ndarray | None:
+    """The dated estimate for a symbol on the day grid: straight lines between its dates, flat outside."""
+    points = ESTIMATED_COUNTS.get(symbol)
+    if not points:
+        return None
+    x = np.array([np.datetime64(d, "D") for d, _ in points]).astype("int64")
+    y = np.array([v for _, v in points])
+    return np.interp(days.astype("datetime64[D]").astype("int64"), x, y)
+
+
+def share_path(symbol: str, counts: list[Count], days: np.ndarray, cum: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[Count]]:
+    """Shares outstanding per day (today's units), where each came from, and the rejected counts.
+
+    A filed count is used from the day after it was filed. Before a company's first
+    filing its first count is carried back (not point in time: source "backfilled").
+    """
+    T = len(days)
+    estimate = estimate_path(symbol, days)
+    if estimate is not None and (symbol in ALWAYS_ESTIMATED or not counts):
+        return estimate * cum, np.full(T, SRC_ESTIMATE), []
+    kept, rejected = clean_counts(counts, days, cum, ADR_RATIO.get(symbol, 1.0))
+    v = np.full(T, np.nan)
+    for filed, shares in kept:
+        v[_after(days, filed) :] = shares
+    src = np.where(np.isfinite(v), SRC_FILED, SRC_NONE)
+    have = np.flatnonzero(np.isfinite(v))
+    if len(have):
+        v[: have[0]] = v[have[0]]
+        src[: have[0]] = SRC_BACKFILLED
+    elif estimate is not None:
+        return estimate * cum, np.full(T, SRC_ESTIMATE), rejected
+    return v * cum, src, rejected
+
+
+# ---------------------------------------------------------------------------
+# Weights
+
+
+def member_returns(C: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """Each instrument's price return per day: raw closes, adjusted on split and spin-off days."""
+    P = np.zeros(C.shape)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ra = C[:, 1:] / C[:, :-1] - 1
+        rr = R[:, 1:] / R[:, :-1] - 1
+        P[:, 1:] = np.where(np.abs(rr - ra) > ADJUSTED_RETURN_GAP, ra, rr)
+    return np.nan_to_num(P)
+
+
+def base_caps(SH: np.ndarray, R: np.ndarray, M: np.ndarray, company: np.ndarray, priced_today: bool = True) -> np.ndarray:
+    """Market value per member per day from the prior close: shares(t-1) x raw close(t-1).
+
+    A member counts on day t when it is a member and has a close on t-1 (and on t, unless
+    ``priced_today`` is False for a last column that is still to trade). Share classes of
+    one company that are both members split the company's value evenly.
+    """
+    N, T = R.shape
+    m = np.zeros((N, T), bool)
+    prior = np.isfinite(R[:, :-1])
+    m[:, 1:] = M[:, 1:] & prior & np.isfinite(R[:, 1:])
+    if not priced_today:
+        m[:, -1] = M[:, -1] & prior[:, -1]
+    cap = np.zeros((N, T))
+    cap[:, 1:] = np.nan_to_num(SH[:, :-1] * R[:, :-1]) * m[:, 1:]
+    for c in np.unique(company):
+        rows = np.flatnonzero(company == c)
+        if len(rows) > 1:
+            n = m[rows].sum(0)
+            cap[rows] = np.where(n > 1, cap[rows] / np.maximum(n, 1), cap[rows])
+    return cap
+
+
+def _spread(q: np.ndarray, fixed: np.ndarray, total: float = 1.0) -> np.ndarray:
+    """Scales the weights that are not fixed so that everything adds up to ``total``."""
+    free = ~fixed & (q > 0)
+    q = q.copy()
+    if free.any():
+        q[free] *= (total - q[fixed].sum()) / q[free].sum()
+    return q
+
+
+def _by_company(x: np.ndarray, company: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    _, inv = np.unique(company, return_inverse=True)
+    return np.bincount(inv, x), inv
+
+
+def ndx_limits_broken(x: np.ndarray, company: np.ndarray) -> bool:
+    q, _ = _by_company(x, company)
+    return bool(q.max() > 0.24 or q[q > 0.045].sum() > 0.48)
+
+
+def ndx_company_step(x: np.ndarray, company: np.ndarray) -> np.ndarray:
+    """Nasdaq-100 company-level step: above 24% to 20%; companies above 4.5% to 40% together.
+
+    Smaller companies are capped at the smallest of the large ones so rank order holds.
+    """
+    q, inv = _by_company(x, company)
+    q0 = q.copy()
+    for _ in range(20):
+        changed = False
+        if q.max() > 0.24 + 1e-12:
+            fixed = np.zeros(len(q), bool)
+            for _ in range(20):
+                over = (q > 0.20 + 1e-12) & ~fixed
+                if not over.any():
+                    break
+                fixed |= over
+                q[over] = 0.20
+                q = _spread(q, fixed)
+            changed = True
+        big = q > 0.045
+        if q[big].sum() > 0.48 + 1e-12:
+            q[big] *= 0.40 / q[big].sum()
+            fixed = big.copy()
+            q = _spread(q, fixed)
+            limit = q[big].min()
+            for _ in range(50):
+                over = (q > limit + 1e-12) & ~fixed
+                if not over.any():
+                    break
+                q[over] = limit
+                fixed |= over
+                q = _spread(q, fixed)
+            changed = True
+        if not changed:
+            break
+    return x * (q / np.where(q0 > 0, q0, 1))[inv]
+
+
+def ndx_security_step(y: np.ndarray) -> np.ndarray:
+    """December's security-level step: above 15% to 14%; the five largest to 38.5% together,
+    every other security at most the lesser of 4.4% and the fifth largest."""
+    y = y.copy()
+    if y.max() > 0.15:
+        fixed = np.zeros(len(y), bool)
+        for _ in range(50):
+            over = (y > 0.14 + 1e-12) & ~fixed
+            if not over.any():
+                break
+            y[over] = 0.14
+            fixed |= over
+            y = _spread(y, fixed)
+    top = np.argsort(-y)[:5]
+    if y[top].sum() > 0.40:
+        y[top] *= 0.385 / y[top].sum()
+        fixed = np.zeros(len(y), bool)
+        fixed[top] = True
+        y = _spread(y, fixed)
+        limit = min(0.044, y[top].min())
+        for _ in range(50):
+            over = (y > limit + 1e-12) & ~fixed
+            if not over.any():
+                break
+            y[over] = limit
+            fixed |= over
+            y = _spread(y, fixed)
+    return y
+
+
+def third_friday(year: int, month: int) -> dt.date:
+    d = dt.date(year, month, 15)
+    return d + dt.timedelta((4 - d.weekday()) % 7)
+
+
+#: The special rebalance of July 2023: effective day and the day its shares are as of.
+NDX_SPECIAL = (dt.date(2023, 7, 24), dt.date(2023, 7, 3))
+
+
+def ndx_events(days: list[dt.date]) -> dict[int, tuple[bool, int]]:
+    """Day index -> (December?, index of the prior month-end the weights are taken at).
+
+    A quarterly rebalance takes effect on the first trading day after the third Friday of
+    March, June, September and December, on values as of the month-end before.
+    """
+    events: dict[int, tuple[bool, int]] = {}
+    for year in range(days[0].year - 1, days[-1].year + 1):
+        for month in (3, 6, 9, 12):
+            friday = third_friday(year, month)
+            t = next((k for k, d in enumerate(days) if d > friday), None)
+            if not t:
+                continue
+            before = [k for k, d in enumerate(days) if d < dt.date(year, month, 1)]
+            ref = before[-1] if before else t
+            events[t] = (month == 12, ref if ref > 0 else t)
+    if NDX_SPECIAL[0] in days and NDX_SPECIAL[1] in days:
+        events[days.index(NDX_SPECIAL[0])] = (False, days.index(NDX_SPECIAL[1]))
+    # The grid's first day starts from a full December rebalance.
+    events.setdefault(1, (True, 1))
+    return events
+
+
+def ndx_weights(cap: np.ndarray, company: np.ndarray, days: list[dt.date]) -> np.ndarray:
+    """NDX weights per day under reading 17: capped at each rebalance, drifting with price between."""
+    N, T = cap.shape
+    events = ndx_events(days)
+    special = days.index(NDX_SPECIAL[0]) if NDX_SPECIAL[0] in days else -1
+    w = np.zeros((N, T))
+    mult = np.ones(N)
+    for t in range(1, T):
+        if t in events and cap[:, t].sum() > 0:
+            december, ref = events[t]
+            live = cap[:, t] > 0
+            raw = np.where(live, np.where(cap[:, ref] > 0, cap[:, ref], cap[:, t]), 0.0)
+            # Quarterly: the earlier adjustments are kept. December starts from uncapped values.
+            x = raw * (1.0 if december else mult)
+            x = x / x.sum()
+            y = x
+            if december or t == special or ndx_limits_broken(x, company):
+                y = ndx_company_step(x, company)
+            if december:
+                y = ndx_security_step(y)
+            mult = np.where(live, y / np.where(raw > 0, raw, 1), 0.0)
+            mult = np.where(live, mult, np.median(mult[live]))
+        w[:, t] = cap[:, t] * mult
+    return w / w.sum(0).clip(1e-9)
+
+
+def spx_weights(cap: np.ndarray) -> np.ndarray:
+    return cap / cap.sum(0).clip(1e-9)
+
+
+# ---------------------------------------------------------------------------
+# The store
+
+
+@dataclass
+class Lake:
+    """What the rebuild reads, on one day grid (instruments x days)."""
+
+    days: np.ndarray  # datetime64[D]
+    ids: list[str]
+    symbol: list[str]  # latest membership symbol per instrument
+    O: np.ndarray  # adjusted open
+    C: np.ndarray  # adjusted close
+    R: np.ndarray  # raw close
+    member: dict[str, np.ndarray]  # index -> bool (instruments x days)
+    company: np.ndarray  # company label per instrument
+    SH: np.ndarray  # shares per day
+    SRC: np.ndarray  # where each day's share count comes from
+    rejected: list[tuple[str, str, float]] = field(default_factory=list)
+    #: (instrument row, day index) -> the symbol the member traded under that day.
+    symbol_on: Callable[[int, int], str] = lambda k, t: ""
+
+    @property
+    def dates(self) -> list[dt.date]:
+        return [d.astype(object) for d in self.days]
+
+
+def companies(ids: list[str], symbol: list[str], accessions: dict[str, set[str]]) -> np.ndarray:
+    """A company label per instrument: instruments named in the same filing are one company."""
+    parent = list(range(len(ids)))
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    owner: dict[str, int] = {}
+    for k, iid in enumerate(ids):
+        for acc in accessions.get(iid, ()):
+            if acc in owner:
+                parent[find(k)] = find(owner[acc])
+            else:
+                owner[acc] = k
+    row = {s: k for k, s in enumerate(symbol)}
+    for group in SAME_COMPANY:
+        rows = [row[s] for s in group if s in row]
+        for k in rows[1:]:
+            parent[find(k)] = find(rows[0])
+    return np.array([find(k) for k in range(len(ids))])
+
+
+def build_lake(
+    days: np.ndarray,
+    ids: list[str],
+    symbol: list[str],
+    O: np.ndarray,
+    C: np.ndarray,
+    R: np.ndarray,
+    member: dict[str, np.ndarray],
+    counts: dict[str, list[tuple[np.datetime64, np.datetime64, float, str]]],
+    symbol_on: Callable[[int, int], str] | None = None,
+) -> Lake:
+    """Share paths and companies on top of prices and membership."""
+    N, T = R.shape
+    SH = np.full((N, T), np.nan)
+    SRC = np.zeros((N, T), int)
+    rejected: list[tuple[str, str, float]] = []
+    for k, iid in enumerate(ids):
+        cum = split_factor(C[k], R[k])
+        rows = [Count(f, e, v) for f, e, v, _ in counts.get(iid, [])]
+        SH[k], SRC[k], bad = share_path(symbol[k], rows, days, cum)
+        rejected += [(symbol[k], str(c.filed), c.shares) for c in bad]
+    company = companies(ids, symbol, {i: {a for *_, a in rows} for i, rows in counts.items()})
+    return Lake(days, ids, symbol, O, C, R, member, company, SH, SRC, rejected, symbol_on or (lambda k, t: symbol[k]))
+
+
+def weights(lake: Lake, index: str, priced_today: bool = True) -> np.ndarray:
+    """The index's member weights per day (columns sum to 1 where there are members)."""
+    cap = base_caps(lake.SH, lake.R, lake.member[index], lake.company, priced_today)
+    if index != "ndx":
+        return spx_weights(cap)
+    cap = cap.copy()
+    for s, share in NDX_US_LISTED_SHARE.items():
+        if s in lake.symbol:
+            cap[lake.symbol.index(s)] *= share
+    return ndx_weights(cap, lake.company, lake.dates)
+
+
+def load_lake(conn: Any, through: str | None = None) -> Lake:
+    """Members' daily bars, membership and filed share counts from the companion's store."""
+    groups = list(INDEXES.values())
+    mem = conn.execute(
+        "select group_id, symbol, instrument_id::text, from_date, to_date from lab.membership "
+        "where group_id = any(%s) and instrument_id is not null",
+        (groups,),
+    ).fetchall()
+    ids = sorted({m[2] for m in mem})
+    where = "and day <= %s::date" if through else ""
+    args: tuple[Any, ...] = (ids, DATA_FROM, through) if through else (ids, DATA_FROM)
+    rows = conn.execute(
+        "select instrument_id::text, day, open, close, close_raw from lab.bar "
+        f"where bar_size = '1d' and instrument_id = any(%s::text[]::uuid[]) and day >= %s::date {where}",
+        args,
+    ).fetchall()
+    grid = sorted({r[1] for r in rows})
+    days = np.array(grid, dtype="datetime64[D]")
+    dx = {d: k for k, d in enumerate(grid)}
+    ix = {i: k for k, i in enumerate(ids)}
+    N, T = len(ids), len(grid)
+    O, C, R = (np.full((N, T), np.nan) for _ in range(3))
+    for i, d, o, c, raw in rows:
+        k, t = ix[i], dx[d]
+        O[k, t], C[k, t] = float(o), float(c)
+        if raw is not None:
+            R[k, t] = float(raw)
+    member = {index: np.zeros((N, T), bool) for index in INDEXES}
+    spans: dict[int, list[tuple[np.datetime64, np.datetime64 | None, str]]] = defaultdict(list)
+    latest: dict[int, tuple[dt.date, str]] = {}
+    for g, s, i, a, b in mem:
+        k = ix[i]
+        on = (days >= np.datetime64(a)) & ((days < np.datetime64(b)) if b else True)
+        for index, group in INDEXES.items():
+            if g == group:
+                member[index][k] |= on
+        spans[k].append((np.datetime64(a), np.datetime64(b) if b else None, s))
+        if k not in latest or a > latest[k][0]:
+            latest[k] = (a, s)
+    symbol = [latest[k][1] for k in range(N)]
+
+    def symbol_on(k: int, t: int) -> str:
+        d = days[t]
+        for a, b, s in spans[k]:
+            if a <= d and (b is None or d < b):
+                return s
+        return symbol[k]
+
+    counts: dict[str, list[tuple[np.datetime64, np.datetime64, float, str]]] = defaultdict(list)
+    for i, acc, end, filed, shares in conn.execute(
+        "select instrument_id::text, accession, period_end, "
+        "(available_from at time zone 'America/New_York')::date, shares from lab.share_count "
+        "where share_check <> 'off_diluted' and instrument_id = any(%s::text[]::uuid[])",
+        (ids,),
+    ).fetchall():
+        counts[i].append((np.datetime64(filed), np.datetime64(end), float(shares), acc))
+    emit(stage="lake", instruments=N, days=T, bars=len(rows), counts=sum(len(v) for v in counts.values()))
+    return build_lake(days, ids, symbol, O, C, R, member, counts, symbol_on)
+
+
+def load_series(conn: Any, names: Iterable[str]) -> dict[str, dict[dt.date, float]]:
+    out: dict[str, dict[dt.date, float]] = {n: {} for n in names}
+    for s, d, v in conn.execute("select series, day, value from lab.index_series where series = any(%s)", (list(out),)).fetchall():
+        out[s][d] = float(v)
+    return out
+
+
+def load_premarket(conn: Any, through: str | None = None) -> dict[dt.date, dict[str, tuple[int, float | None, float | None]]]:
+    """Per day and symbol: pre-market bars by 09:05, the last pre-market price, the 09:35 price."""
+    where = "where day <= %s::date" if through else ""
+    by: dict[dt.date, dict[str, tuple[int, float | None, float | None]]] = defaultdict(dict)
+    for d, s, bars, last, c35 in conn.execute(
+        f"select day, symbol, pre_bars, pre_last, close_0935 from lab.premarket {where}", (through,) if through else ()
+    ).fetchall():
+        by[d][s] = (int(bars), None if last is None else float(last), None if c35 is None else float(c35))
+    return by
+
+
+# ---------------------------------------------------------------------------
+# The day table: what the members say about each day
+
+
+@dataclass
+class MemberDay:
+    """One index on one day, from its members at prior-close weights."""
+
+    coverage: float  # index weight with a pre-market trade by 09:05
+    pre: float  # implied pre-market move (members without a trade count as 0%)
+    pre_top10: float  # the same for the ten largest weights alone
+    weight_0935: float  # index weight with a 09:35 price
+    overnight: float  # prior close -> 09:35 over the members with a price (the co return)
+    close: float  # rebuilt close-to-close return
+    left_out: int  # member prices dropped as bad
+
+    @property
+    def session(self) -> float:
+        """09:35 -> close (the oc return): it chains with the overnight return to the rebuilt day."""
+        return (1 + self.close) / (1 + self.overnight) - 1
+
+
+def member_day(lake: Lake, w: np.ndarray, t: int, premarket: dict[str, tuple[int, float | None, float | None]]) -> MemberDay:
+    """The member rebuild of day ``t`` (t >= 1) from its pre-market summaries and daily bars."""
+    R, C = lake.R, lake.C
+    rows = np.flatnonzero(w[:, t] > 0)
+    top = set(rows[np.argsort(-w[rows, t])[:10]].tolist())
+    cov = pre = pre10 = w10 = m35 = w35 = close = 0.0
+    out = 0
+    for k in rows:
+        wt = float(w[k, t])
+        if k in top:
+            w10 += wt
+        if not (np.isfinite(R[k, t - 1]) and R[k, t - 1] > 0):
+            continue
+        # On split and spin-off days the prior close is put in today's units.
+        f = R[k, t] / R[k, t - 1] / (C[k, t] / C[k, t - 1]) if np.isfinite(R[k, t]) else 1.0
+        if not np.isfinite(f):
+            continue
+        base = R[k, t - 1] * (f if abs(f - 1) >= ADJUSTED_RETURN_GAP else 1.0)
+        if np.isfinite(R[k, t]):
+            close += wt * (R[k, t] / base - 1)
+        bars, last, c35 = premarket.get(lake.symbol_on(k, t), (0, None, None))
+        if bars > 0 and last is not None:
+            cov += wt
+            r = last / base - 1
+            if abs(r) > BAD_MOVE:
+                out += 1
+                continue
+            pre += wt * r
+            if k in top:
+                pre10 += wt * r
+        if c35 is not None:
+            r = c35 / base - 1
+            if abs(r) > BAD_MOVE:
+                out += 1
+                continue
+            w35 += wt
+            m35 += wt * r
+    return MemberDay(cov, pre, pre10 / max(w10, 1e-9), w35, m35 / max(w35, 1e-9), close, out)
+
+
+def breadth(lake: Lake, index: str) -> np.ndarray:
+    """Share of members above their 200-day average close, per day (NaN while too few have 200 bars)."""
+    C, M = lake.C, lake.member[index]
+    fin = np.isfinite(C)
+    cs = np.cumsum(np.nan_to_num(C), 1)
+    cn = np.cumsum(fin, 1)
+    n = BREADTH_BARS
+    ma = np.full_like(C, np.nan)
+    full = np.zeros_like(fin)
+    if C.shape[1] > n:
+        ma[:, n:] = (cs[:, n:] - cs[:, :-n]) / n
+        full[:, n:] = (cn[:, n:] - cn[:, :-n]) == n
+    ok = M & full & fin
+    share = ((C > ma) & ok).sum(0) / np.maximum(ok.sum(0), 1)
+    covered = ok.sum(0) / np.maximum(M.sum(0), 1)
+    return np.where(covered > BREADTH_COVERAGE, share, np.nan)
+
+
+# ---------------------------------------------------------------------------
+# Index-level conditions and the setup library (section 6a)
+
+
+def rsi(p: np.ndarray, n: int) -> np.ndarray:
+    """Wilder's RSI of a close series."""
+    out = np.full(len(p), np.nan)
+    if len(p) <= n:
+        return out
+    d = np.diff(p)
+    up, down = np.maximum(d, 0), np.maximum(-d, 0)
+    a, b = up[:n].mean(), down[:n].mean()
+    out[n] = 100 * a / (a + b) if a + b else 50.0
+    for k in range(n, len(d)):
+        a = (a * (n - 1) + up[k]) / n
+        b = (b * (n - 1) + down[k]) / n
+        out[k + 1] = 100 * a / (a + b) if a + b else 50.0
+    return out
+
+
+def credit_change(baa: dict[dt.date, float], day: dt.date, sessions: int = 20) -> float:
+    """BAA10Y's 20-observation change as usable at the close of ``day``: a value dated d is
+    used from d+2 (reading 5), so the newest observation on or before ``day`` is skipped."""
+    dates = sorted(baa)
+    k = int(np.searchsorted(np.array(dates, dtype="datetime64[D]"), np.datetime64(day), side="right")) - 2
+    return baa[dates[k]] - baa[dates[k - sessions]] if k >= sessions else float("nan")
+
+
+@dataclass
+class PriorClose:
+    """What is known about an index at a close, for the next session's setups."""
+
+    day: dt.date  # the close these are as of
+    r1: float
+    r5: float
+    rsi2: float
+    vix: float
+    vix_change: float
+    down_days: int  # close-to-close down days among the last five (a flat day counts)
+    credit: float
+    breadth: float
+
+
+def prior_close_table(
+    official: dict[dt.date, float],
+    vix: dict[dt.date, float],
+    baa: dict[dt.date, float],
+    breadth_by_day: dict[dt.date, float],
+    through: dt.date | None = None,
+) -> dict[dt.date, PriorClose]:
+    """Conditions as of each close, keyed by that close's day."""
+    ds = sorted(d for d in official if d in vix and (through is None or d <= through))
+    p = np.array([official[d] for d in ds])
+    v = np.array([vix[d] for d in ds])
+    r2 = rsi(p, 2)
+    out: dict[dt.date, PriorClose] = {}
+    for l in range(6, len(ds)):
+        d = ds[l]
+        out[d] = PriorClose(
+            day=d,
+            r1=p[l] / p[l - 1] - 1,
+            r5=p[l] / p[l - 5] - 1,
+            rsi2=float(r2[l]),
+            vix=float(v[l]),
+            vix_change=v[l] / v[l - 1] - 1,
+            down_days=int(sum(p[j] <= p[j - 1] for j in range(l - 4, l + 1))),
+            credit=credit_change(baa, d) if baa else float("nan"),
+            breadth=breadth_by_day.get(d, float("nan")),
+        )
+    return out
+
+
+def _dip(c: PriorClose, down: int, r5: float, vix: tuple[float, float], calm: bool, credit: float, breadth_min: float | None) -> bool:
+    return bool(
+        c.down_days >= down
+        and c.r5 <= r5
+        and vix[0] <= c.vix <= vix[1]
+        and (not calm or c.vix_change <= 0.20)
+        and c.credit <= credit
+        and (breadth_min is None or c.breadth >= breadth_min)
+    )
+
+
+def evening_setups(c: PriorClose, event_day: bool, with_breadth: bool = True) -> dict[str, bool]:
+    """The setups on prior-close conditions only: what the close snapshot can know."""
+    b = (lambda x: x) if with_breadth else (lambda x: None)
+    return {
+        "washout": bool(c.r5 <= -0.03 and c.rsi2 <= 10 and c.vix >= 20),
+        "capitulation": bool(c.r1 <= -0.015 and c.vix_change >= 0.10),
+        "overbought": bool(c.r5 >= 0.03 and c.rsi2 >= 95),
+        "event_vix20": bool(event_day and c.vix >= 20),
+        "dip_loose": _dip(c, 3, -0.01, (13, 32), False, 0.20, b(0.35)),
+        "dip_middle": _dip(c, 3, -0.015, (15, 30), True, 0.15, b(0.40)),
+        "dip_strict": _dip(c, 4, -0.02, (15, 30), True, 0.15, b(0.50)),
+    }
+
+
+def preopen_setups(c: PriorClose, event_day: bool, pre: float, pre_top10: float, coverage: float) -> dict[str, bool]:
+    """The setups as the pre-open snapshot sees them: prior close plus the implied pre-market move."""
+    e = evening_setups(c, event_day)
+    return {
+        "washout_bounce": bool(e["washout"] and pre >= 0.003),
+        "capitulation_follow": bool(e["capitulation"] and pre >= 0.003 and coverage >= 0.6),
+        "premarket_up": bool(pre >= 0.008 and pre_top10 > 0),
+        "premarket_down": bool(pre <= -0.008 and pre_top10 < 0),
+        "overbought_exhaustion": bool(e["overbought"] and pre <= 0),
+        "event_vix20": e["event_vix20"],
+        "dip_loose": e["dip_loose"],
+        "dip_middle": e["dip_middle"],
+        "dip_strict": e["dip_strict"],
+    }
+
+
+SETUP_NAMES = {
+    "washout": "Washout",
+    "capitulation": "Capitulation",
+    "overbought": "Overbought",
+    "event_vix20": "Event day, VIX 20+",
+    "dip_loose": "Healthy-market dip, Loose",
+    "dip_middle": "Healthy-market dip, Middle",
+    "dip_strict": "Healthy-market dip, Strict",
+    "washout_bounce": "Washout bounce",
+    "capitulation_follow": "Capitulation follow-through",
+    "premarket_up": "Strong pre-market, up",
+    "premarket_down": "Strong pre-market, down",
+    "overbought_exhaustion": "Overbought exhaustion",
+}
+
+
+def wilson(k: int, n: int, z: float = 1.645) -> tuple[float, float]:
+    """Wilson 90% interval of k in n, in percent."""
+    if not n:
+        return (float("nan"), float("nan"))
+    p = k / n
+    c = (p + z * z / 2 / n) / (1 + z * z / n)
+    h = z * math.sqrt(p * (1 - p) / n + z * z / 4 / n / n) / (1 + z * z / n)
+    return 100 * (c - h), 100 * (c + h)
+
+
+# ---------------------------------------------------------------------------
+# One row per index and day
+
+
+@dataclass
+class OutlookDay:
+    index: str
+    day: dt.date
+    prior: PriorClose  # conditions at the close before
+    members: MemberDay
+    official: float  # official close-to-close return (the cc label)
+    event_day: bool
+
+    @property
+    def labelled(self) -> bool:
+        """Enough weight had a 09:35 price for the co and oc labels."""
+        return self.members.weight_0935 >= LABEL_WEIGHT
+
+
+def outlook_days(
+    lake: Lake,
+    index: str,
+    official: dict[dt.date, float],
+    vix: dict[dt.date, float],
+    baa: dict[dt.date, float],
+    premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
+    event_days: set[dt.date],
+) -> list[OutlookDay]:
+    """Every day with official closes, a prior-close row and pre-market summaries."""
+    w = weights(lake, index)
+    dates = lake.dates
+    br = dict(zip(dates, breadth(lake, index).tolist()))
+    prior = prior_close_table(official, vix, baa, br)
+    closes = sorted(prior)
+    before = {b: a for a, b in zip(closes[:-1], closes[1:])}
+    out: list[OutlookDay] = []
+    for t, d in enumerate(dates):
+        if t < 1 or d not in premarket or d not in before or d not in official:
+            continue
+        l = before[d]
+        out.append(OutlookDay(index, d, prior[l], member_day(lake, w, t, premarket[d]), official[d] / official[l] - 1, d in event_days))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Stages
+
+
+def rebuild_check(lake: Lake, official: dict[str, dict[dt.date, float]]) -> dict[str, Any]:
+    """The rebuilt close-to-close return against the official one, by year (reading 2)."""
+    dates = lake.dates
+    P = member_returns(lake.C, lake.R)
+    year = np.array([d.year for d in dates])
+    out: dict[str, Any] = {}
+    for index in INDEXES:
+        w = weights(lake, index)
+        x = (w * P).sum(0)
+        px = official[OFFICIAL[index]]
+        r = np.array([np.nan] + [px[b] / px[a] - 1 if a in px and b in px else np.nan for a, b in zip(dates[:-1], dates[1:])])
+        years = []
+        for y in sorted(set(year.tolist())):
+            k = np.isfinite(r) & (year == y) & (np.arange(len(dates)) > 0) & (w.sum(0) > 0)
+            if k.sum() < 20:
+                continue
+            a, b = x[k], r[k]
+            agree = (a > 0) == (b > 0)
+            years.append(
+                {
+                    "year": int(y),
+                    "days": int(k.sum()),
+                    "correlation": round(float(np.corrcoef(a, b)[0, 1]), 4),
+                    "agreement": round(100 * float(agree.mean()), 1),
+                    "disagree": int((~agree).sum()),
+                    "mean_miss_bp": round(1e4 * float(np.abs(a - b).mean()), 1),
+                    "largest_miss_bp": round(1e4 * float(np.abs(a - b).max()), 0),
+                    "passes": bool(np.corrcoef(a, b)[0, 1] >= 0.995 and agree.mean() >= 0.97),
+                }
+            )
+        lagged = np.zeros_like(lake.SRC)
+        lagged[:, 1:] = lake.SRC[:, :-1]
+        last = w[:, -1]
+        out[index] = {
+            "years": years,
+            "weight_by_source_last_day": {
+                name: round(100 * float(last[lagged[:, -1] == code].sum()), 2)
+                for name, code in (("filed", SRC_FILED), ("estimate", SRC_ESTIMATE), ("backfilled", SRC_BACKFILLED), ("none", SRC_NONE))
+            },
+            "members_last_day": int((last > 0).sum()),
+            "unweighted_members_last_day": sorted(
+                lake.symbol[k] for k in np.flatnonzero(lake.member[index][:, -1] & ~(last > 0))
+            ),
+        }
+    out["rejected_counts"] = len(lake.rejected)
+    return out
+
+
+def setup_table(days: list[OutlookDay], first_year: int = 2016, last_year: int = 2024) -> dict[str, Any]:
+    """The setup report's tables for one index: each setup's days and up rates by outcome."""
+    rows = [d for d in days if first_year <= d.day.year <= last_year]
+
+    def rate(sel: list[OutlookDay], value: Callable[[OutlookDay], float]) -> dict[str, Any]:
+        v = np.array([value(d) for d in sel])
+        if not len(v):
+            return {"days": 0}
+        lo, hi = wilson(int((v > 0).sum()), len(v))
+        return {"days": len(v), "up": round(100 * float((v > 0).mean()), 1), "low": round(lo, 1), "high": round(hi, 1), "mean_bp": round(1e4 * float(v.mean()), 1)}
+
+    outcomes: dict[str, Callable[[OutlookDay], float]] = {
+        "close_to_close": lambda d: d.official,
+        "overnight": lambda d: d.members.overnight,
+        "session": lambda d: d.members.session,
+    }
+    labelled = [d for d in rows if d.labelled]
+    out: dict[str, Any] = {
+        "days": len(rows),
+        "labelled_days": len(labelled),
+        "left_out": [str(d.day) for d in rows if not d.labelled],
+        "ordinary": {"close_to_close": rate(rows, outcomes["close_to_close"]), **{k: rate(labelled, f) for k, f in outcomes.items() if k != "close_to_close"}},
+        "preopen": {},
+        "evening": {},
+    }
+    fired_pre = [preopen_setups(d.prior, d.event_day, d.members.pre, d.members.pre_top10, d.members.coverage) for d in rows]
+    for key in fired_pre[0] if fired_pre else ():
+        sel = [d for d, f in zip(rows, fired_pre) if f[key]]
+        out["preopen"][key] = {"close_to_close": rate(sel, outcomes["close_to_close"]), "session": rate([d for d in sel if d.labelled], outcomes["session"])}
+    fired_eve = [evening_setups(d.prior, d.event_day) for d in labelled]
+    for key in fired_eve[0] if fired_eve else ():
+        sel = [d for d, f in zip(labelled, fired_eve) if f[key]]
+        out["evening"][key] = {k: rate(sel, f) for k, f in outcomes.items()}
+    return out
+
+
+def load_event_days(path: Path | None) -> set[dt.date]:
+    """FOMC, CPI and NFP days, from the file the companion writes out of the repo's table."""
+    if not path or not path.exists():
+        return set()
+    return {dt.date.fromisoformat(d) for d in json.loads(path.read_text())}
+
+
+def outlook_dir(home: Path) -> Path:
+    return home / "lab" / "ml" / "outlook"
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="lab.outlook")
+    p.add_argument("stage", choices=("check", "setups"))
+    p.add_argument("--home", required=True)
+    p.add_argument("--through", help="Use data up to this day only (default: everything stored)")
+    p.add_argument("--events", help="JSON list of FOMC/CPI/NFP days")
+    a = p.parse_args(argv)
+    import psycopg  # noqa: PLC0415
+
+    home = Path(a.home)
+    out_dir = outlook_dir(home)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        lake = load_lake(conn, a.through)
+        series = load_series(conn, ("spx", "ndx", "vix", "baa10y"))
+        if a.stage == "check":
+            result = rebuild_check(lake, series)
+            (out_dir / "check.json").write_text(json.dumps(result, indent=1))
+            for index in INDEXES:
+                print(f"\n{index.upper()}: year  days  correlation  up/down agreement  mean miss  largest  passes")
+                for y in result[index]["years"]:
+                    print(
+                        f"  {y['year']}  {y['days']:4d}  {y['correlation']:.4f}  {y['agreement']:5.1f}% ({y['disagree']})"
+                        f"  {y['mean_miss_bp']:5.1f} bp  {y['largest_miss_bp']:4.0f} bp  {'yes' if y['passes'] else 'NO'}"
+                    )
+                print(f"  weight by share-count source on the last day: {result[index]['weight_by_source_last_day']}")
+                if result[index]["unweighted_members_last_day"]:
+                    print(f"  members without a weight on the last day: {', '.join(result[index]['unweighted_members_last_day'])}")
+            print(f"\nRejected share counts: {result['rejected_counts']}")
+            return 0
+        premarket = load_premarket(conn, a.through)
+        events = load_event_days(Path(a.events) if a.events else None)
+        result = {}
+        for index in INDEXES:
+            days = outlook_days(lake, index, series[OFFICIAL[index]], series["vix"], series["baa10y"], premarket, events)
+            result[index] = setup_table(days)
+            t = result[index]
+            print(f"\n{index.upper()}: {t['days']} days 2016-2024, {t['labelled_days']} with a 09:35 level (left out: {', '.join(t['left_out']) or 'none'})")
+            print(f"  ordinary: {t['ordinary']}")
+            for view in ("preopen", "evening"):
+                for key, row in t[view].items():
+                    print(f"  {view:8s} {SETUP_NAMES[key]:32s} " + "  ".join(f"{k} {v.get('days', 0)}d {v.get('up', '-')}%" for k, v in row.items()))
+        (out_dir / "setups.json").write_text(json.dumps(result, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
