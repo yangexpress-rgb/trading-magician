@@ -5,6 +5,7 @@ import {
   currentSymbolFor,
   groupMembersAsOf,
   isPointInTimeGroup,
+  NDX_CHANGES_AFTER_IMPORT,
   NDX_PERIODS,
   NDX_PERIODS_THROUGH,
   membersOn,
@@ -180,6 +181,21 @@ describe('point-in-time Nasdaq-100 membership (N765)', () => {
       expect(n, day).toBeGreaterThanOrEqual(100);
       expect(n, day).toBeLessThanOrEqual(110);
     }
+  });
+
+  it('the annual reconstitution after the import takes effect on 2026-12-21 (five in, five out)', () => {
+    const before = membersOn(NDX_PERIODS, '2026-12-18');
+    const after = membersOn(NDX_PERIODS, '2026-12-21');
+    for (const symbol of ['ALNY', 'CRWV', 'DXCM', 'MCHP', 'ODFL']) {
+      expect(before, symbol).toContain(symbol);
+      expect(after, symbol).not.toContain(symbol);
+    }
+    for (const symbol of ['ANT', 'GM', 'HLT', 'KMB', 'MDLN']) {
+      expect(before, symbol).not.toContain(symbol);
+      expect(after, symbol).toContain(symbol);
+    }
+    expect(after.length).toBe(before.length);
+    expect(NDX_CHANGES_AFTER_IMPORT.every((c) => c.on > '2026-11-17')).toBe(true);
   });
 });
 

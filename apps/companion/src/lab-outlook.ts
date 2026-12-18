@@ -399,7 +399,14 @@ const snapshotKey = (day: string, kind: OutlookSnapshot) => `outlook:${day}:${ki
 export async function freezeSnapshot(
   deps: OutlookDeps,
   kind: OutlookSnapshot,
-  options: { day?: string } = {},
+  options: {
+    day?: string;
+    /**
+     * Set by the clock. True: the evening snapshot waits for both indexes' own closes (a quote
+     * or the file) instead of taking the member rebuild. Either value: no stage run without the VIX.
+     */
+    waitForCloses?: boolean;
+  } = {},
 ): Promise<FreezeResult> {
   const now = (deps.now ?? (() => new Date()))();
   const { sql } = deps;
@@ -423,6 +430,23 @@ export async function freezeSnapshot(
     return { status: 'late', day, reason };
   }
   await deps.prepare?.(kind, session, now);
+  if (options.waitForCloses !== undefined) {
+    // The clock's runs: known before the stage starts. The VIX has no stand-in, and until
+    // 16:44 the evening snapshot holds out for the indexes' own closes.
+    const missing = await indexSeriesMissing(sql, session.prior, OUTLOOK_QUOTE_SERIES);
+    if (missing.includes('vix'))
+      return {
+        status: 'not_ready',
+        day,
+        reason: `The VIX close for ${session.prior} has not arrived`,
+      };
+    if (options.waitForCloses && missing.length)
+      return {
+        status: 'not_ready',
+        day,
+        reason: `Waiting for the ${missing.map((m) => m.toUpperCase()).join(' and ')} close for ${session.prior}`,
+      };
+  }
   const result = await deps.stage('snapshot', { ...session, snapshot: kind });
   if (!result.ready) return { status: 'not_ready', day, reason: result.reason };
   const push = OutlookSnapshotPush.parse(result.push);

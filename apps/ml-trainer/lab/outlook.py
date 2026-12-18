@@ -31,7 +31,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 4"
+CODE_VERSION = "index-outlook 5"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -71,12 +71,31 @@ SPLIT_RATIOS = sorted(
     - {1.0}
 )
 
+#: Before the close a split is assumed only when the price has at least halved or doubled against
+#: the prior close (reading 31): since 2016 every pre-market price at such a ratio was a split,
+#: while one near 5:4, 4:3 or 3:2 upward was news 67 times in 68.
+LIVE_SPLIT_RATIOS = [q for q in SPLIT_RATIOS if q <= 0.5 or q >= 2]
+#: A price near two thirds of the prior close is a 3:2 split or bad news about as often: it is left out.
+LIVE_SPLIT_UNCLEAR = (2 / 3,)
+
 # --- hand tables (reading 25) ------------------------------------------------------------
 
 #: Ordinary shares -> depositary shares, for filed counts of foreign filers.
 ADR_RATIO = {"NTES": 1 / 25, "JD": 1 / 2, "SHPG": 1 / 3, "BIDU": 1 / 8, "VOD": 1 / 10, "PDD": 1 / 4}
 #: NDX weights ADRs and New York registry shares on the US-listed shares only (reading 17).
 NDX_US_LISTED_SHARE = {"ASML": 0.22, "AZN": 0.187}
+#: Nasdaq's low-float rule, in force from 2026-05-01 (reading 31): a member is weighted on the
+#: lesser of its listed shares and three times its free float. Per member: the day a float
+#: takes effect in the index (its entry, or a quarterly rebalance) and the free float in shares.
+#: Hand-kept and provisional: Nasdaq does not publish the floats it uses. SPCX from its entry
+#: on the float at listing, from the September 2026 rebalance on the float that fits its
+#: published weight after that rebalance (2.82%); ARM from the June 2026 rebalance, when the
+#: rule first reached members that were already in the index.
+NDX_FLOAT_MULTIPLE = 3.0
+NDX_LOW_FLOAT: dict[str, tuple[tuple[str, float], ...]] = {
+    "SPCX": (("2026-07-07", 6.389e8), ("2026-09-21", 1.4e9)),
+    "ARM": (("2026-06-22", 1.41e8),),
+}
 #: Share classes of one company that the store's filings do not tie together.
 SAME_COMPANY = (("GOOGL", "GOOG"),)
 
@@ -100,6 +119,37 @@ ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float], ...]] = {
     "BIDU": (("2016-01-04", 3.47e8),),
     "AZN": (("2016-01-04", 3.1e9),),
     "VOD": (("2016-01-04", 2.66e9),),
+    # Foreign filers the company feed has no cover count for (reading 31): shares outstanding
+    # from their annual reports (20-F, 40-F, 10-K) and 6-K covers, dated as of the count.
+    "ARM": (("2023-03-31", 1.025234e9), ("2024-03-31", 1.040330e9), ("2025-03-31", 1.056514e9), ("2026-03-31", 1.064055e9), ("2026-09-30", 1.070e9)),
+    "ASML": (
+        ("2015-12-31", 4.27987e8),
+        ("2016-12-31", 4.29941e8),
+        ("2017-12-31", 4.27394e8),
+        ("2018-12-31", 4.21098e8),
+        ("2019-12-31", 4.19811e8),
+        ("2020-12-31", 4.16514e8),
+        ("2021-12-31", 4.02602e8),
+        ("2022-12-31", 3.94589e8),
+        ("2023-12-31", 3.93422e8),
+        ("2024-12-31", 3.93284e8),
+        ("2025-12-31", 3.85418e8),
+    ),
+    "CCEP": (
+        ("2016-12-31", 4.83076e8),
+        ("2017-12-31", 4.84586e8),
+        ("2018-12-31", 4.74920e8),
+        ("2019-12-31", 4.56400e8),
+        ("2020-12-31", 4.54646e8),
+        ("2021-12-31", 4.56235e8),
+        ("2022-12-31", 4.57106e8),
+        ("2023-12-31", 4.59201e8),
+        ("2024-12-31", 4.60947e8),
+        ("2025-12-31", 4.49087e8),
+    ),
+    "FER": (("2024-12-31", 7.21807e8), ("2025-12-31", 7.20626e8)),
+    "NBIS": (("2024-12-31", 2.35754e8), ("2025-12-31", 2.53017e8)),
+    "TRI": (("2021-12-31", 4.86093e8), ("2024-12-31", 4.50473e8), ("2025-12-31", 4.48853e8), ("2026-03-31", 4.42934e8)),
 }
 #: These always use the estimate, whatever is filed (class-only cover pages, ADR filers).
 ALWAYS_ESTIMATED = frozenset({"GOOGL", "GOOG", "V", "BRK.B", "CNX", "PDD", "BIDU", "AZN", "VOD"})
@@ -139,13 +189,18 @@ def split_factor(adjusted: np.ndarray, raw: np.ndarray) -> np.ndarray:
 
 
 def live_split(ratio: float) -> float:
-    """A pre-market price this far from the prior close and within tolerance of a common split
-    ratio is read as a split that takes effect today: the prior close is put in today's units.
-    The day's adjusted close, which settles it for past days, is not in yet (reading 28)."""
+    """What a pre-market price says about a split taking effect today, before the day's adjusted
+    close settles it (readings 28 and 31). At least halved or doubled and within tolerance of a
+    common ratio: that ratio, and the prior close is put in today's units. Near two thirds of the
+    prior close: NaN, unclear, and the caller leaves the price out. Anything else: 1.0, a move."""
     if not np.isfinite(ratio) or ratio <= 0 or SPLIT_JUMP[0] <= ratio <= SPLIT_JUMP[1]:
         return 1.0
-    q = min(SPLIT_RATIOS, key=lambda x: abs(math.log(x / ratio)))
-    return q if abs(math.log(q / ratio)) < SPLIT_TOLERANCE else 1.0
+    q = min(LIVE_SPLIT_RATIOS, key=lambda x: abs(math.log(x / ratio)))
+    if abs(math.log(q / ratio)) < SPLIT_TOLERANCE:
+        return q
+    if any(abs(math.log(u / ratio)) < SPLIT_TOLERANCE for u in LIVE_SPLIT_UNCLEAR):
+        return float("nan")
+    return 1.0
 
 
 @dataclass
@@ -559,7 +614,25 @@ def weights(lake: Lake, index: str, priced_today: bool = True) -> np.ndarray:
     for s, share in NDX_US_LISTED_SHARE.items():
         if s in lake.symbol:
             cap[lake.symbol.index(s)] *= share
+    for s, limit in low_float_limits(lake).items():
+        k = lake.symbol.index(s)
+        cap[k, 1:] = np.minimum(cap[k, 1:], np.nan_to_num(limit[1:] * lake.R[k, :-1], nan=0.0, posinf=np.inf))
     return ndx_weights(cap, lake.company, lake.dates)
+
+
+def low_float_limits(lake: Lake) -> dict[str, np.ndarray]:
+    """Per low-float member: the most shares NDX weights it on each day (infinite before the rule reaches it)."""
+    out: dict[str, np.ndarray] = {}
+    dates = lake.dates
+    for s, steps in NDX_LOW_FLOAT.items():
+        if s not in lake.symbol:
+            continue
+        limit = np.full(len(dates), np.inf)
+        for start, free in steps:
+            first = dt.date.fromisoformat(start)
+            limit[[d >= first for d in dates]] = NDX_FLOAT_MULTIPLE * free
+        out[s] = limit
+    return out
 
 
 def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = None) -> Lake:
@@ -664,12 +737,13 @@ def load_quote_days(conn: Any, names: Iterable[str]) -> dict[str, set[dt.date]]:
     return out
 
 
-def load_premarket(conn: Any, through: str | None = None) -> dict[dt.date, dict[str, tuple[int, float | None, float | None]]]:
-    """Per day and symbol: pre-market bars by 09:05, the last pre-market price, the 09:35 price."""
-    where = "where day <= %s::date" if through else ""
+def load_premarket(conn: Any, through: str | None = None, only: str | None = None) -> dict[dt.date, dict[str, tuple[int, float | None, float | None]]]:
+    """Per day and symbol: pre-market bars by 09:05, the last pre-market price, the 09:35 price.
+    ``only`` reads one day (a live run that fits nothing needs no more)."""
+    where, args = ("where day = %s::date", (only,)) if only else ("where day <= %s::date", (through,)) if through else ("", ())
     by: dict[dt.date, dict[str, tuple[int, float | None, float | None]]] = defaultdict(dict)
     for d, s, bars, last, c35 in conn.execute(
-        f"select day, symbol, pre_bars, pre_last, close_0935 from lab.premarket {where}", (through,) if through else ()
+        f"select day, symbol, pre_bars, pre_last, close_0935 from lab.premarket {where}", args
     ).fetchall():
         by[d][s] = (int(bars), None if last is None else float(last), None if c35 is None else float(c35))
     return by
@@ -724,6 +798,11 @@ def member_day(lake: Lake, w: np.ndarray, t: int, premarket: dict[str, tuple[int
             # A session still to close: no adjusted close says whether today is a split day.
             first = last if bars > 0 and last is not None else c35
             q = live_split(first / base) if first is not None else 1.0
+            if not np.isfinite(q):
+                # A 3:2 split or a fall of a third: not told apart before the close, so not used.
+                assumed.append(f"{lake.symbol_on(k, t)} left out (x{first / base:.3f}: split or news)")
+                out += 1
+                continue
             if q != 1.0:
                 base *= q
                 assumed.append(f"{lake.symbol_on(k, t)} x{q:g}")
