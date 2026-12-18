@@ -23,7 +23,7 @@ import {
   type MlRunPush,
   type PatternScanResultPush,
 } from '../src/companion-push';
-import { listMlModels, loadMlPredictions } from '../src/ml';
+import { listMlModels, loadMlPredictions, mlPredictionRange } from '../src/ml';
 import { storedFactorCoverageReport } from '../src/patterns';
 import { instruments, mlModelRuns, users } from '../src/schema';
 import { withTenant } from '../src/tenant';
@@ -219,6 +219,79 @@ describe('Local Companion inbox (ADR 0117)', () => {
     );
     expect(listed).toMatchObject({ clientKey: `run:${bad.run.id}`, appliedAt: null });
     expect(listed!.error).toMatch(/Refused/);
+  });
+
+  it('takes a lab run that serves a month, leaves out former members, and adds later days only (ADR 0212)', async () => {
+    const who = { connectionId: adminConn, userId: admin };
+    const former = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
+    const labRun = (id: string, predictionDate: string, servesTo: string, days: string[]) => ({
+      run: {
+        ...runPush(predictionDate).run,
+        id,
+        modelKey: 'ml_v1-lgbm-xs5-sp500',
+        maxLabelEnd: '2021-02-19',
+        servesTo,
+        hyperparams: { num_leaves: 15, trees: 300 },
+        coefficients: { rev_ret_5_1: 0.2 },
+        codeVersion: 'lab-model 1',
+      },
+      predictions: days.flatMap((d) => [
+        ...iids.map((iid, i) => [iid, i / 10, d] as [string, number, string]),
+        [former, 0.5, d] as [string, number, string],
+      ]),
+    });
+    const id = randomUUID();
+    const march = labRun(id, '2021-03-01', '2021-03-02', ['2021-03-01', '2021-03-02']);
+    await asUser(admin, (tx) =>
+      queueCompanionPush(tx, who, { kind: 'ml_run', clientKey: `labrun:${id}:a`, payload: march }),
+    );
+    expect((await apply()).map((a) => a.result)).toEqual([
+      { runNo: 1, predictions: 2 * iids.length, unknown: 2 },
+    ]);
+    // The daily stage extends the month's run: only the new day is added.
+    const later = labRun(id, '2021-03-01', '2021-03-03', [
+      '2021-03-01',
+      '2021-03-02',
+      '2021-03-03',
+    ]);
+    // A different run for a day the first already serves is skipped.
+    const clash = labRun(randomUUID(), '2021-03-02', '2021-03-02', ['2021-03-02']);
+    await asUser(admin, (tx) =>
+      queueCompanionPush(tx, who, { kind: 'ml_run', clientKey: `labrun:${id}:b`, payload: later }),
+    );
+    await asUser(admin, (tx) =>
+      queueCompanionPush(tx, who, {
+        kind: 'ml_run',
+        clientKey: `labrun:${clash.run.id}:a`,
+        payload: clash,
+      }),
+    );
+    expect((await apply()).map((a) => a.result)).toEqual([
+      { runNo: 1, extendedTo: '2021-03-03', predictions: iids.length, unknown: 3 },
+      { skipped: 'date already served', servedBy: id, runNo: 1 },
+    ]);
+    const [run] = await t.worker.db.select().from(mlModelRuns).where(eq(mlModelRuns.id, id));
+    expect(run).toMatchObject({ predictionDate: '2021-03-01', servesTo: '2021-03-03' });
+    const preds = await t.worker.db.execute(
+      sql`select as_of::text, count(*)::int as n from ml_prediction where model_run_id = ${id} group by as_of order by as_of`,
+    );
+    expect(preds.map((r) => [r.as_of, r.n])).toEqual([
+      ['2021-03-01', iids.length],
+      ['2021-03-02', iids.length],
+      ['2021-03-03', iids.length],
+    ]);
+    expect(await mlPredictionRange(t.app.db, 'ml_v1-lgbm-xs5-sp500')).toEqual({
+      first: '2021-03-01',
+      last: '2021-03-03',
+    });
+    // Lab series stay out of the ridge mirror, and are experimental in the picker's list.
+    const state = await asUser(admin, (tx) => companionMlState(tx));
+    expect(state.models.map((m) => m.modelKey)).not.toContain('ml_v1-lgbm-xs5-sp500');
+    expect(state.runs.map((r) => r.id)).not.toContain(id);
+    const listed = (await listMlModels(t.app.db)).find(
+      (m) => m.modelKey === 'ml_v1-lgbm-xs5-sp500',
+    );
+    expect(listed).toMatchObject({ stage: 'experimental', latestPrediction: '2021-03-03' });
   });
 
   it('writes a pattern scan the companion ran into the cloud, once (ADR 0120)', async () => {
@@ -639,8 +712,9 @@ describe('Local Companion inbox (ADR 0117)', () => {
       'Only the research producer’s companion may publish shared research',
       'The companion was unpaired before this push was applied',
     ]);
+    // The ridge run and the lab run applied earlier; nothing from these pushes.
     const runs = await t.worker.db.select({ id: mlModelRuns.id }).from(mlModelRuns);
-    expect(runs).toHaveLength(1);
+    expect(runs).toHaveLength(2);
   });
 
   it('keeps each person’s pushes to themselves', async () => {

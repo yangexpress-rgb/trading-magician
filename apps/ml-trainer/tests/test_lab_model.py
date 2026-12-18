@@ -1,0 +1,163 @@
+"""The LightGBM series trainer (ADR 0212): purge, embargo, weights, stages end to end, holdout once."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pa = pytest.importorskip("pyarrow")
+pq = pytest.importorskip("pyarrow.parquet")
+pytest.importorskip("lightgbm")
+
+from lab import model as m  # noqa: E402
+
+
+def business_days(start: date, end: date) -> list[date]:
+    out, d = [], start
+    while d <= end:
+        if d.weekday() < 5 and (d.month, d.day) != (1, 1):
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -> list[date]:
+    """A small ml_v1 store: one signal (rev_ret_5_1 predicts the next 5 days, reversed), noise."""
+    rng = np.random.default_rng(1)
+    days = business_days(date(2016, 1, 4), end)
+    ids = [f"00000000-0000-4000-8000-{k:012d}" for k in range(n_stocks)]
+    rows = {k: [] for k in ["date", "instrument_id", "symbol", "universe", "sector", "rev_ret_5_1", "rev_ret_1", "mom_ret_21",
+                            "mkt_spy_ma_dist_200", "mkt_spy_ret_1", "mkt_vix", "ix_capitulation", "rev_ret_5_1__rank"]}
+    labels = {k: [] for k in m_labels()}
+    for t, d in enumerate(days):
+        spy = rng.normal(0, 0.01)
+        regime = 0.05 * np.sin(t / 60)
+        vix = 18 + 10 * abs(np.sin(t / 90))
+        sig = rng.normal(0, 0.03, n_stocks)
+        fwd = -0.3 * sig + rng.normal(0, 0.03, n_stocks)
+        med = float(np.median(fwd))
+        for k, iid in enumerate(ids):
+            rows["date"].append(d)
+            rows["instrument_id"].append(iid)
+            rows["symbol"].append(f"S{k}")
+            rows["universe"].append("sp500")
+            rows["sector"].append(["Tech", "Health", "Energy"][k % 3])
+            rows["rev_ret_5_1"].append(float(sig[k]))
+            rows["rev_ret_1"].append(float(rng.normal(0, 0.02)))
+            rows["mom_ret_21"].append(float(rng.normal(0, 0.05)))
+            rows["mkt_spy_ma_dist_200"].append(regime)
+            rows["mkt_spy_ret_1"].append(spy)
+            rows["mkt_vix"].append(vix)
+            rows["ix_capitulation"].append(float(sig[k] < -0.05))
+            rows["rev_ret_5_1__rank"].append(float(k))
+            if t + 10 < len(days):
+                labels["date"].append(d)
+                labels["instrument_id"].append(iid)
+                labels["symbol"].append(f"S{k}")
+                labels["universe"].append("sp500")
+                labels["y_fwd_ret_5"].append(float(fwd[k]))
+                labels["y_fwd_ret_10"].append(float(fwd[k]))
+                labels["y_fwd_ret_5_xs"].append(float(fwd[k] - med))
+                labels["y_hit_up3_dn3_10"].append(float(fwd[k] > 0))
+                labels["label_end_date_5"].append(days[t + 5])
+                labels["label_end_date_10"].append(days[t + 10])
+    root = home / "lab" / "ml" / "ml_v1"
+    for table, sub in ((rows, ""), (labels, "labels")):
+        t = pa.table(table)
+        years = np.array([d.year for d in table["date"]])
+        for y in sorted(set(years)):
+            path = root / sub / f"year={y}" / "data.parquet" if sub else root / f"year={y}" / "data.parquet"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pq.write_table(t.filter(pa.array(years == y)), path)
+    return days
+
+
+def m_labels() -> list[str]:
+    return ["date", "instrument_id", "symbol", "universe", "y_fwd_ret_5", "y_fwd_ret_10", "y_fwd_ret_5_xs",
+            "y_hit_up3_dn3_10", "label_end_date_5", "label_end_date_10"]
+
+
+@pytest.fixture()
+def fast(monkeypatch):
+    monkeypatch.setattr(m, "GRID", [{"num_leaves": 7, "min_data_in_leaf": 200, "lambda_l2": 1.0},
+                                    {"num_leaves": 15, "min_data_in_leaf": 200, "lambda_l2": 10.0}])
+    monkeypatch.setattr(m, "MAX_TREES", 40)
+    monkeypatch.setattr(m, "EARLY_STOP", 10)
+
+
+def test_purge_and_embargo_on_every_refit(tmp_path: Path) -> None:
+    write_store(tmp_path, n_stocks=6, end=date(2020, 12, 31))
+    data = m.load(tmp_path, m.SERIES["ml_v1-lgbm-xs5-sp500"])
+    for t in m.refit_days(data.days)[1:]:
+        mask = m.train_mask(data, t)
+        if not mask.any():
+            continue
+        # Purge: every training label ends before the prediction date.
+        assert data.label_end[mask].max() < data.days[t]
+        # Embargo: nothing dated within the 10 trading days before it.
+        assert data.day_ix[mask].max() < t - m.EMBARGO_DAYS
+    assert str(data.days[m.first_refit(data)]) == "2019-02-01"
+
+
+def test_day_weights_average_one_and_days_count_equally() -> None:
+    day_ix = np.array([0, 0, 0, 0, 1, 2, 2])
+    w = m.day_weights(day_ix)
+    assert w.mean() == pytest.approx(1.0)
+    sums = [w[day_ix == d].sum() for d in (0, 1, 2)]
+    assert sums == pytest.approx([sums[0]] * 3)
+
+
+def test_metrics() -> None:
+    x = np.arange(50, dtype=float)
+    assert m.spearman(x, 2 * x + 1) == pytest.approx(1.0)
+    assert m.spearman(x, -x) == pytest.approx(-1.0)
+    assert m.decile_spread(x, x) == pytest.approx(45.0)
+    assert m.newey_west_t(np.ones(20)) != m.newey_west_t(np.r_[np.ones(10), -np.ones(10)])
+
+
+def test_stages_end_to_end(tmp_path: Path, fast) -> None:
+    write_store(tmp_path)
+    key = "ml_v1-lgbm-xs5-sp500"
+    with pytest.raises(SystemExit):
+        m.main(["walk", "--home", str(tmp_path)])  # settings not frozen yet
+    m.main(["cv", "--home", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        m.main(["cv", "--home", str(tmp_path)])  # frozen once
+    with pytest.raises(SystemExit):
+        m.main(["holdout", "--home", str(tmp_path)])  # walk first
+    m.main(["walk", "--home", str(tmp_path)])
+    runs = sorted((tmp_path / "lab/ml/models" / key / "runs").glob("*.json"))
+    assert runs[0].stem == "2019-02-01" and runs[-1].stem == "2024-12-02"
+    for path in runs:
+        r = json.loads(path.read_text())
+        run = r["run"]
+        assert run["maxLabelEnd"] < run["predictionDate"] <= run["servesTo"] < m.HOLDOUT_FROM
+        assert all(run["predictionDate"] <= d <= run["servesTo"] for _, _, d in r["predictions"])
+    m.main(["holdout", "--home", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        m.main(["holdout", "--home", str(tmp_path)])  # scored once
+    with pytest.raises(SystemExit):
+        m.main(["walk", "--home", str(tmp_path)])  # closed after the holdout
+    holdout = json.loads((tmp_path / "lab/ml/models" / key / "holdout.json").read_text())
+    settings = json.loads((tmp_path / "lab/ml/models" / key / "settings.json").read_text())
+    assert holdout["started_at"] > settings["frozen_at"]
+    m.main(["report", "--home", str(tmp_path)])
+    report = json.loads((tmp_path / "lab/ml/models" / key / "report.json").read_text())
+    walk = report["periods"]["walk_2019_2024"]
+    # The planted signal is found, and beats nothing-but-noise baselines' sign.
+    assert walk["model"]["mean_ic"] > 0.1
+    assert "rev_ret_5_1 (−, reversal)" in walk["baselines"]
+    assert walk["portfolio"]["top10"]["annual_return"] > walk["portfolio"]["ew_universe"]["annual_return"]
+    assert "holdout" in report["periods"] and report["verdict"]["promoted"] in (True, False)
+    assert (tmp_path / "lab/ml/models" / key / "report.md").read_text().startswith(f"# {key}")
+    # §10.2: a past month refits to the same predictions.
+    out = m.stage_repro(tmp_path, m.SERIES[key], "2021-06")
+    assert out["run"] and out["missing"] == 0 and out["max_abs_diff"] == 0.0
+    # The no-interaction series copies the frozen settings and leaves ix_ columns out.
+    noix = m.load(tmp_path, m.SERIES["ml_v1-lgbm-xs5-sp500-noix"])
+    assert not any(f.startswith("ix_") for f in noix.features)
+    assert m.frozen_settings(tmp_path, m.SERIES["ml_v1-lgbm-xs5-sp500-noix"])["trees"] == settings["trees"]

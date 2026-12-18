@@ -3964,6 +3964,17 @@ export const mlModels = pgTable(
     label: jsonb('label').notNull(),
     algorithm: text('algorithm').notNull(),
     status: text('status').notNull().default('registered'),
+    /**
+     * Where the series is made (ADR 0212): `registry` = ADR 0086's snapshot
+     * pipeline (worker snapshots, cloud or companion ridge trainer); `lab` =
+     * Pattern Lab on the ML host, from the ml_v1 Parquet store. Only registry
+     * models get snapshots, labels and ridge runs.
+     */
+    source: text('source').notNull().default('registry'),
+    /** `experimental` series are read by key but kept out of the builder's picker (ADR 0212). */
+    stage: text('stage').notNull().default('promoted'),
+    /** The feature store version a lab series trains on, e.g. `ml_v1` (ADR 0210). */
+    featureVersion: text('feature_version'),
     /** The first prediction date the snapshot job covers. */
     snapshotsFrom: date('snapshots_from', { mode: 'string' }).notNull(),
     /** Per feature, the earliest date ≥ 90% of members had a value (brief §5); null until reported. */
@@ -3973,7 +3984,9 @@ export const mlModels = pgTable(
   },
   (t) => [
     check('ml_model_status', sql`${t.status} in ('registered', 'retired')`),
-    check('ml_model_key', sql`${t.modelKey} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+    check('ml_model_key', sql`${t.modelKey} ~ '^[a-z0-9_]+(-[a-z0-9_]+)*$'`),
+    check('ml_model_source', sql`${t.source} in ('registry', 'lab')`),
+    check('ml_model_stage', sql`${t.stage} in ('experimental', 'promoted')`),
   ],
 );
 
@@ -3986,8 +3999,13 @@ export const mlModelRuns = pgTable(
       .notNull()
       .references(() => mlModels.id),
     runNo: integer('run_no').notNull(),
-    /** The prediction date this run serves. */
+    /** The (first) prediction date this run serves. */
     predictionDate: date('prediction_date', { mode: 'string' }).notNull(),
+    /**
+     * The last date the run serves (ADR 0212): a lab run is one fitted model
+     * scoring every day from its refit to the next. Null = the prediction date only.
+     */
+    servesTo: date('serves_to', { mode: 'string' }),
     trainingStart: date('training_start', { mode: 'string' }).notNull(),
     /** The last date whose features were used. */
     trainingEnd: date('training_end', { mode: 'string' }).notNull(),
@@ -4016,6 +4034,10 @@ export const mlModelRuns = pgTable(
     check('ml_model_run_embargo', sql`${t.maxLabelEnd} < ${t.predictionDate}`),
     check('ml_model_run_source', sql`${t.source} in ('cloud', 'companion')`),
     check('ml_model_run_window', sql`${t.trainingStart} <= ${t.trainingEnd}`),
+    check(
+      'ml_model_run_serves',
+      sql`${t.servesTo} is null or ${t.servesTo} >= ${t.predictionDate}`,
+    ),
   ],
 );
 

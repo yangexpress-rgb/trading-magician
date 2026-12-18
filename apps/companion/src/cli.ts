@@ -515,6 +515,67 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
   }
 }
 
+/**
+ * LightGBM series on the ml_v1 store (ADR 0212): `ml-model <stage> [--series KEY] [--month YYYY-MM]`.
+ * Stages cv, walk, holdout, report, daily and repro run `python -m lab.model` on this computer;
+ * `publish` pushes the stored runs and the report to the cloud.
+ */
+async function mlModel(args: string[], home: string): Promise<number> {
+  const { LAB_MODEL_SERIES, LAB_MODEL_STAGES, publishLabModel } = await import('./lab-model');
+  const stage = args[0] ?? '';
+  const series = flag(args, 'series') ?? LAB_MODEL_SERIES[0];
+  if (!(LAB_MODEL_SERIES as readonly string[]).includes(series)) {
+    err(`Unknown series ${series}. Known: ${LAB_MODEL_SERIES.join(', ')}`);
+    return 2;
+  }
+  if (stage !== 'publish' && !(LAB_MODEL_STAGES as readonly string[]).includes(stage)) {
+    err(
+      `Usage: tm-companion ml-model <${[...LAB_MODEL_STAGES, 'publish'].join('|')}> [--series KEY] [--month YYYY-MM]`,
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (stage === 'publish') {
+      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+      const r = await publishLabModel(store.sql, client, home, series, out);
+      out(
+        `${series}: ${r.runs} run(s) pushed, ${r.alreadySent} already sent${r.report ? ', report pushed' : ''}.`,
+      );
+      return 0;
+    }
+    const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const month = flag(args, 'month');
+    const result = await runProcess(
+      await ensurePython(home, out),
+      [
+        '-m',
+        'lab.model',
+        stage,
+        '--home',
+        home,
+        '--series',
+        series,
+        ...(month ? ['--month', month] : []),
+      ],
+      {
+        cwd: TRAINER_DIR,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+        log: out,
+      },
+    );
+    return result.code;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -550,9 +611,11 @@ async function main(argv: string[]): Promise<number> {
       return studyUpload(command, args, home);
     case 'lab-delisted-probe':
       return labDelistedProbe(args, home);
+    case 'ml-model':
+      return mlModel(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe>',
+        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|ml-model>',
       );
       return 2;
   }

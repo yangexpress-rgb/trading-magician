@@ -65,3 +65,11 @@ run that produced it.
 - Retraining never silently changes a strategy: new runs append new predictions; old back test
   results keep the values they recorded.
 - The trainer is a fourth Railway service (or a scheduled job) with the worker's database login.
+
+## Amendment (2026-12-18, ADR 0212, N766)
+
+Series trained in Pattern Lab (`ml_model.source = 'lab'`) refit monthly and score every trading
+day: a run serves a date range (`ml_model_run.serves_to`) and each prediction keeps its own date.
+They stay out of the snapshot job and the ridge trainers, and start `experimental` (out of the
+builder's model list until promoted). Frozen rows stay frozen: an active run may only serve later
+days. See ADR 0212.

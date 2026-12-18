@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  listMlModelRows,
   listMlModels,
   loadMlPredictions,
   mlModelByKey,
@@ -72,7 +73,18 @@ describe('ML prediction storage', () => {
     expect(m).toMatchObject({ universe: 'sp500', algorithm: 'ridge', status: 'registered' });
     expect(m?.featureSet).toHaveLength(11);
     expect(await listMlModels(t.app.db)).toEqual([
-      expect.objectContaining({ modelKey: 'mf-ranker-ridge', latestTrainingEnd: null }),
+      expect.objectContaining({
+        modelKey: 'mf-ranker-ridge',
+        latestTrainingEnd: null,
+        stage: 'promoted',
+      }),
+      // The Pattern Lab series (ADR 0212): experimental until their holdout passes.
+      expect.objectContaining({ modelKey: 'ml_v1-lgbm-xs5-sp500', stage: 'experimental' }),
+      expect.objectContaining({ modelKey: 'ml_v1-lgbm-xs5-sp500-noix', stage: 'experimental' }),
+    ]);
+    // Only registry series get snapshots and ridge runs.
+    expect((await listMlModelRows(t.worker.db, true, 'registry')).map((r) => r.modelKey)).toEqual([
+      'mf-ranker-ridge',
     ]);
   });
 
