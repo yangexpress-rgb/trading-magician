@@ -103,6 +103,11 @@ const COMPANION_SCHEMA = [
   `ALTER TABLE ml_model ADD COLUMN IF NOT EXISTS theory_number text`,
   `ALTER TABLE ml_model ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now()`,
   `ALTER TABLE ml_model ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()`,
+  // ADR 0212: the mirror holds only the cloud's registry series, so the defaults are theirs.
+  `ALTER TABLE ml_model ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'registry'`,
+  `ALTER TABLE ml_model ADD COLUMN IF NOT EXISTS stage text NOT NULL DEFAULT 'promoted'`,
+  `ALTER TABLE ml_model ADD COLUMN IF NOT EXISTS feature_version text`,
+  `ALTER TABLE ml_model_run ADD COLUMN IF NOT EXISTS serves_to date`,
   `CREATE UNIQUE INDEX IF NOT EXISTS ml_model_run_active_uq
      ON ml_model_run (model_id, prediction_date) WHERE status = 'active'`,
   `CREATE TABLE IF NOT EXISTS ml_prediction (
