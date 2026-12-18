@@ -24,8 +24,8 @@ describe('two decimals (N777)', () => {
   });
 });
 
-/** N794: every percentage shows exactly two decimals, whole ones too. */
-describe('percentages always two decimals (N794)', () => {
+/** N796: every percentage shows exactly two decimals, whole ones too. */
+describe('percentages always two decimals (N796)', () => {
   it('gives whole and fractional percentages two places', () => {
     expect(pctNumber(3)).toBe('3.00');
     expect(pctNumber(0)).toBe('0.00');

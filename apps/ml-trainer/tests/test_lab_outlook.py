@@ -260,3 +260,110 @@ def test_rebuild_check_and_setup_table_run_end_to_end():
     table = o.setup_table(rows)
     assert table["days"] == len([r for r in rows if r.day.year <= 2024]) and table["ordinary"]["overnight"]["up"] == 100.0
     assert set(table["evening"]) == {"washout", "capitulation", "overbought", "event_vix20", "dip_loose", "dip_middle", "dip_strict"}
+
+
+def test_an_old_filed_count_gives_way_to_the_weighted_average_count():
+    days = grid("2020-01-06", 700)  # weekdays: about 980 calendar days
+    D = np.datetime64
+    filed = [o.Count(D("2019-12-20"), D("2019-12-13"), 100.0)]
+    # The income statement's count, reported each quarter from mid-2020 to mid-2021.
+    weighted = [o.Count(days[k], days[k - 20], 100.0 + k / 10) for k in (120, 185, 250, 315, 380)]
+    shares, src, rejected = o.share_path("AAA", filed, days, np.ones(700), weighted)
+    assert rejected == []
+    age = (days - D("2019-12-20")).astype(int)
+    # The filed count stands for 400 days, though newer weighted counts exist.
+    last_filed = int(np.flatnonzero(age <= o.COUNT_MAX_AGE_DAYS)[-1])
+    assert set(src[: last_filed + 1].tolist()) == {o.SRC_FILED} and shares[last_filed] == 100.0
+    # Then the newest weighted count in force takes over, from the day after it was filed.
+    assert src[last_filed + 1] == o.SRC_WEIGHTED and shares[last_filed + 1] == 125.0
+    assert shares[381] == 138.0 and src[381] == o.SRC_WEIGHTED
+    # Once that is over 400 days old too, the more recent of the two is kept and marked stale.
+    assert src[-1] == o.SRC_STALE and shares[-1] == 138.0
+    # Without the weighted counts the old filed count is all there is: stale, never dropped.
+    alone, src_alone, _ = o.share_path("AAA", filed, days, np.ones(700))
+    assert alone[-1] == 100.0 and src_alone[-1] == o.SRC_STALE
+
+
+def test_a_member_with_weighted_counts_only_is_weighted_and_backfilled_before_the_first():
+    days = grid("2020-01-06", 60)
+    weighted = [o.Count(days[20], days[10], 2600.0), o.Count(days[50], days[40], 2580.0)]
+    shares, src, _ = o.share_path("META", [], days, np.ones(60), weighted)
+    assert shares[0] == shares[20] == 2600.0 and shares[21] == 2600.0 and shares[51] == 2580.0
+    assert src[:21].tolist() == [o.SRC_BACKFILLED] * 21 and set(src[21:].tolist()) == {o.SRC_WEIGHTED}
+
+
+def test_a_jump_in_the_newest_filed_count_stands_when_the_weighted_count_shows_it_too():
+    days = grid("2016-01-04", 300)
+    filed = [o.Count(days[k], days[k], 112.0) for k in (5, 60, 110)]
+    # A merger: the next cover page gives 2.4 times as many shares, and no later filing follows.
+    filed.append(o.Count(days[160], days[158], 270.9))
+    _, _, rejected = o.share_path("CHTR", filed, days, np.ones(300))
+    assert [c.shares for c in rejected] == [270.9]
+    weighted = [o.Count(days[k], days[k - 20], v) for k, v in ((60, 112.0), (110, 112.0), (225, 271.0))]
+    shares, src, rejected = o.share_path("CHTR", filed, days, np.ones(300), weighted)
+    assert rejected == [] and shares[161] == 270.9 and src[161] == o.SRC_FILED
+    # A typo is not confirmed by anything and stays out.
+    wild = filed[:3] + [o.Count(days[160], days[158], 270_900.0)]
+    _, _, rejected = o.share_path("CHTR", wild, days, np.ones(300), weighted)
+    assert [c.shares for c in rejected] == [270_900.0]
+
+
+def test_build_lake_joins_share_classes_through_their_weighted_counts_too():
+    days = grid("2020-01-06", 5)
+    R = np.full((3, 5), 10.0)
+    member = {"spx": np.ones((3, 5), bool), "ndx": np.zeros((3, 5), bool)}
+    f = np.datetime64("2019-12-20")
+    counts = {"c": [(f, f, 50.0, "acc-c")]}
+    weighted = {"a": [(f, f, 100.0, "acc-1")], "b": [(f, f, 100.0, "acc-1")]}
+    lake = o.build_lake(days, ["a", "b", "c"], ["FOXA", "FOX", "CCC"], R, R, R, member, counts, None, weighted)
+    assert lake.company[0] == lake.company[1] != lake.company[2]
+    assert lake.SRC[0, -1] == o.SRC_WEIGHTED and lake.SRC[2, -1] == o.SRC_FILED
+    w = o.weights(lake, "spx")
+    # The two classes share one company's value: 100 x 10 split evenly, against 50 x 10.
+    assert np.allclose(w[:, -1], [1 / 3, 1 / 3, 1 / 3])
+
+
+def test_ndx_weights_a_low_float_member_on_three_times_its_float():
+    # Reading 31: SPCX enters on 2026-07-07 with a free float of 638.9m shares against billions listed.
+    days = grid("2026-07-06", 4)
+    N = 61  # enough members that no cap of reading 17 binds
+    R = np.full((N, 4), 10.0)
+    symbols = ["SPCX"] + [f"S{k}" for k in range(1, N)]
+    shares = np.full((N, 4), 1.0e9)
+    shares[0] = 5.864e9
+    lake = lake_of(days, R, shares=shares, symbols=symbols)
+    limit = o.low_float_limits(lake)["SPCX"]
+    assert np.isinf(limit[0]) and limit[1] == limit[3] == 3 * 6.389e8
+    ndx, spx = o.weights(lake, "ndx"), o.weights(lake, "spx")
+    # The S&P 500 has no such rule; NDX counts three times the float.
+    assert abs(spx[0, 2] - 5.864 / 65.864) < 1e-9
+    assert abs(ndx[0, 2] - 1.9167 / 61.9167) < 1e-9
+    # From the December 2026 rebalance its float is above a third and the rule lets go.
+    late = o.low_float_limits(lake_of(grid("2026-12-17", 4), R, shares=shares, symbols=symbols))["SPCX"]
+    assert late[1] == 3 * 1.4e9 and np.isinf(late[2])  # 2026-12-18, 2026-12-21
+    # A member whose listed shares are below three times its float is not touched.
+    shares[0] = 1.0e9
+    assert abs(o.weights(lake_of(days, R, shares=shares, symbols=symbols), "ndx")[0, 2] - 1 / 61) < 1e-9
+
+
+def test_foreign_members_without_a_filed_count_use_the_sourced_ones():
+    days = grid("2025-12-29", 5)
+    for symbol, at_year_end in (("ARM", None), ("ASML", 3.85418e8), ("CCEP", 4.49087e8), ("FER", 7.20626e8), ("NBIS", 2.53017e8), ("TRI", 4.48853e8)):
+        shares, src, _ = o.share_path(symbol, [], days, np.ones(5))
+        assert src.tolist() == [o.SRC_ESTIMATE] * 5
+        if at_year_end:
+            assert shares[2] == at_year_end  # 2025-12-31
+        else:
+            assert 1.056e9 < shares[2] < 1.065e9
+
+
+def test_a_company_with_an_unlisted_class_is_counted_on_its_listed_class():
+    # Reading 31: a count that covers every class (a weighted-average count) is not used for these.
+    days = grid("2026-12-17", 4)
+    every_class = [o.Count(days[0], days[0], 1.3366e10)]
+    for symbol, listed in (("ANT", 7.7301e9), ("SPCX", 8.2465e9), ("MDLN", 8.98278e8)):
+        shares, src, _ = o.share_path(symbol, [], days, np.ones(4), every_class)
+        assert src.tolist() == [o.SRC_ESTIMATE] * 4 and shares[-1] == listed
+    # Anthropic enters under the low-float rule: three times the shares sold in its offering.
+    limit = o.low_float_limits(lake_of(days, np.full((1, 4), 10.0), symbols=["ANT"]))["ANT"]
+    assert np.isinf(limit[1]) and limit[2] == 3 * 1.127e9

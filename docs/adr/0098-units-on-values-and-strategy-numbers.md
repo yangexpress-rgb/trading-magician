@@ -77,7 +77,7 @@ whole number stays whole ("12 shares", "$10,000", "5%"). The shared helpers live
 - Stored values are unchanged; only how they read. Reasons and notifications already written keep
   their text.
 
-## Amendment (N794, 2026-12-18): every percentage shows two decimals
+## Amendment (N796, 2026-12-18): every percentage shows two decimals
 
 Yong saw "+3%" and "0%" beside "+2.31%" in Execution › Strategies and asked for every percentage
 to show two decimals. A percentage now always has exactly two decimals, whole ones included

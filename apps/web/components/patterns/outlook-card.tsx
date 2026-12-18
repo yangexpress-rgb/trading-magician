@@ -3,50 +3,104 @@ import {
   labDay,
   OUTLOOK_INDEXES,
   OUTLOOK_INDEX_NAMES,
+  OUTLOOK_LABEL_WORDS,
+  OUTLOOK_SNAPSHOT_WORDS,
+  OUTLOOK_SOURCE_NAMES,
   OUTLOOK_TIER_WORDS,
   outlookCallTier,
+  outlookExpectedRange,
+  outlookResultLines,
+  outlookRevisedWords,
+  outlookShownNumbers,
+  outlookTier,
+  pctText,
   type DisplayPreferences,
   type OutlookCall,
   type OutlookCallWindow,
+  pctNumber,
   shownPct,
+  type OutlookIndex,
+  type OutlookOutcome,
+  type OutlookStoredSnapshot,
 } from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
 
+/** A probability as a whole percent of an up outcome. */
+const upText = (pUp: number) => `${pctNumber(pUp * 100)}%`;
+
+export interface OutlookResult {
+  day: string;
+  outcomes: OutlookOutcome[];
+  snapshots: OutlookStoredSnapshot[];
+  calls: OutlookCall[];
+}
+
 /**
- * Pattern Lab's index outlook card (ML spec "Daily index outlook" v1.4 §11,
- * N793, ADR 0214). Phase 1 shows the owner's pre-open call for the next
- * session: the form until 09:30 New York (admins), then the frozen call. The
- * model's numbers join it when the daily runs go live.
+ * Pattern Lab's index outlook card (ML spec "Daily index outlook" v1.4 §11;
+ * N793, N794; ADR 0214, 0215). For the session shown: the numbers the ML host
+ * froze the evening before and before the open, as they arrived, beside the
+ * owner's own call; under them how the last finished session went. Until a
+ * model passes its tests the numbers are the plain baselines, named as such.
  */
 export function OutlookCard({
+  day,
   callWindow,
   calls,
+  snapshots,
+  result,
   admin,
   prefs,
 }: {
+  /** The session the card is about. */
+  day: string | undefined;
   callWindow: OutlookCallWindow | undefined;
   calls: OutlookCall[];
+  snapshots: OutlookStoredSnapshot[];
+  result: OutlookResult | undefined;
   admin: boolean;
   prefs: DisplayPreferences;
 }) {
-  const open = OUTLOOK_INDEXES.filter((i) => !calls.some((c) => c.index === i));
+  const taking = Boolean(callWindow?.open && callWindow.day === day);
+  const model = snapshots.some((s) =>
+    s.indexes.some((i) => i.predictions.some((p) => p.source === 'model')),
+  );
   return (
     <Card aria-labelledby="lab-outlook-heading" className="space-y-3" data-testid="lab-outlook">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 id="lab-outlook-heading" className="section-title">
           Index outlook
         </h2>
-        {callWindow && (
-          <span className="text-sm text-ink-muted">Session of {labDay(callWindow.day)}</span>
-        )}
+        {day && <span className="text-sm text-ink-muted">Session of {labDay(day)}</span>}
         <Badge tone="neutral">Experimental</Badge>
       </div>
       <p className="text-sm text-ink-muted">
-        The model&rsquo;s daily numbers for SPX and NDX will show here once the daily runs are live.
-        Until then this card keeps your own pre-open call, frozen before the open and scored after
-        the close. Information only, not a trading signal.
+        {snapshots.length === 0
+          ? 'The daily numbers for SPX and NDX show here once the evening and pre-open runs have sent them. '
+          : model
+            ? ''
+            : 'No model has passed its tests yet: the numbers are plain baselines, named beside each one. '}
+        Everything is frozen before the open and scored after the close. Information only, not a
+        trading signal.
       </p>
+      {snapshots.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2" data-testid="outlook-numbers">
+          {OUTLOOK_INDEXES.map((index) => (
+            <IndexNumbers key={index} index={index} snapshots={snapshots} />
+          ))}
+        </div>
+      )}
+      {snapshots.length > 0 && (
+        <p className="text-xs text-ink-muted" data-testid="outlook-received">
+          {snapshots
+            .map(
+              (s) =>
+                `${OUTLOOK_SNAPSHOT_WORDS[s.snapshot]} numbers received ${formatDateTime(s.receivedAt, prefs)}`,
+            )
+            .join('. ')}
+          .
+        </p>
+      )}
       {calls.length > 0 && (
         <ul className="space-y-1 text-sm" data-testid="outlook-calls">
           {calls.map((c) => (
@@ -58,25 +112,130 @@ export function OutlookCard({
               <Badge tone="neutral">{OUTLOOK_TIER_WORDS[outlookCallTier(c.confidence)]}</Badge>
               <span className="text-ink-muted">
                 frozen {formatDateTime(c.enteredAt, prefs)}
+                {c.revisions > 0 ? `, ${outlookRevisedWords(c.revisions)}` : ''}
                 {c.reason ? `. ${c.reason}` : ''}
               </span>
             </li>
           ))}
         </ul>
       )}
-      {callWindow && admin && callWindow.open && open.length > 0 && (
-        <OutlookCallForm day={callWindow.day} indexes={open} />
+      {callWindow && admin && taking && (
+        <OutlookCallForm
+          day={callWindow.day}
+          indexes={OUTLOOK_INDEXES}
+          called={calls.map((c) => c.index)}
+        />
       )}
-      {callWindow && !callWindow.open && (
+      {callWindow && !taking && (
         <p className="text-sm text-ink-muted" data-testid="outlook-call-closed">
           Calls for {labDay(callWindow.day)} open after today&rsquo;s close,{' '}
           {formatDateTime(callWindow.opensAt, prefs)}, and are taken until the 09:30 open (New
           York).
         </p>
       )}
-      {callWindow && callWindow.open && !admin && calls.length === 0 && (
+      {callWindow && taking && !admin && calls.length === 0 && (
         <p className="text-sm text-ink-muted">No call entered for this session yet.</p>
       )}
+      {result && <LastResult result={result} />}
     </Card>
+  );
+}
+
+function IndexNumbers({
+  index,
+  snapshots,
+}: {
+  index: OutlookIndex;
+  snapshots: OutlookStoredSnapshot[];
+}) {
+  const numbers = outlookShownNumbers(snapshots, index);
+  // Context comes from the newest snapshot that has it.
+  const newest = [...snapshots]
+    .reverse()
+    .map((s) => s.indexes.find((i) => i.index === index))
+    .filter((i) => i !== undefined);
+  const vix = newest.find((i) => i.vix !== null)?.vix ?? null;
+  const pre = newest.find((i) => i.impliedMove !== null);
+  const setups = newest[0]?.setups ?? [];
+  const rebuilt = newest.some((i) => i.rebuiltClose);
+  const range = outlookExpectedRange(vix);
+  return (
+    <section aria-label={OUTLOOK_INDEX_NAMES[index]} className="space-y-1 text-sm">
+      <h3 className="font-medium">{OUTLOOK_INDEX_NAMES[index]}</h3>
+      {numbers.length === 0 && <p className="text-ink-muted">No numbers for this session.</p>}
+      <ul className="space-y-1">
+        {numbers.map((n) => (
+          <li key={n.label} className="flex flex-wrap items-baseline gap-x-2">
+            <span>
+              {OUTLOOK_LABEL_WORDS[n.label]}: <span className="font-medium">{upText(n.pUp)}</span>
+            </span>
+            {n.source === 'model' && (
+              <Badge tone="neutral">{OUTLOOK_TIER_WORDS[outlookTier(n.pUp)]}</Badge>
+            )}
+            <span className="text-ink-muted">
+              {OUTLOOK_SOURCE_NAMES[n.source]}, {OUTLOOK_SNAPSHOT_WORDS[n.snapshot].toLowerCase()}
+              {n.counts ? '' : ', arrived too late: not scored'}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {range !== null && (
+        <p className="text-ink-muted">
+          Expected one-day range ±{pctText(range).replace('+', '')} (VIX {vix?.toFixed(2)}).
+        </p>
+      )}
+      {pre && pre.impliedMove !== null && (
+        <p className="text-ink-muted">
+          Pre-market by 09:05: {pctText(pre.impliedMove)}
+          {pre.coverage !== null ? `, ${pctNumber(pre.coverage * 100)}% of the weight traded` : ''}.
+        </p>
+      )}
+      {setups.length > 0 && (
+        <p className="text-ink-muted" data-testid={`outlook-setups-${index}`}>
+          Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven).
+        </p>
+      )}
+      {rebuilt && (
+        <p className="text-ink-muted">
+          The prior close is the rebuilt one: the official close had not arrived.
+        </p>
+      )}
+    </section>
+  );
+}
+
+const WHO: Record<'close' | 'preopen' | 'call', string> = {
+  close: 'Evening',
+  preopen: 'Pre-open',
+  call: 'Your call',
+};
+
+function LastResult({ result }: { result: OutlookResult }) {
+  return (
+    <div className="space-y-1 border-t border-line pt-3 text-sm" data-testid="outlook-result">
+      <h3 className="font-medium">Last session scored: {labDay(result.day)}</h3>
+      <ul className="space-y-1">
+        {result.outcomes.map((o) => {
+          const lines = outlookResultLines(o, result.snapshots, result.calls);
+          return (
+            <li key={o.index} className="flex flex-wrap items-baseline gap-x-2">
+              <span>
+                {OUTLOOK_INDEX_NAMES[o.index]} closed {o.cc > 0 ? 'up' : 'down'} {pctText(o.cc)}
+                {o.co !== null && o.oc !== null
+                  ? ` (overnight ${pctText(o.co)}, session ${pctText(o.oc)})`
+                  : ''}
+                {o.rebuiltClose ? ', rebuilt close until the official one arrives' : ''}.
+              </span>
+              {lines.map((l) => (
+                <span key={l.who} className="text-ink-muted">
+                  {WHO[l.who]} {upText(l.pUp)} up:{' '}
+                  {l.hit === null ? 'no side taken' : l.hit ? 'right' : 'wrong'}.
+                </span>
+              ))}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

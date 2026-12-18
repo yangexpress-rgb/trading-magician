@@ -1,0 +1,244 @@
+"""The index outlook's live run (docs/ml/ml_index_outlook_spec_v1.md sections 4, 7, 9; reading 28)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import numpy as np
+import pytest
+
+from lab import outlook as o
+from lab import outlook_live as live
+from tests.test_lab_outlook import grid, lake_of, prior
+
+
+def world(days_n: int = 330, seed: int = 5):
+    """Twelve members over ``days_n`` weekdays; the last day is a session still to trade."""
+    rng = np.random.default_rng(seed)
+    days = grid("2025-01-06", days_n)
+    dates = [d.astype(object) for d in days]
+    N, T = 12, len(days)
+    R = 50 * np.cumprod(1 + rng.normal(0.0003, 0.01, (N, T)), 1)
+    full = lake_of(days, R, shares=np.tile(rng.uniform(1e8, 5e8, (N, 1)), (1, T)))
+    w = o.weights(full, "spx")
+    level = 2000 * np.cumprod(1 + (w * o.member_returns(full.C, full.R)).sum(0))
+    official = dict(zip(dates, level.tolist()))
+    vix = dict(zip(dates, (18 + rng.normal(0, 1, T)).tolist()))
+    pm = {d: {f"S{k}": (3, R[k, t - 1] * 1.004, R[k, t - 1] * 1.002) for k in range(N)} for t, d in enumerate(dates) if t}
+    open_day = R.copy()
+    open_day[:, -1] = np.nan
+    lake = lake_of(days, open_day, shares=full.SH)
+    return lake, full, dates, official, vix, pm
+
+
+def series_of(official, vix, without=()):
+    px = {d: v for d, v in official.items() if d not in without}
+    return {"spx": px, "ndx": dict(px), "vix": {d: v for d, v in vix.items() if d not in without}, "baa10y": {}}
+
+
+def test_a_logistic_fit_finds_the_slope_and_keeps_probabilities_off_the_ends():
+    rng = np.random.default_rng(1)
+    x = rng.normal(0, 1, 4000)
+    y = rng.uniform(size=4000) < 1 / (1 + np.exp(-(0.2 + 1.5 * x)))
+    model = live.logistic_fit([[v] for v in x], y.tolist())
+    assert abs(model["coef"][0] - 0.2) < 0.15 and abs(model["coef"][1] - 1.5) < 0.2
+    assert live.logistic_p(model, [0.0]) > 0.5 > live.logistic_p(model, [-1.0])
+    assert live.logistic_p(model, [50.0]) == 0.99 and live.logistic_p(model, [-50.0]) == 0.01
+
+
+def test_a_months_version_is_fitted_through_the_prior_month_end_and_named_by_month_and_code():
+    assert live.month_end_before(dt.date(2026, 12, 21)) == dt.date(2026, 11, 30)
+    assert live.month_end_before(dt.date(2027, 1, 4)) == dt.date(2026, 12, 31)
+    assert live.version_name(dt.date(2026, 12, 21)) == f"baselines-2026-12-c{o.CODE_VERSION.split()[-1]}"
+
+
+def test_predictions_give_each_series_its_own_baselines():
+    fit = {
+        "base": {"cc": 0.54, "oc": 0.52, "co": 0.57},
+        "vix": {k: {"mean": [18.0, 0.0], "sd": [5.0, 0.07], "coef": [0.1, 0.0, 0.0], "days": 500} for k in ("cc", "oc")},
+        "premarket": {"mean": [0.0], "sd": [0.005], "coef": [0.1, 1.0], "days": 500},
+    }
+    close = live.predictions(fit, "close", prior(r1=-0.01), None)
+    by = {(p["label"], p["source"]): p["pUp"] for p in close}
+    # Evening: three labels; the overnight series has the base rate and yesterday's sign only.
+    assert set(by) == {(l, s) for l in ("cc", "oc") for s in ("base", "yesterday", "vix")} | {("co", "base"), ("co", "yesterday")}
+    assert by["cc", "base"] == 0.54 and by["cc", "yesterday"] == 0.52 and by["co", "yesterday"] == 0.55
+    pre = {(p["label"], p["source"]): p["pUp"] for p in live.predictions(fit, "preopen", prior(r1=0.01), 0.005)}
+    # Pre-open: no overnight number; the implied pre-market baseline for close to close only.
+    assert ("co", "base") not in pre and ("oc", "premarket") not in pre
+    assert pre["cc", "yesterday"] == 0.56 and pre["cc", "premarket"] > 0.7
+    assert live.predictions(fit, "close", prior(r1=0.0), None)[1]["pUp"] == 0.54
+
+
+def test_a_close_the_publisher_has_not_posted_is_filled_from_the_members():
+    days = [dt.date(2026, 12, d) for d in (15, 16, 17, 18)]
+    official = {days[0]: 100.0, days[1]: 101.0}
+    filled, which = live.with_rebuilt(official, days, np.array([0, 0.01, 0.02, -0.01]), days[2])
+    assert which == [days[2]] and np.isclose(filled[days[2]], 101.0 * 1.02) and days[3] not in filled
+    # Days the publisher has posted are never replaced.
+    assert live.with_rebuilt(official, days, np.array([0, 0.5, 0.5, 0.5]), days[1]) == (official, [])
+
+
+def test_the_evening_snapshot_reads_nothing_after_the_prior_close(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 31, 2, 123000, tzinfo=dt.timezone.utc)
+    result = live.snapshot(lake, series_of(official, vix, without=(day,)), pm, {day}, day, last, "close", tmp_path, now)
+    push = result["push"]
+    assert push["day"] == str(day) and push["snapshot"] == "close" and push["frozenAt"] == "2026-04-10T20:31:02.123Z"
+    assert push["version"] == live.version_name(day) and push["codeVersion"] == o.CODE_VERSION
+    spx = push["indexes"][0]
+    assert spx["index"] == "spx" and spx["rebuiltClose"] is False and spx["impliedMove"] is None and spx["coverage"] is None
+    assert {p["label"] for p in spx["predictions"]} == {"cc", "oc", "co"} and len(spx["predictions"]) == 8
+    assert all(0.01 <= p["pUp"] <= 0.99 for p in spx["predictions"])
+    assert np.isclose(spx["vix"], round(vix[last], 2))
+    # The version was fitted on days through the prior month-end only, and is kept.
+    version = result["version"]
+    assert result["version_fitted_now"] and version["fit_through"] == str(live.month_end_before(day))
+    assert version["indexes"]["spx"]["last_day"] <= version["fit_through"]
+    assert json.loads((tmp_path / f"{push['version']}.json").read_text()) == version
+    features = result["features"]["spx"]
+    assert features["prior_close"]["day"] == str(last) and features["event_day"] is True
+    assert features["members"] == 12 and features["members_priced"] == 12 and features["close_source"] == "official"
+    assert len(features["top10"]) == 10 and "implied_move" not in features
+    # The same month again: the stored version is read back, not fitted again.
+    again = live.snapshot(lake, series_of(official, vix, without=(day,)), pm, set(), day, last, "close", tmp_path, now)
+    assert again["version_fitted_now"] is False and again["version"] == version
+
+
+def test_the_evening_snapshot_marks_a_rebuilt_close_and_waits_for_what_is_missing(tmp_path):
+    lake, full, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 31, tzinfo=dt.timezone.utc)
+    # The official close of the prior session has not been posted: the members stand in, marked.
+    series = series_of(official, vix, without=(day,))
+    del series["spx"][last]
+    result = live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now)
+    spx, ndx = result["push"]["indexes"]
+    assert spx["rebuiltClose"] is True and ndx["rebuiltClose"] is False
+    f = result["features"]["spx"]
+    assert f["close_source"] == "rebuilt" and f["rebuilt_days"] == [str(last)]
+    assert np.isclose(f["prior_close"]["r1"], official[last] / official[dates[-3]] - 1)
+    # Without the VIX close there is nothing to stand in.
+    series = series_of(official, vix, without=(day,))
+    del series["vix"][last]
+    with pytest.raises(live.NotReady, match="VIX close"):
+        live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now)
+    # The members' bars for the prior session are not in yet.
+    with pytest.raises(live.NotReady, match="daily bars"):
+        live.snapshot(lake, series_of(official, vix), pm, set(), day, last + dt.timedelta(days=30), "close", tmp_path, now)
+    # Too few members have a close.
+    thin = lake_of(lake.days, lake.R.copy(), shares=lake.SH)
+    thin.R[:3, -2] = np.nan
+    with pytest.raises(live.NotReady, match="9 of 12 members"):
+        live.snapshot(thin, series_of(official, vix, without=(day,)), pm, set(), day, last, "close", tmp_path, now)
+
+
+def test_the_evening_snapshot_says_when_a_close_is_the_apps_quote(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 33, tzinfo=dt.timezone.utc)
+    # SPX and the VIX are held from the quote; NDX already from its publisher (reading 29).
+    quoted = {"spx": {last}, "ndx": set(), "vix": {last}, "baa10y": set()}
+    result = live.snapshot(lake, series_of(official, vix, without=(day,)), pm, set(), day, last, "close", tmp_path, now, quoted)
+    spx, ndx = result["push"]["indexes"]
+    # A quote is the exchange's own closing value, not the member rebuild.
+    assert spx["rebuiltClose"] is False and ndx["rebuiltClose"] is False
+    assert result["features"]["spx"]["close_source"] == "quote" and result["features"]["ndx"]["close_source"] == "official"
+    assert result["features"]["spx"]["vix_source"] == "quote" and result["features"]["spx"]["rebuilt_days"] == []
+
+
+def test_the_pre_open_snapshot_adds_the_implied_move_and_its_baseline(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 13, 13, 10, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    result = live.snapshot(lake, series, pm, set(), day, last, "preopen", tmp_path, now)
+    spx = result["push"]["indexes"][0]
+    assert np.isclose(spx["impliedMove"], 0.004) and spx["coverage"] == 1.0
+    by = {(p["label"], p["source"]) for p in spx["predictions"]}
+    assert ("cc", "premarket") in by and not any(l == "co" for l, _ in by) and len(by) == 7
+    f = result["features"]["spx"]
+    assert np.isclose(f["implied_move"], 0.004) and f["split_assumed"] == [] and f["prices_left_out"] == 0
+    assert result["context"]["implied_move"]["spx"] == spx["impliedMove"] and result["context"]["pre_market_members"] == 12
+    with pytest.raises(live.NotReady, match="pre-market summaries"):
+        live.snapshot(lake, series, {d: v for d, v in pm.items() if d != day}, set(), day, last, "preopen", tmp_path, now)
+
+
+def test_a_split_on_a_day_still_to_close_is_read_from_the_pre_market_price():
+    # Halved or doubled at a common ratio: a split.
+    assert live and o.live_split(0.5) == 0.5 and o.live_split(0.251) == 0.25 and o.live_split(4.02) == 4
+    # An ordinary move, a large one that is no common ratio, and news near 5:4, 4:3 or 3:2 are moves
+    # (a member up 23.2% before the open on 2026-12-17 was read as a 5:4 split by the first rule).
+    assert o.live_split(0.97) == 1.0 and o.live_split(0.58) == 1.0 and o.live_split(float("nan")) == 1.0
+    assert o.live_split(1.232) == 1.0 and o.live_split(1.33) == 1.0 and o.live_split(1.5) == 1.0
+    # Two thirds of the prior close is a 3:2 split or a fall of a third: unclear.
+    assert np.isnan(o.live_split(0.6666))
+    days = grid("2024-03-04", 3)
+    R = np.array([[400.0, 400.0, np.nan], [50.0, 50.0, np.nan], [90.0, 90.0, np.nan], [30.0, 30.0, np.nan]])
+    lake = lake_of(days, R)
+    w = o.weights(lake, "spx", priced_today=False)
+    m = o.member_day(lake, w, 2, {"S0": (3, 100.5, None), "S1": (1, 50.5, None), "S2": (2, 110.7, 111.0), "S3": (2, 20.0, 20.1)})
+    # A 4:1 split today: the pre-market price is against a prior close of 100, not 400.
+    # Up 23% is a move and counts in full; two thirds of the prior close is left out and listed.
+    assert m.split_assumed == ["S0 x0.25", "S3 left out (x0.667: split or news)"] and m.left_out == 1
+    assert np.isclose(m.pre, w[0, 2] * 0.005 + w[1, 2] * 0.01 + w[2, 2] * 0.23)
+    assert np.isclose(m.coverage, 1 - w[3, 2])
+
+
+def test_a_member_without_a_share_count_is_named_and_does_not_stop_the_run(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 31, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    # One of twelve members has no count (a foreign filer): the run goes on and names it.
+    shares = lake.SH.copy()
+    shares[3] = np.nan
+    one = lake_of(lake.days, lake.R.copy(), shares=shares)
+    f = live.snapshot(one, series, pm, set(), day, last, "close", tmp_path, now)["features"]["spx"]
+    assert f["members"] == 12 and f["members_priced"] == 12 and f["members_weighted"] == 11 and f["members_unweighted"] == ["S3"]
+    # Two of twelve is below the 90% the weights need: a gap in the tables, named as such.
+    shares[5] = np.nan
+    with pytest.raises(live.NotReady, match="only 10 of 12 members have a share count .*S3, S5"):
+        live.snapshot(lake_of(lake.days, lake.R.copy(), shares=shares), series, pm, set(), day, last, "close", tmp_path, now)
+
+
+def test_a_run_that_fits_nothing_reads_only_the_sessions_own_pre_market(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 13, 13, 10, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    asked = []
+
+    def every_day():
+        asked.append(1)
+        return pm
+
+    today = {day: pm[day]}
+    first = live.snapshot(lake, series, today, set(), day, last, "preopen", tmp_path, now, all_premarket=every_day)
+    assert first["version_fitted_now"] and asked == [1]
+    # The version is on file: the history is neither read nor built again.
+    again = live.snapshot(lake, series, today, set(), day, last, "preopen", tmp_path, now, all_premarket=every_day)
+    assert again["version_fitted_now"] is False and asked == [1] and again["push"]["indexes"] == first["push"]["indexes"]
+
+
+def test_the_outcome_gives_the_three_returns_and_says_when_the_close_is_rebuilt():
+    _, full, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    result = live.outcome(full, series_of(official, vix), pm, day, last)
+    spx = result["push"]["outcomes"][0]
+    assert result["push"]["day"] == str(day) and result["push"]["codeVersion"] == o.CODE_VERSION
+    assert spx["index"] == "spx" and spx["rebuiltClose"] is False
+    assert np.isclose(spx["cc"], official[day] / official[last] - 1) and np.isclose(spx["co"], 0.002)
+    assert np.isclose((1 + spx["co"]) * (1 + spx["oc"]), 1 + spx["cc"], atol=1e-7)
+    # Before the publisher posts the close, the members' return stands in and is marked.
+    early = live.outcome(full, series_of(official, vix, without=(day,)), pm, day, last)
+    assert early["push"]["outcomes"][0]["rebuiltClose"] is True
+    assert np.isclose(early["push"]["outcomes"][0]["cc"], spx["cc"])
+    # Too little weight with a 09:35 price: no overnight or session return that day.
+    few = {day: {f"S{k}": pm[day][f"S{k}"] for k in range(3)}}
+    partial = live.outcome(full, series_of(official, vix), few, day, last)["push"]["outcomes"][0]
+    assert partial["co"] is None and partial["oc"] is None and partial["cc"] == spx["cc"]
+    with pytest.raises(live.NotReady, match="09:35 prices"):
+        live.outcome(full, series_of(official, vix), {}, day, last)

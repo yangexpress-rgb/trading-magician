@@ -1,12 +1,24 @@
-import { OutlookCallInput, type OutlookCall, type OutlookIndex } from '@tm/domain';
+import {
+  OutlookCallInput,
+  outlookSnapshotCounts,
+  type OutlookCall,
+  type OutlookIndex,
+  type OutlookOutcome,
+  type OutlookOutcomePush,
+  type OutlookSnapshot,
+  type OutlookSnapshotPush,
+  type OutlookStoredSnapshot,
+} from '@tm/domain';
 import { sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
 
 /**
- * Daily index outlook, the owner's pre-open call (ML spec v1.4 §6b, N793,
- * ADR 0214). A call is entered in the app by an admin before the session's
- * 09:30 open and never changed; the ML host asks for the calls and keeps them
- * in its daily record beside the model's predictions.
+ * Daily index outlook (ML spec v1.4). The owner's pre-open call (§6b, N793,
+ * ADR 0214): entered in the app by an admin before the session's 09:30 open;
+ * an entry is never changed, a later one replaces it until the open and the
+ * last is scored (N794). The ML host's frozen snapshots and the session's
+ * outcomes (§4, §9, N794, ADR 0215): stored as they arrive with the server's
+ * time, so the app scores the numbers and the calls itself.
  */
 
 type Db = Database | Transaction;
@@ -21,9 +33,20 @@ interface CallRow extends Record<string, unknown> {
   confidence: number;
   reason: string | null;
   entered_at: Date | string;
+  revisions: number;
 }
 
-const CALL_COLUMNS = sql`to_char(day, 'YYYY-MM-DD') as day, index_id, direction, confidence, reason, entered_at`;
+const ENTRY_COLUMNS = sql`to_char(day, 'YYYY-MM-DD') as day, index_id, direction, confidence, reason, entered_at`;
+/** The last entry per session and index, with how many it replaced. */
+const lastEntries = (where: ReturnType<typeof sql>) => sql`
+  select * from (
+    select distinct on (c.day, c.index_id) ${ENTRY_COLUMNS},
+           (count(*) over (partition by c.day, c.index_id) - 1)::int as revisions
+      from index_outlook_call c
+     where ${where}
+     order by c.day, c.index_id, c.entered_at desc, c.id desc
+  ) last
+  order by last.day, last.index_id desc`;
 
 const toCall = (r: CallRow): OutlookCall => ({
   day: r.day,
@@ -32,12 +55,14 @@ const toCall = (r: CallRow): OutlookCall => ({
   confidence: Number(r.confidence),
   reason: r.reason,
   enteredAt: new Date(r.entered_at).toISOString(),
+  revisions: Number(r.revisions),
 });
 
 /**
  * Stores an admin's call for a session. The database stamps the time itself
- * and refuses a call at or after that session's 09:30 New York open, a second
- * call for the same index and session, and anyone who is not an admin.
+ * and refuses a call at or after that session's 09:30 New York open, and
+ * anyone who is not an admin. A later call for the same index and session
+ * replaces the one before it as the call scored; the earlier entry stays.
  */
 export async function recordOutlookCall(
   tx: Transaction,
@@ -54,8 +79,6 @@ export async function recordOutlookCall(
     return { enteredAt: new Date(at).toISOString() };
   } catch (error) {
     const code = pgCode(error);
-    if (code === '23505')
-      throw new OutlookCallRefused('A call for this index and session is already entered.');
     if (code === '23514')
       throw new OutlookCallRefused('The 09:30 open has passed: the call was not taken.');
     if (code === '42501') throw new OutlookCallRefused('Only an admin can enter a call.');
@@ -71,23 +94,202 @@ function pgCode(error: unknown): string | undefined {
   return undefined;
 }
 
-/** The calls entered for one session (none, one index or both). */
+/** The calls that stand for one session (none, one index or both): the last entry of each. */
 export async function outlookCallsOn(db: Db, day: string): Promise<OutlookCall[]> {
-  const rows = await db.execute<CallRow>(
-    sql`select ${CALL_COLUMNS} from index_outlook_call where day = ${day}::date order by index_id desc`,
-  );
+  const rows = await db.execute<CallRow>(lastEntries(sql`c.day = ${day}::date`));
   return rows.map(toCall);
 }
 
+/** One entry of a call, as it was typed; `revisions` counts the entries before it. */
+export type OutlookCallEntry = OutlookCall;
+
 export interface OutlookCallsAnswer {
+  /** The call that stands per session and index: the last entry before the open. */
+  calls: OutlookCall[];
+  /** Every entry, oldest first, for the ML host's record. */
+  entries: OutlookCallEntry[];
+  /** When each frozen snapshot reached the server (reading 12). */
+  snapshots: { day: string; snapshot: OutlookSnapshot; receivedAt: string }[];
+  /** The sessions whose outcome the server holds, and whether from the rebuilt close. */
+  outcomes: { day: string; index: OutlookIndex; rebuiltClose: boolean }[];
+}
+
+/** Calls, snapshot arrivals and outcomes for sessions from `from` on: what the ML host keeps in its record. */
+export async function outlookCallsSince(db: Db, from: string): Promise<OutlookCallsAnswer> {
+  const calls = await db.execute<CallRow>(lastEntries(sql`c.day >= ${from}::date`));
+  const entries = await db.execute<CallRow>(
+    sql`select ${ENTRY_COLUMNS},
+               (row_number() over (partition by c.day, c.index_id order by c.entered_at, c.id) - 1)::int
+                 as revisions
+          from index_outlook_call c where c.day >= ${from}::date
+         order by c.day, c.entered_at, c.id`,
+  );
+  const snapshots = await db.execute<{ day: string; snapshot: string; received_at: Date | string }>(
+    sql`select to_char(day, 'YYYY-MM-DD') as day, snapshot, received_at
+          from index_outlook_snapshot where day >= ${from}::date order by day, snapshot`,
+  );
+  const outcomes = await db.execute<{ day: string; index_id: string; rebuilt_close: boolean }>(
+    sql`select to_char(day, 'YYYY-MM-DD') as day, index_id, rebuilt_close
+          from index_outlook_outcome where day >= ${from}::date order by day, index_id desc`,
+  );
+  return {
+    calls: calls.map(toCall),
+    entries: entries.map(toCall),
+    snapshots: snapshots.map((r) => ({
+      day: r.day,
+      snapshot: r.snapshot as OutlookSnapshot,
+      receivedAt: new Date(r.received_at).toISOString(),
+    })),
+    outcomes: outcomes.map((r) => ({
+      day: r.day,
+      index: r.index_id as OutlookIndex,
+      rebuiltClose: r.rebuilt_close,
+    })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Frozen snapshots and outcomes (N794, ADR 0215)
+
+/** Why a snapshot or outcome was not stored. */
+export class OutlookRefused extends Error {}
+
+/**
+ * Stores a snapshot as the ML host froze it, stamped with the server's own
+ * arrival time. The first one for a session and snapshot stands: a second is
+ * refused, and nothing changes one afterwards.
+ */
+export async function storeOutlookSnapshot(
+  tx: Transaction,
+  push: OutlookSnapshotPush,
+  receivedAt: Date,
+): Promise<{ day: string; snapshot: OutlookSnapshot; receivedAt: string; counts: boolean }> {
+  const rows = await tx.execute<{ id: string }>(
+    sql`insert into index_outlook_snapshot
+          (day, snapshot, received_at, frozen_at, version, code_version, indexes)
+        values (${push.day}::date, ${push.snapshot}, ${receivedAt.toISOString()}::timestamptz,
+                ${push.frozenAt}::timestamptz, ${push.version}, ${push.codeVersion},
+                ${JSON.stringify(push.indexes)}::jsonb)
+        on conflict (day, snapshot) do nothing
+        returning id`,
+  );
+  if (rows.length === 0)
+    throw new OutlookRefused(
+      `The ${push.snapshot} snapshot for ${push.day} is already frozen: the first one stands`,
+    );
+  const at = receivedAt.toISOString();
+  return {
+    day: push.day,
+    snapshot: push.snapshot,
+    receivedAt: at,
+    // Close-to-close is the label every snapshot carries: in time for it means in time at all.
+    counts: outlookSnapshotCounts(push.day, push.snapshot, 'cc', at),
+  };
+}
+
+/**
+ * Stores what a session did. An outcome is written once per index; one made
+ * from the rebuilt close is replaced by the official one when that arrives.
+ */
+export async function storeOutlookOutcome(
+  tx: Transaction,
+  push: OutlookOutcomePush,
+  receivedAt: Date,
+): Promise<{ day: string; stored: OutlookIndex[]; kept: OutlookIndex[] }> {
+  const stored: OutlookIndex[] = [];
+  const kept: OutlookIndex[] = [];
+  for (const o of push.outcomes) {
+    const rows = await tx.execute<{ id: string }>(
+      sql`insert into index_outlook_outcome
+            (day, index_id, cc, co, oc, rebuilt_close, code_version, received_at)
+          values (${push.day}::date, ${o.index}, ${o.cc}, ${o.co}, ${o.oc}, ${o.rebuiltClose},
+                  ${push.codeVersion}, ${receivedAt.toISOString()}::timestamptz)
+          on conflict (day, index_id) do update
+            set cc = excluded.cc, co = excluded.co, oc = excluded.oc, rebuilt_close = false,
+                code_version = excluded.code_version, received_at = excluded.received_at
+            where index_outlook_outcome.rebuilt_close and not excluded.rebuilt_close
+          returning id`,
+    );
+    (rows.length > 0 ? stored : kept).push(o.index);
+  }
+  return { day: push.day, stored, kept };
+}
+
+interface SnapshotRow extends Record<string, unknown> {
+  day: string;
+  snapshot: string;
+  received_at: Date | string;
+  frozen_at: Date | string;
+  version: string;
+  code_version: string;
+  indexes: unknown;
+}
+
+const SNAPSHOT_COLUMNS = sql`to_char(day, 'YYYY-MM-DD') as day, snapshot, received_at, frozen_at, version, code_version, indexes`;
+
+const toSnapshot = (r: SnapshotRow): OutlookStoredSnapshot => ({
+  day: r.day,
+  snapshot: r.snapshot as OutlookSnapshot,
+  receivedAt: new Date(r.received_at).toISOString(),
+  frozenAt: new Date(r.frozen_at).toISOString(),
+  version: r.version,
+  codeVersion: r.code_version,
+  indexes: (typeof r.indexes === 'string'
+    ? JSON.parse(r.indexes)
+    : r.indexes) as OutlookStoredSnapshot['indexes'],
+});
+
+/** A session's frozen snapshots: the evening one first, then the pre-open one. */
+export async function outlookSnapshotsOn(db: Db, day: string): Promise<OutlookStoredSnapshot[]> {
+  const rows = await db.execute<SnapshotRow>(
+    sql`select ${SNAPSHOT_COLUMNS} from index_outlook_snapshot where day = ${day}::date
+        order by snapshot`,
+  );
+  return rows.map(toSnapshot);
+}
+
+interface OutcomeRow extends Record<string, unknown> {
+  day: string;
+  index_id: string;
+  cc: number;
+  co: number | null;
+  oc: number | null;
+  rebuilt_close: boolean;
+}
+
+const toOutcome = (r: OutcomeRow): OutlookOutcome => ({
+  day: r.day,
+  index: r.index_id as OutlookIndex,
+  cc: Number(r.cc),
+  co: r.co === null ? null : Number(r.co),
+  oc: r.oc === null ? null : Number(r.oc),
+  rebuiltClose: r.rebuilt_close,
+});
+
+export interface OutlookResultDay {
+  day: string;
+  outcomes: OutlookOutcome[];
+  snapshots: OutlookStoredSnapshot[];
   calls: OutlookCall[];
 }
 
-/** Every call for sessions from `from` on, oldest first: what the ML host keeps in its record. */
-export async function outlookCallsSince(db: Db, from: string): Promise<OutlookCallsAnswer> {
-  const rows = await db.execute<CallRow>(
-    sql`select ${CALL_COLUMNS} from index_outlook_call where day >= ${from}::date
-        order by day, index_id desc`,
+/** The latest session before `before` with an outcome, with what was frozen for it. */
+export async function latestOutlookResult(
+  db: Db,
+  before: string,
+): Promise<OutlookResultDay | undefined> {
+  const rows = await db.execute<OutcomeRow>(
+    sql`select to_char(day, 'YYYY-MM-DD') as day, index_id, cc, co, oc, rebuilt_close
+          from index_outlook_outcome
+         where day = (select max(day) from index_outlook_outcome where day < ${before}::date)
+         order by index_id desc`,
   );
-  return { calls: rows.map(toCall) };
+  const day = rows[0]?.day;
+  if (!day) return undefined;
+  return {
+    day,
+    outcomes: rows.map(toOutcome),
+    snapshots: await outlookSnapshotsOn(db, day),
+    calls: await outlookCallsOn(db, day),
+  };
 }

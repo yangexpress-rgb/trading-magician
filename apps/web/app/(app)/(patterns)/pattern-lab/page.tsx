@@ -3,7 +3,9 @@ import {
   latestLabStatus,
   latestMlSummary,
   listLabRuns,
+  latestOutlookResult,
   outlookCallsOn,
+  outlookSnapshotsOn,
   ruleStrategiesLive,
   sharedFeedOwner,
   withTenant,
@@ -22,6 +24,7 @@ import {
   ML_SUMMARY_RULE_INFO,
   nyDate,
   outlookCallWindow,
+  outlookShownDay,
   type DisplayPreferences,
   type LabHostState,
 } from '@tm/domain';
@@ -107,15 +110,20 @@ export default async function PatternLabPage() {
   const now = new Date();
   const strategyNumbers = Object.values(ML_SUMMARY_RULE_INFO).map((i) => i.strategy);
   const callWindow = outlookCallWindow(now);
-  const [profile, admin, hosts, runs, liveMap, calls] = await Promise.all([
+  const outlookDay = outlookShownDay(now);
+  const [profile, admin, hosts, runs, liveMap, outlook] = await Promise.all([
     getProfile(tenant),
     isAdmin(),
     withTenant(appDb(), tenant, async (tx) => labHostCandidates(tx, await sharedFeedOwner(tx))),
     withTenant(appDb(), tenant, (tx) => listLabRuns(tx)),
     withTenant(appDb(), tenant, (tx) => ruleStrategiesLive(tx, strategyNumbers)),
-    callWindow
-      ? withTenant(appDb(), tenant, (tx) => outlookCallsOn(tx, callWindow.day))
-      : Promise.resolve([]),
+    outlookDay
+      ? withTenant(appDb(), tenant, async (tx) => ({
+          calls: await outlookCallsOn(tx, outlookDay),
+          snapshots: await outlookSnapshotsOn(tx, outlookDay),
+          result: await latestOutlookResult(tx, outlookDay),
+        }))
+      : Promise.resolve({ calls: [], snapshots: [], result: undefined }),
   ]);
   const live: Record<string, RuleLive> = {};
   for (const [key, v] of liveMap)
@@ -166,7 +174,15 @@ export default async function PatternLabPage() {
         </Alert>
       )}
 
-      <OutlookCard callWindow={callWindow} calls={calls} admin={admin} prefs={prefs} />
+      <OutlookCard
+        day={outlookDay}
+        callWindow={callWindow}
+        calls={outlook.calls}
+        snapshots={outlook.snapshots}
+        result={outlook.result}
+        admin={admin}
+        prefs={prefs}
+      />
       <RegimeCard summary={summary} today={today} />
       <SignalsCard summary={summary} today={today} live={live} />
 

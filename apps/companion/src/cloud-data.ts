@@ -147,11 +147,12 @@ export class CloudData {
   }
 
   /** Point-in-time filings, through the cloud's company data feed. */
-  readonly filings: SnapshotFilings = async (_userId, instruments) => {
+  readonly filings: SnapshotFilings = async (_userId, instruments, load) => {
     const byId = new Map<string, FilingsAnswer['byId'][number][1]>();
     for (let i = 0; i < instruments.length; i += COMPANION_FETCH_MAX_ITEMS) {
       const answer = await this.ask<FilingsAnswer>('filings', {
         instruments: instruments.slice(i, i + COMPANION_FETCH_MAX_ITEMS),
+        ...(load?.syncedSince ? { syncedSince: load.syncedSince.toISOString() } : {}),
       });
       for (const [id, obs] of answer.byId) byId.set(id, obs);
     }

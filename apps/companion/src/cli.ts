@@ -4,7 +4,8 @@ import { CompanionClient } from './api';
 import { companionHome } from './paths';
 import { COMPANION_VERSION, platformName, runCompanion } from './companion';
 import { newConfig, readConfig, tokenHint, writeConfig } from './config';
-import { connectRunningStore, startLocalStore } from './store';
+import type { IndexQuotesRead } from './lab-index';
+import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
 import { backupMlStore, backupRefusal, ML_BACKUP_ENV, mlBackupDir } from './ml-backup';
@@ -549,7 +550,9 @@ async function labShares(args: string[], home: string): Promise<number> {
         refresh: args.includes('--refresh'),
         log: out,
       });
-      out(`${r.withCounts} of ${r.members} member(s) asked have filed share counts.`);
+      out(
+        `${r.withCounts} of ${r.members} member(s) asked have filed share counts; ${r.withWeighted} have weighted-average counts.`,
+      );
       return 0;
     }
     if (action === 'rejected') {
@@ -563,7 +566,7 @@ async function labShares(args: string[], home: string): Promise<number> {
       return 0;
     }
     const gaps = await shares.shareGaps(store.sql);
-    out('symbol    member-days without a filed count   first .. last');
+    out('symbol    member-days without a filed or weighted count   first .. last');
     for (const g of gaps)
       out(
         `${g.symbol.padEnd(9)} ${String(g.memberDays).padStart(10)}   ${g.firstGap} .. ${g.lastGap}`,
@@ -648,12 +651,13 @@ async function labPremarket(args: string[], home: string): Promise<number> {
 /**
  * The index outlook's daily series (spec §3, §5): `lab-index fetch [--series a,b]` reads Cboe's
  * and FRED's free files (SPX and NDX closes, the volatility indexes, two spreads) and stores
- * the days not yet held; `lab-index status` lists what is held.
+ * the days not yet held; `lab-index status` lists what is held; `lab-index quotes` asks the app
+ * for its index quotes and, after the close, holds them as the day's closes (reading 29).
  */
 async function labIndex(args: string[], home: string): Promise<number> {
   const action = args[0];
-  if (action !== 'fetch' && action !== 'status') {
-    err('Usage: tm-companion lab-index <fetch|status> [--series a,b]');
+  if (action !== 'fetch' && action !== 'status' && action !== 'quotes') {
+    err('Usage: tm-companion lab-index <fetch|status|quotes> [--series a,b]');
     return 2;
   }
   const config = await readConfig(home);
@@ -676,6 +680,30 @@ async function labIndex(args: string[], home: string): Promise<number> {
           `${r.series.padEnd(9)} ${String(r.rows).padStart(6)} days in the file, ${r.added} new, ${r.changed} changed, newest ${r.last ?? 'none'}${r.error ? `  FAILED: ${r.error}` : ''}`,
         );
       return results.some((r) => r.error) ? 1 : 0;
+    }
+    if (action === 'quotes') {
+      // The app's index quotes read now; after the close they are held as the day's closes.
+      const { CloudData } = await import('./cloud-data');
+      const cloud = new CloudData(
+        new CompanionClient({ apiBase: config.apiBase, token: config.token }),
+        { pollMs: 2_000 },
+      );
+      let read: IndexQuotesRead | undefined;
+      const results = await index.fetchIndexQuoteCloses(
+        store.sql,
+        async () => (read = await cloud.ask<IndexQuotesRead>('index_quotes', {})),
+        { log: out },
+      );
+      out(`read by the app at ${read?.fetchedAt ?? '?'}`);
+      for (const q of read?.quotes ?? [])
+        out(
+          `${q.symbol.padEnd(4)} last ${q.last ?? '-'}  previous close ${q.prevClose ?? '-'}  struck ${q.lastTradeAt ?? '-'}${q.error ? `  FAILED: ${q.error}` : ''}`,
+        );
+      for (const r of results)
+        out(
+          `${r.series.padEnd(4)} ${r.status === 'stored' ? `close ${r.value} for ${r.day} stored` : r.status === 'held' ? `a close for ${r.day} is already held (quote ${r.value})` : `not taken: ${r.reason}`}`,
+        );
+      return 0;
     }
     out('series     first       newest      days   last new day seen');
     for (const s of await index.indexSeriesStatus(store.sql))
@@ -797,8 +825,13 @@ async function mlMeta(args: string[], home: string): Promise<number> {
  */
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
-  if (!['check', 'setups'].includes(stage)) {
-    err('Usage: tm-companion ml-outlook <check|setups> [--through DAY]');
+  const live = ['evening', 'preopen', 'outcome', 'status'].includes(stage);
+  if (!live && !['check', 'setups'].includes(stage)) {
+    err(
+      'Usage: tm-companion ml-outlook <check|setups> [--through DAY]\n' +
+        '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
+        '       tm-companion ml-outlook status',
+    );
     return 2;
   }
   const config = await readConfig(home);
@@ -809,6 +842,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
   const local = { home, port: config.pgPort, password: config.pgPassword };
   const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
   try {
+    if (live) return await mlOutlookLive(stage, args, home, config, store);
     const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
     const { MACRO_EVENTS } = await import('@tm/domain');
     const { mkdir, writeFile } = await import('node:fs/promises');
@@ -830,6 +864,110 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
   } finally {
     await store.stop();
   }
+}
+
+/**
+ * The index outlook's live run by hand (the companion's clock does the same):
+ * `evening` freezes the close snapshot for the next session, `preopen` today's
+ * pre-open snapshot, `outcome` records and scores the last finished session.
+ * `--trial` computes and prints without writing the record or sending anything.
+ */
+async function mlOutlookLive(
+  stage: string,
+  args: string[],
+  home: string,
+  config: { apiBase: string; token: string },
+  store: Pick<LocalStore, 'sql' | 'url'>,
+): Promise<number> {
+  const outlook = await import('./lab-outlook');
+  if (stage === 'status') {
+    const { outlookClockSeen } = await import('./lab-outlook-clock');
+    const seen = await outlookClockSeen(store.sql);
+    out(
+      seen
+        ? `The clock last looked at ${seen.toISOString()} (it looks every 30 seconds while the companion runs).`
+        : 'The clock has not run on this computer yet.',
+    );
+    out('session     snapshot  frozen (New York)    reached the server   in time for   version');
+    for (const r of await outlook.outlookStatus(store.sql)) {
+      const inTime = r.counts
+        ? Object.entries(r.counts)
+            .filter(([, yes]) => yes)
+            .map(([label]) => label)
+            .join(' ') || 'nothing'
+        : '';
+      out(
+        `${r.day}  ${r.snapshot.padEnd(8)}  ${(r.frozenAt ?? 'not frozen').padEnd(19)}  ${(r.receivedAt ?? '').padEnd(19)}  ${inTime.padEnd(12)}  ${r.version ?? ''}${r.lateMinutes ? `  (${r.lateMinutes} min late)` : ''}${r.missed ? `  missed: ${r.missed}` : ''}`,
+      );
+    }
+    return 0;
+  }
+  const { ensurePython } = await import('./python');
+  const { CloudData } = await import('./cloud-data');
+  const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+  const cloud = new CloudData(client, { pollMs: 2_000 });
+  const trial = args.includes('--trial');
+  const day = flag(args, 'day');
+  const kind = stage === 'evening' ? 'close' : stage === 'preopen' ? 'preopen' : 'outcome';
+  const run = outlook.pythonOutlookStage({
+    home,
+    python: () => ensurePython(home, out),
+    storeUrl: store.url,
+    log: out,
+    trial,
+  });
+  if (trial) {
+    const now = new Date();
+    const session = day
+      ? { day, prior: outlook.priorTradingDay(day) }
+      : kind === 'outcome'
+        ? outlook.outcomeSession(now)
+        : outlook.snapshotSession(kind, now);
+    if (!session) {
+      err('No session today.');
+      return 1;
+    }
+    const result = await run(kind === 'outcome' ? 'outcome' : 'snapshot', {
+      ...session,
+      ...(kind === 'outcome' ? {} : { snapshot: kind }),
+    });
+    out(JSON.stringify(result, null, 1));
+    out('Trial run: nothing was recorded or sent.');
+    return result.ready ? 0 : 3;
+  }
+  const deps = {
+    sql: store.sql,
+    client,
+    ask: <T>(k: 'index_outlook_calls', request: { from: string }) => cloud.ask<T>(k, request),
+    stage: run,
+    prepare: outlook.outlookPrepare(
+      store.sql,
+      {
+        ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
+          cloud.ask<T>(k, request),
+      },
+      out,
+    ),
+    log: out,
+  };
+  if (kind === 'outcome') {
+    const r = await outlook.recordOutcome(deps, day ? { day } : {});
+    out(
+      r.status === 'not_ready'
+        ? `${r.day}: not ready: ${r.reason}`
+        : `${r.day}: outcome ${r.status === 'recorded' ? 'recorded' : 'already recorded'}, ${r.scores} new score(s), ${r.pushed ? 'sent' : 'NOT sent (it is sent again on the next run)'}.`,
+    );
+    return r.status === 'not_ready' ? 3 : 0;
+  }
+  const r = await outlook.freezeSnapshot(deps, kind, day ? { day } : {});
+  if (!('reason' in r)) {
+    out(
+      `${r.day}: ${kind} snapshot ${r.status === 'frozen' ? 'frozen' : 'was already frozen'}${r.note ? ` (${r.note})` : ''}, ${r.pushed ? 'sent' : 'NOT sent (it is sent again on the next run)'}.`,
+    );
+    return 0;
+  }
+  out(`${r.day ?? ''}: ${r.status === 'late' ? 'missed' : 'not frozen'}: ${r.reason}`);
+  return 3;
 }
 
 /** Sets, clears, shows or runs the ML feature store's backup copy (ml-backup.ts). */

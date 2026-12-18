@@ -100,7 +100,9 @@ export type PushKind =
   | 'lab_status'
   | 'lab_run_state'
   | 'lab_run_result'
-  | 'lab_lockbox_result';
+  | 'lab_lockbox_result'
+  | 'index_outlook_snapshot'
+  | 'index_outlook_outcome';
 
 export type FetchKind =
   | 'members'
@@ -115,7 +117,8 @@ export type FetchKind =
   | 'trackb_sip'
   | 'lab_runs'
   | 'lab_symbol_bars'
-  | 'index_outlook_calls';
+  | 'index_outlook_calls'
+  | 'index_quotes';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { addDays, isTradingDay, nextOpenAfter, nyDate, regularSession } from '../market/calendar';
+import {
+  addDays,
+  isTradingDay,
+  nextOpenAfter,
+  NYSE_ZONE,
+  nyDate,
+  regularSession,
+} from '../market/calendar';
+import { zonedWallTimeToIso } from '../time';
 
 /**
  * The daily index outlook (ML spec "Daily index outlook" v1.4, readings 1-24;
@@ -63,7 +71,11 @@ export const OutlookCallInput = z.object({
 });
 export type OutlookCallInput = z.infer<typeof OutlookCallInput>;
 
-/** An owner's call as stored: frozen at entry, never edited (spec §6b). */
+/**
+ * An owner's call as stored (spec §6b). An entry is frozen as entered; until
+ * the 09:30 open a new entry may replace it, every entry is kept, and the last
+ * one is the call that is scored (N794).
+ */
 export interface OutlookCall {
   day: string;
   index: OutlookIndex;
@@ -72,6 +84,14 @@ export interface OutlookCall {
   reason: string | null;
   /** The server's clock when it was entered. */
   enteredAt: string;
+  /** How many earlier entries this one replaced (0: never revised). */
+  revisions: number;
+}
+
+/** "revised 2 times", or nothing for a call entered once. */
+export function outlookRevisedWords(revisions: number): string {
+  if (revisions <= 0) return '';
+  return revisions === 1 ? 'revised once' : `revised ${revisions} times`;
 }
 
 /** The probability of an up day a call stands for: 70% down is 0.30. */
@@ -131,4 +151,267 @@ export function outlookCallWindow(now: Date): OutlookCallWindow | undefined {
     closesAt: new Date(open).toISOString(),
     open: now.getTime() >= Date.parse(prior.close) && now.getTime() < open,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Frozen snapshots and outcomes (spec §4, §9; readings 11, 12, 24; N794, ADR 0215)
+
+const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const PROBABILITY = z.number().min(0).max(1);
+const RETURN = z.number().min(-1).max(1);
+
+/**
+ * Where a probability comes from. Until a model passes there are only the
+ * baselines of spec §7: the base rate, yesterday's sign, the implied
+ * pre-market move (close-to-close, pre-open only) and VIX alone.
+ */
+export const OUTLOOK_SOURCES = ['base', 'yesterday', 'premarket', 'vix', 'model'] as const;
+export type OutlookSource = (typeof OUTLOOK_SOURCES)[number];
+export const OUTLOOK_SOURCE_NAMES: Record<OutlookSource, string> = {
+  base: 'Base rate',
+  yesterday: "Yesterday's sign",
+  premarket: 'Pre-market move',
+  vix: 'VIX only',
+  model: 'Model',
+};
+
+const OutlookIndexSnapshot = z.object({
+  index: z.enum(OUTLOOK_INDEXES),
+  predictions: z
+    .array(
+      z.object({
+        label: z.enum(OUTLOOK_LABELS),
+        source: z.enum(OUTLOOK_SOURCES),
+        pUp: PROBABILITY,
+      }),
+    )
+    .max(OUTLOOK_LABELS.length * OUTLOOK_SOURCES.length),
+  /** Setups that fired, by key, with the name shown. */
+  setups: z
+    .array(z.object({ key: z.string().min(1).max(40), name: z.string().min(1).max(60) }))
+    .max(20),
+  /** The prior session's VIX close. */
+  vix: z.number().positive().max(500).nullable(),
+  /** Implied pre-market move by 09:05 and the index weight that had traded (pre-open only). */
+  impliedMove: RETURN.nullable(),
+  coverage: PROBABILITY.nullable(),
+  /** The prior close was rebuilt from the members: the official one had not arrived (reading 11). */
+  rebuiltClose: z.boolean(),
+});
+export type OutlookIndexSnapshot = z.infer<typeof OutlookIndexSnapshot>;
+
+/** One snapshot as the ML host freezes it and sends it; the server stamps the arrival. */
+export const OutlookSnapshotPush = z.object({
+  /** The session predicted. */
+  day: DAY,
+  snapshot: z.enum(OUTLOOK_SNAPSHOTS),
+  /** The ML host's own clock when it froze the snapshot (information only, reading 12). */
+  frozenAt: z.string().datetime(),
+  /** Version of the baselines (and later the model) behind the numbers. */
+  version: z.string().min(1).max(60),
+  codeVersion: z.string().min(1).max(60),
+  indexes: z.array(OutlookIndexSnapshot).min(1).max(OUTLOOK_INDEXES.length),
+});
+export type OutlookSnapshotPush = z.infer<typeof OutlookSnapshotPush>;
+
+export interface OutlookStoredSnapshot extends OutlookSnapshotPush {
+  /** The server's clock when the snapshot arrived: the time that decides (reading 12). */
+  receivedAt: string;
+}
+
+/** The instant of a New York clock time on a day. */
+function nyInstant(day: string, clock: string): number {
+  const iso = zonedWallTimeToIso(`${day}T${clock}`, NYSE_ZONE);
+  if (!iso) throw new Error(`No ${clock} New York time on ${day}`);
+  return Date.parse(iso);
+}
+
+/**
+ * Whether a snapshot's number for a label counts, by the server's arrival
+ * time: anything must arrive before the session's 09:30 open (spec §4,
+ * readings 11-12), and the evening's "opens higher" before 04:00, when
+ * pre-market trading starts (reading 24). The overnight series has no
+ * pre-open prediction.
+ */
+export function outlookSnapshotCounts(
+  day: string,
+  snapshot: OutlookSnapshot,
+  label: OutlookLabel,
+  receivedAt: string,
+): boolean {
+  if (label === 'co' && snapshot !== 'close') return false;
+  const at = Date.parse(receivedAt);
+  return at < nyInstant(day, label === 'co' ? '04:00' : '09:30');
+}
+
+/** What a session did, per index (derived returns only; prices stay on the ML host). */
+export const OutlookOutcomePush = z.object({
+  day: DAY,
+  outcomes: z
+    .array(
+      z.object({
+        index: z.enum(OUTLOOK_INDEXES),
+        /** Close against the prior close. */
+        cc: RETURN,
+        /** Prior close to the rebuilt 09:35 level, and 09:35 to the close; null when under 95% of weight had a 09:35 price. */
+        co: RETURN.nullable(),
+        oc: RETURN.nullable(),
+        /** The close-to-close return is from the member rebuild: the official close had not arrived. */
+        rebuiltClose: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(OUTLOOK_INDEXES.length),
+  codeVersion: z.string().min(1).max(60),
+});
+export type OutlookOutcomePush = z.infer<typeof OutlookOutcomePush>;
+export type OutlookOutcome = OutlookOutcomePush['outcomes'][number] & { day: string };
+
+export interface OutlookScore {
+  /** The label came true: the return was above zero (a tie counts as down, spec §3). */
+  up: boolean;
+  /** The larger side was right; null at exactly 50%. */
+  hit: boolean | null;
+  brier: number;
+  logLoss: number;
+}
+
+/** Scores one probability against a realised return (spec §9). */
+export function outlookScore(pUp: number, ret: number): OutlookScore {
+  const up = ret > 0;
+  const p = Math.min(1 - 1e-6, Math.max(1e-6, pUp));
+  return {
+    up,
+    hit: pUp === 0.5 ? null : pUp > 0.5 === up,
+    brier: (pUp - (up ? 1 : 0)) ** 2,
+    logLoss: -Math.log(up ? p : 1 - p),
+  };
+}
+
+/** The realised return a label is scored on, or null when the day has none. */
+export function outlookReturn(outcome: OutlookOutcome, label: OutlookLabel): number | null {
+  return outcome[label];
+}
+
+/** One-day move the prior VIX close implies, as a fraction: VIX / sqrt(252) (spec §11). */
+export function outlookExpectedRange(vix: number | null): number | null {
+  return vix === null ? null : vix / 100 / Math.sqrt(252);
+}
+
+/**
+ * The number the card leads with for a label: the model's once there is one,
+ * else the baseline that reads the most (the pre-market move for the pre-open
+ * close-to-close call, VIX alone otherwise, the base rate last).
+ */
+export function outlookLead(
+  predictions: OutlookIndexSnapshot['predictions'],
+  label: OutlookLabel,
+): { source: OutlookSource; pUp: number } | undefined {
+  for (const source of ['model', 'premarket', 'vix', 'base'] as const) {
+    const hit = predictions.find((p) => p.label === label && p.source === source);
+    if (hit) return { source, pUp: hit.pUp };
+  }
+  return undefined;
+}
+
+/**
+ * The session the card is about: the next one to open while calls are taken
+ * (from the prior close until 09:30), and the one under way during a session.
+ */
+export function outlookShownDay(now: Date): string | undefined {
+  const callWindow = outlookCallWindow(now);
+  if (!callWindow) return undefined;
+  if (callWindow.open) return callWindow.day;
+  let before = addDays(callWindow.day, -1);
+  for (let i = 0; i < 10 && !isTradingDay(before); i += 1) before = addDays(before, -1);
+  return before;
+}
+
+/** What each label reads on the card (spec §11; "opens higher" from reading 24). */
+export const OUTLOOK_LABEL_WORDS: Record<OutlookLabel, string> = {
+  cc: 'Closes higher than the prior close',
+  oc: 'Closes higher than the 09:35 level',
+  co: 'Opens higher',
+};
+
+export const OUTLOOK_SNAPSHOT_WORDS: Record<OutlookSnapshot, string> = {
+  close: 'Evening',
+  preopen: 'Pre-open',
+};
+
+export interface OutlookShownNumber {
+  label: OutlookLabel;
+  snapshot: OutlookSnapshot;
+  source: OutlookSource;
+  pUp: number;
+  /** False when the snapshot arrived too late for this label: shown, never scored. */
+  counts: boolean;
+}
+
+/**
+ * The number shown per label for an index: from the newest snapshot that
+ * carries one (the pre-open one once it is in, the evening one for "opens
+ * higher"), with whether it arrived in time to count.
+ */
+export function outlookShownNumbers(
+  snapshots: readonly OutlookStoredSnapshot[],
+  index: OutlookIndex,
+): OutlookShownNumber[] {
+  const out: OutlookShownNumber[] = [];
+  for (const label of OUTLOOK_LABELS) {
+    for (const snapshot of ['preopen', 'close'] as const) {
+      // "Opens higher" is an evening number only (reading 24).
+      if (label === 'co' && snapshot !== 'close') continue;
+      const stored = snapshots.find((s) => s.snapshot === snapshot);
+      const lead = outlookLead(
+        stored?.indexes.find((i) => i.index === index)?.predictions ?? [],
+        label,
+      );
+      if (!stored || !lead) continue;
+      out.push({
+        label,
+        snapshot,
+        ...lead,
+        counts: outlookSnapshotCounts(stored.day, snapshot, label, stored.receivedAt),
+      });
+      break;
+    }
+  }
+  return out;
+}
+
+export interface OutlookResultLine {
+  /** Who said it: a frozen snapshot's lead number, or the owner's call. */
+  who: OutlookSnapshot | 'call';
+  source?: OutlookSource;
+  pUp: number;
+  hit: boolean | null;
+}
+
+/**
+ * How a finished session's close-to-close numbers did for an index: each
+ * snapshot's lead number that arrived in time, and the owner's call.
+ */
+export function outlookResultLines(
+  outcome: OutlookOutcome,
+  snapshots: readonly OutlookStoredSnapshot[],
+  calls: readonly OutlookCall[],
+): OutlookResultLine[] {
+  const lines: OutlookResultLine[] = [];
+  for (const snapshot of OUTLOOK_SNAPSHOTS) {
+    const stored = snapshots.find((s) => s.snapshot === snapshot);
+    const lead = outlookLead(
+      stored?.indexes.find((i) => i.index === outcome.index)?.predictions ?? [],
+      'cc',
+    );
+    if (!stored || !lead) continue;
+    if (!outlookSnapshotCounts(stored.day, snapshot, 'cc', stored.receivedAt)) continue;
+    lines.push({ who: snapshot, ...lead, hit: outlookScore(lead.pUp, outcome.cc).hit });
+  }
+  const call = calls.find((c) => c.index === outcome.index);
+  if (call) {
+    const pUp = outlookCallPUp(call);
+    lines.push({ who: 'call', pUp, hit: outlookScore(pUp, outcome.cc).hit });
+  }
+  return lines;
 }

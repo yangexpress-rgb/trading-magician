@@ -1,6 +1,6 @@
 # ADR 0214: Daily index outlook: shared definitions and the owner's pre-open call
 
-- **Status:** accepted
+- **Status:** accepted; amended by ADR 0215 (a call may be replaced until the open, the last entry is scored; the app scores what it holds)
 - **Date:** 2026-12-18
 - **Design refs:** N793. Spec `docs/ml/ml_index_outlook_spec_v1.md` (Yong's daily index outlook
   spec v1.4 with his 2026-12-18 readings 1–24), §6b and §11. Builds on ADR 0205 (Pattern Lab),

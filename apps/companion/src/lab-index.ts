@@ -3,8 +3,10 @@ import {
   cboeHistoryPath,
   FRED_CSV_URL,
   fredSeriesQuery,
+  nyDate,
   parseCboeHistory,
   parseFredValues,
+  regularSession,
 } from '@tm/domain';
 import type postgres from 'postgres';
 
@@ -20,6 +22,13 @@ import type postgres from 'postgres';
  * may use a value only from then on. A later file that gives another value for
  * a stored day replaces `value` and is logged; `first_value` keeps what was
  * first seen, so a frozen day can be replayed.
+ *
+ * The publishers post a session's row hours after its close (Cboe's SPX and
+ * VIX files around 21:15 New York, FRED's Nasdaq-100 near midnight), too late
+ * for the 16:30 snapshot. So after the close the session's SPX, NDX and VIX
+ * closes are first taken from the app's index quotes (`fetchIndexQuoteCloses`,
+ * reading 29, N795) and held with source `quote`; the publisher's row replaces
+ * the value and the source when it arrives, and `first_value` keeps the quote.
  */
 
 export const LAB_INDEX_SCHEMA = [
@@ -136,15 +145,21 @@ export async function fetchIndexSeries(
           ), put as (
             insert into lab.index_series (series, day, value, first_value, source)
             select ${s.series}, day, value, value, ${s.source} from incoming
-            on conflict (series, day) do update set value = excluded.value, changed_at = now()
+            on conflict (series, day) do update set
+              value = excluded.value,
+              source = excluded.source,
+              changed_at = case when lab.index_series.value is distinct from excluded.value
+                                then now() else lab.index_series.changed_at end
               where lab.index_series.value is distinct from excluded.value
+                 or lab.index_series.source is distinct from excluded.source
             returning day, value, (xmax = 0) as inserted
           )
           select put.inserted, put.day::text as day, coalesce(had.was, put.value) as was, put.value as now
             from put left join had on had.day = put.day`;
         for (const row of stored) {
           if (row.inserted) result.added += 1;
-          else {
+          else if (row.was !== row.now) {
+            // A quote's close confirmed by the file changes the source alone and is not counted.
             result.changed += 1;
             options.log?.(
               `${s.series} ${row.day}: ${row.was} is now ${row.now} in the publisher's file`,
@@ -161,6 +176,134 @@ export async function fetchIndexSeries(
     out.push(result);
   }
   return out;
+}
+
+/** The app's quote symbols and the series their closes are held under. */
+export const LAB_QUOTE_SERIES: Readonly<Record<string, string>> = {
+  SPX: 'spx',
+  NDX: 'ndx',
+  VIX: 'vix',
+};
+
+/**
+ * When a quote counts as a session's close (reading 29). Cboe's quotes run 15
+ * minutes late and the VIX trades to 15 minutes after the stock close, so a
+ * read is final only from 31 minutes after the close; the VIX trades again in
+ * the evening, so a read later than four hours after the close, or a value
+ * struck more than 75 minutes after it, is not taken.
+ */
+export const QUOTE_CLOSE_RULE = {
+  readFromMin: 31,
+  readToMin: 240,
+  struckFromMin: -5,
+  struckToMin: 75,
+} as const;
+
+export interface IndexQuoteRead {
+  symbol: string;
+  last: number | null;
+  prevClose: number | null;
+  lastTradeAt: string | null;
+  error: string | null;
+}
+
+export interface IndexQuotesRead {
+  fetchedAt: string;
+  quotes: IndexQuoteRead[];
+}
+
+/** Whether one quote is the close of the session `fetchedAt` falls on, and if not, why. */
+export function quoteClose(
+  quote: IndexQuoteRead,
+  fetchedAt: string,
+): { day: string; value: number } | { reason: string } {
+  const day = nyDate(new Date(fetchedAt));
+  const session = regularSession(day);
+  if (!session) return { reason: `${day} is not a trading day` };
+  if (quote.error || quote.last === null || !quote.lastTradeAt)
+    return { reason: quote.error ?? 'no value in the quote' };
+  const close = Date.parse(session.close);
+  const readMin = (Date.parse(fetchedAt) - close) / 60_000;
+  const rule = QUOTE_CLOSE_RULE;
+  if (readMin < rule.readFromMin)
+    return { reason: `read ${Math.floor(readMin)} minutes after the close, too early to be final` };
+  if (readMin > rule.readToMin)
+    return { reason: `read ${Math.floor(readMin)} minutes after the close, too late` };
+  const struckMin = (Date.parse(quote.lastTradeAt) - close) / 60_000;
+  if (!(struckMin >= rule.struckFromMin && struckMin <= rule.struckToMin))
+    return { reason: `its value was struck at ${quote.lastTradeAt}, not at the close` };
+  if (!(quote.last > 0)) return { reason: 'its value is not positive' };
+  return { day, value: quote.last };
+}
+
+export interface IndexQuoteCloseResult {
+  series: string;
+  day: string | null;
+  value: number | null;
+  /** stored: held from now on; held: a value was already there; else the reason it was not taken. */
+  status: 'stored' | 'held' | 'not_taken';
+  reason?: string;
+  lastTradeAt: string | null;
+}
+
+/**
+ * Asks the app for its index quotes and holds those that are the finished
+ * session's closes (reading 29). Never replaces a value already held: the
+ * publisher's row, once there, stands.
+ */
+export async function fetchIndexQuoteCloses(
+  sql: postgres.Sql,
+  ask: () => Promise<IndexQuotesRead>,
+  options: { log?: (line: string) => void } = {},
+): Promise<IndexQuoteCloseResult[]> {
+  for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
+  const read = await ask();
+  const out: IndexQuoteCloseResult[] = [];
+  for (const quote of read.quotes) {
+    const series = LAB_QUOTE_SERIES[quote.symbol];
+    if (!series) continue;
+    const taken = quoteClose(quote, read.fetchedAt);
+    if ('reason' in taken) {
+      out.push({
+        series,
+        day: null,
+        value: null,
+        status: 'not_taken',
+        reason: taken.reason,
+        lastTradeAt: quote.lastTradeAt,
+      });
+      continue;
+    }
+    const put = await sql`
+      insert into lab.index_series (series, day, value, first_value, source)
+      values (${series}, ${taken.day}::date, ${taken.value}, ${taken.value}, 'quote')
+      on conflict (series, day) do nothing returning day`;
+    if (put.length)
+      options.log?.(
+        `${series} ${taken.day}: close ${taken.value} taken from the app's quote (struck ${quote.lastTradeAt})`,
+      );
+    out.push({
+      series,
+      day: taken.day,
+      value: taken.value,
+      status: put.length ? 'stored' : 'held',
+      lastTradeAt: quote.lastTradeAt,
+    });
+  }
+  return out;
+}
+
+/** The series among `names` with no value for `day` yet. */
+export async function indexSeriesMissing(
+  sql: postgres.Sql,
+  day: string,
+  names: readonly string[],
+): Promise<string[]> {
+  for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
+  const held = await sql<{ series: string }[]>`
+    select series from lab.index_series where day = ${day}::date and series = any(${[...names]})`;
+  const have = new Set(held.map((r) => r.series));
+  return names.filter((n) => !have.has(n));
 }
 
 /** What is held: per series the first and newest day and the day count. */

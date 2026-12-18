@@ -1,0 +1,457 @@
+"""Daily index outlook: the live run (docs/ml/ml_index_outlook_spec_v1.md sections 4, 7, 9, 10b).
+
+    python -m lab.outlook_live snapshot --home H --day D --prior P --snapshot close|preopen --out FILE [--versions DIR]
+    python -m lab.outlook_live outcome  --home H --day D --prior P --out FILE
+
+``snapshot`` works out one snapshot for the session ``D`` from what the store holds through the
+close of ``P``, the session before it (``preopen`` also reads D's pre-market summaries). ``outcome``
+works out what the finished session ``D`` did. Both only compute and write one JSON file: the
+companion keeps the daily record, sends the numbers and learns the server's arrival time, which
+is the time that decides whether a snapshot counts (readings 12, 24, 26).
+
+Until a model passes there are only the baselines of section 7, fitted once a month on every
+day through the prior month-end and kept under a version name (section 10b, reading 28).
+
+Exit code 3 means "not ready yet" (a close or the member bars have not arrived); the file then
+says why, and the companion tries again or records the snapshot as missed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import os
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+from lab import outlook as ol
+
+NOT_READY = 3
+#: Probabilities are kept off 0 and 1 so a log loss is always finite.
+P_RANGE = (0.01, 0.99)
+#: Yesterday's sign moves the base rate by this much (spec section 7).
+YESTERDAY_STEP = 0.02
+#: A fit needs at least this many days.
+MIN_FIT_DAYS = 250
+#: A snapshot needs a prior close for at least this share of the index's members...
+MIN_MEMBERS_PRICED = 0.95
+#: ...and a share count, hence a weight, for at least this share. Kept apart (reading 31): a close
+#: still to arrive is worth waiting for, a member without a count is a gap in the tables.
+MIN_MEMBERS_WEIGHTED = 0.9
+
+
+class NotReady(Exception):
+    """Something the snapshot needs has not arrived yet."""
+
+
+def clip(p: float) -> float:
+    return float(min(P_RANGE[1], max(P_RANGE[0], p)))
+
+
+def month_end_before(day: dt.date) -> dt.date:
+    """The last calendar day of the month before ``day``'s: what a month's version is fitted through."""
+    return day.replace(day=1) - dt.timedelta(days=1)
+
+
+def version_name(day: dt.date) -> str:
+    """One version a month and code version, e.g. ``baselines-2026-12-c3``."""
+    return f"baselines-{day:%Y-%m}-c{ol.CODE_VERSION.rsplit(' ', 1)[-1]}"
+
+
+# ---------------------------------------------------------------------------
+# Baselines (spec section 7)
+
+
+def logistic_fit(X: list[list[float]], y: list[bool], ridge: float = 1e-6, steps: int = 50) -> dict[str, Any]:
+    """A plain logistic regression on standardised inputs (Newton steps; no library needed)."""
+    x = np.asarray(X, float).reshape(len(y), -1)
+    t = np.asarray(y, float)
+    mean = x.mean(0)
+    sd = x.std(0)
+    sd[sd == 0] = 1.0
+    z = np.column_stack([np.ones(len(t)), (x - mean) / sd])
+    b = np.zeros(z.shape[1])
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-(z @ b)))
+        step = np.linalg.solve((z * (p * (1 - p))[:, None]).T @ z + ridge * np.eye(len(b)), z.T @ (p - t) + ridge * b)
+        b -= step
+        if float(np.abs(step).max()) < 1e-10:
+            break
+    return {"mean": mean.tolist(), "sd": sd.tolist(), "coef": b.tolist(), "days": int(len(t))}
+
+
+def logistic_p(model: dict[str, Any], x: list[float]) -> float:
+    z = model["coef"][0] + sum(c * (v - m) / s for c, v, m, s in zip(model["coef"][1:], x, model["mean"], model["sd"]))
+    return clip(1 / (1 + math.exp(-z)))
+
+
+def fit_baselines(days: list[ol.OutlookDay]) -> dict[str, Any]:
+    """The section 7 baselines of one index from its labelled history."""
+    if len(days) < MIN_FIT_DAYS:
+        raise NotReady(f"Only {len(days)} days of history to fit the baselines on")
+    labelled = [d for d in days if d.labelled]
+    with_vix = [d for d in days if np.isfinite(d.prior.vix) and np.isfinite(d.prior.vix_change)]
+
+    def share(values: list[bool]) -> float:
+        return round(float(np.mean(values)), 6)
+
+    return {
+        "first_day": str(days[0].day),
+        "last_day": str(days[-1].day),
+        "days": {"cc": len(days), "oc": len(labelled), "co": len(labelled)},
+        "base": {
+            "cc": share([d.official > 0 for d in days]),
+            "oc": share([d.members.session > 0 for d in labelled]),
+            "co": share([d.members.overnight > 0 for d in labelled]),
+        },
+        # VIX level and its one-day change at the prior close; the overnight series has its own two only.
+        "vix": {
+            "cc": logistic_fit([[d.prior.vix, d.prior.vix_change] for d in with_vix], [d.official > 0 for d in with_vix]),
+            "oc": logistic_fit(
+                [[d.prior.vix, d.prior.vix_change] for d in with_vix if d.labelled],
+                [d.members.session > 0 for d in with_vix if d.labelled],
+            ),
+        },
+        # The implied pre-market move alone: the bar the pre-open close-to-close series must beat.
+        "premarket": logistic_fit([[d.members.pre] for d in days], [d.official > 0 for d in days]),
+    }
+
+
+def predictions(fit: dict[str, Any], snapshot: str, prior: ol.PriorClose, pre: float | None) -> list[dict[str, Any]]:
+    """Every baseline's probability of an up outcome, per label, for one index."""
+    sign = 1 if prior.r1 > 0 else -1 if prior.r1 < 0 else 0
+    out: list[dict[str, Any]] = []
+
+    def add(label: str, source: str, p: float) -> None:
+        out.append({"label": label, "source": source, "pUp": round(clip(p), 4)})
+
+    # The overnight series is predicted in the close snapshot only (reading 24).
+    for label in ("cc", "oc", "co") if snapshot == "close" else ("cc", "oc"):
+        base = fit["base"][label]
+        add(label, "base", base)
+        add(label, "yesterday", base + YESTERDAY_STEP * sign)
+        if label in fit["vix"]:
+            add(label, "vix", logistic_p(fit["vix"][label], [prior.vix, prior.vix_change]))
+        if label == "cc" and snapshot == "preopen" and pre is not None:
+            add(label, "premarket", logistic_p(fit["premarket"], [pre]))
+    return out
+
+
+def load_or_fit(directory: Path, name: str, fit: Callable[[], dict[str, Any]]) -> tuple[dict[str, Any], bool]:
+    """A month's version: fitted the first time it is needed, then read back unchanged."""
+    path = directory / f"{name}.json"
+    if path.exists():
+        return json.loads(path.read_text()), False
+    version = fit()
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(version, indent=1))
+    return version, True
+
+
+# ---------------------------------------------------------------------------
+# What is known at a snapshot
+
+
+def with_rebuilt(official: dict[dt.date, float], dates: list[dt.date], rebuilt: np.ndarray, through: dt.date) -> tuple[dict[dt.date, float], list[dt.date]]:
+    """Official closes, with the days after the newest one filled from the member rebuild
+    (the publisher has not posted them yet; reading 11). Returns the filled days too."""
+    out = dict(official)
+    newest = max(official)
+    filled: list[dt.date] = []
+    for t in range(1, len(dates)):
+        d = dates[t]
+        if newest < d <= through and dates[t - 1] in out:
+            out[d] = out[dates[t - 1]] * (1 + float(rebuilt[t]))
+            filled.append(d)
+    return out, filled
+
+
+def clean(value: Any) -> Any:
+    """JSON without NaN: unknown numbers are null."""
+    if isinstance(value, dict):
+        return {k: clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean(v) for v in value]
+    if isinstance(value, (dt.date, dt.datetime)):
+        return str(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value) if math.isfinite(float(value)) else None
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    return value
+
+
+def source_weights(lake: ol.Lake, w: np.ndarray, t: int) -> dict[str, float]:
+    """Index weight on day t by where each member's share count comes from (percent)."""
+    src = lake.SRC[:, t - 1]
+    return {name: round(100 * float(w[src == code, t].sum()), 2) for name, code in ol.SOURCE_NAMES}
+
+
+def member_gate(lake: ol.Lake, index: str, w: np.ndarray, t: int, close_col: int, day: dt.date) -> dict[str, Any]:
+    """Whether enough of the index's members on day ``t`` have a close in column ``close_col``
+    and a weight; raises NotReady otherwise. Returns the counts and the members without a weight."""
+    member = lake.member[index][:, t]
+    members = int(member.sum())
+    closed = int((member & np.isfinite(lake.R[:, close_col])).sum())
+    weighted = int((w[:, t] > 0).sum())
+    if members == 0 or closed < MIN_MEMBERS_PRICED * members:
+        raise NotReady(f"{index.upper()}: only {closed} of {members} members have a close for {day}")
+    unweighted = sorted(lake.symbol_on(int(k), t) for k in np.flatnonzero(member & ~(w[:, t] > 0) & np.isfinite(lake.R[:, close_col])))
+    if weighted < MIN_MEMBERS_WEIGHTED * members:
+        raise NotReady(f"{index.upper()}: only {weighted} of {members} members have a share count (without one: {', '.join(unweighted[:12])})")
+    return {"members": members, "members_priced": closed, "members_weighted": weighted, "members_unweighted": unweighted}
+
+
+def index_context(
+    lake: ol.Lake,
+    index: str,
+    series: dict[str, dict[dt.date, float]],
+    events: set[dt.date],
+    prior: dt.date,
+    quoted: dict[str, set[dt.date]] | None = None,
+) -> dict[str, Any]:
+    """One index as of the close of ``prior``, for the session in the lake's last column.
+    ``quoted`` names the days whose close is the app's quote, not yet the publisher's row."""
+    dates = lake.dates
+    T = len(dates)
+    w = ol.weights(lake, index, priced_today=False)
+    gate = member_gate(lake, index, w, T - 1, T - 2, prior)
+    rebuilt = (w * ol.member_returns(lake.C, lake.R)).sum(0)
+    official, filled = with_rebuilt(series[ol.OFFICIAL[index]], dates, rebuilt, prior)
+    breadth = dict(zip(dates, ol.breadth(lake, index).tolist()))
+    table = ol.prior_close_table(official, series["vix"], series["baa10y"], breadth, through=prior)
+    if prior not in table:
+        raise NotReady(f"{index.upper()}: no close and VIX history up to {prior}")
+    top = np.argsort(-w[:, -1])[:10]
+    quoted = quoted or {}
+    close_source = "rebuilt" if prior in filled else "quote" if prior in quoted.get(ol.OFFICIAL[index], ()) else "official"
+    return {
+        "w": w,
+        "prior": table[prior],
+        # Every day's row, wanted only when a version is fitted: built when asked for.
+        "history": lambda pm: ol.outlook_days(lake, index, official, series["vix"], series["baa10y"], pm, events, w=w),
+        "rebuilt_close": prior in filled,
+        "detail": {
+            **gate,
+            "close_source": close_source,
+            "vix_source": "quote" if prior in quoted.get("vix", ()) else "official",
+            "rebuilt_days": [str(d) for d in filled],
+            "rebuilt_return": float(rebuilt[T - 2]),
+            "weight_by_share_source": source_weights(lake, w, T - 1),
+            "top10": [[lake.symbol_on(int(k), T - 1), round(float(w[k, -1]), 6)] for k in top],
+        },
+    }
+
+
+def snapshot(
+    lake: ol.Lake,
+    series: dict[str, dict[dt.date, float]],
+    premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
+    events: set[dt.date],
+    day: dt.date,
+    prior: dt.date,
+    kind: str,
+    versions: Path,
+    now: dt.datetime,
+    quoted: dict[str, set[dt.date]] | None = None,
+    all_premarket: Callable[[], dict[dt.date, dict[str, tuple[int, float | None, float | None]]]] | None = None,
+) -> dict[str, Any]:
+    """One snapshot for the session ``day``: what is sent, the version behind it and the
+    full feature vector, so the day can be replayed (section 10b). ``premarket`` need hold the
+    session's own day only when ``all_premarket`` can fetch every day for a fit."""
+    dates = lake.dates
+    if dates[-1] != day or len(dates) < 3:
+        raise ValueError(f"The lake's last column must be {day}")
+    if dates[-2] != prior:
+        raise NotReady(f"The members' daily bars for {prior} are not in the store yet (newest {dates[-2]})")
+    if prior not in series["vix"]:
+        raise NotReady(f"The VIX close for {prior} has not arrived")
+    summaries = premarket.get(day, {})
+    if kind == "preopen" and not summaries:
+        raise NotReady(f"No pre-market summaries for {day} yet")
+    context = {index: index_context(lake, index, series, events, prior, quoted) for index in ol.INDEXES}
+    through = month_end_before(day)
+    name = version_name(day)
+
+    def fit() -> dict[str, Any]:
+        # The first run of a month (or of a code version): every day's row, then the fit.
+        pm = all_premarket() if all_premarket else premarket
+        return {
+            "version": name,
+            "code_version": ol.CODE_VERSION,
+            "fit_through": str(through),
+            "fitted_at": now.isoformat(),
+            "indexes": {i: fit_baselines([d for d in c["history"](pm) if d.day <= through]) for i, c in context.items()},
+        }
+
+    version, fitted = load_or_fit(versions, name, fit)
+    event_day = day in events
+    indexes, features = [], {}
+    for index, c in context.items():
+        prior_close: ol.PriorClose = c["prior"]
+        live = ol.member_day(lake, c["w"], len(dates) - 1, summaries) if kind == "preopen" else None
+        if live is not None and live.coverage <= 0:
+            raise NotReady(f"{index.upper()}: no member had a pre-market trade by the cut-off")
+        fired = (
+            ol.preopen_setups(prior_close, event_day, live.pre, live.pre_top10, live.coverage)
+            if live is not None
+            else ol.evening_setups(prior_close, event_day)
+        )
+        indexes.append(
+            {
+                "index": index,
+                "predictions": predictions(version["indexes"][index], kind, prior_close, live.pre if live else None),
+                "setups": [{"key": k, "name": ol.SETUP_NAMES[k]} for k, on in fired.items() if on],
+                "vix": round(prior_close.vix, 2),
+                "impliedMove": round(live.pre, 6) if live else None,
+                "coverage": round(min(1.0, live.coverage), 4) if live else None,
+                "rebuiltClose": bool(c["rebuilt_close"]),
+            }
+        )
+        features[index] = {
+            "prior_close": asdict(prior_close),
+            "event_day": event_day,
+            "setups_checked": fired,
+            **c["detail"],
+            **(
+                {
+                    "implied_move": live.pre,
+                    "implied_move_top10": live.pre_top10,
+                    "coverage": live.coverage,
+                    "prices_left_out": live.left_out,
+                    "split_assumed": live.split_assumed,
+                }
+                if live
+                else {}
+            ),
+        }
+    spx = context["spx"]["prior"]
+    return clean(
+        {
+            "ready": True,
+            "push": {
+                "day": str(day),
+                "snapshot": kind,
+                "frozenAt": now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z",
+                "version": name,
+                "codeVersion": ol.CODE_VERSION,
+                "indexes": indexes,
+            },
+            "version": version,
+            "version_fitted_now": fitted,
+            "features": features,
+            "context": {
+                "prior": str(prior),
+                "event_day": event_day,
+                "vix": spx.vix,
+                "vix_change": spx.vix_change,
+                "implied_move": {i["index"]: i["impliedMove"] for i in indexes},
+                "coverage": {i["index"]: i["coverage"] for i in indexes},
+                "pre_market_members": len(summaries),
+            },
+        }
+    )
+
+
+def outcome(
+    lake: ol.Lake,
+    series: dict[str, dict[dt.date, float]],
+    premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
+    day: dt.date,
+    prior: dt.date,
+) -> dict[str, Any]:
+    """What the finished session ``day`` did, per index: derived returns only."""
+    dates = lake.dates
+    if dates[-1] != day:
+        raise NotReady(f"The members' daily bars for {day} are not in the store yet (newest {dates[-1]})")
+    if len(dates) < 3 or dates[-2] != prior:
+        raise NotReady(f"The members' daily bars for {prior} are missing")
+    summaries = premarket.get(day, {})
+    if not summaries:
+        raise NotReady(f"No 09:35 prices for {day} yet")
+    outcomes, detail = [], {}
+    for index in ol.INDEXES:
+        w = ol.weights(lake, index)
+        gate = member_gate(lake, index, w, len(dates) - 1, len(dates) - 1, day)
+        md = ol.member_day(lake, w, len(dates) - 1, summaries)
+        official = series[ol.OFFICIAL[index]]
+        have = day in official and prior in official
+        cc = official[day] / official[prior] - 1 if have else md.close
+        labelled = md.weight_0935 >= ol.LABEL_WEIGHT
+        outcomes.append(
+            {
+                "index": index,
+                "cc": round(float(cc), 8),
+                "co": round(md.overnight, 8) if labelled else None,
+                "oc": round(md.session, 8) if labelled else None,
+                "rebuiltClose": not have,
+            }
+        )
+        detail[index] = {
+            **gate,
+            "rebuilt_cc": md.close,
+            "official_cc": official[day] / official[prior] - 1 if have else None,
+            "weight_0935": md.weight_0935,
+            "prices_left_out": md.left_out,
+        }
+    return clean({"ready": True, "push": {"day": str(day), "outcomes": outcomes, "codeVersion": ol.CODE_VERSION}, "detail": detail})
+
+
+# ---------------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="lab.outlook_live")
+    p.add_argument("stage", choices=("snapshot", "outcome"))
+    p.add_argument("--home", required=True)
+    p.add_argument("--day", required=True, help="The session predicted (snapshot) or scored (outcome)")
+    p.add_argument("--prior", required=True, help="The session before it")
+    p.add_argument("--snapshot", choices=("close", "preopen"))
+    p.add_argument("--events", help="JSON list of FOMC/CPI/NFP days")
+    p.add_argument("--out", required=True, help="Where the result is written")
+    p.add_argument("--versions", help="Where versions are kept (a trial run passes a scratch folder)")
+    a = p.parse_args(argv)
+    if a.stage == "snapshot" and not a.snapshot:
+        p.error("snapshot needs --snapshot close|preopen")
+    import psycopg  # noqa: PLC0415
+
+    day, prior = dt.date.fromisoformat(a.day), dt.date.fromisoformat(a.prior)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            names = ("spx", "ndx", "vix", "baa10y")
+            # The session's own summaries; every day's are read only when a version is fitted.
+            premarket = ol.load_premarket(conn, only=a.day)
+            if a.stage == "outcome":
+                # Scored on the publishers' closes alone: a quote's close does not count here (reading 29).
+                result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior)
+            else:
+                series = ol.load_series(conn, names, quotes=True)
+                quoted = ol.load_quote_days(conn, names)
+                # Nothing after the prior close is read, except the session's own pre-market summaries.
+                lake = ol.load_lake(conn, a.prior, next_day=day)
+                events = ol.load_event_days(Path(a.events) if a.events else None)
+                versions = Path(a.versions) if a.versions else ol.outlook_dir(Path(a.home)) / "versions"
+                result = snapshot(
+                    lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted,
+                    all_premarket=lambda: ol.load_premarket(conn, a.day),
+                )
+    except NotReady as wait:
+        out.write_text(json.dumps({"ready": False, "reason": str(wait)}))
+        print(f"Not ready: {wait}")
+        return NOT_READY
+    out.write_text(json.dumps(result, indent=1))
+    ol.emit(stage=a.stage, day=a.day, out=str(out))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

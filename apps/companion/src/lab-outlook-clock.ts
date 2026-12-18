@@ -1,0 +1,403 @@
+import { isTradingDay, nextTradingDay, nyDate, regularSession } from '@tm/domain';
+import { spawn } from 'node:child_process';
+import type postgres from 'postgres';
+import { expectedLastDay } from './lab';
+import { fetchIndexSeries } from './lab-index';
+import {
+  ensureOutlookSchema,
+  freezeSnapshot,
+  noteMissed,
+  priorTradingDay,
+  recordOutcome,
+  syncOutlookServer,
+  type OutlookDeps,
+} from './lab-outlook';
+import type { OutlookSnapshot } from '@tm/domain';
+
+/**
+ * The index outlook's clock on the ML host (spec §4, §9; readings 28 to 30;
+ * owner, 2026-12-18): it makes the pre-open snapshot from 09:10 and the
+ * evening snapshot from 16:31 New York on trading days, records what each
+ * finished session did, holds the Mac awake over the trading day, and notes
+ * every snapshot that was not frozen in time with the reason.
+ *
+ * It runs beside the companion's job loop, not in it: that loop runs one job
+ * at a time and a long one (a first load of bars, a model run) would hold a
+ * snapshot past its hour. A tick is cheap when nothing is due.
+ */
+
+/** How often the clock looks at the time. */
+export const CLOCK_TICK_MS = 30_000;
+
+/** New York minutes around a session that the clock works to. */
+export const OUTLOOK_CLOCK = {
+  /** The pre-open snapshot is due this long before the open (09:10). */
+  preopenBeforeOpenMin: 20,
+  /** The evening snapshot is first tried this long after the close (16:31): closing quotes are final then. */
+  eveningAfterCloseMin: 31,
+  /** Until this long after the close the evening snapshot waits for both indexes' closes (16:44). */
+  waitForClosesMin: 44,
+  /** A snapshot not ready is tried again this often while its hour lasts. */
+  retryMin: 2,
+  /** After the evening hour, a snapshot or outcome still owed is tried this often. */
+  slowRetryMin: 15,
+  /** The Mac is held awake from this long before the open (08:58). */
+  awakeBeforeOpenMin: 32,
+  /** ... until this long after the close (16:47). */
+  awakeAfterCloseMin: 47,
+  /** Sessions looked back over for outcomes and misses after time offline. */
+  lookbackSessions: 6,
+} as const;
+
+/** The clock's own notes: when it last ran, and why a snapshot is still waiting. Not part of the record. */
+export const LAB_OUTLOOK_CLOCK_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS lab.outlook_clock (
+     id integer PRIMARY KEY CHECK (id = 1),
+     started_at timestamptz NOT NULL,
+     seen_at timestamptz NOT NULL,
+     waiting jsonb NOT NULL DEFAULT '{}'::jsonb,
+     enabled boolean NOT NULL DEFAULT false
+   )`,
+];
+
+const MIN = 60_000;
+const at = (iso: string | undefined, minutes: number) =>
+  iso ? Date.parse(iso) + minutes * MIN : NaN;
+
+const nyTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/New_York',
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/**
+ * The stretch the Mac is held awake on a trading day: from 08:58 to 47 minutes
+ * after the close. macOS keeps one repeating wake time only (the 08:55 the
+ * owner set), so nothing could wake it again for the evening snapshot: it is
+ * kept from idling to sleep in between. A closed lid still puts it to sleep.
+ */
+export function awakeWindow(now: Date): { from: number; until: number } | undefined {
+  const session = regularSession(nyDate(now));
+  if (!session) return undefined;
+  const from = at(session.open, -OUTLOOK_CLOCK.awakeBeforeOpenMin);
+  const until = at(session.close, OUTLOOK_CLOCK.awakeAfterCloseMin);
+  return now.getTime() >= from && now.getTime() < until ? { from, until } : undefined;
+}
+
+/** Keeps this computer from sleeping for `seconds`; returns how to let go early. */
+export type HoldAwake = (seconds: number) => { stop: () => void };
+
+/** macOS: `caffeinate` for the stretch, ending by itself. Elsewhere nothing is held. */
+export const caffeinate: HoldAwake = (seconds) => {
+  if (process.platform !== 'darwin') return { stop: () => undefined };
+  // -i: no idle sleep; -s: no system sleep on mains power. A closed lid still sleeps.
+  const child = spawn('/usr/bin/caffeinate', ['-i', '-s', '-t', String(Math.ceil(seconds))], {
+    stdio: 'ignore',
+  });
+  child.on('error', () => undefined);
+  return { stop: () => void child.kill() };
+};
+
+export interface OutlookClockDeps extends OutlookDeps {
+  holdAwake?: HoldAwake;
+  /** Reads the publishers' files (tests pass a stand-in). */
+  readFiles?: (sql: postgres.Sql) => Promise<unknown>;
+}
+
+export interface OutlookClockState {
+  /** Whether the server answers this computer's outlook requests: undefined until asked. */
+  enabled?: boolean;
+  /** When each task may next be tried. */
+  next: Map<string, number>;
+  /** Snapshots sent and outcomes final, so a tick does not look again. */
+  done: Set<string>;
+  /** Why a snapshot is still waiting, by `day:kind`. */
+  waiting: Map<string, string>;
+  awake?: { until: number; stop: () => void };
+  /** The clock's look before this one (from its notes after a restart): where time away shows. */
+  lastSeen?: Date | null;
+  /** When the clock first ran on this computer: nothing before it is a miss. */
+  startedAt?: Date;
+}
+
+export const newOutlookClockState = (): OutlookClockState => ({
+  next: new Map(),
+  done: new Set(),
+  waiting: new Map(),
+});
+
+const key = (day: string, kind: string) => `${day}:${kind}`;
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function loadClock(sql: postgres.Sql, state: OutlookClockState, now: Date): Promise<void> {
+  await ensureOutlookSchema(sql);
+  for (const statement of LAB_OUTLOOK_CLOCK_SCHEMA) await sql.unsafe(statement);
+  const [row] = await sql<
+    { started_at: Date; seen_at: Date; waiting: Record<string, string>; enabled: boolean }[]
+  >`select started_at, seen_at, waiting, enabled from lab.outlook_clock where id = 1`;
+  state.lastSeen = row?.seen_at ?? null;
+  state.startedAt = row?.started_at ?? now;
+  if (row?.enabled) state.enabled = true;
+  for (const [k, v] of Object.entries(row?.waiting ?? {})) state.waiting.set(k, v);
+}
+
+async function saveClock(sql: postgres.Sql, state: OutlookClockState, now: Date): Promise<void> {
+  const waiting = JSON.stringify(Object.fromEntries(state.waiting));
+  await sql`
+    insert into lab.outlook_clock (id, started_at, seen_at, waiting, enabled)
+    values (1, ${state.startedAt ?? now}, ${now}, ${waiting}::text::jsonb, ${state.enabled === true})
+    on conflict (id) do update
+      set seen_at = excluded.seen_at, waiting = excluded.waiting, enabled = excluded.enabled`;
+  state.lastSeen = now;
+}
+
+/** Whether a snapshot is in the record, or already noted as missed. */
+async function settled(
+  sql: postgres.Sql,
+  day: string,
+  kind: OutlookSnapshot,
+): Promise<'frozen' | 'missed' | null> {
+  const [row] = await sql<{ frozen: boolean; missed: boolean }[]>`
+    select exists (select 1 from lab.outlook_snapshot where day = ${day} and snapshot = ${kind}) as frozen,
+           exists (select 1 from lab.outlook_missed where day = ${day} and snapshot = ${kind}) as missed`;
+  return row?.frozen ? 'frozen' : row?.missed ? 'missed' : null;
+}
+
+/**
+ * Notes each snapshot whose session has opened without it, once, with the
+ * reason: what it was still waiting for, or that the companion was not
+ * running (asleep, switched off, stopped) and from when to when.
+ */
+async function noteMisses(
+  deps: OutlookClockDeps,
+  state: OutlookClockState,
+  now: Date,
+): Promise<void> {
+  const { sql } = deps;
+  const started = (state.startedAt ?? now).getTime();
+  let day = nyDate(now);
+  if (!isTradingDay(day)) day = priorTradingDay(day);
+  for (let i = 0; i < OUTLOOK_CLOCK.lookbackSessions; i++, day = priorTradingDay(day)) {
+    const open = Date.parse(regularSession(day)?.open ?? '');
+    // Not opened yet, or opened before the clock ever ran on this computer.
+    if (!(open <= now.getTime()) || open <= started) continue;
+    for (const kind of ['close', 'preopen'] as const) {
+      const k = key(day, kind);
+      if (state.done.has(`missed:${k}`)) continue;
+      if (!(await settled(sql, day, kind))) {
+        const waited = state.waiting.get(k);
+        // No look in the two minutes before the open: this computer was away.
+        const away =
+          state.lastSeen && state.lastSeen.getTime() < open - 2 * MIN
+            ? `the companion was not running from ${nyTime.format(state.lastSeen)} to ${nyTime.format(now)} New York time (asleep, switched off or stopped)`
+            : null;
+        const reason = waited
+          ? `Not ready by the open: ${waited}${away ? `; ${away}` : ''}`
+          : away
+            ? away.charAt(0).toUpperCase() + away.slice(1)
+            : 'The companion did not get to it before the open';
+        await noteMissed(sql, day, kind, reason);
+        deps.log?.(`index outlook: ${day} ${kind} snapshot missed: ${reason}`);
+      }
+      state.done.add(`missed:${k}`);
+      state.waiting.delete(k);
+    }
+  }
+}
+
+/** One try at a snapshot inside its hour; says when to try next. */
+async function trySnapshot(
+  deps: OutlookClockDeps,
+  state: OutlookClockState,
+  kind: OutlookSnapshot,
+  day: string,
+  now: Date,
+  options: { waitForCloses: boolean; retryMs: number },
+): Promise<void> {
+  const k = key(day, kind);
+  if (state.done.has(k) || (state.next.get(k) ?? 0) > now.getTime()) return;
+  state.next.set(k, now.getTime() + options.retryMs);
+  const r = await freezeSnapshot(deps, kind, { day, waitForCloses: options.waitForCloses });
+  if (r.status === 'frozen' || r.status === 'already') {
+    state.waiting.delete(k);
+    // Frozen but not sent: the next try sends the stored snapshot again.
+    if (r.pushed) {
+      state.done.add(k);
+      await syncOutlookServer(deps, priorTradingDay(day)).catch(() => undefined);
+    }
+    if (r.status === 'frozen')
+      deps.log?.(
+        `index outlook: ${day} ${kind} snapshot frozen${r.note ? ` (${r.note})` : ''}, ${r.pushed ? 'sent' : 'not sent yet'}`,
+      );
+    return;
+  }
+  if (r.status === 'not_ready') {
+    if (state.waiting.get(k) !== r.reason)
+      deps.log?.(`index outlook: ${day} ${kind} snapshot waits: ${r.reason}`);
+    state.waiting.set(k, r.reason);
+  }
+}
+
+/** Sessions whose outcome is still owed: none recorded, or only on the rebuilt close. */
+async function outcomesOwed(sql: postgres.Sql, last: string): Promise<string[]> {
+  const days: string[] = [];
+  let day = last;
+  for (let i = 0; i < OUTLOOK_CLOCK.lookbackSessions; i++, day = priorTradingDay(day))
+    days.push(day);
+  const rows = await sql<{ day: string; frozen: boolean; official: number }[]>`
+    select d::text as day,
+           exists (select 1 from lab.outlook_snapshot s where s.day = d::date) as frozen,
+           (select count(*)::int from lab.outlook_outcome o
+             where o.day = d::date and not o.rebuilt_close) as official
+      from unnest(${days}::text[]) as t(d)`;
+  // Only sessions this computer made a snapshot for: nothing else is scored.
+  return rows.filter((r) => r.frozen && r.official < 2).map((r) => r.day);
+}
+
+/**
+ * One look at the time. Everything it does is safe to do again: a frozen
+ * snapshot is never made twice, an outcome row is written once, a miss is
+ * noted once.
+ */
+export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockState): Promise<void> {
+  const now = (deps.now ?? (() => new Date()))();
+  const t = now.getTime();
+  const { sql } = deps;
+
+  if (state.lastSeen === undefined) await loadClock(sql, state, now);
+  if ((state.next.get('probe') ?? 0) <= t) {
+    // Only the owner's ML host is answered (a platform admin's companion). Asked once an hour.
+    state.next.set('probe', t + 60 * MIN);
+    try {
+      await syncOutlookServer(deps, priorTradingDay(nyDate(now)));
+      state.enabled = true;
+    } catch (error) {
+      if (/admin|producer/i.test(message(error))) {
+        if (state.enabled !== false)
+          deps.log?.(`index outlook: not run on this computer: ${message(error)}`);
+        state.enabled = false;
+      } else {
+        // The server could not be reached: a computer that ran the outlook before goes on,
+        // and what it freezes is sent later.
+        state.next.set('probe', t + OUTLOOK_CLOCK.retryMin * MIN);
+        deps.log?.(`index outlook: the server could not be asked: ${message(error)}`);
+      }
+    }
+  }
+  if (!state.enabled) return;
+
+  // Hold the Mac awake over the trading day.
+  const window = awakeWindow(now);
+  if (window && (!state.awake || state.awake.until <= t)) {
+    const hold = (deps.holdAwake ?? caffeinate)((window.until - t) / 1000);
+    state.awake = { until: window.until, stop: hold.stop };
+  }
+
+  const today = nyDate(now);
+  const session = regularSession(today);
+
+  // 09:10 to the open: the pre-open snapshot for today.
+  if (
+    session &&
+    t >= at(session.open, -OUTLOOK_CLOCK.preopenBeforeOpenMin) &&
+    t < at(session.open, 0)
+  )
+    await trySnapshot(deps, state, 'preopen', today, now, {
+      waitForCloses: false,
+      retryMs: OUTLOOK_CLOCK.retryMin * MIN,
+    });
+
+  // From 16:31 to the next open: the evening snapshot for the next session.
+  const last = expectedLastDay(now);
+  const lastClose = regularSession(last)?.close;
+  const next = nextTradingDay(last);
+  const nextOpen = at(regularSession(next)?.open, 0);
+  const eveningFrom = at(lastClose, OUTLOOK_CLOCK.eveningAfterCloseMin);
+  if (t >= eveningFrom && t < nextOpen) {
+    const hour = t < at(lastClose, OUTLOOK_CLOCK.awakeAfterCloseMin);
+    await trySnapshot(deps, state, 'close', next, now, {
+      // Until 16:44 both indexes' own closes are waited for; after it the member rebuild stands in.
+      waitForCloses: t < at(lastClose, OUTLOOK_CLOCK.waitForClosesMin),
+      retryMs: (hour ? OUTLOOK_CLOCK.retryMin : OUTLOOK_CLOCK.slowRetryMin) * MIN,
+    });
+  }
+
+  // What finished sessions did: first on the rebuilt close, again when the official closes arrive.
+  if (t >= eveningFrom && (state.next.get('outcomes') ?? 0) <= t) {
+    state.next.set('outcomes', t + OUTLOOK_CLOCK.slowRetryMin * MIN);
+    const owed = await outcomesOwed(sql, last);
+    if (owed.length) {
+      await (deps.readFiles ?? ((s) => fetchIndexSeries(s, {})))(sql).catch(() => undefined);
+      for (const day of owed.reverse()) {
+        const [had] = await sql<{ n: number }[]>`
+          select count(*)::int as n from lab.outlook_outcome where day = ${day}`;
+        const prior = priorTradingDay(day);
+        const [closes] = await sql<{ n: number }[]>`
+          select count(*)::int as n from lab.index_series
+           where series in ('spx', 'ndx') and day in (${day}::date, ${prior}::date) and source <> 'quote'`;
+        // A rebuilt outcome is run again only once all four official closes are held.
+        if ((had?.n ?? 0) > 0 && (closes?.n ?? 0) < 4) continue;
+        const r = await recordOutcome(deps, { day });
+        if (r.status === 'recorded')
+          deps.log?.(
+            `index outlook: ${day} outcome recorded, ${r.scores} score(s), ${r.pushed ? 'sent' : 'not sent yet'}`,
+          );
+        else if (r.status === 'not_ready')
+          deps.log?.(`index outlook: ${day} outcome waits: ${r.reason}`);
+      }
+    }
+  }
+
+  // Arrival times and the owner's calls, for the record and `ml-outlook status`.
+  if ((state.next.get('sync') ?? 0) <= t) {
+    state.next.set('sync', t + 30 * MIN);
+    await syncOutlookServer(deps, priorTradingDay(last)).catch(() => undefined);
+  }
+
+  await noteMisses(deps, state, now);
+  await saveClock(sql, state, now);
+}
+
+/** Runs the clock until the signal stops it. A failed tick is logged and the next one tries again. */
+export async function runOutlookClock(
+  deps: OutlookClockDeps,
+  signal: AbortSignal,
+  tickMs = CLOCK_TICK_MS,
+): Promise<void> {
+  const state = newOutlookClockState();
+  let lastError = '';
+  while (!signal.aborted) {
+    try {
+      await outlookTick(deps, state);
+      lastError = '';
+    } catch (error) {
+      // The same failure every 30 seconds is logged once.
+      if (message(error) !== lastError) deps.log?.(`index outlook clock: ${message(error)}`);
+      lastError = message(error);
+    }
+    await new Promise<void>((resolve) => {
+      if (signal.aborted) return resolve();
+      const timer = setTimeout(resolve, tickMs);
+      signal.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  }
+  state.awake?.stop();
+}
+
+/** When the clock last ran on this computer, for `ml-outlook status`. */
+export async function outlookClockSeen(sql: postgres.Sql): Promise<Date | null> {
+  for (const statement of ['CREATE SCHEMA IF NOT EXISTS lab', ...LAB_OUTLOOK_CLOCK_SCHEMA])
+    await sql.unsafe(statement);
+  const [row] = await sql<{ seen_at: Date }[]>`select seen_at from lab.outlook_clock where id = 1`;
+  return row?.seen_at ?? null;
+}
