@@ -176,6 +176,21 @@
             - cell
             - cell
             - cell
+    - group
+      - table
+        - rowgroup:
+          - row:
+            - columnheader
+            - columnheader
+            - columnheader
+            - columnheader
+        - rowgroup:
+          - row:
+            - cell
+            - cell
+            - cell
+            - cell
+    - paragraph:
   - region:
     - heading [level=2]
     - button

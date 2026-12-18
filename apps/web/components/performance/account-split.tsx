@@ -11,7 +11,7 @@ export function AccountSplit({ rows }: { rows: PerformanceSummaryDto['portfolio'
   if (rows.length === 0) return null;
   return (
     <div className="space-y-1" data-testid="account-split">
-      <Table label="Each account: its strategies and what no strategy accounts for">
+      <Table label="Each account: its strategies and what no strategy accounts for" phoneStack>
         <thead>
           <tr>
             <Th sortable={false}>Account</Th>
