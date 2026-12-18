@@ -30,7 +30,7 @@ test('an admin creates invite codes, locks and unlocks a tester, and resets a pa
   await makeAdmin(adminEmail);
 
   await page.goto('/strategy-lab');
-  await page.getByRole('link', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'System health' })).toBeVisible();
 
   // Invite codes: shown once after creating, then listed in full (N238).
