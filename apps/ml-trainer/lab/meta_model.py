@@ -322,36 +322,71 @@ def tier_sizes(score: np.ndarray, low: float, high: float) -> np.ndarray:
     return np.where(score >= high, meta.APP_SIZE, np.where(score >= low, meta.APP_SIZE / 2, 0.0))
 
 
-def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple[int, ...]) -> dict[str, Any]:
-    """§5: per portfolio rule, the cut-off with the best mean Sharpe of the filtered account over
-    the fold years (ties: the lower cut-off), then p*_high above it for the two-tier size."""
-    out: dict[str, Any] = {}
-    spans = {y: year_span(rows.calendar, y) for y in years}
-    for rule in PORTFOLIO_RULES:
-        def mean_sharpe(keep: np.ndarray | None, sizes: np.ndarray | None = None) -> float | None:
-            vals = [account(rows, rule, *spans[y], keep=keep, sizes=sizes)["sharpe"] for y in years]
-            vals = [v for v in vals if v is not None and math.isfinite(v)]
-            return float(np.mean(vals)) if vals else None
+MIN_OWN_DAYS = 30  # a rule's own cut-off needs at least this many distinct signal days in the folds
 
-        grid = []
-        for th in s.thresholds:
-            grid.append({"threshold": th, "mean_sharpe": mean_sharpe(keep_at(score, th))})
-        ok = [g for g in grid if g["mean_sharpe"] is not None]
-        best = max(ok, key=lambda g: (g["mean_sharpe"], -g["threshold"])) if ok else None
+
+def best_of(grid: list[dict[str, Any]]) -> dict[str, Any] | None:
+    ok = [g for g in grid if g["mean_sharpe"] is not None]
+    return max(ok, key=lambda g: (g["mean_sharpe"], -g["threshold"])) if ok else None
+
+
+def signal_days(rows: Rows, rule: str, years: tuple[int, ...]) -> int:
+    """Distinct days with a first true day of the rule in the fold years."""
+    yrs = rows.sig["day"].astype("datetime64[Y]").astype(int) + 1970
+    sel = rows.rule_rows(rule) & rows.sig["first"].astype(bool) & np.isin(yrs, years)
+    return int(len(np.unique(rows.sig["day"][sel])))
+
+
+def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple[int, ...]) -> dict[str, Any]:
+    """§5 and reading 9 (Yong, 2026-12-18): per portfolio rule, the cut-off with the best mean
+    Sharpe of the filtered account over the fold years (ties: the lower cut-off), then p*_high
+    above it for the two-tier size, but only for a rule whose fold years hold at least 30 distinct
+    signal days. Any other rule uses the cut-offs chosen on all five rules pooled: the same cut-off
+    on every rule's app-mode account, by the mean Sharpe over rules and fold years (each rule and
+    year counts once, so pullback_loose's many signals don't outweigh the others)."""
+    spans = {y: year_span(rows.calendar, y) for y in years}
+    sharpe: dict[tuple[str, int, float, float | None], float | None] = {}
+
+    def year_sharpe(rule: str, y: int, low: float | None, high: float | None = None) -> float | None:
+        key = (rule, y, -math.inf if low is None else low, high)
+        if key not in sharpe:
+            keep = None if low is None else keep_at(score, low)
+            sizes = tier_sizes(score, low, high) if (low is not None and high is not None) else None
+            v = account(rows, rule, *spans[y], keep=keep, sizes=sizes)["sharpe"]
+            sharpe[key] = v if v is not None and math.isfinite(v) else None
+        return sharpe[key]
+
+    def mean_sharpe(rules: tuple[str, ...], low: float | None, high: float | None = None) -> float | None:
+        vals = [v for r in rules for y in years if (v := year_sharpe(r, y, low, high)) is not None]
+        return float(np.mean(vals)) if vals else None
+
+    def pick(rules: tuple[str, ...]) -> dict[str, Any]:
+        grid = [{"threshold": th, "mean_sharpe": mean_sharpe(rules, th)} for th in s.thresholds]
+        best = best_of(grid)
         p = best["threshold"] if best else s.thresholds[0]
-        high_grid = []
-        for th in [t for t in s.thresholds if t > p]:
-            high_grid.append({"threshold": th, "mean_sharpe": mean_sharpe(keep_at(score, p), tier_sizes(score, p, th))})
-        hok = [g for g in high_grid if g["mean_sharpe"] is not None]
-        hbest = max(hok, key=lambda g: (g["mean_sharpe"], -g["threshold"])) if hok else None
+        high_grid = [{"threshold": th, "mean_sharpe": mean_sharpe(rules, p, th)} for th in s.thresholds if th > p]
+        hbest = best_of(high_grid)
+        return {"p_star": p, "p_star_high": hbest["threshold"] if hbest else None, "grid": grid, "high_grid": high_grid}
+
+    pooled = pick(MODEL_RULES)
+    out: dict[str, Any] = {"pooled": {**pooled, "rules": list(MODEL_RULES)}}
+    for rule in PORTFOLIO_RULES:
+        days = signal_days(rows, rule, years)
+        own = pick((rule,))
+        use_own = days >= MIN_OWN_DAYS
+        chosen = own if use_own else pooled
         out[rule] = {
-            "p_star": p,
-            "p_star_high": hbest["threshold"] if hbest else None,
-            "as_is_mean_sharpe": mean_sharpe(None),
-            "grid": grid,
-            "high_grid": high_grid,
+            "p_star": chosen["p_star"],
+            "p_star_high": chosen["p_star_high"],
+            "cutoff_from": "own" if use_own else "pooled",
+            "signal_days_cv": days,
+            "own": {k: own[k] for k in ("p_star", "p_star_high")},
+            "as_is_mean_sharpe": mean_sharpe((rule,), None),
+            "grid": own["grid"],
+            "high_grid": own["high_grid"],
         }
-        m.emit(stage="cv", rule=rule, p_star=p, p_star_high=out[rule]["p_star_high"])
+        m.emit(stage="cv", rule=rule, signal_days=days, cutoff_from=out[rule]["cutoff_from"], p_star=chosen["p_star"],
+               p_star_high=chosen["p_star_high"])
     return out
 
 
@@ -409,7 +444,8 @@ def stage_cv(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, Any]
     }
     m.write_json(path, settings)
     return {"series": s.key, "chosen": {k: chosen[k] for k in GRID[0]}, "mean_auc": chosen["mean_auc"], "trees": settings["trees"],
-            "p_star": {r: t["p_star"] for r, t in thresholds.items()}}
+            "p_star": {r: t["p_star"] for r, t in thresholds.items() if r != "pooled"},
+            "cutoff_from": {r: (t["cutoff_from"], t["signal_days_cv"]) for r, t in thresholds.items() if r != "pooled"}}
 
 
 def month_starts(cal: np.ndarray, start: str, end: str) -> list[int]:
@@ -628,7 +664,10 @@ def stage_report(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, 
         "settings": {k: settings[k] for k in ("params", "trees", "cv_trees", "chosen_by")},
         "cv_grid": [{**{k: g[k] for k in GRID[0]}, "mean_auc": g["mean_auc"], "folds": [(f["year"], f["auc"], f["best_iteration"]) for f in g["folds"]]}
                     for g in settings["grid"]],
-        "thresholds": {r: {k: v for k, v in t.items() if k in ("p_star", "p_star_high", "as_is_mean_sharpe")} for r, t in settings["thresholds"].items()},
+        "thresholds": {
+            r: {k: v for k, v in t.items() if k in ("p_star", "p_star_high", "as_is_mean_sharpe", "cutoff_from", "signal_days_cv", "own")}
+            for r, t in settings["thresholds"].items()
+        },
         "walk": {k: walk[k] for k in ("first_refit", "started_late", "refits", "scored")},
         "auc_by_year": {},
         "calibration": calibration(score[first & (years >= TEST_YEARS[0])], rows.y_win[first & (years >= TEST_YEARS[0])]),
@@ -669,6 +708,8 @@ def stage_report(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, 
             "app_key": APP_KEYS[rule],
             "p_star": p,
             "p_star_high": high,
+            "cutoff_from": th.get("cutoff_from", "own"),
+            "signal_days_cv": th.get("signal_days_cv"),
             "years": per_year,
             "test_2022_2024": {"auc": auc, "rule": rule_test, "filter": filt_test},
             "pass_lines": lines,
@@ -707,6 +748,10 @@ def markdown(r: dict[str, Any]) -> str:
           "## Settings", "", f"Chosen by {r['settings']['chosen_by']}; {r['settings']['trees']} trees.", "",
           "| leaves | min in leaf | L2 | mean AUC |", "| --- | --- | --- | --- |"]
     L += [f"| {g['num_leaves']} | {g['min_data_in_leaf']} | {g['lambda_l2']} | {fmt(g['mean_auc'])} |" for g in r["cv_grid"]]
+    L += ["", "## Cut-offs (chosen on 2019-2021)", "", "| rule | distinct signal days 2019-2021 | cut-off from | p* | p*_high | own p* (if it had enough days) |",
+          "| --- | --- | --- | --- | --- | --- |"]
+    L += [f"| {rr} | {t.get('signal_days_cv')} | {t.get('cutoff_from')} | {t['p_star']} | {t['p_star_high']} | {(t.get('own') or {}).get('p_star')} |"
+          for rr, t in r["thresholds"].items() if rr != "pooled"]
     w = r["walk"]
     L += ["", f"Walk-forward: first refit {w['first_refit']}{' (started late: fewer than 1,500 signals before 2019)' if w['started_late'] else ''}, "
           f"{w['refits']} refits, {w['scored']} signal days scored.", "", "## AUC by year (first true days)", "",
@@ -714,7 +759,9 @@ def markdown(r: dict[str, Any]) -> str:
     L += [f"| {rule} | " + " | ".join(fmt(v) for v in ys.values()) + " |" for rule, ys in r["auc_by_year"].items()]
     for rule, e in r["rules"].items():
         L += ["", f"## {rule} ({'PASSES' if e['passed'] else 'does not pass'})", "",
-              f"Filter: score >= {e['p_star']}; two-tier size: $2,000 at >= {e['p_star_high']}, $1,000 below (reported only).", "",
+              f"Filter: score >= {e['p_star']}; two-tier size: $2,000 at >= {e['p_star_high']}, $1,000 below (reported only). "
+              f"Cut-offs from {'this rule alone' if e['cutoff_from'] == 'own' else 'all five rules pooled'}: "
+              f"{e['signal_days_cv']} distinct signal days in 2019-2021 (own cut-off needs {MIN_OWN_DAYS}).", "",
               "| year | rule return | filter return | rule DD | filter DD | rule Sharpe | filter Sharpe | rule trades | filter trades | rule win | filter win | removed |",
               "| --- |" + " --- |" * 11]
         for y, v in e["years"].items():

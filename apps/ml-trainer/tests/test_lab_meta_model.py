@@ -130,3 +130,28 @@ def test_fit_learns_a_planted_signal() -> None:
     model = mm.fit(lgb, rows, s, train, {"num_leaves": 7, "min_data_in_leaf": 50, "lambda_l2": 1.0, "num_threads": 1}, 60)
     test = ~train
     assert mm.m.auc(model.predict(rows.X[test]), y[test]) > 0.75
+
+
+def test_rule_gets_own_cutoff_only_with_30_signal_days(monkeypatch) -> None:
+    # cap_strict: 40 signals on 5 days (one event); pullback_v3b: 40 signals on 40 days.
+    days = [10] * 8 + [11] * 8 + [12] * 8 + [13] * 8 + [14] * 8 + list(range(20, 60))
+    rows = rows_for(300, [(d, d + 5, True) for d in days])
+    rows.sig["rule"] = np.array(["cap_strict"] * 40 + ["pullback_v3b"] * 40, dtype=object)
+    score = np.linspace(0.3, 0.7, 80)
+    best = {"cap_strict": 0.5, "pullback_v3b": 0.6}
+
+    def fake_account(rows, rule, c0, c1, keep=None, sizes=None):
+        if keep is None:
+            return {"sharpe": 0.0}
+        th = float(score[keep].min()) if keep.any() else 1.0
+        return {"sharpe": -abs(th - best.get(rule, 0.45))}
+
+    monkeypatch.setattr(mm, "account", fake_account)
+    assert mm.signal_days(rows, "cap_strict", (2018,)) == 5
+    assert mm.signal_days(rows, "pullback_v3b", (2018,)) == 40
+    got = mm.choose_thresholds(rows, mm.SERIES["win"], score, (2018,))
+    assert got["pullback_v3b"]["cutoff_from"] == "own" and abs(got["pullback_v3b"]["p_star"] - 0.6) < 0.03
+    assert got["cap_strict"]["cutoff_from"] == "pooled"
+    assert got["cap_strict"]["p_star"] == got["pooled"]["p_star"]
+    assert abs(got["cap_strict"]["own"]["p_star"] - 0.5) < 0.03
+    assert got["pooled"]["rules"] == list(mm.MODEL_RULES)

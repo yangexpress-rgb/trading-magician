@@ -144,10 +144,19 @@ ones that change this spec:
 
 ### Build readings (model code, 2026-12-18; told to Yong with the PR)
 
-9. The filter cut-off `p*` (and `p*_high`) is chosen **per portfolio rule** (`cap_strict`, `cap_ndx`,
-   `pullback_v3b`), each by the mean Sharpe of that rule's app-mode account over the 2019, 2020 and
-   2021 folds; ties go to the lower cut-off. Candidate cut-offs: 0.30 to 0.70 in steps of 0.025 for
-   `win`, −2% to +2% in steps of 0.25% of predicted return for `ret`.
+9. The filter cut-off `p*` and the $2,000 tier `p*_high` are chosen per portfolio rule (`cap_strict`,
+   `cap_ndx`, `pullback_v3b`), by the mean Sharpe of that rule's app-mode account over the 2019,
+   2020 and 2021 folds (ties go to the lower cut-off), **only if the rule's first true days in
+   2019–2021 fall on at least 30 distinct signal days** (Yong, 2026-12-18: `cap_strict`'s are almost
+   all in March 2020, so its own cut-off would be tuned on one event). A rule with fewer uses the
+   pooled cut-offs: the same `p*` (then `p*_high`) applied to the app-mode accounts of **all five
+   rules** (`cap_strict`, `cap_ndx`, `cap_loose`, `pullback_v3b`, `pullback_loose`), chosen by the
+   mean Sharpe over rules and fold years, each rule-year counting once (so `pullback_loose`'s many
+   signals don't outweigh the others). The report lists each rule's distinct signal days in
+   2019–2021, which cut-offs it uses (own or pooled) and its own cut-off for reference. Candidate
+   cut-offs: 0.30 to 0.70 in steps of 0.025 for `win`, −2% to +2% in steps of 0.25% of predicted
+   return for `ret`. Measured on the Mac store before cv: `cap_strict` 19 days, `cap_ndx` 17 (both
+   pooled), `pullback_v3b` 152 (own).
 10. The 2022–2024 portfolio for §7 is the three fresh-$10,000 years chained day by day: Sharpe and
     max drawdown over the 3 years together, total return compounded. "Positive years" counts
     2022, 2023 and 2024 separately.
