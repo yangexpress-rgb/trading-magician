@@ -9,6 +9,7 @@ import {
   failRun,
   fitInputs,
   getBacktest,
+  heartbeatRun,
   latestCompletedBacktest,
   listBacktests,
   listBacktestPositions,
@@ -498,6 +499,56 @@ describe('the queue', () => {
     const failed = await asA((tx) => getBacktest(tx, run.id));
     expect(failed.status).toBe('failed');
     expect(failed.error).toMatch(/stopped responding/);
+  });
+
+  it('shows a queued run its place in line, moving up as runs ahead are taken (N774)', async () => {
+    const s = await newStrategy();
+    const first = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    const second = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    const third = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    const place = async (id: string) => (await asA((tx) => getBacktest(tx, id))).queuePosition;
+    expect([await place(first.id), await place(second.id), await place(third.id)]).toEqual([
+      1, 2, 3,
+    ]);
+    // Another person sees no place for a run that isn't theirs.
+    const [other] = await as(userB, (tx) =>
+      tx.execute<{ n: number | null }>(sql`select backtest_queue_position(${third.id}) as n`),
+    );
+    expect(other?.n).toBeNull();
+    expect((await claimBacktestRun(t.app.db, 'w1', QUEUE))?.runId).toBe(first.id);
+    expect(await place(first.id)).toBeNull();
+    expect([await place(second.id), await place(third.id)]).toEqual([1, 2]);
+    // A canceled run leaves the line.
+    await asA((tx) => cancelBacktest(tx, userA, second.id));
+    expect(await place(third.id)).toBe(1);
+    // A run whose worker stopped responding is back in line ahead of later ones.
+    await expireLease(first.id);
+    expect(await place(third.id)).toBe(2);
+  });
+
+  it('stores a running run’s heartbeat: its lease and its progress (N774)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    await t.ownerSql`update backtest_run set lease_expires_at = now() + interval '1 second' where id = ${run.id}`;
+    const beat = await asA((tx) =>
+      heartbeatRun(tx, run.id, 'w1', 180, { stage: 'simulating', done: 120, total: 480 }),
+    );
+    expect(beat).toEqual({ cancelRequested: false });
+    const [row] = await t.ownerSql<{ left: number }[]>`
+      select extract(epoch from lease_expires_at - now())::float as left from backtest_run where id = ${run.id}`;
+    expect(row!.left).toBeGreaterThan(170);
+    const running = await asA((tx) => getBacktest(tx, run.id));
+    expect(running.progress).toMatchObject({ stage: 'simulating', done: 120, total: 480 });
+    expect(running.progress?.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // Another worker's beat is refused, and a finished run shows no progress.
+    expect(
+      await asA((tx) =>
+        heartbeatRun(tx, run.id, 'w2', 180, { stage: 'saving', done: 0, total: 0 }),
+      ),
+    ).toBeNull();
+    await asA((tx) => completeRun(tx, userA, run.id, 'w1', fakeResult()));
+    expect((await asA((tx) => getBacktest(tx, run.id))).progress).toBeNull();
   });
 
   it('cancels a running run at the worker’s next checkpoint, or when its lease lapses', async () => {

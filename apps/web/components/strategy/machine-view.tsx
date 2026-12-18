@@ -81,6 +81,7 @@ export interface MachineRunView {
 export function MachineView({
   strategyId,
   strategyName,
+  tags,
   status,
   run,
   runs,
@@ -97,6 +98,8 @@ export function MachineView({
   initialRowVersion: number;
   strategyId: string;
   strategyName: string;
+  /** N772: run-until default for test strategies. */
+  tags?: readonly string[] | undefined;
   status: StrategyStatus;
   run: StrategyRunStateDto | null;
   runs: readonly StrategyRunStateDto[];
@@ -217,6 +220,7 @@ export function MachineView({
           <ExecutionSection
             strategyId={strategyId}
             strategyName={strategyName}
+            tags={tags}
             status={status}
             run={run}
             runs={runs}

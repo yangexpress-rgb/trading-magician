@@ -400,6 +400,18 @@ describe('tools', () => {
       outcome: 'orders_rejected',
       flags: ['no_trades', 'orders_rejected'],
     });
+    // N774: a run can be canceled from the connector; a finished one is refused.
+    const another = await call(token, 'run_backtest', {
+      strategy: made.data.id,
+      endDate: '2026-09-30',
+      lookBack: '3m',
+    });
+    const canceled = await call(token, 'cancel_backtest', { runId: another.data.runId });
+    expect(canceled.isError).toBe(false);
+    expect(canceled.data).toMatchObject({ runId: another.data.runId, status: 'canceled' });
+    const again = await call(token, 'cancel_backtest', { runId: another.data.runId });
+    expect(again.isError).toBe(true);
+    expect(JSON.stringify(again.data)).toContain('already finished');
   });
 
   it('returns the validation errors the app shows for an invalid definition, and creates nothing', async () => {

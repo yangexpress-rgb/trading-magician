@@ -90,6 +90,7 @@ const TOOL_WORDS: Record<string, string> = {
   create_strategy: 'created a strategy',
   update_strategy: 'changed a strategy',
   run_backtest: 'started a back test',
+  cancel_backtest: 'canceled a back test',
   create_theory: 'created a theory',
 };
 

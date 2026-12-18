@@ -1391,6 +1391,11 @@ export const backtestRuns = pgTable(
     attempts: integer('attempts').notNull().default(0),
     leaseOwner: text('lease_owner'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    /**
+     * N774 (spec Dec 18 Q4): the running attempt's last heartbeat: its stage and bars
+     * done out of the total (`BacktestProgress`). Null until a worker reports.
+     */
+    progress: jsonb('progress'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull(),
@@ -1573,6 +1578,13 @@ export const strategyRuntimes = pgTable(
      * before it was chosen keep the former fixed $100,000 (migration 0122).
      */
     startingCapital: numeric('starting_capital').notNull().default('100000'),
+    /**
+     * N772 (spec Dec 18 Q3): the run stops itself at this time; a strategy tagged
+     * test gets 7 days from Start unless the person chose otherwise.
+     */
+    runUntil: timestamp('run_until', { withTimezone: true }),
+    /** N772: the run stops itself once its first cycle has closed. */
+    stopAfterFirstCycle: boolean('stop_after_first_cycle').notNull().default(false),
     ...timestamps(),
     rowVersion: rowVersion(),
   },
