@@ -4530,7 +4530,7 @@ export const companionFetches = pgTable(
     index('companion_fetch_connection_idx').on(t.connectionId, t.requestedAt),
     check(
       'companion_fetch_kind',
-      sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip', 'lab_runs', 'lab_symbol_bars')`,
+      sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip', 'lab_runs', 'lab_symbol_bars', 'index_outlook_calls')`,
     ),
   ],
 );
@@ -4626,6 +4626,38 @@ export const labRuns = pgTable(
       'lab_run_status',
       sql`${t.status} in ('requested', 'received', 'running', 'done', 'failed', 'cancelled')`,
     ),
+  ],
+);
+
+/**
+ * The owner's pre-open call on the daily index outlook (ML spec v1.4 §6b,
+ * N793, ADR 0214): direction and confidence for SPX or NDX on one session,
+ * entered before that session's 09:30 New York open. Frozen at entry: the
+ * server stamps the time and refuses one at or after the open, and a trigger
+ * refuses changes and deletes, so the call can be scored like a prediction.
+ */
+export const indexOutlookCalls = pgTable(
+  'index_outlook_call',
+  {
+    id: id(),
+    /** The session the call is for (New York date). */
+    day: date('day').notNull(),
+    /** spx or ndx. */
+    indexId: text('index_id').notNull(),
+    direction: text('direction').notNull(),
+    /** 55, 60, 65, 70, 75 or 80 (percent). */
+    confidence: smallint('confidence').notNull(),
+    reason: text('reason'),
+    /** The server's clock when the call was entered. */
+    enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
+    enteredBy: uuid('entered_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    uniqueIndex('index_outlook_call_day_uq').on(t.day, t.indexId),
+    check('index_outlook_call_index', sql`${t.indexId} in ('spx', 'ndx')`),
+    check('index_outlook_call_direction', sql`${t.direction} in ('up', 'down')`),
+    check('index_outlook_call_confidence', sql`${t.confidence} in (55, 60, 65, 70, 75, 80)`),
+    check('index_outlook_call_reason', sql`char_length(${t.reason}) <= 500`),
   ],
 );
 

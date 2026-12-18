@@ -20,6 +20,7 @@ import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { COMPANION_OFFLINE_AFTER_MS } from './companion';
+import type { OutlookCallsAnswer } from './index-outlook';
 import type { LabRunsAnswer } from './lab';
 import { RESEARCH_TABLES, STUDY_TABLES, type ResearchTable } from './research';
 import { agentConnections, companionFetches } from './schema';
@@ -56,6 +57,8 @@ export const COMPANION_FETCH_KINDS = [
    * bar store (P1, N745): admins only, through the admin's Alpaca key.
    */
   'lab_symbol_bars',
+  /** The owner's pre-open calls on the index outlook, for the ML host's daily record (N793). */
+  'index_outlook_calls',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
@@ -225,6 +228,8 @@ export const FETCH_REQUESTS = {
       if (r.from === undefined || r.to === undefined || r.from >= r.to)
         ctx.addIssue({ code: 'custom', message: 'Minute bars need a time window, from before to' });
     }),
+  /** The owner's calls for sessions from `from` on (N793, ADR 0214). */
+  index_outlook_calls: z.object({ from: day }),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -336,6 +341,7 @@ export interface FetchAnswers {
   trackb_sip: TrackbSipAnswer;
   lab_runs: LabRunsAnswer;
   lab_symbol_bars: LabSymbolBarsAnswer;
+  index_outlook_calls: OutlookCallsAnswer;
 }
 
 /** Alpaca's daily bars per symbol, as it delivered them (a JSON array, as text); empty when it has none. */
