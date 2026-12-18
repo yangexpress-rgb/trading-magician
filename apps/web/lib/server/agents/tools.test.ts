@@ -16,6 +16,11 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
   get_backtest: 'read',
   screen_stocks: 'read',
   get_paper_accounts: 'read',
+  get_positions: 'read',
+  list_orders: 'read',
+  list_fills: 'read',
+  get_strategy_performance: 'read',
+  get_reconciliation: 'read',
   get_screen_context: 'read',
   create_strategy: 'operate',
   update_strategy: 'operate',
@@ -26,9 +31,10 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
 
 /**
  * Names that match FORBIDDEN on a word but act on no order, execution or account:
- * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended).
+ * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended);
+ * list_orders only reads a strategy's orders (N778, spec Dec 18 P1-1; read scope).
  */
-const ALLOWED = new Set(['cancel_backtest']);
+const ALLOWED = new Set(['cancel_backtest', 'list_orders']);
 
 /** What no agent tool may ever do, at any scope (brief §4). */
 const FORBIDDEN =

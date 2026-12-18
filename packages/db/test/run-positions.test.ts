@@ -25,6 +25,7 @@ import { recordTriggerEvent, stopRuntime } from '../src/runtime';
 import { saveWatchQuotes, watchListDemand } from '../src/watch-list';
 import { performanceSummary, runFigures } from '../src/performance-views';
 import { runBookEquities } from '../src/account-monitor';
+import { accountReconciliation, listStrategyFills } from '../src/agent-reads';
 import { provisionWorkspace } from '../src/provision';
 import { retainedRuns, runHoldings, runPositions } from '../src/run-positions';
 import {
@@ -802,5 +803,40 @@ describe('stopped runs that kept their holdings (N725)', () => {
     const r = await startRun('Stopped flat', definition([leg('f')]), '10000');
     await asA((tx) => stopRuntime(tx, userA, r.strategyId, r.runtimeId));
     expect(await asA((tx) => retainedRuns(tx, r.strategyId))).toEqual([]);
+  });
+});
+
+describe('the connector live reads (N778, spec Dec 18 P1-1)', () => {
+  it('lists a strategy’s fills newest first, with symbol, side, price and fee', async () => {
+    const rows = await asA((tx) => listStrategyFills(tx, r1.strategyId));
+    // The run's first two fills, oldest last (later tests in this file add more).
+    expect(rows.slice(-2).map((f) => [f.symbol, f.side, f.quantity, f.price, f.fee])).toEqual([
+      ['ZWHL261218C00110000', 'sell_short', '1', '2.50', '0.65'],
+      ['ZWHL', 'buy', '100', '100', '1'],
+    ]);
+    const times = rows.map((f) => f.filledAt);
+    expect([...times].sort().reverse()).toEqual(times);
+    expect(rows.every((f) => f.runtimeId === r1.runtimeId && f.kind === 'trade')).toBe(true);
+    // Another strategy's fills are never in it.
+    const other = await asA((tx) => listStrategyFills(tx, r2.strategyId));
+    expect(other.map((f) => f.symbol).sort()).toEqual(['DEMO-B', 'ZWHL']);
+  });
+
+  it('keeps only fills since the instant asked, and honours the limit', async () => {
+    const all = await asA((tx) => listStrategyFills(tx, r1.strategyId));
+    const later = await asA((tx) =>
+      listStrategyFills(tx, r1.strategyId, { since: all[0]!.filledAt }),
+    );
+    expect(later.map((f) => f.id)).toEqual([all[0]!.id]);
+    const one = await asA((tx) => listStrategyFills(tx, r1.strategyId, { limit: 1 }));
+    expect(one).toHaveLength(1);
+  });
+
+  it('reads an account’s reconciliation for a session, or the latest before it', async () => {
+    const rec = await asA((tx) => accountReconciliation(tx, accountA, '2026-11-27'));
+    expect(rec).toMatchObject({ accountId: accountA, sessionDate: '2026-11-27', flagged: false });
+    const later = await asA((tx) => accountReconciliation(tx, accountA, '2026-12-31'));
+    expect(later?.sessionDate).toBe('2026-11-27');
+    expect(await asA((tx) => accountReconciliation(tx, accountA, '2026-11-01'))).toBeNull();
   });
 });

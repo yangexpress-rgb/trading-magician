@@ -182,6 +182,22 @@ export interface PerformanceSummaryDto {
   /** Net P/L by strategy type, for the rows in view (N413). */
   byType: { category: StrategyCategory; net: string; strategies: number }[];
   /**
+   * N779 (spec Dec 18 P1-1): each account's P/L over the range as its strategies'
+   * sum plus what no strategy accounts for (total = strategies + notAssigned, to
+   * the cent). `broker` basis when the broker reported equity at both ends.
+   * Empty when a strategy, instrument, version or type filter is on.
+   */
+  portfolio: {
+    accountId: string;
+    accountName: string;
+    accountMode: 'paper' | 'live';
+    sessionDate: string;
+    basis: 'broker' | 'app';
+    total: string;
+    strategies: string;
+    notAssigned: string;
+  }[];
+  /**
    * Today's results (N296): the current NYSE session, or the last one before
    * the open, whatever From and To say; the other filters apply. The % is the
    * account's time-weighted change in equity, or, in a narrowed view, P/L over

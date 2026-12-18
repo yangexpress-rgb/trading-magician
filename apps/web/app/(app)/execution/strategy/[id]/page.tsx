@@ -1,6 +1,7 @@
 import {
   getStrategy,
   getStrategyVersion,
+  listBacktests,
   listCloseDecisions,
   listCycleTrades,
   listStrategyEntryChecks,
@@ -122,8 +123,25 @@ export default async function StrategyExecutionPage({
           ...new Set([...strategy.runs.map((r) => r.runtimeId), ...trades.map((t) => t.runtimeId)]),
         ])
       : null;
+    // N780: the latest completed back test of the version the strategy runs now.
+    const runningVersion = strategy.runs[0]?.versionNo ?? null;
+    const latestBacktest =
+      runningVersion === null
+        ? null
+        : ((await listBacktests(tx, strategy.id, 50)).find(
+            (r) => r.status === 'completed' && r.metrics && r.versionNo === runningVersion,
+          ) ?? null);
     return {
       strategy,
+      backtest:
+        latestBacktest?.metrics && runningVersion !== null
+          ? {
+              runId: latestBacktest.id,
+              versionNo: runningVersion,
+              finishedAt: latestBacktest.finishedAt?.toISOString() ?? null,
+              metrics: latestBacktest.metrics,
+            }
+          : null,
       // What each started run holds (N409), for every strategy type.
       positions: await Promise.all(
         strategy.runs.map(async (r): Promise<PositionsRun> => ({
@@ -278,7 +296,7 @@ export default async function StrategyExecutionPage({
           <RetainedPositions runs={loaded.retained} strategyId={strategy.id} prefs={prefs} />
           <TradeTimelines cycles={options.cycles} prefs={prefs} />
           <BrokerOrders orders={options.orders} strategyId={strategy.id} prefs={prefs} />
-          <StrategyRunStatsCard stats={stats} />
+          <StrategyRunStatsCard stats={stats} backtest={loaded.backtest} strategyId={strategy.id} />
         </>
       ) : machine ? (
         // A state machine: its state and stays in place of cycle results (N616).
@@ -308,7 +326,7 @@ export default async function StrategyExecutionPage({
           </section>
         )
       ) : (
-        <StrategyRunStatsCard stats={stats} />
+        <StrategyRunStatsCard stats={stats} backtest={loaded.backtest} strategyId={strategy.id} />
       )}
       {options ? null : loaded.positions.length > 0 ? (
         <PositionsSection runs={loaded.positions} prefs={prefs} title="Current position" fixed />
