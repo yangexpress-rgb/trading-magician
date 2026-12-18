@@ -43,6 +43,9 @@
       - /url:
   - heading [level=1]
   - text
+  - paragraph:
+    - group:
+  - text
   - link:
     - /url:
   - link:
