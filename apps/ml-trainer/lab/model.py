@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -147,6 +148,20 @@ def lightgbm():
                 return lgb
             except OSError:
                 continue
+        # Loading the copy by path doesn't satisfy lib_lightgbm's @rpath/libomp.dylib
+        # (its install name differs), so dyld must be told where to look before the
+        # process starts: run this same command again with the fallback path set.
+        dylibs = str(Path(sklearn.__file__).parent / ".dylibs")
+        if sys.platform == "darwin" and dylibs not in os.environ.get(
+            "DYLD_FALLBACK_LIBRARY_PATH", ""
+        ):
+            env = dict(os.environ)
+            env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(
+                p for p in (dylibs, env.get("DYLD_FALLBACK_LIBRARY_PATH")) if p
+            )
+            main = getattr(sys.modules["__main__"], "__spec__", None)
+            argv = ["-m", main.name] if main and main.name else [sys.argv[0]]
+            os.execve(sys.executable, [sys.executable, *argv, *sys.argv[1:]], env)
         raise RuntimeError(
             "LightGBM could not load OpenMP (libomp). On a Mac: brew install libomp, then run again."
         ) from first

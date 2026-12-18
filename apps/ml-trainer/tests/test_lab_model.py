@@ -165,3 +165,51 @@ def test_stages_end_to_end(tmp_path: Path, fast) -> None:
     noix = m.load(tmp_path, m.SERIES[NOIX_SERIES])
     assert not any(f.startswith("ix_") for f in noix.features)
     assert m.frozen_settings(tmp_path, m.SERIES[NOIX_SERIES])["trees"] == settings["trees"]
+
+
+def test_lightgbm_reruns_with_sklearn_libomp_on_a_mac(monkeypatch):
+    """On macOS, a libomp loaded by path doesn't satisfy lib_lightgbm's @rpath: the
+    command runs again with scikit-learn's .dylibs on DYLD_FALLBACK_LIBRARY_PATH."""
+    import builtins
+    import os
+    import sys
+
+    from lab import model
+
+    real_import = builtins.__import__
+
+    def failing(name, *args, **kwargs):
+        if name == "lightgbm":
+            raise OSError("Library not loaded: @rpath/libomp.dylib")
+        return real_import(name, *args, **kwargs)
+
+    calls = []
+
+    class Ran(Exception):
+        pass
+
+    def execve(path, argv, env):
+        calls.append((path, argv, env))
+        raise Ran
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "execve", execve)
+    monkeypatch.delenv("DYLD_FALLBACK_LIBRARY_PATH", raising=False)
+    try:
+        model.lightgbm()
+    except Ran:
+        pass
+    assert len(calls) == 1
+    path, argv, env = calls[0]
+    assert path == sys.executable
+    assert env["DYLD_FALLBACK_LIBRARY_PATH"].endswith("sklearn/.dylibs")
+
+    # Already on the path: no second run, the plain error instead.
+    monkeypatch.setenv("DYLD_FALLBACK_LIBRARY_PATH", env["DYLD_FALLBACK_LIBRARY_PATH"])
+    try:
+        model.lightgbm()
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as e:
+        assert "libomp" in str(e)
+    assert len(calls) == 1
