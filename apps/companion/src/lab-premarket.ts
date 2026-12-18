@@ -232,8 +232,9 @@ async function askDay(
   ask: AskBars,
   day: string,
   members: readonly { symbol: string; ticker: string }[],
+  cutoffAt: string = PREMARKET_CUTOFF,
 ): Promise<{ rows: PremarketRow[]; dropped: string[] }> {
-  const cutoff = nyInstant(day, PREMARKET_CUTOFF);
+  const cutoff = nyInstant(day, cutoffAt);
   const open = nyInstant(day, '09:30');
   const rows: PremarketRow[] = [];
   if (members.length === 0) return { rows, dropped: [] };
@@ -283,13 +284,19 @@ const storedRow = (r: PremarketRow) => ({
   volume_0930: r.volume0930,
 });
 
-/** Fetches and stores one day; returns its counts and the rows left out as another company's. */
+/**
+ * Fetches and stores one day; returns its counts and the rows left out as another company's.
+ * `cutoff` moves the end of the pre-market summary (New York time) for a pre-open run that
+ * starts late: it uses the bars up to its own time (owner, 2026-12-18). A later fetch of the
+ * day with the usual 09:05 puts the stored rows back on the cut every other day has.
+ */
 export async function fetchPremarketDay(
   sql: postgres.Sql,
   ask: AskBars,
   day: string,
+  cutoff: string = PREMARKET_CUTOFF,
 ): Promise<{ members: number; withBars: number; dropped: string[] }> {
-  const { rows, dropped } = await askDay(sql, ask, day, await membersOn(sql, day));
+  const { rows, dropped } = await askDay(sql, ask, day, await membersOn(sql, day), cutoff);
   const withBars = rows.filter((r) => r.preBars > 0).length;
   await sql.begin(async (tx) => {
     await tx`delete from lab.premarket where day = ${day}::date`;

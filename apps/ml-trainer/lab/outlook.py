@@ -31,7 +31,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 2"
+CODE_VERSION = "index-outlook 3"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -136,6 +136,16 @@ def split_factor(adjusted: np.ndarray, raw: np.ndarray) -> np.ndarray:
             if abs(math.log(q / j)) < SPLIT_TOLERANCE:
                 step[b] = q
     return np.cumprod(step)
+
+
+def live_split(ratio: float) -> float:
+    """A pre-market price this far from the prior close and within tolerance of a common split
+    ratio is read as a split that takes effect today: the prior close is put in today's units.
+    The day's adjusted close, which settles it for past days, is not in yet (reading 28)."""
+    if not np.isfinite(ratio) or ratio <= 0 or SPLIT_JUMP[0] <= ratio <= SPLIT_JUMP[1]:
+        return 1.0
+    q = min(SPLIT_RATIOS, key=lambda x: abs(math.log(x / ratio)))
+    return q if abs(math.log(q / ratio)) < SPLIT_TOLERANCE else 1.0
 
 
 @dataclass
@@ -552,8 +562,12 @@ def weights(lake: Lake, index: str, priced_today: bool = True) -> np.ndarray:
     return ndx_weights(cap, lake.company, lake.dates)
 
 
-def load_lake(conn: Any, through: str | None = None) -> Lake:
-    """Members' daily bars, membership and filed share counts from the companion's store."""
+def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = None) -> Lake:
+    """Members' daily bars, membership and filed share counts from the companion's store.
+
+    ``next_day`` adds one last column without prices for a session still to trade (after
+    ``through``), so its membership and prior-close weights can be worked out (the live run).
+    """
     groups = list(INDEXES.values())
     mem = conn.execute(
         "select group_id, symbol, instrument_id::text, from_date, to_date from lab.membership "
@@ -568,7 +582,7 @@ def load_lake(conn: Any, through: str | None = None) -> Lake:
         f"where bar_size = '1d' and instrument_id = any(%s::text[]::uuid[]) and day >= %s::date {where}",
         args,
     ).fetchall()
-    grid = sorted({r[1] for r in rows})
+    grid = sorted({r[1] for r in rows} | ({next_day} if next_day else set()))
     days = np.array(grid, dtype="datetime64[D]")
     dx = {d: k for k, d in enumerate(grid)}
     ix = {i: k for k, i in enumerate(ids)}
@@ -662,6 +676,7 @@ class MemberDay:
     overnight: float  # prior close -> 09:35 over the members with a price (the co return)
     close: float  # rebuilt close-to-close return
     left_out: int  # member prices dropped as bad
+    split_assumed: list[str] = field(default_factory=list)  # live only: prices read as a split today
 
     @property
     def session(self) -> float:
@@ -676,6 +691,7 @@ def member_day(lake: Lake, w: np.ndarray, t: int, premarket: dict[str, tuple[int
     top = set(rows[np.argsort(-w[rows, t])[:10]].tolist())
     cov = pre = pre10 = w10 = m35 = w35 = close = 0.0
     out = 0
+    assumed: list[str] = []
     for k in rows:
         wt = float(w[k, t])
         if k in top:
@@ -690,6 +706,13 @@ def member_day(lake: Lake, w: np.ndarray, t: int, premarket: dict[str, tuple[int
         if np.isfinite(R[k, t]):
             close += wt * (R[k, t] / base - 1)
         bars, last, c35 = premarket.get(lake.symbol_on(k, t), (0, None, None))
+        if not np.isfinite(R[k, t]):
+            # A session still to close: no adjusted close says whether today is a split day.
+            first = last if bars > 0 and last is not None else c35
+            q = live_split(first / base) if first is not None else 1.0
+            if q != 1.0:
+                base *= q
+                assumed.append(f"{lake.symbol_on(k, t)} x{q:g}")
         if bars > 0 and last is not None:
             cov += wt
             r = last / base - 1
@@ -706,7 +729,7 @@ def member_day(lake: Lake, w: np.ndarray, t: int, premarket: dict[str, tuple[int
                 continue
             w35 += wt
             m35 += wt * r
-    return MemberDay(cov, pre, pre10 / max(w10, 1e-9), w35, m35 / max(w35, 1e-9), close, out)
+    return MemberDay(cov, pre, pre10 / max(w10, 1e-9), w35, m35 / max(w35, 1e-9), close, out, assumed)
 
 
 def breadth(lake: Lake, index: str) -> np.ndarray:
@@ -893,9 +916,10 @@ def outlook_days(
     baa: dict[dt.date, float],
     premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
     event_days: set[dt.date],
+    w: np.ndarray | None = None,
 ) -> list[OutlookDay]:
     """Every day with official closes, a prior-close row and pre-market summaries."""
-    w = weights(lake, index)
+    w = weights(lake, index) if w is None else w
     dates = lake.dates
     br = dict(zip(dates, breadth(lake, index).tolist()))
     prior = prior_close_table(official, vix, baa, br)
