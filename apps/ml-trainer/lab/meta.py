@@ -630,9 +630,144 @@ def stage_account(home: Path, store_url: str | None, rule_id: str, day_from: str
     return {k: (len(v) if k == "trades" else v) for k, v in r.items() if k != "nav"}
 
 
+# ---------------------------------------------------------------------------
+# Pattern Lab's daily summary (UI spec v1 §2-§3, N791): regime numbers and today's rule signals
+
+
+SUMMARY_RULES = ("cap_strict", "cap_ndx", "pullback_v3b")
+SUMMARY_DAYS = 60
+SUMMARY_SIGNALS = 10
+SUMMARY_NEAR = 5
+REGIME_COLUMNS = {
+    "spyVsSma200": "mkt_spy_ma_dist_200",
+    "spyRet20": "mkt_spy_ret_20_1",
+    "spyRet1": "mkt_spy_ret_1",
+    "vix": "mkt_vix",
+    "vixVsMa20": "mkt_vix_vs_ma20",
+    "breadth200": "mkt_breadth_200",
+}
+ROW_COLUMNS = ("rev_ret_1", "rev_ret_5_1", "rev_ret_60_1", "mom_ma_dist_200", "rev_rsi_2", "liq_rel_vol_20")
+
+
+def load_recent(home: Path, universe: str, years: int = 2) -> tuple[Panel, np.ndarray]:
+    """The universe's rows from the latest ``years`` Parquet years, with the summary's columns,
+    and each row's sector."""
+    import pyarrow as pa  # noqa: PLC0415
+    import pyarrow.compute as pc  # noqa: PLC0415
+    import pyarrow.parquet as pq  # noqa: PLC0415
+
+    root = m.store_dir(home)
+    paths = sorted(root.glob("year=*/data.parquet"))[-years:]
+    if not paths:
+        raise SystemExit(f"No ml_v1 feature files under {root}")
+    want = sorted(set(panel_columns()) | set(REGIME_COLUMNS.values()) | set(ROW_COLUMNS))
+    parts = []
+    for path in paths:
+        t = pq.read_table(path, columns=["date", "instrument_id", "symbol", "universe", "sector", *want])
+        parts.append(t.filter(pc.equal(t["universe"], universe)))
+    f = pa.concat_tables(parts, promote_options="default")
+    dates = np.array(f["date"].to_pylist(), dtype="datetime64[D]")
+    sector = np.array(f["sector"].to_pylist(), dtype=object)
+    cols = {c: f[c].to_numpy(zero_copy_only=False).astype(np.float64) for c in want}
+    cols["_order"] = np.arange(len(dates), dtype=np.float64)
+    panel = panel_from(universe, dates, np.array(f["instrument_id"].to_pylist(), dtype=object),
+                       np.array(f["symbol"].to_pylist(), dtype=object), cols)
+    return panel, sector[panel.cols["_order"].astype(int)]
+
+
+def finite(x: float) -> float | None:
+    return float(x) if np.isfinite(x) else None
+
+
+def regime_series(panel: Panel) -> dict[str, Any]:
+    """The market columns on each of the last 60 sessions (they are the same on every row of a day)."""
+    days = panel.calendar[-SUMMARY_DAYS:]
+    first = {int(c): k for k, c in reversed(list(enumerate(panel.cix)))}
+    out: dict[str, Any] = {"days": [str(d) for d in days]}
+    for key, col in REGIME_COLUMNS.items():
+        out[key] = [finite(panel.cols[col][first[int(c)]]) for c in range(len(panel.calendar) - len(days), len(panel.calendar))]
+    return out
+
+
+def rule_summary(panel: Panel, sector: np.ndarray, rule: Rule) -> dict[str, Any]:
+    """The rule on the panel's latest day: every signal counted, the top 10 by the strategy's
+    ranking and up to 5 near misses (one condition short) with the condition they missed."""
+    last = len(panel.calendar) - 1
+    rows = np.flatnonzero(panel.cix == last)
+    checks: list[tuple[str, np.ndarray]] = []
+    for col, op, th in rule.conditions:
+        v = panel.cols[col][rows]
+        with np.errstate(invalid="ignore"):
+            checks.append((col, np.isfinite(v) & OPS[op](v, th)))
+    if rule.top_pct is not None and rule.top_by:
+        checks.append(("top_20pct", top_mask(panel, rule.top_by, rule.top_pct)[rows]))
+    ok = np.array([c for _, c in checks])
+    met = ok.sum(axis=0)
+    of = len(checks)
+    rank = panel.cols[rule.rank_by][rows]
+    key = np.where(np.isfinite(rank), -rank if rule.rank_desc else rank, np.inf)
+    order = np.lexsort((panel.symbol[rows].astype(str), key))
+
+    def row(k: int) -> dict[str, Any]:
+        r = rows[k]
+        c = lambda name: finite(panel.cols[name][r])  # noqa: E731
+        return {
+            "symbol": str(panel.symbol[r]),
+            "sector": sector[r] or None,
+            "signal": bool(met[k] == of),
+            "met": int(met[k]),
+            "of": of,
+            "missed": [name for name, hit in checks if not hit[k]],
+            "ret1": c("rev_ret_1"),
+            "ret5": c("rev_ret_5_1"),
+            "ret60": c("rev_ret_60_1"),
+            "maDist200": c("mom_ma_dist_200"),
+            "rsi2": c("rev_rsi_2"),
+            "relVolume": c("liq_rel_vol_20"),
+            "rankValue": c(rule.rank_by),
+        }
+
+    signals = [k for k in order if met[k] == of]
+    near = [k for k in order if met[k] == of - 1]
+    return {
+        "rule": rule.id,
+        "signals": len(signals),
+        "members": int(len(rows)),
+        "rows": [row(k) for k in signals[:SUMMARY_SIGNALS]] + [row(k) for k in near[:SUMMARY_NEAR]],
+    }
+
+
+def today_summary(home: Path) -> dict[str, Any]:
+    """The daily summary in the shape the app checks (``LabMlSummary``, packages/domain/src/lab/ml-summary.ts)."""
+    panels = {u: load_recent(home, u) for u in sorted({RULES[r].universe for r in SUMMARY_RULES})}
+    sp, _ = panels["sp500"]
+    as_of = str(sp.calendar[-1])
+    manifest = m.store_dir(home) / "manifest.json"
+    carried = False
+    if manifest.exists():
+        import json  # noqa: PLC0415
+
+        years = json.loads(manifest.read_text()).get("years", {})
+        carried = as_of in (years.get(as_of[:4], {}).get("provisional") or [])
+    rules = []
+    for rid in SUMMARY_RULES:
+        rule = RULES[rid]
+        panel, sector = panels[rule.universe]
+        if str(panel.calendar[-1]) != as_of:
+            continue  # a universe behind the other has no summary for the day
+        rules.append(rule_summary(panel, sector, rule))
+    return {"version": 1, "asOf": as_of, "vixCarried": carried, "regime": regime_series(sp), "rules": rules}
+
+
+def stage_summary(home: Path) -> dict[str, Any]:
+    s = today_summary(home)
+    m.write_json(meta_dir(home) / "summary.json", s)
+    return {"asOf": s["asOf"], "signals": {r["rule"]: r["signals"] for r in s["rules"]}}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m lab.meta")
-    ap.add_argument("stage", choices=["signals", "match", "account"])
+    ap.add_argument("stage", choices=["signals", "match", "account", "summary"])
     ap.add_argument("--home", required=True, help="the companion's home folder")
     ap.add_argument("--through", default=LIMIT_DAY, help="last signal day read from the store (default 2024-12-31)")
     ap.add_argument("--app-trades", help="match: CSV of the app's trades (rule, symbol, entry_day[, exit_day])")
@@ -647,6 +782,8 @@ def main(argv: list[str] | None = None) -> int:
     started = time.time()
     if a.stage == "signals":
         result = stage_signals(home, a.store_url, a.through, not a.include_bad_adjustments)
+    elif a.stage == "summary":
+        result = stage_summary(home)
     elif a.stage == "match":
         if not a.app_trades:
             raise SystemExit("match needs --app-trades <file.csv>")

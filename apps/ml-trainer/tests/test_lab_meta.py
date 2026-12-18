@@ -230,3 +230,55 @@ def test_excluded_signals_are_left_out() -> None:
     panel = cap_panel(cal, {"RTX": [k], "XOM": [k]}, ["RTX", "XOM"])
     g = meta.generate(panel, meta.RULES["cap_strict"], None, meta.BAD_ADJUSTMENTS)
     assert list(g["symbol"]) == ["XOM"]
+
+
+def write_summary_store(home, cal, rows_by_symbol: dict[str, dict[str, float]]) -> None:
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    cols = sorted(set(meta.panel_columns()) | set(meta.REGIME_COLUMNS.values()) | set(meta.ROW_COLUMNS))
+    recs: dict[str, list] = {"date": [], "instrument_id": [], "symbol": [], "universe": [], "sector": [], **{c: [] for c in cols}}
+    for d in cal:
+        for universe in ("sp500", "ndx"):
+            for sym, vals in rows_by_symbol.items():
+                recs["date"].append(d.astype(object))
+                recs["instrument_id"].append(f"id-{sym}")
+                recs["symbol"].append(sym)
+                recs["universe"].append(universe)
+                recs["sector"].append("Energy")
+                base = {"mkt_spy_ma_dist_200": -0.0199, "mkt_spy_ret_20_1": -0.0495, "mkt_spy_ret_1": 0.0329,
+                        "mkt_vix": 23.77, "mkt_vix_vs_ma20": 0.9858, "mkt_breadth_200": 0.504, "rev_rsi_2": 50.0}
+                for c in cols:
+                    recs[c].append(vals.get(c, base.get(c, 0.0)))
+    table = pa.table({**{k: v for k, v in recs.items() if k != "date"}, "date": pa.array(recs["date"], type=pa.date32())})
+    root = m.store_dir(home) / f"year={str(cal[0])[:4]}"
+    root.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table, root / "data.parquet")
+
+
+def test_daily_summary_regime_signals_and_near_misses(tmp_path) -> None:
+    cal = calendar("2026-12-15", 3)
+    cap = {"rev_ret_1": -0.06, "rev_ret_5_1": -0.04, "mkt_spy_ret_20_1": -0.05, "rev_ret_60_1": -0.2, "mkt_spy_ret_1": -0.01}
+    write_summary_store(
+        tmp_path,
+        cal,
+        {
+            "AAA": {**cap, "mom_ret_21": -0.10},
+            "BBB": {**cap, "mom_ret_21": -0.20},
+            "CCC": {**cap, "rev_ret_60_1": -0.05},  # one condition short
+            "DDD": {},
+        },
+    )
+    s = meta.today_summary(tmp_path)
+    assert s["asOf"] == str(cal[-1]) and s["version"] == 1
+    assert s["regime"]["days"] == [str(d) for d in cal]
+    assert s["regime"]["vix"] == [23.77] * 3 and s["regime"]["breadth200"][-1] == 0.504
+    cs = next(r for r in s["rules"] if r["rule"] == "cap_strict")
+    assert cs["signals"] == 2 and cs["members"] == 4
+    assert [r["symbol"] for r in cs["rows"]] == ["BBB", "AAA", "CCC"]  # ranked by 1-month return, then the near miss
+    assert cs["rows"][2]["signal"] is False and cs["rows"][2]["missed"] == ["rev_ret_60_1"]
+    assert cs["rows"][0]["met"] == 5 and cs["rows"][0]["of"] == 5 and cs["rows"][0]["sector"] == "Energy"
+    pb = next(r for r in s["rules"] if r["rule"] == "pullback_v3b")
+    assert pb["rows"][0]["of"] == 5 if pb["rows"] else True
+    assert {r["rule"] for r in s["rules"]} == {"cap_strict", "cap_ndx", "pullback_v3b"}
+    out = meta.stage_summary(tmp_path)
+    assert out["signals"]["cap_strict"] == 2 and (meta.meta_dir(tmp_path) / "summary.json").exists()
