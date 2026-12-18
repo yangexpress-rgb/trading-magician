@@ -217,3 +217,44 @@ mlSummary push: add `indexOutlook` (today's 4×2 predictions, yesterday's outcom
 - Trading on the outlook (no orders, no strategy gate). If a series passes and keeps a positive forward record for 250 days, a separate spec can test it as a gate for S00181/S00429.
 - Intraday updates after the open.
 - Magnitude prediction beyond the volatility-based range.
+
+## 14. Readings agreed with the owner (2026-12-18)
+
+Data check notes: part 1 (Drive "Index outlook – §5 data check, part 1") and the Mac's data check ("Daily index outlook v1.3: data check and suggested changes").
+
+1. **Labels.**
+   - No intraday SPX/NDX bars exist in our sources, so open(t) is the member-rebuilt level.
+   - The oc label comes entirely from the member rebuild: the 09:35 level (the close of each member's 09:30 5-minute bar) to the 16:00 level.
+   - The cc label uses official closes.
+   - The daily record's high and low come from the member rebuild. Cboe's chart file is not used.
+2. **Rebuild acceptance.** The rebuild is accepted only if every year has a correlation ≥ 0.995 with the official daily return and up/down agreement ≥ 97%. Otherwise that oc series is flagged.
+   - NDX 2024 measured 96.4% with SEC summary share counts.
+   - Re-check it with share counts as filed, including the 2023 special rebalance and the 2024 quarterly caps.
+3. **Weights.** Share counts as filed × price, without float adjustment.
+   - NDX's modified-cap rules are applied approximately.
+   - Multi-class names are counted per class.
+4. **Pre-open training period.** Pre-open trains on years whose median share of index weight traded by 09:05 is ≥ 50%.
+5. **FRED lag.** A FRED value dated d is used from d+2.
+6. **Training history.** Models start in 2016. CV folds are 2017–2021.
+   - Index and VIX history before 2016 (from 1990) feeds only the member-free parts of setups, reported separately.
+7. **Holdout.**
+   - The monthly job may train on 2025 onward, but until a series passes it scores only 2022–2024 and days after go-live.
+   - When a series first passes, the one-time 2025+ holdout score comes from the frozen pass model trained through 2024. It never comes from a monthly refit that has seen 2025–2026.
+8. **Setups.**
+   - The index-only part of each setup is tested on 1990–2024, with the pre-market version shown beside it.
+   - "Established" is corrected for the number of setup × series tests (Benjamini–Hochberg, q = 0.10).
+9. **Tiers.** When an established setup and the model point in opposite directions, the tier is "Mixed", not Strong.
+10. **Challengers.** Challengers are checked against the champion only at 120, 250 and 500 forward days.
+11. **Evening snapshot.**
+    - It is frozen when the official closes arrive, trying from 16:30 onward.
+    - If an official close is still missing before 09:30 (FRED NASDAQ100 may post the next morning), the rebuilt close is used and the snapshot is marked "rebuilt close".
+    - A close snapshot is valid if frozen before 09:30 on t using only data through the t−1 close.
+12. **Pre-open timeliness.** The server decides whether a pre-open prediction arrived before 09:30, by its arrival time, not the Mac's clock.
+13. **Owner's call of Dec 17, 2026.** It is recorded as "noted afterwards" and not scored.
+14. **Monthly note.**
+    - It reports the record, baselines and setups from month 1.
+    - The residual/error review starts after about 120 live days.
+15. **Phasing.**
+    - Phase 1 starts with the data step: members' pre-market bars, share counts as filed, TLT/HYG/LQD/GLD/UUP/USO, and the FOMC/CPI/NFP table.
+    - The 09:10 and 16:30 live jobs also run in Phase 1, recording baselines, setups and the owner's calls before the model exists.
+    - The pass bar (§8) is unchanged.

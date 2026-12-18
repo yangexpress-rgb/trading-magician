@@ -1,5 +1,6 @@
 import type { AlpacaClient } from '@tm/alpaca';
 import type { FetchRequest, LabSymbolBarsAnswer, TrackbSipAnswer } from '@tm/db';
+import { zonedWallTimeToIso } from '@tm/domain';
 
 /**
  * One page of Alpaca's consolidated (SIP) tape for the Track B study (brief
@@ -56,6 +57,7 @@ export async function fetchLabSymbolBars(
   req: FetchRequest<'lab_symbol_bars'>,
 ): Promise<LabSymbolBarsAnswer> {
   const out: Record<string, unknown[]> = Object.fromEntries(req.symbols.map((s) => [s, []]));
+  const { start, end } = labBarsSpan(req);
   let page: string | undefined;
   for (let i = 0; i < 200; i += 1) {
     const r = await client.data<{
@@ -63,9 +65,9 @@ export async function fetchLabSymbolBars(
       next_page_token?: string | null;
     }>('/v2/stocks/bars', {
       symbols: req.symbols.join(','),
-      timeframe: '1Day',
-      start: `${req.start}T00:00:00Z`,
-      end: `${req.end}T23:59:59Z`,
+      timeframe: req.timeframe ?? '1Day',
+      start,
+      end,
       adjustment: req.adjustment,
       feed: 'sip',
       limit: 10_000,
@@ -79,4 +81,23 @@ export async function fetchLabSymbolBars(
   return {
     bars: Object.fromEntries(Object.entries(out).map(([s, rows]) => [s, JSON.stringify(rows)])),
   };
+}
+
+/**
+ * The UTC span a lab_symbol_bars request covers: whole days for daily bars;
+ * for minute bars, `from` to `to` New York time on the one day. Alpaca's end
+ * is inclusive of bars starting before it, so 09:05 returns the 09:00 bar
+ * (ending 09:05) as the last 5-minute bar.
+ */
+export function labBarsSpan(req: FetchRequest<'lab_symbol_bars'>): { start: string; end: string } {
+  if (!req.timeframe || req.timeframe === '1Day' || !req.from || !req.to)
+    return { start: `${req.start}T00:00:00Z`, end: `${req.end}T23:59:59Z` };
+  const at = (hhmm: string) => {
+    const iso = zonedWallTimeToIso(`${req.start}T${hhmm}:00`, 'America/New_York');
+    if (!iso) throw new Error(`No New York time ${req.start} ${hhmm}`);
+    return new Date(iso).toISOString().replace('.000Z', 'Z');
+  };
+  // Alpaca counts a bar inside [start, end] by its start time: stop one second before `to`.
+  const end = new Date(Date.parse(at(req.to)) - 1000).toISOString().replace('.000Z', 'Z');
+  return { start: at(req.from), end };
 }
