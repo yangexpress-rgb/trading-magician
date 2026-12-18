@@ -258,3 +258,14 @@ Data check notes: part 1 (Drive "Index outlook – §5 data check, part 1") and 
     - Phase 1 starts with the data step: members' pre-market bars, share counts as filed, TLT/HYG/LQD/GLD/UUP/USO, and the FOMC/CPI/NFP table.
     - The 09:10 and 16:30 live jobs also run in Phase 1, recording baselines, setups and the owner's calls before the model exists.
     - The pass bar (§8) is unchanged.
+16. **Member rebuild: filed share counts** (measured on the Mac 2026-12-18; proposed to the owner).
+    - Each filing's count is the newest period it gives; later filings restating older quarters never replace a filed count.
+    - A count more than 1.5 times off the diluted share count implied by the same filings (trailing net income over diluted EPS) is rejected (COP's cover count ~1,000 times, WFC's August 2023 count half). `lab-shares rejected` lists them.
+    - Former holding companies' SEC numbers are read besides today's ticker's: XOM 34088, BLK 1364742, DIS 1001039, AVGO 1649338, CI 701221, FOX 1308161, APA 6769, DD 30554, DOW 29915.
+    - Companies that report the cover count by share class only (GOOGL, V, BRK.B) need their classes added by hand; `lab-shares gaps` lists them.
+17. **Member rebuild: NDX weight caps** (Nasdaq-100 methodology and its change log, read 2026-12-18; proposed to the owner).
+    - Quarterly (March, June, September, December), per company (all share classes together, GOOGL + GOOG): if a company is above 24%, it is cut to 20%; if the companies above 4.5% together exceed 48%, they are cut to 40% together. Smaller companies may move to keep rank order.
+    - December (annual), per security (share classes apart): a security above 15% is cut to 14%; if the five largest exceed 40% together, they are cut to 38.5%, and every other security is capped at the lesser of 4.4% and the fifth-largest weight.
+    - The 2023-07-24 special rebalance used the quarterly rule (companies above 4.5% together to 40%), on shares as of 2023-07-03.
+    - Multipliers are held between rebalances.
+    - From 2026-05-01 weights use Modified Market Cap (direct listings and ADRs: price times the lesser of reported shares and three times float shares); the live rebuild follows it from that date.

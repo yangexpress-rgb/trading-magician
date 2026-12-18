@@ -44,7 +44,8 @@ export interface FundamentalsLoadOptions {
 
 export type FundamentalsLoader = (
   userId: string,
-  instruments: readonly { id: string; symbol: string }[],
+  /** `cik` reads that SEC number in place of today's ticker's (Pattern Lab's former holding companies). */
+  instruments: readonly { id: string; symbol: string; cik?: number }[],
   load?: FundamentalsLoadOptions,
 ) => Promise<FundamentalsResult>;
 
@@ -93,7 +94,7 @@ export function fundamentalsLoader(options: FundamentalsLoaderOptions): Fundamen
     const ciks = await (provider.companies as NonNullable<typeof provider.companies>)(ctx);
     const cikOf = new Map<string, number>();
     for (const i of instruments) {
-      const cik = ciks.get(i.symbol.toUpperCase());
+      const cik = i.cik ?? ciks.get(i.symbol.toUpperCase());
       if (cik === undefined) {
         if (perSymbol)
           warnings.push(`${i.symbol}: no SEC filings, so its fundamentals are unknown`);

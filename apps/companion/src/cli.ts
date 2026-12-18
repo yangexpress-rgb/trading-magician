@@ -523,12 +523,13 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
 /**
  * Members' share counts as filed, for the index outlook's member rebuild (spec v1.3 §5):
  * `lab-shares fetch [--refresh]` asks the cloud's company feed for every member not yet
- * fetched; `lab-shares gaps` lists members without a filed count on days they were in an index.
+ * fetched; `lab-shares gaps` lists members without a usable filed count on days they were in
+ * an index; `lab-shares rejected` lists counts rejected against the diluted share count.
  */
 async function labShares(args: string[], home: string): Promise<number> {
   const action = args[0];
-  if (action !== 'fetch' && action !== 'gaps') {
-    err('Usage: tm-companion lab-shares <fetch|gaps> [--refresh]');
+  if (action !== 'fetch' && action !== 'gaps' && action !== 'rejected') {
+    err('Usage: tm-companion lab-shares <fetch|gaps|rejected> [--refresh]');
     return 2;
   }
   const config = await readConfig(home);
@@ -549,6 +550,16 @@ async function labShares(args: string[], home: string): Promise<number> {
         log: out,
       });
       out(`${r.withCounts} of ${r.members} member(s) asked have filed share counts.`);
+      return 0;
+    }
+    if (action === 'rejected') {
+      const rejected = await shares.rejectedShareCounts(store.sql);
+      out('symbol    period end   filed count        diluted (implied)  accession');
+      for (const r of rejected)
+        out(
+          `${r.symbol.padEnd(9)} ${r.periodEnd}   ${String(Math.round(r.shares)).padStart(16)}   ${String(Math.round(r.impliedDiluted)).padStart(16)}  ${r.accession}`,
+        );
+      out(`${rejected.length} filed count(s) rejected against the diluted share count.`);
       return 0;
     }
     const gaps = await shares.shareGaps(store.sql);

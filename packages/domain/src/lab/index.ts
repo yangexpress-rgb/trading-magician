@@ -9,3 +9,4 @@ export * from './ml-sectors';
 export * from './ml-v1';
 export * from './ml-labels';
 export * from './ml-summary';
+export * from './macro-events';
