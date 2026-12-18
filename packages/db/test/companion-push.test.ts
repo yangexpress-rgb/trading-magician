@@ -31,7 +31,6 @@ import { createTestDatabase, type TestDatabase } from './harness';
 
 /** The lab series seeded by migration 0180. */
 const LAB_SERIES = 'ml_v1-lgbm-xs5-sp500';
-const LAB_NOIX_SERIES = `${LAB_SERIES}-noix`;
 
 /**
  * The Local Companion's inbox (ADR 0117, S2 step 3a): the web app queues a
