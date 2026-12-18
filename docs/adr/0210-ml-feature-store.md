@@ -111,6 +111,13 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    the files again (`lab.ml_export.members`); only the current year's file is rewritten, so a
    change reaching into a finished year needs a new `feature_version`.
 
+Backup (2026-12-18, Yong): after each build that wrote something, the companion copies
+`lab/ml/ml_v1` to a folder Yong chooses (`tm-companion ml-backup <folder>` or `TM_ML_BACKUP_DIR`),
+as `ml_v1` with the copy before kept as `ml_v1.prev` (copied to `ml_v1.new` first, then swapped).
+A missing folder (a drive not plugged in) skips with a note; cloud-synced folders (iCloud,
+Google Drive, Dropbox, OneDrive, Box) are refused, and the Research Store is not used: the files
+stay on Yong's own disks.
+
 ## Consequences
 
 - Removed Nasdaq-100 names without an app listing go through Pattern Lab's former-member and
