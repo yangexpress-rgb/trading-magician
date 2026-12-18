@@ -179,6 +179,34 @@ describe('Local Companion data requests (ADR 0118)', () => {
     expect(most).toBeGreaterThan(1);
   });
 
+  it('waits minute bars by ticker in the bulk lane, daily bars in the companion’s own (index outlook §5)', async () => {
+    const minute = (i: number) => ({
+      symbols: ['AAPL'],
+      start: `2016-01-${String(4 + (i % 20)).padStart(2, '0')}`,
+      end: `2016-01-${String(4 + (i % 20)).padStart(2, '0')}`,
+      adjustment: 'raw' as const,
+      timeframe: '5Min' as const,
+      from: '04:00',
+      to: '09:35',
+    });
+    for (let i = 0; i < TRACKB_FETCH_OPEN_LIMIT; i += 1)
+      await asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'lab_symbol_bars', minute(i)));
+    await expect(
+      asUser(alice, (tx) => queueCompanionFetch(tx, who(), 'lab_symbol_bars', minute(0))),
+    ).rejects.toBeInstanceOf(FetchRefused);
+    // Daily bars by ticker (a lab pass) and other requests still have their room.
+    for (let i = 0; i < COMPANION_FETCH_OPEN_LIMIT; i += 1)
+      await asUser(alice, (tx) =>
+        queueCompanionFetch(tx, who(), 'lab_symbol_bars', {
+          symbols: ['AAPL'],
+          start: '2016-01-04',
+          end: '2016-12-30',
+          adjustment: 'raw',
+        }),
+      );
+    await answerCompanionFetches({ core: t.worker.db, answer, concurrency: 4 });
+  });
+
   it('keeps each person’s requests to themselves', async () => {
     const { id } = await asUser(alice, (tx) =>
       queueCompanionFetch(tx, who(), 'members', { universe: 'mine' }),
