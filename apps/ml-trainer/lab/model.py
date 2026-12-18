@@ -940,7 +940,21 @@ def stage_report(home: Path, series: Series, store_url: str | None) -> dict[str,
 
 def verdict(report: dict[str, Any], holdout_done: bool) -> dict[str, Any]:
     if not holdout_done:
-        return {"promoted": False, "why": "holdout not scored yet"}
+        # Walk-forward only (holdout kept sealed): a series that fails the walk-forward is not
+        # promoted and its holdout stays unread for a revised model (Yong, 2026-12-18).
+        walk = report["periods"].get("walk_2019_2024")
+        if walk is None:
+            return {"promoted": False, "why": "holdout not scored yet"}
+        wic, wt = walk["model"]["mean_ic"], walk["model"].get("nw_t")
+        top = walk["portfolio"]["top10"].get("annual_return")
+        ew = walk["portfolio"]["ew_universe"].get("annual_return")
+        beats = top is not None and ew is not None and top > ew
+        return {
+            "promoted": False,
+            "why": f"walk-forward only: rank IC {fmt(wic, 4)} (NW t {fmt(wt, 2)}), top-10 after costs {pct(top)} a year "
+            + ("beats" if beats else "does not beat")
+            + f" the equal-weighted universe {pct(ew)}; holdout kept sealed for a revised model",
+        }
     walk = report["periods"]["walk_2019_2024"]
     hold = report["periods"]["holdout"]
     wic, hic = walk["model"]["mean_ic"], hold["model"]["mean_ic"]
