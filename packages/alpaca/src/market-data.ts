@@ -496,5 +496,7 @@ function toSeries(
     )
     .digest('hex')
     .slice(0, 16);
-  return { bars, dataVersion: `${ALPACA_QUOTE_SOURCE}-${digest}`, warnings };
+  // N788: the version names the feed the bars came from (SIP since Dec 5, 2026), not
+  // the quote provider's id, so a run's provenance can be read from it.
+  return { bars, dataVersion: `alpaca-${ALPACA_DATA_FEED}-${digest}`, warnings };
 }

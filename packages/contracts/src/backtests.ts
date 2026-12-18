@@ -8,6 +8,7 @@ import {
   type PositionTimelineRow,
   type RunOutcome,
   type RunFailure,
+  type Provenance,
 } from '@tm/backtest';
 import { z } from 'zod';
 
@@ -81,6 +82,8 @@ export interface BacktestRunSummaryDto {
   } | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;
+  /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */
+  provenance: Provenance;
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {

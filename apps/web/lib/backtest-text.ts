@@ -12,7 +12,9 @@ import {
   type MembershipCoverage,
   type RunOutcome,
   type RunFailure,
+  type DataQuality,
 } from '@tm/backtest';
+import type { StartBacktestRequest } from '@tm/contracts';
 import type { BarInterval } from '@tm/domain';
 import { INTERVAL_LABELS } from '@tm/domain/strategy-text';
 import type { Tone } from '@tm/ui';
@@ -447,4 +449,60 @@ export function orderedWarnings(warnings: readonly BacktestWarning[]): RunWarnin
     .map((w, i) => ({ ...w, kind: kind(w.code), i }))
     .sort((a, b) => rank[a.kind] - rank[b.kind] || a.i - b.i)
     .map(({ i: _i, ...w }) => w);
+}
+
+/**
+ * N788 (spec Dec 18 P2-9): the Data quality lines of a run: series dropped
+ * with why, missing sessions and days with no volume, or that none were found.
+ */
+export function dataQualityLines(q: DataQuality): string[] {
+  const lines: string[] = [];
+  const few = <T>(list: readonly T[], words: (t: T) => string) =>
+    `${list.slice(0, 5).map(words).join('; ')}${list.length > 5 ? `; and ${list.length - 5} more` : ''}`;
+  if (q.dropped.length > 0)
+    lines.push(
+      `Left out (${q.dropped.length}): ${few(q.dropped, (d) => `${d.symbol}, ${d.reason}`)}.`,
+    );
+  if (q.gaps.length > 0)
+    lines.push(
+      `Missing sessions in ${q.gaps.length} of ${q.seriesChecked} daily series: ${few(
+        q.gaps,
+        (g) =>
+          `${g.symbol} ${g.missingSessions} ${g.missingSessions === 1 ? 'session' : 'sessions'} (first ${g.first})`,
+      )}.`,
+    );
+  if (q.staleDays.length > 0)
+    lines.push(
+      `Days with no volume (a price carried, not traded): ${few(
+        q.staleDays,
+        (s) => `${s.symbol} ${s.days} ${s.days === 1 ? 'day' : 'days'}`,
+      )}.`,
+    );
+  if (lines.length === 0)
+    lines.push(
+      q.seriesChecked > 0
+        ? `No rows dropped, gaps or days without volume in ${q.seriesChecked} daily ${q.seriesChecked === 1 ? 'series' : 'series'}.`
+        : 'No rows dropped. Gaps and stale days are checked on daily series; this run read none.',
+    );
+  return lines;
+}
+
+/**
+ * N788: the same run again on today's data, one click from an IEX-era run:
+ * its dates and costs, its picked members, and its capital only when it was
+ * typed for that run (otherwise the server picks it again).
+ */
+export function rerunInputs(inputs: BacktestInputs): StartBacktestRequest {
+  return {
+    from: inputs.from,
+    to: inputs.to,
+    adjustment: inputs.adjustment,
+    slippageBps: inputs.slippageBps,
+    commissionPerShare: inputs.commissionPerShare,
+    commissionMin: inputs.commissionMin,
+    maxVolumePct: inputs.maxVolumePct,
+    borrowRatePct: inputs.borrowRatePct,
+    ...(inputs.symbols ? { symbols: inputs.symbols } : {}),
+    ...(inputs.capitalSource === 'override' ? { initialCapital: inputs.initialCapital } : {}),
+  };
 }

@@ -406,7 +406,7 @@ describe('routing through a custom feed', () => {
 
   it('asks the backup for intervals it lacks, and when it is held back by its limit', async () => {
     const hourly = await history(userA).getBars({ ...barsRequest(), interval: '1h' });
-    expect(hourly.dataVersion).toMatch(/^alpaca-iex-/);
+    expect(hourly.dataVersion).toMatch(/^alpaca-sip-/);
     expect(hourly.warnings[0]).toMatch(
       /backup feed Alpaca prices because Custom prices could not give them: .*daily bars only/,
     );
@@ -432,7 +432,7 @@ describe('routing through a custom feed', () => {
     expect(one.dataVersion).toMatch(/^custom-/);
     const two = await history(userA).getBars(barsRequest('2026-07-01', '2026-07-31'));
     expect(asked).toHaveLength(1);
-    expect(two.dataVersion).toMatch(/^alpaca-iex-/);
+    expect(two.dataVersion).toMatch(/^alpaca-sip-/);
     expect(two.warnings[0]).toMatch(/Held back: its limit of 1 requests a minute is used up/);
     // Back to the default limit for the rest.
     const relaxed = await runTest(userA, customCredentialId);
@@ -564,7 +564,7 @@ describe('routing through a custom feed', () => {
     expect(real).toHaveLength(4);
     expect(real.every((r) => r.primary.name === 'Alpaca prices' && r.fallback === null)).toBe(true);
     const series = await history(userA).getBars(barsRequest());
-    expect(series.dataVersion).toMatch(/^alpaca-iex-/);
+    expect(series.dataVersion).toMatch(/^alpaca-sip-/);
     expect(series.bars).toHaveLength(21);
     const left = await t.ownerSql`select count(*)::int as n from custom_feed_cache`;
     expect(left[0]!.n).toBe(0);

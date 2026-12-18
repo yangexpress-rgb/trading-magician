@@ -228,7 +228,7 @@ describe('routing a real instrument', () => {
       session: 'regular',
     });
     expect(bars).toHaveLength(21);
-    expect(dataVersion).toMatch(/^alpaca-iex-/);
+    expect(dataVersion).toMatch(/^alpaca-sip-/);
     expect(warnings.join(' ')).not.toMatch(/IEX/); // SIP feed (N609)
   });
 

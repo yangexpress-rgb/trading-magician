@@ -59,6 +59,8 @@ import {
   activeRunText,
   atOnceText,
   describeRun,
+  dataQualityLines,
+  rerunInputs,
   failureText,
   formatDay,
   formatMarketTime,
@@ -923,6 +925,18 @@ export function BacktestResults({
         </h2>
         <RunStatusBadge status={run.status} />
         <DataEraBadge era={run.dataEra} />
+        {/* N788: an IEX-era run is one click from the same run on today's data. */}
+        {run.dataEra === 'iex' && run.status === 'completed' && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={Boolean(state.active)}
+            data-testid="bt-rerun-sip"
+            onClick={() => void state.start(rerunInputs(run.inputs)).catch(() => undefined)}
+          >
+            Run again on SIP data
+          </Button>
+        )}
         {run.status === 'completed' && (
           <a
             href={apiClient.backtests.exportUrl(run.id)}
@@ -955,6 +969,22 @@ export function BacktestResults({
           supersedes N170's collapsed Run summary). */}
       <div className="mt-3">
         <p className="text-sm">{describeRun(run)}</p>
+        {/* N788 (spec Dec 18 P2-9): one provenance label per run. */}
+        {run.provenance && (
+          <p className="text-xs text-ink-muted" data-testid="bt-provenance">
+            Data: {run.provenance.label}
+          </p>
+        )}
+        {run.result?.dataQuality && (
+          <details className="mt-1 text-xs text-ink-muted" data-testid="bt-data-quality">
+            <summary className="cursor-pointer">Data quality</summary>
+            <ul className="mt-1 list-disc pl-5">
+              {dataQualityLines(run.result.dataQuality).map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         <details className="mt-1 text-xs text-ink-muted">
           <summary className="cursor-pointer">
             Run log
