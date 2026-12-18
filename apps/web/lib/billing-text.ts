@@ -50,7 +50,8 @@ export function usageRows(
 ): UsageRow[] {
   const raised = admin.allowances ?? [];
   const exempt = admin.exempt ?? [];
-  return COUNT_LIMITS.filter((k) => k !== 'concurrentBacktests').map((key) => ({
+  // N785 (spec Dec 18 P2-6): back tests at a time (waiting or running) show too.
+  return COUNT_LIMITS.map((key) => ({
     key,
     label: LIMIT_LABELS[key],
     used: usage[key],

@@ -361,6 +361,8 @@ describe('tools', () => {
 
     const listed = await call(token, 'list_backtests', { strategy: made.data.number });
     expect(listed.data.runs.map((r: { id: string }) => r.id)).toContain(run.data.runId);
+    // N785 (spec Dec 18 P2-6): the person's limit on back tests at once, and their use of it.
+    expect(listed.data.atOnce).toEqual({ waitingOrRunning: 1, allowed: expect.any(Number) });
     const read = await call(token, 'get_backtest', { runId: run.data.runId });
     expect(read.data).toMatchObject({ status: 'queued', cycles: { total: 0, items: [] } });
 

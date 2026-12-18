@@ -39,7 +39,9 @@ import {
   listLibraryEntries,
   listPlatforms,
   listStrategies,
+  loadPersonEntitlement,
   loadStrategyRow,
+  loadUsage,
   loadValidationContext,
   registerLibraryEntry,
   requestStockScreen,
@@ -364,7 +366,7 @@ const listBacktestsTool = tool({
   name: 'list_backtests',
   title: 'List back tests',
   description:
-    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest.',
+    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried and retryText. atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest.',
   scope: 'read',
   input: z.object({
     strategy: strategyRef,
@@ -378,7 +380,16 @@ const listBacktestsTool = tool({
       const id = await resolveStrategy(t, a.strategy);
       // N775 (spec Dec 18 Q5): the versions only when asked; the count always.
       const runs = await listBacktests(t, id, 20, { includeDataVersions: a.includeDataVersions });
-      return { strategyId: id, runs: asJson(runs) };
+      // N785 (spec Dec 18 P2-6): the person's limit on back tests at once, and their use of it.
+      const [entitlement, usage] = [await loadPersonEntitlement(t), await loadUsage(t)];
+      return {
+        strategyId: id,
+        atOnce: {
+          waitingOrRunning: usage.concurrentBacktests,
+          allowed: entitlement.limits.concurrentBacktests,
+        },
+        runs: asJson(runs),
+      };
     }),
 });
 
@@ -400,7 +411,7 @@ const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status, inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), metrics (metrics.perTrade: closed trades, average return per trade on its entry value, expectancy in $ and %, median hold in days; dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed.',
+    'A back test run: status (a failed run has failure: its cause — stopped_responding, data or engine — and whether it was retried), inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), metrics (metrics.perTrade: closed trades, average return per trade on its entry value, expectancy in $ and %, median hold in days; dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed.',
   scope: 'read',
   input: z.object({
     runId: z.uuid(),

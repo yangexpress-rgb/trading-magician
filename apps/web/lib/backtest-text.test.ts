@@ -1,8 +1,10 @@
-import type { BacktestMetrics } from '@tm/backtest';
+import { runFailure, type BacktestMetrics } from '@tm/backtest';
 import { describe, expect, it } from 'vitest';
 import {
   barsFromStrategy,
+  atOnceText,
   describeRun,
+  failureText,
   membershipText,
   membersAsOfText,
   DIRECTION_WORDS,
@@ -101,6 +103,19 @@ describe('back-test text', () => {
     expect(tiles['Median hold']?.value).toBe('3.50 days');
     // Runs from before these figures show none.
     expect(metricTiles(metrics).some((t) => PER_TRADE_LABELS.has(t.label))).toBe(false);
+  });
+
+  it('says how many back tests are at once against the limit, and why a run failed (N785)', () => {
+    expect(atOnceText(1, 2, false)).toBe(
+      '1 of 2 back tests waiting or running (your limit). Runs wait their turn for a free worker.',
+    );
+    expect(atOnceText(3, 25, true)).toContain('(your limit as an admin)');
+    expect(failureText(runFailure('The back test stopped responding and was abandoned', 2))).toBe(
+      'Cause: Timed out: the worker running it stopped responding (no heartbeat for 3 minutes). Retried once; every attempt stopped responding, so it was given up after 2 attempts.',
+    );
+    expect(failureText(runFailure('Bars for SPY could not be loaded: 404', 1))).toBe(
+      'Cause: Data: the bars or data it needs could not be loaded, or the strategy asks for data the back tester does not have. Not retried: the same inputs would fail the same way.',
+    );
   });
 
   it('names the capital a run used and where it came from (N783)', () => {
