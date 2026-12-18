@@ -24,6 +24,70 @@ export const LabCheckResult = z.object({
 });
 export type LabCheckResult = z.infer<typeof LabCheckResult>;
 
+/** A drop in the ML feature store's rows beyond this share of the day before raises an alert (spec §11). */
+export const ML_ROW_DROP_ALERT_PCT = 5;
+
+/**
+ * The ML feature store's last Parquet build on the host (spec §11 status row,
+ * N762, ADR 0210): the day, rows written, NaN share per column, run time.
+ */
+export const LabMlStore = z.object({
+  version: text(20),
+  /** Whether the last build finished. */
+  ok: z.boolean(),
+  ranAt: z.iso.datetime(),
+  /** The last day in the files. */
+  through: day.nullable(),
+  seconds: z.number().min(0).nullable(),
+  error: text(400).nullable(),
+  rowsLastDay: z.number().int().min(0).nullable(),
+  rowsDayBefore: z.number().int().min(0).nullable(),
+  /** (day before − last day) / day before, in percent; negative when rows grew. */
+  rowDropPct: z.number().nullable(),
+  labelsThrough: day.nullable(),
+  /** Days whose market context was carried from the session before (a late feed). */
+  carriedDays: z.array(day).max(10),
+  /** Rank columns failing spec §12.4 on the last day, "universe:column". */
+  rankFailures: z.array(text(80)).max(20),
+  /** NaN share per column on the last day, highest first. */
+  nan: z.array(z.object({ column: text(60), share: z.number().min(0).max(1) })).max(200),
+});
+export type LabMlStore = z.infer<typeof LabMlStore>;
+
+/** Rows on the last day and the day before from a build's rows per day, and the drop in percent. */
+export function mlRowDrop(rowsByDay: Record<string, number>): {
+  last: number | null;
+  before: number | null;
+  dropPct: number | null;
+} {
+  const days = Object.keys(rowsByDay).sort();
+  const at = (k: number) => {
+    const d = days[days.length - k];
+    return d === undefined ? null : (rowsByDay[d] ?? null);
+  };
+  const last = at(1);
+  const before = at(2);
+  const dropPct =
+    last !== null && before ? Math.round(((before - last) / before) * 10_000) / 100 : null;
+  return { last, before, dropPct };
+}
+
+/** The one-line ML feature store status. */
+export function labMlLine(m: LabMlStore): string {
+  if (!m.ok)
+    return `ML feature store ${m.version}: the last build failed (${labDay(m.ranAt.slice(0, 10))}).`;
+  if (!m.through) return `ML feature store ${m.version}: no files yet.`;
+  const parts = [`ML feature store ${m.version}: files to ${labDay(m.through)}`];
+  if (m.rowsLastDay !== null) parts.push(`${plural(m.rowsLastDay, 'row')} that day`);
+  if (m.rowDropPct !== null && m.rowDropPct > ML_ROW_DROP_ALERT_PCT)
+    parts.push(`${m.rowDropPct}% fewer than the day before`);
+  if (m.labelsThrough) parts.push(`labels to ${labDay(m.labelsThrough)}`);
+  if (m.carriedDays.length)
+    parts.push(`market context carried on ${plural(m.carriedDays.length, 'day')}`);
+  if (m.rankFailures.length) parts.push(`${plural(m.rankFailures.length, 'rank column')} off`);
+  return `${parts.join(' · ')}.`;
+}
+
 export const LabStatusPush = z.object({
   madeAt: z.iso.datetime(),
   host: z.object({
@@ -93,6 +157,8 @@ export const LabStatusPush = z.object({
   }),
   market: z.array(z.object({ symbol: text(10), lastDay: day.nullable() })).max(10),
   checks: z.array(LabCheckResult).max(20),
+  /** The ML feature store's last build (N762); absent from older hosts. */
+  mlStore: LabMlStore.nullable().optional(),
 });
 export type LabStatusPush = z.infer<typeof LabStatusPush>;
 

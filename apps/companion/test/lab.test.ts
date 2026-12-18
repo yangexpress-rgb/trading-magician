@@ -271,8 +271,11 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
             version: 'ml_v1',
             written: [2026],
             last_day: '2026-12-17',
-            rows_by_day: {},
+            rows_by_day: { '2026-12-16': 30, '2026-12-17': 27 },
             seconds: 1,
+            rank_failures: [],
+            carried_days: ['2026-12-17'],
+            nan: { mkt_vix: 0, mom_ret_252_21: 0.25 },
           }),
         ],
       };
@@ -280,6 +283,25 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect((await exportMlParquet(sql, run))?.last_day).toBe('2026-12-17');
     expect(await exportMlParquet(sql, run)).toBeNull();
     expect(runs).toBe(1);
+    // The status row (spec §11) and its alert: 27 rows against 30 is a 10% drop.
+    const { mlStoreStatus, mlStoreCheck } = await import('../src/lab-ml');
+    const ml = await mlStoreStatus(sql);
+    expect(ml).toMatchObject({
+      ok: true,
+      through: '2026-12-17',
+      rowsLastDay: 27,
+      rowsDayBefore: 30,
+      rowDropPct: 10,
+      carriedDays: ['2026-12-17'],
+    });
+    expect(ml!.nan[0]).toEqual({ column: 'mom_ret_252_21', share: 0.25 });
+    const check = mlStoreCheck(ml);
+    expect(check.passed).toBe(false);
+    expect(check.detail).toMatch(/10% fewer than the 30 the day before/);
+    expect(mlStoreCheck({ ...ml!, rowsLastDay: 29, rowDropPct: 3.33 }).passed).toBe(true);
+    expect(mlStoreCheck(null).passed).toBe(true);
+    // Later passes read a build without the drop.
+    await sql`update lab.ml_export set summary = jsonb_set(summary, '{rows_by_day}', '{"2026-12-17": 27}')`;
   });
 
   it('downloads a re-based adjusted history again in full, and stored features stay right', async () => {

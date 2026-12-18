@@ -721,6 +721,7 @@ export const NOTIFICATION_KINDS = [
   'account_alert',
   'option_sit_outs',
   'corporate_action',
+  'lab_alert',
 ] as const;
 export type NotificationKindDto = (typeof NOTIFICATION_KINDS)[number];
 
