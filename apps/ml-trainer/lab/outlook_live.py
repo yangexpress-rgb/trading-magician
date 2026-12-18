@@ -38,8 +38,11 @@ P_RANGE = (0.01, 0.99)
 YESTERDAY_STEP = 0.02
 #: A fit needs at least this many days.
 MIN_FIT_DAYS = 250
-#: A snapshot needs a prior close for at least this share of the index's members.
+#: A snapshot needs a prior close for at least this share of the index's members...
 MIN_MEMBERS_PRICED = 0.95
+#: ...and a share count, hence a weight, for at least this share. Kept apart (reading 31): a close
+#: still to arrive is worth waiting for, a member without a count is a gap in the tables.
+MIN_MEMBERS_WEIGHTED = 0.9
 
 
 class NotReady(Exception):
@@ -191,11 +194,25 @@ def source_weights(lake: ol.Lake, w: np.ndarray, t: int) -> dict[str, float]:
     return {name: round(100 * float(w[src == code, t].sum()), 2) for name, code in ol.SOURCE_NAMES}
 
 
+def member_gate(lake: ol.Lake, index: str, w: np.ndarray, t: int, close_col: int, day: dt.date) -> dict[str, Any]:
+    """Whether enough of the index's members on day ``t`` have a close in column ``close_col``
+    and a weight; raises NotReady otherwise. Returns the counts and the members without a weight."""
+    member = lake.member[index][:, t]
+    members = int(member.sum())
+    closed = int((member & np.isfinite(lake.R[:, close_col])).sum())
+    weighted = int((w[:, t] > 0).sum())
+    if members == 0 or closed < MIN_MEMBERS_PRICED * members:
+        raise NotReady(f"{index.upper()}: only {closed} of {members} members have a close for {day}")
+    unweighted = sorted(lake.symbol_on(int(k), t) for k in np.flatnonzero(member & ~(w[:, t] > 0) & np.isfinite(lake.R[:, close_col])))
+    if weighted < MIN_MEMBERS_WEIGHTED * members:
+        raise NotReady(f"{index.upper()}: only {weighted} of {members} members have a share count (without one: {', '.join(unweighted[:12])})")
+    return {"members": members, "members_priced": closed, "members_weighted": weighted, "members_unweighted": unweighted}
+
+
 def index_context(
     lake: ol.Lake,
     index: str,
     series: dict[str, dict[dt.date, float]],
-    premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
     events: set[dt.date],
     prior: dt.date,
     quoted: dict[str, set[dt.date]] | None = None,
@@ -205,28 +222,24 @@ def index_context(
     dates = lake.dates
     T = len(dates)
     w = ol.weights(lake, index, priced_today=False)
-    members = int(lake.member[index][:, -1].sum())
-    priced = int((w[:, -1] > 0).sum())
-    if members == 0 or priced < MIN_MEMBERS_PRICED * members:
-        raise NotReady(f"{index.upper()}: only {priced} of {members} members have a close for {prior}")
+    gate = member_gate(lake, index, w, T - 1, T - 2, prior)
     rebuilt = (w * ol.member_returns(lake.C, lake.R)).sum(0)
     official, filled = with_rebuilt(series[ol.OFFICIAL[index]], dates, rebuilt, prior)
     breadth = dict(zip(dates, ol.breadth(lake, index).tolist()))
     table = ol.prior_close_table(official, series["vix"], series["baa10y"], breadth, through=prior)
     if prior not in table:
         raise NotReady(f"{index.upper()}: no close and VIX history up to {prior}")
-    history = ol.outlook_days(lake, index, official, series["vix"], series["baa10y"], premarket, events, w=w)
     top = np.argsort(-w[:, -1])[:10]
     quoted = quoted or {}
     close_source = "rebuilt" if prior in filled else "quote" if prior in quoted.get(ol.OFFICIAL[index], ()) else "official"
     return {
         "w": w,
         "prior": table[prior],
-        "history": history,
+        # Every day's row, wanted only when a version is fitted: built when asked for.
+        "history": lambda pm: ol.outlook_days(lake, index, official, series["vix"], series["baa10y"], pm, events, w=w),
         "rebuilt_close": prior in filled,
         "detail": {
-            "members": members,
-            "members_priced": priced,
+            **gate,
             "close_source": close_source,
             "vix_source": "quote" if prior in quoted.get("vix", ()) else "official",
             "rebuilt_days": [str(d) for d in filled],
@@ -248,9 +261,11 @@ def snapshot(
     versions: Path,
     now: dt.datetime,
     quoted: dict[str, set[dt.date]] | None = None,
+    all_premarket: Callable[[], dict[dt.date, dict[str, tuple[int, float | None, float | None]]]] | None = None,
 ) -> dict[str, Any]:
     """One snapshot for the session ``day``: what is sent, the version behind it and the
-    full feature vector, so the day can be replayed (section 10b)."""
+    full feature vector, so the day can be replayed (section 10b). ``premarket`` need hold the
+    session's own day only when ``all_premarket`` can fetch every day for a fit."""
     dates = lake.dates
     if dates[-1] != day or len(dates) < 3:
         raise ValueError(f"The lake's last column must be {day}")
@@ -261,17 +276,19 @@ def snapshot(
     summaries = premarket.get(day, {})
     if kind == "preopen" and not summaries:
         raise NotReady(f"No pre-market summaries for {day} yet")
-    context = {index: index_context(lake, index, series, premarket, events, prior, quoted) for index in ol.INDEXES}
+    context = {index: index_context(lake, index, series, events, prior, quoted) for index in ol.INDEXES}
     through = month_end_before(day)
     name = version_name(day)
 
     def fit() -> dict[str, Any]:
+        # The first run of a month (or of a code version): every day's row, then the fit.
+        pm = all_premarket() if all_premarket else premarket
         return {
             "version": name,
             "code_version": ol.CODE_VERSION,
             "fit_through": str(through),
             "fitted_at": now.isoformat(),
-            "indexes": {i: fit_baselines([d for d in c["history"] if d.day <= through]) for i, c in context.items()},
+            "indexes": {i: fit_baselines([d for d in c["history"](pm) if d.day <= through]) for i, c in context.items()},
         }
 
     version, fitted = load_or_fit(versions, name, fit)
@@ -362,10 +379,7 @@ def outcome(
     outcomes, detail = [], {}
     for index in ol.INDEXES:
         w = ol.weights(lake, index)
-        members = int(lake.member[index][:, -1].sum())
-        priced = int((w[:, -1] > 0).sum())
-        if members == 0 or priced < MIN_MEMBERS_PRICED * members:
-            raise NotReady(f"{index.upper()}: only {priced} of {members} members have a close for {day}")
+        gate = member_gate(lake, index, w, len(dates) - 1, len(dates) - 1, day)
         md = ol.member_day(lake, w, len(dates) - 1, summaries)
         official = series[ol.OFFICIAL[index]]
         have = day in official and prior in official
@@ -381,8 +395,7 @@ def outcome(
             }
         )
         detail[index] = {
-            "members": members,
-            "members_priced": priced,
+            **gate,
             "rebuilt_cc": md.close,
             "official_cc": official[day] / official[prior] - 1 if have else None,
             "weight_0935": md.weight_0935,
@@ -415,7 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
             names = ("spx", "ndx", "vix", "baa10y")
-            premarket = ol.load_premarket(conn, a.day)
+            # The session's own summaries; every day's are read only when a version is fitted.
+            premarket = ol.load_premarket(conn, only=a.day)
             if a.stage == "outcome":
                 # Scored on the publishers' closes alone: a quote's close does not count here (reading 29).
                 result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior)
@@ -426,7 +440,10 @@ def main(argv: list[str] | None = None) -> int:
                 lake = ol.load_lake(conn, a.prior, next_day=day)
                 events = ol.load_event_days(Path(a.events) if a.events else None)
                 versions = Path(a.versions) if a.versions else ol.outlook_dir(Path(a.home)) / "versions"
-                result = snapshot(lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted)
+                result = snapshot(
+                    lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted,
+                    all_premarket=lambda: ol.load_premarket(conn, a.day),
+                )
     except NotReady as wait:
         out.write_text(json.dumps({"ready": False, "reason": str(wait)}))
         print(f"Not ready: {wait}")

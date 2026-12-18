@@ -63,6 +63,23 @@ export const SP500_CHANGES_AFTER_IMPORT: readonly IndexChange[] = [
 export const SP500_CHANGES_CHECKED = '2026-12-17';
 
 /**
+ * Nasdaq-100 changes after the imported file's last day, kept by hand from
+ * Nasdaq's announcements like the S&P 500's above. The annual reconstitution
+ * of December 2026 (Nasdaq's release of 2026-12-11): effective before the open
+ * on Monday 2026-12-21. The pairs only keep the list readable: Nasdaq names
+ * five that join and five that leave, not who replaces whom.
+ */
+export const NDX_CHANGES_AFTER_IMPORT: readonly IndexChange[] = [
+  { on: '2026-12-21', add: 'ANT', remove: 'ALNY' },
+  { on: '2026-12-21', add: 'GM', remove: 'CRWV' },
+  { on: '2026-12-21', add: 'HLT', remove: 'DXCM' },
+  { on: '2026-12-21', add: 'KMB', remove: 'MCHP' },
+  { on: '2026-12-21', add: 'MDLN', remove: 'ODFL' },
+];
+/** The last day the hand-kept Nasdaq-100 changes were checked against the announcements. */
+export const NDX_CHANGES_CHECKED = '2026-12-18';
+
+/**
  * The first quarterly S&P rebalance taking effect after `day`: before the open
  * on the Monday after the third Friday of March, June, September and December.
  */
@@ -168,10 +185,14 @@ export const SP500_PERIODS_THROUGH =
  * Point-in-time Nasdaq-100 membership (N756, imported from jmccarrell/n100tickers):
  * Pattern Lab's second universe and, since N765, the app's Nasdaq-100 back tests.
  */
-export const NDX_PERIODS: readonly MembershipPeriod[] = NDX_HISTORY_PERIODS.map(
-  ([symbol, from, to]) => ({ symbol, from, to }),
+export const NDX_PERIODS: readonly MembershipPeriod[] = applyIndexChanges(
+  NDX_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+  NDX_CHANGES_AFTER_IMPORT,
+  NDX_HISTORY_THROUGH,
 );
-export const NDX_PERIODS_THROUGH = NDX_HISTORY_THROUGH;
+/** The last day the periods describe: the import's, or the hand-kept changes' check when later. */
+export const NDX_PERIODS_THROUGH =
+  NDX_CHANGES_CHECKED > NDX_HISTORY_THROUGH ? NDX_CHANGES_CHECKED : NDX_HISTORY_THROUGH;
 
 /**
  * How current a group's member data is, as a back test or pattern scan reads

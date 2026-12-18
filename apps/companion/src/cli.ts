@@ -881,6 +881,13 @@ async function mlOutlookLive(
 ): Promise<number> {
   const outlook = await import('./lab-outlook');
   if (stage === 'status') {
+    const { outlookClockSeen } = await import('./lab-outlook-clock');
+    const seen = await outlookClockSeen(store.sql);
+    out(
+      seen
+        ? `The clock last looked at ${seen.toISOString()} (it looks every 30 seconds while the companion runs).`
+        : 'The clock has not run on this computer yet.',
+    );
     out('session     snapshot  frozen (New York)    reached the server   in time for   version');
     for (const r of await outlook.outlookStatus(store.sql)) {
       const inTime = r.counts

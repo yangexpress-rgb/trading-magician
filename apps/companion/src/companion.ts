@@ -18,6 +18,8 @@ import { join } from 'node:path';
 import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
+import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
+import { runOutlookClock } from './lab-outlook-clock';
 
 /** The companion's version, sent with each hello. */
 export const COMPANION_VERSION = '0.4.0';
@@ -356,26 +358,63 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       log: options.log,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
-    return await runJobs(
-      companionJobs(
-        store,
-        client,
-        trainer,
-        cloud,
-        miner,
-        labRuns,
-        options.log,
-        mlExport,
-        mlBackup,
-        mlSummary,
-      ),
-      options.signal,
-      {
-        ...options.hooks,
-        log: options.log,
-        onResult: (job, outcome) => recordJob(store.sql, job, outcome),
-      },
-    );
+    // The index outlook's clock (reading 30) runs beside the job loop: a long job there must
+    // not hold a snapshot past its hour. Its requests give up after three minutes, so one
+    // unanswered request cannot hold the next snapshot either. Tests with stand-ins leave it out.
+    const clockStop = new AbortController();
+    const stopClock = () => clockStop.abort();
+    options.signal.addEventListener('abort', stopClock, { once: true });
+    const outlookCloud = new CloudData(client, {
+      ...options.cloud,
+      signal: clockStop.signal,
+      timeoutMs: 3 * 60_000,
+    });
+    const outlookClock =
+      options.labExecutor || options.trainer
+        ? Promise.resolve()
+        : runOutlookClock(
+            {
+              sql: store.sql,
+              client,
+              ask: (kind, request) => outlookCloud.ask(kind, request),
+              stage: pythonOutlookStage({
+                home: options.home,
+                python: () => ensurePython(options.home, options.log),
+                storeUrl: store.url,
+                log: options.log,
+              }),
+              prepare: outlookPrepare(store.sql, outlookCloud, options.log),
+              log: options.log,
+            },
+            clockStop.signal,
+          );
+    try {
+      return await runJobs(
+        companionJobs(
+          store,
+          client,
+          trainer,
+          cloud,
+          miner,
+          labRuns,
+          options.log,
+          mlExport,
+          mlBackup,
+          mlSummary,
+        ),
+        options.signal,
+        {
+          ...options.hooks,
+          log: options.log,
+          onResult: (job, outcome) => recordJob(store.sql, job, outcome),
+        },
+      );
+    } finally {
+      // The store closes only after the clock's last look has finished.
+      stopClock();
+      options.signal.removeEventListener('abort', stopClock);
+      await outlookClock;
+    }
   } finally {
     await store.stop();
   }

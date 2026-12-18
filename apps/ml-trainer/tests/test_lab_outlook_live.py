@@ -167,17 +167,60 @@ def test_the_pre_open_snapshot_adds_the_implied_move_and_its_baseline(tmp_path):
 
 
 def test_a_split_on_a_day_still_to_close_is_read_from_the_pre_market_price():
-    assert live and o.live_split(0.5) == 0.5 and o.live_split(0.6666) == 2 / 3 and o.live_split(4.02) == 4
-    # An ordinary move, and a large one that is no common ratio, are left as moves.
+    # Halved or doubled at a common ratio: a split.
+    assert live and o.live_split(0.5) == 0.5 and o.live_split(0.251) == 0.25 and o.live_split(4.02) == 4
+    # An ordinary move, a large one that is no common ratio, and news near 5:4, 4:3 or 3:2 are moves
+    # (a member up 23.2% before the open on 2026-12-17 was read as a 5:4 split by the first rule).
     assert o.live_split(0.97) == 1.0 and o.live_split(0.58) == 1.0 and o.live_split(float("nan")) == 1.0
+    assert o.live_split(1.232) == 1.0 and o.live_split(1.33) == 1.0 and o.live_split(1.5) == 1.0
+    # Two thirds of the prior close is a 3:2 split or a fall of a third: unclear.
+    assert np.isnan(o.live_split(0.6666))
     days = grid("2024-03-04", 3)
-    R = np.array([[400.0, 400.0, np.nan], [50.0, 50.0, np.nan]])
+    R = np.array([[400.0, 400.0, np.nan], [50.0, 50.0, np.nan], [90.0, 90.0, np.nan], [30.0, 30.0, np.nan]])
     lake = lake_of(days, R)
     w = o.weights(lake, "spx", priced_today=False)
-    m = o.member_day(lake, w, 2, {"S0": (3, 100.5, None), "S1": (1, 50.5, None)})
+    m = o.member_day(lake, w, 2, {"S0": (3, 100.5, None), "S1": (1, 50.5, None), "S2": (2, 110.7, 111.0), "S3": (2, 20.0, 20.1)})
     # A 4:1 split today: the pre-market price is against a prior close of 100, not 400.
-    assert m.split_assumed == ["S0 x0.25"] and m.left_out == 0
-    assert np.isclose(m.pre, w[0, 2] * 0.005 + w[1, 2] * 0.01)
+    # Up 23% is a move and counts in full; two thirds of the prior close is left out and listed.
+    assert m.split_assumed == ["S0 x0.25", "S3 left out (x0.667: split or news)"] and m.left_out == 1
+    assert np.isclose(m.pre, w[0, 2] * 0.005 + w[1, 2] * 0.01 + w[2, 2] * 0.23)
+    assert np.isclose(m.coverage, 1 - w[3, 2])
+
+
+def test_a_member_without_a_share_count_is_named_and_does_not_stop_the_run(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 31, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    # One of twelve members has no count (a foreign filer): the run goes on and names it.
+    shares = lake.SH.copy()
+    shares[3] = np.nan
+    one = lake_of(lake.days, lake.R.copy(), shares=shares)
+    f = live.snapshot(one, series, pm, set(), day, last, "close", tmp_path, now)["features"]["spx"]
+    assert f["members"] == 12 and f["members_priced"] == 12 and f["members_weighted"] == 11 and f["members_unweighted"] == ["S3"]
+    # Two of twelve is below the 90% the weights need: a gap in the tables, named as such.
+    shares[5] = np.nan
+    with pytest.raises(live.NotReady, match="only 10 of 12 members have a share count .*S3, S5"):
+        live.snapshot(lake_of(lake.days, lake.R.copy(), shares=shares), series, pm, set(), day, last, "close", tmp_path, now)
+
+
+def test_a_run_that_fits_nothing_reads_only_the_sessions_own_pre_market(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 13, 13, 10, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    asked = []
+
+    def every_day():
+        asked.append(1)
+        return pm
+
+    today = {day: pm[day]}
+    first = live.snapshot(lake, series, today, set(), day, last, "preopen", tmp_path, now, all_premarket=every_day)
+    assert first["version_fitted_now"] and asked == [1]
+    # The version is on file: the history is neither read nor built again.
+    again = live.snapshot(lake, series, today, set(), day, last, "preopen", tmp_path, now, all_premarket=every_day)
+    assert again["version_fitted_now"] is False and asked == [1] and again["push"]["indexes"] == first["push"]["indexes"]
 
 
 def test_the_outcome_gives_the_three_returns_and_says_when_the_close_is_rebuilt():
