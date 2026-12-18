@@ -120,7 +120,7 @@ describe('quotes (§§7.1, 8.2) and the back-test fill (§11.1)', () => {
     expect(gate(q('1.55', '2.45'))).toMatchObject({
       code: 'option_spread_wide',
       message:
-        "The order for the ZZZ 105 call wasn't sent because its spread was 45% of the mid (the limit is 30%)",
+        "The order for the ZZZ 105 call wasn't sent because its spread was 45.00% of the mid (the limit is 30.00%)",
     });
     expect(gate(q('1.75', '2.25'))).toBeNull();
     expect(gate(q('0', '0'))).toMatchObject({ code: 'option_quote_missing' });

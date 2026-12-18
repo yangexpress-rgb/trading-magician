@@ -198,8 +198,8 @@ describe('collar anchored at release, never on a prior session (N325)', () => {
     expect(r.price).toMatchObject({ source: 'send_attempt', at: sec(3) });
     expect(r.movePct.toFixed(1)).toBe('6.0');
     expect(r.reason).toBe(
-      'Not sent: the price moved 6% while the order was being sent, from $50.00 at 9:30:01 AM ET ' +
-        '(release snapshot) to $53.00 at 9:30:03 AM ET (at the send attempt). The price collar allows 5%.',
+      'Not sent: the price moved 6.00% while the order was being sent, from $50.00 at 9:30:01 AM ET ' +
+        '(release snapshot) to $53.00 at 9:30:03 AM ET (at the send attempt). The price collar allows 5.00%.',
     );
     expect(r.reason).not.toMatch(/decided/);
   });

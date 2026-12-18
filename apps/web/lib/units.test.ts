@@ -32,7 +32,7 @@ describe('units on the value (N284)', () => {
 describe('two decimals on every number (N777)', () => {
   it('never shows one decimal', () => {
     expect(formatPct('3.1', true)).toBe('+3.10%');
-    expect(formatPct('5')).toBe('5%');
+    expect(formatPct('5')).toBe('5.00%');
     expect(formatCell(1.2e9, 'money')).toBe('$1.20B');
     expect(formatCell(2_000_000, 'volume')).toBe('2M');
   });

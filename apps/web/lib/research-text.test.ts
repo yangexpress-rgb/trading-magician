@@ -41,10 +41,10 @@ describe('research chart text', () => {
   });
 
   it('writes the change with its sign and a sentence for screen readers', () => {
-    expect(formatChange(10, 10)).toBe('+$10.00 (+10%)');
+    expect(formatChange(10, 10)).toBe('+$10.00 (+10.00%)');
     expect(formatChange(-2.5, -1.25)).toBe('−$2.50 (−1.25%)');
     expect(describeChart('DEMO-A', bars, '1m', '1d')).toBe(
-      'DEMO-A, daily prices over 1 month: up $10.00 (+10%), last $110.00, high $111.00, low $99.00, 3 bars.',
+      'DEMO-A, daily prices over 1 month: up $10.00 (+10.00%), last $110.00, high $111.00, low $99.00, 3 bars.',
     );
     // Scrolled or zoomed: the bars' own dates (N197).
     expect(describeChart('DEMO-A', bars, '1m', '1d', true)).toMatch(

@@ -1,4 +1,4 @@
-import { twoDecimalsPlain } from '@tm/domain';
+import { pctNumber } from '@tm/domain';
 import {
   COMPLETION_DAYS,
   loadData,
@@ -859,7 +859,7 @@ export function holdingsVsTarget(
       const nowPct = target.minus(l.fraction.times(100)).toDecimalPlaces(2);
       const left = l.quantity.abs().toString();
       const todo = l.quantity.isNegative() ? `${left} still to sell` : `${left} still to buy`;
-      return `${symbol(l.instrumentId)}: holds ${held(l.instrumentId).toString()} (${twoDecimalsPlain(nowPct.toNumber())}% of $${equity}) vs target ${twoDecimalsPlain(target.toNumber())}% (${todo})`;
+      return `${symbol(l.instrumentId)}: holds ${held(l.instrumentId).toString()} (${pctNumber(nowPct.toNumber())}% of $${equity}) vs target ${pctNumber(target.toNumber())}% (${todo})`;
     });
   return parts.join('; ');
 }

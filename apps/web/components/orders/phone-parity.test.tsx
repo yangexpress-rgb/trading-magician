@@ -32,7 +32,7 @@ describe('phone cards match the desktop lists', () => {
     expect(html).toContain('300 rejected');
     expect(html).toContain('10 active');
     expect(html).toContain('86 entering');
-    expect(html).toContain('32% (19 of 60)');
+    expect(html).toContain('32.00% (19 of 60)');
     expect(html).toContain('746.06');
     expect(html).toContain('Realized P/L (all runs)');
   });

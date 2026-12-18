@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import type { MigrationNote } from './migrate-v1';
 
 /**
@@ -116,7 +117,7 @@ export function migrateV3(input: Json): { doc: Json; notes: MigrationNote[] } {
     notes.push({
       code: 'trailing_stop_in_exit_when',
       effect: 'same',
-      message: `The ${String(trailing.percent)}% trailing stop is now the Exit when condition "Off best close since entry % > ${String(trailing.percent)}"; its exits are labelled Exit condition`,
+      message: `The ${shownPct(String(trailing.percent))}% trailing stop is now the Exit when condition "Off best close since entry % > ${String(trailing.percent)}"; its exits are labelled Exit condition`,
       where: `${at}exit.condition`,
     });
   }

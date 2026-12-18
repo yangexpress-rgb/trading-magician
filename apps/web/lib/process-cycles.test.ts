@@ -50,7 +50,7 @@ describe('options process ledger (fixture 1, S00181-ED cycles 50-53)', () => {
     });
     expect(structureWords(c!)).toBe('SPY 740P / 775C · exp Nov 25, 2026');
     expect(c!.legs.map((l) => [l.result, l.closeWords])).toEqual([
-      ['-2365.63', 'Closing trade $25.72 + 5% = $27.01'],
+      ['-2365.63', 'Closing trade $25.72 + 5.00% = $27.01'],
       ['145.78', 'No trade on expiry day: worth $0.00, expired worthless'],
     ]);
   });
@@ -173,7 +173,7 @@ describe('close vocabulary', () => {
         ),
       ),
     ).toBe('proximity');
-    expect(closeKind(sale('closedEarly', 'Profit target of 50% reached'))).toBe('target');
+    expect(closeKind(sale('closedEarly', 'Profit target of 50.00% reached'))).toBe('target');
     expect(closeKind(sale('closedEarly', 'Closed 21 days before expiry'))).toBe('dte');
     expect(closeKind(sale('closedEarly', 'Stop: The buy-back cost reached 2 × the credit'))).toBe(
       'stop',
@@ -199,7 +199,7 @@ describe('close vocabulary', () => {
         quantity: '1',
         side: 'buy',
       }),
-    ).toBe('Bought back at the expiry-day open: opening trade $1.00 + 5% = $1.05');
+    ).toBe('Bought back at the expiry-day open: opening trade $1.00 + 5.00% = $1.05');
     expect(
       legCloseWords('proximity', sale, {
         price: '0.95',
@@ -207,7 +207,7 @@ describe('close vocabulary', () => {
         quantity: '1',
         side: 'sell',
       }),
-    ).toBe('Sold at the expiry-day open: opening trade $1.00 − 5% = $0.95');
+    ).toBe('Sold at the expiry-day open: opening trade $1.00 − 5.00% = $0.95');
     expect(legCloseWords('proximity', sale, undefined)).toBeNull();
   });
 });

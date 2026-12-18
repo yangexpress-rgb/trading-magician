@@ -8,6 +8,7 @@ import {
   type DisplayPreferences,
   type OutlookCall,
   type OutlookCallWindow,
+  shownPct,
 } from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
@@ -52,7 +53,7 @@ export function OutlookCard({
             <li key={c.index} className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-medium">
                 Your call, {OUTLOOK_INDEX_NAMES[c.index]}: {c.direction === 'up' ? 'Up' : 'Down'}{' '}
-                {c.confidence}%
+                {shownPct(c.confidence)}%
               </span>
               <Badge tone="neutral">{OUTLOOK_TIER_WORDS[outlookCallTier(c.confidence)]}</Badge>
               <span className="text-ink-muted">

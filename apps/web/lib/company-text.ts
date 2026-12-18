@@ -1,4 +1,4 @@
-import { TWO_DECIMALS, twoDecimals } from '@tm/domain';
+import { TWO_DECIMALS, twoDecimals, pctNumber } from '@tm/domain';
 import type { CompanyMetrics, FiscalYearField } from '@tm/domain';
 
 /** Words and number formats for the company section in Quantitative Research (ADR 0031). */
@@ -30,7 +30,7 @@ export function formatCount(value: number | null | undefined): string {
 export function formatPct(value: number | null | undefined, signed = false): string {
   if (value == null) return '—';
   const sign = value < 0 ? '−' : signed && value > 0 ? '+' : '';
-  return `${sign}${twoDecimals(Math.abs(value))}%`;
+  return `${sign}${pctNumber(Math.abs(value))}%`;
 }
 
 export function formatMultiple(value: number | null | undefined): string {

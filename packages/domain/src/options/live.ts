@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import { addDays, NYSE_ZONE } from '../market/calendar';
 import { formatClock, type DisplayPreferences } from '../time';
 import { daysBetween } from './chain';
@@ -331,10 +332,10 @@ export function chainLiquidityWarning(input: {
   if (spreads.length === 0 || spreads.some((p) => p <= input.maxSpreadPct)) return undefined;
   const lo = Math.min(...spreads);
   const hi = Math.max(...spreads);
-  const range = lo === hi ? `${lo.toFixed(0)}%` : `${lo.toFixed(0)}% to ${hi.toFixed(0)}%`;
+  const range = lo === hi ? `${lo.toFixed(2)}%` : `${lo.toFixed(2)}% to ${hi.toFixed(2)}%`;
   return (
     `${view.symbol}'s options are currently wider than the spread limit: the ${input.right}s ` +
-    `near the pick on ${expiry.expiry} are ${range} of their mid (limit ${input.maxSpreadPct}%). ` +
+    `near the pick on ${expiry.expiry} are ${range} of their mid (limit ${shownPct(input.maxSpreadPct)}%). ` +
     'Expect frequent sit-outs. This is a warning only; you can still start.'
   );
 }

@@ -1,3 +1,4 @@
+import { pctNumber } from '@tm/domain';
 import type { AccountMonitorCardDto } from '@tm/contracts';
 
 /**
@@ -20,7 +21,7 @@ export function multipleText(multiple: string | null): string | null {
 
 /** A ratio as a whole percentage: "139%". */
 export function ratioText(ratio: string | null): string | null {
-  return ratio === null ? null : `${Math.round(Number(ratio) * 100)}%`;
+  return ratio === null ? null : `${pctNumber(Number(ratio) * 100)}%`;
 }
 
 export type StatusTone = 'neutral' | 'warn' | 'danger';

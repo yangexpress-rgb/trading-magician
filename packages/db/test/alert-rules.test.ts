@@ -398,7 +398,7 @@ describe('Hard error: the entry hold (checks 3–5)', () => {
     );
     expect(refused.kind).toBe('refused');
     expect(refused.kind === 'refused' && refused.message).toContain(
-      'Still 85% invested and 160% books',
+      'Still 85.00% invested and 160.00% books',
     );
     expect((await ruleIncidents(a))[0]!.resolvedAt).toBeNull();
     const after = await events(hard!.id);
@@ -499,7 +499,7 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
       status: 'open',
       scope: 'account',
       accountName: expect.stringMatching(/^Account /),
-      readings: '85% invested and 160% books',
+      readings: '85.00% invested and 160.00% books',
       holdsEntries: true,
     });
     const old = log.rows.find((r) => r.id === legacy!.id)!;
@@ -517,13 +517,13 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
 
     const detail = await as((tx) => incidentLogDetail(tx, hard!.id));
     expect(detail!.rule).toMatchObject({
-      notify: 'invested is over 50% and books are over 200%',
-      hard: 'invested is over 80% and books are over 150%',
+      notify: 'invested is over 50.00% and books are over 200.00%',
+      hard: 'invested is over 80.00% and books are over 150.00%',
       autoClose: false,
     });
     expect(detail!.events.map((e) => [e.kind, e.actor, e.readings])).toEqual([
-      ['opened', 'system', '85% invested and 160% books'],
-      ['resolve_refused', 'user', '85% invested and 160% books'],
+      ['opened', 'system', '85.00% invested and 160.00% books'],
+      ['resolve_refused', 'user', '85.00% invested and 160.00% books'],
     ]);
     expect(detail!.events[1]!.note).toContain('Note: too soon');
 
@@ -608,8 +608,8 @@ describe('the incident log (step 3: §7, check 6; N610, N611)', () => {
     ]);
     // Step 4 nit: the stored readings of the retired rule render in words.
     expect(d!.events.map((e) => e.readings)).toEqual([
-      '127% books ($129,422 of $102,216 equity)',
-      '127% books ($129,422 of $102,216 equity)',
+      '126.62% books ($129,422 of $102,216 equity)',
+      '126.62% books ($129,422 of $102,216 equity)',
     ]);
   });
 
@@ -630,8 +630,8 @@ describe('rule settings and edit (step 4: §3, check 7; N612)', () => {
   it('lists the rule as sentences and the read-only built-ins', async () => {
     const settings = await as((tx) => ruleSettings(tx, userId));
     const seed = settings.rules.find((r) => r.key === 'books_over_account')!;
-    expect(seed.notifyText).toBe('invested is over 50% and books are over 200%');
-    expect(seed.hardText).toBe('invested is over 80% and books are over 150%');
+    expect(seed.notifyText).toBe('invested is over 50.00% and books are over 200.00%');
+    expect(seed.hardText).toBe('invested is over 80.00% and books are over 150.00%');
     expect(settings.builtIns.length).toBe(13);
     expect(settings.builtIns.every((b) => b.terms.length > 0)).toBe(true);
     expect(settings.readings.map((r) => r.id)).toEqual([...RULE_READINGS]);
@@ -692,7 +692,7 @@ describe('rule settings and edit (step 4: §3, check 7; N612)', () => {
     const listed = (await as((tx) => ruleSettings(tx, userId))).rules.find(
       (r) => r.id === seed.id,
     )!;
-    expect(listed.hardText).toBe('invested is over 60% and books are over 150%');
+    expect(listed.hardText).toBe('invested is over 60.00% and books are over 150.00%');
 
     // Put the seed thresholds back for anything after this.
     await as((tx) =>
@@ -757,7 +757,7 @@ describe('group 1 conversions (step 5; N613)', () => {
     );
     expect(open).toMatchObject({ band: 'notification', holdsEntries: false, resolvedAt: null });
     expect(open!.summary).toContain(
-      '250% invested, past the notification line (invested is over 200%)',
+      '250.00% invested, past the notification line (invested is over 200.00%)',
     );
     await figures(a, '150000', later(1));
     await judge(a, later(1));

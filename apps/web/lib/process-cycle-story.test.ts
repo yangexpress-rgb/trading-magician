@@ -57,7 +57,7 @@ describe('the cycle story (P2, N704), fixture 1 cycle 51', () => {
     expect(d.label).toBe('Closed at expiry — bought back at final value');
     expect(d.lines[0]).toBe(`SPY at the expiry-day close: ${NOT_RECORDED} (not recorded).`);
     expect(d.lines[1]).toMatch(
-      /^SPY 740 put, expiring Wed Nov 25: Closing trade \$25\.72 \+ 5% = \$27\.01/,
+      /^SPY 740 put, expiring Wed Nov 25: Closing trade \$25\.72 \+ 5.00% = \$27\.01/,
     );
   });
 
@@ -111,7 +111,7 @@ describe('older runs and open cycles', () => {
     // 7.2134 credit, cheapest close 0.09 on Dec 8: 98.8% kept, a target of 50% would have fired;
     // the strategy had none, so this only checks the words read the recorded checks.
     expect(s.held[0]).toMatch(
-      /^Profit target 50% of the credit: did not fire; closest was 98\.75% on Tue, Dec 8, 2026\.$/,
+      /^Profit target 50.00% of the credit: did not fire; closest was 98\.75% on Tue, Dec 8, 2026\.$/,
     );
   });
 });

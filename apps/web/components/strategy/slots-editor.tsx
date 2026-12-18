@@ -33,6 +33,7 @@ import {
   type ScheduleDays,
   type ScheduleWhich,
   type StrategyDefinition,
+  shownPct,
 } from '@tm/domain';
 import { Card } from '@tm/ui';
 import {
@@ -234,7 +235,7 @@ function RankedLegsNote({
   const { editable } = useEditor();
   const r = definition.entry.rankedLegs;
   if (!r) return null;
-  const n = r.count.type === 'fixed' ? `top ${r.count.value}` : `top ${r.count.value}%`;
+  const n = r.count.type === 'fixed' ? `top ${r.count.value}` : `top ${shownPct(r.count.value)}%`;
   return (
     <div className="rounded-md border border-dashed border-line bg-surface p-2 text-sm" role="note">
       <p>

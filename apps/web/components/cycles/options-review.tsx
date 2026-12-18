@@ -1,6 +1,6 @@
 'use client';
 
-import { shownDecimal } from '@tm/domain';
+import { shownDecimal, shownPct } from '@tm/domain';
 import { Table, Td, Th } from '@tm/ui';
 import { Signed } from '@/components/signed';
 import { formatSignedMoney } from '@/lib/backtest-text';
@@ -24,7 +24,7 @@ export function OptionsReviewStrip({
     ['Cycles completed', r.completed.toLocaleString('en-US')],
     [
       'Win rate',
-      r.winRatePct === null ? '—' : `${shownDecimal(r.winRatePct)}% (${r.wins} of ${r.completed})`,
+      r.winRatePct === null ? '—' : `${shownPct(r.winRatePct)}% (${r.wins} of ${r.completed})`,
     ],
     [
       'Average net P/L',

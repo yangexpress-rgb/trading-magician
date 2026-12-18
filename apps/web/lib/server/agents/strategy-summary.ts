@@ -20,6 +20,8 @@ import {
   type MachineDefinition,
   type PlannedOrder,
   type StrategyDefinition,
+  shownPct,
+  pctNumber,
 } from '@tm/domain';
 
 /** N786: a leg in words, with its option's right, strike rule and expiry rule. */
@@ -33,8 +35,8 @@ function legWords(o: PlannedOrder, symbol: SymbolLookup, currency: string): stri
       : r.type === 'delta'
         ? `strike nearest ${r.delta} delta`
         : r.pct >= 0
-          ? `strike ${r.pct}% out of the money`
-          : `strike ${-r.pct}% in the money`;
+          ? `strike ${shownPct(r.pct)}% out of the money`
+          : `strike ${shownPct(-Number(r.pct))}% in the money`;
   return `${base} · ${o.option.right} options, ${strike}, expiry nearest ${o.option.expiryRule.targetDte} days out (at least ${o.option.expiryRule.minDte})`;
 }
 
@@ -65,7 +67,7 @@ export function strategySummary(
       const n =
         trade.ranking.count.type === 'fixed'
           ? `top ${trade.ranking.count.value}`
-          : `top ${trade.ranking.count.value}%`;
+          : `top ${shownPct(trade.ranking.count.value)}%`;
       lines.push(
         `Ranked by ${trade.ranking.metric} (${trade.ranking.direction === 'desc' ? 'highest' : 'lowest'} first), keeping the ${n}.`,
       );
@@ -137,7 +139,7 @@ export function strategySummary(
     r.maxInstrumentsHeld && `${r.maxInstrumentsHeld} instruments held`,
     // The whole-strategy trailing stop closes everything (N291): an agent must see it (S00039 review).
     r.trailingStopPct &&
-      `${r.trailingStopPct}% trailing stop on the whole strategy (closes every position)`,
+      `${shownPct(r.trailingStopPct)}% trailing stop on the whole strategy (closes every position)`,
     // N787 (spec Dec 18 P2-8): the flag with no percentage is an off chosen on purpose.
     !r.trailingStopPct &&
       r.trailingStopSet &&
@@ -174,11 +176,11 @@ export function machineSummary(m: MachineDefinition, symbol: SymbolLookup): stri
   ];
   for (const st of states) {
     const held = st.targets.map(
-      (t) => `${t.weightPct}% ${symbol(t.instrumentId) ?? t.instrumentId}`,
+      (t) => `${shownPct(t.weightPct)}% ${symbol(t.instrumentId) ?? t.instrumentId}`,
     );
     const cash = 100 - st.targets.reduce((n, t) => n + Number(t.weightPct), 0);
     lines.push(
-      `State "${st.name}": ${held.length > 0 ? `${held.join(', ')}${cash > 0 ? `, ${Number(cash.toFixed(2))}% cash` : ''}` : '100% cash'}.`,
+      `State "${st.name}": ${held.length > 0 ? `${held.join(', ')}${cash > 0 ? `, ${pctNumber(cash)}% cash` : ''}` : '100% cash'}.`,
     );
   }
   rows.forEach((row, i) => {
@@ -194,11 +196,11 @@ export function machineSummary(m: MachineDefinition, symbol: SymbolLookup): stri
   });
   const r = m.risk;
   const risk = [
-    r.maxOrderPctEquity && `at most ${r.maxOrderPctEquity}% of equity per order`,
-    r.maxStrategyPctEquity && `${r.maxStrategyPctEquity}% of equity in the strategy`,
+    r.maxOrderPctEquity && `at most ${shownPct(r.maxOrderPctEquity)}% of equity per order`,
+    r.maxStrategyPctEquity && `${shownPct(r.maxStrategyPctEquity)}% of equity in the strategy`,
     r.maxActiveOrders && `${r.maxActiveOrders} active orders`,
     r.dailyLossLimit && `USD ${r.dailyLossLimit} daily loss`,
-    r.maxDrawdownPct && `${r.maxDrawdownPct}% drawdown`,
+    r.maxDrawdownPct && `${shownPct(r.maxDrawdownPct)}% drawdown`,
   ].filter(Boolean);
   if (risk.length > 0) lines.push(`Risk limits: ${risk.join(', ')}.`);
   return lines;

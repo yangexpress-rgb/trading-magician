@@ -510,7 +510,7 @@ describe('the process amendment on paper', LIFECYCLE, () => {
     const exits = (await intents(s.id)).filter((r) => r.phase === 'flatten');
     expect(exits.map(contractOf).sort()).toEqual([c1, p1].sort());
     expect(exits[0]?.closeReason).toBe(
-      "Closed early: Block 1 (Buy call + put)'s profit target of 50% was reached on the set, so the app closes every leg of the set and the block's Closed early transition follows.",
+      "Closed early: Block 1 (Buy call + put)'s profit target of 50.00% was reached on the set, so the app closes every leg of the set and the block's Closed early transition follows.",
     );
     await fake.tick();
     clock += 5_000;

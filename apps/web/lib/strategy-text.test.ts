@@ -136,7 +136,9 @@ describe('strategy text', () => {
         'USD',
         { atrPeriod: 20, atrMultiple: '2' },
       ),
-    ).toBe('Buy 1% of equity at risk in DEMO-A, sized for a stop 2 × ATR(20) away · Market · Day');
+    ).toBe(
+      'Buy 1.00% of equity at risk in DEMO-A, sized for a stop 2 × ATR(20) away · Market · Day',
+    );
   });
 
   it('describes relative timing against a phase event or another leg', () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
+import { TWO_DECIMALS, shownPct } from '@tm/domain';
 import {
   ApiError,
   type StrategyDetailDto,
@@ -502,7 +502,7 @@ function StartDialog({
           [
             'Maximum exposure',
             machine.risk.maxStrategyPctEquity
-              ? `${shownDecimal(machine.risk.maxStrategyPctEquity)}% of equity` +
+              ? `${shownPct(machine.risk.maxStrategyPctEquity)}% of equity` +
                 (capitalProblem
                   ? ''
                   : ` (${dollars((Number(machine.risk.maxStrategyPctEquity) / 100) * Number(capital))} at the start)`)
@@ -620,7 +620,7 @@ function StartDialog({
               makes a new version with it, and this run starts on that version.
               {adding ? ' The runs already going keep their own version and capital.' : ''}
               {limitPreview && limitPreview.legs.length > 0
-                ? ` ${limitPreview.legs.length === 1 ? 'One leg' : `${limitPreview.legs.length} legs`} sized as % of initial capital ${limitPreview.legs.length === 1 ? 'comes' : 'come'} to: ${limitPreview.legs.map((l) => `${l.label} ${l.pct}% = ${dollars(l.to)}`).join(', ')}.`
+                ? ` ${limitPreview.legs.length === 1 ? 'One leg' : `${limitPreview.legs.length} legs`} sized as % of initial capital ${limitPreview.legs.length === 1 ? 'comes' : 'come'} to: ${limitPreview.legs.map((l) => `${l.label} ${shownPct(l.pct)}% = ${dollars(l.to)}`).join(', ')}.`
                 : ''}
             </p>
           )}

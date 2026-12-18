@@ -20,6 +20,7 @@ import {
   MIN_CROSS_SECTION,
   type FactorCategory,
   type FactorValues,
+  shownPct,
 } from '@tm/domain';
 import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Database, Transaction } from './client';
@@ -743,7 +744,7 @@ export async function promotePattern(
     longDescription: long,
     assets: `US stocks: ${universeLabel(cfg.universe)}`,
     entry: `${ruleWords(pattern.rule)} at a day's close.`,
-    exit: `Outcome window: ${cfg.outcome.horizon} trading days; target ${cfg.outcome.direction === 'spike' ? '+' : '−'}${cfg.outcome.pct}% from that close.`,
+    exit: `Outcome window: ${cfg.outcome.horizon} trading days; target ${cfg.outcome.direction === 'spike' ? '+' : '−'}${shownPct(cfg.outcome.pct)}% from that close.`,
     frequency: { kind: 'per', value: perYear, unit: 'years' },
     turnaround: { kind: 'every', value: cfg.outcome.horizon, unit: 'days' },
     direction: cfg.outcome.direction === 'spike' ? 'long_only' : 'short_only',

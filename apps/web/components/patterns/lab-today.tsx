@@ -8,6 +8,7 @@ import {
   twoDecimals,
   type LabMlSummary,
   type RegimeTile,
+  pctNumber,
 } from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 import type { ReactNode } from 'react';
@@ -93,7 +94,7 @@ function tileValue(t: RegimeTile): string {
   if (t.value === null) return '—';
   if (t.unit === 'pct')
     return t.id === 'breadth'
-      ? `${twoDecimals(Math.round(t.value * 10_000) / 100)}%`
+      ? `${pctNumber(Math.round(t.value * 10_000) / 100)}%`
       : pctText(t.value);
   return twoDecimals(t.value);
 }

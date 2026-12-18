@@ -173,7 +173,7 @@ describe('promotion (fixture 6)', () => {
       .from(strategyLibraryEntries)
       .where(eq(strategyLibraryEntries.id, result.id));
     expect(entry!.name).toContain('Pattern: ');
-    expect(entry!.longDescription).toContain('41 of 55 (75%)');
+    expect(entry!.longDescription).toContain('41 of 55 (74.55%)');
     expect(entry!.longDescription).toContain('1234 rules');
     expect(entry!.longDescription).toContain('survivorship');
 

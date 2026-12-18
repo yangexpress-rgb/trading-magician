@@ -186,7 +186,7 @@ describe('risk sizing and ATR stop text (v1.2 item 9)', () => {
 
   it('shows each step, so the quantity checks by hand', () => {
     expect(sizingText(sizing)).toEqual([
-      'Risk 1% of $100,000.00 equity = $1,000.00',
+      'Risk 1.00% of $100,000.00 equity = $1,000.00',
       'Stop distance 8.2468 = 2 × ATR(20) 4.1234',
       '$1,000.00 ÷ 8.2468 = 121 shares',
     ]);
@@ -365,7 +365,7 @@ describe('activeRunText (N774)', () => {
         queuePosition: null,
         progress: { stage: 'simulating', done: 1234, total: 5000, at },
       }),
-    ).toBe('Running the back test — 1,234 of 5,000 bars simulated (24%)');
+    ).toBe('Running the back test — 1,234 of 5,000 bars simulated (24.00%)');
     expect(
       activeRunText({
         status: 'running',

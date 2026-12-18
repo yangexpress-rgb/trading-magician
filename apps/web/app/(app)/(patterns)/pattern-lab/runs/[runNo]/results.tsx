@@ -30,7 +30,7 @@ const TONE: Record<LabVerdictCode, 'ok' | 'warn' | 'neutral' | 'danger'> = {
   too_few: 'neutral',
 };
 
-const pct = (x: number, digits = 2) => `${(x * 100).toFixed(digits)}%`;
+const pct = (x: number, _digits = 2) => `${(x * 100).toFixed(2)}%`;
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 
 /**

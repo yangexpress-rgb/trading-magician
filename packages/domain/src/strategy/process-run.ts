@@ -1,4 +1,4 @@
-import { twoDecimalsPlain } from '../decimals';
+import { twoDecimalsPlain, shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import { comboBuyingPower, type ComboLeg } from '../options/combo';
 import { optionStressLoss } from '../options/reserve';
@@ -976,7 +976,7 @@ export function blockExitReason(hit: BlockExitHit, blockName: string, set = fals
   if (hit.kind === 'optionStop')
     return `Closed early: ${blockName}'s stop fired: ${optionStopWords(hit)}, so the app closes ${what} and the block's Closed early transition follows.`;
   return hit.kind === 'optionTarget'
-    ? `Closed early: ${blockName}'s profit target of ${hit.pct}% was reached${set ? ' on the set' : ''}, so the app closes ${what} and the block's Closed early transition follows.`
+    ? `Closed early: ${blockName}'s profit target of ${shownPct(hit.pct)}% was reached${set ? ' on the set' : ''}, so the app closes ${what} and the block's Closed early transition follows.`
     : `Closed early: ${blockName} closes ${set ? what : 'its contract'} ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry, and the block's Closed early transition follows.`;
 }
 
@@ -1068,7 +1068,7 @@ export function processExitWords(exit: ProcessExit, set = false): string {
   const what = set ? 'the legs' : 'it';
   switch (exit.kind) {
     case 'optionTarget':
-      return `Close ${what} at a profit of ${exit.pct}% of the premium`;
+      return `Close ${what} at a profit of ${shownPct(exit.pct)}% of the premium`;
     case 'optionDte':
       return `Close ${what} ${exit.days} ${exit.days === 1 ? 'day' : 'days'} before expiry`;
     case 'optionRoll':

@@ -123,7 +123,7 @@ const money0 = (v: string) =>
 function legacyReadingsText(readings: unknown): string | null {
   const r = readings as { ratio?: unknown; books?: unknown; equity?: unknown } | null;
   if (!r || typeof r.ratio !== 'string' || !Number.isFinite(Number(r.ratio))) return null;
-  const pct = `${new Decimal(r.ratio).times(100).toDecimalPlaces(0).toString()}% books`;
+  const pct = `${new Decimal(r.ratio).times(100).toFixed(2)}% books`;
   return typeof r.books === 'string' && typeof r.equity === 'string'
     ? `${pct} (${money0(r.books)} of ${money0(r.equity)} equity)`
     : pct;

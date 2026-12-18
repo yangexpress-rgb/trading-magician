@@ -530,7 +530,9 @@ describe('options processes on paper', LIFECYCLE, () => {
     clock += 60_000;
     await pass();
     const exit = (await intents(s.id)).filter((r) => r.phase === 'flatten').at(-1);
-    expect(exit?.closeReason).toMatch(/^Closed early: Block 1 \(Buy put\)'s profit target of 100%/);
+    expect(exit?.closeReason).toMatch(
+      /^Closed early: Block 1 \(Buy put\)'s profit target of 100.00%/,
+    );
     await fake.tick();
     clock += 5_000;
     await pass();

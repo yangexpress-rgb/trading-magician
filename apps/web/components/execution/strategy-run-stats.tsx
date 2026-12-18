@@ -1,5 +1,5 @@
 import type { BacktestMetrics } from '@tm/backtest';
-import { shownDecimal } from '@tm/domain';
+import { shownDecimal, shownPct } from '@tm/domain';
 import { Card } from '@tm/ui';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -60,7 +60,7 @@ export function StrategyRunStatsCard({
     ['Running', s.open.toLocaleString('en-US')],
     [
       'Win rate',
-      s.winRatePct === null ? '—' : `${shownDecimal(s.winRatePct)}% (${s.wins} of ${s.completed})`,
+      s.winRatePct === null ? '—' : `${shownPct(s.winRatePct)}% (${s.wins} of ${s.completed})`,
     ],
     ['Wins / losses', `${s.wins} / ${s.losses}`],
     ['Net P/L (realised)', signed(s.net)],

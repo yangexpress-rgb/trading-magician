@@ -1,4 +1,4 @@
-import { shownDecimal } from '@tm/domain';
+import { shownDecimal, shownPct } from '@tm/domain';
 import type { PhaseName, StrategyDefinition } from '@tm/domain';
 import { Card } from '@tm/ui';
 import {
@@ -120,7 +120,7 @@ export function VersionSummary({
               unit === 'money'
                 ? `${baseCurrency} ${shownDecimal(String(v))}`
                 : unit === 'pct'
-                  ? `${shownDecimal(String(v))}%`
+                  ? `${shownPct(String(v))}%`
                   : typeof v === 'boolean'
                     ? String(v)
                     : shownDecimal(v),

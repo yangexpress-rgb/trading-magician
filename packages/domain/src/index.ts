@@ -19,7 +19,15 @@ export {
   zoneOffsetMinutes,
   type DisplayPreferences,
 } from './time';
-export { shownDecimal, TWO_DECIMALS, twoDecimals, twoDecimalsPlain } from './decimals';
+export {
+  PCT_DECIMALS,
+  pctNumber,
+  shownDecimal,
+  shownPct,
+  TWO_DECIMALS,
+  twoDecimals,
+  twoDecimalsPlain,
+} from './decimals';
 export * from './strategy';
 export * from './market';
 export * from './execution';

@@ -1,4 +1,4 @@
-import { TWO_DECIMALS } from '@tm/domain';
+import { TWO_DECIMALS, PCT_DECIMALS } from '@tm/domain';
 import type { ChartBar } from '@tm/contracts';
 import {
   formatDateTime,
@@ -199,7 +199,7 @@ export function formatChange(change: number, pct: number | null): string {
   const sign = change > 0 ? '+' : change < 0 ? '−' : '';
   const money = formatPrice(Math.abs(change));
   const percent =
-    pct === null ? '' : ` (${sign}${Math.abs(pct).toLocaleString('en-US', TWO_DECIMALS)}%)`;
+    pct === null ? '' : ` (${sign}${Math.abs(pct).toLocaleString('en-US', PCT_DECIMALS)}%)`;
   return `${sign}${money}${percent}`;
 }
 

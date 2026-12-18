@@ -1,4 +1,4 @@
-import { twoDecimalsPlain } from '../decimals';
+import { pctNumber } from '../decimals';
 import { z } from 'zod';
 import { STOCK_GROUP_IDS, stockGroup, type StockGroupId } from '../market/stock-groups';
 import {
@@ -84,7 +84,7 @@ export function universeLabel(u: PatternUniverse): string {
   return u.kind === 'options' ? 'Options universe' : stockGroup(u.id as StockGroupId).label;
 }
 
-const pct = (v: number) => `${twoDecimalsPlain(v)}%`;
+const pct = (v: number) => `${pctNumber(v)}%`;
 
 export function outcomeWords(o: PatternOutcome): string {
   return o.direction === 'spike'
@@ -164,7 +164,7 @@ export function patternChip(
 
 /** "41 of 55 (75%)": the holdout figure every list shows (§7: never the discovery rate). */
 export function hitRateWords(s: Pick<PatternWindowStats, 'n' | 'hits' | 'rate'>): string {
-  return s.n === 0 ? 'no occurrences' : `${s.hits} of ${s.n} (${Math.round(s.rate * 100)}%)`;
+  return s.n === 0 ? 'no occurrences' : `${s.hits} of ${s.n} (${pctNumber(s.rate * 100)}%)`;
 }
 
 /** A sensible theory name for a promoted pattern (§9). */

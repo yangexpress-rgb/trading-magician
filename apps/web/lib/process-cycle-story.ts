@@ -1,4 +1,4 @@
-import { shownDecimal, TWO_DECIMALS, twoDecimalsPlain } from '@tm/domain';
+import { twoDecimalsPlain, PCT_DECIMALS, shownPct } from '@tm/domain';
 import type { ProcessExitCheck } from '@tm/backtest';
 import type { ProcessExit } from '@tm/domain';
 import { formatMoney, formatSignedMoney } from '@/lib/backtest-text';
@@ -74,7 +74,7 @@ const signedPct = (n: number) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}%`;
-const pct1 = (n: number) => `${n.toLocaleString('en-US', TWO_DECIMALS)}%`;
+const pct1 = (n: number) => `${n.toLocaleString('en-US', PCT_DECIMALS)}%`;
 const legName = (l: Pick<CycleLeg, 'right' | 'strike'>) =>
   l.right && l.strike !== null ? `${l.strike} ${l.right}` : 'leg';
 const deltaWords = (d: number) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d).toFixed(2)}`;
@@ -106,7 +106,7 @@ function exitLines(exits: readonly ProcessExit[], checks: readonly ProcessExitCh
   const out: string[] = [];
   for (const e of exits) {
     if (e.kind === 'optionTarget') {
-      const name = `Profit target ${shownDecimal(e.pct)}% of the ${checks[0]?.side === 'buy' ? 'debit' : 'credit'}`;
+      const name = `Profit target ${shownPct(e.pct)}% of the ${checks[0]?.side === 'buy' ? 'debit' : 'credit'}`;
       const fired = checks.find((c) => c.fired === 'optionTarget');
       if (fired) {
         out.push(`${name}: fired at ${pct1(captured(fired) ?? 0)} kept — ${checkReading(fired)}.`);
@@ -165,7 +165,7 @@ function exitLines(exits: readonly ProcessExit[], checks: readonly ProcessExitCh
       );
     } else if (e.kind === 'optionPin') {
       out.push(
-        `Expiry-day close from ${e.time} ET of sold legs in the money${Number(e.bufferPct) > 0 ? ` or within ${e.bufferPct}% of the strike` : ''}: judged on the expiry day's close in a back test.`,
+        `Expiry-day close from ${e.time} ET of sold legs in the money${Number(e.bufferPct) > 0 ? ` or within ${shownPct(e.bufferPct)}% of the strike` : ''}: judged on the expiry day's close in a back test.`,
       );
     } else if (e.kind === 'optionDte') {
       const name = `Close ${e.days} days before expiry`;

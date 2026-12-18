@@ -1,4 +1,4 @@
-import { TWO_DECIMALS, twoDecimals } from '@tm/domain';
+import { TWO_DECIMALS, twoDecimals, shownPct } from '@tm/domain';
 import type {
   BacktestOrder,
   ConditionCheck,
@@ -260,7 +260,7 @@ export function comparisonEvidence(
     if (move !== undefined)
       element(
         'Expected move at entry',
-        move === null ? v(move) : `${formatValue(String(Number(move) * 100))}%`,
+        move === null ? v(move) : `${shownPct(Number(move) * 100)}%`,
         { inside: true },
       );
     add('mark', 'Latest close', barText(input('markAt'), e.interval));
@@ -390,7 +390,7 @@ export function describeOrder(o: BacktestOrder): string {
 }
 
 const money = (v: string | undefined) => (v === undefined ? '?' : formatMoney(v));
-const pct = (v: string | undefined) => `${v ?? '?'}%`;
+const pct = (v: string | undefined) => `${shownPct(v, '?')}%`;
 
 /** Why an order ended the way it did, in a sentence with its figures. */
 export function explainOrder(o: BacktestOrder): string {

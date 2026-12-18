@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import {
   CONTEXT_INSTRUMENT_ID,
@@ -329,10 +330,10 @@ export function describeTiming(
 const QUANTITY_UNITS = {
   units: (v: string) => v,
   notional: (v: string, ccy: string) => `${ccy} ${v} of`,
-  pct_equity: (v: string) => `${v}% of equity in`,
-  pct_capital: (v: string) => `${v}% of initial capital in`,
+  pct_equity: (v: string) => `${shownPct(v)}% of equity in`,
+  pct_capital: (v: string) => `${shownPct(v)}% of initial capital in`,
   risk: (v: string, ccy: string, q?: PlannedOrder['quantity']) =>
-    q?.amountIn === 'dollars' ? `${ccy} ${v} at risk in` : `${v}% of equity at risk in`,
+    q?.amountIn === 'dollars' ? `${ccy} ${v} at risk in` : `${shownPct(v)}% of equity at risk in`,
 } as const;
 
 /** One-line text for a leg, e.g. "Buy 100 DEMO-A · Limit at 99.5 · Day". */

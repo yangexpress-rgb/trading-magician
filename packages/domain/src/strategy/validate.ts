@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import { capitalOf, lossLimitAboveCapital, pctOfCapital } from './capital';
 import { stockGroup } from '../market/stock-groups';
@@ -1650,7 +1651,7 @@ function checkQuantity(
         add(
           'error',
           'exceeds_max_order_notional',
-          `"${o.legLabel}" is ${o.quantity.value}% of the ${capitalOf(def)} initial capital, ${amount}: larger than the strategy's maximum order size of ${def.risk.maxOrderNotional}`,
+          `"${o.legLabel}" is ${shownPct(o.quantity.value)}% of the ${capitalOf(def)} initial capital, ${amount}: larger than the strategy's maximum order size of ${def.risk.maxOrderNotional}`,
           qPath,
           o.id,
         );

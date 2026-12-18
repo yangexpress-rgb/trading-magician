@@ -1,4 +1,4 @@
-import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
+import { shownDecimal, PCT_DECIMALS, shownPct } from '@tm/domain';
 import type { BacktestRunStatusDto, BacktestRunSummaryDto, BacktestTradeDto } from '@tm/contracts';
 import {
   BACKTEST_INTERVAL_NAMES,
@@ -82,7 +82,7 @@ export function formatSignedMoney(value: string | number, currency = 'USD'): str
 export function formatPct(value: string | number | null, signed = false): string {
   if (value === null) return '—';
   const n = Number(value);
-  const body = `${Math.abs(n).toLocaleString('en-US', TWO_DECIMALS)}%`;
+  const body = `${Math.abs(n).toLocaleString('en-US', PCT_DECIMALS)}%`;
   if (!signed) return n < 0 ? `−${body}` : body;
   return n > 0 ? `+${body}` : n < 0 ? `−${body}` : body;
 }
@@ -263,7 +263,7 @@ export function activeRunText(
   if (p.stage === 'saving') return 'Running the back test — saving the results…';
   if (p.total <= 0) return 'Running the back test — simulating…';
   const pct = Math.floor((p.done / p.total) * 100);
-  return `Running the back test — ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')} bars simulated (${pct}%)`;
+  return `Running the back test — ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')} bars simulated (${shownPct(pct)}%)`;
 }
 
 export function linePath(values: readonly number[], width: number, height: number): ChartGeometry {
@@ -314,7 +314,7 @@ export function sizingText(sizing: NonNullable<BacktestTradeDto['sizing']>): str
   const lines = [
     dollars
       ? `Risk ${formatMoney(sizing.riskAmount ?? '0')}`
-      : `Risk ${sizing.riskPct}% of ${formatMoney(sizing.equity)} equity = ${formatMoney(budget)}`,
+      : `Risk ${shownPct(sizing.riskPct)}% of ${formatMoney(sizing.equity)} equity = ${formatMoney(budget)}`,
     `Stop distance ${sizing.stopDistance} = ${sizing.atrMultiple} × ATR(${sizing.atrPeriod}) ${sizing.atr}`,
     `${formatMoney(budget)} ÷ ${sizing.stopDistance} = ${sizing.riskQuantity} shares`,
   ];
@@ -336,7 +336,7 @@ export function atrStopText(stop: NonNullable<BacktestTradeDto['atrStop']>): str
 export function expectedMoveText(m: NonNullable<BacktestTradeDto['expectedMove']>): string {
   const pct = (Number(m.movePct) * 100).toFixed(2);
   const side = { either: 'either way', gain: 'gain only', loss: 'loss only' }[m.side];
-  return `Band ${shownDecimal(m.lower)}–${shownDecimal(m.upper)} = entry ${shownDecimal(m.entryPrice)} ± ${shownDecimal(m.multiple)} × ${pct}% (${m.horizon}-day expected move), ${side}`;
+  return `Band ${shownDecimal(m.lower)}–${shownDecimal(m.upper)} = entry ${shownDecimal(m.entryPrice)} ± ${shownDecimal(m.multiple)} × ${shownPct(pct)}% (${m.horizon}-day expected move), ${side}`;
 }
 
 export type TradeDirection = 'long' | 'short' | 'long_short';

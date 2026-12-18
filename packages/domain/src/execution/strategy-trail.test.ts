@@ -100,7 +100,7 @@ describe('strategy trailing stop (N290, ADR 0099)', () => {
     expect(
       strategyTrailText('1', { bestEquity: '100500', invested: '10500', firedEquity: '100380' }),
     ).toBe(
-      'The strategy fell $120.00 below its best since entry, more than 1% of the $10,500.00 in its positions ($105.00), so every position was closed.',
+      'The strategy fell $120.00 below its best since entry, more than 1.00% of the $10,500.00 in its positions ($105.00), so every position was closed.',
     );
   });
 });

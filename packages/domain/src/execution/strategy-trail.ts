@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 
 /**
@@ -82,7 +83,7 @@ export function strategyTrailText(limitPct: string, state: StrategyTrailState): 
   const invested = new Decimal(state.invested);
   return (
     `The strategy fell ${money(best.minus(at))} below its best since entry, more than ` +
-    `${limitPct}% of the ${money(invested)} in its positions ` +
+    `${shownPct(limitPct)}% of the ${money(invested)} in its positions ` +
     `(${money(invested.times(limitPct).div(100))}), so every position was closed.`
   );
 }

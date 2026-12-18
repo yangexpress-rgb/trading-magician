@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import { z } from 'zod';
 
 /**
@@ -80,7 +81,7 @@ export function labMlLine(m: LabMlStore): string {
   const parts = [`ML feature store ${m.version}: files to ${labDay(m.through)}`];
   if (m.rowsLastDay !== null) parts.push(`${plural(m.rowsLastDay, 'row')} that day`);
   if (m.rowDropPct !== null && m.rowDropPct > ML_ROW_DROP_ALERT_PCT)
-    parts.push(`${m.rowDropPct}% fewer than the day before`);
+    parts.push(`${shownPct(m.rowDropPct)}% fewer than the day before`);
   if (m.labelsThrough) parts.push(`labels to ${labDay(m.labelsThrough)}`);
   if (m.carriedDays.length)
     parts.push(`market context carried on ${plural(m.carriedDays.length, 'day')}`);

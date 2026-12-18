@@ -93,6 +93,7 @@ import {
   optionCombos,
   type HeldContract,
   bindCapital,
+  pctNumber,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import {
@@ -2875,7 +2876,7 @@ export function simulate({
   if (mode === 'none' && evaluatedSteps > 0 && unknownEntrySteps / evaluatedSteps > 0.2) {
     warnings.add(
       'insufficient_data',
-      `The Entry conditions could not be evaluated on ${Math.round((unknownEntrySteps / evaluatedSteps) * 100)}% of bars for lack of data`,
+      `The Entry conditions could not be evaluated on ${pctNumber((unknownEntrySteps / evaluatedSteps) * 100)}% of bars for lack of data`,
     );
   }
   if (staleSteps > 0) {

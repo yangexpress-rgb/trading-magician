@@ -11,7 +11,7 @@ describe('safety close reasons (N306)', () => {
     });
     expect(safetyCloseReason({ kind: 'strategy_trailing_stop', detail })).toBe(
       'Trailing stop (whole strategy), a Risk limit: The strategy fell $485.51 below its best ' +
-        'since entry, more than 1% of the $47,494.13 in its positions ($474.94), so every ' +
+        'since entry, more than 1.00% of the $47,494.13 in its positions ($474.94), so every ' +
         'position was closed.',
     );
     expect(safetyCloseReason({ kind: 'strategy_trailing_stop' })).toMatch(

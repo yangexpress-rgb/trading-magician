@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import type { MigrationNote } from './migrate-v1';
 
 /**
@@ -26,7 +27,7 @@ export function migrateV5(input: Json): { doc: Json; notes: MigrationNote[] } {
     notes.push({
       code: 'strategy_trailing_stop',
       effect: 'changes',
-      message: `Risk limits now include a ${MIGRATED_TRAILING_STOP_PCT}% trailing stop: every position closes when the strategy falls more than ${MIGRATED_TRAILING_STOP_PCT}% of the money in its positions below its best since entry`,
+      message: `Risk limits now include a ${shownPct(MIGRATED_TRAILING_STOP_PCT)}% trailing stop: every position closes when the strategy falls more than ${shownPct(MIGRATED_TRAILING_STOP_PCT)}% of the money in its positions below its best since entry`,
       where: 'risk.trailingStopPct',
     });
   }

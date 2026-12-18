@@ -21,11 +21,11 @@ const r = (books: string, invested: string): RuleReadings => ({
 
 describe('Books over the account, brief v0.2 §6 fixtures (N605)', () => {
   it.each([
-    ['A, today: 127% books, 13% invested', '127.00', '13.00', 'none'],
-    ['B: 210% books, 55% invested', '210.00', '55.00', 'notification'],
-    ['C: 160% books, 85% invested', '160.00', '85.00', 'hard'],
-    ['D: 210% books, 85% invested (hard wins)', '210.00', '85.00', 'hard'],
-    ['E: 160% books, 55% invested (each band needs both)', '160.00', '55.00', 'none'],
+    ['A, today: 127.00% books, 13.00% invested', '127.00', '13.00', 'none'],
+    ['B: 210.00% books, 55.00% invested', '210.00', '55.00', 'notification'],
+    ['C: 160.00% books, 85.00% invested', '160.00', '85.00', 'hard'],
+    ['D: 210.00% books, 85.00% invested (hard wins)', '210.00', '85.00', 'hard'],
+    ['E: 160.00% books, 55.00% invested (each band needs both)', '160.00', '55.00', 'none'],
   ])('%s', (_, books, invested, band) => {
     const step = ruleStep(def, blank, r(books, invested), 0);
     expect(step.kind).toBe('judged');
@@ -35,8 +35,8 @@ describe('Books over the account, brief v0.2 §6 fixtures (N605)', () => {
   });
 
   it('states its bands as sentences', () => {
-    expect(conditionSetText(def.notify)).toBe('invested is over 50% and books are over 200%');
-    expect(conditionSetText(def.hard)).toBe('invested is over 80% and books are over 150%');
+    expect(conditionSetText(def.notify)).toBe('invested is over 50.00% and books are over 200.00%');
+    expect(conditionSetText(def.hard)).toBe('invested is over 80.00% and books are over 150.00%');
   });
 });
 

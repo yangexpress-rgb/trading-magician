@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import {
   CONTEXT_INSTRUMENT_ID,
@@ -282,7 +283,7 @@ const money = (raw: string) => {
   }
 };
 
-const pct = (raw: string | null | undefined) => (raw == null ? '?' : `${readingText(raw)}%`);
+const pct = (raw: string | null | undefined) => (raw == null ? '?' : `${shownPct(raw)}%`);
 
 /** What a comparison needed, e.g. "≥ 8", "between 1 and 2", "holds". */
 export function neededText(leaf: ExplainLeaf): string {

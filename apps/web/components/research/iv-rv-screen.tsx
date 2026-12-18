@@ -4,6 +4,7 @@ import {
   type IvRvScreenOutput,
   type IvRvTest,
   type PutPick,
+  shownPct,
 } from '@tm/domain';
 import { Card, Table, Td, TdNumeric, Th } from '@tm/ui';
 import Link from 'next/link';
@@ -16,8 +17,7 @@ import { Ticker } from '@/components/ticker/ticker';
  * thresholds it used, its limitation lines, and every list.
  */
 
-const pct = (v: number | null | undefined, places = 1) =>
-  v == null ? '—' : `${(v * 100).toFixed(places)}%`;
+const pct = (v: number | null | undefined) => (v == null ? '—' : `${(v * 100).toFixed(2)}%`);
 const num = (v: number | null | undefined, places = 2) => (v == null ? '—' : v.toFixed(places));
 const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
@@ -50,7 +50,7 @@ export function thresholdLines(o: IvRvScreenOutput): { test: IvRvTest; text: str
   return [
     { test: 'ivPercentile', text: `IV percentile (1 year) ≥ ${t.minIvPercentile}` },
     { test: 'ivRvRatio', text: `IV / realised volatility ≥ ${t.minIvRvRatio.toFixed(2)}` },
-    { test: 'rv20', text: `RV20 ≤ ${pct(t.maxRv20, 0)} a year` },
+    { test: 'rv20', text: `RV20 ≤ ${pct(t.maxRv20)} a year` },
     {
       test: 'rv20VsRv60',
       text: t.maxRv20ToRv60 === 1 ? 'RV20 ≤ RV60' : `RV20 ÷ RV60 ≤ ${t.maxRv20ToRv60.toFixed(2)}`,
@@ -58,7 +58,7 @@ export function thresholdLines(o: IvRvScreenOutput): { test: IvRvTest; text: str
     { test: 'termStructure', text: `Term structure ≤ ${t.maxTermStructure.toFixed(2)}` },
     {
       test: 'tradeable',
-      text: `Δ≈${Math.abs(o.settings.put.targetPutDelta).toFixed(2)} put's spread ≤ ${t.maxPutSpreadPct}% of its mid`,
+      text: `Δ≈${Math.abs(o.settings.put.targetPutDelta).toFixed(2)} put's spread ≤ ${shownPct(t.maxPutSpreadPct)}% of its mid`,
     },
   ];
 }
@@ -76,7 +76,7 @@ function Liquidity({ row, limit }: { row: IvRvRow; limit: number }) {
     <span title={putText(p)}>
       {row.liquid ? 'Pass' : 'Fail'}
       {spread ? ` · ${spread}` : ''}
-      {!row.liquid && spread ? ` (limit ${limit}%)` : ''}
+      {!row.liquid && spread ? ` (limit ${shownPct(limit)}%)` : ''}
       <span className="block text-xs text-ink-muted">{putText(p)}</span>
     </span>
   );

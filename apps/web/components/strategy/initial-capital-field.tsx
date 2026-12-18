@@ -1,6 +1,6 @@
 'use client';
 
-import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
+import { TWO_DECIMALS, shownPct } from '@tm/domain';
 import {
   capitalChangePreview,
   capitalOf,
@@ -143,7 +143,7 @@ export function InitialCapitalField({
           <ul className="mt-1 list-disc pl-5">
             {shown.legs.map((l) => (
               <li key={l.id}>
-                {l.label}: {shownDecimal(l.pct)}% = {dollars(l.from)} → {dollars(l.to)}
+                {l.label}: {shownPct(l.pct)}% = {dollars(l.from)} → {dollars(l.to)}
               </li>
             ))}
             {shown.limits.map((l) => (

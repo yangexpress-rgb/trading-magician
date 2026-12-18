@@ -1,4 +1,4 @@
-import { AUCTION_OPENS_WARNING, PRICE_ADJUSTMENTS, decimalString } from '@tm/domain';
+import { AUCTION_OPENS_WARNING, PRICE_ADJUSTMENTS, decimalString, shownPct } from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -227,9 +227,9 @@ export function describeAssumptions(
       : `Market orders fill at the next bar's open with ${inputs.slippageBps} bps of slippage; stops fill at the stop or a worse open, with the same slippage`,
     'Limit orders fill at the limit, or at a better open, once a later bar trades through it',
     'Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules',
-    `Each fill takes at most ${inputs.maxVolumePct}% of a bar's volume; the rest stays working`,
+    `Each fill takes at most ${shownPct(inputs.maxVolumePct)}% of a bar's volume; the rest stays working`,
     commission,
-    `Short positions pay ${inputs.borrowRatePct}% a year in borrow cost; borrow is always available`,
+    `Short positions pay ${shownPct(inputs.borrowRatePct)}% a year in borrow cost; borrow is always available`,
     NO_LEVERAGE_ASSUMPTION,
     `Fills and valuation use ${inputs.adjustment === 'none' ? 'unadjusted' : inputs.adjustment === 'split_only' ? 'split-adjusted' : 'split- and dividend-adjusted'} prices`,
     'An Entry condition that is already true when the test starts must turn false before it can fire',

@@ -56,7 +56,7 @@ describe('explainOrder', () => {
         }),
       ),
     ).toBe(
-      'The next open was $74.20, 6% from the last close of $70.00. The price collar allows 5%.',
+      'The next open was $74.20, 6.00% from the last close of $70.00. The price collar allows 5.00%.',
     );
   });
 
@@ -76,7 +76,7 @@ describe('explainOrder', () => {
         }),
       ),
     ).toBe(
-      'The price was $74.20 at Mar 3, 2025, 9:40 AM ET, 6% from $70.00 at Mar 3, 2025, 9:40 AM ET (the last close when it was decided, the same session). The price collar allows 5%.',
+      'The price was $74.20 at Mar 3, 2025, 9:40 AM ET, 6.00% from $70.00 at Mar 3, 2025, 9:40 AM ET (the last close when it was decided, the same session). The price collar allows 5.00%.',
     );
     expect(
       explainOrder(
@@ -92,7 +92,7 @@ describe('explainOrder', () => {
         }),
       ),
     ).toBe(
-      "The price was $74.20 at Mar 3, 2025, 9:35 AM ET, 6% from $70.00 at Mar 3, 2025, 9:30 AM ET (release snapshot: the session's first price). The price collar allows 5%.",
+      "The price was $74.20 at Mar 3, 2025, 9:35 AM ET, 6.00% from $70.00 at Mar 3, 2025, 9:30 AM ET (release snapshot: the session's first price). The price collar allows 5.00%.",
     );
   });
 

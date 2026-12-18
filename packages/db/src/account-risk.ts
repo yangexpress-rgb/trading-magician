@@ -1,4 +1,4 @@
-import { effectivePrice, nyDate } from '@tm/domain';
+import { effectivePrice, nyDate, shownPct } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
@@ -511,7 +511,7 @@ export async function checkAccountDrawdown(
   // A kill switch or a daily-loss hold already stops entries.
   if (activeHalt(account, input.now)) return undefined;
   const pct = dd.pct.toDecimalPlaces(2).toFixed(2);
-  const summary = `${account.nickname} is ${pct}% below its high-water mark of ${money(dd.highWater)} (equity ${money(dd.equity)}), past its maximum drawdown of ${new Decimal(account.maxDrawdownPct).toFixed(2)}%. New entries are held until you release the hold; exits keep working and positions stay open.`;
+  const summary = `${account.nickname} is ${shownPct(pct)}% below its high-water mark of ${money(dd.highWater)} (equity ${money(dd.equity)}), past its maximum drawdown of ${new Decimal(account.maxDrawdownPct).toFixed(2)}%. New entries are held until you release the hold; exits keep working and positions stay open.`;
   await holdAccountEntries(tx, {
     userId: input.userId,
     accountId: input.accountId,

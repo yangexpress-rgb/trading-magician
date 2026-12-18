@@ -89,7 +89,7 @@ describe('Allow undefined risk (P0a, N560)', () => {
     expect(warnings).toContain('process_set_undefined_risk');
     const msg = r.warnings.find((w) => w.code === 'process_set_undefined_risk')?.message;
     expect(msg).toBe(
-      `Block 1 allows undefined risk: it sells more calls than it buys, so its loss has no limit as the price rises, and more puts than it buys, so it can lose down to a price of 0. Its loss is not capped; it counts at its stress loss, the worse of a 15% move either way. ${UNDEFINED_RISK_START_REFUSAL}`,
+      `Block 1 allows undefined risk: it sells more calls than it buys, so its loss has no limit as the price rises, and more puts than it buys, so it can lose down to a price of 0. Its loss is not capped; it counts at its stress loss, the worse of a 15.00% move either way. ${UNDEFINED_RISK_START_REFUSAL}`,
     );
     expect(UNDEFINED_RISK_START_REFUSAL).toBe('Alpaca does not accept uncovered short options.');
     const def = straddle(true);

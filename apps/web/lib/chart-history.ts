@@ -1,4 +1,4 @@
-import { TWO_DECIMALS } from '@tm/domain';
+import { PCT_DECIMALS } from '@tm/domain';
 import type { ChartRange } from '@tm/domain';
 import type { Bar } from './research-text';
 
@@ -118,7 +118,7 @@ export function percentFromFirst(bars: readonly (Bar | null)[]): {
 /** `+4.2%`, `−1.05%`, `0%`. */
 export function formatPercent(value: number): string {
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
-  return `${sign}${Math.abs(value).toLocaleString('en-US', TWO_DECIMALS)}%`;
+  return `${sign}${Math.abs(value).toLocaleString('en-US', PCT_DECIMALS)}%`;
 }
 
 /**

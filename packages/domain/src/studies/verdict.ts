@@ -106,21 +106,13 @@ export function formatStudyNumber(
 ): string {
   if (v === null) return '—';
   if (unit === 'pct') {
-    const p = places ?? Math.max(2, decimalsFor(v * 100));
-    return `${(v * 100).toFixed(p)}%`;
+    // Percentages always show two decimals (Yong, 2026-12-18).
+    return `${(v * 100).toFixed(2)}%`;
   }
   if (unit === 'count') return Math.round(v).toLocaleString('en-US');
   if (unit === 't') return v.toFixed(places ?? 2);
   if (unit === 'ratio') return v.toFixed(places ?? 2);
-  return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toFixed(places ?? 3);
-}
-
-/** Enough decimals to show a stored percentage as printed (0.182% not 0.18%), capped at 3. */
-function decimalsFor(x: number): number {
-  for (let p = 0; p <= 3; p += 1) {
-    if (Math.abs(Number(x.toFixed(p)) - x) < 1e-9) return p;
-  }
-  return 3;
+  return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toFixed(places ?? 2);
 }
 
 /** Deep equality for the lock check: the bar as uploaded against the bar as locked. */

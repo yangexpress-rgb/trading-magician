@@ -1,6 +1,6 @@
 'use client';
 
-import { TWO_DECIMALS } from '@tm/domain';
+import { TWO_DECIMALS, shownPct } from '@tm/domain';
 import {
   CONTEXT_INSTRUMENT_ID,
   mirrorsEntry,
@@ -292,7 +292,8 @@ function perInstrumentText(
   const count = trade.ranking?.count;
   if (!trade.splitTotal || !count)
     return `${v.toLocaleString('en-US', TWO_DECIMALS)}${unit} for each pick`;
-  if (count.type === 'percent') return `Split equally across the top ${count.value}% of the group`;
+  if (count.type === 'percent')
+    return `Split equally across the top ${shownPct(count.value)}% of the group`;
   const n = Math.max(1, count.value);
   const each = v / n;
   const shown = order.quantity.type === 'units' ? Math.floor(each) : Number(each.toFixed(2));
