@@ -46,7 +46,8 @@ export async function applyLabStatus(
     userId?: string;
   },
 ): Promise<Record<string, unknown>> {
-  const status = LabStatusPush.parse(input.payload);
+  // The daily summary is stored as its own artifact (storeMlSummary), not inside each status row.
+  const { mlSummary: rawSummary, ...status } = LabStatusPush.parse(input.payload);
   const [host] = await core.execute<{ connection_id: string | null }>(
     sql`select connection_id::text from lab_host where id = 1 for update`,
   );
@@ -66,7 +67,7 @@ export async function applyLabStatus(
     values ('status', ${input.connectionId}::uuid, ${input.source}, ${status.madeAt}::timestamptz,
       ${JSON.stringify(status)}::text::jsonb)
     returning id::text`);
-  const summary = await storeMlSummary(research, input.connectionId, input.source, input.payload);
+  const summary = await storeMlSummary(research, input.connectionId, input.source, rawSummary);
   const ml = status.mlStore;
   let mlRule: string | undefined;
   if (input.userId && ml?.ok && ml.through && ml.rowDropPct !== null) {
@@ -108,9 +109,8 @@ async function storeMlSummary(
   research: Database,
   connectionId: string,
   source: string,
-  payload: unknown,
+  raw: unknown,
 ): Promise<string | undefined> {
-  const raw = (payload as { mlSummary?: unknown } | null)?.mlSummary;
   if (raw === undefined || raw === null) return undefined;
   const parsed = LabMlSummary.safeParse(raw);
   if (!parsed.success) return 'refused';

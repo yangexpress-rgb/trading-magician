@@ -159,6 +159,12 @@ export const LabStatusPush = z.object({
   checks: z.array(LabCheckResult).max(20),
   /** The ML feature store's last build (N762); absent from older hosts. */
   mlStore: LabMlStore.nullable().optional(),
+  /**
+   * Pattern Lab's daily summary (N791, ADR 0213). Checked apart with LabMlSummary when the
+   * status is applied, so a summary that fails its check never refuses the status. Without
+   * this key the push check dropped it before it reached the apply step.
+   */
+  mlSummary: z.unknown().optional(),
 });
 export type LabStatusPush = z.infer<typeof LabStatusPush>;
 
