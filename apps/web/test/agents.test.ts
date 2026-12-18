@@ -371,7 +371,11 @@ describe('tools', () => {
       await as(userA, (tx) =>
         completeRun(tx, userA, run.data.runId, 'w-n766', {
           engineVersion: 'engine@1',
-          dataVersions: [],
+          // N775: as many series as an S&P 500 run reads (S00402 had thousands).
+          dataVersions: Array.from(
+            { length: 3000 },
+            (_, i) => `alpaca-sip-1d:${String(i).padStart(4, '0')}:2025-12-17:abcdef0123456789`,
+          ),
           assumptions: [],
           sharpeMethod: 'test',
           metrics: zero,
@@ -391,6 +395,17 @@ describe('tools', () => {
     ).toBe('completed');
     const relisted = await call(token, 'list_backtests', { strategy: made.data.number });
     const mine = relisted.data.runs.find((r: { id: string }) => r.id === run.data.runId);
+    // N775 (spec Dec 18 Q5): the list leaves the data versions out unless asked; the count stays.
+    expect(mine.dataVersions).toBeUndefined();
+    expect(mine.dataVersionCount).toBe(3000);
+    expect(JSON.stringify(relisted.data).length).toBeLessThan(30_000);
+    const withVersions = await call(token, 'list_backtests', {
+      strategy: made.data.number,
+      includeDataVersions: true,
+    });
+    const full = withVersions.data.runs.find((r: { id: string }) => r.id === run.data.runId);
+    expect(full.dataVersions).toHaveLength(3000);
+    expect(JSON.stringify(withVersions.data).length).toBeGreaterThan(30_000);
     expect(mine.outcome).toMatchObject({
       outcome: 'orders_rejected',
       reason: '0 trades — orders rejected for buying power',
@@ -400,7 +415,7 @@ describe('tools', () => {
       outcome: 'orders_rejected',
       flags: ['no_trades', 'orders_rejected'],
     });
-    // N774: a run can be canceled from the connector; a finished one is refused.
+    // N775: a run can be canceled from the connector; a finished one is refused.
     const another = await call(token, 'run_backtest', {
       strategy: made.data.id,
       endDate: '2026-09-30',

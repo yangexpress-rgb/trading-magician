@@ -50,7 +50,7 @@ export function csvCell(value: string | number | null | undefined): string {
 }
 
 export function tradesCsv(run: BacktestRunSummary, trades: readonly BacktestTradeRow[]): string {
-  const provenance = [run.versionNo, run.engineVersion, run.dataVersions.join(' ')];
+  const provenance = [run.versionNo, run.engineVersion, (run.dataVersions ?? []).join(' ')];
   const rows: (string | number | null)[][] = [];
   for (const t of trades) {
     const trade = [t.grossPnl, t.costs, t.netPnl, t.returnPct];

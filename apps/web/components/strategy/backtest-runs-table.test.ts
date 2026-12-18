@@ -37,6 +37,7 @@ function run(
     finishedAt: null,
     dataEra,
     outcome,
+    dataVersionCount: 0,
     queuePosition: null,
     progress: null,
   };
