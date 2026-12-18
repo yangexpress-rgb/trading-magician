@@ -338,6 +338,9 @@ def test_ndx_weights_a_low_float_member_on_three_times_its_float():
     # The S&P 500 has no such rule; NDX counts three times the float.
     assert abs(spx[0, 2] - 5.864 / 65.864) < 1e-9
     assert abs(ndx[0, 2] - 1.9167 / 61.9167) < 1e-9
+    # From the December 2026 rebalance its float is above a third and the rule lets go.
+    late = o.low_float_limits(lake_of(grid("2026-12-17", 4), R, shares=shares, symbols=symbols))["SPCX"]
+    assert late[1] == 3 * 1.4e9 and np.isinf(late[2])  # 2026-12-18, 2026-12-21
     # A member whose listed shares are below three times its float is not touched.
     shares[0] = 1.0e9
     assert abs(o.weights(lake_of(days, R, shares=shares, symbols=symbols), "ndx")[0, 2] - 1 / 61) < 1e-9
@@ -352,3 +355,15 @@ def test_foreign_members_without_a_filed_count_use_the_sourced_ones():
             assert shares[2] == at_year_end  # 2025-12-31
         else:
             assert 1.056e9 < shares[2] < 1.065e9
+
+
+def test_a_company_with_an_unlisted_class_is_counted_on_its_listed_class():
+    # Reading 31: a count that covers every class (a weighted-average count) is not used for these.
+    days = grid("2026-12-17", 4)
+    every_class = [o.Count(days[0], days[0], 1.3366e10)]
+    for symbol, listed in (("ANT", 7.7301e9), ("SPCX", 8.2465e9), ("MDLN", 8.98278e8)):
+        shares, src, _ = o.share_path(symbol, [], days, np.ones(4), every_class)
+        assert src.tolist() == [o.SRC_ESTIMATE] * 4 and shares[-1] == listed
+    # Anthropic enters under the low-float rule: three times the shares sold in its offering.
+    limit = o.low_float_limits(lake_of(days, np.full((1, 4), 10.0), symbols=["ANT"]))["ANT"]
+    assert np.isinf(limit[1]) and limit[2] == 3 * 1.127e9

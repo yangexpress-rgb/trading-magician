@@ -86,15 +86,19 @@ ADR_RATIO = {"NTES": 1 / 25, "JD": 1 / 2, "SHPG": 1 / 3, "BIDU": 1 / 8, "VOD": 1
 NDX_US_LISTED_SHARE = {"ASML": 0.22, "AZN": 0.187}
 #: Nasdaq's low-float rule, in force from 2026-05-01 (reading 31): a member is weighted on the
 #: lesser of its listed shares and three times its free float. Per member: the day a float
-#: takes effect in the index (its entry, or a quarterly rebalance) and the free float in shares.
+#: takes effect in the index (its entry, or a quarterly rebalance) and the free float in shares;
+#: infinite from the day its float is above a third of the listed shares and the rule lets go.
 #: Hand-kept and provisional: Nasdaq does not publish the floats it uses. SPCX from its entry
-#: on the float at listing, from the September 2026 rebalance on the float that fits its
-#: published weight after that rebalance (2.82%); ARM from the June 2026 rebalance, when the
-#: rule first reached members that were already in the index.
+#: on the float at listing; from the September 2026 rebalance on the float that fits its
+#: published weight after that rebalance (2.82%); from December 2026 free of the rule (lock-up
+#: releases put the float above a third: an inference, not a filed figure). ARM from the June
+#: 2026 rebalance, when the rule first reached members already in the index. ANT from its
+#: entry on the shares sold in its offering (the rest is locked up or held by insiders).
 NDX_FLOAT_MULTIPLE = 3.0
 NDX_LOW_FLOAT: dict[str, tuple[tuple[str, float], ...]] = {
-    "SPCX": (("2026-07-07", 6.389e8), ("2026-09-21", 1.4e9)),
+    "SPCX": (("2026-07-07", 6.389e8), ("2026-09-21", 1.4e9), ("2026-12-21", math.inf)),
     "ARM": (("2026-06-22", 1.41e8),),
+    "ANT": (("2026-12-21", 1.127e9),),
 }
 #: Share classes of one company that the store's filings do not tie together.
 SAME_COMPANY = (("GOOGL", "GOOG"),)
@@ -150,9 +154,14 @@ ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float], ...]] = {
     "FER": (("2024-12-31", 7.21807e8), ("2025-12-31", 7.20626e8)),
     "NBIS": (("2024-12-31", 2.35754e8), ("2025-12-31", 2.53017e8)),
     "TRI": (("2021-12-31", 4.86093e8), ("2024-12-31", 4.50473e8), ("2025-12-31", 4.48853e8), ("2026-03-31", 4.42934e8)),
+    # Companies with an unlisted class: NDX weights the listed class alone (reading 31). Class A
+    # shares from the 10-Q covers and the prospectuses (424B4).
+    "SPCX": (("2026-07-28", 7.6963e9), ("2026-10-15", 8.2465e9)),
+    "ANT": (("2026-12-18", 7.7301e9),),
+    "MDLN": (("2026-11-02", 8.78657e8), ("2026-11-30", 8.98278e8)),
 }
 #: These always use the estimate, whatever is filed (class-only cover pages, ADR filers).
-ALWAYS_ESTIMATED = frozenset({"GOOGL", "GOOG", "V", "BRK.B", "CNX", "PDD", "BIDU", "AZN", "VOD"})
+ALWAYS_ESTIMATED = frozenset({"GOOGL", "GOOG", "V", "BRK.B", "CNX", "PDD", "BIDU", "AZN", "VOD", "SPCX", "ANT", "MDLN"})
 
 #: Where a member's share count on a day comes from.
 SRC_NONE, SRC_FILED, SRC_ESTIMATE, SRC_BACKFILLED, SRC_WEIGHTED, SRC_STALE = 0, 1, 2, 3, 4, 5
