@@ -142,9 +142,9 @@ def test_rule_gets_own_cutoff_only_with_30_signal_days(monkeypatch) -> None:
 
     def fake_account(rows, rule, c0, c1, keep=None, sizes=None):
         if keep is None:
-            return {"sharpe": 0.0}
+            return {"sharpe": 0.0, "trades": [{}]}
         th = float(score[keep].min()) if keep.any() else 1.0
-        return {"sharpe": -abs(th - best.get(rule, 0.45))}
+        return {"sharpe": -abs(th - best.get(rule, 0.45)), "trades": [{}]}
 
     monkeypatch.setattr(mm, "account", fake_account)
     assert mm.signal_days(rows, "cap_strict", (2018,)) == 5
@@ -173,3 +173,27 @@ def test_report_notes_folds_with_fewer_trees_than_the_refits() -> None:
     mm.meta.counts_markdown = lambda c: ""  # noqa: ARG005
     md = mm.markdown(r)
     assert "1 tree in 2019" in md and "40 trees in 2021" in md and "narrower range" in md
+
+
+def test_a_year_without_trades_counts_as_cash(monkeypatch) -> None:
+    # pullback_v3b on the Mac: 0.70 traded only in 2021 (Sharpe 2.09) and won on that year alone.
+    days = list(range(10, 50)) + list(range(260, 300)) + list(range(520, 560))
+    rows = rows_for(800, [(d, d + 5, True) for d in days])
+    rows.sig["rule"] = np.array(["pullback_v3b"] * len(days), dtype=object)
+    score = np.where(np.array(days) >= 520, 0.72, 0.66)
+    year = lambda c0: int(str(rows.calendar[c0])[:4])  # noqa: E731
+    table = {0.65: {2018: 0.75, 2019: 2.25, 2020: 1.82}, 0.70: {2020: 2.09}}
+
+    def fake_account(rows, rule, c0, c1, keep=None, sizes=None):
+        th = 0.0 if keep is None else min(t for t in table if (score[keep] >= t).all()) if keep.any() else 1.0
+        y = year(c0)
+        if keep is not None and not (keep & (rows.cix >= c0) & (rows.cix <= c1)).any():
+            return {"sharpe": None, "trades": []}
+        v = table.get(th, {}).get(y, 0.5)
+        return {"sharpe": v, "trades": [{}]}
+
+    monkeypatch.setattr(mm, "account", fake_account)
+    s = mm.MetaSeries("t", "binary", "binary_logloss", (0.65, 0.70))
+    got = mm.choose_thresholds(rows, s, score, (2018, 2019, 2020))
+    assert got["pullback_v3b"]["trades_at_cutoff"] == {"2018": 1, "2019": 1, "2020": 1}
+    assert got["pullback_v3b"]["p_star"] == 0.65  # 0.70 averages 0, 0, 2.09 = 0.70 < 1.61

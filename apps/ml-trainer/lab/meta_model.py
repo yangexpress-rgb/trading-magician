@@ -346,15 +346,27 @@ def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple
     year counts once, so pullback_loose's many signals don't outweigh the others)."""
     spans = {y: year_span(rows.calendar, y) for y in years}
     sharpe: dict[tuple[str, int, float, float | None], float | None] = {}
+    trades: dict[tuple[str, int, float, float | None], int] = {}
 
     def year_sharpe(rule: str, y: int, low: float | None, high: float | None = None) -> float | None:
+        """A year the cut-off leaves without trades counts as Sharpe 0 (cash), so a strict
+        cut-off can't win by trading in fewer years (Yong, 2026-12-18)."""
         key = (rule, y, -math.inf if low is None else low, high)
         if key not in sharpe:
             keep = None if low is None else keep_at(score, low)
             sizes = tier_sizes(score, low, high) if (low is not None and high is not None) else None
-            v = account(rows, rule, *spans[y], keep=keep, sizes=sizes)["sharpe"]
-            sharpe[key] = v if v is not None and math.isfinite(v) else None
+            a = account(rows, rule, *spans[y], keep=keep, sizes=sizes)
+            v = a["sharpe"]
+            trades[key] = len(a["trades"])
+            sharpe[key] = 0.0 if trades[key] == 0 else (v if v is not None and math.isfinite(v) else None)
         return sharpe[key]
+
+    def year_trades(rule: str, low: float | None, high: float | None = None) -> dict[str, int]:
+        out = {}
+        for y in years:
+            year_sharpe(rule, y, low, high)
+            out[str(y)] = trades[(rule, y, -math.inf if low is None else low, high)]
+        return out
 
     def mean_sharpe(rules: tuple[str, ...], low: float | None, high: float | None = None) -> float | None:
         vals = [v for r in rules for y in years if (v := year_sharpe(r, y, low, high)) is not None]
@@ -382,6 +394,9 @@ def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple
             "signal_days_cv": days,
             "own": {k: own[k] for k in ("p_star", "p_star_high")},
             "as_is_mean_sharpe": mean_sharpe((rule,), None),
+            "chosen_mean_sharpe": mean_sharpe((rule,), chosen["p_star"]),
+            "trades_as_is": year_trades(rule, None),
+            "trades_at_cutoff": year_trades(rule, chosen["p_star"]),
             "grid": own["grid"],
             "high_grid": own["high_grid"],
         }
@@ -669,7 +684,8 @@ def stage_report(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, 
         "cv_grid": [{**{k: g[k] for k in GRID[0]}, "mean_auc": g["mean_auc"], "folds": [(f["year"], f["auc"], f["best_iteration"]) for f in g["folds"]]}
                     for g in settings["grid"]],
         "thresholds": {
-            r: {k: v for k, v in t.items() if k in ("p_star", "p_star_high", "as_is_mean_sharpe", "cutoff_from", "signal_days_cv", "own")}
+            r: {k: v for k, v in t.items() if k in ("p_star", "p_star_high", "as_is_mean_sharpe", "chosen_mean_sharpe", "cutoff_from",
+                                                  "signal_days_cv", "own", "trades_as_is", "trades_at_cutoff")}
             for r, t in settings["thresholds"].items()
         },
         "walk": {k: walk[k] for k in ("first_refit", "started_late", "refits", "scored")},
@@ -760,6 +776,13 @@ def markdown(r: dict[str, Any]) -> str:
     L += ["", "## Cut-offs (chosen on 2019-2021)", "", "| rule | distinct signal days 2019-2021 | cut-off from | p* | p*_high | own p* (if it had enough days) |",
           "| --- | --- | --- | --- | --- | --- |"]
     L += [f"| {rr} | {t.get('signal_days_cv')} | {t.get('cutoff_from')} | {t['p_star']} | {t['p_star_high']} | {(t.get('own') or {}).get('p_star')} |"
+          for rr, t in r["thresholds"].items() if rr != "pooled"]
+    L += ["", "A tuning year the cut-off leaves without trades counts as Sharpe 0 (cash).", "",
+          "| rule | trades as is (2019 / 2020 / 2021) | trades at its cut-off | mean Sharpe as is | at its cut-off |",
+          "| --- | --- | --- | --- | --- |"]
+    L += [f"| {rr} | {' / '.join(str(v) for v in (t.get('trades_as_is') or {}).values())} | "
+          f"{' / '.join(str(v) for v in (t.get('trades_at_cutoff') or {}).values())} | {fmt(t.get('as_is_mean_sharpe'), 2)} | "
+          f"{fmt(t.get('chosen_mean_sharpe'), 2)} |"
           for rr, t in r["thresholds"].items() if rr != "pooled"]
     w = r["walk"]
     L += ["", f"Walk-forward: first refit {w['first_refit']}{' (started late: fewer than 1,500 signals before 2019)' if w['started_late'] else ''}, "

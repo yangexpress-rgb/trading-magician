@@ -156,7 +156,9 @@ ones that change this spec:
    2019–2021, which cut-offs it uses (own or pooled) and its own cut-off for reference. Candidate
    cut-offs: 0.30 to 0.70 in steps of 0.025 for `win`, −2% to +2% in steps of 0.25% of predicted
    return for `ret`. Measured on the Mac store before cv: `cap_strict` 19 days, `cap_ndx` 17 (both
-   pooled), `pullback_v3b` 152 (own).
+   pooled), `pullback_v3b` 152 (own). A fold year the cut-off leaves without trades counts as
+   Sharpe 0 (cash), so a strict cut-off can't win by trading in fewer years; the report lists each
+   rule's trades per tuning year as is and at its cut-off.
 10. The 2022–2024 portfolio for §7 is the three fresh-$10,000 years chained day by day: Sharpe and
     max drawdown over the 3 years together, total return compounded. "Positive years" counts
     2022, 2023 and 2024 separately.
