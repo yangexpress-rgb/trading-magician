@@ -1,7 +1,14 @@
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { buildLedger, type LedgerFill } from './ledger';
-import { markFromQuote, totalBooks, valuationSession, valueBooks, type Mark } from './valuation';
+import {
+  markFromOptionQuote,
+  markFromQuote,
+  totalBooks,
+  valuationSession,
+  valueBooks,
+  type Mark,
+} from './valuation';
 
 const d = (v: string | number) => new Decimal(v);
 const at = (minute: number) => new Date(Date.UTC(2026, 9, 6, 14, minute));
@@ -104,5 +111,32 @@ describe('markFromQuote', () => {
     const later = new Date('2026-10-06T23:00:00Z');
     expect(markFromQuote(quote('2026-10-06T19:59:30Z'), later, close).stale).toBe(false);
     expect(markFromQuote(quote('2026-10-06T19:30:00Z'), later, close).stale).toBe(true);
+  });
+});
+
+describe('markFromOptionQuote (N786, spec Dec 18 P2-7)', () => {
+  const close = '2026-10-06T20:00:00Z';
+  it('marks at the bid/ask mid with the quote’s own time', () => {
+    const m = markFromOptionQuote(
+      { bid: '1.40', ask: '1.60', at: '2026-10-06T15:00:00Z' },
+      new Date('2026-10-06T15:00:30Z'),
+      close,
+    );
+    expect(m?.price.toFixed(2)).toBe('1.50');
+    expect(m?.at.toISOString()).toBe('2026-10-06T15:00:00.000Z');
+    expect(m?.stale).toBe(false);
+  });
+  it('flags a quote older than the stale-data limit', () => {
+    const m = markFromOptionQuote(
+      { bid: '1.40', ask: '1.60', at: '2026-10-06T15:00:00Z' },
+      new Date('2026-10-06T15:01:01Z'),
+      close,
+    );
+    expect(m?.stale).toBe(true);
+  });
+  it('gives no mark for a quote with no usable bid and ask', () => {
+    expect(
+      markFromOptionQuote({ bid: '0', ask: '0', at: close }, new Date(close), close),
+    ).toBeUndefined();
   });
 });

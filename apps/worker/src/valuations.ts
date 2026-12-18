@@ -30,6 +30,7 @@ import {
   type CredentialKey,
 } from '@tm/db';
 import {
+  markFromOptionQuote,
   markFromQuote,
   nextTradingDay,
   nyDate,
@@ -41,6 +42,7 @@ import {
   type HistoricalDataProvider,
   type BrokerPosition,
   type Mark,
+  type OptionQuote,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
@@ -142,7 +144,8 @@ export async function valueAccount(
     });
     const marks = new Map<string, Mark>();
     const afterClose: Awaited<ReturnType<typeof instrumentsToMark>> = [];
-    for (const ref of await instrumentsToMark(tx, ledger)) {
+    const toMark = await instrumentsToMark(tx, ledger);
+    for (const ref of toMark) {
       const quote = await quotes.latestQuote(ref).catch(() => undefined);
       if (!quote) continue;
       marks.set(ref.instrumentId, markFromQuote(quote, now, session.close));
@@ -219,6 +222,24 @@ export async function valueAccount(
           ),
         ),
       };
+      // N786 (spec Dec 18 P2-7): options are marked at the bid/ask mid the broker quotes,
+      // with the quote's own time, never at a last trade (or left at cost for want of one).
+      const optionRefs = toMark.filter((r) => r.assetClass === 'option');
+      if (optionRefs.length > 0 && asked.optionQuotes) {
+        const got = await withTimeout(
+          asked.optionQuotes(
+            accountId,
+            optionRefs.map((r) => r.symbol),
+          ),
+          VALUATIONS.timeoutMs,
+          'The broker',
+        ).catch(() => new Map<string, OptionQuote>());
+        for (const r of optionRefs) {
+          const q = got.get(r.symbol);
+          const mark = q ? markFromOptionQuote(q, now, session.close) : undefined;
+          if (mark) marks.set(r.instrumentId, mark);
+        }
+      }
     } catch (error) {
       // Without the broker the close cannot be checked; it stays open and is retried.
       final = false;
