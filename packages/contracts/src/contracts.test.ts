@@ -39,7 +39,24 @@ describe('request schemas', () => {
       mode: 'paper',
       confirmed: true,
       acknowledgedWarnings: [],
+      acknowledgements: [],
     });
+  });
+
+  it('takes each acknowledged warning with a non-empty reason (N771)', () => {
+    const base = { rowVersion: 1, mode: 'paper', confirmed: true } as const;
+    expect(
+      startStrategyRequest.parse({
+        ...base,
+        acknowledgements: [{ code: 'no_backtest', reason: ' smoke test ' }],
+      }).acknowledgements,
+    ).toEqual([{ code: 'no_backtest', reason: 'smoke test' }]);
+    expect(
+      startStrategyRequest.safeParse({
+        ...base,
+        acknowledgements: [{ code: 'no_backtest', reason: '   ' }],
+      }).success,
+    ).toBe(false);
   });
 
   it('parses list queries with defaults and repeated statuses', () => {

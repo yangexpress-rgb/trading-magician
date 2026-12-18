@@ -142,6 +142,9 @@ test('define, validate, test, start on paper, stop, revise and review versions',
   await expect(confirm).toBeDisabled();
   await expectNoSeriousA11yIssues(page);
   for (const box of await dialog.getByRole('checkbox').all()) await box.check();
+  // N771: each acknowledged warning takes a reason.
+  for (const reason of await dialog.getByRole('textbox', { name: /^Reason: / }).all())
+    await reason.fill('Checked in the e2e fixture');
   await confirm.click();
   await expect(dialog).toBeHidden();
 
@@ -152,6 +155,10 @@ test('define, validate, test, start on paper, stop, revise and review versions',
   await expect(coverB.getByLabel('Leg name')).toBeDisabled();
   const versions = page.getByRole('region', { name: 'Versions' });
   await expect(versions.getByRole('link', { name: 'Version 1' })).toBeVisible();
+  // N771: the start's history names each acknowledged warning and the reason given.
+  await expect(versions.getByTestId('run-event-acknowledged')).toContainText(
+    'This strategy has not been back tested — Checked in the e2e fixture',
+  );
   const history = await (await page.request.get(`/api/v1/strategies/${id}`)).json();
   expect(
     history.statusHistory.find((h: { toStatus: string }) => h.toStatus === 'actively_executing'),

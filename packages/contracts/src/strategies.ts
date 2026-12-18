@@ -148,6 +148,21 @@ export const startStrategyRequest = z
     mode: z.enum(['paper', 'live']),
     confirmed: z.literal(true, { error: 'Confirm to start this strategy' }),
     acknowledgedWarnings: z.array(z.string().max(64)).max(50).default([]),
+    /**
+     * N771 (spec Dec 18 Q2): each warning acknowledged with the person's reason, kept
+     * with the start in the strategy's history. Its codes count as acknowledged too.
+     */
+    acknowledgements: z
+      .array(
+        z
+          .object({
+            code: z.string().max(64),
+            reason: z.string().trim().min(1, 'Give a reason for each warning').max(500),
+          })
+          .strict(),
+      )
+      .max(50)
+      .default([]),
     /** The account the run trades on (N308); the legs' account when absent. */
     accountId: z.uuid().optional(),
     /** A live run's own confirmation, separate from paper (ADR 0109). */
@@ -190,6 +205,11 @@ export type StopStrategyRequest = z.input<typeof stopStrategyRequest>;
  */
 export interface RunHistoryEntryDto {
   kind: 'started' | 'paused' | 'kept_paused' | 'unpaused' | 'resumed' | 'stopped';
+  /**
+   * N771: a start's acknowledged warnings, with the reason given for each (null on
+   * starts before reasons were asked for, or one sent without one).
+   */
+  acknowledged?: { code: string; message: string; reason: string | null }[];
   /** "Yong (U0001)" and "Installed app on phone (Safari on iPhone)", or the app. */
   by: { type: 'person'; name: string; surface: string } | { type: 'app' };
   runtimeId: string | null;
