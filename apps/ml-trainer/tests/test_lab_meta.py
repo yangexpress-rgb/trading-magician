@@ -202,3 +202,31 @@ def test_app_account_pullback_exit_flag() -> None:
     g = meta.generate(panel, rule, bars)
     r = meta.app_account(rule, g, bars, meta.exit_flags(panel), 0, 30)
     assert [(x["entry_day"], x["exit_day"]) for x in r["trades"]] == [(str(cal[6]), str(cal[9]))]
+
+
+def test_load_panel_reads_a_date32_store_up_to_through(tmp_path) -> None:
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    cal = calendar("2022-03-01", 6)
+    n = len(cal) * 2
+    cols = {c: pa.array(np.zeros(n)) for c in meta.panel_columns()}
+    table = pa.table({
+        "date": pa.array([d.astype(object) for d in cal for _ in range(2)], type=pa.date32()),
+        "instrument_id": ["id-A", "id-B"] * len(cal),
+        "symbol": ["A", "B"] * len(cal),
+        "universe": ["sp500", "ndx"] * len(cal),
+        **cols,
+    })
+    root = m.store_dir(tmp_path) / "year=2022"
+    root.mkdir(parents=True)
+    pq.write_table(table, root / "data.parquet")
+    p = meta.load_panel(tmp_path, "sp500", str(cal[3]))
+    assert list(p.calendar) == list(cal[:4]) and set(p.symbol) == {"A"}
+
+
+def test_excluded_signals_are_left_out() -> None:
+    cal = calendar("2020-03-30", 10)
+    k = int(np.searchsorted(cal, np.datetime64("2020-04-03")))
+    panel = cap_panel(cal, {"RTX": [k], "XOM": [k]}, ["RTX", "XOM"])
+    g = meta.generate(panel, meta.RULES["cap_strict"], None, meta.BAD_ADJUSTMENTS)
+    assert list(g["symbol"]) == ["XOM"]

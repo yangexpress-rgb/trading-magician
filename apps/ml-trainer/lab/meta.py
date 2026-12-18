@@ -130,11 +130,12 @@ EXIT_COLUMNS = ("rev_ma_dist_5", "rev_rsi_2", "mom_ma_dist_200")
 TIE = 1e-9
 
 # (rule, symbol, signal day): false signals from bad vendor adjustments after 2020 spin-offs (RTX's
-# adjusted close falls 71% on 2020-04-03, raw 42%; ARNC's 89% on 2020-04-01, raw 57%). Left out of
+# adjusted close falls 71% on 2020-04-03, raw 42%; ARNC's 89% on 2020-04-01, raw 57%, which reaches cap_loose through the prior 5-day return
+# on 2020-04-02; RTX's cap_loose signal on 2020-04-02 is real and stays). Left out of
 # training and testing by default (Yong, 2026-12-18; --include-bad-adjustments keeps them). Stored
 # prices are never changed; the report lists them by name.
 BAD_ADJUSTMENTS: frozenset[tuple[str, str, str]] = frozenset(
-    {("cap_strict", "RTX", "2020-04-03"), ("cap_loose", "RTX", "2020-04-03"), ("cap_loose", "ARNC", "2020-04-01")}
+    {("cap_strict", "RTX", "2020-04-03"), ("cap_loose", "RTX", "2020-04-03"), ("cap_loose", "ARNC", "2020-04-02")}
 )
 
 OPS = {
@@ -182,7 +183,7 @@ def load_panel(home: Path, universe: str, through: str | None) -> Panel:
         t = pq.read_table(path, columns=["date", "instrument_id", "symbol", "universe", *want])
         t = t.filter(pc.equal(t["universe"], universe))
         if through:
-            t = t.filter(pc.less_equal(t["date"], pa.scalar(np.datetime64(through), t["date"].type)))
+            t = t.filter(pc.less_equal(t["date"], pa.scalar(np.datetime64(through, "D").astype(object), t["date"].type)))
         parts.append(t)
     if not parts:
         raise SystemExit(f"No ml_v1 feature files under {root}")
