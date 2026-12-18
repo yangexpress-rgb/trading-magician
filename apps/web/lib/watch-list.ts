@@ -125,9 +125,8 @@ export function buildWatchList(
 
 const MINUS = '−';
 
-function digits(value: number): number {
-  const a = Math.abs(value);
-  return a !== 0 && a < 1 ? 4 : 2;
+function digits(_value: number): number {
+  return 2;
 }
 
 function plain(value: number, places: number): string {

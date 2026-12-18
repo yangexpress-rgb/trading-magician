@@ -67,7 +67,7 @@ const num = (s: string) =>
   Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signedPct = (s: string) => {
   const v = Number(s);
-  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%`;
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%`;
 };
 
 /**
@@ -102,7 +102,7 @@ export function ladderParts(
         ? null
         : ladder.cushionKind === 'needs'
           ? `needs ${signedPct(ladder.cushionPct)}`
-          : `cushion ${Number(ladder.cushionPct).toFixed(1)}%`,
+          : `cushion ${Number(ladder.cushionPct).toFixed(2)}%`,
   });
   return parts;
 }

@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '@tm/domain';
 import {
   assetSide,
   awaitsEntry,
@@ -654,7 +655,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       },
     });
   }
-  const dollars = (d: Decimal) => `$${d.toDecimalPlaces(4).toString()}`;
+  const dollars = (d: Decimal) => `$${twoDecimalsPlain(d.toNumber())}`;
 
   /** Closes a holding's contracts at `price` per share for `kind`. */
   function closeHolding(

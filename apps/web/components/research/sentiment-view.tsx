@@ -58,7 +58,7 @@ const bandOf = (score: number) =>
   BANDS.find((b) => score < b.to) ?? (BANDS[BANDS.length - 1] as (typeof BANDS)[number]);
 
 const word = (rating: string) => rating.charAt(0).toUpperCase() + rating.slice(1);
-const num = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
+const num = (v: number) => v.toFixed(2);
 const shortDate = (date: string, prefs: DisplayPreferences) =>
   formatDateTime(
     `${date}T12:00:00Z`,

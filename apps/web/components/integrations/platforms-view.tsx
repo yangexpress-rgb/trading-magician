@@ -1,5 +1,6 @@
 'use client';
 
+import { TWO_DECIMALS } from '@tm/domain';
 import {
   ApiError,
   type AccountDto,
@@ -924,8 +925,7 @@ function RenameDialog({
   );
 }
 
-const dollars = (v: string) =>
-  `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+const dollars = (v: string) => `$${Number(v).toLocaleString('en-US', TWO_DECIMALS)}`;
 
 /** Typed dollars without "$" or thousands commas; blank means no limit. */
 const amount = (v: string) => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { TWO_DECIMALS } from '@tm/domain';
 import {
   CONTEXT_INSTRUMENT_ID,
   mirrorsEntry,
@@ -265,8 +266,7 @@ export const DEFAULT_LEG_PCT_CAPITAL = '10';
  */
 export function pctCapitalHelp(pct: string, capital: string, currency: string): string {
   const ok = /^\d+(\.\d+)?$/.test(pct.trim());
-  const money = (v: string) =>
-    `${currency} ${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  const money = (v: string) => `${currency} ${Number(v).toLocaleString('en-US', TWO_DECIMALS)}`;
   const amount = ok ? `${money(pctOfCapital(pct.trim(), capital))} of the ` : 'A share of the ';
   return `${amount}${money(capital)} initial capital. Worked out from the strategy's initial capital, not its current equity, so it stays the same as the run gains or loses.`;
 }
@@ -290,12 +290,13 @@ function perInstrumentText(
           ? '% of initial capital'
           : ` ${currency}`;
   const count = trade.ranking?.count;
-  if (!trade.splitTotal || !count) return `${v.toLocaleString('en-US')}${unit} for each pick`;
+  if (!trade.splitTotal || !count)
+    return `${v.toLocaleString('en-US', TWO_DECIMALS)}${unit} for each pick`;
   if (count.type === 'percent') return `Split equally across the top ${count.value}% of the group`;
   const n = Math.max(1, count.value);
   const each = v / n;
   const shown = order.quantity.type === 'units' ? Math.floor(each) : Number(each.toFixed(2));
-  return `${shown.toLocaleString('en-US')}${unit} for each of the ${n} picks`;
+  return `${shown.toLocaleString('en-US', TWO_DECIMALS)}${unit} for each of the ${n} picks`;
 }
 
 function LegEditor({

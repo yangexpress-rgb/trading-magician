@@ -15,7 +15,7 @@ describe('watch list text (N292)', () => {
   it('puts $ on stock prices and changes, never on an index', () => {
     expect(formatWatchLast(7332.83, false)).toBe('$7,332.83');
     expect(formatWatchLast(25.26, true)).toBe('25.26');
-    expect(formatWatchLast(0.5123, false)).toBe('$0.5123');
+    expect(formatWatchLast(0.5123, false)).toBe('$0.51');
     expect(formatWatchLast(null, false)).toBe('—');
     expect(formatWatchChange(-83.76, false)).toBe('−$83.76');
     expect(formatWatchChange(2.35, true)).toBe('+2.35');

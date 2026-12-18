@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal } from '@tm/domain';
 import type { AccountHoldingRowDto } from '@tm/contracts';
 import { cx } from '@tm/ui';
 import { GainMoney, GainPct } from '@/components/gain';
@@ -62,7 +63,9 @@ export function HoldingCards({
           {(r.averageCost !== null || r.pctOfEquity !== null) && (
             <p className="flex items-baseline justify-between gap-2 text-xs text-ink-muted">
               <span>{r.averageCost === null ? '' : `Avg cost ${formatPrice(r.averageCost)}`}</span>
-              <span>{r.pctOfEquity === null ? '' : `${r.pctOfEquity}% of account`}</span>
+              <span>
+                {r.pctOfEquity === null ? '' : `${shownDecimal(r.pctOfEquity)}% of account`}
+              </span>
             </p>
           )}
           {r.differs && (

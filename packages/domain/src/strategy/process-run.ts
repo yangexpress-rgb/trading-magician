@@ -1,3 +1,4 @@
+import { twoDecimalsPlain } from '../decimals';
 import Decimal from 'decimal.js';
 import { comboBuyingPower, type ComboLeg } from '../options/combo';
 import { optionStressLoss } from '../options/reserve';
@@ -1129,13 +1130,13 @@ export interface IvGateReading {
   historyDays: number | null;
   /** A known reading outside the range (N716): under its lower bound or over its upper. */
   outside?: 'below' | 'above';
-  /** "IV percentile 57.5 on 2026-12-03 (247 days of history) is at or above 50". */
+  /** "IV percentile 57.49 on 2026-12-03 (247 days of history) is at or above 50". */
   words: string;
 }
 
 type IvGate = NonNullable<ProcessBlock['ivGate']>;
 
-const pctWords = (v: number) => String(Math.round(v * 10) / 10);
+const pctWords = (v: number) => twoDecimalsPlain(v);
 
 /** The range's bounds (N716); `minPercentile` alone is the gate saved before the range. */
 export function ivGateBounds(gate: IvGate): { lower?: number; upper?: number } {

@@ -1,11 +1,11 @@
+import { TWO_DECIMALS, twoDecimals } from '@tm/domain';
 import type { CompanyMetrics, FiscalYearField } from '@tm/domain';
 
 /** Words and number formats for the company section in Quantitative Research (ADR 0031). */
 
 const compact = new Intl.NumberFormat('en-US', {
   notation: 'compact',
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 0,
+  ...TWO_DECIMALS,
 });
 
 /** $416.16B, −$1.2M; a dash when the filings don't say. */
@@ -30,11 +30,11 @@ export function formatCount(value: number | null | undefined): string {
 export function formatPct(value: number | null | undefined, signed = false): string {
   if (value == null) return '—';
   const sign = value < 0 ? '−' : signed && value > 0 ? '+' : '';
-  return `${sign}${Math.abs(value).toFixed(1)}%`;
+  return `${sign}${twoDecimals(Math.abs(value))}%`;
 }
 
 export function formatMultiple(value: number | null | undefined): string {
-  return value == null ? '—' : `${value.toFixed(value >= 100 ? 0 : 1)}×`;
+  return value == null ? '—' : `${twoDecimals(value)}×`;
 }
 
 const MONTHS = [

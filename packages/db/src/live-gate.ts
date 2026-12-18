@@ -1,3 +1,4 @@
+import { TWO_DECIMALS } from '@tm/domain';
 import {
   liveTradingEnabled,
   parseOptionsLevel,
@@ -100,7 +101,7 @@ async function liveAccount(tx: Transaction, accountId: string) {
 }
 
 const dollars = (v: string) =>
-  `$${new Decimal(v).toNumber().toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  `$${new Decimal(v).toNumber().toLocaleString('en-US', TWO_DECIMALS)}`;
 
 /** Sets a live account's pilot caps, within the ceiling, while it is in pilot mode. */
 export async function setAccountPilot(

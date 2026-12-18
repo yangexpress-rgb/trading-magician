@@ -1,3 +1,4 @@
+import { TWO_DECIMALS } from '@tm/domain';
 import { formatMoney } from './backtest-text';
 
 /**
@@ -17,7 +18,7 @@ const MINUS = '−';
 /** A signed quantity with a true minus sign and thousands separators. */
 export function formatQuantity(quantity: string): string {
   const n = Number(quantity);
-  const body = Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
+  const body = Math.abs(n).toLocaleString('en-US', TWO_DECIMALS);
   return n < 0 ? `${MINUS}${body}` : body;
 }
 

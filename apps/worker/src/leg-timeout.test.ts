@@ -229,6 +229,6 @@ describe('an unfinished attempt says holdings vs target and the next attempt (N6
         () => new Decimal(32),
         () => 'SQQQ',
       ),
-    ).toBe('SQQQ: holds 32 (30.1% of $5,000.00) vs target 80% (53 still to buy)');
+    ).toBe('SQQQ: holds 32 (30.07% of $5,000.00) vs target 80% (53 still to buy)');
   });
 });

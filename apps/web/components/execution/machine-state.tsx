@@ -1,5 +1,6 @@
 'use client';
 
+import { twoDecimalsPlain } from '@tm/domain';
 import type { CloseProvenance, KeptCloseDecision } from '@tm/db';
 import {
   formatDateTimeWithZone,
@@ -78,9 +79,11 @@ function useNames(machine: MachineDefinition, symbols: Props['symbols']) {
       if (!s) return null;
       if (s.targets.length === 0) return 'Nothing: all cash';
       const held = s.targets.reduce((n, t) => n + Number(t.weightPct || 0), 0);
-      const parts = s.targets.map((t) => `${bySymbol.get(t.instrumentId) ?? '?'} ${t.weightPct}%`);
+      const parts = s.targets.map(
+        (t) => `${bySymbol.get(t.instrumentId) ?? '?'} ${twoDecimalsPlain(Number(t.weightPct))}%`,
+      );
       const cash = Math.max(0, 100 - held);
-      if (cash > 0.0001) parts.push(`cash ${Number(cash.toFixed(4))}%`);
+      if (cash > 0.0001) parts.push(`cash ${twoDecimalsPlain(cash)}%`);
       return parts.join(', ');
     },
   };

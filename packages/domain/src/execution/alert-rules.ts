@@ -1,3 +1,4 @@
+import { TWO_DECIMALS, twoDecimalsPlain } from '../decimals';
 import Decimal from 'decimal.js';
 
 /**
@@ -714,18 +715,17 @@ const OP_TEXT: Record<RuleOp, string> = {
 };
 
 const num = (v: string) => new Decimal(v).toDecimalPlaces(2);
-const usd = (v: string) =>
-  `$${num(v).toNumber().toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+const usd = (v: string) => `$${num(v).toNumber().toLocaleString('en-US', TWO_DECIMALS)}`;
 
 /** A threshold or reading in its unit: "80%", "$1,200", "3 days". */
 export function readingValueText(reading: RuleReading, v: string): string {
   switch (RULE_READING_TEXT[reading].unit) {
     case 'pct':
-      return `${new Decimal(v).toDecimalPlaces(1).toString()}%`;
+      return `${twoDecimalsPlain(Number(v))}%`;
     case 'usd':
       return usd(v);
     case 'days': {
-      const n = num(v).toString();
+      const n = twoDecimalsPlain(num(v).toNumber());
       return `${n} ${n === '1' ? 'day' : 'days'}`;
     }
     case 'flag':

@@ -1,3 +1,4 @@
+import { shownDecimal, TWO_DECIMALS, twoDecimalsPlain } from '@tm/domain';
 import type { ProcessExitCheck } from '@tm/backtest';
 import type { ProcessExit } from '@tm/domain';
 import { formatMoney, formatSignedMoney } from '@/lib/backtest-text';
@@ -73,10 +74,10 @@ const signedPct = (n: number) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}%`;
-const pct1 = (n: number) => `${n.toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
+const pct1 = (n: number) => `${n.toLocaleString('en-US', TWO_DECIMALS)}%`;
 const legName = (l: Pick<CycleLeg, 'right' | 'strike'>) =>
   l.right && l.strike !== null ? `${l.strike} ${l.right}` : 'leg';
-const deltaWords = (d: number) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d).toFixed(3)}`;
+const deltaWords = (d: number) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d).toFixed(2)}`;
 
 /** A short strike's signed distance from a close: + out of the money, − in it (as E1 records). */
 function shortDistance(l: CycleLeg, close: number): number | null {
@@ -105,7 +106,7 @@ function exitLines(exits: readonly ProcessExit[], checks: readonly ProcessExitCh
   const out: string[] = [];
   for (const e of exits) {
     if (e.kind === 'optionTarget') {
-      const name = `Profit target ${e.pct}% of the ${checks[0]?.side === 'buy' ? 'debit' : 'credit'}`;
+      const name = `Profit target ${shownDecimal(e.pct)}% of the ${checks[0]?.side === 'buy' ? 'debit' : 'credit'}`;
       const fired = checks.find((c) => c.fired === 'optionTarget');
       if (fired) {
         out.push(`${name}: fired at ${pct1(captured(fired) ?? 0)} kept — ${checkReading(fired)}.`);
@@ -410,7 +411,7 @@ export function cycleStory(input: {
           : `${money(c.reserve)}, on the fill prices (the return basis)`,
       // N720: the reading the gate passed on, in the sit-out lines' words.
       ivGate: entry?.ivGate
-        ? `${entry.ivGate.rolled ? "The roll's replacement: " : ''}${underlying}'s IV percentile ${Math.round(entry.ivGate.percentile * 10) / 10} on ${entry.ivGate.asOf}, inside ${entry.ivGate.range}.`
+        ? `${entry.ivGate.rolled ? "The roll's replacement: " : ''}${underlying}'s IV percentile ${twoDecimalsPlain(entry.ivGate.percentile)} on ${entry.ivGate.asOf}, inside ${entry.ivGate.range}.`
         : input.ivGate
           ? 'IV percentile range: inside it at this decision (not recorded on runs made before Dec 13, 2026).'
           : null,

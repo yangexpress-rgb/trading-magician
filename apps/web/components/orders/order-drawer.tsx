@@ -431,7 +431,7 @@ function quoteWords(q: QuoteShown): string {
   const mid = (bid + ask) / 2;
   const spread =
     q.bid !== '' && q.ask !== '' && mid > 0
-      ? `, spread ${(((ask - bid) / mid) * 100).toFixed(1)}% of the mid`
+      ? `, spread ${(((ask - bid) / mid) * 100).toFixed(2)}% of the mid`
       : '';
   const age = q.ageSec !== undefined ? `, ${q.ageSec}s old` : '';
   return `${q.bid || 'no'} bid, ${q.ask || 'no'} ask${spread}${age}`;

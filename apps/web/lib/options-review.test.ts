@@ -47,10 +47,10 @@ describe('options review strip (cycle-records brief v0.2 §4.5)', () => {
       strategyNumber: 'S00075-ED',
       completed: 3,
       wins: 2,
-      winRatePct: '66.7',
+      winRatePct: '66.67',
       net: '79.87',
       averageNet: '26.62',
-      averageDaysHeld: '2.7',
+      averageDaysHeld: '2.67',
       byEnding: [
         { label: 'Closed by you', cycles: 2, net: '109.97' },
         { label: 'Stop', cycles: 1, net: '-30.10' },
@@ -63,7 +63,7 @@ describe('options review strip (cycle-records brief v0.2 §4.5)', () => {
   it('F1: one completed cycle, one win, +$97.92 closed by you', () => {
     expect(optionsReviews([trade({})])[0]).toMatchObject({
       completed: 1,
-      winRatePct: '100.0',
+      winRatePct: '100.00',
       net: '97.92',
       byEnding: [{ label: 'Closed by you', cycles: 1, net: '97.92' }],
     });

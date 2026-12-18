@@ -1,5 +1,6 @@
 'use client';
 
+import { twoDecimalsPlain } from '@tm/domain';
 import { Alert, Button, SelectField } from '@tm/ui';
 import {
   useLayoutEffect,
@@ -117,7 +118,7 @@ function RoleRow({
     const el = sample.current?.firstElementChild;
     if (!el || !font) return;
     const px = parseFloat(getComputedStyle(el).fontSize);
-    setShown(`${FONTS[font].name}, ${Math.round(px * 10) / 10} px`);
+    setShown(`${FONTS[font].name}, ${twoDecimalsPlain(px)} px`);
   }, [phone, font, size, styleKey]);
   const phoneShown = [
     entry?.font ? FONTS[entry.font].name : 'computer font',

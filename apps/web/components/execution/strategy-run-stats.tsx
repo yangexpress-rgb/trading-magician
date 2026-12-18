@@ -1,3 +1,4 @@
+import { shownDecimal } from '@tm/domain';
 import { Card } from '@tm/ui';
 import type { ReactNode } from 'react';
 import { Signed } from '@/components/signed';
@@ -16,7 +17,10 @@ export function StrategyRunStatsCard({ stats: s }: { stats: StrategyRunStats }) 
     ['Cycles', s.cycles.toLocaleString('en-US')],
     ['Completed', s.completed.toLocaleString('en-US')],
     ['Running', s.open.toLocaleString('en-US')],
-    ['Win rate', s.winRatePct === null ? '—' : `${s.winRatePct}% (${s.wins} of ${s.completed})`],
+    [
+      'Win rate',
+      s.winRatePct === null ? '—' : `${shownDecimal(s.winRatePct)}% (${s.wins} of ${s.completed})`,
+    ],
     ['Wins / losses', `${s.wins} / ${s.losses}`],
     ['Net P/L (realised)', signed(s.net)],
     ['Average net P/L', signed(s.averageNet)],
@@ -32,8 +36,11 @@ export function StrategyRunStatsCard({ stats: s }: { stats: StrategyRunStats }) 
     ],
     ['Best cycle', signed(s.best)],
     ['Worst cycle', signed(s.worst)],
-    ['Profit factor', s.profitFactor ?? '—'],
-    ['Average held', s.averageDaysHeld === null ? '—' : `${s.averageDaysHeld} trading days`],
+    ['Profit factor', shownDecimal(s.profitFactor)],
+    [
+      'Average held',
+      s.averageDaysHeld === null ? '—' : `${shownDecimal(s.averageDaysHeld)} trading days`,
+    ],
   ];
   return (
     <Card aria-labelledby="run-stats-heading" className="mb-6">

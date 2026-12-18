@@ -1126,7 +1126,7 @@ async function runChecks(
       newJumps.length
         ? `${newJumps.length} members moved more than fourfold within ten sessions while in the index, not yet reviewed: ${newJumps
             .slice(0, 12)
-            .map((j) => `${j.symbol} (${j.day}, x${Number(j.ratio).toFixed(1)})`)
+            .map((j) => `${j.symbol} (${j.day}, x${Number(j.ratio).toFixed(2)})`)
             .join(', ')}.`
         : 'No unreviewed fourfold move within ten sessions while in the index.',
       knownJumps.length

@@ -1,5 +1,6 @@
 'use client';
 
+import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
 import {
   ApiError,
   type StrategyDetailDto,
@@ -432,7 +433,7 @@ function StartDialog({
           [
             'Maximum exposure',
             machine.risk.maxStrategyPctEquity
-              ? `${machine.risk.maxStrategyPctEquity}% of equity` +
+              ? `${shownDecimal(machine.risk.maxStrategyPctEquity)}% of equity` +
                 (capitalProblem
                   ? ''
                   : ` (${dollars((Number(machine.risk.maxStrategyPctEquity) / 100) * Number(capital))} at the start)`)
@@ -725,8 +726,7 @@ function dollars(value: string | number): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
+    ...TWO_DECIMALS,
   }).format(Number(value));
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { TWO_DECIMALS } from '@tm/domain';
 import { type InstrumentOptionDto, type OptionHistoryDto } from '@tm/contracts';
 import {
   ALPACA_OPTIONS_DISPLAY_TERMS,
@@ -29,12 +30,12 @@ import { MiniLine, StrikeBars } from './options-charts';
 import { ResearchSection } from './research-section';
 import { useLiveChain } from './use-live-chain';
 
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', ...TWO_DECIMALS });
 const compactUsd = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   notation: 'compact',
-  maximumFractionDigits: 1,
+  ...TWO_DECIMALS,
 });
 
 /**
@@ -133,8 +134,8 @@ export function OptionsPanel({
               <span>
                 Chain at {formatChainTime(view.chainTime, prefs)} ({chainQuotesText(view.feed)}),
                 priced at {pricedAtText(view, prefs)}. IV, delta and gamma are the app’s own
-                (Black–Scholes–Merton, risk-free {formatPct(view.riskFreeRate, 2)}, dividend yield{' '}
-                {formatPct(view.dividendYield, 2)}).
+                (Black–Scholes–Merton, risk-free {formatPct(view.riskFreeRate)}, dividend yield{' '}
+                {formatPct(view.dividendYield)}).
               </span>
               <span className="basis-full">{ALPACA_OPTIONS_DISPLAY_TERMS.attribution}.</span>
             </footer>

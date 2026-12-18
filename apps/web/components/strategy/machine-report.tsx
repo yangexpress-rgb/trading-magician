@@ -128,7 +128,7 @@ export function StateTotals({ stays, name }: { stays: readonly StayRow[]; name: 
             <Td className="font-medium">{name(t.stateId)}</Td>
             <Td numeric>{t.stays}</Td>
             <Td numeric>{t.sessions}</Td>
-            <Td numeric>{t.sharePct.toFixed(1)}%</Td>
+            <Td numeric>{t.sharePct.toFixed(2)}%</Td>
             <Td numeric sortValue={(paper ? t.pnl : t.returnPct) ?? ''}>
               <StayFigure row={t} paper={paper} />
             </Td>
