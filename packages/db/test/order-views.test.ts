@@ -1727,4 +1727,70 @@ describe('strategy entry checks (N750, O-054)', () => {
     const other = await as(userB, (tx) => listStrategyEntryChecks(tx, c.strategyId));
     expect(other.checks).toEqual([]);
   });
+
+  it('lists a Selection close funding in rank order, with misses at the open as met, not funded (N764)', async () => {
+    const c = await startCycle('Entry funding');
+    const ids = (await t.owner.db.select().from(instruments)).filter((r) =>
+      ['DEMO-A', 'DEMO-B', 'DEMO-C'].includes(r.symbol),
+    );
+    const idOf = (s: string) => ids.find((r) => r.symbol === s)!.id;
+    const [a, b, cc] = [idOf('DEMO-A'), idOf('DEMO-B'), idOf('DEMO-C')];
+    const at = new Date('2026-12-18T21:05:00Z');
+    await asA(async (tx) => {
+      const eventId = await recordTriggerEvent(tx, {
+        userId: userA,
+        runtimeId: c.runtimeId,
+        phase: 'entry',
+        dataTime: new Date('2026-12-18T21:00:00Z'),
+        evaluatedAt: at,
+        result: true,
+        qualified: true,
+        values: {},
+        detail: {
+          v: 1,
+          truth: true,
+          leaves: [],
+          anchors: [],
+          funding: {
+            funded: [
+              { instrumentId: b, rank: 2 },
+              { instrumentId: a, rank: 1 },
+            ],
+            notFunded: [{ instrumentId: cc, rank: 3, needed: '500', left: '120.5', when: 'close' }],
+          },
+        },
+      });
+      // B was funded at the close; at the open's prices it no longer fit.
+      await tx.insert(strategyCycles).values({
+        userId: userA,
+        runtimeId: c.runtimeId,
+        seq: 2,
+        status: 'aborted',
+        closedAt: at,
+        entryTriggerEventId: eventId,
+        entryTriggeredAt: at,
+        state: {
+          ...newCycleState(at.getTime()),
+          slot: { legId: 'l', instrumentId: b },
+          notFunded: { at: at.getTime(), when: 'open', needed: '510', left: '40' },
+        },
+      });
+    });
+
+    const out = await asA((tx) => listStrategyEntryChecks(tx, c.strategyId));
+    expect(out.checks[0]!.funding).toEqual({
+      funded: [{ instrumentId: a, symbol: 'DEMO-A', rank: 1 }],
+      notFunded: [
+        { instrumentId: b, symbol: 'DEMO-B', rank: 2, needed: '510', left: '40', when: 'open' },
+        {
+          instrumentId: cc,
+          symbol: 'DEMO-C',
+          rank: 3,
+          needed: '500',
+          left: '120.5',
+          when: 'close',
+        },
+      ],
+    });
+  });
 });

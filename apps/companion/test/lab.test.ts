@@ -184,6 +184,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       'no_future_rows',
       'no_look_ahead',
       'ranks_current',
+      'sp500_changes_current',
       'survivorship',
     ]);
     // Survivorship counts a former member as priced only where its bars cover its time in it.
@@ -332,6 +333,43 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       select passed, detail from lab.check_run where id = 'ranks_current'`;
     expect(check).toMatchObject({ passed: true });
     expect(check!.detail).toContain('S03 (2026-12-18)');
+  });
+
+  it('ranks every day again and builds the files again when the membership changes', async () => {
+    const sql = store.sql;
+    const S02 = MEMBERS[1]!;
+    const end = (to: string | null) => sql`
+      update companion.membership_period set to_date = ${to}
+       where group_id = 'sp500' and symbol = ${S02.symbol}`;
+    const { exportMlParquet } = await import('../src/lab-ml');
+    let runs = 0;
+    const run = async () => {
+      runs++;
+      const summary = {
+        version: 'ml_v1',
+        written: [2026],
+        last_day: '2026-12-21',
+        rows_by_day: {},
+        seconds: 1,
+      };
+      return { code: 0, tail: [JSON.stringify(summary)] };
+    };
+    expect(await exportMlParquet(sql, run)).not.toBeNull(); // the new day
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    // A hand-kept change: S02 leaves the index on Dec 10.
+    await end('2026-12-10');
+    const out = await pass(new Date('2026-12-22T01:00:00Z'));
+    expect(out.rankedDays).toBeGreaterThan(1_000);
+    const [after] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.feature_rank
+       where instrument_id = ${S02.id} and day >= '2026-12-10'`;
+    expect(after!.n).toBe(0);
+    expect(await exportMlParquet(sql, run)).not.toBeNull();
+    expect(runs).toBe(2);
+    await end(null);
+    await pass(new Date('2026-12-22T01:00:00Z'));
+    expect(await exportMlParquet(sql, run)).not.toBeNull();
+    expect(runs).toBe(3);
   });
 
   it('keeps vetted former members the app can’t list, by ticker, cut after they left (N749)', async () => {

@@ -43,6 +43,7 @@ export const CONDITION_OUTCOMES: Record<ConditionOutcome, string> = {
   daily_loss: 'Fired, but new entries were stopped by the daily loss limit',
   drawdown: 'Fired, but new entries were stopped by the maximum drawdown',
   trailing_stop: 'Fired, but the trailing stop was closing every position on this bar',
+  not_funded: "Met, not funded: the cash or exposure room ran out at this pick's rank",
 };
 
 export const ORDER_OUTCOMES: Record<OrderOutcome, { label: string; tone: Tone }> = {
@@ -450,6 +451,8 @@ export function explainOrder(o: BacktestOrder): string {
         return 'Its quantity rounded down to zero shares.';
       case 'zero_quantity_at_fill':
         return `Its ${money(d.amount)} buys less than one share at the fill price of ${money(d.price)}.`;
+      case 'not_funded':
+        return `Met, not funded: the higher-ranked picks took the cash first, and at the fill price of ${money(d.price)} not one share fit within the ${money(d.limit)} limit.`;
       case 'risk_at_fill':
         return `At the fill price of ${money(d.price)} not one share fit within the ${money(d.limit)} limit.`;
       case 'day_expired':

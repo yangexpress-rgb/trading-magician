@@ -82,7 +82,7 @@ test('a bottom bar takes the navigation, one tap to each place', async ({ page }
     'Settings',
   ])
     await expect(more.getByRole('link', { name })).toBeVisible();
-  // Help and Ask AI are Admin tabs now (N763).
+  // Help and Ask AI are Admin tabs now (N769).
   await expect(more.getByRole('link', { name: 'Help' })).toHaveCount(0);
   await expect(more.getByRole('link', { name: 'Ask AI' })).toHaveCount(0);
   await expect(more.getByRole('button', { name: 'Sign out' })).toBeVisible();

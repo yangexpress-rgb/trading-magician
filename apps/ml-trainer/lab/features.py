@@ -270,6 +270,14 @@ def load_membership(conn: Any) -> list[tuple[str, str, str, str | None]]:
     ).fetchall()
 
 
+def members_digest(periods: list[tuple[str, str, str, str | None]], year: int) -> str:
+    """A fingerprint of the periods that touch `year`: a finished year is written
+    again when it changes (a member priced afresh, a mapping fixed; ADR 0210 §9)."""
+    a, b = f"{year}-01-01", f"{year}-12-31"
+    rows = sorted(f"{g}:{iid}:{f}:{t or ''}" for g, iid, f, t in periods if f <= b and (t is None or t > a))
+    return hashlib.sha256(",".join(rows).encode()).hexdigest()[:16]
+
+
 def members_on(periods: list[tuple[str, str, str, str | None]], group: str, day: str) -> set[str]:
     return {iid for g, iid, a, b in periods if g == group and a <= day and (b is None or day < b)}
 
@@ -383,10 +391,12 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
         if not year_sessions:
             continue
         meta = years_meta.get(str(year))
+        digest = members_digest(periods, year)
         if meta and meta.get("last") == year_sessions[-1] and year < int(through[:4]):
             settled = not meta.get("provisional") or position[through] - position[year_sessions[-1]] > CARRY_SETTLE
-            if settled:
-                continue  # a finished year is never written again
+            same_members = meta.get("members") == digest  # none recorded yet: written once to record it
+            if settled and same_members:
+                continue  # a finished year is written again only when its members change
         by_day = load_year(conn, year, through, keys)
         table: dict[str, list[Any]] = {k: [] for k in columns}
         provisional: list[str] = []
@@ -409,12 +419,17 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
         if not table["date"]:
             continue
         sha = write_year(root / f"year={year}" / "data.parquet", table, columns)
+        rewrites = list((meta or {}).get("rewritten", []))
+        if meta and meta.get("members") not in (None, digest):
+            rewrites.append({"at": time.strftime("%Y-%m-%d"), "rows_before": meta.get("rows"), "why": "members changed"})
         years_meta[str(year)] = {
             "rows": len(table["date"]),
             "first": table["date"][0],
             "last": table["date"][-1],
             "sha256": sha,
             "provisional": provisional,
+            "members": digest,
+            **({"rewritten": rewrites} if rewrites else {}),
         }
         written.append(year)
         carried_days.extend(provisional)
@@ -501,7 +516,8 @@ def build_labels(conn: Any, out: Path, symbol: dict[str, str], periods: list, ma
     rank_failures: list[str] = []
     for year in range(int(first[:4]), int(last[:4]) + 1):
         meta = years_meta.get(str(year))
-        if meta and year < int(last[:4]) and meta.get("complete"):
+        digest = members_digest(periods, year)
+        if meta and year < int(last[:4]) and meta.get("complete") and meta.get("members") == digest:
             continue
         by_day: dict[str, list] = {}
         for iid, day, f5, f10, hit, e5, e10 in conn.execute(
@@ -542,6 +558,7 @@ def build_labels(conn: Any, out: Path, symbol: dict[str, str], periods: list, ma
             "last": table["date"][-1],
             "complete": year < int(last[:4]),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "members": digest,
         }
         written.append(year)
     manifest["labels"]["columns"] = LABEL_COLUMNS

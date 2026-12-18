@@ -31,7 +31,7 @@ export function GuideVideoCard({ isAdmin = false }: { isAdmin?: boolean }) {
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
             A short tour of designing, testing and running a strategy on paper.
-            {/* Its permanent copy is an Admin tab (N763). */}
+            {/* Its permanent copy is an Admin tab (N769). */}
             {isAdmin && (
               <>
                 {' '}

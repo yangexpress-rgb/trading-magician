@@ -118,6 +118,10 @@ import {
   listMembers,
   planSlots,
   rankUniverse,
+  fundInRankOrder,
+  fundingRoom,
+  type EntryFunding,
+  type FundingPick,
   groupStandingsView,
   scheduledPeriod,
   scheduleOf,
@@ -2006,6 +2010,10 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   const rebalanceExits = new Set<string>();
   /** Cycles a timed leg opened that got their Entry trigger this pass. */
   const triggeredLater = new Set<string>();
+  /** N764: a Selection close's new picks, in rank order, funded after the held cycles' pass. */
+  let selectionEnter: Slot[] | undefined;
+  let selectionRanks: Map<string, number> | undefined;
+  let rotatedOut = 0;
 
   const openCycle = async (
     cycle: ReturnType<typeof newCycleState>,
@@ -2149,6 +2157,9 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       // Quintiles across the group that day (N441), the same pass the back test runs.
       const sview = groupStandingsView(def, members, view);
       const ranking = rankUniverse(selection, members, sview, symbolOf);
+      selectionRanks = new Map(
+        ranking.rows.filter((r) => r.rank !== null).map((r) => [r.instrumentId, r.rank as number]),
+      );
       if (readsThisInstrument(def.entry.condition) && template) {
         // Enter when reads "this stock": checked for each selected member (ADR 0073).
         inGroup = ranking.selected.map((instrumentId) => ({ legId: template.id, instrumentId }));
@@ -2195,11 +2206,17 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       ...(inGroup ? { inGroup } : {}),
     });
     for (const id of plan.exit) rebalanceExits.add(id);
-    for (const slot of plan.enter) await openCycle({ ...newCycleState(t), slot }, true);
     qualified = plan.enter.length > 0 || plan.exit.length > 0;
+    // N764: a Selection's new picks are funded in rank order after the held
+    // cycles have had their pass (their exits free cash), below.
+    if (mode === 'selection') {
+      selectionEnter = plan.enter;
+      rotatedOut = plan.exit.length;
+    } else for (const slot of plan.enter) await openCycle({ ...newCycleState(t), slot }, true);
   }
 
-  if (entryTruth && entryEventId) {
+  const recordEntryCheck = async (funding?: EntryFunding) => {
+    if (!entryTruth || !entryEventId) return;
     await recordTriggerEvent(tx, {
       id: entryEventId,
       userId: work.userId,
@@ -2215,23 +2232,31 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         ...explainCondition(def.entry.condition, view, symbolOf, entryTruth.truth),
         // "This stock" conditions are read for each selected member (N742).
         ...(entryByInstrument ? { byInstrument: entryByInstrument } : {}),
+        // N764: which new picks were funded, in rank order, and which were met, not funded.
+        ...(funding ? { funding } : {}),
       },
     });
-  }
+  };
+  if (!selectionEnter) await recordEntryCheck();
 
   // A rebalance sells and buys on the same pass: what is being closed doesn't
   // count against buying power for the new entries (v1.2, slots only).
   let closingGross = ZERO;
+  const closingCounted = new Set<string>();
+  const countClosing = async (c: ActiveCycle) => {
+    closingCounted.add(c.id);
+    for (const [id, q] of c.positions) {
+      const px = await markOf(id);
+      if (px)
+        closingGross = closingGross.plus(
+          q.abs().times(effectivePrice(px, work.instruments.get(id)?.multiplier)),
+        );
+    }
+  };
   if (mode !== 'none') {
     for (const c of cycles) {
       if (c.cycle.status !== 'exit_working' && !rebalanceExits.has(c.id)) continue;
-      for (const [id, q] of c.positions) {
-        const px = await markOf(id);
-        if (px)
-          closingGross = closingGross.plus(
-            q.abs().times(effectivePrice(px, work.instruments.get(id)?.multiplier)),
-          );
-      }
+      await countClosing(c);
     }
   }
 
@@ -2252,7 +2277,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     batchesAccount(ctx.accounts.get(work.accountId)) && resendSession(t)
       ? await batchResendFacts(tx, resendCandidates(cycles, t))
       : undefined;
-  for (const c of cycles) {
+  const stepCycle = async (c: ActiveCycle) => {
     const cycleDef = cycleDefinition(c);
     // Kept before Exit when is checked, with the trailing stop's arithmetic (ADR 0074).
     // ATRs and expected moves Exit when reads, fixed as the rules fix theirs (N221).
@@ -2587,6 +2612,7 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         quoteFor,
         view: cycleView(c),
         definition: cycleDef,
+        selectionEntry: mode === 'selection' && !!c.cycle.slot,
         equity,
         gross: leg.phase === 'entry' ? gross.minus(closingGross).plus(pendingGross) : gross,
         dailyLossHit,
@@ -2759,6 +2785,11 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       }
     }
 
+    // N764: an Exit decided on this pass frees its cash for the picks decided
+    // after it, as the back test's closing value does.
+    if (mode !== 'none' && plan.cycle.status === 'exit_working' && !closingCounted.has(c.id))
+      await countClosing(c);
+
     let realizedPnl: string | undefined;
     if (plan.cycle.status === 'closed') realizedPnl = c.cash.toDecimalPlaces(2).toString();
     await saveCycle(tx, c.id, plan.cycle, {
@@ -2807,6 +2838,63 @@ async function planPass(tx: Transaction, ctx: PassContext) {
         }
       }
     }
+  };
+  for (const c of [...cycles]) await stepCycle(c);
+
+  // N764 (O-042, ADR 0211): a Selection close funds its new picks in rank
+  // order, after the held cycles' pass so this close's exits free their cash.
+  // Each pick's Entry is sized at the price its order would be checked at;
+  // what buying power or the strategy's exposure room can't take is met, not
+  // funded: no cycle, no order, no notice, and the Entry check keeps it.
+  if (selectionEnter) {
+    const room = fundingRoom({
+      equity,
+      committed: gross.minus(closingGross).plus(pendingGross),
+      maxStrategyExposure: def.risk.maxStrategyExposure,
+    });
+    const picks: FundingPick<Slot>[] = [];
+    for (const slot of selectionEnter) {
+      const order = slotDefinition(def, slot, count).entry.orders.find((o) => o.id === slot.legId);
+      const quote = await quoteFor(slot.instrumentId);
+      const ref = work.instruments.get(slot.instrumentId);
+      let cost: Decimal | undefined;
+      if (order && quote && !sizesFromAtr(order)) {
+        const sized = sizeOrder({
+          order,
+          referencePrice: quote.last,
+          equity,
+          position: ZERO,
+          lotSize: new Decimal(ref?.lotSize ?? '1'),
+          multiplier: ref?.multiplier,
+        });
+        if (sized.ok && !sized.closing)
+          cost = sized.quantity.times(effectivePrice(quote.last, ref?.multiplier));
+      }
+      picks.push({ pick: slot, cost });
+    }
+    const cut = fundInRankOrder(picks, room);
+    for (const slot of cut.funded) await openCycle({ ...newCycleState(t), slot }, true);
+    const rankOf = (id: string) => selectionRanks?.get(id) ?? null;
+    qualified = cut.funded.length > 0 || rotatedOut > 0;
+    await recordEntryCheck({
+      funded: cut.funded.map((x) => ({
+        instrumentId: x.instrumentId,
+        rank: rankOf(x.instrumentId),
+      })),
+      notFunded: cut.notFunded.map((n) => ({
+        instrumentId: n.pick.instrumentId,
+        rank: rankOf(n.pick.instrumentId),
+        needed: n.needed.toDecimalPlaces(2).toString(),
+        left: n.left.toDecimalPlaces(2).toString(),
+        when: 'close' as const,
+      })),
+    });
+    if (cut.notFunded.length > 0)
+      ctx.logger.info(
+        { runtimeId: work.id, funded: cut.funded.length, notFunded: cut.notFunded.length },
+        'selection picks met, not funded',
+      );
+    for (const c of cycles.filter((x) => newCycleIds.includes(x.id))) await stepCycle(c);
   }
 
   // Every safety close says why, in the incident log and a notification (N306).
@@ -2868,6 +2956,8 @@ interface PlaceInput {
   account?: (() => Promise<RiskCheckInput['account']>) | undefined;
   /** Called with the notional of an order that opens or adds risk once it is recorded ready. */
   onOpeningRecorded?: ((notional: Decimal) => void) | undefined;
+  /** N764: an Entry leg of a Selection pick (met, not funded when the room runs out). */
+  selectionEntry?: boolean | undefined;
   triggerEventId: string | undefined;
 }
 
@@ -3116,7 +3206,53 @@ async function placeLeg(
   // the leg stays due and is decided again on the first pass with a price from
   // the session it trades in: a dollar amount then buys its shares at that
   // price, and Maximum order size and exposure are checked at it, as in a back test.
-  if (risk.ok && waiting) return false;
+  // N764 (O-042, ADR 0211): a Selection pick that buying power or the
+  // strategy's exposure room can't take once the higher-ranked picks are
+  // placed is met, not funded: nothing is recorded or sent, its leg is
+  // skipped and its cycle ends with the reason. It is never a rejection.
+  // The close already funds in rank order, so this is the open's re-decide
+  // at the open's prices (N459), or a rounding edge at the close.
+  if (
+    !risk.ok &&
+    (risk.code === 'buying_power' || risk.code === 'risk_exposure') &&
+    input.selectionEntry &&
+    leg.phase === 'entry' &&
+    !sized.closing
+  ) {
+    const failed = risk.checks.find((x) => !x.passed);
+    const needed = sized.quantity.times(
+      effectivePrice(quote.last, work.instruments.get(order.instrumentId)?.multiplier),
+    );
+    const left =
+      failed?.limit !== undefined && failed.value !== undefined
+        ? Decimal.max(new Decimal(failed.limit).minus(new Decimal(failed.value).minus(needed)), 0)
+        : ZERO;
+    plan.cycle.notFunded = {
+      at: now.getTime(),
+      when: regularSessionOpenAt(now.getTime()) ? 'open' : 'close',
+      needed: needed.toDecimalPlaces(2).toString(),
+      left: left.toDecimalPlaces(2).toString(),
+    };
+    ctx.logger.info(
+      { runtimeId: work.id, cycleId: c.id, symbol: quote.symbol, code: risk.code },
+      'selection pick met, not funded',
+    );
+    return skip(plan, leg);
+  }
+
+  if (risk.ok && waiting) {
+    // O-042 (N763): once the session is open, a leg still waiting for its first
+    // session price holds its cash for the rest of this pass, so a later leg
+    // (a lower-ranked Selection pick) can't take it. Picks are funded in order.
+    // A Selection pick holds it at the close too (N764), as the close's cut counted it.
+    if (!sized.closing && (regularSessionOpenAt(now.getTime()) || input.selectionEntry))
+      input.onOpeningRecorded?.(
+        sized.quantity.times(
+          effectivePrice(quote.last, work.instruments.get(order.instrumentId)?.multiplier),
+        ),
+      );
+    return false;
+  }
 
   const key = idempotencyKey({
     runtimeId: work.id,

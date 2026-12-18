@@ -21,7 +21,7 @@ const collator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base'
 
 /**
  * The text of one column's cells, top to bottom, without the Admin badge: the
- * Person column sorts by name and email, and other tests make admins too (N763).
+ * Person column sorts by name and email, and other tests make admins too (N769).
  */
 async function column(table: Locator, index: number): Promise<string[]> {
   return table.locator('tbody tr').evaluateAll(

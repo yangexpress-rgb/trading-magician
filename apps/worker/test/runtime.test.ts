@@ -1143,6 +1143,50 @@ describe('paper runtime: orders decided while closed wait for a session price (Â
     }
   });
 
+  it('O-042 (N763): a leg still waiting for its first session price holds its cash, so a later leg cannot take it', async () => {
+    const friday = Date.parse('2026-10-16T20:05:00Z');
+    const monday = Date.parse('2026-10-19T13:30:05Z');
+    // DEMO-A (first leg) has no trade yet today; DEMO-B (second leg) does.
+    const hook = (stamp: () => number) => (q: Quote) =>
+      q.instrumentId === demoA
+        ? priced(q, '100', friday)
+        : q.instrumentId === demoB
+          ? priced(q, '100', stamp())
+          : q;
+    quoteHook = hook(() => friday);
+    try {
+      clock = friday;
+      const def = pairDefinition();
+      def.entry.orders = [
+        leg('a', { legLabel: 'Buy A' }),
+        leg('b', { legLabel: 'Buy B', instrumentId: demoB }),
+      ];
+      def.exit.condition = never();
+      def.exit.orders = [
+        leg('sa', { legLabel: 'Sell A', side: 'close' }),
+        leg('sb', { legLabel: 'Sell B', instrumentId: demoB, side: 'close' }),
+      ];
+      def.execution.onLegFailure = 'leave_and_alert';
+      // Room for one $1,000 leg, not two.
+      def.risk.maxStrategyExposure = '1500';
+      const { runtimeId } = await startPaper('Waiting holds cash', def);
+      await pass();
+      expect(await orders(runtimeId)).toEqual([]);
+      quoteHook = hook(() => clock);
+      clock = monday;
+      await pass();
+      // A waits but holds its $1,000; B would pass $1,500 only without that hold.
+      expect(await sent(runtimeId)).toBe(0);
+      const rows = await orders(runtimeId);
+      expect(rows.map((r) => [r.legLabel, r.state, r.reason])).toEqual([
+        ['Buy B', 'rejected', 'Risk check failed: risk_exposure'],
+      ]);
+    } finally {
+      quoteHook = undefined;
+      await stopAll();
+    }
+  });
+
   it('A3: an order decided and sent in the session goes out at once, as before', async () => {
     // Tuesday 2026-10-20, 10:31 New York: in the session.
     clock = Date.parse('2026-10-20T14:31:00Z');
@@ -1748,6 +1792,123 @@ describe('paper runtime: v1.2 Selection groups, per-leg conditions, schedule, ti
     await pass();
     expect(await orders(runtimeId)).toHaveLength(2);
     await stopAll();
+  });
+
+  describe('O-042 (N764): picks funded in rank order, the rest met, not funded', () => {
+    const priced = (q: Quote, last: string, at: number): Quote => ({
+      ...q,
+      last: new Decimal(last),
+      bid: new Decimal(last),
+      ask: new Decimal(last),
+      at: new Date(at).toISOString(),
+    });
+    const twoPicks = (exposure: string) => {
+      const def = createDefinition();
+      def.trade = {
+        kind: 'group',
+        universe: { type: 'list', instrumentIds: [demoA, demoB] },
+        ranking: {
+          metric: 'return',
+          params: { lookbackMonths: '1', skipMonths: '0' },
+          direction: 'desc',
+          count: { type: 'fixed', value: 2 },
+        },
+      };
+      def.exit.rules = [{ kind: 'leftGroup', id: 'left' }];
+      def.entry.orders = [leg('each', { legLabel: 'Buy each', instrumentId: CONTEXT })];
+      def.exit.orders = [
+        leg('close-each', { legLabel: 'Close each', instrumentId: CONTEXT, side: 'close' }),
+      ];
+      def.risk.maxStrategyExposure = exposure;
+      return def;
+    };
+    const entryChecks = (runtimeId: string) =>
+      asUser((tx) =>
+        tx
+          .select()
+          .from(schema.triggerEvents)
+          .where(
+            and(
+              eq(schema.triggerEvents.runtimeId, runtimeId),
+              eq(schema.triggerEvents.phase, 'entry'),
+            ),
+          ),
+      );
+    const fundingOf = (detail: unknown) =>
+      (
+        detail as {
+          funding?: {
+            funded: { instrumentId: string }[];
+            notFunded: { instrumentId: string; when: string; needed: string; left: string }[];
+          };
+        }
+      ).funding;
+    it('at the close: funds the first-ranked pick, leaves no cycle, order or notice for the other', async () => {
+      clock = T0 + 3 * 86_400_000; // Friday, in the session
+      quoteHook = (q) =>
+        q.instrumentId === demoA || q.instrumentId === demoB ? priced(q, '100', clock) : q;
+      try {
+        // Two picks of 10 shares at $100; room for one.
+        const { runtimeId } = await startPaper('Funding close', twoPicks('1500'));
+        await pass();
+        const o = await orders(runtimeId);
+        expect(o.map((x) => [x.legLabel, x.state === 'rejected'])).toEqual([['Buy each', false]]);
+        const cs = await cycles(runtimeId);
+        expect(cs.map((c) => c.seq)).toEqual([1]);
+        const held = (cs[0]!.state as { slot: { instrumentId: string } }).slot.instrumentId;
+        const [check] = await entryChecks(runtimeId);
+        const f = fundingOf(check!.detail)!;
+        expect(f.funded.map((x) => x.instrumentId)).toEqual([held]);
+        expect(f.notFunded.map((x) => [x.when, x.needed, x.left])).toEqual([
+          ['close', '1000', '500'],
+        ]);
+        expect(f.notFunded[0]!.instrumentId).not.toBe(held);
+        expect(check!.qualified).toBe(true);
+        expect(check!.cycleId).toBe(cs[0]!.id);
+        // No cycle for the unfunded pick, so no Entry triggered notice for it either.
+        // The next pass doesn't retry the unfunded pick until the next close.
+        clock += 60_000;
+        await pass();
+        expect(await orders(runtimeId)).toHaveLength(1);
+      } finally {
+        quoteHook = undefined;
+        await stopAll();
+      }
+    });
+
+    it('at the open: a pick funded at the close that no longer fits is met, not funded, never a rejection', async () => {
+      const friday = Date.parse('2026-10-16T20:05:00Z');
+      const monday = Date.parse('2026-10-19T13:30:05Z');
+      quoteHook = (q) =>
+        q.instrumentId === demoA || q.instrumentId === demoB ? priced(q, '100', friday) : q;
+      try {
+        clock = friday;
+        // $2,000 fits $2,100 at Friday's $100; at Monday's $110, $2,200 doesn't.
+        const { runtimeId } = await startPaper('Funding open', twoPicks('2100'));
+        await pass();
+        expect(await orders(runtimeId)).toEqual([]);
+        expect((await cycles(runtimeId)).map((c) => c.seq)).toEqual([1, 2]);
+        quoteHook = (q) =>
+          q.instrumentId === demoA || q.instrumentId === demoB ? priced(q, '110', clock) : q;
+        clock = monday;
+        await pass();
+        const o = await orders(runtimeId);
+        expect(o.map((x) => [x.legLabel, x.state === 'rejected'])).toEqual([['Buy each', false]]);
+        clock += 5_000;
+        await pass();
+        const cs = await cycles(runtimeId);
+        const second = cs.find((c) => c.seq === 2)!;
+        expect(second.status).toBe('aborted');
+        expect((second.state as { notFunded?: { when: string } }).notFunded?.when).toBe('open');
+        expect((second.state as { notFunded?: { needed: string } }).notFunded?.needed).toBe('1100');
+        // The close funded both; the Entry check lists the open's miss from the cycle (N764).
+        const [check] = await entryChecks(runtimeId);
+        expect(fundingOf(check!.detail)!.funded).toHaveLength(2);
+      } finally {
+        quoteHook = undefined;
+        await stopAll();
+      }
+    });
   });
 
   it('runs an S&P 500 group on paper with todayâ€™s members, loading bars once (ADR 0087)', async () => {
@@ -2485,8 +2646,10 @@ describe('live prices shared, named and closed on their own (N328)', () => {
     await t.ownerSql`update strategy set deleted_at = now() where deleted_at is null`;
   });
 
+  // Every notice, not the newest 200: earlier tests leave more than 200 behind, so a
+  // window would drop old price notices as other notices arrive.
   const priceNotices = async () =>
-    (await asUser((tx) => listNotifications(tx, { limit: 200 }))).notifications.filter(
+    (await asUser((tx) => listNotifications(tx, { limit: 10_000 }))).notifications.filter(
       (n) => n.kind === 'stale_data' || n.kind === 'disconnect' || n.kind === 'risk_pause',
     );
 

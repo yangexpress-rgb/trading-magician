@@ -94,7 +94,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     tabHome: ['/performance', '/performance/accounts'],
   },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon />, tabHome: ['/settings/*'] },
-  // No Help: its Help and Ask AI tabs are under Admin (N763).
+  // No Help: its Help and Ask AI tabs are under Admin (N769).
 ];
 
 /** Shown only to admins (ADR 0037), after the primary tabs. */

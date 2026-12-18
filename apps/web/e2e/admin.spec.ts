@@ -12,7 +12,7 @@ test('only admins see the admin page', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(0);
   const res = await page.goto('/admin/users');
   expect(res?.status()).toBe(404);
-  // Help and Ask AI are Admin tabs (N763); the old addresses lead there too.
+  // Help and Ask AI are Admin tabs (N769); the old addresses lead there too.
   for (const path of ['/admin/help', '/admin/ask-ai', '/help', '/help/ask-ai'])
     expect((await page.goto(path))?.status()).toBe(404);
 });

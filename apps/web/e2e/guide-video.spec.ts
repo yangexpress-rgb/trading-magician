@@ -20,7 +20,7 @@ function videoState(page: Page, scope: string) {
   }));
 }
 
-test('new users see the guide card; play starts with sound; dismissing keeps the Admin › Help copy (N248, N763)', async ({
+test('new users see the guide card; play starts with sound; dismissing keeps the Admin › Help copy (N248, N769)', async ({
   page,
   baseURL,
 }) => {
@@ -36,7 +36,7 @@ test('new users see the guide card; play starts with sound; dismissing keeps the
   await expect(
     card.getByText('New here? Watch the guide (2 minutes, with narration).'),
   ).toBeVisible();
-  // Only admins are pointed to Admin › Help (N763).
+  // Only admins are pointed to Admin › Help (N769).
   await expect(card.getByRole('link', { name: /Help/ })).toHaveCount(0);
 
   // Nothing plays, and nothing is muted or set to autoplay, before the click.
@@ -70,11 +70,11 @@ test('new users see the guide card; play starts with sound; dismissing keeps the
   const playing = await videoState(page, 'main section');
   expect(playing).toMatchObject({ paused: false, muted: false, volume: 1 });
 
-  // Dismiss: gone now and on the next sign-in; Admin › Help keeps the video (N763).
+  // Dismiss: gone now and on the next sign-in; Admin › Help keeps the video (N769).
   await card.getByRole('button', { name: 'Dismiss' }).click();
   await expect(card).toBeHidden();
   await page.context().clearCookies();
-  // The guide's permanent copy is an Admin tab (N763).
+  // The guide's permanent copy is an Admin tab (N769).
   await makeAdmin(email);
   await signIn(page, email, PASSWORD);
   await expect(page).toHaveURL(/\/strategy-lab$/);

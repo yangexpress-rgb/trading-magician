@@ -21,8 +21,12 @@ export interface MembershipPeriod extends MembershipSpan {
   symbol: string;
 }
 
-/** The groups with a point-in-time history; others read today's list. */
-export const POINT_IN_TIME_GROUPS = ['sp500'] as const;
+/**
+ * The groups whose back tests read members as of each day; others read today's
+ * list. The Nasdaq-100 joined on 2026-12-18 (N765): its history was stored for
+ * Pattern Lab from 2026-12-17 (N756). Paper and live runs keep today's list.
+ */
+export const POINT_IN_TIME_GROUPS = ['sp500', 'ndx'] as const;
 export type PointInTimeGroupId = (typeof POINT_IN_TIME_GROUPS)[number];
 
 export const isPointInTimeGroup = (id: string): id is PointInTimeGroupId =>
@@ -59,6 +63,36 @@ export const SP500_CHANGES_AFTER_IMPORT: readonly IndexChange[] = [
 export const SP500_CHANGES_CHECKED = '2026-12-17';
 
 /**
+ * The first quarterly S&P rebalance taking effect after `day`: before the open
+ * on the Monday after the third Friday of March, June, September and December.
+ */
+export function quarterlyRebalanceAfter(day: string): string {
+  let y = Number(day.slice(0, 4));
+  for (let k = 0; k < 8; k++) {
+    for (const m of [3, 6, 9, 12]) {
+      const first = new Date(Date.UTC(y, m - 1, 1));
+      const friday = 1 + ((5 - first.getUTCDay() + 7) % 7) + 14;
+      const effective = new Date(Date.UTC(y, m - 1, friday + 3)).toISOString().slice(0, 10);
+      if (effective > day) return effective;
+    }
+    y++;
+  }
+  throw new Error(`no rebalance after ${day}`);
+}
+
+/**
+ * Whether the hand-kept changes are overdue (2026-12-18): the next quarterly
+ * rebalance after the last check and the last listed change has taken effect
+ * (`today` on or after it) and nobody has checked the announcements since.
+ */
+export function sp500ChangesDue(today: string): { due: boolean; next: string; checked: string } {
+  const lastListed = SP500_CHANGES_AFTER_IMPORT.reduce((m, c) => (c.on > m ? c.on : m), '');
+  const after = SP500_CHANGES_CHECKED > lastListed ? SP500_CHANGES_CHECKED : lastListed;
+  const next = quarterlyRebalanceAfter(after);
+  return { due: today >= next, next, checked: SP500_CHANGES_CHECKED };
+}
+
+/**
  * Periods with later changes applied: a removal ends the symbol's open period,
  * an addition opens one. Throws when a change does not fit the periods, so a
  * typo never passes silently.
@@ -86,8 +120,42 @@ export function applyIndexChanges(
   return out;
 }
 
+/**
+ * Periods of the imported file that are two companies under one ticker
+ * (2026-12-18): the period is cut on `on`, so the part before can follow a
+ * rename (SYMBOL_RENAMES) to the company's ticker now and the part after
+ * stays with today's holder of the ticker.
+ */
+export const SP500_HISTORY_SPLITS: readonly { symbol: string; on: string; note: string }[] = [
+  {
+    symbol: 'IR',
+    on: '2020-03-03',
+    note: 'Ingersoll-Rand plc became Trane Technologies (TT, already in the file from 2020-03-03); Gardner Denver took the name and ticker IR and joined the index the same day',
+  },
+];
+
+/** Cuts each period that covers a split's day in two. Throws when a split matches nothing. */
+export function splitPeriods(
+  periods: readonly MembershipPeriod[],
+  splits: readonly { symbol: string; on: string }[],
+): MembershipPeriod[] {
+  let out = periods.map((p) => ({ ...p }));
+  for (const s of splits) {
+    const i = out.findIndex(
+      (p) => p.symbol === s.symbol && p.from < s.on && (p.to === null || p.to > s.on),
+    );
+    const p = out[i];
+    if (!p) throw new Error(`no ${s.symbol} period covers ${s.on}`);
+    out = [...out.slice(0, i), { ...p, to: s.on }, { ...p, from: s.on }, ...out.slice(i + 1)];
+  }
+  return out;
+}
+
 export const SP500_PERIODS: readonly MembershipPeriod[] = applyIndexChanges(
-  SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+  splitPeriods(
+    SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+    SP500_HISTORY_SPLITS,
+  ),
   SP500_CHANGES_AFTER_IMPORT,
   SP500_HISTORY_THROUGH,
 );
@@ -97,9 +165,8 @@ export const SP500_PERIODS_THROUGH =
   SP500_CHANGES_CHECKED > SP500_HISTORY_THROUGH ? SP500_CHANGES_CHECKED : SP500_HISTORY_THROUGH;
 
 /**
- * Point-in-time Nasdaq-100 membership (ML feature store v1, 2026-12-17). Stored
- * beside the S&P 500's for Pattern Lab; the app's own Nasdaq-100 back tests still
- * read today's list (the group is not in POINT_IN_TIME_GROUPS).
+ * Point-in-time Nasdaq-100 membership (N756, imported from jmccarrell/n100tickers):
+ * Pattern Lab's second universe and, since N765, the app's Nasdaq-100 back tests.
  */
 export const NDX_PERIODS: readonly MembershipPeriod[] = NDX_HISTORY_PERIODS.map(
   ([symbol, from, to]) => ({ symbol, from, to }),
@@ -113,9 +180,15 @@ export const NDX_PERIODS_THROUGH = NDX_HISTORY_THROUGH;
  */
 export function groupMembersAsOf(id: StockGroupId): { asOf: string; pointInTime: boolean } {
   return isPointInTimeGroup(id)
-    ? { asOf: SP500_PERIODS_THROUGH, pointInTime: true }
+    ? { asOf: POINT_IN_TIME_THROUGH[id], pointInTime: true }
     : { asOf: stockGroup(id).asOf, pointInTime: false };
 }
+
+/** The last day each point-in-time group's periods describe. */
+export const POINT_IN_TIME_THROUGH: Record<PointInTimeGroupId, string> = {
+  sp500: SP500_PERIODS_THROUGH,
+  ndx: NDX_PERIODS_THROUGH,
+};
 
 /** Whether a span covers `date`. */
 export const spanCovers = (s: MembershipSpan, date: string) =>
@@ -147,6 +220,8 @@ export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[]
   { from: 'CBS', to: 'VIAC', on: '2019-12-05' },
   { from: 'BBT', to: 'TFC', on: '2019-12-09' },
   { from: 'JEC', to: 'J', on: '2019-12-10' },
+  // Ingersoll-Rand plc's IR period before the split day above is today's TT.
+  { from: 'IR', to: 'TT', on: '2020-03-03' },
   { from: 'UTX', to: 'RTX', on: '2020-04-03' },
   { from: 'CTL', to: 'LUMN', on: '2020-09-18' },
   { from: 'LB', to: 'BBWI', on: '2021-08-03' },
@@ -195,7 +270,8 @@ export function currentSymbolFor(period: MembershipPeriod): string | undefined {
   let symbol = period.symbol;
   let since = period.from;
   for (;;) {
-    const next = SYMBOL_RENAMES.find((r) => r.from === symbol && r.on >= since);
+    // A period that starts on the rename day is the ticker's new holder (IR from 2020-03-03).
+    const next = SYMBOL_RENAMES.find((r) => r.from === symbol && r.on > since);
     if (!next) return symbol;
     symbol = next.to;
     since = next.on;

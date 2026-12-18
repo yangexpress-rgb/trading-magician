@@ -108,15 +108,19 @@ const run = (def: StrategyDefinition) =>
 describe('a day of group buys commits its cash once (N728)', () => {
   const r = run(fixture(closeVs('always', 'gt', '0')));
 
-  it('fills at most one $10,000 buy on $10,000 of equity, rejecting the rest for buying power', () => {
+  it('fills at most one $10,000 buy on $10,000 of equity; the rest are met, not funded (N764)', () => {
     const buys = r.fills.filter((f) => f.side === 'buy');
     expect(buys).toHaveLength(1);
     const byDay = new Map<string, number>();
     for (const f of buys) byDay.set(f.time.slice(0, 10), (byDay.get(f.time.slice(0, 10)) ?? 0) + 1);
     for (const n of byDay.values()) expect(n).toBeLessThanOrEqual(1);
-    expect(
-      (r.orders ?? []).some((o) => o.outcome === 'rejected' && o.reason === 'buying_power'),
-    ).toBe(true);
+    // N764 (O-042): never a rejection, and no cycle or order for the picks not funded.
+    expect((r.orders ?? []).some((o) => o.outcome === 'rejected')).toBe(false);
+    expect(r.trades.map((t) => t.cycle)).toEqual([1]);
+    const first = r.selections?.rounds[0];
+    expect(first?.entered).toEqual(['M0']);
+    expect(first?.notFunded).toEqual(['M1', 'M2', 'M3', 'M4']);
+    expect(r.warnings.some((w) => w.code === 'not_funded')).toBe(true);
   });
 
   it('never holds more than equity, so average exposure stays at or under 100%', () => {
@@ -144,6 +148,52 @@ describe('a day of group buys commits its cash once (N728)', () => {
     const fired = entry?.bars.filter((b) => b.outcome === 'fired') ?? [];
     expect(fired.every((b) => b.instrumentId && b.cycle !== undefined)).toBe(true);
     expect(fired.every((b) => b.checks.every((c) => c.truth === true))).toBe(true);
+    // N764: the members that were met, not funded opened no cycle.
+    const notFunded = entry?.bars.filter((b) => b.outcome === 'not_funded') ?? [];
+    expect(notFunded.length).toBeGreaterThan(0);
+    expect(notFunded.every((b) => b.cycle === undefined)).toBe(true);
+  });
+});
+
+describe('picks funded in rank order, the rest met, not funded (N764)', () => {
+  it('funds the picks that fit in rank order and numbers their cycles without a gap', () => {
+    const def = fixture(closeVs('always', 'gt', '0'));
+    // $4,000 each on $10,000: two fit, the third is met, not funded.
+    def.entry.orders = [
+      leg('buy-each', { quantity: { type: 'notional', value: '4000', rounding: 'down' } }),
+    ];
+    const r = run(def);
+    const first = r.selections?.rounds[0];
+    expect(first?.entered).toEqual(['M0', 'M1']);
+    expect(first?.notFunded).toEqual(['M2', 'M3', 'M4']);
+    expect(r.trades.map((t) => t.cycle)).toEqual([1, 2]);
+    expect((r.orders ?? []).every((o) => o.cycle <= 2)).toBe(true);
+    expect((r.orders ?? []).some((o) => o.outcome === 'rejected')).toBe(false);
+  });
+
+  it('labels a pick that nothing fits for at the fill as met, not funded at the open', () => {
+    const [a, b] = ids as [string, string];
+    const def = fixture(closeVs('always', 'gt', '0'));
+    def.trade = { kind: 'group', universe: { type: 'list', instrumentIds: [a, b] } };
+    def.entry.orders = [
+      leg('buy-each', { quantity: { type: 'units', value: '50', rounding: 'down' } }),
+    ];
+    delete def.risk.priceCollarPct;
+    // Both fit at the close ($5,000 each); A opens at $199, so B has $50 left at its fill.
+    const flat = (v: number) => [v, v, v, v] as const;
+    const r = simulate({
+      definition: def,
+      instruments: INSTRUMENTS,
+      inputs: inputs(FROM, '2025-01-10', { initialCapital: '10000' }),
+      data: loaded({
+        [a]: dailyBars(FROM, [flat(100), [199, 199, 199, 199], flat(199), flat(199)]),
+        [b]: dailyBars(FROM, [flat(100), flat(100), flat(100), flat(100)]),
+      }),
+      members: [a, b],
+    });
+    const missed = (r.orders ?? []).find((o) => o.reason === 'not_funded');
+    expect(missed?.symbol).toBe('M1');
+    expect(r.trades.find((t) => t.cycle === missed?.cycle)?.status).toBe('aborted');
   });
 });
 

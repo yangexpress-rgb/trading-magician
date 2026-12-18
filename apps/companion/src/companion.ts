@@ -1,3 +1,4 @@
+import { backupMlStore, mlBackupDir, type MlBackupResult } from './ml-backup';
 import type { LabSymbolBarsAnswer } from '@tm/db';
 import { arch, platform } from 'node:os';
 import { CompanionApiError, CompanionClient } from './api';
@@ -52,6 +53,8 @@ export function companionJobs(
   log?: (line: string) => void,
   /** The ML feature store's Parquet build (ADR 0210); tests leave it out. */
   mlExport?: MlExport,
+  /** Copies the Parquet files to the backup folder after a build (ml-backup.ts). */
+  mlBackup?: () => Promise<MlBackupResult>,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -168,7 +171,13 @@ export function companionJobs(
             mlExport && pass.pendingBars === 0 && pass.pendingMlFeatures === 0
               ? await exportMlParquet(store.sql, mlExport, log)
               : null;
-          return { ...pass, mlParquetThrough: parquet?.last_day ?? null };
+          const backup = parquet && mlBackup ? await mlBackup() : null;
+          if (backup) log?.(`lab ml_v1 backup: ${backup.status}, ${backup.note}`);
+          return {
+            ...pass,
+            mlParquetThrough: parquet?.last_day ?? null,
+            ...(backup ? { mlBackup: backup.status } : {}),
+          };
         } catch (error) {
           if (error instanceof CompanionApiError && error.code === 'not_producer') {
             return { skipped: 'not the research producer' };
@@ -311,12 +320,18 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                 log: options.log,
               },
             );
+    // A copy of the Parquet files on a folder Yong chooses (TM_ML_BACKUP_DIR or `ml-backup <dir>`).
+    const backupDir = mlBackupDir(options.config.mlBackupDir);
+    const mlBackup =
+      mlExport && backupDir
+        ? () => backupMlStore(join(options.home, 'lab', 'ml'), backupDir)
+        : undefined;
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     return await runJobs(
-      companionJobs(store, client, trainer, cloud, miner, labRuns, options.log, mlExport),
+      companionJobs(store, client, trainer, cloud, miner, labRuns, options.log, mlExport, mlBackup),
       options.signal,
       {
         ...options.hooks,

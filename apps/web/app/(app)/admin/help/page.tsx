@@ -5,7 +5,7 @@ import { GuideVideo } from '@/components/guide/guide-video';
 export const metadata: Metadata = { title: 'Help' };
 
 /**
- * The guide's permanent home (N248), an Admin tab since N763; the welcome card
+ * The guide's permanent home (N248), an Admin tab since N769; the welcome card
  * on Strategy Lab can be dismissed.
  */
 export default function HelpPage() {

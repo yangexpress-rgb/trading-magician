@@ -11,7 +11,7 @@ const SECTIONS = [
   { href: '/admin/users', label: 'Users' },
   { href: '/admin/invites', label: 'Invite codes' },
   { href: '/admin/audit', label: 'Audit log' },
-  // Help's two tabs moved here; the sidebar has no Help (N763, Yong 2026-12-17).
+  // Help's two tabs moved here; the sidebar has no Help (N769, Yong 2026-12-17).
   { href: '/admin/help', label: 'Help' },
   { href: '/admin/ask-ai', label: 'Ask AI' },
 ];

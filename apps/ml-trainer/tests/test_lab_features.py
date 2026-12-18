@@ -258,3 +258,15 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
     finally:
         with psycopg.connect(URL, autocommit=True) as owner:
             owner.execute(f"drop database {name} with (force)")
+
+
+def test_members_digest_changes_only_for_years_touched():
+    from lab.features import members_digest
+
+    before = [("sp500", "a", "2010-01-04", None), ("sp500", "b", "2010-01-04", "2018-01-02")]
+    # A member priced afresh for 2016-2017 (a new id) changes 2016 and 2017, not 2019.
+    after = before + [("sp500", "c", "2016-01-04", "2017-06-19")]
+    assert members_digest(before, 2016) != members_digest(after, 2016)
+    assert members_digest(before, 2017) != members_digest(after, 2017)
+    assert members_digest(before, 2019) == members_digest(after, 2019)
+    assert members_digest(list(reversed(after)), 2016) == members_digest(after, 2016)

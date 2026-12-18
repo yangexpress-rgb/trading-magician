@@ -29,7 +29,7 @@ members, factor and rank tables and live data checks on the ML host (Yong's Mac)
    `packages/domain/src/market/groups/ndx-history.ts`. Its members on its last day equal the
    app's published list (101 names). The worker stores it in `group_membership_period` as group
    `ndx` beside `sp500` (migration 0178 widens the group check). The app's own Nasdaq-100 back
-   tests still read today's list: `ndx` is not in `POINT_IN_TIME_GROUPS`.
+   tests read it as of each day too since 2026-12-18 (N765, ADR 0112 amended).
 
 4. **Lake universe (step 1b).** Pattern Lab's lake covers both groups (`LAB_LAKE_GROUPS` =
    `sp500`, `ndx`): former Nasdaq-100 members go through the same former-member and listing
@@ -106,7 +106,43 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    can be edited in Settings like any other. Pattern Lab's Data section shows the store's line, and
    Advanced the build's numbers and the columns most often missing. The backfill from 2016-01-04
    (step 5's first half) ran on the Mac with steps 2–3: 1,662,428 feature rows and 1,655,446 label
-   rows through 2026-12-17.
+   rows through 2026-12-17. A membership change (a new import, a hand-kept change, a re-judged
+   listing) ranks every Pattern Lab day again (its fingerprint joins `lab.rank_state`) and builds
+   the files again (`lab.ml_export.members`). Amended 2026-12-18: each year's manifest entry keeps
+   a fingerprint of the membership periods touching that year (`members`), and a finished year
+   (features and labels) is written again when it changes, with `rewritten` recording the day and
+   the rows before; the columns and formulas are unchanged, so `feature_version` stays `ml_v1`
+   (a formula change still needs a new version). Manifests from before carry no fingerprint, so
+   every year is written once more to record it (unchanged years come out identical).
+10. **Early-2016 S&P 500 gap (2026-12-18).** On 2016-01-04 the file has 504 S&P 500 periods; 495
+    were linked to a listing and 490 priced. Found and fixed:
+    - Members the file names by a later ticker whose earlier years the feed keeps under another
+      ticker, or whose ticker the app links to another company, are read by ticker stretch by
+      stretch (`LAB_PRICE_SOURCES` in `lab-former.ts`, mirrored to `lab.price_source`, vetted like
+      former members): AABA (YHOO to 2017-06-16), ANDV (TSO to 2017-07-31), BHGE (BHI to
+      2017-07-03, then BKR; the $17.50 special dividend adjusts the earlier prices), UAA (UA to
+      2016-04-07; the class C share dividend reads flat that day), WYND (TNL), CBS and LB (own
+      tickers; the app links CBS to another company, and BBWI's bars start in 2021). Adjusted
+      prices are joined so the later ticker's adjustments carry back.
+    - IR: the file's one IR period from 2010-11-17 is two companies. Ingersoll-Rand plc became
+      Trane Technologies (TT) on 2020-03-02 and Gardner Denver took the IR ticker and joined the
+      index on 2020-03-03 (S&P DJI, 2020-02-27). `SP500_HISTORY_SPLITS` cuts the period on
+      2020-03-03 and the rename IR→TT links the part before to TT. Until now Gardner Denver stood
+      in for Trane 2017-05-12..2020-03-02 and Trane was missing 2016–2020. This also corrects the
+      app's own S&P 500 back tests, which read the same periods.
+    - Known gap, not fixable from the feed: APTV/DLPH before 2017-11-17, FTI before 2017-01-17,
+      ARNC (the old Alcoa) before 2016-11-01, STI, SNDK (left 2016-05-12) and TE (left 2016-07-01).
+      They count in the O315 bound. With the fixes 2016-01-04 should have 498 priced members.
+    - Check `sp500_changes_current` fails once the next quarterly rebalance (the Monday after the
+      third Friday of March, June, September and December) after `SP500_CHANGES_CHECKED` and the
+      last listed change has taken effect, so the hand-kept list is not forgotten.
+
+Backup (2026-12-18, Yong): after each build that wrote something, the companion copies
+`lab/ml/ml_v1` to a folder Yong chooses (`tm-companion ml-backup <folder>` or `TM_ML_BACKUP_DIR`),
+as `ml_v1` with the copy before kept as `ml_v1.prev` (copied to `ml_v1.new` first, then swapped).
+A missing folder (a drive not plugged in) skips with a note; cloud-synced folders (iCloud,
+Google Drive, Dropbox, OneDrive, Box) are refused, and the Research Store is not used: the files
+stay on Yong's own disks.
 
 ## Consequences
 

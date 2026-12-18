@@ -6,7 +6,13 @@ import {
 } from '@tm/domain/trigger-explain';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from './client';
-import { instruments, strategyRuntimes, strategyVersions, triggerEvents } from './schema';
+import {
+  instruments,
+  strategyCycles,
+  strategyRuntimes,
+  strategyVersions,
+  triggerEvents,
+} from './schema';
 
 /** Entry checks the strategy execution page lists, newest first: about six weeks of closes. */
 export const ENTRY_CHECKS_LIMIT = 30;
@@ -42,6 +48,35 @@ export interface RunEntryCheck {
    * null when the check kept none (checks recorded before N742, Dec 17 2026).
    */
   members: EntryCheckMember[] | null;
+  /** A Selection close's funding (N764), or null for checks before it and other runs. */
+  funding: EntryCheckFunding | null;
+}
+
+/** A Selection pick in a check's funding (N764): its symbol and rank at that close. */
+export interface EntryFundingPick {
+  instrumentId: string;
+  symbol: string;
+  /** Rank in the strategy's ranking at that close (1 = best), when the run kept it. */
+  rank: number | null;
+}
+
+/** A pick whose Entry conditions held but whose cash wasn't there (N764). */
+export interface EntryNotFundedPick extends EntryFundingPick {
+  /** What its Entry would have cost, and the room left for it, in dollars. */
+  needed: string;
+  left: string;
+  /** Cut at the close it was decided at, or at the open's re-decide at the open's prices. */
+  when: 'close' | 'open';
+}
+
+/**
+ * How a Selection close funded its new picks (N764, O-042): in rank order,
+ * until buying power or the strategy's exposure room ran out. The rest are
+ * met, not funded: no order, no notice, never a rejection.
+ */
+export interface EntryCheckFunding {
+  funded: EntryFundingPick[];
+  notFunded: EntryNotFundedPick[];
 }
 
 export interface RunEntryChecks {
@@ -86,11 +121,42 @@ export async function listStrategyEntryChecks(
     .limit(ENTRY_CHECKS_LIMIT + 1);
   const kept = rows.slice(0, ENTRY_CHECKS_LIMIT);
 
-  // Symbols for members and for the instruments the conditions name.
+  // Picks funded at the close that the open's re-decide couldn't fund (N764):
+  // their cycle ended with the reason, and the check lists them with the rest.
+  const openMisses = new Map<string, { instrumentId: string; needed: string; left: string }[]>();
+  const fundedEvents = kept.filter((e) => fundingOf(e.detail)).map((e) => e.id);
+  if (fundedEvents.length > 0)
+    for (const r of await tx
+      .select({ eventId: strategyCycles.entryTriggerEventId, state: strategyCycles.state })
+      .from(strategyCycles)
+      .where(
+        and(
+          inArray(strategyCycles.entryTriggerEventId, fundedEvents),
+          eq(strategyCycles.status, 'aborted'),
+        ),
+      )) {
+      const st = r.state as {
+        slot?: { instrumentId?: string };
+        notFunded?: { when?: string; needed?: string; left?: string };
+      } | null;
+      const id = st?.slot?.instrumentId;
+      if (!r.eventId || !id || st?.notFunded?.when !== 'open') continue;
+      const list = openMisses.get(r.eventId) ?? [];
+      list.push({
+        instrumentId: id,
+        needed: st.notFunded.needed ?? '0',
+        left: st.notFunded.left ?? '0',
+      });
+      openMisses.set(r.eventId, list);
+    }
+
+  // Symbols for members, picks and the instruments the conditions name.
   const ids = new Set<string>();
   for (const e of kept) {
     const by = byInstrumentOf(e.detail);
     if (by) for (const id of Object.keys(by)) ids.add(id);
+    const f = fundingOf(e.detail);
+    if (f) for (const p of [...f.funded, ...f.notFunded]) ids.add(p.instrumentId);
   }
   for (const def of definitionOf.values()) {
     const condition = def?.entry?.condition;
@@ -148,6 +214,7 @@ export async function listStrategyEntryChecks(
           : null,
         explainStored,
         members,
+        funding: fundingView(fundingOf(e.detail), openMisses.get(e.id) ?? [], names),
       };
     }),
     more: rows.length > ENTRY_CHECKS_LIMIT,
@@ -158,4 +225,65 @@ function byInstrumentOf(detail: unknown): Record<string, unknown> | null {
   if (typeof detail !== 'object' || detail === null) return null;
   const by = (detail as { byInstrument?: unknown }).byInstrument;
   return typeof by === 'object' && by !== null ? (by as Record<string, unknown>) : null;
+}
+
+interface StoredFunding {
+  funded: { instrumentId: string; rank: number | null }[];
+  notFunded: {
+    instrumentId: string;
+    rank: number | null;
+    needed: string;
+    left: string;
+    when: 'close' | 'open';
+  }[];
+}
+
+function fundingOf(detail: unknown): StoredFunding | null {
+  if (typeof detail !== 'object' || detail === null) return null;
+  const f = (detail as { funding?: unknown }).funding;
+  if (typeof f !== 'object' || f === null) return null;
+  const { funded, notFunded } = f as { funded?: unknown; notFunded?: unknown };
+  if (!Array.isArray(funded) || !Array.isArray(notFunded)) return null;
+  return { funded, notFunded } as StoredFunding;
+}
+
+/** The close's cut, with the open's misses moved from funded to met, not funded. */
+function fundingView(
+  stored: StoredFunding | null,
+  missedAtOpen: readonly { instrumentId: string; needed: string; left: string }[],
+  names: ReadonlyMap<string, string>,
+): EntryCheckFunding | null {
+  if (!stored) return null;
+  const symbol = (id: string) => names.get(id) ?? id.slice(0, 8);
+  const missed = new Map(missedAtOpen.map((m) => [m.instrumentId, m]));
+  const notFunded: EntryNotFundedPick[] = stored.notFunded.map((n) => ({
+    instrumentId: n.instrumentId,
+    symbol: symbol(n.instrumentId),
+    rank: n.rank ?? null,
+    needed: n.needed,
+    left: n.left,
+    when: n.when === 'open' ? 'open' : 'close',
+  }));
+  const funded: EntryFundingPick[] = [];
+  for (const p of stored.funded) {
+    const m = missed.get(p.instrumentId);
+    if (m)
+      notFunded.push({
+        instrumentId: p.instrumentId,
+        symbol: symbol(p.instrumentId),
+        rank: p.rank ?? null,
+        needed: m.needed,
+        left: m.left,
+        when: 'open',
+      });
+    else
+      funded.push({
+        instrumentId: p.instrumentId,
+        symbol: symbol(p.instrumentId),
+        rank: p.rank ?? null,
+      });
+  }
+  const byRank = (a: { rank: number | null }, b: { rank: number | null }) =>
+    (a.rank ?? Infinity) - (b.rank ?? Infinity);
+  return { funded: funded.sort(byRank), notFunded: notFunded.sort(byRank) };
 }

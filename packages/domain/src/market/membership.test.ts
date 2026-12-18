@@ -4,9 +4,15 @@ import {
   applyIndexChanges,
   currentSymbolFor,
   groupMembersAsOf,
+  isPointInTimeGroup,
+  NDX_PERIODS,
+  NDX_PERIODS_THROUGH,
   membersOn,
   SP500_CHANGES_AFTER_IMPORT,
   SP500_PERIODS,
+  SP500_HISTORY_SPLITS,
+  quarterlyRebalanceAfter,
+  sp500ChangesDue,
   SP500_PERIODS_THROUGH,
   SYMBOL_RENAMES,
   spanCovers,
@@ -80,7 +86,9 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     const added = SP500_CHANGES_AFTER_IMPORT.filter(
       (c) => c.add && c.on > SP500_HISTORY_THROUGH,
     ).length;
-    expect(SP500_PERIODS.length).toBe(SP500_HISTORY_PERIODS.length + added);
+    expect(SP500_PERIODS.length).toBe(
+      SP500_HISTORY_PERIODS.length + added + SP500_HISTORY_SPLITS.length,
+    );
   });
 
   it('every rename is a same-day swap in the file', () => {
@@ -108,6 +116,21 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     expect(of('SIVB', '2023-01-03')).toBe('SIVB');
   });
 
+  it('IR before 2020-03-03 is Ingersoll-Rand plc (today TT); IR after is Gardner Denver', () => {
+    const of = (symbol: string, date: string) =>
+      currentSymbolFor(SP500_PERIODS.find((p) => p.symbol === symbol && spanCovers(p, date))!);
+    expect(of('IR', '2016-01-04')).toBe('TT');
+    expect(of('IR', '2020-03-02')).toBe('TT');
+    expect(of('IR', '2020-03-03')).toBe('IR');
+    expect(of('TT', '2020-03-03')).toBe('TT');
+    // One company, one member: no day with both IR-as-Trane and TT.
+    for (const d of ['2016-01-04', '2020-03-02', '2020-03-03', '2024-01-02'])
+      expect(
+        SP500_PERIODS.filter((p) => spanCovers(p, d) && currentSymbolFor(p) === 'TT').length,
+        d,
+      ).toBe(1);
+  });
+
   it('a symbol another company used before stays apart', () => {
     const oldDd = SP500_PERIODS.find((p) => p.symbol === 'DD' && p.to === '2017-09-01')!;
     expect(currentSymbolFor(oldDd)).toBeUndefined();
@@ -126,9 +149,51 @@ describe('point-in-time S&P 500 membership (N324)', () => {
 describe('members as of (O207)', () => {
   it('names the imported history for a point-in-time group and the list date otherwise', () => {
     expect(groupMembersAsOf('sp500')).toEqual({ asOf: SP500_PERIODS_THROUGH, pointInTime: true });
-    expect(groupMembersAsOf('ndx')).toEqual({
-      asOf: stockGroup('ndx').asOf,
-      pointInTime: false,
-    });
+    expect(groupMembersAsOf('ndx')).toEqual({ asOf: NDX_PERIODS_THROUGH, pointInTime: true });
+    expect(groupMembersAsOf('dji')).toEqual({ asOf: stockGroup('dji').asOf, pointInTime: false });
+  });
+});
+
+describe('point-in-time Nasdaq-100 membership (N765)', () => {
+  const inNdx = (symbol: string, date: string) => membersOn(NDX_PERIODS, date).includes(symbol);
+
+  it('back tests read it as of each day; paper and live keep today’s list', () => {
+    expect(isPointInTimeGroup('ndx')).toBe(true);
+    expect(isPointInTimeGroup('dji')).toBe(false);
+  });
+
+  it('a name removed between 2016 and 2024 is a member on its dates and not after (BIDU, JD)', () => {
+    // Neither was ever in the S&P 500, so only the Nasdaq-100's own history has them.
+    expect(SP500_PERIODS.some((p) => p.symbol === 'BIDU' || p.symbol === 'JD')).toBe(false);
+    expect(inNdx('BIDU', '2016-01-04')).toBe(true);
+    expect(inNdx('BIDU', '2022-12-16')).toBe(true);
+    expect(inNdx('BIDU', '2022-12-19')).toBe(false);
+    expect(inNdx('JD', '2023-12-15')).toBe(true);
+    expect(inNdx('JD', '2023-12-18')).toBe(false);
+  });
+
+  it('agrees with today’s list on its date, with about 100 members each year', () => {
+    const asOf = stockGroup('ndx').asOf;
+    expect(new Set(membersOn(NDX_PERIODS, asOf))).toEqual(new Set(stockGroupSymbols('ndx')));
+    for (const day of ['2016-01-04', '2019-06-03', '2022-06-01', '2025-06-02']) {
+      const n = membersOn(NDX_PERIODS, day).length;
+      expect(n, day).toBeGreaterThanOrEqual(100);
+      expect(n, day).toBeLessThanOrEqual(110);
+    }
+  });
+});
+
+describe('hand-kept S&P 500 changes: rebalance reminder', () => {
+  it('quarterly rebalances take effect the Monday after the third Friday', () => {
+    expect(quarterlyRebalanceAfter('2026-12-17')).toBe('2026-12-21');
+    expect(quarterlyRebalanceAfter('2026-12-21')).toBe('2027-03-22');
+    expect(quarterlyRebalanceAfter('2026-08-18')).toBe('2026-09-21');
+  });
+
+  it('is due once the next rebalance after the last check and change has passed', () => {
+    const { next } = sp500ChangesDue('2026-12-18');
+    expect(next > '2026-12-21').toBe(true);
+    expect(sp500ChangesDue('2026-12-18').due).toBe(false);
+    expect(sp500ChangesDue(next).due).toBe(true);
   });
 });

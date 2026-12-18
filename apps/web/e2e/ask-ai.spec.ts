@@ -5,7 +5,7 @@ import { makeAdmin } from './admin-helpers';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 /**
- * Ask AI (N272, N274; ADR 0093, 0094), a tab (N701) under Admin (N763): a chat
+ * Ask AI (N272, N274; ADR 0093, 0094), a tab (N701) under Admin (N769): a chat
  * with the one AI agent the person chose in Settings › AI agents. A stand-in OpenAI-compatible
  * service on this machine plays the agent; Muse's own page is not opened.
  */
@@ -56,7 +56,7 @@ test.afterAll(async () => {
   await new Promise((r) => server.close(r));
 });
 
-/** Admin › Ask AI (N701, N763): the sidebar button and side panel are gone. */
+/** Admin › Ask AI (N701, N769): the sidebar button and side panel are gone. */
 async function openPanel(page: Page) {
   await page.goto('/admin');
   await page

@@ -7,7 +7,13 @@ import {
   syncMembershipPeriods,
 } from '@tm/db';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
-import { NDX_PERIODS, nyDate, SP500_PERIODS, SP500_PERIODS_THROUGH } from '@tm/domain';
+import {
+  NDX_PERIODS,
+  NDX_PERIODS_THROUGH,
+  nyDate,
+  SP500_PERIODS,
+  SP500_PERIODS_THROUGH,
+} from '@tm/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 import { processNextRun } from '../src/backtests';
 import { NDX_HISTORY_GROUP, syncSp500Membership } from '../src/groups/membership-sync';
@@ -176,7 +182,15 @@ describe('S&P 500 membership import (N324)', () => {
   }, 60_000);
 });
 
-describe('S&P 500 back tests read members as of each day (C4)', () => {
+describe.each([
+  {
+    group: 'sp500' as const,
+    label: 'S&P 500',
+    source: 'fja05680-sp500',
+    asOf: SP500_PERIODS_THROUGH,
+  },
+  { group: 'ndx' as const, label: 'Nasdaq 100', source: 'n100tickers', asOf: NDX_PERIODS_THROUGH },
+])('$label back tests read members as of each day (C4; N765)', ({ group, label, source, asOf }) => {
   it('over 2019, trades only members on the days they were members, never unresolved ones', async () => {
     t = await createTestDatabase();
     const scenario = await createScenario(t, {
@@ -186,14 +200,14 @@ describe('S&P 500 back tests read members as of each day (C4)', () => {
       price: '1d',
       earnings: false,
       ranking: true,
-      universe: 'sp500',
+      universe: group,
     });
     const [a, b, c, d, e] = scenario.ids as [string, string, string, string, string];
     // SYN000 all year; SYN001 joins in June; SYN002 leaves in March; SYN003 and SYN004 never
     // members; GONE was a member all year but no feed lists it.
     await syncMembershipPeriods(t.owner.db, {
-      groupId: 'sp500',
-      source: 'fja05680-sp500',
+      groupId: group,
+      source,
       periods: [
         { symbol: 'SYN000', from: '2018-01-02', to: null, instrumentId: a },
         { symbol: 'SYN001', from: '2019-06-03', to: null, instrumentId: b },
@@ -230,8 +244,8 @@ describe('S&P 500 back tests read members as of each day (C4)', () => {
     expect(JSON.stringify(run)).toMatch(/GONE/);
     // O208: four companies were members in 2019; GONE has no price history.
     expect((run as { result?: { membership?: unknown } }).result?.membership).toEqual({
-      label: 'S&P 500',
-      asOf: SP500_PERIODS_THROUGH,
+      label,
+      asOf,
       pointInTime: true,
       members: 4,
       priceable: 3,

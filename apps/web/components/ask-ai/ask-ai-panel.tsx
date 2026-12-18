@@ -106,7 +106,7 @@ export function AskAiPanel({
 }: {
   agent: AskAgent;
   /**
-   * The chat as the Ask AI tab (N701, Yong 2026-12-10; under Admin since N763): always shown,
+   * The chat as the Ask AI tab (N701, Yong 2026-12-10; under Admin since N769): always shown,
    * in the page, with no other screen beside it to share.
    */
   embedded?: boolean;

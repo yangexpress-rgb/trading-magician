@@ -184,7 +184,7 @@ function MoreList({
     { href: '/strategy-lab', label: 'Strategy Lab', icon: <LabIcon /> },
     { href: '/sharing', label: 'Sharing', icon: <LibraryIcon />, badge: pendingShares },
     { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
-    // Help and Ask AI are Admin tabs (N763).
+    // Help and Ask AI are Admin tabs (N769).
     ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: <AdminIcon /> }] : []),
   ];
   return (
