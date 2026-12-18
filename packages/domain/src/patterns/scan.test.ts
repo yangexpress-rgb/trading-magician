@@ -33,7 +33,7 @@ describe('pattern scan words', () => {
       split: { discovery: 0.7 },
       range: {},
     });
-    expect(outcomeShort(input.outcome)).toBe('Plunge −8% / 15d');
+    expect(outcomeShort(input.outcome)).toBe('Plunge −8.00% / 15d');
     expect(scanSummary(input)).toContain('full available range');
   });
 
@@ -48,7 +48,7 @@ describe('pattern scan words', () => {
     expect(patternChip('candidate', null)).toBe('Candidate');
     expect(patternChip('verified', null)).toBe('Verified');
     expect(patternChip('verified', 'broken')).toBe('Broken');
-    expect(hitRateWords({ n: 55, hits: 41, rate: 41 / 55 })).toBe('41 of 55 (75%)');
+    expect(hitRateWords({ n: 55, hits: 41, rate: 41 / 55 })).toBe('41 of 55 (74.55%)');
   });
 });
 

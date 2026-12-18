@@ -1,4 +1,4 @@
-import { TWO_DECIMALS, twoDecimalsPlain } from '../decimals';
+import { TWO_DECIMALS, twoDecimalsPlain, pctNumber } from '../decimals';
 import Decimal from 'decimal.js';
 
 /**
@@ -753,7 +753,7 @@ const usd = (v: string) => `$${num(v).toNumber().toLocaleString('en-US', TWO_DEC
 export function readingValueText(reading: RuleReading, v: string): string {
   switch (RULE_READING_TEXT[reading].unit) {
     case 'pct':
-      return `${twoDecimalsPlain(Number(v))}%`;
+      return `${pctNumber(Number(v))}%`;
     case 'usd':
       return usd(v);
     case 'days': {

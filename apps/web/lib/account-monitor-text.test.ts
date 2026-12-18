@@ -105,7 +105,7 @@ describe('account status line (§3, N468)', () => {
 
   it('small helpers', () => {
     expect(dollars('-1234.6')).toBe('−$1,235');
-    expect(ratioText('1.3879')).toBe('139%');
+    expect(ratioText('1.3879')).toBe('138.79%');
     expect(strategyList(['A', 'B'])).toBe('A and B');
     expect(strategyList(['A', 'B', 'C', 'D', 'E'])).toBe('A, B, C and 2 more');
     expect(isStale(null)).toBe(true);

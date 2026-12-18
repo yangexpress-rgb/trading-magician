@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import { optionStressLoss, UNDEFINED_RISK_STRESS_MOVE } from '../options/reserve';
 import { randomId, type IdFactory } from './ids';
@@ -1030,7 +1031,7 @@ function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAd
     add(
       'warning',
       'process_set_undefined_risk',
-      `Block ${b.index + 1} allows undefined risk: it sells ${sides.join(', and ')}. Its loss is not capped; it counts at its stress loss, the worse of a ${UNDEFINED_RISK_STRESS_PCT}% move either way. ${UNDEFINED_RISK_START_REFUSAL}`,
+      `Block ${b.index + 1} allows undefined risk: it sells ${sides.join(', and ')}. Its loss is not capped; it counts at its stress loss, the worse of a ${shownPct(UNDEFINED_RISK_STRESS_PCT)}% move either way. ${UNDEFINED_RISK_START_REFUSAL}`,
       [...at, 'legs'],
       b.block.id,
     );

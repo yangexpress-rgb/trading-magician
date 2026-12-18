@@ -84,9 +84,9 @@ describe('comparing symbols (N198)', () => {
       null,
       -10,
     ]);
-    expect(formatPercent(10)).toBe('+10%');
+    expect(formatPercent(10)).toBe('+10.00%');
     expect(formatPercent(-1.234)).toBe('−1.23%');
-    expect(formatPercent(0)).toBe('0%');
+    expect(formatPercent(0)).toBe('0.00%');
   });
 
   it('draws a broken line across gaps', () => {

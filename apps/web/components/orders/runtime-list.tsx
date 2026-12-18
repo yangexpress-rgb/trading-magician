@@ -393,7 +393,7 @@ export function runtimeColumns({
           <span className="text-ink-muted">—</span>
         ) : (
           <Figure
-            label={`Win rate ${rate.toFixed(0)}%`}
+            label={`Win rate ${rate.toFixed(2)}%`}
             onOpen={detail(r, 'all_completed', 'Win rate')}
           >
             {formatPct(rate.toFixed(0))}

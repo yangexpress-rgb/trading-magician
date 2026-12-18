@@ -730,8 +730,8 @@ describe('sold sets (PB2, ADR 0129 replayed)', () => {
       day(20),
     );
     expect(report.sales.map((s) => [s.closedOn, s.outcome, s.closeWhy])).toEqual([
-      [day(9), 'closedEarly', 'Profit target of 50% reached'],
-      [day(9), 'closedEarly', 'Profit target of 50% reached'],
+      [day(9), 'closedEarly', 'Profit target of 50.00% reached'],
+      [day(9), 'closedEarly', 'Profit target of 50.00% reached'],
     ]);
   });
 

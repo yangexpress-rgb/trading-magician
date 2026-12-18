@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shownDecimal, twoDecimals, twoDecimalsPlain } from './decimals';
+import { pctNumber, shownDecimal, shownPct, twoDecimals, twoDecimalsPlain } from './decimals';
 
 /** N777: a number with a fractional part shows exactly two decimals; a whole number stays whole. */
 describe('two decimals (N777)', () => {
@@ -21,5 +21,23 @@ describe('two decimals (N777)', () => {
     expect(shownDecimal('66.7')).toBe('66.70');
     expect(shownDecimal('100.00')).toBe('100');
     expect(shownDecimal(null)).toBe('—');
+  });
+});
+
+/** N796: every percentage shows exactly two decimals, whole ones too. */
+describe('percentages always two decimals (N796)', () => {
+  it('gives whole and fractional percentages two places', () => {
+    expect(pctNumber(3)).toBe('3.00');
+    expect(pctNumber(0)).toBe('0.00');
+    expect(pctNumber(2.305)).toMatch(/^2\.3[01]$/);
+    expect(pctNumber(1250)).toBe('1,250.00');
+  });
+
+  it('reads stored decimal strings and keeps the dash for none', () => {
+    expect(shownPct('66.7')).toBe('66.70');
+    expect(shownPct('100.00')).toBe('100.00');
+    expect(shownPct(5)).toBe('5.00');
+    expect(shownPct(null)).toBe('—');
+    expect(shownPct('', '?')).toBe('?');
   });
 });

@@ -5,6 +5,7 @@ import {
   OUTLOOK_CALL_REASON_MAX,
   OUTLOOK_INDEX_NAMES,
   type OutlookIndex,
+  shownPct,
 } from '@tm/domain';
 import { Button, SelectField, TextField } from '@tm/ui';
 import { useActionState } from 'react';
@@ -55,7 +56,7 @@ export function OutlookCallForm({
             >
               {OUTLOOK_CALL_CONFIDENCES.map((c) => (
                 <option key={c} value={c}>
-                  {c}%
+                  {shownPct(c)}%
                 </option>
               ))}
             </SelectField>

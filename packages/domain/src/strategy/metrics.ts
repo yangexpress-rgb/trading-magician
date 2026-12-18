@@ -1,4 +1,4 @@
-import { twoDecimalsPlain } from '../decimals';
+import { twoDecimalsPlain, pctNumber } from '../decimals';
 import Decimal from 'decimal.js';
 import {
   FUNDAMENTAL_MAX_AGE_DAYS,
@@ -1625,7 +1625,7 @@ export function metricRequirements(ref: MetricRef, instrumentId: string): DailyS
 export function formatMetric(ref: MetricRef, value: Decimal | undefined): string {
   if (!value) return '—';
   const spec = getMetric(ref.metric);
-  if (spec?.unit === 'fraction') return `${twoDecimalsPlain(value.times(100).toNumber())}%`;
+  if (spec?.unit === 'fraction') return `${pctNumber(value.times(100).toNumber())}%`;
   if (spec?.unit === 'usd') {
     const abs = value.abs();
     const [div, suffix] = abs.gte(1e9) ? [1e9, 'B'] : abs.gte(1e6) ? [1e6, 'M'] : [1, ''];

@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import { optionQuoteProblem, quoteMid, type OptionQuote } from './quotes';
 
@@ -57,7 +58,7 @@ export function readExitQuotes(legs: readonly ExitLegQuote[], now: Date): ExitRe
         ? new Decimal(q.ask).minus(q.bid).div(mid).times(100).toFixed(2)
         : '—';
       lines.push(
-        `${l.words} (${side}): bid ${money(q.bid)} · ask ${money(q.ask)} · mid ${mid.toFixed(2)} · spread ${spread}% · ${age} s old`,
+        `${l.words} (${side}): bid ${money(q.bid)} · ask ${money(q.ask)} · mid ${mid.toFixed(2)} · spread ${shownPct(spread)}% · ${age} s old`,
       );
     }
     if (problem) gate ??= `${l.words}: ${problem.why}`;

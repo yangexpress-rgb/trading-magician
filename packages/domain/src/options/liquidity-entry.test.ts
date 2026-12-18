@@ -91,7 +91,7 @@ describe('net floor by set structure (note v0.1 Dec 4, N569)', () => {
       2,
     ]);
     expect(netFloorBasis(rule)).toBe(
-      'the larger of $0.10 and 10% of its widest spread $20.00 width',
+      'the larger of $0.10 and 10.00% of its widest spread $20.00 width',
     );
     // $2.39 to $2.43 clear it; $1.50 does not.
     expect(new Decimal('2.39').gte(rule.floor)).toBe(true);
@@ -105,7 +105,7 @@ describe('net floor by set structure (note v0.1 Dec 4, N569)', () => {
     ];
     const rule = netFloorRule(single)!;
     expect([rule.floor.toString(), rule.pct]).toEqual(['1', 20]);
-    expect(netFloorBasis(rule)).toBe('the larger of $0.10 and 20% of its $5.00 width');
+    expect(netFloorBasis(rule)).toBe('the larger of $0.10 and 20.00% of its $5.00 width');
     const narrow = netFloorRule([
       { right: 'put', strike: '100', sign: -1 },
       { right: 'put', strike: '99.5', sign: 1 },

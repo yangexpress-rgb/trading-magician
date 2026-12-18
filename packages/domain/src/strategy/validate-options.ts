@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import { comboStructureProblem } from '../options/combo';
 import { coveredStructureProblem, coveredStructures } from '../options/covered';
 import { LEVEL_NEEDED, OPTIONS_LEVEL_TEXT, type OptionsLevel } from '../options/trading';
@@ -283,7 +284,7 @@ export function checkOptionLegs(
     add(
       'warning',
       'options_trailing_stop',
-      `The strategy trailing stop of ${trail}% is measured on option premium, which can move that much in minutes: widen it or turn it off`,
+      `The strategy trailing stop of ${shownPct(trail)}% is measured on option premium, which can move that much in minutes: widen it or turn it off`,
       ['risk', 'trailingStopPct'],
     );
 }

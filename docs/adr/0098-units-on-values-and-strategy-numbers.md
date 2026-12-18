@@ -76,3 +76,18 @@ whole number stays whole ("12 shares", "$10,000", "5%"). The shared helpers live
   show 2. Option gamma keeps 4 decimals, since most gammas round to 0.00 or 0.01 at 2.
 - Stored values are unchanged; only how they read. Reasons and notifications already written keep
   their text.
+
+## Amendment (N796, 2026-12-18): every percentage shows two decimals
+
+Yong saw "+3%" and "0%" beside "+2.31%" in Execution › Strategies and asked for every percentage
+to show two decimals. A percentage now always has exactly two decimals, whole ones included
+("+3.00%", "0.00%", "50.00%"); other whole numbers still stay whole ("12 shares", "$10,000").
+Helpers in `packages/domain/src/decimals.ts`: `PCT_DECIMALS` (Intl options, min and max 2),
+`pctNumber`, and `shownPct` for stored decimal strings (dash for none). This covers app
+formatters and server-written reasons, warnings and notifications.
+
+- Not changed: the Appearance text-size pickers ("100% (normal)"), rule names that carry a
+  percentage in their name ("the 2% rule", "top 20%"), CSS sizes, and option gamma (4 decimals).
+- Stored values are unchanged. Reasons and notifications already written keep their text.
+- Back test behaviour fingerprints read "N.00%" as "N%" (and the unevaluated-bars share as a
+  whole percent) so the corpus stays stable.

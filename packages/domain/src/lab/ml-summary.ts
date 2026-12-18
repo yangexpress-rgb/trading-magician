@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { twoDecimals } from '../decimals';
+import { twoDecimals, pctNumber } from '../decimals';
 import { tradingDaysBetween } from '../market/calendar';
 
 /**
@@ -297,7 +297,7 @@ export function regimeTiles(r: MlSummaryRegime): RegimeTile[] {
 export function pctText(x: number | null): string {
   if (x === null || !Number.isFinite(x)) return '—';
   const v = Math.round(x * 10_000) / 100;
-  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${twoDecimals(Math.abs(v))}%`;
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${pctNumber(Math.abs(v))}%`;
 }
 
 export function ratioText(x: number | null): string {

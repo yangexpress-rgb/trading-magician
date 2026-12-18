@@ -190,10 +190,10 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   // the setups that fired, and how the last finished session went.
   const numbers = outlook.getByTestId('outlook-numbers');
   await expect(numbers.getByRole('region', { name: 'SPX' })).toContainText(
-    'Closes higher than the prior close: 57%',
+    'Closes higher than the prior close: 57.00%',
   );
   await expect(numbers).toContainText('VIX only, evening');
-  await expect(numbers).toContainText('Opens higher: 55%');
+  await expect(numbers).toContainText('Opens higher: 55.00%');
   await expect(numbers).toContainText('Expected one-day range ±1.26% (VIX 20.00)');
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
     'Washout bounce (not yet proven)',
@@ -278,15 +278,15 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
     await outlook.getByLabel('Reason (optional)').fill('e2e call');
     await outlook.getByRole('button', { name: /Freeze my call|Replace my call/ }).click();
     const calls = outlook.getByTestId('outlook-calls');
-    await expect(calls).toContainText('Your call, SPX: Up 70%');
+    await expect(calls).toContainText('Your call, SPX: Up 70.00%');
     await expect(calls).toContainText('e2e call');
     // Until the open a new entry replaces the call; the record says it was revised (N794).
     await outlook.getByLabel('SPX direction').selectOption('down');
     await outlook.getByLabel('SPX confidence').selectOption('60');
     await outlook.getByRole('button', { name: 'Replace my call' }).click();
-    await expect(calls).toContainText('Your call, SPX: Down 60%');
+    await expect(calls).toContainText('Your call, SPX: Down 60.00%');
     await expect(calls).toContainText(/revised (once|\d+ times)/);
-    await expect(calls).not.toContainText('Up 70%');
+    await expect(calls).not.toContainText('Up 70.00%');
   } else if ((await outlook.getByTestId('outlook-calls').count()) === 0) {
     await expect(outlook.getByTestId('outlook-call-closed')).toContainText('09:30 open');
   }
@@ -412,7 +412,7 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   const card = page.getByTestId('lab-candidate');
   await expect(card).toHaveAttribute('data-verdict', 'holds_up');
   await expect(card).toContainText('≤ 18.50 (its 20th percentile)');
-  await expect(card).toContainText('Score after correcting for the search: 99%, needs 95%');
+  await expect(card).toContainText('Score after correcting for the search: 99.00%, needs 95.00%');
   // Per trade: the all-days average over the days with a signal (0.21% × 820 / 410).
   await expect(card).toContainText('0.42% above the index average per trade');
   await expect(card.getByTestId('lab-candidate-years')).toContainText('Above average per trade');

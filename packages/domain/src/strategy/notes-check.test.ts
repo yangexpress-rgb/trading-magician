@@ -38,12 +38,12 @@ describe('notes against the rules (N787)', () => {
   it('warns on an S00112-style mismatch: $5,000 per pick in the notes, $500 in the rules', () => {
     const m = messages('Buys $5,000 per pick from the S&P 500.', s00112());
     expect(m).toEqual([
-      'The notes say $5,000 per pick; the rules put $500 (10% of the $5,000 initial capital) per pick',
+      'The notes say $5,000 per pick; the rules put $500 (10.00% of the $5,000 initial capital) per pick',
     ]);
   });
   it('passes S00112’s own notes, which agree with its rules', () => {
     const notes =
-      'Bottom-quintile returns spiked +8% within 15 days in 57% of holdout cases. Buys 10% of the $5,000 initial capital, so $500 per pick; $5,000 max order, $60,000 exposure cap, Alpaca paper.';
+      'Bottom-quintile returns spiked +8.00% within 15 days in 57.00% of holdout cases. Buys 10.00% of the $5,000 initial capital, so $500 per pick; $5,000 max order, $60,000 exposure cap, Alpaca paper.';
     expect(messages(notes, s00112())).toEqual([]);
   });
   it('checks the starting capital, limits and daily loss the notes give', () => {
@@ -55,12 +55,12 @@ describe('notes against the rules (N787)', () => {
   });
   it('checks exit percentages against the exit rules', () => {
     // validDefinition exits below 95; no 8% anywhere.
-    expect(messages('Sells on an 8% trailing stop.', validDefinition())).toEqual([
-      'The notes give 8% for an exit (“8% trailing stop”); no exit in the rules uses 8%',
+    expect(messages('Sells on an 8.00% trailing stop.', validDefinition())).toEqual([
+      'The notes give 8.00% for an exit (“8.00% trailing stop”); no exit in the rules uses 8.00%',
     ]);
     const def = validDefinition();
     def.risk = { ...def.risk, trailingStopPct: '8' };
-    expect(messages('Sells on an 8% trailing stop.', def)).toEqual([]);
+    expect(messages('Sells on an 8.00% trailing stop.', def)).toEqual([]);
   });
   it('names a symbol the notes mention that the rules neither trade nor read', () => {
     expect(messages('Trades XLF; compare with QQQ.', validDefinition())).toEqual([

@@ -1,4 +1,4 @@
-import { TWO_DECIMALS, twoDecimalsPlain } from '../decimals';
+import { TWO_DECIMALS, pctNumber, shownPct } from '../decimals';
 import type Decimal from 'decimal.js';
 import { nyDate, regularSession } from '../market/calendar';
 import { effectivePrice } from '../options/trading';
@@ -418,11 +418,11 @@ export function collarAtRelease(input: {
   const { movePct, breached } = collarBreach(anchor.price, price.price, collarPct);
   if (!breached) return { kind: 'send', anchor, price, movePct };
   const reason =
-    `Not sent: the price moved ${twoDecimalsPlain(movePct.toNumber())}% while the order was being sent, ` +
+    `Not sent: the price moved ${pctNumber(movePct.toNumber())}% while the order was being sent, ` +
     `from $${anchor.price.toFixed(2)} at ${formatCollarTime(anchor.at)} ` +
     `(${COLLAR_SOURCE_TEXT[anchor.source]}) ` +
     `to $${price.price.toFixed(2)} at ${formatCollarTime(price.at)} ` +
-    `(${COLLAR_SOURCE_TEXT[price.source]}). The price collar allows ${collarPct}%.`;
+    `(${COLLAR_SOURCE_TEXT[price.source]}). The price collar allows ${shownPct(collarPct)}%.`;
   return { kind: 'block', anchor, price, movePct, reason };
 }
 
@@ -490,9 +490,10 @@ export function riskRefusalText(
   else if (code === 'risk_open_positions') detail = `${value} held, limit ${limit}`;
   else if (code === 'stale_data') detail = `price ${value} s old, limit ${limit} s`;
   else if (code === 'option_quote_stale') detail = `quote ${value} s old, limit ${limit} s`;
-  else if (code === 'option_spread_wide') detail = `spread ${value}% of the mid, limit ${limit}%`;
+  else if (code === 'option_spread_wide')
+    detail = `spread ${shownPct(value)}% of the mid, limit ${shownPct(limit)}%`;
   else if (code === 'risk_collar')
-    detail = `limit price ${Number(value).toFixed(2)}% away, limit ${twoDecimalsPlain(Number(limit))}%`;
+    detail = `limit price ${Number(value).toFixed(2)}% away, limit ${pctNumber(Number(limit))}%`;
   else if (DOLLAR_CHECKS.includes(code)) detail = `${dollars(value)}, limit ${dollars(limit)}`;
   else detail = `${value}, limit ${limit}`;
   return `${label}: ${detail}`;

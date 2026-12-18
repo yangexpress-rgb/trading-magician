@@ -1,3 +1,4 @@
+import { pctNumber } from '../decimals';
 import { atmStrike, daysBetween } from './chain';
 import { ATM_FALLBACK_BAND, MIN_EXPIRY_DAYS, type DeriveRow } from './derive';
 import { DAYS_PER_YEAR, forwardPrice, type OptionRight } from './pricing';
@@ -109,6 +110,6 @@ export function diagnoseAtm(input: {
 /** One line per expiry for the log, e.g. "2027-01-15 37d atm 65: C wide 1.10/2.40 (74%) · P iv · band 0↓/1↑ of 3". */
 export function diagnosisText(d: ExpiryDiagnosis): string {
   const leg = (name: string, l: LegDiagnosis) =>
-    `${name} ${l.reason}${l.reason === 'iv' ? '' : ` ${l.bid ?? '–'}/${l.ask ?? '–'}${l.spreadPct == null ? '' : ` (${Math.round(l.spreadPct)}%)`}`}`;
+    `${name} ${l.reason}${l.reason === 'iv' ? '' : ` ${l.bid ?? '–'}/${l.ask ?? '–'}${l.spreadPct == null ? '' : ` (${pctNumber(l.spreadPct)}%)`}`}`;
   return `${d.expiry} ${d.days}d atm ${d.atm ?? '–'} F ${d.forward.toFixed(2)}: ${leg('C', d.call)} · ${leg('P', d.put)} · band ${d.bandBelow}↓/${d.bandAbove}↑ of ${d.bandStrikes}`;
 }

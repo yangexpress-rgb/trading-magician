@@ -17,6 +17,8 @@ import {
   type DisplayPreferences,
   type OutlookCall,
   type OutlookCallWindow,
+  pctNumber,
+  shownPct,
   type OutlookIndex,
   type OutlookOutcome,
   type OutlookStoredSnapshot,
@@ -25,7 +27,7 @@ import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
 
 /** A probability as a whole percent of an up outcome. */
-const upText = (pUp: number) => `${Math.round(pUp * 100)}%`;
+const upText = (pUp: number) => `${pctNumber(pUp * 100)}%`;
 
 export interface OutlookResult {
   day: string;
@@ -105,7 +107,7 @@ export function OutlookCard({
             <li key={c.index} className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-medium">
                 Your call, {OUTLOOK_INDEX_NAMES[c.index]}: {c.direction === 'up' ? 'Up' : 'Down'}{' '}
-                {c.confidence}%
+                {shownPct(c.confidence)}%
               </span>
               <Badge tone="neutral">{OUTLOOK_TIER_WORDS[outlookCallTier(c.confidence)]}</Badge>
               <span className="text-ink-muted">
@@ -186,8 +188,7 @@ function IndexNumbers({
       {pre && pre.impliedMove !== null && (
         <p className="text-ink-muted">
           Pre-market by 09:05: {pctText(pre.impliedMove)}
-          {pre.coverage !== null ? `, ${Math.round(pre.coverage * 100)}% of the weight traded` : ''}
-          .
+          {pre.coverage !== null ? `, ${pctNumber(pre.coverage * 100)}% of the weight traded` : ''}.
         </p>
       )}
       {setups.length > 0 && (

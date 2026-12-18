@@ -30,6 +30,7 @@ import {
   type BrokerAdapter,
   type BrokerOrderUpdate,
   type LiveQuoteProvider,
+  shownPct,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { flagUnbookedBatches } from './open-batch-resend';
@@ -173,7 +174,7 @@ async function collarRefused(
   const anchor = new Decimal(h.referencePrice);
   const { movePct, breached } = collarBreach(anchor, quote.last, h.collarPct);
   if (!breached) return false;
-  const reason = `Price moved ${movePct.toFixed(2)}% before the open, past the ${h.collarPct}% collar (decided at ${anchor.toString()}, ${quote.last.toString()} at 9:27 AM)`;
+  const reason = `Price moved ${movePct.toFixed(2)}% before the open, past the ${shownPct(h.collarPct)}% collar (decided at ${anchor.toString()}, ${quote.last.toString()} at 9:27 AM)`;
   await requestCancel(tx, h.intentId, 'app', reason);
   await recordAudit(tx, {
     userId: ctx.userId,

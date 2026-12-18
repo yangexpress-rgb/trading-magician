@@ -73,8 +73,8 @@ describe('study bar rules (brief v0.2 §6.2, N568)', () => {
   });
 
   it('shows stored percentages as the report printed them', () => {
-    expect(formatStudyNumber(0.00182, 'pct')).toBe('0.182%');
-    expect(formatStudyNumber(0.00056, 'pct')).toBe('0.056%');
+    expect(formatStudyNumber(0.00182, 'pct')).toBe('0.18%');
+    expect(formatStudyNumber(0.00056, 'pct')).toBe('0.06%');
     expect(formatStudyNumber(0.001, 'pct')).toBe('0.10%');
     expect(formatStudyNumber(0.93, 't')).toBe('0.93');
   });

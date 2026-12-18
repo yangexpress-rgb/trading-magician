@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import type { MachineDefinition } from './machine-schema';
 import { isOptionLeg, type StrategyDefinition } from './schema';
@@ -62,7 +63,7 @@ export function allocationBudget(input: AllocationCheck): AllocationResult {
   const headroom = new Decimal(input.headroomPct).toFixed(2);
   const message = ok
     ? `Allocations on the account come to ${money(after)} of its ${money(budget)} budget.`
-    : `This run's allocation of ${money(input.adding)} with ${others} comes to ${money(after)}, more than the account's budget of ${money(budget)} (equity ${money(input.equity)} × ${headroom}%). Lower the initial capital, stop another run, or raise the account's allocation headroom.`;
+    : `This run's allocation of ${money(input.adding)} with ${others} comes to ${money(after)}, more than the account's budget of ${money(budget)} (equity ${money(input.equity)} × ${shownPct(headroom)}%). Lower the initial capital, stop another run, or raise the account's allocation headroom.`;
   return {
     ok,
     budget: budget.toFixed(2),

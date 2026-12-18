@@ -1,4 +1,4 @@
-import { shownDecimal } from '@tm/domain';
+import { shownPct } from '@tm/domain';
 import type {
   IncidentKindDto,
   NotificationKindDto,
@@ -255,9 +255,9 @@ const MONEY_CHECKS = new Set<string>([
 /** A risk check's figure with its unit (N284): dollars, percent or seconds. */
 export function riskFigure(code: string, value: string): string {
   if (MONEY_CHECKS.has(code)) return formatPrice(value);
-  if (code === 'risk_collar') return `${shownDecimal(value)}%`;
+  if (code === 'risk_collar') return `${shownPct(value)}%`;
   if (code === 'stale_data' || code === 'option_quote_stale') return `${value} s`;
-  if (code === 'option_spread_wide') return `${shownDecimal(value)}%`;
+  if (code === 'option_spread_wide') return `${shownPct(value)}%`;
   return value;
 }
 

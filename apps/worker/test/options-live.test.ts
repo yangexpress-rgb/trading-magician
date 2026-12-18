@@ -311,7 +311,7 @@ describe('the N511 wide-spread Start warning reads the saved chain (brief v0.2 s
   it('fires on a genuinely wide chain', async () => {
     const warning = await warningFor(0.35);
     expect(warning).toMatch(/wider than the spread limit/);
-    expect(warning).toMatch(/limit 30%/);
+    expect(warning).toMatch(/limit 30.00%/);
   });
 
   it('stays silent on a tight one', async () => {

@@ -1,3 +1,4 @@
+import { pctNumber, shownPct, TWO_DECIMALS } from '../decimals';
 import Decimal from 'decimal.js';
 import type { ConditionNode, StrategyDefinition } from './schema';
 
@@ -36,7 +37,7 @@ const money = (m: RegExpExecArray, at = 1): Decimal => {
   return m[at + 2] ? v.times(1000) : v;
 };
 const dollars = (v: Decimal) =>
-  `$${v.toDecimalPlaces(2).toNumber().toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  `$${v.toDecimalPlaces(2).toNumber().toLocaleString('en-US', TWO_DECIMALS)}`;
 const near = (a: Decimal, b: Decimal) =>
   a
     .minus(b)
@@ -130,7 +131,7 @@ export function notesProblems(
       const v = capital.times(q.value).div(100);
       perOrder.push({
         value: v,
-        words: `${dollars(v)} (${q.value}% of the ${dollars(capital)} ${q.type === 'pct_capital' ? 'initial capital' : 'equity at the start'})`,
+        words: `${dollars(v)} (${shownPct(q.value)}% of the ${dollars(capital)} ${q.type === 'pct_capital' ? 'initial capital' : 'equity at the start'})`,
       });
     }
   }
@@ -202,7 +203,7 @@ export function notesProblems(
       const v = new Decimal(m[1] ?? '0').abs();
       if (!exitPcts.some((p) => near(v, p)))
         mismatch(
-          `The notes give ${v.toString()}% for an exit (“${m[0].trim()}”); no exit in the rules uses ${v.toString()}%`,
+          `The notes give ${pctNumber(v.toNumber())}% for an exit (“${m[0].trim()}”); no exit in the rules uses ${pctNumber(v.toNumber())}%`,
         );
     },
   );

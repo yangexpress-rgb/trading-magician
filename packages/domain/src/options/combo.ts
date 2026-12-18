@@ -1,3 +1,4 @@
+import { shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import type { PlannedOrder, StrategyDefinition } from '../strategy/schema';
 import { isOptionLeg } from '../strategy/schema';
@@ -421,7 +422,7 @@ export function netFloor(legs: readonly NetRuleLeg[]): Decimal | undefined {
 /** The floor's basis in words, for a refusal (N569). */
 export function netFloorBasis(rule: NetFloorRule): string {
   const of = rule.spreads >= 2 ? 'its widest spread' : 'its';
-  return `the larger of $0.10 and ${rule.pct}% of ${of} $${rule.width.toFixed(2)} width`;
+  return `the larger of $0.10 and ${shownPct(rule.pct)}% of ${of} $${rule.width.toFixed(2)} width`;
 }
 
 /**

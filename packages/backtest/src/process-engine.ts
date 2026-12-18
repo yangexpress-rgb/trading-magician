@@ -1,4 +1,4 @@
-import { twoDecimalsPlain } from '@tm/domain';
+import { twoDecimalsPlain, shownPct } from '@tm/domain';
 import {
   assetSide,
   awaitsEntry,
@@ -1949,7 +1949,7 @@ function exitWhy(hit: BlockExitHit): string {
     return `Stop: ${w.charAt(0).toUpperCase()}${w.slice(1)}`;
   }
   return hit.kind === 'optionTarget'
-    ? `Profit target of ${hit.pct}% reached`
+    ? `Profit target of ${shownPct(hit.pct)}% reached`
     : `Closed ${hit.days} day${hit.days === 1 ? '' : 's'} before expiry`;
 }
 

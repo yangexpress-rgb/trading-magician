@@ -100,7 +100,7 @@ describe('the run view in words (N429)', () => {
 
   it('puts the exits in words', () => {
     expect(processExitWords({ kind: 'optionTarget', id: 'a', pct: '50' })).toBe(
-      'Close it at a profit of 50% of the premium',
+      'Close it at a profit of 50.00% of the premium',
     );
     expect(processExitWords({ kind: 'optionDte', id: 'b', days: 1 }, true)).toBe(
       'Close the legs 1 day before expiry',

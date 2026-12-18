@@ -98,6 +98,8 @@ export function behaviour(r: BacktestResult): string {
     ...rest,
     // N728 reworded the no-leverage assumption to the rule as enforced; the rule
     // for these runs is unchanged, so compare on the recorded wording.
+    // Percentages read with two decimals since 2026-12-18 ("10.00%"); the rules are unchanged,
+    // so compare on the recorded wording ("10%").
     assumptions: rest.assumptions.map((a) =>
       a === NO_LEVERAGE_ASSUMPTION ? NO_LEVERAGE_ASSUMPTION_BEFORE_N728 : a,
     ),
@@ -121,5 +123,13 @@ export function behaviour(r: BacktestResult): string {
       return t;
     }),
   };
-  return createHash('sha256').update(JSON.stringify(picked)).digest('hex').slice(0, 16);
+  // Percentages read with two decimals since 2026-12-18 ("10.00%", "33.33% of bars"); the
+  // decisions are unchanged, so compare on the recorded wording ("10%", "33% of bars").
+  const text = JSON.stringify(picked)
+    .replace(
+      /evaluated on ([\d.]+)% of bars/g,
+      (_m, v: string) => `evaluated on ${Math.round(Number(v))}% of bars`,
+    )
+    .replace(/(\d)\.00%/g, '$1%');
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }

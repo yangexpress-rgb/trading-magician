@@ -624,7 +624,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     expect(closes).toHaveLength(4);
     expect(closes.every((r) => comboPath(r) === 'combo')).toBe(true);
     expect(closes[0]?.closeReason).toBe(
-      "Closed early: Block 1 (Sell put + Buy put + Sell call + Buy call)'s profit target of 50% was reached on the set, so the app closes every leg of the set and the block's Closed early transition follows.",
+      "Closed early: Block 1 (Sell put + Buy put + Sell call + Buy call)'s profit target of 50.00% was reached on the set, so the app closes every leg of the set and the block's Closed early transition follows.",
     );
     await fake.tick();
     clock += 5_000;
@@ -1422,7 +1422,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
       ['rejected', 'option_net_floor'],
     ]);
     expect((refused[0]!.risk as { checks: { value?: string }[] }).checks[0]?.value).toBe(
-      "The set wasn't sent because its net at the mids was a $0.11 debit; its floor is a $0.40 credit (the larger of $0.10 and 20% of its $2.00 width)",
+      "The set wasn't sent because its net at the mids was a $0.11 debit; its floor is a $0.40 credit (the larger of $0.10 and 20.00% of its $2.00 width)",
     );
     // The net rule's own refusal has every leg priced, so it keeps its figures.
     const priced = refused[0]!.optionDetail as { combo?: { netLimit?: string; unpriced?: string } };
@@ -1656,7 +1656,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
       Array.from({ length: 4 }, () => ['rejected', 'option_net_floor']),
     );
     expect(messageOf(refused[0]!)).toBe(
-      "The set wasn't sent because its net at the mids was a $1.50 credit; its floor is a $2.00 credit (the larger of $0.10 and 10% of its widest spread $20.00 width)",
+      "The set wasn't sent because its net at the mids was a $1.50 credit; its floor is a $2.00 credit (the larger of $0.10 and 10.00% of its widest spread $20.00 width)",
     );
     // Check 4: every leg priced, so the set's true max loss is kept: (20 - 1.50) x 100.
     const combo = detailOf(refused[0]!).combo;
@@ -1688,7 +1688,7 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
       ['rejected', 'option_net_floor'],
     ]);
     expect(messageOf(one[0]!)).toBe(
-      "The set wasn't sent because its net at the mids was a $0.90 credit; its floor is a $1.00 credit (the larger of $0.10 and 20% of its $5.00 width)",
+      "The set wasn't sent because its net at the mids was a $0.90 credit; its floor is a $1.00 credit (the larger of $0.10 and 20.00% of its $5.00 width)",
     );
     expect(detailOf(one[0]!).net).toMatchObject({ floor: '1', width: '5', pct: 20 });
     expect(detailOf(one[0]!).combo?.maxLoss).toBe('410.00');

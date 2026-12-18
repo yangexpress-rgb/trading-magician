@@ -1,4 +1,4 @@
-import { shownDecimal, TWO_DECIMALS } from '@tm/domain';
+import { PCT_DECIMALS, shownPct } from '@tm/domain';
 import type {
   BacktestFill,
   EquityPoint,
@@ -124,7 +124,7 @@ export function legCloseWords(
     const c = legClose(fill);
     if (c.slippagePct === 0) return `Closing trade ${money4(Number(fill.price))}`;
     const sign = kind === 'expiry_close' ? '+' : '−';
-    return `Closing trade ${money4(c.base)} ${sign} ${shownDecimal(c.slippagePct)}% = ${money4(Number(fill.price))}`;
+    return `Closing trade ${money4(c.base)} ${sign} ${shownPct(c.slippagePct)}% = ${money4(Number(fill.price))}`;
   }
   if (kind === 'proximity') {
     // Leg-specific: the opening trade this leg closed at, with its slippage.
@@ -134,7 +134,7 @@ export function legCloseWords(
     const verb = buying ? 'Bought back' : 'Sold';
     if (c.slippagePct === 0)
       return `${verb} at the expiry-day open: opening trade ${money4(Number(fill.price))}`;
-    return `${verb} at the expiry-day open: opening trade ${money4(c.base)} ${buying ? '+' : '−'} ${shownDecimal(c.slippagePct)}% = ${money4(Number(fill.price))}`;
+    return `${verb} at the expiry-day open: opening trade ${money4(c.base)} ${buying ? '+' : '−'} ${shownPct(c.slippagePct)}% = ${money4(Number(fill.price))}`;
   }
   if (kind === 'open') return null;
   return sale.closeWhy && sale.closeWhy !== CLOSE_LABELS[kind] ? sale.closeWhy : null;
@@ -647,7 +647,7 @@ export function processMetricTiles(
         return {
           label: t.label,
           value:
-            s.winRatePct === null ? '—' : `${s.winRatePct.toLocaleString('en-US', TWO_DECIMALS)}%`,
+            s.winRatePct === null ? '—' : `${s.winRatePct.toLocaleString('en-US', PCT_DECIMALS)}%`,
           detail: `${s.won} of ${s.closed} closed ${s.closed === 1 ? 'cycle' : 'cycles'} made money`,
         };
       if (t.label === 'Profit factor')

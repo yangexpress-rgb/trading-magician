@@ -198,7 +198,7 @@ describe('ML feature store status row (spec §11, N762)', () => {
     };
     expect(ML_ROW_DROP_ALERT_PCT).toBe(5);
     expect(labMlLine(m)).toBe(
-      'ML feature store ml_v1: files to Dec 17, 2026 · 540 rows that day · 10% fewer than the day before · labels to Dec 3, 2026 · market context carried on 1 day.',
+      'ML feature store ml_v1: files to Dec 17, 2026 · 540 rows that day · 10.00% fewer than the day before · labels to Dec 3, 2026 · market context carried on 1 day.',
     );
     expect(labMlLine({ ...m, rowDropPct: 2 })).not.toMatch(/fewer/);
     expect(labMlLine({ ...m, ok: false })).toMatch(/last build failed/);

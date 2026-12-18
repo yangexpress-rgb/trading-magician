@@ -65,6 +65,7 @@ import {
   type RiskCheckResult,
   type StrategyDefinition,
   isTerminalOrderState,
+  shownPct,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
@@ -861,7 +862,7 @@ async function liquidStandIn(
   if (candidates.length === 0) return { bandWide, passed: false };
   const failure =
     problem.code === 'option_spread_wide'
-      ? `its spread was ${problem.detail.spreadPct}% of the mid, the limit is ${problem.detail.limitPct}%`
+      ? `its spread was ${shownPct(problem.detail.spreadPct)}% of the mid, the limit is ${shownPct(problem.detail.limitPct)}%`
       : problem.code === 'option_quote_stale'
         ? `its quote was ${problem.detail.ageSec} seconds old`
         : 'it had no two-sided quote';

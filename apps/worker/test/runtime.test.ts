@@ -2539,7 +2539,7 @@ describe('paper runtime: intraday pack (N255, N256)', () => {
     // The reason is on the order, in the incident log and in the notification (N306).
     expect(flatten[0]!.source).toBe('system');
     expect(flatten[0]!.closeReason).toMatch(
-      /^Trailing stop \(whole strategy\), a Risk limit: The strategy fell \$[\d,.]+ below its best since entry, more than 1% of the \$[\d,.]+ in its positions/,
+      /^Trailing stop \(whole strategy\), a Risk limit: The strategy fell \$[\d,.]+ below its best since entry, more than 1.00% of the \$[\d,.]+ in its positions/,
     );
     const [incident] = await incidents();
     expect(incident).toMatchObject({ kind: 'safety_close', runtimeId, pausedRuntimes: 0 });

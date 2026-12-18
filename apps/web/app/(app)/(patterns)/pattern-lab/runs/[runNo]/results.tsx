@@ -30,7 +30,7 @@ const TONE: Record<LabVerdictCode, 'ok' | 'warn' | 'neutral' | 'danger'> = {
   too_few: 'neutral',
 };
 
-const pct = (x: number, digits = 2) => `${(x * 100).toFixed(digits)}%`;
+const pct = (x: number, _digits = 2) => `${(x * 100).toFixed(2)}%`;
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 
 /**
@@ -104,7 +104,7 @@ function CandidateCard({
           after costs (t {c.t.toFixed(2)}).
         </li>
         <li>
-          Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95% (deflated
+          Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95.00% (deflated
           Sharpe on{' '}
           {pooled
             ? `the effective number of candidates tested out of sample; ${pct(c.dsrRaw, 0)} counting each`

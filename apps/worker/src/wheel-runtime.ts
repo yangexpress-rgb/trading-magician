@@ -117,6 +117,7 @@ import {
   type PlannedLeg,
   type Quote,
   type RiskCheckInput,
+  shownPct,
 } from '@tm/domain';
 import { conditionChecks, entryCheckWords } from '@tm/backtest';
 import Decimal from 'decimal.js';
@@ -714,9 +715,9 @@ async function judgeOptionExits(
                 .toFixed(2)
             : undefined;
         lines.push(
-          `${args.blockLabel} profit target ${e.pct}%: ${sold ? 'credit' : 'paid'} ${d(mid.openPrice)} · ${
+          `${args.blockLabel} profit target ${shownPct(e.pct)}%: ${sold ? 'credit' : 'paid'} ${d(mid.openPrice)} · ${
             sold ? 'cost to close at the touch' : 'worth at the touch'
-          } ${d(touch.priceNow)}${captured === undefined ? '' : ` · ${captured}% captured`} (at the mids ${d(mid.priceNow)})`,
+          } ${d(touch.priceNow)}${captured === undefined ? '' : ` · ${shownPct(captured)}% captured`} (at the mids ${d(mid.priceNow)})`,
         );
       } else if (e.kind === 'optionStop' && sold) {
         lines.push(

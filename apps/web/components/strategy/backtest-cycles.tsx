@@ -1,6 +1,6 @@
 'use client';
 
-import { shownDecimal } from '@tm/domain';
+import { shownPct } from '@tm/domain';
 import type {
   BacktestOrder,
   ConditionBar,
@@ -1036,7 +1036,7 @@ function ExitSignal({
           <KeyRow label={short ? 'Lowest close since entry' : 'Best close since entry'}>
             {formatMoney(ts.peak)}
           </KeyRow>
-          <KeyRow label={`Stop level (${shownDecimal(ts.percent)}% ${short ? 'above' : 'below'})`}>
+          <KeyRow label={`Stop level (${shownPct(ts.percent)}% ${short ? 'above' : 'below'})`}>
             {formatMoney(ts.level)}
           </KeyRow>
           <KeyRow label={`${formatMarketTime(ts.time, interval)} close`}>
@@ -1162,7 +1162,7 @@ function WhileOpen({
     t?.atrStop ? atrStopText(t.atrStop) : null,
     t?.expectedMove ? expectedMoveText(t.expectedMove) : null,
     ts
-      ? `Trailing stop ${ts.percent}%: best close ${formatMoney(ts.peak)}, level ${formatMoney(ts.level)} at the last of ${ts.checks} ${ts.checks === 1 ? 'check' : 'checks'}`
+      ? `Trailing stop ${shownPct(ts.percent)}%: best close ${formatMoney(ts.peak)}, level ${formatMoney(ts.level)} at the last of ${ts.checks} ${ts.checks === 1 ? 'check' : 'checks'}`
       : null,
   ].filter((x): x is string => x !== null);
   if (bars.length === 0 && stops.length === 0) return null;

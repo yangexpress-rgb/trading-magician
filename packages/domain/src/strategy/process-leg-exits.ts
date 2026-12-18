@@ -1,4 +1,4 @@
-import { twoDecimalsPlain } from '../decimals';
+import { pctNumber, shownPct } from '../decimals';
 import Decimal from 'decimal.js';
 import { regularSession } from '../market/calendar';
 import { SAFETY_CLOSE_LABELS } from '../execution/safety-close';
@@ -163,7 +163,7 @@ export function pinLegWords(
   const k = new Decimal(leg.strike);
   const itm = leg.right === 'put' ? s.lt(k) : s.gt(k);
   if (itm) return 'in the money';
-  return `${twoDecimalsPlain(s.minus(k).abs().div(k).times(100).toNumber())}% from its strike`;
+  return `${pctNumber(s.minus(k).abs().div(k).times(100).toNumber())}% from its strike`;
 }
 
 /**
@@ -178,7 +178,8 @@ export function pinExitReason(
   underlyingPrice: Decimal.Value,
   sold = true,
 ): string {
-  const buffer = Number(exit.bufferPct) > 0 ? ` or within ${exit.bufferPct}% of its strike` : '';
+  const buffer =
+    Number(exit.bufferPct) > 0 ? ` or within ${shownPct(exit.bufferPct)}% of its strike` : '';
   const at = new Decimal(underlyingPrice).toFixed(2);
   if (!sold)
     return `${SAFETY_CLOSE_LABELS.closed_before_expiry}: ${blockName}'s expiry-day close: the bought ${legWords} expires today in the money at ${at}, so it is sold from ${exit.time} ET rather than exercised; out-of-the-money legs ride to expiry.`;
@@ -189,6 +190,7 @@ export function pinExitReason(
 export function legExitWords(exit: DeltaExit | PinExit, set: boolean): string {
   if (exit.kind === 'optionDelta')
     return `Close ${set && exit.scope !== 'leg' ? 'the legs' : set ? 'the touched leg' : 'it'} when a sold leg's delta reaches ${exit.delta}`;
-  const buffer = Number(exit.bufferPct) > 0 ? ` or within ${exit.bufferPct}% of its strike` : '';
+  const buffer =
+    Number(exit.bufferPct) > 0 ? ` or within ${shownPct(exit.bufferPct)}% of its strike` : '';
   return `On expiry day from ${exit.time} ET, close a sold leg in the money${buffer}`;
 }

@@ -51,13 +51,13 @@ describe('diagnoseAtm (N656)', () => {
       row(e, 97.5, 'put', 1, 1.1, 0.2),
       row(e, 102.5, 'call', 1, 1.1, 0.2),
       row(e, 105, 'call', 0.5, 0.6, 0.2),
-      row(e, 110, 'call', 0.1, 0.2, 0.2), // outside the 5% band
+      row(e, 110, 'call', 0.1, 0.2, 0.2), // outside the 5.00% band
     ];
     const [d] = diagnoseAtm({ ...base, rows });
     expect(d).toMatchObject({ atm: 100, bandBelow: 1, bandAbove: 2, bandStrikes: 4 });
     expect(d?.call).toMatchObject({ reason: 'wide', spreadPct: 100 });
     expect(diagnosisText(d!)).toBe(
-      '2027-01-08 30d atm 100 F 100.00: C wide 1/3 (100%) · P wide 1/3 (100%) · band 1↓/2↑ of 4',
+      '2027-01-08 30d atm 100 F 100.00: C wide 1/3 (100.00%) · P wide 1/3 (100.00%) · band 1↓/2↑ of 4',
     );
   });
 

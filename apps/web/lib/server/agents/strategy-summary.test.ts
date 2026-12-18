@@ -10,7 +10,7 @@ describe('the strategy summary agents read: risk limits', () => {
     const def = createDefinition();
     def.risk = { ...def.risk, trailingStopPct: '1' };
     expect(riskLine(strategySummary(def, () => undefined))).toContain(
-      '1% trailing stop on the whole strategy (closes every position)',
+      '1.00% trailing stop on the whole strategy (closes every position)',
     );
   });
   it('says nothing of a trailing stop when there is none (new strategies, N591)', () => {
@@ -44,7 +44,7 @@ describe('the strategy summary agents read: options processes (N786)', () => {
     expect(block1).toContain(
       'put options, strike nearest 0.5 delta, expiry nearest 30 days out (at least 28)',
     );
-    expect(lines.find((l) => l.startsWith('Block 2'))).toContain('strike 2% out of the money');
+    expect(lines.find((l) => l.startsWith('Block 2'))).toContain('strike 2.00% out of the money');
   });
 });
 

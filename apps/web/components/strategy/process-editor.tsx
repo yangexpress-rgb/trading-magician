@@ -1,6 +1,6 @@
 'use client';
 
-import { shownDecimal, twoDecimalsPlain } from '@tm/domain';
+import { twoDecimalsPlain, shownPct } from '@tm/domain';
 import {
   actionWords,
   addBlockLeg,
@@ -1013,7 +1013,7 @@ function BlockCard({
                   if (!p) return undefined;
                   const buffer =
                     Number(p.bufferPct) > 0
-                      ? `in the money or within ${shownDecimal(p.bufferPct)}% of its strike`
+                      ? `in the money or within ${shownPct(p.bufferPct)}% of its strike`
                       : 'in the money (0 = strictly in the money)';
                   return `From ${p.time} ET on its expiry day, a sold leg ${buffer} is bought back; the other legs ride to expiry.${set ? ' This replaces the app’s 3:00 PM close of the whole set on expiry day.' : ''} Back tests judge it on the expiry day’s close.`;
                 })()}

@@ -1,3 +1,4 @@
+import { shownPct, pctNumber } from '../decimals';
 import Decimal from 'decimal.js';
 import { lossLimitAboveCapital } from './capital';
 import { CONTEXT_INSTRUMENT_ID } from './evaluate';
@@ -385,7 +386,7 @@ function checkRisk(def: MachineDefinition, add: Add) {
       add(
         'warning',
         'limit_below_target',
-        `This limit (${v}% of equity) is below the largest target (${largest.toString()}%), so rebalances to that state are refused`,
+        `This limit (${shownPct(v)}% of equity) is below the largest target (${pctNumber(largest.toNumber())}%), so rebalances to that state are refused`,
         ['risk', key],
       );
   }

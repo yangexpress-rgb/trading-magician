@@ -45,7 +45,7 @@ describe('Pattern Lab daily summary (N791)', () => {
   it('shows percentages with two decimals and a sign', () => {
     expect(pctText(0.0329)).toBe('+3.29%');
     expect(pctText(-0.0495)).toBe('−4.95%');
-    expect(pctText(0.5)).toBe('+50%');
+    expect(pctText(0.5)).toBe('+50.00%');
     expect(pctText(null)).toBe('—');
   });
 
@@ -107,7 +107,7 @@ describe('Pattern Lab daily summary (N791)', () => {
       'close above 0.97 × its 5-day average (0.98 ×)',
     );
     expect(missedText('top_20pct', sent, regime)).toBe(
-      'not in the top 20% by 12-month return (+18%)',
+      'not in the top 20% by 12-month return (+18.00%)',
     );
     expect(missedText('rev_ma_dist_5', row, regime)).toBe('close above 0.97 × its 5-day average');
   });

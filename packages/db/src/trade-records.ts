@@ -1,3 +1,4 @@
+import { shownPct } from '@tm/domain';
 import type {
   OptionOrderDetail,
   OrderState,
@@ -37,7 +38,7 @@ function riskSentence(
   if (!failed?.value) return null;
   if (/[a-z]/i.test(failed.value)) return failed.value;
   if (failed.code === 'option_spread_wide' && detail?.words)
-    return `The order for the ${detail.words} wasn't sent because its spread was ${failed.value}% of the mid${failed.limit ? ` (the limit is ${failed.limit}%)` : ''}`;
+    return `The order for the ${detail.words} wasn't sent because its spread was ${shownPct(failed.value)}% of the mid${failed.limit ? ` (the limit is ${shownPct(failed.limit)}%)` : ''}`;
   return null;
 }
 
