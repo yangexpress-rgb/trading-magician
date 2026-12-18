@@ -21,8 +21,10 @@ from lab.features import (
     DayFrame,
     MIN_SECTOR_MEMBERS,
     build_day,
+    carry_context,
     output_columns,
     pct_rank,
+    rank_sanity,
     sector_on,
 )
 
@@ -119,6 +121,36 @@ def test_build_day_universe_ranks_regime_and_interactions():
     assert out["ix_drop_x_regime"][3] == pytest.approx(f.own["rev_ret_1"][3] * 0.04)
 
 
+def test_rank_sanity_spec_12_4():
+    rng = np.random.default_rng(3)
+    f = frame(200, rng)
+    f.own["rev_down_streak"] = rng.integers(0, 3, size=200).astype(float)  # many ties
+    sectors = {uid(i): "Information Technology" for i in range(200)}
+    out = build_day(f, "sp500", {uid(i) for i in range(200)}, {}, sectors, PER_STOCK)
+    assert rank_sanity(out) == []
+    for k in out:
+        if k.endswith("__rank"):
+            v = np.array(out[k], dtype=float)
+            assert np.nanmin(v) >= 0 and np.nanmax(v) <= 1
+    skewed = np.linspace(0.6, 1.0, 100)
+    assert rank_sanity({"a__rank": skewed, "b__srank": np.array([0.2, 1.4]), "c": skewed}) == ["a__rank", "b__srank"]
+    ties = np.r_[np.zeros(80), np.ones(20)]
+    assert rank_sanity({"t__rank": ties}) == []  # tie-heavy: bounds only
+
+
+def test_carry_context_one_session_only():
+    position = {"2020-03-02": 0, "2020-03-03": 1, "2020-03-04": 2}
+    seen: dict = {}
+    d0 = DayFrame(day="2020-03-02", ids=[], own={}, context={"SPY": {"a": 1.0}, "VIX": {"aux_close": 20.0}})
+    assert not carry_context(d0, seen, {"SPY", "VIX"}, position)
+    d1 = DayFrame(day="2020-03-03", ids=[], own={}, context={"SPY": {"a": 2.0}})
+    assert carry_context(d1, seen, {"SPY", "VIX"}, position)
+    assert d1.context["VIX"] == {"aux_close": 20.0}
+    d2 = DayFrame(day="2020-03-04", ids=[], own={}, context={"SPY": {"a": 3.0}})
+    assert not carry_context(d2, seen, {"SPY", "VIX"}, position)  # never two sessions back
+    assert "VIX" not in d2.context
+
+
 def test_min_sector_members_is_ten():
     assert MIN_SECTOR_MEMBERS == 10
 
@@ -154,6 +186,7 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
             for i, k in enumerate(KEYS):
                 c.execute("insert into lab.ml_column values ('ml_v1', %s, %s, %s, null, '')", (i, k, k[:3]))
             c.execute("insert into lab.ml_instrument values (%s, 'SPY', 'context', null, null, null)", (uid(900),))
+            c.execute("insert into lab.ml_instrument values (%s, 'VIX', 'context', null, null, null)", (uid(901),))
             for i in range(25):
                 c.execute(
                     "insert into lab.ml_instrument values (%s, %s, 'stock', 'Energy', 'Energy', 'Energy')",
@@ -173,7 +206,8 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
             days = ["2016-12-29", "2016-12-30", "2017-06-01", "2017-06-02"]
             rng = np.random.default_rng(1)
             for d in days:
-                for i in list(range(25)) + [900]:
+                # The VIX feed is a day late: no row on the newest day yet.
+                for i in list(range(25)) + [900] + ([901] if d != days[-1] else []):
                     v = rng.normal(size=len(KEYS)).tolist()
                     c.execute("insert into lab.ml_feature values ('ml_v1', %s, %s, %s)", (uid(i), d, v))
             # Labels for the first two days, S00 hitting nothing (NaN)
@@ -199,6 +233,12 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
         t = pq.read_table(out / "ml_v1" / "year=2017" / "data.parquet")
         assert t.num_rows == 2 * (19 + 5)  # S03 is out from 2017-06-01 (to_date is exclusive)
         assert "aux_close" not in t.column_names and "mkt_vix" in t.column_names
+        vix = {str(d): v for d, v in zip(t["date"].to_pylist(), t["mkt_vix"].to_pylist())}
+        assert vix["2017-06-02"] == vix["2017-06-01"] and vix["2017-06-02"] is not None  # carried one session
+        assert status["carried_days"] == ["2017-06-02"]
+        assert manifest["years"]["2017"]["provisional"] == ["2017-06-02"]
+        assert manifest["years"]["2016"]["provisional"] == []
+        assert status["rank_failures"] == []
         assert set(t["universe"].to_pylist()) == {"sp500", "ndx"}
         assert status["labels_written"] == [2016] and status["labels_through"] == "2016-12-30"
         lab = pq.read_table(out / "ml_v1" / "labels" / "year=2016" / "data.parquet").to_pylist()

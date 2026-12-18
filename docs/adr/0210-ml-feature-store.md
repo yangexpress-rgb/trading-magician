@@ -76,9 +76,41 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    universe), adding `y_fwd_ret_5_xs` against that universe's median that day; the manifest's
    `labels` section lists them. Labels are never joined into the feature files.
 
+8. **Tests and late feeds (N761, step 4).** The §12 tests run in CI: no look-ahead on 50 random
+   (stock, day) pairs and engine parity (`packages/backtest/src/lab-ml-parity.test.ts`);
+   survivorship on the real history (CELG present to 2019-11-20, gone after) and on a removed
+   member in the Parquet job (`membership.test.ts`, `test_lab_features.py`); rank sanity
+   (`rank_sanity`: every `__rank`/`__srank` in [0, 1] and its daily median within 0.05 of 0.5,
+   tie-heavy columns bounds only), which the job also runs on its newest day and reports as
+   `rank_failures`; label timing (`ml-labels.test.ts`). The VIX feed lands a day after the stocks,
+   so a context symbol (SPY, QQQ, VIX, sector ETFs) missing on a day takes its value from the
+   session before, never older (spec §0.4's one-day fill); such days are listed as `provisional`
+   in the manifest, and a finished year holding one is written again while it is 10 sessions or
+   fewer behind the newest day, so the real value replaces the carried one. S&P 500 changes after
+   the imported file's last day (2026-08-18) are kept by hand in `SP500_CHANGES_AFTER_IMPORT`
+   (`packages/domain/src/market/membership.ts`) from S&P Dow Jones Indices' announcements, through
+   the 2026-12-21 rebalance, with PSKY renamed SKYD on 2026-10-06; the stored periods follow on the
+   worker's next sync. Before this, WBD, KVUE, AES, TECH and five others stayed members after they
+   left. The app's S&P 500 back tests read the same periods.
+
+9. **Daily job, status row and alert (N762, step 5).** The daily job is the lab job on the ML host
+   (every 10 minutes; the Parquet build runs once a new day's features are complete, after the
+   close), not a Railway service: Railway gets the status only. The host's status push carries
+   `mlStore` (`LabMlStore`): the build's time, last day, rows on that day and the session before,
+   the drop in percent, run time, NaN share per column on the last day, labels' last day, carried
+   days and rank failures, or the failed build's error. A check `ml_store` fails when the build
+   failed, the rows dropped more than 5% (`ML_ROW_DROP_ALERT_PCT`) or a rank column is off. The
+   worker judges the admin's system rule "ML feature store rows dropped" (`ml_rows_drop`, reading
+   `ml_rows_drop_pct`, source `lab_status`, more than 5%) on each status push, so the drop opens an
+   incident and sends a `lab_alert` notification once (Core migration 0179 adds the kind); the rule
+   can be edited in Settings like any other. Pattern Lab's Data section shows the store's line, and
+   Advanced the build's numbers and the columns most often missing. The backfill from 2016-01-04
+   (step 5's first half) ran on the Mac with steps 2–3: 1,662,428 feature rows and 1,655,446 label
+   rows through 2026-12-17.
+
 ## Consequences
 
 - Removed Nasdaq-100 names without an app listing go through Pattern Lab's former-member and
   listing checks like S&P 500 names.
-- Further steps (universe for both indexes, sectors, sector ETFs, the ml_v1 feature set, labels,
-  Parquet, the daily job) amend this ADR as they land.
+- The hand-kept S&P 500 changes need a look at each quarterly rebalance until a newer import
+  replaces them; a change that does not fit the periods fails the domain tests.

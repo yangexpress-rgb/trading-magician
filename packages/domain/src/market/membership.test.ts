@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { SP500_HISTORY_PERIODS } from './groups/sp500-history';
+import { SP500_HISTORY_PERIODS, SP500_HISTORY_THROUGH } from './groups/sp500-history';
 import {
+  applyIndexChanges,
   currentSymbolFor,
   groupMembersAsOf,
   membersOn,
+  SP500_CHANGES_AFTER_IMPORT,
   SP500_PERIODS,
   SP500_PERIODS_THROUGH,
   SYMBOL_RENAMES,
@@ -20,6 +22,39 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     expect(isMember('TSLA', '2021-06-01')).toBe(true);
     expect(isMember('SIVB', '2023-01-03')).toBe(true);
     expect(isMember('SIVB', '2023-06-01')).toBe(false);
+  });
+
+  it('ML spec §12.3: a removed member is there for its member dates and gone afterwards (CELG, 2019-11-21)', () => {
+    expect(isMember('CELG', '2016-01-04')).toBe(true);
+    expect(isMember('CELG', '2019-11-20')).toBe(true);
+    expect(isMember('CELG', '2019-11-21')).toBe(false);
+    expect(isMember('CELG', '2020-06-01')).toBe(false);
+  });
+
+  it('N761: changes after the import end and start periods (WBD out, TWLO in on 2026-10-06)', () => {
+    expect(isMember('WBD', '2026-10-05')).toBe(true);
+    expect(isMember('WBD', '2026-10-06')).toBe(false);
+    expect(isMember('TWLO', '2026-10-05')).toBe(false);
+    expect(isMember('TWLO', '2026-10-06')).toBe(true);
+    expect(isMember('PSKY', '2026-10-06')).toBe(false);
+    expect(isMember('SKYD', '2026-10-06')).toBe(true);
+    // Today's list (SP500_AS_OF) agrees with the periods on that day.
+    const asOf = stockGroup('sp500').asOf;
+    expect(new Set(membersOn(SP500_PERIODS, asOf))).toEqual(new Set(stockGroupSymbols('sp500')));
+    expect(SP500_PERIODS_THROUGH >= SP500_HISTORY_THROUGH).toBe(true);
+  });
+
+  it('N761: a change that does not fit the periods throws', () => {
+    const base = [{ symbol: 'AAA', from: '2020-01-02', to: null }];
+    expect(() =>
+      applyIndexChanges(base, [{ on: '2021-01-04', remove: 'BBB' }], '2020-12-31'),
+    ).toThrow();
+    expect(() =>
+      applyIndexChanges(base, [{ on: '2021-01-04', add: 'AAA' }], '2020-12-31'),
+    ).toThrow();
+    expect(applyIndexChanges(base, [{ on: '2019-01-04', remove: 'AAA' }], '2020-12-31')).toEqual(
+      base,
+    );
   });
 
   it('C2: about 500 members on 2019-06-03, and not today’s list', () => {
@@ -42,7 +77,10 @@ describe('point-in-time S&P 500 membership (N324)', () => {
         if (next) expect(p.to !== null && p.to <= next.from).toBe(true);
       }
     }
-    expect(SP500_HISTORY_PERIODS.length).toBe(SP500_PERIODS.length);
+    const added = SP500_CHANGES_AFTER_IMPORT.filter(
+      (c) => c.add && c.on > SP500_HISTORY_THROUGH,
+    ).length;
+    expect(SP500_PERIODS.length).toBe(SP500_HISTORY_PERIODS.length + added);
   });
 
   it('every rename is a same-day swap in the file', () => {

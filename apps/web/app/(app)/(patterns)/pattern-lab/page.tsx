@@ -13,6 +13,7 @@ import {
   labDay,
   labFeatureLine,
   labHostState,
+  labMlLine,
   labObjectiveLine,
   LAB_RUN_STATUS_WORDS,
   type DisplayPreferences,
@@ -143,6 +144,7 @@ export default async function PatternLabPage() {
           <ul className="space-y-1 text-sm" data-testid="lab-data-lines">
             <li>{labDataLine(s)}</li>
             <li>{labFeatureLine(s)}</li>
+            {s.mlStore && <li data-testid="lab-ml-line">{labMlLine(s.mlStore)}</li>}
             <li className="text-ink-muted">
               Report made {formatDateTime(latest.madeAt, prefs)}; details under Advanced.
             </li>
@@ -333,6 +335,37 @@ export default async function PatternLabPage() {
                   ))}
                 </ul>
               </section>
+
+              {s.mlStore && (
+                <section aria-labelledby="lab-ml-heading" className="space-y-2">
+                  <h3 id="lab-ml-heading" className="font-semibold">
+                    ML feature store
+                  </h3>
+                  <p className="text-ink-muted">
+                    Last build {formatDateTime(s.mlStore.ranAt, prefs)}
+                    {s.mlStore.seconds !== null && `, ${s.mlStore.seconds} s`}
+                    {s.mlStore.rowsLastDay !== null &&
+                      `; ${s.mlStore.rowsLastDay.toLocaleString('en-US')} rows on ${s.mlStore.through}`}
+                    {s.mlStore.rowsDayBefore !== null &&
+                      `, ${s.mlStore.rowsDayBefore.toLocaleString('en-US')} the session before`}
+                    .
+                    {s.mlStore.carriedDays.length > 0 &&
+                      ` Market context carried from the session before on ${s.mlStore.carriedDays.join(', ')} (a late feed; written again once it arrives).`}
+                  </p>
+                  {s.mlStore.error && <p className="text-ink-muted">{s.mlStore.error}</p>}
+                  {s.mlStore.nan.length > 0 && (
+                    <p className="text-ink-muted" data-testid="lab-ml-nan">
+                      Most missing on the last day:{' '}
+                      {s.mlStore.nan
+                        .filter((n) => n.share > 0)
+                        .slice(0, 12)
+                        .map((n) => `${n.column} ${(n.share * 100).toFixed(1)}%`)
+                        .join(', ') || 'none'}
+                      .
+                    </p>
+                  )}
+                </section>
+              )}
 
               <section aria-labelledby="lab-families-heading" className="space-y-2">
                 <h3 id="lab-families-heading" className="font-semibold">

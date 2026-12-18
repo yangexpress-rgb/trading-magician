@@ -753,6 +753,7 @@ export async function applyCompanionPushes(options: {
               connectionId: push.connectionId,
               source: await companionLabel(sp, push.connectionId),
               payload: push.payload,
+              userId: push.userId,
             });
           } else if (push.kind === 'lab_lockbox_result') {
             applied = await applyLabLockboxResult(sp, {

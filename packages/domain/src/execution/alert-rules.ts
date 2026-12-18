@@ -21,6 +21,7 @@ export const RULE_READINGS = [
   'drift_found',
   'connection_down',
   'storage_pct',
+  'ml_rows_drop_pct',
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
@@ -45,6 +46,8 @@ export type ReadingSource =
   | 'connection_health'
   /** At the worker's storage check (system, admin only). */
   | 'storage'
+  /** When the ML host's status arrives with a new feature-store build (system, admin only; N762). */
+  | 'lab_status'
   /** At each options decision day of a run. */
   | 'run_options'
   /** At each rebalance step of a state-machine run. */
@@ -133,6 +136,14 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'database storage used is',
     detail:
       'Storage used: the fullest database (Core or Research) as a share of its volume, from the worker’s storage check.',
+  },
+  ml_rows_drop_pct: {
+    name: 'ML feature rows dropped',
+    unit: 'pct',
+    source: 'lab_status',
+    lead: 'the drop in ML feature rows is',
+    detail:
+      "ML feature rows dropped: how many fewer rows the ML feature store's newest day has than the session before, as a share of that day's rows, from the ML host's status (spec §11).",
   },
   sit_out_spread_days: {
     name: 'days sat out as too wide',
@@ -372,6 +383,18 @@ export const SEED_RULES: readonly SeedRule[] = [
     notificationKind: 'storage_alert',
     adminOnly: true,
     definition: notifyOnly('storage_pct', 'gte', '80'),
+  },
+  {
+    key: 'ml_rows_drop',
+    name: 'ML feature store rows dropped',
+    description:
+      "The ML feature store's newest day has more than 5% fewer rows than the session before: members are missing bars or features. Look at Pattern Lab's checks before training on that day.",
+    scope: 'system',
+    watches: 'Watches the ML host’s feature store (admin only).',
+    inventory: 'N762',
+    notificationKind: 'lab_alert',
+    adminOnly: true,
+    definition: notifyOnly('ml_rows_drop_pct', 'gt', '5'),
   },
   {
     key: 'options_sit_out_spread',

@@ -147,6 +147,51 @@ describe('Pattern Lab artifacts (N740)', () => {
     expect(out.error).toBe('The push is malformed');
   });
 
+  it('N762: a feature-store build with more than 5% fewer rows alerts the admin once', async () => {
+    const ml = (last: number, before: number, through: string) => ({
+      version: 'ml_v1',
+      ok: true,
+      ranAt: `${through}T22:00:00.000Z`,
+      through,
+      seconds: 80,
+      error: null,
+      rowsLastDay: last,
+      rowsDayBefore: before,
+      rowDropPct: Math.round(((before - last) / before) * 10_000) / 100,
+      labelsThrough: '2026-12-03',
+      carriedDays: [],
+      rankFailures: [],
+      nan: [{ column: 'mkt_vix', share: 0 }],
+    });
+    const notes = async () =>
+      (
+        await t.owner.db.execute<{ n: number }>(
+          sql`select count(*)::int as n from notification where user_id = ${admin} and kind = 'lab_alert'`,
+        )
+      )[0]!.n;
+    const fine = await push(studio, {
+      ...status('2026-12-17T05:00:00.000Z'),
+      mlStore: ml(599, 600, '2026-12-16'),
+    });
+    expect(fine.error).toBeUndefined();
+    expect(await notes()).toBe(0);
+    const drop = await push(studio, {
+      ...status('2026-12-17T06:00:00.000Z'),
+      mlStore: ml(540, 600, '2026-12-17'),
+    });
+    expect(drop.error).toBeUndefined();
+    expect(drop.result).toMatchObject({ mlRowsRule: 'notification' });
+    expect(await notes()).toBe(1);
+    // The same build again (the six-hourly push) sends nothing new.
+    await push(studio, {
+      ...status('2026-12-17T07:00:00.000Z'),
+      mlStore: ml(540, 600, '2026-12-17'),
+    });
+    expect(await notes()).toBe(1);
+    // An older host without the field still parses.
+    expect((await push(studio, status('2026-12-17T08:00:00.000Z'))).error).toBeUndefined();
+  });
+
   it('never rewrites an artifact and keeps it out of the data move', async () => {
     await expect(
       t.research!.owner.db.execute(sql`update lab_artifact set source = 'x'`),
