@@ -161,6 +161,8 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     'Carried from the session before',
   );
   await expect(regime.locator('[data-tile="vix"]').getByTestId('tile-change')).toHaveCount(0);
+  await expect(regime.locator('[data-tile="vix"]').getByTestId('tile-note')).toHaveCount(0);
+  await expect(regime.locator('[data-gate="s00181"]')).toContainText('VIX from the session before');
   await expect(regime.locator('[data-tile="spy200"]').getByTestId('tile-change')).toHaveCount(1);
   await expect(regime.locator('[data-tile="breadth"]')).toContainText('50.40%');
   await expect(regime.locator('[data-gate]')).toHaveCount(3);
@@ -168,7 +170,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   const signals = page.getByTestId('lab-signals');
   await expect(signals.getByTestId('lab-rule-line')).toContainText('0 signals today');
   await expect(signals.locator('tr[data-signal="false"]')).toContainText(
-    'missed: SPY down on the day',
+    'missed: SPY not down on the day (+3.29%)',
   );
   await signals.getByRole('tab', { name: /S00402 pullback/ }).click();
   await expect(signals).toContainText('No stock met the conditions');

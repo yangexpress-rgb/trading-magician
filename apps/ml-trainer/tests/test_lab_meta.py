@@ -276,6 +276,7 @@ def test_daily_summary_regime_signals_and_near_misses(tmp_path) -> None:
     assert cs["signals"] == 2 and cs["members"] == 4
     assert [r["symbol"] for r in cs["rows"]] == ["BBB", "AAA", "CCC"]  # ranked by 1-month return, then the near miss
     assert cs["rows"][2]["signal"] is False and cs["rows"][2]["missed"] == ["rev_ret_60_1"]
+    assert cs["rows"][2]["missedValues"] == {"rev_ret_60_1": -0.05}
     assert cs["rows"][0]["met"] == 5 and cs["rows"][0]["of"] == 5 and cs["rows"][0]["sector"] == "Energy"
     pb = next(r for r in s["rules"] if r["rule"] == "pullback_v3b")
     assert pb["rows"][0]["of"] == 5 if pb["rows"] else True

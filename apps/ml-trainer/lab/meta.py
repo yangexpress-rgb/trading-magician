@@ -722,6 +722,11 @@ def rule_summary(panel: Panel, sector: np.ndarray, rule: Rule) -> dict[str, Any]
             "met": int(met[k]),
             "of": of,
             "missed": [name for name, hit in checks if not hit[k]],
+            # The failed condition's own value, for "missed: SPY not down on the day (+3.29%)";
+            # the top-20% filter shows the 12-month return it ranks by.
+            "missedValues": {
+                name: c(rule.top_by if name == "top_20pct" and rule.top_by else name) for name, hit in checks if not hit[k]
+            },
             "ret1": c("rev_ret_1"),
             "ret5": c("rev_ret_5_1"),
             "ret60": c("rev_ret_60_1"),

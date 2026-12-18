@@ -132,8 +132,11 @@ export function RegimeCard({
         data-testid="lab-regime-tiles"
       >
         {tiles.map((t) => {
-          // A carried VIX repeats the day before, so its change would read 0: leave it out.
-          const change = t.id === 'vix' && summary.vixCarried ? null : tileChange(t);
+          // A carried VIX repeats the day before: its change would read 0 and its ratio to the
+          // 20-day average is stale too, so both are left out (the carried note says why).
+          const carried = t.id === 'vix' && summary.vixCarried === true;
+          const change = carried ? null : tileChange(t);
+          const note = carried ? null : t.note;
           return (
             <li key={t.id} className="rounded-md border border-line p-3" data-tile={t.id}>
               <div className="text-xs text-ink-muted">{t.label}</div>
@@ -145,7 +148,11 @@ export function RegimeCard({
                   </span>
                 )}
               </div>
-              {t.note && <div className="text-xs text-ink-muted">{t.note}</div>}
+              {note && (
+                <div className="text-xs text-ink-muted" data-testid="tile-note">
+                  {note}
+                </div>
+              )}
               {t.id === 'vix' && summary.vixCarried && (
                 <div className="text-xs text-ink-muted">
                   Carried from the session before (the feed is a day late).
@@ -163,6 +170,9 @@ export function RegimeCard({
               {g.on === null ? 'Unknown' : g.on ? 'On' : 'Off'}
             </Badge>{' '}
             {g.label}
+            {g.id === 's00181' && summary.vixCarried && (
+              <span className="text-ink-muted"> (VIX from the session before)</span>
+            )}
           </li>
         ))}
       </ul>
@@ -197,7 +207,7 @@ export function SignalsCard({
     );
   const tabs: RuleTab[] = summary.rules.map((r) => {
     const info = ML_SUMMARY_RULE_INFO[r.rule];
-    return { rule: r, info, live: live[info.strategy] ?? null };
+    return { rule: r, info, live: live[info.strategy] ?? null, regime: summary.regime };
   });
   return (
     <CardShell id="lab-signals" title="Today’s rule signals" asOf={summary.asOf} today={today}>
