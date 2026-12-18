@@ -29,7 +29,7 @@ members, factor and rank tables and live data checks on the ML host (Yong's Mac)
    `packages/domain/src/market/groups/ndx-history.ts`. Its members on its last day equal the
    app's published list (101 names). The worker stores it in `group_membership_period` as group
    `ndx` beside `sp500` (migration 0178 widens the group check). The app's own Nasdaq-100 back
-   tests still read today's list: `ndx` is not in `POINT_IN_TIME_GROUPS`.
+   tests read it as of each day too since 2026-12-18 (N765, ADR 0112 amended).
 
 4. **Lake universe (step 1b).** Pattern Lab's lake covers both groups (`LAB_LAKE_GROUPS` =
    `sp500`, `ndx`): former Nasdaq-100 members go through the same former-member and listing

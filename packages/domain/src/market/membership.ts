@@ -21,8 +21,12 @@ export interface MembershipPeriod extends MembershipSpan {
   symbol: string;
 }
 
-/** The groups with a point-in-time history; others read today's list. */
-export const POINT_IN_TIME_GROUPS = ['sp500'] as const;
+/**
+ * The groups whose back tests read members as of each day; others read today's
+ * list. The Nasdaq-100 joined on 2026-12-18 (N765): its history was stored for
+ * Pattern Lab from 2026-12-17 (N756). Paper and live runs keep today's list.
+ */
+export const POINT_IN_TIME_GROUPS = ['sp500', 'ndx'] as const;
 export type PointInTimeGroupId = (typeof POINT_IN_TIME_GROUPS)[number];
 
 export const isPointInTimeGroup = (id: string): id is PointInTimeGroupId =>
@@ -97,9 +101,8 @@ export const SP500_PERIODS_THROUGH =
   SP500_CHANGES_CHECKED > SP500_HISTORY_THROUGH ? SP500_CHANGES_CHECKED : SP500_HISTORY_THROUGH;
 
 /**
- * Point-in-time Nasdaq-100 membership (ML feature store v1, 2026-12-17). Stored
- * beside the S&P 500's for Pattern Lab; the app's own Nasdaq-100 back tests still
- * read today's list (the group is not in POINT_IN_TIME_GROUPS).
+ * Point-in-time Nasdaq-100 membership (N756, imported from jmccarrell/n100tickers):
+ * Pattern Lab's second universe and, since N765, the app's Nasdaq-100 back tests.
  */
 export const NDX_PERIODS: readonly MembershipPeriod[] = NDX_HISTORY_PERIODS.map(
   ([symbol, from, to]) => ({ symbol, from, to }),
@@ -113,9 +116,15 @@ export const NDX_PERIODS_THROUGH = NDX_HISTORY_THROUGH;
  */
 export function groupMembersAsOf(id: StockGroupId): { asOf: string; pointInTime: boolean } {
   return isPointInTimeGroup(id)
-    ? { asOf: SP500_PERIODS_THROUGH, pointInTime: true }
+    ? { asOf: POINT_IN_TIME_THROUGH[id], pointInTime: true }
     : { asOf: stockGroup(id).asOf, pointInTime: false };
 }
+
+/** The last day each point-in-time group's periods describe. */
+export const POINT_IN_TIME_THROUGH: Record<PointInTimeGroupId, string> = {
+  sp500: SP500_PERIODS_THROUGH,
+  ndx: NDX_PERIODS_THROUGH,
+};
 
 /** Whether a span covers `date`. */
 export const spanCovers = (s: MembershipSpan, date: string) =>

@@ -38,7 +38,7 @@ export interface ScenarioConfig {
   earnings: boolean;
   ranking: boolean;
   /** The S&P 500 built-in group instead of the members as a list (N324). */
-  universe?: 'list' | 'sp500';
+  universe?: 'list' | 'sp500' | 'ndx';
 }
 
 /** A deterministic random walk per symbol. */
@@ -197,8 +197,8 @@ export async function createScenario(t: TestDatabase, cfg: ScenarioConfig) {
       kind: 'group',
       // The synthetic members as a list, so the up-front size check sees the real count.
       universe:
-        cfg.universe === 'sp500'
-          ? { type: 'builtin', id: 'sp500' }
+        cfg.universe === 'sp500' || cfg.universe === 'ndx'
+          ? { type: 'builtin', id: cfg.universe }
           : { type: 'list', instrumentIds: ids },
       ...(cfg.ranking
         ? {

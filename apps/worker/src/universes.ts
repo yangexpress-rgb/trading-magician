@@ -13,7 +13,7 @@ import {
 } from '@tm/db';
 import {
   isPointInTimeGroup,
-  SP500_PERIODS_THROUGH,
+  POINT_IN_TIME_THROUGH,
   providerCoversVenue,
   resolveRoute,
   stockGroup,
@@ -101,7 +101,7 @@ export interface ResolvedUniverse {
 /**
  * Resolves a built-in stock group (ADR 0080) to instruments for a back test
  * (Design v1.2 item 1). With a date range and a group that has a stored
- * history (the S&P 500, N324), the members are everyone who was one at some
+ * history (the S&P 500, N324; the Nasdaq-100, N765), the members are everyone who was one at some
  * point in the range, with their spans, so the back test reads members as of
  * each day; members that were delisted since and that no feed lists are left
  * out and counted. Otherwise each group is today's member list that ships
@@ -140,7 +140,12 @@ export async function resolveBuiltinUniverse(
         ids: [...spans.keys()].sort(),
         warnings,
         spans,
-        coverage: { label, asOf: SP500_PERIODS_THROUGH, pointInTime: true, members: symbols.size },
+        coverage: {
+          label,
+          asOf: POINT_IN_TIME_THROUGH[group],
+          pointInTime: true,
+          members: symbols.size,
+        },
       };
     }
   }

@@ -58,3 +58,10 @@ every change since 1996 ("S&P 500 Historical Components & Changes (Updated).csv"
   were and how many it could price (`result.membership`). The back test form and the pattern scan
   form show the group's member data date, and the scan and pattern pages name it.
 - The factor store backfills former members, about a third more instruments (O209).
+- Amended 2026-12-18 (N765, Yong): the Nasdaq-100 is a point-in-time group too. Its history
+  (imported from jmccarrell/n100tickers for the ML feature store, N756, through 2026-11-17) is in
+  `group_membership_period` as group `ndx`, and Nasdaq-100 back tests read members as of each day
+  exactly as the S&P 500's do (`POINT_IN_TIME_GROUPS`, `POINT_IN_TIME_THROUGH`). Paper and live
+  runs keep today's list. As with the S&P 500, former members that no feed lists are left out and
+  counted: 34 symbols at the change, 11 of them never in the S&P 500 (CTRP, LMCA, LMCK, LSXMA,
+  LSXMK, QRTEA, QVCA, SGEN, SHPG, SPLK, YHOO).

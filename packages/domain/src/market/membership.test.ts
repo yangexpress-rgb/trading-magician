@@ -4,6 +4,9 @@ import {
   applyIndexChanges,
   currentSymbolFor,
   groupMembersAsOf,
+  isPointInTimeGroup,
+  NDX_PERIODS,
+  NDX_PERIODS_THROUGH,
   membersOn,
   SP500_CHANGES_AFTER_IMPORT,
   SP500_PERIODS,
@@ -126,9 +129,36 @@ describe('point-in-time S&P 500 membership (N324)', () => {
 describe('members as of (O207)', () => {
   it('names the imported history for a point-in-time group and the list date otherwise', () => {
     expect(groupMembersAsOf('sp500')).toEqual({ asOf: SP500_PERIODS_THROUGH, pointInTime: true });
-    expect(groupMembersAsOf('ndx')).toEqual({
-      asOf: stockGroup('ndx').asOf,
-      pointInTime: false,
-    });
+    expect(groupMembersAsOf('ndx')).toEqual({ asOf: NDX_PERIODS_THROUGH, pointInTime: true });
+    expect(groupMembersAsOf('dji')).toEqual({ asOf: stockGroup('dji').asOf, pointInTime: false });
+  });
+});
+
+describe('point-in-time Nasdaq-100 membership (N765)', () => {
+  const inNdx = (symbol: string, date: string) => membersOn(NDX_PERIODS, date).includes(symbol);
+
+  it('back tests read it as of each day; paper and live keep today’s list', () => {
+    expect(isPointInTimeGroup('ndx')).toBe(true);
+    expect(isPointInTimeGroup('dji')).toBe(false);
+  });
+
+  it('a name removed between 2016 and 2024 is a member on its dates and not after (BIDU, JD)', () => {
+    // Neither was ever in the S&P 500, so only the Nasdaq-100's own history has them.
+    expect(SP500_PERIODS.some((p) => p.symbol === 'BIDU' || p.symbol === 'JD')).toBe(false);
+    expect(inNdx('BIDU', '2016-01-04')).toBe(true);
+    expect(inNdx('BIDU', '2022-12-16')).toBe(true);
+    expect(inNdx('BIDU', '2022-12-19')).toBe(false);
+    expect(inNdx('JD', '2023-12-15')).toBe(true);
+    expect(inNdx('JD', '2023-12-18')).toBe(false);
+  });
+
+  it('agrees with today’s list on its date, with about 100 members each year', () => {
+    const asOf = stockGroup('ndx').asOf;
+    expect(new Set(membersOn(NDX_PERIODS, asOf))).toEqual(new Set(stockGroupSymbols('ndx')));
+    for (const day of ['2016-01-04', '2019-06-03', '2022-06-01', '2025-06-02']) {
+      const n = membersOn(NDX_PERIODS, day).length;
+      expect(n, day).toBeGreaterThanOrEqual(100);
+      expect(n, day).toBeLessThanOrEqual(110);
+    }
   });
 });
