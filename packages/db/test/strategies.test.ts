@@ -30,6 +30,7 @@ import {
   publishVersion,
   setStrategiesArchived,
   startStrategy,
+  strategyStartChecklist,
   stopStrategy,
   stopRunAtLimit,
   StrategyError,
@@ -917,7 +918,22 @@ describe('runs that stop themselves (N772, spec Dec 18 Q3)', () => {
   });
 
   it('keeps the person’s own choice: another date, none, or stop after the first cycle', async () => {
-    const none = await start(await ready('No end', ['test']), { runUntil: null });
+    // N782 (spec Dec 18 P1-3): a test strategy with no end is a warning to acknowledge first.
+    const noEnd = await ready('No end', ['test']);
+    const unacknowledged = await expectStrategyError(
+      start(noEnd, { runUntil: null }),
+      'transition_blocked',
+    );
+    expect(JSON.stringify(unacknowledged.details)).toContain('test_without_run_until');
+    const none = await asA((tx) =>
+      startStrategy(tx, userA, noEnd.id, {
+        rowVersion: noEnd.rowVersion,
+        confirmed: true,
+        acknowledgedWarnings: ['no_backtest', 'test_without_run_until'],
+        now,
+        runUntil: null,
+      }),
+    );
     expect((await runtimeOf(none.id)).run_until).toBeNull();
     await stop(none);
 
@@ -1097,6 +1113,27 @@ describe('account budget and daily loss limits at Start (N781, spec Dec 18 P1-2)
         dailyLossLimit: undefined,
       }),
     ).toContain('leveraged or volatility ETFs (TQQQ, SQQQ)');
+  });
+
+  it('builds the pre-start checklist from the same checks Start makes (N782, P1-3)', async () => {
+    const s = await ready('Checklist');
+    await t.ownerSql`update strategy set tags = '{test}' where id = ${s.id}`;
+    const items = await asA((tx) => strategyStartChecklist(tx, s.id));
+    expect(items.map((i) => [i.id, i.state])).toEqual([
+      ['backtest', 'acknowledge'],
+      ['warnings', 'pass'],
+      ['allocation', 'pass'],
+      ['loss_limit', 'not_applicable'],
+      ['assignment', 'not_applicable'],
+      // A test strategy gets a run-until date at Start unless the person clears it.
+      ['run_until', 'pass'],
+    ]);
+    expect(items[0]).toMatchObject({ codes: ['no_backtest'] });
+    expect(items[2]!.detail).toBe(
+      'Allocations on the account come to $10,000.00 of its $100,000.00 budget.',
+    );
+    const cleared = await asA((tx) => strategyStartChecklist(tx, s.id, { runUntil: null }));
+    expect(cleared[5]).toMatchObject({ state: 'acknowledge', codes: ['test_without_run_until'] });
   });
 
   it('warns when the daily loss limit is larger than the initial capital (S00011)', async () => {

@@ -137,7 +137,13 @@ test('define, validate, test, start on paper, stop, revise and review versions',
   await expect(dialog.getByText('2 Entry, 2 Exit')).toBeVisible();
   // The activation gate (§7.4): never back tested is a warning to acknowledge on paper.
   await expect(dialog.getByText('None yet')).toBeVisible();
-  await expect(dialog.getByText('This strategy has not been back tested')).toBeVisible();
+  // N782: the pre-start checklist names it, and so does the list of warnings to acknowledge.
+  await expect(
+    dialog
+      .getByRole('region', { name: 'Pre-start checklist' })
+      .getByText('This strategy has not been back tested'),
+  ).toBeVisible();
+  await expect(dialog.getByText('This strategy has not been back tested')).toHaveCount(2);
   const confirm = dialog.getByRole('button', { name: 'Start on paper' });
   await expect(confirm).toBeDisabled();
   await expectNoSeriousA11yIssues(page);

@@ -27,6 +27,7 @@ import {
   getStockScreen,
   getStockScreenData,
   getStrategy,
+  strategyStartChecklist,
   listAccountValuations,
   listBacktests,
   listBacktestTrades,
@@ -323,7 +324,7 @@ const getStrategyTool = tool({
   name: 'get_strategy',
   title: 'Get a strategy',
   description:
-    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, for a state machine its own limits (stateMachineRisk: % of equity per order and per strategy, daily loss limit, drawdown, which definition leaves out), whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
+    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, for a state machine its own limits (stateMachineRisk: % of equity per order and per strategy, daily loss limit, drawdown, which definition leaves out), the pre-start checklist (startChecklist: six items, each pass, acknowledge (its warning codes, each with a reason at Start), blocked or not_applicable: back tested on this version on SIP data within 30 days, no open warnings, allocation within the account budget, daily loss limit where required, short options' assignment action, test strategies' run-until date), whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
@@ -348,6 +349,8 @@ const getStrategyTool = tool({
         // N781 (spec Dec 18 P1-2): a state machine's own limits, which its run carrier
         // (`definition`) leaves out; the runs are held to these.
         ...(detail.machine ? { stateMachineRisk: detail.machine.risk } : {}),
+        // N781 (spec Dec 18 P1-3): the pre-start checklist for a start on its own account.
+        startChecklist: await strategyStartChecklist(t, id),
         currentVersion: asJson(detail.currentVersion),
         hasUnpublishedChanges: detail.hasUnpublishedChanges,
         url: strategyUrl(ctx, id),

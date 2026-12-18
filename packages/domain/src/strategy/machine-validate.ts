@@ -16,6 +16,7 @@ import { isStanding, type Comparison, type Expr } from './schema';
 import { walkExpr } from './tree';
 import {
   LIMITS,
+  checkBacktest,
   checkRuleComparison,
   checkRuleExpr,
   type Severity,
@@ -51,6 +52,8 @@ export function validateMachine(def: MachineDefinition, ctx: ValidationContext):
   checkStates(def, ctx, add);
   checkRows(def, ctx, add);
   checkRisk(def, add);
+  // N781 (spec Dec 18 P1-3): a state machine is back tested before Start as the rules form is.
+  checkBacktest(ctx, add);
 
   return {
     errors: issues.filter((i) => i.severity === 'error'),

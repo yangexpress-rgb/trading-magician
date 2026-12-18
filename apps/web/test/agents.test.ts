@@ -313,6 +313,17 @@ describe('tools', () => {
       'Entry when: DEMO-A close > SMA(20) of DEMO-A close',
     );
     expect(got.data.definition.entry.orders).toHaveLength(1);
+    // N782 (spec Dec 18 P1-3): the pre-start checklist, six items.
+    expect(
+      got.data.startChecklist.map((i: { id: string; state: string }) => [i.id, i.state]),
+    ).toEqual([
+      ['backtest', 'acknowledge'],
+      ['warnings', expect.any(String)],
+      ['allocation', 'pass'],
+      ['loss_limit', 'not_applicable'],
+      ['assignment', 'not_applicable'],
+      ['run_until', 'not_applicable'],
+    ]);
 
     // The tool has no capital argument (N537): one sent is refused, never dropped (N730).
     const refused = await call(token, 'run_backtest', {
