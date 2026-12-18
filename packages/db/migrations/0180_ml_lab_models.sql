@@ -1,4 +1,4 @@
--- N766 (ADR 0212, ADR 0086 amended): LightGBM series trained in Pattern Lab on the ml_v1 store.
+-- N767 (ADR 0212, ADR 0086 amended): LightGBM series trained in Pattern Lab on the ml_v1 store.
 -- A lab run serves a date range (serves_to); lab models stay out of the snapshot pipeline (source); experimental series stay out of the picker (stage).
 ALTER TABLE "ml_model" DROP CONSTRAINT "ml_model_key";--> statement-breakpoint
 ALTER TABLE "ml_model_run" ADD COLUMN "serves_to" date;--> statement-breakpoint

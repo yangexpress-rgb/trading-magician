@@ -66,7 +66,7 @@ run that produced it.
   results keep the values they recorded.
 - The trainer is a fourth Railway service (or a scheduled job) with the worker's database login.
 
-## Amendment (2026-12-18, ADR 0212, N766)
+## Amendment (2026-12-18, ADR 0212, N767)
 
 Series trained in Pattern Lab (`ml_model.source = 'lab'`) refit monthly and score every trading
 day: a run serves a date range (`ml_model_run.serves_to`) and each prediction keeps its own date.

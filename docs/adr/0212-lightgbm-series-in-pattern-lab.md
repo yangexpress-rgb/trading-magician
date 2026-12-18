@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-18
-- **Design refs:** N766. Spec `docs/ml/ml_model_spec_v1.md` (Yong's v1 with his 2026-12-18
+- **Design refs:** N767. Spec `docs/ml/ml_model_spec_v1.md` (Yong's v1 with his 2026-12-18
   decisions). Amends ADR 0086 (predictions are frozen data); builds on ADR 0210 (ml_v1 feature
   store, holdout from 2025-01-02) and ADR 0117 (companion pushes).
 
