@@ -169,24 +169,26 @@ export function companionJobs(
             symbolBars: async (request) =>
               (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
             ...(mlSummary ? { mlSummaryFile: mlSummary.file } : {}),
+            // The feature store's Parquet files, once every instrument has caught up, then
+            // the daily summary; both before the status push so it carries them this pass.
+            beforeStatus: async (ready) => {
+              const parquet =
+                mlExport && ready ? await exportMlParquet(store.sql, mlExport, log) : null;
+              const backup = parquet && mlBackup ? await mlBackup() : null;
+              if (backup) log?.(`lab ml_v1 backup: ${backup.status}, ${backup.note}`);
+              const summary =
+                mlSummary && ready
+                  ? await refreshMlSummary(mlSummary, parquet !== null, log)
+                  : null;
+              return {
+                mlParquetThrough: parquet?.last_day ?? null,
+                ...(backup ? { mlBackup: backup.status } : {}),
+                ...(summary ? { mlSummary: summary } : {}),
+              };
+            },
           });
-          // The feature store's Parquet files, once every instrument has caught up.
-          const parquet =
-            mlExport && pass.pendingBars === 0 && pass.pendingMlFeatures === 0
-              ? await exportMlParquet(store.sql, mlExport, log)
-              : null;
-          const backup = parquet && mlBackup ? await mlBackup() : null;
-          if (backup) log?.(`lab ml_v1 backup: ${backup.status}, ${backup.note}`);
-          const summary =
-            mlSummary && pass.pendingBars === 0 && pass.pendingMlFeatures === 0
-              ? await refreshMlSummary(mlSummary, parquet !== null, log)
-              : null;
-          return {
-            ...(summary ? { mlSummary: summary } : {}),
-            ...pass,
-            mlParquetThrough: parquet?.last_day ?? null,
-            ...(backup ? { mlBackup: backup.status } : {}),
-          };
+          const { extra, ...rest } = pass;
+          return { ...rest, ...extra };
         } catch (error) {
           if (error instanceof CompanionApiError && error.code === 'not_producer') {
             return { skipped: 'not the research producer' };

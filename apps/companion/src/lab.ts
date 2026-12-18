@@ -212,6 +212,12 @@ export interface LabPassOptions {
   symbolBars?: LabSymbolBars;
   /** Pattern Lab's daily summary file (lab-summary.ts, ADR 0213), sent with the status. */
   mlSummaryFile?: string;
+  /**
+   * Work that must land before the status push (the Parquet build, its backup and the daily
+   * summary), so the status carries its results in the same pass. `ready` is true once every
+   * instrument's bars and ML rows have caught up. Returns extra fields for the pass result.
+   */
+  beforeStatus?: (ready: boolean) => Promise<Record<string, unknown>>;
 }
 
 export interface LabPassResult {
@@ -229,6 +235,8 @@ export interface LabPassResult {
   statusSent: boolean;
   /** Why the status push was refused, when it was; the pass carries on. */
   statusError: string | null;
+  /** What `beforeStatus` returned. */
+  extra?: Record<string, unknown>;
 }
 
 /** Fetches daily bars; the cloud answers through the admin's feeds. */
@@ -1380,7 +1388,9 @@ async function pushStatus(
   status: LabStatusPush,
   now: Date,
 ): Promise<boolean> {
-  const content = { ...status, madeAt: undefined };
+  // `v` changes when the app starts keeping a field it used to drop, so the host resends at
+  // once instead of waiting for the next window (v2: mlSummary, N791).
+  const content = { v: 2, ...status, madeAt: undefined };
   const hash = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 16);
   const bucket = Math.floor(now.getTime() / STATUS_EVERY_MS);
   const key = `lab_status:${bucket}:${hash}`;
@@ -1460,16 +1470,21 @@ export async function runLabPass(
   );
   if (ranks.reranked) options.log?.(`lab ranks: every day ranked again with former members`);
   const checks = await runChecks(sql, expected, options.random ?? Math.random);
+  const base = await labStatus(sql, {
+    now,
+    version: options.version,
+    platform: options.platform,
+    checks,
+  });
+  const extra = options.beforeStatus
+    ? await options.beforeStatus(base.bars.pending === 0 && ml.pending + mlLabels.pending === 0)
+    : undefined;
+  // Read after beforeStatus, so a Parquet build or summary made this pass goes out now.
   const mlStore = await mlStoreStatus(sql);
-  checks.push(mlStoreCheck(mlStore));
+  base.checks.push(mlStoreCheck(mlStore));
   const mlSummary = options.mlSummaryFile ? await readMlSummary(options.mlSummaryFile) : null;
   const status = {
-    ...(await labStatus(sql, {
-      now,
-      version: options.version,
-      platform: options.platform,
-      checks,
-    })),
+    ...base,
     mlStore,
     ...(mlSummary ? { mlSummary } : {}),
   };
@@ -1499,5 +1514,6 @@ export async function runLabPass(
     checksFailed: checks.filter((c) => !c.passed).length,
     statusSent,
     statusError,
+    ...(extra ? { extra } : {}),
   };
 }

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { companionHello, pairCompanion } from '../src/companion';
 import { CLOUD_ONLY_TABLES, RESEARCH_EXPORT_TABLES } from '../src/companion-fetch';
-import { applyCompanionPushes, queueCompanionPush } from '../src/companion-push';
+import { applyCompanionPushes, PUSH_SCHEMAS, queueCompanionPush } from '../src/companion-push';
 import {
   chooseLabHost,
   labHostCandidates,
@@ -73,13 +73,20 @@ const status = (madeAt: string, lastDay = '2026-12-16'): LabStatusPush => ({
   checks: [{ id: 'truncation', label: 'No look-ahead', passed: true, detail: 'ok', checked: 3 }],
 });
 
+/** The push route's check (apps/web companion api.ts): a payload it refuses is queued as-is. */
+function routeChecked(payload: unknown): unknown {
+  const checked = PUSH_SCHEMAS.lab_status.safeParse(payload);
+  return checked.success ? checked.data : payload;
+}
+
 async function push(conn: string, payload: unknown) {
   seq += 1;
   await asUser(admin, (tx) =>
     queueCompanionPush(
       tx,
       { connectionId: conn, userId: admin },
-      { kind: 'lab_status', clientKey: `lab_status:${seq}`, payload },
+      // Through the same check the push route runs, so a field it drops is dropped here too.
+      { kind: 'lab_status', clientKey: `lab_status:${seq}`, payload: routeChecked(payload) },
     ),
   );
   const [out] = await apply();
@@ -174,6 +181,12 @@ describe('Pattern Lab artifacts (N740)', () => {
       mlSummary: summary('2026-12-16'),
     });
     expect(first.result).toMatchObject({ mlSummary: 'stored' });
+    // The summary is its own artifact; the status row doesn't carry a copy.
+    const [row] = await t.research!.app.db.execute<{ has: boolean }>(
+      sql`select payload ? 'mlSummary' as has from lab_artifact where kind = 'status'
+           order by made_at desc limit 1`,
+    );
+    expect(row?.has).toBe(false);
     const again = await push(studio, {
       ...status('2026-12-17T05:05:00.000Z'),
       mlSummary: summary('2026-12-16'),
