@@ -158,7 +158,13 @@ ones that change this spec:
    return for `ret`. Measured on the Mac store before cv: `cap_strict` 19 days, `cap_ndx` 17 (both
    pooled), `pullback_v3b` 152 (own). A fold year the cut-off leaves without trades counts as
    Sharpe 0 (cash), so a strict cut-off can't win by trading in fewer years; the report lists each
-   rule's trades per tuning year as is and at its cut-off.
+   rule's trades per tuning year as is and at its cut-off. A candidate cut-off must keep at least
+   40% of the trades over the tuning years (the rule's own trades for an own cut-off; all five
+   rules' trades together for the pooled one), so the cash years can't make a near-empty filter
+   win; if no candidate keeps 40% the lowest is used and the report says so. The report gives the
+   share kept at the chosen cut-off (Yong, 2026-12-18). The CV folds score with the refits' tree
+   floor: early stopping's best count, but at least 50 trees, so the cut-offs are tuned on the
+   score scale the walk-forward uses (the first Mac run's 2019 and 2020 folds kept 1 tree).
 10. The 2022–2024 portfolio for §7 is the three fresh-$10,000 years chained day by day: Sharpe and
     max drawdown over the 3 years together, total return compounded. "Positive years" counts
     2022, 2023 and 2024 separately.

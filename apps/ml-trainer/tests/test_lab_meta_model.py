@@ -163,16 +163,17 @@ def test_main_runs_a_stage_whose_result_has_its_own_seconds(monkeypatch, tmp_pat
     assert mm.main(["walk", "--home", str(tmp_path)]) == 0
 
 
-def test_report_notes_folds_with_fewer_trees_than_the_refits() -> None:
+def test_report_names_each_folds_early_stopping_and_scored_trees() -> None:
     r = {
         "series": "win", "objective": "binary", "excluded_signals": [], "counts": {},
-        "settings": {"chosen_by": "x", "trees": 50}, "fold_trees": {"2019": 1, "2020": 1, "2021": 40},
+        "settings": {"chosen_by": "x", "trees": 50}, "fold_trees": {"2019": 1, "2020": 1, "2021": 80},
+        "fold_trees_used": {"2019": 50, "2020": 50, "2021": 80},
         "cv_grid": [], "thresholds": {}, "walk": {"first_refit": "2019-01-02", "started_late": False, "refits": 72, "scored": 1},
         "auc_by_year": {}, "rules": {}, "calibration": [], "importance": {},
     }
     mm.meta.counts_markdown = lambda c: ""  # noqa: ARG005
     md = mm.markdown(r)
-    assert "1 tree in 2019" in md and "40 trees in 2021" in md and "narrower range" in md
+    assert "2019: early stopping 1, scored with 50" in md and "2021: early stopping 80, scored with 80" in md
 
 
 def test_a_year_without_trades_counts_as_cash(monkeypatch) -> None:
@@ -197,3 +198,47 @@ def test_a_year_without_trades_counts_as_cash(monkeypatch) -> None:
     got = mm.choose_thresholds(rows, s, score, (2018, 2019, 2020))
     assert got["pullback_v3b"]["trades_at_cutoff"] == {"2018": 1, "2019": 1, "2020": 1}
     assert got["pullback_v3b"]["p_star"] == 0.65  # 0.70 averages 0, 0, 2.09 = 0.70 < 1.61
+
+
+def test_cv_folds_score_with_at_least_the_refits_tree_floor() -> None:
+    assert mm.fold_tree_count(1) == mm.MIN_TREES == 50
+    assert mm.fold_tree_count(120) == 120
+
+
+def test_a_cutoff_must_keep_40_percent_of_the_trades(monkeypatch) -> None:
+    # 0.70 keeps 1 trade in 10 with a great Sharpe; the floor rules it out and 0.65 (keeps 6) wins.
+    days = list(range(10, 50))
+    rows = rows_for(300, [(d, d + 5, True) for d in days])
+    rows.sig["rule"] = np.array(["pullback_v3b"] * len(days), dtype=object)
+    score = np.array([0.72] * 4 + [0.66] * 20 + [0.5] * 16)
+    kept = {None: 10, 0.65: 6, 0.70: 1}
+    sharpe = {None: 0.5, 0.65: 1.0, 0.70: 3.0}
+
+    def fake_account(rows, rule, c0, c1, keep=None, sizes=None):
+        th = None if keep is None else (0.70 if score[keep].min() >= 0.70 else 0.65)
+        return {"sharpe": sharpe[th], "trades": [{}] * kept[th]}
+
+    monkeypatch.setattr(mm, "account", fake_account)
+    s = mm.MetaSeries("t", "binary", "binary_logloss", (0.65, 0.70))
+    got = mm.choose_thresholds(rows, s, score, (2018,))
+    e = got["pullback_v3b"]
+    assert e["p_star"] == 0.65 and abs(e["keep_share"] - 0.6) < 1e-9 and e["keep_floor_met"]
+    grid = {g["threshold"]: g for g in e["grid"]}
+    assert grid[0.70]["meets_keep_floor"] is False and abs(grid[0.70]["keep_share"] - 0.1) < 1e-9
+    # Pooled share counts the trades of every rule together.
+    assert abs(got["pooled"]["keep_share"] - 0.6) < 1e-9
+
+
+def test_no_cutoff_keeping_40_percent_falls_back_to_the_lowest(monkeypatch) -> None:
+    days = list(range(10, 50))
+    rows = rows_for(300, [(d, d + 5, True) for d in days])
+    rows.sig["rule"] = np.array(["pullback_v3b"] * len(days), dtype=object)
+    score = np.full(len(days), 0.9)
+
+    def fake_account(rows, rule, c0, c1, keep=None, sizes=None):
+        return {"sharpe": 1.0, "trades": [{}] * (10 if keep is None else 1)}
+
+    monkeypatch.setattr(mm, "account", fake_account)
+    s = mm.MetaSeries("t", "binary", "binary_logloss", (0.65, 0.70))
+    e = mm.choose_thresholds(rows, s, score, (2018,))["pullback_v3b"]
+    assert e["p_star"] == 0.65 and e["keep_floor_met"] is False

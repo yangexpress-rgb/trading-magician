@@ -323,10 +323,11 @@ def tier_sizes(score: np.ndarray, low: float, high: float) -> np.ndarray:
 
 
 MIN_OWN_DAYS = 30  # a rule's own cut-off needs at least this many distinct signal days in the folds
+MIN_KEEP_SHARE = 0.40  # a candidate cut-off must keep this share of the trades over the fold years (Yong, 2026-12-18)
 
 
 def best_of(grid: list[dict[str, Any]]) -> dict[str, Any] | None:
-    ok = [g for g in grid if g["mean_sharpe"] is not None]
+    ok = [g for g in grid if g["mean_sharpe"] is not None and g.get("meets_keep_floor", True)]
     return max(ok, key=lambda g: (g["mean_sharpe"], -g["threshold"])) if ok else None
 
 
@@ -372,13 +373,29 @@ def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple
         vals = [v for r in rules for y in years if (v := year_sharpe(r, y, low, high)) is not None]
         return float(np.mean(vals)) if vals else None
 
+    def total_trades(rules: tuple[str, ...], low: float | None) -> int:
+        return sum(sum(year_trades(r, low).values()) for r in rules)
+
+    def keep_share(rules: tuple[str, ...], low: float | None) -> float | None:
+        base = total_trades(rules, None)
+        return total_trades(rules, low) / base if base else None
+
     def pick(rules: tuple[str, ...]) -> dict[str, Any]:
-        grid = [{"threshold": th, "mean_sharpe": mean_sharpe(rules, th)} for th in s.thresholds]
+        """The trade-keep floor (Yong, 2026-12-18): a cut-off that keeps under 40% of the
+        rules' trades over the fold years (pooled over the rules) can't be chosen, so the
+        cash years can't make a near-empty filter win. If no cut-off keeps 40%, the lowest
+        one is used and marked."""
+        grid = []
+        for th in s.thresholds:
+            share = keep_share(rules, th)
+            grid.append({"threshold": th, "mean_sharpe": mean_sharpe(rules, th), "keep_share": share,
+                         "meets_keep_floor": share is not None and share >= MIN_KEEP_SHARE})
         best = best_of(grid)
-        p = best["threshold"] if best else s.thresholds[0]
+        p = best["threshold"] if best else min(s.thresholds)
         high_grid = [{"threshold": th, "mean_sharpe": mean_sharpe(rules, p, th)} for th in s.thresholds if th > p]
         hbest = best_of(high_grid)
-        return {"p_star": p, "p_star_high": hbest["threshold"] if hbest else None, "grid": grid, "high_grid": high_grid}
+        return {"p_star": p, "p_star_high": hbest["threshold"] if hbest else None, "keep_share": keep_share(rules, p),
+                "keep_floor_met": best is not None, "grid": grid, "high_grid": high_grid}
 
     pooled = pick(MODEL_RULES)
     out: dict[str, Any] = {"pooled": {**pooled, "rules": list(MODEL_RULES)}}
@@ -390,6 +407,8 @@ def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple
         out[rule] = {
             "p_star": chosen["p_star"],
             "p_star_high": chosen["p_star_high"],
+            "keep_share": keep_share((rule,), chosen["p_star"]),
+            "keep_floor_met": chosen["keep_floor_met"],
             "cutoff_from": "own" if use_own else "pooled",
             "signal_days_cv": days,
             "own": {k: own[k] for k in ("p_star", "p_star_high")},
@@ -407,6 +426,11 @@ def choose_thresholds(rows: Rows, s: MetaSeries, score: np.ndarray, years: tuple
 
 # ---------------------------------------------------------------------------
 # Stages
+
+
+def fold_tree_count(best_iteration: int) -> int:
+    """Trees a CV fold scores with: early stopping's best, floored like the refits."""
+    return max(int(best_iteration), MIN_TREES)
 
 
 def stage_cv(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, Any]:
@@ -429,10 +453,15 @@ def stage_cv(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, Any]
             valid = rows.labelled_first() & (rows.cix >= a) & (rows.cix <= b)
             model = fit(lgb, rows, s, train, {**point, "num_threads": threads}, MAX_TREES, valid)
             best = int(model.best_iteration or MAX_TREES)
+            # Same floor as the refits (Yong, 2026-12-18): the fold scores the cut-offs are tuned on
+            # come from at least MIN_TREES trees, so their scale carries over to the walk-forward.
+            used = fold_tree_count(best)
+            if model.num_trees() < used:
+                model = fit(lgb, rows, s, train, {**point, "num_threads": threads}, used)
             in_year = (rows.cix >= a) & (rows.cix <= b)
-            score[in_year] = model.predict(rows.X[in_year], num_iteration=best)
-            fold = {"year": year, "best_iteration": best, "train_rows": int(train.sum()), "valid_rows": int(valid.sum()),
-                    "auc": m.auc(score[valid], rows.y_win[valid])}
+            score[in_year] = model.predict(rows.X[in_year], num_iteration=used)
+            fold = {"year": year, "best_iteration": best, "trees_used": used, "train_rows": int(train.sum()),
+                    "valid_rows": int(valid.sum()), "auc": m.auc(score[valid], rows.y_win[valid])}
             folds.append(fold)
             m.emit(stage="cv", series=s.key, point=gi + 1, of=len(GRID), year=year, best=best, auc=fold["auc"])
         vals = [f["auc"] for f in folds if f["auc"] is not None and math.isfinite(f["auc"])]
@@ -448,9 +477,9 @@ def stage_cv(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, Any]
         "params": {**FIXED_COMMON, **{k: chosen[k] for k in GRID[0]}, "num_threads": threads},
         "trees": max(cv_trees, MIN_TREES),
         "cv_trees": cv_trees,
-        # Folds whose early stopping kept fewer trees than the refits use (MIN_TREES) scored on a
-        # narrower scale than the walk-forward: the cut-offs were tuned on that scale (report note).
+        # Early stopping's own count per fold; the folds scored with at least MIN_TREES (trees_used).
         "fold_trees": {str(f["year"]): f["best_iteration"] for f in chosen["folds"]},
+        "fold_trees_used": {str(f["year"]): f["trees_used"] for f in chosen["folds"]},
         "grid": results,
         "chosen_by": f"mean validation AUC (of y_win) over folds {', '.join(map(str, CV_YEARS))}; early stopping on {s.metric}",
         "thresholds": thresholds,
@@ -681,11 +710,13 @@ def stage_report(home: Path, store_url: str | None, s: MetaSeries) -> dict[str, 
         "excluded_signals": [{"rule": r, "symbol": sym, "day": d} for r, sym, d in sorted(meta.BAD_ADJUSTMENTS)],
         "settings": {k: settings[k] for k in ("params", "trees", "cv_trees", "chosen_by")},
         "fold_trees": settings.get("fold_trees"),
+        "fold_trees_used": settings.get("fold_trees_used"),
         "cv_grid": [{**{k: g[k] for k in GRID[0]}, "mean_auc": g["mean_auc"], "folds": [(f["year"], f["auc"], f["best_iteration"]) for f in g["folds"]]}
                     for g in settings["grid"]],
         "thresholds": {
             r: {k: v for k, v in t.items() if k in ("p_star", "p_star_high", "as_is_mean_sharpe", "chosen_mean_sharpe", "cutoff_from",
-                                                  "signal_days_cv", "own", "trades_as_is", "trades_at_cutoff")}
+                                                  "signal_days_cv", "own", "trades_as_is", "trades_at_cutoff",
+                                                  "keep_share", "keep_floor_met")}
             for r, t in settings["thresholds"].items()
         },
         "walk": {k: walk[k] for k in ("first_refit", "started_late", "refits", "scored")},
@@ -759,6 +790,14 @@ def pct(x: Any) -> str:
     return "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{100 * x:.2f}%"
 
 
+def fold_trees_note(r: dict[str, Any]) -> str:
+    early = r["fold_trees"]
+    used = r.get("fold_trees_used") or {y: max(int(t), MIN_TREES) for y, t in early.items()}
+    parts = ", ".join(f"{y}: early stopping {early[y]}, scored with {used.get(y, early[y])}" for y in early)
+    return (f"Fold trees ({parts}). The folds the cut-offs are tuned on use the refits' floor of {MIN_TREES} trees, "
+            "so the score scale they are chosen on is the one they are used on.")
+
+
 def markdown(r: dict[str, Any]) -> str:
     L = [f"# Meta-labeling v1, series `{r['series']}` ({r['objective']})", "",
          "Pass or fail is judged on 2022-2024 alone; 2019-2021 were used for tuning.", "",
@@ -766,24 +805,26 @@ def markdown(r: dict[str, Any]) -> str:
     L += [f"- {e['rule']} {e['symbol']} {e['day']}: false signal from a bad vendor adjustment after a 2020 spin-off" for e in r["excluded_signals"]]
     L += ["", "## Signal counts (first true days)", "", meta.counts_markdown(r["counts"]), "",
           "## Settings", "", f"Chosen by {r['settings']['chosen_by']}; {r['settings']['trees']} trees.", "",
-          *([f"Note: in the chosen settings, early stopping kept "
-             f"{', '.join(f'{t} tree{chr(115) if t != 1 else chr(32)}'.strip() + f' in {y}' for y, t in r['fold_trees'].items())}; "
-             f"the walk-forward refits use at least {MIN_TREES}. Folds with fewer trees scored on a narrower range, so the "
-             "cut-offs were tuned on a different score scale than they are used on.", ""]
-            if r.get("fold_trees") and min(r["fold_trees"].values()) < MIN_TREES else []),
+          *([fold_trees_note(r), ""] if r.get("fold_trees") else []),
           "| leaves | min in leaf | L2 | mean AUC |", "| --- | --- | --- | --- |"]
     L += [f"| {g['num_leaves']} | {g['min_data_in_leaf']} | {g['lambda_l2']} | {fmt(g['mean_auc'])} |" for g in r["cv_grid"]]
     L += ["", "## Cut-offs (chosen on 2019-2021)", "", "| rule | distinct signal days 2019-2021 | cut-off from | p* | p*_high | own p* (if it had enough days) |",
           "| --- | --- | --- | --- | --- | --- |"]
     L += [f"| {rr} | {t.get('signal_days_cv')} | {t.get('cutoff_from')} | {t['p_star']} | {t['p_star_high']} | {(t.get('own') or {}).get('p_star')} |"
           for rr, t in r["thresholds"].items() if rr != "pooled"]
-    L += ["", "A tuning year the cut-off leaves without trades counts as Sharpe 0 (cash).", "",
-          "| rule | trades as is (2019 / 2020 / 2021) | trades at its cut-off | mean Sharpe as is | at its cut-off |",
-          "| --- | --- | --- | --- | --- |"]
+    L += ["", "A tuning year the cut-off leaves without trades counts as Sharpe 0 (cash). A cut-off must keep at least "
+          f"{MIN_KEEP_SHARE:.0%} of the trades over 2019-2021 (pooled over the five rules for the pooled cut-off).", "",
+          "| rule | trades as is (2019 / 2020 / 2021) | trades at its cut-off | share kept | mean Sharpe as is | at its cut-off |",
+          "| --- | --- | --- | --- | --- | --- |"]
     L += [f"| {rr} | {' / '.join(str(v) for v in (t.get('trades_as_is') or {}).values())} | "
-          f"{' / '.join(str(v) for v in (t.get('trades_at_cutoff') or {}).values())} | {fmt(t.get('as_is_mean_sharpe'), 2)} | "
+          f"{' / '.join(str(v) for v in (t.get('trades_at_cutoff') or {}).values())} | {pct(t.get('keep_share'))}"
+          f"{'' if t.get('keep_floor_met', True) else ' (no cut-off kept 40%: lowest used)'} | {fmt(t.get('as_is_mean_sharpe'), 2)} | "
           f"{fmt(t.get('chosen_mean_sharpe'), 2)} |"
           for rr, t in r["thresholds"].items() if rr != "pooled"]
+    pooled = r["thresholds"].get("pooled") or {}
+    if pooled:
+        L += ["", f"Pooled cut-off (all five rules): p* {pooled.get('p_star')}, keeps {pct(pooled.get('keep_share'))} of their trades"
+              f"{'' if pooled.get('keep_floor_met', True) else ' (no cut-off kept 40%: lowest used)'}."]
     w = r["walk"]
     L += ["", f"Walk-forward: first refit {w['first_refit']}{' (started late: fewer than 1,500 signals before 2019)' if w['started_late'] else ''}, "
           f"{w['refits']} refits, {w['scored']} signal days scored.", "", "## AUC by year (first true days)", "",
