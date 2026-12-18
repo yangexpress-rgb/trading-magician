@@ -1098,11 +1098,59 @@ def equity_svg(r: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# v2 event rows (docs/ml/ml_model_spec_v2.md §4)
+
+EVENT_TYPES = ("drop", "rsi2", "ma5", "capitulation")
+
+
+def event_masks(data: Data) -> dict[str, np.ndarray]:
+    """Per row, which v2 event conditions hold (NaN counts as false)."""
+    with np.errstate(invalid="ignore"):
+        return {
+            "drop": data.col("rev_ret_1") <= -0.04,
+            "rsi2": data.col("rev_rsi_2") < 10,
+            "ma5": data.col("rev_ma_dist_5") <= -0.03,
+            "capitulation": data.col("ix_capitulation") == 1,
+        }
+
+
+def event_rows(data: Data) -> np.ndarray:
+    m = event_masks(data)
+    return m["drop"] | m["rsi2"] | m["ma5"] | m["capitulation"]
+
+
+def stage_events(home: Path) -> dict[str, Any]:
+    """Event rows per year, by type, before the holdout (the holdout's rows aren't counted)."""
+    data = load(home, SERIES["ml_v1-lgbm-xs5-sp500"])
+    d = data.days[data.day_ix]
+    before = d < np.datetime64(HOLDOUT_FROM)
+    masks = event_masks(data)
+    any_event = event_rows(data) & before
+    years = d.astype("datetime64[Y]").astype(int) + 1970
+    out: dict[str, Any] = {"years": {}}
+    for y in np.unique(years[before]):
+        in_year = any_event & (years == y)
+        per_day = np.bincount(data.day_ix[in_year], minlength=len(data.days))
+        days_in_year = np.unique(data.day_ix[before & (years == y)])
+        row = {
+            "member_days": int((before & (years == y)).sum()),
+            "event_rows": int(in_year.sum()),
+            **{t: int((masks[t] & in_year).sum()) for t in EVENT_TYPES},
+            "days": len(days_in_year),
+            "days_with_10_plus": int((per_day[days_in_year] >= 10).sum()),
+            "median_per_day": float(np.median(per_day[days_in_year])),
+        }
+        out["years"][str(int(y))] = row
+        emit(stage="events", year=int(y), **row)
+    return out
+
+
+# ---------------------------------------------------------------------------
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m lab.model")
-    ap.add_argument("stage", choices=["cv", "walk", "holdout", "report", "daily", "repro"])
+    ap.add_argument("stage", choices=["cv", "walk", "holdout", "report", "daily", "repro", "events"])
     ap.add_argument("--home", required=True, help="the companion's home folder")
     ap.add_argument("--series", default="ml_v1-lgbm-xs5-sp500")
     ap.add_argument("--month", help="repro: YYYY-MM of a stored run")
@@ -1119,6 +1167,7 @@ def main(argv: list[str] | None = None) -> int:
         "report": lambda: stage_report(home, series, a.store_url),
         "daily": lambda: stage_daily(home, series),
         "repro": lambda: stage_repro(home, series, a.month or ""),
+        "events": lambda: stage_events(home),
     }
     result = stages[a.stage]()
     emit(stage=a.stage, finished=True, seconds=round(time.time() - started, 1), series=series.key,

@@ -35,7 +35,8 @@ def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -
     days = business_days(date(2016, 1, 4), end)
     ids = [f"00000000-0000-4000-8000-{k:012d}" for k in range(n_stocks)]
     rows = {k: [] for k in ["date", "instrument_id", "symbol", "universe", "sector", "rev_ret_5_1", "rev_ret_1", "mom_ret_21",
-                            "mkt_spy_ma_dist_200", "mkt_spy_ret_1", "mkt_vix", "ix_capitulation", "rev_ret_5_1__rank"]}
+                            "mkt_spy_ma_dist_200", "mkt_spy_ret_1", "mkt_vix", "ix_capitulation", "rev_ret_5_1__rank",
+                            "rev_rsi_2", "rev_ma_dist_5"]}
     labels = {k: [] for k in m_labels()}
     for t, d in enumerate(days):
         spy = rng.normal(0, 0.01)
@@ -58,6 +59,8 @@ def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -
             rows["mkt_vix"].append(vix)
             rows["ix_capitulation"].append(float(sig[k] < -0.05))
             rows["rev_ret_5_1__rank"].append(float(k))
+            rows["rev_rsi_2"].append(float(rng.uniform(0, 100)))
+            rows["rev_ma_dist_5"].append(float(rng.normal(0, 0.02)))
             if t + 10 < len(days):
                 labels["date"].append(d)
                 labels["instrument_id"].append(iid)
@@ -224,6 +227,17 @@ def test_lightgbm_reruns_with_sklearn_libomp_on_a_mac(monkeypatch):
     except RuntimeError as e:
         assert "libomp" in str(e)
     assert len(calls) == 1
+
+
+def test_events_counts_v2_event_rows_per_year_before_the_holdout(tmp_path: Path) -> None:
+    write_store(tmp_path, end=date(2025, 3, 31))
+    out = m.stage_events(tmp_path)
+    assert "2025" not in out["years"] and "2016" in out["years"]
+    y = out["years"]["2019"]
+    assert 0 < y["event_rows"] <= y["member_days"]
+    assert max(y[t] for t in m.EVENT_TYPES) <= y["event_rows"] <= sum(y[t] for t in m.EVENT_TYPES)
+    # rsi2 < 10 alone is ~10% of rows (uniform 0-100 in the fixture).
+    assert 0.07 < y["rsi2"] / y["member_days"] < 0.13
 
 
 def test_walk_only_verdict_is_not_promoted_and_names_the_numbers() -> None:
