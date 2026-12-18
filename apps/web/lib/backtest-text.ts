@@ -177,6 +177,28 @@ export interface ChartGeometry {
  * An SVG polyline path for a series scaled into a box, with a little headroom.
  * Pure so it can be tested; the chart component only draws it.
  */
+/**
+ * N774 (spec Dec 18 Q4): what a queued or running run is doing — its place in
+ * the queue, or its stage and how many bars it has simulated.
+ */
+export function activeRunText(
+  run: Pick<BacktestRunSummaryDto, 'status' | 'queuePosition' | 'progress'>,
+): string {
+  if (run.status === 'queued') {
+    const n = run.queuePosition;
+    if (n === null || n === undefined) return 'Waiting for a worker…';
+    return n <= 1
+      ? 'Waiting for a worker — next in line'
+      : `Waiting for a worker — ${n.toLocaleString('en-US')} in line, ${(n - 1).toLocaleString('en-US')} ahead`;
+  }
+  const p = run.progress;
+  if (!p || p.stage === 'loading') return 'Running the back test — loading bars…';
+  if (p.stage === 'saving') return 'Running the back test — saving the results…';
+  if (p.total <= 0) return 'Running the back test — simulating…';
+  const pct = Math.floor((p.done / p.total) * 100);
+  return `Running the back test — ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')} bars simulated (${pct}%)`;
+}
+
 export function linePath(values: readonly number[], width: number, height: number): ChartGeometry {
   if (values.length === 0) return { path: '', min: 0, max: 0 };
   let min = Math.min(...values);

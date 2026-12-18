@@ -19,6 +19,7 @@ import {
 } from '@tm/contracts';
 import {
   createStrategy,
+  cancelBacktest,
   getBacktest,
   getLibraryEntry,
   getScreenSnapshot,
@@ -816,6 +817,28 @@ const runBacktestTool = tool({
   },
 });
 
+// N774 (spec Dec 18 Q4): cancel a queued or running back test, as the run page's Cancel does.
+const cancelBacktestTool = tool({
+  name: 'cancel_backtest',
+  title: 'Cancel a back test',
+  description:
+    "Cancels a queued or running back test, as the run page's Cancel button does. A queued run is canceled at once; a running one stops at its next checkpoint (get_backtest then shows status canceled). A finished run is refused.",
+  scope: 'operate',
+  input: z.strictObject({ runId: z.uuid() }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const run = asJson<BacktestRunDto>(await cancelBacktest(t, ctx.userId, a.runId));
+      return {
+        runId: run.id,
+        status: run.status,
+        next:
+          run.status === 'canceled'
+            ? 'The run is canceled.'
+            : 'The run stops at its next checkpoint; get_backtest shows status canceled once it has.',
+      };
+    }),
+});
+
 const createTheoryTool = tool({
   name: 'create_theory',
   title: 'Create a theory',
@@ -849,6 +872,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   createStrategyTool,
   updateStrategyTool,
   runBacktestTool,
+  cancelBacktestTool,
   createTheoryTool,
 ];
 

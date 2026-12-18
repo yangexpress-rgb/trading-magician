@@ -76,3 +76,11 @@ snippetTemplate}`. Settings › AI agents and the consent screen render from it,
 - Refused calls made with a secret that matches nothing cannot be attributed to anyone and are
   not logged (O167).
 - The endpoint is off until `AGENT_API_ENABLED=true` is set on the web service.
+
+## Amendment (2026-12-18, N774, spec Dec 18 Q4)
+
+`cancel_backtest(runId)` joins the operate tools. It cancels a queued or running back test, as
+the run page's Cancel does, and refuses a finished one. A back test is a simulation: canceling
+it places, changes or cancels no order and stops no strategy, so the boundary above still
+holds. The snapshot test lets this one name through its "cancel" word by name; every other
+name matching the forbidden words still fails it.

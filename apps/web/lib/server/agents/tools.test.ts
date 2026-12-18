@@ -20,8 +20,15 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
   create_strategy: 'operate',
   update_strategy: 'operate',
   run_backtest: 'operate',
+  cancel_backtest: 'operate',
   create_theory: 'operate',
 };
+
+/**
+ * Names that match FORBIDDEN on a word but act on no order, execution or account:
+ * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended).
+ */
+const ALLOWED = new Set(['cancel_backtest']);
 
 /** What no agent tool may ever do, at any scope (brief §4). */
 const FORBIDDEN =
@@ -36,6 +43,7 @@ describe('agent tool catalogue', () => {
 
   it('has no execution, order, sharing, billing, credential, admin or delete tools', () => {
     for (const t of AGENT_TOOLS) {
+      if (ALLOWED.has(t.name)) continue;
       expect(t.name, t.name).not.toMatch(FORBIDDEN);
     }
   });
@@ -117,5 +125,21 @@ describe('run_backtest inputs (N728)', () => {
     const listing = toolListing(runBacktest);
     expect(listing.description).toContain('initialCapital field here is refused');
     expect(listing.inputSchema.additionalProperties).toBe(false);
+  });
+});
+
+describe('cancel_backtest (N774)', () => {
+  const cancel = AGENT_TOOLS.find((t) => t.name === 'cancel_backtest');
+  if (!cancel) throw new Error('cancel_backtest is listed');
+
+  it('takes a run id and nothing else', () => {
+    expect(cancel.input.safeParse({ runId: '0b1dd949-0000-4000-8000-000000000000' }).success).toBe(
+      true,
+    );
+    expect(cancel.input.safeParse({ runId: 'nope' }).success).toBe(false);
+    expect(
+      cancel.input.safeParse({ runId: '0b1dd949-0000-4000-8000-000000000000', strategy: 'S1' })
+        .success,
+    ).toBe(false);
   });
 });

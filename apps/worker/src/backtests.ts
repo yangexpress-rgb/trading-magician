@@ -48,6 +48,7 @@ import {
   type MembershipSpan,
 } from '@tm/domain';
 import type { Logger } from 'pino';
+import { BACKTEST_HEARTBEAT, startHeartbeat } from './backtest-heartbeat';
 import { BacktestTrace } from './backtest-trace';
 import { NO_COMPANY_FEED, type FundamentalsLoader } from './fundamentals';
 import {
@@ -113,6 +114,13 @@ export interface BacktestWorkerOptions {
   maxBars?: number;
   /** How often a running attempt logs its stage and memory (0 turns it off). */
   heartbeatMs?: number;
+  /**
+   * N774 (spec Dec 18 Q4): the worker's database address, for the run's heartbeat
+   * thread. Without it the run keeps the older renewals and the long simulate lease.
+   */
+  databaseUrl?: string;
+  /** N774: the heartbeat's timings (tests shorten them). */
+  heartbeat?: Partial<{ everyMs: number; leaseSeconds: number; stallMs: number }>;
 }
 
 export type ProcessOutcome = 'idle' | 'lost' | BacktestRunStatus;
@@ -183,17 +191,33 @@ class LeaseEnded extends Error {
 
 export async function processNextRun(options: BacktestWorkerOptions): Promise<ProcessOutcome> {
   const { db, workerId, logger } = options;
-  const leaseSeconds = options.leaseSeconds ?? 120;
-  const claim = await claimBacktestRun(db, workerId, {
-    leaseSeconds,
-    maxAttempts: options.maxAttempts ?? 3,
-  });
+  // N774: with a heartbeat thread the lease is 3 minutes; a run is tried twice.
+  const leaseSeconds =
+    options.leaseSeconds ??
+    (options.databaseUrl
+      ? (options.heartbeat?.leaseSeconds ?? BACKTEST_HEARTBEAT.leaseSeconds)
+      : 120);
+  const maxAttempts = options.maxAttempts ?? BACKTEST_HEARTBEAT.maxAttempts;
+  const claim = await claimBacktestRun(db, workerId, { leaseSeconds, maxAttempts });
   if (!claim) return 'idle';
   const { runId, userId } = claim;
   const inTenant = <T>(fn: Parameters<typeof withTenant<T>>[2]) => withTenant(db, { userId }, fn);
   const started = Date.now();
   logger.info({ runId }, 'back test claimed');
-  const maxAttempts = options.maxAttempts ?? 3;
+  const heartbeat = startHeartbeat({
+    databaseUrl: options.databaseUrl ?? '',
+    runId,
+    userId,
+    workerId,
+    leaseSeconds,
+    ...(options.heartbeat?.everyMs ? { everyMs: options.heartbeat.everyMs } : {}),
+    ...(options.heartbeat?.stallMs ? { stallMs: options.heartbeat.stallMs } : {}),
+    onEvent: (e) => {
+      if (e.type === 'stalled' || e.type === 'lost' || e.type === 'error')
+        logger.warn({ runId, heartbeat: e.type, message: e.message }, 'back test heartbeat');
+    },
+  });
+  heartbeat.stage('loading');
   const trace = new BacktestTrace(
     logger,
     { runId, workerId, leaseSeconds, maxAttempts },
@@ -224,6 +248,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
     outcome = await attempt();
     return outcome;
   } finally {
+    await heartbeat.stop();
     trace.finish(outcome);
   }
 
@@ -443,7 +468,10 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       // The simulation can't renew while it runs, so it starts on a longer lease
       // and no other worker can claim the run under it (ADR 0081).
       done = trace.stage('renew_before_simulate');
-      const simulateLease = Math.max(leaseSeconds, options.simulateLeaseSeconds ?? 600);
+      // N774: a heartbeat thread keeps the lease while the simulation runs.
+      const simulateLease = heartbeat.active
+        ? leaseSeconds
+        : Math.max(leaseSeconds, options.simulateLeaseSeconds ?? 600);
       const lease = await renew(simulateLease);
       done({ leaseSeconds: simulateLease });
       if (!lease) return 'lost';
@@ -471,6 +499,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
       }
 
       done = trace.stage('simulate');
+      heartbeat.stage('simulating');
       const simulation = {
         definition: work.definition,
         instruments,
@@ -478,6 +507,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
         data,
         members,
         ...(memberSpans ? { memberSpans } : {}),
+        onProgress: heartbeat.progress,
       };
       const result =
         contracts && optionsHistory
@@ -498,6 +528,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
         trades: result.trades.length,
       });
       done = trace.stage('save_result');
+      heartbeat.stage('saving');
       const toResearch = options.research?.separate
         ? researchTx(options.research, { userId })
         : undefined;
@@ -653,12 +684,16 @@ export function startBacktestLoops(
 ): BacktestLoop {
   const { slots, ...rest } = options;
   if (slots <= 1) return startBacktestLoop(rest);
-  const leaseSeconds = Math.max(rest.leaseSeconds ?? 120, rest.simulateLeaseSeconds ?? 600);
+  // One slot's simulation holds the thread every slot shares, so without heartbeat threads
+  // each slot's lease must outlast it (N774: with them, each run keeps its own lease).
+  const leaseSeconds = rest.databaseUrl
+    ? rest.leaseSeconds
+    : Math.max(rest.leaseSeconds ?? 120, rest.simulateLeaseSeconds ?? 600);
   const loops = Array.from({ length: slots }, (_, i) =>
     startBacktestLoop({
       ...rest,
       workerId: i === 0 ? rest.workerId : `${rest.workerId}#${i + 1}`,
-      leaseSeconds,
+      ...(leaseSeconds !== undefined ? { leaseSeconds } : {}),
     }),
   );
   return {

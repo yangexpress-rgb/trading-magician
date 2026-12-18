@@ -424,6 +424,12 @@ export interface SimulationInput {
   optionsData?: OptionsBacktestData;
   /** Told the contracts whose bars a pick needed and didn't have, so the loader can fetch them. */
   onOptionBarsNeeded?: (symbols: readonly string[]) => void;
+  /**
+   * N774 (spec Dec 18 Q4): called on each step with the bars done and the total, so the
+   * worker can show progress and its heartbeat can tell a long run from a stuck one.
+   * Must be cheap: it runs synchronously inside the loop.
+   */
+  onProgress?: (done: number, total: number) => void;
 }
 
 /** Rounds of a selection log kept in a result, so results stay small. */
@@ -464,6 +470,7 @@ export function simulate({
   memberSpans,
   optionsData,
   onOptionBarsNeeded,
+  onProgress,
 }: SimulationInput): BacktestResult {
   // "% of initial capital" legs trade as the dollars they come to at this run's capital (N534).
   const def = bindCapital(stored, inputs.initialCapital);
@@ -2566,7 +2573,9 @@ export function simulate({
   // ---------------------------------------------------------------------------
   // The clock
 
+  let stepNo = 0;
   for (const now of steps) {
+    onProgress?.(++stepNo, steps.length);
     view.advance(now);
 
     // 1. Fills on the bars that just closed.
