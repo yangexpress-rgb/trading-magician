@@ -37,7 +37,7 @@ def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -
     rows = {k: [] for k in ["date", "instrument_id", "symbol", "universe", "sector", "rev_ret_5_1", "rev_ret_1", "mom_ret_21",
                             "mkt_spy_ma_dist_200", "mkt_spy_ret_1", "mkt_vix", "ix_capitulation", "rev_ret_5_1__rank",
                             "rev_rsi_2", "rev_ma_dist_5", "ix_oversold_uptrend", "ix_drop_x_relvol", "ix_drop_x_regime",
-                            "rev_ret_5_1__srank", "rev_ret_1__rank"]}
+                            "rev_ret_5_1__srank", "rev_ret_1__rank", "rev_ret_60_1"]}
     labels = {k: [] for k in m_labels()}
     for t, d in enumerate(days):
         spy = rng.normal(0, 0.01)
@@ -67,6 +67,7 @@ def write_store(home: Path, n_stocks: int = 24, end: date = date(2025, 6, 30)) -
             rows["ix_drop_x_regime"].append(float(rng.normal(0, 0.02)))
             rows["rev_ret_5_1__srank"].append(float(np.argsort(np.argsort(sig))[k] / (n_stocks - 1)))
             rows["rev_ret_1__rank"].append(float(rng.random()))
+            rows["rev_ret_60_1"].append(float(rng.normal(0, 0.1)))
             if t + 10 < len(days):
                 labels["date"].append(d)
                 labels["instrument_id"].append(iid)
@@ -257,6 +258,20 @@ V2_RANK = ("ml_v2-rank-xs5-sp500", "ml_v2-rank-xs10-sp500")
 V2_EVENT = ("ml_v2-event-hit10-sp500", "ml_v2-event-fwd5-sp500")
 
 
+def fake_bars(store_url, data):
+    """Bars for the fixture: a random walk per instrument on the full calendar."""
+    from lab import model_v2 as v2
+
+    cal = data.calendar
+    rng = np.random.default_rng(3)
+    out = {}
+    for iid in sorted({str(x) for x in data.instrument}):
+        c = 100 * np.cumprod(1 + rng.normal(0, 0.01, len(cal)))
+        o = c * (1 + rng.normal(0, 0.002, len(cal)))
+        out[iid] = [(str(d), float(a), float(b)) for d, a, b in zip(cal, o, c)]
+    return v2.make_bars(cal, out)
+
+
 @pytest.fixture()
 def v2_fast(monkeypatch):
     """Two grid points and few trees per v2 series, so the stages run in seconds."""
@@ -269,6 +284,10 @@ def v2_fast(monkeypatch):
         series[key] = dataclasses.replace(s, grid=grid, max_trees=60, min_trees=12)
     monkeypatch.setattr(m, "SERIES", series)
     monkeypatch.setattr(m, "EARLY_STOP", 10)
+    from lab import model_v2 as v2
+
+    monkeypatch.setattr(v2, "load_bars", fake_bars)
+    monkeypatch.setattr(v2, "RANDOM_SEEDS", 2)
 
 
 def test_v2_rank_features_are_ranks_and_flags_only(tmp_path: Path) -> None:
@@ -295,18 +314,48 @@ def test_v2_event_series_keep_event_rows_only(tmp_path: Path) -> None:
     assert "y_fwd_ret_5_xs" in ev.extra
 
 
-def test_event_portfolio_limits_open_positions_and_skips() -> None:
-    days = np.array([np.datetime64("2022-01-03") + np.timedelta64(i, "D") for i in range(30)])
-    n = 4 * 20  # 4 events on each of the first 20 days
-    data = m.Data(days=days, day_ix=np.repeat(np.arange(20), 4), instrument=np.array([str(i) for i in range(n)], dtype=object),
-                  symbol=np.array(["S"] * n, dtype=object), X=np.zeros((n, 1), dtype=np.float32), features=["x"], categorical=[],
-                  y=np.zeros(n), ret5=np.full(n, 0.01), label_end=np.full(n, np.datetime64("NaT", "D")), calendar=days)
+def sim_data(n_days: int, per_day: int, hold: int = 5):
+    """per_day events on each of the first n_days days, instrument k on day d = id d*per_day+k."""
     from lab import model_v2 as v2
-    pf = v2.event_portfolio(data, np.arange(n), np.tile([4.0, 3.0, 2.0, 1.0], 20), cost=0.0)
-    # Day 0: 3 picks; day 1: 2 (5 open); days 2-4: full; day 5: the first 3 exit -> 3 new ...
-    assert pf["trades"] == 20
-    assert pf["total_return"] == pytest.approx(20 * 2000 * 0.01 / 10000)
-    assert pf["max_drawdown"] == 0
+
+    cal = np.array([np.datetime64("2022-01-03") + np.timedelta64(i, "D") for i in range(n_days + 12)])
+    n = n_days * per_day
+    ids = np.array([f"i{r}" for r in range(n)], dtype=object)
+    data = m.Data(days=cal[:n_days], day_ix=np.repeat(np.arange(n_days), per_day), instrument=ids,
+                  symbol=ids.copy(), X=np.zeros((n, 1), dtype=np.float32), features=["x"], categorical=[],
+                  y=np.zeros(n), ret5=np.full(n, np.nan), label_end=np.full(n, np.datetime64("NaT", "D")),
+                  hold=hold, calendar=cal)
+    flat = {iid: [(str(d), 100.0, 100.0) for d in cal] for iid in ids}
+    return v2, data, cal, flat
+
+
+def test_event_run_slots_fills_exits_and_halts() -> None:
+    v2, data, cal, flat = sim_data(20, 4)
+    # i0 (day 0, best score) rises to 110 at its exit open; i1 halts after day 2 at close 90.
+    flat["i0"] = [(str(d), 100.0 if k < 6 else 110.0, 100.0 if k < 5 else 110.0) for k, d in enumerate(cal)]
+    flat["i1"] = [(str(d), 100.0, 100.0 if k < 2 else 90.0) for k, d in enumerate(cal) if k <= 2]
+    # i2 has no bar at its entry open (day 1): no fill.
+    flat["i2"] = [(str(d), 100.0, 100.0) for k, d in enumerate(cal) if k != 1]
+    bars = v2.make_bars(cal, flat)
+    signals = v2.signals_by_day(data, bars, np.arange(len(data.y)), np.tile([4.0, 3.0, 2.0, 1.0], 20))
+    run = v2.event_run(data, bars, signals, 0, 19, cost=0.0)
+    # day 0 takes 3 (i2 then doesn't fill), day 1 two more (5 slots), days 2-4 none; the day-0
+    # positions leave at the open of day 6, so day 5's close takes 2 again, and so on.
+    assert run["picked"][:3] == [0, 1, 2] and run["picked"][3:5] == [4, 5]
+    pnl = run["total_return"] * 10000
+    # i0: 20 shares +$10 each = +200; i1 sold at its last close 90: 20 x -10 = -200; rest flat.
+    assert pnl == pytest.approx(0.0, abs=1e-6)
+    assert run["max_drawdown"] > 0  # the halted name is marked down before its sale
+
+
+def test_event_run_no_rebuy_and_fresh_years() -> None:
+    v2, data, cal, flat = sim_data(10, 1)
+    data.instrument[:] = "same"  # one name signalling every day
+    bars = v2.make_bars(cal, {"same": flat["i0"]})
+    signals = v2.signals_by_day(data, bars, np.arange(10), np.ones(10))
+    run = v2.event_run(data, bars, signals, 0, 9, cost=0.0)
+    # Held days 1..6, sold at the open of day 6; day 5's close may buy it again (slot frees at 6).
+    assert run["trades"] == 2
 
 
 def test_v2_stages_end_to_end_and_holdout_needs_a_pass(tmp_path: Path, v2_fast) -> None:
@@ -324,6 +373,8 @@ def test_v2_stages_end_to_end_and_holdout_needs_a_pass(tmp_path: Path, v2_fast) 
         if key in V2_EVENT:
             assert recent["extra"]["monthly_pooled_ic"]["months"] > 0
             assert "all event rows, random order (20 seeds)" in recent["portfolio"]
+            assert any("S00429 rule" in k for k in recent["portfolio_info"])
+            assert set(recent["portfolio"]["model"]["by_year"]) == {"2022", "2023", "2024"}
             assert report["event_counts"]["2019"]["event_rows"] > 0
         else:
             assert "SPY" in recent["portfolio"] and "equal-weighted universe" in recent["portfolio"]
