@@ -32,6 +32,18 @@ describe('foreign filers’ results releases (index outlook §5)', () => {
     expect(vod).toEqual(expect.arrayContaining(['2016-02-04', '2016-07-22', '2016-11-15']));
   });
 
+  it('grades every row confirmed, assumed or flagged', () => {
+    const count = (c: string) => FOREIGN_EARNINGS.filter((r) => r.confidence === c).length;
+    expect([count('confirmed'), count('assumed'), count('flagged')]).toEqual([164, 129, 43]);
+    const of = (symbol: string) => FOREIGN_EARNINGS.filter((r) => r.symbol === symbol);
+    expect(of('ASML').every((r) => r.confidence === 'confirmed')).toBe(true);
+    expect(of('AZN').every((r) => r.confidence !== 'flagged')).toBe(true);
+    // Thomson Reuters 2025: the results filing, not the follow-up a day later.
+    expect(of('TRI').map((r) => r.day)).toEqual(
+      expect.arrayContaining(['2025-05-01', '2025-08-06', '2025-11-04']),
+    );
+  });
+
   it('puts every release that is not after the close on a trading day', () => {
     for (const r of FOREIGN_EARNINGS) {
       if (r.session !== 'after_close')
