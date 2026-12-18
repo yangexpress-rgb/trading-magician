@@ -1018,6 +1018,89 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
   return 0;
 }
 
+/** Starting the companion at login on a Mac (login-start.ts). */
+async function agent(args: string[], home: string): Promise<number> {
+  const { agentState, installAgent, removeAgent } = await import('./login-start');
+  const stage = args[0];
+  if (stage === 'install') {
+    const config = await readConfig(home);
+    if (!config) {
+      err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+      return 2;
+    }
+    const result = await installAgent(
+      { home },
+      {
+        running: async () => {
+          const store = await connectRunningStore({
+            home,
+            port: config.pgPort,
+            password: config.pgPassword,
+          });
+          await store?.stop();
+          return store !== null;
+        },
+      },
+    );
+    if (result.status === 'unsupported') {
+      err('Starting at login is set up on a Mac only.');
+      return 2;
+    }
+    if (result.status === 'failed') {
+      err(
+        `The file is written (${result.plan.plistPath}) but macOS did not start it: ${result.message}`,
+      );
+      return 1;
+    }
+    if (result.status === 'written') {
+      out(`Written: ${result.plan.plistPath}`);
+      out(
+        'The companion (or one of its commands) is running now, started by hand, so nothing was started. Stop it (Ctrl-C, or `kill` its process), then run `tm-companion agent install` again.',
+      );
+      return 3;
+    }
+    out(`The companion now starts by itself when you log in, and it is running now.`);
+    out(`Its log: ${result.plan.logPath}`);
+    out('After a restart of the Mac it starts once you have logged in.');
+    return 0;
+  }
+  if (stage === 'remove') {
+    const result = await removeAgent({ home });
+    if (result.status === 'unsupported') {
+      err('Starting at login is set up on a Mac only.');
+      return 2;
+    }
+    out(
+      result.status === 'removed'
+        ? 'The companion no longer starts at login, and the one it started is stopped. Data and pairing are kept.'
+        : 'Starting at login was not set up.',
+    );
+    return 0;
+  }
+  if (stage === 'status') {
+    const state = await agentState({ home });
+    if (!state.supported) {
+      out('Starting at login is set up on a Mac only.');
+      return 0;
+    }
+    if (!state.installed) out('Starting at login: not set up (`tm-companion agent install`).');
+    else if (!state.loaded) {
+      out(
+        'Starting at login: set up, and it takes effect at the next login. Nothing is started by it now.',
+      );
+    } else out('Starting at login: on.');
+    if (state.outdated) {
+      out(
+        'Its file starts another copy of the companion than this one: run `tm-companion agent install` again.',
+      );
+    }
+    if (state.installed) out(`Log: ${state.plan.logPath}`);
+    return 0;
+  }
+  err('Usage: tm-companion agent <install|remove|status>');
+  return 2;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1028,6 +1111,8 @@ async function main(argv: string[]): Promise<number> {
       return run(home);
     case 'status':
       return status(home);
+    case 'agent':
+      return agent(args, home);
     case 'forget':
       return forget(home);
     case 'move-data':
@@ -1069,7 +1154,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
       );
       return 2;
   }
