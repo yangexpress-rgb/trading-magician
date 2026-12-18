@@ -155,6 +155,15 @@ describe('Alpaca checks and discovery', () => {
     // A delisted stock is not one a person can look up and trade.
     expect(await lookupAlpacaAsset(client, 'ATVI')).toBeUndefined();
   });
+
+  it('names a delisted stock by its symbol when its record has no name (N770)', async () => {
+    const { fake, client } = setup({ t: new Date() });
+    fake.addInactiveAsset('TSS', '', 'NYSE');
+    fake.addInactiveAsset('XYZQ', 'Odd venue Corp', 'OTC-X');
+    expect(await listAlpacaInactiveAssets(client)).toEqual([
+      expect.objectContaining({ symbol: 'TSS', displayName: 'TSS', venue: 'NYSE' }),
+    ]);
+  });
 });
 
 describe('fake Alpaca fidelity', () => {
