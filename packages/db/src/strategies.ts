@@ -44,6 +44,11 @@ import {
   personText,
   surfaceText,
   type RunSurfaceDetail,
+  defaultRunUntilDate,
+  runLimitReached,
+  runUntilDate,
+  runUntilInstant,
+  runUntilProblem,
 } from '@tm/domain';
 import { optionsAccountView, optionsUses, wheelAccountProblem } from './options-trading';
 import { runHoldings, type RunHoldings } from './run-positions';
@@ -100,6 +105,7 @@ import {
   strategies,
   strategyInstruments,
   strategyLibraryEntries,
+  strategyCycles,
   strategyRuntimes,
   strategyStatusChanges,
   strategyVersions,
@@ -287,6 +293,10 @@ export interface StrategyRunState {
   versionNo: number | null;
   /** The capital chosen at Start, in dollars (N400). */
   startingCapital: string;
+  /** N772: the New York date the run stops itself after, or null. */
+  runUntil?: string | null;
+  /** N772: the run stops itself once its first cycle has closed. */
+  stopAfterFirstCycle?: boolean;
   /** What the run holds and its cash (N410); filled in by the Lab list only. */
   holdings?: RunHoldings | undefined;
   /**
@@ -373,6 +383,8 @@ export async function activeRuns(
       startedAt: strategyRuntimes.startedAt,
       versionNo: strategyVersions.versionNo,
       startingCapital: strategyRuntimes.startingCapital,
+      runUntil: strategyRuntimes.runUntil,
+      stopAfterFirstCycle: strategyRuntimes.stopAfterFirstCycle,
       form: sql<string | null>`${strategyVersions.definition} ->> 'form'`,
       confirmedAt: sql<string | null>`${strategyRuntimes.state} -> 'machine' ->> 'confirmedAt'`,
       autoPause: sql<{
@@ -406,6 +418,8 @@ export async function activeRuns(
       startedAt: r.startedAt,
       versionNo: r.versionNo ?? null,
       startingCapital: r.startingCapital,
+      runUntil: r.runUntil ? runUntilDate(r.runUntil) : null,
+      stopAfterFirstCycle: r.stopAfterFirstCycle,
       awaitingConfirmation: runAwaitsConfirmation({
         form: r.form,
         status: r.status,
@@ -1730,6 +1744,15 @@ export interface StartStrategyInput {
   mode?: 'paper' | 'live' | undefined;
   /** The run's starting capital in dollars (N400); `DEFAULT_STARTING_CAPITAL` when absent. */
   startingCapital?: string | undefined;
+  /**
+   * N772 (spec Dec 18 Q3): the New York date the run stops itself after; null for
+   * none. When absent, a strategy tagged test gets 7 days and others none.
+   */
+  runUntil?: string | null | undefined;
+  /** N772: the run stops itself once its first cycle has closed. */
+  stopAfterFirstCycle?: boolean | undefined;
+  /** The time the run starts (tests); now when absent. */
+  now?: Date | undefined;
 }
 
 /** The account a run starts on: the one asked for, else the legs', checked (N308). */
@@ -1830,7 +1853,18 @@ export async function startStrategy(
     throw new StrategyError('transition_blocked', (error as Error).message, {
       reason: 'starting_capital',
     });
-  }
+  } // N772: when the run stops itself. A test strategy gets 7 days unless the person chose.
+  const startedAt = input.now ?? new Date();
+  const runUntilDay =
+    input.runUntil === undefined ? defaultRunUntilDate(row.tags, startedAt) : input.runUntil;
+  const runUntilRefused = runUntilDay ? runUntilProblem(runUntilDay, startedAt) : null;
+  if (runUntilRefused)
+    throw new StrategyError('transition_blocked', runUntilRefused, { reason: 'run_until' });
+  const limits = {
+    runUntil: runUntilDay ? runUntilInstant(runUntilDay) : null,
+    stopAfterFirstCycle: input.stopAfterFirstCycle === true,
+  };
+
   const account = await runAccountFor(tx, row.draftDefinition, input.accountId);
   if ((input.mode ?? 'paper') !== account.mode) {
     throw new StrategyError(
@@ -2017,6 +2051,7 @@ export async function startStrategy(
     account.mode,
     optionUses.length > 0,
     startingCapital,
+    limits,
   );
   if (!adding) {
     await tx.insert(strategyStatusChanges).values({
@@ -2047,6 +2082,8 @@ export async function startStrategy(
       accountName: account.nickname,
       startingCapital,
       capitalWrittenBack,
+      runUntil: runUntilDay,
+      stopAfterFirstCycle: limits.stopAfterFirstCycle,
       actor: await personActor(tx, userId, input.via),
     },
   });
@@ -2067,6 +2104,44 @@ export async function startStrategy(
   // The account's rules see the new run at once (brief v0.2 §5; N611).
   await evaluateAccountRulesNow(tx, { userId, accountId: account.id });
   return getStrategy(tx, id);
+}
+
+/**
+ * N772 (spec Dec 18 Q3): stops a run that reached its run-until date, or whose
+ * first cycle closed when it was set to stop after it. Working orders and
+ * positions are left as any stop leaves them (§8.1); the notice and the run
+ * history say why. Returns the reason when it stopped the run.
+ */
+export async function stopRunAtLimit(
+  tx: Transaction,
+  run: {
+    id: string;
+    userId: string;
+    strategyId: string;
+    limits: { runUntil: Date | null; stopAfterFirstCycle: boolean };
+  },
+  now: Date,
+): Promise<string | null> {
+  if (!run.limits.runUntil && !run.limits.stopAfterFirstCycle) return null;
+  const [closed] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(strategyCycles)
+    .where(and(eq(strategyCycles.runtimeId, run.id), eq(strategyCycles.status, 'closed')));
+  const reason = runLimitReached(run.limits, closed?.n ?? 0, now);
+  if (!reason) return null;
+  const [live] = await tx
+    .select({ status: strategyRuntimes.status })
+    .from(strategyRuntimes)
+    .where(eq(strategyRuntimes.id, run.id));
+  if (!live || live.status === 'stopped') return null;
+  const row = await loadStrategyRow(tx, run.strategyId);
+  await stopStrategy(tx, run.userId, run.strategyId, {
+    rowVersion: row.rowVersion,
+    reason,
+    runtimeId: run.id,
+    actor: 'system',
+  });
+  return reason;
 }
 
 export async function stopStrategy(

@@ -1573,6 +1573,13 @@ export const strategyRuntimes = pgTable(
      * before it was chosen keep the former fixed $100,000 (migration 0122).
      */
     startingCapital: numeric('starting_capital').notNull().default('100000'),
+    /**
+     * N772 (spec Dec 18 Q3): the run stops itself at this time; a strategy tagged
+     * test gets 7 days from Start unless the person chose otherwise.
+     */
+    runUntil: timestamp('run_until', { withTimezone: true }),
+    /** N772: the run stops itself once its first cycle has closed. */
+    stopAfterFirstCycle: boolean('stop_after_first_cycle').notNull().default(false),
     ...timestamps(),
     rowVersion: rowVersion(),
   },
