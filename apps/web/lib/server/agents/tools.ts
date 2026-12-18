@@ -6,6 +6,7 @@ import {
   lookbackFits,
   lookbackStart,
   matchingBacktestInterval,
+  runOutcome,
   type BacktestInterval,
   type BacktestLookback,
 } from '@tm/backtest';
@@ -176,6 +177,8 @@ function readableValidation(v: ValidationResult, def: StrategyDefinition) {
   });
   return {
     canRun: v.errors.length === 0,
+    // N771 (spec Dec 18 Q2): Start is refused until each of these is acknowledged with a reason.
+    mustAcknowledgeToStart: [...new Set(v.warnings.map((w) => w.code))],
     errors: v.errors.map(issue),
     warnings: v.warnings.map(issue),
   };
@@ -312,7 +315,7 @@ const getStrategyTool = tool({
   name: 'get_strategy',
   title: 'Get a strategy',
   description:
-    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, whether it can run and why not, and its versions. Use rowVersion when updating.",
+    "One strategy in full: its definition JSON (the format create_strategy and update_strategy take), the app's plain-words summary of its rules, whether it can run and why not (validation.canRun: no errors; validation.mustAcknowledgeToStart: the warnings the person must acknowledge, each with a reason, before Start is allowed), and its versions. Use rowVersion when updating.",
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
@@ -344,7 +347,8 @@ const getStrategyTool = tool({
 const listBacktestsTool = tool({
   name: 'list_backtests',
   title: 'List back tests',
-  description: "A strategy's back test runs, newest first, with status and headline metrics.",
+  description:
+    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words.',
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
@@ -391,6 +395,8 @@ const getBacktestTool = tool({
       // N634: a run before the SIP switch says so in words too.
       const summary = base.dataEra === 'iex' ? { ...base, dataNote: IEX_ERA_TEXT } : base;
       if (!result) return { ...summary, cycles: { total: 0, items: [] } };
+      // N766: read from the full result, so a run from before it was stored has it too.
+      const outcome = run.metrics ? runOutcome({ ...result, metrics: run.metrics }) : null;
       const trades = asJson<BacktestTradeDto[]>(await listBacktestTrades(t, a.runId, ctx.research));
       const symbols = result.symbols ?? {};
       const symbol: SymbolLookup = (id) => symbols[id];
@@ -412,6 +418,7 @@ const getBacktestTool = tool({
               }),
             }
           : {}),
+        outcome,
         warnings: result.warnings,
         url: `${strategyUrl(ctx, run.strategyId)}?run=${run.id}`,
         cycles: {
