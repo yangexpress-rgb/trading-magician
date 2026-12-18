@@ -2646,8 +2646,10 @@ describe('live prices shared, named and closed on their own (N328)', () => {
     await t.ownerSql`update strategy set deleted_at = now() where deleted_at is null`;
   });
 
+  // Every notice, not the newest 200: earlier tests leave more than 200 behind, so a
+  // window would drop old price notices as other notices arrive.
   const priceNotices = async () =>
-    (await asUser((tx) => listNotifications(tx, { limit: 200 }))).notifications.filter(
+    (await asUser((tx) => listNotifications(tx, { limit: 10_000 }))).notifications.filter(
       (n) => n.kind === 'stale_data' || n.kind === 'disconnect' || n.kind === 'risk_pause',
     );
 
