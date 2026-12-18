@@ -4,8 +4,6 @@ import {
   addDays,
   addEstimateGap,
   calibrationFactor,
-  CBOE_QUOTE_HEADERS,
-  CBOE_QUOTE_URL,
   dailyFigures,
   estimateBase,
   estimateFrom,
@@ -15,14 +13,13 @@ import {
   INDEX_ESTIMATE_PROXIES,
   type IndexEstimateBase,
   indexQuotesDue,
-  IndexQuoteShapeError,
   nyDate,
-  parseCboeQuote,
   regularSession,
   stripListings,
   type IndexSnapshot,
 } from '@tm/domain';
 import type { CboeProvider, Fetch } from '../cboe';
+import { quoteBase, quoteErrorText, readCboeQuote } from './quote';
 
 /**
  * The indices strip's poll (ADR 0146, N525), one small loop in the worker,
@@ -119,7 +116,7 @@ const emptySnapshot = (): IndexSnapshot => ({
 export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Promise<number> {
   const now = (o.now ?? (() => new Date()))();
   const fetchFn: Fetch = o.fetch ?? ((url, init) => fetch(url, init));
-  const base = (o.quoteUrl ?? CBOE_QUOTE_URL).replace(/\/+$/, '');
+  const base = quoteBase(o.quoteUrl);
   const today = nyDate(now);
   const t = now.getTime();
   const dueNow = o.quotes ? indexQuotesDue(now, state.finalOn === today) : null;
@@ -152,33 +149,12 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
     }
     if (due && listing.cboeQuoteId) {
       try {
-        const res = await fetchFn(`${base}/${listing.cboeQuoteId}.json`, {
-          headers: { ...CBOE_QUOTE_HEADERS },
-          signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
-        });
-        if (!res.ok)
-          throw new Error(
-            res.status === 403
-              ? 'Cboe refused the request (403, its bot check)'
-              : `Cboe answered ${res.status}`,
-          );
-        let json: unknown;
-        try {
-          json = await res.json();
-        } catch {
-          throw new Error('Cboe answered with something that is not JSON');
-        }
-        snap.quote = parseCboeQuote(json);
+        snap.quote = await readCboeQuote(fetchFn, base, listing.cboeQuoteId, o.timeoutMs);
         snap.quoteFetchedAt = now.toISOString();
         snap.quoteError = null;
         read++;
       } catch (e) {
-        snap.quoteError =
-          e instanceof IndexQuoteShapeError
-            ? `Cboe's quote changed shape: ${e.message}`
-            : e instanceof Error && e.name === 'TimeoutError'
-              ? 'Cboe could not be reached (timed out)'
-              : shortError(e);
+        snap.quoteError = quoteErrorText(e);
         errors.push(`${listing.symbol} quote: ${snap.quoteError}`);
       }
     }

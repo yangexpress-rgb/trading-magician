@@ -20,7 +20,12 @@ import { join } from 'node:path';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import { expectedLastDay } from './lab';
-import { fetchIndexSeries } from './lab-index';
+import {
+  fetchIndexQuoteCloses,
+  fetchIndexSeries,
+  indexSeriesMissing,
+  type IndexQuotesRead,
+} from './lab-index';
 import { fetchPremarketDay, LAB_PREMARKET_SCHEMA, PREMARKET_CUTOFF } from './lab-premarket';
 import { pushOnce } from './ml';
 import { runProcess, TRAINER_DIR } from './python';
@@ -288,6 +293,9 @@ export function pythonOutlookStage(o: {
   };
 }
 
+/** The closes the evening snapshot needs on the day itself: the two indexes and the VIX. */
+export const OUTLOOK_QUOTE_SERIES = ['spx', 'ndx', 'vix'] as const;
+
 /**
  * Brings in what a run reads before it starts: the publishers' daily files,
  * and for the pre-open snapshot and the outcome the session's own pre-market
@@ -296,7 +304,7 @@ export function pythonOutlookStage(o: {
  */
 export function outlookPrepare(
   sql: postgres.Sql,
-  cloud: { ask: <T>(kind: 'lab_symbol_bars', request: unknown) => Promise<T> },
+  cloud: { ask: <T>(kind: 'lab_symbol_bars' | 'index_quotes', request: unknown) => Promise<T> },
   log?: (line: string) => void,
 ) {
   const attempt = async (what: string, run: () => Promise<unknown>) => {
@@ -314,7 +322,24 @@ export function outlookPrepare(
       const failed = results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`);
       if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
     });
-    if (kind === 'close') return;
+    if (kind === 'close') {
+      // The publishers post the session's closes hours later; the app's quotes carry them
+      // from about half an hour after the close (reading 29).
+      await attempt(`reading ${session.prior}'s closing quotes`, async () => {
+        const missing = await indexSeriesMissing(sql, session.prior, OUTLOOK_QUOTE_SERIES);
+        if (!missing.length || nyDate(now) !== session.prior) return;
+        const taken = await fetchIndexQuoteCloses(
+          sql,
+          () => cloud.ask<IndexQuotesRead>('index_quotes', {}),
+          log ? { log } : {},
+        );
+        const not = taken
+          .filter((t) => t.status === 'not_taken' && missing.includes(t.series))
+          .map((t) => `${t.series}: ${t.reason}`);
+        if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
+      });
+      return;
+    }
     await attempt(`reading ${session.day}'s pre-market bars`, async () => {
       for (const statement of LAB_PREMARKET_SCHEMA) await sql.unsafe(statement);
       const cutoff = kind === 'preopen' ? premarketCutoff(session.day, now) : PREMARKET_CUTOFF;

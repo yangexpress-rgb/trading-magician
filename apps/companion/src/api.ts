@@ -117,7 +117,8 @@ export type FetchKind =
   | 'trackb_sip'
   | 'lab_runs'
   | 'lab_symbol_bars'
-  | 'index_outlook_calls';
+  | 'index_outlook_calls'
+  | 'index_quotes';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

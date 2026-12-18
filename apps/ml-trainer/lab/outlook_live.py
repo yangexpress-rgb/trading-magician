@@ -198,8 +198,10 @@ def index_context(
     premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
     events: set[dt.date],
     prior: dt.date,
+    quoted: dict[str, set[dt.date]] | None = None,
 ) -> dict[str, Any]:
-    """One index as of the close of ``prior``, for the session in the lake's last column."""
+    """One index as of the close of ``prior``, for the session in the lake's last column.
+    ``quoted`` names the days whose close is the app's quote, not yet the publisher's row."""
     dates = lake.dates
     T = len(dates)
     w = ol.weights(lake, index, priced_today=False)
@@ -215,6 +217,8 @@ def index_context(
         raise NotReady(f"{index.upper()}: no close and VIX history up to {prior}")
     history = ol.outlook_days(lake, index, official, series["vix"], series["baa10y"], premarket, events, w=w)
     top = np.argsort(-w[:, -1])[:10]
+    quoted = quoted or {}
+    close_source = "rebuilt" if prior in filled else "quote" if prior in quoted.get(ol.OFFICIAL[index], ()) else "official"
     return {
         "w": w,
         "prior": table[prior],
@@ -223,7 +227,8 @@ def index_context(
         "detail": {
             "members": members,
             "members_priced": priced,
-            "close_source": "rebuilt" if prior in filled else "official",
+            "close_source": close_source,
+            "vix_source": "quote" if prior in quoted.get("vix", ()) else "official",
             "rebuilt_days": [str(d) for d in filled],
             "rebuilt_return": float(rebuilt[T - 2]),
             "weight_by_share_source": source_weights(lake, w, T - 1),
@@ -242,6 +247,7 @@ def snapshot(
     kind: str,
     versions: Path,
     now: dt.datetime,
+    quoted: dict[str, set[dt.date]] | None = None,
 ) -> dict[str, Any]:
     """One snapshot for the session ``day``: what is sent, the version behind it and the
     full feature vector, so the day can be replayed (section 10b)."""
@@ -255,7 +261,7 @@ def snapshot(
     summaries = premarket.get(day, {})
     if kind == "preopen" and not summaries:
         raise NotReady(f"No pre-market summaries for {day} yet")
-    context = {index: index_context(lake, index, series, premarket, events, prior) for index in ol.INDEXES}
+    context = {index: index_context(lake, index, series, premarket, events, prior, quoted) for index in ol.INDEXES}
     through = month_end_before(day)
     name = version_name(day)
 
@@ -408,16 +414,19 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
-            series = ol.load_series(conn, ("spx", "ndx", "vix", "baa10y"))
+            names = ("spx", "ndx", "vix", "baa10y")
             premarket = ol.load_premarket(conn, a.day)
             if a.stage == "outcome":
-                result = outcome(ol.load_lake(conn, a.day), series, premarket, day, prior)
+                # Scored on the publishers' closes alone: a quote's close does not count here (reading 29).
+                result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior)
             else:
+                series = ol.load_series(conn, names, quotes=True)
+                quoted = ol.load_quote_days(conn, names)
                 # Nothing after the prior close is read, except the session's own pre-market summaries.
                 lake = ol.load_lake(conn, a.prior, next_day=day)
                 events = ol.load_event_days(Path(a.events) if a.events else None)
                 versions = Path(a.versions) if a.versions else ol.outlook_dir(Path(a.home)) / "versions"
-                result = snapshot(lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc))
+                result = snapshot(lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted)
     except NotReady as wait:
         out.write_text(json.dumps({"ready": False, "reason": str(wait)}))
         print(f"Not ready: {wait}")

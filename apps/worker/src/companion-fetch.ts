@@ -16,6 +16,7 @@ import {
   type FetchAnswerer,
   type FetchAnswers,
   type FetchRequest,
+  type IndexQuotesAnswer,
   type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
 } from '@tm/db';
@@ -49,6 +50,11 @@ export interface CompanionFetchDeps {
   /** Pattern Lab's bars by ticker (N745) through the admin's Alpaca key; absent when there is none. */
   labSymbolBars?:
     ((request: FetchRequest<'lab_symbol_bars'>) => Promise<LabSymbolBarsAnswer>) | undefined;
+  /**
+   * The indices strip's Cboe quotes read now (N795, ADR 0216); throws when they are switched off.
+   * Absent: the request is refused.
+   */
+  indexQuotes?: (() => Promise<IndexQuotesAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
   isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
 }
@@ -147,6 +153,12 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may ask for the pre-open calls');
         return outlookCallsSince(deps.db, (request as FetchRequest<'index_outlook_calls'>).from);
+      case 'index_quotes':
+        // The same terms as the strip (ADR 0146): staging and the owner's own research only.
+        if (!deps.indexQuotes) throw new Error('The index quotes are not set up on this server');
+        if (!(await deps.isAdmin?.(userId)))
+          throw new Error('Only a platform admin may ask for the index quotes');
+        return deps.indexQuotes();
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }

@@ -31,7 +31,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 3"
+CODE_VERSION = "index-outlook 4"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -643,10 +643,24 @@ def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = 
     return build_lake(days, ids, symbol, O, C, R, member, counts, symbol_on, weighted)
 
 
-def load_series(conn: Any, names: Iterable[str]) -> dict[str, dict[dt.date, float]]:
+QUOTE_SOURCE = "quote"  # a close held from the app's index quote until the publisher's file carries the day
+
+
+def load_series(conn: Any, names: Iterable[str], quotes: bool = False) -> dict[str, dict[dt.date, float]]:
+    """The daily series as held. A day held only from the app's quote (reading 29) is left out
+    unless ``quotes`` is set: research and outcomes read the publishers' rows alone."""
     out: dict[str, dict[dt.date, float]] = {n: {} for n in names}
-    for s, d, v in conn.execute("select series, day, value from lab.index_series where series = any(%s)", (list(out),)).fetchall():
-        out[s][d] = float(v)
+    for s, d, v, source in conn.execute("select series, day, value, source from lab.index_series where series = any(%s)", (list(out),)).fetchall():
+        if quotes or source != QUOTE_SOURCE:
+            out[s][d] = float(v)
+    return out
+
+
+def load_quote_days(conn: Any, names: Iterable[str]) -> dict[str, set[dt.date]]:
+    """Per series, the days whose value is still the app's quote."""
+    out: dict[str, set[dt.date]] = {n: set() for n in names}
+    for s, d in conn.execute("select series, day from lab.index_series where series = any(%s) and source = %s", (list(out), QUOTE_SOURCE)).fetchall():
+        out[s].add(d)
     return out
 
 

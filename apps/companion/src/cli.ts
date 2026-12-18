@@ -4,6 +4,7 @@ import { CompanionClient } from './api';
 import { companionHome } from './paths';
 import { COMPANION_VERSION, platformName, runCompanion } from './companion';
 import { newConfig, readConfig, tokenHint, writeConfig } from './config';
+import type { IndexQuotesRead } from './lab-index';
 import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
@@ -650,12 +651,13 @@ async function labPremarket(args: string[], home: string): Promise<number> {
 /**
  * The index outlook's daily series (spec §3, §5): `lab-index fetch [--series a,b]` reads Cboe's
  * and FRED's free files (SPX and NDX closes, the volatility indexes, two spreads) and stores
- * the days not yet held; `lab-index status` lists what is held.
+ * the days not yet held; `lab-index status` lists what is held; `lab-index quotes` asks the app
+ * for its index quotes and, after the close, holds them as the day's closes (reading 29).
  */
 async function labIndex(args: string[], home: string): Promise<number> {
   const action = args[0];
-  if (action !== 'fetch' && action !== 'status') {
-    err('Usage: tm-companion lab-index <fetch|status> [--series a,b]');
+  if (action !== 'fetch' && action !== 'status' && action !== 'quotes') {
+    err('Usage: tm-companion lab-index <fetch|status|quotes> [--series a,b]');
     return 2;
   }
   const config = await readConfig(home);
@@ -678,6 +680,30 @@ async function labIndex(args: string[], home: string): Promise<number> {
           `${r.series.padEnd(9)} ${String(r.rows).padStart(6)} days in the file, ${r.added} new, ${r.changed} changed, newest ${r.last ?? 'none'}${r.error ? `  FAILED: ${r.error}` : ''}`,
         );
       return results.some((r) => r.error) ? 1 : 0;
+    }
+    if (action === 'quotes') {
+      // The app's index quotes read now; after the close they are held as the day's closes.
+      const { CloudData } = await import('./cloud-data');
+      const cloud = new CloudData(
+        new CompanionClient({ apiBase: config.apiBase, token: config.token }),
+        { pollMs: 2_000 },
+      );
+      let read: IndexQuotesRead | undefined;
+      const results = await index.fetchIndexQuoteCloses(
+        store.sql,
+        async () => (read = await cloud.ask<IndexQuotesRead>('index_quotes', {})),
+        { log: out },
+      );
+      out(`read by the app at ${read?.fetchedAt ?? '?'}`);
+      for (const q of read?.quotes ?? [])
+        out(
+          `${q.symbol.padEnd(4)} last ${q.last ?? '-'}  previous close ${q.prevClose ?? '-'}  struck ${q.lastTradeAt ?? '-'}${q.error ? `  FAILED: ${q.error}` : ''}`,
+        );
+      for (const r of results)
+        out(
+          `${r.series.padEnd(4)} ${r.status === 'stored' ? `close ${r.value} for ${r.day} stored` : r.status === 'held' ? `a close for ${r.day} is already held (quote ${r.value})` : `not taken: ${r.reason}`}`,
+        );
+      return 0;
     }
     out('series     first       newest      days   last new day seen');
     for (const s of await index.indexSeriesStatus(store.sql))
@@ -909,7 +935,10 @@ async function mlOutlookLive(
     stage: run,
     prepare: outlook.outlookPrepare(
       store.sql,
-      { ask: <T>(k: 'lab_symbol_bars', request: unknown) => cloud.ask<T>(k, request) },
+      {
+        ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
+          cloud.ask<T>(k, request),
+      },
       out,
     ),
     log: out,

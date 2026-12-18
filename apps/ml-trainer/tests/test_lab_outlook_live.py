@@ -135,6 +135,20 @@ def test_the_evening_snapshot_marks_a_rebuilt_close_and_waits_for_what_is_missin
         live.snapshot(thin, series_of(official, vix, without=(day,)), pm, set(), day, last, "close", tmp_path, now)
 
 
+def test_the_evening_snapshot_says_when_a_close_is_the_apps_quote(tmp_path):
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 33, tzinfo=dt.timezone.utc)
+    # SPX and the VIX are held from the quote; NDX already from its publisher (reading 29).
+    quoted = {"spx": {last}, "ndx": set(), "vix": {last}, "baa10y": set()}
+    result = live.snapshot(lake, series_of(official, vix, without=(day,)), pm, set(), day, last, "close", tmp_path, now, quoted)
+    spx, ndx = result["push"]["indexes"]
+    # A quote is the exchange's own closing value, not the member rebuild.
+    assert spx["rebuiltClose"] is False and ndx["rebuiltClose"] is False
+    assert result["features"]["spx"]["close_source"] == "quote" and result["features"]["ndx"]["close_source"] == "official"
+    assert result["features"]["spx"]["vix_source"] == "quote" and result["features"]["spx"]["rebuilt_days"] == []
+
+
 def test_the_pre_open_snapshot_adds_the_implied_move_and_its_baseline(tmp_path):
     lake, _, dates, official, vix, pm = world()
     day, last = dates[-1], dates[-2]
