@@ -335,4 +335,26 @@ describe('delisted former index members (N770)', () => {
       .where(eq(schema.instruments.id, history.get('ATVI')!));
     expect(row).toMatchObject({ symbol: 'ATVI', venue: 'NASDAQ', assetClass: 'stock' });
   });
+
+  it('registers one Alpaca keeps bars for but no asset record (N771)', async () => {
+    fake.addBarsOnly('SGEN');
+    const found = await resolveStockSymbols(
+      {
+        db: t.worker.db,
+        userId: userA,
+        providers,
+        privateKey: keys.privateKey,
+        now: () => NOW,
+        former: true,
+      },
+      ['SGEN', 'NOBARS'],
+    );
+    // A symbol with neither a record nor bars stays unpriced.
+    expect([...found.keys()]).toEqual(['SGEN']);
+    const [row] = await t.owner.db
+      .select()
+      .from(schema.instruments)
+      .where(eq(schema.instruments.id, found.get('SGEN')!));
+    expect(row).toMatchObject({ symbol: 'SGEN', venue: 'US', displayName: 'SGEN' });
+  });
 });

@@ -74,3 +74,10 @@ every change since 1996 ("S&P 500 Historical Components & Changes (Updated).csv"
   Former members the feed keeps no record of stay unresolved, and the run's warning still counts
   them. Known gap: SNDK in the Nasdaq-100 from 2016-01-04 to 2016-03-15 (SanDisk, acquired by
   Western Digital; the ticker now belongs to the 2025 spin-off).
+- Amended 2026-12-18 (N771, Yong): Alpaca keeps no asset record at all for some delisted former
+  members (ATVI, SGEN, SPLK and others on staging's first sync) but still serves their old daily
+  bars by symbol. The membership sync now registers such a symbol when the feed returns daily bars
+  for it from 2016-01-04 on. It is named by its symbol and filed under venue `US`, because no
+  exchange is on record; the Alpaca provider id is the symbol, which Alpaca also accepts. The
+  same rules as N770 hold: only the membership history asks, and a symbol that trades today is
+  never taken.
