@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { swapSymbol, tallyLeaves } from './entry-checks';
+import { fundingSummary, swapSymbol, tallyLeaves } from './entry-checks';
 
 const leaf = (id: string, measure: string, reading: string, met: boolean) => ({
   id,
@@ -45,5 +45,21 @@ describe('entry check tallies (N750)', () => {
   it('replaces a one-letter symbol only as a whole word', () => {
     expect(swapSymbol('SMA(5) of A close', 'A', 'the stock')).toBe('SMA(5) of the stock close');
     expect(swapSymbol('BRK.B close', 'BRK.B', 'X')).toBe('X close');
+  });
+});
+
+describe('fundingSummary (N764)', () => {
+  const pick = (symbol: string, rank: number) => ({ instrumentId: symbol, symbol, rank });
+  it('says how many picks were funded in rank order and how many were met, not funded', () => {
+    expect(
+      fundingSummary({
+        funded: [pick('ORCL', 1), pick('ACN', 2)],
+        notFunded: [{ ...pick('LEN', 3), needed: '500', left: '120', when: 'close' }],
+      }),
+    ).toBe('Funded 2 of 3 new picks in rank order; 1 met, not funded.');
+    expect(fundingSummary({ funded: [pick('ORCL', 1)], notFunded: [] })).toBe(
+      'The new pick was funded.',
+    );
+    expect(fundingSummary({ funded: [], notFunded: [] })).toBe('');
   });
 });

@@ -1794,6 +1794,123 @@ describe('paper runtime: v1.2 Selection groups, per-leg conditions, schedule, ti
     await stopAll();
   });
 
+  describe('O-042 (N764): picks funded in rank order, the rest met, not funded', () => {
+    const priced = (q: Quote, last: string, at: number): Quote => ({
+      ...q,
+      last: new Decimal(last),
+      bid: new Decimal(last),
+      ask: new Decimal(last),
+      at: new Date(at).toISOString(),
+    });
+    const twoPicks = (exposure: string) => {
+      const def = createDefinition();
+      def.trade = {
+        kind: 'group',
+        universe: { type: 'list', instrumentIds: [demoA, demoB] },
+        ranking: {
+          metric: 'return',
+          params: { lookbackMonths: '1', skipMonths: '0' },
+          direction: 'desc',
+          count: { type: 'fixed', value: 2 },
+        },
+      };
+      def.exit.rules = [{ kind: 'leftGroup', id: 'left' }];
+      def.entry.orders = [leg('each', { legLabel: 'Buy each', instrumentId: CONTEXT })];
+      def.exit.orders = [
+        leg('close-each', { legLabel: 'Close each', instrumentId: CONTEXT, side: 'close' }),
+      ];
+      def.risk.maxStrategyExposure = exposure;
+      return def;
+    };
+    const entryChecks = (runtimeId: string) =>
+      asUser((tx) =>
+        tx
+          .select()
+          .from(schema.triggerEvents)
+          .where(
+            and(
+              eq(schema.triggerEvents.runtimeId, runtimeId),
+              eq(schema.triggerEvents.phase, 'entry'),
+            ),
+          ),
+      );
+    const fundingOf = (detail: unknown) =>
+      (
+        detail as {
+          funding?: {
+            funded: { instrumentId: string }[];
+            notFunded: { instrumentId: string; when: string; needed: string; left: string }[];
+          };
+        }
+      ).funding;
+    it('at the close: funds the first-ranked pick, leaves no cycle, order or notice for the other', async () => {
+      clock = T0 + 3 * 86_400_000; // Friday, in the session
+      quoteHook = (q) =>
+        q.instrumentId === demoA || q.instrumentId === demoB ? priced(q, '100', clock) : q;
+      try {
+        // Two picks of 10 shares at $100; room for one.
+        const { runtimeId } = await startPaper('Funding close', twoPicks('1500'));
+        await pass();
+        const o = await orders(runtimeId);
+        expect(o.map((x) => [x.legLabel, x.state === 'rejected'])).toEqual([['Buy each', false]]);
+        const cs = await cycles(runtimeId);
+        expect(cs.map((c) => c.seq)).toEqual([1]);
+        const held = (cs[0]!.state as { slot: { instrumentId: string } }).slot.instrumentId;
+        const [check] = await entryChecks(runtimeId);
+        const f = fundingOf(check!.detail)!;
+        expect(f.funded.map((x) => x.instrumentId)).toEqual([held]);
+        expect(f.notFunded.map((x) => [x.when, x.needed, x.left])).toEqual([
+          ['close', '1000', '500'],
+        ]);
+        expect(f.notFunded[0]!.instrumentId).not.toBe(held);
+        expect(check!.qualified).toBe(true);
+        expect(check!.cycleId).toBe(cs[0]!.id);
+        // No cycle for the unfunded pick, so no Entry triggered notice for it either.
+        // The next pass doesn't retry the unfunded pick until the next close.
+        clock += 60_000;
+        await pass();
+        expect(await orders(runtimeId)).toHaveLength(1);
+      } finally {
+        quoteHook = undefined;
+        await stopAll();
+      }
+    });
+
+    it('at the open: a pick funded at the close that no longer fits is met, not funded, never a rejection', async () => {
+      const friday = Date.parse('2026-10-16T20:05:00Z');
+      const monday = Date.parse('2026-10-19T13:30:05Z');
+      quoteHook = (q) =>
+        q.instrumentId === demoA || q.instrumentId === demoB ? priced(q, '100', friday) : q;
+      try {
+        clock = friday;
+        // $2,000 fits $2,100 at Friday's $100; at Monday's $110, $2,200 doesn't.
+        const { runtimeId } = await startPaper('Funding open', twoPicks('2100'));
+        await pass();
+        expect(await orders(runtimeId)).toEqual([]);
+        expect((await cycles(runtimeId)).map((c) => c.seq)).toEqual([1, 2]);
+        quoteHook = (q) =>
+          q.instrumentId === demoA || q.instrumentId === demoB ? priced(q, '110', clock) : q;
+        clock = monday;
+        await pass();
+        const o = await orders(runtimeId);
+        expect(o.map((x) => [x.legLabel, x.state === 'rejected'])).toEqual([['Buy each', false]]);
+        clock += 5_000;
+        await pass();
+        const cs = await cycles(runtimeId);
+        const second = cs.find((c) => c.seq === 2)!;
+        expect(second.status).toBe('aborted');
+        expect((second.state as { notFunded?: { when: string } }).notFunded?.when).toBe('open');
+        expect((second.state as { notFunded?: { needed: string } }).notFunded?.needed).toBe('1100');
+        // The close funded both; the Entry check lists the open's miss from the cycle (N764).
+        const [check] = await entryChecks(runtimeId);
+        expect(fundingOf(check!.detail)!.funded).toHaveLength(2);
+      } finally {
+        quoteHook = undefined;
+        await stopAll();
+      }
+    });
+  });
+
   it('runs an S&P 500 group on paper with today’s members, loading bars once (ADR 0087)', async () => {
     clock = T0 + 3 * 86_400_000; // Friday
     groupMembers.splice(0, groupMembers.length, demoA, demoB);

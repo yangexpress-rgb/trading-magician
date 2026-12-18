@@ -120,6 +120,12 @@ export interface SelectionRound {
   rows: SelectionRow[];
   entered: string[];
   exited: string[];
+  /**
+   * N764 (O-042): picks that met Entry when but that the cash or the
+   * strategy's exposure room couldn't take after the higher-ranked picks: met,
+   * not funded, no cycle. Absent on older runs and rounds with none.
+   */
+  notFunded?: string[];
   /** Entries were held back by the daily loss limit or drawdown. */
   halted?: boolean;
 }
@@ -239,6 +245,8 @@ export interface ConditionCheck {
  * - fired_before: the trigger fires once per cycle and already did;
  * - cycle_open (Entry): fired, but a cycle was already open and re-entry is off or capped;
  * - daily_loss / drawdown / trailing_stop (Entry): fired, but new entries were halted.
+ * - not_funded (Entry, Selection): met, but the cash or the strategy's exposure
+ *   room ran out at this pick's rank (N764); no cycle, never a rejection.
  */
 export type ConditionOutcome =
   | 'fired'
@@ -249,7 +257,8 @@ export type ConditionOutcome =
   | 'cycle_open'
   | 'daily_loss'
   | 'drawdown'
-  | 'trailing_stop';
+  | 'trailing_stop'
+  | 'not_funded';
 
 export interface ConditionBar {
   /** The close of the bar the conditions were checked on. */

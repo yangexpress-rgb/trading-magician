@@ -349,6 +349,16 @@ export class ConditionRecorder {
     }
   }
 
+  /**
+   * N764: a firing whose pick was met, not funded. It opened no cycle, so it
+   * no longer counts as a firing.
+   */
+  markNotFunded(row: ConditionBar) {
+    if (row.outcome === 'fired') this.fired -= 1;
+    row.outcome = 'not_funded';
+    delete row.cycle;
+  }
+
   report(): PhaseConditionReport {
     let bars = this.bars;
     const barsTruncated = bars.length > MAX_CONDITION_BARS;

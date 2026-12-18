@@ -107,8 +107,16 @@ function CheckRow({ check: c, when }: { check: RunEntryCheck; when: (iso: string
       <Td className="whitespace-nowrap">{formatDay(nyDate(new Date(c.dataTime)))}</Td>
       <Td>
         <EntryResult result={c.result} acted={c.acted} />
+        {c.funding && c.funding.notFunded.length > 0 && (
+          <div className="mt-1">
+            <Badge tone="neutral">{c.funding.notFunded.length} met, not funded</Badge>
+          </div>
+        )}
       </Td>
-      <Td>{c.members ? <GroupWhy members={c.members} /> : <PlainWhy check={c} />}</Td>
+      <Td>
+        {c.members ? <GroupWhy members={c.members} /> : <PlainWhy check={c} />}
+        {c.funding && <FundingWhy funding={c.funding} />}
+      </Td>
       <Td className="whitespace-nowrap">{when(c.evaluatedAt)}</Td>
     </tr>
   );
@@ -119,6 +127,51 @@ function EntryResult({ result, acted }: { result: string; acted: boolean }) {
   if (result === 'true') return <Badge tone="warn">Met, nothing placed</Badge>;
   if (result === 'unknown') return <Badge tone="warn">Unknown: data missing or stale</Badge>;
   return <Badge tone="neutral">No entry</Badge>;
+}
+
+const dollars = (v: string) =>
+  `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/**
+ * N764 (O-042): a Selection close funds its new picks in rank order until the
+ * cash or the strategy's exposure room runs out. The rest are met, not
+ * funded: no order was placed for them and nothing was rejected.
+ */
+export function fundingSummary(funding: NonNullable<RunEntryCheck['funding']>): string {
+  const total = funding.funded.length + funding.notFunded.length;
+  if (total === 0) return '';
+  if (funding.notFunded.length === 0)
+    return total === 1
+      ? 'The new pick was funded.'
+      : `All ${total} new picks were funded, in rank order.`;
+  return `Funded ${funding.funded.length} of ${total} new picks in rank order; ${funding.notFunded.length} met, not funded.`;
+}
+
+function FundingWhy({ funding }: { funding: NonNullable<RunEntryCheck['funding']> }) {
+  const line = fundingSummary(funding);
+  if (!line) return null;
+  const rank = (r: number | null) => (r === null ? '' : ` (#${r})`);
+  return (
+    <div className="mt-2 space-y-1 text-sm">
+      <p>{line}</p>
+      {funding.funded.length > 0 && (
+        <p className="text-xs text-ink-muted">
+          Funded: {funding.funded.map((p) => `${p.symbol}${rank(p.rank)}`).join(', ')}
+        </p>
+      )}
+      {funding.notFunded.length > 0 && (
+        <ul className="text-xs text-ink-muted">
+          {funding.notFunded.map((p) => (
+            <li key={p.instrumentId}>
+              <span className="font-medium text-content">{p.symbol}</span>
+              {rank(p.rank)} · met, not funded {p.when === 'open' ? 'at the open' : 'at the close'}:
+              needed {dollars(p.needed)}, {dollars(p.left)} left
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function leafLine(l: ExplainLeaf): string {

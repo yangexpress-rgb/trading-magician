@@ -628,6 +628,12 @@ export function SelectionRounds({ log, interval }: { log: SelectionLog; interval
             )}
             <li>Entered: {round.entered.length > 0 ? round.entered.join(', ') : 'none'}</li>
             <li>Exited: {round.exited.length > 0 ? round.exited.join(', ') : 'none'}</li>
+            {round.notFunded && round.notFunded.length > 0 && (
+              <li>
+                Met, not funded (the cash or exposure room ran out at their rank):{' '}
+                {round.notFunded.join(', ')}
+              </li>
+            )}
             {round.halted && (
               <li className="text-danger">
                 New entries were held back by the daily loss limit or the drawdown limit.

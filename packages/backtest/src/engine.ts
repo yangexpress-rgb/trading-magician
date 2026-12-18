@@ -181,6 +181,10 @@ const SIZING_MESSAGES: Record<SizingSkip, string> = {
   zero_quantity: 'Some orders were skipped because their quantity rounded to zero',
   no_atr: 'Some risk-sized entries were skipped because the ATR had too little history',
 };
+/** N764 (O-042): a Selection pick the cash or exposure room couldn't take. */
+const NOT_FUNDED_MESSAGE =
+  'Some Selection picks were met, not funded: the cash or the strategy exposure room ran out at their rank';
+
 const RISK_MESSAGES: Record<RiskCheckCode, string> = {
   risk_active_orders: 'Orders were rejected by the maximum active orders limit',
   risk_order_size: 'Orders were rejected by the maximum order size',
@@ -334,6 +338,15 @@ interface Cycle {
     | 'expired_worthless'
     | 'exercised';
   state: 'entering' | 'open' | 'exiting' | 'closed' | 'aborted';
+  /** N764: the Selection round and member check that opened this pick's cycle. */
+  round?: SelectionRound;
+  entryRow?: ConditionBar;
+  /**
+   * N764 (O-042): a Selection pick the cash or exposure room couldn't take:
+   * at the close it was decided at (the cycle is then dropped), or at the
+   * fill (the open), where its cycle ends unfilled with this reason.
+   */
+  notFunded?: { when: 'close' | 'open'; needed: string; left: string };
   entryTriggeredAt?: number;
   events: Map<PhaseEvent, number>;
   legEvents: Map<string, number>;
@@ -1287,6 +1300,36 @@ export function simulate({
       const detail: Record<string, string> = {};
       if (failed?.limit !== undefined) detail.limit = failed.limit;
       if (failed?.value !== undefined) detail.value = failed.value;
+      // N764 (O-042, ADR 0211): a Selection pick the cash or the strategy's
+      // exposure room can't take once the higher-ranked picks are placed is
+      // met, not funded, as in paper: its cycle is dropped after this bar and
+      // the round lists it. Cycles are placed in rank order, so this is the
+      // same greedy cut the paper close makes.
+      if (
+        c.slot &&
+        mode === 'selection' &&
+        leg.phase === 'entry' &&
+        !closing &&
+        c.firstFill === undefined &&
+        (checked.code === 'buying_power' || checked.code === 'risk_exposure')
+      ) {
+        const needed = money(qty.times(ref), o.instrumentId);
+        const left =
+          failed?.limit !== undefined && failed.value !== undefined
+            ? Decimal.max(
+                new Decimal(failed.limit).minus(new Decimal(failed.value).minus(needed)),
+                0,
+              )
+            : ZERO;
+        c.notFunded = {
+          when: 'close',
+          needed: needed.toDecimalPlaces(2).toString(),
+          left: left.toDecimalPlaces(2).toString(),
+        };
+        notFundedNow.push(c);
+        endLeg(leg, 'skipped', now, 'not_funded', NOT_FUNDED_MESSAGE, detail);
+        return false;
+      }
       return reject(leg, now, checked.code, RISK_MESSAGES[checked.code], detail);
     }
     return placeOrder(c, leg, qty, direction, closing, now, { limit, stop });
@@ -1468,6 +1511,30 @@ export function simulate({
       leg.cycle.legEvents.set(`${leg.leg.id}:filled`, now);
       return false;
     }
+    // N764: a Selection pick that the cash or exposure room can't take at the
+    // fill (the open's prices) is met, not funded, as paper labels it at the open.
+    const pick = leg.cycle;
+    if (
+      pick.slot &&
+      mode === 'selection' &&
+      leg.phase === 'entry' &&
+      pick.firstFill === undefined &&
+      (cappedBy === 'buying_power' || cappedBy === 'max_exposure')
+    ) {
+      const needed = money(before.times(price), id);
+      const room = capLimit ? new Decimal(capLimit).minus(filledGross) : ZERO;
+      pick.notFunded = {
+        when: 'open',
+        needed: needed.toDecimalPlaces(2).toString(),
+        left: Decimal.max(room, 0).toDecimalPlaces(2).toString(),
+      };
+      endLeg(leg, 'canceled', now, 'not_funded', NOT_FUNDED_MESSAGE, {
+        price: price.toDecimalPlaces(4).toString(),
+        ...(amount ? { amount: amount.toString() } : {}),
+        ...(capLimit ? { limit: capLimit } : {}),
+      });
+      return false;
+    }
     const code = cappedBy ? 'risk_at_fill' : 'zero_quantity_at_fill';
     endLeg(
       leg,
@@ -1589,6 +1656,37 @@ export function simulate({
   // Cycles
 
   const activeCycles = () => cycles.filter((c) => c.state !== 'closed' && c.state !== 'aborted');
+
+  /** N764: Selection picks found met, not funded at their placement this bar. */
+  let notFundedNow: Cycle[] = [];
+  /**
+   * N764 (O-042): a pick met, not funded at the close opens no cycle, as in
+   * paper: its cycle is taken out, the later cycles are numbered on without a
+   * gap, its round lists it as not funded and its member check says so.
+   */
+  function dropNotFunded() {
+    if (notFundedNow.length === 0) return;
+    for (const c of notFundedNow) {
+      const i = cycles.indexOf(c);
+      if (i < 0) continue;
+      cycles.splice(i, 1);
+      for (let k = allLegs.length - 1; k >= 0; k -= 1)
+        if (allLegs[k]?.cycle === c) allLegs.splice(k, 1);
+      const name = symbol(c.slot?.instrumentId ?? '');
+      if (c.round) {
+        const at = c.round.entered.indexOf(name);
+        if (at >= 0) c.round.entered.splice(at, 1);
+        (c.round.notFunded ??= []).push(name);
+      }
+      if (c.entryRow) entryConditions.markNotFunded(c.entryRow);
+    }
+    notFundedNow = [];
+    cycles.forEach((c, i) => {
+      if (c.no === i + 1) return;
+      c.no = i + 1;
+      if (c.entryRow?.cycle !== undefined) c.entryRow.cycle = c.no;
+    });
+  }
 
   /** What the shared entry decision needs to know about a cycle. */
   const CYCLE_STATUS = {
@@ -2432,11 +2530,13 @@ export function simulate({
       const opened = newCycle(now, true, slot, count);
       if (pickOf) opened.pick = pickOf(slot.instrumentId);
       round.entered.push(symbol(slot.instrumentId));
+      opened.round = round;
       // N728: the member's own check fired and opened this cycle.
       const row = memberRows.get(slot.instrumentId);
       if (row && !halted) {
         row.cycle = opened.no;
         entryConditions.markFired(row, 'fired');
+        opened.entryRow = row;
       }
     }
     // True for a member that wasn't entered: new entries halted, or already held.
@@ -2694,6 +2794,7 @@ export function simulate({
       }
       settle(c, now);
     }
+    dropNotFunded();
     // Flatten at session end (N256), after Exit when on the session's last bar.
     if (sessionEnds.has(now)) for (const c of activeCycles()) closeAtSessionEnd(c, now);
 
