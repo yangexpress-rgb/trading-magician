@@ -28,6 +28,7 @@ describe('billing text', () => {
       ['Saved strategies', 3, 3, true],
       ['Active strategies', 0, 1, false],
       ['Back tests per day', 0, 1, false],
+      ['Back tests at a time', 0, 1, false],
       ['Active trading accounts', 2, 1, true],
     ]);
   });

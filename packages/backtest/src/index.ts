@@ -3,6 +3,7 @@ export * from './engine';
 export * from './machine-engine';
 export * from './process-engine';
 export * from './fills';
+export * from './failure';
 export * from './inputs';
 export * from './market';
 export * from './metrics';

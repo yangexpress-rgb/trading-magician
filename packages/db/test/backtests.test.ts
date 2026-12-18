@@ -517,6 +517,41 @@ describe('the queue', () => {
     const failed = await asA((tx) => getBacktest(tx, run.id));
     expect(failed.status).toBe('failed');
     expect(failed.error).toMatch(/stopped responding/);
+    // N785 (spec Dec 18 P2-6): the cause and the retry, in words.
+    expect(failed.failure).toMatchObject({
+      cause: 'stopped_responding',
+      attempts: 2,
+      retried: true,
+      retryText:
+        'Retried once; every attempt stopped responding, so it was given up after 2 attempts',
+    });
+  });
+
+  it('names an engine failure after a retry, and a data failure not retried (N785)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'gone', QUEUE);
+    await expireLease(run.id);
+    await claimBacktestRun(t.app.db, 'w2', QUEUE);
+    await asA((tx) =>
+      failRun(tx, run.id, 'w2', 'The back test could not be completed. Try again. Reason: boom'),
+    );
+    expect((await asA((tx) => getBacktest(tx, run.id))).failure).toMatchObject({
+      cause: 'engine',
+      retried: true,
+      retryText:
+        'Retried once after an earlier attempt stopped responding; attempt 2 failed as above',
+    });
+    const other = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'w3', QUEUE);
+    await asA((tx) => failRun(tx, other.id, 'w3', 'Bars for DEMO-A could not be loaded: 404'));
+    const [listed] = (await asA((tx) => listBacktests(tx, s.id))).filter((r) => r.id === other.id);
+    expect(listed?.failure).toMatchObject({ cause: 'data', retried: false, attempts: 1 });
+    // A run that didn't fail has none.
+    expect(
+      (await asA((tx) => listBacktests(tx, s.id))).find((r) => r.status !== 'failed')?.failure ??
+        null,
+    ).toBeNull();
   });
 
   it('shows a queued run its place in line, moving up as runs ahead are taken (N775)', async () => {

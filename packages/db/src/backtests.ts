@@ -20,6 +20,8 @@ import {
   TIMELINE_PAGE_ROWS,
   type InstrumentRef,
   type CapitalSource,
+  runFailure,
+  type RunFailure,
 } from '@tm/backtest';
 import {
   listMembers,
@@ -109,6 +111,8 @@ export interface BacktestRunSummary {
   queuePosition: number | null;
   /** N775: a running run's last heartbeat; null before the first one. */
   progress: BacktestProgress | null;
+  /** N785 (spec Dec 18 P2-6): a failed run's cause and whether it was retried; else null. */
+  failure: RunFailure | null;
 }
 
 /** N775: what a running back test last reported. */
@@ -173,25 +177,28 @@ const summaryColumns = {
   queuePosition: sql<number | null>`case when ${backtestRuns.status} = 'queued'
     then backtest_queue_position(${backtestRuns.id}) end`,
   progress: backtestRuns.progress,
+  attempts: backtestRuns.attempts,
 };
 
 type SummaryRow = Omit<
   BacktestRunSummary,
-  'inputs' | 'metrics' | 'dataEra' | 'outcome' | 'progress'
+  'inputs' | 'metrics' | 'dataEra' | 'outcome' | 'progress' | 'failure'
 > & {
   inputs: unknown;
   metrics: unknown;
   progress: unknown;
+  attempts: number;
 };
 
 /** The stored summary: the headline metrics, with the run's outcome beside them (N766). */
 type StoredSummary = BacktestMetrics & { outcome?: RunOutcome };
 
-const toSummary = (r: SummaryRow): BacktestRunSummary => {
+const toSummary = ({ attempts, ...r }: SummaryRow): BacktestRunSummary => {
   const stored = r.metrics as StoredSummary | null;
   const { outcome, ...metrics } = stored ?? ({} as StoredSummary);
   return {
     ...r,
+    failure: r.status === 'failed' ? runFailure(r.error, attempts) : null,
     inputs: r.inputs as BacktestInputs,
     metrics: stored ? metrics : null,
     dataEra: backtestDataEra(r.createdAt),

@@ -40,6 +40,7 @@ function run(
     dataVersionCount: 0,
     queuePosition: null,
     progress: null,
+    failure: null,
   };
 }
 

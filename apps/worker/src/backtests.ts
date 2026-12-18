@@ -18,6 +18,7 @@ import {
   type InstrumentRef,
   type LoadedData,
   type MembershipCoverage,
+  ENGINE_FAILURE_TEXT,
 } from '@tm/backtest';
 import {
   claimBacktestRun,
@@ -125,7 +126,8 @@ export interface BacktestWorkerOptions {
 
 export type ProcessOutcome = 'idle' | 'lost' | BacktestRunStatus;
 
-const GENERIC_FAILURE = 'The back test could not be completed. Try again, or change the dates.';
+// N785: the run page reads an engine failure by this start (ENGINE_FAILURE_TEXT).
+const GENERIC_FAILURE = `${ENGINE_FAILURE_TEXT} Try again, or change the dates.`;
 
 /**
  * What to tell the person (v1.2 review: "surface the real error"). Data

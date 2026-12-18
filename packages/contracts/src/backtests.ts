@@ -7,6 +7,7 @@ import {
   type BacktestTradeLeg,
   type PositionTimelineRow,
   type RunOutcome,
+  type RunFailure,
 } from '@tm/backtest';
 import { z } from 'zod';
 
@@ -78,6 +79,8 @@ export interface BacktestRunSummaryDto {
     total: number;
     at: string;
   } | null;
+  /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
+  failure: RunFailure | null;
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {

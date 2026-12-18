@@ -11,6 +11,7 @@ import {
   isRejectionWarning,
   type MembershipCoverage,
   type RunOutcome,
+  type RunFailure,
 } from '@tm/backtest';
 import type { BarInterval } from '@tm/domain';
 import { INTERVAL_LABELS } from '@tm/domain/strategy-text';
@@ -195,6 +196,16 @@ function perTradeTiles(m: BacktestMetrics, currency: string): MetricTile[] {
       detail: 'Entry fill to exit fill, calendar days',
     },
   ];
+}
+
+/** N785 (spec Dec 18 P2-6): the person's back tests at once against their limit. */
+export function atOnceText(used: number, allowed: number, admin: boolean): string {
+  return `${used.toLocaleString('en-US')} of ${allowed.toLocaleString('en-US')} back tests waiting or running (your limit${admin ? ' as an admin' : ''}). Runs wait their turn for a free worker.`;
+}
+
+/** N785 (spec Dec 18 P2-6): a failed run's cause and retry, in one line. */
+export function failureText(f: RunFailure): string {
+  return `Cause: ${f.causeText}. ${f.retryText}.`;
 }
 
 /** N783: where a run's capital came from, in words. */

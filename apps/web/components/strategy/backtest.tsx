@@ -57,7 +57,9 @@ import { apiClient } from '@/lib/api-client';
 import {
   barsFromStrategy,
   activeRunText,
+  atOnceText,
   describeRun,
+  failureText,
   formatDay,
   formatMarketTime,
   formatMoney,
@@ -372,6 +374,27 @@ export function BacktestInputsForm({
           : null
       : null;
   const dates = runDates(values.endDate, values.lookback, today);
+  // N785 (spec Dec 18 P2-6): how many back tests may wait or run at once, and how many do.
+  const [atOnce, setAtOnce] = useState<string | null>(null);
+  const activeId = state.active?.id;
+  useEffect(() => {
+    let cancelled = false;
+    apiClient.billing.entitlement().then(
+      (e) =>
+        !cancelled &&
+        setAtOnce(
+          atOnceText(
+            e.usage.concurrentBacktests,
+            e.limits.concurrentBacktests,
+            e.adminAllowances.includes('concurrentBacktests'),
+          ),
+        ),
+      () => !cancelled && setAtOnce(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
   // N783 (spec Dec 18 P1-4): the strategy's own capital, if it has one; a typed amount
   // replaces it for this run only.
   const ownCapital = capital ?? definition?.initialCapital;
@@ -493,6 +516,14 @@ export function BacktestInputsForm({
         </SelectField>
       </fieldset>
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-testid="bt-plan">
+        {atOnce && (
+          <>
+            <dt className="text-ink-muted">At once</dt>
+            <dd className="text-content" data-testid="bt-at-once">
+              {atOnce}
+            </dd>
+          </>
+        )}
         <dt className="text-ink-muted">Dates</dt>
         <dd className="text-content">
           {formatDay(dates.from)} to {formatDay(dates.to)}
@@ -983,6 +1014,12 @@ export function BacktestResults({
       {run.status === 'failed' && (
         <div className="mt-3">
           <Alert>{run.error ?? 'The back test failed.'}</Alert>
+          {/* N785 (spec Dec 18 P2-6): what kind of failure, and whether it was retried. */}
+          {run.failure && (
+            <p className="mt-1 text-sm text-content" data-testid="backtest-failure">
+              {failureText(run.failure)}
+            </p>
+          )}
         </div>
       )}
       {run.status === 'canceled' && (
