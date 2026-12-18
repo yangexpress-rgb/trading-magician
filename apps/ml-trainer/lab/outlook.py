@@ -100,6 +100,21 @@ NDX_LOW_FLOAT: dict[str, tuple[tuple[str, float], ...]] = {
     "ARM": (("2026-06-22", 1.41e8),),
     "ANT": (("2026-12-21", 1.127e9),),
 }
+#: Members whose weight rests on an unconfirmed float or class count (reading 35): a snapshot in
+#: which they carry weight is marked "weights estimated" in the record and on the card. A
+#: symbol leaves the set once an index fund's published holdings confirm its weight (weights
+#: only: a fund's prices never stand in for the index).
+WEIGHTS_UNCONFIRMED = frozenset({"SPCX", "ANT"})
+
+
+def estimated_weights(lake: "Lake", w: np.ndarray, t: int) -> dict[str, Any] | None:
+    """The members on day ``t`` whose weight is not confirmed, and their weight together."""
+    rows = [k for k in np.flatnonzero(w[:, t] > 0) if lake.symbol_on(int(k), t) in WEIGHTS_UNCONFIRMED]
+    if not rows:
+        return None
+    return {"members": sorted(lake.symbol_on(int(k), t) for k in rows), "weight": round(float(w[rows, t].sum()), 4)}
+
+
 #: Share classes of one company that the store's filings do not tie together.
 SAME_COMPANY = (("GOOGL", "GOOG"),)
 

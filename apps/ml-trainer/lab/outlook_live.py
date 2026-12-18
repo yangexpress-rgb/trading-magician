@@ -245,6 +245,7 @@ def index_context(
             "rebuilt_days": [str(d) for d in filled],
             "rebuilt_return": float(rebuilt[T - 2]),
             "weight_by_share_source": source_weights(lake, w, T - 1),
+            "weights_estimated": ol.estimated_weights(lake, w, T - 1),
             "top10": [[lake.symbol_on(int(k), T - 1), round(float(w[k, -1]), 6)] for k in top],
         },
     }
@@ -313,6 +314,7 @@ def snapshot(
                 "impliedMove": round(live.pre, 6) if live else None,
                 "coverage": round(min(1.0, live.coverage), 4) if live else None,
                 "rebuiltClose": bool(c["rebuilt_close"]),
+                "weightsEstimated": c["detail"]["weights_estimated"],
             }
         )
         features[index] = {
