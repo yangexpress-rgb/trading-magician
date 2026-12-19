@@ -15,7 +15,7 @@ import { requireAdmin } from '@/lib/server/admin';
 import { appDb } from '@/lib/server/db';
 import { RunForm } from './run-form';
 
-export const metadata: Metadata = { title: 'New discovery run · Pattern Lab' };
+export const metadata: Metadata = { title: 'New discovery run · Discovery' };
 export const dynamic = 'force-dynamic';
 
 /** Pattern Lab › New discovery run (U3, N744): admins only at first (O318). */
@@ -35,8 +35,8 @@ export default async function NewRunPage() {
         description="Say what counts as a win. The ML host searches the feature library for what came before wins, picks the factors and thresholds itself, and checks every result out of sample and against a control run."
       />
       <p className="text-sm">
-        <Link href="/pattern-lab" className="underline">
-          ← Pattern Lab
+        <Link href="/pattern-lab/discovery" className="underline">
+          ← Discovery
         </Link>
       </p>
       <Card className="space-y-4">

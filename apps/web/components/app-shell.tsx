@@ -63,9 +63,9 @@ export const PRIMARY_NAV: readonly NavItem[] = [
     // Sidebar says Patterns; the page keeps its Pattern Lab title (N753).
     label: 'Patterns',
     icon: <PatternLabIcon />,
-    // The Theory Library is a Patterns tab (N755).
+    // The Theory Library is a Patterns tab (N755); Discovery has its own tab (tabs spec v1).
     also: ['/library'],
-    tabHome: ['/pattern-lab', '/library'],
+    tabHome: ['/pattern-lab', '/pattern-lab/discovery', '/library'],
   },
   {
     href: '/strategy-lab',

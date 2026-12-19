@@ -78,7 +78,7 @@ test('Trading Strategy holds Strategy Lab and Sharing as tabs under its title', 
   await page.screenshot({ path: 'test-results/trading-strategy-tabs.png' });
 });
 
-test('Patterns holds Pattern Lab and Theory Library as tabs under its title (N755)', async ({
+test('Patterns holds Daily outlook, Discovery and Theory Library as tabs under its title (N755)', async ({
   page,
 }) => {
   await signUpAndVerify(page, uniqueEmail('patterns-tabs'));
@@ -86,10 +86,11 @@ test('Patterns holds Pattern Lab and Theory Library as tabs under its title (N75
   await nav.getByRole('link', { name: 'Patterns' }).click();
   await expect(page).toHaveURL(/\/pattern-lab$/);
   const tabs = page.getByRole('navigation', { name: 'Patterns' });
-  await expect(tabs.getByRole('link')).toHaveText(['Pattern Lab', 'Theory Library']);
+  await expect(tabs.getByRole('link')).toHaveText(['Daily outlook', 'Discovery', 'Theory Library']);
   for (const [name, path] of [
     ['Theory Library', '/library'],
-    ['Pattern Lab', '/pattern-lab'],
+    ['Discovery', '/pattern-lab/discovery'],
+    ['Daily outlook', '/pattern-lab'],
   ] as const) {
     await tabs.getByRole('link', { name }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));

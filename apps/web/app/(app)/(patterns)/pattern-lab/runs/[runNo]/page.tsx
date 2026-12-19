@@ -28,7 +28,7 @@ export async function generateMetadata({
   params: Promise<{ runNo: string }>;
 }): Promise<Metadata> {
   const { runNo } = await params;
-  return { title: `Run ${runNo} · Pattern Lab` };
+  return { title: `Run ${runNo} · Discovery` };
 }
 
 const TONE = {
@@ -69,8 +69,8 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
     <div className="space-y-4">
       <PageHeader title={`Discovery run ${run.runNo}`} description={labObjectiveLine(o)} />
       <p className="text-sm">
-        <Link href="/pattern-lab" className="underline">
-          ← Pattern Lab
+        <Link href="/pattern-lab/discovery" className="underline">
+          ← Discovery
         </Link>
       </p>
       <div data-testid="lab-run-state" data-status={run.status}>
