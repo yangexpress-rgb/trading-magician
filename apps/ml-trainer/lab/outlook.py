@@ -1391,17 +1391,20 @@ def outlook_days(
     premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
     event_days: set[dt.date],
     w: np.ndarray | None = None,
+    grid: list[dt.date] | None = None,
 ) -> list[OutlookDay]:
-    """Every day with official closes, a prior-close row and pre-market summaries."""
+    """Every day with official closes, a prior-close row and pre-market summaries. ``grid``
+    (the sessions) makes the prior-close rows gap-aware, as the feature table reads them."""
     w = weights(lake, index) if w is None else w
     dates = lake.dates
     br = dict(zip(dates, breadth(lake, index).tolist()))
-    prior = prior_close_table(official, vix, baa, br)
-    closes = sorted(prior)
+    prior = prior_close_table(official, vix, baa, br, grid=grid)
+    # The close before each day: the previous session on the grid (a day after a gap has none).
+    closes = sorted(prior) if grid is None else list(grid)
     before = {b: a for a, b in zip(closes[:-1], closes[1:])}
     out: list[OutlookDay] = []
     for t, d in enumerate(dates):
-        if t < 1 or d not in premarket or d not in before or d not in official:
+        if t < 1 or d not in premarket or d not in before or before[d] not in prior or d not in official:
             continue
         l = before[d]
         out.append(OutlookDay(index, d, prior[l], member_day(lake, w, t, premarket[d]), official[d] / official[l] - 1, d in event_days))

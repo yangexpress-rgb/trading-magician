@@ -7,6 +7,7 @@ import {
   outcomeSession,
   outlookStatus,
   premarketCutoff,
+  reconcileMonth,
   recordOutcome,
   runTiming,
   snapshotSession,
@@ -362,5 +363,92 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
     ]);
     expect(status[1]).toMatchObject({ frozenAt: '2026-12-18 16:31:02', lateMinutes: 1 });
     expect(status[0]?.missed).toMatch(/at or after the session's open/);
+  });
+  it('reconciles a snapshot that carried model numbers once its data is complete, and only once', async () => {
+    // The close snapshot for Tuesday 2026-12-22, frozen Monday evening with model numbers.
+    now = at('2026-12-22T02:31:00Z');
+    stage = (_, a) => {
+      const r = snapshotResult(a.day, 'close') as { features: object } & StageResult;
+      return {
+        ...r,
+        features: {
+          ...r.features,
+          model: { file: 'live-59d034e80658.json', sha256: 'abc', series: { 'spx-cc-close': {} } },
+        },
+      };
+    };
+    expect(await freezeSnapshot(deps(), 'close')).toMatchObject({
+      status: 'frozen',
+      day: '2026-12-22',
+    });
+
+    now = at('2026-12-22T21:31:00Z');
+    const calls: string[] = [];
+    let ready = false;
+    const lines: string[] = [];
+    stage = (name, a) => {
+      calls.push(`${name}:${a.day}:${a.snapshot ?? ''}`);
+      if (name === 'reconcile')
+        return ready
+          ? {
+              ready: true,
+              push: null,
+              reason: null,
+              result: {
+                columns_differ: 2,
+                champion_flags: 1,
+                series: {
+                  'spx-cc-close': {
+                    columns: [
+                      { column: 'vol_vix', reason: 'quote vs publisher' },
+                      { column: 'own_ret_1', reason: 'quote vs publisher' },
+                    ],
+                    flagged: true,
+                  },
+                },
+              },
+            }
+          : { ready: false, reason: "the publishers' NDX close for 2026-12-21 is not in yet" };
+      return {
+        ready: true,
+        push: {
+          day: '2026-12-22',
+          outcomes: [{ index: 'spx', cc: 0.001, co: 0, oc: 0.001, rebuiltClose: true }],
+          codeVersion: 'index-outlook 11',
+        },
+        detail: {},
+      };
+    };
+    await recordOutcome({ ...deps(), log: (l) => lines.push(l) });
+    // Only the snapshot with model numbers is reconciled; not ready leaves no row.
+    expect(calls).toEqual(['outcome:2026-12-22:', 'reconcile:2026-12-22:close']);
+    expect(lines.join('\n')).toMatch(/reconciliation waits: the publishers' NDX close/);
+    expect(await store.sql`select 1 from lab.outlook_reconcile`).toHaveLength(0);
+
+    // The next outcome run (the official close arrives) reconciles it.
+    ready = true;
+    calls.length = 0;
+    await recordOutcome({ ...deps(), log: (l) => lines.push(l) });
+    expect(calls).toContain('reconcile:2026-12-22:close');
+    const rows = await store.sql`
+      select day::text, snapshot, columns_differ, champion_flags, reason from lab.outlook_reconcile`;
+    expect(rows.map((r) => ({ ...r }))).toEqual([
+      { day: '2026-12-22', snapshot: 'close', columns_differ: 2, champion_flags: 1, reason: null },
+    ]);
+    expect(lines.join('\n')).toMatch(/moved over 2 points/);
+
+    // Kept, never redone; the record refuses a change.
+    calls.length = 0;
+    await recordOutcome(deps());
+    expect(calls.filter((c) => c.startsWith('reconcile'))).toEqual([]);
+    await expect(store.sql`delete from lab.outlook_reconcile`).rejects.toThrow(/append-only/);
+
+    expect(await reconcileMonth(store.sql, '2026-12')).toBe(
+      'Reconciled 1 snapshot(s) in 2026-12: 1 with input columns that changed (2 quote vs publisher); ' +
+        'champion moved over 2 points on 1 (2026-12-22 close).',
+    );
+    expect(await reconcileMonth(store.sql, '2027-01')).toBe(
+      'Reconciled 0 snapshot(s) in 2027-01: 0 with input columns that changed; champion moved over 2 points on 0.',
+    );
   });
 });

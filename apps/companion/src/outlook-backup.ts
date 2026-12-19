@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { addDays, nyDate } from '@tm/domain';
 import type postgres from 'postgres';
 import { expectedLastDay } from './lab';
-import { OUTLOOK_RECORD_TABLES, priorTradingDay } from './lab-outlook';
+import { OUTLOOK_RECORD_TABLES, OUTLOOK_TABLES_ADDED_LATER, priorTradingDay } from './lab-outlook';
 import { backupRefusal } from './ml-backup';
 
 /**
@@ -388,6 +388,11 @@ export async function restoreOutlookRecord(
   const texts = new Map<string, string>();
   for (const table of OUTLOOK_RECORD_TABLES) {
     const entry = manifest.tables[table];
+    if (!entry && OUTLOOK_TABLES_ADDED_LATER.has(table)) {
+      // A copy made before this table existed: nothing of it to put back.
+      texts.set(table, '');
+      continue;
+    }
     if (!entry) return { status: 'refused', note: `the copy lists no ${table}` };
     const text = await readFile(join(copyDir, 'tables', `${table}.jsonl`), 'utf8').catch(
       () => null,

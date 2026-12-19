@@ -118,6 +118,56 @@ def test_a_live_row_gives_the_stored_rows_numbers(live):
     assert [b.split(" ")[0] for b in lm.compare_frames(data.frames, lm.frames_of(built), day, data.columns)] == [f"spx:{name}"]
 
 
+def test_inputs_missing_at_the_freeze_are_named_and_the_pre_open_model_needs_the_pre_market_move(live):
+    data, pc, sha, st2, st3, wf, _days, _models = live
+    doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    ever = lm.fit_missing(data, doc)
+    assert set(ever) == set(KEYS)
+    day = dt.date(2025, 3, 3)
+    built = _built(data, day)
+    sr = doc["series"]["ndx-cc-preopen"]
+    col = next(c for c in sr["columns"] if c not in lm.PREOPEN_REQUIRED)
+    built.columns["ndx"][col] = np.array([np.nan])
+    n = lm.live_numbers(doc, built, day, "preopen", ever)["ndx-cc-preopen"]
+    assert n["withheld"] is None and n["p"] is not None
+    assert n["missing"] == [{"column": col, "never_missing_in_fit": col not in ever["ndx-cc-preopen"]}]
+    # Without the pre-market move the pre-open model is withheld for the day, with the reason.
+    built.columns["ndx"]["pre_move"] = np.array([np.nan])
+    n = lm.live_numbers(doc, built, day, "preopen", ever)["ndx-cc-preopen"]
+    assert n["p"] is None and n["candidates"] is None and n["withheld"] == "pre_move missing at the freeze"
+
+
+def test_the_next_day_reconciliation_names_each_changed_column_and_why(live):
+    data, pc, sha, st2, st3, wf, _days, _models = live
+    doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    day = dt.date(2025, 3, 3)
+    frozen_row = _built(data, day)
+    sr = doc["series"]["spx-cc-close"]
+    fam = {c: data.columns[c][0] for c in sr["columns"]}
+    own = next(c for c in sr["columns"] if fam[c] == "own")
+    other = next(c for c in sr["columns"] if fam[c] not in ("own", "setups", "vol"))
+    gone = next(c for c in sr["columns"] if c not in (own, other))
+    frozen_row.columns["spx"][own] = frozen_row.columns["spx"][own] + 0.01
+    frozen_row.columns["spx"][other] = frozen_row.columns["spx"][other] + 0.5
+    frozen_row.columns["spx"][gone] = np.array([np.nan])
+    frozen = {"spx": {"close_source": "quote", "vix_source": "official"}, "ndx": {"close_source": "official"},
+              "model": {"series": lm.live_numbers(doc, frozen_row, day, "close")}}
+    full = _built(data, day)
+    r = lm.reconcile(doc, frozen, full, day)
+    got = {d["column"]: d["reason"] for d in r["series"]["spx-cc-close"]["columns"]}
+    assert got == {own: "quote vs publisher", other: "revised", gone: "not yet posted"}
+    # Each candidate's change in probability; the champion flagged past 2 points.
+    s = r["series"]["spx-cc-close"]
+    ref = lm.predict(sr, data.frames["spx"], int(np.flatnonzero(data.frames["spx"].days == np.datetime64(day))[0]))
+    for name, ch in s["p_change"].items():
+        assert ch == pytest.approx(ref[name]["p"] - frozen["model"]["series"]["spx-cc-close"]["candidates"][name]["p"], abs=1e-12)
+    assert s["flagged"] == (abs(s["champion_change"]) > lm.RECONCILE_FLAG)
+    assert r["columns_differ"] == 3
+    # A row that stood as frozen reconciles clean.
+    same = lm.reconcile(doc, {"model": {"series": lm.live_numbers(doc, full, day, "close")}}, full, day)
+    assert same["columns_differ"] == 0 and same["champion_flags"] == 0
+
+
 def test_only_established_rules_reach_the_card_and_only_on_days_they_fire():
     frame = synth(until="2017-01-01").frames["spx"]
     col = next(iter(frame.X))

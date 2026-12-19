@@ -245,13 +245,22 @@ function ModelBeside({
   index: OutlookIndex;
 }) {
   const status = model.passed ? '' : `, ${OUTLOOK_MODEL_NOT_PASSED}`;
+  // The data the model was fitted on ends here (owner's review of PR 726).
+  const fitted = model.fitThrough
+    ? ` (fitted on data through ${model.fitThrough.slice(0, 4)})`
+    : '';
+  const never = model.missing.filter((m) => m.neverMissing).map((m) => m.column);
   return (
     <span className="w-full text-ink-muted" data-testid={`outlook-model-${index}-${label}`}>
       {model.pUp === null
         ? `Model left out of this snapshot${model.withheld ? `: ${model.withheld}` : ''}.`
         : model.noModel
-          ? `Model ${upText(model.pUp)}: the base rate, no model found in training${status}.`
-          : `Model ${upText(model.pUp)}${status}.`}
+          ? `Model ${upText(model.pUp)}${fitted}: the base rate, no model found in training${status}.`
+          : `Model ${upText(model.pUp)}${fitted}${status}.`}
+      {model.missing.length > 0 &&
+        ` Inputs missing at the freeze: ${model.missing.map((m) => m.column).join(', ')}` +
+          (never.length ? ` (never missing in training: ${never.join(', ')})` : '') +
+          '.'}
     </span>
   );
 }

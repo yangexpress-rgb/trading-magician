@@ -254,10 +254,31 @@ const OutlookIndexSnapshot = z.object({
       status: z.enum(['passed', 'not_passed']),
       labels: z
         .array(
-          z.object({ label: z.enum(OUTLOOK_LABELS), noModel: z.boolean(), passed: z.boolean() }),
+          z.object({
+            label: z.enum(OUTLOOK_LABELS),
+            noModel: z.boolean(),
+            passed: z.boolean(),
+            /** This series' model left out today, and why (a pre-open model without the pre-market move). */
+            withheld: z.string().max(300).optional(),
+            /**
+             * Model inputs missing at the freeze, each marked when it was never missing in the
+             * fit rows (owner's review of PR 726); null when that is not known.
+             */
+            missing: z
+              .array(
+                z.object({
+                  column: z.string().min(1).max(60),
+                  neverMissing: z.boolean().nullable(),
+                }),
+              )
+              .max(40)
+              .optional(),
+          }),
         )
         .max(OUTLOOK_LABELS.length),
       withheld: z.string().max(300).nullable(),
+      /** The last day of the data the model was fitted on. */
+      fitThrough: DAY.optional(),
     })
     .optional(),
   /**
@@ -426,6 +447,10 @@ export interface OutlookModelNumber {
   /** The champion is no model: the base rate of its fit years. */
   noModel: boolean;
   withheld: string | null;
+  /** The last day of the data it was fitted on. */
+  fitThrough: string | null;
+  /** Inputs missing at the freeze; `neverMissing` when they never were in the fit rows. */
+  missing: { column: string; neverMissing: boolean | null }[];
 }
 
 /** The trained model's number for a label, beside the headline, with its status. */
@@ -440,7 +465,9 @@ export function outlookModelNumber(
     pUp: hit?.pUp ?? null,
     passed: status.passed,
     noModel: status.noModel,
-    withheld: hit ? null : (snapshot.model?.withheld ?? null),
+    withheld: hit ? null : (status.withheld ?? snapshot.model?.withheld ?? null),
+    fitThrough: snapshot.model?.fitThrough ?? null,
+    missing: status.missing ?? [],
   };
 }
 

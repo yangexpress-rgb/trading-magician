@@ -10,13 +10,16 @@ import pytest
 
 from lab import outlook as o
 from lab import outlook_live as live
+from lab.outlook_features import is_session
 from tests.test_lab_outlook import grid, lake_of, prior
 
 
 def world(days_n: int = 330, seed: int = 5):
     """Twelve members over ``days_n`` weekdays; the last day is a session still to trade."""
     rng = np.random.default_rng(seed)
-    days = grid("2025-01-06", days_n)
+    # NYSE sessions only (the members' bars have none on a holiday; the live prior-close table
+    # reads the session grid, so a weekday holiday in the lake would read as a gap).
+    days = np.array([d for d in grid("2025-01-06", days_n + 40) if is_session(d.astype(object))][:days_n], dtype="datetime64[D]")
     dates = [d.astype(object) for d in days]
     N, T = 12, len(days)
     R = 50 * np.cumprod(1 + rng.normal(0.0003, 0.01, (N, T)), 1)
@@ -385,7 +388,7 @@ def _doc():
         "spx-co-close": {"index": "spx", "label": "co", "snapshot": "close", "best_baseline": "vix",
                          "passed": False, "no_model": False},
     }
-    return {"series": series}, rule
+    return {"series": series, "fit_through": "2024-12-31"}, rule
 
 
 def _result(kind="preopen"):
@@ -407,7 +410,7 @@ def test_the_card_leads_with_the_best_baseline_and_shows_the_model_beside_it():
     spx, ndx = out["push"]["indexes"]
     assert spx["headline"] == [{"label": "cc", "source": "premarket"}, {"label": "oc", "source": "base"}]
     assert {"label": "cc", "source": "model", "pUp": 0.2346} in spx["predictions"]
-    assert spx["model"] == {"status": "not_passed", "withheld": None, "labels": [
+    assert spx["model"] == {"status": "not_passed", "withheld": None, "fitThrough": "2024-12-31", "labels": [
         {"label": "cc", "noModel": False, "passed": False}, {"label": "oc", "noModel": True, "passed": False}]}
     # The rule only where it fired, with its test-period record and the live count before today.
     assert spx["rules"] == [{"label": "cc", "rule": 3, "direction": "down", "name": "Candidate rule — being checked live",
@@ -430,6 +433,23 @@ def test_a_withheld_model_leaves_the_baselines_and_the_headline():
     # A headline whose baseline the snapshot does not carry is left to the card's own order.
     evening = live.with_model(_result("close"), doc, None, None, {}, {})
     assert "headline" not in evening["push"]["indexes"][0]
+
+
+def test_missing_inputs_are_listed_and_a_pre_open_model_without_the_pre_market_move_is_withheld():
+    doc, _rule = _doc()
+    numbers = {
+        "spx-cc-preopen": {"p": None, "withheld": "pre_move and pre_coverage missing at the freeze", "rules_fired": [],
+                           "missing": [{"column": "pre_move", "never_missing_in_fit": True},
+                                       {"column": "vol_vvix", "never_missing_in_fit": False}]},
+        "spx-oc-preopen": {"p": 0.53, "withheld": None, "rules_fired": [], "missing": []},
+    }
+    spx = live.with_model(_result(), doc, numbers, None, {}, {})["push"]["indexes"][0]
+    assert ("cc", "model") not in {(p["label"], p["source"]) for p in spx["predictions"]}
+    assert ("oc", "model") in {(p["label"], p["source"]) for p in spx["predictions"]}
+    cc = spx["model"]["labels"][0]
+    assert cc["withheld"] == "pre_move and pre_coverage missing at the freeze"
+    assert cc["missing"] == [{"column": "pre_move", "neverMissing": True}, {"column": "vol_vvix", "neverMissing": False}]
+    assert "missing" not in spx["model"]["labels"][1] and "withheld" not in spx["model"]["labels"][1]
 
 
 def test_the_rule_count_takes_the_official_outcome_when_both_exist():

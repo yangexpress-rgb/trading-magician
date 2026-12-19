@@ -211,6 +211,7 @@ describe('frozen snapshots and scoring (N794)', () => {
           { label: 'oc', noModel: true, passed: false },
         ],
         withheld: null,
+        fitThrough: '2024-12-31',
       },
       rules: [
         {
@@ -251,6 +252,8 @@ describe('frozen snapshots and scoring (N794)', () => {
       passed: false,
       noModel: false,
       withheld: null,
+      fitThrough: '2024-12-31',
+      missing: [],
     });
     expect(outlookModelNumber(parsed, 'oc')?.noModel).toBe(true);
     expect(outlookModelNumber(parsed, 'co')).toBeUndefined();
@@ -279,6 +282,39 @@ describe('frozen snapshots and scoring (N794)', () => {
       /Live so far: 1 day, up on 0\.$/,
     );
     expect(OUTLOOK_MODEL_NOT_PASSED).toBe('did not pass its test');
+    // One series withheld for the day (no pre-market move), with the inputs that were missing.
+    const gone = OutlookSnapshotPush.parse({
+      ...push,
+      indexes: [
+        {
+          ...ix,
+          predictions: ix.predictions.filter((p) => !(p.label === 'cc' && p.source === 'model')),
+          model: {
+            ...ix.model,
+            labels: [
+              {
+                label: 'cc',
+                noModel: false,
+                passed: false,
+                withheld: 'pre_move missing at the freeze',
+                missing: [
+                  { column: 'pre_move', neverMissing: true },
+                  { column: 'vol_vvix', neverMissing: false },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    }).indexes[0]!;
+    expect(outlookModelNumber(gone, 'cc')).toMatchObject({
+      pUp: null,
+      withheld: 'pre_move missing at the freeze',
+      missing: [
+        { column: 'pre_move', neverMissing: true },
+        { column: 'vol_vvix', neverMissing: false },
+      ],
+    });
     // A model may not be the headline.
     expect(
       OutlookSnapshotPush.safeParse({

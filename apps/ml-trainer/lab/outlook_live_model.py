@@ -225,9 +225,43 @@ def rules_fired(sr: dict[str, Any], frame: disc.Frame, row: int) -> list[dict[st
     ]
 
 
-def live_numbers(doc: dict[str, Any], built: of.Built, day: dt.date, snapshot: str) -> dict[str, Any]:
+#: A pre-open model is withheld for the day when either is missing (owner's review of PR 726).
+PREOPEN_REQUIRED = ("pre_move", "pre_coverage")
+
+
+def fit_missing(data: disc.Data, doc: dict[str, Any]) -> dict[str, list[str]]:
+    """Per series, the model columns with any missing value in its fit rows (the labelled rows
+    of its fit years, labels from the holdout sealed): a column missing at a freeze that was
+    never missing in fitting is marked as such on the record and the card."""
+    sealed = disc.seal(data, disc.HOLDOUT_FROM)
+    out = {}
+    for key, sr in doc["series"].items():
+        s = m.build_series(sealed, sr["index"], sr["label"], sr["snapshot"])
+        rows = np.isin(s.years, sr["fit_years"])
+        X = s.X[rows]
+        out[key] = [c for j, c in enumerate(s.columns) if not np.isfinite(X[:, j]).all()]
+    return out
+
+
+def fit_missing_cached(home: Path, doc: dict[str, Any], live_sha: str) -> dict[str, list[str]]:
+    """``fit_missing`` for a live file, worked out once from the stored feature table and kept
+    beside it (``fit-missing-<live12>.json``)."""
+    path = live_dir(home) / f"fit-missing-{live_sha[:12]}.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    out = fit_missing(disc.load(ol.outlook_dir(home) / "features" / "v1"), doc)
+    tmp = path.with_name(f".tmp-{path.name}")
+    tmp.write_text(json.dumps(out, indent=1, sort_keys=True))
+    tmp.rename(path)
+    return out
+
+
+def live_numbers(doc: dict[str, Any], built: of.Built, day: dt.date, snapshot: str,
+                 ever_missing: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """Per series of this snapshot: the champion's probability (the number the card shows beside
-    the baseline), every candidate's, the input row, and the established rules that fire."""
+    the baseline), every candidate's, the input row, the inputs missing at the freeze (marked
+    when never missing in the fit rows), and the established rules that fire. A pre-open
+    series without the pre-market move or its coverage is withheld for the day."""
     frames = frames_of(built)
     out: dict[str, Any] = {}
     for key, sr in doc["series"].items():
@@ -235,14 +269,84 @@ def live_numbers(doc: dict[str, Any], built: of.Built, day: dt.date, snapshot: s
             continue
         frame = frames[sr["index"]]
         row = int(np.flatnonzero(frame.days == np.datetime64(day))[0])
+        inputs = inputs_of(sr, frame, row)
+        known = (ever_missing or {}).get(key)
+        missing = [{"column": c, "never_missing_in_fit": (c not in known) if known is not None else None}
+                   for c, v in inputs.items() if v is None]
+        gone = [c for c in PREOPEN_REQUIRED if snapshot == "preopen" and not np.isfinite(frame.X.get(c, np.array([np.nan] * (row + 1)))[row])]
+        if gone:
+            out[key] = {"index": sr["index"], "label": sr["label"], "champion": sr["champion"], "p": None,
+                        "no_model": sr["no_model"], "status": sr["status"], "best_baseline": sr["best_baseline"],
+                        "withheld": f"{' and '.join(gone)} missing at the freeze", "candidates": None,
+                        "inputs": inputs, "missing": missing, "rules_fired": []}
+            continue
         cands = predict(sr, frame, row)
         out[key] = {
             "index": sr["index"], "label": sr["label"], "champion": sr["champion"],
             "p": cands[sr["champion"]]["p"], "no_model": sr["no_model"], "status": sr["status"],
-            "best_baseline": sr["best_baseline"], "candidates": cands, "inputs": inputs_of(sr, frame, row),
-            "rules_fired": rules_fired(sr, frame, row),
+            "best_baseline": sr["best_baseline"], "withheld": None, "candidates": cands, "inputs": inputs,
+            "missing": missing, "rules_fired": rules_fired(sr, frame, row),
         }
     return out
+
+
+# ---------------------------------------------------------------------------
+# Next-day reconciliation (owner's review of PR 726)
+
+#: A champion whose probability moves more than this between the frozen and the rebuilt row is flagged.
+RECONCILE_FLAG = 0.02
+#: Families read from an index's prior close, and from the VIX family's: where a quote (or the
+#: member rebuild) stood in for the publisher's close at the freeze.
+CLOSE_FAMILIES = {"own", "setups"}
+VOL_FAMILIES = {"vol"}
+
+
+def _differs(a: float | None, b: float | None) -> bool:
+    if a is None or b is None:
+        return (a is None) != (b is None)
+    return not abs(a - b) <= PARITY_TOL * max(1.0, abs(a))
+
+
+def reconcile(doc: dict[str, Any], frozen: dict[str, Any], built: of.Built, day: dt.date) -> dict[str, Any]:
+    """The session's row rebuilt from the complete store against the input rows frozen in the
+    snapshot: per series the columns that differ, why (not yet posted at the freeze, the app's
+    quote or the member rebuild in place of the publisher's close, or revised since), and the
+    change in each candidate's probability; a champion moving more than 2 points is flagged."""
+    frames = frames_of(built)
+    sources = {i: frozen.get(i, {}) for i in ol.INDEXES}
+    out: dict[str, Any] = {}
+    for key, fz in (frozen.get("model") or {}).get("series", {}).items():
+        sr = doc["series"].get(key)
+        if sr is None or fz.get("inputs") is None:
+            continue
+        frame = frames[sr["index"]]
+        row = int(np.flatnonzero(frame.days == np.datetime64(day))[0])
+        now = inputs_of(sr, frame, row)
+        src = sources[sr["index"]]
+        diffs = []
+        for c, a in fz["inputs"].items():
+            b = now.get(c)
+            if not _differs(a, b):
+                continue
+            family = built.families.get(c, ("", ""))[0]
+            if a is None:
+                why = "not yet posted"
+            elif family in CLOSE_FAMILIES and src.get("close_source") in ("quote", "rebuilt"):
+                why = f"{src['close_source']} vs publisher"
+            elif family in VOL_FAMILIES and src.get("vix_source") == "quote":
+                why = "quote vs publisher"
+            else:
+                why = "revised"
+            diffs.append({"column": c, "frozen": a, "rebuilt": b, "reason": why})
+        moves: dict[str, float | None] = {}
+        if fz.get("candidates"):
+            cands = predict(sr, frame, row)
+            moves = {n: cands[n]["p"] - fz["candidates"][n]["p"] for n in cands if n in fz["candidates"]}
+        champ = moves.get(sr["champion"])
+        out[key] = {"columns": diffs, "p_change": moves, "champion": sr["champion"], "champion_change": champ,
+                    "flagged": bool(champ is not None and abs(champ) > RECONCILE_FLAG)}
+    return {"day": str(day), "series": out, "columns_differ": sum(len(v["columns"]) for v in out.values()),
+            "champion_flags": sum(v["flagged"] for v in out.values())}
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +382,34 @@ def compare_frames(stored: dict[str, disc.Frame], live: dict[str, disc.Frame], d
     return bad
 
 
+def compare_baselines(stored: dict[str, disc.Frame], inp: of.Inputs, day: dt.date, prior: dt.date) -> list[str]:
+    """The headline baselines' inputs and the named setups as the live snapshot reads them
+    (``outlook_live.baseline_inputs``, both snapshots) against the stored row: pre_move,
+    vol_vix, vol_vix_chg_1, own_ret_1 and every setup_* column (owner's review of PR 726)."""
+    from lab import outlook_live as olive
+
+    events = set().union(*inp.events.values()) if inp.events else set()
+    t = np.datetime64(day)
+    bad = []
+    for kind in ("close", "preopen"):
+        try:
+            got = olive.baseline_inputs(inp.lake, inp.series, inp.premarket.get(day, {}), events, day, prior, kind)
+        except olive.NotReady as e:
+            bad.append(f"{kind} snapshot not ready: {e}")
+            continue
+        for index, row in got.items():
+            f = stored[index]
+            i = int(np.flatnonzero(f.days == t)[0])
+            for name, b in row.items():
+                if name not in f.X:
+                    continue
+                a = float(f.X[name][i])
+                b = float(b)
+                if not ((np.isnan(a) and np.isnan(b)) or abs(a - b) <= PARITY_TOL * max(1.0, abs(a))):
+                    bad.append(f"{kind} {index}:{name} table {a!r} vs snapshot {b!r}")
+    return bad
+
+
 def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dict[str, Any] | None,
            days: list[dt.date]) -> dict[str, Any]:
     report = []
@@ -286,9 +418,11 @@ def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dic
         all_days = f0.days.astype("datetime64[D]").tolist()
         prior = all_days[all_days.index(day) - 1]
         t0 = time.time()
-        built = live_row(live_inputs(conn, events, day, prior), day)
+        inp = live_inputs(conn, events, day, prior)
+        built = live_row(inp, day)
         live = frames_of(built)
         bad = compare_frames(data.frames, live, day, data.columns)
+        base_bad = compare_baselines(data.frames, inp, day, prior)
         worst = 0.0
         if doc is not None:
             for sr in doc["series"].values():
@@ -297,12 +431,16 @@ def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dic
                 pl = predict(sr, fl, int(np.flatnonzero(fl.days == np.datetime64(day))[0]))
                 for name in ps:
                     worst = max(worst, abs(ps[name]["p"] - pl[name]["p"]), abs(ps[name]["raw_p"] - pl[name]["raw_p"]))
-        report.append({"day": str(day), "differences": bad, "max_p_difference": worst, "seconds": round(time.time() - t0, 1)})
+        report.append({"day": str(day), "differences": bad, "baseline_differences": base_bad, "max_p_difference": worst,
+                       "seconds": round(time.time() - t0, 1)})
         print(f"  {day}: {'same' if not bad else f'{len(bad)} column(s) differ: ' + '; '.join(bad[:6])}"
-              + (f"; models' probabilities differ by at most {worst:.2e}" if doc is not None else ""))
+              + (f"; models' probabilities differ by at most {worst:.2e}" if doc is not None else "")
+              + (f"; baselines and setups: {'same' if not base_bad else '; '.join(base_bad[:6])}"))
     same = sum(not r["differences"] for r in report)
+    base_same = sum(not r["baseline_differences"] for r in report)
     worst = max((r["max_p_difference"] for r in report), default=0.0)
-    return {"sessions": len(report), "identical": same, "max_p_difference": worst, "days": report}
+    return {"sessions": len(report), "identical": same, "baselines_identical": base_same, "max_p_difference": worst,
+            "days": report}
 
 
 # ---------------------------------------------------------------------------
@@ -375,11 +513,13 @@ def main(argv: list[str] | None = None) -> int:
         rep = parity(conn, events, data, doc, days)
     rep["live_file"] = path.name if doc is not None else None
     (out_dir / "parity.json").write_text(json.dumps(rep, indent=1))
-    print(f"Parity: {rep['identical']} of {rep['sessions']} sessions identical to the stored table, every column"
+    print(f"Parity: {rep['identical']} of {rep['sessions']} sessions identical to the stored table, every column; "
+          f"the snapshot's baseline inputs and named setups identical on {rep['baselines_identical']}"
           + (f"; models' probabilities from the live row differ by at most {rep['max_p_difference']:.2e}" if doc is not None else
              "; no live model file yet, so only the rows were compared"))
     print(f"{time.time() - t0:.0f} s; written to {out_dir / 'parity.json'}")
-    return 0 if rep["identical"] == rep["sessions"] and rep["max_p_difference"] <= 1e-9 else 1
+    ok = rep["identical"] == rep["baselines_identical"] == rep["sessions"] and rep["max_p_difference"] <= 1e-9
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

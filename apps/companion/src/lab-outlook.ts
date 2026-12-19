@@ -53,7 +53,11 @@ export const OUTLOOK_RECORD_TABLES = [
   'outlook_score',
   'outlook_call',
   'outlook_missed',
+  'outlook_reconcile',
 ] as const;
+
+/** Record tables added after copies were first made: a copy without one restores it as empty. */
+export const OUTLOOK_TABLES_ADDED_LATER: ReadonlySet<string> = new Set(['outlook_reconcile']);
 
 export const LAB_OUTLOOK_SCHEMA = [
   `CREATE SCHEMA IF NOT EXISTS lab`,
@@ -135,6 +139,19 @@ export const LAB_OUTLOOK_SCHEMA = [
      noted_at timestamptz NOT NULL DEFAULT now(),
      reason text NOT NULL,
      PRIMARY KEY (day, snapshot, noted_at)
+   )`,
+  // The next-day reconciliation of a frozen snapshot's model input rows (owner's review of PR 726):
+  // the columns that differ from the row rebuilt from the complete store, why, and each
+  // candidate's change in probability; null result with the reason when there was nothing to do.
+  `CREATE TABLE IF NOT EXISTS lab.outlook_reconcile (
+     day date NOT NULL,
+     snapshot text NOT NULL,
+     reconciled_at timestamptz NOT NULL DEFAULT now(),
+     result jsonb,
+     reason text,
+     columns_differ integer NOT NULL DEFAULT 0,
+     champion_flags integer NOT NULL DEFAULT 0,
+     PRIMARY KEY (day, snapshot)
    )`,
   `CREATE OR REPLACE FUNCTION lab.outlook_keep() RETURNS trigger LANGUAGE plpgsql AS $$
    BEGIN
@@ -238,7 +255,7 @@ export type StageResult =
 
 /** Runs `lab.outlook_live` and hands back the file it wrote. */
 export type OutlookStage = (
-  stage: 'snapshot' | 'outcome',
+  stage: 'snapshot' | 'outcome' | 'reconcile',
   args: OutlookSession & { snapshot?: OutlookSnapshot },
 ) => Promise<StageResult>;
 
@@ -274,7 +291,11 @@ export function pythonOutlookStage(o: {
     const kinds = join(dir, 'events_by_kind.json');
     await writeFile(kinds, JSON.stringify(eventsByKind()));
     const scratch = o.trial ? await mkdtemp(join(tmpdir(), 'tm-outlook-')) : null;
-    const file = join(scratch ?? join(dir, 'runs'), `${a.day}-${a.snapshot ?? 'outcome'}.json`);
+    // A reconciliation keeps its own file: the snapshot's run file stays as it was written.
+    const file = join(
+      scratch ?? join(dir, 'runs'),
+      `${a.day}-${a.snapshot ?? 'outcome'}${stage === 'reconcile' ? '-reconcile' : ''}.json`,
+    );
     try {
       const run = await runProcess(
         await o.python(),
@@ -538,6 +559,83 @@ export type OutcomeResult =
   | { status: 'not_ready'; day: string; reason: string };
 
 /**
+ * The next-day reconciliation (owner's review of PR 726): each of the session's frozen
+ * snapshots that carried model numbers and has no reconciliation yet is rebuilt from the
+ * complete store and diffed against its frozen input rows. Not ready (the publishers' prior
+ * closes not in) leaves it for the next outcome run; a finished one is kept, never redone.
+ */
+export async function reconcileSnapshots(
+  deps: Pick<OutlookDeps, 'sql' | 'stage' | 'log'>,
+  session: OutlookSession,
+): Promise<number> {
+  const { sql } = deps;
+  const due = await sql<{ snapshot: OutlookSnapshot }[]>`
+    select s.snapshot from lab.outlook_snapshot s
+     where s.day = ${session.day}
+       and jsonb_typeof(s.features -> 'model' -> 'series') = 'object'
+       and not exists (select 1 from lab.outlook_reconcile r where r.day = s.day and r.snapshot = s.snapshot)
+     order by s.snapshot`;
+  let done = 0;
+  for (const { snapshot } of due) {
+    const r = await deps.stage('reconcile', { ...session, snapshot });
+    if (!r.ready) {
+      deps.log?.(`index outlook: ${session.day} ${snapshot}: reconciliation waits: ${r.reason}`);
+      continue;
+    }
+    const result = (r.result ?? null) as {
+      columns_differ?: number;
+      champion_flags?: number;
+    } | null;
+    await sql`
+      insert into lab.outlook_reconcile (day, snapshot, result, reason, columns_differ, champion_flags)
+      values (${session.day}, ${snapshot}, ${result === null ? null : JSON.stringify(result)}::text::jsonb,
+              ${(r.reason as string | null) ?? null}, ${result?.columns_differ ?? 0}, ${result?.champion_flags ?? 0})
+      on conflict do nothing`;
+    done++;
+    if (result?.champion_flags)
+      deps.log?.(
+        `index outlook: ${session.day} ${snapshot}: a champion's probability moved over 2 points once the data was complete`,
+      );
+  }
+  return done;
+}
+
+/** The month's reconciliation in one line, for the monthly note. */
+export async function reconcileMonth(sql: postgres.Sql, month: string): Promise<string> {
+  await ensureOutlookSchema(sql);
+  const rows = await sql<
+    {
+      day: string;
+      snapshot: string;
+      result: {
+        series?: Record<string, { columns?: { reason: string }[]; flagged?: boolean }>;
+      } | null;
+      reason: string | null;
+    }[]
+  >`select day::text, snapshot, result, reason from lab.outlook_reconcile
+     where to_char(day, 'YYYY-MM') = ${month} order by day, snapshot`;
+  const done = rows.filter((r) => r.result);
+  const why = new Map<string, number>();
+  let withDiff = 0;
+  const flagged: string[] = [];
+  for (const r of done) {
+    const series = Object.values(r.result?.series ?? {});
+    const cols = series.flatMap((s) => s.columns ?? []);
+    if (cols.length) withDiff++;
+    for (const c of cols) why.set(c.reason, (why.get(c.reason) ?? 0) + 1);
+    if (series.some((s) => s.flagged)) flagged.push(`${r.day} ${r.snapshot}`);
+  }
+  const reasons = [...why].map(([k, n]) => `${n} ${k}`).join(', ');
+  return (
+    `Reconciled ${done.length} snapshot(s) in ${month}: ${withDiff} with input columns that changed` +
+    (reasons ? ` (${reasons})` : '') +
+    `; champion moved over 2 points on ${flagged.length}${flagged.length ? ` (${flagged.join(', ')})` : ''}` +
+    (rows.length > done.length ? `; ${rows.length - done.length} with nothing to reconcile` : '') +
+    '.'
+  );
+}
+
+/**
  * Records what a finished session did and scores every frozen number of that
  * session against it. An outcome from the rebuilt close is kept; when the
  * official close arrives a second run adds the official one beside it.
@@ -573,6 +671,11 @@ export async function recordOutcome(
     ),
   );
   const scores = await scoreDay(sql, day);
+  await reconcileSnapshots(deps, session).catch((error: unknown) =>
+    deps.log?.(
+      `index outlook: ${day}: reconciliation failed: ${error instanceof Error ? error.message : String(error)}`,
+    ),
+  );
   const key = `outlook-outcome:${day}:${push.outcomes
     .map((o) => `${o.index}-${o.rebuiltClose ? 'rebuilt' : 'official'}`)
     .join(',')}`;

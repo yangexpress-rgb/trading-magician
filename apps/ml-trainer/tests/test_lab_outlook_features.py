@@ -380,3 +380,28 @@ def test_the_manifest_counts_member_days_on_an_estimate_carried_back_before_its_
     inp.lake.SRC[0, :] = ol.SRC_ESTIMATE
     # The weights from the second day to the day after the filing use a count of a day not after it.
     assert f.describe(inp, built)["member_days_on_carried_back_estimates"] == {"spx": {"S0": 101}, "ndx": {"S0": 101}}
+
+
+def test_the_snapshots_baseline_inputs_and_named_setups_are_the_tables():
+    """Owner's review of PR 726: the live snapshot's headline baselines read the table's own
+    inputs (prior return, VIX, its change, the pre-market move) and its setups are the table's
+    setup_* columns, both snapshots, the same weights path and the session grid."""
+    from lab import outlook_live as live
+
+    _, full, dates, official, vix, pm = world(330)
+    compared = 0
+    for t in (60, 201, 250, 328):
+        day, prior = dates[t], dates[t - 1]
+        inp = _inputs(_cut(full, t), dates, official, vix, pm, through=prior, next_day=day)
+        built = f.build(inp, first=dates[1], only=day)
+        events = set().union(*inp.events.values())
+        for kind in ("close", "preopen"):
+            got = live.baseline_inputs(inp.lake, inp.series, inp.premarket.get(day, {}), events, day, prior, kind)
+            for index, row in got.items():
+                for name, v in row.items():
+                    if name not in built.columns[index]:
+                        continue
+                    a = float(built.columns[index][name][0])
+                    assert (np.isnan(a) and np.isnan(v)) or a == pytest.approx(v, rel=1e-12, abs=1e-15), (day, kind, index, name)
+                    compared += 1
+    assert compared > 50
