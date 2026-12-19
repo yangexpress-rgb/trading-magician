@@ -443,6 +443,13 @@ export function outlookPrepare(
         if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
       });
       const open = regularSession(session.prior)?.open;
+      // The releases first: the after-hours read confirms a large move by a release out by 21:25
+      // (owner, 2026-12-19), as the history does.
+      const cut = open
+        ? new Date(Date.parse(open) + EVENING_REFRESH_AFTER_OPEN_MIN * 60_000)
+        : undefined;
+      if (sec && cut && now >= cut)
+        await attempt(`refreshing the members' earnings releases`, () => refresh(sec, now, cut));
       const ahFrom = open
         ? new Date(Date.parse(open) + AFTERHOURS_READ_AFTER_OPEN_MIN * 60_000)
         : undefined;
@@ -467,11 +474,6 @@ export function outlookPrepare(
               : `index outlook: ${session.prior}: ${r.withBars}/${r.members} members traded after the close, ${r.closePrints} closing print(s) left out`,
           );
         });
-      const cut = open
-        ? new Date(Date.parse(open) + EVENING_REFRESH_AFTER_OPEN_MIN * 60_000)
-        : undefined;
-      if (sec && cut && now >= cut)
-        await attempt(`refreshing the members' earnings releases`, () => refresh(sec, now, cut));
       await readVx(now);
       return;
     }
