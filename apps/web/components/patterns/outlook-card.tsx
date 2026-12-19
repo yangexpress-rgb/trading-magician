@@ -186,8 +186,8 @@ export function OutlookCard({
                   Saved {outlookNyTime(c.enteredAt)}
                   {c.revisions > 0 ? `, ${outlookRevisedWords(c.revisions)}` : ''}.
                   {taking ? ' You can change it until 9:30 AM.' : ''}
-                  {c.reason ? ` ${c.reason}` : ''}
                 </span>
+                {c.reason && <span className="block text-ink-muted">Why: {c.reason}</span>}
               </li>
             ))}
           </ul>
@@ -197,6 +197,7 @@ export function OutlookCard({
             day={callWindow.day}
             indexes={OUTLOOK_INDEXES}
             called={calls.map((c) => c.index)}
+            saved={Object.fromEntries(calls.map((c) => [c.index, c.confidence]))}
             session={onTheDay ? null : outlookSessionWords(callWindow.day).replace(/, \d{4}$/, '')}
           />
         )}
@@ -361,6 +362,9 @@ function NumberRow({
 }) {
   const model = n.model;
   const modelLeads = Boolean(model?.passed && model.pUp !== null);
+  // The main number, and its lean from the exact value as the score reads it (owner's review
+  // of PR 733): below 50% leans down; nothing is said at 50% or above.
+  const mainP = modelLeads ? (model?.pUp ?? n.pUp) : n.pUp;
   return (
     <li
       className="flex flex-wrap items-baseline gap-x-2"
@@ -372,7 +376,8 @@ function NumberRow({
       >
         {OUTLOOK_LABEL_WORDS[n.label]}
       </span>
-      <span className="font-medium">{upText(modelLeads ? (model?.pUp ?? n.pUp) : n.pUp)}</span>
+      <span className="font-medium">{upText(mainP)}</span>
+      {mainP < 0.5 && <span className="text-ink-muted">· leans down</span>}
       {lastNight && <Badge tone="neutral">evening run</Badge>}
       <span className="text-ink-muted">
         {modelLeads

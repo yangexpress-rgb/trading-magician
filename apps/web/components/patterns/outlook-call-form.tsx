@@ -24,12 +24,15 @@ export function OutlookCallForm({
   day,
   indexes,
   called,
+  saved = {},
   session = null,
 }: {
   day: string;
   indexes: readonly OutlookIndex[];
   /** The indexes that already have a call: entering one again replaces it. */
   called: readonly OutlookIndex[];
+  /** The saved call's confidence per index, shown greyed beside "Keep my call". */
+  saved?: Partial<Record<OutlookIndex, number>>;
   /** The session named ("Mon, Dec 21") when the card is read before its day; null on the day. */
   session?: string | null;
 }) {
@@ -60,20 +63,37 @@ export function OutlookCallForm({
                 <option value="up">Up</option>
                 <option value="down">Down</option>
               </SelectField>
-              <SelectField
-                label="How sure?"
-                aria-label={`How sure, ${plain}?`}
-                name={`${index}-confidence`}
-                defaultValue="60"
-                disabled={none}
-                className="disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {OUTLOOK_CALL_CONFIDENCES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}%
+              {none ? (
+                // Greyed while there is no new direction: the saved call's percentage beside
+                // "Keep my call", a dash beside "No call" (owner's review of PR 733).
+                <SelectField
+                  key="none"
+                  label="How sure?"
+                  aria-label={`How sure, ${plain}?`}
+                  name={`${index}-confidence`}
+                  value=""
+                  disabled
+                  className="disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <option value="">
+                    {saved[index] !== undefined ? `${Math.round(saved[index])}%` : '—'}
                   </option>
-                ))}
-              </SelectField>
+                </SelectField>
+              ) : (
+                <SelectField
+                  key="sure"
+                  label="How sure?"
+                  aria-label={`How sure, ${plain}?`}
+                  name={`${index}-confidence`}
+                  defaultValue={String(saved[index] ?? 60)}
+                >
+                  {OUTLOOK_CALL_CONFIDENCES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}%
+                    </option>
+                  ))}
+                </SelectField>
+              )}
             </div>
           );
         })}
