@@ -62,6 +62,11 @@ def test_estimates_are_dated_and_do_not_stretch_with_the_loaded_period():
     assert a is not None and b is not None
     assert a[1] == b[1] == 1.98e9  # 2024-12-31, whatever else is loaded
     assert b[-1] == 1.93e9 and o.estimate_path("MSFT", short) is None
+    # Step-wise: between two dated points a day keeps the earlier one, never a line to the later.
+    pts = sorted(o.ESTIMATED_COUNTS["V"])
+    first, second = np.datetime64(pts[0][0], "D"), np.datetime64(pts[1][0], "D")
+    between = np.array([first, first + (second - first) // 2, second - 1, second])
+    assert o.estimate_path("V", between).tolist() == [pts[0][1], pts[0][1], pts[0][1], pts[1][1]]
     shares, src, _ = o.share_path("GOOGL", [o.Count(short[0], short[0], 5.0)], short, np.ones(3))
     assert src.tolist() == [o.SRC_ESTIMATE] * 3 and shares[1] == 6.13e8
 

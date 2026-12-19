@@ -132,13 +132,13 @@ def test_the_hash_names_the_data_and_changes_with_it():
 
 
 def _with_history(n_before: int = 300):
-    """The test world with official closes (and VIX) on ``n_before`` weekdays before the members' first bar."""
+    """The test world with official closes (and VIX) on ``n_before`` NYSE sessions before the members' first bar."""
     lake, full, dates, official, vix, pm = world(330)
     rng = np.random.default_rng(11)
     before, d = [], dates[0]
     while len(before) < n_before:
         d -= dt.timedelta(days=1)
-        if d.weekday() < 5:
+        if d.weekday() < 5 and f.is_session(d):
             before.append(d)
     before.reverse()
     level = official[dates[0]] * np.cumprod(1 + rng.normal(0.0003, 0.01, n_before))[::-1]
@@ -301,3 +301,17 @@ def test_a_member_has_no_weight_before_its_first_filed_count():
     assert w_before[0, 1] > 0 and (w[0, 1:5] == 0).all() and np.allclose(w[1, 1:5], 1.0)
     assert np.allclose(w[:, 5:], w_before[:, 5:])  # from the day after the filing on, nothing changes
     assert np.isfinite(lake.SH).all()  # the loaded lake itself is left as it was
+
+
+def test_a_publishers_row_on_a_closed_day_is_not_a_session_and_is_listed():
+    # Cboe's SPX file held Sunday 2026-12-06, a copy of Friday's close (Mac, 2026-12-18).
+    _, full, dates, official, vix, pm = world(330)
+    sunday = next(d + dt.timedelta(days=2) for d in dates[200:] if d.weekday() == 4)
+    plain = _inputs(full, dates, official, vix, pm)
+    odd = _inputs(full, dates, {**official, sunday: official[sunday - dt.timedelta(days=2)]}, vix, pm)
+    assert sunday not in f.index_grid(odd) and f.index_grid(odd) == f.index_grid(plain)
+    a, b = f.build(plain, first=dates[1]), f.build(odd, first=dates[1])
+    assert all(f.compare_row(a, b, d) == [] for d in dates[195:260])
+    # The world's weekdays include NYSE holidays; the Sunday is the one row added.
+    listed = set(f.describe(odd, b)["official_rows_on_closed_days"]["spx"])
+    assert listed - set(f.describe(plain, a)["official_rows_on_closed_days"]["spx"]) == {str(sunday)}
