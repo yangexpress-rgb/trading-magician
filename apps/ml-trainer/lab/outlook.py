@@ -799,17 +799,25 @@ QUOTE_SOURCE = "quote"  # a close held from the app's index quote until the publ
 # stock-market close and has no value on a day the NYSE was closed.
 BOND_SERIES = frozenset({"baa10y", "t10y2y"})
 NYSE_CALENDAR_FROM = dt.date(2016, 1, 1)  # the rule-based calendar is trusted from the lake's start
+#: Holidays before 2016 on which the Nasdaq-100 file still has a row, repeating the prior close
+#: (Mac, 2026-12-19): the NYSE was closed, so the rows are left out like a weekend row.
+CLOSED_BEFORE_2016 = frozenset({dt.date(1998, 7, 3), dt.date(2001, 1, 1)})
+#: Sessions before 2016 with no S&P 500 close in its file: 1999-12-31 has the Nasdaq-100 alone
+#: (no VIX either). Before 2016 the sessions are the S&P 500 file's weekdays plus these, so a
+#: weekday with a Nasdaq-100 row alone is not taken as a session unless named here.
+SESSIONS_WITHOUT_SPX_BEFORE_2016 = frozenset({dt.date(1999, 12, 31)})
 
 
 def closed_day(d: dt.date) -> bool:
     """A day with no NYSE session: every weekend, and from 2016 the NYSE calendar's holidays.
     Before 2016 the calendar rules are not trusted (Martin Luther King Day before 1998, the
-    closures of 2001-09-11..14, 2012-10-29/30 and others), so only weekends count there and the
-    publishers' own weekdays say which days were sessions (owner's review of PR 714)."""
+    closures of 2001-09-11..14, 2012-10-29/30 and others), so only weekends and the holiday rows
+    the Mac found (``CLOSED_BEFORE_2016``) count there, and the S&P 500 file's own weekdays say
+    which days were sessions (owner's review of PR 714)."""
     if d.weekday() >= 5:
         return True
     if d < NYSE_CALENDAR_FROM:
-        return False
+        return d in CLOSED_BEFORE_2016
     # Imported here: outlook_features imports this module.
     from lab.outlook_features import is_session
 

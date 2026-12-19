@@ -7,6 +7,7 @@ import datetime as dt
 import numpy as np
 import pytest
 
+from lab import outlook as ol
 from lab import outlook_features as f
 from tests.test_lab_outlook import lake_of
 from tests.test_lab_outlook_live import world
@@ -332,8 +333,13 @@ def test_the_history_reads_its_calendar_from_the_index_files_own_sessions():
     inp = _inputs(full, dates, {**early, saturday: 470.0, **official}, vix, pm)
     inp.closed_rows = {"spx": [saturday]}  # as ol.load_series leaves it out and notes it
     inp.series["spx"].pop(saturday)
-    ndx_only = dt.date(1995, 2, 20)  # as 1999-12-31: the Nasdaq-100 alone has a close
-    inp.series["ndx"][ndx_only] = 700.0
+    # 1999-12-31 was a session with a Nasdaq-100 close alone; a Nasdaq-100 row alone on another
+    # weekday (1995-02-20 here, as the holidays 1998-07-03 and 2001-01-01) is not a session.
+    ndx_only, ndx_row_holiday = dt.date(1999, 12, 31), dt.date(1995, 2, 20)
+    for d in (dt.date(1999, 12, 28), dt.date(1999, 12, 29), dt.date(1999, 12, 30), dt.date(2000, 1, 3), dt.date(2000, 1, 4)):
+        inp.series["spx"][d] = 1460.0 + d.day * 0.1
+    inp.series["ndx"][ndx_only] = 3700.0
+    inp.series["ndx"][ndx_row_holiday] = 700.0
     h = f.build_history(inp, first=dt.date(1995, 1, 1))
     c = h.columns["spx"]
     row = {d: i for i, d in enumerate(h.days)}
@@ -346,7 +352,18 @@ def test_the_history_reads_its_calendar_from_the_index_files_own_sessions():
     assert col("cal_after_holiday", dt.date(2001, 9, 17)) == 1 and col("cal_after_holiday", dt.date(2001, 9, 10)) == 0
     assert col("cal_month_last", dt.date(2001, 9, 28)) == 1 and col("cal_month_first3", dt.date(2001, 10, 3)) == 1
     assert col("cal_opex_day", dt.date(2001, 9, 21)) == 1 and col("cal_opex_week", dt.date(2001, 9, 17)) == 1
-    # A day with a Nasdaq-100 close alone is a session; the S&P 500's label around it is missing.
-    assert ndx_only in row and col("cal_after_holiday", dt.date(1995, 2, 21)) == 0
-    assert np.isnan(col("label_cc", ndx_only)) and np.isnan(col("label_cc", dt.date(1995, 2, 21)))
-    assert f.describe(inp, f.build(inp, first=dates[1]))["official_rows_on_closed_days"]["spx"][0] == str(saturday)
+    # 1999-12-31 is a session; the S&P 500's label on it and on the next session is missing.
+    assert ndx_only in row and col("cal_after_holiday", dt.date(2000, 1, 3)) == 0
+    assert np.isnan(col("label_cc", ndx_only)) and np.isnan(col("label_cc", dt.date(2000, 1, 3)))
+    # A Nasdaq-100 row alone on another weekday is not a session: the next day follows a closure.
+    assert ndx_row_holiday not in row and col("cal_after_holiday", dt.date(1995, 2, 21)) == 1
+    m = f.describe(inp, f.build(inp, first=dates[1]))
+    assert m["official_rows_on_closed_days"]["spx"][0] == str(saturday)
+    one = m["one_index_weekdays_before_2016"]
+    assert one["ndx_only_sessions"] == [str(ndx_only)] and one["ndx_only_not_sessions"] == [str(ndx_row_holiday)]
+
+
+def test_the_nasdaq_100_rows_of_two_holidays_before_2016_are_closed_days():
+    # Mac, 2026-12-19: the Nasdaq-100 file repeats the prior close on 1998-07-03 and 2001-01-01.
+    assert ol.closed_day(dt.date(1998, 7, 3)) and ol.closed_day(dt.date(2001, 1, 1))
+    assert not ol.closed_day(dt.date(1999, 12, 31)) and not ol.closed_day(dt.date(1995, 1, 16))
