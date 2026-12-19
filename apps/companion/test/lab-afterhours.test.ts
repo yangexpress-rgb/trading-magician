@@ -55,6 +55,8 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
       ahLast: 250.5,
       ahVolume: 400,
       ahVwap: (249.2 * 100 + 250.5 * 300) / 400,
+      ahClosePrints: 0,
+      ahOtherCompany: false,
     });
     const none = summarizeAfterHours('2024-12-18', 'XYZ', 'XYZ', []);
     expect([none.ahBars, none.ahTrades, none.ahLast, none.ahVwap]).toEqual([0, 0, null, null]);
@@ -125,7 +127,10 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
     await store.sql`
       insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw)
       values (${AAPL}, '1d', ${DAY}, 248, 251, 247, 248.5, 1000, 248.5, 1000),
-             (${MSFT}, '1d', ${DAY}, 440, 450, 435, 437.4, 1000, 437.4, 1000)`;
+             (${MSFT}, '1d', ${DAY}, 440, 450, 435, 437.4, 1000, 437.4, 1000),
+             (${AAPL}, '1d', '2024-12-17', 248, 251, 247, 248.0, 1000, 248.0, 1000),
+             (${MSFT}, '1d', '2024-12-17', 440, 450, 435, 437.0, 1000, 437.0, 1000),
+             (${AAPL}, '1d', '2024-12-16', 248, 251, 247, 248.0, 1000, 248.0, 1000)`;
   }, 120_000);
 
   afterAll(async () => {
@@ -146,15 +151,38 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
     expect(asked).toEqual([{ symbols: ['AAPL', 'MSFT'], from: '16:05', to: '20:00' }]);
     expect(r.members).toBe(2);
     expect(r.withBars).toBe(1);
+    expect([r.held, r.closePrints]).toEqual([true, 1]);
     expect(r.dropped).toHaveLength(1);
     expect(r.dropped[0]).toContain('MSFT as MSFT');
     const rows = await store.sql<
-      { symbol: string; ah_bars: number; ah_trades: number; ah_last: number | null }[]
+      {
+        symbol: string;
+        ah_bars: number;
+        ah_trades: number;
+        ah_last: number | null;
+        ah_close_prints: number;
+        ah_other_company: boolean;
+      }[]
     >`
-      select symbol, ah_bars, ah_trades, ah_last from lab.afterhours order by symbol`;
+      select symbol, ah_bars, ah_trades, ah_last, ah_close_prints, ah_other_company
+        from lab.afterhours order by symbol`;
     expect(rows.map((x) => ({ ...x }))).toEqual([
-      { symbol: 'AAPL', ah_bars: 1, ah_trades: 12, ah_last: 249 },
-      { symbol: 'MSFT', ah_bars: 0, ah_trades: 0, ah_last: null },
+      {
+        symbol: 'AAPL',
+        ah_bars: 1,
+        ah_trades: 12,
+        ah_last: 249,
+        ah_close_prints: 1,
+        ah_other_company: false,
+      },
+      {
+        symbol: 'MSFT',
+        ah_bars: 0,
+        ah_trades: 0,
+        ah_last: null,
+        ah_close_prints: 0,
+        ah_other_company: true,
+      },
     ]);
   });
 
@@ -175,7 +203,38 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
     expect(asked).toHaveLength(1);
     const cov = await afterHoursCoverage(store.sql);
     expect(cov).toEqual([
-      { year: 2024, days: 2, emptyDays: 0, medianShare: 0.5, minShare: 0.5, medianTrades: 6 },
+      {
+        year: 2024,
+        days: 2,
+        emptyDays: 0,
+        medianShare: 0.5,
+        minShare: 0.5,
+        medianTrades: 6,
+        closePrints: 1,
+        closePrintShare: 1 / 3,
+        otherCompanyRows: 1,
+      },
     ]);
+  });
+
+  it('does not read a day before 95% of its members’ closes are in, and says why', async () => {
+    // 2024-12-16: only AAPL's close is in (1 of 2 members).
+    asked.length = 0;
+    const r = await fetchAfterHoursDay(store.sql, ask, '2024-12-16');
+    expect(r.held).toBe(false);
+    expect(r.reason).toContain('1/2 members have their 2024-12-16 close');
+    expect(asked).toHaveLength(0);
+    const [day] = await store.sql<{ n: number }[]>`
+      select count(*)::int as n from lab.afterhours_day where day = '2024-12-16'`;
+    expect(day?.n).toBe(0);
+    // The resumable fetch logs it and stores nothing; it is read again later.
+    const lines: string[] = [];
+    const stored = await fetchAfterHours(
+      store.sql,
+      { ask: (_k, req) => ask(req as never) as never },
+      { from: '2024-12-16', to: '2024-12-16', log: (l) => lines.push(l) },
+    );
+    expect(stored).toBe(0);
+    expect(lines[0]).toMatch(/^2024-12-16: not read: 1\/2 members/);
   });
 });
