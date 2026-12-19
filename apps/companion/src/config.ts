@@ -22,6 +22,11 @@ export const CompanionConfig = z.object({
   mlBackupDir: z.string().min(1).optional(),
   /** The owner's contact for the SEC's User-Agent rule (`lab-earnings contact`); never printed. */
   secContact: z.email().max(254).optional(),
+  /** The owner's free FRED key (`lab-index fred-key`, read hidden); never printed or logged. */
+  fredApiKey: z
+    .string()
+    .regex(/^[a-z0-9]{32}$/)
+    .optional(),
 });
 export type CompanionConfig = z.infer<typeof CompanionConfig>;
 

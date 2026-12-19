@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
+import { fetchIndexSeries } from './lab-index';
 import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
 import { secReader } from './lab-earnings';
 import { runOutlookClock } from './lab-outlook-clock';
@@ -397,8 +398,15 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                 {
                   step: (what, seconds) =>
                     options.log(`index outlook: ${what}: ${seconds.toFixed(1)} s`),
+                  ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
                 },
               ),
+              // The publishers' files while the finished session waits for its official closes,
+              // with the owner's FRED key when saved.
+              readFiles: (sql) =>
+                fetchIndexSeries(sql, {
+                  ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
+                }),
               log: options.log,
               ...(backupDir
                 ? { backup: () => backupOutlookRecord(store.sql, options.home, backupDir) }

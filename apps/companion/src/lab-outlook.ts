@@ -377,6 +377,8 @@ export interface PrepareOptions {
   again?: boolean;
   /** Told each step's name and seconds, failed or not. */
   step?: (what: string, seconds: number) => void;
+  /** The owner's FRED key: the FRED series from the official service (`fetchIndexSeries`). */
+  fredKey?: string;
 }
 
 export function outlookPrepare(
@@ -425,6 +427,7 @@ export function outlookPrepare(
       const results = await fetchIndexSeries(sql, {
         ...(fetchText ? { fetchText } : {}),
         ...(log ? { log } : {}),
+        ...(options.fredKey ? { fredKey: options.fredKey } : {}),
       });
       const failed = results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`);
       if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
