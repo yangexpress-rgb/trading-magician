@@ -185,15 +185,32 @@ class Inputs:
     premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]]
     etf: dict[str, dict[dt.date, float]]
     sector: dict[str, tuple[str | None, str | None, str | None]]  # id -> (now, before 2023, before 2018)
-    earnings: list[tuple[str, dt.date, str, dt.datetime | None, str, str]]  # id, day, session, at, source, confidence
+    # id, day, session, at, source, confidence; None when built without earnings (--no-earnings)
+    earnings: list[tuple[str, dt.date, str, dt.datetime | None, str, str]] | None
     events: dict[str, set[dt.date]] = field(default_factory=dict)
 
 
-def load_inputs(conn: Any, events: dict[str, set[dt.date]], through: dt.date | None = None, next_day: dt.date | None = None) -> Inputs:
+def load_inputs(
+    conn: Any,
+    events: dict[str, set[dt.date]],
+    through: dt.date | None = None,
+    next_day: dt.date | None = None,
+    *,
+    quotes: bool = False,
+    earnings: bool = True,
+) -> Inputs:
     """Everything the build reads from the companion's store, cut at ``through`` when given
-    (and the pre-market summaries at ``next_day``, the session the cut build is for)."""
+    (and the pre-market summaries at ``next_day``, the session the cut build is for).
+
+    History is built from the publishers' rows only (``quotes`` off): a day held only as the
+    app's quote is a missing close here, and the columns that would span it stay empty. The
+    live run (Phase 2 step 6) reads its newest close the way the Phase 1 live run does:
+    publisher, else the app's quote, else the rebuilt close, marked on the record (reading 11).
+
+    Earnings come from ``lab.earnings_release``; a store without it stops the build unless
+    ``earnings`` is off, and then the earnings columns are empty, never zero."""
     lake = ol.load_lake(conn, str(through) if through else None, next_day=next_day)
-    series = ol.load_series(conn, SERIES)
+    series = ol.load_series(conn, SERIES, quotes=quotes)
     premarket = ol.load_premarket(conn, str(next_day or through) if (next_day or through) else None)
     etf: dict[str, dict[dt.date, float]] = {s: {} for s in CROSS_ASSET}
     for sym, d, c in conn.execute(
@@ -208,19 +225,24 @@ def load_inputs(conn: Any, events: dict[str, set[dt.date]], through: dt.date | N
             "select instrument_id::text, sector, sector_before_2023, sector_before_2018 from lab.ml_instrument"
         ).fetchall()
     }
-    try:
-        earnings = [
+    rows: list[tuple[str, dt.date, str, dt.datetime | None, str, str]] | None = None
+    if earnings:
+        if not conn.execute("select to_regclass('lab.earnings_release') is not null").fetchone()[0]:
+            raise SystemExit("lab.earnings_release is missing: run `tm-companion lab-earnings fetch` first, or build with --no-earnings")
+        rows = [
             (i, d, s, at, src, conf)
             for i, d, s, at, src, conf in conn.execute(
                 "select instrument_id::text, day, session, announced_at, source, confidence from lab.earnings_release"
             ).fetchall()
         ]
-    except Exception:  # noqa: BLE001 - the table comes with `tm-companion lab-earnings fetch`
-        earnings = []
+        if not rows:
+            raise SystemExit("lab.earnings_release is empty: run `tm-companion lab-earnings fetch` first, or build with --no-earnings")
+        if through is not None:
+            rows = [r for r in rows if r[1] <= (next_day or through)]
     if through is not None:
         series = {k: {d: v for d, v in s.items() if d <= through} for k, s in series.items()}
         etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
-    return Inputs(lake, series, premarket, etf, sector, earnings, events)
+    return Inputs(lake, series, premarket, etf, sector, rows, events)
 
 
 # ---------------------------------------------------------------------------
@@ -238,10 +260,14 @@ def _ret(p: np.ndarray, n: int) -> np.ndarray:
 
 
 def _mean(p: np.ndarray, n: int) -> np.ndarray:
+    """Mean of the last ``n`` values; NaN only where that window has a missing value."""
     out = np.full(len(p), np.nan)
     if len(p) >= n:
-        c = np.cumsum(np.r_[0.0, p])
-        out[n - 1 :] = (c[n:] - c[:-n]) / n
+        fin = np.isfinite(p)
+        c = np.cumsum(np.r_[0.0, np.where(fin, p, 0.0)])
+        k = np.cumsum(np.r_[0, fin.astype(int)])
+        full = (k[n:] - k[:-n]) == n
+        out[n - 1 :] = np.where(full, (c[n:] - c[:-n]) / n, np.nan)
     return out
 
 
@@ -253,25 +279,23 @@ def _std(x: np.ndarray, n: int) -> np.ndarray:
     return out
 
 
-def _ffill(x: np.ndarray) -> np.ndarray:
-    out = x.copy()
-    for k in range(1, len(out)):
-        if not np.isfinite(out[k]):
-            out[k] = out[k - 1]
-    return out
-
-
 def _streak(p: np.ndarray) -> np.ndarray:
-    out = np.zeros(len(p))
+    """Up days (+) or down days (-, a flat day counts as down) in a row. A missing close
+    leaves the streak unknown there and it starts again after it."""
+    out = np.full(len(p), np.nan)
     for k in range(1, len(p)):
+        if not (np.isfinite(p[k]) and np.isfinite(p[k - 1])):
+            continue
         up = p[k] > p[k - 1]
-        prev = out[k - 1]
+        prev = out[k - 1] if np.isfinite(out[k - 1]) else 0.0
         out[k] = (prev + 1 if prev > 0 else 1) if up else (prev - 1 if prev < 0 else -1)
     return out
 
 
-def _rsi_rows(C: np.ndarray, n: int) -> np.ndarray:
-    """Wilder's RSI per row; a row's missing days are skipped (its finite closes read as consecutive)."""
+def _rsi_rows(C: np.ndarray, n: int, restart: bool = False) -> np.ndarray:
+    """Wilder's RSI per row. A member's missing days are skipped (its finite closes read as
+    consecutive); with ``restart`` (the index's own closes on the session grid) a missing close
+    ends the series and the RSI starts again after it, so no change spans two sessions."""
     N, T = C.shape
     out = np.full((N, T), np.nan)
     last = np.full(N, np.nan)
@@ -281,6 +305,11 @@ def _rsi_rows(C: np.ndarray, n: int) -> np.ndarray:
     for t in range(T):
         c = C[:, t]
         ok = np.isfinite(c)
+        if restart:
+            last = np.where(ok, last, np.nan)
+            steps = np.where(ok, steps, 0)
+            a = np.where(ok, a, 0.0)
+            b = np.where(ok, b, 0.0)
         has = ok & np.isfinite(last)
         d = np.where(has, c - np.nan_to_num(last), 0.0)
         up, dn = np.maximum(d, 0), np.maximum(-d, 0)
@@ -324,6 +353,121 @@ class Built:
     families: dict[str, tuple[str, str]]  # column -> (family, snapshot: close|preopen)
 
 
+#: Inputs the ``--check`` rebuild does not cut at the prior close, so it cannot see hindsight
+#: in them (owner's review of PR 709). Each is point in time by construction or noted here.
+NOT_CUT_BY_CHECK = (
+    "share counts: clean_counts compares each count with its neighbours, including later filings; "
+    "a company's first count is carried back before its first filing (backfilled); dated estimates "
+    "are joined by straight lines between fixed points, some after the day (weight per year below)",
+    "earnings releases: the whole table is read; a release counts only from its own time, but the "
+    "table's coverage (members found, foreign dates checked by hand in 2026) is today's",
+    "sectors: a member without a recorded earlier sector falls back to today's sector",
+    "membership: index changes as recorded today (point-in-time lists, reading 16/27)",
+)
+
+
+def _year_of(days: list[dt.date]) -> np.ndarray:
+    return np.array([d.year for d in days])
+
+
+def describe(inp: Inputs, built: Built) -> dict[str, Any]:
+    """What the manifest says about the inputs behind the table (owner's review of PR 709)."""
+    lake = inp.lake
+    dates = lake.dates
+    yr = _year_of(dates)
+    years = sorted(set(yr.tolist()))
+    S = index_series(inp)
+    gyr = _year_of(S.grid)
+    out: dict[str, Any] = {"not_cut_by_check": list(NOT_CUT_BY_CHECK)}
+    # 1. Sessions of the grid without a publisher's value, per year, from each series' first value.
+    gaps: dict[str, dict[str, int]] = {}
+    for name, arr in (("spx", S.P["spx"]), ("ndx", S.P["ndx"]), ("vix", S.V["vix"]), ("vxn", S.vxn)):
+        fin = np.flatnonzero(np.isfinite(arr))
+        if not len(fin):
+            continue
+        live = np.arange(len(arr)) >= fin[0]
+        gaps[name] = {str(y): int((~np.isfinite(arr) & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))}
+    out["missing_official_sessions"] = gaps
+    out["grid_note"] = (
+        "Before 2016 the grid is the days with an official S&P 500 close, so a missing S&P 500 close "
+        "cannot show there; from 2016 the NYSE calendar adds every session."
+    )
+    # 2. Weight resting on share counts that are not as filed, and the label checks.
+    lagged = np.zeros_like(lake.SRC)
+    lagged[:, 1:] = lake.SRC[:, :-1]
+    P = ol.member_returns(lake.C, lake.R)
+    sources: dict[str, Any] = {}
+    labels: dict[str, Any] = {}
+    coverage: dict[str, Any] = {}
+    by_id: dict[str, set[tuple[int, str]]] = {}
+    for iid, d, _s, _at, src, _c in inp.earnings or []:
+        by_id.setdefault(iid, set()).add((d.year, src))
+    for index in ol.INDEXES:
+        W = ol.weights(lake, index, prior_only=True)
+        live = W.sum(0) > 0
+        sources[index] = {
+            str(y): {name: round(100 * float((W[:, (yr == y) & live] * (lagged[:, (yr == y) & live] == code)).sum(0).mean()), 2)
+                     for name, code in ol.SOURCE_NAMES if code not in (ol.SRC_FILED, ol.SRC_NONE)}
+            for y in years if ((yr == y) & live).any()
+        }
+        px = inp.series.get(index, {})
+        official = np.array([np.nan] + [px[b] / px[a] - 1 if a in px and b in px else np.nan for a, b in zip(dates[:-1], dates[1:])])
+        rebuilt = (W * P).sum(0)
+        cols = built.columns[index]
+        bidx = {d: k for k, d in enumerate(built.days)}
+        chained = np.full(len(dates), np.nan)
+        for t, d in enumerate(dates):
+            k = bidx.get(d)
+            if k is not None:
+                chained[t] = (1 + cols["label_co"][k]) * (1 + cols["label_oc"][k]) - 1
+        rows = []
+        for y in years:
+            row: dict[str, Any] = {"year": int(y)}
+            for name, x in (("prior_weights_close_to_close", rebuilt), ("overnight_times_session", chained)):
+                k = (yr == y) & np.isfinite(official) & np.isfinite(x) & live
+                if k.sum() < 20:
+                    continue
+                a, b = x[k], official[k]
+                c = float(np.corrcoef(a, b)[0, 1])
+                agree = float(((a > 0) == (b > 0)).mean())
+                row[name] = {"days": int(k.sum()), "correlation": round(c, 4), "agreement": round(100 * agree, 1),
+                             "passes": bool(c >= 0.995 and agree >= 0.97)}
+            rows.append(row)
+        labels[index] = rows
+        if inp.earnings is not None:
+            ids = lake.ids
+            cov = {}
+            for y in years:
+                cols_y = np.flatnonzero((yr == y) & live)
+                if not len(cols_y):
+                    continue
+                entry = {}
+                for name, pick in (("any", None), ("edgar_8k", "edgar_8k"), ("foreign", "foreign")):
+                    has = np.array([any(yy == y and (pick is None or src == pick) for yy, src in by_id.get(i, ())) for i in ids])
+                    entry[name] = round(100 * float((W[:, cols_y] * has[:, None]).sum(0).mean()), 2)
+                cov[str(y)] = entry
+            coverage[index] = cov
+    out["share_count_weight_not_filed_pct"] = sources
+    out["label_check"] = labels
+    if inp.earnings is None:
+        out["earnings"] = "left out (--no-earnings): earnings columns are empty"
+    else:
+        counts: dict[str, int] = {}
+        null_at: dict[str, int] = {}
+        for _i, _d, session, at, src, conf in inp.earnings:
+            key = f"{src}/{conf}/{session}"
+            counts[key] = counts.get(key, 0) + 1
+            if at is None:
+                null_at[f"{src}/{session}"] = null_at.get(f"{src}/{session}", 0) + 1
+        out["earnings"] = {
+            "rows": len(inp.earnings),
+            "by_source_confidence_session": dict(sorted(counts.items())),
+            "without_time_by_source_session": dict(sorted(null_at.items())),
+            "member_weight_with_a_release_in_year_pct": coverage,
+        }
+    return out
+
+
 def _sector_of(inp: Inputs, ids: list[str]) -> list[tuple[str | None, str | None, str | None]]:
     return [inp.sector.get(i, (None, None, None)) for i in ids]
 
@@ -333,7 +477,17 @@ def index_grid(inp: Inputs) -> list[dt.date]:
     (Cboe's history from 1990) and every day of the members' bars. The index, volatility,
     credit and cross-asset columns read this grid, so their 200-day and 60-day windows are
     full from the first session of 2016 instead of filling up from the members' first bar."""
-    return sorted(set(inp.series.get("spx", {})) | set(inp.lake.dates))
+    lake_days = inp.lake.dates
+    days = set(inp.series.get("spx", {})) | set(lake_days)
+    if lake_days:
+        # From the members' first bar on, the NYSE calendar also says which sessions there were,
+        # so a session missing from every source still shows as a gap.
+        d, last = max(FIRST_SESSION - dt.timedelta(days=1), lake_days[0]), lake_days[-1]
+        while d <= last:
+            if is_session(d):
+                days.add(d)
+            d += dt.timedelta(days=1)
+    return sorted(days)
 
 
 @dataclass
@@ -377,14 +531,15 @@ def index_columns(s: IndexSeries, index: str, rows: list[int], events: dict[str,
     ``s.grid[g]`` for g in ``rows``, each read at the prior session's close ``s.grid[g - 1]``.
     One definition for the 2016+ table and the history before it (reading 6)."""
     other = "ndx" if index == "spx" else "spx"
-    # Features read closes carried forward over a missing day (only the past).
-    p, q = _ffill(s.P[index]), _ffill(s.P[other])
+    # The publishers' closes as held: a session without one leaves every column that would
+    # span it empty (a return never silently covers two sessions).
+    p, q = s.P[index], s.P[other]
     n_grid = len(s.grid)
-    rsi2, rsi14 = _rsi_rows(p[None, :], 2)[0], _rsi_rows(p[None, :], 14)[0]
+    rsi2, rsi14 = _rsi_rows(p[None, :], 2, restart=True)[0], _rsi_rows(p[None, :], 14, restart=True)[0]
     lr = np.full(n_grid, np.nan)
     lr[1:] = np.log(p[1:] / p[:-1])
     rv5, rv20 = _std(lr, 5), _std(lr, 20)
-    spread5 = _ret(_ffill(s.P["ndx"]), 5) - _ret(_ffill(s.P["spx"]), 5)
+    spread5 = _ret(s.P["ndx"], 5) - _ret(s.P["spx"], 5)
     streak = _streak(p)
     rets = {n: _ret(p, n) for n in (1, 2, 5, 10, 20, 60)}
     smas = {n: p / _mean(p, n) - 1 for n in (10, 20, 50, 200)}
@@ -487,7 +642,7 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
     sectors = _sector_of(inp, lake.ids)
     by_day: dict[dt.date, list[tuple[int, str, dt.datetime | None, str, str]]] = {}
     row_of = {i: k for k, i in enumerate(lake.ids)}
-    for iid, d, session, at, src, conf in inp.earnings:
+    for iid, d, session, at, src, conf in inp.earnings or []:
         if iid in row_of:
             by_day.setdefault(d, []).append((row_of[iid], session, at, src, conf))
     by_conf = {d: [e for e in es if e[3] != "foreign" or e[4] == "confirmed"] for d, es in by_day.items()}
@@ -504,7 +659,9 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
 
         icols = index_columns(S, index, g_rows, inp.events)
         br = ol.breadth(lake, index)
-        prior_table = ol.prior_close_table(inp.series.get(index, {}), inp.series.get("vix", {}), inp.series.get("baa10y", {}), dict(zip(dates, br.tolist())))
+        prior_table = ol.prior_close_table(
+            inp.series.get(index, {}), inp.series.get("vix", {}), inp.series.get("baa10y", {}), dict(zip(dates, br.tolist())), grid=S.grid
+        )
         # Members' pre-market activity (weighted trade count by 09:05) on each session that any
         # row needs, its own day and the 20 before, so a one-session build sees the same history.
         act = np.full(T, np.nan)
@@ -594,7 +751,8 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
                 "_shifted": _releases(by_day, dates[l], day, members, shift=True),
             }
             for tag, ks in runs.items():
-                put(f"earn_weight{tag}", "earnings", "preopen", float(W[ks, t].sum()) if ks else 0.0)
+                no = inp.earnings is None
+                put(f"earn_weight{tag}", "earnings", "preopen", np.nan if no else float(W[ks, t].sum()) if ks else 0.0)
                 put(f"earn_pre_move{tag}", "earnings", "preopen", _group_pre(lake, W, t, pm, ks) if (ks and pm is not None) else np.nan)
             # Labels of session t (never read by a feature).
             g_t = S.at[dates[t]]
@@ -771,7 +929,7 @@ def _parquet(b: Built, path: Path) -> None:
     pq.write_table(pa.concat_tables(tables), path)
 
 
-def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | None = None) -> dict[str, Any]:
+def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | None = None, notes: dict[str, Any] | None = None) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     _parquet(b, out_dir / "features.parquet")
     years = sorted({d.year for d in b.days})
@@ -792,6 +950,7 @@ def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | Non
         "data_sha256": data_hash(b),
         "columns": [{"name": k, "family": f, "snapshot": s} for k, (f, s) in b.families.items()],
         "missing_share": missing,
+        **({"inputs": notes} if notes else {}),
     }
     if history is not None and history.days:
         _parquet(history, out_dir / "history.parquet")
@@ -826,12 +985,18 @@ def compare_row(full: Built, cut: Built, day: dt.date, tol: float = 1e-9) -> lis
 
 
 def load_events(path: Path | None) -> dict[str, set[dt.date]]:
+    """Scheduled FOMC/CPI/NFP days by kind (the companion leaves unscheduled moves out). A release
+    on a day the stock market is closed (Good Friday) counts on the next session."""
     if not path or not path.exists():
         return {}
     raw = json.loads(path.read_text())
     if isinstance(raw, list):
-        return {"ANY": {dt.date.fromisoformat(d) for d in raw}}
-    return {k: {dt.date.fromisoformat(d) for d in v} for k, v in raw.items()}
+        raw = {"ANY": raw}
+
+    def on_session(d: dt.date) -> dt.date:
+        return d if is_session(d) else next_session(d)
+
+    return {k: {on_session(dt.date.fromisoformat(d)) for d in v} for k, v in raw.items() if k in ("FOMC", "CPI", "NFP", "ANY")}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -842,6 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--through", help="Sessions up to this day only (default: everything stored)")
     p.add_argument("--check", type=int, default=0, help="Sessions to rebuild cut at their prior close (no-lookahead test)")
     p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--no-earnings", action="store_true", help="Build without lab.earnings_release (earnings columns empty)")
     a = p.parse_args(argv)
     import time  # noqa: PLC0415
 
@@ -852,14 +1018,21 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = ol.outlook_dir(Path(a.home)) / "features" / VERSION_DIR
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         t0 = time.time()
-        inp = load_inputs(conn, events, through)
+        inp = load_inputs(conn, events, through, earnings=not a.no_earnings)
         t1 = time.time()
         built = build(inp)
         history = build_history(inp)
         t2 = time.time()
-        manifest = write(built, out_dir, through, history)
+        manifest = write(built, out_dir, through, history, describe(inp, built))
         ol.emit(stage="features", sessions=manifest["sessions"], columns=len(manifest["columns"]), load_s=round(t1 - t0, 1), build_s=round(t2 - t1, 1))
         print(f"{manifest['sessions']} sessions {manifest['first']}..{manifest['last']}, {len(manifest['columns'])} columns; data sha256 {manifest['data_sha256']}")
+        notes = manifest.get("inputs", {})
+        for index, rows in notes.get("label_check", {}).items():
+            bad = [f"{r['year']} {k}" for r in rows for k, v in r.items() if isinstance(v, dict) and not v["passes"]]
+            print(f"label check {index.upper()}: {'every year passes' if not bad else 'FAILS ' + ', '.join(bad)}")
+        for name, by_year in notes.get("missing_official_sessions", {}).items():
+            miss = {y: n for y, n in by_year.items() if n}
+            print(f"sessions without an official {name.upper()}: {sum(miss.values())} {miss if miss else ''}")
         if "history" in manifest:
             h = manifest["history"]
             print(f"member-free history {h['sessions']} sessions {h['first']}..{h['last']}; data sha256 {h['data_sha256']}")
@@ -872,7 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
             for k in sample:
                 day = pool[k]
                 prior = built.days[built.days.index(day) - 1]
-                cut_inp = load_inputs(conn, events, prior, next_day=day)
+                cut_inp = load_inputs(conn, events, prior, next_day=day, earnings=not a.no_earnings)
                 cut = build(cut_inp, only=day)
                 bad = compare_row(built, cut, day)
                 report.append({"day": str(day), "differences": bad})

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 import numpy as np
+import pytest
 
 from lab import outlook_features as f
 from tests.test_lab_outlook import lake_of
@@ -188,3 +189,93 @@ def test_the_member_free_history_reads_nothing_after_its_prior_close(monkeypatch
     early = f.build_history(inp, first=before[0], before=dates[1])
     assert np.isnan(early.columns["spx"]["cal_fomc"][0]) and early.columns["spx"]["cal_fomc"][-1] == 0
     assert np.isfinite(early.columns["spx"]["cal_dow_0"]).all()
+
+
+def test_a_rolling_mean_is_empty_only_where_its_window_has_a_gap():
+    x = np.arange(30, dtype=float)
+    x[10] = np.nan
+    m = f._mean(x, 5)
+    assert np.isnan(m[10:15]).all() and np.isclose(m[15], x[11:16].mean()) and np.isclose(m[9], x[5:10].mean())
+    _, full, dates, official, vix, pm = world(330)
+    gap = {d: v for d, v in vix.items() if d != dates[100]}
+    c = f.build(_inputs(full, dates, official, gap, pm), first=dates[1]).columns["spx"]
+    i = dates.index(dates[101]) - 1  # the row of the session after the missing day reads it
+    assert np.isnan(c["vol_vix"][i]) and np.isfinite(c["vol_vix_vs_ma20"][i + 21 :]).all()
+
+
+def test_a_missing_official_close_leaves_the_columns_that_span_it_empty():
+    _, full, dates, official, vix, pm = world(330)
+    gone = dates[200]
+    holed = {d: v for d, v in official.items() if d != gone}
+    a = f.build(_inputs(full, dates, official, vix, pm), first=dates[1]).columns["spx"]
+    b = f.build(_inputs(full, dates, holed, vix, pm), first=dates[1]).columns["spx"]
+    row = lambda d: dates.index(d) - 1  # noqa: E731 - row of session d (rows start at dates[1])
+    after, next2 = dates[201], dates[202]
+    # Session 201 reads the close of 200 (missing); session 202 reads 201/200: both empty, never 0 or a 2-day return.
+    for name in ("own_ret_1", "own_rsi2", "own_streak", "own_rv5"):
+        assert np.isnan(b[name][row(after)]), name
+    assert np.isnan(b["own_ret_1"][row(next2)]) and np.isnan(b["label_cc"][row(dates[200])]) and np.isnan(b["label_cc"][row(after)])
+    assert np.isclose(b["own_ret_1"][row(dates[203])], a["own_ret_1"][row(dates[203])])
+    # The setups' 5-day look-back would span it: flags unknown, then back.
+    for d in dates[201:207]:
+        assert np.isnan(b["setup_dip_loose"][row(d)]), d
+    assert np.isfinite(b["setup_dip_loose"][row(dates[208])])
+    # Untouched sessions are unchanged.
+    assert np.array_equal(a["own_ret_5"][: row(gone)], b["own_ret_5"][: row(gone)], equal_nan=True)
+    # The manifest counts the gap.
+    inp = _inputs(full, dates, holed, vix, pm)
+    notes = f.describe(inp, f.build(inp, first=dates[1]))
+    assert notes["missing_official_sessions"]["spx"][str(gone.year)] == 1
+
+
+def test_built_without_earnings_the_earnings_columns_are_empty_not_zero(monkeypatch):
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    none = f.Inputs(inp.lake, inp.series, inp.premarket, inp.etf, inp.sector, None, inp.events)
+    c = f.build(none, only=dates[201]).columns["spx"]
+    assert np.isnan(c["earn_weight"][0]) and np.isnan(c["earn_weight_confirmed"][0])
+    assert f.describe(none, f.build(none, first=dates[1]))["earnings"].startswith("left out")
+
+    # A store without the earnings table stops the build (it used to read as no releases).
+    class Store:
+        def execute(self, sql, *args):
+            class Rows:
+                def fetchone(self):
+                    return (False,)
+
+                def fetchall(self):
+                    return []
+
+            return Rows()
+
+    monkeypatch.setattr(f.ol, "load_lake", lambda *a, **k: full)
+    monkeypatch.setattr(f.ol, "load_series", lambda *a, **k: {})
+    monkeypatch.setattr(f.ol, "load_premarket", lambda *a, **k: {})
+    with pytest.raises(SystemExit, match="earnings_release is missing"):
+        f.load_inputs(Store(), {})
+    assert f.load_inputs(Store(), {}, earnings=False).earnings is None
+
+
+def test_the_manifest_reports_label_checks_count_sources_and_earnings(tmp_path):
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    built = f.build(inp, first=dates[1])
+    notes = f.describe(inp, built)
+    year = str(dates[100].year)
+    assert notes["label_check"]["spx"][0]["prior_weights_close_to_close"]["passes"]
+    assert notes["label_check"]["spx"][0]["overnight_times_session"]["passes"]
+    assert set(notes["share_count_weight_not_filed_pct"]["spx"][year]) == {"weighted", "stale", "estimate", "backfilled"}
+    e = notes["earnings"]
+    assert e["rows"] == 4 and e["without_time_by_source_session"] == {"foreign/after_close": 1}
+    assert e["by_source_confidence_session"]["edgar_8k/confirmed/before_open"] == 2
+    assert 0 < e["member_weight_with_a_release_in_year_pct"]["spx"][year]["any"] <= 100
+    assert len(notes["not_cut_by_check"]) == 4
+    m = f.write(built, tmp_path, None, None, notes)
+    assert m["inputs"]["label_check"] == notes["label_check"]
+
+
+def test_events_on_a_closed_day_count_on_the_next_session(tmp_path):
+    p = tmp_path / "events.json"
+    p.write_text('{"CPI": ["2017-04-14", "2024-12-11"], "FOMC": ["2024-12-18"], "unscheduled": ["2020-03-03"]}')
+    ev = f.load_events(p)
+    assert ev == {"CPI": {dt.date(2017, 4, 17), dt.date(2024, 12, 11)}, "FOMC": {dt.date(2024, 12, 18)}}

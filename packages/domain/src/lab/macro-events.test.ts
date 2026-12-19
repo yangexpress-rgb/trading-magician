@@ -37,4 +37,17 @@ describe('macro release table (index outlook §5)', () => {
     expect(isQuarterlyOpex('2026-12-18')).toBe(true);
     expect(isQuarterlyOpex('2026-11-20')).toBe(false);
   });
+
+  it('marks the two unscheduled 2020 cuts, which the outlook leaves out of its features', () => {
+    const unscheduled = MACRO_EVENTS.filter((e) => e.note?.startsWith('unscheduled'));
+    expect(unscheduled.map((e) => [e.day, e.kind])).toEqual([
+      ['2020-03-03', 'FOMC'],
+      ['2020-03-15', 'FOMC'],
+    ]);
+    // 2020's scheduled March 18 meeting was replaced by the Sunday cut: seven scheduled statements.
+    const scheduled2020 = MACRO_EVENTS.filter(
+      (e) => e.kind === 'FOMC' && e.day.startsWith('2020') && !unscheduled.includes(e),
+    );
+    expect(scheduled2020).toHaveLength(7);
+  });
 });
