@@ -5,6 +5,7 @@ import type { LabSymbolBarsAnswer } from '@tm/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
+import { LAB_EARNINGS_SCHEMA } from '../src/lab-earnings';
 import {
   afterHoursCoverage,
   afterHoursFrom,
@@ -12,8 +13,9 @@ import {
   fetchAfterHoursDay,
   isClosingPrint,
   LAB_AFTERHOURS_SCHEMA,
-  otherCompanyAfterHours,
+  largeMoveDays,
   summarizeAfterHours,
+  unconfirmedAfterHours,
   type AfterHoursBar,
 } from '../src/lab-afterhours';
 import type { AskBars } from '../src/lab-premarket';
@@ -57,6 +59,8 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
       ahVwap: (249.2 * 100 + 250.5 * 300) / 400,
       ahClosePrints: 0,
       ahOtherCompany: false,
+      ahLargeBars: 0,
+      ahUnconfirmed: false,
     });
     const none = summarizeAfterHours('2024-12-18', 'XYZ', 'XYZ', []);
     expect([none.ahBars, none.ahTrades, none.ahLast, none.ahVwap]).toEqual([0, 0, null, null]);
@@ -82,15 +86,42 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
     expect([only.ahBars, only.ahLast]).toEqual([0, null]);
   });
 
-  it('reads a last price far from the day’s own close as another company’s', () => {
-    const row = summarizeAfterHours('2024-12-18', 'IR', 'IR', [
-      bar('2024-12-18T22:00:00Z', 31, 5, 1),
-    ]);
-    expect(otherCompanyAfterHours(row, 54.5)).toBe(true);
-    expect(otherCompanyAfterHours(row, 33)).toBe(false);
-    // An earnings move of 20% stays.
-    expect(otherCompanyAfterHours(row, 38.7)).toBe(false);
-    expect(otherCompanyAfterHours(row, null)).toBe(false);
+  it('reads a large move only when a release or a second bar confirms it', () => {
+    // One lone bar 43% below the 54.50 close (a bad print, as on 2019-06-24).
+    const lone = summarizeAfterHours(
+      '2024-12-18',
+      'IR',
+      'IR',
+      [bar('2024-12-18T21:10:00Z', 54.6, 50, 4), bar('2024-12-18T22:00:00Z', 31, 5, 1)],
+      54.5,
+    );
+    expect(lone.ahLargeBars).toBe(1);
+    expect(unconfirmedAfterHours(lone, 54.5, false)).toBe(true);
+    // The member reported that evening: the move stands.
+    expect(unconfirmedAfterHours(lone, 54.5, true)).toBe(false);
+    // Two bars beyond 10%: the move stands without a release.
+    const traded = summarizeAfterHours(
+      '2024-12-18',
+      'IR',
+      'IR',
+      [bar('2024-12-18T21:10:00Z', 47, 900, 80), bar('2024-12-18T22:00:00Z', 46.5, 500, 60)],
+      54.5,
+    );
+    expect(traded.ahLargeBars).toBe(2);
+    expect(unconfirmedAfterHours(traded, 54.5, false)).toBe(false);
+    // A bar beyond 10% on the other side does not confirm a move down.
+    const across = summarizeAfterHours(
+      '2024-12-18',
+      'IR',
+      'IR',
+      [bar('2024-12-18T21:10:00Z', 61, 50, 4), bar('2024-12-18T22:00:00Z', 31, 5, 1)],
+      54.5,
+    );
+    expect(across.ahLargeBars).toBe(1);
+    expect(unconfirmedAfterHours(across, 54.5, false)).toBe(true);
+    // Within 10% of the close, or no close: not judged.
+    expect(unconfirmedAfterHours(lone, 33, false)).toBe(false);
+    expect(unconfirmedAfterHours(lone, null, false)).toBe(false);
   });
 });
 
@@ -119,6 +150,7 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
     localDatabase(store.sql);
     for (const ddl of LAB_SCHEMA) await store.sql.unsafe(ddl);
     for (const ddl of LAB_AFTERHOURS_SCHEMA) await store.sql.unsafe(ddl);
+    for (const ddl of LAB_EARNINGS_SCHEMA) await store.sql.unsafe(ddl);
     await store.sql`
       insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
       values ('sp500', 'AAPL', ${AAPL}, '2000-01-03', null),
@@ -138,7 +170,7 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
-  it('asks for 16:05 to 20:00 and stores one row a member, another company’s left out', async () => {
+  it('asks for 16:05 to 20:00 and stores one row a member, an unconfirmed large move flagged', async () => {
     feed = {
       // A trade at 16:05 and the closing print at 16:26 (at the 248.50 close): the print is left out.
       AAPL: JSON.stringify([
@@ -150,10 +182,11 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
     const r = await fetchAfterHoursDay(store.sql, ask, DAY);
     expect(asked).toEqual([{ symbols: ['AAPL', 'MSFT'], from: '16:05', to: '20:00' }]);
     expect(r.members).toBe(2);
-    expect(r.withBars).toBe(1);
+    // MSFT traded (one bar 54% below its close, no release): kept, its price flagged.
+    expect(r.withBars).toBe(2);
     expect([r.held, r.closePrints]).toEqual([true, 1]);
-    expect(r.dropped).toHaveLength(1);
-    expect(r.dropped[0]).toContain('MSFT as MSFT');
+    expect(r.unconfirmed).toHaveLength(1);
+    expect(r.unconfirmed[0]).toContain('MSFT as MSFT');
     const rows = await store.sql<
       {
         symbol: string;
@@ -162,9 +195,12 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
         ah_last: number | null;
         ah_close_prints: number;
         ah_other_company: boolean;
+        ah_large_bars: number;
+        ah_unconfirmed: boolean;
       }[]
     >`
-      select symbol, ah_bars, ah_trades, ah_last, ah_close_prints, ah_other_company
+      select symbol, ah_bars, ah_trades, ah_last, ah_close_prints, ah_other_company,
+             ah_large_bars, ah_unconfirmed
         from lab.afterhours order by symbol`;
     expect(rows.map((x) => ({ ...x }))).toEqual([
       {
@@ -174,16 +210,39 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
         ah_last: 249,
         ah_close_prints: 1,
         ah_other_company: false,
+        ah_large_bars: 0,
+        ah_unconfirmed: false,
       },
       {
         symbol: 'MSFT',
-        ah_bars: 0,
-        ah_trades: 0,
-        ah_last: null,
+        ah_bars: 1,
+        ah_trades: 2,
+        ah_last: 200,
         ah_close_prints: 0,
-        ah_other_company: true,
+        ah_other_company: false,
+        ah_large_bars: 1,
+        ah_unconfirmed: true,
       },
     ]);
+    // Read under the large-move rule already: `--again large` does not list it again.
+    expect(await largeMoveDays(store.sql)).toEqual([]);
+    await store.sql`update lab.afterhours_day set rule = null where day = ${DAY}`;
+    expect(await largeMoveDays(store.sql)).toEqual([DAY]);
+  });
+
+  it('a release out by 21:25 that evening confirms the move; one after 21:25 does not', async () => {
+    // 21:40 New York: after the cut, so MSFT's move stays unconfirmed.
+    await store.sql`
+      insert into lab.earnings_release (instrument_id, symbol, day, session, announced_at, source, confidence)
+      values (${MSFT}, 'MSFT', ${DAY}, 'after_close', '2024-12-19T02:40:00Z', 'edgar_8k', 'confirmed')`;
+    expect((await fetchAfterHoursDay(store.sql, ask, DAY)).unconfirmed).toHaveLength(1);
+    // 16:05 New York: the move stands.
+    await store.sql`
+      update lab.earnings_release set announced_at = '2024-12-18T21:05:00Z' where symbol = 'MSFT'`;
+    expect((await fetchAfterHoursDay(store.sql, ask, DAY)).unconfirmed).toHaveLength(0);
+    // Back to unconfirmed for the tests below.
+    await store.sql`delete from lab.earnings_release`;
+    expect((await fetchAfterHoursDay(store.sql, ask, DAY)).unconfirmed).toHaveLength(1);
   });
 
   it('fetches again a day stored with no member trading, and only that day', async () => {
@@ -207,14 +266,24 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
         year: 2024,
         days: 2,
         emptyDays: 0,
-        medianShare: 0.5,
+        medianShare: 0.75,
         minShare: 0.5,
-        medianTrades: 6,
+        medianTrades: 6.5,
         closePrints: 1,
-        closePrintShare: 1 / 3,
-        otherCompanyRows: 1,
+        closePrintShare: 1 / 4,
+        otherCompanyRows: 0,
+        unconfirmedRows: 1,
       },
     ]);
+    // `--again`: a held day is read again when named, and only the named days.
+    asked.length = 0;
+    const again = await fetchAfterHours(
+      store.sql,
+      { ask: (_k, req) => ask(req as never) as never },
+      { from: '2024-12-17', to: DAY, again: [DAY] },
+    );
+    expect(again).toBe(1);
+    expect(asked).toHaveLength(1);
   });
 
   it('does not read a day before 95% of its members’ closes are in, and says why', async () => {

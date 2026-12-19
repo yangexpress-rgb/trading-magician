@@ -607,9 +607,11 @@ def test_vix_futures_load_by_contract_and_after_hours_only_finished_days():
     # The contract settling on the day itself is left out; which two are front and second is the build's.
     assert f.ol.load_vx(Store(lambda sql: rows)) == {d: {dt.date(2025, 1, 22): 17.0, dt.date(2025, 2, 19): 18.0, dt.date(2025, 3, 18): 18.5}}
     days = [(d,)]
-    ah = [(d, "AAPL", 4, 250.5, 120)]
+    # An unconfirmed large move (one lone bar, no release; owner 2026-12-19) traded, so it keeps its
+    # bars for the coverage, but its price is not read as a move.
+    ah = [(d, "AAPL", 4, 250.5, 120, False), (d, "ZBH", 1, 80.0, 2, True)]
     got = f.ol.load_afterhours(Store(lambda sql: ah if "join" in sql else days))
-    assert got == {d: {"AAPL": (4, 250.5, 120)}}
+    assert got == {d: {"AAPL": (4, 250.5, 120), "ZBH": (1, None, 2)}}
 
 
 def test_the_manifest_counts_after_hours_coverage_and_the_new_series_by_year():
@@ -620,3 +622,27 @@ def test_the_manifest_counts_after_hours_coverage_and_the_new_series_by_year():
     year = str(dates[100].year)
     assert m["afterhours_spx"][year]["sessions"] > 0 and 0 < m["afterhours_spx"][year]["median_coverage_pct"] <= 100
     assert m["skew"]["first_day"] == str(dates[0]) and m["vx_front_and_second"]["first_day"] == str(dates[0])
+
+
+def test_availability_counts_only_days_seen_live_from_the_arrival_log():
+    ny = f._ny()
+
+    class Store:
+        def execute(self, sql, *args):
+            class Rows:
+                def fetchone(self):
+                    return (True,)
+
+                def fetchall(self):
+                    # 2026-12-18 fetched by Saturday's backfill (within three days, but before the
+                    # live log); 2026-12-21 seen live at 18:00 New York.
+                    return [
+                        (dt.date(2026, 12, 18), dt.datetime(2026, 12, 19, 15, 0, tzinfo=ny)),
+                        (dt.date(2026, 12, 21), dt.datetime(2026, 12, 21, 18, 0, tzinfo=ny)),
+                    ]
+
+            return Rows()
+
+    got = f.availability(Store())
+    for name in ("skew", "vx_settlement", "afterhours"):
+        assert got[name] == {"days_seen_live": 1, "in_hand_by_2130_pct": 100.0, "in_hand_by_0910_next_pct": 100.0}

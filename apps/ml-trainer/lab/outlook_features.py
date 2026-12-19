@@ -506,11 +506,18 @@ HALF_DAY_CLOSE = dt.time(13, 0)
 FREEZE_PREOPEN = dt.time(9, 10)
 
 
+# The live arrival log's first day (companion ARRIVAL_LOG_FROM): days before it were loaded by
+# backfills, never seen as they were posted.
+AVAILABILITY_FROM = dt.date(2026, 12, 21)
+
+
 def availability(conn: Any) -> dict[str, Any]:
     """When this computer first held each day's SKEW, VIX futures and after-hours (reading 52):
-    only days first seen within three days of their date count (a backfill's first_seen is the
-    fetch time, not the posting time). Per input, how many such days and the share in hand by
-    the evening freeze (21:30 that day) and by the pre-open freeze (09:10 the next session)."""
+    only days from ``AVAILABILITY_FROM`` (the arrival log's first live day) first seen within three
+    days of their date count (a backfill's first_seen is the fetch time, not the posting time, and
+    a backfill run within three days of a date would otherwise count as seen live). Per input, how
+    many such days and the share in hand by the evening freeze (21:30 that day) and by the
+    pre-open freeze (09:10 the next session)."""
     tz = _ny()
     out: dict[str, Any] = {}
     queries = {
@@ -526,7 +533,7 @@ def availability(conn: Any) -> dict[str, Any]:
         seen = []
         for d, at in conn.execute(q).fetchall():
             local = at.astimezone(tz)
-            if (local.date() - d).days <= 3:
+            if d >= AVAILABILITY_FROM and (local.date() - d).days <= 3:
                 seen.append((d, local))
         evening = sum(1 for d, at in seen if at <= dt.datetime.combine(d, FREEZE_EVENING, tz))
         preopen = sum(1 for d, at in seen if at <= dt.datetime.combine(next_session(d), FREEZE_PREOPEN, tz))
