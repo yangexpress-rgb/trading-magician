@@ -433,8 +433,12 @@ export function outlookPrepare(
             (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request),
             session.prior,
           );
+          // Not read before 95% of the members' closes are in: the day stays not held, so the
+          // evening's after-hours columns are missing (listed by the stage), never 0.
           log?.(
-            `index outlook: ${session.prior}: ${r.withBars}/${r.members} members traded after the close`,
+            r.reason
+              ? `index outlook: ${session.prior}'s after-hours not read: ${r.reason}`
+              : `index outlook: ${session.prior}: ${r.withBars}/${r.members} members traded after the close, ${r.closePrints} closing print(s) left out`,
           );
         });
       const cut = open

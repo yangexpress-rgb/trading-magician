@@ -20,6 +20,7 @@ const AAPL = '00000000-0000-4000-8000-0000000000b1';
 let dir: string;
 let store: LocalStore;
 let calls: string[] = [];
+let lines: string[] = [];
 
 const cloud = {
   ask: async <T>(kind: 'lab_symbol_bars' | 'index_quotes', request: unknown): Promise<T> => {
@@ -49,7 +50,8 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
-  const prepare = () => outlookPrepare(store.sql, cloud, () => undefined, undefined, fetchText);
+  const prepare = () =>
+    outlookPrepare(store.sql, cloud, (l) => lines.push(l), undefined, fetchText);
   const kinds = (list: string[]) => [...new Set(list)];
 
   it('reads the VIX futures after the pre-market bars on the pre-open', async () => {
@@ -63,14 +65,22 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
     expect(kinds(calls)).toEqual(['index file', 'bars 04:00-09:35', 'vx']);
   });
 
-  it('reads the after-hours from 20:00 and the VIX futures last on the evening', async () => {
+  it('reads the after-hours from 20:00 once the members’ closes are in, and the VIX futures last', async () => {
+    const evening = { day: '2026-12-21', prior: '2026-12-18' };
+    // 2026-12-18 21:30 New York, the evening snapshot for Monday; AAPL's close not in yet.
     calls = [];
-    // 2026-12-18 21:30 New York, the evening snapshot for Monday.
-    await prepare()(
-      'close',
-      { day: '2026-12-21', prior: '2026-12-18' },
-      new Date('2026-12-19T02:30:00Z'),
+    lines = [];
+    await prepare()('close', evening, new Date('2026-12-19T02:30:00Z'));
+    expect(calls.some((c) => c.startsWith('bars'))).toBe(false);
+    expect(lines.join('\n')).toContain(
+      "2026-12-18's after-hours not read: 0/1 members have their 2026-12-18 close",
     );
+    // The close arrives: the after-hours are read, then the VIX futures.
+    await store.sql`
+      insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw)
+      values (${AAPL}, '1d', '2026-12-18', 250, 252, 249, 251, 1000, 251, 1000)`;
+    calls = [];
+    await prepare()('close', evening, new Date('2026-12-19T02:32:00Z'));
     expect(kinds(calls).filter((c) => c !== 'index_quotes')).toEqual([
       'index file',
       'bars 16:05-20:00',
@@ -78,11 +88,7 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
     ]);
     // Before 20:00 the after-hours are not read yet.
     calls = [];
-    await prepare()(
-      'close',
-      { day: '2026-12-21', prior: '2026-12-18' },
-      new Date('2026-12-19T00:30:00Z'),
-    );
+    await prepare()('close', evening, new Date('2026-12-19T00:30:00Z'));
     expect(calls.some((c) => c.startsWith('bars'))).toBe(false);
   });
 
