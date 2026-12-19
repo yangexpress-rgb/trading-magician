@@ -69,7 +69,7 @@ describe('the index outlook card', () => {
   it('evening + pre-open: the pre-market benchmark leads, evening-only rows are tagged', () => {
     const t = text(card({ snapshots: [EVENING, PREOPEN], calls: [CALL] }));
     expect(t).toContain(
-      "Up for the day 41% Benchmark: this morning's pre-market move · ML model 43% (not yet proven)",
+      "Up for the day 41% · leans down Benchmark: this morning's pre-market move · ML model 43% (not yet proven)",
     );
     expect(t).toContain('Updated with pre-market data (locked Mon, Dec 21, 9:10 AM ET)');
     expect(t).toContain('Up at the open 58% evening run Benchmark: VIX level');
@@ -77,7 +77,21 @@ describe('the index outlook card', () => {
       'Pre-market by 9:05 AM: −0.21%; companies making up 93% of the index had traded.',
     );
     expect(t).toContain(
-      'Your call: S&P 500 up, 70% sure. Saved 8:42 AM ET. You can change it until 9:30 AM.',
+      'Your call: S&P 500 up, 70% sure. Saved 8:42 AM ET. You can change it until 9:30 AM. Why: Strong week, pre-market only a little lower',
+    );
+    // 58% and above: no lean words beside the number.
+    expect(t).not.toContain('58% · leans down');
+  });
+
+  it('the form greys How sure? with the saved percentage beside Keep my call, a dash beside No call', () => {
+    const html = card({ snapshots: [EVENING, PREOPEN], calls: [CALL] });
+    // S&P 500 has a saved 70% call: the greyed box shows 70%, not the 60% default.
+    expect(html).toMatch(
+      /aria-label="How sure, S&amp;P 500\?"[^>]*disabled[^>]*>\s*<option value="" selected="">70%<\/option>/,
+    );
+    // Nasdaq-100 has none: a dash.
+    expect(html).toMatch(
+      /aria-label="How sure, Nasdaq-100\?"[^>]*disabled[^>]*>\s*<option value="" selected="">—<\/option>/,
     );
   });
 
@@ -85,7 +99,7 @@ describe('the index outlook card', () => {
     const t = text(card({ snapshots: [EVENING, PREOPEN_PASSED] }));
     expect(t).toContain('The main number is the machine-learning model’s where it has passed');
     expect(t).toContain(
-      "Up for the day 43% ML model (passed its tests) · Benchmark: this morning's pre-market move 41%",
+      "Up for the day 43% · leans down ML model (passed its tests) · Benchmark: this morning's pre-market move 41%",
     );
   });
 
