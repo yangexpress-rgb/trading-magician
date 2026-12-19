@@ -56,19 +56,49 @@ def test_counts_filed_on_the_other_side_of_a_split_are_converted_and_wild_ones_r
     assert D("2020-01-07") == kept[0][0]
 
 
-def test_estimates_are_dated_and_do_not_stretch_with_the_loaded_period():
-    short, long = grid("2024-12-30", 3), grid("2024-12-30", 400)
+def test_estimates_are_dated_by_their_filing_and_do_not_stretch_with_the_loaded_period():
+    short, long = grid("2024-11-12", 3), grid("2024-11-12", 400)
     a, b = o.estimate_path("V", short), o.estimate_path("V", long)
     assert a is not None and b is not None
-    assert a[1] == b[1] == 1.98e9  # 2024-12-31, whatever else is loaded
-    assert b[-1] == 1.93e9 and o.estimate_path("MSFT", short) is None
-    # Step-wise: between two dated points a day keeps the earlier one, never a line to the later.
+    # Visa's 10-K was filed 2024-11-13: the old count stands that day, the new one from the next.
+    assert a.tolist() == b[:3].tolist() == [1.594e9, 1.594e9, 1.733e9]
+    assert b[-1] == 1.65971e9 and o.estimate_path("MSFT", short) is None
+    # Step-wise: between two filings a day keeps the earlier count, never a line to the later.
     pts = sorted(o.ESTIMATED_COUNTS["V"])
     first, second = np.datetime64(pts[0][0], "D"), np.datetime64(pts[1][0], "D")
-    between = np.array([first, first + (second - first) // 2, second - 1, second])
-    assert o.estimate_path("V", between).tolist() == [pts[0][1], pts[0][1], pts[0][1], pts[1][1]]
+    one = np.timedelta64(1, "D")
+    between = np.array([first, first + one, first + (second - first) // 2, second, second + one])
+    path = o.estimate_path("V", between).tolist()
+    assert path[1:] == [pts[0][1], pts[0][1], pts[0][1], pts[1][1]]
+    assert path[0] == pts[0][1]  # before the first filing the first point is carried back ...
+    assert np.isnan(o.estimate_path("V", between, carry_back=False)[0])  # ... unless asked not to
     shares, src, _ = o.share_path("GOOGL", [o.Count(short[0], short[0], 5.0)], short, np.ones(3))
-    assert src.tolist() == [o.SRC_ESTIMATE] * 3 and shares[1] == 6.13e8
+    assert src.tolist() == [o.SRC_ESTIMATE] * 3 and shares[1] == 6.23e8
+
+
+def test_before_a_members_first_filed_count_a_dated_estimate_stands():
+    # Broadcom (owner's review of PR 710): Avago's count from the day after its 10-K, the merged
+    # count from the day after the 8-K12B/A, then the first filed count from the day after it.
+    days = grid("2015-12-14", 70)
+    D = np.datetime64
+    first = o.Count(D("2016-03-10"), D("2016-03-01"), 3.9044796e8)
+    shares, src, _ = o.share_path("AVGO", [first], days, np.ones(len(days)))
+    at = {str(d): k for k, d in enumerate(days)}
+    assert src[at["2015-12-17"]] == o.SRC_BACKFILLED  # before any filing: left to filed_counts_only
+    assert shares[at["2015-12-18"]] == 2.76489575e8 and src[at["2015-12-18"]] == o.SRC_ESTIMATE
+    assert shares[at["2016-03-02"]] == 2.76489575e8 and shares[at["2016-03-03"]] == 3.90e8
+    assert shares[at["2016-03-10"]] == 3.90e8 and src[at["2016-03-10"]] == o.SRC_ESTIMATE
+    assert shares[at["2016-03-11"]] == 3.9044796e8 and src[at["2016-03-11"]] == o.SRC_FILED
+    # Without a filed count at all the estimate is not stretched back before its first filing.
+    none, src_none, _ = o.share_path("DD", [], grid("2017-08-28", 6), np.ones(6))
+    assert np.isnan(none[:4]).all() and none[4] == 2.335972222e9 and src_none[4] == o.SRC_ESTIMATE
+
+
+def test_every_estimate_point_is_a_filing_date_and_ascending():
+    for symbol, points in o.ESTIMATED_COUNTS.items():
+        dates = [dt.date.fromisoformat(d) for d, _ in points]
+        assert dates == sorted(dates) and len(set(dates)) == len(dates), symbol
+        assert all(v > 0 for _, v in points), symbol
 
 
 def test_two_member_classes_share_the_company_value_evenly():
@@ -371,14 +401,15 @@ def test_ndx_weights_a_low_float_member_on_three_times_its_float():
 
 
 def test_foreign_members_without_a_filed_count_use_the_sourced_ones():
+    # On 2025-12-31 the count in force is the one filed in 2025 (as of 2024-12-31): a year-end
+    # count is read only from the day after its annual report was filed (Mac, 2026-12-19).
     days = grid("2025-12-29", 5)
-    for symbol, at_year_end in (("ARM", None), ("ASML", 3.85418e8), ("CCEP", 4.49087e8), ("FER", 7.20626e8), ("NBIS", 2.53017e8), ("TRI", 4.48853e8)):
+    for symbol, in_force in (("ARM", 1.056514e9), ("ASML", 3.93284e8), ("CCEP", 4.60947e8), ("FER", 7.21807e8), ("NBIS", 2.35754e8), ("TRI", 4.50473e8)):
         shares, src, _ = o.share_path(symbol, [], days, np.ones(5))
         assert src.tolist() == [o.SRC_ESTIMATE] * 5
-        if at_year_end:
-            assert shares[2] == at_year_end  # 2025-12-31
-        else:
-            assert 1.056e9 < shares[2] < 1.065e9
+        assert shares[2] == in_force, symbol  # 2025-12-31
+    shares, _, _ = o.share_path("ASML", [], np.array([np.datetime64("2026-02-25"), np.datetime64("2026-02-26")]), np.ones(2))
+    assert shares.tolist() == [3.93284e8, 3.85418e8]  # its 2025 count from the day after the 20-F
 
 
 def test_a_company_with_an_unlisted_class_is_counted_on_its_listed_class():
