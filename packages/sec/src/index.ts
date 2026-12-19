@@ -28,6 +28,7 @@ export {
 export type * from './types';
 export {
   acceptanceTimes,
+  parseAcceptance,
   fetchPointInTime,
   filedDateAvailability,
   pointInTimeObservations,

@@ -1310,6 +1310,13 @@
       "when": 1797620755611,
       "tag": "0187_index_quotes_fetch",
       "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1797643457382,
+      "tag": "0188_sec_acceptance_utc",
+      "breakpoints": true
     }
   ]
 }
