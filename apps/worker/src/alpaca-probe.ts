@@ -16,6 +16,37 @@ const INDEXES = ['SPX', 'NDX', 'VIX'] as const;
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * The second check (owner's card after the first run, 2026-12-19): SPX contracts with strikes
+ * within 3% of the given SPX level and expiring within 35 days, where implied volatility and
+ * greeks would show if the plan gives them, and the weeklies asked for as the underlying SPXW
+ * (the first run's `root_symbol: SPXW` under SPX returned 0 contracts). Options only: the index
+ * steps were refused with 403 and are not asked again.
+ */
+export function nearMoneySteps(now: Date, spxLevel: number): Step[] {
+  const bounds = {
+    strike_price_gte: String(Math.floor(spxLevel * 0.97)),
+    strike_price_lte: String(Math.ceil(spxLevel * 1.03)),
+    expiration_date_gte: day(now),
+    expiration_date_lte: day(new Date(now.getTime() + 35 * 86_400_000)),
+    limit: '20',
+  };
+  const steps: Step[] = [];
+  for (const feed of ['opra', 'indicative']) {
+    steps.push({
+      name: `SPX near-money snapshots, ${feed}`,
+      path: '/v1beta1/options/snapshots/SPX',
+      query: { feed, root_symbol: 'SPX', ...bounds },
+    });
+    steps.push({
+      name: `SPXW near-money snapshots, ${feed}`,
+      path: '/v1beta1/options/snapshots/SPXW',
+      query: { feed, ...bounds },
+    });
+  }
+  return steps;
+}
+
 /** The fixed requests, relative to `now`. */
 export function probeSteps(now: Date): Step[] {
   const week = day(new Date(now.getTime() - 7 * 86_400_000));
@@ -103,9 +134,10 @@ export function summarise(path: string, body: unknown): Record<string, unknown> 
 export async function runAlpacaProbe(
   client: Pick<AlpacaClient, 'data'>,
   now: Date = new Date(),
+  spxLevel?: number,
 ): Promise<AlpacaProbeAnswer> {
   const steps: AlpacaProbeStep[] = [];
-  for (const s of probeSteps(now)) {
+  for (const s of spxLevel === undefined ? probeSteps(now) : nearMoneySteps(now, spxLevel)) {
     try {
       const body = await client.data<unknown>(s.path, s.query);
       steps.push({ ...s, status: 200, summary: summarise(s.path, body) });

@@ -247,7 +247,8 @@ export const FETCH_REQUESTS = {
   /** The strip's index quotes, read now (N795). */
   index_quotes: z.object({}),
   /** The fixed Alpaca coverage check: no parameters, so it can ask for nothing else. */
-  alpaca_probe: z.object({}),
+  /** With `spxLevel`: the second, near-money options check only (owner, 2026-12-19). */
+  alpaca_probe: z.object({ spxLevel: z.number().positive().max(100_000).optional() }),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;

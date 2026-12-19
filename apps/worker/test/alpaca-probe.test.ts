@@ -1,6 +1,6 @@
 import { AlpacaRequestError } from '@tm/alpaca';
 import { describe, expect, it } from 'vitest';
-import { probeSteps, runAlpacaProbe } from '../src/alpaca-probe';
+import { nearMoneySteps, probeSteps, runAlpacaProbe } from '../src/alpaca-probe';
 
 /**
  * The owner's one-off Alpaca coverage check (outlook-model 4): fixed GET requests through the
@@ -28,6 +28,36 @@ describe('the Alpaca coverage check', () => {
     expect(steps.every((s) => !s.path.includes('QQQ') && !s.query.symbols?.includes('QQQ'))).toBe(
       true,
     );
+  });
+
+  it('the second check asks only near-money SPX and SPXW snapshots, no index data again', async () => {
+    const steps = nearMoneySteps(now, 6850);
+    expect(steps.map((s) => s.path)).toEqual([
+      '/v1beta1/options/snapshots/SPX',
+      '/v1beta1/options/snapshots/SPXW',
+      '/v1beta1/options/snapshots/SPX',
+      '/v1beta1/options/snapshots/SPXW',
+    ]);
+    for (const s of steps) {
+      expect(s.query).toMatchObject({
+        strike_price_gte: '6644',
+        strike_price_lte: '7056',
+        expiration_date_gte: '2026-12-19',
+        expiration_date_lte: '2027-01-23',
+        limit: '20',
+      });
+    }
+    expect(steps.map((s) => s.query.feed)).toEqual(['opra', 'opra', 'indicative', 'indicative']);
+    const asked: string[] = [];
+    const client = {
+      data: async <T>(path: string): Promise<T> => {
+        asked.push(path);
+        return { snapshots: {} } as T;
+      },
+    };
+    const answer = await runAlpacaProbe(client, now, 6850);
+    expect(answer.steps).toHaveLength(4);
+    expect(asked.every((p) => p.includes('/options/'))).toBe(true);
   });
 
   it('reports each status and a short summary, and a refusal as it came', async () => {
