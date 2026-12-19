@@ -122,13 +122,14 @@ export async function exportOutlookRecord(
     manifest.versions[name] = sha(data);
   }
   const results = await resultFiles(home);
-  if (results.length) manifest.results = {};
+  const copied: Record<string, { sha256: string; bytes: number }> = {};
   for (const { path } of results) {
     const data = await readFile(join(outlookDir(home), path));
     await mkdir(join(dest, 'results', path, '..'), { recursive: true });
     await writeFile(join(dest, 'results', path), data);
-    manifest.results![path] = { sha256: sha(data), bytes: data.length };
+    copied[path] = { sha256: sha(data), bytes: data.length };
   }
+  if (results.length) manifest.results = copied;
   await writeFile(join(dest, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
