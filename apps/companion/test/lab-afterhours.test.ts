@@ -99,7 +99,7 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
     expect(unconfirmedAfterHours(lone, 54.5, false)).toBe(true);
     // The member reported that evening: the move stands.
     expect(unconfirmedAfterHours(lone, 54.5, true)).toBe(false);
-    // Two bars beyond 10%: the move stands without a release.
+    // Two bars beyond 5%: the move stands without a release.
     const traded = summarizeAfterHours(
       '2024-12-18',
       'IR',
@@ -109,7 +109,7 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
     );
     expect(traded.ahLargeBars).toBe(2);
     expect(unconfirmedAfterHours(traded, 54.5, false)).toBe(false);
-    // A bar beyond 10% on the other side does not confirm a move down.
+    // A bar beyond 5% on the other side does not confirm a move down.
     const across = summarizeAfterHours(
       '2024-12-18',
       'IR',
@@ -119,8 +119,9 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
     );
     expect(across.ahLargeBars).toBe(1);
     expect(unconfirmedAfterHours(across, 54.5, false)).toBe(true);
-    // Within 10% of the close, or no close: not judged.
-    expect(unconfirmedAfterHours(lone, 33, false)).toBe(false);
+    // Within 5% of the close, or no close: not judged; a lone bar 6% off is judged (rule 2).
+    expect(unconfirmedAfterHours(lone, 32, false)).toBe(false);
+    expect(unconfirmedAfterHours(lone, 33, false)).toBe(true);
     expect(unconfirmedAfterHours(lone, null, false)).toBe(false);
   });
 });
