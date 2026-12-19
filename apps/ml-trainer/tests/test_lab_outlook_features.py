@@ -1,0 +1,281 @@
+"""Index outlook Phase 2 step 1: the feature table (spec section 5) and its no-lookahead test."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import numpy as np
+import pytest
+
+from lab import outlook_features as f
+from tests.test_lab_outlook import lake_of
+from tests.test_lab_outlook_live import world
+
+NY = dt.timezone(dt.timedelta(hours=-5))
+
+
+def test_the_nyse_calendar_knows_holidays_early_closes_and_opex():
+    h2024 = f.nyse_holidays(2024)
+    assert {dt.date(2024, 1, 1), dt.date(2024, 1, 15), dt.date(2024, 2, 19), dt.date(2024, 3, 29), dt.date(2024, 5, 27),
+            dt.date(2024, 6, 19), dt.date(2024, 7, 4), dt.date(2024, 9, 2), dt.date(2024, 11, 28), dt.date(2024, 12, 25)} == h2024
+    # Observed days; a Saturday New Year keeps the Friday before open; special closures.
+    assert dt.date(2021, 12, 24) in f.nyse_holidays(2021) and dt.date(2021, 12, 31) not in f.nyse_holidays(2021)
+    assert dt.date(2018, 12, 5) in f.nyse_holidays(2018) and dt.date(2025, 1, 9) in f.nyse_holidays(2025)
+    assert [d for d in (dt.date(2024, 7, 3), dt.date(2024, 11, 29), dt.date(2024, 12, 24), dt.date(2024, 12, 23)) if f.early_close(d)] == [
+        dt.date(2024, 7, 3), dt.date(2024, 11, 29), dt.date(2024, 12, 24)]
+    # Good Friday 2022 moved April's expiry to the Thursday.
+    assert f.monthly_opex(2022, 4) == dt.date(2022, 4, 14) and f.monthly_opex(2024, 12) == dt.date(2024, 12, 20)
+    events = {"FOMC": {dt.date(2024, 12, 18)}, "CPI": {dt.date(2024, 12, 11)}, "NFP": {dt.date(2024, 12, 6)}}
+    c = f.calendar_features(dt.date(2024, 12, 19), events)
+    assert c["cal_fomc_after"] == 1 and c["cal_fomc"] == 0 and c["cal_dow_3"] == 1 and c["cal_opex_week"] == 1 and c["cal_opex_day"] == 0
+    assert f.calendar_features(dt.date(2024, 1, 16), events)["cal_after_holiday"] == 1
+    assert f.calendar_features(dt.date(2024, 1, 17), events)["cal_after_holiday"] == 0
+    assert f.calendar_features(dt.date(2024, 5, 31), events)["cal_month_last"] == 1
+    assert f.calendar_features(dt.date(2024, 6, 4), events)["cal_month_first3"] == 1
+    assert f.calendar_features(dt.date(2024, 6, 6), events)["cal_month_first3"] == 0
+
+
+def _inputs(lake, dates, official, vix, pm, through=None, next_day=None):
+    rng = np.random.default_rng(3)
+    T = len(dates)
+    etf = {s: dict(zip(dates, (100 * np.cumprod(1 + rng.normal(0, 0.005, T))).tolist())) for s in f.CROSS_ASSET}
+    series = {
+        "spx": official,
+        "ndx": {d: v * 1.5 for d, v in official.items()},
+        "vix": vix,
+        "vix9d": {d: v * 0.95 for d, v in vix.items()},
+        "vix3m": {d: v * 1.08 for d, v in vix.items()},
+        "vvix": {d: 90.0 + v for d, v in vix.items()},
+        "vxn": {d: v * 1.25 for d, v in vix.items()},
+        "baa10y": {d: 1.8 + 0.001 * k for k, d in enumerate(dates)},
+        "t10y2y": {d: 0.2 - 0.001 * k for k, d in enumerate(dates)},
+    }
+    sector = {i: (f.SECTORS[int(i) % 3], f.SECTORS[int(i) % 3], f.SECTORS[int(i) % 3]) for i in lake.ids}
+    at = lambda d, h, m: dt.datetime(d.year, d.month, d.day, h, m, tzinfo=NY)  # noqa: E731
+    earnings = [
+        ("0", dates[200], "after_close", at(dates[200], 16, 5), "edgar_8k", "confirmed"),
+        ("1", dates[201], "before_open", at(dates[201], 8, 0), "edgar_8k", "confirmed"),
+        ("2", dates[201], "before_open", at(dates[201], 9, 20), "edgar_8k", "confirmed"),
+        ("3", dates[200], "after_close", None, "foreign", "assumed"),
+    ]
+    if through is not None:
+        series = {k: {d: v for d, v in s.items() if d <= through} for k, s in series.items()}
+        etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
+        pm = {d: v for d, v in pm.items() if d <= next_day}
+    events = {"FOMC": {dates[150]}, "CPI": {dates[120]}, "NFP": {dates[100]}}
+    return f.Inputs(lake, series, pm, etf, sector, earnings, events)
+
+
+def _cut(full_lake, t):
+    """The store as it stood at the close before session t: t's prices not yet there."""
+    R = full_lake.R[:, : t + 1].copy()
+    R[:, -1] = np.nan
+    return lake_of(full_lake.days[: t + 1], R, shares=full_lake.SH[:, : t + 1])
+
+
+def test_no_feature_reads_anything_after_its_snapshot():
+    _, full, dates, official, vix, pm = world(330)
+    first = dates[1]
+    built = f.build(_inputs(full, dates, official, vix, pm), first=first)
+    # Every family is there, labelled by snapshot; labels are kept apart.
+    fams = {fam for fam, _ in built.families.values()}
+    assert set(f.FAMILIES) <= fams | {"earnings"} and "label" in fams
+    for t in (60, 201, 250, 328):
+        day, prior = dates[t], dates[t - 1]
+        cut = f.build(_inputs(_cut(full, t), dates, official, vix, pm, through=prior, next_day=day), first=first, only=day)
+        assert f.compare_row(built, cut, day) == [], day
+
+
+def test_changing_a_sessions_own_data_moves_its_labels_and_none_of_its_features():
+    _, full, dates, official, vix, pm = world(330)
+    t = 250
+    day = dates[t]
+    a = f.build(_inputs(full, dates, official, vix, pm), only=day)
+    R = full.R.copy()
+    R[:, t] *= 1.03
+    shocked = {**official, day: official[day] * 1.03}
+    pm2 = {**pm, day: {s: (bars, last, (c35 or 0) * 1.02) for s, (bars, last, c35) in pm[day].items()}}
+    b = f.build(_inputs(lake_of(full.days, R, shares=full.SH), dates, shocked, vix, pm2), only=day)
+    assert f.compare_row(a, b, day) == []
+    i = a.days.index(day)
+    for label in ("label_cc", "label_co", "label_oc"):
+        assert a.columns["spx"][label][i] != b.columns["spx"][label][i], label
+    assert np.isclose(b.columns["spx"]["label_cc"][i], (1 + a.columns["spx"]["label_cc"][i]) * 1.03 - 1)
+
+
+def test_earnings_count_what_was_out_by_0905_three_ways():
+    _, full, dates, official, vix, pm = world(330)
+    day = dates[201]
+    built = f.build(_inputs(full, dates, official, vix, pm), only=day)
+    c = built.columns["spx"]
+    W = f.ol.weights(full, "spx", prior_only=True)
+    t = dates.index(day)
+    # Member 0 after the prior close, member 1 at 08:00, member 3 (foreign, assumed) after the
+    # prior close; member 2's 09:20 release is not out by 09:05.
+    assert np.isclose(c["earn_weight"][0], W[[0, 1, 3], t].sum())
+    assert np.isclose(c["earn_weight_confirmed"][0], W[[0, 1], t].sum())
+    # Shifted: the unconfirmed foreign row moves to the next session, out of this one.
+    assert np.isclose(c["earn_weight_shifted"][0], W[[0, 1], t].sum())
+    nxt = f.build(_inputs(full, dates, official, vix, pm), only=dates[202]).columns["spx"]
+    assert np.isclose(nxt["earn_weight_shifted"][0], W[[3], 202].sum()) and nxt["earn_weight"][0] == 0
+    assert np.isfinite(c["earn_pre_move"][0])
+
+
+def test_the_hash_names_the_data_and_changes_with_it():
+    _, full, dates, official, vix, pm = world(260)
+    a = f.build(_inputs(full, dates, official, vix, pm), first=dates[230])
+    b = f.build(_inputs(full, dates, {**official, dates[240]: official[dates[240]] * 1.01}, vix, pm), first=dates[230])
+    assert f.data_hash(a) == f.data_hash(f.build(_inputs(full, dates, official, vix, pm), first=dates[230]))
+    assert f.data_hash(a) != f.data_hash(b)
+
+
+def _with_history(n_before: int = 300):
+    """The test world with official closes (and VIX) on ``n_before`` weekdays before the members' first bar."""
+    lake, full, dates, official, vix, pm = world(330)
+    rng = np.random.default_rng(11)
+    before, d = [], dates[0]
+    while len(before) < n_before:
+        d -= dt.timedelta(days=1)
+        if d.weekday() < 5:
+            before.append(d)
+    before.reverse()
+    level = official[dates[0]] * np.cumprod(1 + rng.normal(0.0003, 0.01, n_before))[::-1]
+    early = dict(zip(before, (level / level[-1] * official[dates[0]] * 0.99).tolist()))
+    vix_early = dict(zip(before, (18 + rng.normal(0, 1, n_before)).tolist()))
+    return lake, full, dates, {**early, **official}, {**vix_early, **vix}, pm, before
+
+
+def test_index_columns_read_the_official_history_before_the_members_first_bar():
+    _, full, dates, official, vix, pm, before = _with_history()
+    built = f.build(_inputs(full, dates, official, vix, pm), first=dates[1])
+    c = built.columns["spx"]
+    # Without that history the 200-day and 60-day columns would wait ~200 sessions.
+    assert np.isfinite(c["own_sma_dist_200"][0]) and np.isfinite(c["own_ret_60"][0]) and np.isfinite(c["vol_vix_vs_ma20"][0])
+    grid = before + dates
+    p = np.array([official[d] for d in grid])
+    g = grid.index(dates[1])
+    assert np.isclose(c["own_sma_dist_200"][0], p[g - 1] / p[g - 200 : g].mean() - 1)
+    assert np.isclose(c["label_cc"][0], p[g] / p[g - 1] - 1)
+    # Member columns still start with the members' bars.
+    assert np.isnan(c["mem_breadth_200"][0])
+
+
+def test_the_member_free_history_reads_nothing_after_its_prior_close(monkeypatch):
+    _, full, dates, official, vix, pm, before = _with_history()
+    inp = _inputs(full, dates, official, vix, pm)
+    hist = f.build_history(inp, first=before[0], before=dates[1])
+    assert hist.days == before[1:] + [dates[0]]
+    assert {fam for fam, _ in hist.families.values()} == {"own", "vol", "cross", "calendar", "label"}
+    assert "own_gap_prior_open" not in hist.columns["spx"] and "mem_breadth_200" not in hist.columns["spx"]
+    # The same function as the table: the table's first row read through the history matches.
+    table = f.build(inp, first=dates[1], only=dates[1])
+    one = f.build_history(inp, first=dates[1], before=dates[2])
+    for name, v in one.columns["ndx"].items():
+        assert np.array_equal(v, table.columns["ndx"][name], equal_nan=True), name
+    # Cut at a prior close, a history row is unchanged; its label is the next close's.
+    for k in (210, 250, 299):
+        day, prior = before[k], before[k - 1]
+        cut = {kk: {d: v for d, v in s.items() if d <= prior} for kk, s in inp.series.items()}
+        cut["spx"][day] = official[day] * 1.05  # the session's own close, unknown at the snapshot
+        cut_inp = f.Inputs(full, cut, pm, inp.etf, inp.sector, inp.earnings, inp.events)
+        row = f.build_history(cut_inp, first=day, before=dates[1])
+        i = hist.days.index(day)
+        for name, v in hist.columns["spx"].items():
+            if name != "label_cc":
+                assert np.array_equal(v[i : i + 1], row.columns["spx"][name][:1], equal_nan=True), (day, name)
+        assert not np.isclose(row.columns["spx"]["label_cc"][0], hist.columns["spx"]["label_cc"][i])
+    # Before the macro table starts, event days are unknown rather than "no event".
+    monkeypatch.setattr(f, "EVENTS_FROM", dates[0])
+    early = f.build_history(inp, first=before[0], before=dates[1])
+    assert np.isnan(early.columns["spx"]["cal_fomc"][0]) and early.columns["spx"]["cal_fomc"][-1] == 0
+    assert np.isfinite(early.columns["spx"]["cal_dow_0"]).all()
+
+
+def test_a_rolling_mean_is_empty_only_where_its_window_has_a_gap():
+    x = np.arange(30, dtype=float)
+    x[10] = np.nan
+    m = f._mean(x, 5)
+    assert np.isnan(m[10:15]).all() and np.isclose(m[15], x[11:16].mean()) and np.isclose(m[9], x[5:10].mean())
+    _, full, dates, official, vix, pm = world(330)
+    gap = {d: v for d, v in vix.items() if d != dates[100]}
+    c = f.build(_inputs(full, dates, official, gap, pm), first=dates[1]).columns["spx"]
+    i = dates.index(dates[101]) - 1  # the row of the session after the missing day reads it
+    assert np.isnan(c["vol_vix"][i]) and np.isfinite(c["vol_vix_vs_ma20"][i + 21 :]).all()
+
+
+def test_a_missing_official_close_leaves_the_columns_that_span_it_empty():
+    _, full, dates, official, vix, pm = world(330)
+    gone = dates[200]
+    holed = {d: v for d, v in official.items() if d != gone}
+    a = f.build(_inputs(full, dates, official, vix, pm), first=dates[1]).columns["spx"]
+    b = f.build(_inputs(full, dates, holed, vix, pm), first=dates[1]).columns["spx"]
+    row = lambda d: dates.index(d) - 1  # noqa: E731 - row of session d (rows start at dates[1])
+    after, next2 = dates[201], dates[202]
+    # Session 201 reads the close of 200 (missing); session 202 reads 201/200: both empty, never 0 or a 2-day return.
+    for name in ("own_ret_1", "own_rsi2", "own_streak", "own_rv5"):
+        assert np.isnan(b[name][row(after)]), name
+    assert np.isnan(b["own_ret_1"][row(next2)]) and np.isnan(b["label_cc"][row(dates[200])]) and np.isnan(b["label_cc"][row(after)])
+    assert np.isclose(b["own_ret_1"][row(dates[203])], a["own_ret_1"][row(dates[203])])
+    # The setups' 5-day look-back would span it: flags unknown, then back.
+    for d in dates[201:207]:
+        assert np.isnan(b["setup_dip_loose"][row(d)]), d
+    assert np.isfinite(b["setup_dip_loose"][row(dates[208])])
+    # Untouched sessions are unchanged.
+    assert np.array_equal(a["own_ret_5"][: row(gone)], b["own_ret_5"][: row(gone)], equal_nan=True)
+    # The manifest counts the gap.
+    inp = _inputs(full, dates, holed, vix, pm)
+    notes = f.describe(inp, f.build(inp, first=dates[1]))
+    assert notes["missing_official_sessions"]["spx"][str(gone.year)] == 1
+
+
+def test_built_without_earnings_the_earnings_columns_are_empty_not_zero(monkeypatch):
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    none = f.Inputs(inp.lake, inp.series, inp.premarket, inp.etf, inp.sector, None, inp.events)
+    c = f.build(none, only=dates[201]).columns["spx"]
+    assert np.isnan(c["earn_weight"][0]) and np.isnan(c["earn_weight_confirmed"][0])
+    assert f.describe(none, f.build(none, first=dates[1]))["earnings"].startswith("left out")
+
+    # A store without the earnings table stops the build (it used to read as no releases).
+    class Store:
+        def execute(self, sql, *args):
+            class Rows:
+                def fetchone(self):
+                    return (False,)
+
+                def fetchall(self):
+                    return []
+
+            return Rows()
+
+    monkeypatch.setattr(f.ol, "load_lake", lambda *a, **k: full)
+    monkeypatch.setattr(f.ol, "load_series", lambda *a, **k: {})
+    monkeypatch.setattr(f.ol, "load_premarket", lambda *a, **k: {})
+    with pytest.raises(SystemExit, match="earnings_release is missing"):
+        f.load_inputs(Store(), {})
+    assert f.load_inputs(Store(), {}, earnings=False).earnings is None
+
+
+def test_the_manifest_reports_label_checks_count_sources_and_earnings(tmp_path):
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    built = f.build(inp, first=dates[1])
+    notes = f.describe(inp, built)
+    year = str(dates[100].year)
+    assert notes["label_check"]["spx"][0]["prior_weights_close_to_close"]["passes"]
+    assert notes["label_check"]["spx"][0]["overnight_times_session"]["passes"]
+    assert set(notes["share_count_weight_not_filed_pct"]["spx"][year]) == {"weighted", "stale", "estimate", "backfilled"}
+    e = notes["earnings"]
+    assert e["rows"] == 4 and e["without_time_by_source_session"] == {"foreign/after_close": 1}
+    assert e["by_source_confidence_session"]["edgar_8k/confirmed/before_open"] == 2
+    assert 0 < e["member_weight_with_a_release_in_year_pct"]["spx"][year]["any"] <= 100
+    assert len(notes["not_cut_by_check"]) == 4
+    m = f.write(built, tmp_path, None, None, notes)
+    assert m["inputs"]["label_check"] == notes["label_check"]
+
+
+def test_events_on_a_closed_day_count_on_the_next_session(tmp_path):
+    p = tmp_path / "events.json"
+    p.write_text('{"CPI": ["2017-04-14", "2024-12-11"], "FOMC": ["2024-12-18"], "unscheduled": ["2020-03-03"]}')
+    ev = f.load_events(p)
+    assert ev == {"CPI": {dt.date(2017, 4, 17), dt.date(2024, 12, 11)}, "FOMC": {dt.date(2024, 12, 18)}}

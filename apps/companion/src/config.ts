@@ -20,6 +20,8 @@ export const CompanionConfig = z.object({
   pairedAt: z.string(),
   /** Where the ML feature store's Parquet files are copied after each build (ml-backup.ts); off when absent. */
   mlBackupDir: z.string().min(1).optional(),
+  /** The owner's contact for the SEC's User-Agent rule (`lab-earnings contact`); never printed. */
+  secContact: z.email().max(254).optional(),
 });
 export type CompanionConfig = z.infer<typeof CompanionConfig>;
 

@@ -417,17 +417,21 @@ def member_returns(C: np.ndarray, R: np.ndarray) -> np.ndarray:
     return np.nan_to_num(P)
 
 
-def base_caps(SH: np.ndarray, R: np.ndarray, M: np.ndarray, company: np.ndarray, priced_today: bool = True) -> np.ndarray:
+def base_caps(
+    SH: np.ndarray, R: np.ndarray, M: np.ndarray, company: np.ndarray, priced_today: bool = True, prior_only: bool = False
+) -> np.ndarray:
     """Market value per member per day from the prior close: shares(t-1) x raw close(t-1).
 
     A member counts on day t when it is a member and has a close on t-1 (and on t, unless
-    ``priced_today`` is False for a last column that is still to trade). Share classes of
-    one company that are both members split the company's value evenly.
+    ``priced_today`` is False for a last column that is still to trade; ``prior_only`` reads
+    every column that way, so a day's weights never depend on that day's own prices, as the
+    Phase 2 features need). Share classes of one company that are both members split the
+    company's value evenly.
     """
     N, T = R.shape
     m = np.zeros((N, T), bool)
     prior = np.isfinite(R[:, :-1])
-    m[:, 1:] = M[:, 1:] & prior & np.isfinite(R[:, 1:])
+    m[:, 1:] = M[:, 1:] & prior & (True if prior_only else np.isfinite(R[:, 1:]))
     if not priced_today:
         m[:, -1] = M[:, -1] & prior[:, -1]
     cap = np.zeros((N, T))
@@ -673,9 +677,9 @@ def build_lake(
     return Lake(days, ids, symbol, O, C, R, member, company, SH, SRC, rejected, symbol_on or (lambda k, t: symbol[k]))
 
 
-def weights(lake: Lake, index: str, priced_today: bool = True) -> np.ndarray:
+def weights(lake: Lake, index: str, priced_today: bool = True, prior_only: bool = False) -> np.ndarray:
     """The index's member weights per day (columns sum to 1 where there are members)."""
-    cap = base_caps(lake.SH, lake.R, lake.member[index], lake.company, priced_today)
+    cap = base_caps(lake.SH, lake.R, lake.member[index], lake.company, priced_today, prior_only)
     if index != "ndx":
         return spx_weights(cap)
     cap = cap.copy()
@@ -960,14 +964,30 @@ def prior_close_table(
     baa: dict[dt.date, float],
     breadth_by_day: dict[dt.date, float],
     through: dt.date | None = None,
+    grid: list[dt.date] | None = None,
 ) -> dict[dt.date, PriorClose]:
-    """Conditions as of each close, keyed by that close's day."""
-    ds = sorted(d for d in official if d in vix and (through is None or d <= through))
-    p = np.array([official[d] for d in ds])
-    v = np.array([vix[d] for d in ds])
-    r2 = rsi(p, 2)
+    """Conditions as of each close, keyed by that close's day.
+
+    Without ``grid`` the days are those holding both an official close and a VIX close (the
+    live run fills its newest close first). With ``grid`` (the sessions, as the feature table
+    reads them) a session missing either leaves no row for any close whose 5-day look-back or
+    RSI would span it, so no condition silently covers six sessions."""
+    if grid is None:
+        ds = sorted(d for d in official if d in vix and (through is None or d <= through))
+    else:
+        ds = [d for d in grid if through is None or d <= through]
+    p = np.array([official.get(d, np.nan) for d in ds], dtype=float)
+    v = np.array([vix.get(d, np.nan) for d in ds], dtype=float)
+    ok = np.isfinite(p) & np.isfinite(v)
+    r2 = np.full(len(ds), np.nan)
+    # RSI per run of consecutive sessions with both closes (the whole list without a grid).
+    edges = np.flatnonzero(np.diff(np.r_[0, ok.astype(int), 0]))
+    for a, b in zip(edges[::2], edges[1::2]):
+        r2[a:b] = rsi(p[a:b], 2)
     out: dict[dt.date, PriorClose] = {}
     for l in range(6, len(ds)):
+        if not ok[l - 5 : l + 1].all() or not np.isfinite(r2[l]):
+            continue
         d = ds[l]
         out[d] = PriorClose(
             day=d,

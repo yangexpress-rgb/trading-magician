@@ -528,6 +528,64 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
  * fetched; `lab-shares gaps` lists members without a usable filed count on days they were in
  * an index; `lab-shares rejected` lists counts rejected against the diluted share count.
  */
+/**
+ * Members' earnings releases for the index outlook (Phase 2 step 1): `fetch` stores the app's
+ * 8-K releases for every member it still lists, plus the checked foreign-filer table;
+ * `coverage` prints, per index and year, the member-days of companies with releases on file.
+ */
+async function labEarnings(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'coverage' && action !== 'contact') {
+    err('Usage: tm-companion lab-earnings <fetch|coverage|contact <email>>');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  if (action === 'contact') {
+    const email = (args[1] ?? '').trim();
+    if (!/^[^\s@<>()"]{1,64}@[^\s@<>()"]{1,190}\.[A-Za-z]{2,}$/.test(email)) {
+      err(
+        'Usage: tm-companion lab-earnings contact <email> (the SEC asks automated clients for one)',
+      );
+      return 2;
+    }
+    await writeConfig(home, { ...config, secContact: email });
+    out("SEC contact saved in this computer's companion settings.");
+    return 0;
+  }
+  const contact = config.secContact ?? '';
+  if (action === 'fetch' && !contact) {
+    err(
+      'The SEC asks automated clients for a contact email. Save yours once: tm-companion lab-earnings contact <email>',
+    );
+    return 2;
+  }
+  const earnings = await import('./lab-earnings');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (action === 'fetch') {
+      await earnings.fetchEarningsReleases(store.sql, earnings.secReader(contact), {
+        log: out,
+      });
+    }
+    out('index   year  member-days  with releases on file');
+    for (const r of await earnings.earningsCoverage(store.sql))
+      out(
+        `${r.group.padEnd(6)}  ${r.year}  ${String(r.memberDays).padStart(11)}  ${String(r.covered).padStart(9)} (${((100 * r.covered) / Math.max(r.memberDays, 1)).toFixed(2)}%)`,
+      );
+    out(
+      'Coverage by index weight per year: the feature build writes it to the manifest (inputs.earnings).',
+    );
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function labShares(args: string[], home: string): Promise<number> {
   const action = args[0];
   if (action !== 'fetch' && action !== 'gaps' && action !== 'rejected') {
@@ -827,9 +885,10 @@ async function mlMeta(args: string[], home: string): Promise<number> {
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
   const live = ['evening', 'preopen', 'outcome', 'status'].includes(stage);
-  if (!live && !['check', 'setups'].includes(stage)) {
+  if (!live && !['check', 'setups', 'features'].includes(stage)) {
     err(
       'Usage: tm-companion ml-outlook <check|setups> [--through DAY]\n' +
+        '       tm-companion ml-outlook features [--check N]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook status',
     );
@@ -849,12 +908,32 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     const { mkdir, writeFile } = await import('node:fs/promises');
     const dir = join(home, 'lab', 'ml', 'outlook');
     await mkdir(dir, { recursive: true });
-    // The repo's FOMC, CPI and NFP table, for the "event day" setup.
+    // The repo's FOMC, CPI and NFP table, for the "event day" setup. Scheduled releases only:
+    // an unscheduled move (FOMC 2020-03-03 and 2020-03-15) was not known at the prior close.
+    const scheduled = MACRO_EVENTS.filter((e) => !e.note?.startsWith('unscheduled'));
     const events = join(dir, 'events.json');
-    await writeFile(events, JSON.stringify([...new Set(MACRO_EVENTS.map((e) => e.day))].sort()));
+    await writeFile(events, JSON.stringify([...new Set(scheduled.map((e) => e.day))].sort()));
+    // The same table by kind, for the calendar features (Phase 2); the unscheduled moves are
+    // listed apart, for the record, and not read as features.
+    const kinds = join(dir, 'events_by_kind.json');
+    const byKind: Record<string, string[]> = {};
+    for (const e of scheduled) (byKind[e.kind] ??= []).push(e.day);
+    byKind.unscheduled = MACRO_EVENTS.filter((e) => !scheduled.includes(e)).map((e) => e.day);
+    await writeFile(kinds, JSON.stringify(byKind));
     const result = await runProcess(
       await ensurePython(home, out),
-      ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
+      stage === 'features'
+        ? [
+            '-m',
+            'lab.outlook_features',
+            'build',
+            '--home',
+            home,
+            '--events',
+            kinds,
+            ...args.slice(1),
+          ]
+        : ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
       {
         cwd: TRAINER_DIR,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
@@ -1200,6 +1279,8 @@ async function main(argv: string[]): Promise<number> {
       return labShares(args, home);
     case 'lab-index':
       return labIndex(args, home);
+    case 'lab-earnings':
+      return labEarnings(args, home);
     case 'ml-model':
       return mlModel(args, home);
     case 'ml-outlook':
@@ -1210,7 +1291,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup>',
       );
       return 2;
   }
