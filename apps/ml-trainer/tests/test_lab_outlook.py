@@ -183,13 +183,19 @@ def test_breadth_needs_200_bars_for_most_members():
     assert np.isclose(b[250], 1 / 3)  # rising one above its average, falling one below, flat one not above
 
 
-def test_credit_change_skips_the_newest_observation():
+def test_fred_reads_the_observation_dated_the_session_before_the_close():
     start = dt.date(2024, 1, 1)
     baa = {start + dt.timedelta(days=k): 1.5 + 0.01 * k for k in range(40)}
     day = start + dt.timedelta(days=30)
-    # Usable at that close: the value dated the day before, against 20 observations earlier.
-    assert np.isclose(o.credit_change(baa, day), 0.2)
+    # Usable at the close of ``day``: the value dated the session before, against 20 observations earlier.
+    assert np.isclose(o.credit_change(baa, day - dt.timedelta(days=1)), 0.2)
     assert np.isnan(o.credit_change(baa, start + dt.timedelta(days=5)))
+    # Live at the close of day 41 FRED has posted through day 39 (dated 39 is the session before
+    # day 40's close, not 41's): the value dated day 40 is missing, not replaced by day 39's.
+    assert np.isnan(o.fred_as_of(baa, start + dt.timedelta(days=40))[0])
+    # History and live agree: the same dated observation, whatever was posted after it.
+    later = baa | {start + dt.timedelta(days=40 + k): 9.9 for k in range(5)}
+    assert o.fred_as_of(later, day) == o.fred_as_of(baa, day)
 
 
 def prior(**over):

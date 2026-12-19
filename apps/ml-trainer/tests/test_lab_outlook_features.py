@@ -60,6 +60,8 @@ def _inputs(lake, dates, official, vix, pm, through=None, next_day=None):
     ]
     if through is not None:
         series = {k: {d: v for d, v in s.items() if d <= through} for k, s in series.items()}
+        # As live at that close: FRED has not posted the value dated the close itself.
+        series |= {k: {d: v for d, v in series[k].items() if d < through} for k in ("baa10y", "t10y2y")}
         etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
         pm = {d: v for d, v in pm.items() if d <= next_day}
     events = {"FOMC": {dates[150]}, "CPI": {dates[120]}, "NFP": {dates[100]}}
