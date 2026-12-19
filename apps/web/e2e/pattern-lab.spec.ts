@@ -180,11 +180,21 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     .getByRole('link', { name: 'Patterns' })
     .click();
   await expect(page).toHaveURL(/\/pattern-lab$/);
-  // Patterns › Pattern Lab: the tabs are the heading (N755).
+  // Patterns › Daily outlook: the tabs are the heading (N755; tabs spec v1).
   await expect(page.getByRole('heading', { level: 1, name: 'Patterns' })).toBeVisible();
-  await expect(
-    page.getByRole('navigation', { name: 'Patterns' }).getByRole('link', { name: 'Pattern Lab' }),
-  ).toHaveAttribute('aria-current', 'page');
+  const tabs = page.getByRole('navigation', { name: 'Patterns' });
+  await expect(tabs.getByRole('link', { name: 'Daily outlook' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(tabs.getByRole('link', { name: 'Discovery' })).not.toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  // Daily outlook holds no Data, Discovery runs or Advanced.
+  await expect(page.getByTestId('lab-data-lines')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Discovery runs' })).toHaveCount(0);
+  await expect(page.getByTestId('lab-advanced')).toHaveCount(0);
 
   // The index outlook card (N793): everyone sees it; only admins get the call form.
   const outlook = page.getByTestId('lab-outlook');
@@ -227,13 +237,10 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     'Up after the open: finished down 0.50%.',
   );
 
-  // No computer is the ML host in this run, so the page says so and shows the last report.
+  // No computer is the ML host in this run, so the page says so (on both tabs).
   const host = page.getByTestId('lab-host-line');
   await expect(host).toHaveAttribute('data-state', /never|offline/);
   await expect(host).toContainText('Trading is unaffected');
-  const data = page.getByTestId('lab-data-lines');
-  await expect(data).toContainText('781 of 812 members since Jan 4, 2016 priced');
-  await expect(data).toContainText('all 1 point-in-time checks passed');
 
   // Market regime and today's rule signals (UI spec v1 §2, §3; N791).
   const regime = page.getByTestId('lab-regime');
@@ -259,12 +266,28 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await signals.getByRole('tab', { name: /S00402 pullback/ }).click();
   await expect(signals).toContainText('No stock met the conditions');
 
+  // Patterns › Discovery (tabs spec v1): the host line, Data, runs and Advanced; no outlook,
+  // regime or signals.
+  await tabs.getByRole('link', { name: 'Discovery' }).click();
+  await expect(page).toHaveURL(/\/pattern-lab\/discovery$/);
+  await expect(tabs.getByRole('link', { name: 'Discovery' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(page.getByTestId('lab-host-line')).toHaveAttribute('data-state', /never|offline/);
+  await expect(page.getByTestId('lab-outlook')).toHaveCount(0);
+  await expect(page.getByTestId('lab-regime')).toHaveCount(0);
+  await expect(page.getByTestId('lab-signals')).toHaveCount(0);
+  const data = page.getByTestId('lab-data-lines');
+  await expect(data).toContainText('781 of 812 members since Jan 4, 2016 priced');
+  await expect(data).toContainText('all 1 point-in-time checks passed');
+
   const run = page.getByRole('button', { name: 'New discovery run' });
   await expect(run).toBeDisabled();
   // Only admins start discovery runs at first (O318, N744).
   await expect(page.locator('#lab-run-reason')).toContainText('Only admins can start');
   expect((await page.goto('/pattern-lab/new'))?.status()).toBe(404);
-  await page.goto('/pattern-lab');
+  await page.goto('/pattern-lab/discovery');
 
   // The plumbing stays folded away until asked for.
   const advanced = page.getByTestId('lab-advanced');
@@ -282,10 +305,11 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   // the admin user list's sort (table-sort.spec.ts).
   await signUpAndVerify(page, email, 'Lab Admin');
   await makeAdmin(email);
-  await page.goto('/pattern-lab');
+  await page.goto('/pattern-lab/discovery');
   // No computer is the ML host in this run: the button says why it is off (U6).
   await expect(page.getByRole('button', { name: 'New discovery run' })).toBeDisabled();
   await expect(page.locator('#lab-run-reason')).toContainText('Needs the ML host to be online');
+  await page.goto('/pattern-lab');
 
   // The owner's pre-open call (N793): taken from the prior close until 09:30 New York, then
   // frozen. During a session the card says when calls open instead.

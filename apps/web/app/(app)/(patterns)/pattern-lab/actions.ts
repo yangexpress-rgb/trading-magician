@@ -36,7 +36,7 @@ import { appDb, researchFor } from '@/lib/server/db';
 export type ChooseHostState = { error?: string; done?: boolean };
 
 /**
- * Pattern Lab › Advanced: make another paired computer the ML host
+ * Patterns › Discovery › Advanced: make another paired computer the ML host
  * (requirements v0.1 §9 M1, N740). Admins only; the database function checks
  * again that the computer is the research producer's live companion pairing.
  */
@@ -61,6 +61,7 @@ export async function chooseHostAction(
     return { error: 'That computer could not be made the ML host. Is it still paired?' };
   }
   revalidatePath('/pattern-lab');
+  revalidatePath('/pattern-lab/discovery');
   return { done: true };
 }
 
@@ -128,7 +129,8 @@ export async function requestRunAction(
   } catch {
     return { error: 'The run could not be queued. Please try again.' };
   }
-  revalidatePath('/pattern-lab');
+  revalidatePath('/pattern-lab/discovery');
+  // The run's own page, under the Discovery tab (tabs spec v1).
   redirect(`/pattern-lab/runs/${runNo}`);
 }
 
@@ -147,7 +149,7 @@ export async function cancelRunAction(
     () => false,
   );
   if (!ok) return { error: 'The run has already finished.' };
-  revalidatePath('/pattern-lab');
+  revalidatePath('/pattern-lab/discovery');
   revalidatePath(`/pattern-lab/runs/${runNo.data}`);
   return { done: true };
 }

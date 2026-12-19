@@ -59,7 +59,7 @@ export async function applyLabStatus(
         chosen_at = excluded.chosen_at, chosen_by = null`);
   } else if (host.connection_id !== input.connectionId) {
     throw new LabRefused(
-      'Another computer is the ML host. Choose this one in Pattern Lab › Advanced to move the host here.',
+      'Another computer is the ML host. Choose this one in Patterns › Discovery › Advanced to move the host here.',
     );
   }
   const [row] = await research.execute<{ id: string }>(sql`
@@ -78,7 +78,7 @@ export async function applyLabStatus(
         scope: 'system',
         subjectId: LAB_ML_STORE_SUBJECT,
         label: `ML feature store ${ml.version}`,
-        link: '/pattern-lab',
+        link: '/pattern-lab/discovery',
         readings: { ml_rows_drop_pct: ml.rowDropPct.toFixed(2) },
         detail:
           `${(ml.rowsLastDay ?? 0).toLocaleString('en-US')} rows on ${ml.through} against ` +
