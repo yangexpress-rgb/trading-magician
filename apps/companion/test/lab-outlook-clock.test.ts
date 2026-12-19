@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { StageResult } from '../src/lab-outlook';
 import {
+  arrivalLog,
   awakeWindow,
   newOutlookClockState,
   noteArrivals,
@@ -243,6 +244,35 @@ describe.skipIf(isRoot)('the clock on the host', () => {
     // For Tuesday's evening, Monday's T10Y2Y is the one dated the session before.
     expect(await noteArrivals(store.sql, '2027-01-12', at('2027-01-12T23:30:00Z'))).toEqual([
       't10y2y_prior',
+    ]);
+  });
+
+  it('reports the arrival log with the freeze and the official files in hand at it', async () => {
+    // Wednesday 2027-03-10 (still winter time, UTC-5); its evening snapshot is for the 11th.
+    await close('ndx', '2027-03-10', 21000, 'nasdaq');
+    // Held already at the first look after a restart (21:05 New York): arrival time unknown.
+    await noteArrivals(store.sql, '2027-03-10', at('2027-03-11T02:05:00Z'), true);
+    await close('vix', '2027-03-10', 17.4, 'cboe');
+    await noteArrivals(store.sql, '2027-03-10', at('2027-03-11T02:12:00Z'));
+    await close('spx', '2027-03-10', 6000, 'cboe');
+    await noteArrivals(store.sql, '2027-03-10', at('2027-03-11T02:40:00Z'));
+    await store.sql`
+      insert into lab.outlook_snapshot (day, snapshot, frozen_at, version, code_version, push, features, context, run)
+      values ('2027-03-11', 'close', '2027-03-11T02:30:05Z'::timestamptz, 'v', 'c', '{}', '{}', '{}', '{}')`;
+    const [d] = await arrivalLog(store.sql, '2027-03-10');
+    expect(d).toEqual({
+      day: '2027-03-10',
+      frozenAt: '21:30',
+      inputs: { ndx: 'in at start', vix: '21:12', spx: '21:40' },
+      // The NDX row was in before the freeze (the look after the start was at 21:05).
+      officialAtFreeze: { spx: false, ndx: true, vix: true },
+    });
+    const after = await store.sql<{ input: string; after_start: boolean }[]>`
+      select input, after_start from lab.outlook_input_arrival where day = '2027-03-10' order by input`;
+    expect(after.map((r) => ({ ...r }))).toEqual([
+      { input: 'ndx', after_start: true },
+      { input: 'spx', after_start: false },
+      { input: 'vix', after_start: false },
     ]);
   });
 

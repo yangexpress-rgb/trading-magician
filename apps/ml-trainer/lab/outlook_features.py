@@ -16,6 +16,7 @@ close (and 09:05 pre-market) and compared with the full build, column by column.
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
 import hashlib
 import json
@@ -174,6 +175,39 @@ def calendar_features(day: dt.date, events: dict[str, set[dt.date]]) -> dict[str
     return out
 
 
+def grid_calendar_features(grid: list[dt.date], g: int, events: dict[str, set[dt.date]]) -> dict[str, float]:
+    """``calendar_features`` read from a list of sessions instead of the NYSE rules: the
+    member-free history before 2016, whose sessions are the index files' weekdays. The rules
+    are wrong there (Martin Luther King Day closed the market only from 1998; the closures of
+    1994-04-27, 2001-09-11..14, 2004-06-11, 2007-01-02 and 2012-10-29/30 are not rules), so the
+    day before and after, the first and last days of the month, the day after a closure and
+    the expiry Friday (or the session before it) come from the list (owner's review of PR 714).
+    Half days stay rule-based; the event columns are empty before 2016 anyway."""
+    day = grid[g]
+    back = [grid[g - k] if g - k >= 0 else None for k in (1, 2, 3)]
+    prev = back[0] or prev_session(day)
+    nxt = grid[g + 1] if g + 1 < len(grid) else next_session(day)
+    first3 = any(b is None or b.month != day.month for b in back)
+    third = _nth(day.year, day.month, 4, 3)
+    k = bisect.bisect_right(grid, third) - 1
+    opex = grid[k] if k >= 0 and grid[k].month == third.month else third
+    monday = day - dt.timedelta(days=day.weekday())
+    out = {f"cal_dow_{j}": float(day.weekday() == j) for j in range(5)}
+    out |= {
+        "cal_month_last": float(nxt.month != day.month),
+        "cal_month_first3": float(first3),
+        "cal_opex_day": float(day == opex),
+        "cal_opex_week": float(monday <= opex <= monday + dt.timedelta(days=4)),
+        "cal_fomc": float(day in events.get("FOMC", ())),
+        "cal_fomc_after": float(prev in events.get("FOMC", ())),
+        "cal_cpi": float(day in events.get("CPI", ())),
+        "cal_nfp": float(day in events.get("NFP", ())),
+        "cal_half_day": float(early_close(day)),
+        "cal_after_holiday": float(any((prev + dt.timedelta(days=j)).weekday() < 5 for j in range(1, (day - prev).days))),
+    }
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Inputs
 
@@ -188,6 +222,8 @@ class Inputs:
     # id, day, session, at, source, confidence; None when built without earnings (--no-earnings)
     earnings: list[tuple[str, dt.date, str, dt.datetime | None, str, str]] | None
     events: dict[str, set[dt.date]] = field(default_factory=dict)
+    # Publishers' rows dated on a day the NYSE was closed, left out by ol.load_series.
+    closed_rows: dict[str, list[dt.date]] = field(default_factory=dict)
 
 
 def filed_counts_only(lake: ol.Lake) -> ol.Lake:
@@ -223,7 +259,8 @@ def load_inputs(
     Earnings come from ``lab.earnings_release``; a store without it stops the build unless
     ``earnings`` is off, and then the earnings columns are empty, never zero."""
     lake = filed_counts_only(ol.load_lake(conn, str(through) if through else None, next_day=next_day))
-    series = ol.load_series(conn, SERIES, quotes=quotes)
+    closed: dict[str, list[dt.date]] = {}
+    series = ol.load_series(conn, SERIES, quotes=quotes, closed=closed)
     premarket = ol.load_premarket(conn, str(next_day or through) if (next_day or through) else None)
     etf: dict[str, dict[dt.date, float]] = {s: {} for s in CROSS_ASSET}
     for sym, d, c in conn.execute(
@@ -255,7 +292,7 @@ def load_inputs(
     if through is not None:
         series = {k: {d: v for d, v in s.items() if d <= through} for k, s in series.items()}
         etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
-    return Inputs(lake, series, premarket, etf, sector, rows, events)
+    return Inputs(lake, series, premarket, etf, sector, rows, events, closed)
 
 
 # ---------------------------------------------------------------------------
@@ -405,10 +442,12 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         live = np.arange(len(arr)) >= fin[0]
         gaps[name] = {str(y): int((~np.isfinite(arr) & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))}
     out["missing_official_sessions"] = gaps
-    # Publishers' rows dated on a day the NYSE was closed, from 2016: left out of the grid.
+    # Publishers' rows dated on a day the NYSE was closed (weekends always, from 2016 the NYSE
+    # calendar's holidays too): left out when the series are loaded, so no reader sees them.
     out["official_rows_on_closed_days"] = {
-        name: sorted(str(d) for d in inp.series.get(name, {}) if d >= FIRST_SESSION and not is_session(d))
-        for name in ("spx", "ndx", "vix", "vix9d", "vix3m", "vvix", "vxn")
+        name: sorted(str(d) for d in set(inp.closed_rows.get(name, ())) | {d for d in inp.series.get(name, {}) if ol.closed_day(d)})
+        for name in SERIES
+        if name not in ol.BOND_SERIES
     }
     out["events_note"] = (
         "cal_fomc holds scheduled FOMC meetings only (the unscheduled 2020-03-03 and 2020-03-15 cuts are "
@@ -416,8 +455,10 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         "checked against the schedules published in advance (owner's re-review of PR 709)."
     )
     out["grid_note"] = (
-        "Before 2016 the grid is the days with an official S&P 500 close, so a missing S&P 500 close "
-        "cannot show there; from 2016 the NYSE calendar adds every session."
+        "Before 2016 the grid is the weekdays with an official S&P 500 or Nasdaq-100 close (1999-12-31 has "
+        "the Nasdaq-100 alone), so a day missing from both cannot show there, and the history's calendar columns (day after a closure, first and last days "
+        "of the month, expiry day and week) are read from that list of sessions, not the NYSE rules; "
+        "half days stay rule-based. From 2016 the NYSE calendar adds every session."
     )
     # 2. Weight resting on share counts that are not as filed, and the label checks.
     lagged = np.zeros_like(lake.SRC)
@@ -517,15 +558,18 @@ def _sector_of(inp: Inputs, ids: list[str]) -> list[tuple[str | None, str | None
 
 
 def index_grid(inp: Inputs) -> list[dt.date]:
-    """The session grid of the index-level series: every day with an official S&P 500 close
-    (Cboe's history from 1990) and every day of the members' bars. The index, volatility,
+    """The session grid of the index-level series: every day with an official S&P 500 or
+    Nasdaq-100 close (the history from 1990) and every day of the members' bars. The index, volatility,
     credit and cross-asset columns read this grid, so their 200-day and 60-day windows are
     full from the first session of 2016 instead of filling up from the members' first bar."""
     lake_days = inp.lake.dates
     # From 2016 the grid is NYSE sessions only: a publisher's row on a closed day (Cboe's SPX
     # file held Sunday 2026-12-06, a copy of Friday's close; Mac, 2026-12-18) is not a session.
-    spx = {d for d in inp.series.get("spx", {}) if d < FIRST_SESSION - dt.timedelta(days=1) or is_session(d)}
-    days = spx | set(lake_days)
+    # The rows are left out when loaded (ol.load_series); this keeps an Inputs built by hand right too.
+    # Before 2016 the sessions are the weekdays with an S&P 500 or a Nasdaq-100 close: 1999-12-31
+    # was a session with a Nasdaq-100 close and none for the S&P 500 or the VIX (Mac, 2026-12-19).
+    official = {d for name in ("spx", "ndx") for d in inp.series.get(name, {}) if not ol.closed_day(d)}
+    days = official | set(lake_days)
     if lake_days:
         # From the members' first bar on, the NYSE calendar also says which sessions there were,
         # so a session missing from every source still shows as a gap.
@@ -632,7 +676,11 @@ def index_columns(s: IndexSeries, index: str, rows: list[int], events: dict[str,
     out["x_baa10y_chg_20"] = ("cross", at(s.baa20))
     out["x_t10y2y"] = ("cross", at(s.t10))
     out["x_t10y2y_chg_20"] = ("cross", at(s.t10_20))
-    cal = [calendar_features(s.grid[g], events) for g in rows]
+    # Before 2016 the sessions are the S&P 500 file's own days, not the NYSE rules.
+    cal = [
+        grid_calendar_features(s.grid, g, events) if s.grid[g] < ol.NYSE_CALENDAR_FROM else calendar_features(s.grid[g], events)
+        for g in rows
+    ]
     for k in cal[0] if cal else ():
         v = np.array([c[k] for c in cal], dtype=float)
         if k in EVENT_COLUMNS:

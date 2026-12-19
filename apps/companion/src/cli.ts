@@ -884,7 +884,7 @@ async function mlMeta(args: string[], home: string): Promise<number> {
  */
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
-  const live = ['evening', 'preopen', 'outcome', 'status'].includes(stage);
+  const live = ['evening', 'preopen', 'outcome', 'status', 'arrivals'].includes(stage);
   const study = ['features', 'discover', 'validate'];
   if (!live && !['check', 'setups', ...study].includes(stage)) {
     err(
@@ -893,7 +893,8 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook discover [--shuffles N]\n' +
         '       tm-companion ml-outlook validate --precommit FILE [--shuffles N]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
-        '       tm-companion ml-outlook status',
+        '       tm-companion ml-outlook status\n' +
+        '       tm-companion ml-outlook arrivals [--from DAY]',
     );
     return 2;
   }
@@ -966,6 +967,27 @@ async function mlOutlookLive(
   store: Pick<LocalStore, 'sql' | 'url'>,
 ): Promise<number> {
   const outlook = await import('./lab-outlook');
+  if (stage === 'arrivals') {
+    // The two-week arrival log (owner, 2026-12-18/19): when each evening input was first held,
+    // the freeze, and whether the official SPX, NDX and VIX files were in hand at the freeze.
+    const { arrivalLog, ARRIVAL_LOG_FROM } = await import('./lab-outlook-clock');
+    const days = await arrivalLog(store.sql, flag(args, 'from') ?? ARRIVAL_LOG_FROM);
+    if (!days.length) out('No arrivals noted yet.');
+    for (const d of days) {
+      const official = Object.entries(d.officialAtFreeze)
+        .map(([name, yes]) => `${name} ${yes === null ? '-' : yes ? 'yes' : 'no'}`)
+        .join(', ');
+      out(
+        `${d.day}  frozen ${d.frozenAt ?? 'not yet'}  official file in hand at freeze: ${official}`,
+      );
+      out(
+        `            ${Object.entries(d.inputs)
+          .map(([input, held]) => `${input} ${held}`)
+          .join(', ')}`,
+      );
+    }
+    return 0;
+  }
   if (stage === 'status') {
     const { outlookClockSeen } = await import('./lab-outlook-clock');
     const seen = await outlookClockSeen(store.sql);
