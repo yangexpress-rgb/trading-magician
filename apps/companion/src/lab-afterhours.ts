@@ -26,6 +26,12 @@ export const AFTERHOURS_TO = '20:00';
 export const AFTERHOURS_AFTER_CLOSE_MIN = 5;
 /** Further than this from the day's own close, a last after-hours price is another company's (30%). */
 export const AFTERHOURS_CLOSE_TOLERANCE = 0.3;
+/**
+ * A day is read only once this share of its members have their official close for it in the
+ * daily bars (owner's review of PR 737): the closing-print and other-company checks need it, and
+ * a day read without it would be stored as held with nothing filtered.
+ */
+export const AFTERHOURS_MIN_CLOSE_SHARE = 0.95;
 /** Within half a cent of the official close, a bar's prices are the close itself. */
 export const CLOSING_PRINT_TOLERANCE = 0.005;
 
@@ -54,8 +60,12 @@ export const LAB_AFTERHOURS_SCHEMA = [
      ah_last double precision,
      ah_volume double precision NOT NULL,
      ah_vwap double precision,
+     ah_close_prints integer NOT NULL DEFAULT 0,
+     ah_other_company boolean NOT NULL DEFAULT false,
      PRIMARY KEY (day, symbol)
    )`,
+  `ALTER TABLE lab.afterhours ADD COLUMN IF NOT EXISTS ah_close_prints integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE lab.afterhours ADD COLUMN IF NOT EXISTS ah_other_company boolean NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS lab.afterhours_day (
      day date PRIMARY KEY,
      members integer NOT NULL,
@@ -87,6 +97,10 @@ export interface AfterHoursRow {
   ahLast: number | null;
   ahVolume: number;
   ahVwap: number | null;
+  /** Bars left out as closing prints at the official close. */
+  ahClosePrints: number;
+  /** Emptied: the last price was another company's (a reused ticker). */
+  ahOtherCompany: boolean;
 }
 
 /**
@@ -117,6 +131,7 @@ export function summarizeAfterHours(
   const sorted = bars
     .filter((b) => !isClosingPrint(b, dayClose))
     .sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const closePrints = bars.length - sorted.length;
   const volume = sorted.reduce((s, b) => s + b.v, 0);
   const dollars = sorted.reduce((s, b) => s + (b.vw ?? b.c) * b.v, 0);
   const last = sorted.at(-1);
@@ -131,6 +146,8 @@ export function summarizeAfterHours(
     ahLast: last?.c ?? null,
     ahVolume: volume,
     ahVwap: volume > 0 ? dollars / volume : null,
+    ahClosePrints: closePrints,
+    ahOtherCompany: false,
   };
 }
 
@@ -162,8 +179,11 @@ async function dayCloses(sql: postgres.Sql, day: string): Promise<Map<string, nu
   return new Map(rows.map((r) => [r.symbol, r.close]));
 }
 
-const emptied = (r: AfterHoursRow): AfterHoursRow =>
-  summarizeAfterHours(r.day, r.symbol, r.ticker, []);
+const emptied = (r: AfterHoursRow): AfterHoursRow => ({
+  ...summarizeAfterHours(r.day, r.symbol, r.ticker, []),
+  ahClosePrints: r.ahClosePrints,
+  ahOtherCompany: true,
+});
 
 const storedRow = (r: AfterHoursRow) => ({
   day: r.day,
@@ -176,23 +196,50 @@ const storedRow = (r: AfterHoursRow) => ({
   ah_last: r.ahLast,
   ah_volume: r.ahVolume,
   ah_vwap: r.ahVwap,
+  ah_close_prints: r.ahClosePrints,
+  ah_other_company: r.ahOtherCompany,
 });
+
+/** What one day's read did: stored (held when some member traded), or not read and why. */
+export interface AfterHoursDayResult {
+  held: boolean;
+  /** Why the day was not read (its members' closes not in yet). */
+  reason?: string;
+  members: number;
+  withBars: number;
+  /** Bars left out as closing prints over all members. */
+  closePrints: number;
+  dropped: string[];
+}
 
 /**
  * Fetches and stores one day's evening; returns its counts and the rows left
  * out as another company's. A day with no member trading at all is stored
  * with `with_bars` 0, which the features read as not held (empty columns,
  * never 0% coverage): the bar source was down, or the day is not over yet.
+ * A day whose members' official closes are not in yet (fewer than 95% held)
+ * is not read at all: nothing is stored and the reason is returned, so it is
+ * read again later.
  */
 export async function fetchAfterHoursDay(
   sql: postgres.Sql,
   ask: AskBars,
   day: string,
-): Promise<{ members: number; withBars: number; dropped: string[] }> {
+): Promise<AfterHoursDayResult> {
   const from = afterHoursFrom(day);
   if (!from) throw new Error(`${day} is not a trading day`);
   const members = await membersOn(sql, day);
   const closes = await dayCloses(sql, day);
+  const withClose = members.filter((m) => closes.has(m.symbol)).length;
+  if (members.length > 0 && withClose < AFTERHOURS_MIN_CLOSE_SHARE * members.length)
+    return {
+      held: false,
+      reason: `${withClose}/${members.length} members have their ${day} close in the daily bars (95% needed to filter closing prints and other companies)`,
+      members: members.length,
+      withBars: 0,
+      closePrints: 0,
+      dropped: [],
+    };
   const rows: AfterHoursRow[] = [];
   for (let i = 0; i < members.length; i += LAB_INTRADAY_SYMBOLS_MAX) {
     const batch = members.slice(i, i + LAB_INTRADAY_SYMBOLS_MAX);
@@ -229,7 +276,8 @@ export async function fetchAfterHoursDay(
       on conflict (day) do update set members = excluded.members, with_bars = excluded.with_bars,
         fetched_at = now()`;
   });
-  return { members: kept.length, withBars, dropped };
+  const closePrints = kept.reduce((n, r) => n + r.ahClosePrints, 0);
+  return { held: withBars > 0, members: kept.length, withBars, closePrints, dropped };
 }
 
 /**
@@ -267,10 +315,14 @@ export async function fetchAfterHours(
       const day = days[next++];
       if (day === undefined) return;
       const r = await fetchAfterHoursDay(sql, ask, day);
+      if (r.reason) {
+        options.log?.(`${day}: not read: ${r.reason}`);
+        continue;
+      }
       stored += 1;
       for (const d of r.dropped) options.log?.(`${day}: left out ${d}`);
       options.log?.(
-        `${day}: ${r.withBars}/${r.members} members traded after the close (${stored}/${days.length})`,
+        `${day}: ${r.withBars}/${r.members} members traded after the close, ${r.closePrints} closing print(s) left out (${stored}/${days.length})`,
       );
     }
   };
@@ -288,21 +340,40 @@ export interface AfterHoursCoverageYear {
   minShare: number;
   /** Median trades per member and day. */
   medianTrades: number;
+  /** Bars left out as closing prints, and their share of all bars returned. */
+  closePrints: number;
+  closePrintShare: number;
+  /** Member rows emptied as another company's. */
+  otherCompanyRows: number;
 }
 
 /** Coverage by year, equal weight (the feature manifest has it by index weight). */
 export async function afterHoursCoverage(sql: postgres.Sql): Promise<AfterHoursCoverageYear[]> {
   const rows = await sql<
-    { year: number; days: number; empty: number; median: number; min: number; trades: number }[]
+    {
+      year: number;
+      days: number;
+      empty: number;
+      median: number;
+      min: number;
+      trades: number;
+      prints: number;
+      bars: number;
+      other: number;
+    }[]
   >`
     with d as (
-      select a.day, avg((a.ah_bars > 0)::int)::float8 as share, avg(a.ah_trades)::float8 as trades
+      select a.day, avg((a.ah_bars > 0)::int)::float8 as share, avg(a.ah_trades)::float8 as trades,
+             sum(a.ah_close_prints)::int as prints, sum(a.ah_bars)::int as bars,
+             sum(a.ah_other_company::int)::int as other
         from lab.afterhours a group by a.day)
     select extract(year from k.day)::int as year, count(*)::int as days,
            sum((k.with_bars = 0)::int)::int as empty,
            coalesce(percentile_cont(0.5) within group (order by d.share), 0) as median,
            coalesce(min(d.share), 0) as min,
-           coalesce(percentile_cont(0.5) within group (order by d.trades), 0) as trades
+           coalesce(percentile_cont(0.5) within group (order by d.trades), 0) as trades,
+           coalesce(sum(d.prints), 0)::int as prints, coalesce(sum(d.bars), 0)::int as bars,
+           coalesce(sum(d.other), 0)::int as other
       from lab.afterhours_day k left join d on d.day = k.day
      group by 1 order by 1`;
   return rows.map((r) => ({
@@ -312,5 +383,8 @@ export async function afterHoursCoverage(sql: postgres.Sql): Promise<AfterHoursC
     medianShare: r.median,
     minShare: r.min,
     medianTrades: r.trades,
+    closePrints: r.prints,
+    closePrintShare: r.prints + r.bars > 0 ? r.prints / (r.prints + r.bars) : 0,
+    otherCompanyRows: r.other,
   }));
 }

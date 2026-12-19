@@ -747,10 +747,12 @@ async function labAfterHours(args: string[], home: string): Promise<number> {
       return 0;
     }
     for (const statement of afterhours.LAB_AFTERHOURS_SCHEMA) await store.sql.unsafe(statement);
-    out('year  days  empty  median share traded after the close  lowest day  median trades');
+    out(
+      'year  days  empty  median share traded after the close  lowest day  median trades  closing prints (share of bars)  other-company rows',
+    );
     for (const y of await afterhours.afterHoursCoverage(store.sql))
       out(
-        `${y.year}  ${String(y.days).padStart(4)}  ${String(y.emptyDays).padStart(5)}  ${(y.medianShare * 100).toFixed(2).padStart(36)}%  ${(y.minShare * 100).toFixed(2).padStart(9)}%  ${y.medianTrades.toFixed(0).padStart(13)}`,
+        `${y.year}  ${String(y.days).padStart(4)}  ${String(y.emptyDays).padStart(5)}  ${(y.medianShare * 100).toFixed(2).padStart(36)}%  ${(y.minShare * 100).toFixed(2).padStart(9)}%  ${y.medianTrades.toFixed(0).padStart(13)}  ${String(y.closePrints).padStart(14)} (${(y.closePrintShare * 100).toFixed(2)}%)  ${String(y.otherCompanyRows).padStart(18)}`,
       );
     return 0;
   } finally {
