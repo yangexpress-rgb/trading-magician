@@ -30,12 +30,17 @@ export const AFTERHOURS_AFTER_CLOSE_MIN = 5;
  * emptied 16 rows of which none was another company and most were real moves).
  */
 export const AFTERHOURS_LARGE_MOVE = 0.1;
-/** A large move is confirmed by this many bars (after closing prints) beyond 10% from the close. */
+/**
+ * A large move is confirmed by this many bars (after closing prints) beyond 10% from the close
+ * on the same side as the last price.
+ */
 export const AFTERHOURS_CONFIRM_BARS = 2;
 /** Releases out by this New York time confirm an evening's large move (EVENING_RELEASE_CUT). */
 export const AFTERHOURS_RELEASE_CUT = '21:25';
 /** A half day's close: a release from then, filed as during the session, is the evening's. */
 const HALF_DAY_CLOSE = '13:00';
+/** The rule a day was read under (`lab.afterhours_day.rule`): `--again large` skips days read under it. */
+export const AFTERHOURS_RULE = 'large-move 1';
 /**
  * A day is read only once this share of its members have their official close for it in the
  * daily bars (owner's review of PR 737): the closing-print and other-company checks need it, and
@@ -84,6 +89,7 @@ export const LAB_AFTERHOURS_SCHEMA = [
      with_bars integer NOT NULL,
      fetched_at timestamptz NOT NULL DEFAULT now()
    )`,
+  `ALTER TABLE lab.afterhours_day ADD COLUMN IF NOT EXISTS rule text`,
 ];
 
 /** One of Alpaca's 5-minute bars as it delivers them; `n` is the number of trades. */
@@ -116,7 +122,10 @@ export interface AfterHoursRow {
    * are told apart. New reads never set it.
    */
   ahOtherCompany: boolean;
-  /** Bars (closing prints left out) whose close is more than 10% from the day's official close. */
+  /**
+   * Bars (closing prints left out) whose close is more than 10% from the day's official close, on
+   * the same side as the last price.
+   */
   ahLargeBars: number;
   /**
    * The last price is more than 10% from the close with no release that evening and fewer than
@@ -171,8 +180,12 @@ export function summarizeAfterHours(
     ahClosePrints: closePrints,
     ahOtherCompany: false,
     ahLargeBars:
-      dayClose && dayClose > 0
-        ? sorted.filter((b) => Math.abs(b.c / dayClose - 1) > AFTERHOURS_LARGE_MOVE).length
+      dayClose && dayClose > 0 && last
+        ? sorted.filter(
+            (b) =>
+              Math.abs(b.c / dayClose - 1) > AFTERHOURS_LARGE_MOVE &&
+              Math.sign(b.c - dayClose) === Math.sign(last.c - dayClose),
+          ).length
         : 0,
     ahUnconfirmed: false,
   };
@@ -321,10 +334,10 @@ export async function fetchAfterHoursDay(
     for (let i = 0; i < kept.length; i += 500)
       await tx`insert into lab.afterhours ${tx(kept.slice(i, i + 500).map(storedRow))}`;
     await tx`
-      insert into lab.afterhours_day (day, members, with_bars)
-      values (${day}::date, ${kept.length}, ${withBars})
+      insert into lab.afterhours_day (day, members, with_bars, rule)
+      values (${day}::date, ${kept.length}, ${withBars}, ${AFTERHOURS_RULE})
       on conflict (day) do update set members = excluded.members, with_bars = excluded.with_bars,
-        fetched_at = now()`;
+        fetched_at = now(), rule = excluded.rule`;
   });
   const closePrints = kept.reduce((n, r) => n + r.ahClosePrints, 0);
   return { held: withBars > 0, members: kept.length, withBars, closePrints, unconfirmed };
@@ -452,7 +465,7 @@ export async function afterHoursCoverage(sql: postgres.Sql): Promise<AfterHoursC
 /**
  * The days to read again under the large-move rule: any stored row emptied by the retired 30%
  * check, or with a last price more than 10% from the day's close (the rule needs the bars,
- * which are not kept).
+ * which are not kept), on a day not yet read under the rule (so a stopped run resumes).
  */
 export async function largeMoveDays(sql: postgres.Sql): Promise<string[]> {
   const rows = await sql<{ day: string }[]>`
@@ -462,8 +475,10 @@ export async function largeMoveDays(sql: postgres.Sql): Promise<string[]> {
        and m.group_id = any(${LAB_LAKE_GROUPS as string[]}::text[])
        and m.from_date <= a.day and (m.to_date is null or m.to_date > a.day)
       left join lab.bar b on b.instrument_id = m.instrument_id and b.bar_size = '1d' and b.day = a.day
-     where a.ah_other_company
-        or (a.ah_last is not null and b.close_raw > 0 and abs(a.ah_last / b.close_raw - 1) > ${AFTERHOURS_LARGE_MOVE})
+      join lab.afterhours_day k on k.day = a.day
+     where k.rule is distinct from ${AFTERHOURS_RULE}
+       and (a.ah_other_company
+        or (a.ah_last is not null and b.close_raw > 0 and abs(a.ah_last / b.close_raw - 1) > ${AFTERHOURS_LARGE_MOVE}))
      order by 1`;
   return rows.map((r) => r.day);
 }

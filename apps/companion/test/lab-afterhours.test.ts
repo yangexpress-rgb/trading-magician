@@ -109,6 +109,16 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
     );
     expect(traded.ahLargeBars).toBe(2);
     expect(unconfirmedAfterHours(traded, 54.5, false)).toBe(false);
+    // A bar beyond 10% on the other side does not confirm a move down.
+    const across = summarizeAfterHours(
+      '2024-12-18',
+      'IR',
+      'IR',
+      [bar('2024-12-18T21:10:00Z', 61, 50, 4), bar('2024-12-18T22:00:00Z', 31, 5, 1)],
+      54.5,
+    );
+    expect(across.ahLargeBars).toBe(1);
+    expect(unconfirmedAfterHours(across, 54.5, false)).toBe(true);
     // Within 10% of the close, or no close: not judged.
     expect(unconfirmedAfterHours(lone, 33, false)).toBe(false);
     expect(unconfirmedAfterHours(lone, null, false)).toBe(false);
@@ -214,6 +224,9 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
         ah_unconfirmed: true,
       },
     ]);
+    // Read under the large-move rule already: `--again large` does not list it again.
+    expect(await largeMoveDays(store.sql)).toEqual([]);
+    await store.sql`update lab.afterhours_day set rule = null where day = ${DAY}`;
     expect(await largeMoveDays(store.sql)).toEqual([DAY]);
   });
 
