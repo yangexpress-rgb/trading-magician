@@ -781,8 +781,8 @@ if (databaseUrl) {
     // The owner's one-off check of what the Alpaca plan covers (outlook-model 4): GETs only.
     alpacaProbe: sipClient
       ? (
-          (c) => (spxLevel?: number) =>
-            runAlpacaProbe(c, new Date(), spxLevel)
+          (c) => (check?: 'first' | 'second') =>
+            runAlpacaProbe(c, new Date(), check)
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),

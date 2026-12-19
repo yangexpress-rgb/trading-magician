@@ -722,7 +722,7 @@ async function labIndex(args: string[], home: string): Promise<number> {
     action !== 'alpaca-check'
   ) {
     err(
-      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--spx-level N]> [--series a,b]',
+      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--second]> [--series a,b]',
     );
     return 2;
   }
@@ -740,16 +740,10 @@ async function labIndex(args: string[], home: string): Promise<number> {
       new CompanionClient({ apiBase: config.apiBase, token: config.token }),
       { pollMs: 2_000 },
     );
-    // --spx-level N: the second check, SPX and SPXW contracts near that level only.
-    const levelFlag = flag(args, 'spx-level');
-    const spxLevel = levelFlag === undefined ? undefined : Number(levelFlag);
-    if (spxLevel !== undefined && !(spxLevel > 0 && spxLevel < 100_000)) {
-      err('--spx-level must be the SPX level, for example 6850');
-      return 2;
-    }
+    // --second: the owner's second, options-only check (fixed requests, run once).
     const answer = await cloud.ask<AlpacaCheckRead>(
       'alpaca_probe',
-      spxLevel === undefined ? {} : { spxLevel },
+      args.includes('--second') ? { check: 'second' } : {},
     );
     const file = await writeAlpacaCheck(home, answer);
     for (const s of answer.steps)

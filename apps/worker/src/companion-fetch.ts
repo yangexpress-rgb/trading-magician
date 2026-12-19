@@ -57,7 +57,7 @@ export interface CompanionFetchDeps {
    */
   indexQuotes?: (() => Promise<IndexQuotesAnswer>) | undefined;
   /** The fixed, read-only Alpaca coverage check through the admin's key (outlook-model 4). */
-  alpacaProbe?: ((spxLevel?: number) => Promise<AlpacaProbeAnswer>) | undefined;
+  alpacaProbe?: ((check?: 'first' | 'second') => Promise<AlpacaProbeAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
   isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
 }
@@ -166,7 +166,7 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         if (!deps.alpacaProbe) throw new Error('No Alpaca key is available for the check');
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may run the Alpaca check');
-        return deps.alpacaProbe((request as FetchRequest<'alpaca_probe'>).spxLevel);
+        return deps.alpacaProbe((request as FetchRequest<'alpaca_probe'>).check);
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }

@@ -1,6 +1,13 @@
 import { AlpacaRequestError } from '@tm/alpaca';
 import { describe, expect, it } from 'vitest';
-import { nearMoneySteps, probeSteps, runAlpacaProbe } from '../src/alpaca-probe';
+import {
+  nextMonthly,
+  nextWeekday,
+  occParts,
+  probeSteps,
+  runAlpacaProbe,
+  secondCheckSteps,
+} from '../src/alpaca-probe';
 
 /**
  * The owner's one-off Alpaca coverage check (outlook-model 4): fixed GET requests through the
@@ -30,34 +37,78 @@ describe('the Alpaca coverage check', () => {
     );
   });
 
-  it('the second check asks only near-money SPX and SPXW snapshots, no index data again', async () => {
-    const steps = nearMoneySteps(now, 6850);
-    expect(steps.map((s) => s.path)).toEqual([
-      '/v1beta1/options/snapshots/SPX',
-      '/v1beta1/options/snapshots/SPXW',
-      '/v1beta1/options/snapshots/SPX',
-      '/v1beta1/options/snapshots/SPXW',
+  it('the second check: fixed option requests on OPRA, dates from the New York day', () => {
+    expect(nextMonthly('2026-12-19')).toBe('2027-01-15');
+    expect(nextMonthly('2026-12-18')).toBe('2026-12-18');
+    expect(nextWeekday('2026-12-19', 1)).toBe('2026-12-21');
+    expect(nextWeekday('2026-12-21', 1)).toBe('2026-12-28');
+    expect(nextWeekday('2026-12-21', 3)).toBe('2026-12-23');
+    // Saturday 2026-12-19 07:30 New York.
+    const steps = secondCheckSteps(now);
+    expect(steps.map((s) => [s.path, s.query.expiration_date ?? null])).toEqual([
+      ['/v1beta1/options/snapshots/SPX', '2027-01-15'],
+      ['/v1beta1/options/snapshots/SPX', '2026-12-21'],
+      ['/v1beta1/options/snapshots/SPX', '2026-12-23'],
+      ['/v1beta1/options/snapshots/SPXW', null],
+      ['/v1beta1/options/snapshots/SPX', '2026-12-19'],
     ]);
-    for (const s of steps) {
-      expect(s.query).toMatchObject({
-        strike_price_gte: '6644',
-        strike_price_lte: '7056',
-        expiration_date_gte: '2026-12-19',
-        expiration_date_lte: '2027-01-23',
-        limit: '20',
-      });
-    }
-    expect(steps.map((s) => s.query.feed)).toEqual(['opra', 'opra', 'indicative', 'indicative']);
+    expect(steps.every((s) => s.query.feed === 'opra' && !('root_symbol' in s.query))).toBe(true);
+    expect(steps[0]!.query).toMatchObject({
+      strike_price_gte: '7082',
+      strike_price_lte: '7521',
+      limit: '1000',
+    });
+    // Late evening UTC is still the same New York day.
+    expect(secondCheckSteps(new Date('2026-12-22T03:00:00Z'))[4]!.query.expiration_date).toBe(
+      '2026-12-21',
+    );
+    expect(occParts('SPXW261221C07300000')).toEqual({
+      root: 'SPXW',
+      expiry: '2026-12-21',
+      type: 'C',
+      strike: 7300,
+    });
+  });
+
+  it('the second check counts roots, shows the contract nearest the level and stops at a 403', async () => {
     const asked: string[] = [];
     const client = {
+      data: async <T>(path: string, query: Record<string, unknown> = {}): Promise<T> => {
+        asked.push(`${path} ${String(query.expiration_date)}`);
+        if (path.endsWith('/SPXW')) throw new AlpacaRequestError(404, undefined, 'not found');
+        if (query.expiration_date === '2026-12-23')
+          throw new AlpacaRequestError(403, undefined, 'insufficient grants');
+        return {
+          snapshots: {
+            SPX270115C07100000: { latestQuote: { ap: 1, bp: 1 } },
+            SPXW270115P07300000: {
+              latestQuote: { ap: 2, bp: 1.9 },
+              impliedVolatility: 0.12,
+              greeks: { delta: -0.48 },
+            },
+            SPXW270115C07300000: { latestQuote: { ap: 3, bp: 2.9 }, impliedVolatility: 0.11 },
+          },
+        } as T;
+      },
+    };
+    const answer = await runAlpacaProbe(client, now, 'second');
+    // Monthly, Monday, then the Wednesday 403 ends the list: SPXW and same day not asked.
+    expect(answer.steps.map((s) => s.status)).toEqual([200, 200, 403]);
+    expect(asked).toHaveLength(3);
+    const first = answer.steps[0]!.summary as Record<string, unknown>;
+    expect(first.roots).toEqual({ SPX: 1, SPXW: 2 });
+    expect(first.withImpliedVolatility).toBe(2);
+    expect(first.withGreeks).toBe(1);
+    expect((first.nearTheMoney as { symbol: string }).symbol).toBe('SPXW270115C07300000');
+    // A 404 is recorded and the check goes on.
+    const noWed = {
       data: async <T>(path: string): Promise<T> => {
-        asked.push(path);
+        if (path.endsWith('/SPXW')) throw new AlpacaRequestError(404, undefined, 'not found');
         return { snapshots: {} } as T;
       },
     };
-    const answer = await runAlpacaProbe(client, now, 6850);
-    expect(answer.steps).toHaveLength(4);
-    expect(asked.every((p) => p.includes('/options/'))).toBe(true);
+    const all = await runAlpacaProbe(noWed, now, 'second');
+    expect(all.steps.map((s) => s.status)).toEqual([200, 200, 200, 404, 200]);
   });
 
   it('reports each status and a short summary, and a refusal as it came', async () => {
