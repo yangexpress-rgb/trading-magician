@@ -306,7 +306,8 @@ def search(
         bases = b[(b >= 0).all(1)]
     K = len(M)
     w = win & np.isfinite(y)
-    yw = np.where(w, y, 0.0)[w].astype(np.float32)
+    # Up days: the label's return above zero (a tie is down, reading 24).
+    yw = (y[w] > 0).astype(np.float32)
     A = M[:, w].astype(np.float32)
     p0 = float(yw.mean()) if len(yw) else 0.5
     tried = {"one": 0, "two": 0, "three": 0, "four": 0}
@@ -633,8 +634,9 @@ def _rule_record(sp: SeriesSpace, found: Found, c: dict[str, np.ndarray], r: int
 
 
 def month_shuffle(days: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Labels moved between calendar months in whole-month blocks: the finite labels, grouped by
-    month in date order, are dealt back to the same rows with the months in random order."""
+    """Labels moved in whole-month blocks: the finite labels, cut into calendar months, are laid
+    back on the same rows with the months in random order (each month's labels stay together
+    and in their order, so runs of up and down days within a month are kept)."""
     out = y.copy()
     rows = np.flatnonzero(np.isfinite(y))
     if not len(rows):

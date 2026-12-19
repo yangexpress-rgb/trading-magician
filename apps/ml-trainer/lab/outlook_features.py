@@ -388,6 +388,11 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         live = np.arange(len(arr)) >= fin[0]
         gaps[name] = {str(y): int((~np.isfinite(arr) & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))}
     out["missing_official_sessions"] = gaps
+    out["events_note"] = (
+        "cal_fomc holds scheduled FOMC meetings only (the unscheduled 2020-03-03 and 2020-03-15 cuts are "
+        "left out). cal_cpi and cal_nfp are the days the releases came out, as recorded; they were not "
+        "checked against the schedules published in advance (owner's re-review of PR 709)."
+    )
     out["grid_note"] = (
         "Before 2016 the grid is the days with an official S&P 500 close, so a missing S&P 500 close "
         "cannot show there; from 2016 the NYSE calendar adds every session."

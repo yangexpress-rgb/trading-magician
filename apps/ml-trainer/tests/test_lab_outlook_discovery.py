@@ -86,7 +86,7 @@ def test_cut_points_come_from_the_discovery_years_only():
     # Member-free columns of the close-to-close series use the history too; others 2016-2020.
     assert np.isclose(cc[("own_a", 0.1)], np.quantile(f.X["own_a"][yrs <= 2020], 0.1))
     assert np.isclose(oc[("own_a", 0.1)], np.quantile(f.X["own_a"][(yrs >= 2016) & (yrs <= 2020)], 0.1))
-    assert np.isclose(cc[("mem_m", 0.9)], np.quantile(f.X["mem_m"][(yrs >= 2016) & (yrs <= 2020)], 0.9))
+    assert np.isclose(cc[("mem_m", 0.9)], np.nanquantile(f.X["mem_m"][(yrs >= 2016) & (yrs <= 2020)], 0.9))
     names = {c.feature for c in d.conditions_for(f, data.columns, "cc", set(range(2016, 2025)))}
     assert "setup_washout" not in names and "earn_weight_confirmed" not in names and "cal_dow_0" in names
 
@@ -99,8 +99,10 @@ def test_the_planted_rule_is_found_merged_with_its_copy_and_established():
     assert {("own_a", "le"), ("own_b", "ge")} in rules
     # own_a_copy fires on the same days as own_a: those rules were merged into own_a's.
     assert not any({("own_a_copy", "le"), ("own_b", "ge")} == r for r in rules)
-    found = next(s for s in t["survivors"] if {(c["feature"], c["op"]) for c in s["conditions"]} == {("own_a", "le"), ("own_b", "ge")})
-    assert found["direction"] == "up" and found["validate"]["established"] and found["validate"]["years_held"] >= 2
+    # Several cut points of the planted rule survive (q10/q20 x q70/q80); the cleanest ones clear stage 3.
+    found = [s for s in t["survivors"] if {(c["feature"], c["op"]) for c in s["conditions"]} == {("own_a", "le"), ("own_b", "ge")}]
+    assert all(s["direction"] == "up" for s in found)
+    assert any(s["validate"]["established"] and s["validate"]["years_held"] >= 2 for s in found)
     assert res["established"] >= 1 and res["stage3_tests"] >= len(t["survivors"])
     # Evening rules use close columns only; every pre-open rule has a pre-open condition.
     for key, tt in res["targets"].items():
@@ -138,18 +140,20 @@ def test_months_move_whole():
     out = d.month_shuffle(days, y, np.random.default_rng(1))
     assert np.isnan(out[10]) and np.allclose(np.sort(out[np.isfinite(out)]), np.sort(y[np.isfinite(y)]))
     assert not np.allclose(out[np.isfinite(out)], y[np.isfinite(y)])
-    # Each month's labels come from one month, in their own order.
+    # Each month's labels stay together and in their own order.
     months = days.astype("datetime64[M]")
-    src = {round(v, 12): m for v, m in zip(y, months)}
+    finite = out[np.isfinite(out)]
+    pos = {round(v, 12): k for k, v in enumerate(finite)}
     for m in np.unique(months):
-        got = out[(months == m) & np.isfinite(out)]
-        assert len({src[round(v, 12)] for v in got}) == 1
+        src = y[(months == m) & np.isfinite(y)]
+        at = [pos[round(v, 12)] for v in src]
+        assert at == list(range(at[0], at[0] + len(at))), m
 
 
 def test_benjamini_hochberg():
     p = np.array([0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205, 0.212, 0.216])
     assert d.bh(p, 0.05).tolist() == [True, True] + [False] * 8
-    assert d.bh(p, 0.10).sum() == 7
+    assert d.bh(p, 0.10).sum() == 6
     assert d.bh(np.array([]), 0.1).tolist() == []
 
 
