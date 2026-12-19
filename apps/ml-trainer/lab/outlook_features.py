@@ -338,20 +338,24 @@ def _rsi_rows(C: np.ndarray, n: int, restart: bool = False) -> np.ndarray:
 
 
 def _lagged(obs: dict[dt.date, float], dates: list[dt.date], sessions: int = 20) -> tuple[np.ndarray, np.ndarray]:
-    """A daily FRED series as usable at each close (reading 5: a value dated d from d+2, so the
-    newest observation on or before the day is skipped) and its change over ``sessions`` observations."""
-    keys = sorted(obs)
-    arr = np.array(keys, dtype="datetime64[D]")
-    vals = np.array([obs[k] for k in keys])
+    """A daily FRED series as usable at each close of ``dates`` (consecutive sessions): the
+    observation dated the session before (``ol.fred_as_of``, reading 5; on a bond-market holiday
+    the last one published) and its change over ``sessions`` observations; empty where that
+    observation is not held."""
     level = np.full(len(dates), np.nan)
     change = np.full(len(dates), np.nan)
-    if not keys:
+    if not obs:
         return level, change
-    idx = np.searchsorted(arr, np.array(dates, dtype="datetime64[D]"), side="right") - 2
-    ok = idx >= 0
-    level[ok] = vals[idx[ok]]
-    ok2 = idx >= sessions
-    change[ok2] = vals[idx[ok2]] - vals[idx[ok2] - sessions]
+    keys = sorted(obs)
+    pos = {d: k for k, d in enumerate(keys)}
+    vals = np.array([obs[k] for k in keys])
+    for l in range(1, len(dates)):
+        k = ol.fred_index(keys, pos, dates[l - 1])
+        if k is None:
+            continue
+        level[l] = vals[k]
+        if k >= sessions:
+            change[l] = vals[k] - vals[k - sessions]
     return level, change
 
 

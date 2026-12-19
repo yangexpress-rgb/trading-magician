@@ -30,7 +30,7 @@ export const OUTLOOK_INDEX_NAMES: Record<OutlookIndex, string> = { spx: 'SPX', n
 export const OUTLOOK_LABELS = ['cc', 'oc', 'co'] as const;
 export type OutlookLabel = (typeof OUTLOOK_LABELS)[number];
 
-/** `close`: 16:30 the session before. `preopen`: 09:10 on the day, never after 09:30. */
+/** `close`: 21:30 New York the session before (owner, 2026-12-18; 16:30 until then). `preopen`: 09:10 on the day, never after 09:30. */
 export const OUTLOOK_SNAPSHOTS = ['close', 'preopen'] as const;
 export type OutlookSnapshot = (typeof OUTLOOK_SNAPSHOTS)[number];
 

@@ -20,6 +20,7 @@ Everything reads the companion's own store (DATABASE_URL); nothing leaves the co
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
 import json
 import math
@@ -31,7 +32,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 5"
+CODE_VERSION = "index-outlook 6"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -935,12 +936,56 @@ def rsi(p: np.ndarray, n: int) -> np.ndarray:
     return out
 
 
-def credit_change(baa: dict[dt.date, float], day: dt.date, sessions: int = 20) -> float:
-    """BAA10Y's 20-observation change as usable at the close of ``day``: a value dated d is
-    used from d+2 (reading 5), so the newest observation on or before ``day`` is skipped."""
-    dates = sorted(baa)
-    k = int(np.searchsorted(np.array(dates, dtype="datetime64[D]"), np.datetime64(day), side="right")) - 2
-    return baa[dates[k]] - baa[dates[k - sessions]] if k >= sessions else float("nan")
+#: Bond-market closures on NYSE sessions (SIFMA), when FRED's bond series publish nothing:
+#: Columbus Day and Veterans Day by rule, and fixed extra days. Known in advance, so on such a
+#: day the last published observation is the one in force (owner, 2026-12-18).
+BOND_HOLIDAYS_EXTRA = frozenset({dt.date(2021, 12, 31)})
+
+
+def bond_holiday(day: dt.date) -> bool:
+    """Columbus Day (second Monday of October), Veterans Day (November 11; a Saturday moves to
+    the Friday, a Sunday to the Monday) or a listed extra day. Used only when FRED holds no
+    observation for the day, so a day the bond market in fact kept open costs nothing."""
+    if day in BOND_HOLIDAYS_EXTRA:
+        return True
+    if day.month == 10 and day.weekday() == 0 and 8 <= day.day <= 14:
+        return True
+    vet = dt.date(day.year, 11, 11)
+    vet = vet - dt.timedelta(days=1) if vet.weekday() == 5 else vet + dt.timedelta(days=1) if vet.weekday() == 6 else vet
+    return day == vet
+
+
+def fred_index(keys: list[dt.date], pos: dict[dt.date, int], as_of: dt.date) -> int | None:
+    """Which observation is in force at a close whose prior session is ``as_of``: the one dated
+    ``as_of``; on a bond-market holiday the last one published before it (within a week);
+    otherwise none (not posted yet)."""
+    k = pos.get(as_of)
+    if k is not None or not bond_holiday(as_of):
+        return k
+    j = bisect.bisect_left(keys, as_of) - 1
+    return j if j >= 0 and (as_of - keys[j]).days <= 7 else None
+
+
+def fred_as_of(obs: dict[dt.date, float], as_of: dt.date, sessions: int = 20) -> tuple[float, float]:
+    """A daily FRED series as usable at the close of session l: the observation DATED the
+    session before l (``as_of``; reading 5's d+2 relative to the session predicted) and its
+    change over ``sessions`` observations. Empty when that dated observation is not held, in
+    history and live alike (FRED had not posted it yet), and never an older observation instead
+    (owner's review, 2026-12-18: the positional rule read l-1 in history but l-2 live, because
+    live FRED had not posted l). On a bond-market holiday (``bond_holiday``) FRED publishes
+    nothing, and the last published observation is the one in force."""
+    keys = sorted(obs)
+    k = fred_index(keys, {d: i for i, d in enumerate(keys)}, as_of)
+    if k is None:
+        return float("nan"), float("nan")
+    level = obs[keys[k]]
+    return level, (level - obs[keys[k - sessions]]) if k >= sessions else float("nan")
+
+
+def credit_change(baa: dict[dt.date, float], as_of: dt.date, sessions: int = 20) -> float:
+    """BAA10Y's 20-observation change as usable at a close: ``as_of`` is the session before
+    that close, and the observation dated that day must be held (``fred_as_of``)."""
+    return fred_as_of(baa, as_of, sessions)[1]
 
 
 @dataclass
@@ -997,7 +1042,7 @@ def prior_close_table(
             vix=float(v[l]),
             vix_change=v[l] / v[l - 1] - 1,
             down_days=int(sum(p[j] <= p[j - 1] for j in range(l - 4, l + 1))),
-            credit=credit_change(baa, d) if baa else float("nan"),
+            credit=credit_change(baa, ds[l - 1]) if baa else float("nan"),
             breadth=breadth_by_day.get(d, float("nan")),
         )
     return out

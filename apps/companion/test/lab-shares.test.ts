@@ -107,7 +107,7 @@ describe('members’ share counts as filed (index outlook §5)', () => {
     ]);
     expect(inCikRange({ to: '2016-09-05' }, '2016-09-05T21:00:00Z')).toBe(true);
     expect(inCikRange({ from: '2016-09-06' }, '2016-09-05T21:00:00Z')).toBe(false);
-    expect(new Set(LAB_MEMBER_CIKS.map((r) => r.symbol)).size).toBe(777);
+    expect(new Set(LAB_MEMBER_CIKS.map((r) => r.symbol)).size).toBe(779); // with ANT and MDLN (Nasdaq-100 from 2026-12-21)
   });
 
   it('keeps one weighted-average count a filing, apart from the filed counts (reading 27)', () => {
