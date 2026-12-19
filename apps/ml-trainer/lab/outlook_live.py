@@ -23,9 +23,11 @@ import datetime as dt
 import json
 import math
 import os
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -82,7 +84,7 @@ def logistic_fit(X: list[list[float]], y: list[bool], ridge: float = 1e-6, steps
         b -= step
         if float(np.abs(step).max()) < 1e-10:
             break
-    return {"mean": mean.tolist(), "sd": sd.tolist(), "coef": b.tolist(), "days": int(len(t))}
+    return {"mean": mean.tolist(), "sd": sd.tolist(), "coef": b.tolist(), "days": len(t)}
 
 
 def logistic_p(model: dict[str, Any], x: list[float]) -> float:
@@ -109,12 +111,17 @@ def fit_baselines(days: list[ol.OutlookDay]) -> dict[str, Any]:
             "oc": share([d.members.session > 0 for d in labelled]),
             "co": share([d.members.overnight > 0 for d in labelled]),
         },
-        # VIX level and its one-day change at the prior close; the overnight series has its own two only.
+        # VIX level and its one-day change at the prior close, for every series: the overnight
+        # series' best simple baseline in the pre-commit is this one (Phase 2 step 6, reading 48).
         "vix": {
             "cc": logistic_fit([[d.prior.vix, d.prior.vix_change] for d in with_vix], [d.official > 0 for d in with_vix]),
             "oc": logistic_fit(
                 [[d.prior.vix, d.prior.vix_change] for d in with_vix if d.labelled],
                 [d.members.session > 0 for d in with_vix if d.labelled],
+            ),
+            "co": logistic_fit(
+                [[d.prior.vix, d.prior.vix_change] for d in with_vix if d.labelled],
+                [d.members.overnight > 0 for d in with_vix if d.labelled],
             ),
         },
         # The implied pre-market move alone: the bar the pre-open close-to-close series must beat.
@@ -394,6 +401,165 @@ def snapshot(
     )
 
 
+# ---------------------------------------------------------------------------
+# The pre-commit's models beside the baselines (Phase 2 step 6, reading 48)
+
+#: Seconds the model's step may take; past them the snapshot goes out with the baselines alone,
+#: the model withheld and the reason recorded (the 09:30 open does not wait).
+MODEL_BUDGET = {"close": 300, "preopen": 240}
+
+
+class ModelWithheld(Exception):
+    """The model's numbers are left out of this snapshot, for the reason given."""
+
+
+def live_model_file(home: Path) -> tuple[Path | None, str | None]:
+    """The one live model file (``ml-outlook live-model`` writes it), or why there is none to use."""
+    from lab import outlook_live_model as lm
+
+    files = sorted(lm.live_dir(home).glob("live-*.json"))
+    if not files:
+        return None, "no live model file yet (ml-outlook live-model has not run)"
+    if len(files) > 1:
+        return None, f"{len(files)} live model files ({', '.join(f.name for f in files)}): one pre-commit at a time"
+    return files[0], None
+
+
+def earnings_refresh_reason(conn: Any, day: dt.date) -> str | None:
+    """None when the members' releases were refreshed at or after 09:05 on ``day`` (the pre-open
+    models read every release out by then), else why the pre-open model is withheld."""
+    from lab import outlook_features as of
+
+    try:
+        row = conn.execute(
+            "select max(started_at) from lab.earnings_refresh where finished_at is not null and failed is null"
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - the table comes with the companion's first refresh
+        return "the members' earnings releases have never been refreshed on this computer"
+    latest = row[0] if row else None
+    cut = dt.datetime.combine(day, of.PREMARKET_CUTOFF, tzinfo=ZoneInfo("America/New_York"))
+    if latest is None or latest < cut:
+        seen = latest.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M") if latest else "never"
+        return f"the members' earnings releases were last refreshed {seen} New York time, before 09:05 on {day}"
+    return None
+
+
+def rule_record(conn: Any, day: dt.date, kind: str) -> dict[tuple[str, str, int], dict[str, int]]:
+    """The live count of each candidate rule before ``day``: the days its snapshot showed it
+    firing and how many of those went up (the official outcome once it is in, else the rebuilt)."""
+    outcomes: dict[tuple[dt.date, str], tuple[bool, dict[str, float | None]]] = {}
+    for d, index, rebuilt, cc, co, oc in conn.execute(
+        "select day, index_id, rebuilt_close, cc, co, oc from lab.outlook_outcome where day < %s", (day,)
+    ).fetchall():
+        held = outcomes.get((d, index))
+        if held is None or (held[0] and not rebuilt):
+            outcomes[(d, index)] = (rebuilt, {"cc": cc, "co": co, "oc": oc})
+    out: dict[tuple[str, str, int], dict[str, int]] = {}
+    for d, push in conn.execute(
+        "select day, push from lab.outlook_snapshot where snapshot = %s and day < %s order by day", (kind, day)
+    ).fetchall():
+        for ix in (push if isinstance(push, dict) else json.loads(push)).get("indexes", []):
+            for r in ix.get("rules", []):
+                got = outcomes.get((d, ix["index"]))
+                ret = got[1].get(r["label"]) if got else None
+                if ret is None:
+                    continue
+                rec = out.setdefault((ix["index"], r["label"], int(r["rule"])), {"days": 0, "upDays": 0})
+                rec["days"] += 1
+                rec["upDays"] += int(ret > 0)
+    return out
+
+
+def with_model(
+    result: dict[str, Any],
+    doc: dict[str, Any] | None,
+    numbers: dict[str, Any] | None,
+    withheld: str | None,
+    record: dict[tuple[str, str, int], dict[str, int]],
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    """The snapshot with the model beside the baselines (owner, 2026-12-19): per series the
+    headline is the pre-commit's best simple baseline, the model's number is added as source
+    ``model`` with its status (no series passed step 4), and an established discovery rule is
+    named only on a day it fires, with its 2022-2024 record and its live count. The model's
+    input rows and every candidate's numbers go to the record (``features.model``)."""
+    kind = result["push"]["snapshot"]
+    for ix in result["push"]["indexes"]:
+        index = ix["index"]
+        series = {k: s for k, s in (doc or {}).get("series", {}).items() if s["index"] == index and s["snapshot"] == kind}
+        have = {(p["label"], p["source"]) for p in ix["predictions"]}
+        headline = [{"label": s["label"], "source": s["best_baseline"]} for s in series.values()
+                    if (s["label"], s["best_baseline"]) in have]
+        if headline:
+            ix["headline"] = headline
+        if not series:
+            continue
+        rules = []
+        for key, s in series.items():
+            n = (numbers or {}).get(key)
+            if n is not None:
+                ix["predictions"].append({"label": s["label"], "source": "model", "pUp": round(clip(n["p"]), 4)})
+                for r in n["rules_fired"]:
+                    tp = r["test_period"]
+                    rules.append({
+                        "label": s["label"], "rule": r["rule"], "direction": r["direction"], "name": r["label"],
+                        "testPeriod": {"days": tp["days"], "upDays": tp["up_days"],
+                                       "expectedUpDays": round(float(tp["expected_up_days"]), 2)},
+                        "live": record.get((index, s["label"], int(r["rule"])), {"days": 0, "upDays": 0}),
+                    })
+        ix["model"] = {
+            "status": "passed" if all(s["passed"] for s in series.values()) else "not_passed",
+            "labels": [{"label": s["label"], "noModel": s["no_model"], "passed": s["passed"]} for s in series.values()],
+            "withheld": withheld,
+        }
+        if rules:
+            ix["rules"] = rules
+    result["features"]["model"] = {**meta, "withheld": withheld, "series": numbers}
+    return result
+
+
+def model_numbers(conn: Any, home: Path, events_by_kind: Path | None, day: dt.date, prior: dt.date,
+                  kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None, dict[str, Any]]:
+    """The live model file and its numbers for this snapshot, or why they are withheld. Never
+    raises: the baselines go out whatever happens here."""
+    import hashlib
+    import signal
+    import time
+
+    path, reason = live_model_file(home)
+    if path is None:
+        return None, None, reason, {}
+    body = path.read_bytes()
+    doc = json.loads(body)
+    meta: dict[str, Any] = {"file": path.name, "sha256": hashlib.sha256(body).hexdigest(),
+                            "precommit_sha256": doc.get("precommit_sha256")}
+    if kind == "preopen":
+        reason = earnings_refresh_reason(conn, day)
+        if reason:
+            return doc, None, reason, meta
+    t0 = time.time()
+
+    def too_long(*_: Any) -> None:
+        raise ModelWithheld(f"the model's step took over {MODEL_BUDGET[kind]} s")
+
+    old = signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(MODEL_BUDGET[kind])
+    try:
+        from lab import outlook_features as of
+        from lab import outlook_live_model as lm
+
+        built = lm.live_row(lm.live_inputs(conn, of.load_events(events_by_kind), day, prior), day)
+        numbers = lm.live_numbers(doc, built, day, kind)
+        return doc, numbers, None, {**meta, "seconds": round(time.time() - t0, 1)}
+    except ModelWithheld as e:
+        return doc, None, str(e), meta
+    except Exception as e:  # noqa: BLE001 - recorded, and the baselines still go out
+        return doc, None, f"the model's step failed: {type(e).__name__}: {e}"[:300], meta
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
 def outcome(
     lake: ol.Lake,
     series: dict[str, dict[dt.date, float]],
@@ -449,14 +615,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--prior", required=True, help="The session before it")
     p.add_argument("--snapshot", choices=("close", "preopen"))
     p.add_argument("--events", help="JSON list of FOMC/CPI/NFP days")
+    p.add_argument("--events-by-kind", help="JSON {FOMC|CPI|NFP: [days]}: the model's calendar columns")
     p.add_argument("--out", required=True, help="Where the result is written")
     p.add_argument("--versions", help="Where versions are kept (a trial run passes a scratch folder)")
     a = p.parse_args(argv)
     if a.stage == "snapshot" and not a.snapshot:
         p.error("snapshot needs --snapshot close|preopen")
-    import psycopg  # noqa: PLC0415
+    import psycopg
 
     day, prior = dt.date.fromisoformat(a.day), dt.date.fromisoformat(a.prior)
+    if a.stage == "snapshot" and live_model_file(Path(a.home))[0] is not None:
+        from lab.model import (
+            lightgbm,  # its first load may restart the process on the Mac
+        )
+
+        lightgbm()
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -478,6 +651,9 @@ def main(argv: list[str] | None = None) -> int:
                     lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted,
                     all_premarket=lambda: ol.load_premarket(conn, a.day),
                 )
+                kinds = Path(a.events_by_kind) if a.events_by_kind else None
+                doc, numbers, withheld, meta = model_numbers(conn, Path(a.home), kinds, day, prior, a.snapshot)
+                result = with_model(result, doc, numbers, withheld, rule_record(conn, day, a.snapshot) if doc else {}, meta)
     except NotReady as wait:
         out.write_text(json.dumps({"ready": False, "reason": str(wait)}))
         print(f"Not ready: {wait}")

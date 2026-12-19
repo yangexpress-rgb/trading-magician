@@ -178,6 +178,15 @@ export const OUTLOOK_SOURCE_NAMES: Record<OutlookSource, string> = {
   model: 'Model',
 };
 
+/** The simple baselines: one of them is each series' headline until a model passes (reading 48). */
+export const OUTLOOK_BASELINE_SOURCES = ['base', 'yesterday', 'premarket', 'vix'] as const;
+export type OutlookBaselineSource = (typeof OUTLOOK_BASELINE_SOURCES)[number];
+
+/** What the card says of a trained model that has not passed step 4 (owner, 2026-12-19). */
+export const OUTLOOK_MODEL_NOT_PASSED = 'did not pass its test';
+
+const COUNT = z.number().int().nonnegative().max(100_000);
+
 const OutlookIndexSnapshot = z.object({
   index: z.enum(OUTLOOK_INDEXES),
   predictions: z
@@ -226,8 +235,55 @@ const OutlookIndexSnapshot = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * The number each series leads with: the pre-commit's best simple baseline (owner,
+   * 2026-12-19; pre-open close-to-close is the pre-market move). Absent before the live model
+   * file existed; the card then leads with its own order of baselines.
+   */
+  headline: z
+    .array(z.object({ label: z.enum(OUTLOOK_LABELS), source: z.enum(OUTLOOK_BASELINE_SOURCES) }))
+    .max(OUTLOOK_LABELS.length)
+    .optional(),
+  /**
+   * The trained model beside the headline (source `model` in `predictions`): whether it passed
+   * step 4 per label, whether the champion is no model at all (the base rate), and why its
+   * numbers were left out of this snapshot, if they were.
+   */
+  model: z
+    .object({
+      status: z.enum(['passed', 'not_passed']),
+      labels: z
+        .array(
+          z.object({ label: z.enum(OUTLOOK_LABELS), noModel: z.boolean(), passed: z.boolean() }),
+        )
+        .max(OUTLOOK_LABELS.length),
+      withheld: z.string().max(300).nullable(),
+    })
+    .optional(),
+  /**
+   * Discovery rules stage 3 established, only on a day they fire (owner, 2026-12-19): the
+   * name, the 2022-2024 test-period record and the live count before this session.
+   */
+  rules: z
+    .array(
+      z.object({
+        label: z.enum(OUTLOOK_LABELS),
+        rule: z.number().int().nonnegative().max(10_000),
+        direction: z.enum(['up', 'down']),
+        name: z.string().min(1).max(80),
+        testPeriod: z.object({
+          days: COUNT,
+          upDays: COUNT,
+          expectedUpDays: z.number().nonnegative().max(100_000),
+        }),
+        live: z.object({ days: COUNT, upDays: COUNT }),
+      }),
+    )
+    .max(10)
+    .optional(),
 });
 export type OutlookIndexSnapshot = z.infer<typeof OutlookIndexSnapshot>;
+export type OutlookRule = NonNullable<OutlookIndexSnapshot['rules']>[number];
 export type OutlookExpectedRange = NonNullable<OutlookIndexSnapshot['expectedRange']>;
 
 /** One snapshot as the ML host freezes it and sends it; the server stamps the arrival. */
@@ -344,19 +400,48 @@ export function outlookShownRange(
 }
 
 /**
- * The number the card leads with for a label: the model's once there is one,
- * else the baseline that reads the most (the pre-market move for the pre-open
- * close-to-close call, VIX alone otherwise, the base rate last).
+ * The number the card leads with for a label: the series' headline baseline when the snapshot
+ * names one (the pre-commit's best simple baseline, owner 2026-12-19), else the baseline that
+ * reads the most (the pre-market move for the pre-open close-to-close call, VIX alone
+ * otherwise, the base rate last). The trained model never leads until it passes its tests; it
+ * is shown beside the headline (`outlookModelNumber`).
  */
 export function outlookLead(
   predictions: OutlookIndexSnapshot['predictions'],
   label: OutlookLabel,
+  headline?: OutlookIndexSnapshot['headline'],
 ): { source: OutlookSource; pUp: number } | undefined {
-  for (const source of ['model', 'premarket', 'vix', 'base'] as const) {
+  const named = headline?.find((h) => h.label === label)?.source;
+  for (const source of [...(named ? [named] : []), 'premarket', 'vix', 'base'] as const) {
     const hit = predictions.find((p) => p.label === label && p.source === source);
     if (hit) return { source, pUp: hit.pUp };
   }
   return undefined;
+}
+
+export interface OutlookModelNumber {
+  /** Null when the model's numbers were left out of the snapshot (`withheld` says why). */
+  pUp: number | null;
+  passed: boolean;
+  /** The champion is no model: the base rate of its fit years. */
+  noModel: boolean;
+  withheld: string | null;
+}
+
+/** The trained model's number for a label, beside the headline, with its status. */
+export function outlookModelNumber(
+  snapshot: Pick<OutlookIndexSnapshot, 'predictions' | 'model'> | undefined,
+  label: OutlookLabel,
+): OutlookModelNumber | undefined {
+  const status = snapshot?.model?.labels.find((l) => l.label === label);
+  if (!snapshot || !status) return undefined;
+  const hit = snapshot.predictions.find((p) => p.label === label && p.source === 'model');
+  return {
+    pUp: hit?.pUp ?? null,
+    passed: status.passed,
+    noModel: status.noModel,
+    withheld: hit ? null : (snapshot.model?.withheld ?? null),
+  };
 }
 
 /**
@@ -391,6 +476,8 @@ export interface OutlookShownNumber {
   pUp: number;
   /** False when the snapshot arrived too late for this label: shown, never scored. */
   counts: boolean;
+  /** The trained model's number from the same snapshot, shown beside the headline. */
+  model?: OutlookModelNumber;
 }
 
 /**
@@ -408,16 +495,16 @@ export function outlookShownNumbers(
       // "Opens higher" is an evening number only (reading 24).
       if (label === 'co' && snapshot !== 'close') continue;
       const stored = snapshots.find((s) => s.snapshot === snapshot);
-      const lead = outlookLead(
-        stored?.indexes.find((i) => i.index === index)?.predictions ?? [],
-        label,
-      );
+      const ix = stored?.indexes.find((i) => i.index === index);
+      const lead = outlookLead(ix?.predictions ?? [], label, ix?.headline);
       if (!stored || !lead) continue;
+      const model = outlookModelNumber(ix, label);
       out.push({
         label,
         snapshot,
         ...lead,
         counts: outlookSnapshotCounts(stored.day, snapshot, label, stored.receivedAt),
+        ...(model ? { model } : {}),
       });
       break;
     }
@@ -445,10 +532,8 @@ export function outlookResultLines(
   const lines: OutlookResultLine[] = [];
   for (const snapshot of OUTLOOK_SNAPSHOTS) {
     const stored = snapshots.find((s) => s.snapshot === snapshot);
-    const lead = outlookLead(
-      stored?.indexes.find((i) => i.index === outcome.index)?.predictions ?? [],
-      'cc',
-    );
+    const ix = stored?.indexes.find((i) => i.index === outcome.index);
+    const lead = outlookLead(ix?.predictions ?? [], 'cc', ix?.headline);
     if (!stored || !lead) continue;
     if (!outlookSnapshotCounts(stored.day, snapshot, 'cc', stored.receivedAt)) continue;
     lines.push({ who: snapshot, ...lead, hit: outlookScore(lead.pUp, outcome.cc).hit });
@@ -459,4 +544,23 @@ export function outlookResultLines(
     lines.push({ who: 'call', pUp, hit: outlookScore(pUp, outcome.cc).hit });
   }
   return lines;
+}
+
+/**
+ * The card's words for an established discovery rule, shown only on a day it fires (owner,
+ * 2026-12-19): its name and side, its 2022-2024 test-period record and its live count.
+ */
+export function outlookRuleWords(rule: OutlookRule): { title: string; record: string } {
+  const side = rule.direction === 'down' ? 'points to a lower close' : 'points to a higher close';
+  const t = rule.testPeriod;
+  const live =
+    rule.live.days === 0
+      ? 'Live: no scored days yet.'
+      : `Live so far: ${rule.live.days} day${rule.live.days === 1 ? '' : 's'}, up on ${rule.live.upDays}.`;
+  return {
+    title: `${rule.name} (${side})`,
+    record:
+      `Test period 2022–2024: fired on ${t.days} days, up on ${t.upDays}; about ` +
+      `${Math.round(t.expectedUpDays)} expected from the pre-market move. ${live}`,
+  };
 }

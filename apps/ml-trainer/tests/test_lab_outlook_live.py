@@ -69,6 +69,9 @@ def test_predictions_give_each_series_its_own_baselines():
     assert ("co", "base") not in pre and ("oc", "premarket") not in pre
     assert pre["cc", "yesterday"] == 0.56 and pre["cc", "premarket"] > 0.7
     assert live.predictions(fit, "close", prior(r1=0.0), None)[1]["pUp"] == 0.54
+    # A version from this code fits VIX alone for the overnight series too (its best baseline, reading 48).
+    fit["vix"]["co"] = fit["vix"]["cc"]
+    assert ("co", "vix") in {(p["label"], p["source"]) for p in live.predictions(fit, "close", prior(r1=-0.01), None)}
 
 
 def test_a_close_the_publisher_has_not_posted_is_filled_from_the_members():
@@ -90,7 +93,7 @@ def test_the_evening_snapshot_reads_nothing_after_the_prior_close(tmp_path):
     assert push["version"] == live.version_name(day) and push["codeVersion"] == o.CODE_VERSION
     spx = push["indexes"][0]
     assert spx["index"] == "spx" and spx["rebuiltClose"] is False and spx["impliedMove"] is None and spx["coverage"] is None
-    assert {p["label"] for p in spx["predictions"]} == {"cc", "oc", "co"} and len(spx["predictions"]) == 8
+    assert {p["label"] for p in spx["predictions"]} == {"cc", "oc", "co"} and len(spx["predictions"]) == 9
     assert all(0.01 <= p["pUp"] <= 0.99 for p in spx["predictions"])
     assert np.isclose(spx["vix"], round(vix[last], 2))
     # The version was fitted on days through the prior month-end only, and is kept.
@@ -349,3 +352,117 @@ def test_the_live_run_does_not_read_a_sunday_row_as_a_flat_session(tmp_path):
         raw[n][d] = v
     with_copy = o.prior_close_table(raw["spx"], raw["vix"], {}, {}, through=last)[last]
     assert with_copy != o.prior_close_table(plain["spx"], plain["vix"], {}, {}, through=last)[last]
+
+
+# The pre-commit's models beside the baselines (Phase 2 step 6, reading 48)
+
+
+class FakeConn:
+    """Answers the record's queries from lists, by the table named in the SQL."""
+
+    def __init__(self, **tables):
+        self.tables = tables
+
+    def execute(self, sql, params=()):
+        for name, rows in self.tables.items():
+            if f"lab.{name}" in sql:
+                if isinstance(rows, Exception):
+                    raise rows
+                return type("R", (), {"fetchall": lambda _s, r=rows: r, "fetchone": lambda _s, r=rows: r[0] if r else None})()
+        raise AssertionError(sql)
+
+
+def _doc():
+    rule = {"rule": 3, "direction": "down", "label": "Candidate rule — being checked live",
+            "test_period": {"years": [2022, 2023, 2024], "days": 27, "up_days": 2, "expected_up_days": 8.7712, "p": 0.0018}}
+    series = {
+        "spx-cc-preopen": {"index": "spx", "label": "cc", "snapshot": "preopen", "best_baseline": "premarket",
+                           "passed": False, "no_model": False, "rule": rule},
+        "spx-oc-preopen": {"index": "spx", "label": "oc", "snapshot": "preopen", "best_baseline": "base",
+                           "passed": False, "no_model": True},
+        "ndx-cc-preopen": {"index": "ndx", "label": "cc", "snapshot": "preopen", "best_baseline": "premarket",
+                           "passed": False, "no_model": False},
+        "spx-co-close": {"index": "spx", "label": "co", "snapshot": "close", "best_baseline": "vix",
+                         "passed": False, "no_model": False},
+    }
+    return {"series": series}, rule
+
+
+def _result(kind="preopen"):
+    preds = [{"label": l, "source": s, "pUp": 0.55} for l in ("cc", "oc") for s in ("base", "yesterday", "vix")]
+    preds.append({"label": "cc", "source": "premarket", "pUp": 0.3})
+    return {"push": {"snapshot": kind, "indexes": [{"index": "spx", "predictions": list(preds)},
+                                                   {"index": "ndx", "predictions": list(preds)}]}, "features": {}}
+
+
+def test_the_card_leads_with_the_best_baseline_and_shows_the_model_beside_it():
+    doc, rule = _doc()
+    numbers = {
+        "spx-cc-preopen": {"p": 0.2345678, "rules_fired": [rule], "inputs": {"pre_move": -0.002}},
+        "spx-oc-preopen": {"p": 0.53, "rules_fired": [], "inputs": {}},
+        "ndx-cc-preopen": {"p": 0.41, "rules_fired": [], "inputs": {}},
+    }
+    record = {("spx", "cc", 3): {"days": 4, "upDays": 1}}
+    out = live.with_model(_result(), doc, numbers, None, record, {"file": "live-x.json"})
+    spx, ndx = out["push"]["indexes"]
+    assert spx["headline"] == [{"label": "cc", "source": "premarket"}, {"label": "oc", "source": "base"}]
+    assert {"label": "cc", "source": "model", "pUp": 0.2346} in spx["predictions"]
+    assert spx["model"] == {"status": "not_passed", "withheld": None, "labels": [
+        {"label": "cc", "noModel": False, "passed": False}, {"label": "oc", "noModel": True, "passed": False}]}
+    # The rule only where it fired, with its test-period record and the live count before today.
+    assert spx["rules"] == [{"label": "cc", "rule": 3, "direction": "down", "name": "Candidate rule — being checked live",
+                             "testPeriod": {"days": 27, "upDays": 2, "expectedUpDays": 8.77}, "live": {"days": 4, "upDays": 1}}]
+    assert "rules" not in ndx and ndx["headline"] == [{"label": "cc", "source": "premarket"}]
+    # Every candidate's numbers and the input rows go to the record, not to the push.
+    assert out["features"]["model"]["series"] == numbers and out["features"]["model"]["file"] == "live-x.json"
+
+
+def test_a_withheld_model_leaves_the_baselines_and_the_headline():
+    doc, _rule = _doc()
+    out = live.with_model(_result(), doc, None, "the model's step took over 240 s", {}, {})
+    spx = out["push"]["indexes"][0]
+    assert all(p["source"] != "model" for p in spx["predictions"]) and "rules" not in spx
+    assert spx["headline"][0] == {"label": "cc", "source": "premarket"}
+    assert spx["model"]["withheld"] == "the model's step took over 240 s"
+    # No live file: the push is unchanged but for nothing at all.
+    plain = live.with_model(_result(), None, None, "no live model file yet", {}, {})
+    assert all(set(ix) == {"index", "predictions"} for ix in plain["push"]["indexes"])
+    # A headline whose baseline the snapshot does not carry is left to the card's own order.
+    evening = live.with_model(_result("close"), doc, None, None, {}, {})
+    assert "headline" not in evening["push"]["indexes"][0]
+
+
+def test_the_rule_count_takes_the_official_outcome_when_both_exist():
+    d1, d2, d3 = dt.date(2026, 12, 21), dt.date(2026, 12, 22), dt.date(2026, 12, 23)
+    fired = {"indexes": [{"index": "spx", "predictions": [], "rules": [{"label": "cc", "rule": 3}]}]}
+    conn = FakeConn(
+        outlook_outcome=[(d1, "spx", True, 0.004, None, None), (d1, "spx", False, -0.001, None, None),
+                         (d2, "spx", True, 0.002, None, None)],
+        outlook_snapshot=[(d1, fired), (d2, json.dumps(fired)), (d3, fired)],
+    )
+    assert live.rule_record(conn, dt.date(2026, 12, 24), "preopen") == {("spx", "cc", 3): {"days": 2, "upDays": 1}}
+
+
+def test_the_pre_open_model_waits_for_an_earnings_refresh_after_0905():
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    day = dt.date(2026, 12, 21)
+    ok = FakeConn(earnings_refresh=[(dt.datetime(2026, 12, 21, 9, 10, tzinfo=ny),)])
+    assert live.earnings_refresh_reason(ok, day) is None
+    late = FakeConn(earnings_refresh=[(dt.datetime(2026, 12, 21, 8, 59, tzinfo=ny),)])
+    assert "2026-12-21 08:59" in live.earnings_refresh_reason(late, day)
+    assert "never" in live.earnings_refresh_reason(FakeConn(earnings_refresh=[(None,)]), day)
+    assert "never" in live.earnings_refresh_reason(FakeConn(earnings_refresh=RuntimeError("no table")), day)
+
+
+def test_one_live_model_file_at_a_time(tmp_path):
+    from lab import outlook_live_model as lm
+
+    assert live.live_model_file(tmp_path) == (None, "no live model file yet (ml-outlook live-model has not run)")
+    d = lm.live_dir(tmp_path)
+    d.mkdir(parents=True)
+    (d / "live-aaa.json").write_text("{}")
+    assert live.live_model_file(tmp_path) == (d / "live-aaa.json", None)
+    (d / "live-bbb.json").write_text("{}")
+    assert live.live_model_file(tmp_path)[0] is None

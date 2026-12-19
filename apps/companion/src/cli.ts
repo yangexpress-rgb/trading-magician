@@ -885,7 +885,15 @@ async function mlMeta(args: string[], home: string): Promise<number> {
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
   const live = ['evening', 'preopen', 'outcome', 'status', 'arrivals'].includes(stage);
-  const study = ['features', 'discover', 'validate', 'precommit', 'walkforward'];
+  const study = [
+    'features',
+    'discover',
+    'validate',
+    'precommit',
+    'walkforward',
+    'live-model',
+    'parity',
+  ];
   if (!live && !['check', 'setups', ...study].includes(stage)) {
     err(
       'Usage: tm-companion ml-outlook <check|setups> [--through DAY]\n' +
@@ -894,6 +902,8 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook validate --precommit FILE [--shuffles N]\n' +
         '       tm-companion ml-outlook precommit\n' +
         '       tm-companion ml-outlook walkforward --precommit FILE\n' +
+        '       tm-companion ml-outlook live-model --precommit FILE [--check-year 2024]\n' +
+        '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]',
@@ -939,14 +949,26 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
             kinds,
             ...args.slice(1),
           ]
-        : stage === 'precommit' || stage === 'walkforward'
-          ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
-            // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
-            ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
-          : study.includes(stage)
-            ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
-              ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
-            : ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
+        : stage === 'live-model' || stage === 'parity'
+          ? // Step 6: the pre-commit's models fitted for the live runs, and the live row held to
+            // the stored table (reading 48).
+            [
+              '-m',
+              'lab.outlook_live_model',
+              stage === 'live-model' ? 'fit' : 'parity',
+              '--home',
+              home,
+              ...(stage === 'parity' ? ['--events', kinds] : []),
+              ...args.slice(1),
+            ]
+          : stage === 'precommit' || stage === 'walkforward'
+            ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
+              // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
+              ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
+            : study.includes(stage)
+              ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
+                ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
+              : ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
       {
         cwd: TRAINER_DIR,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },

@@ -26,6 +26,7 @@ import {
   indexSeriesMissing,
   type IndexQuotesRead,
 } from './lab-index';
+import { refreshRecentReleases, type SecRead } from './lab-earnings';
 import { fetchPremarketDay, LAB_PREMARKET_SCHEMA, PREMARKET_CUTOFF } from './lab-premarket';
 import { pushOnce } from './ml';
 import { runProcess, TRAINER_DIR } from './python';
@@ -241,6 +242,18 @@ export type OutlookStage = (
   args: OutlookSession & { snapshot?: OutlookSnapshot },
 ) => Promise<StageResult>;
 
+/**
+ * The repo's FOMC, CPI and NFP days by kind, scheduled releases only (the feature build's
+ * calendar columns); the unscheduled moves are listed apart and not read as features.
+ */
+export function eventsByKind(): Record<string, string[]> {
+  const scheduled = MACRO_EVENTS.filter((e) => !e.note?.startsWith('unscheduled'));
+  const byKind: Record<string, string[]> = {};
+  for (const e of scheduled) (byKind[e.kind] ??= []).push(e.day);
+  byKind.unscheduled = MACRO_EVENTS.filter((e) => !scheduled.includes(e)).map((e) => e.day);
+  return byKind;
+}
+
 /** The real stage: the trainer's Python, reading this computer's store. */
 export function pythonOutlookStage(o: {
   home: string;
@@ -256,6 +269,10 @@ export function pythonOutlookStage(o: {
     // The repo's FOMC, CPI and NFP table, for the "event day" setup.
     const events = join(dir, 'events.json');
     await writeFile(events, JSON.stringify([...new Set(MACRO_EVENTS.map((e) => e.day))].sort()));
+    // The same table by kind for the model's calendar columns, scheduled releases only, as the
+    // feature build read it (an unscheduled move was not known at the prior close).
+    const kinds = join(dir, 'events_by_kind.json');
+    await writeFile(kinds, JSON.stringify(eventsByKind()));
     const scratch = o.trial ? await mkdtemp(join(tmpdir(), 'tm-outlook-')) : null;
     const file = join(scratch ?? join(dir, 'runs'), `${a.day}-${a.snapshot ?? 'outcome'}.json`);
     try {
@@ -274,6 +291,8 @@ export function pythonOutlookStage(o: {
           ...(a.snapshot ? ['--snapshot', a.snapshot] : []),
           '--events',
           events,
+          '--events-by-kind',
+          kinds,
           '--out',
           file,
           ...(scratch ? ['--versions', scratch] : []),
@@ -307,6 +326,8 @@ export function outlookPrepare(
   sql: postgres.Sql,
   cloud: { ask: <T>(kind: 'lab_symbol_bars' | 'index_quotes', request: unknown) => Promise<T> },
   log?: (line: string) => void,
+  /** The SEC reader (the owner's contact): the pre-open run refreshes the members' releases first. */
+  sec?: SecRead,
 ) {
   const attempt = async (what: string, run: () => Promise<unknown>) => {
     try {
@@ -354,6 +375,15 @@ export function outlookPrepare(
         `index outlook: ${session.day}: ${r.withBars}/${r.members} members traded before ${cutoff}`,
       );
     });
+    if (kind === 'preopen' && sec) {
+      // The pre-open models read every release out by 09:05 (reading 48): once per session, after it.
+      const open = regularSession(session.day)?.open;
+      const cut = open ? new Date(Date.parse(open) - 25 * 60_000) : undefined;
+      if (cut && now >= cut)
+        await attempt(`refreshing the members' earnings releases`, () =>
+          refreshRecentReleases(sql, sec, now, { doneAfter: cut, ...(log ? { log } : {}) }),
+        );
+    }
   };
 }
 
