@@ -58,8 +58,8 @@ from lab import outlook as ol
 from lab import outlook_discovery as disc
 from lab.outlook_live import P_RANGE, YESTERDAY_STEP, logistic_fit
 
-MODEL_VERSION = "outlook-model 2"
-VERSION_DIR = "v2"
+MODEL_VERSION = "outlook-model 3"
+VERSION_DIR = "v3"
 
 FIRST_YEAR = 2016
 LAST_CV_YEAR = disc.CONFIRM_YEAR  # 2021: nothing later is read
@@ -476,13 +476,26 @@ def _calibrate(c: dict[str, Any], p: np.ndarray) -> np.ndarray:
 
 def apply_calibrator(c: dict[str, Any], p: np.ndarray, k: float = 1.0) -> np.ndarray:
     """Calibrated probabilities, kept within ``CALIBRATION_RANGE_MARGIN`` of the calibrator's fitted
-    range; Platt's shrink k then pulls them toward 50% (a flat Platt calibrator's too)."""
+    range; Platt's shrink k then pulls a fitted Platt curve toward 50%. An identity or flat calibrator
+    is never shrunk (outlook-model 3): with no ranking to calibrate the output stays the base rate."""
     q = _calibrate(c, np.asarray(p, float))
     lo, hi = c.get("range", [0.0, 1.0])
     q = np.clip(q, lo - CALIBRATION_RANGE_MARGIN, hi + CALIBRATION_RANGE_MARGIN)
-    if c["method"] == "platt_shrink":
+    if c["method"] == "platt_shrink" and not c.get("identity") and "flat" not in c:
         q = 0.5 + k * (q - 0.5)
     return clip(q)
+
+
+def constant_within_years(p: np.ndarray, years: np.ndarray, scored: list[int]) -> bool:
+    """True when ``p`` takes one value within each scored year (the "no model" rule)."""
+    return bool(all(len(np.unique(np.round(p[years == u], 12))) <= 1 for u in scored))
+
+
+def capped_days(c: dict[str, Any], p: np.ndarray) -> int:
+    """Days on which the range guard moved a calibrated probability."""
+    q = _calibrate(c, np.asarray(p, float))
+    lo, hi = c.get("range", [0.0, 1.0])
+    return int(((q < lo - CALIBRATION_RANGE_MARGIN - 1e-12) | (q > hi + CALIBRATION_RANGE_MARGIN + 1e-12)).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -733,15 +746,19 @@ def _raw(o: OOS, fs: list[Fold]) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate([o.p[f.validate] for f in fs]), np.concatenate([o.y[f.validate] for f in fs])
 
 
-def guards_hit(o: OOS, fs: list[Fold], method: str) -> dict[str, list[int]]:
-    """The validation years whose calibrator passed probabilities through or went flat."""
-    out: dict[str, list[int]] = {"identity": [], "flat": []}
+def guards_hit(o: OOS, fs: list[Fold], method: str) -> dict[str, Any]:
+    """The validation years whose calibrator passed probabilities through or went flat, and the days
+    the range guard capped per year (only years with a capped day)."""
+    out: dict[str, Any] = {"identity": [], "flat": [], "range_capped_days": {}}
     for f in fs:
         c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]))
         if c.get("identity"):
             out["identity"].append(f.validate)
         elif "flat" in c:
             out["flat"].append(f.validate)
+        n = capped_days(c, o.p[f.validate])
+        if n:
+            out["range_capped_days"][f.validate] = n
     return out
 
 
@@ -992,7 +1009,11 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
     nz = scored[out["champion"]]["nonzero_by_year"]
     scored_years = [f.validate for f in main_common]
     out["champion_nonzero"] = {u: nz[u] for u in scored_years} if nz is not None else None
-    out["no_model"] = bool(champ_kind == "logistic" and nz is not None and all(nz[u] == 0 for u in scored_years))
+    # No model (outlook-model 3): the champion's calibrated probability is one value within every
+    # scored year, whatever the model type (an intercept-only logistic, or any model whose
+    # calibrator passed a constant through or went flat).
+    out["no_model"] = constant_within_years(p, s.years[rows], scored_years)
+    out["champion_type"] = champ_kind
     if out["no_model"]:
         out["no_model_note"] = "no model beats the base rate in CV"
     out["champion_spread"] = spread(p)
@@ -1067,7 +1088,10 @@ def settings() -> dict[str, Any]:
                                               "isotonic is non-decreasing already",
                                "range": f"no calibrated probability leaves the calibrator's fitted values on its own rows by more than "
                                         f"{CALIBRATION_RANGE_MARGIN} (before Platt's shrink)",
-                               "intercept_only": "a logistic fit that keeps no column is set to the fit rows' up share exactly"},
+                               "intercept_only": "a logistic fit that keeps no column is set to the fit rows' up share exactly",
+                               "no_shrink": "Platt's k applies to a fitted Platt curve only, never to an identity or flat calibrator"},
+        "no_model_rule": "no model when the champion's calibrated probability is one value within every scored year, whatever the "
+                         "model type; the pre-commit then says 'no model beats the base rate in CV'",
         "flags": {"cap": disc.FLAG_CAP, "procedure": "discovery stages 1-2 and the cap rerun with the fit's last year as the confirm year "
                   "and the years before it as discovery years; the model predicting year u uses the search confirmed in u-1",
                   "first_confirm_year": FIRST_FLAG_CONFIRM,
