@@ -168,6 +168,8 @@ function IndexNumbers({
     .filter((i) => i !== undefined);
   const pre = newest.find((i) => i.impliedMove !== null);
   const setups = newest[0]?.setups ?? [];
+  const notChecked = newest[0]?.setupsNotChecked ?? null;
+  const fallbacks = newest[0]?.fallbacks ?? [];
   // Shown only on a day they fire, from the newest snapshot (owner, 2026-12-19).
   const rules = newest[0]?.rules ?? [];
   const rebuilt = newest.some((i) => i.rebuiltClose);
@@ -216,6 +218,23 @@ function IndexNumbers({
       {setups.length > 0 && (
         <p className="text-ink-muted" data-testid={`outlook-setups-${index}`}>
           Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven).
+        </p>
+      )}
+      {notChecked && (
+        <p className="text-ink-muted" data-testid={`outlook-setups-not-checked-${index}`}>
+          Setups {notChecked}.
+        </p>
+      )}
+      {fallbacks.length > 0 && (
+        <p className="text-ink-muted" data-testid={`outlook-fallbacks-${index}`}>
+          Left out:{' '}
+          {fallbacks
+            .map(
+              (f) =>
+                `${OUTLOOK_SOURCE_NAMES[f.source]} (${OUTLOOK_LABEL_WORDS[f.label].toLowerCase()}), ${f.reason}`,
+            )
+            .join('; ')}
+          .
         </p>
       )}
       {rebuilt && (

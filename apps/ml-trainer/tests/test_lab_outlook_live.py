@@ -486,3 +486,37 @@ def test_one_live_model_file_at_a_time(tmp_path):
     assert live.live_model_file(tmp_path) == (d / "live-aaa.json", None)
     (d / "live-bbb.json").write_text("{}")
     assert live.live_model_file(tmp_path)[0] is None
+
+
+def test_a_missing_vix_close_in_the_look_back_leaves_the_setups_unchecked_and_the_snapshot_goes_out(tmp_path):
+    # Owner's probe of PR 727: the VIX removed at t-4 had stopped the snapshots at t-2 and t.
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    gap = dates[-5]
+    now = dt.datetime(2026, 4, 10, 20, 31, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    del series["vix"][gap]
+    for kind in ("close", "preopen"):
+        r = live.snapshot(lake, series, pm, set(), day, last, kind, tmp_path, now)
+        spx = r["push"]["indexes"][0]
+        assert spx["setups"] == [] and spx["setupsNotChecked"] == f"not checked: {gap} missing"
+        f = r["features"]["spx"]
+        assert set(f["setups_checked"].values()) == {None}
+        assert f["missing_inputs"] == [{"input": "prior-close look-back", "reason": f"named setups not checked: {gap} missing"}]
+        # The prior return, the VIX and its change need only the last two sessions: held.
+        assert f["prior_close"]["r1"] == pytest.approx(official[last] / official[dates[-3]] - 1)
+        assert f["prior_close"]["vix_change"] == pytest.approx(vix[last] / vix[dates[-3]] - 1)
+        assert {p["source"] for p in spx["predictions"] if p["label"] == "cc"} >= {"base", "yesterday", "vix"}
+        assert spx["fallbacks"] == []
+    # The VIX of the session before the prior close missing: the VIX baseline falls back, named.
+    series = series_of(official, vix, without=(day,))
+    del series["vix"][dates[-3]]
+    r = live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now)
+    spx = r["push"]["indexes"][0]
+    assert ("cc", "vix") not in {(p["label"], p["source"]) for p in spx["predictions"]}
+    assert {"label": "cc", "source": "vix", "reason": "VIX change missing at the freeze"} in spx["fallbacks"]
+    # The prior close's own VIX missing still waits: that is the snapshot's own input.
+    series = series_of(official, vix, without=(day, last))
+    series["spx"][last] = official[last]
+    with pytest.raises(live.NotReady):
+        live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now)

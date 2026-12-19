@@ -236,6 +236,23 @@ const OutlookIndexSnapshot = z.object({
     .nullable()
     .optional(),
   /**
+   * Why the named setups were not checked: the prior close's 5-day look-back spans a session
+   * without an official or VIX close ("not checked: <day> missing"; owner's review of PR 727).
+   * Absent or null when they were checked.
+   */
+  setupsNotChecked: z.string().min(1).max(200).nullable().optional(),
+  /** Baselines left out because an input was missing at the freeze, with the reason. */
+  fallbacks: z
+    .array(
+      z.object({
+        label: z.enum(OUTLOOK_LABELS),
+        source: z.enum(OUTLOOK_SOURCES),
+        reason: z.string().min(1).max(200),
+      }),
+    )
+    .max(OUTLOOK_LABELS.length * OUTLOOK_SOURCES.length)
+    .optional(),
+  /**
    * The number each series leads with: the pre-commit's best simple baseline (owner,
    * 2026-12-19; pre-open close-to-close is the pre-market move). Absent before the live model
    * file existed; the card then leads with its own order of baselines.

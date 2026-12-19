@@ -129,22 +129,33 @@ def fit_baselines(days: list[ol.OutlookDay]) -> dict[str, Any]:
     }
 
 
-def predictions(fit: dict[str, Any], snapshot: str, prior: ol.PriorClose, pre: float | None) -> list[dict[str, Any]]:
-    """Every baseline's probability of an up outcome, per label, for one index."""
-    sign = 1 if prior.r1 > 0 else -1 if prior.r1 < 0 else 0
+def predictions(fit: dict[str, Any], snapshot: str, prior: ol.PriorClose, pre: float | None,
+                fallbacks: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
+    """Every baseline's probability of an up outcome, per label, for one index. A baseline
+    whose input is missing is left out and named in ``fallbacks`` with the reason, so the card
+    falls back to the next one (owner's review of PR 727)."""
     out: list[dict[str, Any]] = []
+    fallbacks = fallbacks if fallbacks is not None else []
 
     def add(label: str, source: str, p: float) -> None:
         out.append({"label": label, "source": source, "pUp": round(clip(p), 4)})
+
+    def held(label: str, source: str, inputs: dict[str, float | None]) -> bool:
+        gone = [k for k, v in inputs.items() if v is None or not math.isfinite(v)]
+        if gone:
+            fallbacks.append({"label": label, "source": source, "reason": f"{', '.join(gone)} missing at the freeze"})
+        return not gone
 
     # The overnight series is predicted in the close snapshot only (reading 24).
     for label in ("cc", "oc", "co") if snapshot == "close" else ("cc", "oc"):
         base = fit["base"][label]
         add(label, "base", base)
-        add(label, "yesterday", base + YESTERDAY_STEP * sign)
-        if label in fit["vix"]:
+        if held(label, "yesterday", {"prior return": prior.r1}):
+            sign = 1 if prior.r1 > 0 else -1 if prior.r1 < 0 else 0
+            add(label, "yesterday", base + YESTERDAY_STEP * sign)
+        if label in fit["vix"] and held(label, "vix", {"VIX": prior.vix, "VIX change": prior.vix_change}):
             add(label, "vix", logistic_p(fit["vix"][label], [prior.vix, prior.vix_change]))
-        if label == "cc" and snapshot == "preopen" and pre is not None:
+        if label == "cc" and snapshot == "preopen" and pre is not None and held(label, "premarket", {"pre-market move": pre}):
             add(label, "premarket", logistic_p(fit["premarket"], [pre]))
     return out
 
@@ -278,15 +289,25 @@ def index_context(
     # Gap-aware, on the sessions, as the feature table's setup columns read it.
     grid = session_grid(dates, prior)
     table = ol.prior_close_table(official, series["vix"], series.get("baa10y", {}), breadth, through=prior, grid=grid)
-    if prior not in table:
-        raise NotReady(f"{index.upper()}: no close and VIX history up to {prior}")
+    unchecked = None
+    if prior in table:
+        prior_close = table[prior]
+    elif prior in official and prior in series["vix"]:
+        # A session in the 5-day look-back has no official or VIX close (owner's review of PR 727):
+        # the snapshot still goes out; what needs that session is left out, as in the table.
+        prior_close, gaps = ol.partial_prior_close(official, series["vix"], grid, prior)
+        unchecked = f"not checked: {', '.join(str(d) for d in gaps) or 'too little history'} missing"
+    else:
+        raise NotReady(f"{index.upper()}: no close and VIX close for {prior}")
     top = np.argsort(-w[:, -1])[:10]
     quoted = quoted or {}
     close_source = "rebuilt" if prior in filled else "quote" if prior in quoted.get(ol.OFFICIAL[index], ()) else "official"
     return {
         "w": w,
         "official": official,
-        "prior": table[prior],
+        "prior": prior_close,
+        # Why the named setups were not checked, when the look-back spans a missing session.
+        "setups_unchecked": unchecked,
         # Every day's row, wanted only when a version is fitted: built when asked for.
         "history": lambda pm: feature_path_days(
             lake, w, ol.outlook_days(lake, index, official, series["vix"], series.get("baa10y", {}), pm, events, w=w, grid=grid), pm
@@ -324,6 +345,18 @@ def index_live(lake: ol.Lake, w: np.ndarray, summaries: dict[str, tuple[int, flo
     return of.premarket_day(lake, w, len(lake.dates) - 1, summaries)
 
 
+def setups_fired(prior_close: ol.PriorClose, unchecked: str | None, event_day: bool,
+                 live: ol.MemberDay | None) -> dict[str, bool | None]:
+    """The named setups for the snapshot; every one None (not checked) when the prior close's
+    look-back spans a missing session, as the feature table leaves its setup columns empty."""
+    fired = (
+        ol.preopen_setups(prior_close, event_day, live.pre, live.pre_top10, live.coverage)
+        if live is not None
+        else ol.evening_setups(prior_close, event_day)
+    )
+    return {k: None for k in fired} if unchecked else fired
+
+
 def baseline_inputs(
     lake: ol.Lake,
     series: dict[str, dict[dt.date, float]],
@@ -344,10 +377,10 @@ def baseline_inputs(
         if kind == "preopen":
             live = index_live(lake, c["w"], summaries)
             row |= {"pre_move": live.pre, "pre_move_top10": live.pre_top10, "pre_coverage": live.coverage}
-            fired = ol.preopen_setups(pc, day in events, live.pre, live.pre_top10, live.coverage)
         else:
-            fired = ol.evening_setups(pc, day in events)
-        out[index] = row | {f"setup_{k}": float(v) for k, v in fired.items()}
+            live = None
+        fired = setups_fired(pc, c["setups_unchecked"], day in events, live)
+        out[index] = row | {f"setup_{k}": float("nan") if v is None else float(v) for k, v in fired.items()}
     return out
 
 
@@ -408,20 +441,19 @@ def snapshot(
         live = index_live(lake, c["w"], summaries) if kind == "preopen" else None
         if live is not None and live.coverage <= 0:
             raise NotReady(f"{index.upper()}: no member had a pre-market trade by the cut-off")
-        fired = (
-            ol.preopen_setups(prior_close, event_day, live.pre, live.pre_top10, live.coverage)
-            if live is not None
-            else ol.evening_setups(prior_close, event_day)
-        )
+        fired = setups_fired(prior_close, c["setups_unchecked"], event_day, live)
+        fallbacks: list[dict[str, str]] = []
         indexes.append(
             {
                 "index": index,
-                "predictions": predictions(version["indexes"][index], kind, prior_close, live.pre if live else None),
+                "predictions": predictions(version["indexes"][index], kind, prior_close, live.pre if live else None, fallbacks),
                 "setups": [{"key": k, "name": ol.SETUP_NAMES[k]} for k, on in fired.items() if on],
                 "vix": round(prior_close.vix, 2),
                 "impliedMove": round(live.pre, 6) if live else None,
                 "coverage": round(min(1.0, live.coverage), 4) if live else None,
                 "rebuiltClose": bool(c["rebuilt_close"]),
+                "setupsNotChecked": c["setups_unchecked"],
+                "fallbacks": fallbacks,
                 "weightsEstimated": c["detail"]["weights_estimated"],
                 "expectedRange": ranges[index],
             }
@@ -430,7 +462,13 @@ def snapshot(
             "prior_close": asdict(prior_close),
             "event_day": event_day,
             "setups_checked": fired,
-            "missing_inputs": missing_inputs(prior_close, series, dates),
+            "setups_unchecked": c["setups_unchecked"],
+            "baseline_fallbacks": fallbacks,
+            "missing_inputs": (
+                [{"input": "prior-close look-back", "reason": f"named setups {c['setups_unchecked']}"}]
+                if c["setups_unchecked"]
+                else missing_inputs(prior_close, series, dates)
+            ),
             **c["detail"],
             **(
                 {
