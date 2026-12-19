@@ -95,6 +95,7 @@ import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
 import { indexQuotesReader } from './indices/quote';
+import { runAlpacaProbe } from './alpaca-probe';
 import { alpacaEtfPrices } from './indices/etf-prices';
 import { startMarketListLoop, type MarketListLoop } from './market-lists/job';
 import {
@@ -775,6 +776,13 @@ if (databaseUrl) {
       ? (
           (c) => (req) =>
             fetchLabSymbolBars(c, req)
+        )(sipClient)
+      : undefined,
+    // The owner's one-off check of what the Alpaca plan covers (outlook-model 4): GETs only.
+    alpacaProbe: sipClient
+      ? (
+          (c) => () =>
+            runAlpacaProbe(c)
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),

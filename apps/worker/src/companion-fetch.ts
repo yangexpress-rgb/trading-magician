@@ -16,6 +16,7 @@ import {
   type FetchAnswerer,
   type FetchAnswers,
   type FetchRequest,
+  type AlpacaProbeAnswer,
   type IndexQuotesAnswer,
   type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
@@ -55,6 +56,8 @@ export interface CompanionFetchDeps {
    * Absent: the request is refused.
    */
   indexQuotes?: (() => Promise<IndexQuotesAnswer>) | undefined;
+  /** The fixed, read-only Alpaca coverage check through the admin's key (outlook-model 4). */
+  alpacaProbe?: (() => Promise<AlpacaProbeAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
   isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
 }
@@ -159,6 +162,11 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may ask for the index quotes');
         return deps.indexQuotes();
+      case 'alpaca_probe':
+        if (!deps.alpacaProbe) throw new Error('No Alpaca key is available for the check');
+        if (!(await deps.isAdmin?.(userId)))
+          throw new Error('Only a platform admin may run the Alpaca check');
+        return deps.alpacaProbe();
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }
