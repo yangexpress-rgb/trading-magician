@@ -839,13 +839,50 @@ def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = 
 QUOTE_SOURCE = "quote"  # a close held from the app's index quote until the publisher's file carries the day
 
 
-def load_series(conn: Any, names: Iterable[str], quotes: bool = False) -> dict[str, dict[dt.date, float]]:
+# FRED's bond-market series keep their own calendar (bond_holiday); every other series is a
+# stock-market close and has no value on a day the NYSE was closed.
+BOND_SERIES = frozenset({"baa10y", "t10y2y"})
+NYSE_CALENDAR_FROM = dt.date(2016, 1, 1)  # the rule-based calendar is trusted from the lake's start
+
+
+def closed_day(d: dt.date) -> bool:
+    """A day with no NYSE session: every weekend, and from 2016 the NYSE calendar's holidays.
+    Before 2016 the calendar rules are not trusted (Martin Luther King Day before 1998, the
+    closures of 2001-09-11..14, 2012-10-29/30 and others), so only weekends count there and the
+    publishers' own weekdays say which days were sessions (owner's review of PR 714)."""
+    if d.weekday() >= 5:
+        return True
+    if d < NYSE_CALENDAR_FROM:
+        return False
+    # Imported here: outlook_features imports this module.
+    from lab.outlook_features import is_session
+
+    return not is_session(d)
+
+
+def load_series(
+    conn: Any, names: Iterable[str], quotes: bool = False, closed: dict[str, list[dt.date]] | None = None
+) -> dict[str, dict[dt.date, float]]:
     """The daily series as held. A day held only from the app's quote (reading 29) is left out
-    unless ``quotes`` is set: research and outcomes read the publishers' rows alone."""
+    unless ``quotes`` is set: research and outcomes read the publishers' rows alone.
+
+    A stock-market series' row dated on a day the NYSE was closed (``closed_day``) is left out
+    here, at the source, for every reader: Cboe's SPX file held Sunday 2026-12-06, a copy of
+    Friday's close, which the live prior-close table and the baselines' history would otherwise
+    read as a flat (so down) session. Such rows are added to ``closed`` when given, for the
+    manifest."""
     out: dict[str, dict[dt.date, float]] = {n: {} for n in names}
     for s, d, v, source in conn.execute("select series, day, value, source from lab.index_series where series = any(%s)", (list(out),)).fetchall():
-        if quotes or source != QUOTE_SOURCE:
-            out[s][d] = float(v)
+        if not (quotes or source != QUOTE_SOURCE):
+            continue
+        if s not in BOND_SERIES and closed_day(d):
+            if closed is not None:
+                closed.setdefault(s, []).append(d)
+            continue
+        out[s][d] = float(v)
+    if closed is not None:
+        for k in closed:
+            closed[k] = sorted(set(closed[k]))
     return out
 
 
