@@ -65,6 +65,12 @@ export const COMPANION_FETCH_KINDS = [
    * them. The index outlook's 16:30 snapshot reads them (N795, ADR 0216).
    */
   'index_quotes',
+  /**
+   * A one-off, read-only check of what the admin's Alpaca plan covers for the index outlook
+   * (outlook-model 4, owner 2026-12-19): index values and bars for SPX, NDX and the VIX, and
+   * SPX option snapshots and bars. Fixed GET requests only; nothing is subscribed or signed.
+   */
+  'alpaca_probe',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
@@ -240,6 +246,8 @@ export const FETCH_REQUESTS = {
   index_outlook_calls: z.object({ from: day }),
   /** The strip's index quotes, read now (N795). */
   index_quotes: z.object({}),
+  /** The fixed Alpaca coverage check: no parameters, so it can ask for nothing else. */
+  alpaca_probe: z.object({}),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -353,6 +361,26 @@ export interface FetchAnswers {
   lab_symbol_bars: LabSymbolBarsAnswer;
   index_outlook_calls: OutlookCallsAnswer;
   index_quotes: IndexQuotesAnswer;
+  alpaca_probe: AlpacaProbeAnswer;
+}
+
+/**
+ * One request of the Alpaca coverage check: what was asked, Alpaca's status (or the error
+ * it gave), and a short summary of what came back (counts, first and last times, a few
+ * values), never the whole reply.
+ */
+export interface AlpacaProbeStep {
+  name: string;
+  path: string;
+  query: Record<string, string>;
+  status: number | 'error';
+  message?: string;
+  summary?: Record<string, unknown>;
+}
+
+export interface AlpacaProbeAnswer {
+  ranAt: string;
+  steps: AlpacaProbeStep[];
 }
 
 /** Cboe's quote per index as read at `fetchedAt`; an index whose read failed carries the error. */

@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   CBOE_HISTORY_URL,
   cboeHistoryPath,
@@ -210,6 +212,31 @@ export interface IndexQuoteRead {
 export interface IndexQuotesRead {
   fetchedAt: string;
   quotes: IndexQuoteRead[];
+}
+
+/** The app's Alpaca coverage check (outlook-model 4), as the `alpaca_probe` request answers it. */
+export interface AlpacaCheckRead {
+  ranAt: string;
+  steps: {
+    name: string;
+    path: string;
+    query: Record<string, string>;
+    status: number | 'error';
+    message?: string;
+    summary?: Record<string, unknown>;
+  }[];
+}
+
+/**
+ * Keeps the check's answer on this computer, beside the outlook's files
+ * (`lab/ml/outlook/alpaca-check/<ranAt>.json`), for the data check note.
+ */
+export async function writeAlpacaCheck(home: string, answer: AlpacaCheckRead): Promise<string> {
+  const dir = join(home, 'lab', 'ml', 'outlook', 'alpaca-check');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, `${answer.ranAt.replace(/[:.]/g, '-')}.json`);
+  await writeFile(file, JSON.stringify(answer, null, 1));
+  return file;
 }
 
 /** Whether one quote is the close of the session `fetchedAt` falls on, and if not, why. */
