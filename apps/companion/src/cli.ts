@@ -895,6 +895,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     'walkforward',
     'live-model',
     'parity',
+    'table-diff',
   ];
   if (!live && !['check', 'setups', ...study].includes(stage)) {
     err(
@@ -906,6 +907,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook walkforward --precommit FILE\n' +
         '       tm-companion ml-outlook live-model --precommit FILE [--check-year 2024]\n' +
         '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
+        '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
@@ -952,13 +954,14 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
             kinds,
             ...args.slice(1),
           ]
-        : stage === 'live-model' || stage === 'parity'
+        : stage === 'live-model' || stage === 'parity' || stage === 'table-diff'
           ? // Step 6: the pre-commit's models fitted for the live runs, and the live row held to
-            // the stored table (reading 48).
+            // the stored table (reading 48); after a monthly rebuild, the frozen rows against the
+            // rebuilt table (reading 51).
             [
               '-m',
               'lab.outlook_live_model',
-              stage === 'live-model' ? 'fit' : 'parity',
+              stage === 'live-model' ? 'fit' : stage,
               '--home',
               home,
               ...(stage === 'parity' ? ['--events', kinds] : []),

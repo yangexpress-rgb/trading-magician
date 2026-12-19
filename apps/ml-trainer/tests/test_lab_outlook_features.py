@@ -405,3 +405,22 @@ def test_the_snapshots_baseline_inputs_and_named_setups_are_the_tables():
                     assert (np.isnan(a) and np.isnan(v)) or a == pytest.approx(v, rel=1e-12, abs=1e-15), (day, kind, index, name)
                     compared += 1
     assert compared > 50
+
+    # A session without a VIX close inside the 5-day look-back (owner's probe of PR 727): the
+    # snapshot still reads, the setups are empty as in the table, the prior return and the VIX
+    # columns are the table's.
+    gap_vix = {d: v for d, v in vix.items() if d != dates[246]}
+    checked = 0
+    for t in (248, 250, 253):
+        day, prior = dates[t], dates[t - 1]
+        inp = _inputs(_cut(full, t), dates, official, gap_vix, pm, through=prior, next_day=day)
+        built = f.build(inp, first=dates[1], only=day)
+        events = set().union(*inp.events.values())
+        for kind in ("close", "preopen"):
+            got = live.baseline_inputs(inp.lake, inp.series, inp.premarket.get(day, {}), events, day, prior, kind)
+            for index, row in got.items():
+                for name, v in row.items():
+                    a = float(built.columns[index][name][0])
+                    assert (np.isnan(a) and np.isnan(v)) or a == pytest.approx(v, rel=1e-12, abs=1e-15), (day, kind, index, name)
+                    checked += name.startswith("setup_") and np.isnan(v)
+    assert checked > 0

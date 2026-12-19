@@ -178,6 +178,19 @@ def test_the_next_day_reconciliation_names_each_changed_column_and_why(live):
     # A row that stood as frozen reconciles clean.
     same = lm.reconcile(doc, {"model": {"series": lm.live_numbers(doc, full, day, "close")}}, full, day)
     assert same["columns_differ"] == 0 and same["champion_flags"] == 0
+    # A value held at the freeze and gone from the rebuilt row (owner's review of PR 727).
+    later = _built(data, day)
+    later.columns["spx"][other] = np.array([np.nan])
+    r = lm.reconcile(doc, {"model": {"series": lm.live_numbers(doc, full, day, "close")}}, later, day)
+    assert {d["column"]: d["reason"] for d in r["series"]["spx-cc-close"]["columns"]} == {other: "missing after the freeze"}
+
+    # The monthly check against the rebuilt table: the same comparison on the stored rows, and a
+    # day the table does not hold yet is named, not compared.
+    rep = lm.table_diff(doc, [(day, "close", frozen), (dt.date(2031, 1, 2), "close", frozen)], data)
+    assert rep["snapshots"] == 2 and rep["compared"] == 1 and rep["with_changes"] == 1
+    assert rep["columns_by_reason"] == {"quote vs publisher": 1, "revised": 1, "not yet posted": 1}
+    assert rep["days"][1] == {"day": "2031-01-02", "snapshot": "close", "result": None, "reason": "not in the table yet"}
+    assert lm.table_diff(doc, [(day, "close", {"model": {"series": lm.live_numbers(doc, full, day, "close")}})], data)["with_changes"] == 0
 
 
 def test_only_established_rules_reach_the_card_and_only_on_days_they_fire():

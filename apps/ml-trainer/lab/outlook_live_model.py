@@ -311,10 +311,17 @@ def _differs(a: float | None, b: float | None) -> bool:
 
 def reconcile(doc: dict[str, Any], frozen: dict[str, Any], built: of.Built, day: dt.date) -> dict[str, Any]:
     """The session's row rebuilt from the complete store against the input rows frozen in the
-    snapshot: per series the columns that differ, why (not yet posted at the freeze, the app's
-    quote or the member rebuild in place of the publisher's close, or revised since), and the
-    change in each candidate's probability; a champion moving more than 2 points is flagged."""
-    frames = frames_of(built)
+    snapshot: per series the columns that differ, why (not yet posted at the freeze, missing after
+    the freeze, the app's quote or the member rebuild in place of the publisher's close, or
+    revised since), and the change in each candidate's probability; a champion moving more than
+    2 points is flagged."""
+    return compare_frozen(doc, frozen, frames_of(built), built.families, day)
+
+
+def compare_frozen(doc: dict[str, Any], frozen: dict[str, Any], frames: dict[str, disc.Frame],
+                   families: dict[str, tuple[str, str]], day: dt.date) -> dict[str, Any]:
+    """``reconcile`` against any frames holding the day's row: the row rebuilt the next day, or
+    the stored table after a rebuild (``table_diff``)."""
     sources = {i: frozen.get(i, {}) for i in ol.INDEXES}
     out: dict[str, Any] = {}
     for key, fz in (frozen.get("model") or {}).get("series", {}).items():
@@ -330,9 +337,11 @@ def reconcile(doc: dict[str, Any], frozen: dict[str, Any], built: of.Built, day:
             b = now.get(c)
             if not _differs(a, b):
                 continue
-            family = built.families.get(c, ("", ""))[0]
+            family = families.get(c, ("", ""))[0]
             if a is None:
                 why = "not yet posted"
+            elif b is None:
+                why = "missing after the freeze"
             elif family in CLOSE_FAMILIES and src.get("close_source") in ("quote", "rebuilt"):
                 why = f"{src['close_source']} vs publisher"
             elif family in VOL_FAMILIES and src.get("vix_source") == "quote":
@@ -349,6 +358,39 @@ def reconcile(doc: dict[str, Any], frozen: dict[str, Any], built: of.Built, day:
                     "flagged": bool(champ is not None and abs(champ) > RECONCILE_FLAG)}
     return {"day": str(day), "series": out, "columns_differ": sum(len(v["columns"]) for v in out.values()),
             "champion_flags": sum(v["flagged"] for v in out.values())}
+
+
+def table_diff(doc: dict[str, Any], frozen_by_day: list[tuple[dt.date, str, dict[str, Any]]],
+               data: disc.Data) -> dict[str, Any]:
+    """The monthly check after the feature table is rebuilt (owner's review of PR 727): each live
+    snapshot's frozen input rows against the table's row for that day, so a vendor's later
+    correction shows; the outcome run's reconciliation sees only what was in the next day."""
+    days = []
+    for day, kind, frozen in frozen_by_day:
+        if not any(np.datetime64(day) in f.days for f in data.frames.values()):
+            days.append({"day": str(day), "snapshot": kind, "result": None, "reason": "not in the table yet"})
+            continue
+        days.append({"day": str(day), "snapshot": kind, "result": compare_frozen(doc, frozen, data.frames, data.columns, day)})
+    done = [d["result"] for d in days if d["result"]]
+    why: dict[str, int] = {}
+    for r in done:
+        for v in r["series"].values():
+            for c in v["columns"]:
+                why[c["reason"]] = why.get(c["reason"], 0) + 1
+    return {"snapshots": len(days), "compared": len(done), "with_changes": sum(r["columns_differ"] > 0 for r in done),
+            "columns_by_reason": why, "champion_flags": [f"{d['day']} {d['snapshot']}" for d in days
+                                                         if d["result"] and d["result"]["champion_flags"]],
+            "days": days}
+
+
+def frozen_snapshots(conn: Any, month: str | None) -> list[tuple[dt.date, str, dict[str, Any]]]:
+    """The live snapshots that carried model numbers, from the daily record."""
+    rows = conn.execute(
+        "select day, snapshot, features from lab.outlook_snapshot where jsonb_typeof(features -> 'model' -> 'series') = 'object'"
+        + (" and to_char(day, 'YYYY-MM') = %s" if month else "") + " order by day, snapshot",
+        (month,) if month else (),
+    ).fetchall()
+    return [(r[0], r[1], r[2] if isinstance(r[2], dict) else json.loads(r[2])) for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -384,10 +426,13 @@ def compare_frames(stored: dict[str, disc.Frame], live: dict[str, disc.Frame], d
     return bad
 
 
-def compare_baselines(stored: dict[str, disc.Frame], inp: of.Inputs, day: dt.date, prior: dt.date) -> list[str]:
+def compare_baselines(stored: dict[str, disc.Frame], inp: of.Inputs, day: dt.date, prior: dt.date,
+                      not_ready: list[str] | None = None) -> list[str]:
     """The headline baselines' inputs and the named setups as the live snapshot reads them
     (``outlook_live.baseline_inputs``, both snapshots) against the stored row: pre_move,
-    vol_vix, vol_vix_chg_1, own_ret_1 and every setup_* column (owner's review of PR 726)."""
+    vol_vix, vol_vix_chg_1, own_ret_1 and every setup_* column (owner's review of PR 726). A
+    snapshot that would not have gone out is listed in ``not_ready``, not as a mismatch
+    (owner's review of PR 727)."""
     from lab import outlook_live as olive
 
     events = set().union(*inp.events.values()) if inp.events else set()
@@ -397,7 +442,7 @@ def compare_baselines(stored: dict[str, disc.Frame], inp: of.Inputs, day: dt.dat
         try:
             got = olive.baseline_inputs(inp.lake, inp.series, inp.premarket.get(day, {}), events, day, prior, kind)
         except olive.NotReady as e:
-            bad.append(f"{kind} snapshot not ready: {e}")
+            (not_ready if not_ready is not None else bad).append(f"{kind} snapshot not ready: {e}")
             continue
         for index, row in got.items():
             f = stored[index]
@@ -424,7 +469,8 @@ def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dic
         built = live_row(inp, day)
         live = frames_of(built)
         bad = compare_frames(data.frames, live, day, data.columns)
-        base_bad = compare_baselines(data.frames, inp, day, prior)
+        waits: list[str] = []
+        base_bad = compare_baselines(data.frames, inp, day, prior, waits)
         worst = 0.0
         if doc is not None:
             for sr in doc["series"].values():
@@ -433,16 +479,18 @@ def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dic
                 pl = predict(sr, fl, int(np.flatnonzero(fl.days == np.datetime64(day))[0]))
                 for name in ps:
                     worst = max(worst, abs(ps[name]["p"] - pl[name]["p"]), abs(ps[name]["raw_p"] - pl[name]["raw_p"]))
-        report.append({"day": str(day), "differences": bad, "baseline_differences": base_bad, "max_p_difference": worst,
-                       "seconds": round(time.time() - t0, 1)})
+        report.append({"day": str(day), "differences": bad, "baseline_differences": base_bad, "not_ready": waits,
+                       "max_p_difference": worst, "seconds": round(time.time() - t0, 1)})
         print(f"  {day}: {'same' if not bad else f'{len(bad)} column(s) differ: ' + '; '.join(bad[:6])}"
               + (f"; models' probabilities differ by at most {worst:.2e}" if doc is not None else "")
-              + (f"; baselines and setups: {'same' if not base_bad else '; '.join(base_bad[:6])}"))
+              + (f"; baselines and setups: {'same' if not base_bad else '; '.join(base_bad[:6])}")
+              + (f"; NOT READY: {'; '.join(waits)}" if waits else ""))
     same = sum(not r["differences"] for r in report)
     base_same = sum(not r["baseline_differences"] for r in report)
     worst = max((r["max_p_difference"] for r in report), default=0.0)
-    return {"sessions": len(report), "identical": same, "baselines_identical": base_same, "max_p_difference": worst,
-            "days": report}
+    waiting = [{"day": r["day"], "reasons": r["not_ready"]} for r in report if r["not_ready"]]
+    return {"sessions": len(report), "identical": same, "baselines_identical": base_same, "not_ready": waiting,
+            "max_p_difference": worst, "days": report}
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +498,7 @@ def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dic
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lab.outlook_live_model")
-    p.add_argument("stage", choices=("fit", "parity"))
+    p.add_argument("stage", choices=("fit", "parity", "table-diff"))
     p.add_argument("--home", required=True)
     p.add_argument("--precommit", required=True)
     p.add_argument("--beam", type=int, default=disc.BEAM)
@@ -459,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sessions", type=int, default=60)
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--day", action="append", default=[], help="parity: a session to check (repeat)")
+    p.add_argument("--month", help="table-diff: YYYY-MM (default: every month with live model numbers)")
     a = p.parse_args(argv)
     from lab.model import lightgbm  # its first load restarts the process on the Mac
 
@@ -508,6 +557,26 @@ def main(argv: list[str] | None = None) -> int:
 
     import psycopg
 
+    if a.stage == "table-diff":
+        path = live_path(home, pc_sha)
+        if not path.exists():
+            raise SystemExit(f"no live model file {path.name}")
+        body = path.read_bytes()
+        live_sha = hashlib.sha256(body).hexdigest()
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            snaps = frozen_snapshots(conn, a.month)
+        own = [s for s in snaps if (s[2].get("model") or {}).get("sha256") == live_sha]
+        rep = table_diff(json.loads(body), own, data)
+        rep |= {"month": a.month, "live_file": path.name, "other_live_files": len(snaps) - len(own),
+                "feature_inputs": data.inputs}
+        name = f"table-diff-{a.month or 'all'}.json"
+        (out_dir / name).write_text(json.dumps(rep, indent=1, default=m._plain))
+        reasons = ", ".join(f"{n} {k}" for k, n in rep["columns_by_reason"].items())
+        print(f"Table check{' for ' + a.month if a.month else ''}: {rep['compared']} of {rep['snapshots']} snapshot(s) against the "
+              f"rebuilt table, {rep['with_changes']} with input columns that changed" + (f" ({reasons})" if reasons else "")
+              + f"; champion moved over 2 points on {len(rep['champion_flags'])}"
+              + (f" ({', '.join(rep['champion_flags'])})" if rep["champion_flags"] else "") + f". Written to {out_dir / name}")
+        return 0
     events = of.load_events(Path(a.events) if a.events else None)
     path = live_path(home, pc_sha)
     doc = json.loads(path.read_text()) if path.exists() else None
@@ -523,6 +592,8 @@ def main(argv: list[str] | None = None) -> int:
     (out_dir / "parity.json").write_text(json.dumps(rep, indent=1))
     print(f"Parity: {rep['identical']} of {rep['sessions']} sessions identical to the stored table, every column; "
           f"the snapshot's baseline inputs and named setups identical on {rep['baselines_identical']}"
+          + (f" ({len(rep['not_ready'])} session(s) with a snapshot that would not have gone out, listed under not_ready)"
+             if rep["not_ready"] else "")
           + (f"; models' probabilities from the live row differ by at most {rep['max_p_difference']:.2e}" if doc is not None else
              "; no live model file yet, so only the rows were compared"))
     print(f"{time.time() - t0:.0f} s; written to {out_dir / 'parity.json'}")

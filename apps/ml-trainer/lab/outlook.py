@@ -1296,6 +1296,30 @@ def prior_close_table(
     return out
 
 
+def partial_prior_close(
+    official: dict[dt.date, float], vix: dict[dt.date, float], grid: list[dt.date], prior: dt.date
+) -> tuple[PriorClose, list[dt.date]]:
+    """The prior close when its 5-day look-back spans a session without an official or VIX
+    close (owner's review of PR 727): the one-day return, the VIX and its one-day change where
+    their two sessions are held, as the feature table's own and volatility columns read them;
+    everything that needs the six sessions is missing. Also returns the sessions missing."""
+    ds = [d for d in grid if d <= prior][-7:]
+    missing = [d for d in ds if d not in official or d not in vix]
+    before = ds[-2] if len(ds) >= 2 else None
+    nan = float("nan")
+
+    def ratio(series: dict[dt.date, float]) -> float:
+        if before is None or prior not in series or before not in series:
+            return nan
+        return series[prior] / series[before] - 1
+
+    return (
+        PriorClose(day=prior, r1=ratio(official), r5=nan, rsi2=nan, vix=vix.get(prior, nan), vix_change=ratio(vix),
+                   down_days=-1, credit=nan, breadth=nan),
+        missing,
+    )
+
+
 def _dip(c: PriorClose, down: int, r5: float, vix: tuple[float, float], calm: bool, credit: float, breadth_min: float | None) -> bool:
     return bool(
         c.down_days >= down
