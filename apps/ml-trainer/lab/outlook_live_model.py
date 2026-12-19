@@ -243,13 +243,15 @@ def fit_missing(data: disc.Data, doc: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
-def fit_missing_cached(home: Path, doc: dict[str, Any], live_sha: str) -> dict[str, list[str]]:
+def fit_missing_cached(home: Path, doc: dict[str, Any], live_sha: str,
+                       data: disc.Data | None = None) -> dict[str, list[str]]:
     """``fit_missing`` for a live file, worked out once from the stored feature table and kept
-    beside it (``fit-missing-<live12>.json``)."""
+    beside it (``fit-missing-<live12>.json``). The fit and parity runs write it, so a live
+    snapshot only reads it and never loads the feature table inside its time budget."""
     path = live_dir(home) / f"fit-missing-{live_sha[:12]}.json"
     if path.exists():
         return json.loads(path.read_text())
-    out = fit_missing(disc.load(ol.outlook_dir(home) / "features" / "v1"), doc)
+    out = fit_missing(data if data is not None else disc.load(ol.outlook_dir(home) / "features" / "v1"), doc)
     tmp = path.with_name(f".tmp-{path.name}")
     tmp.write_text(json.dumps(out, indent=1, sort_keys=True))
     tmp.rename(path)
@@ -493,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         tmp = path.with_name(f".tmp-{path.name}")
         tmp.write_bytes(body)
         tmp.rename(path)
+        fit_missing_cached(home, doc, sha, data)
         m.log(out_dir / "live_ledger.jsonl", {"event": "fit", "precommit_sha256": pc_sha, "live_sha256": sha, "file": path.name,
                                                "year": LIVE_YEAR, "code_commit": code[0], "seconds": round(time.time() - t0)})
         print(f"Live models for {LIVE_YEAR} on (fitted on 2016-{LIVE_YEAR - 1}, labels from {disc.HOLDOUT_FROM} sealed) "
@@ -512,6 +515,11 @@ def main(argv: list[str] | None = None) -> int:
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         rep = parity(conn, events, data, doc, days)
     rep["live_file"] = path.name if doc is not None else None
+    if doc is not None:
+        # The inputs never missing in the fit rows, kept beside the live file for the snapshots.
+        live_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        fit_missing_cached(home, doc, live_sha, data)
+        rep["fit_missing_file"] = f"fit-missing-{live_sha[:12]}.json"
     (out_dir / "parity.json").write_text(json.dumps(rep, indent=1))
     print(f"Parity: {rep['identical']} of {rep['sessions']} sessions identical to the stored table, every column; "
           f"the snapshot's baseline inputs and named setups identical on {rep['baselines_identical']}"
