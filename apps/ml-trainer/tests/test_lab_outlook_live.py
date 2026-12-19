@@ -502,6 +502,8 @@ def test_a_missing_vix_close_in_the_look_back_leaves_the_setups_unchecked_and_th
         assert spx["setups"] == [] and spx["setupsNotChecked"] == f"not checked: {gap} missing"
         f = r["features"]["spx"]
         assert set(f["setups_checked"].values()) == {None}
+        # What needs the six sessions is stored as missing, never a stand-in value.
+        assert f["prior_close"]["down_days"] is None and f["prior_close"]["r5"] is None
         assert f["missing_inputs"] == [{"input": "prior-close look-back", "reason": f"named setups not checked: {gap} missing"}]
         # The prior return, the VIX and its change need only the last two sessions: held.
         assert f["prior_close"]["r1"] == pytest.approx(official[last] / official[dates[-3]] - 1)

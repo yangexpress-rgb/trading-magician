@@ -247,6 +247,13 @@ describe('frozen snapshots and scoring (N794)', () => {
     });
     // Without a headline the model still never leads.
     expect(outlookLead(parsed.predictions, 'cc')?.source).toBe('premarket');
+    // A named headline left out for the day falls back to the base rate, not to another
+    // baseline (owner's review of PR 730).
+    const noPre = parsed.predictions.filter((p) => p.source !== 'premarket');
+    expect(outlookLead(noPre, 'cc', parsed.headline)?.source).toBe('base');
+    // A VIX headline (S&P overnight in step 4) left out: the base rate.
+    const noVix = parsed.predictions.filter((p) => !(p.label === 'oc' && p.source === 'vix'));
+    expect(outlookLead(noVix, 'oc', [{ label: 'oc', source: 'vix' }])?.source).toBe('base');
     expect(outlookModelNumber(parsed, 'cc')).toEqual({
       pUp: 0.27,
       passed: false,

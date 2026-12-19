@@ -349,10 +349,14 @@ def setups_fired(prior_close: ol.PriorClose, unchecked: str | None, event_day: b
                  live: ol.MemberDay | None) -> dict[str, bool | None]:
     """The named setups for the snapshot; every one None (not checked) when the prior close's
     look-back spans a missing session, as the feature table leaves its setup columns empty."""
+    from dataclasses import replace
+
+    # Unchecked: the names only, read off a stand-in (a partial prior close has no down days).
+    pc = replace(prior_close, down_days=0) if unchecked else prior_close
     fired = (
-        ol.preopen_setups(prior_close, event_day, live.pre, live.pre_top10, live.coverage)
+        ol.preopen_setups(pc, event_day, live.pre, live.pre_top10, live.coverage)
         if live is not None
-        else ol.evening_setups(prior_close, event_day)
+        else ol.evening_setups(pc, event_day)
     )
     return {k: None for k in fired} if unchecked else fired
 

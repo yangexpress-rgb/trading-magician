@@ -450,7 +450,14 @@ export function outlookLead(
   headline?: OutlookIndexSnapshot['headline'],
 ): { source: OutlookSource; pUp: number } | undefined {
   const named = headline?.find((h) => h.label === label)?.source;
-  for (const source of [...(named ? [named] : []), 'premarket', 'vix', 'base'] as const) {
+  // A named headline left out for the day (its input missing at the freeze) falls back to the
+  // base rate, not to another baseline (owner's review of PR 730).
+  const order = named
+    ? named === 'base'
+      ? (['base'] as const)
+      : ([named, 'base'] as const)
+    : (['premarket', 'vix', 'base'] as const);
+  for (const source of order) {
     const hit = predictions.find((p) => p.label === label && p.source === source);
     if (hit) return { source, pUp: hit.pUp };
   }
