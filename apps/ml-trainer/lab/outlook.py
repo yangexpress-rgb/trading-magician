@@ -1246,7 +1246,7 @@ class PriorClose:
     rsi2: float
     vix: float
     vix_change: float
-    down_days: int  # close-to-close down days among the last five (a flat day counts)
+    down_days: int | None  # close-to-close down days among the last five (a flat day counts); None when not known
     credit: float
     breadth: float
 
@@ -1315,7 +1315,7 @@ def partial_prior_close(
 
     return (
         PriorClose(day=prior, r1=ratio(official), r5=nan, rsi2=nan, vix=vix.get(prior, nan), vix_change=ratio(vix),
-                   down_days=-1, credit=nan, breadth=nan),
+                   down_days=None, credit=nan, breadth=nan),
         missing,
     )
 

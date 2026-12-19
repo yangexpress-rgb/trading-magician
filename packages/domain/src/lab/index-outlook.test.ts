@@ -247,6 +247,13 @@ describe('frozen snapshots and scoring (N794)', () => {
     });
     // Without a headline the model still never leads.
     expect(outlookLead(parsed.predictions, 'cc')?.source).toBe('premarket');
+    // A named headline left out for the day falls back to the base rate, not to another
+    // baseline (owner's review of PR 730).
+    const noPre = parsed.predictions.filter((p) => p.source !== 'premarket');
+    expect(outlookLead(noPre, 'cc', parsed.headline)?.source).toBe('base');
+    // A VIX headline (S&P overnight in step 4) left out: the base rate.
+    const noVix = parsed.predictions.filter((p) => !(p.label === 'oc' && p.source === 'vix'));
+    expect(outlookLead(noVix, 'oc', [{ label: 'oc', source: 'vix' }])?.source).toBe('base');
     expect(outlookModelNumber(parsed, 'cc')).toEqual({
       pUp: 0.27,
       passed: false,
@@ -322,6 +329,46 @@ describe('frozen snapshots and scoring (N794)', () => {
         indexes: [{ ...ix, headline: [{ label: 'cc', source: 'model' }] }],
       }).success,
     ).toBe(false);
+  });
+
+  it('a left-out named headline from with_model leads with base (owner, review of PR 731)', () => {
+    // The shape the Python test "a left-out headline baseline stays named" gets from
+    // with_model: the pre-market move missing at the freeze, premarket still named.
+    const preds = (['cc', 'oc'] as const).flatMap((label) =>
+      (['base', 'yesterday', 'vix'] as const).map((source) => ({ label, source, pUp: 0.55 })),
+    );
+    const parsed = OutlookSnapshotPush.parse({
+      day: '2026-12-21',
+      snapshot: 'preopen',
+      frozenAt: '2026-12-21T14:10:05.000Z',
+      version: 'baselines-2026-12-c12',
+      codeVersion: 'index-outlook 12',
+      indexes: [
+        {
+          index: 'spx',
+          predictions: preds,
+          setups: [],
+          vix: 19,
+          impliedMove: null,
+          coverage: null,
+          rebuiltClose: false,
+          fallbacks: [
+            { label: 'cc', source: 'premarket', reason: 'pre_move missing at the freeze' },
+          ],
+          headline: [
+            { label: 'cc', source: 'premarket' },
+            { label: 'oc', source: 'base' },
+          ],
+        },
+      ],
+    }).indexes[0]!;
+    expect(outlookLead(parsed.predictions, 'cc', parsed.headline)).toEqual({
+      source: 'base',
+      pUp: 0.55,
+    });
+    expect(outlookLead(parsed.predictions, 'oc', parsed.headline)?.source).toBe('base');
+    // Without the named headline the card's own order would have led with VIX.
+    expect(outlookLead(parsed.predictions, 'cc')?.source).toBe('vix');
   });
 
   it('shows the session under way during the day and the next one once calls are taken', () => {
