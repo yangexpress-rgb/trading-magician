@@ -26,10 +26,8 @@ import {
   indexSeriesMissing,
   type IndexQuotesRead,
 } from './lab-index';
-import { fetchAfterHoursDay, LAB_AFTERHOURS_SCHEMA } from './lab-afterhours';
 import { refreshRecentReleases, type SecRead } from './lab-earnings';
 import { fetchPremarketDay, LAB_PREMARKET_SCHEMA, PREMARKET_CUTOFF } from './lab-premarket';
-import { fetchVx, recentVxContracts } from './lab-vx';
 import { pushOnce } from './ml';
 import { runProcess, TRAINER_DIR } from './python';
 
@@ -339,22 +337,11 @@ export function pythonOutlookStage(o: {
 /** The closes the evening snapshot needs on the day itself: the two indexes and the VIX. */
 export const OUTLOOK_QUOTE_SERIES = ['spx', 'ndx', 'vix'] as const;
 
-/** The members' after-hours are read once the window ends: 20:00 New York, 630 minutes after the open. */
-export const AFTERHOURS_READ_AFTER_OPEN_MIN = 630;
 /**
- * The evening's SEC refresh counts once started from 21:25 New York (715 minutes after the open,
- * five before the 21:30 freeze), so the evening models see every release out by the freeze
- * (outlook-model 4, reading 52). Without one the evening's release columns are missing, never 0.
- */
-export const EVENING_REFRESH_AFTER_OPEN_MIN = 715;
-
-/**
- * Brings in what a run reads before it starts: the publishers' daily files and
- * the VIX futures' settlements; for the evening snapshot the prior close's
- * after-hours bars and the members' releases out by the freeze; for the
- * pre-open snapshot and the outcome the session's own pre-market and 09:30
- * bars. A failure here is logged, not thrown: the stage itself says what is
- * missing.
+ * Brings in what a run reads before it starts: the publishers' daily files,
+ * and for the pre-open snapshot and the outcome the session's own pre-market
+ * and 09:30 bars. A failure here is logged, not thrown: the stage itself says
+ * what is missing.
  */
 export function outlookPrepare(
   sql: postgres.Sql,
@@ -378,12 +365,6 @@ export function outlookPrepare(
       const failed = results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`);
       if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
     });
-    await attempt('reading the VIX futures settlements', async () => {
-      const failed = (await fetchVx(sql, recentVxContracts(now), log ? { log } : {}))
-        .filter((r) => r.error)
-        .map((r) => `VX ${r.expiry}: ${r.error}`);
-      if (failed.length) log?.(`index outlook: VIX futures not read: ${failed.join('; ')}`);
-    });
     if (kind === 'close') {
       // The publishers post the session's closes hours later; the app's quotes carry them
       // from about half an hour after the close (reading 29).
@@ -400,34 +381,6 @@ export function outlookPrepare(
           .map((t) => `${t.series}: ${t.reason}`);
         if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
       });
-      const open = regularSession(session.prior)?.open;
-      const ahFrom = open
-        ? new Date(Date.parse(open) + AFTERHOURS_READ_AFTER_OPEN_MIN * 60_000)
-        : undefined;
-      if (ahFrom && now >= ahFrom)
-        await attempt(`reading ${session.prior}'s after-hours bars`, async () => {
-          for (const statement of LAB_AFTERHOURS_SCHEMA) await sql.unsafe(statement);
-          const [held] = await sql<{ n: number }[]>`
-            select count(*)::int as n from lab.afterhours_day
-             where day = ${session.prior}::date and with_bars > 0
-               and fetched_at >= ${ahFrom.toISOString()}::timestamptz`;
-          if ((held?.n ?? 0) > 0) return;
-          const r = await fetchAfterHoursDay(
-            sql,
-            (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request),
-            session.prior,
-          );
-          log?.(
-            `index outlook: ${session.prior}: ${r.withBars}/${r.members} members traded after the close`,
-          );
-        });
-      const cut = open
-        ? new Date(Date.parse(open) + EVENING_REFRESH_AFTER_OPEN_MIN * 60_000)
-        : undefined;
-      if (sec && cut && now >= cut)
-        await attempt(`refreshing the members' earnings releases`, () =>
-          refreshRecentReleases(sql, sec, now, { doneAfter: cut, ...(log ? { log } : {}) }),
-        );
       return;
     }
     await attempt(`reading ${session.day}'s pre-market bars`, async () => {

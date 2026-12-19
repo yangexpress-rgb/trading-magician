@@ -159,6 +159,26 @@ def monthly_opex(y: int, month: int) -> dt.date:
     return d if is_session(d) else prev_session(d)
 
 
+def vx_expiry(y: int, month: int) -> dt.date:
+    """A monthly VIX future's final settlement date (Cboe's rule, reading 52): 30 days before the
+    next month's SPX expiry Friday (that Friday moved to the session before when it is a holiday,
+    as ``monthly_opex``), moved to the session before when it is a holiday itself. Real early
+    ones: 2019-03-19, 2022-03-15, 2024-06-18, 2025-03-18, 2026-05-19."""
+    ny, nm = (y + 1, 1) if month == 12 else (y, month + 1)
+    d = monthly_opex(ny, nm) - dt.timedelta(days=30)
+    return d if is_session(d) else prev_session(d)
+
+
+def vx_pair(day: dt.date) -> tuple[dt.date, dt.date]:
+    """The front and second monthly VIX futures on ``day``: the next two monthly expiries after
+    it (a contract on its own final settlement day is no longer the front month)."""
+    y, m = day.year, day.month
+    if vx_expiry(y, m) <= day:
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    y2, m2 = (y + 1, 1) if m == 12 else (y, m + 1)
+    return vx_expiry(y, m), vx_expiry(y2, m2)
+
+
 def calendar_features(day: dt.date, events: dict[str, set[dt.date]]) -> dict[str, float]:
     """What the calendar says about session ``day`` (known long before it)."""
     prev, nxt = prev_session(day), next_session(day)
@@ -232,8 +252,8 @@ class Inputs:
     closed_rows: dict[str, list[dt.date]] = field(default_factory=dict)
     # Members' after-hours on each day: symbol -> (bars, last price by 20:00, trades) (reading 52).
     afterhours: dict[dt.date, dict[str, tuple[int, float | None, int]]] = field(default_factory=dict)
-    # VIX futures per settlement day: (front settle, second settle, front's final settlement date).
-    vx: dict[dt.date, tuple[float, float, dt.date]] = field(default_factory=dict)
+    # VIX futures per settlement day: each monthly contract's settlement by its final settlement date.
+    vx: dict[dt.date, dict[dt.date, float]] = field(default_factory=dict)
 
 
 def filed_counts_only(lake: ol.Lake) -> ol.Lake:
@@ -462,8 +482,8 @@ def model4_inputs(inp: Inputs, built: Built) -> dict[str, Any]:
         out[f"afterhours_{index}"] = per
     S = index_series(inp)
     gyr = _year_of(S.grid)
-    vx_days = {d for d, v in inp.vx.items() if v[0] > 0 and v[1] > 0}
-    for name, held in (("skew", np.isfinite(S.V["skew"])), ("vx_front_and_second", np.array([d in vx_days for d in S.grid]))):
+    vx_held = np.array([_vx_at(inp.vx, S.grid, g) is not None for g in range(len(S.grid))])
+    for name, held in (("skew", np.isfinite(S.V["skew"])), ("vx_front_and_second", vx_held)):
         fin = np.flatnonzero(held)
         if not len(fin):
             out[name] = "not held"
@@ -479,6 +499,10 @@ def model4_inputs(inp: Inputs, built: Built) -> dict[str, Any]:
 #: The freezes a column must be in hand by (reading 38): the evening at 21:30 on the day of the
 #: value, the pre-open at 09:10 on the next session.
 FREEZE_EVENING = dt.time(21, 30)
+#: The evening's releases count when out by 21:25, the time the live evening refresh starts from
+#: (companion EVENING_REFRESH_AFTER_OPEN_MIN): one cut on both sides, as the pre-open's 09:05.
+EVENING_RELEASE_CUT = dt.time(21, 25)
+HALF_DAY_CLOSE = dt.time(13, 0)
 FREEZE_PREOPEN = dt.time(9, 10)
 
 
@@ -1005,11 +1029,13 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
             sk = S.V["skew"]
             put("sent_skew", "sentiment", "preopen", sk[g_l] if g_l >= 0 else np.nan)
             put("sent_skew_chg_5", "sentiment", "preopen", sk[g_l] - sk[g_l - 5] if g_l >= 5 else np.nan)
+            # The 5-session change reads the same two contracts five sessions back, so a roll is
+            # never read as a change (owner's review of PR 736).
             for suffix, snap, g_v in (("", "preopen", g_l), ("_prev", "close", g_l - 1)):
                 vx = _vx_at(inp.vx, S.grid, g_v)
-                vx5 = _vx_at(inp.vx, S.grid, g_v - 5)
+                then = _vx_ratio(inp.vx, S.grid, g_v - 5, vx[2], vx[3]) if vx else None
                 put(f"sent_vx_ratio{suffix}", "sentiment", snap, vx[0] if vx else np.nan)
-                put(f"sent_vx_ratio{suffix}_chg_5", "sentiment", snap, vx[0] - vx5[0] if (vx and vx5) else np.nan)
+                put(f"sent_vx_ratio{suffix}_chg_5", "sentiment", snap, vx[0] - then if (vx and then is not None) else np.nan)
                 put(f"sent_vx1_days{suffix}", "sentiment", snap, float(vx[1]) if vx else np.nan)
             # Labels of session t (never read by a feature).
             g_t = S.at[dates[t]]
@@ -1175,27 +1201,45 @@ def _group_ah(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, flo
 def _after_close(
     by_day: dict[dt.date, list[tuple[int, str, dt.datetime | None, str, str]]], day: dt.date, members: np.ndarray
 ) -> list[int]:
-    """Members (rows) with a release after the close of ``day`` that was out by the evening freeze
-    (21:30); a release without a time (foreign rows) counts, as in the pre-open's columns."""
+    """Members (rows) with a release after the close of ``day`` that was out by 21:25
+    (``EVENING_RELEASE_CUT``); a release without a time (foreign rows) counts, as in the pre-open's
+    columns. On a half day the close is 13:00: a release from then is filed as during the session
+    (the release table's classes follow the full day) but is the evening's all the same."""
     keep = set(members.tolist())
     tz = _ny()
+    half = early_close(day)
 
-    def by_freeze(at: dt.datetime | None) -> bool:
-        return at is None or at.astimezone(tz).time() <= FREEZE_EVENING
+    def evening(e: tuple[int, str, dt.datetime | None, str, str]) -> bool:
+        _k, session, at, _src, _conf = e
+        local = at.astimezone(tz).time() if at is not None else None
+        if local is not None and local > EVENING_RELEASE_CUT:
+            return False
+        if session == "after_close":
+            return True
+        return half and session == "during_session" and local is not None and local >= HALF_DAY_CLOSE
 
-    return sorted({e[0] for e in by_day.get(day, []) if e[0] in keep and e[1] == "after_close" and by_freeze(e[2])})
+    return sorted({e[0] for e in by_day.get(day, []) if e[0] in keep and evening(e)})
 
 
-def _vx_at(vx: dict[dt.date, tuple[float, float, dt.date]], grid: list[dt.date], g: int) -> tuple[float, int] | None:
-    """The VIX futures on grid session ``g``: second over front month settlement, and the
-    calendar days to the front month's final settlement. None without both settlements."""
+def _vx_ratio(vx: dict[dt.date, dict[dt.date, float]], grid: list[dt.date], g: int, front: dt.date, second: dt.date) -> float | None:
+    """Second over front month settlement of these two contracts on grid session ``g``."""
+    if g < 0:
+        return None
+    s = vx.get(grid[g], {})
+    a, b = s.get(front), s.get(second)
+    return b / a if (a and b and a > 0 and b > 0) else None
+
+
+def _vx_at(vx: dict[dt.date, dict[dt.date, float]], grid: list[dt.date], g: int) -> tuple[float, int, dt.date, dt.date] | None:
+    """The VIX futures on grid session ``g``: second over front month settlement, the calendar
+    days to the front month's final settlement, and the two contracts. None unless both of the
+    next two monthly expiries have a settlement that day (never the second and third)."""
     if g < 0:
         return None
     d = grid[g]
-    v = vx.get(d)
-    if v is None or not (v[0] > 0 and v[1] > 0):
-        return None
-    return v[1] / v[0], (v[2] - d).days
+    front, second = vx_pair(d)
+    r = _vx_ratio(vx, grid, g, front, second)
+    return None if r is None else (r, (front - d).days, front, second)
 
 
 def _releases(

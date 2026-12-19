@@ -1096,25 +1096,20 @@ def load_afterhours(
     return by
 
 
-#: VIX futures: the front month is the first monthly contract settling after the day (a contract
-#: on its own final settlement day is no longer the front month), the second the one after it.
-def load_vx(conn: Any, through: str | None = None) -> dict[dt.date, tuple[float, float, dt.date]]:
-    """Per day with both settlements: the front and second monthly VIX futures' daily settlement
-    prices and the front month's final settlement date (outlook-model 4 section 2b), from Cboe's
-    free per-contract files as held in ``lab.vx_settlement``. Nothing when not fetched yet."""
+def load_vx(conn: Any, through: str | None = None) -> dict[dt.date, dict[dt.date, float]]:
+    """Per settlement day, every monthly VIX future's daily settlement by its final settlement
+    date (outlook-model 4 section 2b), from Cboe's free per-contract files as held in
+    ``lab.vx_settlement``. Which two are the front and second month is the feature build's
+    (``outlook_features.vx_pair``: the next two monthly expiries by Cboe's calendar, so a missing
+    front row never lets the second and third pass as a pair). Nothing when not fetched yet."""
     if not conn.execute("select to_regclass('lab.vx_settlement') is not null").fetchone()[0]:
         return {}
     where, args = ("where day <= %s::date", (through,)) if through else ("", ())
-    by: dict[dt.date, list[tuple[dt.date, float]]] = defaultdict(list)
+    by: dict[dt.date, dict[dt.date, float]] = defaultdict(dict)
     for expiry, d, settle in conn.execute(f"select expiry, day, settle from lab.vx_settlement {where}", args).fetchall():
         if expiry > d and settle is not None and settle > 0:
-            by[d].append((expiry, float(settle)))
-    out: dict[dt.date, tuple[float, float, dt.date]] = {}
-    for d, rows in by.items():
-        rows.sort()
-        if len(rows) >= 2:
-            out[d] = (rows[0][1], rows[1][1], rows[0][0])
-    return out
+            by[d][expiry] = float(settle)
+    return dict(by)
 
 
 # ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@ import {
   vxContracts,
   vxCoverage,
   vxExpiry,
+  vxPair,
   vxUrl,
 } from '../src/lab-vx';
 import { startLocalStore, type LocalStore } from '../src/store';
@@ -27,6 +28,18 @@ describe('VIX futures settlements (outlook-model 4, reading 52)', () => {
     expect(vxExpiry('2024-06')).toBe('2024-06-18');
     // December's contract counts from January's third Friday.
     expect(vxExpiry('2026-12')).toBe('2026-12-16');
+    // Good Friday 2019 and 2025, Juneteenth 2026 on the Friday.
+    expect([vxExpiry('2019-03'), vxExpiry('2025-03'), vxExpiry('2026-05')]).toEqual([
+      '2019-03-19',
+      '2025-03-18',
+      '2026-05-19',
+    ]);
+  });
+
+  it('pairs the next two monthly expiries after a day, never the next two held', () => {
+    expect(vxPair('2024-12-17')).toEqual(['2024-12-18', '2025-01-22']);
+    expect(vxPair('2024-12-18')).toEqual(['2025-01-22', '2025-02-19']);
+    expect(vxPair('2026-12-31')).toEqual(['2027-01-20', vxExpiry('2027-02')]);
   });
 
   it('lists the contracts from January 2016 to the second after today, and the recent ones', () => {
@@ -120,8 +133,13 @@ describe.skipIf(isRoot)('VIX futures on the host', () => {
       select settle, first_value, changed_at is not null as changed from lab.vx_settlement
        where expiry = '2025-01-22' and day = '2024-12-17'`;
     expect(row).toEqual({ settle: 16.25, first_value: 16.2, changed: true });
-    const cov = await vxCoverage(store.sql, new Date('2024-12-19T12:00:00Z'));
-    // 12-16 and 12-17 have both contracts; 12-18 only the January one.
+    // On 12-16 and 12-17 the front month is December's (12-18), not held here: those days are
+    // missing, never read as January and February. On 12-18 only January's is held.
+    let cov = await vxCoverage(store.sql, new Date('2024-12-19T12:00:00Z'));
+    expect(cov.find((y) => y.year === 2024)?.days).toBe(0);
+    files['2024-12-18'] = `${head}2024-12-16,Z,1,1,1,1,15.0\n2024-12-17,Z,1,1,1,1,15.2\n`;
+    await fetchVx(store.sql, ['2024-12-18'], { fetchText });
+    cov = await vxCoverage(store.sql, new Date('2024-12-19T12:00:00Z'));
     expect(cov.find((y) => y.year === 2024)?.days).toBe(2);
   });
 });

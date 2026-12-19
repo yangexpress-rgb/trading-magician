@@ -26,6 +26,21 @@ export const AFTERHOURS_TO = '20:00';
 export const AFTERHOURS_AFTER_CLOSE_MIN = 5;
 /** Further than this from the day's own close, a last after-hours price is another company's (30%). */
 export const AFTERHOURS_CLOSE_TOLERANCE = 0.3;
+/** Within half a cent of the official close, a bar's prices are the close itself. */
+export const CLOSING_PRINT_TOLERANCE = 0.005;
+
+/**
+ * A closing print (section 5 data check note, agreed 2026-12-19): a bar whose open, high, low
+ * and close all equal the member's official close, reported late after the auction (often at
+ * 16:2x). It is ignored all evening: it is not after-hours trading, and as the last price it
+ * would read as a 0% move.
+ */
+export function isClosingPrint(bar: AfterHoursBar, dayClose: number | null | undefined): boolean {
+  if (!dayClose || dayClose <= 0) return false;
+  return [bar.o, bar.h, bar.l, bar.c].every(
+    (p) => Math.abs(p - dayClose) <= CLOSING_PRINT_TOLERANCE,
+  );
+}
 
 export const LAB_AFTERHOURS_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS lab.afterhours (
@@ -87,14 +102,21 @@ export function afterHoursFrom(day: string): string | null {
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
-/** One member's evening from its bars (all inside the window already: the request asks for it). */
+/**
+ * One member's evening from its bars (all inside the window already: the request asks for it).
+ * With the member's official close for the day, closing prints are left out first: they count
+ * in no bar, trade, volume or last price.
+ */
 export function summarizeAfterHours(
   day: string,
   symbol: string,
   ticker: string,
   bars: readonly AfterHoursBar[],
+  dayClose?: number | null,
 ): AfterHoursRow {
-  const sorted = [...bars].sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const sorted = bars
+    .filter((b) => !isClosingPrint(b, dayClose))
+    .sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
   const volume = sorted.reduce((s, b) => s + b.v, 0);
   const dollars = sorted.reduce((s, b) => s + (b.vw ?? b.c) * b.v, 0);
   const last = sorted.at(-1);
@@ -126,7 +148,7 @@ export function otherCompanyAfterHours(
   return Math.abs(row.ahLast / dayClose - 1) > AFTERHOURS_CLOSE_TOLERANCE;
 }
 
-/** The members' own closes on a day as traded (the daily bar's raw close). */
+/** The members' official closes on a day as traded (the daily bar's raw close). */
 async function dayCloses(sql: postgres.Sql, day: string): Promise<Map<string, number>> {
   const rows = await sql<{ symbol: string; close: number }[]>`
     select m.symbol, max(b.close_raw)::float8 as close
@@ -170,6 +192,7 @@ export async function fetchAfterHoursDay(
   const from = afterHoursFrom(day);
   if (!from) throw new Error(`${day} is not a trading day`);
   const members = await membersOn(sql, day);
+  const closes = await dayCloses(sql, day);
   const rows: AfterHoursRow[] = [];
   for (let i = 0; i < members.length; i += LAB_INTRADAY_SYMBOLS_MAX) {
     const batch = members.slice(i, i + LAB_INTRADAY_SYMBOLS_MAX);
@@ -184,10 +207,9 @@ export async function fetchAfterHoursDay(
     });
     for (const m of batch) {
       const bars = JSON.parse(answer.bars[m.ticker] ?? '[]') as AfterHoursBar[];
-      rows.push(summarizeAfterHours(day, m.symbol, m.ticker, bars));
+      rows.push(summarizeAfterHours(day, m.symbol, m.ticker, bars, closes.get(m.symbol)));
     }
   }
-  const closes = await dayCloses(sql, day);
   const dropped: string[] = [];
   const kept = rows.map((r) => {
     if (!otherCompanyAfterHours(r, closes.get(r.symbol))) return r;

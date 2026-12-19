@@ -61,6 +61,16 @@ export function vxExpiry(month: string): string {
   return onOrBefore(addDays(onOrBefore(friday), -30));
 }
 
+/**
+ * The front and second monthly contracts on a day: the next two monthly expiries after it (a
+ * contract on its own final settlement day is no longer the front month), never the next two
+ * held, so a missing front row is a missing day (the features' `vx_pair`).
+ */
+export function vxPair(day: string): [string, string] {
+  const [front, second] = vxContracts(day.slice(0, 7), day, 2).filter((e) => e > day);
+  return [front as string, second as string];
+}
+
 /** The contract month after `month` (YYYY-MM). */
 function nextMonth(month: string): string {
   const [y = 0, m = 0] = month.split('-').map(Number);
@@ -124,14 +134,19 @@ export function parseVxHistory(csv: string): {
   return { rows, skipped };
 }
 
-const fetchCsv: FetchText = async (url) => {
-  const res = await fetch(url, {
-    headers: { accept: 'text/csv,text/plain', 'user-agent': 'TradingMagician/1.0' },
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
-  return res.text();
-};
+/** A file read by hand (`lab-vx fetch`) may take a minute; a run's read gives up sooner. */
+export const VX_FETCH_TIMEOUT_MS = 60_000;
+
+const fetchCsv =
+  (timeoutMs: number): FetchText =>
+  async (url) => {
+    const res = await fetch(url, {
+      headers: { accept: 'text/csv,text/plain', 'user-agent': 'TradingMagician/1.0' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
+    return res.text();
+  };
 
 export interface VxResult {
   expiry: string;
@@ -149,10 +164,10 @@ export interface VxResult {
 export async function fetchVx(
   sql: postgres.Sql,
   expiries: readonly string[],
-  options: { fetchText?: FetchText; log?: (line: string) => void } = {},
+  options: { fetchText?: FetchText; timeoutMs?: number; log?: (line: string) => void } = {},
 ): Promise<VxResult[]> {
   for (const statement of LAB_VX_SCHEMA) await sql.unsafe(statement);
-  const get = options.fetchText ?? fetchCsv;
+  const get = options.fetchText ?? fetchCsv(options.timeoutMs ?? VX_FETCH_TIMEOUT_MS);
   const out: VxResult[] = [];
   for (const expiry of expiries) {
     const result: VxResult = { expiry, rows: 0, added: 0, changed: 0 };
@@ -211,18 +226,17 @@ export function allVxContracts(now: Date): string[] {
 
 export interface VxCoverageYear {
   year: number;
-  /** Trading days with both a front and a second month settlement. */
+  /** Trading days with both the front and the second month's settlement. */
   days: number;
   /** Trading days of the year (up to today) without both. */
   missing: number;
 }
 
-/** Days per year with a front and a second month held (the features need both). */
+/** Days per year with the front and the second month held (the features need both). */
 export async function vxCoverage(sql: postgres.Sql, now: Date): Promise<VxCoverageYear[]> {
-  const rows = await sql<{ day: string }[]>`
-    select day::text as day from lab.vx_settlement
-     where expiry > day group by day having count(*) >= 2 order by day`;
-  const held = new Set(rows.map((r) => r.day));
+  const rows = await sql<{ day: string; expiry: string }[]>`
+    select day::text as day, expiry::text as expiry from lab.vx_settlement where expiry > day`;
+  const held = new Set(rows.map((r) => `${r.day} ${r.expiry}`));
   const out: VxCoverageYear[] = [];
   const today = nyDate(now);
   for (let y = 2016; y <= Number(today.slice(0, 4)); y++) {
@@ -230,7 +244,8 @@ export async function vxCoverage(sql: postgres.Sql, now: Date): Promise<VxCovera
     let missing = 0;
     for (let d = `${y}-01-01`; d <= `${y}-12-31` && d < today; d = addDays(d, 1)) {
       if (!isTradingDay(d)) continue;
-      if (held.has(d)) days++;
+      const [front, second] = vxPair(d);
+      if (held.has(`${d} ${front}`) && held.has(`${d} ${second}`)) days++;
       else missing++;
     }
     out.push({ year: y, days, missing });

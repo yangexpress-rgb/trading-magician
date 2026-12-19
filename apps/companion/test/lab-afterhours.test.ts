@@ -10,6 +10,7 @@ import {
   afterHoursFrom,
   fetchAfterHours,
   fetchAfterHoursDay,
+  isClosingPrint,
   LAB_AFTERHOURS_SCHEMA,
   otherCompanyAfterHours,
   summarizeAfterHours,
@@ -57,6 +58,26 @@ describe('members’ after-hours summary (outlook-model 4, reading 52)', () => {
     });
     const none = summarizeAfterHours('2024-12-18', 'XYZ', 'XYZ', []);
     expect([none.ahBars, none.ahTrades, none.ahLast, none.ahVwap]).toEqual([0, 0, null, null]);
+  });
+
+  it('leaves a closing print at the official close out of everything', () => {
+    // 16:26 New York: the late-reported closing print, all four prices at the 248.50 close.
+    const print = bar('2024-12-18T21:25:00Z', 248.5, 90_000, 1);
+    const trade = bar('2024-12-18T21:30:00Z', 249, 100, 12, 249.1);
+    expect(isClosingPrint(print, 248.5)).toBe(true);
+    expect(isClosingPrint({ ...print, h: 248.6 }, 248.5)).toBe(false);
+    expect(isClosingPrint(print, null)).toBe(false);
+    const r = summarizeAfterHours('2024-12-18', 'AAPL', 'AAPL', [trade, print], 248.5);
+    expect([r.ahBars, r.ahTrades, r.ahVolume, r.ahLast, r.ahFirstT]).toEqual([
+      1,
+      12,
+      100,
+      249,
+      '2024-12-18T21:30:00Z',
+    ]);
+    // Only the print: no after-hours trading at all.
+    const only = summarizeAfterHours('2024-12-18', 'AAPL', 'AAPL', [print], 248.5);
+    expect([only.ahBars, only.ahLast]).toEqual([0, null]);
   });
 
   it('reads a last price far from the day’s own close as another company’s', () => {
@@ -114,7 +135,11 @@ describe.skipIf(isRoot)('after-hours loader on the host', () => {
 
   it('asks for 16:05 to 20:00 and stores one row a member, another company’s left out', async () => {
     feed = {
-      AAPL: JSON.stringify([bar(`${DAY}T21:05:00Z`, 249, 100, 12)]),
+      // A trade at 16:05 and the closing print at 16:26 (at the 248.50 close): the print is left out.
+      AAPL: JSON.stringify([
+        bar(`${DAY}T21:05:00Z`, 249, 100, 12),
+        bar(`${DAY}T21:25:00Z`, 248.5, 90_000, 1),
+      ]),
       MSFT: JSON.stringify([bar(`${DAY}T22:00:00Z`, 200, 10, 2)]),
     };
     const r = await fetchAfterHoursDay(store.sql, ask, DAY);

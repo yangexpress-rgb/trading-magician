@@ -54,8 +54,15 @@ def _afterhours(lake, dates):
 
 
 def _vx(dates, vix):
-    """Front and second VIX futures: front settles 1-21 days later, a contango of 3-6%."""
-    return {d: (vix[d] * 1.02, vix[d] * (1.05 + 0.001 * (t % 30)), d + dt.timedelta(days=1 + t % 21)) for t, d in enumerate(dates) if d in vix}
+    """Each day's front, second and third monthly VIX futures (Cboe's calendar), a contango."""
+    out = {}
+    for t, d in enumerate(dates):
+        if d not in vix:
+            continue
+        front, second = f.vx_pair(d)
+        third = f.vx_pair(second)[0]
+        out[d] = {front: vix[d] * 1.02, second: vix[d] * (1.05 + 0.001 * (t % 30)), third: vix[d] * 1.09}
+    return out
 
 
 def _inputs(lake, dates, official, vix, pm, through=None, next_day=None, ah=None, vx=None):
@@ -505,18 +512,79 @@ def test_skew_and_vix_futures_are_read_at_the_snapshots_own_close():
     l, l2 = dates[t - 1], dates[t - 2]
     assert c["sent_skew"][0] == inp.series["skew"][l] and b.families["sent_skew"] == ("sentiment", "preopen")
     assert c["sent_skew_chg_5"][0] == inp.series["skew"][l] - inp.series["skew"][dates[t - 6]]
+
+    def ratio(d, on=None):
+        a, b2 = f.vx_pair(on or d)
+        return inp.vx[d][b2] / inp.vx[d][a]
+
     # Pre-open: the prior close's settlement; evening: the session before it (posted next morning).
-    assert np.isclose(c["sent_vx_ratio"][0], inp.vx[l][1] / inp.vx[l][0]) and b.families["sent_vx_ratio"] == ("sentiment", "preopen")
-    assert c["sent_vx1_days"][0] == (inp.vx[l][2] - l).days
-    assert np.isclose(c["sent_vx_ratio_prev"][0], inp.vx[l2][1] / inp.vx[l2][0]) and b.families["sent_vx_ratio_prev"] == ("sentiment", "close")
-    assert c["sent_vx1_days_prev"][0] == (inp.vx[l2][2] - l2).days
-    assert np.isclose(c["sent_vx_ratio_chg_5"][0], inp.vx[l][1] / inp.vx[l][0] - inp.vx[dates[t - 6]][1] / inp.vx[dates[t - 6]][0])
+    assert np.isclose(c["sent_vx_ratio"][0], ratio(l)) and b.families["sent_vx_ratio"] == ("sentiment", "preopen")
+    assert c["sent_vx1_days"][0] == (f.vx_pair(l)[0] - l).days
+    assert np.isclose(c["sent_vx_ratio_prev"][0], ratio(l2)) and b.families["sent_vx_ratio_prev"] == ("sentiment", "close")
+    assert c["sent_vx1_days_prev"][0] == (f.vx_pair(l2)[0] - l2).days
+    # The change reads today's two contracts five sessions back.
+    assert np.isclose(c["sent_vx_ratio_chg_5"][0], ratio(l) - ratio(dates[t - 6], on=l))
     # A day without both contracts leaves the columns empty.
     gone = replace(inp, vx={d: v for d, v in inp.vx.items() if d != l})
     assert np.isnan(f.build(gone, only=dates[t]).columns["spx"]["sent_vx_ratio"][0])
 
 
-def test_vix_futures_load_the_front_month_after_the_day_and_after_hours_only_finished_days():
+def test_the_vix_futures_change_reads_no_roll_and_a_missing_front_month_is_missing():
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    # Every contract settles at a price of its own, the same every day: no contract moves.
+    price = {}
+    flat = {}
+    for d in dates:
+        for e in (*f.vx_pair(d), f.vx_pair(f.vx_pair(d)[1])[0]):
+            price.setdefault(e, 15.0 + 0.8 * len(price))
+            flat.setdefault(d, {})[e] = price[e]
+    still = replace(inp, vx=flat)
+    rolls = [t for t in range(10, 320) if f.vx_pair(dates[t - 1]) != f.vx_pair(dates[t - 6])]
+    assert rolls
+    for t in rolls[:6]:
+        c = f.build(still, only=dates[t]).columns["spx"]
+        assert c["sent_vx_ratio_chg_5"][0] == 0, dates[t]
+        assert c["sent_vx_ratio_prev_chg_5"][0] == 0 or np.isnan(c["sent_vx_ratio_prev_chg_5"][0])
+    # Without the front month's row, the second and third are not read as a pair.
+    t = 201
+    l = dates[t - 1]
+    front = f.vx_pair(l)[0]
+    holed = replace(still, vx={**flat, l: {e: p for e, p in flat[l].items() if e != front}})
+    c = f.build(holed, only=dates[t]).columns["spx"]
+    assert np.isnan(c["sent_vx_ratio"][0]) and np.isnan(c["sent_vx1_days"][0])
+
+
+def test_vix_futures_expire_by_cboes_calendar():
+    # Good Friday 2019, 2022 and 2025, Juneteenth 2024 (the Wednesday) and 2026 (the Friday).
+    assert [f.vx_expiry(2019, 3), f.vx_expiry(2022, 3), f.vx_expiry(2024, 6), f.vx_expiry(2025, 3), f.vx_expiry(2026, 5)] == [
+        dt.date(2019, 3, 19), dt.date(2022, 3, 15), dt.date(2024, 6, 18), dt.date(2025, 3, 18), dt.date(2026, 5, 19)]
+    assert f.vx_expiry(2016, 1) == dt.date(2016, 1, 20) and f.vx_expiry(2024, 12) == dt.date(2024, 12, 18)
+    # On its own settlement day a contract is no longer the front month.
+    assert f.vx_pair(dt.date(2024, 12, 18)) == (dt.date(2025, 1, 22), dt.date(2025, 2, 19))
+    assert f.vx_pair(dt.date(2024, 12, 17)) == (dt.date(2024, 12, 18), dt.date(2025, 1, 22))
+
+
+def test_the_evening_counts_releases_by_2125_and_after_a_half_days_1300_close():
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    d = dates[200]
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    at = lambda day, h, m: dt.datetime(day.year, day.month, day.day, h, m, tzinfo=ny)  # noqa: E731
+    W = f.ol.weights(full, "spx", prior_only=True)
+    rows = [("0", d, "after_close", at(d, 21, 25), "edgar_8k", "confirmed"), ("1", d, "after_close", at(d, 21, 27), "edgar_8k", "confirmed")]
+    c = f.build(replace(inp, earnings=rows), only=dates[201]).columns["spx"]
+    assert np.isclose(c["ah_earn_weight"][0], W[[0], 201].sum())
+    half = next(k for k, x in enumerate(dates[:-1]) if f.early_close(x) and k > 30)
+    h = dates[half]
+    rows = [("0", h, "during_session", at(h, 13, 20), "edgar_8k", "confirmed"), ("1", h, "during_session", at(h, 12, 50), "edgar_8k", "confirmed")]
+    c = f.build(replace(inp, earnings=rows), only=dates[half + 1]).columns["spx"]
+    assert np.isclose(c["ah_earn_weight"][0], W[[0], half + 1].sum())
+
+
+def test_vix_futures_load_by_contract_and_after_hours_only_finished_days():
     d = dt.date(2024, 12, 18)
     rows = [(d, d, 16.0), (dt.date(2025, 1, 22), d, 17.0), (dt.date(2025, 2, 19), d, 18.0), (dt.date(2025, 3, 18), d, 18.5)]
 
@@ -536,8 +604,8 @@ def test_vix_futures_load_the_front_month_after_the_day_and_after_hours_only_fin
 
             return Rows()
 
-    # The contract settling on the day itself is no longer the front month.
-    assert f.ol.load_vx(Store(lambda sql: rows)) == {d: (17.0, 18.0, dt.date(2025, 1, 22))}
+    # The contract settling on the day itself is left out; which two are front and second is the build's.
+    assert f.ol.load_vx(Store(lambda sql: rows)) == {d: {dt.date(2025, 1, 22): 17.0, dt.date(2025, 2, 19): 18.0, dt.date(2025, 3, 18): 18.5}}
     days = [(d,)]
     ah = [(d, "AAPL", 4, 250.5, 120)]
     got = f.ol.load_afterhours(Store(lambda sql: ah if "join" in sql else days))
