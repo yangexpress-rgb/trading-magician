@@ -413,15 +413,17 @@ export function encodeBars(results: readonly (BarSeries | Error)[]): BarsAnswer 
       r instanceof Error
         ? { error: r.message.slice(0, 300), unsupported: r instanceof UnsupportedBarRequestError }
         : {
-            bars: r.bars.map((b): BarTuple => [
-              b.start,
-              b.end,
-              b.open.toString(),
-              b.high.toString(),
-              b.low.toString(),
-              b.close.toString(),
-              b.volume.toString(),
-            ]),
+            bars: r.bars.map(
+              (b): BarTuple => [
+                b.start,
+                b.end,
+                b.open.toString(),
+                b.high.toString(),
+                b.low.toString(),
+                b.close.toString(),
+                b.volume.toString(),
+              ],
+            ),
             dataVersion: r.dataVersion,
             warnings: r.warnings,
           },
@@ -528,7 +530,9 @@ export async function queueCompanionFetch<K extends CompanionFetchKind>(
 }
 
 export type FetchState =
-  { status: 'pending' } | { status: 'done'; answer: unknown } | { status: 'failed'; error: string };
+  | { status: 'pending' }
+  | { status: 'done'; answer: unknown }
+  | { status: 'failed'; error: string };
 
 /** Reads a request's state as the person; an answer (or a failure) is handed over once and deleted. */
 export async function takeCompanionFetch(
