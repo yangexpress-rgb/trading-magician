@@ -290,7 +290,7 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   // The owner's pre-open call (N793): taken from the prior close until 09:30 New York, then
   // frozen. During a session the card says when calls open instead.
   const outlook = page.getByTestId('lab-outlook');
-  const spx = outlook.getByLabel('S&P 500 today');
+  const spx = outlook.getByLabel(/^S&P 500 (today|on )/);
   if (await spx.isVisible()) {
     // "How sure?" is greyed until a direction is picked (card wording spec v1).
     await expect(outlook.getByLabel('How sure, S&P 500?')).toBeDisabled();
@@ -302,7 +302,7 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
     await expect(calls).toContainText('Your call: S&P 500 up, 70% sure.');
     await expect(calls).toContainText('e2e call');
     // Until the open a new entry replaces the call; the record says it was revised (N794).
-    await outlook.getByLabel('S&P 500 today').selectOption('down');
+    await outlook.getByLabel(/^S&P 500 (today|on )/).selectOption('down');
     await outlook.getByLabel('How sure, S&P 500?').selectOption('60');
     await outlook.getByRole('button', { name: 'Save my call' }).click();
     await expect(calls).toContainText('Your call: S&P 500 down, 60% sure.');

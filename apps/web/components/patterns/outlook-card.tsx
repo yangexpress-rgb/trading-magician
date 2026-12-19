@@ -12,6 +12,7 @@ import {
   outlookResultRows,
   outlookRuleWords,
   outlookSessionWords,
+  nyDate,
   type OutlookModelNumber,
   type OutlookShownNumber,
   outlookShownRange,
@@ -22,7 +23,6 @@ import {
   type DisplayPreferences,
   type OutlookCall,
   type OutlookCallWindow,
-  pctNumber,
   type OutlookIndex,
   type OutlookOutcome,
   type OutlookStoredSnapshot,
@@ -35,6 +35,19 @@ import { OutlookCallForm } from './outlook-call-form';
  * confidence choices are whole percents, an exception to two decimals on every percentage).
  */
 const upText = (pUp: number) => `${Math.round(pUp * 100)}%`;
+
+/**
+ * Which way a number leans, from the raw probability as the score reads it (above 50% up,
+ * below down, exactly 50% no lean). Where the whole percent would read 50% the number keeps
+ * two decimals, so "leaned down (50% up)" never shows.
+ */
+function leanWords(pUp: number): string {
+  const shown =
+    Math.round(pUp * 100) === 50 && pUp !== 0.5 ? `${(pUp * 100).toFixed(2)}%` : upText(pUp);
+  if (pUp > 0.5) return `leaned up (${shown})`;
+  if (pUp < 0.5) return `leaned down (${shown} up)`;
+  return 'no lean (50%)';
+}
 
 /** How the expected range was worked out: the formula, kept in a tooltip. */
 function rangeFormula(r: OutlookExpectedRange): string {
@@ -58,9 +71,9 @@ export interface OutlookResult {
 }
 
 /** Section 1's sub-line, by state (owner's card wording spec v1, 2026-12-19). */
-export function systemIntro(snapshots: readonly OutlookStoredSnapshot[]): string {
+export function systemIntro(snapshots: readonly OutlookStoredSnapshot[], onTheDay = true): string {
   if (snapshots.length === 0)
-    return 'Today’s numbers appear after the evening run (about 9:30 PM on the previous trading day) and update at 9:10 AM with pre-market data.';
+    return `${onTheDay ? 'Today’s' : 'This session’s'} numbers appear after the evening run (about 9:30 PM on the previous trading day) and update at 9:10 AM with pre-market data.`;
   const passed = snapshots.some((s) =>
     s.indexes.some((i) => i.model?.labels.some((l) => l.passed)),
   );
@@ -93,9 +106,12 @@ export function OutlookCard({
   snapshots,
   result,
   admin,
+  today = nyDate(new Date()),
 }: {
   /** The session the card is about. */
   day: string | undefined;
+  /** New York's date now: before the session day the card names the session, not "today". */
+  today?: string;
   callWindow: OutlookCallWindow | undefined;
   calls: OutlookCall[];
   snapshots: OutlookStoredSnapshot[];
@@ -105,6 +121,7 @@ export function OutlookCard({
 }) {
   const taking = Boolean(callWindow?.open && callWindow.day === day);
   const asOf = asOfLine(snapshots);
+  const onTheDay = !day || day === today;
   return (
     <Card aria-labelledby="lab-outlook-heading" className="space-y-4" data-testid="lab-outlook">
       <div className="space-y-1">
@@ -118,9 +135,9 @@ export function OutlookCard({
           <Badge tone="neutral">Experimental</Badge>
         </div>
         <p className="text-sm text-ink-muted">
-          Two views of today, side by side: the system&rsquo;s outlook, and your own call. Both are
-          locked before the 9:30 AM open and scored after the close. Information only, not a trading
-          signal.
+          Two views of {onTheDay ? 'today' : 'this session'}, side by side: the system&rsquo;s
+          outlook, and your own call. Both are locked before the 9:30 AM open and scored after the
+          close. Information only, not a trading signal.
         </p>
       </div>
 
@@ -129,7 +146,7 @@ export function OutlookCard({
           1. The system&rsquo;s outlook
         </h3>
         <p className="text-sm text-ink-muted" data-testid="outlook-system-intro">
-          {systemIntro(snapshots)}
+          {systemIntro(snapshots, onTheDay)}
         </p>
         {snapshots.length > 0 && (
           <div className="grid gap-4 sm:grid-cols-2" data-testid="outlook-numbers">
@@ -180,6 +197,7 @@ export function OutlookCard({
             day={callWindow.day}
             indexes={OUTLOOK_INDEXES}
             called={calls.map((c) => c.index)}
+            session={onTheDay ? null : outlookSessionWords(callWindow.day).replace(/, \d{4}$/, '')}
           />
         )}
         {callWindow && !taking && (
@@ -257,7 +275,10 @@ function IndexNumbers({
       {pre && pre.impliedMove !== null && (
         <p className="text-ink-muted">
           Pre-market by 9:05 AM: {pctText(pre.impliedMove)}
-          {pre.coverage !== null ? `, ${pctNumber(pre.coverage * 100)}% of the weight traded` : ''}.
+          {pre.coverage !== null
+            ? `; companies making up ${Math.round(pre.coverage * 100)}% of the index had traded`
+            : ''}
+          .
         </p>
       )}
       {details && (
@@ -352,7 +373,7 @@ function NumberRow({
         {OUTLOOK_LABEL_WORDS[n.label]}
       </span>
       <span className="font-medium">{upText(modelLeads ? (model?.pUp ?? n.pUp) : n.pUp)}</span>
-      {lastNight && <Badge tone="neutral">last night</Badge>}
+      {lastNight && <Badge tone="neutral">evening run</Badge>}
       <span className="text-ink-muted">
         {modelLeads
           ? `ML model (passed its tests) · Benchmark: ${OUTLOOK_SOURCE_NAMES[n.source]} ${upText(n.pUp)}`
@@ -375,6 +396,8 @@ function modelWords(model: OutlookModelNumber): string {
 }
 
 const RIGHT = (hit: boolean | null) => (hit === null ? 'no side taken' : hit ? 'right' : 'wrong');
+/** No lean takes no side, so it is neither right nor wrong. */
+const verdict = (hit: boolean | null) => (hit === null ? '' : `: ${RIGHT(hit)}`);
 
 function LastResult({ result }: { result: OutlookResult }) {
   return (
@@ -406,11 +429,11 @@ function LastResult({ result }: { result: OutlookResult }) {
                 </span>
                 <span className="text-ink-muted">
                   {r.benchmark
-                    ? `Benchmark ${upText(r.benchmark.pUp)} up: ${RIGHT(r.benchmark.hit)}.`
+                    ? `Benchmark ${leanWords(r.benchmark.pUp)}${verdict(r.benchmark.hit)}.`
                     : 'Benchmark: no number in time.'}
-                  {r.model ? ` ML model ${upText(r.model.pUp)} up: ${RIGHT(r.model.hit)}.` : ''}
+                  {r.model ? ` ML model ${leanWords(r.model.pUp)}${verdict(r.model.hit)}.` : ''}
                   {r.call
-                    ? ` You: ${r.call.direction} ${Math.round(r.call.confidence)}%: ${RIGHT(r.call.hit)}.`
+                    ? ` You: ${r.call.direction}, ${Math.round(r.call.confidence)}% sure: ${RIGHT(r.call.hit)}.`
                     : ''}
                 </span>
               </li>

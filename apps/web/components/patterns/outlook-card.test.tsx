@@ -17,6 +17,7 @@ const card = (over: Partial<Parameters<typeof OutlookCard>[0]> = {}) =>
       snapshots={[]}
       result={undefined}
       admin
+      today="2026-12-21"
       prefs={{ timeZone: 'America/New_York', locale: 'en-US' }}
       {...over}
     />,
@@ -61,7 +62,7 @@ describe('the index outlook card', () => {
     expect(t).toContain('Typical one-day move: about ±1.10% (from the VIX at 17.39).');
     expect(t).toContain('As of the last evening run (locked Fri, Dec 18, 5:48 PM ET)');
     expect(t).not.toContain('evening,');
-    expect(t).not.toContain('last night');
+    expect(t).not.toContain('evening run Benchmark');
     expect(t).toContain('The ML model was fitted on data through 2024.');
   });
 
@@ -71,8 +72,10 @@ describe('the index outlook card', () => {
       "Up for the day 41% Benchmark: this morning's pre-market move · ML model 43% (not yet proven)",
     );
     expect(t).toContain('Updated with pre-market data (locked Mon, Dec 21, 9:10 AM ET)');
-    expect(t).toContain('Up at the open 58% last night Benchmark: VIX level');
-    expect(t).toContain('Pre-market by 9:05 AM: −0.21%, 93.00% of the weight traded.');
+    expect(t).toContain('Up at the open 58% evening run Benchmark: VIX level');
+    expect(t).toContain(
+      'Pre-market by 9:05 AM: −0.21%; companies making up 93% of the index had traded.',
+    );
     expect(t).toContain(
       'Your call: S&P 500 up, 70% sure. Saved 8:42 AM ET. You can change it until 9:30 AM.',
     );
@@ -93,7 +96,7 @@ describe('the index outlook card', () => {
     expect(html).toMatch(/aria-label="How sure, S&amp;P 500\?"[^>]*disabled/);
     expect(html).toContain('Why? (optional)');
     expect(html).toContain('Save my call');
-    expect(html).toContain('You can change it until 9:30 AM New York time.');
+    expect(html).toContain('You can change it until 9:30 AM ET.');
     expect(html).toContain('Up means you expect the index to finish today higher');
   });
 
@@ -108,12 +111,48 @@ describe('the index outlook card', () => {
     expect(t).toContain('Calls for today closed at 9:30 AM.');
     expect(t).toContain('3. How it went: Fri, Dec 18, 2026');
     expect(t).toContain(
-      'Up for the day: finished up 0.42%. Benchmark 41% up: wrong. ML model 43% up: wrong. You: up 60%: right.',
+      'Up for the day: finished up 0.42%. Benchmark leaned down (41% up): wrong. ML model leaned down (43% up): wrong. You: up, 60% sure: right.',
     );
     expect(t).toContain(
-      'Up at the open: finished up 0.11%. Benchmark 58% up: right. ML model 57% up: right.',
+      'Up at the open: finished up 0.11%. Benchmark leaned up (58%): right. ML model leaned up (57%): right.',
     );
     expect(t).not.toMatch(/Up at the open: finished up 0\.11%[^U]*You:/);
     expect(t).toContain('Up after the open: finished down 0.41%.');
+  });
+
+  it('before the session day the card names the session instead of "today"', () => {
+    const html = card({ today: '2026-12-19' });
+    const t = text(html);
+    expect(t).toContain('Two views of this session, side by side');
+    expect(t).toContain('This session’s numbers appear after the evening run');
+    expect(t).not.toContain('Two views of today');
+    expect(html).toContain('S&amp;P 500 on Mon, Dec 21');
+    expect(html).toContain('Nasdaq-100 on Mon, Dec 21');
+    expect(t).toContain(
+      'Up means you expect the index to finish that session higher than it finished the session before.',
+    );
+    // On the day itself "today" stays.
+    expect(card()).toContain('S&amp;P 500 today');
+  });
+
+  it('the lean comes from the raw number: 50% exactly is no lean, 49.70% leans down', () => {
+    const at = (p: number) => ({
+      ...RESULT,
+      snapshots: RESULT.snapshots.map((s) => ({
+        ...s,
+        indexes: s.indexes.map((i) => ({
+          ...i,
+          predictions: i.predictions.map((x) =>
+            x.label === 'oc' && x.source === 'base' ? { ...x, pUp: p } : x,
+          ),
+        })),
+      })),
+    });
+    expect(text(card({ result: at(0.5) }))).toContain(
+      'Up after the open: finished up 0.31%. Benchmark no lean (50%).',
+    );
+    expect(text(card({ result: at(0.497) }))).toContain(
+      'Up after the open: finished up 0.31%. Benchmark leaned down (49.70% up): wrong.',
+    );
   });
 });

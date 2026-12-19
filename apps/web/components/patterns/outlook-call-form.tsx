@@ -24,11 +24,14 @@ export function OutlookCallForm({
   day,
   indexes,
   called,
+  session = null,
 }: {
   day: string;
   indexes: readonly OutlookIndex[];
   /** The indexes that already have a call: entering one again replaces it. */
   called: readonly OutlookIndex[];
+  /** The session named ("Mon, Dec 21") when the card is read before its day; null on the day. */
+  session?: string | null;
 }) {
   const [state, action, pending] = useActionState<OutlookCallState, FormData>(
     recordOutlookCallAction,
@@ -45,7 +48,7 @@ export function OutlookCallForm({
           return (
             <div key={index} className="contents">
               <SelectField
-                label={`${plain} today`}
+                label={session ? `${plain} on ${session}` : `${plain} today`}
                 name={`${index}-direction`}
                 defaultValue=""
                 onChange={(e) => {
@@ -82,14 +85,16 @@ export function OutlookCallForm({
         placeholder="e.g. oversold after three down days, strong pre-market"
       />
       <p className="text-xs text-ink-muted">
-        Up means you expect the index to finish today higher than it finished the day before.
+        {session
+          ? 'Up means you expect the index to finish that session higher than it finished the session before.'
+          : 'Up means you expect the index to finish today higher than it finished the day before.'}
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={pending}>
           Save my call
         </Button>
         <span className="text-xs text-ink-muted">
-          You can change it until 9:30 AM New York time. The last one saved is the one scored.
+          You can change it until 9:30 AM ET. The last one saved is the one scored.
         </span>
       </div>
       {state.error && (
