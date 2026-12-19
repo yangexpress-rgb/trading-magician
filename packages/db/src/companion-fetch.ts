@@ -68,7 +68,7 @@ export const COMPANION_FETCH_KINDS = [
   /**
    * A one-off, read-only check of what the admin's Alpaca plan covers for the index outlook
    * (outlook-model 4, owner 2026-12-19): index values and bars for SPX, NDX and the VIX, and
-   * SPX option snapshots and bars. Fixed GET requests only; nothing is subscribed or signed.
+   * SPX option snapshots. Fixed GET requests only; nothing is subscribed or signed.
    */
   'alpaca_probe',
 ] as const;

@@ -4,7 +4,7 @@ import type { AlpacaProbeAnswer, AlpacaProbeStep } from '@tm/db';
 /**
  * A one-off, read-only check of what the admin's Alpaca plan covers for the index outlook
  * (outlook-model 4, owner's decision of 2026-12-19): index values and bars for SPX, NDX and the
- * VIX, and SPX option snapshots and bars. Fixed GET requests only: nothing is subscribed,
+ * VIX, and SPX option snapshots (no option bars). Fixed GET requests only: nothing is subscribed,
  * signed or accepted. A 403 means the plan or an agreement does not cover it, and the check
  * reports that rather than trying another way. Each step keeps a short summary, never the
  * whole reply.
