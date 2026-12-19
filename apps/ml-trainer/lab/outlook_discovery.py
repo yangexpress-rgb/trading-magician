@@ -873,7 +873,7 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
             "cap_z2021": [round(float(v), 3) for v in z2[capped]],
             "rate": {"through_confirm": int((win["through_confirm"] & np.isfinite(y)).sum()),
                      "base_up": round(float((y[win["through_confirm"] & np.isfinite(y)] > 0).mean()), 4) if (win["through_confirm"] & np.isfinite(y)).any() else None,
-                     "base_up_discover": _share_up(y, win["discover"]), "base_up_confirm": _share_up(y, win["confirm"]),
+                     "base_up_discover": _share_up(y, win["discover"] & (frame.years >= years[0])), "base_up_confirm": _share_up(y, win["confirm"]),
                      "confirm_bar": ("baseline" if q_all is not None else
                                      [round(max(CONFIRM_UP, c["base"]), 4), round(min(CONFIRM_DOWN, c["base"]), 4)])},
         }
