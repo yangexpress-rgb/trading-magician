@@ -364,3 +364,62 @@ def test_the_expected_false_finds_and_the_needed_up_rates():
 
     k = round(e60["bh_only_rejection"] * 60)
     assert binom.sf(k - 1, 60, 0.55) <= 0.1 / 120 < binom.sf(k - 2, 60, 0.55)
+
+
+def test_the_2021_bar_is_the_higher_of_55_percent_and_the_years_base_rate():
+    # Reading 43: 2021 is up on 62% of its 100 days. An up rule at 60% in 2021 cleared the flat
+    # 55% bar but not the year's own rate; at 70% it passes, and its z is taken against 62%.
+    D = 100
+    y = np.where(np.arange(D) < 62, 0.01, -0.01)
+    M = np.zeros((2, D), bool)
+    M[0, 32:62] = True
+    M[0, 62:82] = True  # 30 up + 20 down = 60%
+    M[1, 27:62] = True
+    M[1, 62:77] = True  # 35 up + 15 down = 70%
+    rules = np.array([[0, -1, -1, -1], [1, -1, -1, -1]])
+    c = d.confirm(M, rules, np.array([100, 100]), np.array([65, 65]), y, np.ones(D, bool))
+    assert np.isclose(c["base"], 0.62) and np.allclose(c["bar"], 0.62)
+    assert c["passed"].tolist() == [False, True]
+    z = d.confirm_z(c)
+    assert np.isclose(z[1], (35 - 50 * 0.62) / np.sqrt(50 * 0.62 * 0.38))
+    # A down rule keeps 45% when the year is above it; in a down year the bar falls with it.
+    down = d.confirm(M, rules, np.array([100, 100]), np.array([35, 35]), y, np.ones(D, bool))
+    assert np.allclose(down["bar"], 0.45)
+    low = d.confirm(M, rules, np.array([100, 100]), np.array([35, 35]), -y, np.ones(D, bool))
+    assert np.isclose(low["base"], 0.38) and np.allclose(low["bar"], 0.38)
+
+
+def test_the_within_year_null_keeps_every_years_base_rate():
+    data = d.seal(synth())
+    base = d.premarket_baselines(data)
+    a = d.shuffled(data, 3, 7, base)
+    b = d.shuffled(data, 3, 7, base, within_year=True)
+    moved_rate = False
+    for (index, label, snapshot), yb in b.items():
+        f = data.frames[index]
+        y = f.labels[label]
+        if d.bh_family(label, snapshot) == "preopen_cc":
+            # Not applicable: the baseline draw, the same in both nulls.
+            assert np.array_equal(yb, a[(index, label, snapshot)], equal_nan=True)
+            continue
+        assert not np.array_equal(yb, y, equal_nan=True)
+        for yr in np.unique(f.years):
+            m = (f.years == yr) & np.isfinite(y)
+            assert (yb[m] > 0).sum() == (y[m] > 0).sum()
+            moved_rate |= (a[(index, label, snapshot)][m] > 0).sum() != (y[m] > 0).sum()
+    assert moved_rate  # the across-years order does change years' rates
+
+
+def test_the_report_counts_the_most_frequent_column_and_the_overlap():
+    days = np.arange(np.datetime64("2016-01-04"), np.datetime64("2016-01-14"))
+    conds = [d.Condition("a", "is", None, 1.0, False, "own"), d.Condition("b", "is", None, 1.0, False, "own"),
+             d.Condition("c", "is", None, 1.0, False, "own")]
+    M = np.array([[1, 1, 1, 1, 0, 0, 0, 0, 0, 0], [1, 1, 0, 0, 1, 1, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]], bool)
+    sp = d.SeriesSpace(conds, M, np.arange(3), np.zeros(3, bool), np.zeros(3, bool), set())
+    rules = np.array([[0, -1, -1, -1], [0, 1, -1, -1], [2, -1, -1, -1]])
+    win = {"through_confirm": np.ones(len(days), bool), "confirm": np.ones(len(days), bool)}
+    con = d.concentration(sp, rules, win)
+    assert con["most_frequent"] == {"features": ["a"], "rules": 2}
+    # Jaccard: rule 0 (4 days) vs rule 1 (2 days, both shared) 0.5; both vs rule 2: 0.
+    assert np.isclose(con["overlap_through_confirm"], 0.5 / 3, atol=1e-4)
+    assert 1.5 < con["independent_through_confirm"] <= 3
