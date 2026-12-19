@@ -961,9 +961,15 @@ def _member_pre(lake: ol.Lake, t: int, pm: dict[str, tuple[int, float | None, fl
     return bars, (r if abs(r) <= ol.BAD_MOVE else None)
 
 
+def premarket_day(lake: ol.Lake, W: np.ndarray, t: int, pm: dict[str, tuple[int, float | None, float | None]]) -> ol.MemberDay:
+    """The members' pre-market at 09:05 on session t the way the table reads it: columns t-1
+    and t alone with t's prices hidden, splits read as live. The live snapshot and the monthly
+    pre-market baseline read it the same way (owner's review of PR 726)."""
+    return ol.member_day(_mini(lake, t), W[:, t - 1 : t + 1], 1, pm)
+
+
 def _premarket(lake: ol.Lake, W: np.ndarray, t: int, pm: dict[str, tuple[int, float | None, float | None]], members: np.ndarray) -> dict[str, float]:
-    mini = _mini(lake, t)
-    md = ol.member_day(mini, W[:, t - 1 : t + 1], 1, pm)
+    md = premarket_day(lake, W, t, pm)
     moves, ws = [], []
     for k in members:
         _, r = _member_pre(lake, t, pm, k)

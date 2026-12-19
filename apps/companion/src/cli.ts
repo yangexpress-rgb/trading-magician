@@ -884,7 +884,9 @@ async function mlMeta(args: string[], home: string): Promise<number> {
  */
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
-  const live = ['evening', 'preopen', 'outcome', 'status', 'arrivals'].includes(stage);
+  const live = ['evening', 'preopen', 'outcome', 'status', 'arrivals', 'reconciled'].includes(
+    stage,
+  );
   const study = [
     'features',
     'discover',
@@ -906,7 +908,8 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook status\n' +
-        '       tm-companion ml-outlook arrivals [--from DAY]',
+        '       tm-companion ml-outlook arrivals [--from DAY]\n' +
+        '       tm-companion ml-outlook reconciled [--month YYYY-MM]',
     );
     return 2;
   }
@@ -1014,6 +1017,16 @@ async function mlOutlookLive(
           .join(', ')}`,
       );
     }
+    return 0;
+  }
+  if (stage === 'reconciled') {
+    // The next-day reconciliation in one line, for the monthly note (owner's review of PR 726).
+    const month =
+      flag(args, 'month') ??
+      new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' })
+        .format(new Date())
+        .slice(0, 7);
+    out(await outlook.reconcileMonth(store.sql, month));
     return 0;
   }
   if (stage === 'status') {

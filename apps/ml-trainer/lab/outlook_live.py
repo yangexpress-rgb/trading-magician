@@ -225,6 +225,36 @@ def member_gate(lake: ol.Lake, index: str, w: np.ndarray, t: int, close_col: int
     }
 
 
+def session_grid(dates: list[dt.date], through: dt.date) -> list[dt.date]:
+    """NYSE sessions from the lake's first day through ``through``, and every day of the members'
+    bars: the feature table's grid from 2016 (``outlook_features.index_grid``)."""
+    from lab import outlook_features as of
+
+    days = {d for d in dates if d <= through}
+    d = dates[0]
+    while d <= through:
+        if of.is_session(d):
+            days.add(d)
+        d += dt.timedelta(days=1)
+    return sorted(days)
+
+
+def feature_path_days(lake: ol.Lake, w: np.ndarray, days: list[ol.OutlookDay], pm: dict[dt.date, Any]) -> list[ol.OutlookDay]:
+    """The days the monthly baselines are fitted on, with the pre-market move read the way the
+    feature table reads ``pre_move`` (owner's review of PR 726: the prior column and the day's
+    with its prices hidden, splits read as live), so the baseline's input is the table's."""
+    from dataclasses import replace
+
+    from lab import outlook_features as of
+
+    at = {d: t for t, d in enumerate(lake.dates)}
+    out = []
+    for d in days:
+        md = of.premarket_day(lake, w, at[d.day], pm[d.day])
+        out.append(replace(d, members=replace(d.members, pre=md.pre, pre_top10=md.pre_top10, coverage=md.coverage)))
+    return out
+
+
 def index_context(
     lake: ol.Lake,
     index: str,
@@ -237,12 +267,17 @@ def index_context(
     ``quoted`` names the days whose close is the app's quote, not yet the publisher's row."""
     dates = lake.dates
     T = len(dates)
-    w = ol.weights(lake, index, priced_today=False)
+    # The feature table's weights (owner's review of PR 726): from the prior close only, and a
+    # member has none before its first filed share count (the lake comes through
+    # ``outlook_features.filed_counts_only``).
+    w = ol.weights(lake, index, prior_only=True)
     gate = member_gate(lake, index, w, T - 1, T - 2, prior)
     rebuilt = (w * ol.member_returns(lake.C, lake.R)).sum(0)
     official, filled = with_rebuilt(series[ol.OFFICIAL[index]], dates, rebuilt, prior)
     breadth = dict(zip(dates, ol.breadth(lake, index).tolist()))
-    table = ol.prior_close_table(official, series["vix"], series["baa10y"], breadth, through=prior)
+    # Gap-aware, on the sessions, as the feature table's setup columns read it.
+    grid = session_grid(dates, prior)
+    table = ol.prior_close_table(official, series["vix"], series.get("baa10y", {}), breadth, through=prior, grid=grid)
     if prior not in table:
         raise NotReady(f"{index.upper()}: no close and VIX history up to {prior}")
     top = np.argsort(-w[:, -1])[:10]
@@ -253,7 +288,9 @@ def index_context(
         "official": official,
         "prior": table[prior],
         # Every day's row, wanted only when a version is fitted: built when asked for.
-        "history": lambda pm: ol.outlook_days(lake, index, official, series["vix"], series["baa10y"], pm, events, w=w),
+        "history": lambda pm: feature_path_days(
+            lake, w, ol.outlook_days(lake, index, official, series["vix"], series.get("baa10y", {}), pm, events, w=w, grid=grid), pm
+        ),
         "rebuilt_close": prior in filled,
         "detail": {
             **gate,
@@ -277,6 +314,40 @@ def missing_inputs(prior_close: ol.PriorClose, series: dict[str, dict[dt.date, f
         as_of = dates[-3]
         held = max((d for d in series.get("baa10y", {}) if d <= as_of), default=None)
         out.append({"input": "baa10y", "reason": f"BAA10Y dated {as_of} not held at the freeze (newest held: {held or 'none'})"})
+    return out
+
+
+def index_live(lake: ol.Lake, w: np.ndarray, summaries: dict[str, tuple[int, float | None, float | None]]) -> ol.MemberDay:
+    """The session's pre-market at the cut-off, read the way the feature table reads it."""
+    from lab import outlook_features as of
+
+    return of.premarket_day(lake, w, len(lake.dates) - 1, summaries)
+
+
+def baseline_inputs(
+    lake: ol.Lake,
+    series: dict[str, dict[dt.date, float]],
+    summaries: dict[str, tuple[int, float | None, float | None]],
+    events: set[dt.date],
+    day: dt.date,
+    prior: dt.date,
+    kind: str,
+) -> dict[str, dict[str, float]]:
+    """Per index, what the snapshot's baselines and named setups read, under the feature table's
+    column names (parity, owner's review of PR 726): the prior return, VIX and its change, the
+    pre-market move (pre-open) and every named setup's flag."""
+    out = {}
+    for index in ol.INDEXES:
+        c = index_context(lake, index, series, events, prior)
+        pc: ol.PriorClose = c["prior"]
+        row = {"own_ret_1": pc.r1, "vol_vix": pc.vix, "vol_vix_chg_1": pc.vix_change}
+        if kind == "preopen":
+            live = index_live(lake, c["w"], summaries)
+            row |= {"pre_move": live.pre, "pre_move_top10": live.pre_top10, "pre_coverage": live.coverage}
+            fired = ol.preopen_setups(pc, day in events, live.pre, live.pre_top10, live.coverage)
+        else:
+            fired = ol.evening_setups(pc, day in events)
+        out[index] = row | {f"setup_{k}": float(v) for k, v in fired.items()}
     return out
 
 
@@ -334,7 +405,7 @@ def snapshot(
     indexes, features = [], {}
     for index, c in context.items():
         prior_close: ol.PriorClose = c["prior"]
-        live = ol.member_day(lake, c["w"], len(dates) - 1, summaries) if kind == "preopen" else None
+        live = index_live(lake, c["w"], summaries) if kind == "preopen" else None
         if live is not None and live.coverage <= 0:
             raise NotReady(f"{index.upper()}: no member had a pre-market trade by the cut-off")
         fired = (
@@ -497,7 +568,7 @@ def with_model(
         rules = []
         for key, s in series.items():
             n = (numbers or {}).get(key)
-            if n is not None:
+            if n is not None and n.get("p") is not None:
                 ix["predictions"].append({"label": s["label"], "source": "model", "pUp": round(clip(n["p"]), 4)})
                 for r in n["rules_fired"]:
                     tp = r["test_period"]
@@ -507,15 +578,54 @@ def with_model(
                                        "expectedUpDays": round(float(tp["expected_up_days"]), 2)},
                         "live": record.get((index, s["label"], int(r["rule"])), {"days": 0, "upDays": 0}),
                     })
+        labels = []
+        for key, s in series.items():
+            n = (numbers or {}).get(key) or {}
+            entry = {"label": s["label"], "noModel": s["no_model"], "passed": s["passed"]}
+            if n.get("withheld"):
+                entry["withheld"] = n["withheld"]
+            if n.get("missing"):
+                # Inputs missing at the freeze, and whether each was ever missing in the fit rows.
+                entry["missing"] = [{"column": x["column"], "neverMissing": x["never_missing_in_fit"]} for x in n["missing"]][:40]
+            labels.append(entry)
         ix["model"] = {
             "status": "passed" if all(s["passed"] for s in series.values()) else "not_passed",
-            "labels": [{"label": s["label"], "noModel": s["no_model"], "passed": s["passed"]} for s in series.values()],
+            "labels": labels,
             "withheld": withheld,
+            # The data the model was fitted on ends here (owner's review of PR 726).
+            "fitThrough": doc["fit_through"],
         }
         if rules:
             ix["rules"] = rules
     result["features"]["model"] = {**meta, "withheld": withheld, "series": numbers}
     return result
+
+
+def reconcile_stage(conn: Any, home: Path, events_by_kind: Path | None, day: dt.date, prior: dt.date, kind: str) -> dict[str, Any]:
+    """The next-day reconciliation of one frozen snapshot: ``result`` is null, with the reason,
+    when there is nothing to reconcile; NotReady until the publishers' closes of the prior
+    session are in (the row is then rebuilt the way the stored table is, without quotes)."""
+    import hashlib
+
+    from lab import outlook_features as of
+    from lab import outlook_live_model as lm
+
+    got = conn.execute("select features from lab.outlook_snapshot where day = %s and snapshot = %s", (day, kind)).fetchone()
+    frozen = (got[0] if isinstance(got[0], dict) else json.loads(got[0])) if got else None
+    model = (frozen or {}).get("model") or {}
+    if not model.get("series"):
+        return {"ready": True, "result": None, "reason": "no model numbers were frozen in this snapshot"}
+    published = ol.load_series(conn, ("spx", "ndx", "vix"))
+    missing = [n.upper() for n in ("spx", "ndx", "vix") if prior not in published.get(n, {})]
+    if missing:
+        raise NotReady(f"the publishers' {' and '.join(missing)} close for {prior} is not in yet")
+    path = lm.live_dir(home) / model["file"]
+    body = path.read_bytes() if path.exists() else b""
+    if hashlib.sha256(body).hexdigest() != model.get("sha256"):
+        return {"ready": True, "result": None, "reason": f"{model['file']} is no longer the file the snapshot used"}
+    inp = of.load_inputs(conn, of.load_events(events_by_kind), prior, next_day=day)
+    result = lm.reconcile(json.loads(body), frozen, of.build(inp, only=day), day)
+    return {"ready": True, "result": clean(result), "reason": None}
 
 
 def model_numbers(conn: Any, home: Path, events_by_kind: Path | None, day: dt.date, prior: dt.date,
@@ -548,8 +658,9 @@ def model_numbers(conn: Any, home: Path, events_by_kind: Path | None, day: dt.da
         from lab import outlook_features as of
         from lab import outlook_live_model as lm
 
+        ever = lm.fit_missing_cached(home, doc, meta["sha256"])
         built = lm.live_row(lm.live_inputs(conn, of.load_events(events_by_kind), day, prior), day)
-        numbers = lm.live_numbers(doc, built, day, kind)
+        numbers = lm.live_numbers(doc, built, day, kind, ever)
         return doc, numbers, None, {**meta, "seconds": round(time.time() - t0, 1)}
     except ModelWithheld as e:
         return doc, None, str(e), meta
@@ -609,7 +720,7 @@ def outcome(
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lab.outlook_live")
-    p.add_argument("stage", choices=("snapshot", "outcome"))
+    p.add_argument("stage", choices=("snapshot", "outcome", "reconcile"))
     p.add_argument("--home", required=True)
     p.add_argument("--day", required=True, help="The session predicted (snapshot) or scored (outcome)")
     p.add_argument("--prior", required=True, help="The session before it")
@@ -619,12 +730,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, help="Where the result is written")
     p.add_argument("--versions", help="Where versions are kept (a trial run passes a scratch folder)")
     a = p.parse_args(argv)
-    if a.stage == "snapshot" and not a.snapshot:
-        p.error("snapshot needs --snapshot close|preopen")
+    if a.stage in ("snapshot", "reconcile") and not a.snapshot:
+        p.error(f"{a.stage} needs --snapshot close|preopen")
     import psycopg
 
     day, prior = dt.date.fromisoformat(a.day), dt.date.fromisoformat(a.prior)
-    if a.stage == "snapshot" and live_model_file(Path(a.home))[0] is not None:
+    if a.stage in ("snapshot", "reconcile") and live_model_file(Path(a.home))[0] is not None:
         from lab.model import (
             lightgbm,  # its first load may restart the process on the Mac
         )
@@ -637,15 +748,25 @@ def main(argv: list[str] | None = None) -> int:
             names = ("spx", "ndx", "vix", "baa10y", "vxn", "vxn_fred")
             # The session's own summaries; every day's are read only when a version is fitted.
             premarket = ol.load_premarket(conn, only=a.day)
-            if a.stage == "outcome":
+            if a.stage == "reconcile":
+                result = reconcile_stage(conn, Path(a.home), Path(a.events_by_kind) if a.events_by_kind else None, day, prior, a.snapshot)
+            elif a.stage == "outcome":
                 # Scored on the publishers' closes alone: a quote's close does not count here (reading 29).
                 result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior)
             else:
                 series = ol.load_series(conn, names, quotes=True)
                 quoted = ol.load_quote_days(conn, names)
                 # Nothing after the prior close is read, except the session's own pre-market summaries.
-                lake = ol.load_lake(conn, a.prior, next_day=day)
-                events = ol.load_event_days(Path(a.events) if a.events else None)
+                from lab import outlook_features as of
+
+                lake = of.filed_counts_only(ol.load_lake(conn, a.prior, next_day=day))
+                # The scheduled FOMC, CPI and NFP days as the feature table reads them, when given;
+                # an unscheduled move was not known at the prior close.
+                events = (
+                    set().union(*of.load_events(Path(a.events_by_kind)).values())
+                    if a.events_by_kind
+                    else ol.load_event_days(Path(a.events) if a.events else None)
+                )
                 versions = Path(a.versions) if a.versions else ol.outlook_dir(Path(a.home)) / "versions"
                 result = snapshot(
                     lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted,

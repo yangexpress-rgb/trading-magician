@@ -106,7 +106,7 @@ describe('copying the record and putting it back', () => {
     const first = await backupOutlookRecord(store.sql, home, target, clock);
     expect(first).toMatchObject({ status: 'copied', copy: '2027-01-12_164500', rows: 2 });
     const copy = join(target, OUTLOOK_BACKUP_FOLDER, '2027-01-12_164500');
-    expect((await readdir(join(copy, 'tables'))).length).toBe(7);
+    expect((await readdir(join(copy, 'tables'))).length).toBe(8);
     expect(await readFile(join(copy, 'versions', 'baselines-2027-01-c5.json'), 'utf8')).toBe(
       '{"spx":0.54}',
     );
@@ -220,6 +220,23 @@ describe('copying the record and putting it back', () => {
       outlook_snapshot: 0,
     });
     await expect(store.sql`delete from lab.outlook_snapshot`).rejects.toThrow(/append-only/);
+
+    // A copy made before the reconciliation table existed still restores, with none of it.
+    const manifestPath = join(copy, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    delete manifest.tables.outlook_reconcile;
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    expect(await restoreOutlookRecord(store.sql, home, copy)).toMatchObject({
+      status: 'restored',
+      added: { outlook_reconcile: 0, outlook_snapshot: 0 },
+    });
+    // A copy without an older table is refused.
+    delete manifest.tables.outlook_call;
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    expect(await restoreOutlookRecord(store.sql, home, copy)).toMatchObject({
+      status: 'refused',
+      note: 'the copy lists no outlook_call',
+    });
 
     // A copy whose file was changed is refused.
     await writeFile(join(copy, 'tables', 'outlook_snapshot.jsonl'), '{}\n');
