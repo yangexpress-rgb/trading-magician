@@ -1,0 +1,1108 @@
+"""Index outlook Phase 2 step 3: cross-validation on 2016-2021 and the pre-commit (spec sections 6,
+7 and 8; readings 6, 21, 40, 42, 43 and 44).
+
+``precommit`` reads the step 1 feature table and the step 2 discovery result (``stage2.json``),
+empties every label from 2022 before anything else touches them, and for each of the ten Phase 2
+models (evening SPX/NDX close-to-close, open-to-close, overnight; pre-open SPX/NDX close-to-close,
+open-to-close) chooses, on 2016-2021 cross-validation only:
+
+1. the L1 logistic regression's C and the small LightGBM's settings (each by pooled CV log loss
+   with Platt calibration; a setting within 0.0005 of the best gives way to a simpler one);
+2. per model type, the calibration: Platt with a global shrink k against isotonic and a
+   restricted cubic spline without shrink, on CV log loss and the >= 65% / <= 35% days;
+3. a nested variant of each model type with up to 10 discovery flags per series, chosen by
+   discovery's own capped procedure rerun inside each fit's years (reading 42);
+4. the champion: lowest pooled nested-CV log loss of the four (logistic or LightGBM, without or
+   with flags) on the folds all four are scored on; the other three run in shadow.
+
+It writes the pre-commit (``precommit-<sha12>.json``: the settings, the code commit, the feature
+and history hashes, the discovery stage-2 hash, and the choices per series; its content depends
+only on these, so a rerun on the same inputs gives the same hash) and the CV report beside it,
+and logs every start and result in ``precommit_ledger.jsonl``. Nothing here reads 2022 on: the
+walk-forward (step 4) and discovery's stage 3 each run once per pre-commit, in their own PRs.
+
+Folds: a validation year V is scored by the model fitted on every year before V, and calibrated on
+the out-of-sample probabilities of every earlier year u that has one, each from the same settings
+fitted on every year before u (owner's review of PR 721; the walk-forward and live do the same).
+The last session before each predicted block is purged from its training rows (1-day purge); the
+expanding window has no training day after a scored day, so the 5-day embargo cuts nothing.
+Validation years are 2018-2021 (2017 has no earlier out-of-sample year to calibrate on); the flag
+variant needs a nested search confirmed in the year before each year it predicts, from 2017, so its
+out-of-sample years start in 2018, it is scored on 2019-2021, and the champion is chosen on those
+three. Every pooled comparison with a baseline carries a month-block bootstrap interval and a
+Diebold-Mariano t, and ``section8`` and ``walk_forward_spec`` fix step 4's computations.
+
+Checks (``tests/test_lab_outlook_model.py``): flipping every label from 2022 leaves the pre-commit
+identical; flipping a validation year's labels leaves that year's predictions unchanged; an
+evening model never reads a pre-open column (changing them changes no evening prediction);
+``label_`` columns, the confirmed/shifted earnings variants and discovery flags never enter a main
+model; a model restored from its stored form gives the same probabilities (replay).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import subprocess
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from lab import outlook as ol
+from lab import outlook_discovery as disc
+from lab.outlook_live import P_RANGE, YESTERDAY_STEP, logistic_fit
+
+MODEL_VERSION = "outlook-model 1"
+VERSION_DIR = "v1"
+
+FIRST_YEAR = 2016
+LAST_CV_YEAR = disc.CONFIRM_YEAR  # 2021: nothing later is read
+CV_YEARS = (2018, 2019, 2020, 2021)
+FIRST_FLAG_CONFIRM = 2017  # a nested flag search needs a discovery year from 2016 before its confirm year
+PURGE_DAYS = 1
+EMBARGO_DAYS = 5
+MIN_COLUMN_ROWS = 60  # a column with fewer values in a fit's rows is left out of that fit
+MIN_FIT_ROWS = 120
+
+#: Feature families per snapshot (section 5, reading 37). Evening models read close-snapshot
+#: columns only; pre-open models add the pre-market and earnings columns. The named section 6a
+#: setups are features the model may use (section 6a's last line); discovery flags are not, except
+#: in the nested flag variant (reading 42).
+MODEL_FAMILIES = {
+    "close": ("own", "vol", "members", "cross", "calendar", "setups"),
+    "preopen": ("own", "vol", "members", "cross", "calendar", "setups", "premarket", "earnings"),
+}
+#: One earnings variant in every model: all rows (reading 21). The confirmed-only and shifted runs
+#: are report rows (``earnings_variants``), never a choice.
+EARNINGS_VARIANTS = ("", "_confirmed", "_shifted")
+
+#: L1 logistic regression on standardised features: C, simplest (strongest penalty) first.
+C_GRID = (0.003, 0.01, 0.03, 0.1, 0.3, 1.0)
+#: The small LightGBM (section 6: depth <= 3, <= 200 trees, strong min_child_samples), simplest first.
+LGBM_FIXED: dict[str, Any] = {
+    "objective": "binary", "max_depth": 3, "num_leaves": 7, "subsample": 0.8, "subsample_freq": 1,
+    "colsample_bytree": 0.8, "reg_lambda": 1.0, "n_jobs": 1, "deterministic": True, "force_row_wise": True, "verbose": -1,
+}
+LGBM_GRID: tuple[dict[str, Any], ...] = tuple(
+    {"n_estimators": n, "learning_rate": lr, "min_child_samples": m} for n in (100, 200) for lr in (0.03, 0.05) for m in (100, 50)
+)
+MODEL_TYPES = ("logistic", "lightgbm")
+#: Calibration (section 6, condition 3 of the owner's go): Platt then p = 0.5 + k (p - 0.5) with k
+#: from this grid, against isotonic and a restricted cubic spline on the logit, neither shrunk.
+CALIBRATIONS = ("platt_shrink", "spline", "isotonic")
+SHRINK_GRID = tuple(round(0.05 * i, 2) for i in range(21))
+SPLINE_KNOTS = (0.05, 0.35, 0.65, 0.95)  # quantiles of the calibration year's logits
+TAIL_HI, TAIL_LO = 0.65, 0.35
+TAIL_MIN_DAYS = 20
+TAIL_TOLERANCE = 0.10
+TIE = 0.0005  # log loss within this of the best counts as a tie
+SEED = 2021
+#: CV uncertainty (owner's review of PR 721): paired bootstrap of calendar-month blocks.
+BOOT_DRAWS = 2000
+BOOT_SEED = 2021
+BOOT_LEVEL = 0.95
+WALK_FORWARD_YEARS = disc.VALIDATE_YEARS  # 2022, 2023, 2024
+#: Section 8's pass bar as step 4 computes it (``section8``); written out so the pre-commit fixes it.
+SECTION8: dict[str, Any] = {
+    "days": "every 2022-2024 session of the series with a label; probabilities clipped to 1-99%",
+    "brier_skill": "1 - mean daily Brier / mean daily Brier of the base-rate baseline; needs > 0",
+    "diebold_mariano": {"loss_differential": "daily Brier of the base rate minus daily Brier of the model, in date order",
+                        "statistic": "mean / sqrt(Newey-West long-run variance / n), Bartlett kernel, lag floor(4 (n/100)^(2/9))",
+                        "pass_t": 2.0},
+    "log_loss": "pooled log loss below every section 7 baseline's on the same days (base, yesterday, VIX-only; pre-open close-to-close also the pre-market move)",
+    "calibration_slope": {"fit": "least squares of the 0/1 outcome on p, with an intercept", "pass": [0.7, 1.3]},
+    "buckets": {"width": 0.1, "min_days": 30, "max_gap": 0.08, "rule": "no 10-point bucket with at least 30 days has an up rate more than 8 points from its mean p"},
+    "tails": {"high": 0.65, "low": 0.35, "min_days": 20, "max_gap": 0.10,
+              "rule": "each tail apart: with at least 20 days its up rate is within 10 points of its mean p; a tail with fewer days is not counted; the report says if no day left 0.40-0.60"},
+    "years": {"need": 2, "rule": "Brier below the base rate's in at least 2 of 2022, 2023, 2024"},
+    "reported_not_pass": ["accuracy", "AUC", "tiers by probability", "tiers with established setups (Strong when one fired, Mixed when the model points the other way, reading 9)"],
+    "pass": "brier_skill (with the DM t), log_loss, calibration_slope, buckets, tails and years all hold",
+}
+FREEZE = {
+    "evening": "21:30 New York, half days too (reading 38)",
+    "preopen": "pre-market summaries and earnings at 09:05 New York, snapshot frozen 09:10",
+}
+DISCLOSURE = (
+    "The Phase 1 setup report (2026-12-18) already showed 2016-2024 results, 2022-2024 included, for the "
+    "named section 6a setups, which are features of these models. Their rules were fixed before that "
+    "report and are not tuned here; nothing in this pre-commit reads a label from 2022 on."
+)
+
+
+def emit(**kw: Any) -> None:
+    ol.emit(**kw)
+
+
+# ---------------------------------------------------------------------------
+# Rows and columns
+
+
+def model_columns(columns: dict[str, tuple[str, str]], snapshot: str) -> list[str]:
+    """The columns a model of ``snapshot`` reads, in the manifest's order: its families, chosen by
+    the column's snapshot tag (an evening model never reads a pre-open column), never a ``label_``
+    column, never the confirmed or shifted earnings variants."""
+    fams = MODEL_FAMILIES[snapshot]
+    ok_snap = ("close",) if snapshot == "close" else ("close", "preopen")
+    return [
+        n for n, (f, s) in columns.items()
+        if f in fams and s in ok_snap and not n.startswith("label_") and n not in disc.LEFT_OUT
+    ]
+
+
+@dataclass
+class Series:
+    key: str
+    index: str
+    label: str
+    snapshot: str
+    rows: np.ndarray  # positions in the index's frame
+    days: np.ndarray
+    years: np.ndarray
+    y: np.ndarray  # 1.0 up, 0.0 down (a tie is down, reading 24)
+    columns: list[str]
+    X: np.ndarray
+    raw: dict[str, np.ndarray]  # the baselines' inputs on the same rows
+
+
+def matrix(frame: disc.Frame, rows: np.ndarray, cols: list[str], variant: str = "") -> np.ndarray:
+    """Feature values on ``rows``. ``variant`` swaps the earnings columns for a robustness run.
+    The pre-market move of the members that reported is 0 when none reported (earnings weight 0):
+    a structural zero, not a missing value (missing-value policy, reading 44)."""
+    out = np.empty((len(rows), len(cols)))
+    for j, c in enumerate(cols):
+        src = c + variant if variant and c in ("earn_weight", "earn_pre_move") else c
+        x = np.asarray(frame.X[src], float)[rows]
+        if c == "earn_pre_move":
+            w = np.asarray(frame.X["earn_weight" + (variant if variant else "")], float)[rows]
+            x = np.where(np.isnan(x) & (w == 0), 0.0, x)
+        out[:, j] = x
+    return out
+
+
+def build_series(data: disc.Data, index: str, label: str, snapshot: str, variant: str = "") -> Series:
+    """One model's rows: sessions from 2016 with a label; pre-open models only in the years with
+    pre-market coverage (reading 4)."""
+    frame = data.frames[index]
+    yrs = frame.years
+    y = frame.labels[label]
+    ok = (np.arange(len(yrs)) >= frame.history_rows) & (yrs >= FIRST_YEAR) & np.isfinite(y)
+    if snapshot == "preopen":
+        ok &= np.isin(yrs, sorted(disc.coverage_years(frame)))
+    rows = np.flatnonzero(ok)
+    cols = model_columns(data.columns, snapshot)
+    raw = {k: np.asarray(frame.X[k], float)[rows] if k in frame.X else np.full(len(rows), np.nan)
+           for k in ("own_ret_1", "vol_vix", "vol_vix_chg_1", "pre_move")}
+    return Series(f"{index}-{label}-{snapshot}", index, label, snapshot, rows, frame.days[rows], yrs[rows],
+                  (y[rows] > 0).astype(float), cols, matrix(frame, rows, cols, variant), raw)
+
+
+# ---------------------------------------------------------------------------
+# Folds
+
+
+@dataclass(frozen=True)
+class Fold:
+    """Validation year V: scored by the model fitted on ``fit`` (every year before V) and calibrated
+    on the out-of-sample predictions of the ``calibrate`` years, each year u predicted by the same
+    settings fitted on every year before u (owner's review of PR 721: all earlier years, not V-1 alone)."""
+
+    validate: int
+    fit: tuple[int, ...]
+    calibrate: tuple[int, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"validate": self.validate, "fit": list(self.fit), "calibrate": list(self.calibrate)}
+
+
+def oos_years(have: list[int], flags_ok: Callable[[int], bool] | None = None) -> list[int]:
+    """Years that get an out-of-sample prediction: a year before them to fit on, and for a flag
+    variant a nested search confirmed in the year before (``flags_ok(u - 1)``)."""
+    return [u for u in have if any(y < u for y in have) and (flags_ok is None or flags_ok(u - 1))]
+
+
+def folds(years: set[int] | list[int], cv_years: tuple[int, ...] = CV_YEARS,
+          flags_ok: Callable[[int], bool] | None = None, last: int = LAST_CV_YEAR) -> list[Fold]:
+    have = sorted({int(y) for y in years if y <= last})
+    oos = oos_years(have, flags_ok)
+    out = []
+    for v in cv_years:
+        cal = tuple(u for u in oos if u < v)
+        if v in oos and cal:
+            out.append(Fold(v, tuple(y for y in have if y < v), cal))
+    return out
+
+
+def flags_allowed(eligible: set[int], have: set[int]) -> Callable[[int], bool]:
+    """A nested flag search confirmed in year c needs c from 2017, labels in c, and a discovery
+    year (from 2016, with pre-market coverage for pre-open) before c."""
+    return lambda c: c >= FIRST_FLAG_CONFIRM and c in have and any(y in eligible for y in range(FIRST_YEAR, c))
+
+
+def train_rows(s: Series, years: tuple[int, ...]) -> np.ndarray:
+    """Rows of ``years``, less the last session before the next block (the 1-day purge)."""
+    r = np.flatnonzero(np.isin(s.years, years))
+    return r[: max(len(r) - PURGE_DAYS, 0)]
+
+
+# ---------------------------------------------------------------------------
+# Models (each stores a plain form the replay restores exactly)
+
+
+def _logistic_estimator(C: float):
+    import sklearn
+    from sklearn.linear_model import LogisticRegression
+
+    major, minor = (int(x) for x in sklearn.__version__.split(".")[:2])
+    l1 = {"l1_ratio": 1.0} if (major, minor) >= (1, 8) else {"penalty": "l1"}
+    return LogisticRegression(C=C, solver="liblinear", intercept_scaling=100.0, max_iter=5000, tol=1e-6, random_state=SEED, **l1)
+
+
+def _kept(X: np.ndarray) -> np.ndarray:
+    return np.flatnonzero(np.isfinite(X).sum(0) >= MIN_COLUMN_ROWS)
+
+
+@dataclass
+class Linear:
+    """L1 logistic on standardised features. Missing values: the fit rows' median, plus a 0/1
+    "missing" column for every column with a missing value in the fit rows; median, mean and
+    scale come from the fit rows only (reading 44)."""
+
+    keep: np.ndarray
+    median: np.ndarray
+    flagged: np.ndarray
+    mean: np.ndarray
+    sd: np.ndarray
+    coef: np.ndarray
+    intercept: float
+
+    def design(self, X: np.ndarray) -> np.ndarray:
+        Xk = X[:, self.keep]
+        miss = np.isnan(Xk)
+        Z = np.c_[np.where(miss, self.median, Xk), miss[:, self.flagged].astype(float)]
+        return (Z - self.mean) / self.sd
+
+    def p(self, X: np.ndarray) -> np.ndarray:
+        return _sigmoid(self.design(X) @ self.coef + self.intercept)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"type": "logistic", **{k: np.asarray(getattr(self, k)).tolist() for k in ("keep", "median", "flagged", "mean", "sd", "coef")},
+                "intercept": float(self.intercept)}
+
+
+def fit_logistic(X: np.ndarray, y: np.ndarray, C: float) -> Linear:
+    keep = _kept(X)
+    Xk = X[:, keep]
+    med = np.nanmedian(Xk, 0)
+    miss = np.isnan(Xk)
+    flagged = np.flatnonzero(miss.any(0))
+    Z = np.c_[np.where(miss, med, Xk), miss[:, flagged].astype(float)]
+    mean, sd = Z.mean(0), Z.std(0)
+    sd[sd == 0] = 1.0
+    est = _logistic_estimator(C).fit((Z - mean) / sd, y.astype(int))
+    return Linear(keep, med, flagged, mean, sd, est.coef_[0].copy(), float(est.intercept_[0]))
+
+
+@dataclass
+class Trees:
+    """The small LightGBM; missing values go down LightGBM's own learned branch (reading 44)."""
+
+    keep: np.ndarray
+    model: str  # the booster as text
+    _booster: Any = None
+
+    def p(self, X: np.ndarray) -> np.ndarray:
+        if self._booster is None:
+            from lab.model import lightgbm
+
+            self._booster = lightgbm().Booster(model_str=self.model)
+        return np.asarray(self._booster.predict(X[:, self.keep]), float)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"type": "lightgbm", "keep": self.keep.tolist(), "model": self.model}
+
+
+def fit_lightgbm(X: np.ndarray, y: np.ndarray, h: dict[str, Any]) -> Trees:
+    from lab.model import lightgbm
+
+    keep = _kept(X)
+    clf = lightgbm().LGBMClassifier(**LGBM_FIXED, **h, random_state=SEED)
+    clf.fit(X[:, keep], y.astype(int))
+    return Trees(keep, clf.booster_.model_to_string(), clf.booster_)
+
+
+def restore(d: dict[str, Any]) -> Linear | Trees:
+    if d["type"] == "logistic":
+        return Linear(np.asarray(d["keep"], int), np.asarray(d["median"], float), np.asarray(d["flagged"], int),
+                      np.asarray(d["mean"], float), np.asarray(d["sd"], float), np.asarray(d["coef"], float), float(d["intercept"]))
+    return Trees(np.asarray(d["keep"], int), d["model"])
+
+
+def fit_model(kind: str, X: np.ndarray, y: np.ndarray, h: Any) -> Linear | Trees:
+    return fit_logistic(X, y, h) if kind == "logistic" else fit_lightgbm(X, y, h)
+
+
+# ---------------------------------------------------------------------------
+# Calibration
+
+
+def clip(p: np.ndarray) -> np.ndarray:
+    return np.clip(np.asarray(p, float), *P_RANGE)
+
+
+def logit(p: np.ndarray) -> np.ndarray:
+    q = np.clip(np.asarray(p, float), 1e-6, 1 - 1e-6)
+    return np.log(q / (1 - q))
+
+
+def _lp(m: dict[str, Any], Z: np.ndarray) -> np.ndarray:
+    coef = np.asarray(m["coef"])
+    z = coef[0] + ((Z - np.asarray(m["mean"])) / np.asarray(m["sd"])) @ coef[1:]
+    return _sigmoid(z)
+
+
+def _sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1 / (1 + np.exp(-np.clip(z, -500, 500)))
+
+
+def rcs_basis(x: np.ndarray, knots: np.ndarray) -> np.ndarray:
+    """Restricted (natural) cubic spline basis: x and k-2 cubic terms, linear beyond the end knots."""
+    t = np.asarray(knots, float)
+    k = len(t)
+    scale = (t[-1] - t[0]) ** 2
+    cols = [x]
+    for j in range(k - 2):
+        c = (np.maximum(x - t[j], 0) ** 3
+             - np.maximum(x - t[-2], 0) ** 3 * (t[-1] - t[j]) / (t[-1] - t[-2])
+             + np.maximum(x - t[-1], 0) ** 3 * (t[-2] - t[j]) / (t[-1] - t[-2]))
+        cols.append(c / scale)
+    return np.column_stack(cols)
+
+
+def fit_calibrator(method: str, p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
+    """A calibrator fitted on the calibration year's out-of-sample probabilities (stored plainly)."""
+    x = logit(p)
+    yb = [bool(v) for v in y]
+    if method == "platt_shrink":
+        return {"method": method, **logistic_fit([[v] for v in x], yb)}
+    if method == "spline":
+        knots = np.quantile(x, SPLINE_KNOTS)
+        if np.all(np.diff(knots) > 1e-9):
+            return {"method": method, "knots": knots.tolist(), **logistic_fit(rcs_basis(x, knots).tolist(), yb)}
+        return {"method": method, "knots": None, **logistic_fit([[v] for v in x], yb)}
+    from sklearn.isotonic import IsotonicRegression
+
+    iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip").fit(np.asarray(p, float), np.asarray(y, float))
+    return {"method": method, "x": iso.X_thresholds_.tolist(), "y": iso.y_thresholds_.tolist()}
+
+
+def apply_calibrator(c: dict[str, Any], p: np.ndarray, k: float = 1.0) -> np.ndarray:
+    x = logit(p)
+    if c["method"] == "platt_shrink":
+        q = _lp(c, x[:, None])
+        return clip(0.5 + k * (q - 0.5))
+    if c["method"] == "spline":
+        return clip(_lp(c, rcs_basis(x, np.asarray(c["knots"])) if c["knots"] is not None else x[:, None]))
+    return clip(np.interp(np.asarray(p, float), c["x"], c["y"]))
+
+
+# ---------------------------------------------------------------------------
+# Scores
+
+
+def log_loss(p: np.ndarray, y: np.ndarray) -> float:
+    q = clip(p)
+    return float(-np.mean(y * np.log(q) + (1 - y) * np.log(1 - q))) if len(y) else float("nan")
+
+
+def auc(p: np.ndarray, y: np.ndarray) -> float | None:
+    pos, neg = y == 1, y == 0
+    if not pos.any() or not neg.any():
+        return None
+    from scipy.stats import rankdata
+
+    r = rankdata(p)
+    return float((r[pos].sum() - pos.sum() * (pos.sum() + 1) / 2) / (pos.sum() * neg.sum()))
+
+
+def tails(p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
+    """The >= 65% and <= 35% days: a tail counts with at least 20 days and then passes when its up
+    rate is within 10 points of its mean probability (section 8's tail rule, on CV days)."""
+    out = {}
+    for name, sel in (("high", p >= TAIL_HI), ("low", p <= TAIL_LO)):
+        n = int(sel.sum())
+        mp = float(p[sel].mean()) if n else None
+        rate = float(y[sel].mean()) if n else None
+        gap = (rate - mp) if n else None
+        out[name] = {"days": n, "mean_p": _r(mp), "up_rate": _r(rate), "gap": _r(gap), "counted": n >= TAIL_MIN_DAYS,
+                     "ok": (n < TAIL_MIN_DAYS) or abs(gap) <= TAIL_TOLERANCE}
+    return out
+
+
+def buckets(p: np.ndarray, y: np.ndarray) -> list[dict[str, Any]]:
+    out = []
+    for lo in np.round(np.arange(0.0, 1.0, 0.1), 1):
+        sel = (p >= lo) & (p < lo + 0.1) if lo < 0.9 else p >= lo
+        n = int(sel.sum())
+        if n:
+            out.append({"from": float(lo), "days": n, "mean_p": _r(float(p[sel].mean())), "up_rate": _r(float(y[sel].mean()))})
+    return out
+
+
+def tier_of(p: np.ndarray) -> np.ndarray:
+    """Section 10a's tiers from the probability alone (no established setup exists before stage 3)."""
+    return np.where((p >= TAIL_HI) | (p <= TAIL_LO), "strong", np.where((p >= 0.55) | (p <= 0.45), "lean", "no_edge"))
+
+
+def tiers(p: np.ndarray, y: np.ndarray, setups: np.ndarray | None = None) -> dict[str, Any]:
+    """Per tier: days, hit rate, mean probability, up rate. With ``setups`` (+1 / -1 where an
+    established up / down setup fired): a fired setup makes the day Strong, or Mixed when the model
+    points the other way (reading 9)."""
+    t = tier_of(p)
+    names: tuple[str, ...] = ("strong", "lean", "no_edge")
+    if setups is not None:
+        st = np.asarray(setups)
+        mixed = (st != 0) & (np.sign(p - 0.5) == -st)
+        t = np.where(mixed, "mixed", np.where(st != 0, "strong", t))
+        names += ("mixed",)
+    out = {}
+    for name in names:
+        sel = t == name
+        n = int(sel.sum())
+        hit = ((p[sel] > 0.5) == (y[sel] == 1)).mean() if n else None
+        out[name] = {"days": n, "hit_rate": _r(hit), "mean_p": _r(float(p[sel].mean()) if n else None),
+                     "up_rate": _r(float(y[sel].mean()) if n else None)}
+    return out
+
+
+def score(p: np.ndarray, y: np.ndarray, full: bool = True) -> dict[str, Any]:
+    q = clip(p)
+    out: dict[str, Any] = {"days": len(y), "log_loss": _r(log_loss(q, y), 6), "brier": _r(float(np.mean((q - y) ** 2)), 6)}
+    if full:
+        out |= {"accuracy": _r(float(((q > 0.5) == (y == 1)).mean()) if len(y) else None), "auc": _r(auc(q, y)),
+                "share_beyond_65_35": _r(float(((q >= TAIL_HI) | (q <= TAIL_LO)).mean()) if len(y) else None),
+                "p_min": _r(float(q.min()) if len(y) else None), "p_max": _r(float(q.max()) if len(y) else None),
+                "tails": tails(q, y), "buckets": buckets(q, y), "tiers": tiers(q, y)}
+    return out
+
+
+def _r(v: Any, nd: int = 4) -> Any:
+    return None if v is None or (isinstance(v, float) and not np.isfinite(v)) else round(float(v), nd)
+
+
+# ---------------------------------------------------------------------------
+# Baselines (section 7), fitted on each fold's training years
+
+
+def baselines(s: Series, fit: np.ndarray, rows: np.ndarray) -> dict[str, np.ndarray]:
+    yb = s.y[fit]
+    base = float(yb.mean())
+    sign = np.sign(np.nan_to_num(s.raw["own_ret_1"][rows]))
+    out = {"base": np.full(len(rows), base), "yesterday": base + YESTERDAY_STEP * sign}
+
+    def one(names: tuple[str, ...]) -> np.ndarray:
+        F = np.column_stack([s.raw[n] for n in names])
+        okf = np.isfinite(F[fit]).all(1)
+        if okf.sum() < MIN_FIT_ROWS:
+            return np.full(len(rows), base)
+        m = logistic_fit(F[fit][okf].tolist(), [bool(v) for v in yb[okf]])
+        Fr = F[rows]
+        okr = np.isfinite(Fr).all(1)
+        p = np.full(len(rows), base)
+        if okr.any():
+            p[okr] = _lp(m, Fr[okr])
+        return p
+
+    out["vix"] = one(("vol_vix", "vol_vix_chg_1"))
+    if s.label == "cc" and s.snapshot == "preopen":
+        out["premarket"] = one(("pre_move",))
+    return {k: clip(v) for k, v in out.items()}
+
+
+# ---------------------------------------------------------------------------
+# Cross-validation
+
+
+@dataclass
+class OOS:
+    """Out-of-sample probabilities per year u, each from the model fitted on every year before u."""
+
+    p: dict[int, np.ndarray]
+    y: dict[int, np.ndarray]
+    rows: dict[int, np.ndarray]
+    nonzero: dict[int, int | None]  # logistic: non-zero coefficients (columns and missing flags)
+
+
+def _with_flags(s: Series, flag_X: np.ndarray | None) -> np.ndarray:
+    return s.X if flag_X is None else np.c_[s.X, flag_X]
+
+
+def oos_predictions(s: Series, years: list[int], kind: str, h: Any,
+                    flags: Callable[[int], np.ndarray | None] | None = None) -> OOS:
+    """Raw probabilities of each year in ``years`` from a model fitted on every earlier year (purged).
+    ``flags(c)`` gives the flag columns chosen by the nested search confirmed in year c; the model
+    predicting u uses the search confirmed in u - 1."""
+    have = sorted({int(v) for v in s.years if v <= LAST_CV_YEAR})
+    o = OOS({}, {}, {}, {})
+    for u in years:
+        X = _with_flags(s, flags(u - 1) if flags else None)
+        r = train_rows(s, tuple(y for y in have if y < u))
+        model = fit_model(kind, X[r], s.y[r], h)
+        ru = np.flatnonzero(s.years == u)
+        o.p[u], o.y[u], o.rows[u] = model.p(X[ru]), s.y[ru], ru
+        o.nonzero[u] = int((model.coef != 0).sum()) if isinstance(model, Linear) else None
+    return o
+
+
+def needed_years(fs: list[Fold]) -> list[int]:
+    return sorted({u for f in fs for u in f.calibrate} | {f.validate for f in fs})
+
+
+def calibrated(o: OOS, fs: list[Fold], method: str, k: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each fold's validation year, calibrated on all its earlier out-of-sample years; pooled."""
+    ps, ys, rs = [], [], []
+    for f in fs:
+        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]))
+        ps.append(apply_calibrator(c, o.p[f.validate], k))
+        ys.append(o.y[f.validate])
+        rs.append(o.rows[f.validate])
+    if not ps:
+        return np.zeros(0), np.zeros(0), np.zeros(0, int)
+    return np.concatenate(ps), np.concatenate(ys), np.concatenate(rs)
+
+
+def pick(values: list[float], tie: float = TIE) -> int:
+    """The first (simplest) entry within ``tie`` of the lowest value."""
+    v = np.asarray(values, float)
+    best = np.nanmin(v)
+    return int(np.flatnonzero(v <= best + tie)[0])
+
+
+def choose_shrink(o: OOS, fs: list[Fold]) -> tuple[float, list[float]]:
+    """k for Platt + shrink: the lowest pooled CV log loss over the grid; a tie goes to the larger k
+    (less shrink), so a shrink is never what flattens the tails without a gain."""
+    lls = [log_loss(*calibrated(o, fs, "platt_shrink", k)[:2]) for k in SHRINK_GRID]
+    v = np.asarray(lls)
+    i = int(np.flatnonzero(v <= v.min() + 1e-9)[-1])
+    return SHRINK_GRID[i], [round(x, 6) for x in lls]
+
+
+def choose_calibration(results: dict[str, dict[str, Any]]) -> tuple[str, str]:
+    """Condition 3 of the owner's go: methods whose counted tails (>= 20 days at >= 65% or <= 35%)
+    are all within 10 points come first; among them the lowest pooled CV log loss wins, a tie
+    (0.0005) goes to the smaller largest tail gap, then the order Platt + shrink, spline, isotonic.
+    With no method passing the tails, the same on log loss alone (and the report says so)."""
+
+    def tail_ok(m: str) -> bool:
+        return all(t["ok"] for t in results[m]["tails"].values())
+
+    def gap(m: str) -> float:
+        g = [abs(t["gap"]) for t in results[m]["tails"].values() if t["counted"]]
+        return max(g) if g else 0.0
+
+    ok = [m for m in CALIBRATIONS if tail_ok(m)]
+    pool = ok or list(CALIBRATIONS)
+    best = min(results[m]["log_loss"] for m in pool)
+    near = [m for m in pool if results[m]["log_loss"] <= best + TIE]
+    choice = min(near, key=lambda m: (gap(m), CALIBRATIONS.index(m)))
+    why = "tails within 10 points" if ok else "no method kept its counted tails within 10 points: log loss alone"
+    return choice, why
+
+
+def grid_for(kind: str) -> tuple[Any, ...]:
+    return C_GRID if kind == "logistic" else LGBM_GRID
+
+
+# ---------------------------------------------------------------------------
+# Uncertainty (owner's review of PR 721) and the section 8 computations (fixed here for step 4)
+
+
+def daily_log_loss(p: np.ndarray, y: np.ndarray) -> np.ndarray:
+    q = clip(p)
+    return -(y * np.log(q) + (1 - y) * np.log(1 - q))
+
+
+def hac_lag(n: int) -> int:
+    """Newey-West lag: floor(4 (n / 100) ^ (2 / 9))."""
+    return int(np.floor(4 * (n / 100) ** (2 / 9))) if n > 0 else 0
+
+
+def dm_t(d: np.ndarray) -> float | None:
+    """Diebold-Mariano t of a daily loss differential (in date order): the mean over the square root
+    of the Newey-West long-run variance (Bartlett kernel, ``hac_lag``) divided by n."""
+    d = np.asarray(d, float)
+    n = len(d)
+    if n < 2:
+        return None
+    e = d - d.mean()
+    L = min(hac_lag(n), n - 1)
+    lrv = float(e @ e) / n + 2 * sum((1 - lag / (L + 1)) * float(e[lag:] @ e[:-lag]) / n for lag in range(1, L + 1))
+    return float(d.mean() / np.sqrt(lrv / n)) if lrv > 0 else None
+
+
+def block_interval(d: np.ndarray, days: np.ndarray, draws: int = BOOT_DRAWS, seed: int = BOOT_SEED,
+                   level: float = BOOT_LEVEL) -> tuple[float, float] | None:
+    """Percentile interval of the mean of ``d`` from a paired bootstrap of calendar-month blocks."""
+    if len(d) < 2:
+        return None
+    month = np.asarray(days, dtype="datetime64[D]").astype("datetime64[M]")
+    _, inv = np.unique(month, return_inverse=True)
+    sums, counts = np.bincount(inv, weights=d), np.bincount(inv)
+    idx = np.random.default_rng(seed).integers(0, len(sums), size=(draws, len(sums)))
+    stats = sums[idx].sum(1) / counts[idx].sum(1)
+    lo, hi = np.quantile(stats, [(1 - level) / 2, 1 - (1 - level) / 2])
+    return float(lo), float(hi)
+
+
+def compare(p: np.ndarray, ref: np.ndarray, y: np.ndarray, days: np.ndarray) -> dict[str, Any]:
+    """The model's daily log loss minus a reference's on the same days (negative: the model is
+    better): mean, DM t, month-block interval, and the same by year."""
+    order = np.argsort(days, kind="stable")
+    d = (daily_log_loss(p, y) - daily_log_loss(ref, y))[order]
+    dd = np.asarray(days)[order]
+    yrs = dd.astype("datetime64[Y]").astype(int) + 1970
+    iv = block_interval(d, dd)
+    out: dict[str, Any] = {"days": len(d), "mean": _r(float(d.mean()) if len(d) else None, 6), "dm_t": _r(dm_t(d), 3),
+                           "interval": [_r(iv[0], 6), _r(iv[1], 6)] if iv else None,
+                           "excludes_zero": bool(iv is not None and (iv[1] < 0 or iv[0] > 0))}
+    out["by_year"] = {int(y_): {"days": int((yrs == y_).sum()), "mean": _r(float(d[yrs == y_].mean()), 6), "dm_t": _r(dm_t(d[yrs == y_]), 3)}
+                      for y_ in np.unique(yrs)}
+    return out
+
+
+def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.ndarray],
+             setups: np.ndarray | None = None) -> dict[str, Any]:
+    """Section 8's pass bar on one series' 2022-2024 days (step 4 calls this; it is fixed by the
+    pre-commit's code commit and its rules are written out in ``SECTION8``). ``base`` holds every
+    section 7 baseline's probabilities on the same days ("base" is the base rate). ``setups``: per
+    day +1 / -1 when an established up / down setup fired, else 0 (for the tiers of reading 9)."""
+    q = clip(p)
+    order = np.argsort(days, kind="stable")
+    q, y, days = q[order], np.asarray(y, float)[order], np.asarray(days)[order]
+    base = {k: clip(v)[order] for k, v in base.items()}
+    yrs = days.astype("datetime64[Y]").astype(int) + 1970
+    brier_t, base_t = (q - y) ** 2, (base["base"] - y) ** 2
+    bss = 1 - brier_t.mean() / base_t.mean() if base_t.mean() > 0 else None
+    dm = dm_t(base_t - brier_t)
+    ll = log_loss(q, y)
+    ll_b = {k: log_loss(v, y) for k, v in base.items()}
+    slope = float(np.cov(q, y, bias=True)[0, 1] / q.var()) if q.var() > 0 else None
+    bk = buckets(q, y)
+    bucket_fail = [b for b in bk if b["days"] >= SECTION8["buckets"]["min_days"] and abs(b["up_rate"] - b["mean_p"]) > SECTION8["buckets"]["max_gap"]]
+    tl = tails(q, y)
+    by_year = {}
+    for y_ in np.unique(yrs):
+        m = yrs == y_
+        by_year[int(y_)] = {"days": int(m.sum()), "brier": _r(float(brier_t[m].mean()), 6), "base_brier": _r(float(base_t[m].mean()), 6),
+                            "beats_base": bool(brier_t[m].mean() < base_t[m].mean())}
+    checks = {
+        "brier_skill": bss is not None and bss > 0 and dm is not None and dm >= SECTION8["diebold_mariano"]["pass_t"],
+        "log_loss": all(ll < v for v in ll_b.values()),
+        "calibration_slope": slope is not None and SECTION8["calibration_slope"]["pass"][0] <= slope <= SECTION8["calibration_slope"]["pass"][1],
+        "buckets": not bucket_fail,
+        "tails": all(t["ok"] for t in tl.values()),
+        "years": sum(v["beats_base"] for v in by_year.values()) >= SECTION8["years"]["need"],
+    }
+    out = {
+        "days": len(y), "brier": _r(float(brier_t.mean()), 6), "brier_skill": _r(bss, 6), "dm_t": _r(dm, 3),
+        "log_loss": _r(ll, 6), "baseline_log_loss": {k: _r(v, 6) for k, v in ll_b.items()}, "calibration_slope": _r(slope, 4),
+        "buckets": bk, "buckets_failed": bk and bucket_fail, "tails": tl, "by_year": by_year,
+        "never_beyond_40_60": bool(((q >= 0.4) & (q <= 0.6)).all()), "accuracy": _r(float(((q > 0.5) == (y == 1)).mean())), "auc": _r(auc(q, y)),
+        "tiers": tiers(q, y), "checks": checks, "passed": all(checks.values()),
+    }
+    if setups is not None:
+        out["tiers_with_setups"] = tiers(q, y, np.asarray(setups)[order])
+    return out
+
+
+def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int], np.ndarray | None] | None,
+              variants: dict[str, Series] | None = None) -> dict[str, Any]:
+    """Everything chosen for one series, with the numbers behind each choice."""
+    out: dict[str, Any] = {"key": s.key, "rows": len(s.y), "columns": s.columns,
+                           "folds": [f.as_dict() for f in fs], "flag_folds": [f.as_dict() for f in ffs],
+                           "years": sorted({int(v) for v in s.years if v <= LAST_CV_YEAR})}
+    if not fs:
+        out["skipped"] = "no fold: too few years with labels (pre-open: with pre-market coverage)"
+        return out
+    years = needed_years(fs)
+    types: dict[str, Any] = {}
+    oos: dict[str, OOS] = {}
+    for kind in MODEL_TYPES:
+        grid = grid_for(kind)
+        grid_rows = []
+        for h in grid:
+            o = oos_predictions(s, years, kind, h)
+            row: dict[str, Any] = {"setting": h, "log_loss": _r(log_loss(*calibrated(o, fs, "platt_shrink")[:2]), 6)}
+            if kind == "logistic":
+                nz = list(o.nonzero.values())
+                row |= {"fits": len(nz), "intercept_only_fits": int(sum(v == 0 for v in nz)), "nonzero_by_year": dict(o.nonzero)}
+            grid_rows.append(row)
+        h = grid[pick([r["log_loss"] for r in grid_rows])]
+        o = oos_predictions(s, years, kind, h)
+        oos[kind] = o
+        k, k_ll = choose_shrink(o, fs)
+        res = {}
+        for m in CALIBRATIONS:
+            p, y, _ = calibrated(o, fs, m, k if m == "platt_shrink" else 1.0)
+            res[m] = score(p, y)
+        method, why = choose_calibration(res)
+        types[kind] = {"setting": h, "grid": grid_rows, "shrink_k": k, "shrink_grid_log_loss": k_ll, "calibration": method,
+                       "calibration_rule": why, "calibrations": res}
+        if kind == "logistic":
+            types[kind]["nonzero_by_year"] = dict(o.nonzero)
+        if variants and s.snapshot == "preopen":
+            kk = k if method == "platt_shrink" else 1.0
+            types[kind]["earnings_variants"] = {
+                (v or "all rows"): score(*calibrated(oos_predictions(vs, years, kind, h), fs, method, kk)[:2], full=False)
+                for v, vs in variants.items()
+            }
+    out["types"] = types
+    out["grid_note"] = ("the logistic grid's smallest C can keep no column (the intercept alone, the base rate); "
+                        "LightGBM's grid has no such no-model setting, so only its calibration can flatten it")
+
+    def baseline_p(fsel: list[Fold]) -> dict[str, np.ndarray]:
+        bl: dict[str, list[np.ndarray]] = {}
+        for f in fsel:
+            for name, p in baselines(s, train_rows(s, f.fit), np.flatnonzero(s.years == f.validate)).items():
+                bl.setdefault(name, []).append(p)
+        return {k: np.concatenate(v) for k, v in bl.items()}
+
+    yv = np.concatenate([s.y[s.years == f.validate] for f in fs])
+    out["baselines"] = {name: score(p, yv, full=False) for name, p in baseline_p(fs).items()}
+    # The four candidates on the folds all four are scored on (reading 42), then the champion.
+    with_flags = bool(ffs) and flags is not None
+    common_years = [f.validate for f in ffs] if with_flags else [f.validate for f in fs]
+    main_common = [f for f in fs if f.validate in common_years]
+    out["champion_folds"] = common_years
+    scored: dict[str, Any] = {}
+    preds: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for kind in MODEL_TYPES:
+        for flagged in (False, True):
+            if flagged and not with_flags:
+                continue
+            t = types[kind]
+            k = t["shrink_k"] if t["calibration"] == "platt_shrink" else 1.0
+            fsel = ffs if flagged else main_common
+            o = oos_predictions(s, needed_years(ffs), kind, t["setting"], flags) if flagged else oos[kind]
+            p, y, rows = calibrated(o, fsel, t["calibration"], k)
+            name = f"{kind}{'+flags' if flagged else ''}"
+            preds[name] = (p, y, rows)
+            scored[name] = {"score": score(p, y),
+                            "by_fold": {f.validate: score(calibrated(o, [f], t["calibration"], k)[0], o.y[f.validate], full=False) for f in fsel}}
+    names = [n for n in ("logistic", "lightgbm", "logistic+flags", "lightgbm+flags") if n in scored]
+    out["candidates"] = {n: scored[n] for n in names}
+    bl = baseline_p(main_common)
+    yc = np.concatenate([s.y[s.years == f.validate] for f in main_common])
+    out["baselines_champion_folds"] = {name: score(p, yc, full=False) for name, p in bl.items()}
+    i = pick([scored[n]["score"]["log_loss"] for n in names])
+    out["champion"] = names[i]
+    out["shadow"] = [n for n in names if n != names[i]]
+    out["champion_rule"] = ("lowest pooled CV log loss on the champion folds; within 0.0005 the order "
+                            "logistic, lightgbm, logistic+flags, lightgbm+flags decides (no flags first, then logistic)")
+    # Uncertainty: the champion against every baseline on the same days (rows in fold order).
+    p, y, rows = preds[out["champion"]]
+    rows_main = np.concatenate([np.flatnonzero(s.years == f.validate) for f in main_common])
+    assert np.array_equal(rows, rows_main)
+    days = s.days[rows]
+    best = min(bl, key=lambda n: log_loss(bl[n], yc))
+    out["vs_baselines"] = {name: compare(p, ref, y, days) for name, ref in bl.items()}
+    out["best_baseline"] = best
+    out["cv_beats_base"] = out["vs_baselines"]["base"]["interval"] is not None and out["vs_baselines"]["base"]["interval"][1] < 0
+    out["cv_beats_best_baseline"] = out["vs_baselines"][best]["interval"] is not None and out["vs_baselines"][best]["interval"][1] < 0
+    out["selection_note"] = ("intervals hold the champion's choice fixed: picking it among four candidates and the settings "
+                             "among the grids moves CV log loss by roughly 0.0025 with no signal (owner's probe)")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Nested discovery flags (reading 42)
+
+
+def nested_flags(data: disc.Data, confirm_year: int, beam: int = disc.BEAM) -> dict[str, list[list[dict[str, Any]]]]:
+    """Per series, the conditions of up to 10 flags chosen by discovery's capped procedure with
+    ``confirm_year`` in 2021's part and 2016 (1990 for member-free close-to-close rules) to the
+    year before in 2016-2020's. Every label after ``confirm_year`` is emptied first."""
+    sealed = disc.seal(data, dt.date(confirm_year + 1, 1, 1))
+    years = (FIRST_YEAR, confirm_year - 1)
+    res = disc.run(sealed, years=years, confirm_year=confirm_year, beam=beam, detail=True, extras=False)
+    return {k: [r["conditions"] for r in t["stage3_rules"][: disc.FLAG_CAP]] for k, t in res["targets"].items()}
+
+
+def flag_matrix(frame: disc.Frame, rows: np.ndarray, rules: list[list[dict[str, Any]]]) -> np.ndarray | None:
+    if not rules:
+        return None
+    return np.column_stack([disc.rule_flags(frame, r)[rows] for r in rules])
+
+
+# ---------------------------------------------------------------------------
+# The pre-commit
+
+
+def settings() -> dict[str, Any]:
+    return {
+        "version": MODEL_VERSION, "first_year": FIRST_YEAR, "last_cv_year": LAST_CV_YEAR, "cv_years": CV_YEARS,
+        "fold": "validation year V is scored by the model fitted on every year before V; its calibrator is fitted on the "
+                "out-of-sample probabilities of every earlier year u that has one, each from the same settings fitted on every "
+                "year before u (main models from 2017, flag variants from 2018)",
+        "purge_days": PURGE_DAYS, "embargo_days": EMBARGO_DAYS,
+        "embargo_note": "an expanding window has no training day after a scored day, so the embargo cuts nothing",
+        "families": MODEL_FAMILIES, "columns_by": "family and the column's snapshot tag; label_ columns and "
+        f"{', '.join(disc.LEFT_OUT)} never", "earnings_variant": "all rows (reading 21); confirmed-only and shifted are report rows",
+        "missing_values": {
+            "logistic": "median of the fit rows plus a 0/1 missing column for every column with a missing value in them; "
+                        "standardised with the fit rows' mean and scale; all fitted inside each fold's fit rows only",
+            "lightgbm": "missing values left missing (LightGBM learns their branch)",
+            "member_columns_2016": "rows kept from 2016-01-05 (columns that need 50 or 200 bars are missing early and handled as above), "
+                                   f"never imputed from later years; a column with fewer than {MIN_COLUMN_ROWS} values in a fit's rows is left out of it",
+            "earn_pre_move": "0 when no member reported (earnings weight 0), for both model types; missing when the weight itself or the "
+                             "pre-market data is missing",
+        },
+        "logistic": {"penalty": "L1", "solver": "liblinear", "C_grid": C_GRID},
+        "lightgbm": {"fixed": LGBM_FIXED, "grid": LGBM_GRID, "seed": SEED},
+        "setting_rule": f"lowest pooled CV log loss with Platt (k = 1) over the validation years; within {TIE} the simpler setting "
+                        "(grid order: smaller C; fewer trees, lower rate, larger min_child_samples)",
+        "calibrations": CALIBRATIONS, "shrink_grid": SHRINK_GRID, "spline_knots": SPLINE_KNOTS,
+        "calibration_rule": f"counted tails (>= {TAIL_MIN_DAYS} days at >= {TAIL_HI} or <= {TAIL_LO}) within {TAIL_TOLERANCE} first; "
+                            f"then lowest pooled CV log loss; ties ({TIE}) to the smaller largest tail gap, then Platt + shrink, spline, isotonic; "
+                            "shrink k by lowest log loss, ties to the larger k",
+        "flags": {"cap": disc.FLAG_CAP, "procedure": "discovery stages 1-2 and the cap rerun with the fit's last year as the confirm year "
+                  "and the years before it as discovery years; the model predicting year u uses the search confirmed in u-1",
+                  "first_confirm_year": FIRST_FLAG_CONFIRM,
+                  "discovery_version": disc.DISCOVERY_VERSION},
+        "champion_rule": "lowest pooled log loss of logistic, lightgbm, logistic+flags, lightgbm+flags on the folds all are scored on; "
+                         f"within {TIE} that order decides; the others run in shadow",
+        "probability_range": P_RANGE, "tiers": {"strong": [TAIL_LO, TAIL_HI], "lean": [0.45, 0.55]},
+        "freeze": FREEZE, "sealed_from": str(disc.SEALED_FROM), "holdout_from": str(disc.HOLDOUT_FROM),
+        "uncertainty": {"what": "champion's daily log loss minus each baseline's on the champion folds, pooled and by year",
+                        "interval": f"paired bootstrap of calendar-month blocks, {BOOT_DRAWS} draws, seed {BOOT_SEED}, {BOOT_LEVEL:.0%} percentile",
+                        "dm": "Diebold-Mariano t with the Newey-West lag of SECTION8", "flag": "cv_beats_best_baseline: the interval "
+                        "against the best baseline (lowest pooled log loss on the same days) lies below zero"},
+        "grid_note": "the logistic grid's smallest C can keep no column (intercept only, the base rate); LightGBM's grid has no "
+                     "no-model setting, so only its calibration can flatten it",
+    }
+
+
+def walk_forward_spec() -> dict[str, Any]:
+    """What step 4 does, fixed by the pre-commit (owner's review of PR 721): step 4 reads this from
+    the pre-commit and refuses to run when its own code says otherwise (``check_walk_forward``)."""
+    return {
+        "years": list(WALK_FORWARD_YEARS),
+        "fit": "the model scoring year Y (2022, 2023, 2024) is refitted once, on every labelled row of 2016 to Y-1 (pre-open: "
+               "the pre-market coverage years only), less the last session before Y (1-day purge); the pre-commit's settings "
+               "(C, LightGBM parameters, calibration method, k) are used as they are, never chosen again",
+        "calibration": "year Y's calibrator is fitted on the out-of-sample probabilities of every earlier year u that has one "
+                       "(main models from 2017, flag variants from 2018), each from the same settings fitted on 2016 to u-1 with the "
+                       "same purge; from 2023 that includes the walk-forward's own probabilities of 2022 (and 2023)",
+        "flags": "the +flags variants re-search their flags each year: the model scoring Y uses the nested search confirmed in Y-1 "
+                 "(2022: 2021, which is discovery's own first 10 stage-3 rules; 2023: 2022; 2024: 2023), run with every label after "
+                 "Y-1 emptied; each calibration year u uses the search confirmed in u-1. Why: cross-validation scored exactly this "
+                 "procedure (every fold's search confirmed in the year before the one it predicts); a list fixed in 2021 was never scored",
+        "baselines": "fitted on the same rows as the model scoring Y: base rate (up share), yesterday (base rate +/- 0.02 by the "
+                     "sign of the prior session's return), VIX-only (logistic on the VIX and its one-day change), and for pre-open "
+                     "close-to-close the pre-market move alone",
+        "champion": "the pre-commit's champion per series is judged; the shadows are scored and reported the same way",
+        "labels": "labels from 2025-01-02 (holdout) are never read",
+        "section8": SECTION8,
+        "tiers": "by probability (strong >= 0.65 or <= 0.35, lean 0.55-0.65 or 0.35-0.45, no edge between); with the setups "
+                 "established by discovery's stage 3 under this pre-commit: Strong when one fired, Mixed when the model points the other way",
+        "runs_once": "every start and the result are logged; a start after a written result is refused (a change is a new version); "
+                     "LightGBM is loaded before anything is logged, because on the Mac its first load restarts the process",
+    }
+
+
+def check_walk_forward(pc: dict[str, Any]) -> None:
+    """Step 4's guard: the pre-commit's version, settings and walk-forward rules must be this code's."""
+    for name, mine in (("model_version", MODEL_VERSION), ("settings", settings()), ("walk_forward", walk_forward_spec())):
+        if canonical(pc.get(name)) != canonical(mine):
+            raise SystemExit(f"the pre-commit's {name} differs from this code's; a change is a new version, not a re-run")
+
+
+def canonical(obj: Any) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=_plain).encode()
+
+
+def _plain(v: Any) -> Any:
+    if isinstance(v, np.generic):
+        return v.item()
+    if isinstance(v, np.ndarray):
+        return v.tolist()
+    return str(v)
+
+
+def code_commit(directory: Path) -> tuple[str, bool]:
+    """The checked-out commit and whether the trainer's tracked files are unchanged."""
+    try:
+        sha = subprocess.run(["git", "-C", str(directory), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(directory), "status", "--porcelain", "--untracked-files=no", "--", "."],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return sha, not dirty
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown", False
+
+
+def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], beam: int = disc.BEAM,
+              keys: list[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The cross-validation and the choices per series; returns (pre-commit, report)."""
+    if stage2.get("version") != disc.DISCOVERY_VERSION:
+        raise SystemExit(f"stage 2 is {stage2.get('version')}, this code expects {disc.DISCOVERY_VERSION}")
+    if stage2.get("inputs") != data.inputs:
+        raise SystemExit("the feature files changed since discovery's stage 2; run discovery again first")
+    sealed = disc.seal(data)  # every label from 2022 emptied before anything reads them
+    flag_cache: dict[int, dict[str, list[list[dict[str, Any]]]]] = {}
+
+    def flags_for(confirm_year: int) -> dict[str, list[list[dict[str, Any]]]]:
+        if confirm_year not in flag_cache:
+            t0 = time.time()
+            flag_cache[confirm_year] = nested_flags(sealed, confirm_year, beam)
+            emit(event="nested_flags", confirm_year=confirm_year, seconds=round(time.time() - t0, 1))
+        return flag_cache[confirm_year]
+
+    series_out: dict[str, Any] = {}
+    report: dict[str, Any] = {}
+    for index, label, snapshot in disc.TARGETS:
+        key = f"{index}-{label}-{snapshot}"
+        if keys is not None and key not in keys:
+            continue
+        t0 = time.time()
+        s = build_series(sealed, index, label, snapshot)
+        frame = sealed.frames[index]
+        last_wf = WALK_FORWARD_YEARS[-1]
+        eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, last_wf + 1))
+        have = {int(v) for v in s.years.tolist()}
+        ok = flags_allowed(eligible, have)
+        fs = folds(have)
+        ffs = folds(have, flags_ok=ok)
+        # The walk-forward's years (2022 on: their labels are sealed here, so the years come from
+        # the calendar and pre-market coverage, never from labels).
+        wf_have = sorted(y for y in range(FIRST_YEAR, last_wf + 1) if y in eligible)
+        wf_ok = flags_allowed(eligible, set(wf_have))
+        wf = folds(wf_have, WALK_FORWARD_YEARS, last=last_wf)
+        wff = folds(wf_have, WALK_FORWARD_YEARS, flags_ok=wf_ok, last=last_wf)
+
+        def flags(confirm_year: int, key=key, frame=frame, s=s) -> np.ndarray | None:
+            return flag_matrix(frame, s.rows, flags_for(confirm_year).get(key, []))
+
+        variants = ({v: build_series(sealed, index, label, snapshot, v) for v in EARNINGS_VARIANTS
+                     if all(f"{c}{v}" in frame.X for c in ("earn_weight", "earn_pre_move") if c in s.columns)}
+                    if snapshot == "preopen" else None)
+        r = cv_series(s, fs, ffs, flags if ffs else None, variants)
+        r["flags_by_confirm_year"] = {u - 1: flags_for(u - 1).get(key, []) for u in needed_years(ffs)}
+        report[key] = r  # no timing in it: the report's hash depends on the inputs alone
+        emit(event="series", key=key, champion=r.get("champion"), seconds=round(time.time() - t0, 1))
+        if "skipped" in r:
+            series_out[key] = {"skipped": r["skipped"], "years": r["years"]}
+            continue
+        series_out[key] = {
+            "columns": r["columns"], "years": r["years"], "folds": r["folds"], "flag_folds": r["flag_folds"],
+            "champion_folds": r["champion_folds"],
+            "calibration_years": {
+                "cv": {"main": {f.validate: list(f.calibrate) for f in fs}, "flags": {f.validate: list(f.calibrate) for f in ffs}},
+                "walk_forward": {"main": {f.validate: list(f.calibrate) for f in wf}, "flags": {f.validate: list(f.calibrate) for f in wff},
+                                 "fit": {f.validate: list(f.fit) for f in wf}},
+            },
+            "types": {kind: {"setting": t["setting"], "calibration": t["calibration"],
+                             "shrink_k": t["shrink_k"] if t["calibration"] == "platt_shrink" else None}
+                      for kind, t in r["types"].items()},
+            "champion": r["champion"], "shadow": r["shadow"],
+            "cv_log_loss": {n: c["score"]["log_loss"] for n, c in r["candidates"].items()},
+            "baseline_log_loss": {n: b["log_loss"] for n, b in r["baselines_champion_folds"].items()},
+            "vs_baselines": {n: {k: v[k] for k in ("mean", "dm_t", "interval")} for n, v in r["vs_baselines"].items()},
+            "best_baseline": r["best_baseline"], "cv_beats_base": r["cv_beats_base"],
+            "cv_beats_best_baseline": r["cv_beats_best_baseline"],
+            # Walk-forward 2022: model "b" takes the flags confirmed in 2021, which are discovery's own
+            # stage-3 rules (first 10 of 20); named here so step 4 reads them, not a new search.
+            "walk_forward_2022_flags": [x["conditions"] for x in stage2["result"]["targets"].get(key, {}).get("stage3_rules", [])[: disc.FLAG_CAP]],
+        }
+    report_sha = hashlib.sha256(canonical(report)).hexdigest()
+    pc = {
+        "model_version": MODEL_VERSION, "code_commit": code[0], "code_clean": code[1],
+        "inputs": data.inputs, "discovery_version": disc.DISCOVERY_VERSION, "discovery_stage2_sha256": stage2["stage2_sha256"],
+        "settings": settings(), "walk_forward": walk_forward_spec(), "series": series_out, "cv_report_sha256": report_sha, "disclosure": DISCLOSURE,
+        "runs_once_on_this_hash": ["walk-forward 2022-2024 (step 4)", "discovery stage 3 (ml-outlook validate)"],
+    }
+    return pc, report
+
+
+def model_dir(home: Path) -> Path:
+    return ol.outlook_dir(home) / "model" / VERSION_DIR
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def log(path: Path, row: dict[str, Any]) -> None:
+    with path.open("a") as fh:
+        fh.write(json.dumps({"at": _now(), **row}) + "\n")
+
+
+def write(out_dir: Path, pc: dict[str, Any], report: dict[str, Any]) -> tuple[Path, str]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(pc, indent=1, sort_keys=True, default=_plain).encode()
+    sha = hashlib.sha256(body).hexdigest()
+    path = out_dir / f"precommit-{sha[:12]}.json"
+    if not path.exists():
+        path.write_bytes(body)
+    (out_dir / f"cv_report-{pc['cv_report_sha256'][:12]}.json").write_text(json.dumps(report, indent=1, sort_keys=True, default=_plain))
+    return path, sha
+
+
+def summary(pc: dict[str, Any]) -> list[str]:
+    lines = []
+    for key, s in pc["series"].items():
+        if "skipped" in s:
+            lines.append(f"  {key}: skipped ({s['skipped']})")
+            continue
+        t = s["types"]
+        ll = s["cv_log_loss"]
+        bl = s["baseline_log_loss"]
+        lines.append(
+            f"  {key}: champion {s['champion']} ({ll[s['champion']]:.4f} on {s['champion_folds']}); "
+            + ", ".join(f"{n} {v:.4f}" for n, v in ll.items() if n != s["champion"])
+            + "; baselines " + ", ".join(f"{n} {v:.4f}" for n, v in bl.items())
+            + f"; logistic C {t['logistic']['setting']} {t['logistic']['calibration']} (k {t['logistic']['shrink_k']})"
+            + f", lightgbm {t['lightgbm']['calibration']} (k {t['lightgbm']['shrink_k']})"
+            + f"; vs best baseline ({s['best_baseline']}) {s['vs_baselines'][s['best_baseline']]['mean']} "
+            + f"{s['vs_baselines'][s['best_baseline']]['interval']}, beats it: {s['cv_beats_best_baseline']}"
+        )
+    return lines
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="lab.outlook_model")
+    p.add_argument("stage", choices=("precommit",))
+    p.add_argument("--home", required=True)
+    p.add_argument("--beam", type=int, default=disc.BEAM)
+    a = p.parse_args(argv)
+    # Load LightGBM before anything is logged: on the Mac its first load restarts the process.
+    from lab.model import lightgbm
+
+    lightgbm()
+    home = Path(a.home)
+    feature_dir = ol.outlook_dir(home) / "features" / "v1"
+    out_dir = model_dir(home)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ledger = out_dir / "precommit_ledger.jsonl"
+    code = code_commit(Path(__file__).resolve().parent.parent)
+    if not code[1]:
+        raise SystemExit(f"the trainer's files differ from commit {code[0][:12]}; a pre-commit names a clean commit")
+    t0 = time.time()
+    data = disc.load(feature_dir)
+    stage2 = json.loads((disc.discovery_dir(home) / "stage2.json").read_text())
+    log(ledger, {"event": "start", "code_commit": code[0], "inputs": data.inputs, "discovery_stage2_sha256": stage2.get("stage2_sha256")})
+    pc, report = precommit(data, stage2, code, a.beam)
+    path, sha = write(out_dir, pc, report)
+    log(ledger, {"event": "result", "precommit_sha256": sha, "file": path.name, "seconds": round(time.time() - t0)})
+    print(f"Pre-commit {sha} ({MODEL_VERSION}; code {code[0][:12]}; labels through {LAST_CV_YEAR} only)")
+    print("\n".join(summary(pc)))
+    print(f"{time.time() - t0:.0f} s; written to {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
