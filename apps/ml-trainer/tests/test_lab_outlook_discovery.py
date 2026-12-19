@@ -58,12 +58,19 @@ def _with_labels(data, change):
     return d.Data(frames, data.columns, data.inputs)
 
 
+def _without_timing(result):
+    """The run's output as JSON without each target's wall-clock "seconds", which a slow runner
+    can round to 0.1 in one run and 0.0 in the other (CI on PR 730)."""
+    targets = {k: {f: v for f, v in t.items() if f != "seconds"} for k, t in result["targets"].items()}
+    return json.dumps({**result, "targets": targets}, sort_keys=True, default=str)
+
+
 def test_stages_1_2_never_read_a_label_of_2022_or_later():
     data = synth()
     flipped = _with_labels(data, lambda days, y: np.where(days >= np.datetime64("2022-01-01"), -y, y))
     a = d.run(d.seal(data), beam=200)
     b = d.run(d.seal(flipped), beam=200)
-    assert json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+    assert _without_timing(a) == _without_timing(b)
     assert d.stage2_hash(a, data.inputs) == d.stage2_hash(b, data.inputs)
     # The sealed data really holds no label from 2022 on.
     for f in d.seal(data).frames.values():
