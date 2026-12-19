@@ -384,3 +384,89 @@ def test_range_capped_days_are_counted():
     assert m.capped_days(c, np.array([0.53, 0.55])) == 0
     c2 = {**c, "range": [lo, lo]}  # a narrower range than the curve: the guard binds
     assert m.capped_days(c2, np.array([0.01, 0.99])) >= 1
+
+
+# ---------------------------------------------------------------------------
+# Step 4: the walk-forward (reading 47)
+
+
+@pytest.fixture
+def step4(small, tmp_path):
+    """Stage 2, the pre-commit (written and read back as JSON), then stage 3 under it."""
+    data = synth()
+    disc_dir = tmp_path / "disc"
+    st2 = d.discover(data, disc_dir, 0, 7, beam=100)
+    pc, report = m.precommit(data, st2, ("c0ffee", True), beam=100, keys=KEYS)
+    path, sha = m.write(tmp_path / "model", pc, report)
+    st3 = d.validate(data, disc_dir, path, 0, 1, beam=100)
+    return data, json.loads(path.read_bytes()), sha, st2, st3
+
+
+def test_the_walk_forward_scores_every_candidate_with_the_pre_commit_settings(step4):
+    data, pc, sha, st2, st3 = step4
+    doc = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)
+    assert doc["precommit_sha256"] == sha and doc["years"] == [2022, 2023, 2024]
+    for key in KEYS:
+        s = doc["series"][key]
+        assert s["champion"] == pc["series"][key]["champion"] and s["shadow"] == pc["series"][key]["shadow"]
+        # The parity check reproduced the pre-commit's CV log loss of the champion.
+        assert abs(s["cv_parity"] - pc["series"][key]["cv_log_loss"][s["champion"]]) <= 1e-6
+        for c in s["candidates"].values():
+            s8 = c["section8"]
+            assert set(s8["by_year"]) == {2022, 2023, 2024} 
+            assert set(s8["checks"]) == {"brier_skill", "log_loss", "calibration_slope", "buckets", "tails", "years"}
+            assert "tiers_with_setups" in s8 and set(c["calibration_guards"]) == {"identity", "flat", "range_capped_days"}
+        flagged = s["candidates"].get("logistic+flags")
+        if flagged is not None:
+            # 2022 takes the pre-commit's named list (discovery's own stage-3 rules), 2023 and 2024 a new search.
+            assert set(flagged["flags_by_confirm_year"]) == {2021, 2022, 2023}
+            assert flagged["flags_by_confirm_year"][2021] == pc["series"][key]["walk_forward_2022_flags"]
+
+
+def test_a_walk_forward_year_never_reads_a_later_years_label(step4):
+    data, pc, sha, st2, st3 = step4
+    a = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)
+    b = m.walk_forward(_flip_from(data, "2024-01-01"), pc, sha, st2, st3, beam=100, keys=KEYS)
+    for key in KEYS:
+        for name, c in a["series"][key]["candidates"].items():
+            ya, yb = c["section8"]["by_year"], b["series"][key]["candidates"][name]["section8"]["by_year"]
+            assert ya[2022] == yb[2022] and ya[2023] == yb[2023], (key, name)
+
+
+def test_step_4_refuses_anything_the_pre_commit_does_not_name(step4):
+    data, pc, sha, st2, st3 = step4
+    bad = [
+        ({**pc, "inputs": {**pc["inputs"], "features_sha256": "0" * 64}}, sha, st2, st3),  # other feature files
+        ({**pc, "discovery_stage2_sha256": "1" * 64}, sha, st2, st3),  # another stage 2
+        (pc, "2" * 64, st2, st3),  # stage 3 ran under another pre-commit
+        ({**pc, "settings": {**pc["settings"], "C_grid": [1.0]}}, sha, st2, st3),  # other settings
+        ({**pc, "walk_forward": {**pc["walk_forward"], "flags": "a list fixed in 2021"}}, sha, st2, st3),
+        ({**pc, "model_version": "outlook-model 2"}, sha, st2, st3),
+    ]
+    for args in bad:
+        with pytest.raises(SystemExit):
+            m.walk_forward(data, *args, beam=100, keys=KEYS)
+    key = KEYS[0]
+    other_cols = json.loads(json.dumps(pc))
+    other_cols["series"][key]["columns"] = other_cols["series"][key]["columns"][:-1]
+    with pytest.raises(SystemExit, match="columns"):
+        m.walk_forward(data, other_cols, sha, st2, st3, beam=100, keys=[key])
+    other_folds = json.loads(json.dumps(pc))
+    other_folds["series"][key]["calibration_years"]["walk_forward"]["main"]["2022"] = [2021]
+    with pytest.raises(SystemExit, match="folds"):
+        m.walk_forward(data, other_folds, sha, st2, st3, beam=100, keys=[key])
+    other_ll = json.loads(json.dumps(pc))
+    champ = other_ll["series"][key]["champion"]
+    other_ll["series"][key]["cv_log_loss"][champ] += 0.01
+    with pytest.raises(SystemExit, match="CV log loss"):
+        m.walk_forward(data, other_ll, sha, st2, st3, beam=100, keys=[key])
+
+
+def test_the_walk_forward_runs_once(tmp_path):
+    ledger = tmp_path / "walk_forward_ledger.jsonl"
+    assert m.wf_ledger_start(ledger, "a" * 64, "c0ffee") == 0
+    assert m.wf_ledger_start(ledger, "a" * 64, "c0ffee") == 1  # a crash before the result may restart, logged
+    m.log(ledger, {"event": "result", "precommit_sha256": "a" * 64})
+    for pc_sha in ("a" * 64, "b" * 64):
+        with pytest.raises(SystemExit, match="already ran"):
+            m.wf_ledger_start(ledger, pc_sha, "c0ffee")

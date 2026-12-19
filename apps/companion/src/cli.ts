@@ -885,7 +885,7 @@ async function mlMeta(args: string[], home: string): Promise<number> {
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
   const live = ['evening', 'preopen', 'outcome', 'status', 'arrivals'].includes(stage);
-  const study = ['features', 'discover', 'validate', 'precommit'];
+  const study = ['features', 'discover', 'validate', 'precommit', 'walkforward'];
   if (!live && !['check', 'setups', ...study].includes(stage)) {
     err(
       'Usage: tm-companion ml-outlook <check|setups> [--through DAY]\n' +
@@ -893,6 +893,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook discover [--shuffles N]\n' +
         '       tm-companion ml-outlook validate --precommit FILE [--shuffles N]\n' +
         '       tm-companion ml-outlook precommit\n' +
+        '       tm-companion ml-outlook walkforward --precommit FILE\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]',
@@ -938,9 +939,10 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
             kinds,
             ...args.slice(1),
           ]
-        : stage === 'precommit'
-          ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44).
-            ['-m', 'lab.outlook_model', 'precommit', '--home', home, ...args.slice(1)]
+        : stage === 'precommit' || stage === 'walkforward'
+          ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
+            // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
+            ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
           : study.includes(stage)
             ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
               ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
