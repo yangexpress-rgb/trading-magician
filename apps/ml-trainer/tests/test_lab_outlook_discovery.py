@@ -18,11 +18,11 @@ FAMILY = {
 PRE = {"pre_move", "pre_coverage", "earn_weight", "earn_weight_confirmed"}
 
 
-def synth(seed: int = 1, planted: bool = True, from_year: str = "2012-01-02"):
-    """Two indexes over business days 2012-2024; 2012-2015 is member-free history. With
+def synth(seed: int = 1, planted: bool = True, from_year: str = "2012-01-02", until: str = "2024-12-31"):
+    """Two indexes over business days 2012-2024 (to ``until``); 2012-2015 is member-free history. With
     ``planted``, own_a in its lowest 20% and own_b in its top 30% is an up day 90% of the time."""
     rng = np.random.default_rng(seed)
-    days = np.arange(np.datetime64(from_year), np.datetime64("2024-12-31"))
+    days = np.arange(np.datetime64(from_year), np.datetime64(until))
     days = days[np.is_busday(days)]
     D = len(days)
     hist = int((days < np.datetime64("2016-01-05")).sum())

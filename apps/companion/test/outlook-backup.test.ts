@@ -161,6 +161,38 @@ describe('copying the record and putting it back', () => {
     );
   });
 
+  it('keeps the Phase 2 study files whole, and copies again when a ledger grows', async () => {
+    now = new Date('2027-01-14T22:00:00Z');
+    const model = join(home, 'lab', 'ml', 'outlook', 'model', 'v3');
+    await mkdir(model, { recursive: true });
+    await writeFile(join(model, 'walk_forward_days-59d034e80658.parquet'), 'PAR1 rows');
+    await writeFile(join(model, 'walk_forward_ledger.jsonl'), '{"event":"start"}\n');
+    await writeFile(join(model, '.tmp-walk_forward-59d034e80658.json'), 'half written');
+    const made = await backupOutlookRecord(store.sql, home, target, clock);
+    expect(made.status).toBe('copied');
+    const copy = join(target, OUTLOOK_BACKUP_FOLDER, made.copy ?? '');
+    expect(
+      await readFile(
+        join(copy, 'results', 'model', 'v3', 'walk_forward_days-59d034e80658.parquet'),
+        'utf8',
+      ),
+    ).toBe('PAR1 rows');
+    const manifest = JSON.parse(await readFile(join(copy, 'manifest.json'), 'utf8'));
+    expect(Object.keys(manifest.results).sort()).toEqual([
+      'model/v3/walk_forward_days-59d034e80658.parquet',
+      'model/v3/walk_forward_ledger.jsonl',
+    ]);
+    // Unchanged files: no new copy. A ledger line appended: a new copy.
+    now = new Date('2027-01-14T22:05:00Z');
+    expect((await backupOutlookRecord(store.sql, home, target, clock)).status).toBe('unchanged');
+    await writeFile(
+      join(model, 'walk_forward_ledger.jsonl'),
+      '{"event":"start"}\n{"event":"result"}\n',
+    );
+    now = new Date('2027-01-14T22:10:00Z');
+    expect((await backupOutlookRecord(store.sql, home, target, clock)).status).toBe('copied');
+  });
+
   it('puts a copy back into an emptied store without touching rows that are there', async () => {
     now = new Date('2027-01-15T22:00:00Z');
     const made = await backupOutlookRecord(store.sql, home, target, clock);
@@ -172,10 +204,12 @@ describe('copying the record and putting it back', () => {
     await store.sql.unsafe('drop schema lab cascade');
     await ensureOutlookSchema(store.sql);
     await rm(join(home, 'lab', 'ml', 'outlook', 'versions'), { recursive: true });
+    await rm(join(home, 'lab', 'ml', 'outlook', 'model'), { recursive: true });
     const back = await restoreOutlookRecord(store.sql, home, copy);
     expect(back).toMatchObject({
       status: 'restored',
       versions: 1,
+      results: 2,
       added: { outlook_version: 1, outlook_snapshot: 4 },
     });
     const after =

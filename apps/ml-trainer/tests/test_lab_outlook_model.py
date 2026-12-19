@@ -393,7 +393,10 @@ def test_range_capped_days_are_counted():
 @pytest.fixture
 def step4(small, tmp_path):
     """Stage 2, the pre-commit (written and read back as JSON), then stage 3 under it."""
-    data = synth()
+    return _step4(synth(), tmp_path)
+
+
+def _step4(data, tmp_path):
     disc_dir = tmp_path / "disc"
     st2 = d.discover(data, disc_dir, 0, 7, beam=100)
     pc, report = m.precommit(data, st2, ("c0ffee", True), beam=100, keys=KEYS)
@@ -402,35 +405,82 @@ def step4(small, tmp_path):
     return data, json.loads(path.read_bytes()), sha, st2, st3
 
 
-def test_the_walk_forward_scores_every_candidate_with_the_pre_commit_settings(step4):
+def test_the_walk_forward_scores_every_candidate_with_the_pre_commit_settings(step4, tmp_path):
     data, pc, sha, st2, st3 = step4
-    doc = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)
+    doc, days, models = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)
     assert doc["precommit_sha256"] == sha and doc["years"] == [2022, 2023, 2024]
+    table = m.days_table(days)
+    assert table.column_names == list(m.DAY_COLUMNS)
     for key in KEYS:
         s = doc["series"][key]
         assert s["champion"] == pc["series"][key]["champion"] and s["shadow"] == pc["series"][key]["shadow"]
         # The parity check reproduced the pre-commit's CV log loss of the champion.
         assert abs(s["cv_parity"] - pc["series"][key]["cv_log_loss"][s["champion"]]) <= 1e-6
-        for c in s["candidates"].values():
+        for name, c in s["candidates"].items():
             s8 = c["section8"]
-            assert set(s8["by_year"]) == {2022, 2023, 2024} 
+            assert set(s8["by_year"]) == {2022, 2023, 2024}
             assert set(s8["checks"]) == {"brier_skill", "log_loss", "calibration_slope", "buckets", "tails", "years"}
-            assert "tiers_with_setups" in s8 and set(c["calibration_guards"]) == {"identity", "flat", "range_capped_days"}
+            assert s8["tiers_with_setups_note"].startswith("in-sample")
+            assert set(c["calibration_guards"]) == {"identity", "flat", "range_capped_days"}
+            assert set(c["log_loss_by_year"]) == {2022, 2023, 2024}
+            assert all(len(v["interval"]) == 2 and all(len(b["interval"]) == 2 for b in v["by_year"].values())
+                       for v in c["vs_baselines"].values())
+            # The daily rows hold everything section 8 needs: its log loss and Brier recompute from them.
+            sel = [i for i in range(len(days["date"])) if days["series"][i] == key and days["candidate"][i] == name]
+            p = m.clip(np.array([days["p"][i] for i in sel]))
+            y = np.array([days["y"][i] for i in sel], float)
+            assert len(sel) == s8["days"] and abs(m.log_loss(p, y) - s8["log_loss"]) < 1e-6
+            assert abs(float(((p - y) ** 2).mean()) - s8["brier"]) < 1e-6
+            assert {days["calibrator"][i] for i in sel} <= {"fitted", "identity", "flat"}
+            # Replay: the stored model and calibrator give the stored probability of a day exactly.
+            yr = days["year"][sel[0]]
+            rec = models[key][name][yr]
+            row = m.build_series(d.seal(data, d.HOLDOUT_FROM), *key.split("-"))
+            i0 = int(np.flatnonzero(row.days == np.datetime64(days["date"][sel[0]]))[0])
+            X = row.X
+            if rec["flags"]:
+                frame = data.frames[key.split("-")[0]]
+                X = np.c_[X, np.column_stack([d.rule_flags(frame, r)[row.rows] for r in rec["flags"]])]
+            raw = m.restore(json.loads(json.dumps(rec["model"]))).p(X[i0:i0 + 1])
+            assert raw[0] == pytest.approx(days["raw_p"][sel[0]], abs=1e-12)
+            cal = m.apply_calibrator(json.loads(json.dumps(rec["calibrator"], default=m._plain)), raw, rec["k"])
+            assert cal[0] == pytest.approx(days["p"][sel[0]], abs=1e-12)
         flagged = s["candidates"].get("logistic+flags")
         if flagged is not None:
             # 2022 takes the pre-commit's named list (discovery's own stage-3 rules), 2023 and 2024 a new search.
             assert set(flagged["flags_by_confirm_year"]) == {2021, 2022, 2023}
             assert flagged["flags_by_confirm_year"][2021] == pc["series"][key]["walk_forward_2022_flags"]
+    # Stage 3's daily file: every capped rule's firing days in 2022-2024 with the outcome.
+    sd = (tmp_path / "disc").glob("stage3_days-*.parquet")
+    import pyarrow.parquet as pq
+
+    st = pq.read_table(next(sd))
+    assert set(st.column_names) == set(d.STAGE3_DAY_COLUMNS) and set(st.column("year").to_pylist()) <= {2022, 2023, 2024}
 
 
 def test_a_walk_forward_year_never_reads_a_later_years_label(step4):
     data, pc, sha, st2, st3 = step4
-    a = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)
-    b = m.walk_forward(_flip_from(data, "2024-01-01"), pc, sha, st2, st3, beam=100, keys=KEYS)
+    a = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)[0]
+    b = m.walk_forward(_flip_from(data, "2024-01-01"), pc, sha, st2, st3, beam=100, keys=KEYS)[0]
     for key in KEYS:
         for name, c in a["series"][key]["candidates"].items():
             ya, yb = c["section8"]["by_year"], b["series"][key]["candidates"][name]["section8"]["by_year"]
             assert ya[2022] == yb[2022] and ya[2023] == yb[2023], (key, name)
+
+
+def test_the_holdout_labels_never_reach_step_4(small, tmp_path):
+    """Owner's test (2026-12-19 04:29 NY): flipping every label from 2025-01-02 leaves the walk-forward
+    document and its daily file byte-identical."""
+    data, pc, sha, st2, st3 = _step4(synth(until="2025-07-01"), tmp_path)
+    flipped = _flip_from(data, "2025-01-02")
+    out = []
+    for dd in (data, flipped):
+        doc, days, models = m.walk_forward(dd, pc, sha, st2, st3, beam=100, keys=KEYS)
+        out.append((json.dumps(doc, sort_keys=True, default=m._plain).encode(),
+                    m.write_parquet(m.days_table(days), tmp_path / "days.parquet"),
+                    json.dumps(models, sort_keys=True, default=m._plain).encode()))
+    assert out[0] == out[1]
+    assert not any(str(v).startswith("2025") for v in m.days_table(m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)[1]).column("date").to_pylist())
 
 
 def test_step_4_refuses_anything_the_pre_commit_does_not_name(step4):
@@ -443,29 +493,35 @@ def test_step_4_refuses_anything_the_pre_commit_does_not_name(step4):
         ({**pc, "walk_forward": {**pc["walk_forward"], "flags": "a list fixed in 2021"}}, sha, st2, st3),
         ({**pc, "model_version": "outlook-model 2"}, sha, st2, st3),
     ]
+    flags_for = m.flag_source(data, pc, 100)
     for args in bad:
         with pytest.raises(SystemExit):
-            m.walk_forward(data, *args, beam=100, keys=KEYS)
+            m.prepare(data, *args, flags_for, keys=KEYS)
     key = KEYS[0]
     other_cols = json.loads(json.dumps(pc))
     other_cols["series"][key]["columns"] = other_cols["series"][key]["columns"][:-1]
     with pytest.raises(SystemExit, match="columns"):
-        m.walk_forward(data, other_cols, sha, st2, st3, beam=100, keys=[key])
+        m.prepare(data, other_cols, sha, st2, st3, flags_for, keys=[key])
     other_folds = json.loads(json.dumps(pc))
     other_folds["series"][key]["calibration_years"]["walk_forward"]["main"]["2022"] = [2021]
     with pytest.raises(SystemExit, match="folds"):
-        m.walk_forward(data, other_folds, sha, st2, st3, beam=100, keys=[key])
+        m.prepare(data, other_folds, sha, st2, st3, flags_for, keys=[key])
     other_ll = json.loads(json.dumps(pc))
     champ = other_ll["series"][key]["champion"]
     other_ll["series"][key]["cv_log_loss"][champ] += 0.01
     with pytest.raises(SystemExit, match="CV log loss"):
-        m.walk_forward(data, other_ll, sha, st2, st3, beam=100, keys=[key])
+        m.prepare(data, other_ll, sha, st2, st3, flags_for, keys=[key])
 
 
 def test_the_walk_forward_runs_once(tmp_path):
     ledger = tmp_path / "walk_forward_ledger.jsonl"
-    assert m.wf_ledger_start(ledger, "a" * 64, "c0ffee") == 0
-    assert m.wf_ledger_start(ledger, "a" * 64, "c0ffee") == 1  # a crash before the result may restart, logged
+    outputs = m.wf_outputs(tmp_path, "a" * 64)
+    assert m.wf_ledger_start(ledger, "a" * 64, "c0ffee", outputs) == 0
+    assert m.wf_ledger_start(ledger, "a" * 64, "c0ffee", outputs) == 1  # a crash before any file may restart, logged
+    outputs["days"].write_bytes(b"x")  # a crash between the files and the result line still counts as a run
+    with pytest.raises(SystemExit, match="exists already"):
+        m.wf_ledger_start(ledger, "a" * 64, "c0ffee", outputs)
+    outputs["days"].unlink()
     m.log(ledger, {"event": "result", "precommit_sha256": "a" * 64})
     for pc_sha in ("a" * 64, "b" * 64):
         with pytest.raises(SystemExit, match="already ran"):
