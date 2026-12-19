@@ -496,6 +496,8 @@ One definition per metric (`packages/domain/src/strategy/metrics.ts` and its sib
 
 **Flow measures (N556, N557, ADR 0152; 2026-12-03).** **Close location** = (close − low) ÷ (high − low) of the daily bar, unknown when high = low; **Relative volume** has an Average choice, mean (the default, unchanged) or median. The factor store adds `abnormal_volume` (the day's volume ÷ the median of the 50 prior stored volumes, the day itself never in it; unknown under 50 days, with a missing volume or a zero median) and `close_location`; rows stored before N556 were filled once on the companion (N558). Both were computed from IEX bars until 2026-12-05 (§16.8).
 
+**Lower wick (N798; 2026-12-19).** **Lower wick** = (the lower of open and close − low) ÷ (high − low) of the daily bar, 0 with no lower wick, unknown when high = low; stocks and ETFs only. At least 0.5 is the long-lower-wick capitulation candle of the BNF deviation campaign.
+
 Ranking accepts every category; a member without a value is left out as "no value" (N64).
 
 #### 8.7.2 Position values
