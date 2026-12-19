@@ -118,7 +118,8 @@ export type FetchKind =
   | 'lab_runs'
   | 'lab_symbol_bars'
   | 'index_outlook_calls'
-  | 'index_quotes';
+  | 'index_quotes'
+  | 'alpaca_probe';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

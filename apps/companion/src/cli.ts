@@ -4,7 +4,7 @@ import { CompanionClient } from './api';
 import { companionHome } from './paths';
 import { COMPANION_VERSION, platformName, runCompanion } from './companion';
 import { newConfig, readConfig, tokenHint, writeConfig } from './config';
-import type { IndexQuotesRead } from './lab-index';
+import type { AlpacaCheckRead, IndexQuotesRead } from './lab-index';
 import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
@@ -715,14 +715,37 @@ async function labPremarket(args: string[], home: string): Promise<number> {
  */
 async function labIndex(args: string[], home: string): Promise<number> {
   const action = args[0];
-  if (action !== 'fetch' && action !== 'status' && action !== 'quotes') {
-    err('Usage: tm-companion lab-index <fetch|status|quotes> [--series a,b]');
+  if (
+    action !== 'fetch' &&
+    action !== 'status' &&
+    action !== 'quotes' &&
+    action !== 'alpaca-check'
+  ) {
+    err('Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check> [--series a,b]');
     return 2;
   }
   const config = await readConfig(home);
   if (!config) {
     err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
     return 2;
+  }
+  if (action === 'alpaca-check') {
+    // The owner's one-off check of what the Alpaca plan covers (outlook-model 4): the app runs
+    // fixed GET requests with the admin's key; nothing is subscribed, signed or accepted.
+    const { CloudData } = await import('./cloud-data');
+    const { writeAlpacaCheck } = await import('./lab-index');
+    const cloud = new CloudData(
+      new CompanionClient({ apiBase: config.apiBase, token: config.token }),
+      { pollMs: 2_000 },
+    );
+    const answer = await cloud.ask<AlpacaCheckRead>('alpaca_probe', {});
+    const file = await writeAlpacaCheck(home, answer);
+    for (const s of answer.steps)
+      out(
+        `${s.name.padEnd(36)} ${String(s.status).padEnd(5)} ${s.message ?? JSON.stringify(s.summary ?? {}).slice(0, 160)}`,
+      );
+    out(`written to ${file}`);
+    return 0;
   }
   const index = await import('./lab-index');
   const local = { home, port: config.pgPort, password: config.pgPassword };
