@@ -167,7 +167,7 @@ export interface OutlookSession {
 }
 
 /** When the two snapshots are due, New York time (spec §4). */
-export const OUTLOOK_DUE: Record<OutlookSnapshot, string> = { close: '16:30', preopen: '09:10' };
+export const OUTLOOK_DUE: Record<OutlookSnapshot, string> = { close: '21:30', preopen: '09:10' };
 
 /**
  * The session a snapshot made now is for. The close snapshot is for the
@@ -214,9 +214,10 @@ export function premarketCutoff(day: string, now: Date): string {
 /** How a run stands against its due time: what the record says about a late run. */
 export function runTiming(kind: OutlookSnapshot, session: OutlookSession, now: Date) {
   const open = regularSession(session.day)?.open;
-  const due = kind === 'close' ? regularSession(session.prior)?.close : open;
-  // 16:30 is half an hour after the close; 09:10 is twenty minutes before the open.
-  const dueAt = due ? Date.parse(due) + (kind === 'close' ? 30 : -20) * 60_000 : now.getTime();
+  const due = kind === 'close' ? regularSession(session.prior)?.open : open;
+  // 21:30 is twelve hours after the prior session's open (half days too; owner, 2026-12-18);
+  // 09:10 is twenty minutes before the open.
+  const dueAt = due ? Date.parse(due) + (kind === 'close' ? 720 : -20) * 60_000 : now.getTime();
   return {
     ranAt: now.toISOString(),
     ranAtNewYork: nyClock.format(now),
@@ -431,8 +432,8 @@ export async function freezeSnapshot(
   }
   await deps.prepare?.(kind, session, now);
   if (options.waitForCloses !== undefined) {
-    // The clock's runs: known before the stage starts. The VIX has no stand-in, and until
-    // 16:44 the evening snapshot holds out for the indexes' own closes.
+    // The clock's runs: known before the stage starts. The VIX has no stand-in; with
+    // waitForCloses the snapshot holds out for the indexes' own closes.
     const missing = await indexSeriesMissing(sql, session.prior, OUTLOOK_QUOTE_SERIES);
     if (missing.includes('vix'))
       return {

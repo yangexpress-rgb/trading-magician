@@ -198,6 +198,19 @@ def test_fred_reads_the_observation_dated_the_session_before_the_close():
     assert o.fred_as_of(later, day) == o.fred_as_of(baa, day)
 
 
+def test_on_a_bond_market_holiday_the_last_published_fred_value_is_in_force():
+    # FRED publishes nothing on Columbus Day; 2024-10-14 was an NYSE session.
+    days = [d for d in (dt.date(2024, 9, 1) + dt.timedelta(days=k) for k in range(60)) if d.weekday() < 5]
+    baa = {d: 1.5 + 0.01 * k for k, d in enumerate(days) if d != dt.date(2024, 10, 14)}
+    level, change = o.fred_as_of(baa, dt.date(2024, 10, 14))
+    assert level == baa[dt.date(2024, 10, 11)] and np.isfinite(change)
+    # An ordinary day without an observation is still empty (not posted yet), never an older value.
+    gone = {d: v for d, v in baa.items() if d != dt.date(2024, 10, 16)}
+    assert np.isnan(o.fred_as_of(gone, dt.date(2024, 10, 16))[0])
+    assert o.bond_holiday(dt.date(2017, 11, 10)) and o.bond_holiday(dt.date(2018, 11, 12)) and o.bond_holiday(dt.date(2021, 12, 31))
+    assert not o.bond_holiday(dt.date(2024, 10, 15)) and not o.bond_holiday(dt.date(2024, 11, 28))
+
+
 def prior(**over):
     base = dict(day=dt.date(2024, 5, 1), r1=-0.004, r5=-0.012, rsi2=30.0, vix=18.0, vix_change=0.05, down_days=3, credit=0.05, breadth=0.6)
     return o.PriorClose(**{**base, **over})

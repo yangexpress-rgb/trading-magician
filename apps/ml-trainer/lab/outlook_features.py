@@ -339,8 +339,9 @@ def _rsi_rows(C: np.ndarray, n: int, restart: bool = False) -> np.ndarray:
 
 def _lagged(obs: dict[dt.date, float], dates: list[dt.date], sessions: int = 20) -> tuple[np.ndarray, np.ndarray]:
     """A daily FRED series as usable at each close of ``dates`` (consecutive sessions): the
-    observation dated the session before (``ol.fred_as_of``, reading 5) and its change over
-    ``sessions`` observations; empty where that dated observation is not held."""
+    observation dated the session before (``ol.fred_as_of``, reading 5; on a bond-market holiday
+    the last one published) and its change over ``sessions`` observations; empty where that
+    observation is not held."""
     level = np.full(len(dates), np.nan)
     change = np.full(len(dates), np.nan)
     if not obs:
@@ -349,7 +350,7 @@ def _lagged(obs: dict[dt.date, float], dates: list[dt.date], sessions: int = 20)
     pos = {d: k for k, d in enumerate(keys)}
     vals = np.array([obs[k] for k in keys])
     for l in range(1, len(dates)):
-        k = pos.get(dates[l - 1])
+        k = ol.fred_index(keys, pos, dates[l - 1])
         if k is None:
             continue
         level[l] = vals[k]

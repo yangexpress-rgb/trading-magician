@@ -102,6 +102,8 @@ def test_the_evening_snapshot_reads_nothing_after_the_prior_close(tmp_path):
     assert features["prior_close"]["day"] == str(last) and features["event_day"] is True
     assert features["members"] == 12 and features["members_priced"] == 12 and features["close_source"] == "official"
     assert len(features["top10"]) == 10 and "implied_move" not in features
+    # No BAA10Y held: the credit input is stored as missing with its reason, not filled.
+    assert features["missing_inputs"] == [{"input": "baa10y", "reason": f"BAA10Y dated {dates[-3]} not held at the freeze (newest held: none)"}]
     # The same month again: the stored version is read back, not fitted again.
     again = live.snapshot(lake, series_of(official, vix, without=(day,)), pm, set(), day, last, "close", tmp_path, now)
     assert again["version_fitted_now"] is False and again["version"] == version
