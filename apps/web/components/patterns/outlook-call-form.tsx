@@ -3,21 +3,22 @@
 import {
   OUTLOOK_CALL_CONFIDENCES,
   OUTLOOK_CALL_REASON_MAX,
-  OUTLOOK_INDEX_NAMES,
+  OUTLOOK_INDEX_PLAIN_NAMES,
   type OutlookIndex,
 } from '@tm/domain';
 import { Button, SelectField, TextField } from '@tm/ui';
-import { useActionState } from 'react';
+import { useActionState, useState } from 'react';
 import {
   recordOutlookCallAction,
   type OutlookCallState,
 } from '@/app/(app)/(patterns)/pattern-lab/actions';
 
 /**
- * The owner's pre-open call (ML spec v1.4 §6b, N793): Up or Down with a
- * confidence for each index, and one short reason. Until the 09:30 open a new
- * entry replaces the call for that index; every entry is kept with its time
- * and the last one is scored (N794).
+ * The owner's pre-open call (ML spec v1.4 §6b, N793): Up or Down with how sure, for each
+ * index, and one short reason. Until the 09:30 open a new entry replaces the call for that
+ * index; every entry is kept with its time and the last one is scored (N794). Wording from the
+ * owner's card wording spec v1 (2026-12-19): "How sure?" is greyed while the direction is
+ * "No call", so a lone percentage never shows beside no call.
  */
 export function OutlookCallForm({
   day,
@@ -33,48 +34,62 @@ export function OutlookCallForm({
     recordOutlookCallAction,
     {},
   );
+  const [directions, setDirections] = useState<Partial<Record<OutlookIndex, string>>>({});
   return (
     <form action={action} className="space-y-3" data-testid="outlook-call-form">
       <input type="hidden" name="day" value={day} />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {indexes.map((index) => (
-          <div key={index} className="contents">
-            <SelectField
-              label={`${OUTLOOK_INDEX_NAMES[index]} direction`}
-              name={`${index}-direction`}
-              defaultValue=""
-            >
-              <option value="">{called.includes(index) ? 'Keep my call' : 'No call'}</option>
-              <option value="up">Up</option>
-              <option value="down">Down</option>
-            </SelectField>
-            <SelectField
-              label={`${OUTLOOK_INDEX_NAMES[index]} confidence`}
-              name={`${index}-confidence`}
-              defaultValue="60"
-            >
-              {OUTLOOK_CALL_CONFIDENCES.map((c) => (
-                <option key={c} value={c}>
-                  {c}%
-                </option>
-              ))}
-            </SelectField>
-          </div>
-        ))}
+        {indexes.map((index) => {
+          const plain = OUTLOOK_INDEX_PLAIN_NAMES[index];
+          const none = !directions[index];
+          return (
+            <div key={index} className="contents">
+              <SelectField
+                label={`${plain} today`}
+                name={`${index}-direction`}
+                defaultValue=""
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  setDirections((d) => ({ ...d, [index]: value }));
+                }}
+              >
+                <option value="">{called.includes(index) ? 'Keep my call' : 'No call'}</option>
+                <option value="up">Up</option>
+                <option value="down">Down</option>
+              </SelectField>
+              <SelectField
+                label="How sure?"
+                aria-label={`How sure, ${plain}?`}
+                name={`${index}-confidence`}
+                defaultValue="60"
+                disabled={none}
+                className="disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {OUTLOOK_CALL_CONFIDENCES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}%
+                  </option>
+                ))}
+              </SelectField>
+            </div>
+          );
+        })}
       </div>
       <TextField
-        label="Reason (optional)"
+        label="Why? (optional)"
         name="reason"
         maxLength={OUTLOOK_CALL_REASON_MAX}
         placeholder="e.g. oversold after three down days, strong pre-market"
       />
+      <p className="text-xs text-ink-muted">
+        Up means you expect the index to finish today higher than it finished the day before.
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={pending}>
-          {called.length > 0 ? 'Replace my call' : 'Freeze my call'}
+          Save my call
         </Button>
         <span className="text-xs text-ink-muted">
-          You can replace a call until the 09:30 open (New York). Every entry is kept with its time;
-          the last one is scored.
+          You can change it until 9:30 AM New York time. The last one saved is the one scored.
         </span>
       </div>
       {state.error && (

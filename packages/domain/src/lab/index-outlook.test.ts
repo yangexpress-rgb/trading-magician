@@ -13,6 +13,12 @@ import {
   outlookRuleWords,
   OUTLOOK_MODEL_NOT_PASSED,
   outlookResultLines,
+  outlookResultRows,
+  outlookNyDayTime,
+  outlookNyTime,
+  outlookSessionWords,
+  OUTLOOK_LABEL_WORDS,
+  OUTLOOK_SOURCE_NAMES,
   outlookRevisedWords,
   outlookScore,
   outlookShownDay,
@@ -288,7 +294,7 @@ describe('frozen snapshots and scoring (N794)', () => {
     expect(outlookRuleWords({ ...parsed.rules![0]!, live: { days: 1, upDays: 0 } }).record).toMatch(
       /Live so far: 1 day, up on 0\.$/,
     );
-    expect(OUTLOOK_MODEL_NOT_PASSED).toBe('did not pass its test');
+    expect(OUTLOOK_MODEL_NOT_PASSED).toBe('not yet proven');
     // One series withheld for the day (no pre-market move), with the inputs that were missing.
     const gone = OutlookSnapshotPush.parse({
       ...push,
@@ -329,6 +335,18 @@ describe('frozen snapshots and scoring (N794)', () => {
         indexes: [{ ...ix, headline: [{ label: 'cc', source: 'model' }] }],
       }).success,
     ).toBe(false);
+  });
+
+  it('names the series, sources and times in plain words (card wording spec v1)', () => {
+    expect(OUTLOOK_LABEL_WORDS).toEqual({
+      cc: 'Up for the day',
+      co: 'Up at the open',
+      oc: 'Up after the open',
+    });
+    expect(OUTLOOK_SOURCE_NAMES.premarket).toBe("this morning's pre-market move");
+    expect(outlookNyDayTime('2026-12-18T22:48:13Z')).toBe('Fri, Dec 18, 5:48 PM ET');
+    expect(outlookNyTime('2026-12-21T13:42:00Z')).toBe('8:42 AM ET');
+    expect(outlookSessionWords('2026-12-21')).toBe('Mon, Dec 21, 2026');
   });
 
   it('a left-out named headline from with_model leads with base (owner, review of PR 731)', () => {
@@ -429,6 +447,31 @@ describe('frozen snapshots and scoring (N794)', () => {
     expect(outlookResultLines(outcome, [evening, lateOpen], [call])).toEqual([
       { who: 'close', source: 'vix', pUp: 0.56, hit: false },
       { who: 'call', pUp: 1 - 0.7, hit: true },
+    ]);
+    // The card's "How it went" rows (wording spec v1 §4): for the day, at the open, after the
+    // open; the late pre-open number falls back to the evening one; no call at the open.
+    expect(outlookResultRows(outcome, [evening, lateOpen], [call])).toEqual([
+      {
+        label: 'cc',
+        ret: -0.004,
+        benchmark: { source: 'vix', pUp: 0.56, hit: false },
+        model: null,
+        call: { direction: 'down', confidence: 70, hit: true },
+      },
+      {
+        label: 'co',
+        ret: 0.001,
+        benchmark: { source: 'base', pUp: 0.55, hit: true },
+        model: null,
+        call: null,
+      },
+      {
+        label: 'oc',
+        ret: -0.005,
+        benchmark: null,
+        model: null,
+        call: { direction: 'down', confidence: 70, hit: true },
+      },
     ]);
     expect(outlookScore(0.5, 0.01).hit).toBeNull();
     // A flat day counts as down.
