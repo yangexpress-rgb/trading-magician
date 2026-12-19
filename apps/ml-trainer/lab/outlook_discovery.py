@@ -74,6 +74,7 @@ WILSON_Z = 1.645
 PREMARKET_COVERAGE = 0.5  # median share of weight traded by 09:05 (readings 4 and 19)
 BEAM = 300  # the strongest pairs (and triples, for the pre-open 4th condition) extended by one more condition
 SHUFFLES = 100
+BASELINE_EXCESS = 0.05  # pre-open close-to-close: up rate at least 5 points above (below) the baseline on the rule's days
 MIN_YEAR_DAYS = 5  # a validation year with fewer firing days is "too few days": neither held nor failed
 
 #: The ten models: (index, label, snapshot).
@@ -273,6 +274,7 @@ class Found:
     k: np.ndarray
     tried: dict[str, int]
     top_triples: np.ndarray  # (<=BEAM, 3) strongest triples by |z| (handed to the pre-open search)
+    s: np.ndarray | None = None  # with a baseline: its up probabilities summed over each rule's days
 
 
 def _z(k: np.ndarray, n: np.ndarray, p0: float) -> np.ndarray:
@@ -280,10 +282,24 @@ def _z(k: np.ndarray, n: np.ndarray, p0: float) -> np.ndarray:
         return np.where(n > 0, (k - n * p0) / np.sqrt(np.maximum(n, 1) * p0 * (1 - p0)), 0.0)
 
 
-def _strong(n: np.ndarray, k: np.ndarray) -> np.ndarray:
+def _strong(n: np.ndarray, k: np.ndarray, s: np.ndarray | None = None) -> np.ndarray:
+    """Stage 1's bar: an up rate of 60% or more (40% or less) with 60 days; against a baseline
+    (``s``, its probabilities summed over the rule's days), an up rate at least 5 points above
+    (below) the baseline's mean on those same days (reading 41)."""
     with np.errstate(all="ignore"):
         r = np.where(n > 0, k / np.maximum(n, 1), 0.5)
+        if s is not None:
+            x = np.where(n > 0, (k - s) / np.maximum(n, 1), 0.0)
+            return (n >= MIN_DISCOVER_DAYS) & ((x >= BASELINE_EXCESS) | (x <= -BASELINE_EXCESS))
     return (n >= MIN_DISCOVER_DAYS) & ((r >= DISCOVER_UP) | (r <= DISCOVER_DOWN))
+
+
+def _zq(k: np.ndarray, n: np.ndarray, s: np.ndarray | None, p0: float) -> np.ndarray:
+    """|z| of a rule's up days against the flat base rate, or against the baseline's sum."""
+    if s is None:
+        return np.abs(_z(k, n, p0))
+    with np.errstate(all="ignore"):
+        return np.where(n > 0, np.abs(k - s) / np.sqrt(np.maximum(n, 1) * 0.25), 0.0)
 
 
 def _encode(rules: np.ndarray, K: int) -> np.ndarray:
@@ -305,14 +321,17 @@ def search(
     allow: np.ndarray | None = None,
     bases: np.ndarray | None = None,
     beam: int = BEAM,
+    q: np.ndarray | None = None,
 ) -> Found:
     """Stage 1 over the window ``win`` (rows with a label): all single conditions, all pairs of
     conditions on different columns, the ``beam`` strongest pairs (by |z| against the window's base
     rate, with 60 days) extended by a third condition, and for the pre-open search the strongest
     triples (its own and ``bases``, the evening search's) extended by a fourth from the pre-market
     family. ``need_pre``: a rule needs at least one pre-open condition. ``allow``: the conditions
-    this snapshot may use (the evening search leaves the pre-open columns out). Rules come back
-    in the caller's condition ids."""
+    this snapshot may use (the evening search leaves the pre-open columns out). ``q``: a baseline's
+    up probability per row (the pre-open close-to-close family): the bar and the beam then read
+    each rule's excess over the baseline on its own days. Rules come back in the caller's
+    condition ids."""
     sub = np.flatnonzero(allow) if allow is not None else np.arange(len(M))
     local = np.full(len(M), -1, np.int64)
     local[sub] = np.arange(len(sub))
@@ -326,40 +345,47 @@ def search(
     yw = (y[w] > 0).astype(np.float32)
     A = M[:, w].astype(np.float32)
     p0 = float(yw.mean()) if len(yw) else 0.5
+    qw = q[w].astype(np.float32) if q is not None else None
     tried = {"one": 0, "two": 0, "three": 0, "four": 0}
     rules_out: list[np.ndarray] = []
     n_out: list[np.ndarray] = []
     k_out: list[np.ndarray] = []
+    s_out: list[np.ndarray] = []
 
-    def keep(r: np.ndarray, n: np.ndarray, k: np.ndarray) -> None:
-        s = _strong(n, k)
+    def keep(r: np.ndarray, n: np.ndarray, k: np.ndarray, sq: np.ndarray | None) -> None:
+        s = _strong(n, k, sq)
         if s.any():
             pad = np.full((int(s.sum()), 4), -1, np.int64)
             pad[:, : r.shape[1]] = r[s]
             rules_out.append(pad)
             n_out.append(n[s])
             k_out.append(k[s])
+            s_out.append(sq[s] if sq is not None else np.zeros(int(s.sum())))
 
     # One condition.
     n1, k1 = A.sum(1), A @ yw
+    s1 = A @ qw if qw is not None else None
     one = np.flatnonzero(pre) if need_pre else np.arange(K)
     tried["one"] = len(one)
-    keep(one[:, None], n1[one], k1[one])
+    keep(one[:, None], n1[one], k1[one], s1[one] if s1 is not None else None)
     # Two.
     N2, K2 = A @ A.T, (A * yw) @ A.T
+    S2 = (A * qw) @ A.T if qw is not None else None
     i, j = np.triu_indices(K, 1)
     ok = feat[i] != feat[j]
     if need_pre:
         ok &= pre[i] | pre[j]
     i, j = i[ok], j[ok]
     n2, k2 = N2[i, j], K2[i, j]
+    s2 = S2[i, j] if S2 is not None else None
     tried["two"] = len(i)
-    keep(np.c_[i, j], n2, k2)
+    keep(np.c_[i, j], n2, k2, s2)
     # Three: the strongest pairs, one more condition on another column.
-    z2 = np.where(n2 >= MIN_DISCOVER_DAYS, np.abs(_z(k2, n2, p0)), -1.0)
+    z2 = np.where(n2 >= MIN_DISCOVER_DAYS, _zq(k2, n2, s2, p0), -1.0)
     top = np.argsort(-z2, kind="stable")[: min(beam, int((z2 >= 0).sum()))]
     trip = np.zeros((0, 3), np.int64)
     n3 = k3 = np.zeros(0)
+    s3 = np.zeros(0) if qw is not None else None
     if len(top):
         bi, bj = i[top], j[top]
         P = A[bi] * A[bj]
@@ -367,21 +393,25 @@ def search(
         r, c = np.nonzero((feat[None, :] != feat[bi][:, None]) & (feat[None, :] != feat[bj][:, None]))
         trip = np.sort(np.c_[bi[r], bj[r], c], axis=1)
         n3, k3 = N3[r, c], K3[r, c]
+        if qw is not None:
+            s3 = ((P * qw) @ A.T)[r, c]
         if need_pre:
             sel = pre[trip].any(1)
             trip, n3, k3 = trip[sel], n3[sel], k3[sel]
+            s3 = s3[sel] if s3 is not None else None
         _, first = np.unique(_encode(trip, K), return_index=True)
         trip, n3, k3 = trip[first], n3[first], k3[first]
+        s3 = s3[first] if s3 is not None else None
     tried["three"] = len(trip)
-    keep(trip, n3, k3)
-    z3 = np.where(n3 >= MIN_DISCOVER_DAYS, np.abs(_z(k3, n3, p0)), -1.0)
+    keep(trip, n3, k3, s3)
+    z3 = np.where(n3 >= MIN_DISCOVER_DAYS, _zq(k3, n3, s3, p0), -1.0)
     top3 = trip[np.argsort(-z3, kind="stable")[: min(beam, int((z3 >= 0).sum()))]]
     # Four (pre-open): the strongest triples, a fourth condition from the pre-market family.
     if need_pre and premarket.any():
         base = top3 if bases is None or not len(bases) else np.unique(np.r_[top3, bases], axis=0)
         P = A[base[:, 0]] * A[base[:, 1]] * A[base[:, 2]]
         nb, kb = P.sum(1), P @ yw
-        zb = np.where(nb >= MIN_DISCOVER_DAYS, np.abs(_z(kb, nb, p0)), -1.0)
+        zb = np.where(nb >= MIN_DISCOVER_DAYS, _zq(kb, nb, P @ qw if qw is not None else None, p0), -1.0)
         base = base[np.argsort(-zb, kind="stable")[: min(beam, int((zb >= 0).sum()))]]
         if len(base):
             P = A[base[:, 0]] * A[base[:, 1]] * A[base[:, 2]]
@@ -391,17 +421,20 @@ def search(
             r, c = np.nonzero((feat[pm][None, :] != fb[:, :1]) & (feat[pm][None, :] != fb[:, 1:2]) & (feat[pm][None, :] != fb[:, 2:3]))
             quad = np.sort(np.c_[base[r], pm[c]], axis=1)
             n4, k4 = N4[r, c], K4[r, c]
+            s4 = ((P * qw) @ A[pm].T)[r, c] if qw is not None else None
             _, first = np.unique(_encode(quad, K), return_index=True)
             quad, n4, k4 = quad[first], n4[first], k4[first]
+            s4 = s4[first] if s4 is not None else None
             tried["four"] = len(quad)
-            keep(quad, n4, k4)
+            keep(quad, n4, k4, s4)
     if rules_out:
         rules = np.concatenate(rules_out)
-        n_all, k_all = np.concatenate(n_out), np.concatenate(k_out)
+        n_all, k_all, s_all = np.concatenate(n_out), np.concatenate(k_out), np.concatenate(s_out)
     else:
-        rules, n_all, k_all = np.zeros((0, 4), np.int64), np.zeros(0), np.zeros(0)
+        rules, n_all, k_all, s_all = np.zeros((0, 4), np.int64), np.zeros(0), np.zeros(0), np.zeros(0)
     rules = np.where(rules >= 0, sub[np.maximum(rules, 0)], -1)
-    return Found(rules, n_all.astype(int), np.rint(k_all).astype(int), tried, sub[top3] if len(top3) else top3)
+    return Found(rules, n_all.astype(int), np.rint(k_all).astype(int), tried, sub[top3] if len(top3) else top3,
+                 s_all.astype(float) if qw is not None else None)
 
 
 def rule_rows(M: np.ndarray, rules: np.ndarray, cols: np.ndarray | None = None) -> np.ndarray:
@@ -419,18 +452,29 @@ def rule_rows(M: np.ndarray, rules: np.ndarray, cols: np.ndarray | None = None) 
 # Stage 2: the 2021 check and near-duplicates
 
 
-def confirm(M: np.ndarray, rules: np.ndarray, n1: np.ndarray, k1: np.ndarray, y: np.ndarray, rows: np.ndarray) -> dict[str, np.ndarray]:
-    """2021 counts per rule; who passes or skips the check (reading 20)."""
+def confirm(M: np.ndarray, rules: np.ndarray, n1: np.ndarray, k1: np.ndarray, y: np.ndarray, rows: np.ndarray,
+            s1: np.ndarray | None = None, q: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """2021 counts per rule; who passes or skips the check (reading 20). With a baseline (``s1``
+    the discovery years' sum of its probabilities over each rule's days, ``q`` per row) the
+    direction is the side of the baseline the rule was found on, and 2021 must show an excess on
+    the same side (reading 41)."""
     cols = np.flatnonzero(rows & np.isfinite(y))
     F = rule_rows(M, rules, cols)
     n2 = F.sum(1)
     k2 = (F & (y[cols] > 0)).sum(1)
-    up = k1 / np.maximum(n1, 1) >= DISCOVER_UP
+    checked = n2 >= MIN_CONFIRM_DAYS
     with np.errstate(all="ignore"):
         r2 = np.where(n2 > 0, k2 / np.maximum(n2, 1), np.nan)
-    checked = n2 >= MIN_CONFIRM_DAYS
-    passed = np.where(checked, np.where(up, r2 > CONFIRM_UP, r2 < CONFIRM_DOWN), True)
-    return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed}
+    if s1 is None:
+        up = k1 / np.maximum(n1, 1) >= DISCOVER_UP
+        passed = np.where(checked, np.where(up, r2 > CONFIRM_UP, r2 < CONFIRM_DOWN), True)
+        return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed}
+    up = k1 - s1 > 0
+    s2 = F.astype(float) @ q[cols]
+    with np.errstate(all="ignore"):
+        x2 = np.where(n2 > 0, (k2 - s2) / np.maximum(n2, 1), np.nan)
+    passed = np.where(checked, np.where(up, x2 > 0, x2 < 0), True)
+    return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed, "s": s2}
 
 
 def collapse(M: np.ndarray, rules: np.ndarray, order_key: np.ndarray, rows: np.ndarray, chunk: int = 2048) -> np.ndarray:
@@ -531,13 +575,18 @@ def validate_rule(
         by = b & (yrs == yr)
         ny, ky = int(fy.sum()), int((fy & (y > 0)).sum())
         basey = float((y[by] > 0).mean()) if by.any() else float("nan")
+        # Against the baseline, a year holds when its up rate beats the baseline's mean on that
+        # year's own firing days (reading 41); otherwise against the year's base up rate.
+        bary = float(q[fy].mean()) if q is not None and ny else basey
         if ny < MIN_YEAR_DAYS:
             status = "too few days"
         else:
             enough += 1
-            status = "held" if ((ky / ny > basey) if up else (ky / ny < basey)) else "failed"
+            status = "held" if ((ky / ny > bary) if up else (ky / ny < bary)) else "failed"
         held += status == "held"
         years[str(yr)] = {"days": ny, "up": round(ky / ny, 4) if ny else None, "base": round(basey, 4) if by.any() else None, "status": status}
+        if q is not None:
+            years[str(yr)]["baseline"] = round(bary, 4) if ny else None
     clear = (lo > bar) if up else (hi < bar)
     out = {
         "days": n, "up_days": k, "up": round(k / n, 4) if n else None, "wilson": [round(lo, 4), round(hi, 4)],
@@ -618,6 +667,23 @@ def premarket_baselines(data: Data) -> dict[str, np.ndarray]:
     return out
 
 
+def _stages_1_2(sp: SeriesSpace, y: np.ndarray, win: dict[str, np.ndarray], *, need_pre: bool, allow: np.ndarray | None,
+                bases: np.ndarray | None, beam: int, q: np.ndarray | None) -> tuple[Found, dict[str, np.ndarray], np.ndarray, np.ndarray]:
+    """Stage 1, the 2021 check and the merge of near-duplicates for one series: the rules found,
+    the check, the rules that passed it, and those kept after merging (simplest, then strongest)."""
+    found = search(sp.M, sp.feat, sp.pre, sp.premarket, y, win["discover"], need_pre=need_pre, allow=allow, bases=bases, beam=beam, q=q)
+    c = confirm(sp.M, found.rules, found.n, found.k, y, win["confirm"], found.s, q)
+    s2 = np.flatnonzero(c["passed"])
+    size = (found.rules[s2] >= 0).sum(1)
+    with np.errstate(all="ignore"):
+        if found.s is None:
+            strength = -np.abs(found.k[s2] / np.maximum(found.n[s2], 1) - 0.5)
+        else:
+            strength = -np.abs((found.k[s2] - found.s[s2]) / np.maximum(found.n[s2], 1))
+    kept = s2[collapse(sp.M, found.rules[s2], np.vstack([size, strength]), win["through_confirm"])] if len(s2) else s2
+    return found, c, s2, kept
+
+
 def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None, *, stage3: bool = False,
         space: dict[tuple[str, str], SeriesSpace] | None = None, beam: int = BEAM, detail: bool = True,
         baselines: dict[str, np.ndarray] | None = None) -> dict[str, Any]:
@@ -626,7 +692,7 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
     Benjamini-Hochberg family apart (``BH_FAMILIES``); the pre-open close-to-close rules are
     tested against the pre-market baseline (``baselines``, fitted on the real labels when not given)."""
     space = space or spaces(data)
-    if stage3 and baselines is None:
+    if baselines is None:
         baselines = premarket_baselines(data)
     out: dict[str, Any] = {"targets": {}}
     top: dict[tuple[str, str], np.ndarray] = {}
@@ -642,27 +708,27 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
             # Drawn labels of their own (the baseline null): the evening triples handed to the
             # pre-open search come from these labels too, as in the real run.
             bases = search(sp.M, sp.feat, sp.pre, sp.premarket, y, win["discover"], need_pre=False, allow=~sp.pre, beam=beam).top_triples
-        found = search(sp.M, sp.feat, sp.pre, sp.premarket, y, win["discover"], need_pre=snapshot == "preopen",
-                       allow=None if snapshot == "preopen" else ~sp.pre, bases=bases, beam=beam)
-        if snapshot == "close":
-            top[(index, label)] = found.top_triples
-        c = confirm(sp.M, found.rules, found.n, found.k, y, win["confirm"])
-        s2 = np.flatnonzero(c["passed"])
-        size = (found.rules[s2] >= 0).sum(1)
-        with np.errstate(all="ignore"):
-            strength = -np.abs(found.k[s2] / np.maximum(found.n[s2], 1) - 0.5)
-        kept = s2[collapse(sp.M, found.rules[s2], np.vstack([size, strength]), win["through_confirm"])] if len(s2) else s2
         key = f"{index}-{label}-{snapshot}"
         family = bh_family(label, snapshot)
+        # The pre-open close-to-close family is screened against the pre-market baseline (reading 41).
+        q_all = baselines[index] if family == "preopen_cc" else None
+        found, c, s2, kept = _stages_1_2(sp, y, win, need_pre=snapshot == "preopen",
+                                         allow=None if snapshot == "preopen" else ~sp.pre, bases=bases, beam=beam, q=q_all)
+        if snapshot == "close":
+            top[(index, label)] = found.top_triples
         t: dict[str, Any] = {
             "bh_family": family, "tried": found.tried, "tried_total": int(sum(found.tried.values())),
             "stage1": int(len(found.rules)), "stage2_before_merge": int(len(s2)), "stage2": int(len(kept)),
             "not_checked_2021": int((~c["checked"][kept]).sum()),
         }
+        if detail and q_all is not None:
+            # What the flat 60%/55% bars would have kept, for the report (before/after).
+            f0, _c0, s20, kept0 = _stages_1_2(sp, y, win, need_pre=True, allow=None, bases=bases, beam=beam, q=None)
+            t["flat_bars"] = {"stage1": len(f0.rules), "stage2_before_merge": len(s20), "stage2": len(kept0)}
         if detail:
             t["survivors"] = [_rule_record(sp, found, c, r) for r in kept]
             fail = np.flatnonzero(~c["passed"])
-            z = np.abs(_z(found.k[fail], found.n[fail], 0.5))
+            z = _zq(found.k[fail], found.n[fail], found.s[fail] if found.s is not None else None, 0.5)
             t["near_misses"] = [_rule_record(sp, found, c, r) for r in fail[np.argsort(-z, kind="stable")[:20]]]
         if stage3 and len(kept):
             F = rule_rows(sp.M, found.rules[kept])
@@ -702,12 +768,17 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
 def _rule_record(sp: SeriesSpace, found: Found, c: dict[str, np.ndarray], r: int) -> dict[str, Any]:
     ids = [int(i) for i in found.rules[r] if i >= 0]
     n, k = int(found.n[r]), int(found.k[r])
+    disc: dict[str, Any] = {"days": n, "up": round(k / n, 4)}
+    conf: dict[str, Any] = {"days": int(c["n"][r]), "up": round(int(c["k"][r]) / int(c["n"][r]), 4) if c["n"][r] else None,
+                            "checked": bool(c["checked"][r])}
+    if found.s is not None:
+        disc["baseline"] = round(float(found.s[r]) / n, 4)
+        conf["baseline"] = round(float(c["s"][r]) / int(c["n"][r]), 4) if c["n"][r] else None
     return {
         "conditions": [sp.conds[i].as_dict() for i in ids],
         "direction": "up" if c["up"][r] else "down",
-        "discover": {"days": n, "up": round(k / n, 4)},
-        "confirm": {"days": int(c["n"][r]), "up": round(int(c["k"][r]) / int(c["n"][r]), 4) if c["n"][r] else None,
-                    "checked": bool(c["checked"][r])},
+        "discover": disc,
+        "confirm": conf,
         "tags": ([] if c["checked"][r] else ["not checked in 2021"])
         + (["pre-market only"] if all(sp.conds[i].family == "premarket" for i in ids) else []),
     }
@@ -741,11 +812,12 @@ def month_shuffle(days: np.ndarray, y: np.ndarray, order: dict[Any, int]) -> np.
     return out
 
 
-def drawn(y: np.ndarray, q: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Up/down labels drawn from the baseline's probabilities on the rows that hold a label."""
+def drawn(y: np.ndarray, q: np.ndarray, u: np.ndarray) -> np.ndarray:
+    """Up/down labels drawn from the baseline's probabilities on the rows that hold a label, with
+    the uniform draws ``u`` per row (one draw per day, shared by both indexes, reading 41)."""
     out = np.full(len(y), np.nan)
     ok = np.isfinite(y) & np.isfinite(q)
-    out[ok] = np.where(rng.uniform(size=int(ok.sum())) < q[ok], 1.0, -1.0)
+    out[ok] = np.where(u[ok] < q[ok], 1.0, -1.0)
     return out
 
 
@@ -755,12 +827,17 @@ def shuffled(data: Data, k: int, seed: int, baselines: dict[str, np.ndarray]) ->
     labels drawn from the pre-market baseline, which keeps the pre-market signal a month shuffle
     would destroy (owner's review of PR 712)."""
     order = month_order(data, np.random.default_rng([seed, k]))
+    # One uniform draw per calendar day, shared by both indexes: their drawn labels stay as
+    # correlated as their baselines (owner's re-review of PR 712).
+    all_days = np.unique(np.concatenate([f.days for f in data.frames.values()]))
+    u_day = np.random.default_rng([seed, k, 99]).uniform(size=len(all_days))
     out: dict[tuple[str, str, str], np.ndarray] = {}
-    for n_i, (index, frame) in enumerate(sorted(data.frames.items())):
+    for index, frame in sorted(data.frames.items()):
         moved = {label: month_shuffle(frame.days, frame.labels[label], order) for label in ("cc", "oc", "co")}
+        u = u_day[np.searchsorted(all_days, frame.days)]
         for _i, label, snapshot in (t for t in TARGETS if t[0] == index):
             if bh_family(label, snapshot) == "preopen_cc":
-                out[(index, label, snapshot)] = drawn(frame.labels[label], baselines[index], np.random.default_rng([seed, k, 99, n_i]))
+                out[(index, label, snapshot)] = drawn(frame.labels[label], baselines[index], u)
             else:
                 out[(index, label, snapshot)] = moved[label]
     return out
@@ -841,7 +918,7 @@ def settings() -> dict[str, Any]:
         "min_confirm_days": MIN_CONFIRM_DAYS, "confirm_bar": [CONFIRM_UP, CONFIRM_DOWN], "duplicate_jaccard": DUPLICATE_JACCARD,
         "setup_bar": [SETUP_UP, SETUP_DOWN], "bh_q": BH_Q, "years_to_hold": YEARS_TO_HOLD, "wilson_z": WILSON_Z,
         "premarket_coverage": PREMARKET_COVERAGE, "beam": BEAM, "left_out": LEFT_OUT,
-        "bh_families": BH_FAMILIES, "min_year_days": MIN_YEAR_DAYS,
+        "bh_families": BH_FAMILIES, "min_year_days": MIN_YEAR_DAYS, "preopen_cc_excess": BASELINE_EXCESS,
         "preopen_cc_bar": f"one-sided Poisson-binomial p of the up days against the {BASELINE_FEATURE}-only logistic fitted on 2016-{CONFIRM_YEAR}",
         "null": "evening and preopen_oc: one calendar-month order per run for both indexes and all labels; preopen_cc: labels drawn from the baseline",
     }
