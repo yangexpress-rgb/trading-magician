@@ -58,8 +58,8 @@ from lab import outlook as ol
 from lab import outlook_discovery as disc
 from lab.outlook_live import P_RANGE, YESTERDAY_STEP, logistic_fit
 
-MODEL_VERSION = "outlook-model 1"
-VERSION_DIR = "v1"
+MODEL_VERSION = "outlook-model 2"
+VERSION_DIR = "v2"
 
 FIRST_YEAR = 2016
 LAST_CV_YEAR = disc.CONFIRM_YEAR  # 2021: nothing later is read
@@ -98,9 +98,31 @@ MODEL_TYPES = ("logistic", "lightgbm")
 CALIBRATIONS = ("platt_shrink", "spline", "isotonic")
 SHRINK_GRID = tuple(round(0.05 * i, 2) for i in range(21))
 SPLINE_KNOTS = (0.05, 0.35, 0.65, 0.95)  # quantiles of the calibration year's logits
+#: A calibration input with fewer distinct probabilities than this (an intercept-only model gives one
+#: per year) carries no ranking to calibrate: the probabilities pass through unchanged (Mac's check of
+#: pre-commit 7d7c1769, where a constant 2017 mapped 2018 to 1% or 99%).
+CALIBRATION_MIN_DISTINCT = 20
+#: No calibrated probability leaves the range of the calibrator's own fitted values on its calibration
+#: rows by more than this (before Platt's shrink, which only pulls toward 50%): a guard against any
+#: other degenerate fit (owner, 2026-12-18 23:39 NY).
+CALIBRATION_RANGE_MARGIN = 0.05
 TAIL_HI, TAIL_LO = 0.65, 0.35
 TAIL_MIN_DAYS = 20
 TAIL_TOLERANCE = 0.10
+SE_MULT = 2.58  # a bucket or tail gap fails only beyond its points AND this many binomial standard errors
+#: Section 8 calibration-rule simulation (owner, 2026-12-18 23:38 / 23:40 NY): the TRUE probabilities are
+#: mean + sd x N(0, 1) (clipped to 2-98%), outcomes drawn from them; the reported probabilities are
+#: ``factor`` times as far from the mean (factor 1 = calibrated). A run fails when the slope, bucket or
+#: tail rule fails. Asserted at the reference spreads; reported at each champion's own spread.
+SIM_DAYS = 750
+SIM_RUNS = 1000
+SIM_SEED = 2021
+SIM_FACTORS = (1.0, 2.0, 3.0)
+SIM_REFERENCE_SD = (0.03, 0.05, 0.08)
+SIM_REFERENCE_MEAN = 0.53  # about the up share of the series
+SIM_MAX_FALSE_FAIL = 0.05
+SIM_MIN_CATCH_3X = 0.60
+TOO_FLAT = "too flat to judge calibration"
 TIE = 0.0005  # log loss within this of the best counts as a tie
 SEED = 2021
 #: CV uncertainty (owner's review of PR 721): paired bootstrap of calendar-month blocks.
@@ -116,10 +138,20 @@ SECTION8: dict[str, Any] = {
                         "statistic": "mean / sqrt(Newey-West long-run variance / n), Bartlett kernel, lag floor(4 (n/100)^(2/9))",
                         "pass_t": 2.0},
     "log_loss": "pooled log loss below every section 7 baseline's on the same days (base, yesterday, VIX-only; pre-open close-to-close also the pre-market move)",
-    "calibration_slope": {"fit": "least squares of the 0/1 outcome on p, with an intercept", "pass": [0.7, 1.3]},
-    "buckets": {"width": 0.1, "min_days": 30, "max_gap": 0.08, "rule": "no 10-point bucket with at least 30 days has an up rate more than 8 points from its mean p"},
-    "tails": {"high": 0.65, "low": 0.35, "min_days": 20, "max_gap": 0.10,
-              "rule": "each tail apart: with at least 20 days its up rate is within 10 points of its mean p; a tail with fewer days is not counted; the report says if no day left 0.40-0.60"},
+    "calibration_slope": {"fit": "least squares of the 0/1 outcome on p, with an intercept",
+                          "se": "Newey-West standard error of the slope (Bartlett kernel, the DM lag)",
+                          "rule": "fails only if the 95% interval (slope +/- 1.96 SE) lies entirely outside [0.7, 1.3] (owner, 2026-12-18 23:38 NY)",
+                          "band": [0.7, 1.3], "z": 1.96,
+                          "no_spread": "p with variance <= 1e-12 (a constant): no slope; the check counts as not passed. A base-rate "
+                                       "model fails section 8 anyway (Brier skill 0, no DM t), and one moved only by its yearly refits "
+                                       "has a wide slope interval and is judged by Brier skill and the baselines"},
+    "buckets": {"width": 0.1, "min_days": 30, "max_gap": 0.08, "se_mult": 2.58,
+                "rule": "a 10-point bucket with at least 30 days fails only if its gap (up rate minus mean p) exceeds 8 points AND "
+                        "2.58 x sqrt(mean p (1 - mean p) / days)"},
+    "tails": {"high": 0.65, "low": 0.35, "min_days": 20, "max_gap": 0.10, "se_mult": 2.58,
+              "rule": "each tail apart: with at least 20 days it fails only if its gap exceeds 10 points AND 2.58 x sqrt(mean p "
+                      "(1 - mean p) / days); a tail with fewer days is not counted; the report says if no day left 0.40-0.60"},
+    "reported_either_way": "the raw slope with its SE and interval; every bucket's and tail's gap with its SE and 95% interval",
     "years": {"need": 2, "rule": "Brier below the base rate's in at least 2 of 2022, 2023, 2024"},
     "reported_not_pass": ["accuracy", "AUC", "tiers by probability", "tiers with established setups (Strong when one fired, Mixed when the model points the other way, reading 9)"],
     "pass": "brier_skill (with the DM t), log_loss, calibration_slope, buckets, tails and years all hold",
@@ -305,7 +337,13 @@ def fit_logistic(X: np.ndarray, y: np.ndarray, C: float) -> Linear:
     mean, sd = Z.mean(0), Z.std(0)
     sd[sd == 0] = 1.0
     est = _logistic_estimator(C).fit((Z - mean) / sd, y.astype(int))
-    return Linear(keep, med, flagged, mean, sd, est.coef_[0].copy(), float(est.intercept_[0]))
+    coef = est.coef_[0].copy()
+    intercept = float(est.intercept_[0])
+    if not coef.any():
+        # No column kept: the penalty also pulls liblinear's intercept a little (0.3-0.7 points on
+        # the Mac's data); the model is then set to be exactly the fit rows' up share (base rate).
+        intercept = float(logit(np.array([float(np.mean(y))]))[0])
+    return Linear(keep, med, flagged, mean, sd, coef, intercept)
 
 
 @dataclass
@@ -385,30 +423,66 @@ def rcs_basis(x: np.ndarray, knots: np.ndarray) -> np.ndarray:
 
 
 def fit_calibrator(method: str, p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
-    """A calibrator fitted on the calibration year's out-of-sample probabilities (stored plainly)."""
+    """A calibrator fitted on the calibration years' out-of-sample probabilities (stored plainly).
+
+    Guards (outlook-model 2, owner 2026-12-18 23:39 NY):
+    - fewer than ``CALIBRATION_MIN_DISTINCT`` distinct probabilities: no ranking to calibrate, the
+      probabilities pass through unchanged (``identity``);
+    - slope floor of zero for Platt and the spline: when a one-input Platt fit on the calibration
+      rows has a slope below zero (the model ranked days the wrong way), the calibrator is flat at
+      those rows' up share (``flat``); isotonic is non-decreasing already;
+    - ``range``: the calibrator's fitted values on its own rows; ``apply_calibrator`` keeps every
+      output within ``CALIBRATION_RANGE_MARGIN`` of it."""
+    p = np.asarray(p, float)
     x = logit(p)
     yb = [bool(v) for v in y]
-    if method == "platt_shrink":
-        return {"method": method, **logistic_fit([[v] for v in x], yb)}
-    if method == "spline":
-        knots = np.quantile(x, SPLINE_KNOTS)
-        if np.all(np.diff(knots) > 1e-9):
-            return {"method": method, "knots": knots.tolist(), **logistic_fit(rcs_basis(x, knots).tolist(), yb)}
-        return {"method": method, "knots": None, **logistic_fit([[v] for v in x], yb)}
-    from sklearn.isotonic import IsotonicRegression
+    if len(np.unique(np.round(x, 9))) < CALIBRATION_MIN_DISTINCT:
+        c: dict[str, Any] = {"method": method, "identity": True}
+    elif method in ("platt_shrink", "spline"):
+        platt = logistic_fit([[v] for v in x], yb)
+        if platt["coef"][1] < 0:
+            c = {"method": method, "flat": float(np.mean(np.asarray(y, float)))}
+        elif method == "platt_shrink":
+            c = {"method": method, **platt}
+        else:
+            knots = np.quantile(x, SPLINE_KNOTS)
+            if np.all(np.diff(knots) > 1e-9):
+                c = {"method": method, "knots": knots.tolist(), **logistic_fit(rcs_basis(x, knots).tolist(), yb)}
+            else:
+                c = {"method": method, "knots": None, **platt}
+    else:
+        from sklearn.isotonic import IsotonicRegression
 
-    iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip").fit(np.asarray(p, float), np.asarray(y, float))
-    return {"method": method, "x": iso.X_thresholds_.tolist(), "y": iso.y_thresholds_.tolist()}
+        iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip").fit(p, np.asarray(y, float))
+        c = {"method": method, "x": iso.X_thresholds_.tolist(), "y": iso.y_thresholds_.tolist()}
+    fitted = _calibrate(c, p)
+    c["range"] = [float(fitted.min()), float(fitted.max())] if len(fitted) else [0.0, 1.0]
+    return c
+
+
+def _calibrate(c: dict[str, Any], p: np.ndarray) -> np.ndarray:
+    """The calibrator's curve before the range guard and before Platt's shrink."""
+    if c.get("identity"):
+        return clip(p)
+    if "flat" in c:
+        return clip(np.full(len(p), c["flat"]))
+    x = logit(p)
+    if c["method"] == "platt_shrink":
+        return clip(_lp(c, x[:, None]))
+    if c["method"] == "spline":
+        return clip(_lp(c, rcs_basis(x, np.asarray(c["knots"])) if c["knots"] is not None else x[:, None]))
+    return clip(np.interp(p, c["x"], c["y"]))
 
 
 def apply_calibrator(c: dict[str, Any], p: np.ndarray, k: float = 1.0) -> np.ndarray:
-    x = logit(p)
+    """Calibrated probabilities, kept within ``CALIBRATION_RANGE_MARGIN`` of the calibrator's fitted
+    range; Platt's shrink k then pulls them toward 50% (a flat Platt calibrator's too)."""
+    q = _calibrate(c, np.asarray(p, float))
+    lo, hi = c.get("range", [0.0, 1.0])
+    q = np.clip(q, lo - CALIBRATION_RANGE_MARGIN, hi + CALIBRATION_RANGE_MARGIN)
     if c["method"] == "platt_shrink":
-        q = _lp(c, x[:, None])
-        return clip(0.5 + k * (q - 0.5))
-    if c["method"] == "spline":
-        return clip(_lp(c, rcs_basis(x, np.asarray(c["knots"])) if c["knots"] is not None else x[:, None]))
-    return clip(np.interp(np.asarray(p, float), c["x"], c["y"]))
+        q = 0.5 + k * (q - 0.5)
+    return clip(q)
 
 
 # ---------------------------------------------------------------------------
@@ -430,28 +504,104 @@ def auc(p: np.ndarray, y: np.ndarray) -> float | None:
     return float((r[pos].sum() - pos.sum() * (pos.sum() + 1) / 2) / (pos.sum() * neg.sum()))
 
 
+def gap_test(p: np.ndarray, y: np.ndarray, max_gap: float) -> dict[str, Any]:
+    """One bucket's or tail's gap (up rate minus mean p) with its binomial SE and 95% interval; it
+    fails only beyond ``max_gap`` AND ``SE_MULT`` standard errors (owner, 2026-12-18 23:38 NY)."""
+    n = len(p)
+    mp, rate = float(p.mean()), float(y.mean())
+    gap = rate - mp
+    se = float(np.sqrt(mp * (1 - mp) / n))
+    return {"days": n, "mean_p": _r(mp), "up_rate": _r(rate), "gap": _r(gap), "se": _r(se),
+            "interval": [_r(gap - 1.96 * se), _r(gap + 1.96 * se)], "fails": bool(abs(gap) > max_gap and abs(gap) > SE_MULT * se)}
+
+
 def tails(p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
-    """The >= 65% and <= 35% days: a tail counts with at least 20 days and then passes when its up
-    rate is within 10 points of its mean probability (section 8's tail rule, on CV days)."""
+    """The >= 65% and <= 35% days: a tail counts with at least 20 days and then fails only when its
+    gap exceeds 10 points AND 2.58 standard errors (section 8's tail rule, on CV days too)."""
     out = {}
     for name, sel in (("high", p >= TAIL_HI), ("low", p <= TAIL_LO)):
         n = int(sel.sum())
-        mp = float(p[sel].mean()) if n else None
-        rate = float(y[sel].mean()) if n else None
-        gap = (rate - mp) if n else None
-        out[name] = {"days": n, "mean_p": _r(mp), "up_rate": _r(rate), "gap": _r(gap), "counted": n >= TAIL_MIN_DAYS,
-                     "ok": (n < TAIL_MIN_DAYS) or abs(gap) <= TAIL_TOLERANCE}
+        if not n:
+            out[name] = {"days": 0, "mean_p": None, "up_rate": None, "gap": None, "se": None, "interval": None,
+                         "counted": False, "ok": True}
+            continue
+        g = gap_test(p[sel], y[sel], TAIL_TOLERANCE)
+        counted = n >= TAIL_MIN_DAYS
+        out[name] = {**{k: v for k, v in g.items() if k != "fails"}, "counted": counted, "ok": not (counted and g["fails"])}
     return out
 
 
 def buckets(p: np.ndarray, y: np.ndarray) -> list[dict[str, Any]]:
+    """10-point buckets; one with at least 30 days fails only beyond 8 points AND 2.58 SE."""
     out = []
     for lo in np.round(np.arange(0.0, 1.0, 0.1), 1):
         sel = (p >= lo) & (p < lo + 0.1) if lo < 0.9 else p >= lo
         n = int(sel.sum())
         if n:
-            out.append({"from": float(lo), "days": n, "mean_p": _r(float(p[sel].mean())), "up_rate": _r(float(y[sel].mean()))})
+            g = gap_test(p[sel], y[sel], SECTION8["buckets"]["max_gap"])
+            out.append({"from": float(lo), **{k: v for k, v in g.items() if k != "fails"},
+                        "counted": n >= SECTION8["buckets"]["min_days"], "fails": n >= SECTION8["buckets"]["min_days"] and g["fails"]})
     return out
+
+
+def calibration_slope(q: np.ndarray, y: np.ndarray) -> dict[str, Any]:
+    """Least-squares slope of the 0/1 outcome on p with its Newey-West SE (the DM lag) and 95%
+    interval; fails only if the interval lies entirely outside [0.7, 1.3]."""
+    q, y = np.asarray(q, float), np.asarray(y, float)
+    n = len(q)
+    v = float(q.var())
+    if n < 3 or v <= 1e-12:
+        return {"slope": None, "se": None, "interval": None, "fails": False,
+                "note": "no spread in p: the slope rule cannot be tested and the check counts as not passed"}
+    qc = q - q.mean()
+    b = float(qc @ (y - y.mean()) / (qc @ qc))
+    e = (y - y.mean()) - b * qc
+    u = qc * e
+    L = min(hac_lag(n), n - 1)
+    lrv = float(u @ u) / n + 2 * sum((1 - lag / (L + 1)) * float(u[lag:] @ u[:-lag]) / n for lag in range(1, L + 1))
+    se = float(np.sqrt(max(lrv, 0.0) / n) / v)
+    z = SECTION8["calibration_slope"]["z"]
+    lo_b, hi_b = SECTION8["calibration_slope"]["band"]
+    lo, hi = b - z * se, b + z * se
+    return {"slope": _r(b, 4), "se": _r(se, 4), "interval": [_r(lo, 4), _r(hi, 4)], "fails": bool(hi < lo_b or lo > hi_b)}
+
+
+def simulate_calibration_rules(mean: float, sd: float, days: int = SIM_DAYS, runs: int = SIM_RUNS,
+                               seed: int = SIM_SEED) -> dict[str, Any]:
+    """Share of runs in which section 8's calibration rules (slope, buckets, tails) fail a model whose
+    reported probabilities are 1x (calibrated), 2x and 3x as far from ``mean`` as the true ones."""
+    rates: dict[str, float | None] = {}
+    if not np.isfinite(sd) or sd <= 1e-9:
+        rates = {f"{f:g}x": None for f in SIM_FACTORS}
+        return {"mean": _r(mean), "sd": _r(sd, 4), "days": days, "runs": runs, "fail_rate": rates, "too_flat": True,
+                "note": "no spread in p: no slope to test; counted as too flat"}
+    rng = np.random.default_rng([seed, round(sd * 1e6)])
+    fails = {f: 0 for f in SIM_FACTORS}
+    for _ in range(runs):
+        true = np.clip(mean + sd * rng.standard_normal(days), 0.02, 0.98)
+        y = (rng.uniform(size=days) < true).astype(float)
+        for f in SIM_FACTORS:
+            q = clip(mean + f * (true - mean))
+            fails[f] += any(calibration_fails(q, y).values())
+    rates = {f"{f:g}x": _r(fails[f] / runs) for f in SIM_FACTORS}
+    return {"mean": _r(mean), "sd": _r(sd, 4), "days": days, "runs": runs, "fail_rate": rates,
+            "too_flat": bool(rates["3x"] < SIM_MIN_CATCH_3X)}
+
+
+def spread(p: np.ndarray) -> dict[str, Any]:
+    """How far a model moves from the base rate: sd of its probabilities and the share of days
+    outside 45-55% and outside 40-60%."""
+    p = np.asarray(p, float)
+    if not len(p):
+        return {"sd": None, "outside_45_55": None, "outside_40_60": None}
+    return {"sd": _r(float(p.std()), 4), "outside_45_55": _r(float(((p < 0.45) | (p > 0.55)).mean())),
+            "outside_40_60": _r(float(((p < 0.40) | (p > 0.60)).mean()))}
+
+
+def calibration_fails(q: np.ndarray, y: np.ndarray) -> dict[str, bool]:
+    """Section 8's three calibration rules on one set of days (each True when it fails)."""
+    return {"slope": calibration_slope(q, y)["fails"], "buckets": any(b["fails"] for b in buckets(q, y)),
+            "tails": not all(t["ok"] for t in tails(q, y).values())}
 
 
 def tier_of(p: np.ndarray) -> np.ndarray:
@@ -576,6 +726,25 @@ def calibrated(o: OOS, fs: list[Fold], method: str, k: float = 1.0) -> tuple[np.
     return np.concatenate(ps), np.concatenate(ys), np.concatenate(rs)
 
 
+def _raw(o: OOS, fs: list[Fold]) -> tuple[np.ndarray, np.ndarray]:
+    """The validation years' uncalibrated probabilities, pooled (for the report beside the grid)."""
+    if not fs:
+        return np.zeros(0), np.zeros(0)
+    return np.concatenate([o.p[f.validate] for f in fs]), np.concatenate([o.y[f.validate] for f in fs])
+
+
+def guards_hit(o: OOS, fs: list[Fold], method: str) -> dict[str, list[int]]:
+    """The validation years whose calibrator passed probabilities through or went flat."""
+    out: dict[str, list[int]] = {"identity": [], "flat": []}
+    for f in fs:
+        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]))
+        if c.get("identity"):
+            out["identity"].append(f.validate)
+        elif "flat" in c:
+            out["flat"].append(f.validate)
+    return out
+
+
 def pick(values: list[float], tie: float = TIE) -> int:
     """The first (simplest) entry within ``tie`` of the lowest value."""
     v = np.asarray(values, float)
@@ -594,7 +763,7 @@ def choose_shrink(o: OOS, fs: list[Fold]) -> tuple[float, list[float]]:
 
 def choose_calibration(results: dict[str, dict[str, Any]]) -> tuple[str, str]:
     """Condition 3 of the owner's go: methods whose counted tails (>= 20 days at >= 65% or <= 35%)
-    are all within 10 points come first; among them the lowest pooled CV log loss wins, a tie
+    all pass section 8's tail rule (a gap fails only beyond 10 points AND 2.58 SE) come first; among them the lowest pooled CV log loss wins, a tie
     (0.0005) goes to the smaller largest tail gap, then the order Platt + shrink, spline, isotonic.
     With no method passing the tails, the same on log loss alone (and the report says so)."""
 
@@ -610,7 +779,7 @@ def choose_calibration(results: dict[str, dict[str, Any]]) -> tuple[str, str]:
     best = min(results[m]["log_loss"] for m in pool)
     near = [m for m in pool if results[m]["log_loss"] <= best + TIE]
     choice = min(near, key=lambda m: (gap(m), CALIBRATIONS.index(m)))
-    why = "tails within 10 points" if ok else "no method kept its counted tails within 10 points: log loss alone"
+    why = "counted tails pass (10 points and 2.58 SE)" if ok else "no method passed the tail rule on its counted tails: log loss alone"
     return choice, why
 
 
@@ -691,9 +860,9 @@ def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.
     dm = dm_t(base_t - brier_t)
     ll = log_loss(q, y)
     ll_b = {k: log_loss(v, y) for k, v in base.items()}
-    slope = float(np.cov(q, y, bias=True)[0, 1] / q.var()) if q.var() > 0 else None
+    slope = calibration_slope(q, y)
     bk = buckets(q, y)
-    bucket_fail = [b for b in bk if b["days"] >= SECTION8["buckets"]["min_days"] and abs(b["up_rate"] - b["mean_p"]) > SECTION8["buckets"]["max_gap"]]
+    bucket_fail = [b for b in bk if b["fails"]]
     tl = tails(q, y)
     by_year = {}
     for y_ in np.unique(yrs):
@@ -703,14 +872,14 @@ def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.
     checks = {
         "brier_skill": bss is not None and bss > 0 and dm is not None and dm >= SECTION8["diebold_mariano"]["pass_t"],
         "log_loss": all(ll < v for v in ll_b.values()),
-        "calibration_slope": slope is not None and SECTION8["calibration_slope"]["pass"][0] <= slope <= SECTION8["calibration_slope"]["pass"][1],
+        "calibration_slope": slope["slope"] is not None and not slope["fails"],
         "buckets": not bucket_fail,
         "tails": all(t["ok"] for t in tl.values()),
         "years": sum(v["beats_base"] for v in by_year.values()) >= SECTION8["years"]["need"],
     }
     out = {
         "days": len(y), "brier": _r(float(brier_t.mean()), 6), "brier_skill": _r(bss, 6), "dm_t": _r(dm, 3),
-        "log_loss": _r(ll, 6), "baseline_log_loss": {k: _r(v, 6) for k, v in ll_b.items()}, "calibration_slope": _r(slope, 4),
+        "log_loss": _r(ll, 6), "baseline_log_loss": {k: _r(v, 6) for k, v in ll_b.items()}, "calibration_slope": slope,
         "buckets": bk, "buckets_failed": bk and bucket_fail, "tails": tl, "by_year": by_year,
         "never_beyond_40_60": bool(((q >= 0.4) & (q <= 0.6)).all()), "accuracy": _r(float(((q > 0.5) == (y == 1)).mean())), "auc": _r(auc(q, y)),
         "tiers": tiers(q, y), "checks": checks, "passed": all(checks.values()),
@@ -737,7 +906,9 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
         grid_rows = []
         for h in grid:
             o = oos_predictions(s, years, kind, h)
-            row: dict[str, Any] = {"setting": h, "log_loss": _r(log_loss(*calibrated(o, fs, "platt_shrink")[:2]), 6)}
+            row: dict[str, Any] = {"setting": h, "log_loss": _r(log_loss(*calibrated(o, fs, "platt_shrink")[:2]), 6),
+                                   "uncalibrated_log_loss": _r(log_loss(*_raw(o, fs)), 6),
+                                   "calibration_guards": guards_hit(o, fs, "platt_shrink")}
             if kind == "logistic":
                 nz = list(o.nonzero.values())
                 row |= {"fits": len(nz), "intercept_only_fits": int(sum(v == 0 for v in nz)), "nonzero_by_year": dict(o.nonzero)}
@@ -752,7 +923,8 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
             res[m] = score(p, y)
         method, why = choose_calibration(res)
         types[kind] = {"setting": h, "grid": grid_rows, "shrink_k": k, "shrink_grid_log_loss": k_ll, "calibration": method,
-                       "calibration_rule": why, "calibrations": res}
+                       "calibration_rule": why, "calibrations": res,
+                       "calibration_guards": {m: guards_hit(o, fs, m) for m in CALIBRATIONS}}
         if kind == "logistic":
             types[kind]["nonzero_by_year"] = dict(o.nonzero)
         if variants and s.snapshot == "preopen":
@@ -793,7 +965,9 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
             name = f"{kind}{'+flags' if flagged else ''}"
             preds[name] = (p, y, rows)
             scored[name] = {"score": score(p, y),
-                            "by_fold": {f.validate: score(calibrated(o, [f], t["calibration"], k)[0], o.y[f.validate], full=False) for f in fsel}}
+                            "by_fold": {f.validate: score(calibrated(o, [f], t["calibration"], k)[0], o.y[f.validate], full=False) for f in fsel},
+                            "calibration_guards": guards_hit(o, fsel, t["calibration"]),
+                            "nonzero_by_year": ({u: o.nonzero[u] for u in sorted(o.nonzero)} if kind == "logistic" else None)}
     names = [n for n in ("logistic", "lightgbm", "logistic+flags", "lightgbm+flags") if n in scored]
     out["candidates"] = {n: scored[n] for n in names}
     bl = baseline_p(main_common)
@@ -814,6 +988,21 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
     out["best_baseline"] = best
     out["cv_beats_base"] = out["vs_baselines"]["base"]["interval"] is not None and out["vs_baselines"]["base"]["interval"][1] < 0
     out["cv_beats_best_baseline"] = out["vs_baselines"][best]["interval"] is not None and out["vs_baselines"][best]["interval"][1] < 0
+    champ_kind = out["champion"].split("+")[0]
+    nz = scored[out["champion"]]["nonzero_by_year"]
+    scored_years = [f.validate for f in main_common]
+    out["champion_nonzero"] = {u: nz[u] for u in scored_years} if nz is not None else None
+    out["no_model"] = bool(champ_kind == "logistic" and nz is not None and all(nz[u] == 0 for u in scored_years))
+    if out["no_model"]:
+        out["no_model_note"] = "no model beats the base rate in CV"
+    out["champion_spread"] = spread(p)
+    sim = simulate_calibration_rules(float(np.mean(p)), float(np.std(p)))
+    out["section8_simulation"] = sim
+    out["too_flat"] = sim["too_flat"]
+    if sim["too_flat"]:
+        out["too_flat_note"] = (f"{TOO_FLAT}: a 3x overconfident model at this spread fails section 8's calibration rules in under "
+                                f"{SIM_MIN_CATCH_3X:.0%} of {SIM_DAYS}-day runs; the model still needs Brier skill with DM t >= 2 "
+                                "and to beat every baseline")
     out["selection_note"] = ("intervals hold the champion's choice fixed: picking it among four candidates and the settings "
                              "among the grids moves CV log loss by roughly 0.0025 with no signal (owner's probe)")
     return out
@@ -867,9 +1056,18 @@ def settings() -> dict[str, Any]:
         "setting_rule": f"lowest pooled CV log loss with Platt (k = 1) over the validation years; within {TIE} the simpler setting "
                         "(grid order: smaller C; fewer trees, lower rate, larger min_child_samples)",
         "calibrations": CALIBRATIONS, "shrink_grid": SHRINK_GRID, "spline_knots": SPLINE_KNOTS,
-        "calibration_rule": f"counted tails (>= {TAIL_MIN_DAYS} days at >= {TAIL_HI} or <= {TAIL_LO}) within {TAIL_TOLERANCE} first; "
+        "calibration_rule": f"counted tails (>= {TAIL_MIN_DAYS} days at >= {TAIL_HI} or <= {TAIL_LO}) passing section 8's tail rule "
+                            f"(a gap fails only beyond {TAIL_TOLERANCE} AND {SE_MULT} SE) first; "
                             f"then lowest pooled CV log loss; ties ({TIE}) to the smaller largest tail gap, then Platt + shrink, spline, isotonic; "
                             "shrink k by lowest log loss, ties to the larger k",
+        "calibration_guards": {"identity": f"calibration rows with fewer than {CALIBRATION_MIN_DISTINCT} distinct probabilities "
+                                           "pass the probabilities through unchanged (all three methods)",
+                               "slope_floor": "Platt and spline: when a one-input Platt fit on the calibration rows has a slope "
+                                              "below zero, the calibrator is flat at those rows' up share (Platt's k still applies); "
+                                              "isotonic is non-decreasing already",
+                               "range": f"no calibrated probability leaves the calibrator's fitted values on its own rows by more than "
+                                        f"{CALIBRATION_RANGE_MARGIN} (before Platt's shrink)",
+                               "intercept_only": "a logistic fit that keeps no column is set to the fit rows' up share exactly"},
         "flags": {"cap": disc.FLAG_CAP, "procedure": "discovery stages 1-2 and the cap rerun with the fit's last year as the confirm year "
                   "and the years before it as discovery years; the model predicting year u uses the search confirmed in u-1",
                   "first_confirm_year": FIRST_FLAG_CONFIRM,
@@ -882,6 +1080,12 @@ def settings() -> dict[str, Any]:
                         "interval": f"paired bootstrap of calendar-month blocks, {BOOT_DRAWS} draws, seed {BOOT_SEED}, {BOOT_LEVEL:.0%} percentile",
                         "dm": "Diebold-Mariano t with the Newey-West lag of SECTION8", "flag": "cv_beats_best_baseline: the interval "
                         "against the best baseline (lowest pooled log loss on the same days) lies below zero"},
+        "section8_simulation": {"days": SIM_DAYS, "runs": SIM_RUNS, "seed": SIM_SEED, "factors": SIM_FACTORS,
+                                "reference_sd": SIM_REFERENCE_SD, "reference_mean": SIM_REFERENCE_MEAN, "max_false_fail": SIM_MAX_FALSE_FAIL, "min_catch_3x": SIM_MIN_CATCH_3X,
+                                "definition": "true p = mean + sd x N(0,1) clipped to 2-98%, outcomes drawn from it; reported p = mean + "
+                                              "factor x (true p - mean); a run fails when the slope, bucket or tail rule fails",
+                                "per_series": f"at the champion's mean and sd of calibrated CV probabilities; '{TOO_FLAT}' when the 3x "
+                                              f"catch rate is under {SIM_MIN_CATCH_3X:.0%} (or p has no spread)"},
         "grid_note": "the logistic grid's smallest C can keep no column (intercept only, the base rate); LightGBM's grid has no "
                      "no-model setting, so only its calibration can flatten it",
     }
@@ -1014,6 +1218,11 @@ def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], b
             "vs_baselines": {n: {k: v[k] for k in ("mean", "dm_t", "interval")} for n, v in r["vs_baselines"].items()},
             "best_baseline": r["best_baseline"], "cv_beats_base": r["cv_beats_base"],
             "cv_beats_best_baseline": r["cv_beats_best_baseline"],
+            "champion_nonzero": r["champion_nonzero"], "no_model": r["no_model"],
+            **({"no_model_note": r["no_model_note"]} if r["no_model"] else {}),
+            "champion_spread": r["champion_spread"], "too_flat": r["too_flat"],
+            **({"too_flat_note": r["too_flat_note"]} if r["too_flat"] else {}),
+            "calibration_guards": {n: c["calibration_guards"] for n, c in r["candidates"].items()},
             # Walk-forward 2022: model "b" takes the flags confirmed in 2021, which are discovery's own
             # stage-3 rules (first 10 of 20); named here so step 4 reads them, not a new search.
             "walk_forward_2022_flags": [x["conditions"] for x in stage2["result"]["targets"].get(key, {}).get("stage3_rules", [])[: disc.FLAG_CAP]],
@@ -1023,6 +1232,7 @@ def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], b
         "model_version": MODEL_VERSION, "code_commit": code[0], "code_clean": code[1],
         "inputs": data.inputs, "discovery_version": disc.DISCOVERY_VERSION, "discovery_stage2_sha256": stage2["stage2_sha256"],
         "settings": settings(), "walk_forward": walk_forward_spec(), "series": series_out, "cv_report_sha256": report_sha, "disclosure": DISCLOSURE,
+        "section8_simulation_reference": {f"{sd:g}": simulate_calibration_rules(SIM_REFERENCE_MEAN, sd) for sd in SIM_REFERENCE_SD},
         "runs_once_on_this_hash": ["walk-forward 2022-2024 (step 4)", "discovery stage 3 (ml-outlook validate)"],
     }
     return pc, report
@@ -1069,6 +1279,9 @@ def summary(pc: dict[str, Any]) -> list[str]:
             + f", lightgbm {t['lightgbm']['calibration']} (k {t['lightgbm']['shrink_k']})"
             + f"; vs best baseline ({s['best_baseline']}) {s['vs_baselines'][s['best_baseline']]['mean']} "
             + f"{s['vs_baselines'][s['best_baseline']]['interval']}, beats it: {s['cv_beats_best_baseline']}"
+            + f"; spread {s['champion_spread']}"
+            + (f"; {s['no_model_note']}" if s.get("no_model") else "")
+            + (f"; {TOO_FLAT}" if s.get("too_flat") else "")
         )
     return lines
 

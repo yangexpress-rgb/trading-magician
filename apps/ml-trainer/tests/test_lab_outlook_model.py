@@ -84,6 +84,15 @@ def test_the_champion_and_the_choices_per_series(small, tmp_path):
     assert s["cv_log_loss"][s["champion"]] < s["baseline_log_loss"]["base"]
     for t in s["types"].values():
         assert t["calibration"] in m.CALIBRATIONS
+    # outlook-model 2 report fields: spread, no-model and too-flat flags, guards per candidate and fold.
+    assert set(s["champion_spread"]) == {"sd", "outside_45_55", "outside_40_60"}
+    assert isinstance(s["no_model"], bool) and isinstance(s["too_flat"], bool)
+    assert ("too_flat_note" in s) == s["too_flat"] and ("no_model_note" in s) == s["no_model"]
+    assert set(s["calibration_guards"]) == set(s["cv_log_loss"])
+    assert all(set(g) == {"identity", "flat"} for g in s["calibration_guards"].values())
+    assert set(pc["section8_simulation_reference"]) == {"0.03", "0.05", "0.08"}
+    if s["champion"].startswith("logistic"):
+        assert set(s["champion_nonzero"]) == set(s["champion_folds"])
     r = report["spx-cc-close"]
     assert set(r["flags_by_confirm_year"]) == {2017, 2018, 2019, 2020}
     assert all(len(v) <= d.FLAG_CAP for v in r["flags_by_confirm_year"].values())
@@ -240,8 +249,8 @@ def test_the_dm_statistic_and_the_month_block_interval():
 
 
 def test_section_8_on_a_good_and_a_flat_model():
-    # Seed 1: a calibrated model passes. (Section 8's bucket rule fails a perfectly calibrated model
-    # with p spread over 0.2-0.8 in about 29% of 3-year samples; reported to the owner.)
+    # A calibrated model passes (the "gap AND 2.58 SE" rules of outlook-model 2; the simulation test
+    # below holds their false-fail and catch rates).
     rng = np.random.default_rng(1)
     days = np.arange(np.datetime64("2022-01-03"), np.datetime64("2024-12-31"))
     days = days[np.is_busday(days)]
@@ -250,9 +259,13 @@ def test_section_8_on_a_good_and_a_flat_model():
     base = {"base": np.full(len(days), 0.53), "yesterday": np.full(len(days), 0.53), "vix": np.full(len(days), 0.52)}
     good = m.section8(truth, y, days, base)
     assert good["passed"] and all(good["checks"].values()) and good["dm_t"] >= 2
-    assert 0.7 <= good["calibration_slope"] <= 1.3 and set(good["by_year"]) == {2022, 2023, 2024}
+    sl = good["calibration_slope"]
+    assert 0.7 <= sl["slope"] <= 1.3 and sl["se"] > 0 and sl["interval"][0] < sl["slope"] < sl["interval"][1]
+    assert set(good["by_year"]) == {2022, 2023, 2024}
+    assert all({"gap", "se", "interval"} <= set(b) for b in good["buckets"])
     flat = m.section8(np.full(len(days), 0.53), y, days, base)
     assert not flat["passed"] and not flat["checks"]["brier_skill"] and flat["never_beyond_40_60"]
+    assert flat["calibration_slope"]["slope"] is None and not flat["checks"]["calibration_slope"]
     over = m.section8(np.clip(0.5 + 3 * (truth - 0.5), 0.01, 0.99), y, days, base)
     assert not over["checks"]["calibration_slope"] and not over["checks"]["tails"]
     # Setups: a fired up setup makes the day Strong, or Mixed when the model says down (reading 9).
@@ -273,3 +286,62 @@ def test_step_4_refuses_a_pre_commit_its_code_does_not_match():
             m.check_walk_forward(bad)
     with pytest.raises(SystemExit):
         m.check_walk_forward({**pc, "model_version": "outlook-model 0"})
+
+
+def test_the_section_8_calibration_rules_in_simulation():
+    """Owner's tables (2026-12-18 23:38 NY), 750 days: the TRUE probabilities are mean + sd x N(0, 1),
+    outcomes drawn from them; the reported ones are 3 times as far from the mean. A run fails when the
+    slope, bucket or tail rule fails. A calibrated model fails at most 5%, a 3x overconfident one is
+    caught at least 60% of the time, at sd 0.03, 0.05 and 0.08."""
+    for sd in m.SIM_REFERENCE_SD:
+        r = m.simulate_calibration_rules(m.SIM_REFERENCE_MEAN, sd)
+        assert r["fail_rate"]["1x"] <= m.SIM_MAX_FALSE_FAIL, (sd, r)
+        assert r["fail_rate"]["3x"] >= m.SIM_MIN_CATCH_3X, (sd, r)
+        assert r["fail_rate"]["1x"] <= r["fail_rate"]["2x"] <= r["fail_rate"]["3x"] and not r["too_flat"]
+    assert m.simulate_calibration_rules(0.53, 0.008)["too_flat"]  # the flat models' spread: cannot be judged
+    const = m.simulate_calibration_rules(0.53, 0.0)
+    assert const["too_flat"] and const["fail_rate"]["1x"] is None
+    # Deterministic: the pre-commit's hash does not move with it.
+    assert m.simulate_calibration_rules(0.53, 0.03) == m.simulate_calibration_rules(0.53, 0.03)
+
+
+def test_an_intercept_only_model_is_the_base_rate_in_every_fold():
+    """Pre-commit 7d7c1769: a constant 2017 mapped 2018 to 1% or 99%. Now an intercept-only model is
+    the fit rows' up share and its calibrators pass it through: its CV log loss equals the base-rate
+    baseline's within 0.001 in every fold, for every calibration method."""
+    s = m.build_series(d.seal(synth()), "spx", "oc", "close")
+    fs = m.folds(set(s.years.tolist()))
+    o = m.oos_predictions(s, m.needed_years(fs), "logistic", 1e-5)
+    assert all(v == 0 for v in o.nonzero.values())
+    for f in fs:
+        base = m.baselines(s, m.train_rows(s, f.fit), np.flatnonzero(s.years == f.validate))["base"]
+        ll_base = m.log_loss(base, o.y[f.validate])
+        for method in m.CALIBRATIONS:
+            p = m.calibrated(o, [f], method)[0]
+            assert abs(m.log_loss(p, o.y[f.validate]) - ll_base) <= 0.001, (f.validate, method)
+            assert m.guards_hit(o, [f], method)["identity"] == [f.validate]
+
+
+def test_no_calibrated_probability_leaves_the_calibration_range():
+    rng = np.random.default_rng(3)
+    # Few distinct values just above the guard, far-out validation inputs: any degenerate fit stays
+    # within the margin of what the calibrator fitted on its own rows.
+    p = np.repeat(np.linspace(0.52, 0.53, m.CALIBRATION_MIN_DISTINCT), 30)
+    y = (rng.uniform(size=len(p)) < 0.53).astype(float)
+    far = np.array([0.01, 0.2, 0.5, 0.8, 0.99])
+    for method in m.CALIBRATIONS:
+        c = json.loads(json.dumps(m.fit_calibrator(method, p, y)))
+        lo, hi = c["range"]
+        q = m.apply_calibrator(c, far)
+        assert (q >= lo - m.CALIBRATION_RANGE_MARGIN - 1e-12).all() and (q <= hi + m.CALIBRATION_RANGE_MARGIN + 1e-12).all(), method
+    # Slope floor: a model that ranks days the wrong way gets a flat calibrator at the up share.
+    true = rng.uniform(0.3, 0.7, 3000)
+    y = (rng.uniform(size=3000) < true).astype(float)
+    backwards = 1 - true
+    for method in ("platt_shrink", "spline"):
+        c = m.fit_calibrator(method, backwards, y)
+        assert c["flat"] == pytest.approx(y.mean()) and np.allclose(m.apply_calibrator(c, backwards), y.mean())
+    assert np.allclose(m.apply_calibrator(m.fit_calibrator("platt_shrink", backwards, y), backwards, 0.5), 0.5 + 0.5 * (y.mean() - 0.5))
+    # Isotonic is non-decreasing: it comes out flat too, near the up share.
+    iso = m.apply_calibrator(m.fit_calibrator("isotonic", backwards, y), backwards)
+    assert iso.max() - iso.min() < 0.1
