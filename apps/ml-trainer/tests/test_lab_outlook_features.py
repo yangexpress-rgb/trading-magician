@@ -315,3 +315,38 @@ def test_a_publishers_row_on_a_closed_day_is_not_a_session_and_is_listed():
     # The world's weekdays include NYSE holidays; the Sunday is the one row added.
     listed = set(f.describe(odd, b)["official_rows_on_closed_days"]["spx"])
     assert listed - set(f.describe(plain, a)["official_rows_on_closed_days"]["spx"]) == {str(sunday)}
+
+
+def test_the_history_reads_its_calendar_from_the_index_files_own_sessions():
+    # Owner's review of PR 714: the NYSE rules are wrong before 2016. Martin Luther King Day
+    # 1995 was a session; 2001-09-11..14 were closed, which no rule knows.
+    _, full, dates, official, vix, pm = world(330)
+    early: dict[dt.date, float] = {}
+    for a, b in ((dt.date(1994, 12, 1), dt.date(1995, 3, 1)), (dt.date(2001, 8, 1), dt.date(2001, 10, 31))):
+        d = a
+        while d <= b:
+            if d.weekday() < 5 and not (dt.date(2001, 9, 11) <= d <= dt.date(2001, 9, 14)) and d not in (dt.date(1994, 12, 26), dt.date(1995, 2, 20)):
+                early[d] = 450.0 + len(early) * 0.1
+            d += dt.timedelta(days=1)
+    saturday = dt.date(1995, 1, 14)
+    inp = _inputs(full, dates, {**early, saturday: 470.0, **official}, vix, pm)
+    inp.closed_rows = {"spx": [saturday]}  # as ol.load_series leaves it out and notes it
+    inp.series["spx"].pop(saturday)
+    ndx_only = dt.date(1995, 2, 20)  # as 1999-12-31: the Nasdaq-100 alone has a close
+    inp.series["ndx"][ndx_only] = 700.0
+    h = f.build_history(inp, first=dt.date(1995, 1, 1))
+    c = h.columns["spx"]
+    row = {d: i for i, d in enumerate(h.days)}
+    def col(name, d):
+        return c[name][row[d]]
+
+    assert dt.date(1995, 1, 16) in row and saturday not in row
+    assert col("cal_after_holiday", dt.date(1995, 1, 17)) == 0  # the rules would call MLK Day a closure
+    assert f.calendar_features(dt.date(1995, 1, 17), {})["cal_after_holiday"] == 1
+    assert col("cal_after_holiday", dt.date(2001, 9, 17)) == 1 and col("cal_after_holiday", dt.date(2001, 9, 10)) == 0
+    assert col("cal_month_last", dt.date(2001, 9, 28)) == 1 and col("cal_month_first3", dt.date(2001, 10, 3)) == 1
+    assert col("cal_opex_day", dt.date(2001, 9, 21)) == 1 and col("cal_opex_week", dt.date(2001, 9, 17)) == 1
+    # A day with a Nasdaq-100 close alone is a session; the S&P 500's label around it is missing.
+    assert ndx_only in row and col("cal_after_holiday", dt.date(1995, 2, 21)) == 0
+    assert np.isnan(col("label_cc", ndx_only)) and np.isnan(col("label_cc", dt.date(1995, 2, 21)))
+    assert f.describe(inp, f.build(inp, first=dates[1]))["official_rows_on_closed_days"]["spx"][0] == str(saturday)

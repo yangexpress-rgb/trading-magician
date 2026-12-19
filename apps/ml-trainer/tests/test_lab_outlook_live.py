@@ -286,3 +286,66 @@ def test_the_expected_range_is_named_by_its_source_and_ndx_reads_vxn_when_held(t
     r = ranges(live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now))
     assert r["ndx"] == {"move": round(23.53 / 100 / root, 6), "source": "vxn", "level": 23.53}
     assert r["spx"]["source"] == "vix"
+
+
+class _SeriesStore:
+    """lab.index_series as rows (series, day, value, source)."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, sql, args):
+        names = set(args[0])
+        rows = [r for r in self.rows if r[0] in names]
+
+        class Rows:
+            def fetchall(self):
+                return rows
+
+        return Rows()
+
+
+def test_a_publishers_row_on_a_closed_day_is_left_out_when_loaded():
+    sunday, christmas, mlk_1995 = dt.date(2026, 12, 6), dt.date(2025, 12, 25), dt.date(1995, 1, 16)
+    rows = [
+        ("spx", dt.date(2026, 12, 4), 6800.0, "cboe"),
+        ("spx", sunday, 6800.0, "cboe"),  # Cboe's file, Mac 2026-12-18: a copy of Friday's close
+        ("vix", christmas, 15.0, "cboe"),
+        ("spx", mlk_1995, 469.38, "cboe"),  # before 1998 the market was open on Martin Luther King Day
+        ("spx", dt.date(1995, 1, 14), 465.97, "cboe"),  # a Saturday row before 2016 is still a weekend
+        ("baa10y", dt.date(2025, 10, 13), 1.7, "fred"),  # bond series keep their own calendar
+        ("spx", dt.date(2026, 12, 7), 6810.0, o.QUOTE_SOURCE),
+    ]
+    closed: dict[str, list[dt.date]] = {}
+    s = o.load_series(_SeriesStore(rows), ("spx", "vix", "baa10y"), quotes=True, closed=closed)
+    assert sorted(s["spx"]) == [mlk_1995, dt.date(2026, 12, 4), dt.date(2026, 12, 7)]
+    assert s["vix"] == {} and s["baa10y"] == {dt.date(2025, 10, 13): 1.7}
+    assert closed == {"spx": [dt.date(1995, 1, 14), sunday], "vix": [christmas]}
+
+
+def test_the_live_run_does_not_read_a_sunday_row_as_a_flat_session(tmp_path):
+    # Owner's review of PR 714: the live prior-close table has no grid, so a Sunday copy of
+    # Friday's close would count as a session with no move (a tie, so down) in its look-back.
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    friday = max(d for d in dates[-6:-2] if d.weekday() == 4)
+    sunday = friday + dt.timedelta(days=2)
+
+    def store(extra):
+        rows = [(n, d, v, "cboe") for n, src in (("spx", official), ("ndx", official), ("vix", vix)) for d, v in src.items() if d != day]
+        return _SeriesStore(rows + extra)
+
+    copy = [("spx", sunday, official[friday], "cboe"), ("ndx", sunday, official[friday], "cboe"), ("vix", sunday, vix[friday], "cboe")]
+    names = ("spx", "ndx", "vix", "baa10y")
+    plain, odd = o.load_series(store([]), names), o.load_series(store(copy), names)
+    assert odd == plain
+    now = dt.datetime(2026, 4, 10, 20, 33, tzinfo=dt.timezone.utc)
+    a = live.snapshot(lake, plain, pm, set(), day, last, "close", tmp_path / "a", now)
+    b = live.snapshot(lake, odd, pm, set(), day, last, "close", tmp_path / "b", now)
+    assert a["features"] == b["features"]
+    # Read as it stood before, the copy would have moved the prior close's look-back.
+    raw = {k: dict(v) for k, v in plain.items()}
+    for n, d, v, _ in copy:
+        raw[n][d] = v
+    with_copy = o.prior_close_table(raw["spx"], raw["vix"], {}, {}, through=last)[last]
+    assert with_copy != o.prior_close_table(plain["spx"], plain["vix"], {}, {}, through=last)[last]
