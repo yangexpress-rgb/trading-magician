@@ -66,7 +66,16 @@ def test_the_champion_and_the_choices_per_series(small, tmp_path):
     pc, report = m.precommit(data, _stage2(data, tmp_path), ("c0ffee", True), beam=100, keys=KEYS)
     s = pc["series"]["spx-cc-close"]
     assert [f["validate"] for f in s["folds"]] == [2018, 2019, 2020, 2021]
-    assert s["flag_folds"] == [2019, 2020, 2021] == s["champion_folds"]
+    assert [f["validate"] for f in s["flag_folds"]] == [2019, 2020, 2021] == s["champion_folds"]
+    # Calibration on every earlier out-of-sample year (owner's review of PR 721), main from 2017, flags from 2018.
+    cy = s["calibration_years"]
+    assert cy["cv"]["main"] == {2018: [2017], 2019: [2017, 2018], 2020: [2017, 2018, 2019], 2021: [2017, 2018, 2019, 2020]}
+    assert cy["cv"]["flags"] == {2019: [2018], 2020: [2018, 2019], 2021: [2018, 2019, 2020]}
+    assert cy["walk_forward"]["main"][2022] == [2017, 2018, 2019, 2020, 2021] and cy["walk_forward"]["main"][2024][-1] == 2023
+    assert cy["walk_forward"]["flags"][2022] == [2018, 2019, 2020, 2021] and cy["walk_forward"]["fit"][2023] == list(range(2016, 2023))
+    assert pc["walk_forward"] == m.walk_forward_spec()
+    assert set(s["vs_baselines"]) == set(s["baseline_log_loss"]) and isinstance(s["cv_beats_best_baseline"], bool)
+    assert s["best_baseline"] in s["vs_baselines"] and len(s["vs_baselines"]["base"]["interval"]) == 2
     assert set(s["cv_log_loss"]) == {"logistic", "lightgbm", "logistic+flags", "lightgbm+flags"}
     assert s["champion"] in s["cv_log_loss"] and len(s["shadow"]) == 3
     best = min(s["cv_log_loss"].values())
@@ -89,10 +98,13 @@ def test_a_validation_years_labels_never_reach_its_own_predictions():
     data = d.seal(synth())
     s = m.build_series(data, "spx", "oc", "close")
     fs = [f for f in m.folds(set(s.years.tolist())) if f.validate == 2020]
-    a = m.fold_predictions(s, fs, "logistic", 0.1)
+    assert fs[0].calibrate == (2017, 2018, 2019)
+    a = m.oos_predictions(s, m.needed_years(fs), "logistic", 0.1)
+    pa = m.calibrated(a, fs, "spline")[0]
     s.y[s.years == 2020] = 1 - s.y[s.years == 2020]
-    b = m.fold_predictions(s, fs, "logistic", 0.1)
-    assert np.array_equal(a[0].val_p, b[0].val_p) and np.array_equal(a[0].cal_p, b[0].cal_p)
+    b = m.oos_predictions(s, m.needed_years(fs), "logistic", 0.1)
+    assert all(np.array_equal(a.p[u], b.p[u]) for u in a.p)
+    assert np.array_equal(pa, m.calibrated(b, fs, "spline")[0])
     # The nested flag search confirmed in 2019 never reads 2020.
     flipped = _flip_from(data, "2020-01-01")
     assert m.nested_flags(data, 2019, beam=100) == m.nested_flags(flipped, 2019, beam=100)
@@ -109,8 +121,7 @@ def test_an_evening_model_never_reads_a_pre_open_column():
     a = m.build_series(d.seal(data), "spx", "cc", "close")
     b = m.build_series(d.seal(scrambled), "spx", "cc", "close")
     assert np.array_equal(a.X, b.X, equal_nan=True)
-    fs = m.folds(set(a.years.tolist()))[:1]
-    assert np.array_equal(m.fold_predictions(a, fs, "logistic", 0.1)[0].val_p, m.fold_predictions(b, fs, "logistic", 0.1)[0].val_p)
+    assert np.array_equal(m.oos_predictions(a, [2018], "logistic", 0.1).p[2018], m.oos_predictions(b, [2018], "logistic", 0.1).p[2018])
 
 
 def test_labels_left_out_variants_and_flags_never_enter_a_main_model():
@@ -126,11 +137,18 @@ def test_labels_left_out_variants_and_flags_never_enter_a_main_model():
 
 def test_folds_purge_and_pre_open_years():
     fs = m.folds(set(range(2016, 2025)))
-    assert [(f.validate, f.calibrate, f.fit_a[-1], f.fit_b[-1]) for f in fs] == [(v, v - 1, v - 2, v - 1) for v in (2018, 2019, 2020, 2021)]
-    # Pre-open with coverage from 2018 only: the first fold is 2020.
-    assert [f.validate for f in m.folds({2018, 2019, 2020, 2021})] == [2020, 2021]
-    assert [f.validate for f in m.flag_folds(fs, lambda c: True)] == [2019, 2020, 2021]
-    assert [f.validate for f in m.flag_folds(m.folds({2018, 2019, 2020, 2021}), lambda c: c > 2018)] == [2021]
+    assert [(f.validate, f.fit, f.calibrate) for f in fs] == [
+        (v, tuple(range(2016, v)), tuple(range(2017, v))) for v in (2018, 2019, 2020, 2021)]
+    # Pre-open with coverage from 2018 only: out-of-sample years from 2019, so the first fold is 2020.
+    pre = m.folds({2018, 2019, 2020, 2021})
+    assert [(f.validate, f.calibrate) for f in pre] == [(2020, (2019,)), (2021, (2019, 2020))]
+    every = set(range(2016, 2022))
+    ff = m.folds(every, flags_ok=m.flags_allowed(every, every))
+    assert [(f.validate, f.calibrate) for f in ff] == [(2019, (2018,)), (2020, (2018, 2019)), (2021, (2018, 2019, 2020))]
+    late = {2018, 2019, 2020, 2021}
+    assert [f.validate for f in m.folds(late, flags_ok=m.flags_allowed(late, late))] == [2021]
+    wf = m.folds(set(range(2016, 2025)), m.WALK_FORWARD_YEARS, last=2024)
+    assert [(f.validate, f.calibrate[0], f.calibrate[-1], f.fit[-1]) for f in wf] == [(2022, 2017, 2021, 2021), (2023, 2017, 2022, 2022), (2024, 2017, 2023, 2023)]
     s = m.build_series(d.seal(synth()), "spx", "cc", "close")
     r = m.train_rows(s, (2016, 2017))
     every = np.flatnonzero(np.isin(s.years, (2016, 2017)))
@@ -199,3 +217,59 @@ def test_the_calibration_and_champion_rules():
     # Settings and the champion: the first entry within 0.0005 of the best.
     assert m.pick([0.6905, 0.6901, 0.6900]) == 1 and m.pick([0.69, 0.68, 0.6802]) == 1
     assert m.tier_of(np.array([0.70, 0.60, 0.50, 0.40, 0.30])).tolist() == ["strong", "lean", "no_edge", "lean", "strong"]
+
+
+def test_the_dm_statistic_and_the_month_block_interval():
+    rng = np.random.default_rng(1)
+    days = np.arange(np.datetime64("2019-01-01"), np.datetime64("2021-12-31"))
+    days = days[np.is_busday(days)]
+    y = (rng.uniform(size=len(days)) < 0.55).astype(float)
+    good = np.where(y == 1, 0.60, 0.48)  # better than the flat 0.55 on every day
+    flat = np.full(len(days), 0.55)
+    c = m.compare(good, flat, y, days)
+    assert c["mean"] < 0 and c["dm_t"] < -2 and c["interval"][1] < 0 and c["excludes_zero"]
+    assert set(c["by_year"]) == {2019, 2020, 2021}
+    same = m.compare(flat, flat, y, days)
+    assert same["mean"] == 0 and same["dm_t"] is None
+    # The lag rule and a hand check of the HAC t with no autocorrelation.
+    assert m.hac_lag(750) == 6 and m.hac_lag(100) == 4
+    d = rng.normal(0.1, 1, 5000)
+    assert abs(m.dm_t(d) - d.mean() / (d.std() / np.sqrt(len(d)))) < 0.6
+    # The same seed gives the same interval (the pre-commit's hash depends on it).
+    assert m.block_interval(d[:500], days[:500]) == m.block_interval(d[:500], days[:500])
+
+
+def test_section_8_on_a_good_and_a_flat_model():
+    # Seed 1: a calibrated model passes. (Section 8's bucket rule fails a perfectly calibrated model
+    # with p spread over 0.2-0.8 in about 29% of 3-year samples; reported to the owner.)
+    rng = np.random.default_rng(1)
+    days = np.arange(np.datetime64("2022-01-03"), np.datetime64("2024-12-31"))
+    days = days[np.is_busday(days)]
+    truth = rng.uniform(0.2, 0.8, len(days))
+    y = (rng.uniform(size=len(days)) < truth).astype(float)
+    base = {"base": np.full(len(days), 0.53), "yesterday": np.full(len(days), 0.53), "vix": np.full(len(days), 0.52)}
+    good = m.section8(truth, y, days, base)
+    assert good["passed"] and all(good["checks"].values()) and good["dm_t"] >= 2
+    assert 0.7 <= good["calibration_slope"] <= 1.3 and set(good["by_year"]) == {2022, 2023, 2024}
+    flat = m.section8(np.full(len(days), 0.53), y, days, base)
+    assert not flat["passed"] and not flat["checks"]["brier_skill"] and flat["never_beyond_40_60"]
+    over = m.section8(np.clip(0.5 + 3 * (truth - 0.5), 0.01, 0.99), y, days, base)
+    assert not over["checks"]["calibration_slope"] and not over["checks"]["tails"]
+    # Setups: a fired up setup makes the day Strong, or Mixed when the model says down (reading 9).
+    st = np.zeros(len(days))
+    st[:10] = 1
+    t = m.section8(np.r_[np.full(5, 0.52), np.full(len(days) - 5, 0.48)], y, days, base, st)["tiers_with_setups"]
+    assert t["mixed"]["days"] == 5 and t["strong"]["days"] == 5
+
+
+def test_step_4_refuses_a_pre_commit_its_code_does_not_match():
+    pc = {"model_version": m.MODEL_VERSION, "settings": json.loads(m.canonical(m.settings())),
+          "walk_forward": json.loads(m.canonical(m.walk_forward_spec()))}
+    m.check_walk_forward(pc)  # read back from JSON, it still matches
+    for name, change in (("walk_forward", {"years": [2022, 2023]}), ("settings", {"cv_years": [2019, 2020, 2021]})):
+        bad = json.loads(json.dumps(pc))
+        bad[name].update(change)
+        with pytest.raises(SystemExit):
+            m.check_walk_forward(bad)
+    with pytest.raises(SystemExit):
+        m.check_walk_forward({**pc, "model_version": "outlook-model 0"})
