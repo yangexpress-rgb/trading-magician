@@ -741,6 +741,7 @@ class OOS:
     nonzero: dict[int, int | None]  # logistic: non-zero coefficients (columns and missing flags)
     base: dict[int, float] = field(default_factory=dict)  # up share of the rows the model predicting u was fitted on
     used: dict[int, int] = field(default_factory=dict)  # columns the model uses (logistic: non-zero; trees: split on)
+    models: dict[int, dict[str, Any]] = field(default_factory=dict)  # the fitted models of ``keep`` years (step 4's replay)
 
 
 def _with_flags(s: Series, flag_X: np.ndarray | None) -> np.ndarray:
@@ -748,11 +749,12 @@ def _with_flags(s: Series, flag_X: np.ndarray | None) -> np.ndarray:
 
 
 def oos_predictions(s: Series, years: list[int], kind: str, h: Any,
-                    flags: Callable[[int], np.ndarray | None] | None = None) -> OOS:
+                    flags: Callable[[int], np.ndarray | None] | None = None, last: int = LAST_CV_YEAR,
+                    keep: tuple[int, ...] = ()) -> OOS:
     """Raw probabilities of each year in ``years`` from a model fitted on every earlier year (purged).
     ``flags(c)`` gives the flag columns chosen by the nested search confirmed in year c; the model
     predicting u uses the search confirmed in u - 1."""
-    have = sorted({int(v) for v in s.years if v <= LAST_CV_YEAR})
+    have = sorted({int(v) for v in s.years if v <= last})
     o = OOS({}, {}, {}, {})
     for u in years:
         X = _with_flags(s, flags(u - 1) if flags else None)
@@ -762,6 +764,8 @@ def oos_predictions(s: Series, years: list[int], kind: str, h: Any,
         o.p[u], o.y[u], o.rows[u] = model.p(X[ru]), s.y[ru], ru
         o.nonzero[u] = int((model.coef != 0).sum()) if isinstance(model, Linear) else None
         o.base[u] = float(s.y[r].mean())
+        if u in keep:
+            o.models[u] = model.to_dict()
         o.used[u] = o.nonzero[u] if isinstance(model, Linear) else model.used()
     return o
 
@@ -902,8 +906,12 @@ def compare(p: np.ndarray, ref: np.ndarray, y: np.ndarray, days: np.ndarray) -> 
     out: dict[str, Any] = {"days": len(d), "mean": _r(float(d.mean()) if len(d) else None, 6), "dm_t": _r(dm_t(d), 3),
                            "interval": [_r(iv[0], 6), _r(iv[1], 6)] if iv else None,
                            "excludes_zero": bool(iv is not None and (iv[1] < 0 or iv[0] > 0))}
-    out["by_year"] = {int(y_): {"days": int((yrs == y_).sum()), "mean": _r(float(d[yrs == y_].mean()), 6), "dm_t": _r(dm_t(d[yrs == y_]), 3)}
-                      for y_ in np.unique(yrs)}
+    out["by_year"] = {}
+    for y_ in np.unique(yrs):
+        m = yrs == y_
+        ivy = block_interval(d[m], dd[m])
+        out["by_year"][int(y_)] = {"days": int(m.sum()), "mean": _r(float(d[m].mean()), 6), "dm_t": _r(dm_t(d[m]), 3),
+                                   "interval": [_r(ivy[0], 6), _r(ivy[1], 6)] if ivy else None}
     return out
 
 
@@ -1359,12 +1367,328 @@ def summary(pc: dict[str, Any]) -> list[str]:
         )
     return lines
 
+# ---------------------------------------------------------------------------
+# Step 4: the walk-forward on 2022-2024, once per pre-commit (reading 47)
+
+
+def wf_folds(s: Series, frame: disc.Frame, snapshot: str) -> tuple[list[Fold], list[Fold]]:
+    """The walk-forward folds exactly as the pre-commit derived them (years from the calendar and
+    pre-market coverage, never from labels)."""
+    last_wf = WALK_FORWARD_YEARS[-1]
+    eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, last_wf + 1))
+    wf_have = sorted(y for y in range(FIRST_YEAR, last_wf + 1) if y in eligible)
+    wf_ok = flags_allowed(eligible, set(wf_have))
+    return (folds(wf_have, WALK_FORWARD_YEARS, last=last_wf),
+            folds(wf_have, WALK_FORWARD_YEARS, flags_ok=wf_ok, last=last_wf))
+
+
+def check_inputs(pc: dict[str, Any], data: disc.Data, stage2: dict[str, Any], stage3: dict[str, Any], pc_sha: str) -> None:
+    """Step 4 refuses to run unless the pre-commit, the code, the feature files, discovery's stage 2
+    and its stage 3 (run under this pre-commit) all agree."""
+    check_walk_forward(pc)  # model version, every setting and every walk-forward rule
+    if pc.get("inputs") != data.inputs:
+        raise SystemExit("the feature files differ from the pre-commit's; a change is a new version, not a re-run")
+    if pc.get("discovery_version") != disc.DISCOVERY_VERSION or pc.get("discovery_stage2_sha256") != stage2.get("stage2_sha256"):
+        raise SystemExit("discovery's version or stage-2 hash differs from the pre-commit's")
+    if stage3.get("precommit_sha256") != pc_sha or stage3.get("stage2_sha256") != pc["discovery_stage2_sha256"]:
+        raise SystemExit("discovery's stage 3 was not run under this pre-commit; run `ml-outlook validate --precommit` first")
+
+
+def established_setups(stage3: dict[str, Any], key: str, frame: disc.Frame, rows: np.ndarray) -> np.ndarray:
+    """+1 / -1 on the rows where an up / down rule established by stage 3 fires, 0 where none (or
+    rules of both directions) fire: the setups of the tiers (reading 9)."""
+    up = np.zeros(len(rows), bool)
+    down = np.zeros(len(rows), bool)
+    for rec in stage3["result"]["targets"].get(key, {}).get("stage3_rules", []):
+        if (rec.get("validate") or {}).get("established"):
+            fired = disc.rule_flags(frame, rec["conditions"])[rows] > 0
+            if rec.get("direction") == "down":
+                down |= fired
+            else:
+                up |= fired
+    return np.where(up & ~down, 1.0, np.where(down & ~up, -1.0, 0.0))
+
+
+TIERS_WITH_SETUPS_NOTE = "in-sample: the setups were established by stage 3 on these same 2022-2024 days"
+
+
+def calibrated_days(o: OOS, fs: list[Fold], method: str, k: float) -> dict[str, Any]:
+    """``calibrated`` with what step 4 stores per day and per year: the raw and calibrated
+    probability, the calibrator in force (fitted / identity / flat), whether the range guard capped
+    the day, and each year's calibrator (for the replay)."""
+    cols: dict[str, list[np.ndarray]] = {"raw": [], "p": [], "y": [], "rows": [], "kind": [], "capped": []}
+    calibrators: dict[int, dict[str, Any]] = {}
+    for f in fs:
+        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]),
+                           o.base.get(f.validate))
+        raw = o.p[f.validate]
+        q = _calibrate(c, raw)
+        lo, hi = c.get("range", [0.0, 1.0])
+        n = len(raw)
+        cols["raw"].append(raw)
+        cols["p"].append(apply_calibrator(c, raw, k))
+        cols["y"].append(o.y[f.validate])
+        cols["rows"].append(o.rows[f.validate])
+        cols["kind"].append(np.full(n, "identity" if c.get("identity") else "flat" if "flat" in c else "fitted", dtype=object))
+        cols["capped"].append((q < lo - CALIBRATION_RANGE_MARGIN - 1e-12) | (q > hi + CALIBRATION_RANGE_MARGIN + 1e-12))
+        calibrators[f.validate] = c
+    out: dict[str, Any] = {k_: np.concatenate(v) if v else np.zeros(0) for k_, v in cols.items()}
+    out["calibrators"] = calibrators
+    return out
+
+
+def day_tiers(p: np.ndarray, setups: np.ndarray) -> np.ndarray:
+    """Each day's tier as ``tiers`` counts it with the established setups."""
+    t = tier_of(p)
+    mixed = (setups != 0) & (np.sign(p - 0.5) == -setups)
+    return np.where(mixed, "mixed", np.where(setups != 0, "strong", t))
+
+
+@dataclass
+class Prepared:
+    """One series, checked against the pre-commit before anything is logged."""
+
+    key: str
+    index: str
+    snapshot: str
+    s: Series
+    frame: disc.Frame
+    wf: list[Fold]
+    wff: list[Fold]
+    ps: dict[str, Any]
+    cv_parity: float
+
+
+def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, Any], stage3: dict[str, Any],
+            flags_for: Callable[[int, str], list[list[dict[str, Any]]]], keys: list[str] | None = None) -> list[Prepared]:
+    """Every check of step 4, for every series, before the ledger's start line: the pre-commit's
+    version, settings, walk-forward rules, inputs and discovery hashes (``check_inputs``), and per
+    series its columns, its walk-forward folds and the champion's CV log loss (parity, 1e-6)."""
+    check_inputs(pc, data, stage2, stage3, pc_sha)
+    sealed = disc.seal(data, disc.HOLDOUT_FROM)
+    cv_sealed = disc.seal(data)
+    out = []
+    for index, label, snapshot in disc.TARGETS:
+        key = f"{index}-{label}-{snapshot}"
+        if keys is not None and key not in keys:
+            continue
+        ps = pc["series"].get(key)
+        if ps is None or "skipped" in ps:
+            continue
+        frame = sealed.frames[index]
+        s = build_series(sealed, index, label, snapshot)
+        if s.columns != ps["columns"]:
+            raise SystemExit(f"{key}: the model's columns differ from the pre-commit's")
+        wf, wff = wf_folds(s, frame, snapshot)
+        mine = {"main": {f.validate: list(f.calibrate) for f in wf}, "flags": {f.validate: list(f.calibrate) for f in wff},
+                "fit": {f.validate: list(f.fit) for f in wf}}
+        if canonical(mine) != canonical(ps["calibration_years"]["walk_forward"]):
+            raise SystemExit(f"{key}: the walk-forward folds differ from the pre-commit's")
+        # Parity: this code reproduces the pre-commit's CV log loss of the champion (labels through 2021 only).
+        champ = ps["champion"]
+        kind, flagged = champ.split("+")[0], champ.endswith("+flags")
+        t = ps["types"][kind]
+        k = t["shrink_k"] if t["shrink_k"] is not None else 1.0
+        cs = build_series(cv_sealed, index, label, snapshot)
+        have = {int(v) for v in cs.years.tolist()}
+        eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, WALK_FORWARD_YEARS[-1] + 1))
+        cv_f = [f for f in (folds(have, flags_ok=flags_allowed(eligible, have)) if flagged else folds(have))
+                if f.validate in ps["champion_folds"]]
+        cv_flag = (lambda c, key=key, cs=cs, frame=frame: flag_matrix(frame, cs.rows, flags_for(c, key))) if flagged else None
+        cv_ll = log_loss(*calibrated(oos_predictions(cs, needed_years(cv_f), kind, t["setting"], cv_flag), cv_f, t["calibration"], k)[:2])
+        if abs(cv_ll - ps["cv_log_loss"][champ]) > 1e-6:
+            raise SystemExit(f"{key}: this code gives CV log loss {cv_ll:.6f} for the champion, the pre-commit {ps['cv_log_loss'][champ]:.6f}")
+        out.append(Prepared(key, index, snapshot, s, frame, wf, wff, ps, cv_ll))
+    return out
+
+
+def flag_source(data: disc.Data, pc: dict[str, Any], beam: int) -> Callable[[int, str], list[list[dict[str, Any]]]]:
+    """The flags confirmed in year c: the pre-commit's named list for 2021, else the nested search
+    (which empties every label after c itself)."""
+    sealed = disc.seal(data, disc.HOLDOUT_FROM)
+    cache: dict[int, dict[str, list[list[dict[str, Any]]]]] = {}
+
+    def flags_for(c: int, key: str) -> list[list[dict[str, Any]]]:
+        if c == LAST_CV_YEAR:
+            return pc["series"][key]["walk_forward_2022_flags"]
+        if c not in cache:
+            t0 = time.time()
+            cache[c] = nested_flags(sealed, c, beam)
+            emit(event="nested_flags", confirm_year=c, seconds=round(time.time() - t0, 1))
+        return cache[c].get(key, [])
+
+    return flags_for
+
+
+DAY_COLUMNS = ("date", "year", "series", "candidate", "label_return", "y", "raw_p", "p", "base_p", "yesterday_p", "vix_p",
+               "premarket_p", "calibrator", "range_capped", "tier", "setup", "flags_fired")
+
+
+def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, Any], stage3: dict[str, Any],
+                 beam: int = disc.BEAM, keys: list[str] | None = None,
+                 prepared: list[Prepared] | None = None) -> tuple[dict[str, Any], dict[str, list[Any]], dict[str, Any]]:
+    """Section 8 on 2022-2024 for every series' champion and shadows, with nothing chosen here:
+    settings, calibration, k, champion, folds and flags rules all come from the pre-commit. Returns
+    the result document, the daily rows (one per day x series x candidate) and the fitted models
+    and calibrators of each scored year. Nothing is printed per series but its key and time."""
+    flags_for = flag_source(data, pc, beam)
+    if prepared is None:
+        prepared = prepare(data, pc, pc_sha, stage2, stage3, flags_for, keys)
+    out: dict[str, Any] = {}
+    days_out: dict[str, list[Any]] = {c: [] for c in DAY_COLUMNS}
+    models: dict[str, Any] = {}
+    for pr in prepared:
+        t0 = time.time()
+        s, frame, ps, key = pr.s, pr.frame, pr.ps, pr.key
+        label_ret = np.asarray(frame.labels[s.label], float)
+
+        def flag_x(c: int, key=key, s=s, frame=frame) -> np.ndarray | None:
+            return flag_matrix(frame, s.rows, flags_for(c, key))
+
+        series: dict[str, Any] = {"champion": ps["champion"], "shadow": ps["shadow"], "cv_parity": _r(pr.cv_parity, 6), "candidates": {}}
+        models[key] = {}
+        for name in [ps["champion"], *ps["shadow"]]:
+            kind, flagged = name.split("+")[0], name.endswith("+flags")
+            t = ps["types"][kind]
+            k = t["shrink_k"] if t["shrink_k"] is not None else 1.0
+            fsel = pr.wff if flagged else pr.wf
+            o = oos_predictions(s, needed_years(fsel), kind, t["setting"], flag_x if flagged else None,
+                                last=WALK_FORWARD_YEARS[-1], keep=tuple(f.validate for f in fsel))
+            cd = calibrated_days(o, fsel, t["calibration"], k)
+            p, y, rows = cd["p"], cd["y"], cd["rows"].astype(int)
+            base: dict[str, list[np.ndarray]] = {}
+            for f in fsel:
+                for b, v in baselines(s, train_rows(s, f.fit), np.flatnonzero(s.years == f.validate)).items():
+                    base.setdefault(b, []).append(v)
+            bp = {b: np.concatenate(v) for b, v in base.items()}
+            setups = established_setups(stage3, key, frame, s.rows[rows])
+            days = s.days[rows]
+            s8 = section8(p, y, days, bp, setups)
+            s8["tiers_with_setups_note"] = TIERS_WITH_SETUPS_NOTE
+            yrs = s.years[rows]
+            fl = {f.validate - 1: flags_for(f.validate - 1, key) for f in fsel} if flagged else None
+            series["candidates"][name] = {
+                "section8": s8,
+                "log_loss_by_year": {int(u): _r(log_loss(p[yrs == u], y[yrs == u]), 6) for u in WALK_FORWARD_YEARS if (yrs == u).any()},
+                "vs_baselines": {b: compare(p, v, y, days) for b, v in bp.items()},
+                "calibration_guards": guards_hit(o, fsel, t["calibration"]),
+                "columns_used_by_year": {u: o.used[u] for u in sorted(o.used) if u in WALK_FORWARD_YEARS},
+                "flags_by_confirm_year": fl,
+            }
+            models[key][name] = {int(f.validate): {"model": o.models[f.validate], "calibrator": cd["calibrators"][f.validate],
+                                                    "k": k if t["calibration"] == "platt_shrink" else 1.0,
+                                                    "flags": fl[f.validate - 1] if fl else None} for f in fsel}
+            fired = [""] * len(rows)
+            if flagged:
+                for j, f in enumerate(fsel):
+                    m = yrs == f.validate
+                    rules = fl[f.validate - 1]
+                    if rules:
+                        F = np.column_stack([disc.rule_flags(frame, r)[s.rows[rows[m]]] for r in rules]) > 0
+                        idx = np.flatnonzero(m)
+                        for i, row in zip(idx, F):
+                            fired[i] = ",".join(str(a) for a in np.flatnonzero(row))
+            tier = day_tiers(clip(p), setups)
+            n = len(rows)
+            days_out["date"] += list(days)
+            days_out["year"] += [int(v) for v in yrs]
+            days_out["series"] += [key] * n
+            days_out["candidate"] += [name] * n
+            days_out["label_return"] += [float(v) for v in label_ret[s.rows[rows]]]
+            days_out["y"] += [int(v) for v in y]
+            days_out["raw_p"] += [float(v) for v in cd["raw"]]
+            days_out["p"] += [float(v) for v in p]
+            for b, col in (("base", "base_p"), ("yesterday", "yesterday_p"), ("vix", "vix_p"), ("premarket", "premarket_p")):
+                days_out[col] += [float(v) for v in bp[b]] if b in bp else [None] * n
+            days_out["calibrator"] += [str(v) for v in cd["kind"]]
+            days_out["range_capped"] += [bool(v) for v in cd["capped"]]
+            days_out["tier"] += [str(v) for v in tier]
+            days_out["setup"] += [int(v) for v in setups]
+            days_out["flags_fired"] += fired if flagged else [None] * n
+        c8 = series["candidates"][ps["champion"]]["section8"]
+        series["passed"] = c8["passed"]
+        series["checks"] = c8["checks"]
+        out[key] = series
+        emit(event="walk_forward", key=key, seconds=round(time.time() - t0, 1))  # no result before the files are saved
+    doc = {"model_version": MODEL_VERSION, "precommit_sha256": pc_sha, "precommit_code_commit": pc.get("code_commit"),
+           "inputs": data.inputs, "discovery_stage2_sha256": pc["discovery_stage2_sha256"], "years": list(WALK_FORWARD_YEARS),
+           "section8": SECTION8, "tiers_with_setups_note": TIERS_WITH_SETUPS_NOTE, "series": out}
+    return doc, days_out, models
+
+
+def days_table(days: dict[str, list[Any]]):
+    """The daily rows as an Arrow table with fixed types, sorted by series, candidate, date."""
+    import pyarrow as pa
+
+    schema = pa.schema([("date", pa.date32()), ("year", pa.int16()), ("series", pa.string()), ("candidate", pa.string()),
+                        ("label_return", pa.float64()), ("y", pa.int8()), ("raw_p", pa.float64()), ("p", pa.float64()),
+                        ("base_p", pa.float64()), ("yesterday_p", pa.float64()), ("vix_p", pa.float64()), ("premarket_p", pa.float64()),
+                        ("calibrator", pa.string()), ("range_capped", pa.bool_()), ("tier", pa.string()), ("setup", pa.int8()),
+                        ("flags_fired", pa.string())])
+    n = len(days["date"])
+    order = sorted(range(n), key=lambda i: (days["series"][i], days["candidate"][i], days["date"][i]))
+    cols = {c: [days[c][i] for i in order] for c in DAY_COLUMNS}
+    cols["date"] = [np.datetime64(d, "D").astype(object) for d in cols["date"]]
+    return pa.table(cols, schema=schema)
+
+
+def write_parquet(table: Any, path: Path) -> bytes:
+    """Deterministic bytes: fixed schema and row order, no pandas metadata, one row group."""
+    import io
+
+    import pyarrow.parquet as pq
+
+    buf = io.BytesIO()
+    pq.write_table(table, buf, compression="zstd", row_group_size=max(len(table), 1), write_statistics=False,
+                   store_schema=False)
+    body = buf.getvalue()
+    path.write_bytes(body)
+    return body
+
+
+def wf_outputs(out_dir: Path, pc_sha: str) -> dict[str, Path]:
+    tag = pc_sha[:12]
+    return {"result": out_dir / f"walk_forward-{tag}.json", "days": out_dir / f"walk_forward_days-{tag}.parquet",
+            "models": out_dir / f"walk_forward_models-{tag}.json"}
+
+
+def wf_ledger_start(path: Path, pc_sha: str, code: str, outputs: dict[str, Path] | None = None) -> int:
+    """Log a walk-forward start; refuse when a walk-forward result exists in this model version, or
+    any of its output files does (a crash between the files and the result line), since it runs
+    once and a change is a new version. Returns the earlier starts that crashed before any file."""
+    for p in (outputs or {}).values():
+        if p.exists():
+            raise SystemExit(f"{p.name} exists already: the walk-forward already ran; a change is a new version, not a re-run")
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    if any(r.get("event") == "result" for r in rows):
+        done = next(r for r in rows if r.get("event") == "result")
+        raise SystemExit(f"the walk-forward already ran under pre-commit {str(done.get('precommit_sha256'))[:12]}; "
+                         "a change is a new version, not a re-run")
+    earlier = sum(r.get("event") == "start" and r.get("precommit_sha256") == pc_sha for r in rows)
+    log(path, {"event": "start", "precommit_sha256": pc_sha, "code_commit": code, "restart": earlier})
+    return earlier
+
+
+def wf_summary(doc: dict[str, Any]) -> list[str]:
+    lines = []
+    for key, s in doc["series"].items():
+        if "skipped" in s:
+            lines.append(f"  {key}: skipped")
+            continue
+        c8 = s["candidates"][s["champion"]]["section8"]
+        failed = [k for k, v in c8["checks"].items() if not v]
+        lines.append(f"  {key}: champion {s['champion']}; log loss {c8['log_loss']} vs " + ", ".join(f"{b} {v}" for b, v in c8["baseline_log_loss"].items())
+                     + f"; Brier skill {c8['brier_skill']} (DM t {c8['dm_t']}); section 8 " + ("PASSED" if c8["passed"] else "failed: " + ", ".join(failed)))
+    return lines
+
+
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lab.outlook_model")
-    p.add_argument("stage", choices=("precommit",))
+    p.add_argument("stage", choices=("precommit", "walkforward"))
     p.add_argument("--home", required=True)
     p.add_argument("--beam", type=int, default=disc.BEAM)
+    p.add_argument("--precommit", help="walkforward: the pre-commit file")
     a = p.parse_args(argv)
     # Load LightGBM before anything is logged: on the Mac its first load restarts the process.
     from lab.model import lightgbm
@@ -1381,6 +1705,44 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     data = disc.load(feature_dir)
     stage2 = json.loads((disc.discovery_dir(home) / "stage2.json").read_text())
+    if a.stage == "walkforward":
+        if not a.precommit:
+            raise SystemExit("walkforward needs --precommit")
+        pc_bytes = Path(a.precommit).read_bytes()
+        pc_sha = hashlib.sha256(pc_bytes).hexdigest()
+        pc = json.loads(pc_bytes)
+        stage3_path = disc.discovery_dir(home) / "stage3.json"
+        if not stage3_path.exists():
+            raise SystemExit("discovery's stage 3 has not run; run `ml-outlook validate --precommit` first")
+        stage3 = json.loads(stage3_path.read_text())
+        outputs = wf_outputs(out_dir, pc_sha)
+        flags_for = flag_source(data, pc, a.beam)
+        # Every check, for every series, before the start line: a refused run leaves no mark.
+        prepared = prepare(data, pc, pc_sha, stage2, stage3, flags_for)
+        wf_ledger = out_dir / "walk_forward_ledger.jsonl"
+        wf_ledger_start(wf_ledger, pc_sha, code[0], outputs)
+        doc, days, models = walk_forward(data, pc, pc_sha, stage2, stage3, a.beam, prepared=prepared)
+        doc["code_commit"] = code[0]
+        # Written under temporary names and renamed together, then the result line; nothing is
+        # printed before both.
+        shas = {}
+        tmp = {n: p.with_name(f".tmp-{p.name}") for n, p in outputs.items()}
+        body = json.dumps(doc, indent=1, sort_keys=True, default=_plain).encode()
+        tmp["result"].write_bytes(body)
+        shas["walk_forward_sha256"] = hashlib.sha256(body).hexdigest()
+        shas["days_sha256"] = hashlib.sha256(write_parquet(days_table(days), tmp["days"])).hexdigest()
+        mbody = json.dumps(models, sort_keys=True, default=_plain).encode()
+        tmp["models"].write_bytes(mbody)
+        shas["models_sha256"] = hashlib.sha256(mbody).hexdigest()
+        for n, p in outputs.items():
+            tmp[n].rename(p)
+        log(wf_ledger, {"event": "result", "precommit_sha256": pc_sha, **shas, "files": {n: p.name for n, p in outputs.items()},
+                        "seconds": round(time.time() - t0)})
+        print(f"Walk-forward 2022-2024 under pre-commit {pc_sha[:12]} ({MODEL_VERSION}; code {code[0][:12]}); sha256 {shas['walk_forward_sha256']}")
+        print(f"daily rows {shas['days_sha256']}; models {shas['models_sha256']}")
+        print("\n".join(wf_summary(doc)))
+        print(f"{time.time() - t0:.0f} s; written to {out_dir}")
+        return 0
     log(ledger, {"event": "start", "code_commit": code[0], "inputs": data.inputs, "discovery_stage2_sha256": stage2.get("stage2_sha256")})
     pc, report = precommit(data, stage2, code, a.beam)
     path, sha = write(out_dir, pc, report)

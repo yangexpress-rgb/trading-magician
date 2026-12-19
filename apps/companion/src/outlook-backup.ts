@@ -18,7 +18,11 @@ import { backupRefusal } from './ml-backup';
  *   York day and time; a copy is written whole beside the others and never
  *   written over;
  * - the parts held in the local database are written out as files first (one
- *   line of JSON per row), with the fitted versions' files beside them;
+ *   line of JSON per row), with the fitted versions' files beside them, and
+ *   the Phase 2 study files (spec reading 47; owner, 2026-12-19): every file
+ *   under `model/` and `discovery/` (pre-commits, CV reports, ledgers, stage 2
+ *   and 3, the walk-forward's result, daily rows and fitted models), which
+ *   can never be run again;
  * - the newest copy of each of the last 30 days is kept, and the newest copy
  *   of every month for good;
  * - a copy more than one trading day older than the record is reported.
@@ -40,9 +44,14 @@ export interface OutlookCopyManifest {
   tables: Record<string, { rows: number; sha256: string }>;
   /** The fitted versions' files: name -> SHA-256. */
   versions: Record<string, string>;
+  /** The Phase 2 study files under `model/` and `discovery/`: path -> SHA-256 and size. */
+  results?: Record<string, { sha256: string; bytes: number }>;
 }
 
 const versionsDir = (home: string) => join(home, 'lab', 'ml', 'outlook', 'versions');
+const outlookDir = (home: string) => join(home, 'lab', 'ml', 'outlook');
+/** Folders of the Phase 2 study files, kept whole in every copy (reading 47). */
+export const OUTLOOK_RESULT_FOLDERS = ['model', 'discovery'] as const;
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
 const nyClock = new Intl.DateTimeFormat('en-GB', {
@@ -66,6 +75,23 @@ async function exists(path: string): Promise<boolean> {
 async function versionFiles(home: string): Promise<string[]> {
   const names = await readdir(versionsDir(home)).catch(() => [] as string[]);
   return names.filter((n) => !n.startsWith('.')).sort();
+}
+
+/** The study files as paths relative to the outlook folder, with their sizes; temporary files left out. */
+async function resultFiles(home: string): Promise<{ path: string; bytes: number }[]> {
+  const out: { path: string; bytes: number }[] = [];
+  const walk = async (rel: string): Promise<void> => {
+    const names = await readdir(join(outlookDir(home), rel)).catch(() => [] as string[]);
+    for (const name of names.sort()) {
+      if (name.startsWith('.')) continue;
+      const path = `${rel}/${name}`;
+      const info = await stat(join(outlookDir(home), path));
+      if (info.isDirectory()) await walk(path);
+      else out.push({ path, bytes: info.size });
+    }
+  };
+  for (const folder of OUTLOOK_RESULT_FOLDERS) await walk(folder);
+  return out;
 }
 
 /** Writes the record into `dest` (which must not exist) and returns what it wrote. */
@@ -95,13 +121,28 @@ export async function exportOutlookRecord(
     await writeFile(join(dest, 'versions', name), data);
     manifest.versions[name] = sha(data);
   }
+  const results = await resultFiles(home);
+  const copied: Record<string, { sha256: string; bytes: number }> = {};
+  for (const { path } of results) {
+    const data = await readFile(join(outlookDir(home), path));
+    await mkdir(join(dest, 'results', path, '..'), { recursive: true });
+    await writeFile(join(dest, 'results', path), data);
+    copied[path] = { sha256: sha(data), bytes: data.length };
+  }
+  if (results.length) manifest.results = copied;
   await writeFile(join(dest, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
 
 /** What a copy holds, without the time it was made: two copies of the same record agree on it. */
 const fingerprint = (m: OutlookCopyManifest) =>
-  sha(JSON.stringify([OUTLOOK_RECORD_TABLES.map((t) => m.tables[t]?.sha256 ?? ''), m.versions]));
+  sha(
+    JSON.stringify([
+      OUTLOOK_RECORD_TABLES.map((t) => m.tables[t]?.sha256 ?? ''),
+      m.versions,
+      m.results ?? {},
+    ]),
+  );
 
 export const recordRows = (m: OutlookCopyManifest) =>
   Object.values(m.tables).reduce((n, t) => n + t.rows, 0);
@@ -150,7 +191,14 @@ async function sameSize(
     if ((r?.n ?? 0) !== (manifest.tables[table]?.rows ?? -1)) return false;
   }
   const files = await versionFiles(home);
-  return files.join('\n') === Object.keys(manifest.versions).sort().join('\n');
+  if (files.join('\n') !== Object.keys(manifest.versions).sort().join('\n')) return false;
+  // A ledger only grows, so names and sizes tell whether a study file changed.
+  const results = await resultFiles(home);
+  const held = manifest.results ?? {};
+  return (
+    results.length === Object.keys(held).length &&
+    results.every((r) => held[r.path]?.bytes === r.bytes)
+  );
 }
 
 export interface OutlookBackupResult {
@@ -207,7 +255,11 @@ export async function backupOutlookRecord(
     }
     const manifest = await exportOutlookRecord(sql, home, scratch, made);
     const rows = recordRows(manifest);
-    if (rows === 0 && Object.keys(manifest.versions).length === 0) {
+    if (
+      rows === 0 &&
+      Object.keys(manifest.versions).length === 0 &&
+      Object.keys(manifest.results ?? {}).length === 0
+    ) {
       await rm(scratch, { recursive: true, force: true });
       return { status: 'empty', note: 'the record is still empty', dir: target };
     }
@@ -317,6 +369,8 @@ export interface OutlookRestoreResult {
   /** Rows added per table (rows already there are left as they are). */
   added?: Record<string, number>;
   versions?: number;
+  /** Study files put back (files already there are left as they are). */
+  results?: number;
 }
 
 /**
@@ -349,6 +403,12 @@ export async function restoreOutlookRecord(
       return { status: 'refused', note: `versions/${name} does not match the copy's manifest` };
     }
   }
+  for (const [path, entry] of Object.entries(manifest.results ?? {})) {
+    const data = await readFile(join(copyDir, 'results', path)).catch(() => null);
+    if (!data || sha(data) !== entry.sha256) {
+      return { status: 'refused', note: `results/${path} does not match the copy's manifest` };
+    }
+  }
   const added: Record<string, number> = {};
   await sql.begin(async (tx) => {
     for (const table of OUTLOOK_RECORD_TABLES) {
@@ -373,11 +433,20 @@ export async function restoreOutlookRecord(
     await cp(join(copyDir, 'versions', name), to);
     versions += 1;
   }
+  let results = 0;
+  for (const path of Object.keys(manifest.results ?? {})) {
+    const to = join(outlookDir(home), path);
+    if (await exists(to)) continue;
+    await mkdir(join(to, '..'), { recursive: true });
+    await cp(join(copyDir, 'results', path), to);
+    results += 1;
+  }
   const total = Object.values(added).reduce((a, b) => a + b, 0);
   return {
     status: 'restored',
-    note: `${total} rows and ${versions} version files added from ${copyDir}`,
+    note: `${total} rows, ${versions} version files and ${results} study files added from ${copyDir}`,
     added,
     versions,
+    results,
   };
 }

@@ -1119,7 +1119,8 @@ def null_runs(data: Data, n: int, seed: int, *, stage3: bool, space: dict[tuple[
                               **({"established": v["established"]} if stage3 else {})}
                           for t, v in r["targets"].items()},
         })
-        emit(stage="discovery-null", within_year=within_year, shuffle=k, stage2=r["stage2"], **({"established": r["established"]} if stage3 else {}))
+        # Stage 3's counts are not shown before its files are saved (reading 47).
+        emit(stage="discovery-null", within_year=within_year, shuffle=k, **({} if stage3 else {"stage2": r["stage2"]}))
     return runs
 
 
@@ -1229,9 +1230,53 @@ def ledger_start(path: Path, precommit_sha: str, stage2_sha: str) -> int:
     return earlier
 
 
-def ledger_result(path: Path, precommit_sha: str, result_sha: str) -> None:
+def ledger_result(path: Path, precommit_sha: str, result_sha: str, **extra: str) -> None:
     with path.open("a") as fh:
-        fh.write(json.dumps({"event": "result", "at": _now(), "precommit_sha256": precommit_sha, "result_sha256": result_sha}) + "\n")
+        fh.write(json.dumps({"event": "result", "at": _now(), "precommit_sha256": precommit_sha, "result_sha256": result_sha, **extra}) + "\n")
+
+
+STAGE3_DAY_COLUMNS = ("series", "rule", "direction", "established", "date", "year", "label_return", "y")
+
+
+def stage3_days(data: Data, result: dict[str, Any]) -> dict[str, list[Any]]:
+    """Every capped rule's firing days in 2022-2024 with the outcome (reading 47): one row per
+    series x rule (its place in ``stage3_rules``) x firing day."""
+    out: dict[str, list[Any]] = {c: [] for c in STAGE3_DAY_COLUMNS}
+    for index, label, snapshot in TARGETS:
+        key = f"{index}-{label}-{snapshot}"
+        t = result["targets"].get(key)
+        if not t:
+            continue
+        frame = data.frames[index]
+        y = np.asarray(frame.labels[label], float)
+        win = windows(frame, label, snapshot, coverage_years(frame))["validate"] & np.isfinite(y)
+        for a, rec in enumerate(t.get("stage3_rules", [])):
+            fired = np.flatnonzero(win & (rule_flags(frame, rec["conditions"]) > 0))
+            n = len(fired)
+            out["series"] += [key] * n
+            out["rule"] += [a] * n
+            out["direction"] += [rec.get("direction", "up")] * n
+            out["established"] += [bool((rec.get("validate") or {}).get("established"))] * n
+            out["date"] += [np.datetime64(d, "D").astype(object) for d in frame.days[fired]]
+            out["year"] += [int(v) for v in frame.years[fired]]
+            out["label_return"] += [float(v) for v in y[fired]]
+            out["y"] += [int(v > 0) for v in y[fired]]
+    return out
+
+
+def stage3_days_bytes(days: dict[str, list[Any]]) -> bytes:
+    """Deterministic Parquet bytes of ``stage3_days`` (fixed schema and order, one row group)."""
+    import io
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    schema = pa.schema([("series", pa.string()), ("rule", pa.int16()), ("direction", pa.string()), ("established", pa.bool_()),
+                        ("date", pa.date32()), ("year", pa.int16()), ("label_return", pa.float64()), ("y", pa.int8())])
+    buf = io.BytesIO()
+    table = pa.table({c: days[c] for c in STAGE3_DAY_COLUMNS}, schema=schema)
+    pq.write_table(table, buf, compression="zstd", row_group_size=max(len(table), 1), write_statistics=False, store_schema=False)
+    return buf.getvalue()
 
 
 def discover(data: Data, out_dir: Path, shuffles: int, seed: int, beam: int = BEAM) -> dict[str, Any]:
@@ -1267,6 +1312,10 @@ def validate(data: Data, out_dir: Path, precommit: Path, shuffles: int, seed: in
         raise SystemExit("the feature files changed since stage 2; run discovery again as a new version")
     pc_sha = hashlib.sha256(pc_bytes).hexdigest()
     ledger = out_dir / "stage3_ledger.jsonl"
+    days_path = out_dir / f"stage3_days-{pc_sha[:12]}.parquet"
+    for p in (out_dir / "stage3.json", days_path):
+        if p.exists():  # a crash between the files and the result line still counts as a run
+            raise SystemExit(f"{p.name} exists already: stage 3 already ran; a change needs a new version, not a re-run")
     ledger_start(ledger, pc_sha, s2["stage2_sha256"])
     # Everything up to 2024; the holdout stays sealed.
     data = seal(data, HOLDOUT_FROM)
@@ -1289,8 +1338,15 @@ def validate(data: Data, out_dir: Path, precommit: Path, shuffles: int, seed: in
                              "note": WITHIN_YEAR_NOTE},
     }
     body = json.dumps(doc, indent=1, default=str)
-    (out_dir / "stage3.json").write_text(body)
-    ledger_result(ledger, pc_sha, hashlib.sha256(body.encode()).hexdigest())
+    days_body = stage3_days_bytes(stage3_days(data, result))
+    # Temporary names renamed together, then the result line (reading 47).
+    tmp_doc, tmp_days = out_dir / ".tmp-stage3.json", out_dir / f".tmp-{days_path.name}"
+    tmp_doc.write_text(body)
+    tmp_days.write_bytes(days_body)
+    tmp_doc.rename(out_dir / "stage3.json")
+    tmp_days.rename(days_path)
+    ledger_result(ledger, pc_sha, hashlib.sha256(body.encode()).hexdigest(),
+                  days_sha256=hashlib.sha256(days_body).hexdigest(), days_file=days_path.name)
     return doc
 
 
