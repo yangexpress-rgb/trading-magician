@@ -32,7 +32,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 7"
+CODE_VERSION = "index-outlook 9"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -163,14 +163,37 @@ def estimated_weights(lake: "Lake", w: np.ndarray, t: int) -> dict[str, Any] | N
 #: Share classes of one company that the store's filings do not tie together.
 SAME_COMPANY = (("GOOGL", "GOOG"),)
 
-#: Estimated share counts, dated, in the share units of DATA_FROM (later splits are applied
-#: from prices). They stand in where no usable count is filed: companies whose cover page
-#: gives each class apart (Alphabet, Visa, Berkshire) and foreign filers. Estimates, not
-#: filings: `check` reports the weight that rests on them.
+#: Estimated share counts in the share units of DATA_FROM (later splits are applied from
+#: prices), each dated by the FILING that published it and in force from the day after, like a
+#: filed count (the Mac traced every point to its filing on data.sec.gov, 2026-12-19; a count
+#: dated as of its period end would be used weeks before anyone could read it). They stand in
+#: where no usable count is filed: companies whose cover page gives each class apart (Alphabet,
+#: Visa, Berkshire), foreign filers, unlisted classes, and the days before a member's first
+#: filed count (AVGO, DD, NXPI, TEAM). Estimates, not filings: `check` and the feature
+#: manifest report the weight that rests on them. Points dated 2016-01-04 are the Phase 1 round
+#: estimates of companies with no filing behind them in the store.
 ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float], ...]] = {
-    "GOOGL": (("2016-01-04", 6.88e8), ("2018-04-02", 6.95e8), ("2020-07-01", 6.81e8), ("2022-10-03", 6.50e8), ("2024-12-31", 6.13e8), ("2025-12-31", 6.05e8)),
-    "GOOG": (("2016-01-04", 6.88e8), ("2018-04-02", 6.95e8), ("2020-07-01", 6.81e8), ("2022-10-03", 6.50e8), ("2024-12-31", 6.13e8), ("2025-12-31", 6.05e8)),
-    "V": (("2016-01-04", 2.40e9), ("2024-12-31", 1.98e9), ("2025-12-31", 1.93e9)),
+    # Alphabet, all classes together (each class line takes the company's count; SAME_COMPANY
+    # splits its value evenly), one 10-K per year; from 2022 in pre-split units (/20).
+    "GOOGL": (
+        ("2016-02-11", 6.87348e8), ("2017-02-03", 6.913e8), ("2018-02-06", 6.948e8), ("2019-02-05", 6.956e8),
+        ("2020-02-04", 6.883e8), ("2021-02-03", 6.752e8), ("2022-02-02", 6.621e8), ("2023-02-03", 6.4245e8),
+        ("2024-01-31", 6.23e8), ("2025-02-05", 6.1055e8), ("2026-02-05", 6.044e8),
+    ),
+    "GOOG": (
+        ("2016-02-11", 6.87348e8), ("2017-02-03", 6.913e8), ("2018-02-06", 6.948e8), ("2019-02-05", 6.956e8),
+        ("2020-02-04", 6.883e8), ("2021-02-03", 6.752e8), ("2022-02-02", 6.621e8), ("2023-02-03", 6.4245e8),
+        ("2024-01-31", 6.23e8), ("2025-02-05", 6.1055e8), ("2026-02-05", 6.044e8),
+    ),
+    # Visa, Class A alone (the listed class), from the 10-Ks (the last from the April 2026 10-Q).
+    # The member rebuild against the official S&P 500 close is a near tie between Class A and the
+    # "as-converted" total (tracking error 2.455 against 2.459 bp, 2016-2026); Class A was chosen
+    # by the owner's rule that the rebuild check decides (2026-12-19).
+    "V": (
+        ("2015-11-20", 1.950e9), ("2016-11-15", 1.871e9), ("2017-11-17", 1.818e9), ("2018-11-16", 1.759798e9),
+        ("2019-11-14", 1.718e9), ("2020-11-19", 1.683e9), ("2021-11-18", 1.677e9), ("2022-11-16", 1.635e9),
+        ("2023-11-15", 1.594e9), ("2024-11-13", 1.733e9), ("2025-11-06", 1.68763e9), ("2026-04-29", 1.65971e9),
+    ),
     "BRK.B": (("2016-01-04", 2.3e9),),
     "XOM": (("2016-01-04", 4.2e9),),
     "STZ": (("2016-01-04", 1.95e8),),
@@ -184,42 +207,52 @@ ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float], ...]] = {
     "AZN": (("2016-01-04", 3.1e9),),
     "VOD": (("2016-01-04", 2.66e9),),
     # Foreign filers the company feed has no cover count for (reading 31): shares outstanding
-    # from their annual reports (20-F, 40-F, 10-K) and 6-K covers, dated as of the count.
-    "ARM": (("2023-03-31", 1.025234e9), ("2024-03-31", 1.040330e9), ("2025-03-31", 1.056514e9), ("2026-03-31", 1.064055e9), ("2026-09-30", 1.070e9)),
+    # from their annual reports (20-F, 40-F) and 6-K covers.
+    "ARM": (("2023-11-09", 1.025234e9), ("2024-05-29", 1.040330e9), ("2025-05-28", 1.056514e9), ("2026-05-26", 1.064055e9), ("2026-11-04", 1.070e9)),
     "ASML": (
-        ("2015-12-31", 4.27987e8),
-        ("2016-12-31", 4.29941e8),
-        ("2017-12-31", 4.27394e8),
-        ("2018-12-31", 4.21098e8),
-        ("2019-12-31", 4.19811e8),
-        ("2020-12-31", 4.16514e8),
-        ("2021-12-31", 4.02602e8),
-        ("2022-12-31", 3.94589e8),
-        ("2023-12-31", 3.93422e8),
-        ("2024-12-31", 3.93284e8),
-        ("2025-12-31", 3.85418e8),
+        ("2016-02-05", 4.27987e8), ("2017-02-08", 4.29941e8), ("2018-02-07", 4.27394e8), ("2019-02-06", 4.21098e8),
+        ("2020-02-12", 4.19811e8), ("2021-02-10", 4.16514e8), ("2022-02-09", 4.02602e8), ("2023-02-15", 3.94589e8),
+        ("2024-02-14", 3.93422e8), ("2025-03-05", 3.93284e8), ("2026-02-25", 3.85418e8),
     ),
+    # The 2016 count was published only beside the 2017 one (20-F filed 2018-03-15): left out.
     "CCEP": (
-        ("2016-12-31", 4.83076e8),
-        ("2017-12-31", 4.84586e8),
-        ("2018-12-31", 4.74920e8),
-        ("2019-12-31", 4.56400e8),
-        ("2020-12-31", 4.54646e8),
-        ("2021-12-31", 4.56235e8),
-        ("2022-12-31", 4.57106e8),
-        ("2023-12-31", 4.59201e8),
-        ("2024-12-31", 4.60947e8),
-        ("2025-12-31", 4.49087e8),
+        ("2018-03-15", 4.84586e8), ("2019-03-14", 4.74920e8), ("2020-03-16", 4.56400e8), ("2021-03-12", 4.54646e8),
+        ("2022-03-15", 4.56235e8), ("2023-03-17", 4.57106e8), ("2024-03-15", 4.59201e8), ("2025-03-21", 4.60947e8),
+        ("2026-03-13", 4.49087e8),
     ),
-    "FER": (("2024-12-31", 7.21807e8), ("2025-12-31", 7.20626e8)),
-    "NBIS": (("2024-12-31", 2.35754e8), ("2025-12-31", 2.53017e8)),
-    "TRI": (("2021-12-31", 4.86093e8), ("2024-12-31", 4.50473e8), ("2025-12-31", 4.48853e8), ("2026-03-31", 4.42934e8)),
+    "FER": (("2025-02-28", 7.21807e8), ("2026-02-25", 7.20626e8)),
+    "NBIS": (("2025-04-30", 2.35754e8), ("2026-04-30", 2.53017e8)),
+    # 2021 from the 40-F cover; later years the year's weighted average (40-F). The March 2026
+    # point had no filing behind it and was dropped.
+    "TRI": (("2022-03-10", 4.86093e8), ("2023-03-08", 4.83634e8), ("2024-03-07", 4.63038e8), ("2025-03-06", 4.50473e8), ("2026-03-05", 4.48853e8)),
     # Companies with an unlisted class: NDX weights the listed class alone (reading 31). Class A
     # shares from the 10-Q covers and the prospectuses (424B4).
-    "SPCX": (("2026-07-28", 7.6963e9), ("2026-10-15", 8.2465e9)),
-    "ANT": (("2026-12-18", 7.7301e9),),
-    "MDLN": (("2026-11-02", 8.78657e8), ("2026-11-30", 8.98278e8)),
+    "SPCX": (("2026-08-04", 7.6963e9), ("2026-10-22", 8.2465e9)),
+    "ANT": (("2026-11-19", 7.7301e9),),
+    # The November sale's prospectus was filed 11-19; the sale closed 11-23.
+    "MDLN": (("2026-11-04", 8.78657e8), ("2026-11-22", 8.98278e8)),
+    # Before the first filed count (owner's review of PR 710: members above 0.5% of an index left
+    # without weight), from filings made before it. AVGO: Avago's 10-K count, then after the
+    # Broadcom merger (closed 2016-02-01) about 278m exchanged plus about 112m issued (8-K12B/A
+    # filed 2016-03-02; the 8-K12B of 2016-02-02 gives the 278m alone, so February is about 29%
+    # low). First filed count 2016-03-10.
+    "AVGO": (("2015-12-17", 2.76489575e8), ("2016-03-02", 3.90e8)),
+    # DowDuPont from its first session: Dow's count (10-Q filed 2017-07-27) plus 1.2820 x DuPont's
+    # (10-Q filed 2017-07-25), the ratio from the merger prospectus. First filed count 2017-11-06.
+    "DD": (("2017-08-31", 2.335972222e9),),
+    # 20-F cover counts less treasury shares; 2015-12-07 is the Freescale merger (NXP's count plus
+    # 0.3521 x Freescale's, from filings made before it); 2018-11-01 less the 49.0m bought back in
+    # the third quarter (6-K). First filed count 2019-10-29.
+    "NXPI": (
+        ("2015-12-07", 3.42200352e8), ("2016-02-26", 3.4200388e8), ("2017-03-03", 3.35392882e8),
+        ("2018-04-11", 3.42924392e8), ("2018-11-01", 2.939e8), ("2019-03-01", 2.92789698e8),
+    ),
+    # Class A + B: the year's weighted average (20-F), 2021 the cover counts. First count in the store 2022-11-04.
+    "TEAM": (("2020-08-14", 2.44844e8), ("2021-08-13", 2.51917414e8), ("2022-08-19", 2.53312e8)),
 }
+#: Estimates that stand only before a member's first filed count: never carried back before
+#: their own first filing, and never used once a count is filed.
+BEFORE_FIRST_COUNT = frozenset({"AVGO", "DD", "NXPI", "TEAM"})
 #: These always use the estimate, whatever is filed (class-only cover pages, ADR filers).
 ALWAYS_ESTIMATED = frozenset({"GOOGL", "GOOG", "V", "BRK.B", "CNX", "PDD", "BIDU", "AZN", "VOD", "SPCX", "ANT", "MDLN"})
 
@@ -342,17 +375,22 @@ def clean_counts(
     return kept, rejected
 
 
-def estimate_path(symbol: str, days: np.ndarray) -> np.ndarray | None:
-    """The dated estimate for a symbol on the day grid, step-wise: each day takes the newest
-    dated point on or before it, never a line towards a later point (owner's review of PR 710,
-    2026-12-18). Before the first point its value stands (the estimate is the only count)."""
+def estimate_path(symbol: str, days: np.ndarray, carry_back: bool = True) -> np.ndarray | None:
+    """The dated estimate for a symbol on the day grid, step-wise: a point is in force from the
+    day after its filing until the next (owner's review of PR 710; the Mac's filing dates,
+    2026-12-19), never a line towards a later point. Before the first filing the first point
+    stands when ``carry_back`` (the estimate is the symbol's only count; at most weeks into 2016
+    for the ones whose first filing came after the lake's start), else the days are empty."""
     points = sorted(ESTIMATED_COUNTS.get(symbol) or ())
     if not points:
         return None
     x = np.array([np.datetime64(d, "D") for d, _ in points]).astype("int64")
     y = np.array([v for _, v in points], dtype=float)
-    k = np.searchsorted(x, days.astype("datetime64[D]").astype("int64"), side="right") - 1
-    return y[np.clip(k, 0, None)]
+    k = np.searchsorted(x, days.astype("datetime64[D]").astype("int64"), side="left") - 1
+    out = y[np.clip(k, 0, None)]
+    if not carry_back:
+        out = np.where(k >= 0, out, np.nan)
+    return out
 
 
 def _in_force(rows: list[tuple[np.datetime64, float]], days: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -382,12 +420,13 @@ def share_path(
     the store once or never), the newest weighted-average count stands in (source
     "weighted"); when that is too old as well, the more recent of the two is kept and
     marked "stale". Before a company's first count its first one is carried back (not
-    point in time: source "backfilled").
+    point in time: source "backfilled"), except where a dated estimate from earlier filings
+    stands (``BEFORE_FIRST_COUNT``: source "estimate").
     """
     T = len(days)
     weighted = weighted or []
-    estimate = estimate_path(symbol, days)
-    if estimate is not None and (symbol in ALWAYS_ESTIMATED or not (counts or weighted)):
+    estimate = estimate_path(symbol, days, carry_back=symbol not in BEFORE_FIRST_COUNT)
+    if estimate is not None and symbol not in BEFORE_FIRST_COUNT and (symbol in ALWAYS_ESTIMATED or not (counts or weighted)):
         return estimate * cum, np.full(T, SRC_ESTIMATE), []
     ratio = ADR_RATIO.get(symbol, 1.0)
     confirm = [(c.as_of, c.shares / cum[_at(days, c.as_of)] * ratio) for c in weighted]
@@ -402,6 +441,11 @@ def share_path(
     if len(have):
         v[: have[0]] = v[have[0]]
         src[: have[0]] = SRC_BACKFILLED
+        if estimate is not None and symbol in BEFORE_FIRST_COUNT:
+            # Before the first filed count, a dated estimate from earlier filings where there is one.
+            use = (np.arange(T) < have[0]) & np.isfinite(estimate)
+            v[use] = estimate[use]
+            src[use] = SRC_ESTIMATE
     elif estimate is not None:
         return estimate * cum, np.full(T, SRC_ESTIMATE), rejected
     return v * cum, src, rejected
