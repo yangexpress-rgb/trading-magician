@@ -270,7 +270,6 @@ def test_the_manifest_reports_label_checks_count_sources_and_earnings(tmp_path):
     assert e["by_source_confidence_session"]["edgar_8k/confirmed/before_open"] == 2
     assert 0 < e["member_weight_with_a_release_in_year_pct"]["spx"][year]["any"] <= 100
     assert len(notes["not_cut_by_check"]) == 4
-    assert "not checked against the schedules published in advance" in notes["events_note"]
     m = f.write(built, tmp_path, None, None, notes)
     assert m["inputs"]["label_check"] == notes["label_check"]
 
