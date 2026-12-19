@@ -32,7 +32,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 11"
+CODE_VERSION = "index-outlook 12"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}

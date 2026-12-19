@@ -137,6 +137,18 @@ def test_inputs_missing_at_the_freeze_are_named_and_the_pre_open_model_needs_the
     assert n["p"] is None and n["candidates"] is None and n["withheld"] == "pre_move missing at the freeze"
 
 
+def test_the_fit_missing_file_is_written_from_the_loaded_table_and_then_only_read(live, tmp_path, monkeypatch):
+    data, pc, sha, st2, st3, wf, _days, _models = live
+    doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    lm.live_dir(tmp_path).mkdir(parents=True, exist_ok=True)
+    # The fit and parity runs pass the table they hold; a snapshot never loads it.
+    monkeypatch.setattr(lm.disc, "load", lambda *_: (_ for _ in ()).throw(AssertionError("table loaded")))
+    live_sha = "ab" * 32
+    first = lm.fit_missing_cached(tmp_path, doc, live_sha, data)
+    assert (lm.live_dir(tmp_path) / f"fit-missing-{live_sha[:12]}.json").exists()
+    assert lm.fit_missing_cached(tmp_path, doc, live_sha) == first == lm.fit_missing(data, doc)
+
+
 def test_the_next_day_reconciliation_names_each_changed_column_and_why(live):
     data, pc, sha, st2, st3, wf, _days, _models = live
     doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
