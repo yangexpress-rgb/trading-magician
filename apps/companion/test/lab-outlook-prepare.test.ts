@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
-import { outlookPrepare } from '../src/lab-outlook';
+import { outlookDryRun, outlookPrepare, type PrepareOptions } from '../src/lab-outlook';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
@@ -50,8 +50,8 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
-  const prepare = () =>
-    outlookPrepare(store.sql, cloud, (l) => lines.push(l), undefined, fetchText);
+  const prepare = (options: PrepareOptions = {}) =>
+    outlookPrepare(store.sql, cloud, (l) => lines.push(l), undefined, fetchText, options);
   const kinds = (list: string[]) => [...new Set(list)];
 
   it('reads the VIX futures after the pre-market bars on the pre-open', async () => {
@@ -101,5 +101,59 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
     );
     expect(calls).not.toContain('vx');
     expect(calls).toContain('bars 04:00-09:35');
+  });
+
+  it('a dry run reads again what is held, times each step and says when it would have frozen', async () => {
+    const evening = { day: '2026-12-21', prior: '2026-12-18' };
+    // The evening's after-hours already held after 20:00: a live run does not read them again.
+    await store.sql`
+      insert into lab.afterhours_day (day, members, with_bars, fetched_at)
+      values ('2026-12-18', 1, 1, '2026-12-19T01:30:00Z')
+      on conflict (day) do update set with_bars = 1, fetched_at = excluded.fetched_at`;
+    calls = [];
+    await prepare()('close', evening, new Date('2026-12-19T02:30:00Z'));
+    expect(calls.some((c) => c.startsWith('bars'))).toBe(false);
+    // The dry run reads them again, at the due time 21:30, and names every step with its seconds.
+    calls = [];
+    let stageArgs: unknown;
+    const report = await outlookDryRun(
+      {
+        prepare: (options) => prepare(options),
+        stage: async (_stage, a) => {
+          stageArgs = a;
+          return { ready: true, push: {} };
+        },
+      },
+      'close',
+      evening,
+    );
+    expect(calls).toContain('bars 16:05-20:00');
+    expect(stageArgs).toEqual({ ...evening, snapshot: 'close' });
+    expect(report.dueAt).toBe('2026-12-19T02:30:00.000Z');
+    expect(report.steps.map((s) => s.what)).toEqual([
+      'reading the index files',
+      "reading 2026-12-18's closing quotes",
+      "reading 2026-12-18's after-hours bars",
+      'reading the VIX futures settlements',
+    ]);
+    expect(report.steps.every((s) => s.seconds >= 0)).toBe(true);
+    const took = report.prepareSeconds + report.stageSeconds;
+    expect(Date.parse(report.wouldFreezeAt) - Date.parse(report.dueAt)).toBeCloseTo(
+      took * 1000,
+      -1,
+    );
+    expect(report.wouldFreezeAtNewYork.startsWith('21:30')).toBe(true);
+    // The pre-open: due 09:10, the pre-market read to 09:05.
+    const preopen = await outlookDryRun(
+      {
+        prepare: (options) => prepare(options),
+        stage: async () => ({ ready: false, reason: 'test' }),
+      },
+      'preopen',
+      evening,
+    );
+    expect(preopen.dueAt).toBe('2026-12-21T14:10:00.000Z');
+    expect(preopen.premarketCutoff).toBe('09:05');
+    expect(preopen).toMatchObject({ ready: false, reason: 'test' });
   });
 });
