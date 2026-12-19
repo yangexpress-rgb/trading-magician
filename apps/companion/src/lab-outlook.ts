@@ -422,7 +422,10 @@ export function outlookPrepare(
       : refreshRecentReleases(sql, sec, now, { doneAfter: cut, ...(log ? { log } : {}) });
   return async (kind: OutlookSnapshot | 'outcome', session: OutlookSession, now: Date) => {
     await attempt('reading the index files', async () => {
-      const results = await fetchIndexSeries(sql, fetchText ? { fetchText } : {});
+      const results = await fetchIndexSeries(sql, {
+        ...(fetchText ? { fetchText } : {}),
+        ...(log ? { log } : {}),
+      });
       const failed = results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`);
       if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
     });
