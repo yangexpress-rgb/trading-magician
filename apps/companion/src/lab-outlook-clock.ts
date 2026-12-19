@@ -76,6 +76,9 @@ export const LAB_OUTLOOK_CLOCK_SCHEMA = [
      held_at timestamptz NOT NULL,
      PRIMARY KEY (day, input)
    )`,
+  // Held already at the clock's first look after the companion started: when it arrived is
+  // unknown (only that it was in by then), so the arrival report leaves such rows out (Mac, 2026-12-19).
+  `ALTER TABLE lab.outlook_input_arrival ADD COLUMN IF NOT EXISTS after_start boolean NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS lab.outlook_clock (
      id integer PRIMARY KEY CHECK (id = 1),
      started_at timestamptz NOT NULL,
@@ -120,7 +123,12 @@ export function awakeWindow(now: Date): { from: number; until: number } | undefi
  * session before (what the evening snapshot reads), the six cross-asset ETFs' daily bars, and
  * each index's members' daily bars once every member has one. Returns the inputs noted now.
  */
-export async function noteArrivals(sql: postgres.Sql, day: string, now: Date): Promise<string[]> {
+export async function noteArrivals(
+  sql: postgres.Sql,
+  day: string,
+  now: Date,
+  afterStart = false,
+): Promise<string[]> {
   let prior = addDay(day, -1);
   while (!isTradingDay(prior)) prior = addDay(prior, -1);
   const rows = await sql<{ input: string }[]>`
@@ -144,11 +152,77 @@ export async function noteArrivals(sql: postgres.Sql, day: string, now: Date): P
   const inputs = rows.map((r) => r.input);
   if (!inputs.length) return [];
   const added = await sql<{ input: string }[]>`
-    insert into lab.outlook_input_arrival (day, input, held_at)
-    select ${day}::date, x, ${now.toISOString()}::timestamptz from unnest(${inputs}::text[]) as x
+    insert into lab.outlook_input_arrival (day, input, held_at, after_start)
+    select ${day}::date, x, ${now.toISOString()}::timestamptz, ${afterStart}
+      from unnest(${inputs}::text[]) as x
     on conflict do nothing
     returning input`;
   return added.map((r) => r.input);
+}
+
+/** The two-week arrival log starts with the first session frozen at 21:30 (owner, 2026-12-18). */
+export const ARRIVAL_LOG_FROM = '2026-12-21';
+
+/** The official files whose arrival decides whether the freeze could move (owner, 2026-12-19). */
+const OFFICIAL_FILES = ['spx', 'ndx', 'vix'] as const;
+
+export interface ArrivalDay {
+  day: string;
+  /** When the evening snapshot for the next session was frozen (New York), if it was. */
+  frozenAt: string | null;
+  /** Each input first held (New York HH:MM), or "in at start" when the companion had just started. */
+  inputs: Record<string, string>;
+  /** Per official file: held before the freeze (true), after it or never by now (false). */
+  officialAtFreeze: Record<(typeof OFFICIAL_FILES)[number], boolean | null>;
+}
+
+const nyClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/New_York',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/**
+ * The arrival log by session from `from`: when each evening input was first held, the freeze
+ * time, and whether each official file (SPX, NDX, VIX publishers' rows) was in hand at the
+ * freeze. Rows first seen at the clock's first look after a start are shown as "in at start"
+ * and never count as in hand at a known time. `officialAtFreeze` is null without a freeze.
+ */
+export async function arrivalLog(
+  sql: postgres.Sql,
+  from = ARRIVAL_LOG_FROM,
+): Promise<ArrivalDay[]> {
+  const rows = await sql<
+    { day: string; input: string; held_at: Date | string; after_start: boolean }[]
+  >`
+    select to_char(day, 'YYYY-MM-DD') as day, input, held_at, after_start
+      from lab.outlook_input_arrival where day >= ${from}::date order by day, held_at, input`;
+  const days = [...new Set(rows.map((r) => r.day))];
+  const out: ArrivalDay[] = [];
+  for (const day of days) {
+    const [snap] = await sql<{ frozen_at: Date | string | null }[]>`
+      select frozen_at from lab.outlook_snapshot
+       where day = ${nextTradingDay(day)}::date and snapshot = 'close'`;
+    const frozen = asDate(snap?.frozen_at);
+    const mine = rows.filter((r) => r.day === day);
+    const inputs: Record<string, string> = {};
+    for (const r of mine) {
+      const held = asDate(r.held_at);
+      inputs[r.input] = r.after_start ? 'in at start' : held ? nyClock.format(held) : '?';
+    }
+    const officialAtFreeze = Object.fromEntries(
+      OFFICIAL_FILES.map((name) => {
+        if (!frozen) return [name, null];
+        const r = mine.find((x) => x.input === name);
+        const held = asDate(r?.held_at);
+        // A row first seen after a start only counts when that look was itself before the freeze.
+        return [name, !!held && held.getTime() <= frozen.getTime()];
+      }),
+    ) as ArrivalDay['officialAtFreeze'];
+    out.push({ day, frozenAt: frozen ? nyClock.format(frozen) : null, inputs, officialAtFreeze });
+  }
+  return out;
 }
 
 const addDay = (day: string, n: number) =>
@@ -418,8 +492,9 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
     t < nextOpen &&
     (state.next.get('arrivals') ?? 0) <= t
   ) {
+    const firstLook = !state.next.has('arrivals');
     state.next.set('arrivals', t + OUTLOOK_CLOCK.retryMin * MIN);
-    await noteArrivals(sql, last, now).catch((error: unknown) =>
+    await noteArrivals(sql, last, now, firstLook).catch((error: unknown) =>
       deps.log?.(`index outlook: arrival times not noted: ${message(error)}`),
     );
   }
