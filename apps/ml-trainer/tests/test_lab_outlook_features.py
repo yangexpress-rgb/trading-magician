@@ -272,6 +272,8 @@ def test_the_manifest_reports_label_checks_count_sources_and_earnings(tmp_path):
     assert e["by_source_confidence_session"]["edgar_8k/confirmed/before_open"] == 2
     assert 0 < e["member_weight_with_a_release_in_year_pct"]["spx"][year]["any"] <= 100
     assert len(notes["not_cut_by_check"]) == 4
+    assert "not checked against the schedules published in advance" in notes["events_note"]
+    assert notes["members_before_first_count"] == {"spx": {}, "ndx": {}}
     m = f.write(built, tmp_path, None, None, notes)
     assert m["inputs"]["label_check"] == notes["label_check"]
 
@@ -281,3 +283,21 @@ def test_events_on_a_closed_day_count_on_the_next_session(tmp_path):
     p.write_text('{"CPI": ["2017-04-14", "2024-12-11"], "FOMC": ["2024-12-18"], "unscheduled": ["2020-03-03"]}')
     ev = f.load_events(p)
     assert ev == {"CPI": {dt.date(2017, 4, 17), dt.date(2024, 12, 11)}, "FOMC": {dt.date(2024, 12, 18)}}
+
+
+def test_a_member_has_no_weight_before_its_first_filed_count():
+    # The Mac's real-data check (2026-12-18): a first count carried back before its filing
+    # gave a member weight that a build cut at the prior close cannot see.
+    from lab import outlook as ol
+
+    days = np.arange(np.datetime64("2024-03-04"), np.datetime64("2024-03-16"))
+    days = days[np.is_busday(days)]
+    R = np.array([[100.0] * len(days), [50.0] * len(days)])
+    lake = lake_of(days, R)
+    lake.SRC[0, :4] = ol.SRC_BACKFILLED
+    w_before = ol.weights(lake, "spx", prior_only=True)
+    filed = f.filed_counts_only(lake)
+    w = ol.weights(filed, "spx", prior_only=True)
+    assert w_before[0, 1] > 0 and (w[0, 1:5] == 0).all() and np.allclose(w[1, 1:5], 1.0)
+    assert np.allclose(w[:, 5:], w_before[:, 5:])  # from the day after the filing on, nothing changes
+    assert np.isfinite(lake.SH).all()  # the loaded lake itself is left as it was
