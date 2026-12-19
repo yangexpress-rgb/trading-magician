@@ -721,7 +721,9 @@ async function labIndex(args: string[], home: string): Promise<number> {
     action !== 'quotes' &&
     action !== 'alpaca-check'
   ) {
-    err('Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check> [--series a,b]');
+    err(
+      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--second]> [--series a,b]',
+    );
     return 2;
   }
   const config = await readConfig(home);
@@ -738,7 +740,11 @@ async function labIndex(args: string[], home: string): Promise<number> {
       new CompanionClient({ apiBase: config.apiBase, token: config.token }),
       { pollMs: 2_000 },
     );
-    const answer = await cloud.ask<AlpacaCheckRead>('alpaca_probe', {});
+    // --second: the owner's second, options-only check (fixed requests, run once).
+    const answer = await cloud.ask<AlpacaCheckRead>(
+      'alpaca_probe',
+      args.includes('--second') ? { check: 'second' } : {},
+    );
     const file = await writeAlpacaCheck(home, answer);
     for (const s of answer.steps)
       out(
