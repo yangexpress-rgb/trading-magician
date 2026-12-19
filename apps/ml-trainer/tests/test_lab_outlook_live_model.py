@@ -1,0 +1,148 @@
+"""Index outlook Phase 2 step 6: the pre-commit's models in the live runs (reading 48)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from test_lab_outlook_discovery import synth
+from test_lab_outlook_model import (  # noqa: F401  (fixture)
+    KEYS,
+    _flip_from,
+    _step4,
+    small,
+)
+
+from lab import outlook_discovery as d
+from lab import outlook_features as of
+from lab import outlook_live_model as lm
+from lab import outlook_model as m
+
+
+@pytest.fixture
+def live(small, tmp_path):  # noqa: F811
+    """Step 4 on data that runs into 2025 (labels from 2025-01-02 present, as the Mac's table has
+    them, and sealed by the code), with the walk-forward's result and models as JSON."""
+    data, pc, sha, st2, st3 = _step4(synth(until="2025-07-01"), tmp_path)
+    doc, days, models = m.walk_forward(data, pc, sha, st2, st3, beam=100, keys=KEYS)
+    wf = json.loads(json.dumps(doc, default=m._plain))
+    return data, pc, sha, st2, st3, wf, days, json.loads(json.dumps(models, default=m._plain))
+
+
+def _built(data: d.Data, day: dt.date) -> of.Built:
+    """One session's row as the feature build returns it, from the stored frames."""
+    t = np.datetime64(day)
+    cols = {}
+    for index, f in data.frames.items():
+        i = int(np.flatnonzero(f.days == t)[0])
+        cols[index] = {n: np.array([v[i]]) for n, v in f.X.items()}
+    return of.Built([day], cols, {n: fs for n, fs in data.columns.items() if fs[0] != "label"})
+
+
+def test_the_live_fit_of_a_walk_forward_year_is_step_4s_model(live):
+    """The same code with year 2024 gives step 4's 2024 models and calibrators exactly, and the
+    probabilities it gives a 2024 day are the ones step 4 stored."""
+    data, pc, sha, st2, st3, wf, days, models = live
+    doc = lm.fit_live(data, pc, sha, st2, st3, wf, 2024, beam=100, keys=KEYS)
+    assert lm.same_as_step4(doc, models, 2024) == []
+    assert doc["year"] == 2024 and doc["labels_sealed_from"] == str(d.HOLDOUT_FROM)
+    for key in KEYS:
+        sr = doc["series"][key]
+        assert sr["status"] == (lm.NOT_PASSED if not wf["series"][key]["passed"] else "passed")
+        assert sr["best_baseline"] == pc["series"][key]["best_baseline"]
+        assert sr["fit_years"][-1] == 2023 and 2024 not in sr["calibration_years"]["main"]
+        frame = data.frames[sr["index"]]
+        sel = [i for i in range(len(days["date"])) if days["series"][i] == key and days["year"][i] == 2024]
+        for i in sel[:: max(1, len(sel) // 12)]:
+            row = int(np.flatnonzero(frame.days == np.datetime64(days["date"][i]))[0])
+            got = lm.predict(sr, frame, row)[days["candidate"][i]]
+            assert got["raw_p"] == pytest.approx(days["raw_p"][i], abs=1e-12)
+            assert got["p"] == pytest.approx(days["p"][i], abs=1e-12)
+            assert got["calibrator"] == days["calibrator"][i] and got["range_capped"] == days["range_capped"][i]
+    # A changed model is caught.
+    bad = json.loads(json.dumps(models))
+    key = KEYS[0]
+    name = next(iter(bad[key]))
+    bad[key][name]["2024"]["k"] = 0.123
+    assert lm.same_as_step4(doc, bad, 2024) == [f"{key} {name}"]
+
+
+def test_the_live_model_never_reads_a_label_from_2025(live):
+    """Labels from 2025-01-02 change nothing in the 2025 fit (they are sealed before anything is
+    read), and no later year can be fitted."""
+    data, pc, sha, st2, st3, wf, _days, _models = live
+    a = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    b = lm.fit_live(_flip_from(data, "2025-01-02"), pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    assert m.canonical(a) == m.canonical(b)
+    assert a["year"] == lm.LIVE_YEAR and a["fit_through"] == "2024-12-31"
+    for sr in a["series"].values():
+        assert sr["fit_years"][-1] == 2024 and set(sr["candidates"]) == {sr["champion"], *sr["shadow"]} - {
+            n for n in [sr["champion"], *sr["shadow"]] if n.endswith("+flags") and sr["calibration_years"]["flags"] is None}
+    with pytest.raises(SystemExit, match="sealed"):
+        lm.fit_live(data, pc, sha, st2, st3, wf, lm.LIVE_YEAR + 1, beam=100, keys=KEYS)
+    with pytest.raises(SystemExit, match="pre-commit"):
+        lm.fit_live(data, pc, sha, st2, st3, {**wf, "precommit_sha256": "0" * 64}, beam=100, keys=KEYS)
+
+
+def test_a_live_row_gives_the_stored_rows_numbers(live):
+    """A session's row as the live build returns it reads as the stored frame's row, every column,
+    and the live numbers (champion, every candidate, the input row) are the stored row's."""
+    data, pc, sha, st2, st3, wf, _days, _models = live
+    doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    for day in (dt.date(2025, 3, 3), dt.date(2025, 6, 30)):
+        built = _built(data, day)
+        frames = lm.frames_of(built)
+        assert lm.compare_frames(data.frames, frames, day, data.columns) == []
+        for snapshot in ("close", "preopen"):
+            nums = lm.live_numbers(doc, built, day, snapshot)
+            assert set(nums) == {k for k in KEYS if k.endswith(snapshot)}
+            for key, n in nums.items():
+                sr = doc["series"][key]
+                f = data.frames[sr["index"]]
+                ref = lm.predict(sr, f, int(np.flatnonzero(f.days == np.datetime64(day))[0]))
+                assert n["candidates"] == ref and n["p"] == ref[sr["champion"]]["p"]
+                assert n["status"] == sr["status"] and list(n["inputs"]) == sr["columns"]
+                assert 0.0 < n["p"] < 1.0
+    # A column that differs is named.
+    day = dt.date(2025, 3, 3)
+    built = _built(data, day)
+    name = next(iter(built.columns["spx"]))
+    built.columns["spx"][name] = built.columns["spx"][name] + 1.0
+    assert [b.split(" ")[0] for b in lm.compare_frames(data.frames, lm.frames_of(built), day, data.columns)] == [f"spx:{name}"]
+
+
+def test_only_established_rules_reach_the_card_and_only_on_days_they_fire():
+    frame = synth(until="2017-01-01").frames["spx"]
+    col = next(iter(frame.X))
+    cut = float(np.nanmedian(frame.X[col]))
+    rule = [{"feature": col, "op": "le", "q": 0.5, "cut": cut}]
+    stage3 = {"result": {"targets": {"spx-cc-preopen": {"stage3_rules": [
+        {"conditions": [{"feature": col, "op": "ge", "q": 0.5, "cut": cut}], "validate": {"established": False}},
+        {"conditions": rule, "direction": "down",
+         "validate": {"established": True, "days": 27, "up_days": 2, "baseline_expected_up_days": 8.77, "p": 0.0018}},
+    ]}}}}
+    est = lm.established_rules(stage3, "spx-cc-preopen")
+    assert [r["rule"] for r in est] == [1] and est[0]["label"] == lm.CANDIDATE_RULE
+    assert est[0]["test_period"] == {"years": [2022, 2023, 2024], "days": 27, "up_days": 2, "expected_up_days": 8.77, "p": 0.0018}
+    assert lm.established_rules(stage3, "ndx-cc-preopen") == []
+    sr = {"established_rules": est}
+    fires = d.rule_flags(frame, rule) > 0
+    on, off = int(np.flatnonzero(fires)[-1]), int(np.flatnonzero(~fires & np.isfinite(frame.X[col]))[-1])
+    assert [r["rule"] for r in lm.rules_fired(sr, frame, on)] == [1]
+    assert lm.rules_fired(sr, frame, off) == []
+
+
+def test_parity_days_are_seeded_and_include_the_newest():
+    data = synth(until="2018-01-01")
+    a, b = lm.parity_days(data, 30, 7), lm.parity_days(data, 30, 7)
+    assert a == b and len(a) == 30 and len(set(a)) == 30 and a == sorted(a)
+    last = sorted({x for f in data.frames.values() for x in f.days.astype("datetime64[D]").tolist()})[-10:]
+    assert set(last) <= set(a) and min(a) >= dt.date(2016, 11, 1)
+    assert lm.parity_days(data, 30, 8) != a

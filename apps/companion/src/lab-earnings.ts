@@ -286,6 +286,111 @@ export async function fetchEarningsReleases(
   return result;
 }
 
+/** Each refresh of the current members' recent releases: the pre-open model reads its time. */
+export const LAB_EARNINGS_REFRESH_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS lab.earnings_refresh (
+     started_at timestamptz PRIMARY KEY,
+     finished_at timestamptz,
+     members integer NOT NULL DEFAULT 0,
+     rows_added integer NOT NULL DEFAULT 0,
+     failed text
+   )`,
+];
+
+/** Recent releases are looked for this many days back (a weekend and a holiday). */
+const REFRESH_DAYS = 7;
+
+export interface EarningsRefreshResult {
+  members: number;
+  added: number;
+  skipped?: string;
+}
+
+/**
+ * Adds the current members' 8-K releases of the last week before the pre-open snapshot
+ * (Phase 2 step 6, reading 48): the pre-open models read every release out by 09:05, and the
+ * full `lab-earnings fetch` is a by-hand run. Each company's recent filing list only, once per
+ * SEC number; rows are only added, never changed, and every refresh is logged with its start
+ * time, which the model's step checks (at or after 09:05 on the session, else no pre-open model).
+ * A refresh that started at or after `doneAfter` and finished is not repeated.
+ */
+export async function refreshRecentReleases(
+  sql: postgres.Sql,
+  read: SecRead,
+  now: Date,
+  options: { doneAfter?: Date; log?: (line: string) => void } = {},
+): Promise<EarningsRefreshResult> {
+  for (const statement of [...LAB_EARNINGS_SCHEMA, ...LAB_EARNINGS_REFRESH_SCHEMA])
+    await sql.unsafe(statement);
+  if (options.doneAfter) {
+    const [done] = await sql<{ n: number }[]>`
+      select count(*)::int as n from lab.earnings_refresh
+       where started_at >= ${options.doneAfter.toISOString()}::timestamptz
+         and finished_at is not null and failed is null`;
+    if ((done?.n ?? 0) > 0) return { members: 0, added: 0, skipped: 'already refreshed' };
+  }
+  const started = now.toISOString();
+  await sql`insert into lab.earnings_refresh (started_at) values (${started}::timestamptz)`;
+  try {
+    const members = await sql<{ instrument_id: string; symbol: string }[]>`
+      select distinct on (instrument_id) instrument_id::text, symbol
+        from lab.membership
+       where group_id in ('sp500', 'ndx') and instrument_id is not null and to_date is null
+       order by instrument_id, from_date desc`;
+    const since = new Date(now.getTime() - REFRESH_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const pages = new Map<number, unknown>();
+    const rows: { id: string; symbol: string; day: string; session: string; at: string }[] = [];
+    for (const m of members) {
+      const byDay = new Map<string, Date>();
+      for (const n of memberCiks(m.symbol, null)) {
+        if (!pages.has(n.cik))
+          pages.set(n.cik, await read(`/submissions/CIK${String(n.cik).padStart(10, '0')}.json`));
+        const sub = pages.get(n.cik) as SecSubmissionsFile | null;
+        if (!sub) continue;
+        for (const f of resultsFilings(sub.filings.recent)) {
+          if (!f.at || f.filed < since || !inCikRange(n, f.at.toISOString())) continue;
+          const { day } = releaseSession(f.at);
+          const seen = byDay.get(day);
+          if (!seen || f.at < seen) byDay.set(day, f.at);
+        }
+      }
+      for (const [day, at] of byDay)
+        rows.push({
+          id: m.instrument_id,
+          symbol: m.symbol,
+          day,
+          session: releaseSession(at).session,
+          at: at.toISOString(),
+        });
+    }
+    const added = rows.length
+      ? (
+          await sql`
+        insert into lab.earnings_release (instrument_id, symbol, day, session, announced_at, source, confidence)
+        select r.id, r.symbol, r.day, r.session, r.at, 'edgar_8k',
+               case when r.session = 'during_session' then 'assumed' else 'confirmed' end
+          from unnest(${rows.map((r) => r.id)}::text[]::uuid[], ${rows.map((r) => r.symbol)}::text[],
+                      ${rows.map((r) => r.day)}::text[]::date[], ${rows.map((r) => r.session)}::text[],
+                      ${rows.map((r) => r.at)}::text[]::timestamptz[]) as r(id, symbol, day, session, at)
+        on conflict do nothing returning 1`
+        ).length
+      : 0;
+    await sql`
+      update lab.earnings_refresh set finished_at = now(), members = ${members.length}, rows_added = ${added}
+       where started_at = ${started}::timestamptz`;
+    options.log?.(
+      `earnings: refreshed ${members.length} current member(s) since ${since}: ${added} new release(s)`,
+    );
+    return { members: members.length, added };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await sql`
+      update lab.earnings_refresh set finished_at = now(), failed = ${message.slice(0, 500)}
+       where started_at = ${started}::timestamptz`;
+    throw error;
+  }
+}
+
 /** Per index and year: member-days, and how many of them belong to a company with any release on file. */
 export async function earningsCoverage(
   sql: postgres.Sql,

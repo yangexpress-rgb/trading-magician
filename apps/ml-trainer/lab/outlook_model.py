@@ -761,7 +761,8 @@ def oos_predictions(s: Series, years: list[int], kind: str, h: Any,
         r = train_rows(s, tuple(y for y in have if y < u))
         model = fit_model(kind, X[r], s.y[r], h)
         ru = np.flatnonzero(s.years == u)
-        o.p[u], o.y[u], o.rows[u] = model.p(X[ru]), s.y[ru], ru
+        # A year with no labelled rows (the live year, sealed) still gets its fitted model.
+        o.p[u], o.y[u], o.rows[u] = (model.p(X[ru]) if len(ru) else np.zeros(0)), s.y[ru], ru
         o.nonzero[u] = int((model.coef != 0).sum()) if isinstance(model, Linear) else None
         o.base[u] = float(s.y[r].mean())
         if u in keep:

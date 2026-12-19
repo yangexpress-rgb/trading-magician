@@ -19,6 +19,7 @@ import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
+import { secReader } from './lab-earnings';
 import { runOutlookClock } from './lab-outlook-clock';
 import { backupOutlookRecord } from './outlook-backup';
 
@@ -384,7 +385,14 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                 storeUrl: store.url,
                 log: options.log,
               }),
-              prepare: outlookPrepare(store.sql, outlookCloud, options.log),
+              prepare: outlookPrepare(
+                store.sql,
+                outlookCloud,
+                options.log,
+                // The SEC contact is the owner's (`lab-earnings contact`); without it no refresh,
+                // and the pre-open model is withheld with that reason.
+                options.config.secContact ? secReader(options.config.secContact) : undefined,
+              ),
               log: options.log,
               ...(backupDir
                 ? { backup: () => backupOutlookRecord(store.sql, options.home, backupDir) }

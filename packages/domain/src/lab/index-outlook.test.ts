@@ -9,6 +9,9 @@ import {
   outlookCallWindow,
   outlookExpectedRange,
   outlookLead,
+  outlookModelNumber,
+  outlookRuleWords,
+  OUTLOOK_MODEL_NOT_PASSED,
   outlookResultLines,
   outlookRevisedWords,
   outlookScore,
@@ -179,6 +182,110 @@ describe('frozen snapshots and scoring (N794)', () => {
         outcomes: [{ index: 'ndx', cc: 0.004, co: null, oc: null, rebuiltClose: true }],
       }).success,
     ).toBe(true);
+  });
+
+  it('leads with the headline baseline and shows the model beside it, never first (owner, 2026-12-19)', () => {
+    const ix = {
+      index: 'spx',
+      predictions: [
+        { label: 'cc', source: 'base', pUp: 0.54 },
+        { label: 'cc', source: 'premarket', pUp: 0.31 },
+        { label: 'cc', source: 'model', pUp: 0.27 },
+        { label: 'oc', source: 'base', pUp: 0.53 },
+        { label: 'oc', source: 'vix', pUp: 0.5 },
+        { label: 'oc', source: 'model', pUp: 0.53 },
+      ],
+      setups: [],
+      vix: 19,
+      impliedMove: -0.002,
+      coverage: 0.9,
+      rebuiltClose: false,
+      headline: [
+        { label: 'cc', source: 'premarket' },
+        { label: 'oc', source: 'base' },
+      ],
+      model: {
+        status: 'not_passed',
+        labels: [
+          { label: 'cc', noModel: false, passed: false },
+          { label: 'oc', noModel: true, passed: false },
+        ],
+        withheld: null,
+      },
+      rules: [
+        {
+          label: 'cc',
+          rule: 3,
+          direction: 'down',
+          name: 'Candidate rule — being checked live',
+          testPeriod: { days: 27, upDays: 2, expectedUpDays: 8.77 },
+          live: { days: 0, upDays: 0 },
+        },
+      ],
+    };
+    const push = OutlookSnapshotPush.parse({
+      day: '2026-12-21',
+      snapshot: 'preopen',
+      frozenAt: '2026-12-21T14:10:05.000Z',
+      version: 'baselines-2026-12-c11',
+      codeVersion: 'index-outlook 11',
+      indexes: [ix],
+    });
+    const parsed = push.indexes[0]!;
+    // Kept by the schema, not stripped.
+    expect(parsed.headline).toHaveLength(2);
+    expect(parsed.rules?.[0]?.testPeriod.upDays).toBe(2);
+    // The headline baseline leads, even where VIX alone would otherwise (oc).
+    expect(outlookLead(parsed.predictions, 'cc', parsed.headline)).toEqual({
+      source: 'premarket',
+      pUp: 0.31,
+    });
+    expect(outlookLead(parsed.predictions, 'oc', parsed.headline)).toEqual({
+      source: 'base',
+      pUp: 0.53,
+    });
+    // Without a headline the model still never leads.
+    expect(outlookLead(parsed.predictions, 'cc')?.source).toBe('premarket');
+    expect(outlookModelNumber(parsed, 'cc')).toEqual({
+      pUp: 0.27,
+      passed: false,
+      noModel: false,
+      withheld: null,
+    });
+    expect(outlookModelNumber(parsed, 'oc')?.noModel).toBe(true);
+    expect(outlookModelNumber(parsed, 'co')).toBeUndefined();
+    const shown = outlookShownNumbers([{ ...push, receivedAt: '2026-12-21T14:10:09Z' }], 'spx');
+    expect(shown.find((n) => n.label === 'cc')).toMatchObject({
+      source: 'premarket',
+      pUp: 0.31,
+      model: { pUp: 0.27 },
+    });
+    // A withheld model says why.
+    const withheld = {
+      ...parsed,
+      predictions: parsed.predictions.filter((p) => p.source !== 'model'),
+      model: { ...parsed.model!, withheld: "the model's step took over 240 s" },
+    };
+    expect(outlookModelNumber(withheld, 'cc')).toMatchObject({
+      pUp: null,
+      withheld: "the model's step took over 240 s",
+    });
+    expect(outlookRuleWords(parsed.rules![0]!)).toEqual({
+      title: 'Candidate rule — being checked live (points to a lower close)',
+      record:
+        'Test period 2022–2024: fired on 27 days, up on 2; about 9 expected from the pre-market move. Live: no scored days yet.',
+    });
+    expect(outlookRuleWords({ ...parsed.rules![0]!, live: { days: 1, upDays: 0 } }).record).toMatch(
+      /Live so far: 1 day, up on 0\.$/,
+    );
+    expect(OUTLOOK_MODEL_NOT_PASSED).toBe('did not pass its test');
+    // A model may not be the headline.
+    expect(
+      OutlookSnapshotPush.safeParse({
+        ...push,
+        indexes: [{ ...ix, headline: [{ label: 'cc', source: 'model' }] }],
+      }).success,
+    ).toBe(false);
   });
 
   it('shows the session under way during the day and the next one once calls are taken', () => {

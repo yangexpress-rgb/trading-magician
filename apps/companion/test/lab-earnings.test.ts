@@ -8,6 +8,7 @@ import {
   acceptedAt,
   earningsCoverage,
   fetchEarningsReleases,
+  refreshRecentReleases,
   releaseSession,
   secReader,
   type SecRead,
@@ -162,5 +163,60 @@ describe.skipIf(isRoot)('the earnings store on the host', () => {
       select count(*)::int as n from lab.earnings_release where instrument_id = ${MSFT}`;
     expect(again!.n).toBe(3);
     expect(Array.isArray(await earningsCoverage(store.sql))).toBe(true);
+  });
+
+  it("adds the current members' releases of the last week before the pre-open model, once per session", async () => {
+    const asked: string[] = [];
+    const read: SecRead = async (path) => {
+      asked.push(path);
+      if (path !== '/submissions/CIK0000789019.json') return null;
+      return {
+        filings: {
+          recent: {
+            accessionNumber: ['a', 'b', 'c'],
+            filingDate: ['2026-12-21', '2026-12-10', '2024-01-30'],
+            // 07:30 New York on the session: a release before the open.
+            acceptanceDateTime: [
+              '2026-12-21T12:30:00.000Z',
+              '2026-12-10T21:05:00.000Z',
+              '2024-01-30T21:05:00.000Z',
+            ],
+            form: ['8-K', '8-K', '8-K'],
+            items: ['2.02', '2.02', '2.02'],
+          },
+          files: [{ name: 'older.json', filingFrom: '2016-01-01', filingTo: '2020-01-01' }],
+        },
+      };
+    };
+    const now = new Date('2026-12-21T14:10:00Z');
+    const doneAfter = new Date('2026-12-21T14:05:00Z');
+    const r = await refreshRecentReleases(store.sql, read, now, { doneAfter });
+    // Only the recent list, each SEC number once; only the last week's release is added.
+    expect(asked.filter((p) => p.includes('older'))).toEqual([]);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(r).toEqual({ members: 2, added: 1 });
+    const [row] = await store.sql<{ session: string; confidence: string }[]>`
+      select session, confidence from lab.earnings_release
+       where instrument_id = ${MSFT} and day = '2026-12-21'`;
+    expect(row).toEqual({ session: 'before_open', confidence: 'confirmed' });
+    const [log] = await store.sql<{ rows_added: number; done: boolean; failed: string | null }[]>`
+      select rows_added, finished_at is not null as done, failed from lab.earnings_refresh`;
+    expect(log).toEqual({ rows_added: 1, done: true, failed: null });
+    // A second pre-open try the same session does not read the SEC again.
+    asked.length = 0;
+    expect(
+      await refreshRecentReleases(store.sql, read, new Date('2026-12-21T14:12:00Z'), { doneAfter }),
+    ).toMatchObject({ skipped: 'already refreshed' });
+    expect(asked).toEqual([]);
+    // A failure is logged, and the model's step sees no good refresh in it.
+    const failing: SecRead = async () => {
+      throw new Error('SEC EDGAR answered 503');
+    };
+    await expect(
+      refreshRecentReleases(store.sql, failing, new Date('2026-12-22T14:10:00Z')),
+    ).rejects.toThrow('503');
+    const [bad] = await store.sql<{ failed: string }[]>`
+      select failed from lab.earnings_refresh where started_at = '2026-12-22T14:10:00Z'`;
+    expect(bad!.failed).toContain('503');
   });
 });

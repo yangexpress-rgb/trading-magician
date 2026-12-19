@@ -6,14 +6,16 @@ import {
   OUTLOOK_LABEL_WORDS,
   OUTLOOK_SNAPSHOT_WORDS,
   OUTLOOK_SOURCE_NAMES,
+  OUTLOOK_MODEL_NOT_PASSED,
   OUTLOOK_TIER_WORDS,
   outlookCallTier,
+  outlookRuleWords,
+  type OutlookModelNumber,
   outlookShownRange,
   type OutlookExpectedRange,
   outlookResultLines,
   outlookRevisedWords,
   outlookShownNumbers,
-  outlookTier,
   pctText,
   type DisplayPreferences,
   type OutlookCall,
@@ -72,9 +74,9 @@ export function OutlookCard({
   prefs: DisplayPreferences;
 }) {
   const taking = Boolean(callWindow?.open && callWindow.day === day);
-  const model = snapshots.some((s) =>
-    s.indexes.some((i) => i.predictions.some((p) => p.source === 'model')),
-  );
+  // A model that passed its tests would lead; none has (step 4, 2026-12-19), so the trained
+  // model is shown beside each series' best simple baseline (owner, 2026-12-19).
+  const model = snapshots.some((s) => s.indexes.some((i) => i.model));
   return (
     <Card aria-labelledby="lab-outlook-heading" className="space-y-3" data-testid="lab-outlook">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -88,7 +90,7 @@ export function OutlookCard({
         {snapshots.length === 0
           ? 'The daily numbers for SPX and NDX show here once the evening and pre-open runs have sent them. '
           : model
-            ? ''
+            ? 'No model has passed its tests: each number is the series’ best simple baseline, with the trained model beside it. '
             : 'No model has passed its tests yet: the numbers are plain baselines, named beside each one. '}
         Everything is frozen before the open and scored after the close. Information only, not a
         trading signal.
@@ -166,6 +168,8 @@ function IndexNumbers({
     .filter((i) => i !== undefined);
   const pre = newest.find((i) => i.impliedMove !== null);
   const setups = newest[0]?.setups ?? [];
+  // Shown only on a day they fire, from the newest snapshot (owner, 2026-12-19).
+  const rules = newest[0]?.rules ?? [];
   const rebuilt = newest.some((i) => i.rebuiltClose);
   const estimated = newest.find((i) => i.weightsEstimated)?.weightsEstimated ?? null;
   const range = outlookShownRange(index, newest);
@@ -179,13 +183,11 @@ function IndexNumbers({
             <span>
               {OUTLOOK_LABEL_WORDS[n.label]}: <span className="font-medium">{upText(n.pUp)}</span>
             </span>
-            {n.source === 'model' && (
-              <Badge tone="neutral">{OUTLOOK_TIER_WORDS[outlookTier(n.pUp)]}</Badge>
-            )}
             <span className="text-ink-muted">
               {OUTLOOK_SOURCE_NAMES[n.source]}, {OUTLOOK_SNAPSHOT_WORDS[n.snapshot].toLowerCase()}
               {n.counts ? '' : ', arrived too late: not scored'}
             </span>
+            {n.model && <ModelBeside model={n.model} label={n.label} index={index} />}
           </li>
         ))}
       </ul>
@@ -200,6 +202,17 @@ function IndexNumbers({
           {pre.coverage !== null ? `, ${pctNumber(pre.coverage * 100)}% of the weight traded` : ''}.
         </p>
       )}
+      {rules.map((r) => {
+        const words = outlookRuleWords(r);
+        return (
+          <p key={`${r.label}-${r.rule}`} data-testid={`outlook-rule-${index}`}>
+            <span className="font-medium">{words.title}</span>{' '}
+            <span className="text-ink-muted">
+              {OUTLOOK_LABEL_WORDS[r.label]}. {words.record}
+            </span>
+          </p>
+        );
+      })}
       {setups.length > 0 && (
         <p className="text-ink-muted" data-testid={`outlook-setups-${index}`}>
           Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven).
@@ -218,6 +231,28 @@ function IndexNumbers({
         </p>
       )}
     </section>
+  );
+}
+
+/** The trained model's number beside the headline, with its status (owner, 2026-12-19). */
+function ModelBeside({
+  model,
+  label,
+  index,
+}: {
+  model: OutlookModelNumber;
+  label: string;
+  index: OutlookIndex;
+}) {
+  const status = model.passed ? '' : `, ${OUTLOOK_MODEL_NOT_PASSED}`;
+  return (
+    <span className="w-full text-ink-muted" data-testid={`outlook-model-${index}-${label}`}>
+      {model.pUp === null
+        ? `Model left out of this snapshot${model.withheld ? `: ${model.withheld}` : ''}.`
+        : model.noModel
+          ? `Model ${upText(model.pUp)}: the base rate, no model found in training${status}.`
+          : `Model ${upText(model.pUp)}${status}.`}
+    </span>
   );
 }
 
