@@ -221,8 +221,12 @@ def test_a_strong_pre_market_signal_does_not_establish_evening_rules(seed, monke
     # The pre-open close-to-close rules restate the pre-market move: tested against the
     # pre-market baseline, they are not new findings.
     assert fam["preopen_cc"]["tests"] > 0 and fam["preopen_cc"]["established"] == 0
-    tagged = [s for s in res["targets"]["spx-cc-preopen"]["survivors"] if "pre-market only" in s["tags"]]
-    assert tagged and all(all(c["family"] == "premarket" for c in s["conditions"]) for s in tagged)
+    # Screened against the baseline in stages 1-2 too (reading 41): far fewer survivors reach
+    # stage 3 than under the flat 60%/55% bars, which carried hundreds that restate pre_move.
+    for key in ("spx-cc-preopen", "ndx-cc-preopen"):
+        t = res["targets"][key]
+        assert t["stage2"] * 4 < t["flat_bars"]["stage2"], (key, t["stage2"], t["flat_bars"])
+        assert all("baseline" in s["discover"] for s in t["survivors"])
     # The probe sees the fault: one pooled family with a flat bar establishes false evening rules.
     monkeypatch.setattr(d, "bh_family", lambda label, snapshot: "evening")
     pooled = d.run(d.seal(data, d.HOLDOUT_FROM), stage3=True, beam=150)
@@ -264,3 +268,32 @@ def test_stage_3_needs_the_precommit_and_runs_once(tmp_path):
     (out / "stage3_ledger.jsonl").unlink()
     with pytest.raises(SystemExit, match="feature files changed"):
         d.validate(other, out, pc, 1, 1, beam=100)
+
+
+def test_a_rule_of_pre_market_conditions_only_is_tagged():
+    pm = d.Condition("pre_move", "ge", 0.9, 1.0, True, "premarket")
+    cov = d.Condition("pre_coverage", "ge", 0.7, 0.8, True, "premarket")
+    own = d.Condition("own_a", "le", 0.1, -1.0, False, "own")
+    sp = d.SeriesSpace([pm, cov, own], np.zeros((3, 1), bool), np.arange(3), np.array([True, True, False]), np.array([True, True, False]), set())
+    found = d.Found(np.array([[0, 1, -1, -1], [0, 2, -1, -1]]), np.array([70, 70]), np.array([50, 50]), {}, np.zeros((0, 3), int))
+    c = {"up": np.array([True, True]), "n": np.array([20, 20]), "k": np.array([12, 12]), "checked": np.array([True, True])}
+    assert d._rule_record(sp, found, c, 0)["tags"] == ["pre-market only"]
+    assert d._rule_record(sp, found, c, 1)["tags"] == []
+
+
+def test_the_baseline_null_draws_the_same_uniforms_for_both_indexes():
+    data = probe(3, signal=True)
+    base = d.premarket_baselines(d.seal(data))
+    same = {i: base["spx"] for i in base}  # the same probabilities in both: the draws must match
+    lab = d.shuffled(data, 0, 5, same)
+    a, b = lab[("spx", "cc", "preopen")], lab[("ndx", "cc", "preopen")]
+    assert np.array_equal(a, b, equal_nan=True)
+
+
+def test_a_year_holds_against_the_baseline_on_its_own_firing_days():
+    yrs = np.repeat(np.array(d.VALIDATE_YEARS), 20)
+    y = np.tile(np.r_[np.ones(14), -np.ones(6)], 3)  # 70% up every year
+    q = np.r_[np.full(20, 0.6), np.full(20, 0.8), np.full(20, 0.6)]  # the baseline expects 80% in 2023
+    r = d.validate_rule(np.ones(60, bool), y, yrs, np.ones(60, bool), True, q)
+    assert [r["years"][str(x)]["status"] for x in d.VALIDATE_YEARS] == ["held", "failed", "held"]
+    assert r["years"]["2023"]["baseline"] == 0.8
