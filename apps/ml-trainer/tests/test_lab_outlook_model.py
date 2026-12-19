@@ -89,8 +89,10 @@ def test_the_champion_and_the_choices_per_series(small, tmp_path):
     assert isinstance(s["no_model"], bool) and isinstance(s["too_flat"], bool)
     assert ("too_flat_note" in s) == s["too_flat"] and ("no_model_note" in s) == s["no_model"]
     assert set(s["calibration_guards"]) == set(s["cv_log_loss"])
-    assert all(set(g) == {"identity", "flat"} for g in s["calibration_guards"].values())
+    assert all(set(g) == {"identity", "flat", "range_capped_days"} for g in s["calibration_guards"].values())
     assert set(pc["section8_simulation_reference"]) == {"0.03", "0.05", "0.08"}
+    assert s["champion_in_words"].endswith(("in CV: yes", "in CV: no"))
+    assert ("base rate (no model" in s["champion_in_words"]) == s["no_model"]
     if s["champion"].startswith("logistic"):
         assert set(s["champion_nonzero"]) == set(s["champion_folds"])
     r = report["spx-cc-close"]
@@ -307,8 +309,9 @@ def test_the_section_8_calibration_rules_in_simulation():
 
 def test_an_intercept_only_model_is_the_base_rate_in_every_fold():
     """Pre-commit 7d7c1769: a constant 2017 mapped 2018 to 1% or 99%. Now an intercept-only model is
-    the fit rows' up share and its calibrators pass it through: its CV log loss equals the base-rate
-    baseline's within 0.001 in every fold, for every calibration method."""
+    the fit rows' up share and its calibrators pass it through, never shrunk: its CV log loss equals the
+    base-rate baseline's within 1e-6 in every fold, for every calibration method and any k (owner,
+    2026-12-19 00:00 NY). A flat calibrator (a model ranking days backwards) gives the same."""
     s = m.build_series(d.seal(synth()), "spx", "oc", "close")
     fs = m.folds(set(s.years.tolist()))
     o = m.oos_predictions(s, m.needed_years(fs), "logistic", 1e-5)
@@ -317,9 +320,21 @@ def test_an_intercept_only_model_is_the_base_rate_in_every_fold():
         base = m.baselines(s, m.train_rows(s, f.fit), np.flatnonzero(s.years == f.validate))["base"]
         ll_base = m.log_loss(base, o.y[f.validate])
         for method in m.CALIBRATIONS:
-            p = m.calibrated(o, [f], method)[0]
-            assert abs(m.log_loss(p, o.y[f.validate]) - ll_base) <= 0.001, (f.validate, method)
+            for k in (1.0, 0.55):
+                p = m.calibrated(o, [f], method, k)[0]
+                assert abs(m.log_loss(p, o.y[f.validate]) - ll_base) <= 1e-6, (f.validate, method, k)
             assert m.guards_hit(o, [f], method)["identity"] == [f.validate]
+    # Flat: every calibration year ranked backwards, the validation year moving; Platt and the spline
+    # go flat at the scoring model's fit-row up share, which is the base-rate baseline.
+    b = m.oos_predictions(s, m.needed_years(fs), "logistic", 0.1)
+    for u in b.p:
+        b.p[u] = np.clip(0.5 - 0.2 * (b.y[u] - 0.5) + 0.001 * np.arange(len(b.y[u])) / len(b.y[u]), 0.01, 0.99)
+    for f in fs:
+        base = m.baselines(s, m.train_rows(s, f.fit), np.flatnonzero(s.years == f.validate))["base"]
+        for method in ("platt_shrink", "spline"):
+            assert m.guards_hit(b, [f], method)["flat"] == [f.validate]
+            p = m.calibrated(b, [f], method, 0.55)[0]
+            assert abs(m.log_loss(p, b.y[f.validate]) - m.log_loss(base, b.y[f.validate])) <= 1e-6, (f.validate, method)
 
 
 def test_no_calibrated_probability_leaves_the_calibration_range():
@@ -341,7 +356,31 @@ def test_no_calibrated_probability_leaves_the_calibration_range():
     for method in ("platt_shrink", "spline"):
         c = m.fit_calibrator(method, backwards, y)
         assert c["flat"] == pytest.approx(y.mean()) and np.allclose(m.apply_calibrator(c, backwards), y.mean())
-    assert np.allclose(m.apply_calibrator(m.fit_calibrator("platt_shrink", backwards, y), backwards, 0.5), 0.5 + 0.5 * (y.mean() - 0.5))
+    # outlook-model 3: an identity or flat calibrator is never shrunk (k = 1), so no model is the base rate.
+    assert np.allclose(m.apply_calibrator(m.fit_calibrator("platt_shrink", backwards, y), backwards, 0.5), y.mean())
+    const = np.full(300, 0.553)
+    ident = m.fit_calibrator("platt_shrink", const, y[:300])
+    assert ident["identity"] and np.allclose(m.apply_calibrator(ident, const, 0.55), 0.553)
     # Isotonic is non-decreasing: it comes out flat too, near the up share.
     iso = m.apply_calibrator(m.fit_calibrator("isotonic", backwards, y), backwards)
     assert iso.max() - iso.min() < 0.1
+
+
+def test_no_model_means_one_value_within_every_scored_year():
+    years = np.repeat([2019, 2020, 2021], 4)
+    per_year = np.repeat([0.548, 0.564, 0.566], 4)  # a flat calibrator each year, any model type
+    assert m.constant_within_years(per_year, years, [2019, 2020, 2021])
+    moved = per_year.copy()
+    moved[-1] += 0.01
+    assert not m.constant_within_years(moved, years, [2019, 2020, 2021])
+
+
+def test_range_capped_days_are_counted():
+    rng = np.random.default_rng(4)
+    p = rng.uniform(0.5, 0.56, 600)
+    y = (rng.uniform(size=600) < p).astype(float)
+    c = m.fit_calibrator("isotonic", p, y)
+    lo = c["range"][0]
+    assert m.capped_days(c, np.array([0.53, 0.55])) == 0
+    c2 = {**c, "range": [lo, lo]}  # a narrower range than the curve: the guard binds
+    assert m.capped_days(c2, np.array([0.01, 0.99])) >= 1

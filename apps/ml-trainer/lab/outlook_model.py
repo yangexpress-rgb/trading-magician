@@ -48,7 +48,7 @@ import json
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +58,8 @@ from lab import outlook as ol
 from lab import outlook_discovery as disc
 from lab.outlook_live import P_RANGE, YESTERDAY_STEP, logistic_fit
 
-MODEL_VERSION = "outlook-model 2"
-VERSION_DIR = "v2"
+MODEL_VERSION = "outlook-model 3"
+VERSION_DIR = "v3"
 
 FIRST_YEAR = 2016
 LAST_CV_YEAR = disc.CONFIRM_YEAR  # 2021: nothing later is read
@@ -364,6 +364,14 @@ class Trees:
     def to_dict(self) -> dict[str, Any]:
         return {"type": "lightgbm", "keep": self.keep.tolist(), "model": self.model}
 
+    def used(self) -> int:
+        """Columns the trees split on."""
+        if self._booster is None:
+            from lab.model import lightgbm
+
+            self._booster = lightgbm().Booster(model_str=self.model)
+        return int((np.asarray(self._booster.feature_importance("split")) > 0).sum())
+
 
 def fit_lightgbm(X: np.ndarray, y: np.ndarray, h: dict[str, Any]) -> Trees:
     from lab.model import lightgbm
@@ -422,7 +430,7 @@ def rcs_basis(x: np.ndarray, knots: np.ndarray) -> np.ndarray:
     return np.column_stack(cols)
 
 
-def fit_calibrator(method: str, p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
+def fit_calibrator(method: str, p: np.ndarray, y: np.ndarray, base: float | None = None) -> dict[str, Any]:
     """A calibrator fitted on the calibration years' out-of-sample probabilities (stored plainly).
 
     Guards (outlook-model 2, owner 2026-12-18 23:39 NY):
@@ -430,7 +438,8 @@ def fit_calibrator(method: str, p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
       probabilities pass through unchanged (``identity``);
     - slope floor of zero for Platt and the spline: when a one-input Platt fit on the calibration
       rows has a slope below zero (the model ranked days the wrong way), the calibrator is flat at
-      those rows' up share (``flat``); isotonic is non-decreasing already;
+      ``base``, the up share of the scoring model's fit rows (``flat``; outlook-model 3, which had
+      been the calibration rows' up share); isotonic is non-decreasing already;
     - ``range``: the calibrator's fitted values on its own rows; ``apply_calibrator`` keeps every
       output within ``CALIBRATION_RANGE_MARGIN`` of it."""
     p = np.asarray(p, float)
@@ -441,7 +450,9 @@ def fit_calibrator(method: str, p: np.ndarray, y: np.ndarray) -> dict[str, Any]:
     elif method in ("platt_shrink", "spline"):
         platt = logistic_fit([[v] for v in x], yb)
         if platt["coef"][1] < 0:
-            c = {"method": method, "flat": float(np.mean(np.asarray(y, float)))}
+            # Flat at the base rate: the up share of the rows the scoring model was fitted on (outlook-model 3),
+            # so a flat champion equals the base-rate baseline exactly; without ``base``, the calibration rows'.
+            c = {"method": method, "flat": float(np.mean(np.asarray(y, float)) if base is None else base)}
         elif method == "platt_shrink":
             c = {"method": method, **platt}
         else:
@@ -476,13 +487,55 @@ def _calibrate(c: dict[str, Any], p: np.ndarray) -> np.ndarray:
 
 def apply_calibrator(c: dict[str, Any], p: np.ndarray, k: float = 1.0) -> np.ndarray:
     """Calibrated probabilities, kept within ``CALIBRATION_RANGE_MARGIN`` of the calibrator's fitted
-    range; Platt's shrink k then pulls them toward 50% (a flat Platt calibrator's too)."""
+    range; Platt's shrink k then pulls a fitted Platt curve toward 50%. An identity or flat calibrator
+    is never shrunk (outlook-model 3): with no ranking to calibrate the output stays the base rate."""
     q = _calibrate(c, np.asarray(p, float))
     lo, hi = c.get("range", [0.0, 1.0])
     q = np.clip(q, lo - CALIBRATION_RANGE_MARGIN, hi + CALIBRATION_RANGE_MARGIN)
-    if c["method"] == "platt_shrink":
+    if c["method"] == "platt_shrink" and not c.get("identity") and "flat" not in c:
         q = 0.5 + k * (q - 0.5)
     return clip(q)
+
+
+def in_words(s: Series, out: dict[str, Any], p: np.ndarray, years: np.ndarray, scored: list[int],
+             bl: dict[str, np.ndarray], used: dict[int, int]) -> str:
+    """One line on what the champion is (owner, 2026-12-19 00:00 NY): "base rate", "follows the
+    pre-market move", or "small ... model, N columns", with the years it was the base rate, and
+    whether it beats its best baseline in CV."""
+    flat_years = [u for u in scored if len(np.unique(np.round(p[years == u], 12))) <= 1]
+    kind = out["champion"].split("+")[0]
+    if out["no_model"]:
+        what = "base rate (no model beats the base rate in CV)"
+    else:
+        moving = [u for u in scored if u not in flat_years]
+        n = max((used.get(u) or 0) for u in moving) if moving else 0
+        r = None
+        if "premarket" in bl and np.std(p) > 0 and np.std(bl["premarket"]) > 0:
+            r = float(np.corrcoef(p, bl["premarket"])[0, 1])
+        if r is not None and r >= 0.9:
+            what = f"follows the pre-market move (correlation {r:.2f} with the pre-market baseline; {kind}, up to {n} columns)"
+        elif kind == "logistic":
+            what = f"small logistic model, up to {n} columns"
+        else:
+            what = f"small tree model, splits on up to {n} columns"
+        if out["champion"].endswith("+flags"):
+            what += ", with discovery flags"
+        if flat_years:
+            what += "; base rate in " + " and ".join(str(u) for u in flat_years)
+    beats = "yes" if out["cv_beats_best_baseline"] else "no"
+    return f"{what}; beats its best baseline ({out['best_baseline']}) in CV: {beats}"
+
+
+def constant_within_years(p: np.ndarray, years: np.ndarray, scored: list[int]) -> bool:
+    """True when ``p`` takes one value within each scored year (the "no model" rule)."""
+    return bool(all(len(np.unique(np.round(p[years == u], 12))) <= 1 for u in scored))
+
+
+def capped_days(c: dict[str, Any], p: np.ndarray) -> int:
+    """Days on which the range guard moved a calibrated probability."""
+    q = _calibrate(c, np.asarray(p, float))
+    lo, hi = c.get("range", [0.0, 1.0])
+    return int(((q < lo - CALIBRATION_RANGE_MARGIN - 1e-12) | (q > hi + CALIBRATION_RANGE_MARGIN + 1e-12)).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -686,6 +739,8 @@ class OOS:
     y: dict[int, np.ndarray]
     rows: dict[int, np.ndarray]
     nonzero: dict[int, int | None]  # logistic: non-zero coefficients (columns and missing flags)
+    base: dict[int, float] = field(default_factory=dict)  # up share of the rows the model predicting u was fitted on
+    used: dict[int, int] = field(default_factory=dict)  # columns the model uses (logistic: non-zero; trees: split on)
 
 
 def _with_flags(s: Series, flag_X: np.ndarray | None) -> np.ndarray:
@@ -706,6 +761,8 @@ def oos_predictions(s: Series, years: list[int], kind: str, h: Any,
         ru = np.flatnonzero(s.years == u)
         o.p[u], o.y[u], o.rows[u] = model.p(X[ru]), s.y[ru], ru
         o.nonzero[u] = int((model.coef != 0).sum()) if isinstance(model, Linear) else None
+        o.base[u] = float(s.y[r].mean())
+        o.used[u] = o.nonzero[u] if isinstance(model, Linear) else model.used()
     return o
 
 
@@ -717,7 +774,8 @@ def calibrated(o: OOS, fs: list[Fold], method: str, k: float = 1.0) -> tuple[np.
     """Each fold's validation year, calibrated on all its earlier out-of-sample years; pooled."""
     ps, ys, rs = [], [], []
     for f in fs:
-        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]))
+        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]),
+                           o.base.get(f.validate))
         ps.append(apply_calibrator(c, o.p[f.validate], k))
         ys.append(o.y[f.validate])
         rs.append(o.rows[f.validate])
@@ -733,15 +791,20 @@ def _raw(o: OOS, fs: list[Fold]) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate([o.p[f.validate] for f in fs]), np.concatenate([o.y[f.validate] for f in fs])
 
 
-def guards_hit(o: OOS, fs: list[Fold], method: str) -> dict[str, list[int]]:
-    """The validation years whose calibrator passed probabilities through or went flat."""
-    out: dict[str, list[int]] = {"identity": [], "flat": []}
+def guards_hit(o: OOS, fs: list[Fold], method: str) -> dict[str, Any]:
+    """The validation years whose calibrator passed probabilities through or went flat, and the days
+    the range guard capped per year (only years with a capped day)."""
+    out: dict[str, Any] = {"identity": [], "flat": [], "range_capped_days": {}}
     for f in fs:
-        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]))
+        c = fit_calibrator(method, np.concatenate([o.p[u] for u in f.calibrate]), np.concatenate([o.y[u] for u in f.calibrate]),
+                           o.base.get(f.validate))
         if c.get("identity"):
             out["identity"].append(f.validate)
         elif "flat" in c:
             out["flat"].append(f.validate)
+        n = capped_days(c, o.p[f.validate])
+        if n:
+            out["range_capped_days"][f.validate] = n
     return out
 
 
@@ -967,7 +1030,8 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
             scored[name] = {"score": score(p, y),
                             "by_fold": {f.validate: score(calibrated(o, [f], t["calibration"], k)[0], o.y[f.validate], full=False) for f in fsel},
                             "calibration_guards": guards_hit(o, fsel, t["calibration"]),
-                            "nonzero_by_year": ({u: o.nonzero[u] for u in sorted(o.nonzero)} if kind == "logistic" else None)}
+                            "nonzero_by_year": ({u: o.nonzero[u] for u in sorted(o.nonzero)} if kind == "logistic" else None),
+                            "columns_used_by_year": {u: o.used[u] for u in sorted(o.used)}}
     names = [n for n in ("logistic", "lightgbm", "logistic+flags", "lightgbm+flags") if n in scored]
     out["candidates"] = {n: scored[n] for n in names}
     bl = baseline_p(main_common)
@@ -992,9 +1056,14 @@ def cv_series(s: Series, fs: list[Fold], ffs: list[Fold], flags: Callable[[int],
     nz = scored[out["champion"]]["nonzero_by_year"]
     scored_years = [f.validate for f in main_common]
     out["champion_nonzero"] = {u: nz[u] for u in scored_years} if nz is not None else None
-    out["no_model"] = bool(champ_kind == "logistic" and nz is not None and all(nz[u] == 0 for u in scored_years))
+    # No model (outlook-model 3): the champion's calibrated probability is one value within every
+    # scored year, whatever the model type (an intercept-only logistic, or any model whose
+    # calibrator passed a constant through or went flat).
+    out["no_model"] = constant_within_years(p, s.years[rows], scored_years)
+    out["champion_type"] = champ_kind
     if out["no_model"]:
         out["no_model_note"] = "no model beats the base rate in CV"
+    out["champion_in_words"] = in_words(s, out, p, s.years[rows], scored_years, bl, scored[out["champion"]]["columns_used_by_year"])
     out["champion_spread"] = spread(p)
     sim = simulate_calibration_rules(float(np.mean(p)), float(np.std(p)))
     out["section8_simulation"] = sim
@@ -1063,11 +1132,15 @@ def settings() -> dict[str, Any]:
         "calibration_guards": {"identity": f"calibration rows with fewer than {CALIBRATION_MIN_DISTINCT} distinct probabilities "
                                            "pass the probabilities through unchanged (all three methods)",
                                "slope_floor": "Platt and spline: when a one-input Platt fit on the calibration rows has a slope "
-                                              "below zero, the calibrator is flat at those rows' up share (Platt's k still applies); "
+                                              "below zero, the calibrator is flat at the up share of the scoring model's fit rows "
+                                              "(the base-rate baseline's rows); "
                                               "isotonic is non-decreasing already",
                                "range": f"no calibrated probability leaves the calibrator's fitted values on its own rows by more than "
                                         f"{CALIBRATION_RANGE_MARGIN} (before Platt's shrink)",
-                               "intercept_only": "a logistic fit that keeps no column is set to the fit rows' up share exactly"},
+                               "intercept_only": "a logistic fit that keeps no column is set to the fit rows' up share exactly",
+                               "no_shrink": "Platt's k applies to a fitted Platt curve only, never to an identity or flat calibrator"},
+        "no_model_rule": "no model when the champion's calibrated probability is one value within every scored year, whatever the "
+                         "model type; the pre-commit then says 'no model beats the base rate in CV'",
         "flags": {"cap": disc.FLAG_CAP, "procedure": "discovery stages 1-2 and the cap rerun with the fit's last year as the confirm year "
                   "and the years before it as discovery years; the model predicting year u uses the search confirmed in u-1",
                   "first_confirm_year": FIRST_FLAG_CONFIRM,
@@ -1220,6 +1293,7 @@ def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], b
             "cv_beats_best_baseline": r["cv_beats_best_baseline"],
             "champion_nonzero": r["champion_nonzero"], "no_model": r["no_model"],
             **({"no_model_note": r["no_model_note"]} if r["no_model"] else {}),
+            "champion_in_words": r["champion_in_words"],
             "champion_spread": r["champion_spread"], "too_flat": r["too_flat"],
             **({"too_flat_note": r["too_flat_note"]} if r["too_flat"] else {}),
             "calibration_guards": {n: c["calibration_guards"] for n, c in r["candidates"].items()},
@@ -1279,7 +1353,7 @@ def summary(pc: dict[str, Any]) -> list[str]:
             + f", lightgbm {t['lightgbm']['calibration']} (k {t['lightgbm']['shrink_k']})"
             + f"; vs best baseline ({s['best_baseline']}) {s['vs_baselines'][s['best_baseline']]['mean']} "
             + f"{s['vs_baselines'][s['best_baseline']]['interval']}, beats it: {s['cv_beats_best_baseline']}"
-            + f"; spread {s['champion_spread']}"
+            + f"; {s['champion_in_words']}; spread {s['champion_spread']}"
             + (f"; {s['no_model_note']}" if s.get("no_model") else "")
             + (f"; {TOO_FLAT}" if s.get("too_flat") else "")
         )
