@@ -32,7 +32,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
-CODE_VERSION = "index-outlook 6"
+CODE_VERSION = "index-outlook 7"
 DATA_FROM = "2016-01-04"
 #: Index key -> the membership group it is rebuilt from.
 INDEXES = {"spx": "sp500", "ndx": "ndx"}
@@ -343,13 +343,16 @@ def clean_counts(
 
 
 def estimate_path(symbol: str, days: np.ndarray) -> np.ndarray | None:
-    """The dated estimate for a symbol on the day grid: straight lines between its dates, flat outside."""
-    points = ESTIMATED_COUNTS.get(symbol)
+    """The dated estimate for a symbol on the day grid, step-wise: each day takes the newest
+    dated point on or before it, never a line towards a later point (owner's review of PR 710,
+    2026-12-18). Before the first point its value stands (the estimate is the only count)."""
+    points = sorted(ESTIMATED_COUNTS.get(symbol) or ())
     if not points:
         return None
     x = np.array([np.datetime64(d, "D") for d, _ in points]).astype("int64")
-    y = np.array([v for _, v in points])
-    return np.interp(days.astype("datetime64[D]").astype("int64"), x, y)
+    y = np.array([v for _, v in points], dtype=float)
+    k = np.searchsorted(x, days.astype("datetime64[D]").astype("int64"), side="right") - 1
+    return y[np.clip(k, 0, None)]
 
 
 def _in_force(rows: list[tuple[np.datetime64, float]], days: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
