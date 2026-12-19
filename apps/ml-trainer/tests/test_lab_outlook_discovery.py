@@ -99,11 +99,13 @@ def test_the_planted_rule_is_found_merged_with_its_copy_and_established():
     assert {("own_a", "le"), ("own_b", "ge")} in rules
     # own_a_copy fires on the same days as own_a: those rules were merged into own_a's.
     assert not any({("own_a_copy", "le"), ("own_b", "ge")} == r for r in rules)
-    # Several cut points of the planted rule survive (q10/q20 x q70/q80); the cleanest ones clear stage 3.
-    found = [s for s in t["survivors"] if {(c["feature"], c["op"]) for c in s["conditions"]} == {("own_a", "le"), ("own_b", "ge")}]
-    assert all(s["direction"] == "up" for s in found)
+    # Several cut points of the planted rule survive (q10/q20 x q70/q80); they rank among the 20
+    # that go to stage 3 (reading 42), and the cleanest ones clear it.
+    found = [s for s in t["stage3_rules"] if {(c["feature"], c["op"]) for c in s["conditions"]} == {("own_a", "le"), ("own_b", "ge")}]
+    assert found and all(s["direction"] == "up" for s in found)
     assert any(s["validate"]["established"] and s["validate"]["years_held"] >= 2 for s in found)
-    assert res["established"] >= 1 and res["stage3_tests"] >= len(t["survivors"])
+    assert res["established"] >= 1 and res["stage3_tests"] == sum(len(tt["stage3_rules"]) for tt in res["targets"].values())
+    assert all(len(tt["stage3_rules"]) <= d.STAGE3_CAP for tt in res["targets"].values())
     # Evening rules use close columns only; every pre-open rule has a pre-open condition.
     for key, tt in res["targets"].items():
         for s in tt["survivors"]:
@@ -219,16 +221,23 @@ def test_a_strong_pre_market_signal_does_not_establish_evening_rules(seed, monke
     fam = res["families"]
     assert fam["evening"]["established"] == 0
     # The pre-open close-to-close rules restate the pre-market move: tested against the
-    # pre-market baseline, they are not new findings.
-    assert fam["preopen_cc"]["tests"] > 0 and fam["preopen_cc"]["established"] == 0
+    # pre-market baseline, they are not new findings. With 20 tests per series (reading 42) the
+    # family's bar is about 0.1/40, so a chance find on a noise column can pass in a rare run
+    # (seed 1: one down rule, p 0.0018), as q = 0.10 allows; never a pre-market restatement.
+    assert fam["preopen_cc"]["tests"] > 0 and fam["preopen_cc"]["established"] <= 1
+    for key in ("spx-cc-preopen", "ndx-cc-preopen"):
+        for r in res["targets"][key]["stage3_rules"]:
+            assert not (r["validate"]["established"] and "pre-market only" in r["tags"]), r
     # Screened against the baseline in stages 1-2 too (reading 41): far fewer survivors reach
     # stage 3 than under the flat 60%/55% bars, which carried hundreds that restate pre_move.
     for key in ("spx-cc-preopen", "ndx-cc-preopen"):
         t = res["targets"][key]
         assert t["stage2"] * 4 < t["flat_bars"]["stage2"], (key, t["stage2"], t["flat_bars"])
         assert all("baseline" in s["discover"] for s in t["survivors"])
-    # The probe sees the fault: one pooled family with a flat bar establishes false evening rules.
+    # The probe sees the fault: one pooled family with a flat bar and no stage-3 cap (as before
+    # readings 41 and 42) establishes false evening rules.
     monkeypatch.setattr(d, "bh_family", lambda label, snapshot: "evening")
+    monkeypatch.setattr(d, "STAGE3_CAP", 10**9)
     pooled = d.run(d.seal(data, d.HOLDOUT_FROM), stage3=True, beam=150)
     assert sum(t["established"] for k, t in pooled["targets"].items() if k.endswith("-close")) > 0
 
@@ -297,3 +306,61 @@ def test_a_year_holds_against_the_baseline_on_its_own_firing_days():
     r = d.validate_rule(np.ones(60, bool), y, yrs, np.ones(60, bool), True, q)
     assert [r["years"][str(x)]["status"] for x in d.VALIDATE_YEARS] == ["held", "failed", "held"]
     assert r["years"]["2023"]["baseline"] == 0.8
+
+
+def test_a_rule_unconfirmed_in_2021_never_reaches_stage_3_or_the_merge():
+    # Reading 42: the 2021 skip of reading 20 is withdrawn. Rule 0 (simplest) has 10 days in
+    # 2021 and would absorb rule 1 in the merge; it is left out first, so rule 1 stays.
+    found = d.Found(np.array([[0, -1, -1, -1], [0, 1, -1, -1]]), np.array([100, 90]), np.array([70, 64]), {}, np.zeros((0, 3), int))
+    c = {"n": np.array([10, 40]), "k": np.array([9, 30]), "up": np.array([True, True]), "checked": np.array([False, True]),
+         "passed": np.array([True, True])}
+    s2 = np.flatnonzero(c["passed"] & c["checked"])
+    assert s2.tolist() == [1]
+    assert d.cap(found, c, s2).tolist() == [1]
+    rec = d._rule_record(type("S", (), {"conds": [d.Condition("own_a", "le", 0.1, 0.0, False, "own")] * 2})(), found, c, 0)
+    assert "unconfirmed" in rec["tags"]
+
+
+def test_stage_3_takes_the_20_strongest_in_2021_with_fixed_ties():
+    R = 25
+    rules = np.full((R, 4), -1)
+    rules[:, 0] = np.arange(R)
+    rules[::2, 1] = 99  # even rules have two conditions
+    n = np.full(R, 40)
+    k = np.array([30] * 10 + [24] * 15)  # ten strong in 2021, fifteen weaker
+    k[3] = 20  # a down-direction pick below: rule 3 is a down rule with 20 of 40 up (z against 45%)
+    up = np.ones(R, bool)
+    up[3] = False
+    found = d.Found(rules, np.full(R, 100), np.full(R, 65), {}, np.zeros((0, 3), int))
+    c = {"n": n, "k": k, "up": up, "checked": np.ones(R, bool), "passed": np.ones(R, bool)}
+    z = d.confirm_z(c)
+    assert np.isclose(z[0], (30 - 40 * 0.55) / np.sqrt(40 * 0.55 * 0.45))
+    assert np.isclose(z[3], -(20 - 40 * 0.45) / np.sqrt(40 * 0.45 * 0.55))
+    picked = d.cap(found, c, np.arange(R))
+    assert len(picked) == d.STAGE3_CAP
+    # The strong ones first, one-condition rules before two-condition ones at equal z, then ids.
+    assert picked[:9].tolist() == [1, 5, 7, 9, 0, 2, 4, 6, 8]
+    assert set(picked[9:].tolist()) <= set(range(10, R)) | {3}
+    assert d.cap(found, c, np.arange(R)).tolist() == picked.tolist()
+    # Against the baseline: (k - sum q) / sqrt(sum q(1-q)).
+    cb = {**c, "s": np.full(R, 20.0), "v": np.full(R, 10.0)}
+    assert np.isclose(d.confirm_z(cb)[0], (30 - 20) / np.sqrt(10)) and np.isclose(d.confirm_z(cb)[3], -(20 - 20) / np.sqrt(10))
+
+
+def test_the_expected_false_finds_and_the_needed_up_rates():
+    # No edge: 40 rules firing 8% of days at a 53% base rate; stage 3 rarely establishes one.
+    rules = {"evening": [(0.08, True, 0.53, 0.53)] * 40, "preopen_oc": [], "preopen_cc": [(0.08, False, 0.5, 0.53)] * 40}
+    ff = d.expected_false_finds(rules, sims=400)
+    assert ff["preopen_oc"] == {"tests": 0}
+    assert ff["evening"]["established_mean"] < 0.1 and ff["preopen_cc"]["established_mean"] < 0.2
+    assert 55 < ff["evening"]["validation_days_mean"] < 66  # 8% of 3 x 252
+    # A planted edge is found: 75% up at 8% of days.
+    hot = d.expected_false_finds({"evening": [(0.08, True, 0.75, 0.53)] * 5}, sims=200)
+    assert hot["evening"]["established_mean"] > 4
+    need = d.needed_up_rates({"evening": 120, "preopen_cc": 40})
+    e60 = need["evening"]["days"]["60"]
+    assert e60["wilson"] <= e60["bh_all_rejected"] <= e60["bh_only_rejection"]
+    from scipy.stats import binom
+
+    k = round(e60["bh_only_rejection"] * 60)
+    assert binom.sf(k - 1, 60, 0.55) <= 0.1 / 120 < binom.sf(k - 2, 60, 0.55)

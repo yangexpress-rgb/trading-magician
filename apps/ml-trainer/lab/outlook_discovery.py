@@ -1,4 +1,4 @@
-"""Index outlook Phase 2 step 2: automated setup discovery (spec section 6c, readings 19, 20, 24, 39, 40).
+"""Index outlook Phase 2 step 2: automated setup discovery (spec section 6c, readings 19, 20, 24, 39-42).
 
 The machine proposes setups itself: rules of one to three conditions, each a threshold on one
 section 5 column at a quantile cut point frozen from the discovery years, joined by AND, plus
@@ -8,9 +8,9 @@ reused:
 1. Discover on 2016-2020 (member-free rules of the close-to-close series also on 1990-2015,
    from ``history.parquet``): at least 60 days and an up rate of 60% or more (40% or less).
 2. Confirm on 2021: the up rate stays above 55% (below 45%) with at least 15 days; a rule with
-   fewer than 15 days skips the check and is tagged "not checked in 2021" (reading 20). Then
-   near-duplicates (more than 70% of fired days shared, Jaccard over 2016-2021) keep only the
-   simplest.
+   fewer than 15 days is "unconfirmed" and goes no further (reading 42 withdrew reading 20's
+   skip). Then near-duplicates (more than 70% of fired days shared, Jaccard over 2016-2021) keep
+   only the simplest, and per series the 20 with the highest 2021 z go to stage 3 (reading 42).
 3. Validate on 2022-2024: Wilson 90% interval clear of 55% and the base up rate of those days
    (45% and the base rate for down rules), holds in 2 of the years with at least 5 firing days,
    Benjamini-Hochberg q = 0.10 within each of three families (evening; pre-open open-to-close;
@@ -50,8 +50,8 @@ import numpy as np
 
 from lab import outlook as ol
 
-DISCOVERY_VERSION = "outlook-discovery 1"
-VERSION_DIR = "v1"
+DISCOVERY_VERSION = "outlook-discovery 2"
+VERSION_DIR = "v2"
 
 DISCOVER_YEARS = (2016, 2020)
 HISTORY_FIRST_YEAR = 1990  # member-free rules of the close-to-close series (reading 19)
@@ -76,6 +76,14 @@ BEAM = 300  # the strongest pairs (and triples, for the pre-open 4th condition) 
 SHUFFLES = 100
 BASELINE_EXCESS = 0.05  # pre-open close-to-close: up rate at least 5 points above (below) the baseline on the rule's days
 MIN_YEAR_DAYS = 5  # a validation year with fewer firing days is "too few days": neither held nor failed
+# Reading 42 (owner's review of the first discover run): a rule with fewer than 15 firing days in
+# 2021 is "unconfirmed" (no stage 3, no model flag); stage 3 takes per series the 20 confirmed
+# rules ranked by the 2021 one-sided z of the excess, and a model variant at most 10 flags.
+STAGE3_CAP = 20
+FLAG_CAP = 10
+SESSIONS_PER_YEAR = 252  # the expected-false-finds simulation reads no calendar or label of 2022 on
+FALSE_FIND_SIMS = 2000
+NEEDED_DAYS = (60, 80, 120)
 
 #: The ten models: (index, label, snapshot).
 TARGETS: tuple[tuple[str, str, str], ...] = tuple(
@@ -471,10 +479,26 @@ def confirm(M: np.ndarray, rules: np.ndarray, n1: np.ndarray, k1: np.ndarray, y:
         return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed}
     up = k1 - s1 > 0
     s2 = F.astype(float) @ q[cols]
+    v2 = F.astype(float) @ (q[cols] * (1 - q[cols]))
     with np.errstate(all="ignore"):
         x2 = np.where(n2 > 0, (k2 - s2) / np.maximum(n2, 1), np.nan)
     passed = np.where(checked, np.where(up, x2 > 0, x2 < 0), True)
-    return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed, "s": s2}
+    return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed, "s": s2, "v": v2}
+
+
+def confirm_z(c: dict[str, np.ndarray]) -> np.ndarray:
+    """The 2021 one-sided z of each rule's excess in its own direction (reading 42): against the
+    stage-2 bar (55% for up rules, 45% for down rules: (k - n p) / sqrt(n p (1 - p))), or, for the
+    pre-open close-to-close family, against the baseline ((k - sum q) / sqrt(sum q (1 - q)) over
+    the rule's 2021 days). Positive means beyond the bar in the rule's direction."""
+    n, k, up = c["n"].astype(float), c["k"].astype(float), c["up"]
+    with np.errstate(all="ignore"):
+        if "s" in c:
+            z = (k - c["s"]) / np.sqrt(np.maximum(c["v"], 1e-12))
+        else:
+            p = np.where(up, CONFIRM_UP, CONFIRM_DOWN)
+            z = (k - n * p) / np.sqrt(np.maximum(n, 1) * p * (1 - p))
+    return np.where(n > 0, np.where(up, z, -z), -np.inf)
 
 
 def collapse(M: np.ndarray, rules: np.ndarray, order_key: np.ndarray, rows: np.ndarray, chunk: int = 2048) -> np.ndarray:
@@ -603,6 +627,88 @@ def validate_rule(
     return out
 
 
+def wilson_bounds(k: np.ndarray, n: np.ndarray, z: float = WILSON_Z) -> tuple[np.ndarray, np.ndarray]:
+    """``wilson`` on arrays (fractions); NaN where n is 0."""
+    with np.errstate(all="ignore"):
+        nn = np.maximum(n, 1)
+        p = k / nn
+        c = (p + z * z / 2 / nn) / (1 + z * z / nn)
+        h = z * np.sqrt(p * (1 - p) / nn + z * z / 4 / nn / nn) / (1 + z * z / nn)
+    return np.where(n > 0, c - h, np.nan), np.where(n > 0, c + h, np.nan)
+
+
+def expected_false_finds(rules: dict[str, list[tuple[float, bool, float, float]]], sims: int = FALSE_FIND_SIMS,
+                         seed: int = CONFIRM_YEAR) -> dict[str, Any]:
+    """How many of each family's capped rules stage 3 would establish when none has an edge
+    (reading 42), from data through 2021 only: per rule (its 2016-2021 firing rate, direction,
+    null up rate (the series' base rate, or the baseline's mean on its days), the series' base
+    rate), three validation years of ``SESSIONS_PER_YEAR`` sessions are simulated: firing days
+    binomial at the rule's rate, up days binomial at the null rate, each year's base rate binomial
+    at the series' base rate. Stage 3 is then applied as written (Wilson 90% against 55% and the
+    base rate, the one-sided p against that bar or the baseline, Benjamini-Hochberg over the
+    family, 2 held of the years with at least 5 days). Rules are drawn independently: overlap
+    between them changes the spread, not the mean."""
+    from scipy.stats import binom
+
+    rng = np.random.default_rng(seed)
+    out: dict[str, Any] = {}
+    for f, rows in rules.items():
+        if not rows:
+            out[f] = {"tests": 0}
+            continue
+        rate, up, p0, base = (np.array(v) for v in zip(*rows))
+        up = up.astype(bool)
+        R, Y = len(rows), len(VALIDATE_YEARS)
+        n_y = rng.binomial(SESSIONS_PER_YEAR, np.broadcast_to(rate[None, :, None], (sims, R, Y)))
+        k_y = rng.binomial(n_y, np.broadcast_to(p0[None, :, None], (sims, R, Y)))
+        base_y = rng.binomial(SESSIONS_PER_YEAR, np.broadcast_to(base[None, :, None], (sims, R, Y))) / SESSIONS_PER_YEAR
+        n, k = n_y.sum(2), k_y.sum(2)
+        b = base_y.mean(2)
+        bar = np.where(up, np.maximum(SETUP_UP, b), np.minimum(SETUP_DOWN, b))
+        lo, hi = wilson_bounds(k, n)
+        clear = (n > 0) & np.where(up, lo > bar, hi < bar)
+        # The p-value: against the bar, or (pre-open close-to-close) against the baseline's mean.
+        ref = bar if f != "preopen_cc" else np.broadcast_to(p0[None, :], (sims, R))
+        p = np.where(up, binom.sf(k - 1, n, ref), binom.cdf(k, n, ref))
+        p = np.where(n > 0, p, 1.0)
+        with np.errstate(all="ignore"):
+            ry = k_y / np.maximum(n_y, 1)
+        yref = base_y if f != "preopen_cc" else np.broadcast_to(p0[None, :, None], (sims, R, Y))
+        held = ((n_y >= MIN_YEAR_DAYS) & np.where(up[None, :, None], ry > yref, ry < yref)).sum(2)
+        rej = np.array([bh(p[i]) for i in range(sims)])
+        est = rej & clear & (held >= YEARS_TO_HOLD)
+        out[f] = {
+            "tests": R, "sims": sims, "bh_rejections_mean": round(float(rej.sum(1).mean()), 3),
+            "established_mean": round(float(est.sum(1).mean()), 3), "any_established_share": round(float((est.sum(1) > 0).mean()), 4),
+            "validation_days_mean": round(float(n.mean()), 1),
+        }
+    return out
+
+
+def needed_up_rates(tests: dict[str, int], days: tuple[int, ...] = NEEDED_DAYS) -> dict[str, Any]:
+    """The up rate an up rule needs over its validation days to pass stage 3 (reading 42; down
+    rules mirror it): Wilson 90% lower bound above 55%, and the one-sided p within the
+    Benjamini-Hochberg threshold, at its strictest (the family's only rejection, q / m) and its
+    loosest (every test rejected, q). The bar is 55% (a base rate above it raises it); the
+    pre-open close-to-close family is tested against the baseline, taken here at 50%."""
+    from scipy.stats import binom
+
+    out: dict[str, Any] = {}
+    for f, m in tests.items():
+        ref = 0.5 if f == "preopen_cc" else SETUP_UP
+        rows = {}
+        for n in days:
+            k = np.arange(n + 1)
+            lo, _ = wilson_bounds(k.astype(float), np.full(n + 1, float(n)))
+            p = binom.sf(k - 1, n, ref)
+            w = int(k[lo > SETUP_UP][0])
+            alone = int(k[(lo > SETUP_UP) & (p <= BH_Q / max(m, 1))][0])
+            every = int(k[(lo > SETUP_UP) & (p <= BH_Q)][0])
+            rows[str(n)] = {"wilson": round(w / n, 4), "bh_only_rejection": round(alone / n, 4), "bh_all_rejected": round(every / n, 4)}
+        out[f] = {"tests": m, "days": rows}
+    return out
+
+
 # ---------------------------------------------------------------------------
 # One full run over the ten models
 
@@ -670,10 +776,12 @@ def premarket_baselines(data: Data) -> dict[str, np.ndarray]:
 def _stages_1_2(sp: SeriesSpace, y: np.ndarray, win: dict[str, np.ndarray], *, need_pre: bool, allow: np.ndarray | None,
                 bases: np.ndarray | None, beam: int, q: np.ndarray | None) -> tuple[Found, dict[str, np.ndarray], np.ndarray, np.ndarray]:
     """Stage 1, the 2021 check and the merge of near-duplicates for one series: the rules found,
-    the check, the rules that passed it, and those kept after merging (simplest, then strongest)."""
+    the check, the rules that passed it, and those kept after merging (simplest, then strongest).
+    A rule with fewer than 15 days in 2021 is unconfirmed and left out before the merge, so it can
+    never push out a confirmed rule (reading 42; the 2021 skip of reading 20 is withdrawn)."""
     found = search(sp.M, sp.feat, sp.pre, sp.premarket, y, win["discover"], need_pre=need_pre, allow=allow, bases=bases, beam=beam, q=q)
     c = confirm(sp.M, found.rules, found.n, found.k, y, win["confirm"], found.s, q)
-    s2 = np.flatnonzero(c["passed"])
+    s2 = np.flatnonzero(c["passed"] & c["checked"])
     size = (found.rules[s2] >= 0).sum(1)
     with np.errstate(all="ignore"):
         if found.s is None:
@@ -682,6 +790,21 @@ def _stages_1_2(sp: SeriesSpace, y: np.ndarray, win: dict[str, np.ndarray], *, n
             strength = -np.abs((found.k[s2] - found.s[s2]) / np.maximum(found.n[s2], 1))
     kept = s2[collapse(sp.M, found.rules[s2], np.vstack([size, strength]), win["through_confirm"])] if len(s2) else s2
     return found, c, s2, kept
+
+
+def cap(found: Found, c: dict[str, np.ndarray], kept: np.ndarray, n: int | None = None) -> np.ndarray:
+    """The ``n`` confirmed rules that go to stage 3 (reading 42), in rank order: the 2021
+    one-sided z of the excess (``confirm_z``), highest first; ties to the rule with fewer
+    conditions, then the larger 2016-2020 |z| (against 50%, or the baseline), then the smaller
+    condition ids, so the choice is fixed."""
+    if not len(kept):
+        return kept
+    z2 = confirm_z(c)[kept]
+    size = (found.rules[kept] >= 0).sum(1)
+    z1 = _zq(found.k[kept], found.n[kept], found.s[kept] if found.s is not None else None, 0.5)
+    ids = found.rules[kept]
+    keys = [ids[:, j] for j in range(ids.shape[1] - 1, -1, -1)] + [-z1, size, -z2]
+    return kept[np.lexsort(keys)[: STAGE3_CAP if n is None else n]]
 
 
 def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None, *, stage3: bool = False,
@@ -716,10 +839,15 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
                                          allow=None if snapshot == "preopen" else ~sp.pre, bases=bases, beam=beam, q=q_all)
         if snapshot == "close":
             top[(index, label)] = found.top_triples
+        capped = cap(found, c, kept)
+        z2 = confirm_z(c)
         t: dict[str, Any] = {
             "bh_family": family, "tried": found.tried, "tried_total": int(sum(found.tried.values())),
-            "stage1": int(len(found.rules)), "stage2_before_merge": int(len(s2)), "stage2": int(len(kept)),
-            "not_checked_2021": int((~c["checked"][kept]).sum()),
+            "stage1": int(len(found.rules)), "unconfirmed": int((~c["checked"]).sum()),
+            "stage2_before_merge": len(s2), "stage2": len(kept), "stage3_cap": len(capped),
+            "cap_z2021": [round(float(v), 3) for v in z2[capped]],
+            "rate": {"through_confirm": int((win["through_confirm"] & np.isfinite(y)).sum()),
+                     "base_up": round(float((y[win["through_confirm"] & np.isfinite(y)] > 0).mean()), 4) if (win["through_confirm"] & np.isfinite(y)).any() else None},
         }
         if detail and q_all is not None:
             # What the flat 60%/55% bars would have kept, for the report (before/after).
@@ -727,17 +855,29 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
             t["flat_bars"] = {"stage1": len(f0.rules), "stage2_before_merge": len(s20), "stage2": len(kept0)}
         if detail:
             t["survivors"] = [_rule_record(sp, found, c, r) for r in kept]
-            fail = np.flatnonzero(~c["passed"])
+            t["stage3_rules"] = [{"rank": a + 1, "z2021": round(float(z2[r]), 3), **_rule_record(sp, found, c, r)} for a, r in enumerate(capped)]
+            fail = np.flatnonzero(c["checked"] & ~c["passed"])
             z = _zq(found.k[fail], found.n[fail], found.s[fail] if found.s is not None else None, 0.5)
             t["near_misses"] = [_rule_record(sp, found, c, r) for r in fail[np.argsort(-z, kind="stable")[:20]]]
-        if stage3 and len(kept):
-            F = rule_rows(sp.M, found.rules[kept])
+        # For the expected false finds (reading 42): each capped rule's firing rate over 2016-2021,
+        # its direction and its null up rate (the base rate, or the baseline's mean on its days).
+        tc = win["through_confirm"] & np.isfinite(y)
+        Fc = rule_rows(sp.M, found.rules[capped], np.flatnonzero(tc)) if len(capped) else np.zeros((0, 0), bool)
+        qc = baselines[index][np.flatnonzero(tc)] if q_all is not None else None
+        base_up = t["rate"]["base_up"] if t["rate"]["base_up"] is not None else 0.5
+        t["_cap_null"] = [
+            (float(Fc[a].mean()), bool(c["up"][r]),
+             float(qc[Fc[a]].mean()) if qc is not None and Fc[a].any() else base_up, base_up)
+            for a, r in enumerate(capped)
+        ]
+        if stage3 and len(capped):
+            F = rule_rows(sp.M, found.rules[capped])
             v = win["validate"]
             q = baselines[index][v] if family == "preopen_cc" else None
-            res = [validate_rule(F[a][v], y[v], frame.years[v], np.ones(int(v.sum()), bool), bool(c["up"][r]), q) for a, r in enumerate(kept)]
+            res = [validate_rule(F[a][v], y[v], frame.years[v], np.ones(int(v.sum()), bool), bool(c["up"][r]), q) for a, r in enumerate(capped)]
             t["stage3_input"] = len(res)
             if detail:
-                for rec, r3 in zip(t["survivors"], res):
+                for rec, r3 in zip(t["stage3_rules"], res):
                     rec["validate"] = r3
             reached[family].extend((key, a, r3["p"]) for a, r3 in enumerate(res))
             t["_res"] = res
@@ -759,9 +899,23 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
             t["established"] = int(sum(r["established"] for r in res))
         out["stage3_tests"] = int(sum(f["tests"] for f in out["families"].values()))
         out["established"] = int(sum(f["established"] for f in out["families"].values()))
-    out["stage2"] = int(sum(t["stage2"] for t in out["targets"].values()))
-    out["stage2_by_family"] = {f: int(sum(t["stage2"] for t in out["targets"].values() if t["bh_family"] == f)) for f in BH_FAMILIES}
-    out["tried"] = int(sum(t["tried_total"] for t in out["targets"].values()))
+    targets = out["targets"].values()
+    out["stage2"] = int(sum(t["stage2"] for t in targets))
+    out["by_family"] = {
+        f: {k: int(sum(t[k] for t in targets if t["bh_family"] == f)) for k in ("tried_total", "stage1", "unconfirmed", "stage2", "stage3_cap")}
+        for f in BH_FAMILIES
+    }
+    out["stage2_by_family"] = {f: v["stage2"] for f, v in out["by_family"].items()}
+    out["cap_z2021_by_family"] = {
+        f: round(float(np.mean([z for t in targets if t["bh_family"] == f for z in t["cap_z2021"]] or [np.nan])), 3) for f in BH_FAMILIES
+    }
+    out["tried"] = int(sum(t["tried_total"] for t in targets))
+    if detail:
+        cap_null = {f: [x for t in targets if t["bh_family"] == f for x in t["_cap_null"]] for f in BH_FAMILIES}
+        out["false_finds"] = expected_false_finds(cap_null)
+        out["needed_up_rate"] = needed_up_rates({f: len(v) for f, v in cap_null.items()})
+    for t in targets:
+        t.pop("_cap_null", None)
     return out
 
 
@@ -779,7 +933,7 @@ def _rule_record(sp: SeriesSpace, found: Found, c: dict[str, np.ndarray], r: int
         "direction": "up" if c["up"][r] else "down",
         "discover": disc,
         "confirm": conf,
-        "tags": ([] if c["checked"][r] else ["not checked in 2021"])
+        "tags": ([] if c["checked"][r] else ["unconfirmed"])
         + (["pre-market only"] if all(sp.conds[i].family == "premarket" for i in ids) else []),
     }
 
@@ -851,8 +1005,10 @@ def null_runs(data: Data, n: int, seed: int, *, stage3: bool, space: dict[tuple[
         r = run(data, shuffled(data, k, seed, baselines), stage3=stage3, space=space, beam=beam, detail=False, baselines=baselines)
         runs.append({
             "shuffle": k, "tried": r["tried"], "stage2": r["stage2"], "stage2_by_family": r["stage2_by_family"],
+            "by_family": r["by_family"], "cap_z2021_by_family": r["cap_z2021_by_family"],
             **({"stage3_tests": r["stage3_tests"], "established": r["established"], "families": r["families"]} if stage3 else {}),
-            "by_target": {t: {"stage1": v["stage1"], "stage2": v["stage2"], **({"established": v["established"]} if stage3 else {})}
+            "by_target": {t: {"stage1": v["stage1"], "unconfirmed": v["unconfirmed"], "stage2": v["stage2"], "cap_z2021": v["cap_z2021"],
+                              **({"established": v["established"]} if stage3 else {})}
                           for t, v in r["targets"].items()},
         })
         emit(stage="discovery-null", shuffle=k, stage2=r["stage2"], **({"established": r["established"]} if stage3 else {}))
@@ -863,7 +1019,10 @@ def null_by_family(runs: list[dict[str, Any]], stage3: bool) -> dict[str, Any]:
     """The shuffled runs' distribution per Benjamini-Hochberg family."""
     out: dict[str, Any] = {}
     for f in BH_FAMILIES:
-        out[f] = {"stage2": distribution(r["stage2_by_family"][f] for r in runs)}
+        out[f] = {k: distribution(r["by_family"][f][k] for r in runs) for k in ("stage1", "unconfirmed", "stage2", "stage3_cap")}
+        z = np.array([r["cap_z2021_by_family"][f] for r in runs], float)
+        out[f]["cap_z2021_mean"] = {"min": round(float(np.nanmin(z)), 3), "median": round(float(np.nanmedian(z)), 3),
+                                    "max": round(float(np.nanmax(z)), 3)} if np.isfinite(z).any() else {}
         if stage3:
             out[f]["established"] = distribution(r["families"][f]["established"] for r in runs)
     return out
@@ -921,13 +1080,18 @@ def settings() -> dict[str, Any]:
         "bh_families": BH_FAMILIES, "min_year_days": MIN_YEAR_DAYS, "preopen_cc_excess": BASELINE_EXCESS,
         "preopen_cc_bar": f"one-sided Poisson-binomial p of the up days against the {BASELINE_FEATURE}-only logistic fitted on 2016-{CONFIRM_YEAR}",
         "null": "evening and preopen_oc: one calendar-month order per run for both indexes and all labels; preopen_cc: labels drawn from the baseline",
+        "unconfirmed": f"fewer than {MIN_CONFIRM_DAYS} firing days in {CONFIRM_YEAR}: left out before the merge, no stage 3, no flag",
+        "stage3_cap": STAGE3_CAP, "flag_cap": FLAG_CAP,
+        "rank": f"{CONFIRM_YEAR} one-sided z of the excess vs the stage-2 bar (55%/45%) or the baseline; ties: fewer conditions, larger 2016-2020 |z|, smaller condition ids",
+        "false_finds": {"sessions_per_year": SESSIONS_PER_YEAR, "sims": FALSE_FIND_SIMS, "seed": CONFIRM_YEAR},
     }
 
 
 def stage2_hash(result: dict[str, Any], inputs: dict[str, Any]) -> str:
     """What the pre-commit names: the settings, the input data and every stage-2 survivor."""
     core = {"settings": settings(), "inputs": inputs,
-            "survivors": {k: [s["conditions"] for s in v["survivors"]] for k, v in result["targets"].items()}}
+            "survivors": {k: [s["conditions"] for s in v["survivors"]] for k, v in result["targets"].items()},
+            "stage3_rules": {k: [s["conditions"] for s in v.get("stage3_rules", [])] for k, v in result["targets"].items()}}
     return hashlib.sha256(canonical(core)).hexdigest()
 
 
@@ -995,7 +1159,8 @@ def validate(data: Data, out_dir: Path, precommit: Path, shuffles: int, seed: in
     space = spaces(data)
     baselines = premarket_baselines(data)
     result = run(data, space=space, stage3=True, beam=beam, baselines=baselines)
-    if stage2_hash({"targets": {k: {"survivors": v["survivors"]} for k, v in result["targets"].items()}}, data.inputs) != s2["stage2_sha256"]:
+    if stage2_hash({"targets": {k: {"survivors": v["survivors"], "stage3_rules": v["stage3_rules"]} for k, v in result["targets"].items()}},
+                   data.inputs) != s2["stage2_sha256"]:
         raise SystemExit("stages 1-2 did not reproduce the committed survivors; nothing was scored")
     nulls = null_runs(data, shuffles, seed, stage3=True, space=space, beam=beam, baselines=baselines)
     doc = {
@@ -1023,13 +1188,18 @@ def rule_flags(frame: Frame, conditions: list[dict[str, Any]]) -> np.ndarray:
 def summary(doc: dict[str, Any]) -> list[str]:
     lines = []
     for key, t in doc["result"]["targets"].items():
-        line = f"  {key}: tried {t['tried_total']:,}, stage 1 {t['stage1']:,}, stage 2 {t['stage2_before_merge']:,} -> {t['stage2']:,} after merging"
+        line = (f"  {key}: tried {t['tried_total']:,}, stage 1 {t['stage1']:,} ({t['unconfirmed']:,} unconfirmed), "
+                f"stage 2 {t['stage2_before_merge']:,} -> {t['stage2']:,} after merging, stage 3 cap {t['stage3_cap']}")
         if "established" in t:
             line += f", established {t['established']}"
         lines.append(line)
     null = doc["null"]
     if "stage2" in null and null["stage2"]:
         lines.append(f"Shuffled labels ({null['stage2']['runs']} runs): stage 2 survivors mean {null['stage2']['mean']}, 90th percentile {null['stage2']['p90']}; real {doc['result']['stage2']}")
+    for f, ff in (doc["result"].get("false_finds") or {}).items():
+        if ff.get("tests"):
+            lines.append(f"  {f}: {ff['tests']} stage-3 tests; expected false finds under no edge {ff['established_mean']} "
+                         f"(BH rejections {ff['bh_rejections_mean']}; at least one in {100 * ff['any_established_share']:.1f}% of simulations)")
     for f, fam in doc["result"].get("families", {}).items():
         e = null.get("by_family", {}).get(f, {}).get("established") or {}
         line = f"  {f}: {fam['tests']} tests, {fam['bh_rejections']} rejected (q = {BH_Q}), established {fam['established']}"
