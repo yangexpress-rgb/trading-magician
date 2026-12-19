@@ -430,9 +430,24 @@ def test_a_withheld_model_leaves_the_baselines_and_the_headline():
     # No live file: the push is unchanged but for nothing at all.
     plain = live.with_model(_result(), None, None, "no live model file yet", {}, {})
     assert all(set(ix) == {"index", "predictions"} for ix in plain["push"]["indexes"])
-    # A headline whose baseline the snapshot does not carry is left to the card's own order.
+    # The headline names the series' best baseline even when the snapshot does not carry it.
     evening = live.with_model(_result("close"), doc, None, None, {}, {})
-    assert "headline" not in evening["push"]["indexes"][0]
+    assert evening["push"]["indexes"][0]["headline"] == [{"label": "co", "source": "vix"}]
+    assert "headline" not in evening["push"]["indexes"][1]
+
+
+def test_a_left_out_headline_baseline_stays_named_so_the_card_falls_back_to_the_base_rate():
+    # The pre-market move missing at the freeze: no premarket prediction, premarket in fallbacks.
+    doc, _rule = _doc()
+    result = _result()
+    for ix in result["push"]["indexes"]:
+        ix["predictions"] = [p for p in ix["predictions"] if p["source"] != "premarket"]
+        ix["fallbacks"] = [{"label": "cc", "source": "premarket", "reason": "pre_move missing at the freeze"}]
+    spx, ndx = live.with_model(result, doc, None, None, {}, {})["push"]["indexes"]
+    # Same shape as the domain test "a left-out named headline from with_model leads with base".
+    assert spx["headline"] == [{"label": "cc", "source": "premarket"}, {"label": "oc", "source": "base"}]
+    assert ndx["headline"] == [{"label": "cc", "source": "premarket"}]
+    assert not any(p["label"] == "cc" and p["source"] == "premarket" for p in spx["predictions"])
 
 
 def test_missing_inputs_are_listed_and_a_pre_open_model_without_the_pre_market_move_is_withheld():

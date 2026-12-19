@@ -600,9 +600,10 @@ def with_model(
     for ix in result["push"]["indexes"]:
         index = ix["index"]
         series = {k: s for k, s in (doc or {}).get("series", {}).items() if s["index"] == index and s["snapshot"] == kind}
-        have = {(p["label"], p["source"]) for p in ix["predictions"]}
-        headline = [{"label": s["label"], "source": s["best_baseline"]} for s in series.values()
-                    if (s["label"], s["best_baseline"]) in have]
+        # Every series names its best baseline, held today or not: when it was left out at the
+        # freeze (its input missing), the card then leads with the base rate, not with another
+        # baseline (owner's review of PR 731).
+        headline = [{"label": s["label"], "source": s["best_baseline"]} for s in series.values()]
         if headline:
             ix["headline"] = headline
         if not series:
