@@ -126,3 +126,65 @@ def test_the_hash_names_the_data_and_changes_with_it():
     b = f.build(_inputs(full, dates, {**official, dates[240]: official[dates[240]] * 1.01}, vix, pm), first=dates[230])
     assert f.data_hash(a) == f.data_hash(f.build(_inputs(full, dates, official, vix, pm), first=dates[230]))
     assert f.data_hash(a) != f.data_hash(b)
+
+
+def _with_history(n_before: int = 300):
+    """The test world with official closes (and VIX) on ``n_before`` weekdays before the members' first bar."""
+    lake, full, dates, official, vix, pm = world(330)
+    rng = np.random.default_rng(11)
+    before, d = [], dates[0]
+    while len(before) < n_before:
+        d -= dt.timedelta(days=1)
+        if d.weekday() < 5:
+            before.append(d)
+    before.reverse()
+    level = official[dates[0]] * np.cumprod(1 + rng.normal(0.0003, 0.01, n_before))[::-1]
+    early = dict(zip(before, (level / level[-1] * official[dates[0]] * 0.99).tolist()))
+    vix_early = dict(zip(before, (18 + rng.normal(0, 1, n_before)).tolist()))
+    return lake, full, dates, {**early, **official}, {**vix_early, **vix}, pm, before
+
+
+def test_index_columns_read_the_official_history_before_the_members_first_bar():
+    _, full, dates, official, vix, pm, before = _with_history()
+    built = f.build(_inputs(full, dates, official, vix, pm), first=dates[1])
+    c = built.columns["spx"]
+    # Without that history the 200-day and 60-day columns would wait ~200 sessions.
+    assert np.isfinite(c["own_sma_dist_200"][0]) and np.isfinite(c["own_ret_60"][0]) and np.isfinite(c["vol_vix_vs_ma20"][0])
+    grid = before + dates
+    p = np.array([official[d] for d in grid])
+    g = grid.index(dates[1])
+    assert np.isclose(c["own_sma_dist_200"][0], p[g - 1] / p[g - 200 : g].mean() - 1)
+    assert np.isclose(c["label_cc"][0], p[g] / p[g - 1] - 1)
+    # Member columns still start with the members' bars.
+    assert np.isnan(c["mem_breadth_200"][0])
+
+
+def test_the_member_free_history_reads_nothing_after_its_prior_close(monkeypatch):
+    _, full, dates, official, vix, pm, before = _with_history()
+    inp = _inputs(full, dates, official, vix, pm)
+    hist = f.build_history(inp, first=before[0], before=dates[1])
+    assert hist.days == before[1:] + [dates[0]]
+    assert {fam for fam, _ in hist.families.values()} == {"own", "vol", "cross", "calendar", "label"}
+    assert "own_gap_prior_open" not in hist.columns["spx"] and "mem_breadth_200" not in hist.columns["spx"]
+    # The same function as the table: the table's first row read through the history matches.
+    table = f.build(inp, first=dates[1], only=dates[1])
+    one = f.build_history(inp, first=dates[1], before=dates[2])
+    for name, v in one.columns["ndx"].items():
+        assert np.array_equal(v, table.columns["ndx"][name], equal_nan=True), name
+    # Cut at a prior close, a history row is unchanged; its label is the next close's.
+    for k in (210, 250, 299):
+        day, prior = before[k], before[k - 1]
+        cut = {kk: {d: v for d, v in s.items() if d <= prior} for kk, s in inp.series.items()}
+        cut["spx"][day] = official[day] * 1.05  # the session's own close, unknown at the snapshot
+        cut_inp = f.Inputs(full, cut, pm, inp.etf, inp.sector, inp.earnings, inp.events)
+        row = f.build_history(cut_inp, first=day, before=dates[1])
+        i = hist.days.index(day)
+        for name, v in hist.columns["spx"].items():
+            if name != "label_cc":
+                assert np.array_equal(v[i : i + 1], row.columns["spx"][name][:1], equal_nan=True), (day, name)
+        assert not np.isclose(row.columns["spx"]["label_cc"][0], hist.columns["spx"]["label_cc"][i])
+    # Before the macro table starts, event days are unknown rather than "no event".
+    monkeypatch.setattr(f, "EVENTS_FROM", dates[0])
+    early = f.build_history(inp, first=before[0], before=dates[1])
+    assert np.isnan(early.columns["spx"]["cal_fomc"][0]) and early.columns["spx"]["cal_fomc"][-1] == 0
+    assert np.isfinite(early.columns["spx"]["cal_dow_0"]).all()

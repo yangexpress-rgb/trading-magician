@@ -53,6 +53,12 @@ GICS_2023_FROM = dt.date(2023, 3, 17)
 PREMARKET_CUTOFF = dt.time(9, 5)
 FAMILIES = ("own", "vol", "members", "cross", "calendar", "setups", "premarket", "earnings")
 LABELS = ("cc", "oc", "co")
+#: The member-free history before the members' bars (reading 6): index-level columns and the
+#: official close-to-close label from here to the session before FIRST_SESSION.
+HISTORY_FROM = dt.date(1990, 1, 2)
+#: The FOMC/CPI/NFP table (packages/domain macro-events) starts in January 2016.
+EVENTS_FROM = dt.date(2016, 1, 1)
+EVENT_COLUMNS = ("cal_fomc", "cal_fomc_after", "cal_cpi", "cal_nfp")
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +328,118 @@ def _sector_of(inp: Inputs, ids: list[str]) -> list[tuple[str | None, str | None
     return [inp.sector.get(i, (None, None, None)) for i in ids]
 
 
+def index_grid(inp: Inputs) -> list[dt.date]:
+    """The session grid of the index-level series: every day with an official S&P 500 close
+    (Cboe's history from 1990) and every day of the members' bars. The index, volatility,
+    credit and cross-asset columns read this grid, so their 200-day and 60-day windows are
+    full from the first session of 2016 instead of filling up from the members' first bar."""
+    return sorted(set(inp.series.get("spx", {})) | set(inp.lake.dates))
+
+
+@dataclass
+class IndexSeries:
+    """Index-level series on ``grid`` (each value as of that day's close)."""
+
+    grid: list[dt.date]
+    at: dict[dt.date, int]
+    P: dict[str, np.ndarray]  # spx, ndx official closes (raw)
+    V: dict[str, np.ndarray]  # vix, vix9d, vix3m, vvix
+    vxn: np.ndarray
+    baa: np.ndarray
+    baa20: np.ndarray
+    t10: np.ndarray
+    t10_20: np.ndarray
+    etf_r: dict[str, tuple[np.ndarray, np.ndarray]]
+
+
+def index_series(inp: Inputs) -> IndexSeries:
+    grid = index_grid(inp)
+    vxn = _aligned(inp.series.get("vxn", {}), grid)
+    vxn = np.where(np.isfinite(vxn), vxn, _aligned(inp.series.get("vxn_fred", {}), grid))
+    baa, baa20 = _lagged(inp.series.get("baa10y", {}), grid)
+    t10, t10_20 = _lagged(inp.series.get("t10y2y", {}), grid)
+    return IndexSeries(
+        grid,
+        {d: g for g, d in enumerate(grid)},
+        {k: _aligned(inp.series.get(k, {}), grid) for k in ("spx", "ndx")},
+        {k: _aligned(inp.series.get(k, {}), grid) for k in ("vix", "vix9d", "vix3m", "vvix")},
+        vxn,
+        baa,
+        baa20,
+        t10,
+        t10_20,
+        {s: (_ret(_aligned(inp.etf[s], grid), 1), _ret(_aligned(inp.etf[s], grid), 5)) for s in CROSS_ASSET},
+    )
+
+
+def index_columns(s: IndexSeries, index: str, rows: list[int], events: dict[str, set[dt.date]]) -> dict[str, tuple[str, np.ndarray]]:
+    """The member-free columns (own index, volatility, cross-asset, calendar) of the sessions
+    ``s.grid[g]`` for g in ``rows``, each read at the prior session's close ``s.grid[g - 1]``.
+    One definition for the 2016+ table and the history before it (reading 6)."""
+    other = "ndx" if index == "spx" else "spx"
+    # Features read closes carried forward over a missing day (only the past).
+    p, q = _ffill(s.P[index]), _ffill(s.P[other])
+    n_grid = len(s.grid)
+    rsi2, rsi14 = _rsi_rows(p[None, :], 2)[0], _rsi_rows(p[None, :], 14)[0]
+    lr = np.full(n_grid, np.nan)
+    lr[1:] = np.log(p[1:] / p[:-1])
+    rv5, rv20 = _std(lr, 5), _std(lr, 20)
+    spread5 = _ret(_ffill(s.P["ndx"]), 5) - _ret(_ffill(s.P["spx"]), 5)
+    streak = _streak(p)
+    rets = {n: _ret(p, n) for n in (1, 2, 5, 10, 20, 60)}
+    smas = {n: p / _mean(p, n) - 1 for n in (10, 20, 50, 200)}
+    other_r = {n: _ret(q, n) for n in (1, 5)}
+    vix = s.V["vix"]
+    vix_ma20 = _mean(vix, 20)
+    L = np.array(rows, dtype=int) - 1
+    ok = L >= 0
+    Lc = np.where(ok, L, 0)
+
+    def at(a: np.ndarray, back: int = 0) -> np.ndarray:
+        j = Lc - back
+        return np.where(ok & (j >= 0), a[np.maximum(j, 0)], np.nan)
+
+    out: dict[str, tuple[str, np.ndarray]] = {}
+    for n, r in rets.items():
+        out[f"own_ret_{n}"] = ("own", at(r))
+    for n, sm in smas.items():
+        out[f"own_sma_dist_{n}"] = ("own", at(sm))
+    out["own_rsi2"] = ("own", at(rsi2))
+    out["own_rsi14"] = ("own", at(rsi14))
+    out["own_rv5"] = ("own", at(rv5))
+    out["own_rv20"] = ("own", at(rv20))
+    out["own_streak"] = ("own", at(streak))
+    out["own_other_ret_1"] = ("own", at(other_r[1]))
+    out["own_other_ret_5"] = ("own", at(other_r[5]))
+    out["own_ndx_spx_spread_5"] = ("own", at(spread5))
+    with np.errstate(all="ignore"):
+        out["vol_vix"] = ("vol", at(vix))
+        out["vol_vix_chg_1"] = ("vol", at(vix) / at(vix, 1) - 1)
+        out["vol_vix_chg_5"] = ("vol", at(vix) / at(vix, 5) - 1)
+        out["vol_vix_vs_ma20"] = ("vol", at(vix) / at(vix_ma20) - 1)
+        out["vol_vix9d_ratio"] = ("vol", at(s.V["vix9d"]) / at(vix))
+        out["vol_vix3m_ratio"] = ("vol", at(vix) / at(s.V["vix3m"]))
+        out["vol_vvix"] = ("vol", at(s.V["vvix"]))
+        out["vol_vxn"] = ("vol", at(s.vxn))
+        out["vol_vxn_vix_ratio"] = ("vol", at(s.vxn) / at(vix))
+        for e in CROSS_ASSET:
+            out[f"x_{e.lower()}_1"] = ("cross", at(s.etf_r[e][0]))
+            out[f"x_{e.lower()}_5"] = ("cross", at(s.etf_r[e][1]))
+        out["x_hyg_minus_lqd_5"] = ("cross", at(s.etf_r["HYG"][1]) - at(s.etf_r["LQD"][1]))
+    out["x_baa10y"] = ("cross", at(s.baa))
+    out["x_baa10y_chg_20"] = ("cross", at(s.baa20))
+    out["x_t10y2y"] = ("cross", at(s.t10))
+    out["x_t10y2y_chg_20"] = ("cross", at(s.t10_20))
+    cal = [calendar_features(s.grid[g], events) for g in rows]
+    for k in cal[0] if cal else ():
+        v = np.array([c[k] for c in cal], dtype=float)
+        if k in EVENT_COLUMNS:
+            # The FOMC/CPI/NFP table starts in 2016: before it, the day is unknown, not "no event".
+            v = np.where(np.array([s.grid[g] for g in rows]) >= EVENTS_FROM, v, np.nan)
+        out[k] = ("calendar", v)
+    return out
+
+
 def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = None) -> Built:
     """Every feature and label for each session from ``first`` (or the session ``only``)."""
     lake = inp.lake
@@ -333,13 +451,9 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
     fam: dict[str, tuple[str, str]] = {}
     out: dict[str, dict[str, np.ndarray]] = {}
 
-    # Index and volatility series on the session grid (rows on other days are ignored).
-    P = {k: _aligned(inp.series.get(k, {}), dates) for k in ("spx", "ndx")}
-    V = {k: _aligned(inp.series.get(k, {}), dates) for k in ("vix", "vix9d", "vix3m", "vvix")}
-    vxn = _aligned(inp.series.get("vxn", {}), dates)
-    vxn = np.where(np.isfinite(vxn), vxn, _aligned(inp.series.get("vxn_fred", {}), dates))
-    baa, baa20 = _lagged(inp.series.get("baa10y", {}), dates)
-    t10, t10_20 = _lagged(inp.series.get("t10y2y", {}), dates)
+    # Index and volatility series on the official history grid (rows on other days are ignored).
+    S = index_series(inp)
+    g_rows = [S.at[dates[t]] for t in idx_t]
     rsi_member = {n: _rsi_rows(C, n) for n in (2,)}
     member_r1 = np.full_like(C, np.nan)
     member_r1[:, 1:] = C[:, 1:] / C[:, :-1] - 1
@@ -371,7 +485,6 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
         hi = lo = np.full_like(C, np.nan)
         cnt = np.zeros_like(C)
     sectors = _sector_of(inp, lake.ids)
-    etf_r = {s: (_ret(_aligned(inp.etf[s], dates), 1), _ret(_aligned(inp.etf[s], dates), 5)) for s in CROSS_ASSET}
     by_day: dict[dt.date, list[tuple[int, str, dt.datetime | None, str, str]]] = {}
     row_of = {i: k for k, i in enumerate(lake.ids)}
     for iid, d, session, at, src, conf in inp.earnings:
@@ -381,28 +494,15 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
     event_days = set().union(*inp.events.values()) if inp.events else set()
 
     for index in ol.INDEXES:
-        other = "ndx" if index == "spx" else "spx"
         W = ol.weights(lake, index, prior_only=True)
-        # Features read the closes carried forward over a missing day (only the past); labels the raw ones.
-        p, q = _ffill(P[index]), _ffill(P[other])
-        raw = P[index]
+        raw = S.P[index]
         cols: dict[str, list[float]] = {}
 
         def put(name: str, family: str, snapshot: str, value: float) -> None:
             fam[name] = (family, snapshot)
             cols.setdefault(name, []).append(float(value))
 
-        rsi2, rsi14 = _rsi_rows(p[None, :], 2)[0], _rsi_rows(p[None, :], 14)[0]
-        lr = np.full(T, np.nan)
-        lr[1:] = np.log(p[1:] / p[:-1])
-        rv5, rv20 = _std(lr, 5), _std(lr, 20)
-        spread5 = _ret(_ffill(P["ndx"]), 5) - _ret(_ffill(P["spx"]), 5)
-        streak = _streak(p)
-        rets = {n: _ret(p, n) for n in (1, 2, 5, 10, 20, 60)}
-        smas = {n: p / _mean(p, n) - 1 for n in (10, 20, 50, 200)}
-        other_r = {n: _ret(q, n) for n in (1, 5)}
-        vix = V["vix"]
-        vix_ma20 = _mean(vix, 20)
+        icols = index_columns(S, index, g_rows, inp.events)
         br = ol.breadth(lake, index)
         prior_table = ol.prior_close_table(inp.series.get(index, {}), inp.series.get("vix", {}), inp.series.get("baa10y", {}), dict(zip(dates, br.tolist())))
         # Members' pre-market activity (weighted trade count by 09:05) on each session that any
@@ -414,39 +514,20 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
                 rows2 = np.flatnonzero(lake.member[index][:, t2] & (W[:, t2] > 0))
                 act[t2] = float(sum(W[k, t2] * pm2.get(lake.symbol_on(k, t2), (0, None, None))[0] for k in rows2))
 
-        for t in idx_t:
+        for k_row, t in enumerate(idx_t):
             l = t - 1
             day = dates[t]
             members = np.flatnonzero(lake.member[index][:, t] & (W[:, t] > 0))
             w = W[members, t]
-            # 1. Own index and the other one.
-            for n, r in rets.items():
-                put(f"own_ret_{n}", "own", "close", r[l])
-            for n, s in smas.items():
-                put(f"own_sma_dist_{n}", "own", "close", s[l])
-            put("own_rsi2", "own", "close", rsi2[l])
-            put("own_rsi14", "own", "close", rsi14[l])
-            put("own_rv5", "own", "close", rv5[l])
-            put("own_rv20", "own", "close", rv20[l])
-            put("own_streak", "own", "close", streak[l])
+            # 1-2. Own index, the other one and volatility (member-free, official history grid).
+            for name, (family, values) in icols.items():
+                if family in ("own", "vol"):
+                    put(name, family, "close", values[k_row])
             prev_members = np.flatnonzero(lake.member[index][:, l] & (W[:, l] > 0))
             g = O[prev_members, l] / C[prev_members, l - 1] - 1 if l >= 1 else np.array([])
             gw = W[prev_members, l]
             okg = np.isfinite(g)
             put("own_gap_prior_open", "own", "close", float((gw[okg] * g[okg]).sum() / gw[okg].sum()) if okg.any() and gw[okg].sum() > 0 else np.nan)
-            put("own_other_ret_1", "own", "close", other_r[1][l])
-            put("own_other_ret_5", "own", "close", other_r[5][l])
-            put("own_ndx_spx_spread_5", "own", "close", spread5[l])
-            # 2. Volatility.
-            put("vol_vix", "vol", "close", vix[l])
-            put("vol_vix_chg_1", "vol", "close", vix[l] / vix[l - 1] - 1 if l >= 1 else np.nan)
-            put("vol_vix_chg_5", "vol", "close", vix[l] / vix[l - 5] - 1 if l >= 5 else np.nan)
-            put("vol_vix_vs_ma20", "vol", "close", vix[l] / vix_ma20[l] - 1)
-            put("vol_vix9d_ratio", "vol", "close", V["vix9d"][l] / vix[l])
-            put("vol_vix3m_ratio", "vol", "close", vix[l] / V["vix3m"][l])
-            put("vol_vvix", "vol", "close", V["vvix"][l])
-            put("vol_vxn", "vol", "close", vxn[l])
-            put("vol_vxn_vix_ratio", "vol", "close", vxn[l] / vix[l])
             # 3. Members, at session t's weights (known at the prior close), prices through l.
             ok50 = full50[members, l] & fin[members, l]
             ok200 = full200[members, l] & fin[members, l]
@@ -485,18 +566,10 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
                 sel = names == s
                 put(f"sec_{SECTOR_KEY[s]}_1", "members", "close", float(np.nansum(w[sel] * r1[sel])))
                 put(f"sec_{SECTOR_KEY[s]}_5", "members", "close", float(np.nansum(w[sel] * r5[sel])))
-            # 4. Cross-asset.
-            for s in CROSS_ASSET:
-                put(f"x_{s.lower()}_1", "cross", "close", etf_r[s][0][l])
-                put(f"x_{s.lower()}_5", "cross", "close", etf_r[s][1][l])
-            put("x_hyg_minus_lqd_5", "cross", "close", etf_r["HYG"][1][l] - etf_r["LQD"][1][l])
-            put("x_baa10y", "cross", "close", baa[l])
-            put("x_baa10y_chg_20", "cross", "close", baa20[l])
-            put("x_t10y2y", "cross", "close", t10[l])
-            put("x_t10y2y_chg_20", "cross", "close", t10_20[l])
-            # 5. Calendar (of session t).
-            for k, v in calendar_features(day, inp.events).items():
-                put(k, "calendar", "close", v)
+            # 4-5. Cross-asset and calendar (of session t).
+            for name, (family, values) in icols.items():
+                if family in ("cross", "calendar"):
+                    put(name, family, "close", values[k_row])
             # 6a. Setups on the prior close (evening view).
             pc = prior_table.get(dates[l])
             ev = ol.evening_setups(pc, day in event_days) if pc else {}
@@ -524,12 +597,37 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
                 put(f"earn_weight{tag}", "earnings", "preopen", float(W[ks, t].sum()) if ks else 0.0)
                 put(f"earn_pre_move{tag}", "earnings", "preopen", _group_pre(lake, W, t, pm, ks) if (ks and pm is not None) else np.nan)
             # Labels of session t (never read by a feature).
-            put("label_cc", "label", "label", raw[t] / raw[l] - 1)
+            g_t = S.at[dates[t]]
+            put("label_cc", "label", "label", raw[g_t] / raw[g_t - 1] - 1 if g_t >= 1 else np.nan)
             md = ol.member_day(lake, W, t, pm) if pm is not None and np.isfinite(R[members, t]).any() else None
             ok = md is not None and md.weight_0935 >= ol.LABEL_WEIGHT
             put("label_co", "label", "label", md.overnight if ok else np.nan)
             put("label_oc", "label", "label", md.session if ok else np.nan)
         out[index] = {k: np.array(v) for k, v in cols.items()}
+    return Built(days, out, fam)
+
+
+def build_history(inp: Inputs, first: dt.date = HISTORY_FROM, before: dt.date = FIRST_SESSION) -> Built:
+    """The member-free history (reading 6): for every official session from ``first`` up to the
+    day before ``before``, the index-level columns and the official close-to-close label. The
+    members' families, the pre-market and earnings are not there (no members' bars before 2016);
+    discovery uses this only for rules on member-free columns of the close-to-close series."""
+    S = index_series(inp)
+    rows = [g for g, d in enumerate(S.grid) if g >= 1 and first <= d < before]
+    days = [S.grid[g] for g in rows]
+    fam: dict[str, tuple[str, str]] = {}
+    out: dict[str, dict[str, np.ndarray]] = {}
+    for index in ol.INDEXES:
+        cols = {}
+        for name, (family, values) in index_columns(S, index, rows, inp.events).items():
+            fam[name] = (family, "close")
+            cols[name] = values
+        raw = S.P[index]
+        g = np.array(rows, dtype=int)
+        with np.errstate(all="ignore"):
+            cols["label_cc"] = raw[g] / raw[g - 1] - 1 if len(g) else np.array([])
+        fam["label_cc"] = ("label", "label")
+        out[index] = cols
     return Built(days, out, fam)
 
 
@@ -663,16 +761,19 @@ def data_hash(b: Built) -> str:
     return h.hexdigest()
 
 
-def write(b: Built, out_dir: Path, through: dt.date | None) -> dict[str, Any]:
+def _parquet(b: Built, path: Path) -> None:
     import pyarrow as pa  # noqa: PLC0415
     import pyarrow.parquet as pq  # noqa: PLC0415
 
-    out_dir.mkdir(parents=True, exist_ok=True)
     tables = []
     for index, cols in b.columns.items():
         tables.append(pa.table({"day": pa.array(b.days, pa.date32()), "index": pa.array([index] * len(b.days)), **{k: pa.array(v) for k, v in cols.items()}}))
-    table = pa.concat_tables(tables)
-    pq.write_table(table, out_dir / "features.parquet")
+    pq.write_table(pa.concat_tables(tables), path)
+
+
+def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | None = None) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _parquet(b, out_dir / "features.parquet")
     years = sorted({d.year for d in b.days})
     missing: dict[str, dict[str, dict[str, float]]] = {}
     for index, cols in b.columns.items():
@@ -692,6 +793,19 @@ def write(b: Built, out_dir: Path, through: dt.date | None) -> dict[str, Any]:
         "columns": [{"name": k, "family": f, "snapshot": s} for k, (f, s) in b.families.items()],
         "missing_share": missing,
     }
+    if history is not None and history.days:
+        _parquet(history, out_dir / "history.parquet")
+        manifest["history"] = {
+            "file": "history.parquet",
+            "first": str(history.days[0]),
+            "last": str(history.days[-1]),
+            "sessions": len(history.days),
+            "data_sha256": data_hash(history),
+            "columns": [{"name": k, "family": f, "snapshot": s} for k, (f, s) in history.families.items()],
+            "missing_share": {
+                index: {name: round(float(np.isnan(v).mean()), 4) for name, v in cols.items()} for index, cols in history.columns.items()
+            },
+        }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1))
     return manifest
 
@@ -741,10 +855,14 @@ def main(argv: list[str] | None = None) -> int:
         inp = load_inputs(conn, events, through)
         t1 = time.time()
         built = build(inp)
+        history = build_history(inp)
         t2 = time.time()
-        manifest = write(built, out_dir, through)
+        manifest = write(built, out_dir, through, history)
         ol.emit(stage="features", sessions=manifest["sessions"], columns=len(manifest["columns"]), load_s=round(t1 - t0, 1), build_s=round(t2 - t1, 1))
         print(f"{manifest['sessions']} sessions {manifest['first']}..{manifest['last']}, {len(manifest['columns'])} columns; data sha256 {manifest['data_sha256']}")
+        if "history" in manifest:
+            h = manifest["history"]
+            print(f"member-free history {h['sessions']} sessions {h['first']}..{h['last']}; data sha256 {h['data_sha256']}")
         print(f"load {t1 - t0:.1f} s, build {t2 - t1:.1f} s; written to {out_dir}")
         if a.check:
             rng = np.random.default_rng(a.seed)
