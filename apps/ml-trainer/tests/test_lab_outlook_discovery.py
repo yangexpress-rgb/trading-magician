@@ -425,7 +425,7 @@ def test_the_report_counts_the_most_frequent_column_and_the_overlap():
     assert 1.5 < con["independent_through_confirm"] <= 3
 
 
-def test_the_reported_discovery_base_rate_covers_2016_to_2020_only():
+def test_the_reported_base_rate_and_overlap_cover_2016_on_only():
     # The close-to-close search reads 1990 on for member-free rules, but the report's base rate
     # is that of 2016-2020 (the Mac's check of PR 720).
     data = d.seal(synth())
@@ -434,3 +434,9 @@ def test_the_reported_discovery_base_rate_covers_2016_to_2020_only():
     y = f.labels["cc"]
     m = (f.years >= 2016) & (f.years <= 2020) & np.isfinite(y)
     assert res["targets"]["spx-cc-close"]["rate"]["base_up_discover"] == round(float((y[m] > 0).mean()), 4)
+    # The capped rules' overlap and independent bets are over 2016-2021 too.
+    t = res["targets"]["spx-cc-close"]
+    rows = (f.years >= 2016) & (f.years <= 2021) & np.isfinite(y)
+    F = np.array([d.rule_flags(f, r["conditions"])[rows] == 1 for r in t["stage3_rules"]])
+    assert t["concentration"]["overlap_through_confirm"] == d._overlap(F)
+    assert t["concentration"]["independent_through_confirm"] == d._effective(F)

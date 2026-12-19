@@ -882,7 +882,9 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
             f0, _c0, s20, kept0 = _stages_1_2(sp, y, win, need_pre=True, allow=None, bases=bases, beam=beam, q=None)
             t["flat_bars"] = {"stage1": len(f0.rules), "stage2_before_merge": len(s20), "stage2": len(kept0)}
         if detail:
-            t["concentration"] = concentration(sp, found.rules[capped], win)
+            # Over 2016 on only: a member-free close-to-close rule may read 1990 on in the search, but
+            # the capped rules' overlap is reported over the years the model uses (Mac's check of v3).
+            t["concentration"] = concentration(sp, found.rules[capped], {**win, "through_confirm": win["through_confirm"] & (frame.years >= years[0])})
             t["survivors"] = [_rule_record(sp, found, c, r) for r in kept]
             t["stage3_rules"] = [{"rank": a + 1, "z2021": round(float(z2[r]), 3), **_rule_record(sp, found, c, r)} for a, r in enumerate(capped)]
             fail = np.flatnonzero(c["checked"] & ~c["passed"])
