@@ -1,3 +1,4 @@
+import { zonedWallTimeToIso } from '@tm/domain';
 import type {
   SecCompanyConcept,
   SecCompanyFacts,
@@ -330,8 +331,12 @@ export class FakeSec {
             (y) => `${c.ticker.toLowerCase()}-${y.end.replace(/-/g, '')}.htm`,
           ),
           primaryDocDescription: years.map(() => '10-K'),
-          // Accepted at 16:05 New York time (EDGAR writes the wall time with a Z).
-          acceptanceDateTime: years.map((y) => `${y.filed}T16:05:00.000Z`),
+          // Accepted at 16:05 New York time; EDGAR writes the instant in UTC.
+          acceptanceDateTime: years.map((y) =>
+            new Date(
+              zonedWallTimeToIso(`${y.filed}T16:05:00`, 'America/New_York') ?? '',
+            ).toISOString(),
+          ),
         },
       },
     };

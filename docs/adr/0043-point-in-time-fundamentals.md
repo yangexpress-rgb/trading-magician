@@ -114,3 +114,16 @@ replaced 2025's). EPS (TTM) falls back to net income (TTM) ÷ shares when no dil
 for the latest period, until one is. The balance sheet's share count stands in for a missing cover
 page count, and a share class missing from EDGAR's ticker list takes its sibling's company.
 Migration 0063 re-syncs every company.
+
+## Amendment 2026-12-19: acceptance times are UTC (N797)
+
+EDGAR's submissions file gives `acceptanceDateTime` in UTC ("2026-07-30T20:30:28.000Z" is Apple's
+16:30 New York results 8-K). The app had read it as New York wall time, so every stored acceptance
+time was 4–5 hours late (never early, so no lookahead, but releases, SUE, deal status changes and
+fundamentals became usable later than they should). `parseAcceptance` in `packages/sec` now reads
+it as UTC and treats a time as unknown (the 17:30 filing-date stand-in) when it falls outside
+EDGAR's 06:00–22:00 New York hours or on a New York day that doesn't fit the filing date, so an
+odd value can only make a filing later, never earlier. Migration 0188 corrected the stored rows of
+`earnings_release`, `earnings_sue`, `deal_status_history` and `fundamental_observation` once, left
+17:30 stand-ins and corrections outside EDGAR's hours as they were, and kept every value before and
+after in `sec_time_correction` (owner only), so it can be undone.

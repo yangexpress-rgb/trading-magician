@@ -1,4 +1,4 @@
-import { nyDate, tradingDays } from '@tm/domain';
+import { nyDate, tradingDays, zonedWallTimeToIso } from '@tm/domain';
 import type {
   SecCompanyFacts,
   SecFact,
@@ -215,7 +215,12 @@ export class FakeEdgarEvents {
           form: f.map((x) => x.form),
           primaryDocument: f.map((x) => x.doc),
           primaryDocDescription: f.map((x) => x.form),
-          acceptanceDateTime: f.map((x) => `${x.date}T${x.time}.000Z`),
+          // New York wall times; EDGAR writes the instant in UTC.
+          acceptanceDateTime: f.map((x) =>
+            new Date(
+              zonedWallTimeToIso(`${x.date}T${x.time}`, 'America/New_York') ?? '',
+            ).toISOString(),
+          ),
           items: f.map((x) => x.items),
         },
         files: [],

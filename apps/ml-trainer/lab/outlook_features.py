@@ -21,7 +21,7 @@ import hashlib
 import json
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +190,19 @@ class Inputs:
     events: dict[str, set[dt.date]] = field(default_factory=dict)
 
 
+def filed_counts_only(lake: ol.Lake) -> ol.Lake:
+    """A member has no share count, so no weight, before its first count was filed.
+
+    Phase 1 carries a company's first count back to its earlier days ("backfilled"), which
+    reads a filing from after the day; a build cut at a prior close then sees a different
+    weight (the Mac's real-data check, 2026-12-18: BKR 2019-2020, TEAM 2021, AVGO 2016).
+    The feature table and its labels leave such days without the member instead, which keeps
+    every year's rebuild check passing. Estimates and stale or weighted counts are unchanged."""
+    SH = lake.SH.copy()
+    SH[lake.SRC == ol.SRC_BACKFILLED] = np.nan
+    return replace(lake, SH=SH)
+
+
 def load_inputs(
     conn: Any,
     events: dict[str, set[dt.date]],
@@ -209,7 +222,7 @@ def load_inputs(
 
     Earnings come from ``lab.earnings_release``; a store without it stops the build unless
     ``earnings`` is off, and then the earnings columns are empty, never zero."""
-    lake = ol.load_lake(conn, str(through) if through else None, next_day=next_day)
+    lake = filed_counts_only(ol.load_lake(conn, str(through) if through else None, next_day=next_day))
     series = ol.load_series(conn, SERIES, quotes=quotes)
     premarket = ol.load_premarket(conn, str(next_day or through) if (next_day or through) else None)
     etf: dict[str, dict[dt.date, float]] = {s: {} for s in CROSS_ASSET}
@@ -325,20 +338,24 @@ def _rsi_rows(C: np.ndarray, n: int, restart: bool = False) -> np.ndarray:
 
 
 def _lagged(obs: dict[dt.date, float], dates: list[dt.date], sessions: int = 20) -> tuple[np.ndarray, np.ndarray]:
-    """A daily FRED series as usable at each close (reading 5: a value dated d from d+2, so the
-    newest observation on or before the day is skipped) and its change over ``sessions`` observations."""
-    keys = sorted(obs)
-    arr = np.array(keys, dtype="datetime64[D]")
-    vals = np.array([obs[k] for k in keys])
+    """A daily FRED series as usable at each close of ``dates`` (consecutive sessions): the
+    observation dated the session before (``ol.fred_as_of``, reading 5; on a bond-market holiday
+    the last one published) and its change over ``sessions`` observations; empty where that
+    observation is not held."""
     level = np.full(len(dates), np.nan)
     change = np.full(len(dates), np.nan)
-    if not keys:
+    if not obs:
         return level, change
-    idx = np.searchsorted(arr, np.array(dates, dtype="datetime64[D]"), side="right") - 2
-    ok = idx >= 0
-    level[ok] = vals[idx[ok]]
-    ok2 = idx >= sessions
-    change[ok2] = vals[idx[ok2]] - vals[idx[ok2] - sessions]
+    keys = sorted(obs)
+    pos = {d: k for k, d in enumerate(keys)}
+    vals = np.array([obs[k] for k in keys])
+    for l in range(1, len(dates)):
+        k = ol.fred_index(keys, pos, dates[l - 1])
+        if k is None:
+            continue
+        level[l] = vals[k]
+        if k >= sessions:
+            change[l] = vals[k] - vals[k - sessions]
     return level, change
 
 
@@ -357,8 +374,8 @@ class Built:
 #: in them (owner's review of PR 709). Each is point in time by construction or noted here.
 NOT_CUT_BY_CHECK = (
     "share counts: clean_counts compares each count with its neighbours, including later filings; "
-    "a company's first count is carried back before its first filing (backfilled); dated estimates "
-    "are joined by straight lines between fixed points, some after the day (weight per year below)",
+    "dated estimates are joined by straight lines between fixed points, some after the day (weight "
+    "per year below); a member has no weight before its first filed count (members_before_first_count)",
     "earnings releases: the whole table is read; a release counts only from its own time, but the "
     "table's coverage (members found, foreign dates checked by hand in 2026) is today's",
     "sectors: a member without a recorded earlier sector falls back to today's sector",
@@ -388,6 +405,11 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         live = np.arange(len(arr)) >= fin[0]
         gaps[name] = {str(y): int((~np.isfinite(arr) & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))}
     out["missing_official_sessions"] = gaps
+    out["events_note"] = (
+        "cal_fomc holds scheduled FOMC meetings only (the unscheduled 2020-03-03 and 2020-03-15 cuts are "
+        "left out). cal_cpi and cal_nfp are the days the releases came out, as recorded; they were not "
+        "checked against the schedules published in advance (owner's re-review of PR 709)."
+    )
     out["grid_note"] = (
         "Before 2016 the grid is the days with an official S&P 500 close, so a missing S&P 500 close "
         "cannot show there; from 2016 the NYSE calendar adds every session."
@@ -448,6 +470,23 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
                 cov[str(y)] = entry
             coverage[index] = cov
     out["share_count_weight_not_filed_pct"] = sources
+    # Members left without weight before their first filed count (filed_counts_only).
+    before: dict[str, Any] = {}
+    for index in ol.INDEXES:
+        M = lake.member[index]
+        gone = M & (lagged == ol.SRC_BACKFILLED)
+        per_year = {}
+        for y in years:
+            cols_y = yr == y
+            if not gone[:, cols_y].any():
+                continue
+            rows_y = np.flatnonzero(gone[:, cols_y].any(1))
+            per_year[str(y)] = {
+                "members": sorted(lake.symbol[k] for k in rows_y),
+                "member_days": int(gone[:, cols_y].sum()),
+            }
+        before[index] = per_year
+    out["members_before_first_count"] = before
     out["label_check"] = labels
     if inp.earnings is None:
         out["earnings"] = "left out (--no-earnings): earnings columns are empty"

@@ -1,7 +1,7 @@
-import { nyDate, timeSeriesSue, zonedWallTimeToIso, type QuarterEps } from '@tm/domain';
+import { nyDate, timeSeriesSue, type QuarterEps } from '@tm/domain';
 import { paddedCik, type SecClient } from './client';
 import { filingUrl } from './edgar';
-import { filedDateAvailability } from './point-in-time';
+import { filedDateAvailability, parseAcceptance } from './point-in-time';
 import type { SecCompanyFacts, SecFact, SecSubmissions, SecSubmissionsPage } from './types';
 
 /**
@@ -26,16 +26,13 @@ export interface EdgarFiling {
 function pageFilings(page: SecSubmissionsPage, cik: string, wwwUrl: string): EdgarFiling[] {
   return page.accessionNumber.map((accession, i) => {
     const filingDate = page.filingDate[i] ?? '';
-    const raw = page.acceptanceDateTime?.[i];
-    const m = raw ? /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(raw) : null;
-    // EDGAR writes New York wall time with a trailing Z (see acceptanceTimes).
-    const at = m ? zonedWallTimeToIso(`${m[1]}T${m[2]}`, 'America/New_York') : undefined;
+    const at = parseAcceptance(page.acceptanceDateTime?.[i], filingDate);
     const primaryDocument = page.primaryDocument[i] ?? '';
     return {
       accession,
       form: page.form[i] ?? '',
       filingDate,
-      acceptedAt: at ? new Date(at).toISOString() : filedDateAvailability(filingDate),
+      acceptedAt: at ?? filedDateAvailability(filingDate),
       timeKnown: !!at,
       items: (page.items?.[i] ?? '')
         .split(',')

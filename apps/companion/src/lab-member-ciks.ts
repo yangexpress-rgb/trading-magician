@@ -6,7 +6,7 @@
  * number; this table names the number, or the two with the day one hands over
  * to the other. A member that is not listed is looked up by its ticker.
  *
- * Measured on the Mac, 2026-12-18 (dated copies of the S&P 500 list, SEC
+ * Measured on the Mac, 2026-12-18 (ANT and MDLN added the same evening; dated copies of the S&P 500 list, SEC
  * company names, 32 by hand; each number's filing dates checked against the
  * membership dates). `symbol` is the store's latest symbol for the member.
  * `from` and `to` bound the filings read from a number by their acceptance
@@ -76,6 +76,7 @@ export const LAB_MEMBER_CIKS: readonly MemberCik[] = [
   { symbol: 'ANDV', cik: 50104 },
   { symbol: 'ANET', cik: 1596532 },
   { symbol: 'ANSS', cik: 1013462 },
+  { symbol: 'ANT', cik: 2130357 }, // Anthropic, PBC: S-1 2026-10-26, Nasdaq-100 from 2026-12-21
   { symbol: 'AON', cik: 315293 },
   { symbol: 'AOS', cik: 91142 },
   { symbol: 'APA', cik: 6769, to: '2021-02-28' },
@@ -493,6 +494,7 @@ export const LAB_MEMBER_CIKS: readonly MemberCik[] = [
   { symbol: 'MCK', cik: 927653 },
   { symbol: 'MCO', cik: 1059556 },
   { symbol: 'MDB', cik: 1441816 },
+  { symbol: 'MDLN', cik: 2046386 }, // Medline Inc.: 10-Q 2026-11-04, Nasdaq-100 from 2026-12-21
   { symbol: 'MDLZ', cik: 1103982 },
   { symbol: 'MDT', cik: 1613103 },
   { symbol: 'MELI', cik: 1099590 },

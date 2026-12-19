@@ -261,6 +261,18 @@ def index_context(
     }
 
 
+def missing_inputs(prior_close: ol.PriorClose, series: dict[str, dict[dt.date, float]], dates: list[dt.date]) -> list[dict[str, str]]:
+    """Inputs not held at the freeze, each with the reason (owner, 2026-12-18): stored as
+    missing, never filled from an older value. The credit condition reads BAA10Y dated the
+    session before the prior close (reading 5)."""
+    out = []
+    if not math.isfinite(prior_close.credit) and len(dates) >= 3:
+        as_of = dates[-3]
+        held = max((d for d in series.get("baa10y", {}) if d <= as_of), default=None)
+        out.append({"input": "baa10y", "reason": f"BAA10Y dated {as_of} not held at the freeze (newest held: {held or 'none'})"})
+    return out
+
+
 def snapshot(
     lake: ol.Lake,
     series: dict[str, dict[dt.date, float]],
@@ -340,6 +352,7 @@ def snapshot(
             "prior_close": asdict(prior_close),
             "event_day": event_day,
             "setups_checked": fired,
+            "missing_inputs": missing_inputs(prior_close, series, dates),
             **c["detail"],
             **(
                 {

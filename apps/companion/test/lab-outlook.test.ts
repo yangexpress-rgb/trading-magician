@@ -74,9 +74,9 @@ describe('a late run', () => {
 
   it('records how late it ran and whether the open had passed', () => {
     const monday = { day: '2026-12-21', prior: '2026-12-18' };
-    expect(runTiming('close', monday, at('2026-12-18T21:31:00Z'))).toMatchObject({
-      due: '16:30',
-      ranAtNewYork: '16:31',
+    expect(runTiming('close', monday, at('2026-12-19T02:31:00Z'))).toMatchObject({
+      due: '21:30',
+      ranAtNewYork: '21:31',
       lateMinutes: 1,
       afterOpen: false,
     });
@@ -139,7 +139,7 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
   let pushFails = false;
   let stageCalls = 0;
   let stage: (stage: string, args: { day: string; snapshot?: string }) => StageResult;
-  let now = at('2026-12-18T21:31:00Z');
+  let now = at('2026-12-19T02:31:00Z');
   let server: unknown = { entries: [], snapshots: [] };
   const deps = (): OutlookDeps => ({
     sql: store.sql,
@@ -188,7 +188,7 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
       status: 'frozen',
       day: '2026-12-21',
       pushed: true,
-      note: '1 min after 16:30, with the data held then',
+      note: '1 min after 21:30, with the data held then',
     });
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({
@@ -203,7 +203,7 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
       version: 'baselines-2026-12-c3',
       features: { spx: { prior_close: { vix: 20.38 } } },
       context: { prior: '2026-12-18' },
-      run: { due: '16:30', ranAtNewYork: '16:31', lateMinutes: 1 },
+      run: { due: '21:30', ranAtNewYork: '21:31', lateMinutes: 1 },
     });
     const [version] = await store.sql`select fit_through::text, params from lab.outlook_version`;
     expect(version).toMatchObject({ fit_through: '2026-11-30', params: { indexes: {} } });

@@ -1,4 +1,4 @@
-"""Index outlook Phase 2 step 2: automated setup discovery (spec section 6c, readings 19, 20, 24, 38).
+"""Index outlook Phase 2 step 2: automated setup discovery (spec section 6c, readings 19, 20, 24, 39).
 
 The machine proposes setups itself: rules of one to three conditions, each a threshold on one
 section 5 column at a quantile cut point frozen from the discovery years, joined by AND, plus
