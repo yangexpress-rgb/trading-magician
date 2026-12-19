@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import numpy as np
 
@@ -90,15 +91,20 @@ def test_before_a_members_first_filed_count_a_dated_estimate_stands():
     assert shares[at["2016-03-10"]] == 3.90e8 and src[at["2016-03-10"]] == o.SRC_ESTIMATE
     assert shares[at["2016-03-11"]] == 3.9044796e8 and src[at["2016-03-11"]] == o.SRC_FILED
     # Without a filed count at all the estimate is not stretched back before its first filing.
-    none, src_none, _ = o.share_path("DD", [], grid("2017-08-28", 6), np.ones(6))
-    assert np.isnan(none[:4]).all() and none[4] == 2.335972222e9 and src_none[4] == o.SRC_ESTIMATE
+    none, src_none, _ = o.share_path("DD", [], grid("2017-07-25", 4), np.ones(4))
+    assert np.isnan(none[:3]).all() and none[3] == 2.335972222e9 and src_none[3] == o.SRC_ESTIMATE
 
 
 def test_every_estimate_point_is_a_filing_date_and_ascending():
     for symbol, points in o.ESTIMATED_COUNTS.items():
-        dates = [dt.date.fromisoformat(d) for d, _ in points]
+        dates = [dt.date.fromisoformat(d) for d, _, _ in points]
         assert dates == sorted(dates) and len(set(dates)) == len(dates), symbol
-        assert all(v > 0 for _, v in points), symbol
+        assert all(v > 0 for _, v, _ in points), symbol
+        # The accession number of the filing beside every point (owner's review of PR 716), or why none.
+        for _, _, source in points:
+            assert re.search(r"\b\d{10}-\d{2}-\d{6}\b", source) or source.startswith("hand estimate"), (symbol, source)
+    hand = {s for s, pts in o.ESTIMATED_COUNTS.items() if any(src.startswith("hand estimate") for *_, src in pts)}
+    assert hand == {"FRC", "SBNY"}
 
 
 def test_two_member_classes_share_the_company_value_evenly():
@@ -416,7 +422,7 @@ def test_a_company_with_an_unlisted_class_is_counted_on_its_listed_class():
     # Reading 31: a count that covers every class (a weighted-average count) is not used for these.
     days = grid("2026-12-17", 4)
     every_class = [o.Count(days[0], days[0], 1.3366e10)]
-    for symbol, listed in (("ANT", 7.7301e9), ("SPCX", 8.2465e9), ("MDLN", 8.98278e8)):
+    for symbol, listed in (("ANT", 7_730_103_996), ("SPCX", 8_246_541_218), ("MDLN", 898_277_583)):
         shares, src, _ = o.share_path(symbol, [], days, np.ones(4), every_class)
         assert src.tolist() == [o.SRC_ESTIMATE] * 4 and shares[-1] == listed
     # Anthropic enters under the low-float rule: three times the shares sold in its offering.

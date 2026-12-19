@@ -449,14 +449,29 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         for name in SERIES
         if name not in ol.BOND_SERIES
     }
+    # Before 2016, weekdays with a close in one of the two index files only (owner's re-review of
+    # PR 715): sessions or not, by the rule of index_grid.
+    spx_d = {d for d in inp.series.get("spx", {}) if d < ol.NYSE_CALENDAR_FROM}
+    ndx_d = {d for d in inp.series.get("ndx", {}) if d < ol.NYSE_CALENDAR_FROM}
+    both_from = max(min(spx_d, default=ol.NYSE_CALENDAR_FROM), min(ndx_d, default=ol.NYSE_CALENDAR_FROM))
+    ndx_alone = {d for d in ndx_d - spx_d if d >= both_from and d.weekday() < 5} | {
+        d for d in inp.closed_rows.get("ndx", ()) if both_from <= d < ol.NYSE_CALENDAR_FROM and d.weekday() < 5
+    }
+    out["one_index_weekdays_before_2016"] = {
+        "spx_only_sessions": sorted(str(d) for d in spx_d - ndx_d if d >= both_from and d.weekday() < 5),
+        "ndx_only_sessions": sorted(str(d) for d in ndx_alone if d in ol.SESSIONS_WITHOUT_SPX_BEFORE_2016),
+        "ndx_only_not_sessions": sorted(str(d) for d in ndx_alone if d not in ol.SESSIONS_WITHOUT_SPX_BEFORE_2016),
+    }
     out["events_note"] = (
         "cal_fomc holds scheduled FOMC meetings only (the unscheduled 2020-03-03 and 2020-03-15 cuts are "
         "left out). cal_cpi and cal_nfp are the days the releases came out, as recorded; they were not "
         "checked against the schedules published in advance (owner's re-review of PR 709)."
     )
     out["grid_note"] = (
-        "Before 2016 the grid is the weekdays with an official S&P 500 or Nasdaq-100 close (1999-12-31 has "
-        "the Nasdaq-100 alone), so a day missing from both cannot show there, and the history's calendar columns (day after a closure, first and last days "
+        "Before 2016 the grid is the S&P 500 file's weekdays plus 1999-12-31 (the Nasdaq-100 alone has a close; "
+        "S&P 500 and VIX left missing); the Nasdaq-100 rows of the holidays 1998-07-03 and 2001-01-01 are left "
+        "out as closed-day rows (one_index_weekdays_before_2016 lists every weekday with one index alone). A day "
+        "missing from the S&P 500 file cannot show there, and the history's calendar columns (day after a closure, first and last days "
         "of the month, expiry day and week) are read from that list of sessions, not the NYSE rules; "
         "half days stay rule-based. From 2016 the NYSE calendar adds every session."
     )
@@ -533,6 +548,24 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
             }
         before[index] = per_year
     out["members_before_first_count"] = before
+    # Member-days whose weight rests on an estimate carried back before the filing of its first
+    # point (owner's review of PR 716: should be none). The weight on a day uses the count of the
+    # session before, in force from the day after the filing.
+    day_no = np.array(dates, dtype="datetime64[D]")
+    carried: dict[str, dict[str, int]] = {}
+    for index in ol.INDEXES:
+        M = lake.member[index]
+        per: dict[str, int] = {}
+        for k in range(M.shape[0]):
+            pts = ol.ESTIMATED_COUNTS.get(lake.symbol[k])
+            if not pts or not M[k].any():
+                continue
+            first = np.datetime64(min(d for d, *_ in pts), "D")
+            used = M[k, 1:] & (lake.SRC[k, :-1] == ol.SRC_ESTIMATE) & (day_no[:-1] <= first)
+            if used.any():
+                per[lake.symbol[k]] = int(used.sum())
+        carried[index] = per
+    out["member_days_on_carried_back_estimates"] = carried
     out["label_check"] = labels
     if inp.earnings is None:
         out["earnings"] = "left out (--no-earnings): earnings columns are empty"
@@ -558,17 +591,23 @@ def _sector_of(inp: Inputs, ids: list[str]) -> list[tuple[str | None, str | None
 
 
 def index_grid(inp: Inputs) -> list[dt.date]:
-    """The session grid of the index-level series: every day with an official S&P 500 or
-    Nasdaq-100 close (the history from 1990) and every day of the members' bars. The index, volatility,
+    """The session grid of the index-level series: every session with an official S&P 500 or
+    Nasdaq-100 close (the history from 1990; before 2016 by the rule below) and every day of the members' bars. The index, volatility,
     credit and cross-asset columns read this grid, so their 200-day and 60-day windows are
     full from the first session of 2016 instead of filling up from the members' first bar."""
     lake_days = inp.lake.dates
     # From 2016 the grid is NYSE sessions only: a publisher's row on a closed day (Cboe's SPX
     # file held Sunday 2026-12-06, a copy of Friday's close; Mac, 2026-12-18) is not a session.
     # The rows are left out when loaded (ol.load_series); this keeps an Inputs built by hand right too.
-    # Before 2016 the sessions are the weekdays with an S&P 500 or a Nasdaq-100 close: 1999-12-31
-    # was a session with a Nasdaq-100 close and none for the S&P 500 or the VIX (Mac, 2026-12-19).
-    official = {d for name in ("spx", "ndx") for d in inp.series.get(name, {}) if not ol.closed_day(d)}
+    # Before 2016 the sessions are the S&P 500 file's weekdays plus the sessions it lacks, named
+    # (1999-12-31: a Nasdaq-100 close and none for the S&P 500 or the VIX); a weekday with a
+    # Nasdaq-100 row alone is otherwise not a session (1998-07-03 and 2001-01-01 were holidays
+    # with a repeated close; Mac, 2026-12-19). The manifest lists every one-index weekday.
+    official = {d for d in inp.series.get("spx", {}) if not ol.closed_day(d)} | {
+        d
+        for d in inp.series.get("ndx", {})
+        if not ol.closed_day(d) and (d >= ol.NYSE_CALENDAR_FROM or d in ol.SESSIONS_WITHOUT_SPX_BEFORE_2016)
+    }
     days = official | set(lake_days)
     if lake_days:
         # From the members' first bar on, the NYSE calendar also says which sessions there were,
