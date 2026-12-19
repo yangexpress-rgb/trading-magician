@@ -165,6 +165,9 @@ const RETURN = z.number().min(-1).max(1);
  * baselines of spec §7: the base rate, yesterday's sign, the implied
  * pre-market move (close-to-close, pre-open only) and VIX alone.
  */
+/** Where the expected one-day range comes from. */
+export const OUTLOOK_RANGE_SOURCES = ['vix', 'vxn', 'vix_scaled'] as const;
+
 export const OUTLOOK_SOURCES = ['base', 'yesterday', 'premarket', 'vix', 'model'] as const;
 export type OutlookSource = (typeof OUTLOOK_SOURCES)[number];
 export const OUTLOOK_SOURCE_NAMES: Record<OutlookSource, string> = {
@@ -209,8 +212,23 @@ const OutlookIndexSnapshot = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * The expected one-day move and what it comes from (owner, 2026-12-18): SPX from VIX; NDX from
+   * VXN when the prior day's VXN is held, else VIX times the NDX/SPX 20-day realized-volatility
+   * ratio. Absent in snapshots frozen before this field existed.
+   */
+  expectedRange: z
+    .object({
+      move: z.number().nonnegative().max(1),
+      source: z.enum(OUTLOOK_RANGE_SOURCES),
+      level: z.number().positive().max(500),
+      ratio: z.number().positive().max(20).optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type OutlookIndexSnapshot = z.infer<typeof OutlookIndexSnapshot>;
+export type OutlookExpectedRange = NonNullable<OutlookIndexSnapshot['expectedRange']>;
 
 /** One snapshot as the ML host freezes it and sends it; the server stamps the arrival. */
 export const OutlookSnapshotPush = z.object({
@@ -308,6 +326,21 @@ export function outlookReturn(outcome: OutlookOutcome, label: OutlookLabel): num
 /** One-day move the prior VIX close implies, as a fraction: VIX / sqrt(252) (spec §11). */
 export function outlookExpectedRange(vix: number | null): number | null {
   return vix === null ? null : vix / 100 / Math.sqrt(252);
+}
+
+/**
+ * The range shown for an index: the snapshot's own when it carries one. A snapshot frozen
+ * before ranges were sent gives SPX its VIX range and NDX none (VIX alone is SPX's measure).
+ */
+export function outlookShownRange(
+  index: OutlookIndex,
+  newestFirst: Pick<OutlookIndexSnapshot, 'vix' | 'expectedRange'>[],
+): OutlookExpectedRange | null {
+  const sent = newestFirst.find((i) => i.expectedRange)?.expectedRange;
+  if (sent) return sent;
+  const vix = newestFirst.find((i) => i.vix !== null)?.vix ?? null;
+  if (index !== 'spx' || vix === null) return null;
+  return { move: outlookExpectedRange(vix) ?? 0, source: 'vix', level: vix };
 }
 
 /**

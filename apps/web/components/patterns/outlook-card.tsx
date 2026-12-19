@@ -8,7 +8,8 @@ import {
   OUTLOOK_SOURCE_NAMES,
   OUTLOOK_TIER_WORDS,
   outlookCallTier,
-  outlookExpectedRange,
+  outlookShownRange,
+  type OutlookExpectedRange,
   outlookResultLines,
   outlookRevisedWords,
   outlookShownNumbers,
@@ -18,7 +19,6 @@ import {
   type OutlookCall,
   type OutlookCallWindow,
   pctNumber,
-  shownPct,
   type OutlookIndex,
   type OutlookOutcome,
   type OutlookStoredSnapshot,
@@ -26,8 +26,18 @@ import {
 import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
 
-/** A probability as a whole percent of an up outcome. */
-const upText = (pUp: number) => `${pctNumber(pUp * 100)}%`;
+/**
+ * A probability as a whole percent of an up outcome (owner, 2026-12-18: probabilities and
+ * confidence choices are whole percents, an exception to two decimals on every percentage).
+ */
+const upText = (pUp: number) => `${Math.round(pUp * 100)}%`;
+
+/** How the expected range was worked out, named in its label. */
+function rangeWords(r: OutlookExpectedRange): string {
+  if (r.source === 'vxn') return `VXN ${r.level.toFixed(2)} ÷ √252`;
+  if (r.source === 'vix') return `VIX ${r.level.toFixed(2)} ÷ √252`;
+  return `VIX ${r.level.toFixed(2)} × ${(r.ratio ?? 1).toFixed(2)} NDX/SPX 20-day realized volatility ÷ √252; VXN not yet published`;
+}
 
 export interface OutlookResult {
   day: string;
@@ -107,7 +117,7 @@ export function OutlookCard({
             <li key={c.index} className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-medium">
                 Your call, {OUTLOOK_INDEX_NAMES[c.index]}: {c.direction === 'up' ? 'Up' : 'Down'}{' '}
-                {shownPct(c.confidence)}%
+                {Math.round(c.confidence)}%
               </span>
               <Badge tone="neutral">{OUTLOOK_TIER_WORDS[outlookCallTier(c.confidence)]}</Badge>
               <span className="text-ink-muted">
@@ -154,12 +164,11 @@ function IndexNumbers({
     .reverse()
     .map((s) => s.indexes.find((i) => i.index === index))
     .filter((i) => i !== undefined);
-  const vix = newest.find((i) => i.vix !== null)?.vix ?? null;
   const pre = newest.find((i) => i.impliedMove !== null);
   const setups = newest[0]?.setups ?? [];
   const rebuilt = newest.some((i) => i.rebuiltClose);
   const estimated = newest.find((i) => i.weightsEstimated)?.weightsEstimated ?? null;
-  const range = outlookExpectedRange(vix);
+  const range = outlookShownRange(index, newest);
   return (
     <section aria-label={OUTLOOK_INDEX_NAMES[index]} className="space-y-1 text-sm">
       <h3 className="font-medium">{OUTLOOK_INDEX_NAMES[index]}</h3>
@@ -182,7 +191,7 @@ function IndexNumbers({
       </ul>
       {range !== null && (
         <p className="text-ink-muted">
-          Expected one-day range ±{pctText(range).replace('+', '')} (VIX {vix?.toFixed(2)}).
+          Expected one-day range ±{pctText(range.move).replace('+', '')} ({rangeWords(range)}).
         </p>
       )}
       {pre && pre.impliedMove !== null && (

@@ -243,6 +243,7 @@ def index_context(
     close_source = "rebuilt" if prior in filled else "quote" if prior in quoted.get(ol.OFFICIAL[index], ()) else "official"
     return {
         "w": w,
+        "official": official,
         "prior": table[prior],
         # Every day's row, wanted only when a version is fitted: built when asked for.
         "history": lambda pm: ol.outlook_days(lake, index, official, series["vix"], series["baa10y"], pm, events, w=w),
@@ -302,6 +303,14 @@ def snapshot(
         }
 
     version, fitted = load_or_fit(versions, name, fit)
+    # Cboe's VXN file, else FRED's copy of it; never an older day's VXN in place of the prior's.
+    vxn = series.get("vxn", {}) if prior in series.get("vxn", {}) else series.get("vxn_fred", {})
+    ranges = {
+        index: ol.expected_range(
+            index, prior, series["vix"], vxn, context["spx"]["official"], context["ndx"]["official"]
+        )
+        for index in context
+    }
     event_day = day in events
     indexes, features = [], {}
     for index, c in context.items():
@@ -324,6 +333,7 @@ def snapshot(
                 "coverage": round(min(1.0, live.coverage), 4) if live else None,
                 "rebuiltClose": bool(c["rebuilt_close"]),
                 "weightsEstimated": c["detail"]["weights_estimated"],
+                "expectedRange": ranges[index],
             }
         )
         features[index] = {
@@ -438,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
-            names = ("spx", "ndx", "vix", "baa10y")
+            names = ("spx", "ndx", "vix", "baa10y", "vxn", "vxn_fred")
             # The session's own summaries; every day's are read only when a version is fitted.
             premarket = ol.load_premarket(conn, only=a.day)
             if a.stage == "outcome":

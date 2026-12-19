@@ -259,3 +259,28 @@ def test_the_outcome_gives_the_three_returns_and_says_when_the_close_is_rebuilt(
     assert partial["co"] is None and partial["oc"] is None and partial["cc"] == spx["cc"]
     with pytest.raises(live.NotReady, match="09:35 prices"):
         live.outcome(full, series_of(official, vix), {}, day, last)
+
+
+def test_the_expected_range_is_named_by_its_source_and_ndx_reads_vxn_when_held(tmp_path):
+    # Owner, 2026-12-18: NDX showed the SPX range. SPX: VIX/sqrt(252). NDX: VXN/sqrt(252) when the
+    # prior day's VXN is held, else VIX scaled by the NDX/SPX 20-day realized-volatility ratio.
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 10, 20, 31, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    # NDX moves twice as much as SPX around the same level.
+    base = official[min(official)]
+    series["ndx"] = {d: base * (v / base) ** 2 for d, v in series["spx"].items()}
+    ranges = lambda r: {i["index"]: i["expectedRange"] for i in r["push"]["indexes"]}  # noqa: E731
+    r = ranges(live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now))
+    root = 252 ** 0.5
+    assert r["spx"]["source"] == "vix" and np.isclose(r["spx"]["move"], vix[last] / 100 / root, atol=1e-6)
+    assert r["ndx"]["source"] == "vix_scaled" and abs(r["ndx"]["ratio"] - 2.0) < 0.05
+    assert np.isclose(r["ndx"]["move"], vix[last] / 100 / root * r["ndx"]["ratio"], atol=1e-5)
+    # The day before's VXN is not used for the prior close.
+    series["vxn"] = {dates[-3]: 31.0}
+    assert ranges(live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now))["ndx"]["source"] == "vix_scaled"
+    series["vxn"][last] = 23.53
+    r = ranges(live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now))
+    assert r["ndx"] == {"move": round(23.53 / 100 / root, 6), "source": "vxn", "level": 23.53}
+    assert r["spx"]["source"] == "vix"

@@ -106,6 +106,50 @@ NDX_LOW_FLOAT: dict[str, tuple[tuple[str, float], ...]] = {
 #: only: a fund's prices never stand in for the index).
 WEIGHTS_UNCONFIRMED = frozenset({"SPCX", "ANT"})
 
+# The expected one-day range (spec section 4; owner, 2026-12-18): SPX from VIX; NDX from VXN
+# when the prior day's VXN is held (Cboe posts it near 17:30, after the evening snapshot), else
+# VIX scaled by the NDX/SPX 20-day realized-volatility ratio. The source is always named.
+RANGE_RV_DAYS = 20
+RANGE_SOURCES = ("vix", "vxn", "vix_scaled")
+
+
+def realized_vol(closes: dict[dt.date, float], through: dt.date, n: int = RANGE_RV_DAYS) -> float | None:
+    """Standard deviation of the last ``n`` daily log returns up to ``through``."""
+    days = sorted(d for d in closes if d <= through)[-(n + 1):]
+    if len(days) < n + 1:
+        return None
+    r = np.diff(np.log([closes[d] for d in days]))
+    sd = float(np.std(r, ddof=1))
+    return sd if math.isfinite(sd) and sd > 0 else None
+
+
+def expected_range(
+    index: str,
+    prior: dt.date,
+    vix: dict[dt.date, float],
+    vxn: dict[dt.date, float],
+    spx: dict[dt.date, float],
+    ndx: dict[dt.date, float],
+) -> dict[str, Any] | None:
+    """The one-day move the volatility index implies for ``index`` after the close of ``prior``."""
+    root = math.sqrt(252)
+    if index == "ndx" and prior in vxn:
+        return {"move": round(vxn[prior] / 100 / root, 6), "source": "vxn", "level": round(vxn[prior], 2)}
+    if prior not in vix:
+        return None
+    if index == "spx":
+        return {"move": round(vix[prior] / 100 / root, 6), "source": "vix", "level": round(vix[prior], 2)}
+    rn, rs = realized_vol(ndx, prior), realized_vol(spx, prior)
+    if rn is None or rs is None:
+        return None
+    ratio = rn / rs
+    return {
+        "move": round(vix[prior] / 100 / root * ratio, 6),
+        "source": "vix_scaled",
+        "level": round(vix[prior], 2),
+        "ratio": round(ratio, 4),
+    }
+
 
 def estimated_weights(lake: "Lake", w: np.ndarray, t: int) -> dict[str, Any] | None:
     """The members on day ``t`` whose weight is not confirmed, and their weight together."""

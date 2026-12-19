@@ -128,6 +128,11 @@ const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
   rebuiltClose: false,
   // NDX carries members whose weight is not yet confirmed (reading 35).
   weightsEstimated: index === 'ndx' ? { members: ['ANT', 'SPCX'], weight: 0.081 } : null,
+  // NDX's range from VIX scaled by realized volatility (VXN not yet out); SPX's snapshot is
+  // shaped as before ranges were sent, so the card works it out from VIX.
+  ...(index === 'ndx'
+    ? { expectedRange: { move: 0.0174, source: 'vix_scaled', level: 20, ratio: 1.38 } }
+    : {}),
 }));
 
 test('Pattern Lab is its own section and says plainly what the host holds', async ({ page }) => {
@@ -190,11 +195,17 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   // the setups that fired, and how the last finished session went.
   const numbers = outlook.getByTestId('outlook-numbers');
   await expect(numbers.getByRole('region', { name: 'SPX' })).toContainText(
-    'Closes higher than the prior close: 57.00%',
+    'Closes higher than the prior close: 57%',
   );
   await expect(numbers).toContainText('VIX only, evening');
-  await expect(numbers).toContainText('Opens higher: 55.00%');
-  await expect(numbers).toContainText('Expected one-day range ±1.26% (VIX 20.00)');
+  await expect(numbers).toContainText('Opens higher: 55%');
+  // The range per index, named by its source (owner, 2026-12-18): NDX no longer shows SPX's.
+  await expect(numbers.getByRole('region', { name: 'SPX' })).toContainText(
+    'Expected one-day range ±1.26% (VIX 20.00 ÷ √252)',
+  );
+  await expect(numbers.getByRole('region', { name: 'NDX' })).toContainText(
+    'Expected one-day range ±1.74% (VIX 20.00 × 1.38 NDX/SPX 20-day realized volatility ÷ √252; VXN not yet published)',
+  );
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
     'Washout bounce (not yet proven)',
   );
@@ -278,15 +289,15 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
     await outlook.getByLabel('Reason (optional)').fill('e2e call');
     await outlook.getByRole('button', { name: /Freeze my call|Replace my call/ }).click();
     const calls = outlook.getByTestId('outlook-calls');
-    await expect(calls).toContainText('Your call, SPX: Up 70.00%');
+    await expect(calls).toContainText('Your call, SPX: Up 70%');
     await expect(calls).toContainText('e2e call');
     // Until the open a new entry replaces the call; the record says it was revised (N794).
     await outlook.getByLabel('SPX direction').selectOption('down');
     await outlook.getByLabel('SPX confidence').selectOption('60');
     await outlook.getByRole('button', { name: 'Replace my call' }).click();
-    await expect(calls).toContainText('Your call, SPX: Down 60.00%');
+    await expect(calls).toContainText('Your call, SPX: Down 60%');
     await expect(calls).toContainText(/revised (once|\d+ times)/);
-    await expect(calls).not.toContainText('Up 70.00%');
+    await expect(calls).not.toContainText('Up 70%');
   } else if ((await outlook.getByTestId('outlook-calls').count()) === 0) {
     await expect(outlook.getByTestId('outlook-call-closed')).toContainText('09:30 open');
   }
