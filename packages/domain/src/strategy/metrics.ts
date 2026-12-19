@@ -269,7 +269,11 @@ function highestClose(instrumentId: string, window: number): IndicatorExpr {
 }
 
 /** One field of the daily adjusted bar, `offset` bars back (N557). */
-function dailyBarField(instrumentId: string, field: 'high' | 'low', offset = 0): MarketExpr {
+function dailyBarField(
+  instrumentId: string,
+  field: 'open' | 'high' | 'low',
+  offset = 0,
+): MarketExpr {
   return {
     kind: 'market',
     id: `metric:bar-${field}:${instrumentId}`,
@@ -594,6 +598,31 @@ const PRICE_METRICS: readonly MetricSpec[] = [
       const low = r.value(dailyBarField(id, 'low'), barsBack);
       if (!close || !high || !low || !high.gt(low)) return undefined;
       return close.minus(low).div(high.minus(low));
+    },
+  },
+  {
+    // BNF deviation campaign spec v1 (N798): the long-lower-wick capitulation candle.
+    id: 'lower_wick',
+    label: 'Lower wick',
+    help: "How much of the day's range is lower wick: (the lower of open and close − low) / (high − low) of the daily bar, 0 with no lower wick and 1 when the whole range is below the body. At least 0.5 is a long lower wick: buyers pushed the price back up from the day's low. No value when the high equals the low.",
+    category: 'price',
+    unit: 'number',
+    params: [],
+    // Indices come as daily closes only, without opens, lows and highs.
+    assetClasses: YEAR_RANGE_CLASSES,
+    requirements: (id) => [
+      dailyClose(id),
+      dailyBarField(id, 'open'),
+      dailyBarField(id, 'high'),
+      dailyBarField(id, 'low'),
+    ],
+    compute: (id, _p, r, barsBack) => {
+      const open = r.value(dailyBarField(id, 'open'), barsBack);
+      const close = r.value(dailyClose(id), barsBack);
+      const high = r.value(dailyBarField(id, 'high'), barsBack);
+      const low = r.value(dailyBarField(id, 'low'), barsBack);
+      if (!open || !close || !high || !low || !high.gt(low)) return undefined;
+      return Decimal.min(open, close).minus(low).div(high.minus(low));
     },
   },
   {
