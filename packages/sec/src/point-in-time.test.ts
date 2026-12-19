@@ -1,7 +1,12 @@
 import type { FundamentalField } from '@tm/domain';
 import { latestObservation } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
-import { acceptanceTimes, filedDateAvailability, pointInTimeObservations } from './point-in-time';
+import {
+  acceptanceTimes,
+  filedDateAvailability,
+  parseAcceptance,
+  pointInTimeObservations,
+} from './point-in-time';
 import type { SecCompanyFacts, SecFact, SecSubmissions } from './types';
 
 /** A filing: accession, form, date filed, and the facts it reported. */
@@ -476,19 +481,46 @@ describe('gaps in what companies tag (S&P 500 re-test, 2026-11-07)', () => {
 });
 
 describe('acceptance times', () => {
-  it('reads EDGAR acceptance times as New York wall time', () => {
+  it('reads EDGAR acceptance times as UTC instants', () => {
     const sub = {
       filings: {
         recent: {
-          accessionNumber: ['a', 'b', 'c'],
-          acceptanceDateTime: ['2025-10-31T06:01:26.000Z', '2025-01-30T16:30:00.000Z', ''],
+          accessionNumber: ['a', 'b', 'c', 'd'],
+          filingDate: ['2025-10-31', '2025-01-30', '2025-01-30', '2026-07-30'],
+          acceptanceDateTime: [
+            '2025-10-31T10:01:26.000Z',
+            '2025-01-30T21:30:00.000Z',
+            '',
+            '2026-07-30T20:30:28.000Z',
+          ],
         },
       },
     } as unknown as SecSubmissions;
     const times = acceptanceTimes(sub);
-    expect(times.get('a')).toBe('2025-10-31T10:01:26.000Z');
-    expect(times.get('b')).toBe('2025-01-30T21:30:00.000Z');
+    expect(times.get('a')).toBe('2025-10-31T10:01:26.000Z'); // 06:01 New York
+    expect(times.get('b')).toBe('2025-01-30T21:30:00.000Z'); // 16:30 New York (winter)
     expect(times.has('c')).toBe(false);
+    // Apple's results 8-K: 16:30:28 New York, never 20:30 New York.
+    expect(times.get('d')).toBe('2026-07-30T20:30:28.000Z');
+  });
+
+  it('refuses acceptance times EDGAR could not have given', () => {
+    // 06:01 read as UTC is 02:01 New York, before EDGAR opens.
+    expect(parseAcceptance('2025-10-31T06:01:26.000Z', '2025-10-31')).toBeUndefined();
+    // 23:30 New York, after EDGAR closes.
+    expect(parseAcceptance('2025-07-02T03:30:00.000Z', '2025-07-02')).toBeUndefined();
+    // A New York day after the filing date.
+    expect(parseAcceptance('2025-07-03T14:00:00.000Z', '2025-07-02')).toBeUndefined();
+    // Accepted 18:00 New York the day before: filed the next business day.
+    expect(parseAcceptance('2025-07-02T22:00:00.000Z', '2025-07-03')).toBe(
+      '2025-07-02T22:00:00.000Z',
+    );
+    // ...but a day-before time before 17:30 can't be.
+    expect(parseAcceptance('2025-07-02T20:00:00.000Z', '2025-07-03')).toBeUndefined();
+    expect(parseAcceptance('garbage', '2025-07-02')).toBeUndefined();
+    expect(parseAcceptance(undefined)).toBeUndefined();
+    // Without a filing date only the hours are checked.
+    expect(parseAcceptance('2025-07-02T13:45:10Z')).toBe('2025-07-02T13:45:10.000Z');
   });
 
   it('uses 17:30 New York on the filing date when the acceptance time is unknown', () => {

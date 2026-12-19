@@ -1,5 +1,5 @@
 import type { FundamentalField, FundamentalObservation } from '@tm/domain';
-import { zonedWallTimeToIso } from '@tm/domain';
+import { isoToZonedWallTime, zonedWallTimeToIso } from '@tm/domain';
 import { paddedCik, SecNotFoundError, type SecClient } from './client';
 import type { SecCompanyFacts, SecFact, SecSubmissions } from './types';
 
@@ -124,21 +124,49 @@ const isYear = (d: number) => d >= 350 && d <= 380;
 // Acceptance times
 
 /**
+ * EDGAR accepts filings from 06:00 to 22:00 New York time (a filing accepted
+ * after 17:30 takes the next business day's filing date).
+ */
+const EDGAR_OPENS = '06:00:00';
+const EDGAR_CLOSES = '22:00:00';
+
+/**
+ * The instant EDGAR accepted a filing, from the submissions file's
+ * `acceptanceDateTime` (ISO, UTC, e.g. "2026-07-30T20:30:28.000Z" for Apple's
+ * 16:30 New York results 8-K). Undefined when it is missing or can't be
+ * right: outside EDGAR's hours in New York, or on a New York day that
+ * doesn't fit the filing date (the same day, or the day before when accepted
+ * after 17:30). The caller then uses `filedDateAvailability`, which is never
+ * earlier than the true time.
+ */
+export function parseAcceptance(raw: string | undefined, filingDate?: string): string | undefined {
+  const m = raw && /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?$/.exec(raw);
+  const [, date, time] = m || [];
+  if (!date || !time) return undefined;
+  const t = Date.parse(`${date}T${time}Z`);
+  if (Number.isNaN(t)) return undefined;
+  const wall = isoToZonedWallTime(new Date(t).toISOString(), 'America/New_York');
+  if (!wall) return undefined;
+  const day = wall.slice(0, 10);
+  const clock = `${wall.slice(11, 16)}:${time.slice(6, 8)}`;
+  if (clock < EDGAR_OPENS || clock > EDGAR_CLOSES) return undefined;
+  if (filingDate && day !== filingDate && !(day < filingDate && clock >= '17:30:00'))
+    return undefined;
+  return new Date(t).toISOString();
+}
+
+/**
  * When each filing was accepted, by accession number, from the submissions
- * file. EDGAR writes `acceptanceDateTime` with a trailing Z, but the clock
- * time is New York's (Apple's 10-Ks show 06:01, before the market opens); it
- * is read as New York time, which is never earlier than the true instant.
+ * file (see `parseAcceptance`). Filings whose time is missing or can't be
+ * right are left out, so they fall back to their filing date.
  */
 export function acceptanceTimes(sub: SecSubmissions): Map<string, string> {
   const r = sub.filings.recent;
   const out = new Map<string, string>();
   const times = r.acceptanceDateTime ?? [];
   r.accessionNumber.forEach((accn, i) => {
-    const raw = times[i];
-    const m = raw && /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(raw);
-    if (!m) return;
-    const at = zonedWallTimeToIso(`${m[1]}T${m[2]}`, 'America/New_York');
-    if (at) out.set(accn, new Date(at).toISOString());
+    const at = parseAcceptance(times[i], r.filingDate?.[i]);
+    if (at) out.set(accn, at);
   });
   return out;
 }

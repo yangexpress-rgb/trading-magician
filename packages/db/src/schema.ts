@@ -3685,6 +3685,27 @@ export const dealStatusHistory = pgTable(
 );
 
 /**
+ * The one-time correction of stored SEC acceptance times (N797, migration
+ * 0188): EDGAR's `acceptanceDateTime` is UTC but was read as New York wall
+ * time, so stored times were 4–5 hours late. One row per stored time the
+ * correction looked at, with the value before and after; `applied` is false
+ * when the corrected time fell outside EDGAR's hours and the row was left as
+ * it was. Undo: set each row's column back to `old_at`. Owner only.
+ */
+export const secTimeCorrection = pgTable(
+  'sec_time_correction',
+  {
+    tableName: text('table_name').notNull(),
+    rowKey: text('row_key').notNull(),
+    oldAt: timestamp('old_at', { withTimezone: true }).notNull(),
+    newAt: timestamp('new_at', { withTimezone: true }).notNull(),
+    applied: boolean('applied').notNull(),
+    correctedAt: timestamp('corrected_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: 'sec_time_correction_pk', columns: [t.tableName, t.rowKey] })],
+);
+
+/**
  * FRED rates per day, as fractions (brief §3, §5.4): the 3-month T-bill and,
  * from N322 (ADR 0110), five market-regime series. Each column is null on a
  * day its series has no value (holidays, and before the series is kept).
