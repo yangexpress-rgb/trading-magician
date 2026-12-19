@@ -535,8 +535,8 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
  */
 async function labEarnings(args: string[], home: string): Promise<number> {
   const action = args[0];
-  if (action !== 'fetch' && action !== 'coverage') {
-    err('Usage: tm-companion lab-earnings <fetch|coverage>');
+  if (action !== 'fetch' && action !== 'coverage' && action !== 'contact') {
+    err('Usage: tm-companion lab-earnings <fetch|coverage|contact <email>>');
     return 2;
   }
   const config = await readConfig(home);
@@ -544,14 +544,31 @@ async function labEarnings(args: string[], home: string): Promise<number> {
     err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
     return 2;
   }
+  if (action === 'contact') {
+    const email = (args[1] ?? '').trim();
+    if (!/^[^\s@<>()"]{1,64}@[^\s@<>()"]{1,190}\.[A-Za-z]{2,}$/.test(email)) {
+      err(
+        'Usage: tm-companion lab-earnings contact <email> (the SEC asks automated clients for one)',
+      );
+      return 2;
+    }
+    await writeConfig(home, { ...config, secContact: email });
+    out("SEC contact saved in this computer's companion settings.");
+    return 0;
+  }
+  const contact = config.secContact ?? '';
+  if (action === 'fetch' && !contact) {
+    err(
+      'The SEC asks automated clients for a contact email. Save yours once: tm-companion lab-earnings contact <email>',
+    );
+    return 2;
+  }
   const earnings = await import('./lab-earnings');
   const local = { home, port: config.pgPort, password: config.pgPassword };
   const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
   try {
     if (action === 'fetch') {
-      const { CloudData } = await import('./cloud-data');
-      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
-      await earnings.fetchEarningsReleases(store.sql, new CloudData(client, { pollMs: 2_000 }), {
+      await earnings.fetchEarningsReleases(store.sql, earnings.secReader(contact), {
         log: out,
       });
     }
@@ -560,6 +577,9 @@ async function labEarnings(args: string[], home: string): Promise<number> {
       out(
         `${r.group.padEnd(6)}  ${r.year}  ${String(r.memberDays).padStart(11)}  ${String(r.covered).padStart(9)} (${((100 * r.covered) / Math.max(r.memberDays, 1)).toFixed(2)}%)`,
       );
+    out(
+      'Coverage by index weight per year: the feature build writes it to the manifest (inputs.earnings).',
+    );
     return 0;
   } finally {
     await store.stop();
@@ -888,13 +908,17 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     const { mkdir, writeFile } = await import('node:fs/promises');
     const dir = join(home, 'lab', 'ml', 'outlook');
     await mkdir(dir, { recursive: true });
-    // The repo's FOMC, CPI and NFP table, for the "event day" setup.
+    // The repo's FOMC, CPI and NFP table, for the "event day" setup. Scheduled releases only:
+    // an unscheduled move (FOMC 2020-03-03 and 2020-03-15) was not known at the prior close.
+    const scheduled = MACRO_EVENTS.filter((e) => !e.note?.startsWith('unscheduled'));
     const events = join(dir, 'events.json');
-    await writeFile(events, JSON.stringify([...new Set(MACRO_EVENTS.map((e) => e.day))].sort()));
-    // The same table by kind, for the calendar features (Phase 2).
+    await writeFile(events, JSON.stringify([...new Set(scheduled.map((e) => e.day))].sort()));
+    // The same table by kind, for the calendar features (Phase 2); the unscheduled moves are
+    // listed apart, for the record, and not read as features.
     const kinds = join(dir, 'events_by_kind.json');
     const byKind: Record<string, string[]> = {};
-    for (const e of MACRO_EVENTS) (byKind[e.kind] ??= []).push(e.day);
+    for (const e of scheduled) (byKind[e.kind] ??= []).push(e.day);
+    byKind.unscheduled = MACRO_EVENTS.filter((e) => !scheduled.includes(e)).map((e) => e.day);
     await writeFile(kinds, JSON.stringify(byKind));
     const result = await runProcess(
       await ensurePython(home, out),

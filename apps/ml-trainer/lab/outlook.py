@@ -964,14 +964,30 @@ def prior_close_table(
     baa: dict[dt.date, float],
     breadth_by_day: dict[dt.date, float],
     through: dt.date | None = None,
+    grid: list[dt.date] | None = None,
 ) -> dict[dt.date, PriorClose]:
-    """Conditions as of each close, keyed by that close's day."""
-    ds = sorted(d for d in official if d in vix and (through is None or d <= through))
-    p = np.array([official[d] for d in ds])
-    v = np.array([vix[d] for d in ds])
-    r2 = rsi(p, 2)
+    """Conditions as of each close, keyed by that close's day.
+
+    Without ``grid`` the days are those holding both an official close and a VIX close (the
+    live run fills its newest close first). With ``grid`` (the sessions, as the feature table
+    reads them) a session missing either leaves no row for any close whose 5-day look-back or
+    RSI would span it, so no condition silently covers six sessions."""
+    if grid is None:
+        ds = sorted(d for d in official if d in vix and (through is None or d <= through))
+    else:
+        ds = [d for d in grid if through is None or d <= through]
+    p = np.array([official.get(d, np.nan) for d in ds], dtype=float)
+    v = np.array([vix.get(d, np.nan) for d in ds], dtype=float)
+    ok = np.isfinite(p) & np.isfinite(v)
+    r2 = np.full(len(ds), np.nan)
+    # RSI per run of consecutive sessions with both closes (the whole list without a grid).
+    edges = np.flatnonzero(np.diff(np.r_[0, ok.astype(int), 0]))
+    for a, b in zip(edges[::2], edges[1::2]):
+        r2[a:b] = rsi(p[a:b], 2)
     out: dict[dt.date, PriorClose] = {}
     for l in range(6, len(ds)):
+        if not ok[l - 5 : l + 1].all() or not np.isfinite(r2[l]):
+            continue
         d = ds[l]
         out[d] = PriorClose(
             day=d,
