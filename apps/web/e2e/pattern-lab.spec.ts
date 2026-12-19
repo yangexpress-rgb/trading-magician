@@ -191,20 +191,23 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByRole('heading', { name: 'Index outlook' })).toBeVisible();
   await expect(outlook).toContainText('not a trading signal');
   await expect(outlook.getByTestId('outlook-call-form')).toHaveCount(0);
-  // The frozen numbers (N794): baselines named as such, "opens higher" from the evening,
-  // the setups that fired, and how the last finished session went.
+  // The frozen numbers (N794) in plain words (card wording spec v1): each row's label, its
+  // number and the benchmark it comes from; the setups that fired; how the last session went.
+  await expect(outlook.getByRole('heading', { name: '1. The system’s outlook' })).toBeVisible();
+  await expect(outlook.getByRole('heading', { name: '2. Your call (optional)' })).toBeVisible();
   const numbers = outlook.getByTestId('outlook-numbers');
-  await expect(numbers.getByRole('region', { name: 'SPX' })).toContainText(
-    'Closes higher than the prior close: 57%',
-  );
-  await expect(numbers).toContainText('VIX only, evening');
-  await expect(numbers).toContainText('Opens higher: 55%');
+  const spxCc = numbers.getByTestId('outlook-row-spx-cc');
+  await expect(spxCc).toContainText('Up for the day');
+  await expect(spxCc).toContainText('57%');
+  await expect(spxCc).toContainText('Benchmark: VIX level');
+  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('Up at the open');
+  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('55%');
   // The range per index, named by its source (owner, 2026-12-18): NDX no longer shows SPX's.
-  await expect(numbers.getByRole('region', { name: 'SPX' })).toContainText(
-    'Expected one-day range ±1.26% (VIX 20.00 ÷ √252)',
+  await expect(numbers.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
+    'Typical one-day move: about ±1.26% (from the VIX at 20.00).',
   );
-  await expect(numbers.getByRole('region', { name: 'NDX' })).toContainText(
-    'Expected one-day range ±1.74% (VIX 20.00 × 1.38 NDX/SPX 20-day realized volatility ÷ √252; VXN not yet published)',
+  await expect(numbers.getByRole('region', { name: 'Nasdaq-100 (NDX)' })).toContainText(
+    'Typical one-day move: about ±1.74% (from the VIX at 20.00, scaled to the Nasdaq-100).',
   );
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
     'Washout bounce (not yet proven)',
@@ -213,10 +216,15 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     'Weights estimated: ANT, SPCX (8.10% of the index)',
   );
   await expect(outlook.getByTestId('outlook-weights-estimated-spx')).toHaveCount(0);
-  await expect(outlook).toContainText('No model has passed its tests yet');
-  await expect(outlook.getByTestId('outlook-received')).toContainText('Evening numbers received');
+  await expect(outlook).toContainText('No machine-learning model has passed its tests yet');
+  await expect(outlook.getByTestId('outlook-received')).toContainText(
+    'As of the last evening run (locked',
+  );
   await expect(outlook.getByTestId('outlook-result')).toContainText(
-    'SPX closed down −0.40% (overnight +0.10%, session −0.50%)',
+    'Up for the day: finished down 0.40%.',
+  );
+  await expect(outlook.getByTestId('outlook-result')).toContainText(
+    'Up after the open: finished down 0.50%.',
   );
 
   // No computer is the ML host in this run, so the page says so and shows the last report.
@@ -282,24 +290,28 @@ test('an admin gets the one-form run page, which waits for the ML host (N744)', 
   // The owner's pre-open call (N793): taken from the prior close until 09:30 New York, then
   // frozen. During a session the card says when calls open instead.
   const outlook = page.getByTestId('lab-outlook');
-  const spx = outlook.getByLabel('SPX direction');
+  const spx = outlook.getByLabel(/^S&P 500 (today|on )/);
   if (await spx.isVisible()) {
+    // "How sure?" is greyed until a direction is picked (card wording spec v1).
+    await expect(outlook.getByLabel('How sure, S&P 500?')).toBeDisabled();
     await spx.selectOption('up');
-    await outlook.getByLabel('SPX confidence').selectOption('70');
-    await outlook.getByLabel('Reason (optional)').fill('e2e call');
-    await outlook.getByRole('button', { name: /Freeze my call|Replace my call/ }).click();
+    await outlook.getByLabel('How sure, S&P 500?').selectOption('70');
+    await outlook.getByLabel('Why? (optional)').fill('e2e call');
+    await outlook.getByRole('button', { name: 'Save my call' }).click();
     const calls = outlook.getByTestId('outlook-calls');
-    await expect(calls).toContainText('Your call, SPX: Up 70%');
+    await expect(calls).toContainText('Your call: S&P 500 up, 70% sure.');
     await expect(calls).toContainText('e2e call');
     // Until the open a new entry replaces the call; the record says it was revised (N794).
-    await outlook.getByLabel('SPX direction').selectOption('down');
-    await outlook.getByLabel('SPX confidence').selectOption('60');
-    await outlook.getByRole('button', { name: 'Replace my call' }).click();
-    await expect(calls).toContainText('Your call, SPX: Down 60%');
+    await outlook.getByLabel(/^S&P 500 (today|on )/).selectOption('down');
+    await outlook.getByLabel('How sure, S&P 500?').selectOption('60');
+    await outlook.getByRole('button', { name: 'Save my call' }).click();
+    await expect(calls).toContainText('Your call: S&P 500 down, 60% sure.');
     await expect(calls).toContainText(/revised (once|\d+ times)/);
-    await expect(calls).not.toContainText('Up 70%');
+    await expect(calls).not.toContainText('up, 70%');
   } else if ((await outlook.getByTestId('outlook-calls').count()) === 0) {
-    await expect(outlook.getByTestId('outlook-call-closed')).toContainText('09:30 open');
+    await expect(outlook.getByTestId('outlook-call-closed')).toContainText(
+      'Calls for today closed at 9:30 AM',
+    );
   }
 
   await page.goto('/pattern-lab/new');

@@ -21,6 +21,16 @@ export const OUTLOOK_INDEXES = ['spx', 'ndx'] as const;
 export type OutlookIndex = (typeof OUTLOOK_INDEXES)[number];
 
 export const OUTLOOK_INDEX_NAMES: Record<OutlookIndex, string> = { spx: 'SPX', ndx: 'NDX' };
+/** The card's column headings (owner's card wording spec v1, 2026-12-19). */
+export const OUTLOOK_INDEX_FULL_NAMES: Record<OutlookIndex, string> = {
+  spx: 'S&P 500 (SPX)',
+  ndx: 'Nasdaq-100 (NDX)',
+};
+/** The index's plain name in sentences and the call form. */
+export const OUTLOOK_INDEX_PLAIN_NAMES: Record<OutlookIndex, string> = {
+  spx: 'S&P 500',
+  ndx: 'Nasdaq-100',
+};
 
 /**
  * What a series predicts: `cc` close above the prior close, `oc` close above
@@ -170,12 +180,13 @@ export const OUTLOOK_RANGE_SOURCES = ['vix', 'vxn', 'vix_scaled'] as const;
 
 export const OUTLOOK_SOURCES = ['base', 'yesterday', 'premarket', 'vix', 'model'] as const;
 export type OutlookSource = (typeof OUTLOOK_SOURCES)[number];
+/** Each source in plain words, shown after "Benchmark:" (owner's card wording spec v1). */
 export const OUTLOOK_SOURCE_NAMES: Record<OutlookSource, string> = {
-  base: 'Base rate',
-  yesterday: "Yesterday's sign",
-  premarket: 'Pre-market move',
-  vix: 'VIX only',
-  model: 'Model',
+  base: 'long-run average',
+  yesterday: "yesterday's direction",
+  premarket: "this morning's pre-market move",
+  vix: 'VIX level',
+  model: 'ML model',
 };
 
 /** The simple baselines: one of them is each series' headline until a model passes (reading 48). */
@@ -183,7 +194,7 @@ export const OUTLOOK_BASELINE_SOURCES = ['base', 'yesterday', 'premarket', 'vix'
 export type OutlookBaselineSource = (typeof OUTLOOK_BASELINE_SOURCES)[number];
 
 /** What the card says of a trained model that has not passed step 4 (owner, 2026-12-19). */
-export const OUTLOOK_MODEL_NOT_PASSED = 'did not pass its test';
+export const OUTLOOK_MODEL_NOT_PASSED = 'not yet proven';
 
 const COUNT = z.number().int().nonnegative().max(100_000);
 
@@ -508,12 +519,58 @@ export function outlookShownDay(now: Date): string | undefined {
   return before;
 }
 
-/** What each label reads on the card (spec §11; "opens higher" from reading 24). */
+/** What each label reads on the card, in plain words (owner's card wording spec v1). */
 export const OUTLOOK_LABEL_WORDS: Record<OutlookLabel, string> = {
-  cc: 'Closes higher than the prior close',
-  oc: 'Closes higher than the 09:35 level',
-  co: 'Opens higher',
+  cc: 'Up for the day',
+  oc: 'Up after the open',
+  co: 'Up at the open',
 };
+
+/** What each label means, shown as the label's explainer (reading 24). */
+export const OUTLOOK_LABEL_EXPLAINERS: Record<OutlookLabel, string> = {
+  cc: "today's close above the prior close",
+  oc: "today's close above the 9:35 AM level",
+  co: '9:35 AM level above the prior close',
+};
+
+/** The card's order: for the day, at the open, after the open. */
+export const OUTLOOK_CARD_LABELS = ['cc', 'co', 'oc'] as const satisfies readonly OutlookLabel[];
+
+const NY_TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: NYSE_ZONE,
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const NY_DAY_TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: NYSE_ZONE,
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+/** A time of day in New York, as the card says it: "8:42 AM ET". */
+export function outlookNyTime(iso: string): string {
+  return `${NY_TIME.format(new Date(iso))} ET`;
+}
+
+/** A day and time in New York: "Fri, Dec 18, 5:48 PM ET". */
+export function outlookNyDayTime(iso: string): string {
+  return `${NY_DAY_TIME.format(new Date(iso))} ET`;
+}
+
+/** A session day with its weekday: "Mon, Dec 21, 2026". */
+export function outlookSessionWords(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y as number, (m as number) - 1, d)).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
 export const OUTLOOK_SNAPSHOT_WORDS: Record<OutlookSnapshot, string> = {
   close: 'Evening',
@@ -595,6 +652,59 @@ export function outlookResultLines(
     lines.push({ who: 'call', pUp, hit: outlookScore(pUp, outcome.cc).hit });
   }
   return lines;
+}
+
+/** One series of a finished session: what happened, and who was right. */
+export interface OutlookResultRow {
+  label: OutlookLabel;
+  ret: number;
+  /** The headline number the card showed, if it arrived in time to count. */
+  benchmark: { source: OutlookSource; pUp: number; hit: boolean | null } | null;
+  /** The trained model's number from the same snapshot. */
+  model: { pUp: number; hit: boolean | null } | null;
+  /** The owner's call: scored on the day and after the open, not at the open. */
+  call: { direction: 'up' | 'down'; confidence: number; hit: boolean | null } | null;
+}
+
+/**
+ * How a finished session went for an index, one row per series in the card's order (owner's
+ * card wording spec v1 §4): the headline number from the newest snapshot that arrived in
+ * time for it, the trained model's number beside it, and the call on the day and after the open.
+ * Display only: the scores themselves are stored by the ML host.
+ */
+export function outlookResultRows(
+  outcome: OutlookOutcome,
+  snapshots: readonly OutlookStoredSnapshot[],
+  calls: readonly OutlookCall[],
+): OutlookResultRow[] {
+  // Per snapshot, newest first, so a late pre-open number falls back to the evening one.
+  const shown = (['preopen', 'close'] as const).flatMap((snapshot) => {
+    const stored = snapshots.find((s) => s.snapshot === snapshot);
+    return stored ? outlookShownNumbers([stored], outcome.index) : [];
+  });
+  const call = calls.find((c) => c.index === outcome.index);
+  const rows: OutlookResultRow[] = [];
+  for (const label of OUTLOOK_CARD_LABELS) {
+    const ret = outlookReturn(outcome, label);
+    if (ret === null) continue;
+    const n = shown.find((x) => x.label === label && x.counts);
+    const modelP = n?.model?.pUp ?? null;
+    rows.push({
+      label,
+      ret,
+      benchmark: n ? { source: n.source, pUp: n.pUp, hit: outlookScore(n.pUp, ret).hit } : null,
+      model: modelP === null ? null : { pUp: modelP, hit: outlookScore(modelP, ret).hit },
+      call:
+        call && label !== 'co'
+          ? {
+              direction: call.direction,
+              confidence: call.confidence,
+              hit: outlookScore(outlookCallPUp(call), ret).hit,
+            }
+          : null,
+    });
+  }
+  return rows;
 }
 
 /**
