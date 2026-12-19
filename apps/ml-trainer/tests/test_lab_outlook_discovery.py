@@ -130,6 +130,7 @@ def test_no_rule_survives_without_an_edge_more_often_than_the_shuffles_say():
     nulls = d.null_runs(d.seal(data, d.HOLDOUT_FROM), 3, 5, stage3=True, space=d.spaces(d.seal(data, d.HOLDOUT_FROM)), beam=150)
     assert res["established"] <= 2 and all(r["established"] <= 3 for r in nulls)
     assert len({r["stage2"] for r in nulls}) > 1  # each shuffle is a different labelling
+    assert set(res["families"]) == set(d.BH_FAMILIES) and set(d.null_by_family(nulls, True)) == set(d.BH_FAMILIES)
 
 
 def test_months_move_whole():
@@ -137,7 +138,9 @@ def test_months_move_whole():
     days = np.arange(np.datetime64("2020-01-01"), np.datetime64("2021-12-31"))
     y = rng.normal(size=len(days))
     y[10] = np.nan
-    out = d.month_shuffle(days, y, np.random.default_rng(1))
+    months = np.unique(days.astype("datetime64[M]"))
+    order = dict(zip(months.tolist(), np.random.default_rng(1).permutation(len(months)).tolist()))
+    out = d.month_shuffle(days, y, order)
     assert np.isnan(out[10]) and np.allclose(np.sort(out[np.isfinite(out)]), np.sort(y[np.isfinite(y)]))
     assert not np.allclose(out[np.isfinite(out)], y[np.isfinite(y)])
     # Each month's labels stay together and in their own order.
@@ -148,6 +151,82 @@ def test_months_move_whole():
         src = y[(months == m) & np.isfinite(y)]
         at = [pos[round(v, 12)] for v in src]
         assert at == list(range(at[0], at[0] + len(at))), m
+    # One order for every series: a second index's labels (here twice the first) move the same way.
+    assert np.allclose(d.month_shuffle(days, 2 * y, order)[np.isfinite(y)], 2 * out[np.isfinite(y)])
+
+
+def test_one_null_run_moves_both_indexes_and_all_labels_by_one_month_order():
+    data = synth(planted=False)
+    same = d.Data({i: d.Frame(f.days, f.X, dict(data.frames["spx"].labels), f.history_rows) for i, f in data.frames.items()}, data.columns, data.inputs)
+    lab = d.shuffled(same, 0, 3, d.premarket_baselines(same))
+    # Identical labels in both indexes stay identical after the shuffle; the pre-open
+    # close-to-close family is drawn from the baseline instead.
+    for label, snap in (("cc", "close"), ("oc", "close"), ("co", "close"), ("oc", "preopen")):
+        assert np.array_equal(lab[("spx", label, snap)], lab[("ndx", label, snap)], equal_nan=True), (label, snap)
+    assert lab[("spx", "oc", "close")] is lab[("spx", "oc", "preopen")]
+    drawn = lab[("spx", "cc", "preopen")]
+    assert set(np.unique(drawn[np.isfinite(drawn)])) <= {-1.0, 1.0}
+
+
+def test_a_validation_year_needs_five_firing_days():
+    yrs = np.repeat(np.array(d.VALIDATE_YEARS), 100)
+    y = np.where(np.arange(300) % 2 == 0, 1.0, -1.0)
+    fired = np.zeros(300, bool)
+    fired[0:20] = True  # 2022: 20 days, 10 up of 20 against a 50% base -> failed
+    fired[100:104] = y[100:104] > 0  # 2023: 2 up days only -> too few days
+    fired[200:220] = y[200:220] > 0  # 2024: 10 up days -> held
+    r = d.validate_rule(fired, y, yrs, np.ones(300, bool), True)
+    assert [r["years"][str(x)]["status"] for x in d.VALIDATE_YEARS] == ["failed", "too few days", "held"]
+    assert r["years_held"] == 1 and r["years_with_enough_days"] == 2
+
+
+def test_the_poisson_binomial_p_value():
+    from scipy.stats import binom
+
+    q = np.full(40, 0.6)
+    assert np.isclose(d.poisson_binomial_p(30, q, True), binom.sf(29, 40, 0.6))
+    assert np.isclose(d.poisson_binomial_p(20, q, False), binom.cdf(20, 40, 0.6))
+    assert d.poisson_binomial_p(0, np.array([0.3, 0.9]), True) == 1.0
+
+
+def probe(seed: int, signal: bool, noise_columns: int = 30):
+    """The owner's probe (review of PR 712): evening columns that are pure noise, and a
+    close-to-close label driven by the pre-market move when ``signal``."""
+    rng = np.random.default_rng(seed)
+    days = np.arange(np.datetime64("2016-01-04"), np.datetime64("2024-12-31"))
+    days = days[np.is_busday(days)]
+    D = len(days)
+    names = [f"own_{k}" for k in range(noise_columns)]
+    columns = {n: ("own", "close") for n in names} | {"pre_move": ("premarket", "preopen"), "pre_coverage": ("premarket", "preopen")}
+    columns |= {f"label_{lab}": ("label", "label") for lab in ("cc", "oc", "co")}
+    frames = {}
+    for index in ("spx", "ndx"):
+        X = {n: rng.normal(size=D) for n in names}
+        X["pre_move"] = rng.normal(size=D)
+        X["pre_coverage"] = rng.uniform(0.6, 0.9, D)
+        p = 1 / (1 + np.exp(-2.5 * X["pre_move"])) if signal else np.full(D, 0.53)
+        labels = {lab: np.where(rng.uniform(size=D) < (p if lab == "cc" else 0.53), 0.01, -0.01) for lab in ("cc", "oc", "co")}
+        frames[index] = d.Frame(days, X, labels, 0)
+    return d.Data(frames, columns, {"feature_version": "test", "features_sha256": "f" * 64})
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_a_strong_pre_market_signal_does_not_establish_evening_rules(seed, monkeypatch):
+    # Pooled with the pre-open close-to-close rules, the evening rules' Benjamini-Hochberg bar
+    # loosened to 7-33 false evening finds per run in the owner's probe; per family, none.
+    data = probe(seed, signal=True)
+    res = d.run(d.seal(data, d.HOLDOUT_FROM), stage3=True, beam=150)
+    fam = res["families"]
+    assert fam["evening"]["established"] == 0
+    # The pre-open close-to-close rules restate the pre-market move: tested against the
+    # pre-market baseline, they are not new findings.
+    assert fam["preopen_cc"]["tests"] > 0 and fam["preopen_cc"]["established"] == 0
+    tagged = [s for s in res["targets"]["spx-cc-preopen"]["survivors"] if "pre-market only" in s["tags"]]
+    assert tagged and all(all(c["family"] == "premarket" for c in s["conditions"]) for s in tagged)
+    # The probe sees the fault: one pooled family with a flat bar establishes false evening rules.
+    monkeypatch.setattr(d, "bh_family", lambda label, snapshot: "evening")
+    pooled = d.run(d.seal(data, d.HOLDOUT_FROM), stage3=True, beam=150)
+    assert sum(t["established"] for k, t in pooled["targets"].items() if k.endswith("-close")) > 0
 
 
 def test_benjamini_hochberg():
