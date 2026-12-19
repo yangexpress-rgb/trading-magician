@@ -405,6 +405,11 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         live = np.arange(len(arr)) >= fin[0]
         gaps[name] = {str(y): int((~np.isfinite(arr) & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))}
     out["missing_official_sessions"] = gaps
+    # Publishers' rows dated on a day the NYSE was closed, from 2016: left out of the grid.
+    out["official_rows_on_closed_days"] = {
+        name: sorted(str(d) for d in inp.series.get(name, {}) if d >= FIRST_SESSION and not is_session(d))
+        for name in ("spx", "ndx", "vix", "vix9d", "vix3m", "vvix", "vxn")
+    }
     out["events_note"] = (
         "cal_fomc holds scheduled FOMC meetings only (the unscheduled 2020-03-03 and 2020-03-15 cuts are "
         "left out). cal_cpi and cal_nfp are the days the releases came out, as recorded; they were not "
@@ -517,7 +522,10 @@ def index_grid(inp: Inputs) -> list[dt.date]:
     credit and cross-asset columns read this grid, so their 200-day and 60-day windows are
     full from the first session of 2016 instead of filling up from the members' first bar."""
     lake_days = inp.lake.dates
-    days = set(inp.series.get("spx", {})) | set(lake_days)
+    # From 2016 the grid is NYSE sessions only: a publisher's row on a closed day (Cboe's SPX
+    # file held Sunday 2026-12-06, a copy of Friday's close; Mac, 2026-12-18) is not a session.
+    spx = {d for d in inp.series.get("spx", {}) if d < FIRST_SESSION - dt.timedelta(days=1) or is_session(d)}
+    days = spx | set(lake_days)
     if lake_days:
         # From the members' first bar on, the NYSE calendar also says which sessions there were,
         # so a session missing from every source still shows as a gap.
