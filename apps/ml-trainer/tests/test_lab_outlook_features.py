@@ -474,6 +474,8 @@ def test_the_after_hours_columns_read_the_prior_closes_evening_at_its_weights():
     assert l % 2 == 0 and 11 not in moves
     assert np.isclose(c["ah_move"][0], sum(W[k, t] * r for k, r in moves.items()))
     assert np.isclose(c["ah_coverage"][0], W[list(moves), t].sum()) and c["ah_coverage"][0] < W[ks, t].sum()
+    # The same move over the members that traded only: weights renormalised, no 0% for member 11.
+    assert np.isclose(c["ah_move_traded"][0], c["ah_move"][0] / W[list(moves), t].sum())
     assert np.isfinite(c["ah_move_top10"][0]) and c["ah_dispersion"][0] > 0
     assert np.isfinite(c["ah_volume_rel"][0])
     # Member 0 reported at 16:05 after that close, member 3 (foreign, no time) after it too.
@@ -484,7 +486,7 @@ def test_the_after_hours_columns_read_the_prior_closes_evening_at_its_weights():
     q = f.build(inp, only=dates[250]).columns["spx"]
     assert q["ah_earn_weight"][0] == 0 and np.isnan(q["ah_earn_move"][0])
     # Every after-hours column is evening (close); a model never reads them before they exist.
-    for name in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_weight", "ah_earn_move_confirmed"):
+    for name in ("ah_move", "ah_move_traded", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_weight", "ah_earn_move_confirmed"):
         assert f.build(inp, only=dates[t]).families[name] == ("afterhours", "close"), name
 
 
@@ -493,7 +495,7 @@ def test_an_evening_without_after_hours_leaves_its_columns_empty_never_zero():
     inp = _inputs(full, dates, official, vix, pm)
     gone = replace(inp, afterhours={d: v for d, v in inp.afterhours.items() if d != dates[200]})
     c = f.build(gone, only=dates[201]).columns["spx"]
-    for name in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_move"):
+    for name in ("ah_move", "ah_move_traded", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_move"):
         assert np.isnan(c[name][0]), name
     # The release weight is known without the bars; its move is not.
     assert c["ah_earn_weight"][0] > 0

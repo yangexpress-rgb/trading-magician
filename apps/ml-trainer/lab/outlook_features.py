@@ -1019,7 +1019,7 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
             # members that reported after that close: all rows, and confirmed foreign rows only.
             ah = inp.afterhours.get(dates[l])
             ahs = _afterhours(lake, W, t, ah, members) if ah is not None else None
-            for k in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion"):
+            for k in ("ah_move", "ah_move_traded", "ah_move_top10", "ah_coverage", "ah_dispersion"):
                 put(k, "afterhours", "close", ahs[k] if ahs else np.nan)
             past = ah_act[max(0, t - 20) : t]
             base = float(np.nanmean(past)) if np.isfinite(past).sum() >= 10 else np.nan
@@ -1167,7 +1167,11 @@ def _afterhours(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, f
     """The after-hours family of session t (reading 52), at t's weights (known at the prior close):
     the implied index move by 20:00 (members without a trade count as 0%, a move beyond
     ``ol.BAD_MOVE`` is left out as a bad print), the same for the ten largest weights alone, the
-    weight with a trade, and the weighted spread of the members' moves."""
+    weight with a trade, and the weighted spread of the members' moves. ``ah_move_traded`` is the same
+    move with the weights renormalised over the members whose move is read (traded, and not a move
+    beyond ``ol.BAD_MOVE`` or an unconfirmed large move), empty when there are none (owner's review
+    of PR 739): coverage rose from about 61% to 91% of SPX weight over 2016-2026, and as a member
+    without a trade counts 0% in ``ah_move``, that column's scale drifts with the year."""
     w = W[members, t]
     top = set(members[np.argsort(-w)[:10]].tolist())
     cov = move = m10 = w10 = 0.0
@@ -1192,7 +1196,14 @@ def _afterhours(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, f
         disp = math.sqrt((a * (m - mean) ** 2).sum() / a.sum())
     else:
         disp = np.nan
-    return {"ah_move": move, "ah_move_top10": m10 / w10 if w10 > 0 else np.nan, "ah_coverage": cov, "ah_dispersion": disp}
+    traded = float(sum(ws))
+    return {
+        "ah_move": move,
+        "ah_move_traded": move / traded if traded > 0 else np.nan,
+        "ah_move_top10": m10 / w10 if w10 > 0 else np.nan,
+        "ah_coverage": cov,
+        "ah_dispersion": disp,
+    }
 
 
 def _group_ah(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, float | None, int]], rows: list[int]) -> float:

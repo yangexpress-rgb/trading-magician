@@ -25,13 +25,15 @@ export const AFTERHOURS_TO = '20:00';
 /** Minutes after the close the window starts: the closing auction's 16:00 bar is left out. */
 export const AFTERHOURS_AFTER_CLOSE_MIN = 5;
 /**
- * A last after-hours price further than this from the day's own close (10%) is a large move: it
+ * A last after-hours price further than this from the day's own close (5%) is a large move: it
  * counts only when confirmed (owner, 2026-12-19, replacing the 30% "other company" check, which
- * emptied 16 rows of which none was another company and most were real moves).
+ * emptied 16 rows of which none was another company and most were real moves). First set at
+ * 10%; extended to 5% by the owner's rule because single-bar 5-10% moves without a release moved
+ * ah_move by up to 0.066 (SPX) and 0.170 (NDX) percentage points, above his 0.02 bar.
  */
-export const AFTERHOURS_LARGE_MOVE = 0.1;
+export const AFTERHOURS_LARGE_MOVE = 0.05;
 /**
- * A large move is confirmed by this many bars (after closing prints) beyond 10% from the close
+ * A large move is confirmed by this many bars (after closing prints) beyond 5% from the close
  * on the same side as the last price.
  */
 export const AFTERHOURS_CONFIRM_BARS = 2;
@@ -40,7 +42,7 @@ export const AFTERHOURS_RELEASE_CUT = '21:25';
 /** A half day's close: a release from then, filed as during the session, is the evening's. */
 const HALF_DAY_CLOSE = '13:00';
 /** The rule a day was read under (`lab.afterhours_day.rule`): `--again large` skips days read under it. */
-export const AFTERHOURS_RULE = 'large-move 1';
+export const AFTERHOURS_RULE = 'large-move 2';
 /**
  * A day is read only once this share of its members have their official close for it in the
  * daily bars (owner's review of PR 737): the closing-print and other-company checks need it, and
@@ -123,13 +125,13 @@ export interface AfterHoursRow {
    */
   ahOtherCompany: boolean;
   /**
-   * Bars (closing prints left out) whose close is more than 10% from the day's official close, on
+   * Bars (closing prints left out) whose close is more than 5% from the day's official close, on
    * the same side as the last price.
    */
   ahLargeBars: number;
   /**
-   * The last price is more than 10% from the close with no release that evening and fewer than
-   * two bars beyond 10%: the row is kept (it traded), but its price is not read as a move.
+   * The last price is more than 5% from the close with no release that evening and fewer than
+   * two bars beyond 5%: the row is kept (it traded), but its price is not read as a move.
    */
   ahUnconfirmed: boolean;
 }
@@ -192,9 +194,9 @@ export function summarizeAfterHours(
 }
 
 /**
- * Is this row's last price an unconfirmed large move? True when it is more than 10% from the
+ * Is this row's last price an unconfirmed large move? True when it is more than 5% from the
  * member's own close that day as traded, the member had no release out that evening by 21:25,
- * and fewer than two bars traded beyond 10% (one lone bar: a bad print, as on 2019-06-24). Uses
+ * and fewer than two bars traded beyond 5% (one lone bar: a bad print, as on 2019-06-24). Uses
  * only what is known by the evening's 21:30 freeze, never the next day's open. No after-hours
  * price or no daily bar: not judged.
  */
@@ -324,7 +326,7 @@ export async function fetchAfterHoursDay(
   const kept = rows.map((r) => {
     if (!unconfirmedAfterHours(r, closes.get(r.symbol), released.has(r.symbol))) return r;
     unconfirmed.push(
-      `${r.symbol} as ${r.ticker} (last after-hours ${r.ahLast}, the day's close ${closes.get(r.symbol)?.toFixed(2)}, ${r.ahLargeBars} bar(s) beyond 10%, no release)`,
+      `${r.symbol} as ${r.ticker} (last after-hours ${r.ahLast}, the day's close ${closes.get(r.symbol)?.toFixed(2)}, ${r.ahLargeBars} bar(s) beyond 5%, no release)`,
     );
     return { ...r, ahUnconfirmed: true };
   });
@@ -464,7 +466,7 @@ export async function afterHoursCoverage(sql: postgres.Sql): Promise<AfterHoursC
 
 /**
  * The days to read again under the large-move rule: any stored row emptied by the retired 30%
- * check, or with a last price more than 10% from the day's close (the rule needs the bars,
+ * check, or with a last price more than 5% from the day's close (the rule needs the bars,
  * which are not kept), on a day not yet read under the rule (so a stopped run resumes).
  */
 export async function largeMoveDays(sql: postgres.Sql): Promise<string[]> {
