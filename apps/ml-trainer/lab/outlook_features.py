@@ -548,6 +548,24 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
             }
         before[index] = per_year
     out["members_before_first_count"] = before
+    # Member-days whose weight rests on an estimate carried back before the filing of its first
+    # point (owner's review of PR 716: should be none). The weight on a day uses the count of the
+    # session before, in force from the day after the filing.
+    day_no = np.array(dates, dtype="datetime64[D]")
+    carried: dict[str, dict[str, int]] = {}
+    for index in ol.INDEXES:
+        M = lake.member[index]
+        per: dict[str, int] = {}
+        for k in range(M.shape[0]):
+            pts = ol.ESTIMATED_COUNTS.get(lake.symbol[k])
+            if not pts or not M[k].any():
+                continue
+            first = np.datetime64(min(d for d, *_ in pts), "D")
+            used = M[k, 1:] & (lake.SRC[k, :-1] == ol.SRC_ESTIMATE) & (day_no[:-1] <= first)
+            if used.any():
+                per[lake.symbol[k]] = int(used.sum())
+        carried[index] = per
+    out["member_days_on_carried_back_estimates"] = carried
     out["label_check"] = labels
     if inp.earnings is None:
         out["earnings"] = "left out (--no-earnings): earnings columns are empty"

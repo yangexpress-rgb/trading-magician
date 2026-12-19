@@ -275,6 +275,7 @@ def test_the_manifest_reports_label_checks_count_sources_and_earnings(tmp_path):
     assert len(notes["not_cut_by_check"]) == 4
     assert "not checked against the schedules published in advance" in notes["events_note"]
     assert notes["members_before_first_count"] == {"spx": {}, "ndx": {}}
+    assert notes["member_days_on_carried_back_estimates"] == {"spx": {}, "ndx": {}}
     m = f.write(built, tmp_path, None, None, notes)
     assert m["inputs"]["label_check"] == notes["label_check"]
 
@@ -367,3 +368,15 @@ def test_the_nasdaq_100_rows_of_two_holidays_before_2016_are_closed_days():
     # Mac, 2026-12-19: the Nasdaq-100 file repeats the prior close on 1998-07-03 and 2001-01-01.
     assert ol.closed_day(dt.date(1998, 7, 3)) and ol.closed_day(dt.date(2001, 1, 1))
     assert not ol.closed_day(dt.date(1999, 12, 31)) and not ol.closed_day(dt.date(1995, 1, 16))
+
+
+def test_the_manifest_counts_member_days_on_an_estimate_carried_back_before_its_filing(monkeypatch):
+    # Owner's review of PR 716: an estimate read before the filing of its first point is look-ahead.
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    built = f.build(inp, first=dates[1])
+    filed = dates[100]
+    monkeypatch.setitem(ol.ESTIMATED_COUNTS, "S0", ((str(filed), 3e8, "10-K 0000000000-00-000000"),))
+    inp.lake.SRC[0, :] = ol.SRC_ESTIMATE
+    # The weights from the second day to the day after the filing use a count of a day not after it.
+    assert f.describe(inp, built)["member_days_on_carried_back_estimates"] == {"spx": {"S0": 101}, "ndx": {"S0": 101}}
