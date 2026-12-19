@@ -30,11 +30,14 @@ import numpy as np
 
 from lab import outlook as ol
 
-FEATURE_VERSION = "outlook-features 1"
-VERSION_DIR = "v1"
+#: outlook-model 4 (Drive spec "new-data version" v1, reading 52): version 2 adds the after-hours
+#: family (evening) and the sentiment family (Cboe SKEW, VIX futures term structure). Version 1's
+#: table stays where it is: outlook-model 3, its live file and its parity test read v1.
+FEATURE_VERSION = "outlook-features 2"
+VERSION_DIR = "v2"
 FIRST_SESSION = dt.date(2016, 1, 5)  # the lake starts 2016-01-04; a session needs its prior close
 CROSS_ASSET = ("TLT", "HYG", "LQD", "GLD", "UUP", "USO")
-SERIES = ("spx", "ndx", "vix", "vix9d", "vix3m", "vvix", "vxn", "vxn_fred", "baa10y", "t10y2y")
+SERIES = ("spx", "ndx", "vix", "vix9d", "vix3m", "vvix", "vxn", "vxn_fred", "baa10y", "t10y2y", "skew")
 SECTORS = (
     "Information Technology",
     "Health Care",
@@ -52,7 +55,10 @@ SECTOR_KEY = {s: s.lower().replace(" ", "_") for s in SECTORS}
 GICS_2018_FROM = dt.date(2018, 9, 24)
 GICS_2023_FROM = dt.date(2023, 3, 17)
 PREMARKET_CUTOFF = dt.time(9, 5)
-FAMILIES = ("own", "vol", "members", "cross", "calendar", "setups", "premarket", "earnings")
+FAMILIES = ("own", "vol", "members", "cross", "calendar", "setups", "premarket", "earnings", "afterhours", "sentiment")
+#: The after-hours window (reading 52): trades from 16:05 (13:05 on a half day), so the closing
+#: auction's prints in the 16:00 bar are never read as after-hours trading, to 20:00.
+AFTERHOURS_TO = dt.time(20, 0)
 LABELS = ("cc", "oc", "co")
 #: The member-free history before the members' bars (reading 6): index-level columns and the
 #: official close-to-close label from here to the session before FIRST_SESSION.
@@ -153,6 +159,26 @@ def monthly_opex(y: int, month: int) -> dt.date:
     return d if is_session(d) else prev_session(d)
 
 
+def vx_expiry(y: int, month: int) -> dt.date:
+    """A monthly VIX future's final settlement date (Cboe's rule, reading 52): 30 days before the
+    next month's SPX expiry Friday (that Friday moved to the session before when it is a holiday,
+    as ``monthly_opex``), moved to the session before when it is a holiday itself. Real early
+    ones: 2019-03-19, 2022-03-15, 2024-06-18, 2025-03-18, 2026-05-19."""
+    ny, nm = (y + 1, 1) if month == 12 else (y, month + 1)
+    d = monthly_opex(ny, nm) - dt.timedelta(days=30)
+    return d if is_session(d) else prev_session(d)
+
+
+def vx_pair(day: dt.date) -> tuple[dt.date, dt.date]:
+    """The front and second monthly VIX futures on ``day``: the next two monthly expiries after
+    it (a contract on its own final settlement day is no longer the front month)."""
+    y, m = day.year, day.month
+    if vx_expiry(y, m) <= day:
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    y2, m2 = (y + 1, 1) if m == 12 else (y, m + 1)
+    return vx_expiry(y, m), vx_expiry(y2, m2)
+
+
 def calendar_features(day: dt.date, events: dict[str, set[dt.date]]) -> dict[str, float]:
     """What the calendar says about session ``day`` (known long before it)."""
     prev, nxt = prev_session(day), next_session(day)
@@ -224,6 +250,10 @@ class Inputs:
     events: dict[str, set[dt.date]] = field(default_factory=dict)
     # Publishers' rows dated on a day the NYSE was closed, left out by ol.load_series.
     closed_rows: dict[str, list[dt.date]] = field(default_factory=dict)
+    # Members' after-hours on each day: symbol -> (bars, last price by 20:00, trades) (reading 52).
+    afterhours: dict[dt.date, dict[str, tuple[int, float | None, int]]] = field(default_factory=dict)
+    # VIX futures per settlement day: each monthly contract's settlement by its final settlement date.
+    vx: dict[dt.date, dict[dt.date, float]] = field(default_factory=dict)
 
 
 def filed_counts_only(lake: ol.Lake) -> ol.Lake:
@@ -292,7 +322,12 @@ def load_inputs(
     if through is not None:
         series = {k: {d: v for d, v in s.items() if d <= through} for k, s in series.items()}
         etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
-    return Inputs(lake, series, premarket, etf, sector, rows, events, closed)
+    # After-hours and VIX futures are of the prior close's own day and before: cut at ``through``.
+    # A one-session build (live, the no-lookahead check) needs only its 20 sessions before.
+    since = str(through - dt.timedelta(days=60)) if (through and next_day) else None
+    afterhours = ol.load_afterhours(conn, str(through) if through else None, since=since)
+    vx = ol.load_vx(conn, str(through) if through else None)
+    return Inputs(lake, series, premarket, etf, sector, rows, events, closed, afterhours, vx)
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +459,85 @@ def _year_of(days: list[dt.date]) -> np.ndarray:
     return np.array([d.year for d in days])
 
 
+def model4_inputs(inp: Inputs, built: Built) -> dict[str, Any]:
+    """What the manifest says about version 2's new inputs (reading 52): sessions per year with and
+    without the members' after-hours, median after-hours coverage by index weight per year
+    (coverage grows over the years, so a model reading ``ah_coverage`` may read the year: the CV
+    report says whether any does), and the SKEW and VIX futures' first day and sessions missing
+    per year from it."""
+    out: dict[str, Any] = {}
+    for index in ol.INDEXES:
+        c = built.columns[index]
+        yrs = _year_of(built.days)
+        cov = np.asarray(c.get("ah_coverage", np.full(len(built.days), np.nan)), float)
+        per: dict[str, Any] = {}
+        for y in sorted(set(yrs.tolist())):
+            k = yrs == y
+            ok = np.isfinite(cov[k])
+            per[str(y)] = {
+                "sessions": int(k.sum()),
+                "without_afterhours": int((~ok).sum()),
+                "median_coverage_pct": round(100 * float(np.median(cov[k][ok])), 2) if ok.any() else None,
+            }
+        out[f"afterhours_{index}"] = per
+    S = index_series(inp)
+    gyr = _year_of(S.grid)
+    vx_held = np.array([_vx_at(inp.vx, S.grid, g) is not None for g in range(len(S.grid))])
+    for name, held in (("skew", np.isfinite(S.V["skew"])), ("vx_front_and_second", vx_held)):
+        fin = np.flatnonzero(held)
+        if not len(fin):
+            out[name] = "not held"
+            continue
+        live = (np.arange(len(S.grid)) >= fin[0]) & (gyr >= FIRST_SESSION.year)
+        out[name] = {
+            "first_day": str(S.grid[fin[0]]),
+            "missing_sessions_by_year": {str(y): int((~held & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))},
+        }
+    return out
+
+
+#: The freezes a column must be in hand by (reading 38): the evening at 21:30 on the day of the
+#: value, the pre-open at 09:10 on the next session.
+FREEZE_EVENING = dt.time(21, 30)
+#: The evening's releases count when out by 21:25, the time the live evening refresh starts from
+#: (companion EVENING_REFRESH_AFTER_OPEN_MIN): one cut on both sides, as the pre-open's 09:05.
+EVENING_RELEASE_CUT = dt.time(21, 25)
+HALF_DAY_CLOSE = dt.time(13, 0)
+FREEZE_PREOPEN = dt.time(9, 10)
+
+
+def availability(conn: Any) -> dict[str, Any]:
+    """When this computer first held each day's SKEW, VIX futures and after-hours (reading 52):
+    only days first seen within three days of their date count (a backfill's first_seen is the
+    fetch time, not the posting time). Per input, how many such days and the share in hand by
+    the evening freeze (21:30 that day) and by the pre-open freeze (09:10 the next session)."""
+    tz = _ny()
+    out: dict[str, Any] = {}
+    queries = {
+        "skew": "select day, first_seen from lab.index_series where series = 'skew'",
+        "vx_settlement": "select day, min(first_seen) from lab.vx_settlement group by day",
+        "afterhours": "select day, fetched_at from lab.afterhours_day",
+    }
+    for name, q in queries.items():
+        table = {"skew": "lab.index_series", "vx_settlement": "lab.vx_settlement", "afterhours": "lab.afterhours_day"}[name]
+        if not conn.execute("select to_regclass(%s) is not null", (table,)).fetchone()[0]:
+            out[name] = "not held"
+            continue
+        seen = []
+        for d, at in conn.execute(q).fetchall():
+            local = at.astimezone(tz)
+            if (local.date() - d).days <= 3:
+                seen.append((d, local))
+        evening = sum(1 for d, at in seen if at <= dt.datetime.combine(d, FREEZE_EVENING, tz))
+        preopen = sum(1 for d, at in seen if at <= dt.datetime.combine(next_session(d), FREEZE_PREOPEN, tz))
+        out[name] = {
+            "days_seen_live": len(seen),
+            "in_hand_by_2130_pct": round(100 * evening / len(seen), 1) if seen else None,
+            "in_hand_by_0910_next_pct": round(100 * preopen / len(seen), 1) if seen else None,
+        }
+    return out
+
+
 def describe(inp: Inputs, built: Built) -> dict[str, Any]:
     """What the manifest says about the inputs behind the table (owner's review of PR 709)."""
     lake = inp.lake
@@ -442,6 +556,7 @@ def describe(inp: Inputs, built: Built) -> dict[str, Any]:
         live = np.arange(len(arr)) >= fin[0]
         gaps[name] = {str(y): int((~np.isfinite(arr) & live & (gyr == y)).sum()) for y in sorted(set(gyr[live].tolist()))}
     out["missing_official_sessions"] = gaps
+    out["model4_inputs"] = model4_inputs(inp, built)
     # Publishers' rows dated on a day the NYSE was closed (weekends always, from 2016 the NYSE
     # calendar's holidays too): left out when the series are loaded, so no reader sees them.
     out["official_rows_on_closed_days"] = {
@@ -627,7 +742,7 @@ class IndexSeries:
     grid: list[dt.date]
     at: dict[dt.date, int]
     P: dict[str, np.ndarray]  # spx, ndx official closes (raw)
-    V: dict[str, np.ndarray]  # vix, vix9d, vix3m, vvix
+    V: dict[str, np.ndarray]  # vix, vix9d, vix3m, vvix, skew
     vxn: np.ndarray
     baa: np.ndarray
     baa20: np.ndarray
@@ -646,7 +761,7 @@ def index_series(inp: Inputs) -> IndexSeries:
         grid,
         {d: g for g, d in enumerate(grid)},
         {k: _aligned(inp.series.get(k, {}), grid) for k in ("spx", "ndx")},
-        {k: _aligned(inp.series.get(k, {}), grid) for k in ("vix", "vix9d", "vix3m", "vvix")},
+        {k: _aligned(inp.series.get(k, {}), grid) for k in ("vix", "vix9d", "vix3m", "vvix", "skew")},
         vxn,
         baa,
         baa20,
@@ -799,11 +914,16 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
         # Members' pre-market activity (weighted trade count by 09:05) on each session that any
         # row needs, its own day and the 20 before, so a one-session build sees the same history.
         act = np.full(T, np.nan)
+        # The same for the after-hours of each row's prior close (weighted trade count, reading 52).
+        ah_act = np.full(T, np.nan)
         for t2 in sorted({u for t in idx_t for u in range(max(1, t - 20), t + 1)}):
             pm2 = inp.premarket.get(dates[t2])
+            rows2 = np.flatnonzero(lake.member[index][:, t2] & (W[:, t2] > 0))
             if pm2 is not None:
-                rows2 = np.flatnonzero(lake.member[index][:, t2] & (W[:, t2] > 0))
                 act[t2] = float(sum(W[k, t2] * pm2.get(lake.symbol_on(k, t2), (0, None, None))[0] for k in rows2))
+            ah2 = inp.afterhours.get(dates[t2 - 1])
+            if ah2 is not None:
+                ah_act[t2] = float(sum(W[k, t2] * ah2.get(lake.symbol_on(k, t2 - 1), (0, None, 0))[2] for k in rows2))
 
         for k_row, t in enumerate(idx_t):
             l = t - 1
@@ -888,6 +1008,35 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
                 no = inp.earnings is None
                 put(f"earn_weight{tag}", "earnings", "preopen", np.nan if no else float(W[ks, t].sum()) if ks else 0.0)
                 put(f"earn_pre_move{tag}", "earnings", "preopen", _group_pre(lake, W, t, pm, ks) if (ks and pm is not None) else np.nan)
+            # 9. After-hours on the prior close's day, 16:05-20:00 (evening, reading 52), and the
+            # members that reported after that close: all rows, and confirmed foreign rows only.
+            ah = inp.afterhours.get(dates[l])
+            ahs = _afterhours(lake, W, t, ah, members) if ah is not None else None
+            for k in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion"):
+                put(k, "afterhours", "close", ahs[k] if ahs else np.nan)
+            past = ah_act[max(0, t - 20) : t]
+            base = float(np.nanmean(past)) if np.isfinite(past).sum() >= 10 else np.nan
+            put("ah_volume_rel", "afterhours", "close", ah_act[t] / base - 1 if ahs and np.isfinite(base) and base > 0 else np.nan)
+            for tag, src in (("", by_day), ("_confirmed", by_conf)):
+                ks = _after_close(src, dates[l], members)
+                no = inp.earnings is None
+                put(f"ah_earn_weight{tag}", "afterhours", "close", np.nan if no else float(W[ks, t].sum()) if ks else 0.0)
+                put(f"ah_earn_move{tag}", "afterhours", "close", _group_ah(lake, W, t, ah, ks) if (ks and ah is not None) else np.nan)
+            # 10. Sentiment and positioning (reading 52). SKEW of the prior close, pre-open only until
+            # the arrival log shows it in hand at 21:30; the VIX futures' settlement of the prior
+            # close for the pre-open, of the session before it for the evening.
+            g_l = g_rows[k_row] - 1
+            sk = S.V["skew"]
+            put("sent_skew", "sentiment", "preopen", sk[g_l] if g_l >= 0 else np.nan)
+            put("sent_skew_chg_5", "sentiment", "preopen", sk[g_l] - sk[g_l - 5] if g_l >= 5 else np.nan)
+            # The 5-session change reads the same two contracts five sessions back, so a roll is
+            # never read as a change (owner's review of PR 736).
+            for suffix, snap, g_v in (("", "preopen", g_l), ("_prev", "close", g_l - 1)):
+                vx = _vx_at(inp.vx, S.grid, g_v)
+                then = _vx_ratio(inp.vx, S.grid, g_v - 5, vx[2], vx[3]) if vx else None
+                put(f"sent_vx_ratio{suffix}", "sentiment", snap, vx[0] if vx else np.nan)
+                put(f"sent_vx_ratio{suffix}_chg_5", "sentiment", snap, vx[0] - then if (vx and then is not None) else np.nan)
+                put(f"sent_vx1_days{suffix}", "sentiment", snap, float(vx[1]) if vx else np.nan)
             # Labels of session t (never read by a feature).
             g_t = S.at[dates[t]]
             put("label_cc", "label", "label", raw[g_t] / raw[g_t - 1] - 1 if g_t >= 1 else np.nan)
@@ -994,6 +1143,103 @@ def _group_pre(lake: ol.Lake, W: np.ndarray, t: int, pm: dict[str, tuple[int, fl
             num += W[k, t] * r
             den += W[k, t]
     return num / den if den > 0 else np.nan
+
+
+def _member_ah(lake: ol.Lake, t: int, ah: dict[str, tuple[int, float | None, int]], k: int) -> tuple[int, float | None]:
+    """A member's after-hours bars and move on the prior close's day (``t - 1``) against that
+    day's own close as traded. A split takes effect at the next open, so none is read here."""
+    bars, last, _ = ah.get(lake.symbol_on(k, t - 1), (0, None, 0))
+    base = lake.R[k, t - 1]
+    if not (bars > 0 and last is not None and np.isfinite(base) and base > 0):
+        return bars, None
+    r = last / base - 1
+    return bars, (r if abs(r) <= ol.BAD_MOVE else None)
+
+
+def _afterhours(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, float | None, int]], members: np.ndarray) -> dict[str, float]:
+    """The after-hours family of session t (reading 52), at t's weights (known at the prior close):
+    the implied index move by 20:00 (members without a trade count as 0%, a move beyond
+    ``ol.BAD_MOVE`` is left out as a bad print), the same for the ten largest weights alone, the
+    weight with a trade, and the weighted spread of the members' moves."""
+    w = W[members, t]
+    top = set(members[np.argsort(-w)[:10]].tolist())
+    cov = move = m10 = w10 = 0.0
+    moves, ws = [], []
+    for k in members:
+        wt = float(W[k, t])
+        if k in top:
+            w10 += wt
+        bars, r = _member_ah(lake, t, ah, k)
+        if bars > 0:
+            cov += wt
+        if r is None:
+            continue
+        move += wt * r
+        if k in top:
+            m10 += wt * r
+        moves.append(r)
+        ws.append(wt)
+    if ws and sum(ws) > 0:
+        m, a = np.array(moves), np.array(ws)
+        mean = (a * m).sum() / a.sum()
+        disp = math.sqrt((a * (m - mean) ** 2).sum() / a.sum())
+    else:
+        disp = np.nan
+    return {"ah_move": move, "ah_move_top10": m10 / w10 if w10 > 0 else np.nan, "ah_coverage": cov, "ah_dispersion": disp}
+
+
+def _group_ah(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, float | None, int]], rows: list[int]) -> float:
+    num = den = 0.0
+    for k in rows:
+        _, r = _member_ah(lake, t, ah, k)
+        if r is not None:
+            num += W[k, t] * r
+            den += W[k, t]
+    return num / den if den > 0 else np.nan
+
+
+def _after_close(
+    by_day: dict[dt.date, list[tuple[int, str, dt.datetime | None, str, str]]], day: dt.date, members: np.ndarray
+) -> list[int]:
+    """Members (rows) with a release after the close of ``day`` that was out by 21:25
+    (``EVENING_RELEASE_CUT``); a release without a time (foreign rows) counts, as in the pre-open's
+    columns. On a half day the close is 13:00: a release from then is filed as during the session
+    (the release table's classes follow the full day) but is the evening's all the same."""
+    keep = set(members.tolist())
+    tz = _ny()
+    half = early_close(day)
+
+    def evening(e: tuple[int, str, dt.datetime | None, str, str]) -> bool:
+        _k, session, at, _src, _conf = e
+        local = at.astimezone(tz).time() if at is not None else None
+        if local is not None and local > EVENING_RELEASE_CUT:
+            return False
+        if session == "after_close":
+            return True
+        return half and session == "during_session" and local is not None and local >= HALF_DAY_CLOSE
+
+    return sorted({e[0] for e in by_day.get(day, []) if e[0] in keep and evening(e)})
+
+
+def _vx_ratio(vx: dict[dt.date, dict[dt.date, float]], grid: list[dt.date], g: int, front: dt.date, second: dt.date) -> float | None:
+    """Second over front month settlement of these two contracts on grid session ``g``."""
+    if g < 0:
+        return None
+    s = vx.get(grid[g], {})
+    a, b = s.get(front), s.get(second)
+    return b / a if (a and b and a > 0 and b > 0) else None
+
+
+def _vx_at(vx: dict[dt.date, dict[dt.date, float]], grid: list[dt.date], g: int) -> tuple[float, int, dt.date, dt.date] | None:
+    """The VIX futures on grid session ``g``: second over front month settlement, the calendar
+    days to the front month's final settlement, and the two contracts. None unless both of the
+    next two monthly expiries have a settlement that day (never the second and third)."""
+    if g < 0:
+        return None
+    d = grid[g]
+    front, second = vx_pair(d)
+    r = _vx_ratio(vx, grid, g, front, second)
+    return None if r is None else (r, (front - d).days, front, second)
 
 
 def _releases(
@@ -1148,6 +1394,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--check", type=int, default=0, help="Sessions to rebuild cut at their prior close (no-lookahead test)")
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--no-earnings", action="store_true", help="Build without lab.earnings_release (earnings columns empty)")
+    p.add_argument("--days", help="Sessions always in the no-lookahead check, comma-separated (e.g. two heavy earnings evenings)")
     a = p.parse_args(argv)
     import time  # noqa: PLC0415
 
@@ -1163,7 +1410,9 @@ def main(argv: list[str] | None = None) -> int:
         built = build(inp)
         history = build_history(inp)
         t2 = time.time()
-        manifest = write(built, out_dir, through, history, describe(inp, built))
+        notes_in = describe(inp, built)
+        notes_in["model4_availability"] = availability(conn)
+        manifest = write(built, out_dir, through, history, notes_in)
         ol.emit(stage="features", sessions=manifest["sessions"], columns=len(manifest["columns"]), load_s=round(t1 - t0, 1), build_s=round(t2 - t1, 1))
         print(f"{manifest['sessions']} sessions {manifest['first']}..{manifest['last']}, {len(manifest['columns'])} columns; data sha256 {manifest['data_sha256']}")
         notes = manifest.get("inputs", {})
@@ -1180,10 +1429,11 @@ def main(argv: list[str] | None = None) -> int:
         if a.check:
             rng = np.random.default_rng(a.seed)
             pool = [d for d in built.days if dt.date(2016, 11, 1) <= d <= dt.date(2024, 12, 31)]
-            sample = sorted(rng.choice(len(pool), size=min(a.check, len(pool)), replace=False).tolist())
+            named = [dt.date.fromisoformat(x) for x in (a.days or "").split(",") if x]
+            pool = [d for d in pool if d not in named]
+            sample = sorted(rng.choice(len(pool), size=max(0, min(a.check - len(named), len(pool))), replace=False).tolist())
             report = []
-            for k in sample:
-                day = pool[k]
+            for day in sorted([pool[k] for k in sample] + [d for d in named if d in built.days]):
                 prior = built.days[built.days.index(day) - 1]
                 cut_inp = load_inputs(conn, events, prior, next_day=day, earnings=not a.no_earnings)
                 cut = build(cut_inp, only=day)

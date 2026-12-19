@@ -1070,6 +1070,48 @@ def load_premarket(conn: Any, through: str | None = None, only: str | None = Non
     return by
 
 
+def load_afterhours(
+    conn: Any, through: str | None = None, only: str | None = None, since: str | None = None
+) -> dict[dt.date, dict[str, tuple[int, float | None, int]]]:
+    """Per day and symbol: the members' after-hours trading on that day from 16:05 to 20:00
+    (13:05 on half days), outlook-model 4 section 2a: bars, the last price by 20:00 and the
+    number of trades. A store without the table (not fetched yet) gives nothing, so the
+    after-hours columns stay empty, never zero."""
+    if not conn.execute("select to_regclass('lab.afterhours_day') is not null").fetchone()[0]:
+        return {}
+    where, args = ("and d.day = %s::date", (only,)) if only else ("and d.day <= %s::date", (through,)) if through else ("", ())
+    if since:
+        where, args = f"{where} and d.day >= %s::date", (*args, since)
+    # Only days whose fetch finished with some member trading count as held: a day never fetched,
+    # or fetched while the bar source was down, gives empty columns, never 0% coverage.
+    by: dict[dt.date, dict[str, tuple[int, float | None, int]]] = {}
+    for (d,) in conn.execute(f"select d.day from lab.afterhours_day d where d.with_bars > 0 {where}", args).fetchall():
+        by[d] = {}
+    for d, s, bars, last, trades in conn.execute(
+        "select a.day, a.symbol, a.ah_bars, a.ah_last, a.ah_trades from lab.afterhours a"
+        f" join lab.afterhours_day d on d.day = a.day where d.with_bars > 0 {where}",
+        args,
+    ).fetchall():
+        by[d][s] = (int(bars), None if last is None else float(last), int(trades))
+    return by
+
+
+def load_vx(conn: Any, through: str | None = None) -> dict[dt.date, dict[dt.date, float]]:
+    """Per settlement day, every monthly VIX future's daily settlement by its final settlement
+    date (outlook-model 4 section 2b), from Cboe's free per-contract files as held in
+    ``lab.vx_settlement``. Which two are the front and second month is the feature build's
+    (``outlook_features.vx_pair``: the next two monthly expiries by Cboe's calendar, so a missing
+    front row never lets the second and third pass as a pair). Nothing when not fetched yet."""
+    if not conn.execute("select to_regclass('lab.vx_settlement') is not null").fetchone()[0]:
+        return {}
+    where, args = ("where day <= %s::date", (through,)) if through else ("", ())
+    by: dict[dt.date, dict[dt.date, float]] = defaultdict(dict)
+    for expiry, d, settle in conn.execute(f"select expiry, day, settle from lab.vx_settlement {where}", args).fetchall():
+        if expiry > d and settle is not None and settle > 0:
+            by[d][expiry] = float(settle)
+    return dict(by)
+
+
 # ---------------------------------------------------------------------------
 # The day table: what the members say about each day
 
