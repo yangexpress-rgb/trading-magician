@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -36,7 +37,28 @@ def test_the_nyse_calendar_knows_holidays_early_closes_and_opex():
     assert f.calendar_features(dt.date(2024, 6, 6), events)["cal_month_first3"] == 0
 
 
-def _inputs(lake, dates, official, vix, pm, through=None, next_day=None):
+def _afterhours(lake, dates):
+    """Members' after-hours by day: member 11 has no trade on even days, the rest move a little."""
+    ah = {}
+    for t, d in enumerate(dates[: min(len(dates) - 1, lake.R.shape[1])]):
+        if not np.isfinite(lake.R[0, t]):
+            continue
+        ah[d] = {}
+        for k in range(len(lake.ids)):
+            if k == 11 and t % 2 == 0:
+                ah[d][f"S{k}"] = (0, None, 0)
+                continue
+            move = 0.001 * ((k + t) % 7 - 3)
+            ah[d][f"S{k}"] = (5, float(lake.R[k, t]) * (1 + move), 10 + k + t % 5)
+    return ah
+
+
+def _vx(dates, vix):
+    """Front and second VIX futures: front settles 1-21 days later, a contango of 3-6%."""
+    return {d: (vix[d] * 1.02, vix[d] * (1.05 + 0.001 * (t % 30)), d + dt.timedelta(days=1 + t % 21)) for t, d in enumerate(dates) if d in vix}
+
+
+def _inputs(lake, dates, official, vix, pm, through=None, next_day=None, ah=None, vx=None):
     rng = np.random.default_rng(3)
     T = len(dates)
     etf = {s: dict(zip(dates, (100 * np.cumprod(1 + rng.normal(0, 0.005, T))).tolist())) for s in f.CROSS_ASSET}
@@ -50,7 +72,10 @@ def _inputs(lake, dates, official, vix, pm, through=None, next_day=None):
         "vxn": {d: v * 1.25 for d, v in vix.items()},
         "baa10y": {d: 1.8 + 0.001 * k for k, d in enumerate(dates)},
         "t10y2y": {d: 0.2 - 0.001 * k for k, d in enumerate(dates)},
+        "skew": {d: 120.0 + (k % 9) for k, d in enumerate(dates)},
     }
+    ah = _afterhours(lake, dates) if ah is None else ah
+    vx = _vx(dates, vix) if vx is None else vx
     sector = {i: (f.SECTORS[int(i) % 3], f.SECTORS[int(i) % 3], f.SECTORS[int(i) % 3]) for i in lake.ids}
     at = lambda d, h, m: dt.datetime(d.year, d.month, d.day, h, m, tzinfo=NY)  # noqa: E731
     earnings = [
@@ -65,8 +90,10 @@ def _inputs(lake, dates, official, vix, pm, through=None, next_day=None):
         series |= {k: {d: v for d, v in series[k].items() if d < through} for k in ("baa10y", "t10y2y")}
         etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
         pm = {d: v for d, v in pm.items() if d <= next_day}
+        ah = {d: v for d, v in ah.items() if d <= through}
+        vx = {d: v for d, v in vx.items() if d <= through}
     events = {"FOMC": {dates[150]}, "CPI": {dates[120]}, "NFP": {dates[100]}}
-    return f.Inputs(lake, series, pm, etf, sector, earnings, events)
+    return f.Inputs(lake, series, pm, etf, sector, earnings, events, afterhours=ah, vx=vx)
 
 
 def _cut(full_lake, t):
@@ -234,9 +261,10 @@ def test_a_missing_official_close_leaves_the_columns_that_span_it_empty():
 def test_built_without_earnings_the_earnings_columns_are_empty_not_zero(monkeypatch):
     _, full, dates, official, vix, pm = world(330)
     inp = _inputs(full, dates, official, vix, pm)
-    none = f.Inputs(inp.lake, inp.series, inp.premarket, inp.etf, inp.sector, None, inp.events)
+    none = replace(inp, earnings=None)
     c = f.build(none, only=dates[201]).columns["spx"]
     assert np.isnan(c["earn_weight"][0]) and np.isnan(c["earn_weight_confirmed"][0])
+    assert np.isnan(c["ah_earn_weight"][0]) and np.isnan(c["ah_earn_move_confirmed"][0])
     assert f.describe(none, f.build(none, first=dates[1]))["earnings"].startswith("left out")
 
     # A store without the earnings table stops the build (it used to read as no releases).
@@ -424,3 +452,103 @@ def test_the_snapshots_baseline_inputs_and_named_setups_are_the_tables():
                     assert (np.isnan(a) and np.isnan(v)) or a == pytest.approx(v, rel=1e-12, abs=1e-15), (day, kind, index, name)
                     checked += name.startswith("setup_") and np.isnan(v)
     assert checked > 0
+
+
+def test_the_after_hours_columns_read_the_prior_closes_evening_at_its_weights():
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    t = 201
+    c = f.build(inp, only=dates[t]).columns["spx"]
+    W = f.ol.weights(full, "spx", prior_only=True)
+    ks = np.flatnonzero(full.member["spx"][:, t] & (W[:, t] > 0))
+    l = t - 1
+    moves = {k: (inp.afterhours[dates[l]][f"S{k}"][1] / full.R[k, l] - 1) for k in ks if inp.afterhours[dates[l]][f"S{k}"][0] > 0}
+    # Member 11 has no trade on this evening (l even): its weight is not covered and counts 0%.
+    assert l % 2 == 0 and 11 not in moves
+    assert np.isclose(c["ah_move"][0], sum(W[k, t] * r for k, r in moves.items()))
+    assert np.isclose(c["ah_coverage"][0], W[list(moves), t].sum()) and c["ah_coverage"][0] < W[ks, t].sum()
+    assert np.isfinite(c["ah_move_top10"][0]) and c["ah_dispersion"][0] > 0
+    assert np.isfinite(c["ah_volume_rel"][0])
+    # Member 0 reported at 16:05 after that close, member 3 (foreign, no time) after it too.
+    assert np.isclose(c["ah_earn_weight"][0], W[[0, 3], t].sum())
+    assert np.isclose(c["ah_earn_weight_confirmed"][0], W[[0], t].sum())
+    assert np.isclose(c["ah_earn_move_confirmed"][0], moves[0])
+    # A quiet evening has no reports: weight 0, the move empty.
+    q = f.build(inp, only=dates[250]).columns["spx"]
+    assert q["ah_earn_weight"][0] == 0 and np.isnan(q["ah_earn_move"][0])
+    # Every after-hours column is evening (close); a model never reads them before they exist.
+    for name in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_weight", "ah_earn_move_confirmed"):
+        assert f.build(inp, only=dates[t]).families[name] == ("afterhours", "close"), name
+
+
+def test_an_evening_without_after_hours_leaves_its_columns_empty_never_zero():
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    gone = replace(inp, afterhours={d: v for d, v in inp.afterhours.items() if d != dates[200]})
+    c = f.build(gone, only=dates[201]).columns["spx"]
+    for name in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_move"):
+        assert np.isnan(c[name][0]), name
+    # The release weight is known without the bars; its move is not.
+    assert c["ah_earn_weight"][0] > 0
+    # A release filed after the 21:30 freeze is not the evening's.
+    late = [("0", dates[200], "after_close", dt.datetime(dates[200].year, dates[200].month, dates[200].day, 21, 45, tzinfo=NY), "edgar_8k", "confirmed")]
+    c2 = f.build(replace(inp, earnings=late), only=dates[201]).columns["spx"]
+    assert c2["ah_earn_weight"][0] == 0
+
+
+def test_skew_and_vix_futures_are_read_at_the_snapshots_own_close():
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    t = 201
+    b = f.build(inp, only=dates[t])
+    c = b.columns["spx"]
+    l, l2 = dates[t - 1], dates[t - 2]
+    assert c["sent_skew"][0] == inp.series["skew"][l] and b.families["sent_skew"] == ("sentiment", "preopen")
+    assert c["sent_skew_chg_5"][0] == inp.series["skew"][l] - inp.series["skew"][dates[t - 6]]
+    # Pre-open: the prior close's settlement; evening: the session before it (posted next morning).
+    assert np.isclose(c["sent_vx_ratio"][0], inp.vx[l][1] / inp.vx[l][0]) and b.families["sent_vx_ratio"] == ("sentiment", "preopen")
+    assert c["sent_vx1_days"][0] == (inp.vx[l][2] - l).days
+    assert np.isclose(c["sent_vx_ratio_prev"][0], inp.vx[l2][1] / inp.vx[l2][0]) and b.families["sent_vx_ratio_prev"] == ("sentiment", "close")
+    assert c["sent_vx1_days_prev"][0] == (inp.vx[l2][2] - l2).days
+    assert np.isclose(c["sent_vx_ratio_chg_5"][0], inp.vx[l][1] / inp.vx[l][0] - inp.vx[dates[t - 6]][1] / inp.vx[dates[t - 6]][0])
+    # A day without both contracts leaves the columns empty.
+    gone = replace(inp, vx={d: v for d, v in inp.vx.items() if d != l})
+    assert np.isnan(f.build(gone, only=dates[t]).columns["spx"]["sent_vx_ratio"][0])
+
+
+def test_vix_futures_load_the_front_month_after_the_day_and_after_hours_only_finished_days():
+    d = dt.date(2024, 12, 18)
+    rows = [(d, d, 16.0), (dt.date(2025, 1, 22), d, 17.0), (dt.date(2025, 2, 19), d, 18.0), (dt.date(2025, 3, 18), d, 18.5)]
+
+    class Store:
+        def __init__(self, data):
+            self.data = data
+
+        def execute(self, sql, *args):
+            data = self.data
+
+            class Rows:
+                def fetchone(self):
+                    return (True,)
+
+                def fetchall(self):
+                    return data(sql)
+
+            return Rows()
+
+    # The contract settling on the day itself is no longer the front month.
+    assert f.ol.load_vx(Store(lambda sql: rows)) == {d: (17.0, 18.0, dt.date(2025, 1, 22))}
+    days = [(d,)]
+    ah = [(d, "AAPL", 4, 250.5, 120)]
+    got = f.ol.load_afterhours(Store(lambda sql: ah if "join" in sql else days))
+    assert got == {d: {"AAPL": (4, 250.5, 120)}}
+
+
+def test_the_manifest_counts_after_hours_coverage_and_the_new_series_by_year():
+    _, full, dates, official, vix, pm = world(330)
+    inp = _inputs(full, dates, official, vix, pm)
+    built = f.build(inp, first=dates[1])
+    m = f.describe(inp, built)["model4_inputs"]
+    year = str(dates[100].year)
+    assert m["afterhours_spx"][year]["sessions"] > 0 and 0 < m["afterhours_spx"][year]["median_coverage_pct"] <= 100
+    assert m["skew"]["first_day"] == str(dates[0]) and m["vx_front_and_second"]["first_day"] == str(dates[0])

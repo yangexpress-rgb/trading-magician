@@ -708,6 +708,100 @@ async function labPremarket(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * Members' after-hours trading for the index outlook's evening (outlook-model 4, reading 52):
+ * `lab-afterhours fetch [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]`
+ * stores every trading day not yet stored with some member trading (resumable);
+ * `lab-afterhours coverage` prints the share of members with a trade after the close, by year.
+ */
+async function labAfterHours(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'coverage') {
+    err(
+      'Usage: tm-companion lab-afterhours <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const afterhours = await import('./lab-afterhours');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (action === 'fetch') {
+      const { CloudData } = await import('./cloud-data');
+      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+      const cloud = new CloudData(client, { pollMs: 2_000 });
+      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const from = flag(args, 'from');
+      const stored = await afterhours.fetchAfterHours(store.sql, cloud, {
+        ...(from ? { from } : {}),
+        to: flag(args, 'to') ?? yesterday,
+        concurrency: Number(flag(args, 'concurrency') ?? 8),
+        ...(flag(args, 'sample') ? { samplePerYear: Number(flag(args, 'sample')) } : {}),
+        log: out,
+      });
+      out(`Stored ${stored} day(s).`);
+      return 0;
+    }
+    for (const statement of afterhours.LAB_AFTERHOURS_SCHEMA) await store.sql.unsafe(statement);
+    out('year  days  empty  median share traded after the close  lowest day  median trades');
+    for (const y of await afterhours.afterHoursCoverage(store.sql))
+      out(
+        `${y.year}  ${String(y.days).padStart(4)}  ${String(y.emptyDays).padStart(5)}  ${(y.medianShare * 100).toFixed(2).padStart(36)}%  ${(y.minShare * 100).toFixed(2).padStart(9)}%  ${y.medianTrades.toFixed(0).padStart(13)}`,
+      );
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
+ * VIX futures' daily settlements for the index outlook's sentiment family (outlook-model 4,
+ * reading 52): `lab-vx fetch [--all]` reads Cboe's per-contract files (the contracts settling
+ * from a week ago on, or every one since January 2016 with `--all`) and stores the days not yet
+ * held; `lab-vx coverage` prints the trading days per year with a front and second month held.
+ */
+async function labVx(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'coverage') {
+    err('Usage: tm-companion lab-vx <fetch [--all]|coverage>');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const vx = await import('./lab-vx');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const now = new Date();
+    if (action === 'fetch') {
+      const expiries = args.includes('--all') ? vx.allVxContracts(now) : vx.recentVxContracts(now);
+      const results = await vx.fetchVx(store.sql, expiries, { log: out });
+      for (const r of results)
+        out(
+          `VX ${r.expiry}: ${r.error ? `NOT read: ${r.error}` : `${r.rows} day(s), ${r.added} new, ${r.changed} changed`}`,
+        );
+      const failed = results.filter((r) => r.error).length;
+      out(`${results.length - failed}/${results.length} contract file(s) read.`);
+      return failed ? 1 : 0;
+    }
+    for (const statement of vx.LAB_VX_SCHEMA) await store.sql.unsafe(statement);
+    out('year  days with front and second  trading days without');
+    for (const y of await vx.vxCoverage(store.sql, now))
+      out(`${y.year}  ${String(y.days).padStart(26)}  ${String(y.missing).padStart(20)}`);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
  * The index outlook's daily series (spec §3, §5): `lab-index fetch [--series a,b]` reads Cboe's
  * and FRED's free files (SPX and NDX closes, the volatility indexes, two spreads) and stores
  * the days not yet held; `lab-index status` lists what is held; `lab-index quotes` asks the app
@@ -1380,6 +1474,10 @@ async function main(argv: string[]): Promise<number> {
       return labShares(args, home);
     case 'lab-index':
       return labIndex(args, home);
+    case 'lab-afterhours':
+      return labAfterHours(args, home);
+    case 'lab-vx':
+      return labVx(args, home);
     case 'lab-earnings':
       return labEarnings(args, home);
     case 'ml-model':
@@ -1392,7 +1490,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup>',
       );
       return 2;
   }

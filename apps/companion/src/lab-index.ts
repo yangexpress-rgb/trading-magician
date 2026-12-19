@@ -67,6 +67,8 @@ export const LAB_INDEX_SERIES: readonly IndexSeries[] = [
   { series: 'vxn_fred', source: 'fred', id: 'VXNCLS', label: 'VXN close (FRED, from 2001)' },
   { series: 'baa10y', source: 'fred', id: 'BAA10Y', label: 'Baa yield minus 10-year Treasury' },
   { series: 't10y2y', source: 'fred', id: 'T10Y2Y', label: '10-year minus 2-year Treasury' },
+  // outlook-model 4 (reading 52): pre-open only until the arrival log shows it in hand at 21:30.
+  { series: 'skew', source: 'cboe', id: 'SKEW', label: 'Cboe SKEW close' },
 ];
 
 export const indexSeriesUrl = (s: IndexSeries) =>

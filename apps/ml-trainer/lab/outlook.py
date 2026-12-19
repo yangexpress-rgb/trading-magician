@@ -1070,6 +1070,53 @@ def load_premarket(conn: Any, through: str | None = None, only: str | None = Non
     return by
 
 
+def load_afterhours(
+    conn: Any, through: str | None = None, only: str | None = None, since: str | None = None
+) -> dict[dt.date, dict[str, tuple[int, float | None, int]]]:
+    """Per day and symbol: the members' after-hours trading on that day from 16:05 to 20:00
+    (13:05 on half days), outlook-model 4 section 2a: bars, the last price by 20:00 and the
+    number of trades. A store without the table (not fetched yet) gives nothing, so the
+    after-hours columns stay empty, never zero."""
+    if not conn.execute("select to_regclass('lab.afterhours_day') is not null").fetchone()[0]:
+        return {}
+    where, args = ("and d.day = %s::date", (only,)) if only else ("and d.day <= %s::date", (through,)) if through else ("", ())
+    if since:
+        where, args = f"{where} and d.day >= %s::date", (*args, since)
+    # Only days whose fetch finished with some member trading count as held: a day never fetched,
+    # or fetched while the bar source was down, gives empty columns, never 0% coverage.
+    by: dict[dt.date, dict[str, tuple[int, float | None, int]]] = {}
+    for (d,) in conn.execute(f"select d.day from lab.afterhours_day d where d.with_bars > 0 {where}", args).fetchall():
+        by[d] = {}
+    for d, s, bars, last, trades in conn.execute(
+        "select a.day, a.symbol, a.ah_bars, a.ah_last, a.ah_trades from lab.afterhours a"
+        f" join lab.afterhours_day d on d.day = a.day where d.with_bars > 0 {where}",
+        args,
+    ).fetchall():
+        by[d][s] = (int(bars), None if last is None else float(last), int(trades))
+    return by
+
+
+#: VIX futures: the front month is the first monthly contract settling after the day (a contract
+#: on its own final settlement day is no longer the front month), the second the one after it.
+def load_vx(conn: Any, through: str | None = None) -> dict[dt.date, tuple[float, float, dt.date]]:
+    """Per day with both settlements: the front and second monthly VIX futures' daily settlement
+    prices and the front month's final settlement date (outlook-model 4 section 2b), from Cboe's
+    free per-contract files as held in ``lab.vx_settlement``. Nothing when not fetched yet."""
+    if not conn.execute("select to_regclass('lab.vx_settlement') is not null").fetchone()[0]:
+        return {}
+    where, args = ("where day <= %s::date", (through,)) if through else ("", ())
+    by: dict[dt.date, list[tuple[dt.date, float]]] = defaultdict(list)
+    for expiry, d, settle in conn.execute(f"select expiry, day, settle from lab.vx_settlement {where}", args).fetchall():
+        if expiry > d and settle is not None and settle > 0:
+            by[d].append((expiry, float(settle)))
+    out: dict[dt.date, tuple[float, float, dt.date]] = {}
+    for d, rows in by.items():
+        rows.sort()
+        if len(rows) >= 2:
+            out[d] = (rows[0][1], rows[1][1], rows[0][0])
+    return out
+
+
 # ---------------------------------------------------------------------------
 # The day table: what the members say about each day
 
