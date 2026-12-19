@@ -417,17 +417,21 @@ def member_returns(C: np.ndarray, R: np.ndarray) -> np.ndarray:
     return np.nan_to_num(P)
 
 
-def base_caps(SH: np.ndarray, R: np.ndarray, M: np.ndarray, company: np.ndarray, priced_today: bool = True) -> np.ndarray:
+def base_caps(
+    SH: np.ndarray, R: np.ndarray, M: np.ndarray, company: np.ndarray, priced_today: bool = True, prior_only: bool = False
+) -> np.ndarray:
     """Market value per member per day from the prior close: shares(t-1) x raw close(t-1).
 
     A member counts on day t when it is a member and has a close on t-1 (and on t, unless
-    ``priced_today`` is False for a last column that is still to trade). Share classes of
-    one company that are both members split the company's value evenly.
+    ``priced_today`` is False for a last column that is still to trade; ``prior_only`` reads
+    every column that way, so a day's weights never depend on that day's own prices, as the
+    Phase 2 features need). Share classes of one company that are both members split the
+    company's value evenly.
     """
     N, T = R.shape
     m = np.zeros((N, T), bool)
     prior = np.isfinite(R[:, :-1])
-    m[:, 1:] = M[:, 1:] & prior & np.isfinite(R[:, 1:])
+    m[:, 1:] = M[:, 1:] & prior & (True if prior_only else np.isfinite(R[:, 1:]))
     if not priced_today:
         m[:, -1] = M[:, -1] & prior[:, -1]
     cap = np.zeros((N, T))
@@ -673,9 +677,9 @@ def build_lake(
     return Lake(days, ids, symbol, O, C, R, member, company, SH, SRC, rejected, symbol_on or (lambda k, t: symbol[k]))
 
 
-def weights(lake: Lake, index: str, priced_today: bool = True) -> np.ndarray:
+def weights(lake: Lake, index: str, priced_today: bool = True, prior_only: bool = False) -> np.ndarray:
     """The index's member weights per day (columns sum to 1 where there are members)."""
-    cap = base_caps(lake.SH, lake.R, lake.member[index], lake.company, priced_today)
+    cap = base_caps(lake.SH, lake.R, lake.member[index], lake.company, priced_today, prior_only)
     if index != "ndx":
         return spx_weights(cap)
     cap = cap.copy()

@@ -1,0 +1,128 @@
+"""Index outlook Phase 2 step 1: the feature table (spec section 5) and its no-lookahead test."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import numpy as np
+
+from lab import outlook_features as f
+from tests.test_lab_outlook import lake_of
+from tests.test_lab_outlook_live import world
+
+NY = dt.timezone(dt.timedelta(hours=-5))
+
+
+def test_the_nyse_calendar_knows_holidays_early_closes_and_opex():
+    h2024 = f.nyse_holidays(2024)
+    assert {dt.date(2024, 1, 1), dt.date(2024, 1, 15), dt.date(2024, 2, 19), dt.date(2024, 3, 29), dt.date(2024, 5, 27),
+            dt.date(2024, 6, 19), dt.date(2024, 7, 4), dt.date(2024, 9, 2), dt.date(2024, 11, 28), dt.date(2024, 12, 25)} == h2024
+    # Observed days; a Saturday New Year keeps the Friday before open; special closures.
+    assert dt.date(2021, 12, 24) in f.nyse_holidays(2021) and dt.date(2021, 12, 31) not in f.nyse_holidays(2021)
+    assert dt.date(2018, 12, 5) in f.nyse_holidays(2018) and dt.date(2025, 1, 9) in f.nyse_holidays(2025)
+    assert [d for d in (dt.date(2024, 7, 3), dt.date(2024, 11, 29), dt.date(2024, 12, 24), dt.date(2024, 12, 23)) if f.early_close(d)] == [
+        dt.date(2024, 7, 3), dt.date(2024, 11, 29), dt.date(2024, 12, 24)]
+    # Good Friday 2022 moved April's expiry to the Thursday.
+    assert f.monthly_opex(2022, 4) == dt.date(2022, 4, 14) and f.monthly_opex(2024, 12) == dt.date(2024, 12, 20)
+    events = {"FOMC": {dt.date(2024, 12, 18)}, "CPI": {dt.date(2024, 12, 11)}, "NFP": {dt.date(2024, 12, 6)}}
+    c = f.calendar_features(dt.date(2024, 12, 19), events)
+    assert c["cal_fomc_after"] == 1 and c["cal_fomc"] == 0 and c["cal_dow_3"] == 1 and c["cal_opex_week"] == 1 and c["cal_opex_day"] == 0
+    assert f.calendar_features(dt.date(2024, 1, 16), events)["cal_after_holiday"] == 1
+    assert f.calendar_features(dt.date(2024, 1, 17), events)["cal_after_holiday"] == 0
+    assert f.calendar_features(dt.date(2024, 5, 31), events)["cal_month_last"] == 1
+    assert f.calendar_features(dt.date(2024, 6, 4), events)["cal_month_first3"] == 1
+    assert f.calendar_features(dt.date(2024, 6, 6), events)["cal_month_first3"] == 0
+
+
+def _inputs(lake, dates, official, vix, pm, through=None, next_day=None):
+    rng = np.random.default_rng(3)
+    T = len(dates)
+    etf = {s: dict(zip(dates, (100 * np.cumprod(1 + rng.normal(0, 0.005, T))).tolist())) for s in f.CROSS_ASSET}
+    series = {
+        "spx": official,
+        "ndx": {d: v * 1.5 for d, v in official.items()},
+        "vix": vix,
+        "vix9d": {d: v * 0.95 for d, v in vix.items()},
+        "vix3m": {d: v * 1.08 for d, v in vix.items()},
+        "vvix": {d: 90.0 + v for d, v in vix.items()},
+        "vxn": {d: v * 1.25 for d, v in vix.items()},
+        "baa10y": {d: 1.8 + 0.001 * k for k, d in enumerate(dates)},
+        "t10y2y": {d: 0.2 - 0.001 * k for k, d in enumerate(dates)},
+    }
+    sector = {i: (f.SECTORS[int(i) % 3], f.SECTORS[int(i) % 3], f.SECTORS[int(i) % 3]) for i in lake.ids}
+    at = lambda d, h, m: dt.datetime(d.year, d.month, d.day, h, m, tzinfo=NY)  # noqa: E731
+    earnings = [
+        ("0", dates[200], "after_close", at(dates[200], 16, 5), "edgar_8k", "confirmed"),
+        ("1", dates[201], "before_open", at(dates[201], 8, 0), "edgar_8k", "confirmed"),
+        ("2", dates[201], "before_open", at(dates[201], 9, 20), "edgar_8k", "confirmed"),
+        ("3", dates[200], "after_close", None, "foreign", "assumed"),
+    ]
+    if through is not None:
+        series = {k: {d: v for d, v in s.items() if d <= through} for k, s in series.items()}
+        etf = {k: {d: v for d, v in s.items() if d <= through} for k, s in etf.items()}
+        pm = {d: v for d, v in pm.items() if d <= next_day}
+    events = {"FOMC": {dates[150]}, "CPI": {dates[120]}, "NFP": {dates[100]}}
+    return f.Inputs(lake, series, pm, etf, sector, earnings, events)
+
+
+def _cut(full_lake, t):
+    """The store as it stood at the close before session t: t's prices not yet there."""
+    R = full_lake.R[:, : t + 1].copy()
+    R[:, -1] = np.nan
+    return lake_of(full_lake.days[: t + 1], R, shares=full_lake.SH[:, : t + 1])
+
+
+def test_no_feature_reads_anything_after_its_snapshot():
+    _, full, dates, official, vix, pm = world(330)
+    first = dates[1]
+    built = f.build(_inputs(full, dates, official, vix, pm), first=first)
+    # Every family is there, labelled by snapshot; labels are kept apart.
+    fams = {fam for fam, _ in built.families.values()}
+    assert set(f.FAMILIES) <= fams | {"earnings"} and "label" in fams
+    for t in (60, 201, 250, 328):
+        day, prior = dates[t], dates[t - 1]
+        cut = f.build(_inputs(_cut(full, t), dates, official, vix, pm, through=prior, next_day=day), first=first, only=day)
+        assert f.compare_row(built, cut, day) == [], day
+
+
+def test_changing_a_sessions_own_data_moves_its_labels_and_none_of_its_features():
+    _, full, dates, official, vix, pm = world(330)
+    t = 250
+    day = dates[t]
+    a = f.build(_inputs(full, dates, official, vix, pm), only=day)
+    R = full.R.copy()
+    R[:, t] *= 1.03
+    shocked = {**official, day: official[day] * 1.03}
+    pm2 = {**pm, day: {s: (bars, last, (c35 or 0) * 1.02) for s, (bars, last, c35) in pm[day].items()}}
+    b = f.build(_inputs(lake_of(full.days, R, shares=full.SH), dates, shocked, vix, pm2), only=day)
+    assert f.compare_row(a, b, day) == []
+    i = a.days.index(day)
+    for label in ("label_cc", "label_co", "label_oc"):
+        assert a.columns["spx"][label][i] != b.columns["spx"][label][i], label
+    assert np.isclose(b.columns["spx"]["label_cc"][i], (1 + a.columns["spx"]["label_cc"][i]) * 1.03 - 1)
+
+
+def test_earnings_count_what_was_out_by_0905_three_ways():
+    _, full, dates, official, vix, pm = world(330)
+    day = dates[201]
+    built = f.build(_inputs(full, dates, official, vix, pm), only=day)
+    c = built.columns["spx"]
+    W = f.ol.weights(full, "spx", prior_only=True)
+    t = dates.index(day)
+    # Member 0 after the prior close, member 1 at 08:00, member 3 (foreign, assumed) after the
+    # prior close; member 2's 09:20 release is not out by 09:05.
+    assert np.isclose(c["earn_weight"][0], W[[0, 1, 3], t].sum())
+    assert np.isclose(c["earn_weight_confirmed"][0], W[[0, 1], t].sum())
+    # Shifted: the unconfirmed foreign row moves to the next session, out of this one.
+    assert np.isclose(c["earn_weight_shifted"][0], W[[0, 1], t].sum())
+    nxt = f.build(_inputs(full, dates, official, vix, pm), only=dates[202]).columns["spx"]
+    assert np.isclose(nxt["earn_weight_shifted"][0], W[[3], 202].sum()) and nxt["earn_weight"][0] == 0
+    assert np.isfinite(c["earn_pre_move"][0])
+
+
+def test_the_hash_names_the_data_and_changes_with_it():
+    _, full, dates, official, vix, pm = world(260)
+    a = f.build(_inputs(full, dates, official, vix, pm), first=dates[230])
+    b = f.build(_inputs(full, dates, {**official, dates[240]: official[dates[240]] * 1.01}, vix, pm), first=dates[230])
+    assert f.data_hash(a) == f.data_hash(f.build(_inputs(full, dates, official, vix, pm), first=dates[230]))
+    assert f.data_hash(a) != f.data_hash(b)

@@ -528,6 +528,44 @@ async function labDelistedProbe(args: string[], home: string): Promise<number> {
  * fetched; `lab-shares gaps` lists members without a usable filed count on days they were in
  * an index; `lab-shares rejected` lists counts rejected against the diluted share count.
  */
+/**
+ * Members' earnings releases for the index outlook (Phase 2 step 1): `fetch` stores the app's
+ * 8-K releases for every member it still lists, plus the checked foreign-filer table;
+ * `coverage` prints, per index and year, the member-days of companies with releases on file.
+ */
+async function labEarnings(args: string[], home: string): Promise<number> {
+  const action = args[0];
+  if (action !== 'fetch' && action !== 'coverage') {
+    err('Usage: tm-companion lab-earnings <fetch|coverage>');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const earnings = await import('./lab-earnings');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    if (action === 'fetch') {
+      const { CloudData } = await import('./cloud-data');
+      const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+      await earnings.fetchEarningsReleases(store.sql, new CloudData(client, { pollMs: 2_000 }), {
+        log: out,
+      });
+    }
+    out('index   year  member-days  with releases on file');
+    for (const r of await earnings.earningsCoverage(store.sql))
+      out(
+        `${r.group.padEnd(6)}  ${r.year}  ${String(r.memberDays).padStart(11)}  ${String(r.covered).padStart(9)} (${((100 * r.covered) / Math.max(r.memberDays, 1)).toFixed(2)}%)`,
+      );
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function labShares(args: string[], home: string): Promise<number> {
   const action = args[0];
   if (action !== 'fetch' && action !== 'gaps' && action !== 'rejected') {
@@ -827,9 +865,10 @@ async function mlMeta(args: string[], home: string): Promise<number> {
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
   const live = ['evening', 'preopen', 'outcome', 'status'].includes(stage);
-  if (!live && !['check', 'setups'].includes(stage)) {
+  if (!live && !['check', 'setups', 'features'].includes(stage)) {
     err(
       'Usage: tm-companion ml-outlook <check|setups> [--through DAY]\n' +
+        '       tm-companion ml-outlook features [--check N]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook status',
     );
@@ -852,9 +891,25 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     // The repo's FOMC, CPI and NFP table, for the "event day" setup.
     const events = join(dir, 'events.json');
     await writeFile(events, JSON.stringify([...new Set(MACRO_EVENTS.map((e) => e.day))].sort()));
+    // The same table by kind, for the calendar features (Phase 2).
+    const kinds = join(dir, 'events_by_kind.json');
+    const byKind: Record<string, string[]> = {};
+    for (const e of MACRO_EVENTS) (byKind[e.kind] ??= []).push(e.day);
+    await writeFile(kinds, JSON.stringify(byKind));
     const result = await runProcess(
       await ensurePython(home, out),
-      ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
+      stage === 'features'
+        ? [
+            '-m',
+            'lab.outlook_features',
+            'build',
+            '--home',
+            home,
+            '--events',
+            kinds,
+            ...args.slice(1),
+          ]
+        : ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
       {
         cwd: TRAINER_DIR,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
@@ -1200,6 +1255,8 @@ async function main(argv: string[]): Promise<number> {
       return labShares(args, home);
     case 'lab-index':
       return labIndex(args, home);
+    case 'lab-earnings':
+      return labEarnings(args, home);
     case 'ml-model':
       return mlModel(args, home);
     case 'ml-outlook':
@@ -1210,7 +1267,7 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-shares|lab-index|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup>',
       );
       return 2;
   }
