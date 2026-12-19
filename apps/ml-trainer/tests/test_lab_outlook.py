@@ -91,8 +91,8 @@ def test_before_a_members_first_filed_count_a_dated_estimate_stands():
     assert shares[at["2016-03-10"]] == 3.90e8 and src[at["2016-03-10"]] == o.SRC_ESTIMATE
     assert shares[at["2016-03-11"]] == 3.9044796e8 and src[at["2016-03-11"]] == o.SRC_FILED
     # Without a filed count at all the estimate is not stretched back before its first filing.
-    none, src_none, _ = o.share_path("DD", [], grid("2017-08-28", 6), np.ones(6))
-    assert np.isnan(none[:4]).all() and none[4] == 2.335972222e9 and src_none[4] == o.SRC_ESTIMATE
+    none, src_none, _ = o.share_path("DD", [], grid("2017-07-25", 4), np.ones(4))
+    assert np.isnan(none[:3]).all() and none[3] == 2.335972222e9 and src_none[3] == o.SRC_ESTIMATE
 
 
 def test_every_estimate_point_is_a_filing_date_and_ascending():

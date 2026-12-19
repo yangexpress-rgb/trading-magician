@@ -382,10 +382,12 @@ ESTIMATED_COUNTS: dict[str, tuple[tuple[str, float, str], ...]] = {
         ("2015-12-17", 276_489_575, "10-K 0001441634-15-000089"),
         ("2016-03-02", 390_000_000, "8-K12B/A 0001193125-16-489195; 278m exchanged + 112m issued"),
     ),
-    # DowDuPont from its first session: Dow's count plus 1.2820 x DuPont's (ratio from the merger
-    # prospectus, 424B3 0001193125-16-618361). First filed count 2017-11-06.
+    # DowDuPont: Dow's count plus 1.2820 x DuPont's (ratio from the merger prospectus, 424B3
+    # 0001193125-16-618361), dated by the later of the two 10-Qs, so the count is in force on the
+    # first session (2017-09-01, whose weight reads the prior day's count; the line has no prices
+    # before it). First filed count 2017-11-06.
     "DD": (
-        ("2017-08-31", 2_335_972_222, "10-Q+10-Q 0000029915-17-000035+0000030554-17-000035; Dow + 1.2820 x DuPont, filed 07-27 and 07-25; dated for the merger"),
+        ("2017-07-27", 2_335_972_222, "10-Q+10-Q 0000029915-17-000035+0000030554-17-000035; Dow + 1.2820 x DuPont, filed 07-27 and 07-25"),
     ),
     # 20-F cover counts less treasury shares; 2015-12-07 is the Freescale merger (ratio from 424B3
     # 0001193125-15-209237); 2018-11-01 less the third quarter's buy-back (6-K). First filed count 2019-10-29.
