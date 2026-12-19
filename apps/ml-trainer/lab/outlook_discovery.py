@@ -1,4 +1,4 @@
-"""Index outlook Phase 2 step 2: automated setup discovery (spec section 6c, readings 19, 20, 24, 39-42).
+"""Index outlook Phase 2 step 2: automated setup discovery (spec section 6c, readings 19, 20, 24, 39-43).
 
 The machine proposes setups itself: rules of one to three conditions, each a threshold on one
 section 5 column at a quantile cut point frozen from the discovery years, joined by AND, plus
@@ -7,9 +7,10 @@ reused:
 
 1. Discover on 2016-2020 (member-free rules of the close-to-close series also on 1990-2015,
    from ``history.parquet``): at least 60 days and an up rate of 60% or more (40% or less).
-2. Confirm on 2021: the up rate stays above 55% (below 45%) with at least 15 days; a rule with
-   fewer than 15 days is "unconfirmed" and goes no further (reading 42 withdrew reading 20's
-   skip). Then near-duplicates (more than 70% of fired days shared, Jaccard over 2016-2021) keep
+2. Confirm on 2021: the up rate stays above the higher of 55% and the series' 2021 base up rate
+   (below the lower of 45% and that rate; reading 43) with at least 15 days; a rule with fewer
+   than 15 days is "unconfirmed" and goes no further (reading 42 withdrew reading 20's skip).
+   Then near-duplicates (more than 70% of fired days shared, Jaccard over 2016-2021) keep
    only the simplest, and per series the 20 with the highest 2021 z go to stage 3 (reading 42).
 3. Validate on 2022-2024: Wilson 90% interval clear of 55% and the base up rate of those days
    (45% and the base rate for down rules), holds in 2 of the years with at least 5 firing days,
@@ -25,7 +26,9 @@ on the same hash). ``tests/test_lab_outlook_discovery.py`` checks both.
 
 Expected false finds come from rerunning the whole search on labels shuffled in month blocks
 (reading 19), one month order per run for both indexes and all labels, except the pre-open
-close-to-close family, whose labels are drawn from the pre-market baseline (reading 40):
+close-to-close family, whose labels are drawn from the pre-market baseline (reading 40); a second
+null moves months only within their own calendar year, so every year keeps its base rate (reading
+43):
 ``discover`` reruns stages 1-2 on 2016-2021 labels, ``validate`` reruns all three stages. The
 report shows the distribution per family.
 
@@ -50,8 +53,8 @@ import numpy as np
 
 from lab import outlook as ol
 
-DISCOVERY_VERSION = "outlook-discovery 2"
-VERSION_DIR = "v2"
+DISCOVERY_VERSION = "outlook-discovery 3"
+VERSION_DIR = "v3"
 
 DISCOVER_YEARS = (2016, 2020)
 HISTORY_FIRST_YEAR = 1990  # member-free rules of the close-to-close series (reading 19)
@@ -102,6 +105,11 @@ BH_FAMILIES = ("evening", "preopen_oc", "preopen_cc")
 #: The pre-market baseline a pre-open close-to-close rule must beat: a logistic regression of
 #: the up day on the pre-market move alone, fitted on 2016-2021 (the Phase 1 "premarket" baseline).
 BASELINE_FEATURE = "pre_move"
+WITHIN_YEAR_NOTE = (
+    "second null (reading 43): calendar months permuted within their own year, one order per run for both indexes and all "
+    "labels, so every year keeps its base up rate; the pre-open close-to-close family draws its labels from the baseline in "
+    "both nulls (not applicable: its within-year run repeats that draw)"
+)
 
 
 def bh_family(label: str, snapshot: str) -> str:
@@ -227,13 +235,16 @@ class Condition:
         return {"feature": self.feature, "op": self.op, "q": self.q, "cut": self.cut, "family": self.family}
 
 
-def conditions_for(frame: Frame, columns: dict[str, tuple[str, str]], label: str, eligible: set[int]) -> list[Condition]:
+def conditions_for(frame: Frame, columns: dict[str, tuple[str, str]], label: str, eligible: set[int],
+                   years: tuple[int, int] = DISCOVER_YEARS) -> list[Condition]:
     """Every condition the search may use for one series, cut points frozen from its discovery
     years (rows with a value; for the close-to-close series the history counts for member-free
-    columns). Pre-open columns take their cuts from the years with pre-market coverage only."""
-    first = HISTORY_FIRST_YEAR if label == "cc" else DISCOVER_YEARS[0]
+    columns). Pre-open columns take their cuts from the years with pre-market coverage only.
+    ``years``: the discovery years (2016-2020; a cross-validation fold's own inside the model's
+    nested flag search, reading 42)."""
+    first = HISTORY_FIRST_YEAR if label == "cc" else years[0]
     yrs = frame.years
-    rows = (yrs >= first) & (yrs <= DISCOVER_YEARS[1])
+    rows = (yrs >= first) & (yrs <= years[1])
     out: list[Condition] = []
     for name, (family, snapshot) in columns.items():
         if family not in CLOSE_FAMILIES + PREOPEN_FAMILIES or name in LEFT_OUT:
@@ -475,20 +486,28 @@ def confirm(M: np.ndarray, rules: np.ndarray, n1: np.ndarray, k1: np.ndarray, y:
         r2 = np.where(n2 > 0, k2 / np.maximum(n2, 1), np.nan)
     if s1 is None:
         up = k1 / np.maximum(n1, 1) >= DISCOVER_UP
-        passed = np.where(checked, np.where(up, r2 > CONFIRM_UP, r2 < CONFIRM_DOWN), True)
-        return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed}
+        # The bar moves with the year (reading 43): 2021 was a strong up year, so an up rule must
+        # beat the higher of 55% and the series' own 2021 base up rate, a down rule the lower of
+        # 45% and that rate (in a shuffled run, the shuffled labels' rate).
+        yc = y[cols] > 0
+        base2 = float(yc.mean()) if len(cols) else 0.5
+        bar = np.where(up, max(CONFIRM_UP, base2), min(CONFIRM_DOWN, base2))
+        passed = np.where(checked, np.where(up, r2 > bar, r2 < bar), True)
+        return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed, "bar": bar, "base": base2}
     up = k1 - s1 > 0
     s2 = F.astype(float) @ q[cols]
     v2 = F.astype(float) @ (q[cols] * (1 - q[cols]))
     with np.errstate(all="ignore"):
         x2 = np.where(n2 > 0, (k2 - s2) / np.maximum(n2, 1), np.nan)
     passed = np.where(checked, np.where(up, x2 > 0, x2 < 0), True)
-    return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed, "s": s2, "v": v2}
+    base2 = float((y[cols] > 0).mean()) if len(cols) else 0.5
+    return {"n": n2, "k": k2, "up": up, "checked": checked, "passed": passed, "s": s2, "v": v2, "base": base2}
 
 
 def confirm_z(c: dict[str, np.ndarray]) -> np.ndarray:
     """The 2021 one-sided z of each rule's excess in its own direction (reading 42): against the
-    stage-2 bar (55% for up rules, 45% for down rules: (k - n p) / sqrt(n p (1 - p))), or, for the
+    stage-2 bar (the higher of 55% and the 2021 base up rate for up rules, the lower of 45% and
+    that rate for down rules, reading 43: (k - n p) / sqrt(n p (1 - p))), or, for the
     pre-open close-to-close family, against the baseline ((k - sum q) / sqrt(sum q (1 - q)) over
     the rule's 2021 days). Positive means beyond the bar in the rule's direction."""
     n, k, up = c["n"].astype(float), c["k"].astype(float), c["up"]
@@ -496,7 +515,7 @@ def confirm_z(c: dict[str, np.ndarray]) -> np.ndarray:
         if "s" in c:
             z = (k - c["s"]) / np.sqrt(np.maximum(c["v"], 1e-12))
         else:
-            p = np.where(up, CONFIRM_UP, CONFIRM_DOWN)
+            p = c["bar"] if "bar" in c else np.where(up, CONFIRM_UP, CONFIRM_DOWN)
             z = (k - n * p) / np.sqrt(np.maximum(n, 1) * p * (1 - p))
     return np.where(n > 0, np.where(up, z, -z), -np.inf)
 
@@ -723,12 +742,12 @@ class SeriesSpace:
     eligible: set[int]
 
 
-def spaces(data: Data) -> dict[tuple[str, str], SeriesSpace]:
+def spaces(data: Data, years: tuple[int, int] = DISCOVER_YEARS) -> dict[tuple[str, str], SeriesSpace]:
     out = {}
     for index, frame in data.frames.items():
         eligible = coverage_years(frame)
         for label in ("cc", "oc", "co"):
-            conds, M = condition_masks(frame, conditions_for(frame, data.columns, label, eligible))
+            conds, M = condition_masks(frame, conditions_for(frame, data.columns, label, eligible, years))
             names = sorted({c.feature for c in conds})
             fid = {n: k for k, n in enumerate(names)}
             out[(index, label)] = SeriesSpace(
@@ -738,32 +757,34 @@ def spaces(data: Data) -> dict[tuple[str, str], SeriesSpace]:
     return out
 
 
-def windows(frame: Frame, label: str, snapshot: str, eligible: set[int]) -> dict[str, np.ndarray]:
+def windows(frame: Frame, label: str, snapshot: str, eligible: set[int], years: tuple[int, int] = DISCOVER_YEARS,
+            confirm_year: int = CONFIRM_YEAR) -> dict[str, np.ndarray]:
     yrs = frame.years
-    first = HISTORY_FIRST_YEAR if label == "cc" else DISCOVER_YEARS[0]
+    first = HISTORY_FIRST_YEAR if label == "cc" else years[0]
     ok = np.isin(yrs, sorted(eligible)) if snapshot == "preopen" else np.ones(len(yrs), bool)
     if snapshot == "preopen" or label != "cc":
         ok &= np.arange(len(yrs)) >= frame.history_rows  # pre-open and member-built labels start 2016
     return {
-        "discover": ok & (yrs >= first) & (yrs <= DISCOVER_YEARS[1]),
-        "confirm": ok & (yrs == CONFIRM_YEAR),
+        "discover": ok & (yrs >= first) & (yrs <= years[1]),
+        "confirm": ok & (yrs == confirm_year),
         "validate": ok & np.isin(yrs, VALIDATE_YEARS),
-        "through_confirm": ok & (yrs >= first) & (yrs <= CONFIRM_YEAR),
+        "through_confirm": ok & (yrs >= first) & (yrs <= confirm_year),
     }
 
 
-def premarket_baselines(data: Data) -> dict[str, np.ndarray]:
+def premarket_baselines(data: Data, years: tuple[int, int] = DISCOVER_YEARS, confirm_year: int = CONFIRM_YEAR) -> dict[str, np.ndarray]:
     """Per index, the pre-market baseline's up probability on every row: a logistic regression
     of the close-to-close up day on the pre-market move alone, fitted on the pre-open rows of
-    2016-2021 (labels of 2022 on are never read). A row without a pre-market move gets the
-    fitted rows' up share. Fitted once on the real labels; the shuffled runs draw from it."""
+    2016-2021 (labels of 2022 on are never read; inside a model fold, its own discovery and
+    confirm years). A row without a pre-market move gets the fitted rows' up share. Fitted once
+    on the real labels; the shuffled runs draw from it."""
     from lab.outlook_live import logistic_fit, logistic_p  # noqa: PLC0415
 
     out = {}
     for index, frame in data.frames.items():
         y = frame.labels["cc"]
         x = frame.X.get(BASELINE_FEATURE, np.full(len(y), np.nan))
-        fit = windows(frame, "cc", "preopen", coverage_years(frame))["through_confirm"] & np.isfinite(y) & np.isfinite(x)
+        fit = windows(frame, "cc", "preopen", coverage_years(frame), years, confirm_year)["through_confirm"] & np.isfinite(y) & np.isfinite(x)
         if fit.sum() < MIN_DISCOVER_DAYS:
             out[index] = np.full(len(y), np.nan)
             continue
@@ -809,14 +830,18 @@ def cap(found: Found, c: dict[str, np.ndarray], kept: np.ndarray, n: int | None 
 
 def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None, *, stage3: bool = False,
         space: dict[tuple[str, str], SeriesSpace] | None = None, beam: int = BEAM, detail: bool = True,
-        baselines: dict[str, np.ndarray] | None = None) -> dict[str, Any]:
+        baselines: dict[str, np.ndarray] | None = None, years: tuple[int, int] = DISCOVER_YEARS,
+        confirm_year: int = CONFIRM_YEAR, extras: bool = True) -> dict[str, Any]:
     """Stages 1-2 (and 3 when ``stage3``) for the ten models. ``labels`` replaces the up/down
     labels per (index, label, snapshot) target (the shuffled runs). Stage 3 corrects each
     Benjamini-Hochberg family apart (``BH_FAMILIES``); the pre-open close-to-close rules are
-    tested against the pre-market baseline (``baselines``, fitted on the real labels when not given)."""
-    space = space or spaces(data)
+    tested against the pre-market baseline (``baselines``, fitted on the real labels when not given).
+    ``years`` and ``confirm_year`` move the discovery and confirm windows (the model's nested
+    flag search inside a cross-validation fold, reading 42; the caller seals every later label).
+    ``extras=False`` skips the report's flat-bar comparison and false-find simulation."""
+    space = space or spaces(data, years)
     if baselines is None:
-        baselines = premarket_baselines(data)
+        baselines = premarket_baselines(data, years, confirm_year)
     out: dict[str, Any] = {"targets": {}}
     top: dict[tuple[str, str], np.ndarray] = {}
     reached: dict[str, list[tuple[str, int, float]]] = {f: [] for f in BH_FAMILIES}  # family -> (target, rule position, p)
@@ -825,7 +850,7 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
         frame = data.frames[index]
         sp = space[(index, label)]
         y = labels[(index, label, snapshot)] if labels is not None else frame.labels[label]
-        win = windows(frame, label, snapshot, sp.eligible)
+        win = windows(frame, label, snapshot, sp.eligible, years, confirm_year)
         bases = top.get((index, label)) if snapshot == "preopen" else None
         if snapshot == "preopen" and labels is not None and labels.get((index, label, "close")) is not y:
             # Drawn labels of their own (the baseline null): the evening triples handed to the
@@ -847,13 +872,17 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
             "stage2_before_merge": len(s2), "stage2": len(kept), "stage3_cap": len(capped),
             "cap_z2021": [round(float(v), 3) for v in z2[capped]],
             "rate": {"through_confirm": int((win["through_confirm"] & np.isfinite(y)).sum()),
-                     "base_up": round(float((y[win["through_confirm"] & np.isfinite(y)] > 0).mean()), 4) if (win["through_confirm"] & np.isfinite(y)).any() else None},
+                     "base_up": round(float((y[win["through_confirm"] & np.isfinite(y)] > 0).mean()), 4) if (win["through_confirm"] & np.isfinite(y)).any() else None,
+                     "base_up_discover": _share_up(y, win["discover"]), "base_up_confirm": _share_up(y, win["confirm"]),
+                     "confirm_bar": ("baseline" if q_all is not None else
+                                     [round(max(CONFIRM_UP, c["base"]), 4), round(min(CONFIRM_DOWN, c["base"]), 4)])},
         }
-        if detail and q_all is not None:
+        if detail and extras and q_all is not None:
             # What the flat 60%/55% bars would have kept, for the report (before/after).
             f0, _c0, s20, kept0 = _stages_1_2(sp, y, win, need_pre=True, allow=None, bases=bases, beam=beam, q=None)
             t["flat_bars"] = {"stage1": len(f0.rules), "stage2_before_merge": len(s20), "stage2": len(kept0)}
         if detail:
+            t["concentration"] = concentration(sp, found.rules[capped], win)
             t["survivors"] = [_rule_record(sp, found, c, r) for r in kept]
             t["stage3_rules"] = [{"rank": a + 1, "z2021": round(float(z2[r]), 3), **_rule_record(sp, found, c, r)} for a, r in enumerate(capped)]
             fail = np.flatnonzero(c["checked"] & ~c["passed"])
@@ -911,11 +940,76 @@ def run(data: Data, labels: dict[tuple[str, str, str], np.ndarray] | None = None
     }
     out["tried"] = int(sum(t["tried_total"] for t in targets))
     if detail:
+        out["columns_by_family"] = {
+            f: _column_counts([rec for t in targets if t["bh_family"] == f for rec in t.get("stage3_rules", [])]) for f in BH_FAMILIES
+        }
+    if detail and extras:
         cap_null = {f: [x for t in targets if t["bh_family"] == f for x in t["_cap_null"]] for f in BH_FAMILIES}
         out["false_finds"] = expected_false_finds(cap_null)
         out["needed_up_rate"] = needed_up_rates({f: len(v) for f, v in cap_null.items()})
     for t in targets:
         t.pop("_cap_null", None)
+    return out
+
+
+def _share_up(y: np.ndarray, rows: np.ndarray) -> float | None:
+    m = rows & np.isfinite(y)
+    return round(float((y[m] > 0).mean()), 4) if m.any() else None
+
+
+def _column_counts(records: list[dict[str, Any]], top: int = 5) -> list[dict[str, Any]]:
+    """The columns most often used by a set of rules: how many rules use each (a rule counts once)."""
+    counts: dict[str, int] = {}
+    for rec in records:
+        for name in {c["feature"] for c in rec["conditions"]}:
+            counts[name] = counts.get(name, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"feature": k, "rules": v} for k, v in ranked[:top]]
+
+
+def _overlap(F: np.ndarray) -> float | None:
+    """Mean pairwise Jaccard overlap of firing days over the rows of ``F`` (rules x days)."""
+    if len(F) < 2:
+        return None
+    A = F.astype(float)
+    inter = A @ A.T
+    size = A.sum(1)
+    union = size[:, None] + size[None, :] - inter
+    with np.errstate(all="ignore"):
+        jac = np.where(union > 0, inter / union, 0.0)
+    i, j = np.triu_indices(len(F), 1)
+    return round(float(jac[i, j].mean()), 4)
+
+
+def _effective(F: np.ndarray) -> float | None:
+    """A rough count of independent bets: the participation ratio (sum of eigenvalues squared over
+    the sum of their squares) of the correlation matrix of the rules' firing days."""
+    if F.ndim != 2 or F.shape[1] < 2:
+        return None
+    A = F.astype(float)
+    A = A[A.std(1) > 0]
+    if len(A) < 2:
+        return float(len(A)) if len(A) else None
+    ev = np.clip(np.linalg.eigvalsh(np.corrcoef(A)), 0, None)
+    return round(float(ev.sum() ** 2 / (ev**2).sum()), 2)
+
+
+def concentration(sp: SeriesSpace, rules: np.ndarray, win: dict[str, np.ndarray]) -> dict[str, Any]:
+    """How many independent bets a series' capped rules are (reading 43): how many share the most
+    frequent column, their mean pairwise overlap of firing days (Jaccard) over 2016-2021 and over
+    2021 alone, and a participation-ratio count of independent bets over each."""
+    out: dict[str, Any] = {"rules": len(rules)}
+    counts: dict[str, int] = {}
+    for r in rules:
+        for name in {sp.conds[i].feature for i in r if i >= 0}:
+            counts[name] = counts.get(name, 0) + 1
+    if counts:
+        top = max(counts.values())
+        out["most_frequent"] = {"features": sorted(k for k, v in counts.items() if v == top), "rules": top}
+    for name, rows in (("through_confirm", win["through_confirm"]), ("confirm", win["confirm"])):
+        F = rule_rows(sp.M, rules, np.flatnonzero(rows)) if len(rules) else np.zeros((0, 0), bool)
+        out[f"overlap_{name}"] = _overlap(F)
+        out[f"independent_{name}"] = _effective(F)
     return out
 
 
@@ -942,12 +1036,22 @@ def _rule_record(sp: SeriesSpace, found: Found, c: dict[str, np.ndarray], r: int
 # Shuffled labels (reading 19)
 
 
-def month_order(data: Data, rng: np.random.Generator) -> dict[np.datetime64, int]:
+def month_order(data: Data, rng: np.random.Generator, within_year: bool = False) -> dict[np.datetime64, int]:
     """One random order of every calendar month in the data: a shuffled run moves the labels of
     both indexes and all three labels by this same order (owner's review of PR 712: SPX and NDX
-    labels are about 0.9 correlated, and independent shuffles understate how false finds cluster)."""
+    labels are about 0.9 correlated, and independent shuffles understate how false finds cluster).
+    ``within_year``: months are permuted only within their own calendar year, so every year keeps
+    its own labels and base up rate (reading 43: the across-years order gives 2021, a strong up
+    year, the long-run rate, which tilts real-against-shuffled comparisons toward "real")."""
     months = np.unique(np.concatenate([f.days.astype("datetime64[M]") for f in data.frames.values()]))
-    return dict(zip(months.tolist(), rng.permutation(len(months)).tolist()))
+    if not within_year:
+        return dict(zip(months.tolist(), rng.permutation(len(months)).tolist()))
+    years = months.astype("datetime64[Y]").astype(int)
+    order = np.empty(len(months), np.int64)
+    for y in np.unique(years):
+        at = np.flatnonzero(years == y)
+        order[at] = at[rng.permutation(len(at))]
+    return dict(zip(months.tolist(), order.tolist()))
 
 
 def month_shuffle(days: np.ndarray, y: np.ndarray, order: dict[Any, int]) -> np.ndarray:
@@ -975,12 +1079,14 @@ def drawn(y: np.ndarray, q: np.ndarray, u: np.ndarray) -> np.ndarray:
     return out
 
 
-def shuffled(data: Data, k: int, seed: int, baselines: dict[str, np.ndarray]) -> dict[tuple[str, str, str], np.ndarray]:
+def shuffled(data: Data, k: int, seed: int, baselines: dict[str, np.ndarray],
+             within_year: bool = False) -> dict[tuple[str, str, str], np.ndarray]:
     """One null run's labels per target. The evening and pre-open open-to-close families move
-    whole months, all by one order. The pre-open close-to-close family's null is parametric:
-    labels drawn from the pre-market baseline, which keeps the pre-market signal a month shuffle
-    would destroy (owner's review of PR 712)."""
-    order = month_order(data, np.random.default_rng([seed, k]))
+    whole months, all by one order (across years, or ``within_year``). The pre-open close-to-close
+    family's null is parametric: labels drawn from the pre-market baseline, which keeps the
+    pre-market signal a month shuffle would destroy (owner's review of PR 712); a draw keeps no
+    year's rate either way, so its within-year run is the same draw (reading 43: not applicable)."""
+    order = month_order(data, np.random.default_rng([seed, k] + ([1] if within_year else [])), within_year)
     # One uniform draw per calendar day, shared by both indexes: their drawn labels stay as
     # correlated as their baselines (owner's re-review of PR 712).
     all_days = np.unique(np.concatenate([f.days for f in data.frames.values()]))
@@ -998,11 +1104,11 @@ def shuffled(data: Data, k: int, seed: int, baselines: dict[str, np.ndarray]) ->
 
 
 def null_runs(data: Data, n: int, seed: int, *, stage3: bool, space: dict[tuple[str, str], SeriesSpace], beam: int = BEAM,
-              baselines: dict[str, np.ndarray] | None = None) -> list[dict[str, Any]]:
+              baselines: dict[str, np.ndarray] | None = None, within_year: bool = False) -> list[dict[str, Any]]:
     baselines = baselines if baselines is not None else premarket_baselines(data)
     runs = []
     for k in range(n):
-        r = run(data, shuffled(data, k, seed, baselines), stage3=stage3, space=space, beam=beam, detail=False, baselines=baselines)
+        r = run(data, shuffled(data, k, seed, baselines, within_year), stage3=stage3, space=space, beam=beam, detail=False, baselines=baselines)
         runs.append({
             "shuffle": k, "tried": r["tried"], "stage2": r["stage2"], "stage2_by_family": r["stage2_by_family"],
             "by_family": r["by_family"], "cap_z2021_by_family": r["cap_z2021_by_family"],
@@ -1011,7 +1117,7 @@ def null_runs(data: Data, n: int, seed: int, *, stage3: bool, space: dict[tuple[
                               **({"established": v["established"]} if stage3 else {})}
                           for t, v in r["targets"].items()},
         })
-        emit(stage="discovery-null", shuffle=k, stage2=r["stage2"], **({"established": r["established"]} if stage3 else {}))
+        emit(stage="discovery-null", within_year=within_year, shuffle=k, stage2=r["stage2"], **({"established": r["established"]} if stage3 else {}))
     return runs
 
 
@@ -1084,6 +1190,9 @@ def settings() -> dict[str, Any]:
         "stage3_cap": STAGE3_CAP, "flag_cap": FLAG_CAP,
         "rank": f"{CONFIRM_YEAR} one-sided z of the excess vs the stage-2 bar (55%/45%) or the baseline; ties: fewer conditions, larger 2016-2020 |z|, smaller condition ids",
         "false_finds": {"sessions_per_year": SESSIONS_PER_YEAR, "sims": FALSE_FIND_SIMS, "seed": CONFIRM_YEAR},
+        "confirm_bar_rule": f"up: above max({CONFIRM_UP}, the series' {CONFIRM_YEAR} base up rate); down: below min({CONFIRM_DOWN}, that rate); "
+                            "the same bar in the pass rule and in the cap's z; in a shuffled run the shuffled labels' rate",
+        "null_within_year": WITHIN_YEAR_NOTE,
     }
 
 
@@ -1128,6 +1237,7 @@ def discover(data: Data, out_dir: Path, shuffles: int, seed: int, beam: int = BE
     space = spaces(sealed)
     result = run(sealed, space=space, beam=beam)
     nulls = null_runs(sealed, shuffles, seed, stage3=False, space=space, beam=beam)
+    nulls_year = null_runs(sealed, shuffles, seed, stage3=False, space=space, beam=beam, within_year=True)
     doc = {
         "version": DISCOVERY_VERSION, "stage": "discover", "at": _now(), "inputs": data.inputs, "settings": settings(),
         "seed": seed, "shuffles": shuffles,
@@ -1135,6 +1245,8 @@ def discover(data: Data, out_dir: Path, shuffles: int, seed: int, beam: int = BE
         "conditions": {f"{i}-{lab}": len(s.conds) for (i, lab), s in space.items()},
         "result": result, "named_setups": named_setups(sealed, stage3=False),
         "null": {"runs": nulls, "stage2": distribution(r["stage2"] for r in nulls), "by_family": null_by_family(nulls, False)},
+        "null_within_year": {"runs": nulls_year, "stage2": distribution(r["stage2"] for r in nulls_year),
+                             "by_family": null_by_family(nulls_year, False), "note": WITHIN_YEAR_NOTE},
     }
     doc["stage2_sha256"] = stage2_hash(result, data.inputs)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1163,12 +1275,16 @@ def validate(data: Data, out_dir: Path, precommit: Path, shuffles: int, seed: in
                    data.inputs) != s2["stage2_sha256"]:
         raise SystemExit("stages 1-2 did not reproduce the committed survivors; nothing was scored")
     nulls = null_runs(data, shuffles, seed, stage3=True, space=space, beam=beam, baselines=baselines)
+    nulls_year = null_runs(data, shuffles, seed, stage3=True, space=space, beam=beam, baselines=baselines, within_year=True)
     doc = {
         "version": DISCOVERY_VERSION, "stage": "validate", "at": _now(), "inputs": data.inputs, "settings": settings(),
         "precommit_sha256": pc_sha, "stage2_sha256": s2["stage2_sha256"], "seed": seed, "shuffles": shuffles,
         "result": result, "named_setups": named_setups(data, stage3=True),
         "null": {"runs": nulls, "established": distribution(r["established"] for r in nulls),
                  "stage2": distribution(r["stage2"] for r in nulls), "by_family": null_by_family(nulls, True)},
+        "null_within_year": {"runs": nulls_year, "established": distribution(r["established"] for r in nulls_year),
+                             "stage2": distribution(r["stage2"] for r in nulls_year), "by_family": null_by_family(nulls_year, True),
+                             "note": WITHIN_YEAR_NOTE},
     }
     body = json.dumps(doc, indent=1, default=str)
     (out_dir / "stage3.json").write_text(body)
@@ -1192,10 +1308,19 @@ def summary(doc: dict[str, Any]) -> list[str]:
                 f"stage 2 {t['stage2_before_merge']:,} -> {t['stage2']:,} after merging, stage 3 cap {t['stage3_cap']}")
         if "established" in t:
             line += f", established {t['established']}"
+        r = t.get("rate", {})
+        if r.get("base_up_discover") is not None:
+            line += f"; base up 2016-2020 {r['base_up_discover']:.1%}, {CONFIRM_YEAR} {r['base_up_confirm']:.1%}"
+        con = t.get("concentration") or {}
+        if con.get("most_frequent"):
+            line += (f"; most frequent column {'/'.join(con['most_frequent']['features'])} in {con['most_frequent']['rules']} of {con['rules']}, "
+                     f"overlap {con['overlap_through_confirm']}, independent bets about {con['independent_through_confirm']}")
         lines.append(line)
     null = doc["null"]
-    if "stage2" in null and null["stage2"]:
-        lines.append(f"Shuffled labels ({null['stage2']['runs']} runs): stage 2 survivors mean {null['stage2']['mean']}, 90th percentile {null['stage2']['p90']}; real {doc['result']['stage2']}")
+    for name, nl in (("across years", null), ("within each year", doc.get("null_within_year") or {})):
+        if "stage2" in nl and nl["stage2"]:
+            lines.append(f"Shuffled labels, months {name} ({nl['stage2']['runs']} runs): stage 2 survivors mean {nl['stage2']['mean']}, "
+                         f"90th percentile {nl['stage2']['p90']}; real {doc['result']['stage2']}")
     for f, ff in (doc["result"].get("false_finds") or {}).items():
         if ff.get("tests"):
             lines.append(f"  {f}: {ff['tests']} stage-3 tests; expected false finds under no edge {ff['established_mean']} "
