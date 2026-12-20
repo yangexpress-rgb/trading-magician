@@ -236,20 +236,25 @@ class Condition:
 
 
 def conditions_for(frame: Frame, columns: dict[str, tuple[str, str]], label: str, eligible: set[int],
-                   years: tuple[int, int] = DISCOVER_YEARS) -> list[Condition]:
+                   years: tuple[int, int] = DISCOVER_YEARS, families: tuple[str, ...] | None = None,
+                   left_out: tuple[str, ...] | None = None, pre_by_snapshot: bool = False) -> list[Condition]:
     """Every condition the search may use for one series, cut points frozen from its discovery
     years (rows with a value; for the close-to-close series the history counts for member-free
     columns). Pre-open columns take their cuts from the years with pre-market coverage only.
     ``years``: the discovery years (2016-2020; a cross-validation fold's own inside the model's
-    nested flag search, reading 42)."""
+    nested flag search, reading 42). ``families``, ``left_out`` and ``pre_by_snapshot`` default to
+    this version's (discovery 4 passes its own; with ``pre_by_snapshot`` a column tagged pre-open,
+    such as SKEW of the prior close, is a pre-open condition too)."""
+    fams = CLOSE_FAMILIES + PREOPEN_FAMILIES if families is None else families
+    out_ = LEFT_OUT if left_out is None else left_out
     first = HISTORY_FIRST_YEAR if label == "cc" else years[0]
     yrs = frame.years
     rows = (yrs >= first) & (yrs <= years[1])
     out: list[Condition] = []
     for name, (family, snapshot) in columns.items():
-        if family not in CLOSE_FAMILIES + PREOPEN_FAMILIES or name in LEFT_OUT:
+        if family not in fams or name in out_:
             continue
-        pre = family in PREOPEN_FAMILIES
+        pre = family in PREOPEN_FAMILIES or (pre_by_snapshot and snapshot == "preopen")
         sel = rows & (np.isin(yrs, sorted(eligible)) if pre else True)
         x = frame.X[name][sel]
         x = x[np.isfinite(x)]
@@ -341,6 +346,7 @@ def search(
     bases: np.ndarray | None = None,
     beam: int = BEAM,
     q: np.ndarray | None = None,
+    need: np.ndarray | None = None,
 ) -> Found:
     """Stage 1 over the window ``win`` (rows with a label): all single conditions, all pairs of
     conditions on different columns, the ``beam`` strongest pairs (by |z| against the window's base
@@ -349,12 +355,14 @@ def search(
     family. ``need_pre``: a rule needs at least one pre-open condition. ``allow``: the conditions
     this snapshot may use (the evening search leaves the pre-open columns out). ``q``: a baseline's
     up probability per row (the pre-open close-to-close family): the bar and the beam then read
-    each rule's excess over the baseline on its own days. Rules come back in the caller's
-    condition ids."""
+    each rule's excess over the baseline on its own days. ``need`` (discovery 4): a rule needs at
+    least one of these conditions; pairs without one are neither kept nor extended. Rules come
+    back in the caller's condition ids."""
     sub = np.flatnonzero(allow) if allow is not None else np.arange(len(M))
     local = np.full(len(M), -1, np.int64)
     local[sub] = np.arange(len(sub))
     M, feat, pre, premarket = M[sub], feat[sub], pre[sub], premarket[sub]
+    need = need[sub] if need is not None else None
     if bases is not None and len(bases):
         b = local[bases]
         bases = b[(b >= 0).all(1)]
@@ -385,6 +393,8 @@ def search(
     n1, k1 = A.sum(1), A @ yw
     s1 = A @ qw if qw is not None else None
     one = np.flatnonzero(pre) if need_pre else np.arange(K)
+    if need is not None:
+        one = one[need[one]]
     tried["one"] = len(one)
     keep(one[:, None], n1[one], k1[one], s1[one] if s1 is not None else None)
     # Two.
@@ -394,6 +404,8 @@ def search(
     ok = feat[i] != feat[j]
     if need_pre:
         ok &= pre[i] | pre[j]
+    if need is not None:
+        ok &= need[i] | need[j]
     i, j = i[ok], j[ok]
     n2, k2 = N2[i, j], K2[i, j]
     s2 = S2[i, j] if S2 is not None else None
@@ -657,7 +669,8 @@ def wilson_bounds(k: np.ndarray, n: np.ndarray, z: float = WILSON_Z) -> tuple[np
 
 
 def expected_false_finds(rules: dict[str, list[tuple[float, bool, float, float]]], sims: int = FALSE_FIND_SIMS,
-                         seed: int = CONFIRM_YEAR) -> dict[str, Any]:
+                         seed: int = CONFIRM_YEAR, baseline_families: tuple[str, ...] = ("preopen_cc",),
+                         q: float = BH_Q) -> dict[str, Any]:
     """How many of each family's capped rules stage 3 would establish when none has an edge
     (reading 42), from data through 2021 only: per rule (its 2016-2021 firing rate, direction,
     null up rate (the series' base rate, or the baseline's mean on its days), the series' base
@@ -687,14 +700,14 @@ def expected_false_finds(rules: dict[str, list[tuple[float, bool, float, float]]
         lo, hi = wilson_bounds(k, n)
         clear = (n > 0) & np.where(up, lo > bar, hi < bar)
         # The p-value: against the bar, or (pre-open close-to-close) against the baseline's mean.
-        ref = bar if f != "preopen_cc" else np.broadcast_to(p0[None, :], (sims, R))
+        ref = bar if f not in baseline_families else np.broadcast_to(p0[None, :], (sims, R))
         p = np.where(up, binom.sf(k - 1, n, ref), binom.cdf(k, n, ref))
         p = np.where(n > 0, p, 1.0)
         with np.errstate(all="ignore"):
             ry = k_y / np.maximum(n_y, 1)
-        yref = base_y if f != "preopen_cc" else np.broadcast_to(p0[None, :, None], (sims, R, Y))
+        yref = base_y if f not in baseline_families else np.broadcast_to(p0[None, :, None], (sims, R, Y))
         held = ((n_y >= MIN_YEAR_DAYS) & np.where(up[None, :, None], ry > yref, ry < yref)).sum(2)
-        rej = np.array([bh(p[i]) for i in range(sims)])
+        rej = np.array([bh(p[i], q) for i in range(sims)])
         est = rej & clear & (held >= YEARS_TO_HOLD)
         out[f] = {
             "tests": R, "sims": sims, "bh_rejections_mean": round(float(rej.sum(1).mean()), 3),
@@ -704,7 +717,8 @@ def expected_false_finds(rules: dict[str, list[tuple[float, bool, float, float]]
     return out
 
 
-def needed_up_rates(tests: dict[str, int], days: tuple[int, ...] = NEEDED_DAYS) -> dict[str, Any]:
+def needed_up_rates(tests: dict[str, int], days: tuple[int, ...] = NEEDED_DAYS, baseline_families: tuple[str, ...] = ("preopen_cc",),
+                    q: float = BH_Q) -> dict[str, Any]:
     """The up rate an up rule needs over its validation days to pass stage 3 (reading 42; down
     rules mirror it): Wilson 90% lower bound above 55%, and the one-sided p within the
     Benjamini-Hochberg threshold, at its strictest (the family's only rejection, q / m) and its
@@ -714,15 +728,15 @@ def needed_up_rates(tests: dict[str, int], days: tuple[int, ...] = NEEDED_DAYS) 
 
     out: dict[str, Any] = {}
     for f, m in tests.items():
-        ref = 0.5 if f == "preopen_cc" else SETUP_UP
+        ref = 0.5 if f in baseline_families else SETUP_UP
         rows = {}
         for n in days:
             k = np.arange(n + 1)
             lo, _ = wilson_bounds(k.astype(float), np.full(n + 1, float(n)))
             p = binom.sf(k - 1, n, ref)
             w = int(k[lo > SETUP_UP][0])
-            alone = int(k[(lo > SETUP_UP) & (p <= BH_Q / max(m, 1))][0])
-            every = int(k[(lo > SETUP_UP) & (p <= BH_Q)][0])
+            alone = int(k[(lo > SETUP_UP) & (p <= q / max(m, 1))][0])
+            every = int(k[(lo > SETUP_UP) & (p <= q)][0])
             rows[str(n)] = {"wilson": round(w / n, 4), "bh_only_rejection": round(alone / n, 4), "bh_all_rejected": round(every / n, 4)}
         out[f] = {"tests": m, "days": rows}
     return out
@@ -795,12 +809,14 @@ def premarket_baselines(data: Data, years: tuple[int, int] = DISCOVER_YEARS, con
 
 
 def _stages_1_2(sp: SeriesSpace, y: np.ndarray, win: dict[str, np.ndarray], *, need_pre: bool, allow: np.ndarray | None,
-                bases: np.ndarray | None, beam: int, q: np.ndarray | None) -> tuple[Found, dict[str, np.ndarray], np.ndarray, np.ndarray]:
+                bases: np.ndarray | None, beam: int, q: np.ndarray | None,
+                need: np.ndarray | None = None) -> tuple[Found, dict[str, np.ndarray], np.ndarray, np.ndarray]:
     """Stage 1, the 2021 check and the merge of near-duplicates for one series: the rules found,
     the check, the rules that passed it, and those kept after merging (simplest, then strongest).
     A rule with fewer than 15 days in 2021 is unconfirmed and left out before the merge, so it can
     never push out a confirmed rule (reading 42; the 2021 skip of reading 20 is withdrawn)."""
-    found = search(sp.M, sp.feat, sp.pre, sp.premarket, y, win["discover"], need_pre=need_pre, allow=allow, bases=bases, beam=beam, q=q)
+    found = search(sp.M, sp.feat, sp.pre, sp.premarket, y, win["discover"], need_pre=need_pre, allow=allow, bases=bases, beam=beam, q=q,
+                   need=need)
     c = confirm(sp.M, found.rules, found.n, found.k, y, win["confirm"], found.s, q)
     s2 = np.flatnonzero(c["passed"] & c["checked"])
     size = (found.rules[s2] >= 0).sum(1)
