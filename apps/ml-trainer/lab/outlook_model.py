@@ -1500,11 +1500,21 @@ class Prepared:
 
 
 def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, Any], stage3: dict[str, Any],
-            flags_for: Callable[[int, str], list[list[dict[str, Any]]]], keys: list[str] | None = None) -> list[Prepared]:
+            flags_for: Callable[[int, str], list[list[dict[str, Any]]]], keys: list[str] | None = None, *,
+            check: Callable[[], None] | None = None,
+            build: Callable[[disc.Data, str, str, str, dict[str, Any]], Series] | None = None) -> list[Prepared]:
     """Every check of step 4, for every series, before the ledger's start line: the pre-commit's
     version, settings, walk-forward rules, inputs and discovery hashes (``check_inputs``), and per
-    series its columns, its walk-forward folds and the champion's CV log loss (parity, 1e-6)."""
-    check_inputs(pc, data, stage2, stage3, pc_sha)
+    series its columns, its walk-forward folds and the champion's CV log loss (parity, 1e-6).
+    ``check`` and ``build`` default to this version's (outlook-model 4 passes its own: its checks,
+    and each series' columns as its pre-commit entry names them)."""
+    if check is None:
+        check_inputs(pc, data, stage2, stage3, pc_sha)
+    else:
+        check()
+    if build is None:
+        def build(dd: disc.Data, index: str, label: str, snapshot: str, _ps: dict[str, Any]) -> Series:
+            return build_series(dd, index, label, snapshot)
     sealed = disc.seal(data, disc.HOLDOUT_FROM)
     cv_sealed = disc.seal(data)
     out = []
@@ -1516,7 +1526,7 @@ def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, 
         if ps is None or "skipped" in ps:
             continue
         frame = sealed.frames[index]
-        s = build_series(sealed, index, label, snapshot)
+        s = build(sealed, index, label, snapshot, ps)
         if s.columns != ps["columns"]:
             raise SystemExit(f"{key}: the model's columns differ from the pre-commit's")
         wf, wff = wf_folds(s, frame, snapshot)
@@ -1529,7 +1539,7 @@ def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, 
         kind, flagged = champ.split("+")[0], champ.endswith("+flags")
         t = ps["types"][kind]
         k = t["shrink_k"] if t["shrink_k"] is not None else 1.0
-        cs = build_series(cv_sealed, index, label, snapshot)
+        cs = build(cv_sealed, index, label, snapshot, ps)
         have = {int(v) for v in cs.years.tolist()}
         eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, WALK_FORWARD_YEARS[-1] + 1))
         cv_f = [f for f in (folds(have, flags_ok=flags_allowed(eligible, have)) if flagged else folds(have))
@@ -1562,20 +1572,27 @@ def flag_source(data: disc.Data, pc: dict[str, Any], beam: int) -> Callable[[int
 
 DAY_COLUMNS = ("date", "year", "series", "candidate", "label_return", "y", "raw_p", "p", "base_p", "yesterday_p", "vix_p",
                "premarket_p", "calibrator", "range_capped", "tier", "setup", "flags_fired")
+#: The baselines stored per day (outlook-model 4 adds ``("afterhours", "afterhours_p")``).
+DAY_BASELINES = (("base", "base_p"), ("yesterday", "yesterday_p"), ("vix", "vix_p"), ("premarket", "premarket_p"))
 
 
 def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, Any], stage3: dict[str, Any],
                  beam: int = disc.BEAM, keys: list[str] | None = None,
-                 prepared: list[Prepared] | None = None) -> tuple[dict[str, Any], dict[str, list[Any]], dict[str, Any]]:
+                 prepared: list[Prepared] | None = None, *, section8_rules: dict[str, Any] | None = None,
+                 day_baselines: tuple[tuple[str, str], ...] = DAY_BASELINES,
+                 ) -> tuple[dict[str, Any], dict[str, list[Any]], dict[str, Any]]:
     """Section 8 on 2022-2024 for every series' champion and shadows, with nothing chosen here:
     settings, calibration, k, champion, folds and flags rules all come from the pre-commit. Returns
     the result document, the daily rows (one per day x series x candidate) and the fitted models
-    and calibrators of each scored year. Nothing is printed per series but its key and time."""
+    and calibrators of each scored year. Nothing is printed per series but its key and time.
+    ``section8_rules`` (section 8's pass bar) and ``day_baselines`` default to this version's; outlook-model 4
+    passes its own (``prepared`` then comes from its own checks)."""
     flags_for = flag_source(data, pc, beam)
     if prepared is None:
         prepared = prepare(data, pc, pc_sha, stage2, stage3, flags_for, keys)
     out: dict[str, Any] = {}
-    days_out: dict[str, list[Any]] = {c: [] for c in DAY_COLUMNS}
+    columns = day_columns(day_baselines)
+    days_out: dict[str, list[Any]] = {c: [] for c in columns}
     models: dict[str, Any] = {}
     for pr in prepared:
         t0 = time.time()
@@ -1603,7 +1620,7 @@ def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[
             bp = {b: np.concatenate(v) for b, v in base.items()}
             setups = established_setups(stage3, key, frame, s.rows[rows])
             days = s.days[rows]
-            s8 = section8(p, y, days, bp, setups)
+            s8 = section8(p, y, days, bp, setups, section8_rules)
             s8["tiers_with_setups_note"] = TIERS_WITH_SETUPS_NOTE
             yrs = s.years[rows]
             fl = {f.validate - 1: flags_for(f.validate - 1, key) for f in fsel} if flagged else None
@@ -1638,7 +1655,7 @@ def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[
             days_out["y"] += [int(v) for v in y]
             days_out["raw_p"] += [float(v) for v in cd["raw"]]
             days_out["p"] += [float(v) for v in p]
-            for b, col in (("base", "base_p"), ("yesterday", "yesterday_p"), ("vix", "vix_p"), ("premarket", "premarket_p")):
+            for b, col in day_baselines:
                 days_out[col] += [float(v) for v in bp[b]] if b in bp else [None] * n
             days_out["calibrator"] += [str(v) for v in cd["kind"]]
             days_out["range_capped"] += [bool(v) for v in cd["capped"]]
@@ -1656,18 +1673,24 @@ def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[
     return doc, days_out, models
 
 
+def day_columns(day_baselines: tuple[tuple[str, str], ...] = DAY_BASELINES) -> tuple[str, ...]:
+    """The daily file's columns: this version's, with any further baseline columns after premarket_p."""
+    extra = tuple(col for _b, col in day_baselines if col not in DAY_COLUMNS)
+    at = DAY_COLUMNS.index("premarket_p") + 1
+    return DAY_COLUMNS[:at] + extra + DAY_COLUMNS[at:]
+
+
 def days_table(days: dict[str, list[Any]]):
     """The daily rows as an Arrow table with fixed types, sorted by series, candidate, date."""
     import pyarrow as pa
 
-    schema = pa.schema([("date", pa.date32()), ("year", pa.int16()), ("series", pa.string()), ("candidate", pa.string()),
-                        ("label_return", pa.float64()), ("y", pa.int8()), ("raw_p", pa.float64()), ("p", pa.float64()),
-                        ("base_p", pa.float64()), ("yesterday_p", pa.float64()), ("vix_p", pa.float64()), ("premarket_p", pa.float64()),
-                        ("calibrator", pa.string()), ("range_capped", pa.bool_()), ("tier", pa.string()), ("setup", pa.int8()),
-                        ("flags_fired", pa.string())])
+    types = {"date": pa.date32(), "year": pa.int16(), "series": pa.string(), "candidate": pa.string(), "y": pa.int8(),
+             "calibrator": pa.string(), "range_capped": pa.bool_(), "tier": pa.string(), "setup": pa.int8(), "flags_fired": pa.string()}
+    names = list(days)  # in the order ``walk_forward`` made them (``day_columns``)
+    schema = pa.schema([(c, types.get(c, pa.float64())) for c in names])
     n = len(days["date"])
     order = sorted(range(n), key=lambda i: (days["series"][i], days["candidate"][i], days["date"][i]))
-    cols = {c: [days[c][i] for i in order] for c in DAY_COLUMNS}
+    cols = {c: [days[c][i] for i in order] for c in names}
     cols["date"] = [np.datetime64(d, "D").astype(object) for d in cols["date"]]
     return pa.table(cols, schema=schema)
 
