@@ -1,4 +1,4 @@
-"""Index outlook: new-family discovery ("outlook-discovery 4"; Drive spec note v0.2, reading 54).
+"""Index outlook: new-family discovery ("outlook-discovery 4.1"; Drive spec note v0.2, readings 54 and 56).
 
 A second, smaller search on feature table v2, limited to rules that hold at least one condition
 from the new families (after-hours and sentiment). Everything else is discovery v3's (readings 19,
@@ -10,7 +10,9 @@ bar, the merge, the cap of 20 per series, both month-shuffle nulls. What differs
    Left out as conditions: v3's and model 4's report-only columns, ``ah_coverage`` (it rises with
    the years, so a frozen cut point reads the year) and ``ah_move`` (weighted over all members, so
    its size grows with coverage too); ``ah_move_traded`` carries the after-hours move (owner,
-   2026-12-20 00:18 UTC).
+   2026-12-20 00:18 UTC). Version 4.1 also leaves out ``pre_coverage``: it measures how much of
+   the index traded before the open, not the market (owner, 2026-12-20 01:36 UTC). After 4.1 the
+   conditions are frozen (reading 56).
 2. Every rule holds at least one new-family condition: singles and pairs without one are neither
    scored nor extended, so they are not counted as tests. A pre-open rule also needs a condition
    first known at 09:10, as in v3.
@@ -51,13 +53,15 @@ from lab import outlook as ol
 from lab import outlook_discovery as disc
 from lab import outlook_model4 as m4
 
-DISCOVERY_VERSION = "outlook-discovery 4"
-VERSION_DIR = "v4"
+DISCOVERY_VERSION = "outlook-discovery 4.1"
+#: Its own folder: version 4's stage 2 (a13d92a8, superseded before stage 3, never goes to stage 3)
+#: stays in discovery/v4 with its ledger line (owner, 2026-12-19 20:36 New York).
+VERSION_DIR = "v4.1"
 NEW_FAMILIES = m4.NEW_FAMILIES  # ("afterhours", "sentiment")
 FAMILIES = disc.CLOSE_FAMILIES + disc.PREOPEN_FAMILIES + NEW_FAMILIES
 #: Never a condition: v3's and model 4's report-only columns, and the two after-hours columns that
 #: grow with coverage over the years (owner's choice, spec note v0.2).
-LEFT_OUT = m4.LEFT_OUT + ("ah_coverage", "ah_move")
+LEFT_OUT = m4.LEFT_OUT + ("ah_coverage", "ah_move", "pre_coverage")
 BH_Q = 0.05
 BH_FAMILIES = ("evening_ah", "evening_oc", "preopen_oc", "preopen_cc")
 BASELINE_FAMILIES = ("evening_ah", "preopen_cc")
@@ -396,7 +400,11 @@ def settings() -> dict[str, Any]:
                       "a pre-open rule also at least one condition first known at 09:10 (pre-market, earnings or a pre-open-tagged column)",
         "condition_snapshot": "a column tagged pre-open is a pre-open condition; evening rules use close-tagged columns only",
         "left_out_why": "ah_coverage and ah_move grow with after-hours coverage over the years, so a cut frozen from 2016-2020 "
-                        "would read the year (owner, 2026-12-20 00:18 UTC); ah_move_traded carries the move",
+                        "would read the year (owner, 2026-12-20 00:18 UTC); ah_move_traded carries the move. pre_coverage "
+                        "measures how much of the index traded before the open, not the market, and is left out from version "
+                        "4.1 for the same reason (owner, 2026-12-20 01:36 UTC)",
+        "conditions_frozen": "after version 4.1 the conditions are frozen: ah_volume_rel and the sent_skew level stay in (market "
+                             "signals); their drift is handled by the firing-days-by-year report, not by another rerun",
         "baseline_families": {
             "evening_ah": f"one-sided Poisson-binomial p against the {AFTERHOURS_FEATURE}-only logistic per index and label, fitted on "
                           f"the evening rows of 2016-{disc.CONFIRM_YEAR} (model 4's after-hours baseline); stage 1 needs an excess of "
@@ -470,6 +478,8 @@ def validate(data: disc.Data, out_dir: Path, precommit: Path, stage2_sha: str, s
     pc = json.loads(pc_bytes)
     check_precommit(pc, data)
     s2 = json.loads((out_dir / "stage2.json").read_text())
+    if s2.get("version") != DISCOVERY_VERSION:
+        raise SystemExit(f"the stored stage 2 is {s2.get('version')}, this code is {DISCOVERY_VERSION}")
     if stage2_sha != s2["stage2_sha256"]:
         raise SystemExit(f"the owner named stage 2 {stage2_sha[:12]}, the stored stage 2 is {s2['stage2_sha256'][:12]}")
     if s2["inputs"] != data.inputs:

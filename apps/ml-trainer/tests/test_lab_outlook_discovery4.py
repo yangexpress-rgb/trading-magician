@@ -79,7 +79,7 @@ def test_every_rule_holds_a_new_family_condition_and_evening_rules_read_no_pre_o
         fams = [c["family"] for c in rec["conditions"]]
         assert any(f in d4.NEW_FAMILIES for f in fams), (key, rec["conditions"])
         names = {c["feature"] for c in rec["conditions"]}
-        assert not names & {"ah_coverage", "ah_move", "ah_earn_weight_confirmed"}
+        assert not names & {"ah_coverage", "ah_move", "ah_earn_weight_confirmed", "pre_coverage"}
         if key.endswith("-close"):
             assert all(data.columns[c][1] == "close" for c in names), (key, names)
         else:
@@ -196,3 +196,26 @@ def test_stage_3_needs_the_model_4_precommit_and_the_named_stage_2_and_runs_once
     assert [x["event"] for x in log] == ["start", "result"]
     with pytest.raises(SystemExit, match="already ran"):
         d4.validate(data, out, pc, s2["stage2_sha256"], 1, 1, beam=BEAM, accepted=ACCEPTED)
+
+
+def test_version_4_1_leaves_pre_coverage_out_in_its_own_folder(found, tmp_path):
+    _data, space, _result = found
+    assert all(c.feature != "pre_coverage" for sp in space.values() for c in sp.conds)
+    assert any(c.feature == "pre_coverage" for sp in d.spaces(d.seal(planted())).values() for c in sp.conds)  # v3 keeps it
+    st = d4.settings()
+    assert "pre_coverage" in st["left_out"] and st["version"] == "outlook-discovery 4.1" and "frozen" in st["conditions_frozen"]
+    assert d4.discovery_dir(tmp_path).name == "v4.1"
+    assert d4.RUNS_ONCE in json.dumps(["walk-forward 2022-2024, second look (step 4 of model 4)",
+                                       "new-family discovery stage 3 (second look)"])  # the a5434c3f pre-commit's list
+
+
+def test_stage_3_refuses_a_stored_stage_2_of_another_version(tmp_path):
+    data = planted()
+    out = tmp_path / "disc4"
+    s2 = d4.discover(data, out, 0, 7, beam=BEAM, accepted=ACCEPTED)
+    stored = json.loads((out / "stage2.json").read_text())
+    (out / "stage2.json").write_text(json.dumps({**stored, "version": "outlook-discovery 4"}))
+    pc = tmp_path / "precommit.json"
+    pc.write_text(json.dumps({"model_version": m4.MODEL_VERSION, "inputs": data.inputs, "runs_once_on_this_hash": [d4.RUNS_ONCE]}))
+    with pytest.raises(SystemExit, match="outlook-discovery 4, this code"):
+        d4.validate(data, out, pc, s2["stage2_sha256"], 0, 1, beam=BEAM, accepted=ACCEPTED)
