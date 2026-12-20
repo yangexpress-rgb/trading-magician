@@ -430,7 +430,7 @@ def model_dir(home: Path) -> Path:
 
 DAY_BASELINES = om.DAY_BASELINES + (("afterhours", "afterhours_p"),)
 WF_RUNS_ONCE = "walk-forward 2022-2024, second look (step 4 of model 4)"
-DISCOVERY4_DIR = "v4"
+DISCOVERY4_DIR = "v4.1"  # discovery 4.1 (reading 56); version 4 was superseded before stage 3
 CONFIDENT = {"high": om.TAIL_HI, "low": om.TAIL_LO}
 HASH_NOTE = ("file_sha256: the stored file's own bytes (what `shasum -a 256` gives); canonical_sha256: sha256 of the file's "
              "parsed JSON written with sorted keys and no spaces (json.dumps(obj, sort_keys=True, separators=(',', ':'))), "
