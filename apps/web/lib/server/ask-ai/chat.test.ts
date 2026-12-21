@@ -182,7 +182,9 @@ describe('runChat with Claude', () => {
       system: 'SYS',
       fallbacks: 'default',
       tools: [{ name: 'list_strategies' }],
+      output_config: { effort: 'high' },
     });
+    expect(bodies[0]).not.toHaveProperty('tool_choice');
     const second = bodies[1]?.messages as { role: string; content: unknown }[];
     expect(second.at(-1)).toEqual({
       role: 'user',
@@ -196,4 +198,96 @@ describe('runChat with Claude', () => {
       ],
     });
   });
+
+  it('keeps the tools on the last round and gets a text answer with tool_choice none', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const toolRound = (n: number) =>
+      json({
+        id: `m${n}`,
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-opus-5-5',
+        stop_reason: 'tool_use',
+        content: [
+          { type: 'thinking', thinking: '', signature: `sig${n}` },
+          { type: 'tool_use', id: `tu${n}`, name: 'list_strategies', input: {} },
+        ],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    const calls: { name: string; args: unknown }[] = [];
+    const result = await runChat(
+      { provider: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-test' },
+      {
+        system: 'SYS',
+        turns: [{ role: 'user', content: 'Look at everything' }],
+        tools: tools(calls),
+        fetch: (async (_url: string, init: RequestInit) => {
+          const body = JSON.parse(init.body as string) as Record<string, unknown>;
+          bodies.push(body);
+          // Like the API: with tool_choice none the agent can only answer.
+          if ((body.tool_choice as { type?: string } | undefined)?.type === 'none') {
+            return json({
+              id: 'last',
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-opus-5-5',
+              stop_reason: 'end_turn',
+              content: [
+                { type: 'thinking', thinking: '', signature: 'sigLast' },
+                { type: 'text', text: 'Here is what I found.' },
+              ],
+              usage: { input_tokens: 1, output_tokens: 1 },
+            });
+          }
+          return toolRound(bodies.length);
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(result.reply).toBe('Here is what I found.');
+    expect(result.steps).toHaveLength(MAX_TOOL_ROUNDS);
+    expect(bodies).toHaveLength(MAX_TOOL_ROUNDS + 1);
+    for (const [i, body] of bodies.entries()) {
+      // Same tools and an explicit effort on every round, the last included.
+      expect(body.tools).toEqual(bodies[0]?.tools);
+      expect(body.output_config).toEqual({ effort: 'high' });
+      if (i < MAX_TOOL_ROUNDS) expect(body).not.toHaveProperty('tool_choice');
+      else expect(body.tool_choice).toEqual({ type: 'none' });
+    }
+    // The thinking blocks are replayed unchanged on the last round.
+    const last = bodies.at(-1)?.messages as { role: string; content: unknown }[];
+    const replayed = last
+      .filter((m) => m.role === 'assistant')
+      .flatMap((m) => m.content as { type: string; signature?: string }[])
+      .filter((b) => b.type === 'thinking')
+      .map((b) => b.signature);
+    expect(replayed).toEqual(Array.from({ length: MAX_TOOL_ROUNDS }, (_, i) => `sig${i + 1}`));
+  });
+
+  it.each(['claude-opus-5-6', 'claude-sonnet-5-6'])(
+    'asks for the refusal fallback on %s',
+    async (model) => {
+      const bodies: Record<string, unknown>[] = [];
+      await runChat(
+        { provider: 'anthropic', model, apiKey: 'sk-ant-test' },
+        {
+          system: 'SYS',
+          turns: [{ role: 'user', content: 'Hi' }],
+          tools: tools([]),
+          fetch: (async (_url: string, init: RequestInit) => {
+            bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+            return json({
+              id: 'm',
+              type: 'message',
+              role: 'assistant',
+              model,
+              stop_reason: 'end_turn',
+              content: [{ type: 'text', text: 'Hello.' }],
+              usage: { input_tokens: 1, output_tokens: 1 },
+            });
+          }) as unknown as typeof fetch,
+        },
+      );
+      expect(bodies[0]).toMatchObject({ model, fallbacks: 'default' });
+    },
+  );
 });

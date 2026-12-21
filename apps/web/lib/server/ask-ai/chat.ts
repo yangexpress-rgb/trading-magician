@@ -58,8 +58,10 @@ export const DEFAULT_MODELS: Record<ChatAgent['provider'], string> = {
 
 /** Claude models that take the server-side refusal fallback. */
 const FALLBACK_MODELS = new Set([
+  'claude-opus-5-6',
   'claude-opus-5-5',
   'claude-opus-5',
+  'claude-sonnet-5-6',
   'claude-sonnet-5-5',
   'claude-fable-5-1',
   'claude-fable-5-2',
@@ -100,8 +102,15 @@ async function runAnthropic(
         max_tokens: 16000,
         system: input.system,
         messages,
-        // The last round leaves tools out, so the agent answers with what it has.
-        ...(round < MAX_TOOL_ROUNDS ? { tools } : {}),
+        // The tools stay on every round: changing the tool list while the
+        // replayed thinking blocks are bound to it is refused on Claude 5.6.
+        // The last round forbids tool calls instead, so the agent answers
+        // with what it has.
+        tools,
+        ...(round === MAX_TOOL_ROUNDS ? { tool_choice: { type: 'none' as const } } : {}),
+        // Set explicitly so a model switch never changes it silently
+        // (Claude Sonnet 5.6 defaults to medium, Sonnet 5.5 to high).
+        output_config: { effort: 'high' },
         ...(fallback
           ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
           : {}),
