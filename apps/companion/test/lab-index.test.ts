@@ -10,6 +10,7 @@ import {
   indexSeriesStatus,
   indexSeriesUrl,
   LAB_INDEX_SERIES,
+  PublisherStatusError,
   quoteClose,
   type IndexQuoteRead,
 } from '../src/lab-index';
@@ -159,6 +160,39 @@ describe.skipIf(isRoot)('index series on the host', () => {
       ['ndx', '2026-12-16', '2026-12-16', 1],
       ['spx', '2026-12-16', '2026-12-17', 2],
     ]);
+  });
+  it('reads FRED files a few seconds apart and tries a 403 once more, logging each refusal', async () => {
+    const calls: Record<string, number> = {};
+    const fetchText = async (url: string) => {
+      const id = url.includes('NASDAQ100') ? 'NASDAQ100' : url.includes('BAA10Y') ? 'BAA10Y' : '';
+      calls[id] = (calls[id] ?? 0) + 1;
+      // NASDAQ100 refused once, then answered; BAA10Y refused both times.
+      if (id === 'BAA10Y' || calls[id] === 1)
+        throw new PublisherStatusError('fred.stlouisfed.org', 403);
+      return 'observation_date,NASDAQ100\n2026-12-15,24900.5\n';
+    };
+    const slept: number[] = [];
+    const lines: string[] = [];
+    const results = await fetchIndexSeries(store.sql, {
+      only: ['ndx', 'baa10y'],
+      fetchText,
+      log: (l) => lines.push(l),
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+    });
+    expect(calls).toEqual({ NASDAQ100: 2, BAA10Y: 2 });
+    // The retry pause, the spacing before the next FRED file, its retry pause.
+    expect(slept).toEqual([15_000, 3_000, 15_000]);
+    expect(results.map((r) => [r.series, r.error ?? null])).toEqual([
+      ['ndx', null],
+      ['baa10y', 'fred.stlouisfed.org answered 403'],
+    ]);
+    expect(lines.filter((l) => l.startsWith('FRED refused'))).toHaveLength(3);
+    expect(lines[0]).toMatch(
+      /^FRED refused NASDAQ100 \(ndx\) at 20\d\d-.*with 403; trying once more in 15 s$/,
+    );
+    expect(lines.at(-1)).toMatch(/^FRED refused BAA10Y \(baa10y\) again at .* with 403$/);
   });
   it("holds a quote's close until the publisher's row replaces it, keeping the quote as the first value", async () => {
     const read = {

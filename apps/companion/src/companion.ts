@@ -392,6 +392,12 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                 // The SEC contact is the owner's (`lab-earnings contact`); without it no refresh,
                 // and the pre-open model is withheld with that reason.
                 options.config.secContact ? secReader(options.config.secContact) : undefined,
+                undefined,
+                // Each step's seconds in the log: the preparation's timing on live runs.
+                {
+                  step: (what, seconds) =>
+                    options.log(`index outlook: ${what}: ${seconds.toFixed(1)} s`),
+                },
               ),
               log: options.log,
               ...(backupDir

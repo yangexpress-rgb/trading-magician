@@ -1046,6 +1046,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
         '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM]\n' +
         '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
+        '       tm-companion ml-outlook <evening|preopen> --dry-run [--day DAY]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
         '       tm-companion ml-outlook reconciled [--month YYYY-MM]',
@@ -1207,6 +1208,66 @@ async function mlOutlookLive(
   const trial = args.includes('--trial');
   const day = flag(args, 'day');
   const kind = stage === 'evening' ? 'close' : stage === 'preopen' ? 'preopen' : 'outcome';
+  if (args.includes('--dry-run')) {
+    // Times the preparation and the stage as a live run at the snapshot's due time would run
+    // them; nothing is recorded or sent (the inputs read are stored as any run stores them).
+    if (kind === 'outcome') {
+      err('--dry-run is for the evening and pre-open snapshots.');
+      return 1;
+    }
+    const now = new Date();
+    const session = day
+      ? { day, prior: outlook.priorTradingDay(day) }
+      : kind === 'close'
+        ? outlook.snapshotSession('close', now)
+        : outlook.outcomeSession(now);
+    if (!session) {
+      err('No session.');
+      return 1;
+    }
+    const full = await readConfig(home);
+    const { secReader } = await import('./lab-earnings');
+    if (!full?.secContact) out('No SEC contact saved: the releases refresh is not timed.');
+    const report = await outlook.outlookDryRun(
+      {
+        prepare: (options) =>
+          outlook.outlookPrepare(
+            store.sql,
+            {
+              ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
+                cloud.ask<T>(k, request),
+            },
+            out,
+            full?.secContact ? secReader(full.secContact) : undefined,
+            undefined,
+            options,
+          ),
+        stage: outlook.pythonOutlookStage({
+          home,
+          python: () => ensurePython(home, out),
+          storeUrl: store.url,
+          log: out,
+          trial: true,
+        }),
+      },
+      kind,
+      session,
+    );
+    out(
+      `Dry run of the ${stage} snapshot for ${report.session.day} (prior ${report.session.prior}), started as if at ${report.dueAt}:`,
+    );
+    for (const s of report.steps) out(`  ${s.seconds.toFixed(1).padStart(7)} s  ${s.what}`);
+    out(`  ${report.prepareSeconds.toFixed(1).padStart(7)} s  preparation in all`);
+    out(
+      `  ${report.stageSeconds.toFixed(1).padStart(7)} s  the stage (${report.ready ? 'ready' : `not ready: ${report.reason}`})`,
+    );
+    out(
+      `Would have frozen at ${report.wouldFreezeAtNewYork} New York${report.premarketCutoff ? ` (pre-market read to ${report.premarketCutoff})` : ''}.`,
+    );
+    out(JSON.stringify(report));
+    out('Dry run: nothing was recorded or sent.');
+    return report.ready ? 0 : 3;
+  }
   const run = outlook.pythonOutlookStage({
     home,
     python: () => ensurePython(home, out),

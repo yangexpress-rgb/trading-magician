@@ -91,14 +91,33 @@ export function indexSeriesRows(
 
 export type FetchText = (url: string) => Promise<string>;
 
+/** A publisher's answer other than 200, with its status. */
+export class PublisherStatusError extends Error {
+  constructor(
+    readonly host: string,
+    readonly status: number,
+  ) {
+    super(`${host} answered ${status}`);
+  }
+}
+
 const fetchCsv: FetchText = async (url) => {
   const res = await fetch(url, {
     headers: { accept: 'text/csv,text/plain', 'user-agent': 'TradingMagician/1.0' },
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
+  if (!res.ok) throw new PublisherStatusError(new URL(url).host, res.status);
   return res.text();
 };
+
+/**
+ * FRED's files are read a few seconds apart, and a 403 is tried once more after a pause, still
+ * with plain requests (owner, 2026-12-19: FRED refused one to two files per run at the weekend's
+ * dry runs). Every refusal is logged with the series and the time.
+ */
+export const FRED_SPACING_MS = 3_000;
+export const FRED_RETRY_AFTER_MS = 15_000;
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export interface IndexSeriesResult {
   series: string;
@@ -120,12 +139,43 @@ export interface IndexSeriesResult {
  */
 export async function fetchIndexSeries(
   sql: postgres.Sql,
-  options: { only?: readonly string[]; fetchText?: FetchText; log?: (line: string) => void } = {},
+  options: {
+    only?: readonly string[];
+    fetchText?: FetchText;
+    log?: (line: string) => void;
+    /** The waits between FRED reads; with a `fetchText` of their own (tests) and none, no waits. */
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): Promise<IndexSeriesResult[]> {
   for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
   const get = options.fetchText ?? fetchCsv;
+  const sleep = options.sleep ?? (options.fetchText ? async () => {} : realSleep);
   const wanted = LAB_INDEX_SERIES.filter((s) => !options.only || options.only.includes(s.series));
   const out: IndexSeriesResult[] = [];
+  let fredRead = false;
+  const read = async (s: (typeof LAB_INDEX_SERIES)[number]): Promise<string> => {
+    if (s.source !== 'fred') return get(indexSeriesUrl(s));
+    if (fredRead) await sleep(FRED_SPACING_MS);
+    fredRead = true;
+    try {
+      return await get(indexSeriesUrl(s));
+    } catch (error) {
+      if (!(error instanceof PublisherStatusError) || error.status !== 403) throw error;
+      options.log?.(
+        `FRED refused ${s.id} (${s.series}) at ${new Date().toISOString()} with 403; trying once more in ${FRED_RETRY_AFTER_MS / 1000} s`,
+      );
+      await sleep(FRED_RETRY_AFTER_MS);
+      try {
+        return await get(indexSeriesUrl(s));
+      } catch (again) {
+        if (again instanceof PublisherStatusError)
+          options.log?.(
+            `FRED refused ${s.id} (${s.series}) again at ${new Date().toISOString()} with ${again.status}`,
+          );
+        throw again;
+      }
+    }
+  };
   for (const s of wanted) {
     const result: IndexSeriesResult = {
       series: s.series,
@@ -135,7 +185,7 @@ export async function fetchIndexSeries(
       last: null,
     };
     try {
-      const { rows } = indexSeriesRows(s, await get(indexSeriesUrl(s)));
+      const { rows } = indexSeriesRows(s, await read(s));
       result.rows = rows.length;
       for (let i = 0; i < rows.length; i += 5_000) {
         const part = rows.slice(i, i + 5_000);
