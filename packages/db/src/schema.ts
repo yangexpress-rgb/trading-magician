@@ -4734,6 +4734,11 @@ export const indexOutlookOutcomes = pgTable(
     oc: doublePrecision('oc'),
     /** The close-to-close return is from the member rebuild, not yet the official close. */
     rebuiltClose: boolean('rebuilt_close').notNull().default(false),
+    /**
+     * Members without the session's bar when the outcome was recorded late (owner,
+     * 2026-12-21): { members, weight }; null when every member was in.
+     */
+    leftOut: jsonb('left_out').$type<{ members: number; weight: number }>(),
     codeVersion: text('code_version').notNull(),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
   },

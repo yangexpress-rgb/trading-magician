@@ -537,3 +537,77 @@ def test_a_missing_vix_close_in_the_look_back_leaves_the_setups_unchecked_and_th
     series["spx"][last] = official[last]
     with pytest.raises(live.NotReady):
         live.snapshot(lake, series, pm, set(), day, last, "close", tmp_path, now)
+
+
+def wide_world(days_n: int = 40, seed: int = 9):
+    """Sixty members over ``days_n`` sessions: S0 and S1 heavy, S2 tiny (owner, 2026-12-21)."""
+    rng = np.random.default_rng(seed)
+    days = np.array([d for d in grid("2025-01-06", days_n + 20) if is_session(d.astype(object))][:days_n], dtype="datetime64[D]")
+    dates = [d.astype(object) for d in days]
+    N, T = 60, len(days)
+    R = 50 * np.cumprod(1 + rng.normal(0.0003, 0.01, (N, T)), 1)
+    scale = np.ones((N, 1))
+    scale[0] = scale[1] = 20.0
+    scale[2] = 0.001
+    shares = np.tile(rng.uniform(1e8, 2e8, (N, 1)) * scale, (1, T))
+    full = lake_of(days, R, shares=shares)
+    level = 2000 * np.cumprod(1 + (o.weights(full, "spx") * o.member_returns(full.C, full.R)).sum(0))
+    official = dict(zip(dates, level.tolist()))
+    vix = dict(zip(dates, (18 + rng.normal(0, 1, T)).tolist()))
+    pm = {d: {f"S{k}": (3, R[k, t - 1] * 1.004, R[k, t - 1] * 1.002) for k in range(N)} for t, d in enumerate(dates) if t}
+    return full, dates, official, vix, pm
+
+
+def without_bars(full, rows):
+    """The same lake with the last session's bar missing for ``rows`` (not yet stored)."""
+    R = full.R.copy()
+    R[rows, -1] = np.nan
+    return lake_of(np.array(full.dates, dtype="datetime64[D]"), R, shares=full.SH)
+
+
+def test_the_outcome_waits_for_every_members_bar_and_records_once_all_are_in():
+    full, dates, official, vix, pm = wide_world()
+    day, last = dates[-1], dates[-2]
+    early = series_of(official, vix, without=(day,))
+    # Two heavy members without the day's bar: nothing is recorded, early or late.
+    heavy = without_bars(full, [0, 1])
+    with pytest.raises(live.NotReady, match=r"2 member\(s\) without a bar .*S0, S1.*waiting"):
+        live.outcome(heavy, early, pm, day, last)
+    with pytest.raises(live.NotReady, match="left to the official close's pass"):
+        live.outcome(heavy, early, pm, day, last, late=True)
+    # Even one tiny member missing is waited for until the late time.
+    tiny = without_bars(full, [2])
+    with pytest.raises(live.NotReady, match="S2"):
+        live.outcome(tiny, early, pm, day, last)
+    # Every member in: recorded, nothing left out, as before this change.
+    result = live.outcome(full, early, pm, day, last)
+    spx = result["push"]["outcomes"][0]
+    assert "leftOut" not in spx and result["detail"]["spx"]["left_out"] is None
+    assert result["detail"]["spx"]["outcome_rule"] == result["detail"]["ndx"]["outcome_rule"] == "every-member 1"
+    assert spx["rebuiltClose"] is True and spx["co"] is not None and spx["oc"] is not None
+    assert result == live.outcome(full, early, pm, day, last, late=True)
+
+
+def test_the_late_outcome_leaves_out_members_under_half_a_percent_of_weight_and_says_so():
+    full, dates, official, vix, pm = wide_world()
+    day, last = dates[-1], dates[-2]
+    early = series_of(official, vix, without=(day,))
+    names, share = live.left_out_weight(without_bars(full, [2]), "spx", len(dates) - 1)
+    assert names == ["S2"] and 0 < share < live.LATE_LEFT_OUT_WEIGHT
+    # Under the limit at the late time: recorded, provisional, the members named in the detail.
+    result = live.outcome(without_bars(full, [2]), early, pm, day, last, late=True)
+    for out in result["push"]["outcomes"]:
+        assert out["leftOut"]["members"] == 1 and 0 < out["leftOut"]["weight"] < 0.005
+        assert out["co"] is not None and out["oc"] is not None
+    assert result["detail"]["spx"]["left_out"]["names"] == ["S2"]
+    # Over the limit: one heavy member, measured by weight, not count.
+    names, share = live.left_out_weight(without_bars(full, [0]), "spx", len(dates) - 1)
+    assert names == ["S0"] and share > live.LATE_LEFT_OUT_WEIGHT
+    with pytest.raises(live.NotReady, match="official close's pass"):
+        live.outcome(without_bars(full, [0]), early, pm, day, last, late=True)
+    # The official close's pass: the official close to close, no overnight or session return,
+    # and what was left out still named.
+    official_pass = live.outcome(without_bars(full, [0]), series_of(official, vix), pm, day, last, late=True)
+    spx = official_pass["push"]["outcomes"][0]
+    assert spx["rebuiltClose"] is False and np.isclose(spx["cc"], official[day] / official[last] - 1)
+    assert spx["co"] is None and spx["oc"] is None and spx["leftOut"]["members"] == 1

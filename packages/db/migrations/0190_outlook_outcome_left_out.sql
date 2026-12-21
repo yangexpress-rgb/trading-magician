@@ -1,0 +1,1 @@
+ALTER TABLE "index_outlook_outcome" ADD COLUMN "left_out" jsonb;

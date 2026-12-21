@@ -21,6 +21,8 @@ import {
   OUTLOOK_LABEL_TAGS,
   outlookLabelExplainer,
   outlookLabelWords,
+  outlookLeftOutLine,
+  outlookLeftOutWords,
   outlookPriorName,
   outlookPriorSession,
   outlookShortDay,
@@ -509,5 +511,59 @@ describe('frozen snapshots and scoring (N794)', () => {
     expect(outlookRevisedWords(0)).toBe('');
     expect(outlookRevisedWords(1)).toBe('revised once');
     expect(outlookRevisedWords(3)).toBe('revised 3 times');
+  });
+});
+
+describe('late outcomes (owner, 2026-12-21)', () => {
+  it('names the members left out and their share of weight', () => {
+    expect(outlookLeftOutWords({ members: 1, weight: 0.0003 })).toBe(
+      '1 member left out (0.03% of weight)',
+    );
+    expect(outlookLeftOutWords({ members: 2, weight: 0.0049 })).toBe(
+      '2 members left out (0.49% of weight)',
+    );
+    expect(outlookLeftOutWords({ members: 1, weight: 0.00001 })).toBe(
+      '1 member left out (<0.01% of weight)',
+    );
+  });
+
+  it('the line is provisional on the rebuilt close and final on the official one', () => {
+    const left = { members: 2, weight: 0.0031 };
+    expect(outlookLeftOutLine({ rebuiltClose: true, co: 0.001, oc: 0.002 })).toBe(undefined);
+    expect(outlookLeftOutLine({ rebuiltClose: true, co: 0.001, oc: 0.002, leftOut: left })).toBe(
+      'Provisional: 2 members left out (0.31% of weight), until the official close is in.',
+    );
+    expect(outlookLeftOutLine({ rebuiltClose: false, co: 0.001, oc: 0.002, leftOut: left })).toBe(
+      '2 members left out (0.31% of weight).',
+    );
+    expect(
+      outlookLeftOutLine({
+        rebuiltClose: false,
+        co: null,
+        oc: null,
+        leftOut: { members: 1, weight: 0.065 },
+      }),
+    ).toBe(
+      '1 member left out (6.50% of weight). No overnight or session result: members holding 6.50% of weight had no bar.',
+    );
+  });
+
+  it('the outcome push takes leftOut, and stays valid without it', () => {
+    const base = { day: '2026-12-21', codeVersion: 'index-outlook 12' };
+    const one = { index: 'spx', cc: 0.0056, co: 0.0078, oc: -0.0021, rebuiltClose: true };
+    expect(OutlookOutcomePush.parse({ ...base, outcomes: [one] }).outcomes[0]?.leftOut).toBe(
+      undefined,
+    );
+    const late = { ...one, leftOut: { members: 2, weight: 0.0031 } };
+    expect(OutlookOutcomePush.parse({ ...base, outcomes: [late] }).outcomes[0]?.leftOut).toEqual({
+      members: 2,
+      weight: 0.0031,
+    });
+    expect(() =>
+      OutlookOutcomePush.parse({
+        ...base,
+        outcomes: [{ ...one, leftOut: { members: 0, weight: 0 } }],
+      }),
+    ).toThrow();
   });
 });
