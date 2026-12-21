@@ -51,6 +51,9 @@ MIN_MEMBERS_WEIGHTED = 0.9
 #: with members still missing only while they hold under this share of the index's weight,
 #: measured at the prior close's weights; otherwise nothing is recorded until the official pass.
 LATE_LEFT_OUT_WEIGHT = 0.005
+#: Named in each outcome's detail, so outcomes recorded under this rule are told apart in the
+#: record without a CODE_VERSION bump (which would refit the month's baselines; reading 57).
+OUTCOME_RULE = "every-member 1"
 
 
 class NotReady(Exception):
@@ -790,6 +793,7 @@ def outcome(
             "weight_0935": md.weight_0935,
             "prices_left_out": md.left_out,
             "left_out": {**left_out, "names": missing} if left_out else None,
+            "outcome_rule": OUTCOME_RULE,
         }
     return clean({"ready": True, "push": {"day": str(day), "outcomes": outcomes, "codeVersion": ol.CODE_VERSION}, "detail": detail})
 

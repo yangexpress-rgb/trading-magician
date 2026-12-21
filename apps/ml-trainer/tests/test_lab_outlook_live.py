@@ -583,6 +583,7 @@ def test_the_outcome_waits_for_every_members_bar_and_records_once_all_are_in():
     result = live.outcome(full, early, pm, day, last)
     spx = result["push"]["outcomes"][0]
     assert "leftOut" not in spx and result["detail"]["spx"]["left_out"] is None
+    assert result["detail"]["spx"]["outcome_rule"] == result["detail"]["ndx"]["outcome_rule"] == "every-member 1"
     assert spx["rebuiltClose"] is True and spx["co"] is not None and spx["oc"] is not None
     assert result == live.outcome(full, early, pm, day, last, late=True)
 

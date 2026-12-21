@@ -7,7 +7,7 @@ import {
   OUTLOOK_SEGMENTS_LINE,
   outlookLabelExplainer,
   outlookLabelWords,
-  outlookLeftOutWords,
+  outlookLeftOutLine,
   outlookPriorName,
   outlookPriorSession,
   outlookShortDay,
@@ -464,7 +464,7 @@ function LastResult({ result }: { result: OutlookResult }) {
           </p>
           {o.leftOut ? (
             <p className="text-ink-muted" data-testid="outlook-left-out">
-              Provisional: {outlookLeftOutWords(o.leftOut)}, until the official close is in.
+              {outlookLeftOutLine(o)}
             </p>
           ) : null}
           <ul className="space-y-1">

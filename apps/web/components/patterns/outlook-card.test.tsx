@@ -225,12 +225,48 @@ describe('the index outlook card', () => {
   it('a late outcome with members left out is marked provisional; a full one is not', () => {
     const late = {
       ...RESULT,
-      outcomes: RESULT.outcomes.map((o) => ({ ...o, leftOut: { members: 2, weight: 0.0031 } })),
+      outcomes: RESULT.outcomes.map((o) => ({
+        ...o,
+        rebuiltClose: true,
+        leftOut: { members: 2, weight: 0.0031 },
+      })),
     };
     const t = text(card({ result: late }));
     expect(t).toContain(
       'Provisional: 2 members left out (0.31% of weight), until the official close is in.',
     );
     expect(text(card({ result: RESULT }))).not.toContain('Provisional');
+  });
+
+  it('an official row with members left out is final, and says why overnight and session are empty', () => {
+    const official = {
+      ...RESULT,
+      outcomes: RESULT.outcomes.map((o) => ({
+        ...o,
+        rebuiltClose: false,
+        co: null,
+        oc: null,
+        leftOut: { members: 1, weight: 0.065 },
+      })),
+    };
+    const t = text(card({ result: official }));
+    expect(t).toContain(
+      '1 member left out (6.50% of weight). No overnight or session result: members holding 6.50% of weight had no bar.',
+    );
+    expect(t).not.toContain('Provisional');
+    expect(t).not.toContain('until the official close is in');
+    // With overnight and session results held, only the count and weight.
+    const light = {
+      ...RESULT,
+      outcomes: RESULT.outcomes.map((o) => ({
+        ...o,
+        rebuiltClose: false,
+        leftOut: { members: 2, weight: 0.0031 },
+      })),
+    };
+    const l = text(card({ result: light }));
+    expect(l).toContain('2 members left out (0.31% of weight).');
+    expect(l).not.toContain('No overnight or session result');
+    expect(l).not.toContain('Provisional');
   });
 });

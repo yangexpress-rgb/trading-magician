@@ -410,11 +410,33 @@ export const OutlookOutcomePush = z.object({
 export type OutlookOutcomePush = z.infer<typeof OutlookOutcomePush>;
 export type OutlookOutcome = OutlookOutcomePush['outcomes'][number] & { day: string };
 
-/** "1 member left out (0.03% of weight)": a late outcome, provisional until the official close. */
+function leftOutPct(weight: number): string {
+  const pct = weight * 100;
+  return `${pct > 0 && pct < 0.01 ? '<0.01' : pct.toFixed(2)}%`;
+}
+
+/** "1 member left out (0.03% of weight)". */
 export function outlookLeftOutWords(leftOut: { members: number; weight: number }): string {
-  const pct = leftOut.weight * 100;
-  const shown = pct > 0 && pct < 0.01 ? '<0.01' : pct.toFixed(2);
-  return `${leftOut.members} member${leftOut.members === 1 ? '' : 's'} left out (${shown}% of weight)`;
+  return `${leftOut.members} member${leftOut.members === 1 ? '' : 's'} left out (${leftOutPct(leftOut.weight)} of weight)`;
+}
+
+/**
+ * How it went's line for an outcome recorded with members left out (owner, 2026-12-21): on the
+ * rebuilt close it is provisional until the official close is in; on the official close it is
+ * final, and says why the overnight and session results are empty when they are.
+ */
+export function outlookLeftOutLine(
+  outcome: Pick<OutlookOutcome, 'rebuiltClose' | 'co' | 'oc' | 'leftOut'>,
+): string | undefined {
+  const left = outcome.leftOut;
+  if (!left) return undefined;
+  if (outcome.rebuiltClose)
+    return `Provisional: ${outlookLeftOutWords(left)}, until the official close is in.`;
+  const empty =
+    outcome.co === null && outcome.oc === null
+      ? ` No overnight or session result: members holding ${leftOutPct(left.weight)} of weight had no bar.`
+      : '';
+  return `${outlookLeftOutWords(left)}.${empty}`;
 }
 
 export interface OutlookScore {

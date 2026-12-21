@@ -21,6 +21,7 @@ import {
   OUTLOOK_LABEL_TAGS,
   outlookLabelExplainer,
   outlookLabelWords,
+  outlookLeftOutLine,
   outlookLeftOutWords,
   outlookPriorName,
   outlookPriorSession,
@@ -523,6 +524,27 @@ describe('late outcomes (owner, 2026-12-21)', () => {
     );
     expect(outlookLeftOutWords({ members: 1, weight: 0.00001 })).toBe(
       '1 member left out (<0.01% of weight)',
+    );
+  });
+
+  it('the line is provisional on the rebuilt close and final on the official one', () => {
+    const left = { members: 2, weight: 0.0031 };
+    expect(outlookLeftOutLine({ rebuiltClose: true, co: 0.001, oc: 0.002 })).toBe(undefined);
+    expect(outlookLeftOutLine({ rebuiltClose: true, co: 0.001, oc: 0.002, leftOut: left })).toBe(
+      'Provisional: 2 members left out (0.31% of weight), until the official close is in.',
+    );
+    expect(outlookLeftOutLine({ rebuiltClose: false, co: 0.001, oc: 0.002, leftOut: left })).toBe(
+      '2 members left out (0.31% of weight).',
+    );
+    expect(
+      outlookLeftOutLine({
+        rebuiltClose: false,
+        co: null,
+        oc: null,
+        leftOut: { members: 1, weight: 0.065 },
+      }),
+    ).toBe(
+      '1 member left out (6.50% of weight). No overnight or session result: members holding 6.50% of weight had no bar.',
     );
   });
 
