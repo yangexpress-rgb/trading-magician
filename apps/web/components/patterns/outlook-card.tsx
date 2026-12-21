@@ -3,8 +3,13 @@ import {
   OUTLOOK_INDEXES,
   OUTLOOK_INDEX_FULL_NAMES,
   OUTLOOK_INDEX_PLAIN_NAMES,
-  OUTLOOK_LABEL_EXPLAINERS,
-  OUTLOOK_LABEL_WORDS,
+  OUTLOOK_LABEL_TAGS,
+  OUTLOOK_SEGMENTS_LINE,
+  outlookLabelExplainer,
+  outlookLabelWords,
+  outlookPriorName,
+  outlookPriorSession,
+  outlookShortDay,
   OUTLOOK_SOURCE_NAMES,
   OUTLOOK_MODEL_NOT_PASSED,
   outlookNyDayTime,
@@ -78,8 +83,8 @@ export function systemIntro(snapshots: readonly OutlookStoredSnapshot[], onTheDa
     s.indexes.some((i) => i.model?.labels.some((l) => l.passed)),
   );
   return passed
-    ? 'The chance each index goes up, worked out each trading day. The main number is the machine-learning model’s where it has passed its tests, and a simple benchmark where it has not.'
-    : 'The chance each index goes up, worked out each trading day. No machine-learning model has passed its tests yet, so the main number is a simple benchmark. The model’s own number is shown beside it for comparison.';
+    ? 'The chance each comparison comes out higher, worked out each trading day. The main number is the machine-learning model’s where it has passed its tests, and a simple benchmark where it has not.'
+    : 'The chance each comparison comes out higher, worked out each trading day. No machine-learning model has passed its tests yet, so the main number is a simple benchmark. The model’s own number is shown beside it for comparison.';
 }
 
 /** When the numbers were locked, said once under section 1. */
@@ -130,7 +135,10 @@ export function OutlookCard({
             Index outlook
           </h2>
           {day && (
-            <span className="text-sm text-ink-muted">Session of {outlookSessionWords(day)}</span>
+            <span className="text-sm text-ink-muted" data-testid="outlook-session">
+              Session of {outlookSessionWords(day)} · prior close{' '}
+              {outlookShortDay(outlookPriorSession(day))}
+            </span>
           )}
           <Badge tone="neutral">Experimental</Badge>
         </div>
@@ -151,9 +159,19 @@ export function OutlookCard({
         {snapshots.length > 0 && (
           <div className="grid gap-4 sm:grid-cols-2" data-testid="outlook-numbers">
             {OUTLOOK_INDEXES.map((index) => (
-              <IndexNumbers key={index} index={index} snapshots={snapshots} />
+              <IndexNumbers
+                key={index}
+                index={index}
+                snapshots={snapshots}
+                prior={outlookPriorName(day)}
+              />
             ))}
           </div>
+        )}
+        {snapshots.length > 0 && (
+          <p className="text-xs text-ink-muted" data-testid="outlook-segments">
+            {OUTLOOK_SEGMENTS_LINE}
+          </p>
         )}
         {asOf && (
           <p className="text-xs text-ink-muted" data-testid="outlook-received">
@@ -199,6 +217,7 @@ export function OutlookCard({
             called={calls.map((c) => c.index)}
             saved={Object.fromEntries(calls.map((c) => [c.index, c.confidence]))}
             session={onTheDay ? null : outlookSessionWords(callWindow.day).replace(/, \d{4}$/, '')}
+            prior={outlookPriorName(callWindow.day)}
           />
         )}
         {callWindow && !taking && (
@@ -220,9 +239,12 @@ export function OutlookCard({
 function IndexNumbers({
   index,
   snapshots,
+  prior,
 }: {
   index: OutlookIndex;
   snapshots: OutlookStoredSnapshot[];
+  /** The prior session's weekday, as the labels name the prior close. */
+  prior: string;
 }) {
   const shown = outlookShownNumbers(snapshots, index);
   const numbers = OUTLOOK_CARD_LABELS.map((l) => shown.find((n) => n.label === l)).filter(
@@ -264,6 +286,7 @@ function IndexNumbers({
             key={n.label}
             n={n}
             index={index}
+            prior={prior}
             lastNight={preopenIn && n.snapshot === 'close'}
           />
         ))}
@@ -292,8 +315,8 @@ function IndexNumbers({
             const words = outlookRuleWords(r);
             return (
               <p key={`${r.label}-${r.rule}`} data-testid={`outlook-rule-${index}`}>
-                <span className="font-medium">{words.title}</span> {OUTLOOK_LABEL_WORDS[r.label]}.{' '}
-                {words.record}
+                <span className="font-medium">{words.title}</span>{' '}
+                {outlookLabelWords(r.label, prior)}. {words.record}
               </p>
             );
           })}
@@ -311,7 +334,7 @@ function IndexNumbers({
               {fallbacks
                 .map(
                   (f) =>
-                    `${OUTLOOK_SOURCE_NAMES[f.source]} (${OUTLOOK_LABEL_WORDS[f.label].toLowerCase()}), ${f.reason}`,
+                    `${OUTLOOK_SOURCE_NAMES[f.source]} (${lowerFirst(outlookLabelWords(f.label, prior))}), ${f.reason}`,
                 )
                 .join('; ')}
               .
@@ -319,7 +342,7 @@ function IndexNumbers({
           )}
           {missing.map((n) => (
             <p key={n.label} data-testid={`outlook-model-missing-${index}-${n.label}`}>
-              {OUTLOOK_LABEL_WORDS[n.label]}, ML model inputs missing at the freeze:{' '}
+              {outlookLabelWords(n.label, prior)}, ML model inputs missing at the freeze:{' '}
               {n.model?.missing.map((m) => m.column).join(', ')}
               {neverMissing(n.model)}.
             </p>
@@ -341,6 +364,9 @@ function IndexNumbers({
   );
 }
 
+/** "Close above Friday's close" inside a sentence: "close above Friday's close". */
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
 function neverMissing(model: OutlookModelNumber | undefined): string {
   const never = (model?.missing ?? []).filter((m) => m.neverMissing).map((m) => m.column);
   return never.length ? ` (never missing in training: ${never.join(', ')})` : '';
@@ -354,10 +380,12 @@ function neverMissing(model: OutlookModelNumber | undefined): string {
 function NumberRow({
   n,
   index,
+  prior,
   lastNight,
 }: {
   n: OutlookShownNumber;
   index: OutlookIndex;
+  prior: string;
   lastNight: boolean;
 }) {
   const model = n.model;
@@ -367,15 +395,16 @@ function NumberRow({
   const mainP = modelLeads ? (model?.pUp ?? n.pUp) : n.pUp;
   return (
     <li
-      className="flex flex-wrap items-baseline gap-x-2"
+      className={`flex flex-wrap items-baseline gap-x-2${n.label === 'cc' ? ' mt-1 border-t border-line pt-1' : ''}`}
       data-testid={`outlook-row-${index}-${n.label}`}
     >
       <span
         className="underline decoration-dotted underline-offset-2"
-        title={OUTLOOK_LABEL_EXPLAINERS[n.label]}
+        title={outlookLabelExplainer(n.label, prior)}
       >
-        {OUTLOOK_LABEL_WORDS[n.label]}
+        {outlookLabelWords(n.label, prior)}
       </span>
+      <span className="text-xs text-ink-muted">{OUTLOOK_LABEL_TAGS[n.label]}</span>
       <span className="font-medium">{upText(mainP)}</span>
       {mainP < 0.5 && <span className="text-ink-muted">· leans down</span>}
       {lastNight && <Badge tone="neutral">evening run</Badge>}
@@ -404,7 +433,14 @@ const RIGHT = (hit: boolean | null) => (hit === null ? 'no side taken' : hit ? '
 /** No lean takes no side, so it is neither right nor wrong. */
 const verdict = (hit: boolean | null) => (hit === null ? '' : `: ${RIGHT(hit)}`);
 
+/** A finished result first, as the row-label spec v2 §4 says it: "yes, +0.11%". */
+function resultWords(ret: number): string {
+  if (ret === 0) return 'unchanged';
+  return `${ret > 0 ? 'yes' : 'no'}, ${pctText(ret)}`;
+}
+
 function LastResult({ result }: { result: OutlookResult }) {
+  const prior = outlookPriorName(result.day);
   return (
     <section
       aria-labelledby="outlook-result-heading"
@@ -429,8 +465,7 @@ function LastResult({ result }: { result: OutlookResult }) {
             {outlookResultRows(o, result.snapshots, result.calls).map((r) => (
               <li key={r.label} className="flex flex-wrap items-baseline gap-x-2">
                 <span>
-                  {OUTLOOK_LABEL_WORDS[r.label]}: finished {r.ret > 0 ? 'up' : 'down'}{' '}
-                  {pctText(Math.abs(r.ret)).replace('+', '')}.
+                  {outlookLabelWords(r.label, prior)}: {resultWords(r.ret)}.
                 </span>
                 <span className="text-ink-muted">
                   {r.benchmark
