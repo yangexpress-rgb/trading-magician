@@ -26,6 +26,7 @@ export function OutlookCallForm({
   called,
   saved = {},
   session = null,
+  prior = 'the prior session',
 }: {
   day: string;
   indexes: readonly OutlookIndex[];
@@ -35,6 +36,8 @@ export function OutlookCallForm({
   saved?: Partial<Record<OutlookIndex, number>>;
   /** The session named ("Mon, Dec 21") when the card is read before its day; null on the day. */
   session?: string | null;
+  /** The prior session's weekday ("Friday"), as the card's labels name the prior close. */
+  prior?: string;
 }) {
   const [state, action, pending] = useActionState<OutlookCallState, FormData>(
     recordOutlookCallAction,
@@ -105,9 +108,7 @@ export function OutlookCallForm({
         placeholder="e.g. oversold after three down days, strong pre-market"
       />
       <p className="text-xs text-ink-muted">
-        {session
-          ? 'Up means you expect the index to finish that session higher than it finished the session before.'
-          : 'Up means you expect the index to finish today higher than it finished the day before.'}
+        {`Up means you expect the index to close above ${prior}'s close.`}
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={pending}>

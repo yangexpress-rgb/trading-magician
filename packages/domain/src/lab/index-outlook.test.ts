@@ -17,7 +17,13 @@ import {
   outlookNyDayTime,
   outlookNyTime,
   outlookSessionWords,
-  OUTLOOK_LABEL_WORDS,
+  OUTLOOK_CARD_LABELS,
+  OUTLOOK_LABEL_TAGS,
+  outlookLabelExplainer,
+  outlookLabelWords,
+  outlookPriorName,
+  outlookPriorSession,
+  outlookShortDay,
   OUTLOOK_SOURCE_NAMES,
   outlookRevisedWords,
   outlookScore,
@@ -337,12 +343,36 @@ describe('frozen snapshots and scoring (N794)', () => {
     ).toBe(false);
   });
 
-  it('names the series, sources and times in plain words (card wording spec v1)', () => {
-    expect(OUTLOOK_LABEL_WORDS).toEqual({
-      cc: 'Up for the day',
-      co: 'Up at the open',
-      oc: 'Up after the open',
+  it('names the series as two segments and their total, by the prior weekday (row-label spec v2)', () => {
+    expect(OUTLOOK_CARD_LABELS).toEqual(['co', 'oc', 'cc']);
+    // A Monday names Friday; the day after a holiday names the session before the holiday.
+    expect(outlookPriorSession('2026-12-21')).toBe('2026-12-18');
+    expect(outlookPriorName('2026-12-21')).toBe('Friday');
+    expect(outlookPriorSession('2026-12-28')).toBe('2026-12-24');
+    expect(outlookPriorName('2026-12-28')).toBe('Thursday');
+    expect(outlookPriorName('2026-12-22')).toBe('Monday');
+    expect(outlookPriorName(undefined)).toBe('the prior session');
+    expect(outlookShortDay('2026-12-18')).toBe('Fri, Dec 18');
+    const words = (p: string) => OUTLOOK_CARD_LABELS.map((l) => outlookLabelWords(l, p));
+    expect(words('Friday')).toEqual([
+      "Open above Friday's close",
+      'Close above the open',
+      "Close above Friday's close",
+    ]);
+    expect(OUTLOOK_LABEL_TAGS).toEqual({
+      co: 'overnight',
+      oc: 'during the session',
+      cc: 'the whole day',
     });
+    expect(outlookLabelExplainer('co', 'Friday')).toBe(
+      "The 9:35 AM level compared with Friday's close. 9:35 is used because opening prices take a few minutes to settle.",
+    );
+    expect(outlookLabelExplainer('oc', 'Friday')).toBe(
+      "The close compared with the same day's 9:35 AM level.",
+    );
+    expect(outlookLabelExplainer('cc', 'Friday')).toBe(
+      "The close compared with Friday's close: the overnight move and the session together.",
+    );
     expect(OUTLOOK_SOURCE_NAMES.premarket).toBe("this morning's pre-market move");
     expect(outlookNyDayTime('2026-12-18T22:48:13Z')).toBe('Fri, Dec 18, 5:48 PM ET');
     expect(outlookNyTime('2026-12-21T13:42:00Z')).toBe('8:42 AM ET');
@@ -448,16 +478,9 @@ describe('frozen snapshots and scoring (N794)', () => {
       { who: 'close', source: 'vix', pUp: 0.56, hit: false },
       { who: 'call', pUp: 1 - 0.7, hit: true },
     ]);
-    // The card's "How it went" rows (wording spec v1 §4): for the day, at the open, after the
-    // open; the late pre-open number falls back to the evening one; no call at the open.
+    // The card's "How it went" rows (row-label spec v2): the two segments, then their total;
+    // the late pre-open number falls back to the evening one; no call at the open.
     expect(outlookResultRows(outcome, [evening, lateOpen], [call])).toEqual([
-      {
-        label: 'cc',
-        ret: -0.004,
-        benchmark: { source: 'vix', pUp: 0.56, hit: false },
-        model: null,
-        call: { direction: 'down', confidence: 70, hit: true },
-      },
       {
         label: 'co',
         ret: 0.001,
@@ -469,6 +492,13 @@ describe('frozen snapshots and scoring (N794)', () => {
         label: 'oc',
         ret: -0.005,
         benchmark: null,
+        model: null,
+        call: { direction: 'down', confidence: 70, hit: true },
+      },
+      {
+        label: 'cc',
+        ret: -0.004,
+        benchmark: { source: 'vix', pUp: 0.56, hit: false },
         model: null,
         call: { direction: 'down', confidence: 70, hit: true },
       },

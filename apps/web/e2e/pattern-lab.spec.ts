@@ -201,16 +201,18 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByRole('heading', { name: 'Index outlook' })).toBeVisible();
   await expect(outlook).toContainText('not a trading signal');
   await expect(outlook.getByTestId('outlook-call-form')).toHaveCount(0);
-  // The frozen numbers (N794) in plain words (card wording spec v1): each row's label, its
+  // The frozen numbers (N794) in plain words (row-label spec v2): each row's label, its
   // number and the benchmark it comes from; the setups that fired; how the last session went.
   await expect(outlook.getByRole('heading', { name: '1. The system’s outlook' })).toBeVisible();
   await expect(outlook.getByRole('heading', { name: '2. Your call (optional)' })).toBeVisible();
   const numbers = outlook.getByTestId('outlook-numbers');
   const spxCc = numbers.getByTestId('outlook-row-spx-cc');
-  await expect(spxCc).toContainText('Up for the day');
+  // The prior session's weekday depends on the day the test runs.
+  await expect(spxCc).toContainText(/Close above \w+'s close/);
+  await expect(spxCc).toContainText('the whole day');
   await expect(spxCc).toContainText('57%');
   await expect(spxCc).toContainText('Benchmark: VIX level');
-  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('Up at the open');
+  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText(/Open above \w+'s close/);
   await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('55%');
   // The range per index, named by its source (owner, 2026-12-18): NDX no longer shows SPX's.
   await expect(numbers.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
@@ -231,10 +233,10 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     'As of the last evening run (locked',
   );
   await expect(outlook.getByTestId('outlook-result')).toContainText(
-    'Up for the day: finished down 0.40%.',
+    /Close above \w+'s close: no, −0\.40%\./,
   );
   await expect(outlook.getByTestId('outlook-result')).toContainText(
-    'Up after the open: finished down 0.50%.',
+    'Close above the open: no, −0.50%.',
   );
 
   // No computer is the ML host in this run, so the page says so (on both tabs).

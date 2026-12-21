@@ -514,27 +514,73 @@ export function outlookShownDay(now: Date): string | undefined {
   const callWindow = outlookCallWindow(now);
   if (!callWindow) return undefined;
   if (callWindow.open) return callWindow.day;
-  let before = addDays(callWindow.day, -1);
+  return outlookPriorSession(callWindow.day);
+}
+
+/** The trading session before `day` (YYYY-MM-DD): the prior close's session. */
+export function outlookPriorSession(day: string): string {
+  let before = addDays(day, -1);
   for (let i = 0; i < 10 && !isTradingDay(before); i += 1) before = addDays(before, -1);
   return before;
 }
 
-/** What each label reads on the card, in plain words (owner's card wording spec v1). */
-export const OUTLOOK_LABEL_WORDS: Record<OutlookLabel, string> = {
-  cc: 'Up for the day',
-  oc: 'Up after the open',
-  co: 'Up at the open',
+/**
+ * The prior session's weekday, as the row labels name the prior close ("Friday"), so the
+ * labels are right on Mondays and after holidays (owner's row-label spec v2, 2026-12-21).
+ * Without a session day the labels say "the prior session".
+ */
+export function outlookPriorName(day: string | undefined): string {
+  if (!day) return 'the prior session';
+  const [y, m, d] = outlookPriorSession(day).split('-').map(Number);
+  return new Date(Date.UTC(y as number, (m as number) - 1, d)).toLocaleDateString('en-US', {
+    weekday: 'long',
+    timeZone: 'UTC',
+  });
+}
+
+/**
+ * What each label reads on the card: two segments of the day and their total (owner's row-label
+ * spec v2, 2026-12-21; replaces card wording spec v1's "Up for the day / at the open / after the
+ * open"). `prior` is the prior session's weekday from `outlookPriorName`.
+ */
+export function outlookLabelWords(label: OutlookLabel, prior: string): string {
+  if (label === 'co') return `Open above ${prior}'s close`;
+  if (label === 'oc') return 'Close above the open';
+  return `Close above ${prior}'s close`;
+}
+
+/** The small tag after each label: which part of the day it covers. */
+export const OUTLOOK_LABEL_TAGS: Record<OutlookLabel, string> = {
+  co: 'overnight',
+  oc: 'during the session',
+  cc: 'the whole day',
 };
 
-/** What each label means, shown as the label's explainer (reading 24). */
-export const OUTLOOK_LABEL_EXPLAINERS: Record<OutlookLabel, string> = {
-  cc: "today's close above the prior close",
-  oc: "today's close above the 9:35 AM level",
-  co: '9:35 AM level above the prior close',
-};
+/** Each label's tooltip (owner's row-label spec v2 §1). */
+export function outlookLabelExplainer(label: OutlookLabel, prior: string): string {
+  if (label === 'co')
+    return `The 9:35 AM level compared with ${prior}'s close. 9:35 is used because opening prices take a few minutes to settle.`;
+  if (label === 'oc') return "The close compared with the same day's 9:35 AM level.";
+  return `The close compared with ${prior}'s close: the overnight move and the session together.`;
+}
 
-/** The card's order: for the day, at the open, after the open. */
-export const OUTLOOK_CARD_LABELS = ['cc', 'co', 'oc'] as const satisfies readonly OutlookLabel[];
+/** The helper line under the three rows, once per card. */
+export const OUTLOOK_SEGMENTS_LINE =
+  'The first two are the two parts of the day: overnight, then the session. Together they make the third.';
+
+/** The card's order: the two segments in time order, then their total. */
+export const OUTLOOK_CARD_LABELS = ['co', 'oc', 'cc'] as const satisfies readonly OutlookLabel[];
+
+/** A session day without its year: "Fri, Dec 18". */
+export function outlookShortDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y as number, (m as number) - 1, d)).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
 const NY_TIME = new Intl.DateTimeFormat('en-US', {
   timeZone: NYSE_ZONE,
@@ -668,7 +714,7 @@ export interface OutlookResultRow {
 
 /**
  * How a finished session went for an index, one row per series in the card's order (owner's
- * card wording spec v1 §4): the headline number from the newest snapshot that arrived in
+ * card wording spec v1 §4; order co, oc, cc from row-label spec v2): the headline number from the newest snapshot that arrived in
  * time for it, the trained model's number beside it, and the call on the day and after the open.
  * Display only: the scores themselves are stored by the ML host.
  */
