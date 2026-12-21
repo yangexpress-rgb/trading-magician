@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   fetchIndexQuoteCloses,
   fetchIndexSeries,
+  fredApiCsv,
+  fredApiUrl,
   indexSeriesMissing,
   indexSeriesRows,
   indexSeriesStatus,
@@ -193,6 +195,97 @@ describe.skipIf(isRoot)('index series on the host', () => {
       /^FRED refused NASDAQ100 \(ndx\) at 20\d\d-.*with 403; trying once more in 15 s$/,
     );
     expect(lines.at(-1)).toMatch(/^FRED refused BAA10Y \(baa10y\) again at .* with 403$/);
+  });
+  it('reads the FRED series from the official service with a key: the same rows as the download', async () => {
+    const KEY = 'k'.repeat(32); // a made-up key of the right shape
+    // A sample of days as FRED's CSV download gives them and as its official service does
+    // (a holiday's "." in both; values below zero kept).
+    const csv =
+      'observation_date,T10Y2Y\n2026-12-10,0.52\n2026-12-11,.\n2026-12-14,-0.03\n2026-12-15,0.55\n';
+    const json = JSON.stringify({
+      observations: [
+        {
+          realtime_start: '2026-12-19',
+          realtime_end: '2026-12-19',
+          date: '2026-12-10',
+          value: '0.52',
+        },
+        {
+          realtime_start: '2026-12-19',
+          realtime_end: '2026-12-19',
+          date: '2026-12-11',
+          value: '.',
+        },
+        {
+          realtime_start: '2026-12-19',
+          realtime_end: '2026-12-19',
+          date: '2026-12-14',
+          value: '-0.03',
+        },
+        {
+          realtime_start: '2026-12-19',
+          realtime_end: '2026-12-19',
+          date: '2026-12-15',
+          value: '0.55',
+        },
+      ],
+    });
+    expect(indexSeriesRows(series('t10y2y'), fredApiCsv('T10Y2Y', json))).toEqual(
+      indexSeriesRows(series('t10y2y'), csv),
+    );
+    const stored = async () =>
+      (
+        await store.sql<{ day: string; value: number; first_value: number; changed: boolean }[]>`
+          select day::text, value, first_value, changed_at is not null as changed
+            from lab.index_series where series = 't10y2y' order by day`
+      ).map((r) => ({ ...r }));
+    const urls: string[] = [];
+    await fetchIndexSeries(store.sql, {
+      only: ['t10y2y'],
+      fetchText: async (url) => (urls.push(url), csv),
+    });
+    const viaDownload = await stored();
+    await store.sql`delete from lab.index_series where series = 't10y2y'`;
+    await fetchIndexSeries(store.sql, {
+      only: ['t10y2y'],
+      fredKey: KEY,
+      fetchText: async (url) => (urls.push(url), json),
+    });
+    expect(await stored()).toEqual(viaDownload);
+    expect(viaDownload).toHaveLength(3);
+    expect(urls[0]).toContain('fred.stlouisfed.org/graph/fredgraph.csv');
+    expect(urls[1]).toBe(fredApiUrl('T10Y2Y', KEY));
+    expect(urls[1]).toMatch(/^https:\/\/api\.stlouisfed\.org\/fred\/series\/observations\?/);
+  });
+
+  it('never prints the FRED key: errors and log lines name the host only', async () => {
+    const KEY = 'q'.repeat(32); // a made-up key of the right shape
+    const lines: string[] = [];
+    let calls = 0;
+    const results = await fetchIndexSeries(store.sql, {
+      only: ['spx', 'vxn_fred', 'baa10y'],
+      fredKey: KEY,
+      log: (l) => lines.push(l),
+      sleep: async () => {},
+      fetchText: async (url) => {
+        // Cboe keeps its plain file and never sees the key.
+        if (url.includes('cboe')) {
+          expect(url).not.toContain(KEY);
+          return 'DATE,SPX\n12/10/2026,6700\n';
+        }
+        calls += 1;
+        // A network error quoting the whole address, then 403s.
+        if (url.includes('VXNCLS')) throw new Error(`request to ${url} failed, reason: reset`);
+        throw new PublisherStatusError('api.stlouisfed.org', 403);
+      },
+    });
+    expect(calls).toBe(3);
+    const text = JSON.stringify(results) + lines.join('\n');
+    expect(text).not.toContain(KEY);
+    expect(results.find((r) => r.series === 'vxn_fred')?.error).toContain('api_key=[key]');
+    expect(results.find((r) => r.series === 'baa10y')?.error).toBe(
+      'api.stlouisfed.org answered 403',
+    );
   });
   it("holds a quote's close until the publisher's row replaces it, keeping the quote as the first value", async () => {
     const read = {

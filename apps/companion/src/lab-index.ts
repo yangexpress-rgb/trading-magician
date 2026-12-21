@@ -71,6 +71,37 @@ export const LAB_INDEX_SERIES: readonly IndexSeries[] = [
   { series: 'skew', source: 'cboe', id: 'SKEW', label: 'Cboe SKEW close' },
 ];
 
+/**
+ * FRED's official data service (owner, 2026-12-19, after the plain CSV download refused 8 of 12
+ * reads a minute apart): with the owner's free key, saved on this computer only
+ * (`lab-index fred-key`), the four FRED series are read from it. The key travels in the request
+ * address, so no error, log line or stored result ever carries the address: errors name the host
+ * only, and any message is cleaned of the key. Without a key the plain read stays.
+ */
+export const FRED_API_URL = 'https://api.stlouisfed.org/fred/series/observations';
+/** FRED's keys are 32 lowercase letters and digits. */
+export const FRED_API_KEY_PATTERN = /^[a-z0-9]{32}$/;
+
+export const fredApiUrl = (id: string, key: string) =>
+  `${FRED_API_URL}?series_id=${encodeURIComponent(id)}&api_key=${encodeURIComponent(key)}&file_type=json`;
+
+/**
+ * The service's observations as the CSV download's file: the same columns, so the same parser
+ * (`parseFredValues`) reads both and a "." (no value) is left out the same way.
+ */
+export function fredApiCsv(id: string, json: string): string {
+  const body = JSON.parse(json) as { observations?: { date?: unknown; value?: unknown }[] };
+  if (!Array.isArray(body.observations)) throw new Error('FRED answered without observations');
+  return [
+    `observation_date,${id}`,
+    ...body.observations.map((o) => `${String(o.date ?? '')},${String(o.value ?? '')}`),
+  ].join('\n');
+}
+
+/** A message with the key taken out (a network error can quote the address). */
+const withoutKey = (message: string, key: string | undefined) =>
+  key ? message.split(key).join('[key]') : message;
+
 export const indexSeriesUrl = (s: IndexSeries) =>
   s.source === 'cboe'
     ? `${CBOE_HISTORY_URL}${cboeHistoryPath(s.id)}`
@@ -145,6 +176,8 @@ export async function fetchIndexSeries(
     log?: (line: string) => void;
     /** The waits between FRED reads; with a `fetchText` of their own (tests) and none, no waits. */
     sleep?: (ms: number) => Promise<void>;
+    /** The owner's FRED key (`lab-index fred-key`): the four FRED series from the official service. */
+    fredKey?: string;
   } = {},
 ): Promise<IndexSeriesResult[]> {
   for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
@@ -153,12 +186,22 @@ export async function fetchIndexSeries(
   const wanted = LAB_INDEX_SERIES.filter((s) => !options.only || options.only.includes(s.series));
   const out: IndexSeriesResult[] = [];
   let fredRead = false;
+  const key = options.fredKey;
+  const fred = async (s: (typeof LAB_INDEX_SERIES)[number]): Promise<string> => {
+    if (!key) return get(indexSeriesUrl(s));
+    try {
+      return fredApiCsv(s.id, await get(fredApiUrl(s.id, key)));
+    } catch (error) {
+      if (error instanceof PublisherStatusError) throw error;
+      throw new Error(withoutKey(error instanceof Error ? error.message : String(error), key));
+    }
+  };
   const read = async (s: (typeof LAB_INDEX_SERIES)[number]): Promise<string> => {
     if (s.source !== 'fred') return get(indexSeriesUrl(s));
     if (fredRead) await sleep(FRED_SPACING_MS);
     fredRead = true;
     try {
-      return await get(indexSeriesUrl(s));
+      return await fred(s);
     } catch (error) {
       if (!(error instanceof PublisherStatusError) || error.status !== 403) throw error;
       options.log?.(
@@ -166,7 +209,7 @@ export async function fetchIndexSeries(
       );
       await sleep(FRED_RETRY_AFTER_MS);
       try {
-        return await get(indexSeriesUrl(s));
+        return await fred(s);
       } catch (again) {
         if (again instanceof PublisherStatusError)
           options.log?.(
@@ -222,7 +265,7 @@ export async function fetchIndexSeries(
         }
       }
     } catch (error) {
-      result.error = error instanceof Error ? error.message : String(error);
+      result.error = withoutKey(error instanceof Error ? error.message : String(error), key);
     }
     const [newest] = await sql<{ last: string | null }[]>`
       select max(day)::text as last from lab.index_series where series = ${s.series}`;

@@ -827,10 +827,11 @@ async function labIndex(args: string[], home: string): Promise<number> {
     action !== 'fetch' &&
     action !== 'status' &&
     action !== 'quotes' &&
-    action !== 'alpaca-check'
+    action !== 'alpaca-check' &&
+    action !== 'fred-key'
   ) {
     err(
-      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--second]> [--series a,b]',
+      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--second]|fred-key [--clear]> [--series a,b]',
     );
     return 2;
   }
@@ -838,6 +839,27 @@ async function labIndex(args: string[], home: string): Promise<number> {
   if (!config) {
     err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
     return 2;
+  }
+  if (action === 'fred-key') {
+    // The owner's free FRED key (owner, 2026-12-19): read hidden (or from standard input), never
+    // from the command line, so it stays out of the shell history and the process list; saved in
+    // this computer's companion settings only and never printed back.
+    if (args.includes('--clear')) {
+      const rest = { ...config };
+      delete rest.fredApiKey;
+      await writeConfig(home, rest);
+      out('FRED key removed: the FRED series are read from the plain download again.');
+      return 0;
+    }
+    const key = (await readSecret('FRED key (input hidden): ')).trim();
+    const { FRED_API_KEY_PATTERN } = await import('./lab-index');
+    if (!FRED_API_KEY_PATTERN.test(key)) {
+      err('Not saved: a FRED key is 32 lowercase letters and digits.');
+      return 2;
+    }
+    await writeConfig(home, { ...config, fredApiKey: key });
+    out("FRED key saved in this computer's companion settings (not shown).");
+    return 0;
   }
   if (action === 'alpaca-check') {
     // The owner's one-off check of what the Alpaca plan covers (outlook-model 4): the app runs
@@ -867,9 +889,15 @@ async function labIndex(args: string[], home: string): Promise<number> {
   try {
     if (action === 'fetch') {
       const only = flag(args, 'series')?.split(',').filter(Boolean);
+      out(
+        config.fredApiKey
+          ? "FRED series from FRED's official service (key saved)."
+          : 'FRED series from the plain download (no FRED key saved).',
+      );
       const results = await index.fetchIndexSeries(store.sql, {
         ...(only ? { only } : {}),
         log: out,
+        ...(config.fredApiKey ? { fredKey: config.fredApiKey } : {}),
       });
       for (const r of results)
         out(
@@ -1240,7 +1268,7 @@ async function mlOutlookLive(
             out,
             full?.secContact ? secReader(full.secContact) : undefined,
             undefined,
-            options,
+            { ...options, ...(full?.fredApiKey ? { fredKey: full.fredApiKey } : {}) },
           ),
         stage: outlook.pythonOutlookStage({
           home,
@@ -1569,6 +1597,31 @@ async function main(argv: string[]): Promise<number> {
       );
       return 2;
   }
+}
+
+/**
+ * A secret typed with the echo off, or read from standard input when it is not a terminal; never
+ * an argument (shell history, process list).
+ */
+async function readSecret(prompt: string): Promise<string> {
+  if (!process.stdin.isTTY) {
+    let text = '';
+    for await (const chunk of process.stdin) text += String(chunk);
+    return text.split(/\r?\n/)[0] ?? '';
+  }
+  const { createInterface } = await import('node:readline');
+  const { Writable } = await import('node:stream');
+  process.stdout.write(prompt);
+  const silent = new Writable({
+    write(_chunk, _encoding, done) {
+      done();
+    },
+  });
+  const rl = createInterface({ input: process.stdin, output: silent, terminal: true });
+  const line = await new Promise<string>((resolve) => rl.question('', resolve));
+  rl.close();
+  process.stdout.write('\n');
+  return line;
 }
 
 main(process.argv.slice(2)).then(
