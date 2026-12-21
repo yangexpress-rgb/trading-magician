@@ -201,11 +201,13 @@ export async function storeOutlookOutcome(
   for (const o of push.outcomes) {
     const rows = await tx.execute<{ id: string }>(
       sql`insert into index_outlook_outcome
-            (day, index_id, cc, co, oc, rebuilt_close, code_version, received_at)
+            (day, index_id, cc, co, oc, rebuilt_close, left_out, code_version, received_at)
           values (${push.day}::date, ${o.index}, ${o.cc}, ${o.co}, ${o.oc}, ${o.rebuiltClose},
+                  ${o.leftOut ? JSON.stringify(o.leftOut) : null}::jsonb,
                   ${push.codeVersion}, ${receivedAt.toISOString()}::timestamptz)
           on conflict (day, index_id) do update
             set cc = excluded.cc, co = excluded.co, oc = excluded.oc, rebuilt_close = false,
+                left_out = excluded.left_out,
                 code_version = excluded.code_version, received_at = excluded.received_at
             where index_outlook_outcome.rebuilt_close and not excluded.rebuilt_close
           returning id`,
@@ -255,6 +257,7 @@ interface OutcomeRow extends Record<string, unknown> {
   co: number | null;
   oc: number | null;
   rebuilt_close: boolean;
+  left_out: { members: number; weight: number } | null;
 }
 
 const toOutcome = (r: OutcomeRow): OutlookOutcome => ({
@@ -264,6 +267,7 @@ const toOutcome = (r: OutcomeRow): OutlookOutcome => ({
   co: r.co === null ? null : Number(r.co),
   oc: r.oc === null ? null : Number(r.oc),
   rebuiltClose: r.rebuilt_close,
+  ...(r.left_out ? { leftOut: r.left_out } : {}),
 });
 
 export interface OutlookResultDay {
@@ -279,7 +283,7 @@ export async function latestOutlookResult(
   before: string,
 ): Promise<OutlookResultDay | undefined> {
   const rows = await db.execute<OutcomeRow>(
-    sql`select to_char(day, 'YYYY-MM-DD') as day, index_id, cc, co, oc, rebuilt_close
+    sql`select to_char(day, 'YYYY-MM-DD') as day, index_id, cc, co, oc, rebuilt_close, left_out
           from index_outlook_outcome
          where day = (select max(day) from index_outlook_outcome where day < ${before}::date)
          order by index_id desc`,

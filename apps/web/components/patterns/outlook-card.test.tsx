@@ -221,4 +221,16 @@ describe('the index outlook card', () => {
     const t = text(card({ result: flat }));
     expect(t).toMatch(/Close above Thursday's close: unchanged\./);
   });
+
+  it('a late outcome with members left out is marked provisional; a full one is not', () => {
+    const late = {
+      ...RESULT,
+      outcomes: RESULT.outcomes.map((o) => ({ ...o, leftOut: { members: 2, weight: 0.0031 } })),
+    };
+    const t = text(card({ result: late }));
+    expect(t).toContain(
+      'Provisional: 2 members left out (0.31% of weight), until the official close is in.',
+    );
+    expect(text(card({ result: RESULT }))).not.toContain('Provisional');
+  });
 });

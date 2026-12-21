@@ -45,6 +45,12 @@ MIN_MEMBERS_PRICED = 0.95
 #: ...and a share count, hence a weight, for at least this share. Kept apart (reading 31): a close
 #: still to arrive is worth waiting for, a member without a count is a gap in the tables.
 MIN_MEMBERS_WEIGHTED = 0.9
+#: An outcome waits for every current member's bar for the session (owner, 2026-12-21: the
+#: 16:31 run of Dec 21 read the store two minutes before AAPL, AVGO, DTE and JCI came in). From
+#: the late time on (the companion passes ``late``, 90 minutes after the close) it is recorded
+#: with members still missing only while they hold under this share of the index's weight,
+#: measured at the prior close's weights; otherwise nothing is recorded until the official pass.
+LATE_LEFT_OUT_WEIGHT = 0.005
 
 
 class NotReady(Exception):
@@ -714,14 +720,31 @@ def model_numbers(conn: Any, home: Path, events_by_kind: Path | None, day: dt.da
         signal.signal(signal.SIGALRM, old)
 
 
+def left_out_weight(lake: ol.Lake, index: str, t: int) -> tuple[list[str], float]:
+    """The index's current members without a bar on day ``t``, and their share of the index's
+    weight at the prior close (by weight, not by count: owner, 2026-12-21)."""
+    member = lake.member[index][:, t]
+    missing = member & ~np.isfinite(lake.R[:, t])
+    names = sorted(lake.symbol_on(int(k), t) for k in np.flatnonzero(missing))
+    w = ol.weights(lake, index, prior_only=True)
+    return names, float(w[missing, t].sum())
+
+
 def outcome(
     lake: ol.Lake,
     series: dict[str, dict[dt.date, float]],
     premarket: dict[dt.date, dict[str, tuple[int, float | None, float | None]]],
     day: dt.date,
     prior: dt.date,
+    late: bool = False,
 ) -> dict[str, Any]:
-    """What the finished session ``day`` did, per index: derived returns only."""
+    """What the finished session ``day`` did, per index: derived returns only.
+
+    It waits until every current member has the session's bar. With ``late`` (from 90 minutes
+    after the close) members still missing are left out when they hold under
+    ``LATE_LEFT_OUT_WEIGHT`` of the index's weight; more than that is left to the official
+    close's pass, which then gives the official close to close and no overnight or session
+    return. Either way the outcome names what was left out."""
     dates = lake.dates
     if dates[-1] != day:
         raise NotReady(f"The members' daily bars for {day} are not in the store yet (newest {dates[-1]})")
@@ -731,14 +754,25 @@ def outcome(
     if not summaries:
         raise NotReady(f"No 09:35 prices for {day} yet")
     outcomes, detail = [], {}
+    t = len(dates) - 1
     for index in ol.INDEXES:
         w = ol.weights(lake, index)
-        gate = member_gate(lake, index, w, len(dates) - 1, len(dates) - 1, day)
-        md = ol.member_day(lake, w, len(dates) - 1, summaries)
+        gate = member_gate(lake, index, w, t, t, day)
         official = series[ol.OFFICIAL[index]]
         have = day in official and prior in official
+        missing, share = left_out_weight(lake, index, t)
+        left_out = None
+        if missing:
+            said = f"{index.upper()}: {len(missing)} member(s) without a bar for {day} ({', '.join(missing[:12])}; {share:.2%} of weight)"
+            if not late:
+                raise NotReady(f"{said}: waiting for every member's bar")
+            if share >= LATE_LEFT_OUT_WEIGHT and not have:
+                raise NotReady(f"{said}: {LATE_LEFT_OUT_WEIGHT:.1%} or more of the weight, left to the official close's pass")
+            left_out = {"members": len(missing), "weight": round(share, 6)}
+        heavy = left_out is not None and share >= LATE_LEFT_OUT_WEIGHT
+        md = ol.member_day(lake, w, t, summaries)
         cc = official[day] / official[prior] - 1 if have else md.close
-        labelled = md.weight_0935 >= ol.LABEL_WEIGHT
+        labelled = md.weight_0935 >= ol.LABEL_WEIGHT and not heavy
         outcomes.append(
             {
                 "index": index,
@@ -746,6 +780,7 @@ def outcome(
                 "co": round(md.overnight, 8) if labelled else None,
                 "oc": round(md.session, 8) if labelled else None,
                 "rebuiltClose": not have,
+                **({"leftOut": left_out} if left_out else {}),
             }
         )
         detail[index] = {
@@ -754,6 +789,7 @@ def outcome(
             "official_cc": official[day] / official[prior] - 1 if have else None,
             "weight_0935": md.weight_0935,
             "prices_left_out": md.left_out,
+            "left_out": {**left_out, "names": missing} if left_out else None,
         }
     return clean({"ready": True, "push": {"day": str(day), "outcomes": outcomes, "codeVersion": ol.CODE_VERSION}, "detail": detail})
 
@@ -772,6 +808,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--events-by-kind", help="JSON {FOMC|CPI|NFP: [days]}: the model's calendar columns")
     p.add_argument("--out", required=True, help="Where the result is written")
     p.add_argument("--versions", help="Where versions are kept (a trial run passes a scratch folder)")
+    p.add_argument("--late", action="store_true", help="Outcome: past the late time, light missing members may be left out")
     a = p.parse_args(argv)
     if a.stage in ("snapshot", "reconcile") and not a.snapshot:
         p.error(f"{a.stage} needs --snapshot close|preopen")
@@ -795,7 +832,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = reconcile_stage(conn, Path(a.home), Path(a.events_by_kind) if a.events_by_kind else None, day, prior, a.snapshot)
             elif a.stage == "outcome":
                 # Scored on the publishers' closes alone: a quote's close does not count here (reading 29).
-                result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior)
+                result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior, late=a.late)
             else:
                 series = ol.load_series(conn, names, quotes=True)
                 quoted = ol.load_quote_days(conn, names)

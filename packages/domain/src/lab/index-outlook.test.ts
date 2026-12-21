@@ -21,6 +21,7 @@ import {
   OUTLOOK_LABEL_TAGS,
   outlookLabelExplainer,
   outlookLabelWords,
+  outlookLeftOutWords,
   outlookPriorName,
   outlookPriorSession,
   outlookShortDay,
@@ -509,5 +510,38 @@ describe('frozen snapshots and scoring (N794)', () => {
     expect(outlookRevisedWords(0)).toBe('');
     expect(outlookRevisedWords(1)).toBe('revised once');
     expect(outlookRevisedWords(3)).toBe('revised 3 times');
+  });
+});
+
+describe('late outcomes (owner, 2026-12-21)', () => {
+  it('names the members left out and their share of weight', () => {
+    expect(outlookLeftOutWords({ members: 1, weight: 0.0003 })).toBe(
+      '1 member left out (0.03% of weight)',
+    );
+    expect(outlookLeftOutWords({ members: 2, weight: 0.0049 })).toBe(
+      '2 members left out (0.49% of weight)',
+    );
+    expect(outlookLeftOutWords({ members: 1, weight: 0.00001 })).toBe(
+      '1 member left out (<0.01% of weight)',
+    );
+  });
+
+  it('the outcome push takes leftOut, and stays valid without it', () => {
+    const base = { day: '2026-12-21', codeVersion: 'index-outlook 12' };
+    const one = { index: 'spx', cc: 0.0056, co: 0.0078, oc: -0.0021, rebuiltClose: true };
+    expect(OutlookOutcomePush.parse({ ...base, outcomes: [one] }).outcomes[0]?.leftOut).toBe(
+      undefined,
+    );
+    const late = { ...one, leftOut: { members: 2, weight: 0.0031 } };
+    expect(OutlookOutcomePush.parse({ ...base, outcomes: [late] }).outcomes[0]?.leftOut).toEqual({
+      members: 2,
+      weight: 0.0031,
+    });
+    expect(() =>
+      OutlookOutcomePush.parse({
+        ...base,
+        outcomes: [{ ...one, leftOut: { members: 0, weight: 0 } }],
+      }),
+    ).toThrow();
   });
 });

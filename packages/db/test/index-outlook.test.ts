@@ -262,16 +262,28 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
   });
 
   it('stores an outcome once; the official close replaces a rebuilt one, once', async () => {
-    const outcome = (cc: number, rebuiltClose: boolean): OutlookOutcomePush => ({
+    const outcome = (
+      cc: number,
+      rebuiltClose: boolean,
+      leftOut?: { members: number; weight: number },
+    ): OutlookOutcomePush => ({
       day: late,
-      outcomes: [{ index: 'spx', cc, co: 0.001, oc: 0.003, rebuiltClose }],
+      outcomes: [
+        { index: 'spx', cc, co: 0.001, oc: 0.003, rebuiltClose, ...(leftOut ? { leftOut } : {}) },
+      ],
       codeVersion: 'index-outlook 1',
     });
-    expect((await push('index_outlook_outcome', outcome(0.004, true))).result).toEqual({
+    // A late first pass with a light member left out (owner, 2026-12-21) is shown provisional.
+    expect(
+      (await push('index_outlook_outcome', outcome(0.004, true, { members: 1, weight: 0.0003 })))
+        .result,
+    ).toEqual({
       day: late,
       stored: ['spx'],
       kept: [],
     });
+    const provisional = await asUser(member, (tx) => latestOutlookResult(tx, ahead));
+    expect(provisional!.outcomes[0]).toMatchObject({ leftOut: { members: 1, weight: 0.0003 } });
     expect((await push('index_outlook_outcome', outcome(0.0042, false))).result).toMatchObject({
       stored: ['spx'],
     });

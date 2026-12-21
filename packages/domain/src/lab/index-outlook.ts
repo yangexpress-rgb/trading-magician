@@ -393,6 +393,14 @@ export const OutlookOutcomePush = z.object({
         oc: RETURN.nullable(),
         /** The close-to-close return is from the member rebuild: the official close had not arrived. */
         rebuiltClose: z.boolean(),
+        /**
+         * Members still without the session's bar when it was recorded late (owner,
+         * 2026-12-21): how many, and their share of the index's weight at the prior close.
+         * Absent when every member was in.
+         */
+        leftOut: z
+          .object({ members: z.number().int().min(1), weight: z.number().min(0).max(1) })
+          .optional(),
       }),
     )
     .min(1)
@@ -401,6 +409,13 @@ export const OutlookOutcomePush = z.object({
 });
 export type OutlookOutcomePush = z.infer<typeof OutlookOutcomePush>;
 export type OutlookOutcome = OutlookOutcomePush['outcomes'][number] & { day: string };
+
+/** "1 member left out (0.03% of weight)": a late outcome, provisional until the official close. */
+export function outlookLeftOutWords(leftOut: { members: number; weight: number }): string {
+  const pct = leftOut.weight * 100;
+  const shown = pct > 0 && pct < 0.01 ? '<0.01' : pct.toFixed(2);
+  return `${leftOut.members} member${leftOut.members === 1 ? '' : 's'} left out (${shown}% of weight)`;
+}
 
 export interface OutlookScore {
   /** The label came true: the return was above zero (a tie counts as down, spec §3). */

@@ -7,6 +7,7 @@ import {
   OUTLOOK_SEGMENTS_LINE,
   outlookLabelExplainer,
   outlookLabelWords,
+  outlookLeftOutWords,
   outlookPriorName,
   outlookPriorSession,
   outlookShortDay,
@@ -461,6 +462,11 @@ function LastResult({ result }: { result: OutlookResult }) {
               </span>
             ) : null}
           </p>
+          {o.leftOut ? (
+            <p className="text-ink-muted" data-testid="outlook-left-out">
+              Provisional: {outlookLeftOutWords(o.leftOut)}, until the official close is in.
+            </p>
+          ) : null}
           <ul className="space-y-1">
             {outlookResultRows(o, result.snapshots, result.calls).map((r) => (
               <li key={r.label} className="flex flex-wrap items-baseline gap-x-2">

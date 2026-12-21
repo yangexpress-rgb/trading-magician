@@ -1316,7 +1316,9 @@ async function mlOutlookLive(
     }
     const result = await run(kind === 'outcome' ? 'outcome' : 'snapshot', {
       ...session,
-      ...(kind === 'outcome' ? {} : { snapshot: kind }),
+      ...(kind === 'outcome'
+        ? { late: outlook.outcomeLate(session.day, now) }
+        : { snapshot: kind }),
     });
     out(JSON.stringify(result, null, 1));
     out('Trial run: nothing was recorded or sent.');

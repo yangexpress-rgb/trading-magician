@@ -265,8 +265,21 @@ export type StageResult =
 /** Runs `lab.outlook_live` and hands back the file it wrote. */
 export type OutlookStage = (
   stage: 'snapshot' | 'outcome' | 'reconcile',
-  args: OutlookSession & { snapshot?: OutlookSnapshot },
+  args: OutlookSession & { snapshot?: OutlookSnapshot; late?: boolean },
 ) => Promise<StageResult>;
+
+/**
+ * Minutes after the session's close from which an outcome may be recorded with members still
+ * missing their bar, when they hold under 0.5% of the index's weight (owner, 2026-12-21):
+ * 17:30 New York on a full day. Before it the outcome waits for every member.
+ */
+export const OUTCOME_LATE_AFTER_CLOSE_MIN = 90;
+
+/** Whether an outcome run for `day` at `now` is past the late time. */
+export function outcomeLate(day: string, now: Date): boolean {
+  const close = regularSession(day)?.close;
+  return !!close && now.getTime() >= Date.parse(close) + OUTCOME_LATE_AFTER_CLOSE_MIN * 60_000;
+}
 
 /**
  * The repo's FOMC, CPI and NFP days by kind, scheduled releases only (the feature build's
@@ -319,6 +332,7 @@ export function pythonOutlookStage(o: {
           '--prior',
           a.prior,
           ...(a.snapshot ? ['--snapshot', a.snapshot] : []),
+          ...(stage === 'outcome' && a.late ? ['--late'] : []),
           '--events',
           events,
           '--events-by-kind',
@@ -817,7 +831,8 @@ export async function recordOutcome(
     : outcomeSession(now);
   const { day } = session;
   await deps.prepare?.('outcome', session, now);
-  const result = await deps.stage('outcome', session);
+  // Every member's bar first; light ones may be left out only from the late time (owner, 2026-12-21).
+  const result = await deps.stage('outcome', { ...session, late: outcomeLate(day, now) });
   if (!result.ready) return { status: 'not_ready', day, reason: result.reason };
   const push = OutlookOutcomePush.parse(result.push);
   const detail = (result.detail ?? {}) as Record<string, unknown>;

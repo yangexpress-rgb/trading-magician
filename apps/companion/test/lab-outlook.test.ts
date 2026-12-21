@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   freezeSnapshot,
+  outcomeLate,
   outcomeSession,
   outlookStatus,
   premarketCutoff,
@@ -58,6 +59,19 @@ describe('which session a run is for', () => {
       prior: '2026-12-18',
     });
     expect(outcomeSession(at('2026-12-21T15:00:00Z')).day).toBe('2026-12-18');
+  });
+});
+
+describe('when an outcome may leave light members out (owner, 2026-12-21)', () => {
+  it('from 90 minutes after the close: 17:30 New York, 14:30 on a half day', () => {
+    expect(outcomeLate('2026-12-21', at('2026-12-21T21:31:00Z'))).toBe(false);
+    expect(outcomeLate('2026-12-21', at('2026-12-21T22:29:59Z'))).toBe(false);
+    expect(outcomeLate('2026-12-21', at('2026-12-21T22:30:00Z'))).toBe(true);
+    // Christmas Eve closes at 13:00.
+    expect(outcomeLate('2026-12-24', at('2026-12-24T19:29:00Z'))).toBe(false);
+    expect(outcomeLate('2026-12-24', at('2026-12-24T19:30:00Z'))).toBe(true);
+    // The next morning's official pass is past it.
+    expect(outcomeLate('2026-12-21', at('2026-12-22T14:00:00Z'))).toBe(true);
   });
 });
 
@@ -139,7 +153,10 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
   const pushes: { kind: string; key: string; payload: unknown }[] = [];
   let pushFails = false;
   let stageCalls = 0;
-  let stage: (stage: string, args: { day: string; snapshot?: string }) => StageResult;
+  let stage: (
+    stage: string,
+    args: { day: string; snapshot?: string; late?: boolean },
+  ) => StageResult;
   let now = at('2026-12-19T02:31:00Z');
   let server: unknown = { entries: [], snapshots: [] };
   const deps = (): OutlookDeps => ({
@@ -317,8 +334,14 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
       },
       detail: { spx: { weight_0935: 0.99 }, ndx: { weight_0935: 0.9 } },
     });
-    stage = () => outcome(true);
+    const late: (boolean | undefined)[] = [];
+    stage = (_name, args) => {
+      late.push(args.late);
+      return outcome(true);
+    };
     const first = await recordOutcome(deps());
+    // At 16:31 New York the stage is told to wait for every member's bar.
+    expect(late).toEqual([false]);
     // SPX: close 3 + pre-open 2 numbers + the call on two labels; NDX: close-to-close only, twice.
     expect(first).toEqual({ status: 'recorded', day: '2026-12-21', scores: 9, pushed: true });
     expect(pushes.at(-1)).toMatchObject({
