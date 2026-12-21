@@ -717,7 +717,7 @@ async function labAfterHours(args: string[], home: string): Promise<number> {
   const action = args[0];
   if (action !== 'fetch' && action !== 'coverage') {
     err(
-      'Usage: tm-companion lab-afterhours <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]',
+      'Usage: tm-companion lab-afterhours <fetch|coverage> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR] [--again DAY,DAY|large]',
     );
     return 2;
   }
@@ -736,7 +736,19 @@ async function labAfterHours(args: string[], home: string): Promise<number> {
       const cloud = new CloudData(client, { pollMs: 2_000 });
       const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
       const from = flag(args, 'from');
+      // `--again large`: the days with a stored large move or a row the retired 30% check emptied,
+      // read again under the large-move rule (owner, 2026-12-19); or named days.
+      const againFlag = flag(args, 'again');
+      for (const statement of afterhours.LAB_AFTERHOURS_SCHEMA) await store.sql.unsafe(statement);
+      const again =
+        againFlag === 'large'
+          ? await afterhours.largeMoveDays(store.sql)
+          : againFlag
+            ? againFlag.split(',').map((d) => d.trim())
+            : undefined;
+      if (again) out(`Reading ${again.length} day(s) again.`);
       const stored = await afterhours.fetchAfterHours(store.sql, cloud, {
+        ...(again ? { again } : {}),
         ...(from ? { from } : {}),
         to: flag(args, 'to') ?? yesterday,
         concurrency: Number(flag(args, 'concurrency') ?? 8),
@@ -748,11 +760,11 @@ async function labAfterHours(args: string[], home: string): Promise<number> {
     }
     for (const statement of afterhours.LAB_AFTERHOURS_SCHEMA) await store.sql.unsafe(statement);
     out(
-      'year  days  empty  median share traded after the close  lowest day  median trades  closing prints (share of bars)  other-company rows',
+      'year  days  empty  median share traded after the close  lowest day  median trades  closing prints (share of bars)  other-company rows  unconfirmed large moves',
     );
     for (const y of await afterhours.afterHoursCoverage(store.sql))
       out(
-        `${y.year}  ${String(y.days).padStart(4)}  ${String(y.emptyDays).padStart(5)}  ${(y.medianShare * 100).toFixed(2).padStart(36)}%  ${(y.minShare * 100).toFixed(2).padStart(9)}%  ${y.medianTrades.toFixed(0).padStart(13)}  ${String(y.closePrints).padStart(14)} (${(y.closePrintShare * 100).toFixed(2)}%)  ${String(y.otherCompanyRows).padStart(18)}`,
+        `${y.year}  ${String(y.days).padStart(4)}  ${String(y.emptyDays).padStart(5)}  ${(y.medianShare * 100).toFixed(2).padStart(36)}%  ${(y.minShare * 100).toFixed(2).padStart(9)}%  ${y.medianTrades.toFixed(0).padStart(13)}  ${String(y.closePrints).padStart(14)} (${(y.closePrintShare * 100).toFixed(2)}%)  ${String(y.otherCompanyRows).padStart(18)}  ${String(y.unconfirmedRows).padStart(23)}`,
       );
     return 0;
   } finally {

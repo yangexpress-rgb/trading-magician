@@ -506,11 +506,18 @@ HALF_DAY_CLOSE = dt.time(13, 0)
 FREEZE_PREOPEN = dt.time(9, 10)
 
 
+# The live arrival log's first day (companion ARRIVAL_LOG_FROM): days before it were loaded by
+# backfills, never seen as they were posted.
+AVAILABILITY_FROM = dt.date(2026, 12, 21)
+
+
 def availability(conn: Any) -> dict[str, Any]:
     """When this computer first held each day's SKEW, VIX futures and after-hours (reading 52):
-    only days first seen within three days of their date count (a backfill's first_seen is the
-    fetch time, not the posting time). Per input, how many such days and the share in hand by
-    the evening freeze (21:30 that day) and by the pre-open freeze (09:10 the next session)."""
+    only days from ``AVAILABILITY_FROM`` (the arrival log's first live day) first seen within three
+    days of their date count (a backfill's first_seen is the fetch time, not the posting time, and
+    a backfill run within three days of a date would otherwise count as seen live). Per input, how
+    many such days and the share in hand by the evening freeze (21:30 that day) and by the
+    pre-open freeze (09:10 the next session)."""
     tz = _ny()
     out: dict[str, Any] = {}
     queries = {
@@ -526,7 +533,7 @@ def availability(conn: Any) -> dict[str, Any]:
         seen = []
         for d, at in conn.execute(q).fetchall():
             local = at.astimezone(tz)
-            if (local.date() - d).days <= 3:
+            if d >= AVAILABILITY_FROM and (local.date() - d).days <= 3:
                 seen.append((d, local))
         evening = sum(1 for d, at in seen if at <= dt.datetime.combine(d, FREEZE_EVENING, tz))
         preopen = sum(1 for d, at in seen if at <= dt.datetime.combine(next_session(d), FREEZE_PREOPEN, tz))
@@ -1012,7 +1019,7 @@ def build(inp: Inputs, first: dt.date = FIRST_SESSION, only: dt.date | None = No
             # members that reported after that close: all rows, and confirmed foreign rows only.
             ah = inp.afterhours.get(dates[l])
             ahs = _afterhours(lake, W, t, ah, members) if ah is not None else None
-            for k in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion"):
+            for k in ("ah_move", "ah_move_traded", "ah_move_top10", "ah_coverage", "ah_dispersion"):
                 put(k, "afterhours", "close", ahs[k] if ahs else np.nan)
             past = ah_act[max(0, t - 20) : t]
             base = float(np.nanmean(past)) if np.isfinite(past).sum() >= 10 else np.nan
@@ -1160,7 +1167,11 @@ def _afterhours(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, f
     """The after-hours family of session t (reading 52), at t's weights (known at the prior close):
     the implied index move by 20:00 (members without a trade count as 0%, a move beyond
     ``ol.BAD_MOVE`` is left out as a bad print), the same for the ten largest weights alone, the
-    weight with a trade, and the weighted spread of the members' moves."""
+    weight with a trade, and the weighted spread of the members' moves. ``ah_move_traded`` is the same
+    move with the weights renormalised over the members whose move is read (traded, and not a move
+    beyond ``ol.BAD_MOVE`` or an unconfirmed large move), empty when there are none (owner's review
+    of PR 739): coverage rose from about 61% to 91% of SPX weight over 2016-2026, and as a member
+    without a trade counts 0% in ``ah_move``, that column's scale drifts with the year."""
     w = W[members, t]
     top = set(members[np.argsort(-w)[:10]].tolist())
     cov = move = m10 = w10 = 0.0
@@ -1185,7 +1196,14 @@ def _afterhours(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, f
         disp = math.sqrt((a * (m - mean) ** 2).sum() / a.sum())
     else:
         disp = np.nan
-    return {"ah_move": move, "ah_move_top10": m10 / w10 if w10 > 0 else np.nan, "ah_coverage": cov, "ah_dispersion": disp}
+    traded = float(sum(ws))
+    return {
+        "ah_move": move,
+        "ah_move_traded": move / traded if traded > 0 else np.nan,
+        "ah_move_top10": m10 / w10 if w10 > 0 else np.nan,
+        "ah_coverage": cov,
+        "ah_dispersion": disp,
+    }
 
 
 def _group_ah(lake: ol.Lake, W: np.ndarray, t: int, ah: dict[str, tuple[int, float | None, int]], rows: list[int]) -> float:

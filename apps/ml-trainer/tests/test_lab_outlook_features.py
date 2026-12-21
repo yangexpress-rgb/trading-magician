@@ -474,6 +474,8 @@ def test_the_after_hours_columns_read_the_prior_closes_evening_at_its_weights():
     assert l % 2 == 0 and 11 not in moves
     assert np.isclose(c["ah_move"][0], sum(W[k, t] * r for k, r in moves.items()))
     assert np.isclose(c["ah_coverage"][0], W[list(moves), t].sum()) and c["ah_coverage"][0] < W[ks, t].sum()
+    # The same move over the members that traded only: weights renormalised, no 0% for member 11.
+    assert np.isclose(c["ah_move_traded"][0], c["ah_move"][0] / W[list(moves), t].sum())
     assert np.isfinite(c["ah_move_top10"][0]) and c["ah_dispersion"][0] > 0
     assert np.isfinite(c["ah_volume_rel"][0])
     # Member 0 reported at 16:05 after that close, member 3 (foreign, no time) after it too.
@@ -484,7 +486,7 @@ def test_the_after_hours_columns_read_the_prior_closes_evening_at_its_weights():
     q = f.build(inp, only=dates[250]).columns["spx"]
     assert q["ah_earn_weight"][0] == 0 and np.isnan(q["ah_earn_move"][0])
     # Every after-hours column is evening (close); a model never reads them before they exist.
-    for name in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_weight", "ah_earn_move_confirmed"):
+    for name in ("ah_move", "ah_move_traded", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_weight", "ah_earn_move_confirmed"):
         assert f.build(inp, only=dates[t]).families[name] == ("afterhours", "close"), name
 
 
@@ -493,7 +495,7 @@ def test_an_evening_without_after_hours_leaves_its_columns_empty_never_zero():
     inp = _inputs(full, dates, official, vix, pm)
     gone = replace(inp, afterhours={d: v for d, v in inp.afterhours.items() if d != dates[200]})
     c = f.build(gone, only=dates[201]).columns["spx"]
-    for name in ("ah_move", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_move"):
+    for name in ("ah_move", "ah_move_traded", "ah_move_top10", "ah_coverage", "ah_dispersion", "ah_volume_rel", "ah_earn_move"):
         assert np.isnan(c[name][0]), name
     # The release weight is known without the bars; its move is not.
     assert c["ah_earn_weight"][0] > 0
@@ -607,9 +609,11 @@ def test_vix_futures_load_by_contract_and_after_hours_only_finished_days():
     # The contract settling on the day itself is left out; which two are front and second is the build's.
     assert f.ol.load_vx(Store(lambda sql: rows)) == {d: {dt.date(2025, 1, 22): 17.0, dt.date(2025, 2, 19): 18.0, dt.date(2025, 3, 18): 18.5}}
     days = [(d,)]
-    ah = [(d, "AAPL", 4, 250.5, 120)]
+    # An unconfirmed large move (one lone bar, no release; owner 2026-12-19) traded, so it keeps its
+    # bars for the coverage, but its price is not read as a move.
+    ah = [(d, "AAPL", 4, 250.5, 120, False), (d, "ZBH", 1, 80.0, 2, True)]
     got = f.ol.load_afterhours(Store(lambda sql: ah if "join" in sql else days))
-    assert got == {d: {"AAPL": (4, 250.5, 120)}}
+    assert got == {d: {"AAPL": (4, 250.5, 120), "ZBH": (1, None, 2)}}
 
 
 def test_the_manifest_counts_after_hours_coverage_and_the_new_series_by_year():
@@ -620,3 +624,27 @@ def test_the_manifest_counts_after_hours_coverage_and_the_new_series_by_year():
     year = str(dates[100].year)
     assert m["afterhours_spx"][year]["sessions"] > 0 and 0 < m["afterhours_spx"][year]["median_coverage_pct"] <= 100
     assert m["skew"]["first_day"] == str(dates[0]) and m["vx_front_and_second"]["first_day"] == str(dates[0])
+
+
+def test_availability_counts_only_days_seen_live_from_the_arrival_log():
+    ny = f._ny()
+
+    class Store:
+        def execute(self, sql, *args):
+            class Rows:
+                def fetchone(self):
+                    return (True,)
+
+                def fetchall(self):
+                    # 2026-12-18 fetched by Saturday's backfill (within three days, but before the
+                    # live log); 2026-12-21 seen live at 18:00 New York.
+                    return [
+                        (dt.date(2026, 12, 18), dt.datetime(2026, 12, 19, 15, 0, tzinfo=ny)),
+                        (dt.date(2026, 12, 21), dt.datetime(2026, 12, 21, 18, 0, tzinfo=ny)),
+                    ]
+
+            return Rows()
+
+    got = f.availability(Store())
+    for name in ("skew", "vx_settlement", "afterhours"):
+        assert got[name] == {"days_seen_live": 1, "in_hand_by_2130_pct": 100.0, "in_hand_by_0910_next_pct": 100.0}

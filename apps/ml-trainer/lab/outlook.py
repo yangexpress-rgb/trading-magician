@@ -1087,12 +1087,20 @@ def load_afterhours(
     by: dict[dt.date, dict[str, tuple[int, float | None, int]]] = {}
     for (d,) in conn.execute(f"select d.day from lab.afterhours_day d where d.with_bars > 0 {where}", args).fetchall():
         by[d] = {}
-    for d, s, bars, last, trades in conn.execute(
-        "select a.day, a.symbol, a.ah_bars, a.ah_last, a.ah_trades from lab.afterhours a"
+    # An unconfirmed large move (more than 10% from the close, no release by 21:25, fewer than two
+    # bars beyond 10%; owner, 2026-12-19) traded, so it counts in the coverage, but its price is not
+    # read as a move: the last price is given as None. Stores from before the column read none.
+    has_flag = conn.execute(
+        "select count(*) from information_schema.columns where table_schema = 'lab'"
+        " and table_name = 'afterhours' and column_name = 'ah_unconfirmed'"
+    ).fetchone()[0]
+    flag = "a.ah_unconfirmed" if has_flag else "false"
+    for d, s, bars, last, trades, unconfirmed in conn.execute(
+        f"select a.day, a.symbol, a.ah_bars, a.ah_last, a.ah_trades, {flag} from lab.afterhours a"
         f" join lab.afterhours_day d on d.day = a.day where d.with_bars > 0 {where}",
         args,
     ).fetchall():
-        by[d][s] = (int(bars), None if last is None else float(last), int(trades))
+        by[d][s] = (int(bars), None if last is None or unconfirmed else float(last), int(trades))
     return by
 
 

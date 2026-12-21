@@ -175,15 +175,18 @@ def emit(**kw: Any) -> None:
 # Rows and columns
 
 
-def model_columns(columns: dict[str, tuple[str, str]], snapshot: str) -> list[str]:
+def model_columns(columns: dict[str, tuple[str, str]], snapshot: str, families: dict[str, tuple[str, ...]] | None = None,
+                  left_out: tuple[str, ...] | None = None) -> list[str]:
     """The columns a model of ``snapshot`` reads, in the manifest's order: its families, chosen by
     the column's snapshot tag (an evening model never reads a pre-open column), never a ``label_``
-    column, never the confirmed or shifted earnings variants."""
-    fams = MODEL_FAMILIES[snapshot]
+    column, never the confirmed or shifted earnings variants. ``families`` and ``left_out`` default
+    to this version's (outlook-model 4 passes its own)."""
+    fams = (families or MODEL_FAMILIES)[snapshot]
+    out_ = disc.LEFT_OUT if left_out is None else left_out
     ok_snap = ("close",) if snapshot == "close" else ("close", "preopen")
     return [
         n for n, (f, s) in columns.items()
-        if f in fams and s in ok_snap and not n.startswith("label_") and n not in disc.LEFT_OUT
+        if f in fams and s in ok_snap and not n.startswith("label_") and n not in out_
     ]
 
 
@@ -217,9 +220,19 @@ def matrix(frame: disc.Frame, rows: np.ndarray, cols: list[str], variant: str = 
     return out
 
 
-def build_series(data: disc.Data, index: str, label: str, snapshot: str, variant: str = "") -> Series:
+#: The baselines' inputs (section 7). outlook-model 4 adds ``ah_move_traded`` for its after-hours baseline.
+RAW_KEYS = ("own_ret_1", "vol_vix", "vol_vix_chg_1", "pre_move")
+#: The series the after-hours baseline judges (outlook-model 4: evening close-to-close and overnight),
+#: built only when the series carries ``ah_move_traded`` among its baseline inputs.
+AFTERHOURS_BASELINE_LABELS = ("cc", "co")
+
+
+def build_series(data: disc.Data, index: str, label: str, snapshot: str, variant: str = "",
+                 families: dict[str, tuple[str, ...]] | None = None, left_out: tuple[str, ...] | None = None,
+                 raw_keys: tuple[str, ...] = RAW_KEYS) -> Series:
     """One model's rows: sessions from 2016 with a label; pre-open models only in the years with
-    pre-market coverage (reading 4)."""
+    pre-market coverage (reading 4). ``families``, ``left_out`` and ``raw_keys`` default to this
+    version's (outlook-model 4 passes its own)."""
     frame = data.frames[index]
     yrs = frame.years
     y = frame.labels[label]
@@ -227,9 +240,9 @@ def build_series(data: disc.Data, index: str, label: str, snapshot: str, variant
     if snapshot == "preopen":
         ok &= np.isin(yrs, sorted(disc.coverage_years(frame)))
     rows = np.flatnonzero(ok)
-    cols = model_columns(data.columns, snapshot)
+    cols = model_columns(data.columns, snapshot, families, left_out)
     raw = {k: np.asarray(frame.X[k], float)[rows] if k in frame.X else np.full(len(rows), np.nan)
-           for k in ("own_ret_1", "vol_vix", "vol_vix_chg_1", "pre_move")}
+           for k in raw_keys}
     return Series(f"{index}-{label}-{snapshot}", index, label, snapshot, rows, frame.days[rows], yrs[rows],
                   (y[rows] > 0).astype(float), cols, matrix(frame, rows, cols, variant), raw)
 
@@ -509,11 +522,13 @@ def in_words(s: Series, out: dict[str, Any], p: np.ndarray, years: np.ndarray, s
     else:
         moving = [u for u in scored if u not in flat_years]
         n = max((used.get(u) or 0) for u in moving) if moving else 0
-        r = None
-        if "premarket" in bl and np.std(p) > 0 and np.std(bl["premarket"]) > 0:
-            r = float(np.corrcoef(p, bl["premarket"])[0, 1])
+        r, move = None, None
+        for name, words in (("premarket", "pre-market"), ("afterhours", "after-hours")):
+            if name in bl and np.std(p) > 0 and np.std(bl[name]) > 0:
+                r, move = float(np.corrcoef(p, bl[name])[0, 1]), words
+                break
         if r is not None and r >= 0.9:
-            what = f"follows the pre-market move (correlation {r:.2f} with the pre-market baseline; {kind}, up to {n} columns)"
+            what = f"follows the {move} move (correlation {r:.2f} with the {move} baseline; {kind}, up to {n} columns)"
         elif kind == "logistic":
             what = f"small logistic model, up to {n} columns"
         else:
@@ -724,6 +739,10 @@ def baselines(s: Series, fit: np.ndarray, rows: np.ndarray) -> dict[str, np.ndar
     out["vix"] = one(("vol_vix", "vol_vix_chg_1"))
     if s.label == "cc" and s.snapshot == "preopen":
         out["premarket"] = one(("pre_move",))
+    # outlook-model 4: the after-hours move alone, a logistic on ah_move_traded fitted like the
+    # pre-market baseline (owner, 2026-12-19 17:28 NY). A row without it gets the base rate.
+    if "ah_move_traded" in s.raw and s.snapshot == "close" and s.label in AFTERHOURS_BASELINE_LABELS:
+        out["afterhours"] = one(("ah_move_traded",))
     return {k: clip(v) for k, v in out.items()}
 
 
@@ -917,11 +936,14 @@ def compare(p: np.ndarray, ref: np.ndarray, y: np.ndarray, days: np.ndarray) -> 
 
 
 def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.ndarray],
-             setups: np.ndarray | None = None) -> dict[str, Any]:
+             setups: np.ndarray | None = None, rules: dict[str, Any] | None = None) -> dict[str, Any]:
     """Section 8's pass bar on one series' 2022-2024 days (step 4 calls this; it is fixed by the
     pre-commit's code commit and its rules are written out in ``SECTION8``). ``base`` holds every
     section 7 baseline's probabilities on the same days ("base" is the base rate). ``setups``: per
-    day +1 / -1 when an established up / down setup fired, else 0 (for the tiers of reading 9)."""
+    day +1 / -1 when an established up / down setup fired, else 0 (for the tiers of reading 9).
+    ``rules``: the pass bar's numbers (default this version's ``SECTION8``; outlook-model 4's second
+    look needs DM t >= 2.5)."""
+    rules = SECTION8 if rules is None else rules
     q = clip(p)
     order = np.argsort(days, kind="stable")
     q, y, days = q[order], np.asarray(y, float)[order], np.asarray(days)[order]
@@ -942,12 +964,12 @@ def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.
         by_year[int(y_)] = {"days": int(m.sum()), "brier": _r(float(brier_t[m].mean()), 6), "base_brier": _r(float(base_t[m].mean()), 6),
                             "beats_base": bool(brier_t[m].mean() < base_t[m].mean())}
     checks = {
-        "brier_skill": bss is not None and bss > 0 and dm is not None and dm >= SECTION8["diebold_mariano"]["pass_t"],
+        "brier_skill": bss is not None and bss > 0 and dm is not None and dm >= rules["diebold_mariano"]["pass_t"],
         "log_loss": all(ll < v for v in ll_b.values()),
         "calibration_slope": slope["slope"] is not None and not slope["fails"],
         "buckets": not bucket_fail,
         "tails": all(t["ok"] for t in tl.values()),
-        "years": sum(v["beats_base"] for v in by_year.values()) >= SECTION8["years"]["need"],
+        "years": sum(v["beats_base"] for v in by_year.values()) >= rules["years"]["need"],
     }
     out = {
         "days": len(y), "brier": _r(float(brier_t.mean()), 6), "brier_skill": _r(bss, 6), "dm_t": _r(dm, 3),
@@ -1231,6 +1253,63 @@ def code_commit(directory: Path) -> tuple[str, bool]:
         return "unknown", False
 
 
+@dataclass(frozen=True)
+class FoldPlan:
+    """A series' cross-validation folds (main and flag variants) and the walk-forward's."""
+
+    fs: list[Fold]
+    ffs: list[Fold]
+    wf: list[Fold]
+    wff: list[Fold]
+
+
+def fold_plan(s: Series, frame: disc.Frame, snapshot: str) -> FoldPlan:
+    last_wf = WALK_FORWARD_YEARS[-1]
+    eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, last_wf + 1))
+    have = {int(v) for v in s.years.tolist()}
+    ok = flags_allowed(eligible, have)
+    # The walk-forward's years (2022 on: their labels are sealed here, so the years come from
+    # the calendar and pre-market coverage, never from labels).
+    wf_have = sorted(y for y in range(FIRST_YEAR, last_wf + 1) if y in eligible)
+    wf_ok = flags_allowed(eligible, set(wf_have))
+    return FoldPlan(folds(have), folds(have, flags_ok=ok), folds(wf_have, WALK_FORWARD_YEARS, last=last_wf),
+                    folds(wf_have, WALK_FORWARD_YEARS, flags_ok=wf_ok, last=last_wf))
+
+
+def series_entry(r: dict[str, Any], plan: FoldPlan, stage2: dict[str, Any], key: str) -> dict[str, Any]:
+    """A series' choices as the pre-commit records them."""
+    if "skipped" in r:
+        return {"skipped": r["skipped"], "years": r["years"]}
+    fs, ffs, wf, wff = plan.fs, plan.ffs, plan.wf, plan.wff
+    return {
+        "columns": r["columns"], "years": r["years"], "folds": r["folds"], "flag_folds": r["flag_folds"],
+        "champion_folds": r["champion_folds"],
+        "calibration_years": {
+            "cv": {"main": {f.validate: list(f.calibrate) for f in fs}, "flags": {f.validate: list(f.calibrate) for f in ffs}},
+            "walk_forward": {"main": {f.validate: list(f.calibrate) for f in wf}, "flags": {f.validate: list(f.calibrate) for f in wff},
+                             "fit": {f.validate: list(f.fit) for f in wf}},
+        },
+        "types": {kind: {"setting": t["setting"], "calibration": t["calibration"],
+                         "shrink_k": t["shrink_k"] if t["calibration"] == "platt_shrink" else None}
+                  for kind, t in r["types"].items()},
+        "champion": r["champion"], "shadow": r["shadow"],
+        "cv_log_loss": {n: c["score"]["log_loss"] for n, c in r["candidates"].items()},
+        "baseline_log_loss": {n: b["log_loss"] for n, b in r["baselines_champion_folds"].items()},
+        "vs_baselines": {n: {k: v[k] for k in ("mean", "dm_t", "interval")} for n, v in r["vs_baselines"].items()},
+        "best_baseline": r["best_baseline"], "cv_beats_base": r["cv_beats_base"],
+        "cv_beats_best_baseline": r["cv_beats_best_baseline"],
+        "champion_nonzero": r["champion_nonzero"], "no_model": r["no_model"],
+        **({"no_model_note": r["no_model_note"]} if r["no_model"] else {}),
+        "champion_in_words": r["champion_in_words"],
+        "champion_spread": r["champion_spread"], "too_flat": r["too_flat"],
+        **({"too_flat_note": r["too_flat_note"]} if r["too_flat"] else {}),
+        "calibration_guards": {n: c["calibration_guards"] for n, c in r["candidates"].items()},
+        # Walk-forward 2022: model "b" takes the flags confirmed in 2021, which are discovery's own
+        # stage-3 rules (first 10 of 20); named here so step 4 reads them, not a new search.
+        "walk_forward_2022_flags": [x["conditions"] for x in stage2["result"]["targets"].get(key, {}).get("stage3_rules", [])[: disc.FLAG_CAP]],
+    }
+
+
 def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], beam: int = disc.BEAM,
               keys: list[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """The cross-validation and the choices per series; returns (pre-commit, report)."""
@@ -1257,18 +1336,7 @@ def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], b
         t0 = time.time()
         s = build_series(sealed, index, label, snapshot)
         frame = sealed.frames[index]
-        last_wf = WALK_FORWARD_YEARS[-1]
-        eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, last_wf + 1))
-        have = {int(v) for v in s.years.tolist()}
-        ok = flags_allowed(eligible, have)
-        fs = folds(have)
-        ffs = folds(have, flags_ok=ok)
-        # The walk-forward's years (2022 on: their labels are sealed here, so the years come from
-        # the calendar and pre-market coverage, never from labels).
-        wf_have = sorted(y for y in range(FIRST_YEAR, last_wf + 1) if y in eligible)
-        wf_ok = flags_allowed(eligible, set(wf_have))
-        wf = folds(wf_have, WALK_FORWARD_YEARS, last=last_wf)
-        wff = folds(wf_have, WALK_FORWARD_YEARS, flags_ok=wf_ok, last=last_wf)
+        plan = fold_plan(s, frame, snapshot)
 
         def flags(confirm_year: int, key=key, frame=frame, s=s) -> np.ndarray | None:
             return flag_matrix(frame, s.rows, flags_for(confirm_year).get(key, []))
@@ -1276,40 +1344,11 @@ def precommit(data: disc.Data, stage2: dict[str, Any], code: tuple[str, bool], b
         variants = ({v: build_series(sealed, index, label, snapshot, v) for v in EARNINGS_VARIANTS
                      if all(f"{c}{v}" in frame.X for c in ("earn_weight", "earn_pre_move") if c in s.columns)}
                     if snapshot == "preopen" else None)
-        r = cv_series(s, fs, ffs, flags if ffs else None, variants)
-        r["flags_by_confirm_year"] = {u - 1: flags_for(u - 1).get(key, []) for u in needed_years(ffs)}
+        r = cv_series(s, plan.fs, plan.ffs, flags if plan.ffs else None, variants)
+        r["flags_by_confirm_year"] = {u - 1: flags_for(u - 1).get(key, []) for u in needed_years(plan.ffs)}
         report[key] = r  # no timing in it: the report's hash depends on the inputs alone
         emit(event="series", key=key, champion=r.get("champion"), seconds=round(time.time() - t0, 1))
-        if "skipped" in r:
-            series_out[key] = {"skipped": r["skipped"], "years": r["years"]}
-            continue
-        series_out[key] = {
-            "columns": r["columns"], "years": r["years"], "folds": r["folds"], "flag_folds": r["flag_folds"],
-            "champion_folds": r["champion_folds"],
-            "calibration_years": {
-                "cv": {"main": {f.validate: list(f.calibrate) for f in fs}, "flags": {f.validate: list(f.calibrate) for f in ffs}},
-                "walk_forward": {"main": {f.validate: list(f.calibrate) for f in wf}, "flags": {f.validate: list(f.calibrate) for f in wff},
-                                 "fit": {f.validate: list(f.fit) for f in wf}},
-            },
-            "types": {kind: {"setting": t["setting"], "calibration": t["calibration"],
-                             "shrink_k": t["shrink_k"] if t["calibration"] == "platt_shrink" else None}
-                      for kind, t in r["types"].items()},
-            "champion": r["champion"], "shadow": r["shadow"],
-            "cv_log_loss": {n: c["score"]["log_loss"] for n, c in r["candidates"].items()},
-            "baseline_log_loss": {n: b["log_loss"] for n, b in r["baselines_champion_folds"].items()},
-            "vs_baselines": {n: {k: v[k] for k in ("mean", "dm_t", "interval")} for n, v in r["vs_baselines"].items()},
-            "best_baseline": r["best_baseline"], "cv_beats_base": r["cv_beats_base"],
-            "cv_beats_best_baseline": r["cv_beats_best_baseline"],
-            "champion_nonzero": r["champion_nonzero"], "no_model": r["no_model"],
-            **({"no_model_note": r["no_model_note"]} if r["no_model"] else {}),
-            "champion_in_words": r["champion_in_words"],
-            "champion_spread": r["champion_spread"], "too_flat": r["too_flat"],
-            **({"too_flat_note": r["too_flat_note"]} if r["too_flat"] else {}),
-            "calibration_guards": {n: c["calibration_guards"] for n, c in r["candidates"].items()},
-            # Walk-forward 2022: model "b" takes the flags confirmed in 2021, which are discovery's own
-            # stage-3 rules (first 10 of 20); named here so step 4 reads them, not a new search.
-            "walk_forward_2022_flags": [x["conditions"] for x in stage2["result"]["targets"].get(key, {}).get("stage3_rules", [])[: disc.FLAG_CAP]],
-        }
+        series_out[key] = series_entry(r, plan, stage2, key)
     report_sha = hashlib.sha256(canonical(report)).hexdigest()
     pc = {
         "model_version": MODEL_VERSION, "code_commit": code[0], "code_clean": code[1],
@@ -1461,11 +1500,21 @@ class Prepared:
 
 
 def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, Any], stage3: dict[str, Any],
-            flags_for: Callable[[int, str], list[list[dict[str, Any]]]], keys: list[str] | None = None) -> list[Prepared]:
+            flags_for: Callable[[int, str], list[list[dict[str, Any]]]], keys: list[str] | None = None, *,
+            check: Callable[[], None] | None = None,
+            build: Callable[[disc.Data, str, str, str, dict[str, Any]], Series] | None = None) -> list[Prepared]:
     """Every check of step 4, for every series, before the ledger's start line: the pre-commit's
     version, settings, walk-forward rules, inputs and discovery hashes (``check_inputs``), and per
-    series its columns, its walk-forward folds and the champion's CV log loss (parity, 1e-6)."""
-    check_inputs(pc, data, stage2, stage3, pc_sha)
+    series its columns, its walk-forward folds and the champion's CV log loss (parity, 1e-6).
+    ``check`` and ``build`` default to this version's (outlook-model 4 passes its own: its checks,
+    and each series' columns as its pre-commit entry names them)."""
+    if check is None:
+        check_inputs(pc, data, stage2, stage3, pc_sha)
+    else:
+        check()
+    if build is None:
+        def build(dd: disc.Data, index: str, label: str, snapshot: str, _ps: dict[str, Any]) -> Series:
+            return build_series(dd, index, label, snapshot)
     sealed = disc.seal(data, disc.HOLDOUT_FROM)
     cv_sealed = disc.seal(data)
     out = []
@@ -1477,7 +1526,7 @@ def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, 
         if ps is None or "skipped" in ps:
             continue
         frame = sealed.frames[index]
-        s = build_series(sealed, index, label, snapshot)
+        s = build(sealed, index, label, snapshot, ps)
         if s.columns != ps["columns"]:
             raise SystemExit(f"{key}: the model's columns differ from the pre-commit's")
         wf, wff = wf_folds(s, frame, snapshot)
@@ -1490,7 +1539,7 @@ def prepare(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, 
         kind, flagged = champ.split("+")[0], champ.endswith("+flags")
         t = ps["types"][kind]
         k = t["shrink_k"] if t["shrink_k"] is not None else 1.0
-        cs = build_series(cv_sealed, index, label, snapshot)
+        cs = build(cv_sealed, index, label, snapshot, ps)
         have = {int(v) for v in cs.years.tolist()}
         eligible = disc.coverage_years(frame) if snapshot == "preopen" else set(range(FIRST_YEAR, WALK_FORWARD_YEARS[-1] + 1))
         cv_f = [f for f in (folds(have, flags_ok=flags_allowed(eligible, have)) if flagged else folds(have))
@@ -1523,20 +1572,27 @@ def flag_source(data: disc.Data, pc: dict[str, Any], beam: int) -> Callable[[int
 
 DAY_COLUMNS = ("date", "year", "series", "candidate", "label_return", "y", "raw_p", "p", "base_p", "yesterday_p", "vix_p",
                "premarket_p", "calibrator", "range_capped", "tier", "setup", "flags_fired")
+#: The baselines stored per day (outlook-model 4 adds ``("afterhours", "afterhours_p")``).
+DAY_BASELINES = (("base", "base_p"), ("yesterday", "yesterday_p"), ("vix", "vix_p"), ("premarket", "premarket_p"))
 
 
 def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str, Any], stage3: dict[str, Any],
                  beam: int = disc.BEAM, keys: list[str] | None = None,
-                 prepared: list[Prepared] | None = None) -> tuple[dict[str, Any], dict[str, list[Any]], dict[str, Any]]:
+                 prepared: list[Prepared] | None = None, *, section8_rules: dict[str, Any] | None = None,
+                 day_baselines: tuple[tuple[str, str], ...] = DAY_BASELINES,
+                 ) -> tuple[dict[str, Any], dict[str, list[Any]], dict[str, Any]]:
     """Section 8 on 2022-2024 for every series' champion and shadows, with nothing chosen here:
     settings, calibration, k, champion, folds and flags rules all come from the pre-commit. Returns
     the result document, the daily rows (one per day x series x candidate) and the fitted models
-    and calibrators of each scored year. Nothing is printed per series but its key and time."""
+    and calibrators of each scored year. Nothing is printed per series but its key and time.
+    ``section8_rules`` (section 8's pass bar) and ``day_baselines`` default to this version's; outlook-model 4
+    passes its own (``prepared`` then comes from its own checks)."""
     flags_for = flag_source(data, pc, beam)
     if prepared is None:
         prepared = prepare(data, pc, pc_sha, stage2, stage3, flags_for, keys)
     out: dict[str, Any] = {}
-    days_out: dict[str, list[Any]] = {c: [] for c in DAY_COLUMNS}
+    columns = day_columns(day_baselines)
+    days_out: dict[str, list[Any]] = {c: [] for c in columns}
     models: dict[str, Any] = {}
     for pr in prepared:
         t0 = time.time()
@@ -1564,7 +1620,7 @@ def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[
             bp = {b: np.concatenate(v) for b, v in base.items()}
             setups = established_setups(stage3, key, frame, s.rows[rows])
             days = s.days[rows]
-            s8 = section8(p, y, days, bp, setups)
+            s8 = section8(p, y, days, bp, setups, section8_rules)
             s8["tiers_with_setups_note"] = TIERS_WITH_SETUPS_NOTE
             yrs = s.years[rows]
             fl = {f.validate - 1: flags_for(f.validate - 1, key) for f in fsel} if flagged else None
@@ -1599,7 +1655,7 @@ def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[
             days_out["y"] += [int(v) for v in y]
             days_out["raw_p"] += [float(v) for v in cd["raw"]]
             days_out["p"] += [float(v) for v in p]
-            for b, col in (("base", "base_p"), ("yesterday", "yesterday_p"), ("vix", "vix_p"), ("premarket", "premarket_p")):
+            for b, col in day_baselines:
                 days_out[col] += [float(v) for v in bp[b]] if b in bp else [None] * n
             days_out["calibrator"] += [str(v) for v in cd["kind"]]
             days_out["range_capped"] += [bool(v) for v in cd["capped"]]
@@ -1617,18 +1673,24 @@ def walk_forward(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[
     return doc, days_out, models
 
 
+def day_columns(day_baselines: tuple[tuple[str, str], ...] = DAY_BASELINES) -> tuple[str, ...]:
+    """The daily file's columns: this version's, with any further baseline columns after premarket_p."""
+    extra = tuple(col for _b, col in day_baselines if col not in DAY_COLUMNS)
+    at = DAY_COLUMNS.index("premarket_p") + 1
+    return DAY_COLUMNS[:at] + extra + DAY_COLUMNS[at:]
+
+
 def days_table(days: dict[str, list[Any]]):
     """The daily rows as an Arrow table with fixed types, sorted by series, candidate, date."""
     import pyarrow as pa
 
-    schema = pa.schema([("date", pa.date32()), ("year", pa.int16()), ("series", pa.string()), ("candidate", pa.string()),
-                        ("label_return", pa.float64()), ("y", pa.int8()), ("raw_p", pa.float64()), ("p", pa.float64()),
-                        ("base_p", pa.float64()), ("yesterday_p", pa.float64()), ("vix_p", pa.float64()), ("premarket_p", pa.float64()),
-                        ("calibrator", pa.string()), ("range_capped", pa.bool_()), ("tier", pa.string()), ("setup", pa.int8()),
-                        ("flags_fired", pa.string())])
+    types = {"date": pa.date32(), "year": pa.int16(), "series": pa.string(), "candidate": pa.string(), "y": pa.int8(),
+             "calibrator": pa.string(), "range_capped": pa.bool_(), "tier": pa.string(), "setup": pa.int8(), "flags_fired": pa.string()}
+    names = list(days)  # in the order ``walk_forward`` made them (``day_columns``)
+    schema = pa.schema([(c, types.get(c, pa.float64())) for c in names])
     n = len(days["date"])
     order = sorted(range(n), key=lambda i: (days["series"][i], days["candidate"][i], days["date"][i]))
-    cols = {c: [days[c][i] for i in order] for c in DAY_COLUMNS}
+    cols = {c: [days[c][i] for i in order] for c in names}
     cols["date"] = [np.datetime64(d, "D").astype(object) for d in cols["date"]]
     return pa.table(cols, schema=schema)
 
