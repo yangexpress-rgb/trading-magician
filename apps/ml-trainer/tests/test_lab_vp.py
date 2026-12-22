@@ -321,3 +321,72 @@ def test_verify_end_to_end(tmp_path):
     assert sum(sum(v.values()) for v in pc["by_year"].values()) == sum(sum(v.values()) for v in pc["by_level_type"].values()) > 0
     text = (tmp_path / "out" / "verification.md").read_text()
     assert "Step 5" in text and "Definitions sha256" in text
+
+
+# ---------------------------------------------------------------- first test (K4, freeze)
+
+
+def test_family_k4_keeps_vwap_out_of_bh():
+    from lab.vp.stats import N_KINDS, N_TESTS, run_tests
+
+    rng = np.random.default_rng(5)
+    sums = np.zeros((40, N_TESTS, N_KINDS, 3))
+    sums[:, :, :, 0] = 5
+    sums[:, :, 0, 1] = rng.normal(2.0, 0.5, (40, N_TESTS)) * 5  # real well above placebo everywhere
+    sums[:, :, 1:, 1] = rng.normal(0.0, 0.5, (40, N_TESTS, N_KINDS - 1)) * 5
+    sums[:, :, 0, 2] = 0.01 * 5
+    year = np.repeat([2016, 2017, 2018, 2019], 10)
+    fam = tuple(t for t in D.LEVEL_TYPES if t != "vwap")
+    tests = run_tests(sums, year, fam)
+    assert sum(x.in_family for x in tests) == 32
+    for x in tests:
+        if x.level_type == "vwap":
+            assert not x.in_family and not x.bh and not x.passed and math.isfinite(x.p)
+        else:
+            assert x.in_family and x.bh and x.passed
+
+
+def _freeze_now(monkeypatch):
+    from lab.vp import first_test as F
+    from lab.vp import verify as V
+
+    code = V.code_identity()
+    monkeypatch.setattr(V, "code_identity", lambda: code | {"uncommitted_changes": "no"})
+    return {
+        "version": D.VERSION, "definitions_sha256": D.definitions_hash(), "lab_vp_code_sha256": code["sha256"],
+        "lab_vp_commit": "test", "frozen_at": "2026-12-22T00:00:00Z",
+        "family": {"name": "K4", "level_types": list(F.family_types("K4"))},
+        "sessions": {"from": D.FIRST_TEST_FROM, "to": D.FIRST_TEST_TO},
+    }
+
+
+def test_first_test_refuses_a_freeze_that_does_not_match(monkeypatch, tmp_path):
+    from lab.vp.first_test import first_test
+
+    fr = _freeze_now(monkeypatch)
+    for bad in ({"lab_vp_code_sha256": "0" * 64}, {"definitions_sha256": "0" * 64}, {"family": {"name": "K4", "level_types": list(D.LEVEL_TYPES)}}, {"sessions": {"from": "2016-01-04", "to": "2020-12-31"}}):
+        with pytest.raises(SystemExit, match="first test refused"):
+            first_test(str(tmp_path), str(tmp_path / "out"), None, workers=1, freeze=fr | bad, log=lambda *_: None)
+
+
+def test_first_test_end_to_end(monkeypatch, tmp_path):
+    from lab.vp.first_test import first_test
+
+    fr = _freeze_now(monkeypatch)
+    write_store(tmp_path / "bars", n_days=24, symbols=tuple(f"S{k:02d}" for k in range(6)))
+    r = first_test(str(tmp_path / "bars"), str(tmp_path / "out"), None, workers=1, freeze=fr, log=lambda *_: None)
+    assert r["family"]["tests_in_bh"] == 32 and "vwap" not in r["family"]["level_types"]
+    assert len(r["tests"]) == 36
+    assert all(not x["in_family"] and not x["bh"] for x in r["tests"] if x["level_type"] == "vwap")
+    assert set(r["by_year"]) == {f"{x['level_type']} {x['behaviour']} {x['horizon']}" for x in r["tests"]}
+    assert "vwap twap" in r["comparability"] and "vah mirror" in r["comparability"]
+    text = (tmp_path / "out" / "first_test.md").read_text()
+    assert "Freeze record: frozen at 2026-12-22T00:00:00Z" in text and "over 32 tests" in text
+
+
+def test_committed_freeze_matches_the_code():
+    from lab.vp.first_test import FREEZE, check_freeze, load_freeze
+
+    fr = load_freeze(FREEZE)
+    assert fr["family"]["name"] == "K4"
+    assert [w for w in check_freeze(fr) if w != "lab/vp has uncommitted changes"] == []

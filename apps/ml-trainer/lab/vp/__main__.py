@@ -3,10 +3,12 @@
     python -m lab.vp hash
     python -m lab.vp verify --dir <minute folder> --out <report folder> [--workers N] [--seeds 20]
     python -m lab.vp precheck --dir <minute folder> [--names AMD,ORCL,ACN,...] --out <report folder>
+    python -m lab.vp first-test --dir <minute folder> --out <report folder> [--workers N]
 
 `verify` reads membership and daily bars for the guards from DATABASE_URL when it is set (the
-companion's local store); without it the guards are off and the report says so. There is no
-command that reports outcomes at real levels: that is the first test, after stage 0's review.
+companion's local store); without it the guards are off and the report says so. `first-test` is
+the only command that reports outcomes at real levels; it refuses to run unless the definitions,
+the lab/vp code and the family match first_test_freeze.json.
 """
 
 from __future__ import annotations
@@ -34,6 +36,10 @@ def main() -> None:
     c.add_argument("--dir", required=True)
     c.add_argument("--names", help="the note's names; default: 30 largest members at 2019-12-31 + AMD, ORCL, ACN (needs DATABASE_URL)")
     c.add_argument("--out", required=True)
+    ft = sub.add_parser("first-test")
+    ft.add_argument("--dir", required=True)
+    ft.add_argument("--out", required=True)
+    ft.add_argument("--workers", type=int)
     a = p.parse_args()
     if a.cmd == "hash":
         frozen = json.loads(FROZEN.read_text())
@@ -66,6 +72,12 @@ def main() -> None:
 
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
             daily = load_daily(conn)
+    if a.cmd == "first-test":
+        from .first_test import first_test
+
+        r = first_test(a.dir, a.out, daily, a.workers or default_workers())
+        print(json.dumps({"family": r["family"], "passed": [f"{x['level_type']} {x['behaviour']} {x['horizon']}" for x in r["tests"] if x["passed"]]}))
+        return
     r = verify(a.dir, a.out, daily, a.workers or default_workers(), a.seeds)
     print(json.dumps({k: r[k]["pass"] for k in ("step1", "step4", "step5")} | {"step3": r["step3"]["a_noise_after_judging_minute"]["pass"] and r["step3"]["b_noise_in_current_session"]["pass"]}))
 

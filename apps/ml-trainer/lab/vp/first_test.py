@@ -1,0 +1,208 @@
+"""The first test of the volume-profile levels study (spec v1.3, §10; amendments B2, B4, C1-C5, K4).
+
+    python -m lab.vp first-test --dir <minute folder> --out <report folder> [--workers N]
+
+Reads 2016-2019 only (2020 onward stays sealed). This is the only command that computes outcomes
+at real levels on unmodified data. It refuses to run unless the definitions hash, the lab/vp code
+and the family match the freeze record (first_test_freeze.json), which was committed, with its
+timestamp, before any real-level outcome was read. The freeze record is the trial: a change to
+the code or the definitions after it is a new trial (B3), not a fix to this one.
+
+The family is the one the stage 0 verification at the frozen hash decided: K3 failed on its fifth
+condition, so K4 applies: Benjamini-Hochberg runs over the 32 tests of the eight fixed level types,
+and VWAP's four tests against its TWAP control are computed the same way and reported
+descriptively, outside BH.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import verify as V
+from .definitions import BEHAVIOURS, DEFINITIONS, FIRST_TEST_FROM, FIRST_TEST_TO, HORIZONS, LEVEL_TYPES, VERSION, definitions_hash
+from .events import name_day_events
+from .pipeline import build_levels, pack, real_levels
+from .stats import COST, N_KINDS, Test, day_sums, run_tests, test_index
+from .store import Daily, manifests, read_day, regular
+
+FREEZE = Path(__file__).with_name("first_test_freeze.json")
+FROZEN = Path(__file__).with_name("frozen.json")
+T = DEFINITIONS["test"]
+
+
+def load_freeze(path: Path = FREEZE) -> dict[str, Any]:
+    return json.loads(path.read_text())
+
+
+def check_freeze(freeze: dict[str, Any]) -> list[str]:
+    """Reasons the first test may not run under this freeze record (empty: it may run)."""
+    why = []
+    frozen = json.loads(FROZEN.read_text())["sha256"]
+    if definitions_hash() != frozen:
+        why.append("definitions differ from frozen.json")
+    if freeze.get("definitions_sha256") != definitions_hash():
+        why.append("definitions differ from the freeze record")
+    if freeze.get("version") != VERSION:
+        why.append("version differs from the freeze record")
+    code = V.code_identity()
+    if freeze.get("lab_vp_code_sha256") != code["sha256"]:
+        why.append("lab/vp code differs from the freeze record")
+    if code["uncommitted_changes"] != "no":
+        why.append("lab/vp has uncommitted changes")
+    fam = freeze.get("family", {})
+    if sorted(fam.get("level_types", [])) != sorted(family_types(fam.get("name", ""))):
+        why.append("family in the freeze record is not one the definitions allow")
+    if (freeze.get("sessions") or {}) != {"from": FIRST_TEST_FROM, "to": FIRST_TEST_TO}:
+        why.append("sessions differ from the first test's years")
+    return why
+
+
+def family_types(name: str) -> tuple[str, ...]:
+    """K3 accepted: all nine level types (36 tests); K4: the eight fixed types (32 tests)."""
+    if name == "K3":
+        return LEVEL_TYPES
+    if name == "K4":
+        return tuple(t for t in LEVEL_TYPES if t != "vwap")
+    return ()
+
+
+def _session(args: tuple[Any, int]) -> dict[str, Any]:
+    d, t = args
+    tab = V._W["tab"]
+    rows = np.flatnonzero(np.asarray(tab["day"]) == t)
+    bars = read_day(d)
+    packed: list[tuple] = []
+    notes: Counter = Counter()
+    for i in rows:
+        s = str(tab["symbol"][i])
+        evs, why = name_day_events(real_levels(tab, int(i)), regular(bars[s], d.close_minute))
+        if why:
+            notes[why] += 1
+        packed.extend(pack(int(i), e) for e in evs)
+    return {"t": t, "sums": day_sums(packed), "events": V.event_counts(packed), "notes": notes}
+
+
+def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, freeze: dict[str, Any] | None = None, log=print) -> dict[str, Any]:
+    freeze = load_freeze() if freeze is None else freeze
+    why = check_freeze(freeze)
+    if why:
+        raise SystemExit("first test refused: " + "; ".join(why))
+    family = family_types(freeze["family"]["name"])
+    started = time.time()
+    days = manifests(folder)
+    if not days:
+        raise SystemExit(f"No stored sessions in {folder}")
+    work = Path(out_dir) / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    log(f"pass 1: {len(days)} sessions {days[0].day}..{days[-1].day}")
+    p1 = build_levels([(d.day, d.close_minute, (lambda d=d: read_day(d))) for d in days], daily)
+    arrays = p1.table.arrays()
+    for k, v in arrays.items():
+        np.save(work / f"{k}.npy", v, allow_pickle=False)
+    np.save(work / "lookahead.npy", np.zeros(0, dtype=np.int64))
+    log(f"pass 1 done: {arrays['symbol'].size} judged member-days, {time.time() - started:.0f}s")
+    n_tests = len(LEVEL_TYPES) * len(BEHAVIOURS) * len(HORIZONS)
+    sums = np.zeros((len(days), n_tests, N_KINDS, 3))
+    events: Counter = Counter()
+    notes: Counter = Counter()
+    with ProcessPoolExecutor(max_workers=workers, initializer=V._init, initargs=(str(work),)) as pool:
+        for k, r in enumerate(pool.map(_session, [(d, t) for t, d in enumerate(days)], chunksize=4)):
+            sums[r["t"]] = r["sums"]
+            events.update({(days[r["t"]].day[:4], *x): v for x, v in r["events"].items()})
+            notes.update(r["notes"])
+            if (k + 1) % 100 == 0:
+                log(f"pass 2: {k + 1}/{len(days)} sessions, {time.time() - started:.0f}s")
+    year = np.array([int(d.day[:4]) for d in days])
+    tests = run_tests(sums, year, family)
+    by_year = {}
+    for x in tests:
+        k = test_index(LEVEL_TYPES.index(x.level_type), BEHAVIOURS.index(x.behaviour), HORIZONS.index(x.horizon))
+        by_year[f"{x.level_type} {x.behaviour} {x.horizon}"] = per_year(sums[:, k], year)
+    every = V.event_tables(events, Counter())["all_years"]
+    comparable = {key: V.rates(v) for key, v in every.items()}
+    report = {
+        "study": VERSION,
+        "definitions_sha256": definitions_hash(),
+        "code": V.code_identity(),
+        "freeze": freeze,
+        "family": {"name": freeze["family"]["name"], "level_types": list(family), "tests_in_bh": sum(x.in_family for x in tests)},
+        "sessions": {"from": days[0].day, "to": days[-1].day, "count": len(days)},
+        "member_days": {y: {"judged": p1.judged.get(y, 0)} | {r: p1.unpriced.get((y, r), 0) for r in sorted({r for _, r in p1.unpriced})} for y in sorted(set(p1.judged) | {y for y, _ in p1.unpriced})},
+        "daily_guards": daily is not None,
+        "tests": [x.__dict__ | {"economic": x.economic, "passed": x.passed} for x in tests],
+        "by_year": by_year,
+        "events": every,
+        "comparability": comparable,
+        "limitations": {"short_opening": V.short_open_names(arrays), "notes": LIMITATIONS},
+        "notes": dict(sorted(notes.items())),
+        "seconds": round(time.time() - started),
+    }
+    out = Path(out_dir)
+    (out / "first_test.json").write_text(json.dumps(V.clean(report), indent=1) + "\n")
+    (out / "first_test.md").write_text(markdown(report))
+    return report
+
+
+LIMITATIONS = [
+    "Short openings: about 8% of judged name-days have fewer than 12 bars from 09:30 to 09:45; TWAP and VWAP use the bars that exist (accepted by the owner as a limitation, 2026-12-22).",
+    "Stage 0 steps 4 and 5 ran with the 36-test family, because K4 was decided in the same verification run; BH over 36 is slightly stricter than over 32, and no seed came near the allowed 3.",
+]
+
+
+def per_year(x: np.ndarray, year: np.ndarray) -> dict[str, dict[str, float | int | None]]:
+    """One test's real and pooled placebo means (u), their difference and the net real mean, by year."""
+    out = {}
+    for y in np.unique(year):
+        on = year == y
+        r, p = x[on, 0].sum(0), x[on, 1:].sum(axis=(0, 1))
+        rm = r[1] / r[0] if r[0] else None
+        pm = p[1] / p[0] if p[0] else None
+        out[str(int(y))] = {
+            "n_real": int(r[0]), "n_placebo": int(p[0]), "real_u": rm, "placebo_u": pm,
+            "diff_u": (rm - pm) if rm is not None and pm is not None else None,
+            "real_net": (r[2] / r[0] - 2 * COST) if r[0] else None,
+        }
+    return out
+
+
+def markdown(r: dict[str, Any]) -> str:
+    f = lambda v, p=3: "" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:.{p}g}"  # noqa: E731
+    pct = lambda x: "" if x is None else f"{100 * x:.1f}%"  # noqa: E731
+    fr = r["freeze"]
+    L = [
+        f"# Volume-profile levels, first test ({r['study']})",
+        "",
+        f"Definitions sha256 `{r['definitions_sha256']}`; lab/vp code sha256 `{r['code']['sha256']}` (commit `{r['code']['git_commit']}`, uncommitted changes: {r['code']['uncommitted_changes']}).",
+        f"Freeze record: frozen at {fr['frozen_at']} with code commit `{fr['lab_vp_commit']}`, before any real-level outcome was read. Sessions {r['sessions']['from']} to {r['sessions']['to']} ({r['sessions']['count']}). Daily guards {'on' if r['daily_guards'] else 'OFF'}. Run time {r['seconds']} s.",
+        f"Family: {r['family']['name']}, Benjamini-Hochberg at q = {T['bh_q']} over {r['family']['tests_in_bh']} tests. Tests outside the family are reported descriptively.",
+        "",
+        "## Tests",
+        "",
+        "A test passes when it is BH-significant, its difference (real minus pooled placebo, in u) is above zero, the real mean after 5 bps a side is above zero with the lower end of its date-clustered 95% interval above zero, and the difference and the net mean are both positive in at least 3 of the 4 years.",
+        "",
+        "| level | behaviour | h | in BH | real n | placebo n | diff (u) | se | p | BH | net 5 bps | lower 95% | net 2 bps | years | pass |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for x in r["tests"]:
+        L.append(f"| {x['level_type']} | {x['behaviour']} | {x['horizon']} | {'yes' if x['in_family'] else 'no (descriptive)'} | {x['n_real']} | {x['n_placebo']} | {f(x['diff_u'])} | {f(x['se_u'])} | {f(x['p'])} | {x['bh']} | {f(x['real_net'])} | {f(x['real_net_lower'])} | {f(x['real_net_low'])} | {x['years_ok']}/{x['years']} | {x['passed']} |")
+    passed = [x for x in r["tests"] if x["passed"]]
+    L += ["", f"Tests passed: {len(passed)} of {r['family']['tests_in_bh']}" + (": " + ", ".join(f"{x['level_type']} {x['behaviour']} {x['horizon']}m" for x in passed) if passed else ".")]
+    L += ["", "## Arms beside each level type (M1: approach rate of eligible, behaviour shares of approached; counts in the json)", "", "| level arm | eligible | approach rate | rejection share | acceptance share |", "|---|---|---|---|---|"]
+    L += [f"| {k} | {r['events'][k]['eligible']} | {pct(v['approach_rate'])} | {pct(v['rejection_share'])} | {pct(v['acceptance_share'])} |" for k, v in r["comparability"].items()]
+    L += ["", "## By year (u; net as a fraction after 5 bps a side)", "", "| test | year | real n | placebo n | real | placebo | diff | net |", "|---|---|---|---|---|---|---|---|"]
+    for name, ys in r["by_year"].items():
+        L += [f"| {name} | {y} | {v['n_real']} | {v['n_placebo']} | {f(v['real_u'])} | {f(v['placebo_u'])} | {f(v['diff_u'])} | {f(v['real_net'])} |" for y, v in ys.items()]
+    L += ["", "## Limitations", ""] + [f"- {x}" for x in r["limitations"]["notes"]]
+    L += ["", "## Notes", ""] + [f"- {k}: {v}" for k, v in r["notes"].items()]
+    return "\n".join(L) + "\n"
+
+
+__all__ = ["first_test", "check_freeze", "load_freeze", "family_types", "Test"]

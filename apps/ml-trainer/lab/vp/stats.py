@@ -65,11 +65,12 @@ class Test:
     years_ok: int
     years: int
     bh: bool = False
+    in_family: bool = True  # False: reported descriptively, outside BH (K4 takes VWAP out)
 
     @property
     def passed(self) -> bool:
         need = T["pass_years_first_test"][0]
-        return self.bh and self.diff_u > 0 and self.economic and self.years_ok >= need
+        return self.in_family and self.bh and self.diff_u > 0 and self.economic and self.years_ok >= need
 
     @property
     def economic(self) -> bool:
@@ -112,8 +113,10 @@ def bh(p: np.ndarray, q: float) -> np.ndarray:
     return ok
 
 
-def run_tests(sums: np.ndarray, year: np.ndarray) -> list[Test]:
-    """The 36 tests from per-session sums (sessions x N_TESTS x 3 x 3) and each session's year."""
+def run_tests(sums: np.ndarray, year: np.ndarray, family: tuple[str, ...] = LEVEL_TYPES) -> list[Test]:
+    """The tests from per-session sums (sessions x N_TESTS x kinds x 3) and each session's year.
+    Benjamini-Hochberg runs over the tests of the level types in `family` only (36, or 32 under K4);
+    the others are computed the same way and reported descriptively."""
     out: list[Test] = []
     years = np.unique(year)
     for ti, t in enumerate(LEVEL_TYPES):
@@ -136,5 +139,7 @@ def run_tests(sums: np.ndarray, year: np.ndarray) -> list[Test]:
                     t, b, h, nr, npl, int(sums[:, k, 1, 0].sum()), int(sums[:, k, 2, 0].sum()), int(sums[:, k, 3, 0].sum()), diff, se, p,
                     gross - 2 * COST, gross - 2 * COST_LOW, lower, ok, int(years.size),
                 ))
-    flags = bh(np.array([x.p for x in out]), T["bh_q"])
-    return [Test(**{**x.__dict__, "bh": bool(f)}) for x, f in zip(out, flags)]
+    member = np.array([x.level_type in family for x in out])
+    flags = np.zeros(len(out), bool)
+    flags[member] = bh(np.array([x.p for x in out])[member], T["bh_q"])
+    return [Test(**{**x.__dict__, "bh": bool(f), "in_family": bool(m)}) for x, f, m in zip(out, flags, member)]
