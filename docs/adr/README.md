@@ -219,3 +219,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0215](0215-index-outlook-snapshots.md)                             | Daily index outlook: snapshots and outcomes stamped by the server; a replaceable call (N794)                                          |
 | [0216](0216-index-outlook-closing-quotes.md)                        | Daily index outlook: the 16:30 snapshot reads closes from the app's index quotes (N795)                                               |
 | [0217](0217-back-tests-when-a-stocks-bars-stop.md)                  | Back tests close a stock whose bars stop at its last price, and show both results (N800)                                              |
+| [0219](0219-options-block-minimum-net-credit.md)                    | An options block's minimum net credit, judged on the mids live and on the fill in back tests (N805)                                   |

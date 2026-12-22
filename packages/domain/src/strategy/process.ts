@@ -386,7 +386,7 @@ export function setLegSide(
  * Keeps an options block's settings to what its legs allow (N431): Assigned
  * wherever a leg is sold (it repeats the block until chosen), the put shares'
  * choice on a sold set only, the cost floor on a single Sell Call only, the
- * minimum credit on a single sold block only (N648).
+ * minimum credit on a block that sells a leg (N648, N805).
  */
 function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition {
   const p = def.process;
@@ -404,8 +404,8 @@ function fitBlock(def: StrategyDefinition, blockId: string): StrategyDefinition 
     ...(!set && action?.side === 'sell' && action.right === 'call' && costFloor !== undefined
       ? { costFloor }
       : {}),
-    // N648: the minimum credit on a single sold block only.
-    ...(!set && action?.side === 'sell' && minCredit !== undefined ? { minCredit } : {}),
+    // N648, N805: the minimum credit on a block that sells a leg.
+    ...(sold && minCredit !== undefined ? { minCredit } : {}),
     on: { ...on, ...(sold ? { assigned: assigned ?? { kind: 'repeat' } } : {}) },
   };
   return {
@@ -736,11 +736,11 @@ export function checkProcess(def: StrategyDefinition, add: ValidationAdd): void 
         [...at, 'costFloor'],
         b.block.id,
       );
-    if (b.block.minCredit !== undefined && !isSingleSoldOption(b))
+    if (b.block.minCredit !== undefined && !isSoldBlock(b))
       add(
         'error',
         'process_min_credit',
-        `Block ${b.index + 1}: the minimum credit is for a single block that sells a put or call`,
+        `Block ${b.index + 1}: the minimum credit is for a block that sells an option`,
         [...at, 'minCredit'],
         b.block.id,
       );

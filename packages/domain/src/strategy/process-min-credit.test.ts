@@ -35,21 +35,33 @@ describe('minimum credit on a single sold block (N648)', () => {
     expect(errors(def)).toEqual([]);
     expect(strategyDefinitionSchema.safeParse(def).success).toBe(true);
     expect(strategyDefinitionSchema.safeParse(withMin(wheel(), '87.50')).success).toBe(true);
-    expect(strategyDefinitionSchema.safeParse(withMin(wheel(), '0')).success).toBe(false);
+    // N805: $0.00 is allowed (no debit); a negative one is not.
+    expect(strategyDefinitionSchema.safeParse(withMin(wheel(), '0')).success).toBe(true);
+    expect(strategyDefinitionSchema.safeParse(withMin(wheel(), '-1')).success).toBe(false);
     expect(strategyDefinitionSchema.safeParse(withMin(wheel(), '0.875')).success).toBe(false);
   });
 
-  it('a sold set refuses it: sets keep their own net floor', () => {
-    const one = removeProcessBlock(withMin(wheel()), WHEEL_CALL_LEG_ID);
+  it('N805: a sold set takes it as its minimum net credit, and keeps it as legs are added', () => {
+    const one = removeProcessBlock(withMin(wheel(), '0'), WHEEL_CALL_LEG_ID);
     const spread: StrategyDefinition = {
       ...addBlockLeg(one, WHEEL_PUT_LEG_ID, 'put', () => 'long-put', 'buy'),
     };
-    // addBlockLeg fits the block, so the setting goes; put it back to see the error.
-    expect(spread.process!.blocks[0]!.minCredit).toBeUndefined();
-    const forced = withMin(spread);
-    expect(isSingleSoldOption(processBlocks(forced)[0]!)).toBe(false);
-    expect(errors(forced).map((e) => e.message)).toEqual([
-      'Block 1: the minimum credit is for a single block that sells a put or call',
+    expect(spread.process!.blocks[0]!.minCredit).toBe('0');
+    expect(isSingleSoldOption(processBlocks(spread)[0]!)).toBe(false);
+    expect(errors(spread)).toEqual([]);
+  });
+
+  it('a set that sells nothing refuses it', () => {
+    const csp = removeProcessBlock(withMin(wheel()), WHEEL_CALL_LEG_ID);
+    const bought = changeBlockAction(
+      csp,
+      WHEEL_PUT_LEG_ID,
+      { kind: 'option', side: 'buy', right: 'put' },
+      csp.entry.orders[0]!.option!,
+    );
+    const set = addBlockLeg(bought, WHEEL_PUT_LEG_ID, 'call', () => 'long-call', 'buy');
+    expect(errors(withMin(set)).map((e) => e.message)).toEqual([
+      'Block 1: the minimum credit is for a block that sells an option',
     ]);
   });
 

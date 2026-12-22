@@ -441,10 +441,24 @@ function quoteWords(q: QuoteShown): string {
 function NetLine({
   net,
 }: {
-  net: { mid: string; floor: string; width: string; pct?: number | undefined };
+  net: {
+    mid: string;
+    floor: string;
+    width: string;
+    pct?: number | undefined;
+    minCredit?: string | undefined;
+  };
 }) {
   const credit = -Number(net.mid);
   const shown = credit >= 0 ? `a $${credit.toFixed(2)} credit` : `a $${(-credit).toFixed(2)} debit`;
+  // N805: the block's own minimum credit set this floor, not the width.
+  if (net.minCredit !== undefined)
+    return (
+      <span className="block text-xs">
+        Net at the mids {shown} a share; the block&rsquo;s minimum credit is $
+        {Number(net.minCredit).toFixed(2)} a set (${Number(net.floor).toFixed(2)} a share)
+      </span>
+    );
   // Records from before N569 have no pct: they were all on the 20% basis.
   const pct = net.pct ?? 20;
   const of = pct === 20 ? 'the' : "the widest spread's";

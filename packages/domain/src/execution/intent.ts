@@ -99,7 +99,16 @@ export interface OptionOrderDetail {
    * N569: `pct` is the floor's basis: 20 for one spread, 10 of the widest
    * constituent width for a set of two or more spreads (an iron condor).
    */
-  net?: { mid: string; floor: string; width: string; pct?: number | undefined } | undefined;
+  net?:
+    | {
+        mid: string;
+        floor: string;
+        width: string;
+        pct?: number | undefined;
+        /** N805: the block's minimum net credit, dollars a set, when it set the floor. */
+        minCredit?: string | undefined;
+      }
+    | undefined;
   /**
    * N648: a single sold option block's entry walks from its mid (`from`) to
    * its floor in `steps` equal steps `stepSec` apart, and is canceled once the

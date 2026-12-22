@@ -35,6 +35,7 @@ import {
   nyDate,
   ivGateCheck,
   ivGateRange,
+  netCreditCheck,
   signalAt,
   OPTIONS_BACKTEST_LABEL,
   optionFillPrice,
@@ -432,6 +433,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     rolled?: boolean;
   }[] = [];
   let gateFirstKnown: string | null = null;
+  /** N805: sets (and single sold options) the block's minimum net credit refused at the fill. */
+  const creditSkips: NonNullable<ProcessRunReport['minCredit']>['skips'] = [];
 
   // The book.
   let cash = initial;
@@ -818,6 +821,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
 
   for (let i = 0; i < days.length; i++) {
     const { day, bar: u } = days[i] as { day: string; bar: Bar };
+    /** N805: what the fills refused this morning; the day's Why lines, decided or not. */
+    const morning: string[] = [];
     markDay = day;
     markClose = u.close;
     const openAt = u.start;
@@ -860,6 +865,35 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       });
       openingSets.set(key, set);
     }
+    // N805 (ADR 0219, Yong's D1): a sold set whose block sets a minimum net
+    // credit is judged on the set's own fill prices this morning, as a limit at
+    // that credit would be. Under it, nothing of the set fills: the day is
+    // recorded with its net, and the block decides again at today's close.
+    const creditRefused = new Set<string>();
+    for (const [key, set] of openingSets) {
+      const o = pending.find((x) => x.kind === 'open' && setKey(x.blockId, x.attempt) === key);
+      const b = o?.kind === 'open' ? blockOf(o.blockId) : undefined;
+      const minCredit = b?.block.minCredit;
+      if (!b || minCredit === undefined) continue;
+      const reading = netCreditCheck({
+        minCredit,
+        netPerShare: set.legs.reduce(
+          (sum, l) => sum.minus(new Decimal(l.price).times(l.sign)),
+          ZERO,
+        ),
+        basis: 'at its fill prices',
+      });
+      if (reading.pass) continue;
+      creditRefused.add(key);
+      morning.push(`${label(b.block.id)}: nothing was opened: ${reading.words}`);
+      creditSkips.push({
+        on: day,
+        blockId: b.block.id,
+        net: money2(reading.net),
+        minCredit: money2(reading.min),
+      });
+    }
+    for (const key of creditRefused) openingSets.delete(key);
     const still: PendingOrder[] = [];
     for (const o of pending) {
       if (o.kind === 'shares') {
@@ -906,6 +940,8 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         );
         continue;
       }
+      // N805: a set refused on its minimum credit is dropped, as a lapsed order is.
+      if (creditRefused.has(setKey(o.blockId, o.attempt))) continue;
       const b = waitingSets.has(setKey(o.blockId, o.attempt))
         ? undefined
         : fillBarOn(o.contract.symbol, day);
@@ -921,6 +957,27 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         continue;
       }
       const sold = o.leg.side === 'sell_short';
+      // N805: a single sold option's minimum credit, on its own fill price.
+      const own = blockOf(o.blockId);
+      const ownMin = own && isSingleSoldOption(own) ? own.block.minCredit : undefined;
+      if (sold && ownMin !== undefined) {
+        const reading = netCreditCheck({
+          minCredit: ownMin,
+          netPerShare: saneFill(b, 'sell', o.contract, u.open, false),
+          multiplier: o.contract.multiplier,
+          basis: 'at its fill price',
+        });
+        if (!reading.pass) {
+          morning.push(`${label(o.blockId)}: nothing was opened: ${reading.words}`);
+          creditSkips.push({
+            on: day,
+            blockId: o.blockId,
+            net: money2(reading.net),
+            minCredit: money2(reading.min),
+          });
+          continue;
+        }
+      }
       const price = saneFill(b, sold ? 'sell' : 'buy', o.contract, u.open);
       const m = new Decimal(o.contract.multiplier);
       const fees = fee(o.count);
@@ -1296,7 +1353,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     // 4. The decision (G2 on daily bars, D1): scheduled days only, nothing working.
     const decide = !endedReason && isPeriodEnd(schedule.days, day) && pending.length === 0;
     if (decide) {
-      const why: string[] = [];
+      const why: string[] = [...morning];
       const price = u.close;
       // Rolls (N405, C3): the buy-back and the new contract go at the same open.
       let buyBack = ZERO;
@@ -1786,8 +1843,11 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
           };
         }
         if (why.length > 0) decisions.push({ on: day, why });
+        morning.length = 0;
       }
     }
+    // N805: a refusal on a day with no decision is still that day's record.
+    if (morning.length > 0) decisions.push({ on: day, why: [...morning] });
 
     // C. The day's mark: cash, shares at the close, contracts at their last close.
     let value = ZERO;
@@ -1840,6 +1900,9 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     ...(blocks.some((b) => b.block.ivGate)
       ? { ivGate: ivGateSummary(gateSitOuts, gateFirstKnown, days[0]?.day ?? inputs.from) }
       : {}),
+    ...(blocks.some((b) => b.block.minCredit !== undefined)
+      ? { minCredit: { skips: creditSkips } }
+      : {}),
   };
   void lastDay;
 
@@ -1866,6 +1929,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       ),
       ...legExitAssumptions(def),
       ...ivGateAssumptions(report.ivGate),
+      ...minCreditAssumptions(report.minCredit),
       ...(entryWait ? [PROCESS_ENTRY_WAIT_ASSUMPTION] : []),
     ],
     sharpeMethod: SHARPE_METHOD,
@@ -2031,6 +2095,19 @@ export function ivGateAssumptions(gate: ProcessRunReport['ivGate']): string[] {
         : `a known reading fell outside the range on ${days(gate.belowDays)}`;
   return [
     `The IV percentile gate reads the underlying's stored IV percentile (1 year), known only after 120 days of IV history; a day with no stored row carries the last reading up to 5 trading days, and a stored row with no percentile is unknown. Unknown sits the block out: ${days(gate.unknownDays)} sat out unknown, ${first}; ${outside}.`,
+  ];
+}
+
+/**
+ * N805 (ADR 0219): how a block's minimum net credit is judged in a back test,
+ * where there are no quotes: on the set's own fill prices, after slippage, as
+ * a limit at that credit would be. Nothing for a run with no such block.
+ */
+export function minCreditAssumptions(guard: ProcessRunReport['minCredit']): string[] {
+  if (!guard) return [];
+  const n = guard.skips.length;
+  return [
+    `A block's minimum net credit is judged on the set's own fill prices, after slippage, as a limit at that credit would be (a paper run judges the mids before sending): when the set nets less, nothing of it fills, the morning is recorded with its net, and the block decides again at that day's close. ${n === 0 ? 'No entry was refused on it in this run' : `${n} entr${n === 1 ? 'y was' : 'ies were'} refused on it in this run`}.`,
   ];
 }
 
