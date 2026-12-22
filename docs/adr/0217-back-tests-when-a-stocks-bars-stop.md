@@ -37,6 +37,20 @@ and a halted one trades again much later. The app has no feed of delistings to t
 5. **Not covered.** State machines and options processes have their own engines, which are unchanged. A signal can still read across a gap for a fixed list or a
    single stock, where no membership ends: the first day back reads as one large move.
 
+6. **Only the feed's own bars count.** The rule reads the run's price series as loaded: the whole
+   run plus its warm-up, for every member. Nothing cuts it to a stock's time in the index or to a
+   selection window; membership only decides who may be entered on a day. The loaders drop days the
+   exchange was closed and a bar still in progress, neither of which is a missing session. A feed
+   that answers with only part of the dates would look like bars that stop: Alpaca is read to its
+   last page, but a custom REST feed is taken as it answers, so there the named stock and day are
+   the check.
+
+**Telling runs apart.** A run made under this rule is stored with engine version `engine@2`; every
+earlier run says `engine@1` (state machines and options processes keep their own `machine@1` and
+`process@1`). It is on the run page beside the data versions, in the trades CSV and
+in `get_backtest`. Nothing reads the value to decide anything. A run whose rule actually closed a
+stock also has `metrics.stoppedBars`.
+
 The exit reason joins the check on `backtest_trade` in Core (migration 0191) and in the Research
 Store (migration 0010), whose list had also missed the options reasons of 0119 and 0120.
 

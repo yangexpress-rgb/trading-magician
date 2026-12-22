@@ -178,6 +178,27 @@ describe('a held stock whose bars stop', () => {
     expect(r.metrics.stoppedBars).toBeUndefined();
   });
 
+  it('leaving the index is not a stop: the series runs on past the membership', () => {
+    const flat = closes(
+      '2024-01-02',
+      Array.from({ length: N }, (_, i) => (i < DROP ? 110 : 90)),
+    );
+    const r = simulate({
+      definition: dipBuyer(),
+      instruments: INSTRUMENTS,
+      inputs: inputs('2024-01-02', '2024-06-20', { slippageBps: '0' }),
+      data: loaded({ [A]: flat, [B]: keep }),
+      members: [A, B],
+      memberSpans: new Map([
+        [A, [{ from: '2024-01-02', to: day(flat[LAST + 1]) }]],
+        [B, [{ from: '2024-01-02', to: null }]],
+      ]),
+    });
+    expect(r.trades).toHaveLength(1);
+    expect(r.trades[0]?.status).toBe('open');
+    expect(r.metrics.stoppedBars).toBeUndefined();
+  });
+
   it('takes the slippage at the close, and a run without a stop reads as before', () => {
     const r = run(old.slice(0, LAST + 1), dipBuyer(), { slippageBps: '10' });
     expect(r.metrics.stoppedBars?.positions[0]?.price).toBe('89.91');

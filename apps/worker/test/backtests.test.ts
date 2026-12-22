@@ -112,7 +112,7 @@ describe('back-test worker', () => {
 
     const done = await asUser((tx) => getBacktest(tx, run.id));
     expect(done.status).toBe('completed');
-    expect(done.engineVersion).toBe('engine@1');
+    expect(done.engineVersion).toBe('engine@2');
     expect(done.dataVersions).toEqual(['demo-history@1+adjusted-2026-10-02']);
     expect(done.metrics?.cycles).toBeGreaterThan(0);
     expect(done.result?.equity.length).toBe(250);

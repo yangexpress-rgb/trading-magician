@@ -9,8 +9,11 @@ import type {
   PlannedOrder,
 } from '@tm/domain';
 
-/** Bumped whenever simulation semantics change, so old results stay explainable (§7.2). */
-export const ENGINE_VERSION = 'engine@1';
+/**
+ * Bumped whenever simulation semantics change, so old results stay explainable (§7.2).
+ * `engine@2` (ADR 0217): a held stock whose bars stop closes at its last price.
+ */
+export const ENGINE_VERSION = 'engine@2';
 
 export const SHARPE_METHOD =
   'Mean daily return divided by the standard deviation of daily returns, times √252, with a zero risk-free rate. Needs at least 20 trading days.';
