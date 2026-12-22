@@ -14,7 +14,8 @@ import { usePhone } from '@/lib/phone';
  * space. Same rows as the indices strip (N524, N687): "≈" marks a live
  * estimate from SPY/QQQ, otherwise Cboe's 15-min delayed quote or the last
  * close, each with its time. Read every 5 seconds (Yong 2026-12-10) while the window is
- * visible; a tap opens Research › Sentiment.
+ * visible; a tap opens Research › Sentiment, or Price charts from the
+ * sidebar's SPY and QQQ rows (N799).
  */
 
 const POLL_MS = 5_000;
@@ -104,6 +105,14 @@ const shownRows = (rows: StripRow[] | null) =>
     ?.filter((r) => TICKER_SYMBOLS.includes(r.symbol))
     .sort((a, b) => TICKER_SYMBOLS.indexOf(a.symbol) - TICKER_SYMBOLS.indexOf(b.symbol)) ?? null;
 
+/**
+ * The ETF rows open their own Price chart (N799, Yong 2026-12-22); the index,
+ * VIX and Fear & Greed rows open Sentiment as before.
+ */
+const CHART_ROWS = ['SPY', 'QQQ'];
+export const rowChartHref = (symbol: string): string | null =>
+  CHART_ROWS.includes(symbol) ? `/research?symbol=${encodeURIComponent(symbol)}` : null;
+
 /** Desktop: a small banner in the sidebar's free space; not rendered on phones. */
 export function SidebarIndexBanner() {
   return usePhone() ? null : <SidebarBanner />;
@@ -114,27 +123,34 @@ function SidebarBanner() {
   const rows = shownRows(useIndexRows());
   if (!rows?.length) return null;
   return (
-    <Link
-      href="/research/sentiment"
-      className="mx-2 mt-2 block divide-y divide-line rounded-md border border-line px-3 py-2.5 text-xs hover:bg-surface-2"
+    <div
+      className="mx-2 mt-2 divide-y divide-line rounded-md border border-line px-3 py-2.5 text-xs"
       data-testid="sidebar-indices"
-      title="Open Sentiment"
     >
-      {rows.map((r) => (
-        <div key={r.symbol} className="pb-2 pt-[7px] first:pt-0 last:pb-0" data-symbol={r.symbol}>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-semibold text-ink">{r.symbol}</span>
-            <span className="text-ink tabular-nums">{level(r, prefs.locale)}</span>
+      {rows.map((r) => {
+        const chart = rowChartHref(r.symbol);
+        return (
+          <div key={r.symbol} className="pb-2 pt-[7px] first:pt-0 last:pb-0" data-symbol={r.symbol}>
+            <Link
+              href={chart ?? '/research/sentiment'}
+              className="-mx-1.5 block rounded px-1.5 hover:bg-surface-2"
+              title={chart ? `Open ${r.symbol} in Price charts` : 'Open Sentiment'}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-semibold text-ink">{r.symbol}</span>
+                <span className="text-ink tabular-nums">{level(r, prefs.locale)}</span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 text-ink-muted">
+                <span className="truncate">{tickerAsOf(r, prefs)}</span>
+                <span className={`shrink-0 text-sm font-bold tabular-nums ${tone(r.changePct)}`}>
+                  {pct(r.changePct, prefs.locale)}
+                </span>
+              </div>
+            </Link>
           </div>
-          <div className="flex items-baseline justify-between gap-2 text-ink-muted">
-            <span className="truncate">{tickerAsOf(r, prefs)}</span>
-            <span className={`shrink-0 text-sm font-bold tabular-nums ${tone(r.changePct)}`}>
-              {pct(r.changePct, prefs.locale)}
-            </span>
-          </div>
-        </div>
-      ))}
-    </Link>
+        );
+      })}
+    </div>
   );
 }
 
