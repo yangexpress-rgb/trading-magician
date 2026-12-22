@@ -91,7 +91,8 @@ export function symbolsForDay(
   periods: readonly { symbol: string; from: string; to: string | null }[],
 ): string[] {
   const out = new Set<string>();
-  for (const p of periods) if (p.from <= horizonEnd && (p.to === null || p.to > day)) out.add(p.symbol);
+  for (const p of periods)
+    if (p.from <= horizonEnd && (p.to === null || p.to > day)) out.add(p.symbol);
   return [...out].sort();
 }
 
@@ -249,7 +250,8 @@ export async function fetchMinutes(
   const todo: string[] = [];
   for (const d of days) if (!(await dayStored(options.dir, d))) todo.push(d);
   options.log?.(`${days.length - todo.length} of ${days.length} day(s) already stored`);
-  const ask: AskMinuteBars = (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request);
+  const ask: AskMinuteBars = (request) =>
+    cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request);
   let next = 0;
   let stored = 0;
   const worker = async () => {
@@ -258,7 +260,12 @@ export async function fetchMinutes(
       if (day === undefined) return;
       const k = all.indexOf(day);
       const horizonEnd = all[Math.min(all.length - 1, k + VP_LOOKAHEAD_SESSIONS)] ?? day;
-      const m = await fetchMinuteDay(options.dir, ask, day, symbolsForDay(day, horizonEnd, periods));
+      const m = await fetchMinuteDay(
+        options.dir,
+        ask,
+        day,
+        symbolsForDay(day, horizonEnd, periods),
+      );
       stored += 1;
       const empty = m.symbols.filter((s) => s.rows === 0).length;
       options.log?.(
