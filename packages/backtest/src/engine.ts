@@ -105,6 +105,7 @@ import {
   type InstrumentRef,
   type LoadedData,
 } from './data';
+import { realSeries } from './carried-bars';
 import { quoteFill, stopReached, volumeCap, type Direction } from './fills';
 import { ConditionRecorder, conditionChecks, whyNotFired } from './explain';
 import {
@@ -518,7 +519,7 @@ export function simulate({
     !!def.risk.trailingStopPct;
   for (const w of data.warnings) warnings.add(`data:${w}`, w);
   const watchOnly = watchOnlyInstruments(instruments);
-  let series = data.series;
+  let series = realSeries(data.series, instruments, watchOnly);
   if (optionLegs && optionsData) {
     const withContracts = new Map(series);
     for (const [sym, bars] of optionsData.bars)
@@ -575,6 +576,7 @@ export function simulate({
   const isOption = (id: string) => instruments.get(id)?.assetClass === 'option';
 
   // The clock: every execution bar end inside the requested dates.
+  // Carried bars count here (N801): a run of one stock still has the days it did not trade.
   const stepSet = new Set<number>();
   for (const id of usedInstruments) {
     // An index is only watched: its bars never set the clock (v1.2 item 5).
@@ -2070,7 +2072,7 @@ export function simulate({
     const known = barStops.get(id);
     if (known) return known;
     const out = new Map<number, string | null>();
-    const bars = data.series.get(execKey(id)) ?? [];
+    const bars = series.get(execKey(id)) ?? [];
     const lastStep = steps.at(-1);
     const lastDay = lastStep === undefined ? undefined : nyDate(iso(lastStep - 1));
     bars.forEach((bar, i) => {

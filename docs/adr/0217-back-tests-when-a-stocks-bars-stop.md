@@ -45,6 +45,15 @@ and a halted one trades again much later. The app has no feed of delistings to t
    last page, but a custom REST feed is taken as it answers, so there the named stock and day are
    the check.
 
+7. **Bars carried with no volume are no bars** (N801, added 2026-12-22). After a stock stops, the
+   feed can go on answering with a bar a day at the last price and zero volume: Spectra Energy has
+   165 of them before Sea Limited starts, Signature Bank 509, Yandex 622. The rule as first merged
+   read them as prices, so it saw no gap. More than 20 sessions of them in a row are now left out of
+   a stock's or fund's daily bars before the engine reads any, so they neither price, rank nor fill
+   anything, and items 1 to 3 apply from the last bar that traded. A shorter stretch stays. The days
+   themselves still count as days of the run. A feed that reports no volume at all is taken as it is.
+   The Mac's lab data drops every zero-volume bar already (`lab-listing.ts`, rule 1).
+
 **Telling runs apart.** The engine version stays `engine@1`: the regression fixtures that prove other
 strategies back test exactly as before fingerprint the whole result, the version included. A reader
 goes by two things. A run in which the rule closed a stock has `metrics.stoppedBars` and trades with
@@ -74,6 +83,13 @@ options on funds) and 19 made no trade. Read these 11 with this note until they 
 | S00463   | d44f4613 | FRC (2023-04-28)    | never closed, held at the last close               |
 | S00464   | 5d2c70b6 | SBNY and FRC        | never closed, held at the last close               |
 | S00467   | b4d8f9e7 | SBNY and FRC        | never closed, held at the last close               |
+
+Under the rule as first merged (N800 alone, pull request 758), only FRC in this list closes on its
+last trading day. SE is still sold in October 2017, and SBNY and NBIS close at the right price but
+about two years late, on their last carried bar (2025-03-21 and 2024-08-19). Item 7 corrects all
+three. A re-run of S00393 on 2026-12-22 showed a second case like SE, not in the stored run because
+its member list lacked the stock: XL Group, bought by AXA in September 2018, sold in December 2020
+at another security's price.
 
 ## Consequences
 

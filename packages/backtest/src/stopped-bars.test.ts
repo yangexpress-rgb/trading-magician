@@ -210,4 +210,65 @@ describe('a held stock whose bars stop', () => {
     );
     expect(plain.metrics).not.toHaveProperty('stoppedBars');
   });
+
+  describe('when the feed carries the last price with no volume (N801)', () => {
+    /** OLD with bars `from` to `to` (exclusive) carried at its last price, no volume. */
+    const carried = (from: number, to: number, bars = old) =>
+      bars.map((b, i) => {
+        if (i < from || i >= to) return b;
+        const last = bars[from - 1]!.close;
+        return { ...b, open: last, high: last, low: last, close: last, volume: b.volume.times(0) };
+      });
+    const same = (a: ReturnType<typeof run>, b: ReturnType<typeof run>) => {
+      expect(a.trades).toEqual(b.trades);
+      expect(a.metrics).toEqual(b.metrics);
+    };
+
+    it('for more than 20 sessions: exactly as if there were no bars', () => {
+      const back = LAST + 22;
+      const r = run(carried(LAST + 1, back), dipBuyer(50));
+      expect(r.metrics.stoppedBars?.positions[0]).toMatchObject({
+        lastDay: day(old[LAST]),
+        nextDay: day(old[back]),
+        price: '90',
+      });
+      same(r, run([...old.slice(0, LAST + 1), ...old.slice(back)], dipBuyer(50)));
+    });
+
+    it('to the end of the run: closes on the last day it traded', () => {
+      same(run(carried(LAST + 1, N)), run(old.slice(0, LAST + 1)));
+    });
+
+    it('never buys at a carried price', () => {
+      // The dip is first seen on the last day it traded, so the order would fill on a carried bar.
+      const r = run(carried(DROP + 1, N));
+      expect(r.fills).toEqual([]);
+    });
+
+    it('for 20 sessions: held through, as a short halt is', () => {
+      const r = run(carried(LAST + 1, LAST + 21), dipBuyer(50));
+      expect(r.metrics.stoppedBars).toBeUndefined();
+      expect(r.trades[0]).toMatchObject({ status: 'closed', netPnl: '-600' });
+    });
+
+    it('a stock tested alone keeps its days, so the stop is still seen', () => {
+      const def = dipBuyer();
+      if (def.trade?.kind !== 'group' || def.trade.universe.type !== 'list') throw new Error();
+      def.trade.universe.instrumentIds = [A];
+      const r = simulate({
+        definition: def,
+        instruments: INSTRUMENTS,
+        inputs: inputs('2024-01-02', '2024-06-20', { slippageBps: '0' }),
+        data: loaded({ [A]: carried(LAST + 1, N) }),
+        members: [A],
+      });
+      expect(r.trades[0]).toMatchObject({ exitReason: 'bars_stopped', exitTime: old[LAST]!.end });
+    });
+
+    it('a feed that never reports volume is taken as it is', () => {
+      const flat = Array.from({ length: N }, (_, i) => (i < DROP ? 110 : 90));
+      const silent = closes('2024-01-02', flat).map((b) => ({ ...b, volume: b.volume.times(0) }));
+      expect(run(silent).metrics.stoppedBars).toBeUndefined();
+    });
+  });
 });
