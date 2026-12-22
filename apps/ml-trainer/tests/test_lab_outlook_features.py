@@ -648,3 +648,21 @@ def test_availability_counts_only_days_seen_live_from_the_arrival_log():
     got = f.availability(Store())
     for name in ("skew", "vx_settlement", "afterhours"):
         assert got[name] == {"days_seen_live": 1, "in_hand_by_2130_pct": 100.0, "in_hand_by_0910_next_pct": 100.0}
+
+
+def test_every_columns_formula_is_the_one_the_stored_table_was_built_with():
+    """The live models read a row built by today's code but were fitted on the stored table
+    (reading 60): a changed formula is a new feature version, never a silent change."""
+    import json
+
+    from tests.outlook_features_golden import FIXTURE, build
+
+    want, got = json.loads(FIXTURE.read_text()), build()
+    assert got["feature_version"] == want["feature_version"]
+    for day, by_index in want["days"].items():
+        for index, cols in by_index.items():
+            now = got["days"][day][index]
+            assert set(now) == set(cols)
+            bad = [n for n, a in cols.items()
+                   if (a is None) != (now[n] is None) or (a is not None and now[n] != pytest.approx(a, rel=1e-7, abs=1e-9))]
+            assert bad == [], (day, index)
