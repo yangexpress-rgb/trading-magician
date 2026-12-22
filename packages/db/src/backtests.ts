@@ -16,6 +16,7 @@ import {
   type PositionTimelineRow,
   runOutcome,
   type RunOutcome,
+  storedOutcome,
   summaryOutcome,
   TIMELINE_PAGE_ROWS,
   type InstrumentRef,
@@ -216,7 +217,12 @@ const toSummary = ({ attempts, ...r }: SummaryRow): BacktestRunSummary => {
       createdAt: r.createdAt,
       inputs: r.inputs as BacktestInputs,
     }),
-    outcome: r.status === 'completed' && stored ? (outcome ?? summaryOutcome(stored)) : null,
+    outcome:
+      r.status !== 'completed' || !stored
+        ? null
+        : outcome
+          ? storedOutcome(outcome, stored)
+          : summaryOutcome(stored),
     queuePosition: r.queuePosition === null ? null : Number(r.queuePosition),
     // A heartbeat only means something while the run is running.
     progress: r.status === 'running' ? ((r.progress as BacktestProgress | null) ?? null) : null,
