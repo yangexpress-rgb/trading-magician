@@ -235,7 +235,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   // How it went (owner, 2026-12-21): one table by date, closed until opened.
   const history = outlook.getByTestId('outlook-history');
   await expect(history.getByRole('table')).toBeHidden();
-  await history.getByText(/^Results by date/).click();
+  await history.locator('summary').click();
   await expect(history.getByRole('table')).toBeVisible();
   const row = history.getByTestId('outlook-history-2026-01-05');
   await expect(row).toContainText('−0.40%');
