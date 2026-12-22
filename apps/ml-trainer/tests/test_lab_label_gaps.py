@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 import math
 import os
 import secrets
 import uuid
+from collections import Counter
 from datetime import date, timedelta
 
 import numpy as np
@@ -66,6 +69,36 @@ create table lab.label (run_id text, instrument_id uuid, day date, exit_day date
 """
 
 
+def test_the_record_stays_off_cloud_folders(tmp_path):
+    for bad in ["Library/CloudStorage/GoogleDrive-x/rec", "Library/Mobile Documents/rec", "Dropbox/rec"]:
+        with pytest.raises(SystemExit, match="synced to a cloud"):
+            label_gaps.record_folder(tmp_path / bad)
+        assert not (tmp_path / bad).exists()
+    assert label_gaps.record_folder(tmp_path / "rec").is_dir()
+
+
+def test_a_store_that_no_longer_matches_the_list_is_left_as_it_was():
+    class Conn:
+        rolled_back = False
+
+        def transaction(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, kind, *_):
+            self.rolled_back = kind is not None
+
+        def execute(self, *_):
+            return type("R", (), {"rowcount": 3})()
+
+    conn = Conn()
+    with pytest.raises(SystemExit, match="nothing was changed"):
+        label_gaps.empty_store(conn, [Gap("a", "OLD", "2020-01-10", "2020-04-01", 60)], {c: 2 for c in label_gaps.LABELS})
+    assert conn.rolled_back
+
+
 @pytest.mark.skipif(not URL, reason="ML_TEST_DATABASE_URL is not set")
 def test_counts_then_empties_the_store_and_the_files(tmp_path):
     """OLD trades 30 sessions, is gone for 60 and comes back as another company; NEAR misses 20
@@ -109,7 +142,7 @@ def test_counts_then_empties_the_store_and_the_files(tmp_path):
             before_bytes = path.read_bytes()
             before = pq.read_table(path, partitioning=None)
 
-            dry = label_gaps.run(c, tmp_path, False)
+            dry = label_gaps.run(c, tmp_path)
             assert dry["gaps"] == [{"symbol": "OLD", "last": sessions[29], "first": sessions[90], "missed": 60}]
             # The last five and the last ten days before the gap, all while in the index.
             assert dry["store"]["y_fwd_ret_5"]["crossing"] == dry["store"]["y_fwd_ret_5"]["crossing_on_member_days"] == 5
@@ -120,7 +153,41 @@ def test_counts_then_empties_the_store_and_the_files(tmp_path):
             assert [(r["run"], r["crossing"], r["crossing_on_member_days"]) for r in dry["study_runs"]] == [("run-1", 4, 4)]
             assert path.read_bytes() == before_bytes and "emptied" not in dry  # only read
 
-            done = label_gaps.run(c, tmp_path, True)
+            manifest_before = (root / "manifest.json").read_bytes()
+            old_store = c.execute("select instrument_id::text, day::text, y_fwd_ret_10 from lab.ml_label").fetchall()
+            done = label_gaps.run(c, tmp_path, tmp_path / "record")
+            # The old values and hashes were on the disk first.
+            rec = tmp_path / "record"
+            was = json.loads((rec / "before.json").read_text())
+            file = "ml_v1/labels/year=2020/data.parquet"
+            assert was["sha256"] == {
+                file: hashlib.sha256(before_bytes).hexdigest(),
+                "ml_v1/manifest.json": hashlib.sha256(manifest_before).hexdigest(),
+            }
+            assert done["sha256_after"][file] == hashlib.sha256(path.read_bytes()).hexdigest() != was["sha256"][file]
+            assert json.loads((rec / "after.json").read_text()) == done
+            listed = list(csv.DictReader((rec / "emptied.csv").open()))
+            assert Counter((r["where"], r["label"]) for r in listed) == {
+                ("lab.ml_label", "y_fwd_ret_5"): 5,
+                ("lab.ml_label", "y_fwd_ret_10"): 10,
+                ("lab.ml_label", "y_hit_up3_dn3_10"): 8,
+                (file, "y_fwd_ret_5"): 5,
+                (file, "y_fwd_ret_5_xs"): 5,
+                (file, "y_fwd_ret_10"): 10,
+                (file, "y_hit_up3_dn3_10"): 8,
+            }
+            assert {(r["symbol"], r["instrument_id"]) for r in listed} == {("OLD", ids["OLD"])}
+            held = {(i, d): v for i, d, v in old_store}
+            for r in listed:
+                if r["where"] == "lab.ml_label" and r["label"] == "y_fwd_ret_10":
+                    assert float(r["old_value"]) == held[(r["instrument_id"], r["day"])]
+            # The two lists put every changed value of the file back.
+            rows = {(x["instrument_id"], str(x["date"]), x["universe"]): x for x in pq.read_table(path, partitioning=None).to_pylist()}
+            moved = list(csv.DictReader((rec / "relative-moved.csv").open()))
+            assert len(moved) == done["files"]["others_xs_moved"]["rows"] > 0
+            for r in [x for x in listed if x["where"] == file] + moved:
+                rows[(r["instrument_id"], r["day"], r["universe"])][r["label"]] = float(r["old_value"])
+            assert list(rows.values()) == before.to_pylist()
             assert done["emptied"] == {"y_fwd_ret_5": 5, "y_fwd_ret_10": 10, "y_hit_up3_dn3_10": 8}
             after = pq.read_table(path, partitioning=None)
             assert after.schema.equals(before.schema) and after.num_rows == before.num_rows
@@ -143,7 +210,9 @@ def test_counts_then_empties_the_store_and_the_files(tmp_path):
             # Study labels stand, and a second time finds nothing to do.
             assert c.execute("select count(*) from lab.label").fetchone()[0] == dry["study_runs"][0]["labels"]
             stamp = path.stat().st_mtime_ns
-            again = label_gaps.run(c, tmp_path, True)
+            with pytest.raises(SystemExit, match="exists already"):
+                label_gaps.run(c, tmp_path, tmp_path / "record")
+            again = label_gaps.run(c, tmp_path, tmp_path / "record-2")
             assert set(again["emptied"].values()) == {0} and again["files"]["years"] == {}
             assert path.stat().st_mtime_ns == stamp
     finally:

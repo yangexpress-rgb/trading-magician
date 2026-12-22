@@ -81,10 +81,12 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    sessions without a bar (`packages/domain/src/lab/gaps.ts`); the row and its end days stay. Study
    runs' labels (`lab.label`, ADR 0205) follow the same rule for runs made from then on: a trade that
    would exit after such a gap has no label. Stored labels change only when
-   `python -m lab.label_gaps --out <lab/ml> --apply` is run: it empties exactly those labels in
+   `python -m lab.label_gaps --out <lab/ml> --apply --record <folder>` is run: it empties exactly those labels in
    `lab.ml_label` and the Parquet label files, works out `y_fwd_ret_5_xs` again on the days
-   concerned, and notes it per year in the manifest (`long_gaps_emptied`). Without `--apply` it only
-   counts. Stored study runs are counted, never changed. No model is fitted again for this; the
+   concerned, and notes it per year in the manifest (`long_gaps_emptied`). `--apply` needs
+   `--record <new folder>`, where it first writes every label it will empty with its old value, the
+   old relative returns it will change, and each file's sha256; cloud-synced folders are refused, and
+   nothing changes when the list and the count differ. Without `--apply` it only counts. Stored study runs are counted, never changed. No model is fitted again for this; the
    monthly refits read the corrected labels from the next one on, so a refit from before cannot be
    reproduced to the last digit from the corrected files.
 
