@@ -18,6 +18,7 @@ import {
 } from '../src/companion-push';
 import {
   latestOutlookResult,
+  outlookResultHistory,
   outlookCallsOn,
   outlookCallsSince,
   outlookSnapshotsOn,
@@ -308,5 +309,26 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
       [ahead, 'close'],
     ]);
     expect(answer.outcomes).toEqual([{ day: late, index: 'spx', rebuiltClose: false }]);
+  });
+
+  it('lists finished sessions newest first, each with only its own numbers', async () => {
+    const older = addDays(late, -1);
+    const outcomes: OutlookOutcomePush['outcomes'] = [
+      { index: 'spx', cc: -0.002, co: 0.001, oc: -0.003, rebuiltClose: false },
+      { index: 'ndx', cc: 0.001, co: null, oc: null, rebuiltClose: true },
+    ];
+    await push('index_outlook_outcome', { day: older, outcomes, codeVersion: 'index-outlook 1' });
+    const history = await asUser(member, (tx) => outlookResultHistory(tx, ahead));
+    expect(history.map((h) => [h.day, h.outcomes.map((o) => o.index)])).toEqual([
+      [late, ['spx']],
+      [older, ['spx', 'ndx']],
+    ]);
+    expect(history[0]!.snapshots.map((s) => [s.day, s.snapshot])).toEqual([[late, 'preopen']]);
+    expect(history[1]!.snapshots).toEqual([]);
+    // The cap counts sessions, not rows, and the shown session itself is never included.
+    expect((await asUser(member, (tx) => outlookResultHistory(tx, ahead, 1))).length).toBe(1);
+    expect(
+      (await asUser(member, (tx) => outlookResultHistory(tx, late))).map((h) => h.day),
+    ).toEqual([older]);
   });
 });

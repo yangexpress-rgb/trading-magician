@@ -282,18 +282,44 @@ export async function latestOutlookResult(
   db: Db,
   before: string,
 ): Promise<OutlookResultDay | undefined> {
+  return (await outlookResultHistory(db, before, 1))[0];
+}
+
+/**
+ * The last `sessions` finished sessions before `before`, newest first, each with its outcomes,
+ * what was frozen for it and the owner's calls: How it went's results matrix (owner,
+ * 2026-12-21). Display only, as the latest result is.
+ */
+export async function outlookResultHistory(
+  db: Db,
+  before: string,
+  sessions = 30,
+): Promise<OutlookResultDay[]> {
   const rows = await db.execute<OutcomeRow>(
     sql`select to_char(day, 'YYYY-MM-DD') as day, index_id, cc, co, oc, rebuilt_close, left_out
           from index_outlook_outcome
-         where day = (select max(day) from index_outlook_outcome where day < ${before}::date)
-         order by index_id desc`,
+         where day in (select distinct day from index_outlook_outcome
+                        where day < ${before}::date order by day desc limit ${sessions})
+         order by day desc, index_id desc`,
   );
-  const day = rows[0]?.day;
-  if (!day) return undefined;
-  return {
+  const days = [...new Set(rows.map((r) => r.day))];
+  const oldest = days.at(-1);
+  if (oldest === undefined) return [];
+  const snapshots = (
+    await db.execute<SnapshotRow>(
+      sql`select ${SNAPSHOT_COLUMNS} from index_outlook_snapshot
+           where day >= ${oldest}::date and day < ${before}::date order by day, snapshot`,
+    )
+  ).map(toSnapshot);
+  const calls = (
+    await db.execute<CallRow>(
+      lastEntries(sql`c.day >= ${oldest}::date and c.day < ${before}::date`),
+    )
+  ).map(toCall);
+  return days.map((day) => ({
     day,
-    outcomes: rows.map(toOutcome),
-    snapshots: await outlookSnapshotsOn(db, day),
-    calls: await outlookCallsOn(db, day),
-  };
+    outcomes: rows.filter((r) => r.day === day).map(toOutcome),
+    snapshots: snapshots.filter((s) => s.day === day),
+    calls: calls.filter((c) => c.day === day),
+  }));
 }

@@ -2,7 +2,7 @@ import {
   labHostCandidates,
   latestLabStatus,
   latestMlSummary,
-  latestOutlookResult,
+  outlookResultHistory,
   outlookCallsOn,
   outlookSnapshotsOn,
   ruleStrategiesLive,
@@ -53,9 +53,9 @@ export default async function DailyOutlookPage() {
       ? withTenant(appDb(), tenant, async (tx) => ({
           calls: await outlookCallsOn(tx, outlookDay),
           snapshots: await outlookSnapshotsOn(tx, outlookDay),
-          result: await latestOutlookResult(tx, outlookDay),
+          history: await outlookResultHistory(tx, outlookDay),
         }))
-      : Promise.resolve({ calls: [], snapshots: [], result: undefined }),
+      : Promise.resolve({ calls: [], snapshots: [], history: [] }),
   ]);
   const live: Record<string, RuleLive> = {};
   for (const [key, v] of liveMap)
@@ -96,7 +96,8 @@ export default async function DailyOutlookPage() {
         callWindow={callWindow}
         calls={outlook.calls}
         snapshots={outlook.snapshots}
-        result={outlook.result}
+        result={outlook.history[0]}
+        history={outlook.history}
         admin={admin}
         prefs={prefs}
       />

@@ -30,11 +30,11 @@ import {
   type OutlookCall,
   type OutlookCallWindow,
   type OutlookIndex,
-  type OutlookOutcome,
   type OutlookStoredSnapshot,
 } from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
+import { chanceText, OutlookResultsMatrix, type OutlookResult } from './outlook-results-matrix';
 
 /**
  * A probability as a whole percent of an up outcome (owner, 2026-12-18: probabilities and
@@ -48,8 +48,7 @@ const upText = (pUp: number) => `${Math.round(pUp * 100)}%`;
  * two decimals, so "leaned down (50% up)" never shows.
  */
 function leanWords(pUp: number): string {
-  const shown =
-    Math.round(pUp * 100) === 50 && pUp !== 0.5 ? `${(pUp * 100).toFixed(2)}%` : upText(pUp);
+  const shown = chanceText(pUp);
   if (pUp > 0.5) return `leaned up (${shown})`;
   if (pUp < 0.5) return `leaned down (${shown} up)`;
   return 'no lean (50%)';
@@ -67,13 +66,6 @@ function rangeFrom(r: OutlookExpectedRange): string {
   if (r.source === 'vxn') return `from the VXN at ${r.level.toFixed(2)}`;
   if (r.source === 'vix') return `from the VIX at ${r.level.toFixed(2)}`;
   return `from the VIX at ${r.level.toFixed(2)}, scaled to the Nasdaq-100`;
-}
-
-export interface OutlookResult {
-  day: string;
-  outcomes: OutlookOutcome[];
-  snapshots: OutlookStoredSnapshot[];
-  calls: OutlookCall[];
 }
 
 /** Section 1's sub-line, by state (owner's card wording spec v1, 2026-12-19). */
@@ -111,6 +103,7 @@ export function OutlookCard({
   calls,
   snapshots,
   result,
+  history = [],
   admin,
   today = nyDate(new Date()),
 }: {
@@ -122,6 +115,8 @@ export function OutlookCard({
   calls: OutlookCall[];
   snapshots: OutlookStoredSnapshot[];
   result: OutlookResult | undefined;
+  /** The finished sessions behind the results matrix, newest first. */
+  history?: OutlookResult[];
   admin: boolean;
   prefs: DisplayPreferences;
 }) {
@@ -232,7 +227,7 @@ export function OutlookCard({
         )}
       </section>
 
-      {result && <LastResult result={result} />}
+      {result && <LastResult result={result} history={history} />}
     </Card>
   );
 }
@@ -440,7 +435,7 @@ function resultWords(ret: number): string {
   return `${ret > 0 ? 'yes' : 'no'}, ${pctText(ret)}`;
 }
 
-function LastResult({ result }: { result: OutlookResult }) {
+function LastResult({ result, history }: { result: OutlookResult; history: OutlookResult[] }) {
   const prior = outlookPriorName(result.day);
   return (
     <section
@@ -487,6 +482,7 @@ function LastResult({ result }: { result: OutlookResult }) {
           </ul>
         </div>
       ))}
+      <OutlookResultsMatrix history={history} />
     </section>
   );
 }

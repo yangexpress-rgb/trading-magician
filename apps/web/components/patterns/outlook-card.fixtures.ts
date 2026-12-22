@@ -4,7 +4,7 @@ import {
   type OutlookCallWindow,
   type OutlookStoredSnapshot,
 } from '@tm/domain';
-import type { OutlookResult } from './outlook-card';
+import type { OutlookResult } from './outlook-results-matrix';
 
 /**
  * Card fixtures for the component test (card wording spec v1, 2026-12-19): the session of Mon

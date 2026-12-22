@@ -269,4 +269,40 @@ describe('the index outlook card', () => {
     expect(l).not.toContain('No overnight or session result');
     expect(l).not.toContain('Provisional');
   });
+
+  it('the results matrix: closed by default, a row per date and a column per prediction', () => {
+    const older = {
+      ...RESULT,
+      day: '2026-12-17',
+      snapshots: [],
+      calls: [],
+      outcomes: RESULT.outcomes.map((o) => ({ ...o, day: '2026-12-17', co: null, oc: null })),
+    };
+    const html = card({ result: RESULT, history: [RESULT, older] });
+    expect(html).toContain('<details data-testid="outlook-history">');
+    const matrix = html.slice(html.indexOf('data-testid="outlook-history"'));
+    expect(text(matrix)).toContain('Results by date (2 sessions)');
+    expect(text(matrix)).toContain(
+      'S&P 500 Nasdaq-100 Overnight Session Whole day Overnight Session Whole day',
+    );
+    // Newest first; the same figures and marks as the lines above the matrix.
+    const newest = matrix.slice(
+      matrix.indexOf('outlook-history-2026-12-18'),
+      matrix.indexOf('outlook-history-2026-12-17'),
+    );
+    expect(text(newest)).toContain('+0.11% Benchmark 58% ✓ right ML model 57% ✓ right');
+    expect(text(newest)).toContain(
+      '+0.42% Benchmark 41% ✗ wrong ML model 43% ✗ wrong You up, 60% sure ✓ right',
+    );
+    expect(newest.match(/<td/g)).toHaveLength(6);
+    // A session without a number in time or without a result still fills every column.
+    const last = matrix.slice(matrix.indexOf('outlook-history-2026-12-17'));
+    expect(last.match(/<td/g)).toHaveLength(6);
+    expect(last.match(/No result/g)).toHaveLength(4);
+    expect(text(last)).toContain('+0.42% Benchmark —');
+  });
+
+  it('no matrix without finished sessions', () => {
+    expect(card()).not.toContain('outlook-history');
+  });
 });
