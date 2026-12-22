@@ -104,9 +104,10 @@ const bars = async (requests: readonly BarRequest[]) => {
   );
 };
 
-const pass = (now = NOW, maxBarBatches = 10) =>
+const pass = (now = NOW, log?: (line: string) => void, maxBarBatches = 10) =>
   runLabPass(store.sql, bars, undefined, {
     now: () => now,
+    ...(log ? { log } : {}),
     version: '0.4.0',
     platform: 'test',
     maxBarBatches,
@@ -234,7 +235,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [f0] = await store.sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
     // One batch of first downloads at most, but the new day is not held back by that limit:
     // all 28 instruments (two batches of 25) get it in this one pass (reading 34).
-    const out = await pass(new Date('2026-12-18T01:00:00Z'), 1);
+    const out = await pass(new Date('2026-12-18T01:00:00Z'), undefined, 1);
     expect(calls - before).toBe(2);
     // Every priced instrument got one new day: 23 current members, the one that left and 3 market symbols.
     const [f1] = await store.sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
@@ -319,8 +320,33 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
 
   it('downloads a re-based adjusted history again in full, and stored features stay right', async () => {
     rebase.set('S05', { before: '2026-12-17', factor: 0.98 });
-    const first = await pass(new Date('2026-12-19T01:00:00Z'));
+    const logged: string[] = [];
+    const first = await pass(new Date('2026-12-19T01:00:00Z'), (line) => logged.push(line));
     expect(first.rebased).toBe(1);
+    // What triggered it is kept before the old closes are replaced: every overlap day, both closes.
+    const why = await store.sql<
+      {
+        symbol: string;
+        day: string;
+        differs: boolean;
+        ratio: number;
+        stored: number;
+        raw: number;
+      }[]
+    >`
+      select symbol, day::text, differs, ratio, stored_close as stored, stored_raw as raw,
+             fetched_close as fetched, fetched_raw
+        from lab.bar_rebase order by day`;
+    expect(why.length).toBeGreaterThan(3);
+    for (const r of why) {
+      expect(r.symbol).toBe('S05');
+      expect(r.differs).toBe(r.day < '2026-12-17');
+      expect(r.ratio).toBeCloseTo(r.day < '2026-12-17' ? 0.98 : 1, 9);
+      // Nothing had re-based this history before, so the old adjusted close is the traded one.
+      expect(r.stored).toBeCloseTo(r.raw, 9);
+    }
+    const line = logged.find((l) => l.includes('S05 adjusted history re-based'));
+    expect(line).toMatch(/overlap days differ, .* fetched over stored 0\.980000 to 0\.980000$/);
     const second = await pass(new Date('2026-12-19T01:00:00Z'));
     expect(second.rebased).toBe(0);
     expect(second.checksFailed).toBe(0);
