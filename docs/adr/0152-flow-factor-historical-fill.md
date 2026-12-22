@@ -54,6 +54,9 @@ on the research producer's Local Companion, not in the cloud.
    Yahoo Finance's public daily chart (consolidated volume and range) for comparison only. Nothing
    from it is stored or read by any factor.
 
+   **Check 7 was turned off on 2026-12-22 (ADR 0218):** `flow-report` no longer reads Yahoo. Its
+   result of 2026-12-03 stands in the P1 report.
+
 ## Strategy metrics (brief §4, N557)
 
 The exact condition reaches strategies through the metric registry, not the miner:
