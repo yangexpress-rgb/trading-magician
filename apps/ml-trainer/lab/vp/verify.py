@@ -4,8 +4,9 @@
 
 Reads 2016-2019 only. Prints and writes no outcome statistic at real levels on unmodified data:
 step 1 compares two profile builds, step 3 compares judgements before and after noise, step 4
-reports pass flags of the planted cells only, step 5 reports the shuffled control (levels from a
-different session of the same name), and the coverage section counts member-days.
+(I1) reports only the increment a +0.3u plant adds to the VAL-rejection difference and the pass
+flags with a +2.0u plant, step 5 reports the shuffled control (levels from a different session of
+the same name), and the coverage section counts member-days.
 """
 
 from __future__ import annotations
@@ -21,14 +22,18 @@ from typing import Any
 
 import numpy as np
 
-from .definitions import BEHAVIOURS, DEFINITIONS, HORIZONS, LEVEL_TYPES, VERSION, definitions_hash
-from .pipeline import STEP3_SAMPLE, build_levels, day_events, key_hash, step1_summary
-from .stats import day_sums, run_tests
+import hashlib
+import subprocess
+
+from .definitions import HORIZONS, LEVEL_TYPES, VERSION, definitions_hash
+from .pipeline import BEHAV, KINDS, STEP3_SAMPLE, build_levels, day_events, key_hash, plant_events, step1_summary
+from .stats import clustered_diff, day_sums, run_tests, test_index
 from .store import Day, Daily, manifests, read_day
 
-PLANT_U = 0.3
+PLANT_SMALL, PLANT_LARGE = 0.3, 2.0  # I1
+PLANT_TOLERANCE_U = 0.02
 PLANT_TYPE = "val"
-STEP5_MAX_SEEDS_WITH_PASS = 3
+STEP5_MAX_SEEDS = 3  # I2: seeds with any BH-significant test with a positive difference
 
 _W: dict[str, Any] = {}
 
@@ -50,8 +55,8 @@ def _session(args: tuple[Day, int, list[int]]) -> dict[str, Any]:
     rows = np.flatnonzero(np.asarray(tab["day"]) == t)
     bars = read_day(d)
     out: dict[str, Any] = {"t": t, "notes": Counter()}
-    ev, n = day_events(tab, rows, bars, d.close_minute, "planted", drift_u=PLANT_U)
-    out["planted"] = day_sums(ev)
+    pl, n = plant_events(tab, rows, bars, d.close_minute, (PLANT_SMALL, PLANT_LARGE))
+    out["plant"] = {k: day_sums(v) for k, v in pl.items()}
     out["notes"].update({f"planted: {k}": v for k, v in n.items()})
     look = np.array([i for i in rows if int(i) in _W["lookahead"]], dtype=np.int64)
     _, n = day_events(tab, look, bars, d.close_minute, "lookahead")
@@ -62,7 +67,7 @@ def _session(args: tuple[Day, int, list[int]]) -> dict[str, Any]:
         out["control"].append(day_sums(ev))
         if seed == seeds[0]:
             out["notes"].update({f"control seed {seed}: {k}": v for k, v in n.items()})
-            kinds = Counter((LEVEL_TYPES[r[1]], ("real", "mirror", "random")[r[2]], ("rejection", "acceptance", "unresolved", "none")[r[3]]) for r in ev)
+            kinds = Counter((LEVEL_TYPES[r[1]], KINDS[r[2]], BEHAV[r[3]]) for r in ev)
             out["control_counts"] = kinds
     return out
 
@@ -86,14 +91,15 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
 
     seed_list = list(range(1, seeds + 1))
     T = len(days)
-    planted = np.zeros((T, len(LEVEL_TYPES) * 4, 3, 3))
+    plant = {k: np.zeros((T, len(LEVEL_TYPES) * 4, 3, 3)) for k in ("unplanted", f"{PLANT_SMALL}", f"{PLANT_LARGE}")}
     control = np.zeros((seeds, T, len(LEVEL_TYPES) * 4, 3, 3))
     notes: Counter = Counter()
     control_counts: Counter = Counter()
     jobs = [(d, t, seed_list) for t, d in enumerate(days)]
     with ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(str(work),)) as pool:
         for k, r in enumerate(pool.map(_session, jobs, chunksize=4)):
-            planted[r["t"]] = r["planted"]
+            for name, v in r["plant"].items():
+                plant[name][r["t"]] = v
             for s, c in enumerate(r["control"]):
                 control[s, r["t"]] = c
             notes.update(r["notes"])
@@ -102,29 +108,41 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
                 log(f"pass 2: {k + 1}/{T} sessions, {time.time() - started:.0f}s")
     year = np.array([int(d.day[:4]) for d in days])
 
-    # step 4: planted cells' pass flags only
-    p_tests = run_tests(planted, year)
-    step4 = {
-        "drift_u": PLANT_U,
-        "planted_name_days": notes.get("planted: planted name-days", 0),
-        "cells": [
-            {"level_type": x.level_type, "behaviour": x.behaviour, "horizon": x.horizon, "bh": x.bh, "difference_above_zero": x.diff_u > 0, "economic": x.real_net > 0, "years": f"{x.years_ok} of {x.years}", "pass": x.passed}
-            for x in p_tests if x.level_type == PLANT_TYPE and x.behaviour == "rejection"
-        ],
-        "other_cells": "not reported (they hold real-level outcomes)",
-    }
-    step4["pass"] = all(c["pass"] for c in step4["cells"])
+    # step 4 (I1): the small plant's increment on the VAL-rejection difference, the large plant's flags
+    vi = LEVEL_TYPES.index(PLANT_TYPE)
+    recovery = []
+    for hi, h in enumerate(HORIZONS):
+        k = test_index(vi, 0, hi)
 
-    # step 5: shuffled control, every seed
+        def diff(S: np.ndarray) -> float:
+            return clustered_diff(S[:, k, 0, :2], S[:, k, 1, :2] + S[:, k, 2, :2])[0]
+
+        inc = diff(plant[f"{PLANT_SMALL}"]) - diff(plant["unplanted"])
+        recovery.append({"horizon": h, "increment_u": inc, "pass": abs(inc - PLANT_SMALL) <= PLANT_TOLERANCE_U})
+    large = run_tests(plant[f"{PLANT_LARGE}"], year)
+    flags = [
+        {"horizon": x.horizon, "bh": x.bh, "difference_above_zero": x.diff_u > 0, "economic": x.economic, "years": f"{x.years_ok} of {x.years}", "pass": x.passed}
+        for x in large if x.level_type == PLANT_TYPE and x.behaviour == "rejection"
+    ]
+    step4 = {
+        "planted_name_days": notes.get("planted: planted name-days", 0),
+        "recovery": {"plant_u": PLANT_SMALL, "tolerance_u": PLANT_TOLERANCE_U, "cells": recovery, "pass": all(c["pass"] for c in recovery)},
+        "flags": {"plant_u": PLANT_LARGE, "cells": flags, "pass": all(c["pass"] for c in flags)},
+        "not_reported": "every other figure of the planted and unplanted runs (they hold real-level outcomes)",
+    }
+    step4["pass"] = step4["recovery"]["pass"] and step4["flags"]["pass"]
+
+    # step 5 (I2): seeds with any BH-significant test with a positive difference
     per_seed = []
     for s in range(seeds):
         ts = run_tests(control[s], year)
         ps = [x.p for x in ts if math.isfinite(x.p)]
-        per_seed.append({"seed": seed_list[s], "tests_passed": sum(x.passed for x in ts), "bh_significant": sum(x.bh for x in ts), "smallest_p": min(ps) if ps else None, "passed": [f"{x.level_type} {x.behaviour} {x.horizon}m" for x in ts if x.passed]})
+        hits = [x for x in ts if x.bh and x.diff_u > 0]
+        per_seed.append({"seed": seed_list[s], "bh_positive": len(hits), "full_passes": sum(x.passed for x in ts), "smallest_p": min(ps) if ps else None, "which": [f"{x.level_type} {x.behaviour} {x.horizon}m" for x in hits]})
         if s == 0:
-            seed1 = [x.__dict__ | {"passed": x.passed} for x in ts]
-    with_pass = sum(1 for r in per_seed if r["tests_passed"] > 0)
-    step5 = {"seeds": seeds, "seeds_with_any_pass": with_pass, "allowed": STEP5_MAX_SEEDS_WITH_PASS, "pass": with_pass <= STEP5_MAX_SEEDS_WITH_PASS, "per_seed": per_seed, "seed_1_tests": seed1, "seed_1_event_counts": {" ".join(k): v for k, v in sorted(control_counts.items())}}
+            seed1 = [x.__dict__ | {"economic": x.economic, "passed": x.passed} for x in ts]
+    flagged = sum(1 for r in per_seed if r["bh_positive"] > 0)
+    step5 = {"seeds": seeds, "seeds_with_bh_positive": flagged, "allowed": STEP5_MAX_SEEDS, "pass": flagged <= STEP5_MAX_SEEDS, "per_seed": per_seed, "seed_1_tests": seed1, "seed_1_event_counts": {" ".join(k): v for k, v in sorted(control_counts.items())}}
 
     look = {k.split(": ", 1)[1]: v for k, v in notes.items() if k.startswith("lookahead: ")}
     step3 = {
@@ -136,6 +154,7 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
     report = {
         "study": VERSION,
         "definitions_sha256": definitions_hash(),
+        "code": code_identity(),
         "sessions": {"from": days[0].day, "to": days[-1].day, "count": len(days)},
         "member_days": {y: {"judged": p1.judged.get(y, 0)} | {r: p1.unpriced.get((y, r), 0) for r in reasons} for y in years},
         "daily_guards": daily is not None,
@@ -151,6 +170,20 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
     (out / "verification.json").write_text(json.dumps(clean(report), indent=1) + "\n")
     (out / "verification.md").write_text(markdown(report))
     return report
+
+
+def code_identity() -> dict[str, str | None]:
+    """sha256 over lab/vp's Python files and the git commit that last changed them (J)."""
+    here = Path(__file__).parent
+    h = hashlib.sha256()
+    for f in sorted(here.glob("*.py")):
+        h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+    try:
+        commit = subprocess.run(["git", "log", "-1", "--format=%H", "--", str(here)], capture_output=True, text=True, cwd=here, timeout=10).stdout.strip() or None
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", str(here)], capture_output=True, text=True, cwd=here, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        commit, dirty = None, ""
+    return {"sha256": h.hexdigest(), "git_commit": commit, "uncommitted_changes": "yes" if dirty else "no"}
 
 
 def clean(x: object) -> object:
@@ -170,7 +203,7 @@ def markdown(r: dict[str, Any]) -> str:
     L = [
         f"# Volume-profile levels, stage 0 verification ({r['study']})",
         "",
-        f"Definitions sha256 `{r['definitions_sha256']}`. Sessions {r['sessions']['from']} to {r['sessions']['to']} ({r['sessions']['count']}). Daily guards {'on' if r['daily_guards'] else 'OFF'}. Run time {r['seconds']} s.",
+        f"Definitions sha256 `{r['definitions_sha256']}`; code sha256 `{r['code']['sha256']}` at commit `{r['code']['git_commit']}` (uncommitted changes: {r['code']['uncommitted_changes']}). Sessions {r['sessions']['from']} to {r['sessions']['to']} ({r['sessions']['count']}). Daily guards {'on' if r['daily_guards'] else 'OFF'}. Run time {r['seconds']} s.",
         "No outcome statistic at real levels on unmodified data appears here (amendment E1).",
         "",
         "## Member-days (unpriced line)",
@@ -188,15 +221,18 @@ def markdown(r: dict[str, Any]) -> str:
           f"a. Noise after each row's judging minute: {a.get('rows checked', 0)} rows checked, {a.get('rows changed', 0)} changed, {a.get('entry minute changed', 0)} entry minutes changed.",
           f"b. Noise in the current session's regular bars: {b['checked']} name-days, fixed levels changed {b['levels_changed']}, u changed {b['u_changed']}, VWAP path changed {b['vwap_changed']} (expected: VWAP moves, nothing else)."]
     s4 = r["step4"]
-    L += ["", f"## Step 4, planted drift (+{s4['drift_u']}u after entry at VAL rejections): {yes(s4['pass'])}", "", f"{s4['planted_name_days']} planted name-days. Flags only; {s4['other_cells']}.", "", "| cell | BH | above zero | economic | years | pass |", "|---|---|---|---|---|---|"]
-    L += [f"| {c['level_type']} {c['behaviour']} {c['horizon']}m | {c['bh']} | {c['difference_above_zero']} | {c['economic']} | {c['years']} | {c['pass']} |" for c in s4["cells"]]
+    rec, fl = s4["recovery"], s4["flags"]
+    L += ["", f"## Step 4, planted drift at VAL rejections: {yes(s4['pass'])}", "", f"{s4['planted_name_days']} name-days with a real VAL rejection planted. Not reported: {s4['not_reported']}.", "",
+          f"Recovery (+{rec['plant_u']}u, tolerance {rec['tolerance_u']}u): " + "; ".join(f"{c['horizon']}m increment {c['increment_u']:.4f}u {yes(c['pass'])}" for c in rec["cells"]) + ".", "",
+          f"Flags (+{fl['plant_u']}u):", "", "| horizon | BH | above zero | economic | years | pass |", "|---|---|---|---|---|---|"]
+    L += [f"| {c['horizon']}m | {c['bh']} | {c['difference_above_zero']} | {c['economic']} | {c['years']} | {c['pass']} |" for c in fl["cells"]]
     s5 = r["step5"]
-    L += ["", f"## Step 5, shuffled control: {yes(s5['pass'])}", "", f"{s5['seeds_with_any_pass']} of {s5['seeds']} seeds with any test passing (allowed {s5['allowed']}).", "", "| seed | passed | BH significant | smallest p | which |", "|---|---|---|---|---|"]
-    L += [f"| {x['seed']} | {x['tests_passed']} | {x['bh_significant']} | {x['smallest_p']:.3g} | {', '.join(x['passed'])} |" if x["smallest_p"] is not None else f"| {x['seed']} | 0 | 0 | none | |" for x in s5["per_seed"]]
-    L += ["", "Seed 1, the 36 tests at shuffled levels (outcomes in u; net as a fraction after 5 bps a side, 2 bps beside):", "", "| level | behaviour | h | real n | mirror n | random n | diff (u) | se | p | net 5 bps | net 2 bps | years | pass |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["", f"## Step 5, shuffled control: {yes(s5['pass'])}", "", f"{s5['seeds_with_bh_positive']} of {s5['seeds']} seeds with any BH-significant test with a positive difference (allowed {s5['allowed']}).", "", "| seed | BH positive | full passes | smallest p | which |", "|---|---|---|---|---|"]
+    L += [f"| {x['seed']} | {x['bh_positive']} | {x['full_passes']} | {x['smallest_p']:.3g} | {', '.join(x['which'])} |" if x["smallest_p"] is not None else f"| {x['seed']} | 0 | 0 | none | |" for x in s5["per_seed"]]
+    L += ["", "Seed 1, the 36 tests at shuffled levels (outcomes in u; net as a fraction after 5 bps a side, 2 bps beside):", "", "| level | behaviour | h | real n | mirror n | random n | diff (u) | se | p | net 5 bps | lower 95% | net 2 bps | years | pass |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     f = lambda v, p=3: "" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:.{p}g}"  # noqa: E731
     for x in s5["seed_1_tests"]:
-        L.append(f"| {x['level_type']} | {x['behaviour']} | {x['horizon']} | {x['n_real']} | {x['n_mirror']} | {x['n_random']} | {f(x['diff_u'])} | {f(x['se_u'])} | {f(x['p'])} | {f(x['real_net'])} | {f(x['real_net_low'])} | {x['years_ok']}/{x['years']} | {x['passed']} |")
+        L.append(f"| {x['level_type']} | {x['behaviour']} | {x['horizon']} | {x['n_real']} | {x['n_mirror']} | {x['n_random']} | {f(x['diff_u'])} | {f(x['se_u'])} | {f(x['p'])} | {f(x['real_net'])} | {f(x['real_net_lower'])} | {f(x['real_net_low'])} | {x['years_ok']}/{x['years']} | {x['passed']} |")
     L += ["", "## Notes", ""] + [f"- {k}: {v}" for k, v in r["notes"].items()]
     return "\n".join(L) + "\n"
 

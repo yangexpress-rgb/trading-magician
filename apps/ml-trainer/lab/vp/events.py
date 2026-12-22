@@ -61,7 +61,7 @@ class Event:
     level_0945: float
     side: int  # +1 approached from above, -1 from below, 0 not approached
     approach_minute: int  # -1 when none
-    behaviour: str  # rejection | acceptance | unresolved | none
+    behaviour: str  # rejection | acceptance | unresolved | none | skipped (a placebo not placed, G)
     class_minute: int  # -1 when none
     entry_minute: int  # -1 when no bar after the classifying bar
     outcome: tuple[float, ...]  # gross fraction, signed, per horizon (NaN when none)
@@ -165,38 +165,59 @@ def name_day_events(lv: DayLevels, b: Bars, seed: int = 0, placebos: bool = True
         return math.isfinite(x945) and abs(p945 - x945) >= E["vwap_eligible_distance"] * unit
 
     cands: list[tuple[str, str, np.ndarray]] = []  # (type, kind, level series)
+    skipped: list[tuple[str, str]] = []  # placebos not placed (G): too near a real level, or no draw fits
     real_prices = [x for x in lv.fixed.values() if math.isfinite(x)] + ([v944] if math.isfinite(v944) else [])
     lo_r, hi_r = lv.fixed.get("prior_low", math.nan), lv.fixed.get("prior_high", math.nan)
+    has_range = math.isfinite(lo_r) and math.isfinite(hi_r) and hi_r > lo_r
+    away = PL["min_distance_from_real"] * unit
+
+    def off_real(y: float) -> bool:
+        return all(abs(y - r) >= away for r in real_prices)
+
     for t in LEVEL_TYPES:
         if t == "vwap":
             if not math.isfinite(v944):
                 continue
             cands.append((t, "real", vwap))
-            if placebos:
-                cands.append((t, "mirror", vwap + (2 * p945 - v944 - v944)))
-                rng = seeded(lv.symbol, lv.day, t, "random", seed)
-                for _ in range(PL["random_draws"]):
-                    if not (math.isfinite(lo_r) and math.isfinite(hi_r)):
-                        break
-                    shift = rng.uniform(-(hi_r - lo_r), hi_r - lo_r)
-                    if abs(v944 + shift - p945) >= E["vwap_eligible_distance"] * unit:
-                        cands.append((t, "random", vwap + shift))
-                        break
+            if not placebos:
+                continue
+            mirror = 2 * p945 - v944
+            if off_real(mirror):
+                cands.append((t, "mirror", vwap + (mirror - v944)))
+            else:
+                skipped.append((t, "mirror"))
+            rng = seeded(lv.symbol, lv.day, t, "random", seed)
+            placed = False
+            for _ in range(PL["random_draws"] if has_range else 0):
+                shift = rng.uniform(-(hi_r - lo_r), hi_r - lo_r)
+                y = v944 + shift
+                if abs(y - p945) >= PL["vwap_random_min_distance_from_0945"] * unit and off_real(y):
+                    cands.append((t, "random", vwap + shift))
+                    placed = True
+                    break
+            if not placed:
+                skipped.append((t, "random"))
             continue
         x = lv.fixed.get(t, math.nan)
         if not math.isfinite(x):
             continue
         cands.append((t, "real", np.full(n, x)))
-        if placebos:
+        if not placebos:
+            continue
+        if off_real(2 * p945 - x):
             cands.append((t, "mirror", np.full(n, 2 * p945 - x)))
-            if math.isfinite(lo_r) and math.isfinite(hi_r) and hi_r > lo_r:
-                rng = seeded(lv.symbol, lv.day, t, "random", seed)
-                for _ in range(PL["random_draws"]):
-                    y = rng.uniform(lo_r, hi_r)
-                    if all(abs(y - r) >= PL["random_min_distance"] * unit for r in real_prices):
-                        cands.append((t, "random", np.full(n, y)))
-                        break
-
+        else:
+            skipped.append((t, "mirror"))
+        rng = seeded(lv.symbol, lv.day, t, "random", seed)
+        placed = False
+        for _ in range(PL["random_draws"] if has_range else 0):
+            y = rng.uniform(lo_r, hi_r)
+            if off_real(y):
+                cands.append((t, "random", np.full(n, y)))
+                placed = True
+                break
+        if not placed:
+            skipped.append((t, "random"))
     rows: list[Event] = []
     for t, kind, series in cands:
         x945 = float(series[before[-1]])
@@ -216,6 +237,8 @@ def name_day_events(lv: DayLevels, b: Bars, seed: int = 0, placebos: bool = True
                 int(m[e]) if e >= 0 else -1, outcome, lv.u, lv.prominence, cat,
             )
         )
+    nan = tuple(math.nan for _ in H)
+    rows.extend(Event(lv.symbol, lv.day, t, k, math.nan, 0, -1, "skipped", -1, -1, nan, lv.u, lv.prominence, cat) for t, k in skipped)
     return rows, None
 
 

@@ -1,7 +1,11 @@
 """§9 step 2 with amendment D3: the pre-check note's own method on the same 30 names, over the last
 60 sessions of 2019, reported beside the note's figures (no pass threshold).
 
-    python -m lab.vp precheck --dir <minute folder> --names AMD,ORCL,ACN,... --out <folder>
+    python -m lab.vp precheck --dir <minute folder> [--names AMD,ORCL,ACN,...] --out <folder>
+
+Names (amendment I3): the note's 30 names if the owner supplies them; otherwise the 30 largest
+S&P 500 members by weight at 2019-12-31 (filed shares x raw close, the outlook's weights) with AMD,
+ORCL and ACN added if not among them. The report says which list it used.
 
 The note's method: 5-minute bars (built here from the 1-minute bars), each bar's volume spread
 evenly over 0.05% bins, POC = the largest bin, value area grown to at least 70%; a level counts as
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -22,6 +27,29 @@ from .store import manifests, read_day, regular
 
 NOTE = {"vah": 0.47, "poc": 0.52, "val": 0.47, "any": 0.72, "va_width_pct": 0.97, "poc_to_edge_pct": 0.28}
 SESSIONS = 60
+ALWAYS = ("AMD", "ORCL", "ACN")
+WEIGHT_DAY = "2019-12-31"
+
+
+def largest_members(conn: Any, k: int = 30) -> list[str]:
+    """The k largest S&P 500 members at WEIGHT_DAY by filed shares x raw close, plus ALWAYS."""
+    rows = conn.execute(
+        """
+        select m.symbol, b.close_raw * s.shares
+          from lab.membership m
+          join lab.bar b on b.instrument_id = m.instrument_id and b.bar_size = '1d' and b.day = %s::date
+          join lateral (
+            select shares from lab.share_count c
+             where c.instrument_id = m.instrument_id and c.share_check <> 'off_diluted'
+               and (c.available_from at time zone 'America/New_York')::date <= %s::date
+             order by c.available_from desc limit 1) s on true
+         where m.group_id = 'sp500' and m.from_date <= %s::date and (m.to_date is null or m.to_date > %s::date)
+           and b.close_raw is not null
+        """,
+        (WEIGHT_DAY, WEIGHT_DAY, WEIGHT_DAY, WEIGHT_DAY),
+    ).fetchall()
+    top = [s for s, _ in sorted(rows, key=lambda r: -float(r[1]))[:k]]
+    return top + [s for s in ALWAYS if s not in top]
 
 
 def five_minute(b: Bars) -> Bars:
@@ -36,7 +64,7 @@ def five_minute(b: Bars) -> Bars:
     )
 
 
-def precheck(folder: str, names: list[str], out_dir: str | None = None) -> dict:
+def precheck(folder: str, names: list[str], out_dir: str | None = None, source: str = "owner's list") -> dict:
     days = manifests(folder, "2019-01-01", "2019-12-31")[-(SESSIONS + 1) :]
     if len(days) < SESSIONS + 1:
         raise SystemExit(f"Need {SESSIONS + 1} sessions of 2019, found {len(days)}")
@@ -79,6 +107,7 @@ def precheck(folder: str, names: list[str], out_dir: str | None = None) -> dict:
     med = int(np.median(first_touch)) if first_touch else None
     report = {
         "names": names,
+        "names_from": source,
         "sessions": {"from": days[1].day, "to": days[-1].day, "count": SESSIONS},
         "name_days": n,
         "missing_name_days": missing,

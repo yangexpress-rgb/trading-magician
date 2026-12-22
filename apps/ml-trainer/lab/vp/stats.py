@@ -3,8 +3,8 @@
 A test is one level type x behaviour x horizon. Its statistic is the mean outcome at real levels
 minus the mean at the pooled placebo levels (mirror and random), in units of u; the standard error
 is clustered by date. Pass needs all of: Benjamini-Hochberg at q = 0.05 across the 36 tests; the
-difference above zero; the mean outcome at real levels positive after the app's costs (5 bps a side,
-2 bps shown beside); and the difference and the net mean both positive in at least 3 of the 4 years
+difference above zero; the mean outcome at real levels after the app's costs (5 bps a side, 2 bps
+shown beside) above zero with the lower end of its date-clustered 95% interval above zero (H1); and the difference and the net mean both positive in at least 3 of the 4 years
 (4 of 5 at confirmation).
 """
 
@@ -59,6 +59,7 @@ class Test:
     p: float
     real_net: float  # mean fraction after 5 bps a side
     real_net_low: float  # after 2 bps a side
+    real_net_lower: float  # lower end of the date-clustered 95% interval of real_net
     years_ok: int
     years: int
     bh: bool = False
@@ -66,7 +67,11 @@ class Test:
     @property
     def passed(self) -> bool:
         need = T["pass_years_first_test"][0]
-        return self.bh and self.diff_u > 0 and self.real_net > 0 and self.years_ok >= need
+        return self.bh and self.diff_u > 0 and self.economic and self.years_ok >= need
+
+    @property
+    def economic(self) -> bool:
+        return self.real_net > 0 and self.real_net_lower > 0
 
 
 def clustered_diff(x: np.ndarray, y: np.ndarray) -> tuple[float, float, int, int]:
@@ -79,6 +84,17 @@ def clustered_diff(x: np.ndarray, y: np.ndarray) -> tuple[float, float, int, int
     g = int(((x[:, 0] + y[:, 0]) > 0).sum())
     se = math.sqrt(g / (g - 1) * float((infl**2).sum())) if g > 1 else math.nan
     return float(mx - my), se, int(nx), int(ny)
+
+
+def clustered_mean(x: np.ndarray) -> tuple[float, float]:
+    """Mean from per-date (n, sum) pairs and its date-clustered standard error."""
+    n = x[:, 0].sum()
+    if n == 0:
+        return math.nan, math.nan
+    m = x[:, 1].sum() / n
+    infl = (x[:, 1] - x[:, 0] * m) / n
+    g = int((x[:, 0] > 0).sum())
+    return float(m), (math.sqrt(g / (g - 1) * float((infl**2).sum())) if g > 1 else math.nan)
 
 
 def bh(p: np.ndarray, q: float) -> np.ndarray:
@@ -106,7 +122,8 @@ def run_tests(sums: np.ndarray, year: np.ndarray) -> list[Test]:
                 plc = sums[:, k, 1, :] + sums[:, k, 2, :]
                 diff, se, nr, npl = clustered_diff(real[:, :2], plc[:, :2])
                 p = 2 * norm.sf(abs(diff / se)) if math.isfinite(se) and se > 0 else math.nan
-                gross = real[:, 2].sum() / nr if nr else math.nan
+                gross, gross_se = clustered_mean(real[:, [0, 2]])
+                lower = gross - 2 * COST - T["interval_z"] * gross_se if math.isfinite(gross_se) else math.nan
                 ok = 0
                 for y in years:
                     on = year == y
@@ -115,7 +132,7 @@ def run_tests(sums: np.ndarray, year: np.ndarray) -> list[Test]:
                         ok += 1
                 out.append(Test(
                     t, b, h, nr, npl, int(sums[:, k, 1, 0].sum()), int(sums[:, k, 2, 0].sum()), diff, se, p,
-                    gross - 2 * COST, gross - 2 * COST_LOW, ok, int(years.size),
+                    gross - 2 * COST, gross - 2 * COST_LOW, lower, ok, int(years.size),
                 ))
     flags = bh(np.array([x.p for x in out]), T["bh_q"])
     return [Test(**{**x.__dict__, "bh": bool(f)}) for x, f in zip(out, flags)]

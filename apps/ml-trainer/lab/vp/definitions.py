@@ -7,6 +7,8 @@ is a new version and a new trial (B3).
 
 Spec v1: https://drive.google.com/file/d/1ev4qECmM1cwd-RVf9QY-Umtb_mtOo2Vm/view
 Amendments (v1.1): https://drive.google.com/file/d/1Ut0uGlPl-XRbYw_EfRq0ibuJoThpw63J/view
+Second amendments (v1.2): https://drive.google.com/file/d/1epZSzG-pEhg_KzUBnNpY3sAwfMy031Kp/view
+(F bands, G mirror placebos off real levels, H economic interval, I verification, J code freeze)
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-VERSION = "vp-levels 1.1"
+VERSION = "vp-levels 1.2"
 
 #: The first test reads these years only (B2). Nothing on or after SEALED_FROM is read.
 FIRST_TEST_FROM = "2016-01-04"
@@ -56,14 +58,14 @@ DEFINITIONS: dict = {
         # §5
         "opening_range_minutes": [570, 585],  # 09:30 to 09:45
         "window_minutes": [585, 690],  # approaches from the 09:45 bar to before 11:30
-        "eligible_outside_or": 0.25,
-        "vwap_eligible_distance": 0.5,
-        "approach_from": 0.5,  # judged on a 1-minute close
-        "approach_band": 0.1,  # the bar's range touches level +/- 0.1u
+        "eligible_outside_or": 0.5,
+        "vwap_eligible_distance": 2.0,
+        "approach_from": 2.0,  # judged on a 1-minute close at or after 09:45
+        "approach_band": 0.25,  # the bar's range touches level +/- 0.25u
         "classify_minutes": 15,  # bars starting before approach minute + 15, approach bar included
-        "rejection_back": 0.25,
-        "beyond": 0.1,
-        "acceptance_closes": 5,
+        "rejection_back": 1.0,
+        "beyond": 0.25,
+        "acceptance_closes": 5,  # consecutive closes beyond
         "first_to_complete_classifies": True,
         "price_at_0945": "close of the last bar before 09:45",
         "vwap": "running, through the current bar, bar vw x volume (typical price if vw missing)",
@@ -77,17 +79,21 @@ DEFINITIONS: dict = {
         "cost_bps_per_side_reported": 2.0,
     },
     "placebo": {
-        # §7 with D1: fixed levels: mirror = 2 x price at 09:45 - level; random = uniform in the
-        # prior session's range, at least 0.25u from every real level, 10 draws then skipped.
-        # VWAP: mirror = VWAP + constant putting it at the mirrored distance at 09:45; random =
-        # VWAP + constant uniform in +/- the prior range, at least 0.5u from the 09:45 price.
-        "random_min_distance": 0.25,
+        # §7 with D1, F, G: fixed levels: mirror = 2 x price at 09:45 - level; random = uniform in
+        # the prior session's range, 10 draws then skipped and counted. VWAP: mirror = VWAP +
+        # constant putting it at the mirrored distance at 09:45; random = VWAP + constant uniform in
+        # +/- the prior range, at least 2.0u from the 09:45 price. Every placebo (mirror and random)
+        # at least 0.5u from every real level at 09:45 (VWAP at 09:44), else skipped and counted.
+        "min_distance_from_real": 0.5,
+        "vwap_random_min_distance_from_0945": 2.0,
         "random_draws": 10,
         "seed": "sha256 of 'symbol|day|type|kind|seed' (first 8 bytes)",
     },
     "test": {
         # C1-C5
-        "statistic": "mean signed outcome at real levels minus mean at pooled placebos (mirror and random)",
+        "statistic": "mean signed outcome in u at real levels minus mean at pooled placebos (mirror and random)",
+        "economic": "mean net outcome at real levels (fraction, 5 bps a side) above zero and the lower end of its date-clustered 95% interval above zero",
+        "interval_z": 1.959963984540054,
         "se": "clustered by date",
         "bh_q": 0.05,
         "tests": 36,

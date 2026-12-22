@@ -260,7 +260,7 @@ def real_levels(tab: dict[str, np.ndarray], i: int) -> DayLevels:
 
 #: compact event row: (row i, level type index, kind index, behaviour index, side, out30, out60, u)
 KINDS = ("real", "mirror", "random")
-BEHAV = ("rejection", "acceptance", "unresolved", "none")
+BEHAV = ("rejection", "acceptance", "unresolved", "none", "skipped")
 
 
 def pack(i: int, e: Event) -> tuple:
@@ -275,9 +275,8 @@ def day_events(
     variant: str,
     seed: int = 0,
     rows_by_symbol: dict[str, np.ndarray] | None = None,
-    drift_u: float = 0.3,
 ) -> tuple[list[tuple], Counter]:
-    """Events of one session's level rows under a variant: 'control' | 'planted' | 'lookahead'."""
+    """Events of one session's level rows under a variant: 'control' | 'lookahead' (see plant_events)."""
     out: list[tuple] = []
     notes: Counter = Counter()
     for i in rows:
@@ -289,14 +288,6 @@ def day_events(
                 notes["control: name has one session"] += 1
                 continue
             evs, why = name_day_events(control_levels(tab, int(i), j, rth), rth, seed)
-        elif variant == "planted":
-            lv = real_levels(tab, int(i))
-            evs, why = name_day_events(lv, rth, seed)  # behaviours only: locates the VAL rejection
-            planted = plant_drift(lv, rth, evs, drift_u)
-            if planted is None:
-                continue  # unplanted name-days are not read (their outcomes are real-level outcomes)
-            notes["planted name-days"] += 1
-            evs, why = name_day_events(lv, planted, seed)
         elif variant == "lookahead":
             out_rows, n = lookahead_check(real_levels(tab, int(i)), rth, seed)
             notes.update(n)
@@ -306,6 +297,35 @@ def day_events(
         if why:
             notes[why] += 1
         out.extend(pack(int(i), e) for e in evs)
+    return out, notes
+
+
+def plant_events(
+    tab: dict[str, np.ndarray], rows: np.ndarray, bars: dict[str, Bars], close_minute: int, drifts: tuple[float, ...], seed: int = 0
+) -> tuple[dict[str, list[tuple]], Counter]:
+    """§9 step 4 (I1): every name-day's events unplanted and with each plant. A name-day without a
+    real VAL rejection is the same in every copy. The caller reports only the planted increments
+    and the pass flags of the large plant, never the unplanted figures (they are real-level outcomes)."""
+    out: dict[str, list[tuple]] = {"unplanted": []} | {f"{d}": [] for d in drifts}
+    notes: Counter = Counter()
+    for i in rows:
+        s = str(tab["symbol"][i])
+        rth = regular(bars[s], close_minute)
+        lv = real_levels(tab, int(i))
+        evs, why = name_day_events(lv, rth, seed)
+        if why:
+            notes[why] += 1
+        packed = [pack(int(i), e) for e in evs]
+        out["unplanted"].extend(packed)
+        for d in drifts:
+            planted = plant_drift(lv, rth, evs, d)
+            if planted is None:
+                out[f"{d}"].extend(packed)
+                continue
+            if d == drifts[0]:
+                notes["planted name-days"] += 1
+            again, _ = name_day_events(lv, planted, seed)
+            out[f"{d}"].extend(pack(int(i), e) for e in again)
     return out, notes
 
 
@@ -319,6 +339,8 @@ def lookahead_check(lv: DayLevels, rth: Bars, seed: int) -> tuple[list, Counter]
     rng = np.random.default_rng(key_hash(lv.symbol, lv.day, "lookahead", seed))
     W = DEFINITIONS["events"]
     for e in base:
+        if e.behaviour == "skipped":
+            continue
         cut = e.class_minute if e.class_minute >= 0 else (e.approach_minute + W["classify_minutes"] - 1 if e.approach_minute >= 0 else W["window_minutes"][1] + W["classify_minutes"])
         noisy = rth.copy()
         after = noisy.minute > cut

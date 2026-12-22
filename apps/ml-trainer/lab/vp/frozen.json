@@ -1,5 +1,5 @@
 {
-  "version": "vp-levels 1.1",
-  "sha256": "a6ed818ed01f555e8ef22085782cbdc5bbc5d87e000619339a8693be2c121a0d",
+  "version": "vp-levels 1.2",
+  "sha256": "082ffa330f887f2d2f4acd865729759bf4e46a6cfe1b7aec5a409342c3ec1a0e",
   "note": "Frozen before any outcome is read (amendment B4); the commit adding this file is the timestamp."
 }

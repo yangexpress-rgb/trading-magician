@@ -115,17 +115,17 @@ def levels(val: float = 99.0) -> DayLevels:
 
 def test_rejection_and_acceptance_at_val():
     # opening range around 100, then down to VAL 99.0 and back up (rejection from above)
-    path = [100.0] * 15 + list(np.linspace(100, 99.2, 10)) + [99.05, 99.0, 99.1, 99.2] + [99.3] * 120
+    path = [100.0] * 15 + list(np.linspace(100, 99.3, 10)) + [99.1, 99.02, 99.08, 99.15] + [99.3] * 120
     rows, why = name_day_events(levels(), scripted(path), placebos=False)
     assert why is None
     val = next(r for r in rows if r.level_type == "val")
     assert val.side == 1 and val.behaviour == "rejection"
-    assert val.approach_minute == 570 + 26  # the bar whose range reaches 99.0 +/- 0.1u
-    assert val.class_minute == 570 + 27  # first close more than 0.25u above 99.0, none below 98.99
+    assert val.approach_minute == 570 + 26  # the first bar whose range reaches 99.0 +/- 0.25u
+    assert val.class_minute == 570 + 28  # first close more than 1.0u above 99.0, none below 98.975
     assert val.entry_minute == val.class_minute + 1
-    assert val.outcome[0] == pytest.approx(99.3 / 99.1 - 1)  # entry at the next bar's open
-    # straight through: five closes below 99 - 0.01
-    path = [100.0] * 15 + list(np.linspace(100, 99.2, 10)) + [99.0, 98.9, 98.85, 98.8, 98.8, 98.8] + [98.5] * 120
+    assert val.outcome[0] == pytest.approx(99.3 / 99.15 - 1)  # entry at the next bar's open
+    # straight through: five consecutive closes below 99 - 0.25u
+    path = [100.0] * 15 + list(np.linspace(100, 99.3, 10)) + [99.02, 98.95, 98.9, 98.9, 98.9, 98.9] + [98.5] * 120
     rows, _ = name_day_events(levels(), scripted(path), placebos=False)
     val = next(r for r in rows if r.level_type == "val")
     assert val.behaviour == "acceptance"
@@ -144,13 +144,31 @@ def test_placebos_and_vwap_move_with_vwap():
             assert r.level_0945 == pytest.approx(v[14])
 
 
+def test_mirror_on_a_real_level_is_skipped_and_counted():
+    # 09:45 price 100 midway between VAH 101 and VAL 99: VAH's mirror lands on VAL (G)
+    lv = DayLevels("AAA", "d", 0.001, 100.0, {"vah": 101.0, "val": 99.0, "poc": math.nan, "prior_high": 102.0, "prior_low": 98.0, "prior_close": math.nan, "pm_high": math.nan, "pm_low": math.nan}, 2.0)
+    rows, _ = name_day_events(lv, scripted([100.0] * 200))
+    kinds = {(r.level_type, r.kind): r.behaviour for r in rows}
+    assert kinds[("vah", "mirror")] == "skipped" and kinds[("val", "mirror")] == "skipped"
+    for r in rows:
+        if r.kind != "real" and r.behaviour != "skipped":
+            assert min(abs(r.level_0945 - x) for x in (101.0, 99.0, 102.0, 98.0)) >= 0.5 * 0.1 - 1e-9
+
+
+def test_economic_bar_needs_the_interval():
+    from lab.vp.stats import clustered_mean
+
+    m, se = clustered_mean(np.array([[1, 0.01], [1, -0.008], [1, 0.012]]))
+    assert m == pytest.approx(0.014 / 3) and se > 0
+
+
 def test_noise_after_the_judging_minute_changes_nothing():
     rng = np.random.default_rng(11)
     for k in range(10):
         b = walk(rng, 100.0, np.arange(570, 960), vol=0.0015)
         lv = DayLevels("AAA", "d", 0.0015, 100.0, {**levels().fixed, "val": 99.6, "vah": 100.4, "poc": 100.1}, 2.0)
         base, _ = name_day_events(lv, b)
-        for e in base:
+        for e in (x for x in base if x.behaviour != "skipped"):
             cut = e.class_minute if e.class_minute >= 0 else 705
             n = b.copy()
             after = n.minute > cut
@@ -162,7 +180,7 @@ def test_noise_after_the_judging_minute_changes_nothing():
 
 
 def test_planted_drift_shows_up():
-    path = [100.0] * 15 + list(np.linspace(100, 99.2, 10)) + [99.05, 99.0, 99.1, 99.2] + [99.3] * 120
+    path = [100.0] * 15 + list(np.linspace(100, 99.3, 10)) + [99.1, 99.02, 99.08, 99.15] + [99.3] * 120
     b = scripted(path)
     rows, _ = name_day_events(levels(), b, placebos=False)
     base = next(r for r in rows if r.level_type == "val")
@@ -170,7 +188,7 @@ def test_planted_drift_shows_up():
     again, _ = name_day_events(levels(), planted, placebos=False)
     val = next(r for r in again if r.level_type == "val")
     assert val.judged() == base.judged()
-    assert val.outcome[0] - base.outcome[0] == pytest.approx(0.3 * 0.1 / 99.1, rel=1e-6)
+    assert val.outcome[0] - base.outcome[0] == pytest.approx(0.3 * 0.1 / 99.15, rel=1e-6)
 
 
 def test_stats_bh_and_clustering():
@@ -215,6 +233,7 @@ def test_verify_end_to_end(tmp_path):
     assert r["step3"]["a_noise_after_judging_minute"]["rows changed"] == 0 if "rows changed" in r["step3"]["a_noise_after_judging_minute"] else True
     assert r["step3"]["b_noise_in_current_session"]["levels_changed"] == 0
     assert len(r["step5"]["per_seed"]) == 2
-    assert set(c["level_type"] for c in r["step4"]["cells"]) <= {"val"}
+    assert set(r["step4"]) == {"planted_name_days", "recovery", "flags", "not_reported", "pass"}
+    assert r["code"]["sha256"]
     text = (tmp_path / "out" / "verification.md").read_text()
     assert "Step 5" in text and "Definitions sha256" in text
