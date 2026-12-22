@@ -63,3 +63,8 @@ The app already reads Cboe's delayed quotes for the same three indexes for the i
 - **Answer from the strip's stored row.** The strip's last read is 20 minutes after the close, when
   the delayed feed still shows the VIX five minutes before its own close.
 - **Rebuild the VIX.** It is an option-implied index; the members cannot give it.
+
+## Amendment 2026-12-22 (N803)
+
+The strip's reader stays for the closing quotes until a test request that names the app has been
+answered or refused. ADR 0218 lists every such reader and each permission's date.

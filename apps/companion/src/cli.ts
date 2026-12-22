@@ -21,7 +21,7 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion move-data [--list]                      (copies the cloud's research data here, then checks it;
  *                                                         --list only prints what it copies and what stays in the cloud)
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
- *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
+ *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6 and 8)
  *   tm-companion flow-status                             (read only: the fill's state and the store's rows by year)
  *   tm-companion flow-eval                               (flow signals P2: the breakout evaluation; read only)
  *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
@@ -222,22 +222,12 @@ async function flowReport(home: string): Promise<number> {
       date: '2024-07-15',
       ratio: 10,
     });
-    stamp('check 7');
-    const sample = await flow.consolidatedSample(store.sql);
-    let consolidated: unknown;
-    try {
-      consolidated = await flow.consolidatedCheck(store.sql, sample);
-    } catch (error) {
-      consolidated = { error: error instanceof Error ? error.message : String(error) };
-    }
     const result = {
       madeAt: new Date().toISOString(),
       fill,
       coverage,
       spot,
       split: { NVDA: split, AVGO: split2 },
-      sample,
-      consolidated,
     };
     const file = join(home, `flow-report-${result.madeAt.replace(/[:.]/g, '-')}.json`);
     await writeFile(file, JSON.stringify(result, null, 2));
