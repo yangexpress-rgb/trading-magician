@@ -30,7 +30,7 @@ from . import verify as V
 from .definitions import BEHAVIOURS, DEFINITIONS, FIRST_TEST_FROM, FIRST_TEST_TO, HORIZONS, LEVEL_TYPES, VERSION, definitions_hash
 from .events import name_day_events
 from .pipeline import build_levels, pack, real_levels
-from .stats import COST, N_KINDS, Test, day_sums, run_tests, test_index
+from . import stats as S  # as a module: pytest collects *_test.py files, and must find no test_ names here
 from .store import Daily, manifests, read_day, regular
 
 FREEZE = Path(__file__).with_name("first_test_freeze.json")
@@ -87,7 +87,7 @@ def _session(args: tuple[Any, int]) -> dict[str, Any]:
         if why:
             notes[why] += 1
         packed.extend(pack(int(i), e) for e in evs)
-    return {"t": t, "sums": day_sums(packed), "events": V.event_counts(packed), "notes": notes}
+    return {"t": t, "sums": S.day_sums(packed), "events": V.event_counts(packed), "notes": notes}
 
 
 def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, freeze: dict[str, Any] | None = None, log=print) -> dict[str, Any]:
@@ -110,7 +110,7 @@ def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4,
     np.save(work / "lookahead.npy", np.zeros(0, dtype=np.int64))
     log(f"pass 1 done: {arrays['symbol'].size} judged member-days, {time.time() - started:.0f}s")
     n_tests = len(LEVEL_TYPES) * len(BEHAVIOURS) * len(HORIZONS)
-    sums = np.zeros((len(days), n_tests, N_KINDS, 3))
+    sums = np.zeros((len(days), n_tests, S.N_KINDS, 3))
     events: Counter = Counter()
     notes: Counter = Counter()
     with ProcessPoolExecutor(max_workers=workers, initializer=V._init, initargs=(str(work),)) as pool:
@@ -121,10 +121,10 @@ def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4,
             if (k + 1) % 100 == 0:
                 log(f"pass 2: {k + 1}/{len(days)} sessions, {time.time() - started:.0f}s")
     year = np.array([int(d.day[:4]) for d in days])
-    tests = run_tests(sums, year, family)
+    tests = S.run_tests(sums, year, family)
     by_year = {}
     for x in tests:
-        k = test_index(LEVEL_TYPES.index(x.level_type), BEHAVIOURS.index(x.behaviour), HORIZONS.index(x.horizon))
+        k = S.test_index(LEVEL_TYPES.index(x.level_type), BEHAVIOURS.index(x.behaviour), HORIZONS.index(x.horizon))
         by_year[f"{x.level_type} {x.behaviour} {x.horizon}"] = per_year(sums[:, k], year)
     every = V.event_tables(events, Counter())["all_years"]
     comparable = {key: V.rates(v) for key, v in every.items()}
@@ -168,7 +168,7 @@ def per_year(x: np.ndarray, year: np.ndarray) -> dict[str, dict[str, float | int
         out[str(int(y))] = {
             "n_real": int(r[0]), "n_placebo": int(p[0]), "real_u": rm, "placebo_u": pm,
             "diff_u": (rm - pm) if rm is not None and pm is not None else None,
-            "real_net": (r[2] / r[0] - 2 * COST) if r[0] else None,
+            "real_net": (r[2] / r[0] - 2 * S.COST) if r[0] else None,
         }
     return out
 
@@ -205,4 +205,4 @@ def markdown(r: dict[str, Any]) -> str:
     return "\n".join(L) + "\n"
 
 
-__all__ = ["first_test", "check_freeze", "load_freeze", "family_types", "Test"]
+__all__ = ["first_test", "check_freeze", "load_freeze", "family_types"]
