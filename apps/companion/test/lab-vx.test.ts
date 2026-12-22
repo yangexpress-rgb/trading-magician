@@ -13,6 +13,7 @@ import {
   vxPair,
   vxUrl,
 } from '../src/lab-vx';
+import { localDatabase } from '../src/features';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
@@ -94,6 +95,9 @@ describe.skipIf(isRoot)('VIX futures on the host', () => {
     dir = await mkdtemp(join(tmpdir(), 'tm-vx-'));
     await chmod(dir, 0o700);
     store = await startLocalStore({ home: join(dir, 'home'), port, password: 'test-password' });
+    // The running companion shares this client with Drizzle, which turns off the driver's own
+    // date[] handling; a file read by hand does not (Mac, 2026-12-21: every live read failed).
+    localDatabase(store.sql);
   }, 120_000);
   afterAll(async () => {
     await store?.stop();

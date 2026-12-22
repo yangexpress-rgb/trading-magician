@@ -177,9 +177,10 @@ export async function fetchVx(
       );
       result.rows = rows.length;
       if (rows.length) {
+        // Days go as text[]: Drizzle, which shares the companion's client, turns off the driver's date[].
         const stored = await sql<{ inserted: boolean; day: string; was: number; now: number }[]>`
           with incoming as (
-            select * from unnest(${rows.map((r) => r.day)}::date[], ${rows.map((r) => r.settle)}::float8[])
+            select * from unnest(${rows.map((r) => r.day)}::text[]::date[], ${rows.map((r) => r.settle)}::float8[])
               as t(day, settle)),
           before as (
             select v.day, v.settle from lab.vx_settlement v

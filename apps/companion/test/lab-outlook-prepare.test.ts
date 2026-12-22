@@ -23,10 +23,11 @@ let calls: string[] = [];
 let lines: string[] = [];
 
 const cloud = {
+  quotes: { quotes: [] } as unknown,
   ask: async <T>(kind: 'lab_symbol_bars' | 'index_quotes', request: unknown): Promise<T> => {
     const r = request as { from?: string; to?: string };
     calls.push(kind === 'lab_symbol_bars' ? `bars ${r.from}-${r.to}` : kind);
-    return (kind === 'lab_symbol_bars' ? { bars: {} } : { quotes: [] }) as T;
+    return (kind === 'lab_symbol_bars' ? { bars: {} } : cloud.quotes) as T;
   },
 };
 const fetchText = async (url: string) => {
@@ -101,6 +102,47 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
     );
     expect(calls).not.toContain('vx');
     expect(calls).toContain('bars 04:00-09:35');
+  });
+
+  it('takes the closing quotes with the 16:31 outcome, so the 21:30 evening holds them', async () => {
+    const quote = (symbol: string, last: number) => ({
+      symbol,
+      last,
+      prevClose: last,
+      lastTradeAt: '2026-12-22T21:00:00Z',
+      error: null,
+    });
+    const quotes = [quote('SPX', 7300), quote('NDX', 27800), quote('VIX', 15)];
+    // 2026-12-22 16:31 New York.
+    const at = new Date('2026-12-22T21:31:00Z');
+    cloud.quotes = { fetchedAt: at.toISOString(), quotes };
+    // An older session's outcome never asks: the quotes are today's.
+    calls = [];
+    await prepare()('outcome', { day: '2026-12-21', prior: '2026-12-18' }, at);
+    expect(calls).not.toContain('index_quotes');
+    calls = [];
+    await prepare()('outcome', { day: '2026-12-22', prior: '2026-12-21' }, at);
+    expect(calls).toContain('index_quotes');
+    const held = await store.sql<{ series: string; value: number; source: string }[]>`
+      select series, value, source from lab.index_series
+       where day = '2026-12-22' order by series`;
+    expect(held.map((r) => [r.series, Number(r.value), r.source])).toEqual([
+      ['ndx', 27800, 'quote'],
+      ['spx', 7300, 'quote'],
+      ['vix', 15, 'quote'],
+    ]);
+    // Held now: neither the outcome's next try nor the 21:30 evening asks again.
+    calls = [];
+    lines = [];
+    await prepare()('outcome', { day: '2026-12-22', prior: '2026-12-21' }, at);
+    await prepare()(
+      'close',
+      { day: '2026-12-23', prior: '2026-12-22' },
+      new Date('2026-12-23T02:30:00Z'),
+    );
+    expect(calls).not.toContain('index_quotes');
+    expect(lines.join('\n')).not.toContain('closing quotes not taken');
+    cloud.quotes = { quotes: [] };
   });
 
   it('a dry run reads again what is held, times each step and says when it would have frozen', async () => {
