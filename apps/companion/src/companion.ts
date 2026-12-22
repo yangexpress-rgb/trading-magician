@@ -19,7 +19,7 @@ import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 import { fetchIndexSeries } from './lab-index';
-import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
+import { outlookPrepare, readClosingQuotes, pythonOutlookStage } from './lab-outlook';
 import { secReader } from './lab-earnings';
 import { runOutlookClock } from './lab-outlook-clock';
 import { backupOutlookRecord } from './outlook-backup';
@@ -401,6 +401,8 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                   ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
                 },
               ),
+              closingQuotes: (day, now) =>
+                readClosingQuotes(store.sql, outlookCloud, day, now, options.log),
               // The publishers' files while the finished session waits for its official closes,
               // with the owner's FRED key when saved.
               readFiles: (sql) =>

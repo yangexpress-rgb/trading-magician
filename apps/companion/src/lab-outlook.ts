@@ -375,11 +375,38 @@ export const EVENING_REFRESH_AFTER_OPEN_MIN = 715;
 export const OUTLOOK_VX_TIMEOUT_MS = 10_000;
 
 /**
+ * Takes a session's closing values of SPX, NDX and the VIX from the app's quotes, for whichever
+ * is not held (reading 29): the publishers post them hours later. The app is asked only on the
+ * day itself. Every one still missing after the read is logged with its reason. The clock asks
+ * from 31 minutes to four hours after the close (reading 59).
+ */
+export async function readClosingQuotes(
+  sql: postgres.Sql,
+  cloud: { ask: <T>(kind: 'index_quotes', request: unknown) => Promise<T> },
+  day: string,
+  now: Date,
+  log?: (line: string) => void,
+): Promise<void> {
+  const missing = await indexSeriesMissing(sql, day, OUTLOOK_QUOTE_SERIES);
+  if (!missing.length || nyDate(now) !== day) return;
+  const taken = await fetchIndexQuoteCloses(
+    sql,
+    () => cloud.ask<IndexQuotesRead>('index_quotes', {}),
+    log ? { log } : {},
+  );
+  const not = missing.flatMap((series) => {
+    const read = taken.find((t) => t.series === series);
+    if (!read) return [`${series}: no quote in the answer`];
+    return read.status === 'not_taken' ? [`${series}: ${read.reason}`] : [];
+  });
+  if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
+}
+
+/**
  * Brings in what a run reads before it starts: the publishers' daily files;
  * for the evening snapshot the prior close's after-hours bars and the members'
  * releases; for the pre-open snapshot and the outcome the session's own
- * pre-market and 09:30 bars; for the outcome of the day itself its closing quotes too,
- * which the evening reads. The VIX futures files come last on the two
+ * pre-market and 09:30 bars. The VIX futures files come last on the two
  * snapshots (after the pre-market read on the pre-open, so they never move its
  * cut-off) and not at all on the outcome. A failure here is logged, not
  * thrown: the stage itself says what is missing.
@@ -431,23 +458,6 @@ export function outlookPrepare(
         .map((r) => `VX ${r.expiry}: ${r.error}`);
       if (failed.length) log?.(`index outlook: VIX futures not read: ${failed.join('; ')}`);
     });
-  // The publishers post a session's closes hours later; the app's quotes carry them from about
-  // half an hour to four hours after the close (reading 29). So they are taken with the 16:31
-  // outcome and are held by the 21:30 evening, which asks only for one still missing.
-  const readQuotes = (day: string, now: Date) =>
-    attempt(`reading ${day}'s closing quotes`, async () => {
-      const missing = await indexSeriesMissing(sql, day, OUTLOOK_QUOTE_SERIES);
-      if (!missing.length || nyDate(now) !== day) return;
-      const taken = await fetchIndexQuoteCloses(
-        sql,
-        () => cloud.ask<IndexQuotesRead>('index_quotes', {}),
-        log ? { log } : {},
-      );
-      const not = taken
-        .filter((t) => t.status === 'not_taken' && missing.includes(t.series))
-        .map((t) => `${t.series}: ${t.reason}`);
-      if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
-    });
   // A dry run reads again what is already held and stamps its refresh with the real time, so
   // the record never shows a refresh at a time it did not happen.
   const refresh = (sec: SecRead, now: Date, cut: Date) =>
@@ -465,7 +475,10 @@ export function outlookPrepare(
       if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
     });
     if (kind === 'close') {
-      await readQuotes(session.prior, now);
+      // The clock has held them since the afternoon; this asks only for one still missing.
+      await attempt(`reading ${session.prior}'s closing quotes`, () =>
+        readClosingQuotes(sql, cloud, session.prior, now, log),
+      );
       const open = regularSession(session.prior)?.open;
       // The releases first: the after-hours read confirms a large move by a release out by 21:25
       // (owner, 2026-12-19), as the history does.
@@ -501,7 +514,6 @@ export function outlookPrepare(
       await readVx(now);
       return;
     }
-    if (kind === 'outcome') await readQuotes(session.day, now);
     await attempt(`reading ${session.day}'s pre-market bars`, async () => {
       for (const statement of LAB_PREMARKET_SCHEMA) await sql.unsafe(statement);
       const cutoff = kind === 'preopen' ? premarketCutoff(session.day, now) : PREMARKET_CUTOFF;

@@ -8,7 +8,7 @@ import {
 import { spawn } from 'node:child_process';
 import type postgres from 'postgres';
 import { expectedLastDay } from './lab';
-import { fetchIndexSeries } from './lab-index';
+import { fetchIndexSeries, QUOTE_CLOSE_RULE } from './lab-index';
 import {
   ensureOutlookSchema,
   freezeSnapshot,
@@ -49,6 +49,8 @@ export const OUTLOOK_CLOCK = {
    * never filled from an older value. A change of this time is a new version.
    */
   eveningFreezeAfterOpenMin: 720,
+  /** The app's closing quotes are asked for this often while one is not held (reading 59). */
+  quotesRetryMin: 15,
   /** A snapshot not ready is tried again this often while its hour lasts. */
   retryMin: 2,
   /** After the evening hour, a snapshot or outcome still owed is tried this often. */
@@ -246,6 +248,8 @@ export interface OutlookClockDeps extends OutlookDeps {
   holdAwake?: HoldAwake;
   /** Reads the publishers' files (tests pass a stand-in). */
   readFiles?: (sql: postgres.Sql) => Promise<unknown>;
+  /** Takes the day's closing quotes for whichever index is not held (`readClosingQuotes`). */
+  closingQuotes?: (day: string, now: Date) => Promise<void>;
   /** Copies the daily record to the backup folder when it has changed (outlook-backup.ts). */
   backup?: () => Promise<{ status: string; note: string }>;
 }
@@ -475,6 +479,24 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
       waitForCloses: false,
       retryMs: OUTLOOK_CLOCK.retryMin * MIN,
     });
+
+  // From 16:31 to four hours after the close: the closing quotes the evening snapshot reads, asked
+  // again until all three are held. A read a second early on the app's clock is refused, and by
+  // 21:30 a quote no longer counts (owner's review of PR 753).
+  if (
+    deps.closingQuotes &&
+    session &&
+    t >= at(session.close, QUOTE_CLOSE_RULE.readFromMin) &&
+    t <= at(session.close, QUOTE_CLOSE_RULE.readToMin) &&
+    (state.next.get('quotes') ?? 0) <= t
+  ) {
+    state.next.set('quotes', t + OUTLOOK_CLOCK.quotesRetryMin * MIN);
+    await deps
+      .closingQuotes(today, now)
+      .catch((error: unknown) =>
+        deps.log?.(`index outlook: closing quotes not read: ${message(error)}`),
+      );
+  }
 
   // From 21:30 to the next open: the evening snapshot for the next session.
   const last = expectedLastDay(now);
