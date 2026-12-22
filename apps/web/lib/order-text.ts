@@ -88,6 +88,7 @@ export const RISK_CHECK_LABELS: Record<RiskCheckCode, string> = {
   option_no_pick: 'Options contract pick',
   option_net_floor: 'Options net price',
   option_sit_out: 'Options too wide today',
+  option_min_credit: 'Options minimum credit',
   account_hold: 'Entries held',
 };
 

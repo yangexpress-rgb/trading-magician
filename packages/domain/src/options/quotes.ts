@@ -156,10 +156,16 @@ export function quoteRecord(
  *   strike); retried like a quote refusal (P3);
  * - `option_net_floor`: a credit set's net at the mids is under its floor (P1);
  * - `option_sit_out`: the day is a structural sit-out, wide across the whole
- *   strike band on two reads 30 minutes apart (P3).
+ *   strike band on two reads 30 minutes apart (P3);
+ * - `option_min_credit`: the block's own minimum net credit was not met
+ *   (N805, ADR 0219): retried like the net floor, but never counted.
  */
 export type DecisionOutcomeCode =
-  'option_deferred' | 'option_no_pick' | 'option_net_floor' | 'option_sit_out';
+  | 'option_deferred'
+  | 'option_no_pick'
+  | 'option_net_floor'
+  | 'option_sit_out'
+  | 'option_min_credit';
 
 /**
  * The quote-quality refusals: the ones a later bar the same morning may clear
@@ -171,6 +177,7 @@ export const QUOTE_QUALITY_CODES: readonly (QuoteRefusal | DecisionOutcomeCode)[
   'option_spread_wide',
   'option_no_pick',
   'option_net_floor',
+  'option_min_credit',
 ];
 
 /**
@@ -184,4 +191,6 @@ export const UNCOUNTED_OPTION_CODES: readonly DecisionOutcomeCode[] = [
   'option_deferred',
   'option_sit_out',
   'option_no_pick',
+  // N805 (Yong's D4, 2026-12-22): the block's own guard, a choice, not a fault.
+  'option_min_credit',
 ];

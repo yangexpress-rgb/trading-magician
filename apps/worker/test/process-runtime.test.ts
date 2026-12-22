@@ -1177,7 +1177,8 @@ describe('single sold block entry walks to its floor (N648)', LIFECYCLE, () => {
     await pass();
     const [row] = await entries(s.id);
     expect(row).toMatchObject({ state: 'rejected' });
-    expect((row!.risk as { code?: string }).code).toBe('option_net_floor');
+    // N805 (D4): the block's own minimum credit, never counted.
+    expect((row!.risk as { code?: string }).code).toBe('option_min_credit');
     await stop(s.id);
   });
 });
