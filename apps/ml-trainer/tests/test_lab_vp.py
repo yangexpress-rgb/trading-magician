@@ -235,5 +235,8 @@ def test_verify_end_to_end(tmp_path):
     assert len(r["step5"]["per_seed"]) == 2
     assert set(r["step4"]) == {"planted_name_days", "recovery", "flags", "not_reported", "pass"}
     assert r["code"]["sha256"]
+    pc = r["placebos_at_real_levels"]
+    assert set(pc["by_level_type"]) == set(D.LEVEL_TYPES)
+    assert sum(sum(v.values()) for v in pc["by_year"].values()) == sum(sum(v.values()) for v in pc["by_level_type"].values()) > 0
     text = (tmp_path / "out" / "verification.md").read_text()
     assert "Step 5" in text and "Definitions sha256" in text
