@@ -78,6 +78,32 @@ describe('screen rows', () => {
     expect(row.change1mPct).toBeNull();
   });
 
+  it('leaves the one-day change empty when the earlier bar is not from the session before', () => {
+    // No bar on Friday 2026-10-23: Monday is not compared with Thursday.
+    const d = days(26).filter((x) => x.date < '2026-10-23' || x.date === '2026-10-26');
+    const row = screenRow(source(d, { last: 128 }), '2026-10-26');
+    expect(row).toMatchObject({ last: 128, prevClose: null });
+    expect(row).toMatchObject({ change: null, changePct: null, gapPct: null, prevChangePct: null });
+    expect(row.change5dPct).not.toBeNull();
+    // Over a weekend or a holiday the session before is the last one there was.
+    const monday = screenRow(source(days(26), { last: 128 }), '2026-10-26');
+    expect(monday.changePct).toBe(pctOf(128, 124));
+    // The day before yesterday is missing: only yesterday's own change is empty.
+    const gap = days(23).filter((x) => x.date !== '2026-10-21');
+    const row2 = screenRow(source(gap, { last: 128 }), '2026-10-23');
+    expect(row2.changePct).toBe(pctOf(128, 121));
+    expect(row2.prevChangePct).toBeNull();
+  });
+
+  it('reads nothing from before a long gap: the ticker may be another company', () => {
+    const old = { ...days(1)[0]!, date: '2017-02-24', close: 41, high: 42, low: 40 };
+    const first = screenRow(source([old, ...days(1)], { last: 16 }), '2026-10-01');
+    expect(first).toMatchObject({ last: 16, prevClose: null, change: null, changePct: null });
+    expect(first).toMatchObject({ gapPct: null, high1m: 101, low1m: 99, avgVolume20: null });
+    const fifth = screenRow(source([old, ...days(5)], { last: 104 }), '2026-10-05');
+    expect(fifth.change5dPct).toBeNull();
+  });
+
   it('takes the latest session across symbols as today', () => {
     expect(screenSession([source(days(3)), source(days(5)), source([])])).toBe('2026-10-05');
     expect(screenSession([])).toBeNull();
