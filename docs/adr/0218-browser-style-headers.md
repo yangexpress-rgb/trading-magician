@@ -31,6 +31,12 @@ follow it.
    row ever read it, and `flow-report` was its only caller.
 4. **A new reader names the app.** Browser-style headers need the owner's permission for that source
    and that use, with its date, in this table.
+   A test reads every source file git tracks (TypeScript, JavaScript and Python; tests and docs left
+   out) and fails if another file names a browser, or if any file reads Yahoo. Its one named
+   exception is the Playwright configuration, which opens our own pages as a phone.
+5. **No one-off reads of Yahoo either.** The volume-profile study's pre-check read Yahoo with a
+   script outside the repository. The owner's rule of 2026-12-22 is that this is not repeated: the
+   study's own data is the minute bars from Alpaca.
 
 ## Consequences
 
