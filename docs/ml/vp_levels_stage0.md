@@ -10,7 +10,12 @@ name-days (L1); the report shows each arm's approach rate and behaviour shares (
 only (K2a); a name-day is a VWAP test day only when TWAP and VWAP are at least 0.5u apart at 09:45,
 otherwise both rows are kept as `real_paired_out` / `twap_paired_out`, counted by year and left out
 of every test (K2b); K3 reads test days only, and the report gives VWAP-eligible name-days, test
-days, and name-days with fewer than 12 bars from 09:30 to 09:45 (K2c).
+days, and name-days with fewer than 12 bars from 09:30 to 09:45 (K2c). K2a final (owner, 2026-12-22): rule G is not
+applied to the TWAP control at all; K3 gains a fifth condition, the shares of real VWAP and TWAP rows
+(on test days) within 0.5u of any fixed level at 09:45 within 5 points; if K3 fails, K4 applies with
+no further redesign. The definitions are closed after this refreeze: anything found before the first
+test goes into the report's Limitations section (first: short openings, by symbol, price and dollar
+volume), not into the rules.
 This stage builds the data and checks the machinery (§9 steps 1 to 5). It reads 2016-2019 only and
 prints no outcome statistic at real levels on unmodified data (E1). 2020 on is refused by every
 reader and by the fetch.

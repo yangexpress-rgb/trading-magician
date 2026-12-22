@@ -92,8 +92,12 @@ class LevelTable:
     prominence: list[float] = field(default_factory=list)
     path: list[np.ndarray] = field(default_factory=list)  # VWAP / prior close
     twap: list[np.ndarray] = field(default_factory=list)  # TWAP / prior close (K1)
+    #: report only (a limitation, no rule): bars 09:30-09:44, regular bars, regular-session dollar volume
+    open_bars: list[int] = field(default_factory=list)
+    rth_bars: list[int] = field(default_factory=list)
+    dollar_volume: list[float] = field(default_factory=list)
 
-    def add(self, lv: DayLevels, t: int, path: np.ndarray, twap: np.ndarray) -> None:
+    def add(self, lv: DayLevels, t: int, path: np.ndarray, twap: np.ndarray, rth: Bars | None = None) -> None:
         self.symbol.append(lv.symbol)
         self.day.append(t)
         self.u.append(lv.u)
@@ -102,6 +106,14 @@ class LevelTable:
         self.prominence.append(lv.prominence)
         self.path.append(path)
         self.twap.append(twap)
+        if rth is not None:
+            self.open_bars.append(int(((rth.minute >= 570) & (rth.minute < 585)).sum()))
+            self.rth_bars.append(int(rth.minute.size))
+            self.dollar_volume.append(float(np.nansum(rth.close * rth.volume)))
+        else:
+            self.open_bars.append(-1)
+            self.rth_bars.append(-1)
+            self.dollar_volume.append(math.nan)
 
     def arrays(self) -> dict[str, np.ndarray]:
         return {
@@ -114,6 +126,9 @@ class LevelTable:
             "prominence": np.array(self.prominence),
             "path": np.array(self.path, dtype=np.float32).reshape(-1, PATH_TO - PATH_FROM),
             "twap": np.array(self.twap, dtype=np.float32).reshape(-1, PATH_TO - PATH_FROM),
+            "open_bars": np.array(self.open_bars, dtype=np.int32),
+            "rth_bars": np.array(self.rth_bars, dtype=np.int32),
+            "dollar_volume": np.array(self.dollar_volume),
         }
 
 
@@ -175,7 +190,7 @@ def build_levels(
                 else:
                     judged[year] += 1
                     short_open[year] += int(int(((rth.minute >= 570) & (rth.minute < 585)).sum()) < SHORT_OPEN_BARS)
-                    table.add(lv, t, vwap_path(rth, lv.prior_close), vwap_path(rth, lv.prior_close, twap=True))
+                    table.add(lv, t, vwap_path(rth, lv.prior_close), vwap_path(rth, lv.prior_close, twap=True), rth)
                     h = key_hash(s, day, "step1")
                     if len(step1) < STEP1_SAMPLE or h < -step1[0][0]:
                         p = prior[s]
@@ -265,14 +280,14 @@ def real_levels(tab: dict[str, np.ndarray], i: int) -> DayLevels:
     return DayLevels(str(tab["symbol"][i]), tab["days"][int(tab["day"][i])], float(tab["u"][i]), float(tab["prior_close"][i]), fixed, prom)
 
 
-#: compact event row: (row i, level type index, kind index, behaviour index, side, out30, out60, u)
+#: compact event row: (row i, level type index, kind index, behaviour index, side, out30, out60, u, near a fixed level)
 #: kinds 4 and 5 are VWAP rows on name-days paired out (K2b): kept and counted, never in a test
 KINDS = ("real", "mirror", "random", "twap", "real_paired_out", "twap_paired_out")
 BEHAV = ("rejection", "acceptance", "unresolved", "none", "skipped")
 
 
 def pack(i: int, e: Event) -> tuple:
-    return (i, LEVEL_TYPES.index(e.level_type), KINDS.index(e.kind), BEHAV.index(e.behaviour), e.side, e.outcome[0], e.outcome[1], e.u)
+    return (i, LEVEL_TYPES.index(e.level_type), KINDS.index(e.kind), BEHAV.index(e.behaviour), e.side, e.outcome[0], e.outcome[1], e.u, int(e.near_fixed))
 
 
 def day_events(

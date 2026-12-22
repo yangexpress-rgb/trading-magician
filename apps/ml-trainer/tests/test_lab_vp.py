@@ -172,7 +172,7 @@ def _vwap_day(first_volume: float) -> Bars:
 
 def test_vwap_and_twap_coinciding_are_both_paired_out():
     # equal volume and no vw: VWAP is exactly TWAP, so the name-day is not a VWAP test day (K2b);
-    # TWAP is not skipped for sitting on VWAP, G looks at the fixed levels only (K2a)
+    # TWAP is never skipped by G (K2a final)
     from lab.vp.pipeline import pack
     from lab.vp.stats import day_sums, test_index
 
@@ -197,6 +197,21 @@ def test_vwap_and_twap_apart_are_both_kept():
     assert abs(vw["real"].level_0945 - vw["twap"].level_0945) >= 0.5 * 0.1
 
 
+def test_twap_on_a_fixed_level_is_kept_and_counted():
+    # K2a final: a fixed level right at TWAP's 09:45 value does not skip the control; the row is
+    # flagged as near a fixed level for the K3 share check, as a real VWAP row would be
+    b = _vwap_day(1e6)
+    first = name_day_events(levels(), b)[0]
+    t945 = next(r for r in first if r.kind == "twap").level_0945
+    lv = levels()
+    lv.fixed["pm_high"] = t945 + 0.02  # 0.2u away
+    rows, _ = name_day_events(lv, b)
+    vw = {r.kind: r for r in rows if r.level_type == "vwap"}
+    assert vw["twap"].behaviour != "skipped" and vw["twap"].near_fixed
+    assert vw["real"].near_fixed  # VWAP ~100.01 sits on the prior close (100) and is kept too
+    assert all(not r.near_fixed for r in rows if r.level_type != "vwap")
+
+
 def test_mirror_on_a_real_level_is_skipped_and_counted():
     # 09:45 price 100 midway between VAH 101 and VAL 99: VAH's mirror lands on VAL (G)
     lv = DayLevels("AAA", "d", 0.001, 100.0, {"vah": 101.0, "val": 99.0, "poc": math.nan, "prior_high": 102.0, "prior_low": 98.0, "prior_close": math.nan, "pm_high": math.nan, "pm_low": math.nan}, 2.0)
@@ -204,7 +219,7 @@ def test_mirror_on_a_real_level_is_skipped_and_counted():
     kinds = {(r.level_type, r.kind): r.behaviour for r in rows}
     assert kinds[("vah", "mirror")] == "skipped" and kinds[("val", "mirror")] == "skipped"
     for r in rows:
-        if r.kind != "real" and r.behaviour != "skipped":
+        if r.kind != "real" and r.level_type != "vwap" and r.behaviour != "skipped":  # G is not applied to TWAP (K2a final)
             assert min(abs(r.level_0945 - x) for x in (101.0, 99.0, 102.0, 98.0)) >= 0.5 * 0.1 - 1e-9
 
 
@@ -293,7 +308,9 @@ def test_verify_end_to_end(tmp_path):
     vt = r["vwap_test_days"]["all_years"]
     assert vt["vwap_eligible"] == vt["vwap_test_days"] + vt["real_vwap_paired_out"] == ev["all_years"]["vwap real"]["eligible"] + ev["all_years"]["vwap real_paired_out"]["eligible"]
     assert vt["judged"] > 0 and 0 <= vt["fewer_than_12_bars_0930_0945"] <= vt["judged"]
-    assert set(ev["k3"]) == {"approach_rate", "rejection_share", "acceptance_share", "twap_events_with_outcome", "accepted"}
+    assert set(ev["k3"]) == {"approach_rate", "rejection_share", "acceptance_share", "twap_events_with_outcome", "near_fixed_level_share", "accepted", "family"}
+    so = r["limitations"]["short_opening"]
+    assert so["judged_name_days"] == vt["judged"] and so["short_name_days"] == vt["fewer_than_12_bars_0930_0945"]
     assert set(r["step4"]["recovery"]["cells"][0]) >= {"real_arm_increment_u", "placebo_arm_increment_u"}
     for v in ev["all_years"].values():
         assert v["eligible"] >= v["approached"] == v["rejection"] + v["acceptance"] + v["unresolved"]

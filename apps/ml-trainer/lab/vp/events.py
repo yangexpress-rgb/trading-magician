@@ -69,6 +69,8 @@ class Event:
     u: float
     prominence: float
     open_category: str
+    #: VWAP rows only: the level at 09:45 within 0.5u of any fixed level (K2a final, a count in the report)
+    near_fixed: bool = False
 
     def key(self) -> tuple:
         return (self.level_type, self.kind)
@@ -187,10 +189,10 @@ def name_day_events(lv: DayLevels, b: Bars, seed: int = 0, placebos: bool = True
             cands.append((t, "real" if paired else "real_paired_out", vwap))
             if not placebos:
                 continue
-            if math.isfinite(t944) and off_real(t944, fixed_prices):  # K2a: fixed levels only
+            # K2a final: rule G is not applied to the TWAP control (real VWAP is never dropped for
+            # sitting on a fixed level either), so both arms cover the same test days
+            if math.isfinite(t944):
                 cands.append((t, "twap" if paired else "twap_paired_out", twap))
-            else:
-                skipped.append((t, "twap"))
             continue
         x = lv.fixed.get(t, math.nan)
         if not math.isfinite(x):
@@ -229,6 +231,7 @@ def name_day_events(lv: DayLevels, b: Bars, seed: int = 0, placebos: bool = True
                 lv.symbol, lv.day, t, kind, x945, side,
                 int(m[a]) if a >= 0 else -1, behaviour, int(m[j]) if j >= 0 else -1,
                 int(m[e]) if e >= 0 else -1, outcome, lv.u, lv.prominence, cat,
+                t == "vwap" and not off_real(x945, fixed_prices),
             )
         )
     nan = tuple(math.nan for _ in H)
