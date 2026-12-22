@@ -68,7 +68,7 @@ test('queue a back test, let the worker run it, and read the results', async ({
     result: { equity: unknown[]; assumptions: string[] };
   };
   expect(done.status).toBe('completed');
-  expect(done.engineVersion).toBe('engine@2');
+  expect(done.engineVersion).toBe('engine@1');
   expect(done.metrics.cycles).toBeGreaterThan(0);
   expect(done.result.equity).toHaveLength(250);
 

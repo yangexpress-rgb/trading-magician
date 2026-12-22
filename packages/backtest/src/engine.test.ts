@@ -100,7 +100,7 @@ describe('simulate: worked examples', () => {
         fills: 2,
       },
     ]);
-    expect(r.engineVersion).toBe('engine@2');
+    expect(r.engineVersion).toBe('engine@1');
     expect(r.dataVersions).toEqual(['test@1']);
   });
 

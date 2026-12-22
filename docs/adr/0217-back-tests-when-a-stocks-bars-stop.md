@@ -45,11 +45,12 @@ and a halted one trades again much later. The app has no feed of delistings to t
    last page, but a custom REST feed is taken as it answers, so there the named stock and day are
    the check.
 
-**Telling runs apart.** A run made under this rule is stored with engine version `engine@2`; every
-earlier run says `engine@1` (state machines and options processes keep their own `machine@1` and
-`process@1`). It is on the run page beside the data versions, in the trades CSV and
-in `get_backtest`. Nothing reads the value to decide anything. A run whose rule actually closed a
-stock also has `metrics.stoppedBars`.
+**Telling runs apart.** The engine version stays `engine@1`: the regression fixtures that prove other
+strategies back test exactly as before fingerprint the whole result, the version included. A reader
+goes by two things. A run in which the rule closed a stock has `metrics.stoppedBars` and trades with
+the exit reason `bars_stopped`; no earlier run has either. A run without them was made under the
+rule if it started after the merge of pull request 758 (2026-12-22), and before it if it started
+earlier; of those earlier runs, the ones the rule would change are listed below.
 
 The exit reason joins the check on `backtest_trade` in Core (migration 0191) and in the Research
 Store (migration 0010), whose list had also missed the options reasons of 0119 and 0120.

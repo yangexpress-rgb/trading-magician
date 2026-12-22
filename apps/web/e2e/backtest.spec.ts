@@ -38,9 +38,9 @@ test('back test a pair strategy, read the results beside their assumptions, and 
   await expect(
     results.getByText('Version 1 · Dec 29, 2022 to Dec 29, 2023 · Daily bars'),
   ).toBeVisible();
-  await expect(results.getByText(/Engine engine@2/)).toBeHidden();
+  await expect(results.getByText(/Engine engine@1/)).toBeHidden();
   await results.getByText(/^Run log/).click();
-  await expect(results.getByText(/Engine engine@2 · Data demo-history@1/)).toBeVisible();
+  await expect(results.getByText(/Engine engine@1 · Data demo-history@1/)).toBeVisible();
 
   for (const tile of [
     'Net return',
