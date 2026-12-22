@@ -57,6 +57,10 @@ def _session(args: tuple[Day, int, list[int]]) -> dict[str, Any]:
     out: dict[str, Any] = {"t": t, "notes": Counter()}
     pl, n = plant_events(tab, rows, bars, d.close_minute, (PLANT_SMALL, PLANT_LARGE))
     out["plant"] = {k: day_sums(v) for k, v in pl.items()}
+    # placebos placed and skipped (G) at real levels: counts only, no outcomes
+    out["placebos"] = Counter((LEVEL_TYPES[r[1]], KINDS[r[2]], "skipped" if BEHAV[r[3]] == "skipped" else "placed") for r in pl["unplanted"] if r[2] > 0)
+    # event counts at real and placebo levels (spec v1 §12): counts only, no outcome values
+    out["events"] = event_counts(pl["unplanted"])
     out["notes"].update({f"planted: {k}": v for k, v in n.items()})
     look = np.array([i for i in rows if int(i) in _W["lookahead"]], dtype=np.int64)
     _, n = day_events(tab, look, bars, d.close_minute, "lookahead")
@@ -95,6 +99,8 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
     control = np.zeros((seeds, T, len(LEVEL_TYPES) * 4, 3, 3))
     notes: Counter = Counter()
     control_counts: Counter = Counter()
+    placebos: Counter = Counter()  # (year, type, kind, placed|skipped) at real levels
+    events: Counter = Counter()  # (year, type, kind, count name) at real levels and their placebos
     jobs = [(d, t, seed_list) for t, d in enumerate(days)]
     with ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(str(work),)) as pool:
         for k, r in enumerate(pool.map(_session, jobs, chunksize=4)):
@@ -104,6 +110,8 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
                 control[s, r["t"]] = c
             notes.update(r["notes"])
             control_counts.update(r.get("control_counts", {}))
+            placebos.update({(days[r["t"]].day[:4], *k): v for k, v in r["placebos"].items()})
+            events.update({(days[r["t"]].day[:4], *k): v for k, v in r["events"].items()})
             if (k + 1) % 50 == 0:
                 log(f"pass 2: {k + 1}/{T} sessions, {time.time() - started:.0f}s")
     year = np.array([int(d.day[:4]) for d in days])
@@ -158,6 +166,8 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
         "sessions": {"from": days[0].day, "to": days[-1].day, "count": len(days)},
         "member_days": {y: {"judged": p1.judged.get(y, 0)} | {r: p1.unpriced.get((y, r), 0) for r in reasons} for y in years},
         "daily_guards": daily is not None,
+        "placebos_at_real_levels": placebo_counts(placebos),
+        "events_at_real_levels": event_tables(events, placebos),
         "step1": step1_summary(p1.step1) | {"rows": p1.step1},
         "step2": "run separately: python -m lab.vp precheck",
         "step3": step3,
@@ -170,6 +180,60 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
     (out / "verification.json").write_text(json.dumps(clean(report), indent=1) + "\n")
     (out / "verification.md").write_text(markdown(report))
     return report
+
+
+EVENT_COUNTS = ("eligible", "approached", "rejection", "acceptance", "unresolved", "outcome_30", "outcome_60")
+
+
+def event_counts(rows: list[tuple]) -> Counter:
+    """(type, kind, count) from packed rows: counts only."""
+    c: Counter = Counter()
+    for _, ti, ki, bi, _, o30, o60, _ in rows:
+        b = BEHAV[bi]
+        if b == "skipped":
+            continue
+        key = (LEVEL_TYPES[ti], KINDS[ki])
+        c[key + ("eligible",)] += 1
+        if b != "none":
+            c[key + ("approached",)] += 1
+        if b in ("rejection", "acceptance", "unresolved"):
+            c[key + (b,)] += 1
+        c[key + ("outcome_30",)] += int(math.isfinite(o30))
+        c[key + ("outcome_60",)] += int(math.isfinite(o60))
+    return c
+
+
+def event_tables(c: Counter, placebos: Counter) -> dict[str, Any]:
+    """Event counts per level type and kind, all years and by year, and each type's control mix."""
+    years = sorted({k[0] for k in c})
+    every = {f"{t} {k}": {n: sum(v for (y, tt, kk, nn), v in c.items() if (tt, kk, nn) == (t, k, n)) for n in EVENT_COUNTS} for t in LEVEL_TYPES for k in KINDS}
+    by_year = {y: {f"{t} {k}": {n: c.get((y, t, k, n), 0) for n in EVENT_COUNTS} for t in LEVEL_TYPES for k in KINDS} for y in years}
+    mix = {}
+    for t in LEVEL_TYPES:
+        # control events = placebo events with an outcome (rejections and acceptances), at 30 minutes
+        m, r = every[f"{t} mirror"]["outcome_30"], every[f"{t} random"]["outcome_30"]
+        placed = sum(v for (_, tt, kk, w), v in placebos.items() if tt == t and kk == "mirror" and w == "placed")
+        skipped = sum(v for (_, tt, kk, w), v in placebos.items() if tt == t and kk == "mirror" and w == "skipped")
+        mix[t] = {
+            "mirror_share": m / (m + r) if m + r else None,
+            "random_share": r / (m + r) if m + r else None,
+            "mirrors_mostly_skipped": skipped > placed,
+        }
+    return {"all_years": every, "by_year": by_year, "control_mix": mix}
+
+
+def placebo_counts(c: Counter) -> dict[str, Any]:
+    """Placebos placed and skipped (G) at real levels, by level type and kind, all years and by year."""
+    years = sorted({k[0] for k in c})
+    by_type = {
+        t: {f"{kind} {what}": sum(v for (y, tt, kk, ww), v in c.items() if tt == t and kk == kind and ww == what) for kind in ("mirror", "random") for what in ("placed", "skipped")}
+        for t in LEVEL_TYPES
+    }
+    by_year = {
+        y: {f"{kind} {what}": sum(v for (yy, _, kk, ww), v in c.items() if yy == y and kk == kind and ww == what) for kind in ("mirror", "random") for what in ("placed", "skipped")}
+        for y in years
+    }
+    return {"by_level_type": by_type, "by_year": by_year}
 
 
 def code_identity() -> dict[str, str | None]:
@@ -213,6 +277,24 @@ def markdown(r: dict[str, Any]) -> str:
     cols = list(next(iter(r["member_days"].values())))
     L += ["| year | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
     L += [f"| {y} | " + " | ".join(str(r["member_days"][y][c]) for c in cols) + " |" for y in years]
+    pc = r["placebos_at_real_levels"]
+    heads = ["mirror placed", "mirror skipped", "random placed", "random skipped"]
+    L += ["", "## Placebos at real levels (G: skipped when within 0.5u of a real level, or no random draw fits; counted before the eligibility check; counts only)", "", "| | " + " | ".join(heads) + " |", "|---" * (len(heads) + 1) + "|"]
+    L += [f"| {t} | " + " | ".join(str(v[h]) for h in heads) + " |" for t, v in pc["by_level_type"].items()]
+    L += [f"| {y} | " + " | ".join(str(v[h]) for h in heads) + " |" for y, v in pc["by_year"].items()]
+    ev = r["events_at_real_levels"]
+    names = list(EVENT_COUNTS)
+    L += ["", "## Events at real and placebo levels (counts only, no outcome values)", "", "All years:", "", "| level kind | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
+    L += [f"| {k} | " + " | ".join(str(v[n]) for n in names) + " |" for k, v in ev["all_years"].items()]
+    for y, rows in ev["by_year"].items():
+        L += ["", f"{y}:", "", "| level kind | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
+        L += [f"| {k} | " + " | ".join(str(v[n]) for n in names) + " |" for k, v in rows.items()]
+    L += ["", "Control mix (placebo events with an outcome at 30 minutes, by kind):", "", "| level | from mirrors | from randoms |", "|---|---|---|"]
+    pct = lambda x: "" if x is None else f"{100 * x:.0f}%"  # noqa: E731
+    L += [f"| {t} | {pct(v['mirror_share'])} | {pct(v['random_share'])} |" for t, v in ev["control_mix"].items()]
+    for t, v in ev["control_mix"].items():
+        if v["mirrors_mostly_skipped"] and (v["random_share"] or 0) > 0.5:
+            L.append(f"\n{t}'s mirrors are mostly skipped (G): {t}'s control rests mainly on the random placebo ({pct(v['random_share'])} of its control events).")
     s1 = r["step1"]
     L += ["", f"## Step 1, second profile build: {yes(s1['pass'])}", "", f"{s1['within_one_bin']} of {s1['sampled']} name-days within one bin on POC, VAL and VAH. Bins apart (worst of three): {s1['bins_apart']}."]
     L += ["", "## Step 2, pre-check replication", "", r["step2"]]

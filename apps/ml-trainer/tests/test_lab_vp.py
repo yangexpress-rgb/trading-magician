@@ -235,5 +235,14 @@ def test_verify_end_to_end(tmp_path):
     assert len(r["step5"]["per_seed"]) == 2
     assert set(r["step4"]) == {"planted_name_days", "recovery", "flags", "not_reported", "pass"}
     assert r["code"]["sha256"]
+    ev = r["events_at_real_levels"]
+    assert set(ev["all_years"]) == {f"{t} {k}" for t in D.LEVEL_TYPES for k in ("real", "mirror", "random")}
+    for v in ev["all_years"].values():
+        assert v["eligible"] >= v["approached"] == v["rejection"] + v["acceptance"] + v["unresolved"]
+        assert v["outcome_60"] <= v["outcome_30"] <= v["rejection"] + v["acceptance"]
+    assert "mean" not in json.dumps(ev)
+    pc = r["placebos_at_real_levels"]
+    assert set(pc["by_level_type"]) == set(D.LEVEL_TYPES)
+    assert sum(sum(v.values()) for v in pc["by_year"].values()) == sum(sum(v.values()) for v in pc["by_level_type"].values()) > 0
     text = (tmp_path / "out" / "verification.md").read_text()
     assert "Step 5" in text and "Definitions sha256" in text
