@@ -1,4 +1,4 @@
-"""The feature table's row for two sessions of a made-up market, kept as a fixture (reading 60).
+"""The feature table's row for four sessions of a made-up market, kept as a fixture (reading 60).
 
 The live models are fitted on a stored feature table. The parity check lets the stored table's
 adjusted-price columns differ, because a dividend re-bases those prices after it was built, so a
@@ -12,6 +12,7 @@ Regenerate (from apps/ml-trainer):  python -m tests.outlook_features_golden
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,15 +21,27 @@ from lab import outlook_features as f
 
 FIXTURE = Path(__file__).resolve().parent / "outlook-features-golden.fixture.json"
 
+#: The sessions kept: before a year of prices (the 52-week column still empty), a day the loose and
+#: middle dips fire, one with more new 52-week lows than highs, and one with more highs than lows.
+SESSIONS = (201, 251, 298, 308)
+#: Excused columns the made-up market leaves at 0, with the test that holds their formula.
+COVERED_ELSEWHERE = {"setup_dip_strict": "tests/test_lab_outlook.py::test_setups_follow_section_6a"}
+
 
 def build() -> dict:
     from tests.test_lab_outlook_features import _inputs
     from tests.test_lab_outlook_live import world
 
     _, full, dates, official, vix, pm = world(330)
-    inp = _inputs(full, dates, official, vix, pm)
+    # Every sector has a member, and a member's earlier sectors are others, so reading the wrong
+    # era's sector shows.
+    n = len(f.SECTORS)
+    sector = {i: (f.SECTORS[k % n], f.SECTORS[(k + 1) % n], f.SECTORS[(k + 2) % n]) for k, i in enumerate(full.ids)}
+    # Opens apart from the closes, so a gap read from the wrong one shows.
+    opens = full.C * (1 + np.random.default_rng(9).normal(0, 0.004, full.C.shape))
+    inp = replace(_inputs(replace(full, O=opens), dates, official, vix, pm), sector=sector)
     days = {}
-    for t in (201, 328):
+    for t in SESSIONS:
         b = f.build(inp, only=dates[t])
         days[str(dates[t])] = {
             index: {n: (float(v[0]) if np.isfinite(v[0]) else None) for n, v in sorted(cols.items())}

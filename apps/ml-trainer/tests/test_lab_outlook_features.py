@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -666,3 +667,21 @@ def test_every_columns_formula_is_the_one_the_stored_table_was_built_with():
             bad = [n for n, a in cols.items()
                    if (a is None) != (now[n] is None) or (a is not None and now[n] != pytest.approx(a, rel=1e-7, abs=1e-9))]
             assert bad == [], (day, index)
+
+
+def test_the_fixture_holds_a_real_value_of_every_column_parity_excuses():
+    """Owner's review of PR 754: a column that is 0 or empty on every kept row pins nothing (a
+    flipped sign passed). Each column that parity lets differ from the stored table has a finite,
+    non-zero value on a kept row, or is named with the test that holds it."""
+    import json
+
+    from lab.outlook_live_model import reads_adjusted_prices
+    from tests.outlook_features_golden import COVERED_ELSEWHERE, FIXTURE
+
+    rows = [cols for by_index in json.loads(FIXTURE.read_text())["days"].values() for cols in by_index.values()]
+    excused = {n for cols in rows for n in cols if reads_adjusted_prices(n)}
+    flat = {n for n in excused if not any(cols[n] for cols in rows)}
+    assert len(excused) > 40 and flat == set(COVERED_ELSEWHERE)
+    for where in COVERED_ELSEWHERE.values():
+        path, name = where.split("::")
+        assert f"def {name}(" in (Path(__file__).parent.parent / path).read_text()
