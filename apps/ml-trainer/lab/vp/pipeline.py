@@ -26,24 +26,25 @@ import numpy as np
 
 from .definitions import DEFINITIONS, LEVEL_TYPES
 from .events import FIXED, Bars, DayLevels, Event, name_day_events, open_category, plant_drift
-from .levels import five_minute_returns, profile, running_vwap, unit
+from .levels import five_minute_returns, profile, running_twap, running_vwap, unit
 from .levels_alt import profile_alt
 from .store import Daily, premarket, regular
 
 G = DEFINITIONS["guards"]
 U = DEFINITIONS["unit"]
 PATH_FROM, PATH_TO = 570, 705  # VWAP path kept for the control: classification can run to 11:30 + 15
-STEP1_SAMPLE = 200
+STEP1_SAMPLE = 2000  # L1
 STEP3_SAMPLE = 200
+SHORT_OPEN_BARS = 12  # K2 note: TWAP is the mean over the bars that exist; report name-days below this
 
 
 def key_hash(*parts: object) -> int:
     return int.from_bytes(hashlib.sha256("|".join(map(str, parts)).encode()).digest()[:8], "big")
 
 
-def vwap_path(b: Bars, scale: float) -> np.ndarray:
-    """Running VWAP on the minute grid PATH_FROM..PATH_TO (carried forward), divided by `scale`."""
-    v = running_vwap(b.high, b.low, b.close, b.volume, b.vw)
+def vwap_path(b: Bars, scale: float, twap: bool = False) -> np.ndarray:
+    """Running VWAP (or TWAP) on the minute grid PATH_FROM..PATH_TO (carried forward), divided by `scale`."""
+    v = running_twap(b.high, b.low, b.close) if twap else running_vwap(b.high, b.low, b.close, b.volume, b.vw)
     out = np.full(PATH_TO - PATH_FROM, np.nan, dtype=np.float32)
     keep = (b.minute >= PATH_FROM) & (b.minute < PATH_TO)
     out[b.minute[keep] - PATH_FROM] = v[keep] / scale
@@ -90,8 +91,9 @@ class LevelTable:
     fixed: list[list[float]] = field(default_factory=list)  # FIXED order
     prominence: list[float] = field(default_factory=list)
     path: list[np.ndarray] = field(default_factory=list)  # VWAP / prior close
+    twap: list[np.ndarray] = field(default_factory=list)  # TWAP / prior close (K1)
 
-    def add(self, lv: DayLevels, t: int, path: np.ndarray) -> None:
+    def add(self, lv: DayLevels, t: int, path: np.ndarray, twap: np.ndarray) -> None:
         self.symbol.append(lv.symbol)
         self.day.append(t)
         self.u.append(lv.u)
@@ -99,6 +101,7 @@ class LevelTable:
         self.fixed.append([lv.fixed[k] for k in FIXED])
         self.prominence.append(lv.prominence)
         self.path.append(path)
+        self.twap.append(twap)
 
     def arrays(self) -> dict[str, np.ndarray]:
         return {
@@ -110,6 +113,7 @@ class LevelTable:
             "fixed": np.array(self.fixed, dtype=float).reshape(-1, len(FIXED)),
             "prominence": np.array(self.prominence),
             "path": np.array(self.path, dtype=np.float32).reshape(-1, PATH_TO - PATH_FROM),
+            "twap": np.array(self.twap, dtype=np.float32).reshape(-1, PATH_TO - PATH_FROM),
         }
 
 
@@ -118,6 +122,7 @@ class Pass1:
     table: LevelTable
     unpriced: Counter  # (year, reason) -> member-days
     judged: Counter  # year -> member-days with a level row
+    short_open: Counter  # year -> judged member-days with fewer than 12 bars from 09:30 to before 09:45
     step1: list[dict]
     step3b: dict
 
@@ -133,6 +138,7 @@ def build_levels(
     prior: dict[str, Prior] = {}
     unpriced: Counter = Counter()
     judged: Counter = Counter()
+    short_open: Counter = Counter()
     step1: list[tuple[int, dict]] = []
     s3 = {"checked": 0, "levels_changed": 0, "u_changed": 0, "vwap_changed": 0}
     rng = np.random.default_rng(noise_seed)
@@ -168,7 +174,8 @@ def build_levels(
                     unpriced[(year, reason)] += 1
                 else:
                     judged[year] += 1
-                    table.add(lv, t, vwap_path(rth, lv.prior_close))
+                    short_open[year] += int(int(((rth.minute >= 570) & (rth.minute < 585)).sum()) < SHORT_OPEN_BARS)
+                    table.add(lv, t, vwap_path(rth, lv.prior_close), vwap_path(rth, lv.prior_close, twap=True))
                     h = key_hash(s, day, "step1")
                     if len(step1) < STEP1_SAMPLE or h < -step1[0][0]:
                         p = prior[s]
@@ -195,7 +202,7 @@ def build_levels(
                 prior[s] = Prior(day, rth, float(rth.close[-1]))
         previous_day = day
     rows = [r for _, r in sorted(step1, key=lambda x: -x[0])]
-    return Pass1(table, unpriced, judged, rows, s3)
+    return Pass1(table, unpriced, judged, short_open, rows, s3)
 
 
 def _same(a: float, b: float) -> bool:
@@ -217,12 +224,12 @@ def step1_summary(rows: list[dict]) -> dict:
 # ---------------------------------------------------------------- pass 2
 
 
-def levels_at(tab: dict[str, np.ndarray], i: int, scale_to: float | None = None) -> tuple[dict[str, float], np.ndarray, float]:
-    """Row i's fixed levels and VWAP path, scaled from its prior close to `scale_to`."""
+def levels_at(tab: dict[str, np.ndarray], i: int, scale_to: float | None = None) -> tuple[dict[str, float], np.ndarray, np.ndarray, float]:
+    """Row i's fixed levels, VWAP and TWAP paths, scaled from its prior close to `scale_to`."""
     f = 1.0 if scale_to is None else scale_to / tab["prior_close"][i]
     fixed = {k: float(tab["fixed"][i, j]) * f for j, k in enumerate(FIXED)}
     pc = tab["prior_close"][i] if scale_to is None else scale_to
-    return fixed, tab["path"][i].astype(float) * pc, float(tab["prominence"][i])
+    return fixed, tab["path"][i].astype(float) * pc, tab["twap"][i].astype(float) * pc, float(tab["prominence"][i])
 
 
 def control_partner(tab: dict[str, np.ndarray], rows_by_symbol: dict[str, np.ndarray], i: int, seed: int) -> int | None:
@@ -249,17 +256,18 @@ def path_on(bars: Bars, path: np.ndarray) -> np.ndarray:
 def control_levels(tab: dict[str, np.ndarray], i: int, j: int, rth: Bars) -> DayLevels:
     """Row i's session judged against row j's levels, scaled by the prior closes."""
     pc = float(tab["prior_close"][i])
-    fixed, path, prom = levels_at(tab, j, scale_to=pc)
-    return DayLevels(str(tab["symbol"][i]), tab["days"][int(tab["day"][i])], float(tab["u"][i]), pc, fixed, prom, path_on(rth, path))
+    fixed, path, twap, prom = levels_at(tab, j, scale_to=pc)
+    return DayLevels(str(tab["symbol"][i]), tab["days"][int(tab["day"][i])], float(tab["u"][i]), pc, fixed, prom, path_on(rth, path), path_on(rth, twap))
 
 
 def real_levels(tab: dict[str, np.ndarray], i: int) -> DayLevels:
-    fixed, _, prom = levels_at(tab, i)
+    fixed, _, _, prom = levels_at(tab, i)
     return DayLevels(str(tab["symbol"][i]), tab["days"][int(tab["day"][i])], float(tab["u"][i]), float(tab["prior_close"][i]), fixed, prom)
 
 
 #: compact event row: (row i, level type index, kind index, behaviour index, side, out30, out60, u)
-KINDS = ("real", "mirror", "random")
+#: kinds 4 and 5 are VWAP rows on name-days paired out (K2b): kept and counted, never in a test
+KINDS = ("real", "mirror", "random", "twap", "real_paired_out", "twap_paired_out")
 BEHAV = ("rejection", "acceptance", "unresolved", "none", "skipped")
 
 

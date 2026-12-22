@@ -116,6 +116,12 @@ def unit(returns_by_session: list[np.ndarray]) -> float:
     return float(np.std(allr, ddof=1)) if allr.size > 1 else math.nan
 
 
+def running_twap(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> np.ndarray:
+    """Running TWAP through each bar: the mean of the bars' typical prices so far (K1)."""
+    typical = (high + low + close) / 3.0
+    return np.cumsum(typical) / np.arange(1, typical.size + 1)
+
+
 def running_vwap(high: np.ndarray, low: np.ndarray, close: np.ndarray, volume: np.ndarray, vw: np.ndarray) -> np.ndarray:
     """VWAP through each bar (bars up to the current minute only)."""
     price = np.where(np.isfinite(vw), vw, (high + low + close) / 3.0)
