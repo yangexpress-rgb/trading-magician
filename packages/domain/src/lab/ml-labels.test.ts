@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { tradingDays } from '../market/calendar';
 import type { LabBarSeries } from './library';
 import { computeMlLabels } from './ml-labels';
 
@@ -73,5 +74,33 @@ describe('ML labels (spec §9)', () => {
     expect(computeMlLabels(s)[0]!.hit).toBe(0);
     for (let k = 1; k <= 11; k++) flat(k, 100.5, 99.5);
     expect(Number.isNaN(computeMlLabels(s)[0]!.hit)).toBe(true);
+  });
+
+  it('leaves a label empty when its window crosses a long gap in the bars', () => {
+    const cal = tradingDays('2016-06-01', '2017-06-30');
+    const whole = { ...series(60), days: cal.slice(0, 60) };
+    // Bars 0..29, then 21 sessions without one, then another company under the same ticker.
+    const reused = { ...whole, days: [...cal.slice(0, 30), ...cal.slice(51, 81)] };
+    const a = computeMlLabels(whole);
+    const b = computeMlLabels(reused);
+    expect(b).toHaveLength(a.length); // the rows stay, with their end days
+    for (const [t, r] of b.entries()) {
+      const want = a[t]!;
+      const ends = { end5: reused.days[t + 5], end10: reused.days[t + 10] };
+      expect(r).toEqual({
+        ...want,
+        day: reused.days[t],
+        ...ends,
+        ...(t >= 25 && t <= 29 ? { fwd5: NaN } : {}),
+        ...(t >= 20 && t <= 29 ? { fwd10: NaN, hit: NaN } : {}),
+      });
+    }
+    // The barrier label is empty there although some barriers were touched before the gap.
+    expect(a.slice(20, 30).some((r) => !Number.isNaN(r.hit))).toBe(true);
+    // Twenty sessions without a bar (a long halt) change nothing.
+    const halted = { ...whole, days: [...cal.slice(0, 30), ...cal.slice(50, 80)] };
+    expect(computeMlLabels(halted).map((r) => [r.fwd5, r.fwd10, r.hit])).toEqual(
+      a.map((r) => [r.fwd5, r.fwd10, r.hit]),
+    );
   });
 });

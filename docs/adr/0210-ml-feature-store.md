@@ -75,6 +75,18 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
    to their own files, `lab/ml/ml_v1/labels/year=YYYY/data.parquet`, one row per (day, stock,
    universe), adding `y_fwd_ret_5_xs` against that universe's median that day; the manifest's
    `labels` section lists them. Labels are never joined into the feature files.
+   **Long gaps (owner, 2026-12-21).** Labels look forward by bar position. For 18 companies that left
+   an index and whose ticker was later reused, that labelled the last 10 days in the index with
+   another company's prices. A label is now empty (null) when its window crosses more than 20
+   sessions without a bar (`packages/domain/src/lab/gaps.ts`); the row and its end days stay. Study
+   runs' labels (`lab.label`, ADR 0205) follow the same rule for runs made from then on: a trade that
+   would exit after such a gap has no label. Stored labels change only when
+   `python -m lab.label_gaps --out <lab/ml> --apply` is run: it empties exactly those labels in
+   `lab.ml_label` and the Parquet label files, works out `y_fwd_ret_5_xs` again on the days
+   concerned, and notes it per year in the manifest (`long_gaps_emptied`). Without `--apply` it only
+   counts. Stored study runs are counted, never changed. No model is fitted again for this; the
+   monthly refits read the corrected labels from the next one on, so a refit from before cannot be
+   reproduced to the last digit from the corrected files.
 
 8. **Tests and late feeds (N761, step 4).** The §12 tests run in CI: no look-ahead on 50 random
    (stock, day) pairs and engine parity (`packages/backtest/src/lab-ml-parity.test.ts`);

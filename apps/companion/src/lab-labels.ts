@@ -10,7 +10,9 @@ import type { LabRunReporter } from './lab-runs';
  *
  * Only bars up to the end of the search period are read, so a label whose exit
  * would fill after it is unknown and left out: no label ever reads a lockbox
- * price (purge at the boundary).
+ * price (purge at the boundary). A trade that would exit after a gap of more
+ * than 20 sessions in the stock's bars has no label either: a reused ticker's
+ * later bars are another company's (owner, 2026-12-21).
  */
 
 export const LAB_LABEL_SCHEMA = [
@@ -55,7 +57,11 @@ export async function labelRun(
         and day between ${searchFrom}::date and ${searchTo}::date
       order by day`;
     const labels = labLabels(
-      { open: bars.map((b) => b.open), close: bars.map((b) => b.close) },
+      {
+        days: bars.map((b) => b.day),
+        open: bars.map((b) => b.open),
+        close: bars.map((b) => b.close),
+      },
       win,
       costs.slippageBps,
     );
