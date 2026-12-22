@@ -1469,6 +1469,66 @@ describe('sold sets on paper (SS2)', LIFECYCLE, () => {
     await stopAndClose(s3.id, (await runOf(s3.id)).id);
   });
 
+  it("N805 (D4, D6): the block's minimum net credit: a set under it is not opened, recorded uncounted with its net; one over it carries the minimum as its floor", async () => {
+    clock = Date.parse('2027-03-22T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    const expiry = addDays(nyDate(now()), 4);
+    listAndQuote(expiry, atm, fair(atm), { fillAtMid: true });
+    // Mids 1.705 and 1.005: a $0.70 credit a share, $70.00 a set; the width's floor is $0.40.
+    fake.setOptionQuote(occ(expiry, 'P', atm), { bid: '1.46', ask: '1.95', fillAtMid: true });
+    fake.setOptionQuote(occ(expiry, 'P', atm - 2), { bid: '0.27', ask: '1.74', fillAtMid: true });
+    const shape = {
+      shortPut: 0,
+      longPut: price.toNumber() - atm + 2,
+      dte: 4,
+      on: {
+        expired: { kind: 'end' as const },
+        assigned: { kind: 'end' as const },
+        closedEarly: { kind: 'end' as const },
+      },
+    };
+    const guarded = (minCredit: string) =>
+      processOf(soldSet(price, shape), {
+        [WHEEL_PUT_LEG_ID]: (b) => ({ ...b, minCredit }),
+      });
+
+    const s = await start('Guard above the net', guarded('100'), capitalFor(price));
+    await pass();
+    const refused = await entries(s.id);
+    expect(refused.map((r) => [r.state, (r.risk as { code?: string }).code])).toEqual([
+      ['rejected', 'option_min_credit'],
+    ]);
+    expect((refused[0]!.risk as { checks: { value?: string }[] }).checks[0]?.value).toMatch(
+      /nothing was opened: net a \$70\.\d\d credit a set at the mids; the block's minimum is a \$100\.00 credit: not met/,
+    );
+    await stopAndClose(s.id, (await runOf(s.id)).id);
+
+    clock = Date.parse('2027-03-23T15:31:00Z');
+    const price2 = await ztstaPrice();
+    const atm2 = Math.round(price2.toNumber());
+    const expiry2 = addDays(nyDate(now()), 4);
+    listAndQuote(expiry2, atm2, fair(atm2), { fillAtMid: true });
+    fake.setOptionQuote(occ(expiry2, 'P', atm2), { bid: '1.46', ask: '1.95', fillAtMid: true });
+    fake.setOptionQuote(occ(expiry2, 'P', atm2 - 2), { bid: '0.27', ask: '1.74', fillAtMid: true });
+    const s2 = await start(
+      'Guard under the net',
+      processOf(soldSet(price2, { ...shape, longPut: price2.toNumber() - atm2 + 2 }), {
+        [WHEEL_PUT_LEG_ID]: (b) => ({ ...b, minCredit: '50' }),
+      }),
+      capitalFor(price2),
+    );
+    await sellAndFill();
+    const opened = await entries(s2.id);
+    expect(opened.map((r) => r.state)).toEqual(['filled', 'filled']);
+    // $0.50 a share is above the width's $0.40: the block's minimum is the set's floor.
+    expect((opened[0]!.optionDetail as { net?: unknown }).net).toMatchObject({
+      floor: '0.5',
+      minCredit: '50',
+    });
+    await stopAndClose(s2.id, (await runOf(s2.id)).id);
+  });
+
   it('Dec 3 replay (N550): S00085 after two refused days: both legs wide at 10:00 and 10:30: a sit-out with both quotes kept, never a pause', async () => {
     clock = Date.parse('2027-06-08T14:00:00Z');
     const price = await ztstaPrice();
