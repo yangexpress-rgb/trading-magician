@@ -16,3 +16,4 @@ export { conditionChecks, entryCheckWords, machineConditionChecks } from './expl
 export * from './data-era';
 export * from './outcome';
 export * from './provenance';
+export * from './superseded';
