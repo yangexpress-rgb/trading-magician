@@ -96,7 +96,6 @@ export default async function DailyOutlookPage() {
         callWindow={callWindow}
         calls={outlook.calls}
         snapshots={outlook.snapshots}
-        result={outlook.history[0]}
         history={outlook.history}
         admin={admin}
         prefs={prefs}

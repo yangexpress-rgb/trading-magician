@@ -277,18 +277,10 @@ export interface OutlookResultDay {
   calls: OutlookCall[];
 }
 
-/** The latest session before `before` with an outcome, with what was frozen for it. */
-export async function latestOutlookResult(
-  db: Db,
-  before: string,
-): Promise<OutlookResultDay | undefined> {
-  return (await outlookResultHistory(db, before, 1))[0];
-}
-
 /**
  * The last `sessions` finished sessions before `before`, newest first, each with its outcomes,
  * what was frozen for it and the owner's calls: How it went's results matrix (owner,
- * 2026-12-21). Display only, as the latest result is.
+ * 2026-12-21). Display only.
  */
 export async function outlookResultHistory(
   db: Db,

@@ -232,18 +232,14 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByTestId('outlook-received')).toContainText(
     'As of the last evening run (locked',
   );
-  await expect(outlook.getByTestId('outlook-result')).toContainText(
-    /Close above \w+'s close: no, −0\.40%\./,
-  );
-  await expect(outlook.getByTestId('outlook-result')).toContainText(
-    'Close above the open: no, −0.50%.',
-  );
-  // Results by date (owner, 2026-12-21): closed until opened.
+  // How it went (owner, 2026-12-21): one table by date, closed until opened.
   const history = outlook.getByTestId('outlook-history');
   await expect(history.getByRole('table')).toBeHidden();
   await history.getByText(/^Results by date/).click();
   await expect(history.getByRole('table')).toBeVisible();
-  await expect(history.getByTestId('outlook-history-2026-01-05')).toContainText('−0.40%');
+  const row = history.getByTestId('outlook-history-2026-01-05');
+  await expect(row).toContainText('−0.40%');
+  await expect(row).toContainText('−0.50%');
 
   // No computer is the ML host in this run, so the page says so (on both tabs).
   const host = page.getByTestId('lab-host-line');

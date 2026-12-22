@@ -17,7 +17,6 @@ import {
   type CompanionPushKind,
 } from '../src/companion-push';
 import {
-  latestOutlookResult,
   outlookResultHistory,
   outlookCallsOn,
   outlookCallsSince,
@@ -283,7 +282,7 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
       stored: ['spx'],
       kept: [],
     });
-    const provisional = await asUser(member, (tx) => latestOutlookResult(tx, ahead));
+    const [provisional] = await asUser(member, (tx) => outlookResultHistory(tx, ahead));
     expect(provisional!.outcomes[0]).toMatchObject({ leftOut: { members: 1, weight: 0.0003 } });
     expect((await push('index_outlook_outcome', outcome(0.0042, false))).result).toMatchObject({
       stored: ['spx'],
@@ -295,7 +294,7 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
     await expect(
       t.owner.db.execute(sql`update index_outlook_outcome set cc = 1`),
     ).rejects.toThrow();
-    const result = await asUser(member, (tx) => latestOutlookResult(tx, ahead));
+    const [result] = await asUser(member, (tx) => outlookResultHistory(tx, ahead));
     expect(result!.day).toBe(late);
     expect(result!.outcomes).toEqual([
       { day: late, index: 'spx', cc: 0.0042, co: 0.001, oc: 0.003, rebuiltClose: false },

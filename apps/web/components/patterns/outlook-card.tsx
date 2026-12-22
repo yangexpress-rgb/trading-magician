@@ -7,7 +7,6 @@ import {
   OUTLOOK_SEGMENTS_LINE,
   outlookLabelExplainer,
   outlookLabelWords,
-  outlookLeftOutLine,
   outlookPriorName,
   outlookPriorSession,
   outlookShortDay,
@@ -15,7 +14,6 @@ import {
   OUTLOOK_MODEL_NOT_PASSED,
   outlookNyDayTime,
   outlookNyTime,
-  outlookResultRows,
   outlookRuleWords,
   outlookSessionWords,
   nyDate,
@@ -34,25 +32,13 @@ import {
 } from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
-import { chanceText, OutlookResultsMatrix, type OutlookResult } from './outlook-results-matrix';
+import { OutlookResultsMatrix, type OutlookResult } from './outlook-results-matrix';
 
 /**
  * A probability as a whole percent of an up outcome (owner, 2026-12-18: probabilities and
  * confidence choices are whole percents, an exception to two decimals on every percentage).
  */
 const upText = (pUp: number) => `${Math.round(pUp * 100)}%`;
-
-/**
- * Which way a number leans, from the raw probability as the score reads it (above 50% up,
- * below down, exactly 50% no lean). Where the whole percent would read 50% the number keeps
- * two decimals, so "leaned down (50% up)" never shows.
- */
-function leanWords(pUp: number): string {
-  const shown = chanceText(pUp);
-  if (pUp > 0.5) return `leaned up (${shown})`;
-  if (pUp < 0.5) return `leaned down (${shown} up)`;
-  return 'no lean (50%)';
-}
 
 /** How the expected range was worked out: the formula, kept in a tooltip. */
 function rangeFormula(r: OutlookExpectedRange): string {
@@ -102,7 +88,6 @@ export function OutlookCard({
   callWindow,
   calls,
   snapshots,
-  result,
   history = [],
   admin,
   today = nyDate(new Date()),
@@ -114,8 +99,7 @@ export function OutlookCard({
   callWindow: OutlookCallWindow | undefined;
   calls: OutlookCall[];
   snapshots: OutlookStoredSnapshot[];
-  result: OutlookResult | undefined;
-  /** The finished sessions behind the results matrix, newest first. */
+  /** The finished sessions, newest first: How it went. */
   history?: OutlookResult[];
   admin: boolean;
   prefs: DisplayPreferences;
@@ -227,7 +211,7 @@ export function OutlookCard({
         )}
       </section>
 
-      {result && <LastResult result={result} history={history} />}
+      <OutlookResultsMatrix history={history} />
     </Card>
   );
 }
@@ -423,66 +407,4 @@ function modelWords(model: OutlookModelNumber): string {
     return `ML model left out today${model.withheld ? `: ${model.withheld}` : ''}`;
   if (model.noModel) return 'ML model: none found in training (uses the long-run average)';
   return `ML model ${upText(model.pUp)} (${OUTLOOK_MODEL_NOT_PASSED})`;
-}
-
-const RIGHT = (hit: boolean | null) => (hit === null ? 'no side taken' : hit ? 'right' : 'wrong');
-/** No lean takes no side, so it is neither right nor wrong. */
-const verdict = (hit: boolean | null) => (hit === null ? '' : `: ${RIGHT(hit)}`);
-
-/** A finished result first, as the row-label spec v2 §4 says it: "yes, +0.11%". */
-function resultWords(ret: number): string {
-  if (ret === 0) return 'unchanged';
-  return `${ret > 0 ? 'yes' : 'no'}, ${pctText(ret)}`;
-}
-
-function LastResult({ result, history }: { result: OutlookResult; history: OutlookResult[] }) {
-  const prior = outlookPriorName(result.day);
-  return (
-    <section
-      aria-labelledby="outlook-result-heading"
-      className="space-y-2 border-t border-line pt-3 text-sm"
-      data-testid="outlook-result"
-    >
-      <h3 id="outlook-result-heading" className="font-medium">
-        3. How it went: {outlookSessionWords(result.day)}
-      </h3>
-      {result.outcomes.map((o) => (
-        <div key={o.index} className="space-y-1">
-          <p className="font-medium">
-            {OUTLOOK_INDEX_FULL_NAMES[o.index]}
-            {o.rebuiltClose ? (
-              <span className="font-normal text-ink-muted">
-                {' '}
-                (rebuilt close until the official one arrives)
-              </span>
-            ) : null}
-          </p>
-          {o.leftOut ? (
-            <p className="text-ink-muted" data-testid="outlook-left-out">
-              {outlookLeftOutLine(o)}
-            </p>
-          ) : null}
-          <ul className="space-y-1">
-            {outlookResultRows(o, result.snapshots, result.calls).map((r) => (
-              <li key={r.label} className="flex flex-wrap items-baseline gap-x-2">
-                <span>
-                  {outlookLabelWords(r.label, prior)}: {resultWords(r.ret)}.
-                </span>
-                <span className="text-ink-muted">
-                  {r.benchmark
-                    ? `Benchmark ${leanWords(r.benchmark.pUp)}${verdict(r.benchmark.hit)}.`
-                    : 'Benchmark: no number in time.'}
-                  {r.model ? ` ML model ${leanWords(r.model.pUp)}${verdict(r.model.hit)}.` : ''}
-                  {r.call
-                    ? ` You: ${r.call.direction}, ${Math.round(r.call.confidence)}% sure: ${RIGHT(r.call.hit)}.`
-                    : ''}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      <OutlookResultsMatrix history={history} />
-    </section>
-  );
 }
