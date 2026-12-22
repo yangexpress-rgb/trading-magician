@@ -374,7 +374,7 @@ def test_first_test_end_to_end(monkeypatch, tmp_path):
 
     fr = _freeze_now(monkeypatch)
     write_store(tmp_path / "bars", n_days=24, symbols=tuple(f"S{k:02d}" for k in range(6)))
-    r = first_test(str(tmp_path / "bars"), str(tmp_path / "out"), None, workers=1, freeze=fr, log=lambda *_: None)
+    r = first_test(str(tmp_path / "bars"), str(tmp_path / "out"), None, workers=1, freeze=fr, log=lambda *_: None, rows_dir=tmp_path / "rows")
     assert r["family"]["tests_in_bh"] == 32 and "vwap" not in r["family"]["level_types"]
     assert len(r["tests"]) == 36
     assert all(not x["in_family"] and not x["bh"] for x in r["tests"] if x["level_type"] == "vwap")
@@ -382,6 +382,30 @@ def test_first_test_end_to_end(monkeypatch, tmp_path):
     assert "vwap twap" in r["comparability"] and "vah mirror" in r["comparability"]
     text = (tmp_path / "out" / "first_test.md").read_text()
     assert "Freeze record: frozen at 2026-12-22T00:00:00Z" in text and "over 32 tests" in text
+    assert "## Member-days (C5" in text and "shuffled diff" in text and "vs mirror" in text
+    # amendment D: real minus mirror and minus random per test; real minus TWAP for VWAP
+    assert set(r["by_arm"]["val rejection 30"]) == {"mirror", "random"} and set(r["by_arm"]["vwap rejection 30"]) == {"twap"}
+    assert len(r["tests_shuffled"]) == 36 and r["shuffled_seed"] == 1
+    # §9 step 6: every event with an outcome as a row; the rows reproduce the sums
+    import pyarrow.parquet as pq
+
+    rows = pq.read_table(tmp_path / "rows" / "events.parquet").to_pydict()
+    sums = np.load(tmp_path / "rows" / "sums.npy")
+    sha = dict(line.split("  ")[::-1] for line in (tmp_path / "rows" / "SHA256SUMS").read_text().splitlines())
+    assert sha["events.parquet"] == hashlib.sha256((tmp_path / "rows" / "events.parquet").read_bytes()).hexdigest()
+    assert len(rows["symbol"]) == r["rows"]["event_rows"] > 0
+    assert set(rows) == {"symbol", "day", "level_type", "kind", "side", "behaviour", "approach_minute", "class_minute", "entry_minute", "u", "outcome_30", "outcome_60", "paired_out", "near_fixed"}
+    for x in r["tests"]:
+        if x["level_type"] == "vwap":
+            continue
+        on = [i for i in range(len(rows["symbol"])) if rows["level_type"][i] == x["level_type"] and rows["behaviour"][i] == x["behaviour"] and not rows["paired_out"][i] and math.isfinite(rows[f"outcome_{x['horizon']}"][i])]
+        real = [i for i in on if rows["kind"][i] == "real"]
+        assert len(real) == x["n_real"] and len(on) - len(real) == x["n_placebo"]
+        if real and len(on) > len(real):
+            mr = sum(rows[f"outcome_{x['horizon']}"][i] / rows["u"][i] for i in real) / len(real)
+            mp = sum(rows[f"outcome_{x['horizon']}"][i] / rows["u"][i] for i in on if i not in real) / (len(on) - len(real))
+            assert mr - mp == pytest.approx(x["diff_u"], abs=1e-9)
+    assert sums.shape[0] == r["sessions"]["count"]
 
 
 def test_committed_freeze_matches_the_code():

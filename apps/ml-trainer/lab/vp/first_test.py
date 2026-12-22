@@ -1,6 +1,6 @@
 """The first test of the volume-profile levels study (spec v1.3, §10; amendments B2, B4, C1-C5, K4).
 
-    python -m lab.vp first-test --dir <minute folder> --out <report folder> [--workers N]
+    python -m lab.vp first-test --dir <minute folder> --out <report folder> [--rows <folder>] [--workers N]
 
 Reads 2016-2019 only (2020 onward stays sealed). This is the only command that computes outcomes
 at real levels on unmodified data. It refuses to run unless the definitions hash, the lab/vp code
@@ -12,10 +12,16 @@ The family is the one the stage 0 verification at the frozen hash decided: K3 fa
 condition, so K4 applies: Benjamini-Hochberg runs over the 32 tests of the eight fixed level types,
 and VWAP's four tests against its TWAP control are computed the same way and reported
 descriptively, outside BH.
+
+Beside each test the report shows real minus mirror and real minus random separately (amendment
+D, §8; real minus TWAP for VWAP) and the same tests at seed 1 of the shuffled levels (C4). Every
+event with an outcome, real and placebo, is written as one row, and the per-session sums array is
+saved, both with their sha256 (§9 step 6, §12), so every figure can be recomputed from the rows.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import time
@@ -29,11 +35,14 @@ import numpy as np
 from . import verify as V
 from .definitions import BEHAVIOURS, DEFINITIONS, FIRST_TEST_FROM, FIRST_TEST_TO, HORIZONS, LEVEL_TYPES, VERSION, definitions_hash
 from .events import name_day_events
-from .pipeline import build_levels, pack, real_levels
+from .pipeline import build_levels, day_events, pack, real_levels
 from . import stats as S  # as a module: pytest collects *_test.py files, and must find no test_ names here
 from .store import Daily, manifests, read_day, regular
 
 FREEZE = Path(__file__).with_name("first_test_freeze.json")
+ROWS_DIR = Path.home() / "Downloads" / "ml_store" / "vp-first-test"  # not cloud-synced (owner, 2026-12-22)
+SHUFFLED_SEED = 1
+ROW_COLUMNS = ("symbol", "day", "level_type", "kind", "side", "behaviour", "approach_minute", "class_minute", "entry_minute", "u", "outcome_30", "outcome_60", "paired_out", "near_fixed")
 FROZEN = Path(__file__).with_name("frozen.json")
 T = DEFINITIONS["test"]
 
@@ -80,6 +89,7 @@ def _session(args: tuple[Any, int]) -> dict[str, Any]:
     rows = np.flatnonzero(np.asarray(tab["day"]) == t)
     bars = read_day(d)
     packed: list[tuple] = []
+    out_rows: list[tuple] = []
     notes: Counter = Counter()
     for i in rows:
         s = str(tab["symbol"][i])
@@ -87,10 +97,38 @@ def _session(args: tuple[Any, int]) -> dict[str, Any]:
         if why:
             notes[why] += 1
         packed.extend(pack(int(i), e) for e in evs)
-    return {"t": t, "sums": S.day_sums(packed), "events": V.event_counts(packed), "notes": notes}
+        out_rows.extend(event_row(e) for e in evs if any(math.isfinite(o) for o in e.outcome))
+    shuffled, n = day_events(tab, rows, bars, d.close_minute, "control", seed=SHUFFLED_SEED, rows_by_symbol=V._W["by_symbol"])
+    notes.update({f"shuffled seed {SHUFFLED_SEED}: {k}": v for k, v in n.items()})
+    return {"t": t, "sums": S.day_sums(packed), "shuffled": S.day_sums(shuffled), "events": V.event_counts(packed), "rows": out_rows, "notes": notes}
 
 
-def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, freeze: dict[str, Any] | None = None, log=print) -> dict[str, Any]:
+def event_row(e: Any) -> tuple:
+    return (
+        e.symbol, e.day, e.level_type, e.kind, e.side, e.behaviour, e.approach_minute, e.class_minute, e.entry_minute,
+        e.u, e.outcome[0], e.outcome[1], e.kind.endswith("_paired_out"), bool(e.near_fixed),
+    )
+
+
+def write_rows(rows: list[tuple], sums: np.ndarray, days: list[str], folder: Path) -> dict[str, Any]:
+    """Every event with an outcome as one Parquet row, the per-session sums, and SHA256SUMS."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    folder.mkdir(parents=True, exist_ok=True)
+    cols = list(zip(*rows)) if rows else [[] for _ in ROW_COLUMNS]
+    table = pa.table({c: list(v) for c, v in zip(ROW_COLUMNS, cols)})
+    pq.write_table(table, folder / "events.parquet")
+    np.save(folder / "sums.npy", sums, allow_pickle=False)
+    (folder / "sums_days.json").write_text(json.dumps({"days": days, "axes": ["session", "test (type x behaviour x horizon)", "kind (real, mirror, random, twap)", "stat (n, sum of outcome in u, sum of outcome as a fraction)"]}) + "\n")
+    files = {}
+    for name in ("events.parquet", "sums.npy", "sums_days.json"):
+        files[name] = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+    (folder / "SHA256SUMS").write_text("".join(f"{h}  {n}\n" for n, h in files.items()))
+    return {"folder": str(folder), "event_rows": len(rows), "sha256": files}
+
+
+def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, freeze: dict[str, Any] | None = None, log=print, rows_dir: str | Path | None = None) -> dict[str, Any]:
     freeze = load_freeze() if freeze is None else freeze
     why = check_freeze(freeze)
     if why:
@@ -111,21 +149,34 @@ def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4,
     log(f"pass 1 done: {arrays['symbol'].size} judged member-days, {time.time() - started:.0f}s")
     n_tests = len(LEVEL_TYPES) * len(BEHAVIOURS) * len(HORIZONS)
     sums = np.zeros((len(days), n_tests, S.N_KINDS, 3))
+    shuffled = np.zeros_like(sums)
+    rows: list[tuple] = []
     events: Counter = Counter()
     notes: Counter = Counter()
     with ProcessPoolExecutor(max_workers=workers, initializer=V._init, initargs=(str(work),)) as pool:
         for k, r in enumerate(pool.map(_session, [(d, t) for t, d in enumerate(days)], chunksize=4)):
             sums[r["t"]] = r["sums"]
+            shuffled[r["t"]] = r["shuffled"]
+            rows.extend(r["rows"])
             events.update({(days[r["t"]].day[:4], *x): v for x, v in r["events"].items()})
             notes.update(r["notes"])
             if (k + 1) % 100 == 0:
                 log(f"pass 2: {k + 1}/{len(days)} sessions, {time.time() - started:.0f}s")
     year = np.array([int(d.day[:4]) for d in days])
     tests = S.run_tests(sums, year, family)
-    by_year = {}
+    tests_shuffled = S.run_tests(shuffled, year, family)
+    by_year, by_arm = {}, {}
     for x in tests:
         k = S.test_index(LEVEL_TYPES.index(x.level_type), BEHAVIOURS.index(x.behaviour), HORIZONS.index(x.horizon))
-        by_year[f"{x.level_type} {x.behaviour} {x.horizon}"] = per_year(sums[:, k], year)
+        name = f"{x.level_type} {x.behaviour} {x.horizon}"
+        by_year[name] = per_year(sums[:, k], year)
+        by_arm[name] = {
+            arm: dict(zip(("diff_u", "se_u", "n_real", "n_placebo"), S.clustered_diff(sums[:, k, 0, :2], sums[:, k, ki, :2])))
+            for ki, arm in ((1, "mirror"), (2, "random"), (3, "twap"))
+            if sums[:, k, ki, 0].sum() > 0 or (arm == "twap") == (x.level_type == "vwap")
+        }
+    saved = write_rows(rows, sums, [d.day for d in days], Path(rows_dir) if rows_dir else ROWS_DIR)
+    log(f"rows: {saved['event_rows']} events with an outcome in {saved['folder']}")
     every = V.event_tables(events, Counter())["all_years"]
     comparable = {key: V.rates(v) for key, v in every.items()}
     report = {
@@ -139,6 +190,10 @@ def first_test(folder: str, out_dir: str, daily: Daily | None, workers: int = 4,
         "daily_guards": daily is not None,
         "tests": [x.__dict__ | {"economic": x.economic, "passed": x.passed} for x in tests],
         "by_year": by_year,
+        "by_arm": by_arm,
+        "shuffled_seed": SHUFFLED_SEED,
+        "tests_shuffled": [x.__dict__ | {"economic": x.economic, "passed": x.passed} for x in tests_shuffled],
+        "rows": saved,
         "events": every,
         "comparability": comparable,
         "limitations": {"short_opening": V.short_open_names(arrays), "notes": LIMITATIONS},
@@ -184,17 +239,34 @@ def markdown(r: dict[str, Any]) -> str:
         f"Freeze record: frozen at {fr['frozen_at']} with code commit `{fr['lab_vp_commit']}`, before any real-level outcome was read. Sessions {r['sessions']['from']} to {r['sessions']['to']} ({r['sessions']['count']}). Daily guards {'on' if r['daily_guards'] else 'OFF'}. Run time {r['seconds']} s.",
         f"Family: {r['family']['name']}, Benjamini-Hochberg at q = {T['bh_q']} over {r['family']['tests_in_bh']} tests. Tests outside the family are reported descriptively.",
         "",
+        "## Member-days (C5, the unpriced line)",
+        "",
+    ]
+    md = r["member_days"]
+    cols = list(next(iter(md.values()))) if md else []
+    L += ["| year | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
+    L += [f"| {y} | " + " | ".join(str(v.get(c, 0)) for c in cols) + " |" for y, v in md.items()]
+    L += [
+        "",
         "## Tests",
         "",
         "A test passes when it is BH-significant, its difference (real minus pooled placebo, in u) is above zero, the real mean after 5 bps a side is above zero with the lower end of its date-clustered 95% interval above zero, and the difference and the net mean are both positive in at least 3 of the 4 years.",
         "",
-        "| level | behaviour | h | in BH | real n | placebo n | diff (u) | se | p | BH | net 5 bps | lower 95% | net 2 bps | years | pass |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "Real minus mirror and real minus random (real minus TWAP for VWAP) are shown beside the pooled difference (amendment D), with their date-clustered SEs. The same test at seed 1 of the shuffled levels (C4: each session judged against the levels of a different session of the same name) is in the last three columns.",
+        "",
+        "| level | behaviour | h | in BH | real n | placebo n | diff (u) | se | p | BH | net 5 bps | lower 95% | net 2 bps | years | pass | vs mirror (se) | vs random (se) | vs TWAP (se) | shuffled diff (se) | shuffled p | shuffled pass |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for x in r["tests"]:
-        L.append(f"| {x['level_type']} | {x['behaviour']} | {x['horizon']} | {'yes' if x['in_family'] else 'no (descriptive)'} | {x['n_real']} | {x['n_placebo']} | {f(x['diff_u'])} | {f(x['se_u'])} | {f(x['p'])} | {x['bh']} | {f(x['real_net'])} | {f(x['real_net_lower'])} | {f(x['real_net_low'])} | {x['years_ok']}/{x['years']} | {x['passed']} |")
+    arm = lambda name, a: "" if a not in r["by_arm"][name] else f"{f(r['by_arm'][name][a]['diff_u'])} ({f(r['by_arm'][name][a]['se_u'])})"  # noqa: E731
+    for x, z in zip(r["tests"], r["tests_shuffled"]):
+        name = f"{x['level_type']} {x['behaviour']} {x['horizon']}"
+        L.append(f"| {x['level_type']} | {x['behaviour']} | {x['horizon']} | {'yes' if x['in_family'] else 'no (descriptive)'} | {x['n_real']} | {x['n_placebo']} | {f(x['diff_u'])} | {f(x['se_u'])} | {f(x['p'])} | {x['bh']} | {f(x['real_net'])} | {f(x['real_net_lower'])} | {f(x['real_net_low'])} | {x['years_ok']}/{x['years']} | {x['passed']} | {arm(name, 'mirror')} | {arm(name, 'random')} | {arm(name, 'twap')} | {f(z['diff_u'])} ({f(z['se_u'])}) | {f(z['p'])} | {z['passed']} |")
     passed = [x for x in r["tests"] if x["passed"]]
     L += ["", f"Tests passed: {len(passed)} of {r['family']['tests_in_bh']}" + (": " + ", ".join(f"{x['level_type']} {x['behaviour']} {x['horizon']}m" for x in passed) if passed else ".")]
+    sp = [x for x in r["tests_shuffled"] if x["passed"]]
+    L += [f"Shuffled levels, seed {r['shuffled_seed']}: {len(sp)} of {r['family']['tests_in_bh']} pass" + (": " + ", ".join(f"{x['level_type']} {x['behaviour']} {x['horizon']}m" for x in sp) if sp else ".")]
+    rw = r["rows"]
+    L += ["", f"Event rows: {rw['event_rows']} events with an outcome (real and placebo) in `{rw['folder']}`: " + ", ".join(f"{n} sha256 `{h}`" for n, h in rw["sha256"].items()) + "."]
     L += ["", "## Arms beside each level type (M1: approach rate of eligible, behaviour shares of approached; counts in the json)", "", "| level arm | eligible | approach rate | rejection share | acceptance share |", "|---|---|---|---|---|"]
     L += [f"| {k} | {r['events'][k]['eligible']} | {pct(v['approach_rate'])} | {pct(v['rejection_share'])} | {pct(v['acceptance_share'])} |" for k, v in r["comparability"].items()]
     L += ["", "## By year (u; net as a fraction after 5 bps a side)", "", "| test | year | real n | placebo n | real | placebo | diff | net |", "|---|---|---|---|---|---|---|---|"]
