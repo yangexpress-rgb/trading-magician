@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { StageResult } from '../src/lab-outlook';
+import { outlookPrepare, readClosingQuotes, type StageResult } from '../src/lab-outlook';
 import {
   arrivalLog,
   awakeWindow,
@@ -431,5 +431,117 @@ describe.skipIf(isRoot)('the clock on the host', () => {
       'index outlook backup: copied to the drive (12 rows)',
       'index outlook backup: the drive is not there',
     ]);
+  });
+
+  it('asks for the closing quotes until all three are held, so the 21:30 evening does not ask', async () => {
+    // Tuesday 2027-02-02, close 21:00Z. The app's clock runs a few seconds behind this computer's.
+    const quote = (symbol: string, last: number, lastTradeAt = '2027-02-02T21:00:00Z') => ({
+      symbol,
+      last,
+      prevClose: last,
+      lastTradeAt,
+      error: null,
+    });
+    let fetchedAt = '';
+    let quotes: unknown[] = [];
+    let asked = 0;
+    const cloud = {
+      ask: async <T>(kind: string): Promise<T> => {
+        if (kind !== 'index_quotes') return { bars: {} } as T;
+        asked++;
+        return { fetchedAt, quotes } as T;
+      },
+    };
+    const offline = async () => {
+      throw new Error('offline in this test');
+    };
+    const log = (l: string) => lines.push(l);
+    const mine = newOutlookClockState();
+    const look = async (iso: string, appTime = iso) => {
+      now = at(iso);
+      fetchedAt = appTime;
+      await outlookTick(
+        {
+          ...deps(),
+          closingQuotes: (day, when) => readClosingQuotes(store.sql, cloud, day, when, log),
+          prepare: outlookPrepare(store.sql, cloud, log, undefined, offline),
+        },
+        mine,
+      );
+    };
+    const held = async () =>
+      (
+        await store.sql<{ series: string; value: number }[]>`
+          select series, value from lab.index_series
+           where day = '2027-02-02' and source = 'quote' order by series`
+      ).map((r) => [r.series, Number(r.value)]);
+    const from = lines.length;
+    const logged = () => lines.slice(from).filter((l) => l.includes('closing quotes'));
+    stage = (name, a) =>
+      name === 'outcome'
+        ? { ready: false, reason: 'not in this test' }
+        : snapshotResult(a.day, 'close');
+
+    quotes = [quote('SPX', 7300), quote('NDX', 27800), quote('VIX', 15)];
+    await look('2027-02-02T21:30:30Z');
+    expect(asked).toBe(0);
+    // 31 minutes by this computer, 30.9 by the app: refused, with each reason.
+    await look('2027-02-02T21:31:00Z', '2027-02-02T21:30:54Z');
+    expect(asked).toBe(1);
+    expect(await held()).toEqual([]);
+    expect(logged()).toEqual([
+      'index outlook: closing quotes not taken: spx: read 30 minutes after the close, too early to be final; ndx: read 30 minutes after the close, too early to be final; vix: read 30 minutes after the close, too early to be final',
+    ]);
+    // Not asked again on every look, but after 15 minutes: one stopped feed is left for later.
+    await look('2027-02-02T21:45:30Z');
+    expect(asked).toBe(1);
+    quotes = [quote('SPX', 7300), quote('NDX', 27800, '2027-02-02T19:00:00Z'), quote('VIX', 15)];
+    await look('2027-02-02T21:46:00Z');
+    expect(asked).toBe(2);
+    expect(await held()).toEqual([
+      ['spx', 7300],
+      ['vix', 15],
+    ]);
+    expect(logged().at(-1)).toBe(
+      'index outlook: closing quotes not taken: ndx: its value was struck at 2027-02-02T19:00:00Z, not at the close',
+    );
+    quotes = [quote('SPX', 7301), quote('NDX', 27800), quote('VIX', 16)];
+    await look('2027-02-02T22:01:00Z');
+    expect(asked).toBe(3);
+    expect(await held()).toEqual([
+      ['ndx', 27800],
+      ['spx', 7300],
+      ['vix', 15],
+    ]);
+    // All three held: nothing more is asked, on the clock or by the 21:30 evening.
+    await look('2027-02-02T22:16:00Z');
+    await look('2027-02-03T02:30:00Z');
+    expect(asked).toBe(3);
+    expect(stageCalls.at(-1)).toBe('snapshot:2027-02-03:close');
+    expect(logged()).toHaveLength(2);
+  });
+
+  it('stops asking for a closing quote four hours after the close', async () => {
+    const asks: string[] = [];
+    stage = () => ({ ready: false, reason: 'not in this test' });
+    const mine = newOutlookClockState();
+    // Tuesday 2027-02-09, close 21:00Z: nothing is ever held, and a failed ask is logged.
+    for (const iso of ['2027-02-09T21:31:00Z', '2027-02-10T01:00:00Z', '2027-02-10T01:15:00Z']) {
+      now = at(iso);
+      await outlookTick(
+        {
+          ...deps(),
+          closingQuotes: async (day, when) => {
+            asks.push(`${day} ${when.toISOString().slice(11, 16)}`);
+            throw new Error('no answer');
+          },
+        },
+        mine,
+      );
+    }
+    expect(asks).toEqual(['2027-02-09 21:31', '2027-02-09 01:00']);
+    expect(
+      lines.filter((l) => l === 'index outlook: closing quotes not read: no answer'),
+    ).toHaveLength(2);
   });
 });

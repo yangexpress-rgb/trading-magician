@@ -93,9 +93,14 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
       release = r;
     });
     let sawAbort = false;
+    let working: () => void = () => undefined;
+    const atGate = new Promise<void>((r) => {
+      working = r;
+    });
     const executor: LabRunExecutor = async (_spec, { report }) => {
       await report.stage('labelling');
       await report.progress(10, 100);
+      working();
       await gate;
       sawAbort = report.signal.aborted;
       await report.stage('searching');
@@ -108,6 +113,8 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     await runs.pass();
     // The pass came back while the run is still working.
     expect(runs.running).toBe(ids(2));
+    // The cancel must reach a run that is working, not one a slow machine has yet to start.
+    await atGate;
     answer = { host: true, runs: [], cancelled: [ids(2)], openings: [] };
     expect(await runs.pass()).toMatchObject({ cancelled: 1 });
     release();

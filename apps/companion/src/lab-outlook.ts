@@ -375,6 +375,34 @@ export const EVENING_REFRESH_AFTER_OPEN_MIN = 715;
 export const OUTLOOK_VX_TIMEOUT_MS = 10_000;
 
 /**
+ * Takes a session's closing values of SPX, NDX and the VIX from the app's quotes, for whichever
+ * is not held (reading 29): the publishers post them hours later. The app is asked only on the
+ * day itself. Every one still missing after the read is logged with its reason. The clock asks
+ * from 31 minutes to four hours after the close (reading 59).
+ */
+export async function readClosingQuotes(
+  sql: postgres.Sql,
+  cloud: { ask: <T>(kind: 'index_quotes', request: unknown) => Promise<T> },
+  day: string,
+  now: Date,
+  log?: (line: string) => void,
+): Promise<void> {
+  const missing = await indexSeriesMissing(sql, day, OUTLOOK_QUOTE_SERIES);
+  if (!missing.length || nyDate(now) !== day) return;
+  const taken = await fetchIndexQuoteCloses(
+    sql,
+    () => cloud.ask<IndexQuotesRead>('index_quotes', {}),
+    log ? { log } : {},
+  );
+  const not = missing.flatMap((series) => {
+    const read = taken.find((t) => t.series === series);
+    if (!read) return [`${series}: no quote in the answer`];
+    return read.status === 'not_taken' ? [`${series}: ${read.reason}`] : [];
+  });
+  if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
+}
+
+/**
  * Brings in what a run reads before it starts: the publishers' daily files;
  * for the evening snapshot the prior close's after-hours bars and the members'
  * releases; for the pre-open snapshot and the outcome the session's own
@@ -447,21 +475,10 @@ export function outlookPrepare(
       if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
     });
     if (kind === 'close') {
-      // The publishers post the session's closes hours later; the app's quotes carry them
-      // from about half an hour after the close (reading 29).
-      await attempt(`reading ${session.prior}'s closing quotes`, async () => {
-        const missing = await indexSeriesMissing(sql, session.prior, OUTLOOK_QUOTE_SERIES);
-        if (!missing.length || nyDate(now) !== session.prior) return;
-        const taken = await fetchIndexQuoteCloses(
-          sql,
-          () => cloud.ask<IndexQuotesRead>('index_quotes', {}),
-          log ? { log } : {},
-        );
-        const not = taken
-          .filter((t) => t.status === 'not_taken' && missing.includes(t.series))
-          .map((t) => `${t.series}: ${t.reason}`);
-        if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
-      });
+      // The clock has held them since the afternoon; this asks only for one still missing.
+      await attempt(`reading ${session.prior}'s closing quotes`, () =>
+        readClosingQuotes(sql, cloud, session.prior, now, log),
+      );
       const open = regularSession(session.prior)?.open;
       // The releases first: the after-hours read confirms a large move by a release out by 21:25
       // (owner, 2026-12-19), as the history does.
