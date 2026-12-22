@@ -102,6 +102,57 @@ describe('the index outlook card', () => {
     expect(t).not.toContain('58% · leans down');
   });
 
+  it('each note in the details names the run it comes from (N804)', () => {
+    const rebuiltIn = (snap: typeof EVENING) => ({
+      ...snap,
+      indexes: snap.indexes.map((i) => (i.index === 'ndx' ? { ...i, rebuiltClose: true } : i)),
+    });
+    const note = (snapshots: (typeof EVENING)[]) =>
+      text(card({ snapshots })).match(
+        /The prior close is the rebuilt one.*?\)\.( The [^.]*\.)?/,
+      )?.[0];
+    // The day the owner saw it: rebuilt in the evening, official by the pre-open run.
+    expect(note([rebuiltIn(EVENING), PREOPEN])).toBe(
+      'The prior close is the rebuilt one: the official close had not arrived (evening run). The pre-open run used the official close.',
+    );
+    expect(note([rebuiltIn(EVENING)])).toBe(
+      'The prior close is the rebuilt one: the official close had not arrived (evening run).',
+    );
+    expect(note([rebuiltIn(EVENING), rebuiltIn(PREOPEN)])).toBe(
+      'The prior close is the rebuilt one: the official close had not arrived (evening run and pre-open run).',
+    );
+    expect(note([EVENING, PREOPEN])).toBeUndefined();
+
+    const evening = text(card({ snapshots: [EVENING] }));
+    const both = text(card({ snapshots: [EVENING, PREOPEN] }));
+    const weights =
+      'Weights estimated: SPCX (4.12% of the index), until index fund holdings confirm them';
+    expect(evening).toContain(`${weights} (evening run).`);
+    expect(both).toContain(`${weights} (pre-open run).`);
+
+    const more = text(
+      card({
+        snapshots: [
+          EVENING,
+          {
+            ...PREOPEN,
+            indexes: PREOPEN.indexes.map((i) => ({
+              ...i,
+              setups: [{ name: 'strong pre-market' }] as unknown as typeof i.setups,
+              setupsNotChecked: 'not checked: 2026-12-17 missing',
+              fallbacks: [
+                { label: 'cc', source: 'premarket', reason: 'no pre-market data' },
+              ] as unknown as typeof i.fallbacks,
+            })),
+          },
+        ],
+      }),
+    );
+    expect(more).toContain('Setups that fired: strong pre-market (not yet proven; pre-open run).');
+    expect(more).toContain('Setups not checked: 2026-12-17 missing (pre-open run).');
+    expect(more).toContain('no pre-market data (pre-open run).');
+  });
+
   it('the form greys How sure? with the saved percentage beside Keep my call, a dash beside No call', () => {
     const html = card({ snapshots: [EVENING, PREOPEN], calls: [CALL] });
     // S&P 500 has a saved 70% call: the greyed box shows 70%, not the 60% default.

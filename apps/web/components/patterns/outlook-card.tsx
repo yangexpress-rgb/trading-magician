@@ -232,18 +232,24 @@ function IndexNumbers({
   );
   const preopenIn = snapshots.some((s) => s.snapshot === 'preopen');
   // Context comes from the newest snapshot that has it.
-  const newest = [...snapshots]
-    .reverse()
-    .map((s) => s.indexes.find((i) => i.index === index))
-    .filter((i) => i !== undefined);
+  const byRun = [...snapshots].reverse().flatMap((s) => {
+    const i = s.indexes.find((x) => x.index === index);
+    return i ? [{ run: RUN_NAMES[s.snapshot], i }] : [];
+  });
+  const newest = byRun.map((r) => r.i);
+  // The run each note below comes from: the two runs can differ (N804).
+  const newestRun = byRun[0]?.run ?? '';
   const pre = newest.find((i) => i.impliedMove !== null);
   const setups = newest[0]?.setups ?? [];
   const notChecked = newest[0]?.setupsNotChecked ?? null;
   const fallbacks = newest[0]?.fallbacks ?? [];
   // Shown only on a day they fire, from the newest snapshot (owner, 2026-12-19).
   const rules = newest[0]?.rules ?? [];
-  const rebuilt = newest.some((i) => i.rebuiltClose);
-  const estimated = newest.find((i) => i.weightsEstimated)?.weightsEstimated ?? null;
+  const rebuiltRuns = byRun.filter((r) => r.i.rebuiltClose).map((r) => r.run);
+  const officialRuns = byRun.filter((r) => !r.i.rebuiltClose).map((r) => r.run);
+  const rebuilt = rebuiltRuns.length > 0;
+  const estimatedIn = byRun.find((r) => r.i.weightsEstimated);
+  const estimated = estimatedIn?.i.weightsEstimated ?? null;
   const range = outlookShownRange(index, newest);
   const fitThrough = numbers.find((n) => n.model?.fitThrough)?.model?.fitThrough ?? null;
   const missing = numbers.filter((n) => n.model && n.model.missing.length > 0);
@@ -302,11 +308,14 @@ function IndexNumbers({
           })}
           {setups.length > 0 && (
             <p data-testid={`outlook-setups-${index}`}>
-              Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven).
+              Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven; {newestRun}
+              ).
             </p>
           )}
           {notChecked && (
-            <p data-testid={`outlook-setups-not-checked-${index}`}>Setups {notChecked}.</p>
+            <p data-testid={`outlook-setups-not-checked-${index}`}>
+              Setups {notChecked} ({newestRun}).
+            </p>
           )}
           {fallbacks.length > 0 && (
             <p data-testid={`outlook-fallbacks-${index}`}>
@@ -316,8 +325,8 @@ function IndexNumbers({
                   (f) =>
                     `${OUTLOOK_SOURCE_NAMES[f.source]} (${lowerFirst(outlookLabelWords(f.label, prior))}), ${f.reason}`,
                 )
-                .join('; ')}
-              .
+                .join('; ')}{' '}
+              ({newestRun}).
             </p>
           )}
           {missing.map((n) => (
@@ -329,13 +338,17 @@ function IndexNumbers({
           ))}
           {fitThrough && <p>The ML model was fitted on data through {fitThrough.slice(0, 4)}.</p>}
           {rebuilt && (
-            <p>The prior close is the rebuilt one: the official close had not arrived.</p>
+            <p data-testid={`outlook-rebuilt-${index}`}>
+              The prior close is the rebuilt one: the official close had not arrived (
+              {[...rebuiltRuns].reverse().join(' and ')}).
+              {officialRuns.length > 0 && ` The ${officialRuns[0]} used the official close.`}
+            </p>
           )}
           {estimated && (
             <p data-testid={`outlook-weights-estimated-${index}`}>
               Weights estimated: {estimated.members.join(', ')} (
               {pctText(estimated.weight).replace('+', '')} of the index), until index fund holdings
-              confirm them.
+              confirm them ({estimatedIn?.run}).
             </p>
           )}
         </div>
@@ -343,6 +356,9 @@ function IndexNumbers({
     </section>
   );
 }
+
+/** The two runs, as the card names them. */
+const RUN_NAMES = { close: 'evening run', preopen: 'pre-open run' } as const;
 
 /** "Close above Friday's close" inside a sentence: "close above Friday's close". */
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
