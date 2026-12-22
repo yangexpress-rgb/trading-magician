@@ -135,6 +135,8 @@ For each stock and date `t`, entry at **open of t+1**:
 
 Store the label horizon in the row so purging can use it (`label_end_date`).
 
+**Long gaps (owner, 2026-12-21).** A label is left empty when its window, `t` to its end day, crosses a gap of more than 20 sessions without a bar in that instrument's bars. Tickers are reused, and the bars after such a gap are often another company's (EMC stops on 2016-09-06 and returns on 2023-05-15 as a fund). The barrier label's window is all 10 days, also when a barrier was touched before the gap. The row and its end days stay, and an empty label is not in the universe median. Gaps of up to 20 sessions (long halts) change nothing. Labels stored before the rule are counted, and emptied on `--apply`, by `python -m lab.label_gaps`.
+
 ## 10\. Storage
 
 - Parquet, partitioned by year, columns: `date, instrument_id, symbol, universe, sector, <features…>`.

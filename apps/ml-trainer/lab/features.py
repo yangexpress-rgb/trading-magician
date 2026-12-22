@@ -476,24 +476,28 @@ LABEL_COLUMNS = [
 
 def label_rows(
     day: str,
-    rows: list[tuple[str, float, float, float | None, str, str]],
+    rows: list[tuple[str, float | None, float | None, float | None, str, str]],
     universe: str,
     members: set[str],
     symbol: dict[str, str],
 ) -> dict[str, list[Any]]:
-    """One (day, universe)'s label rows; y_fwd_ret_5_xs is against that universe's median that day."""
+    """One (day, universe)'s label rows; y_fwd_ret_5_xs is against that universe's median that day.
+
+    A label left empty because its window crosses a long gap in the bars (spec §9, label_gaps.py)
+    stays empty and is not in the median."""
     picked = [r for r in rows if r[0] in members]
     if not picked:
         return {}
     f5 = np.array([r[1] for r in picked], dtype=float)
-    med = float(np.median(f5))
+    known = f5[np.isfinite(f5)]
+    med = float(np.median(known)) if len(known) else float("nan")
     return {
         "date": [day] * len(picked),
         "instrument_id": [r[0] for r in picked],
         "symbol": [symbol.get(r[0], "") for r in picked],
         "universe": [universe] * len(picked),
         "y_fwd_ret_5": f5.tolist(),
-        "y_fwd_ret_10": [r[2] for r in picked],
+        "y_fwd_ret_10": [float("nan") if r[2] is None else r[2] for r in picked],
         "y_fwd_ret_5_xs": (f5 - med).tolist(),
         "y_hit_up3_dn3_10": [float("nan") if r[3] is None else r[3] for r in picked],
         "label_end_date_5": [r[4] for r in picked],
