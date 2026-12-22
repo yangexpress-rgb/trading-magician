@@ -15,7 +15,6 @@ const card = (over: Partial<Parameters<typeof OutlookCard>[0]> = {}) =>
       callWindow={WINDOW}
       calls={[]}
       snapshots={[]}
-      result={undefined}
       admin
       today="2026-12-21"
       prefs={{ timeZone: 'America/New_York', locale: 'en-US' }}
@@ -139,26 +138,16 @@ describe('the index outlook card', () => {
       card({
         callWindow: { ...WINDOW, day: '2026-12-22', open: false },
         snapshots: [EVENING, PREOPEN],
-        result: RESULT,
+        history: [RESULT],
       }),
     );
     expect(t).toContain('Calls for today closed at 9:30 AM.');
-    expect(t).toContain('3. How it went: Fri, Dec 18, 2026');
-    // Friday's session: its prior close is Thursday's. Same names and order, result first.
-    expect(t).toContain(
-      "Close above Thursday's close: yes, +0.42%. Benchmark leaned down (41% up): wrong. ML model leaned down (43% up): wrong. You: up, 60% sure: right.",
-    );
-    expect(t).toContain(
-      "Open above Thursday's close: yes, +0.11%. Benchmark leaned up (58%): right. ML model leaned up (57%): right.",
-    );
-    expect(t).not.toMatch(/Open above Thursday's close: yes, \+0\.11%[^C]*You:/);
-    expect(t).toContain('Close above the open: no, −0.41%.');
+    expect(t).toContain('3. How it went Results by date (1 session, latest Fri, Dec 18, 2026)');
+    // Only the matrix holds the result: nothing of the session is spelled out beside it.
     const r = t.slice(t.indexOf('3. How it went'));
-    expect(r.indexOf("Open above Thursday's close")).toBeLessThan(
-      r.indexOf('Close above the open'),
-    );
-    expect(r.indexOf('Close above the open')).toBeLessThan(
-      r.indexOf("Close above Thursday's close"),
+    expect(r).not.toContain("Close above Thursday's close: ");
+    expect(r).toContain(
+      '+0.42% Benchmark 41% ✗ wrong ML model 43% ✗ wrong You up, 60% sure ✓ right',
     );
   });
 
@@ -188,12 +177,8 @@ describe('the index outlook card', () => {
         })),
       })),
     });
-    expect(text(card({ result: at(0.5) }))).toContain(
-      'Close above the open: yes, +0.31%. Benchmark no lean (50%).',
-    );
-    expect(text(card({ result: at(0.497) }))).toContain(
-      'Close above the open: yes, +0.31%. Benchmark leaned down (49.70% up): wrong.',
-    );
+    expect(text(card({ history: [at(0.5)] }))).toContain('+0.31% Benchmark 50% no side');
+    expect(text(card({ history: [at(0.497)] }))).toContain('+0.31% Benchmark 49.70% ✗ wrong');
   });
 
   it('after a holiday the labels name the session before it, not the calendar day before', () => {
@@ -213,13 +198,13 @@ describe('the index outlook card', () => {
     expect(t).not.toContain('Friday');
   });
 
-  it('a flat result reads unchanged', () => {
+  it('a flat result shows a zero return', () => {
     const flat = {
       ...RESULT,
       outcomes: RESULT.outcomes.map((o) => ({ ...o, cc: 0 })),
     };
-    const t = text(card({ result: flat }));
-    expect(t).toMatch(/Close above Thursday's close: unchanged\./);
+    const t = text(card({ history: [flat] }));
+    expect(t).toContain('0.00% Benchmark 41%');
   });
 
   it('a late outcome with members left out is marked provisional; a full one is not', () => {
@@ -231,11 +216,11 @@ describe('the index outlook card', () => {
         leftOut: { members: 2, weight: 0.0031 },
       })),
     };
-    const t = text(card({ result: late }));
+    const t = text(card({ history: [late] }));
     expect(t).toContain(
-      'Provisional: 2 members left out (0.31% of weight), until the official close is in.',
+      'S&P 500: Provisional: 2 members left out (0.31% of weight), until the official close is in.',
     );
-    expect(text(card({ result: RESULT }))).not.toContain('Provisional');
+    expect(text(card({ history: [RESULT] }))).not.toContain('Provisional');
   });
 
   it('an official row with members left out is final, and says why overnight and session are empty', () => {
@@ -249,9 +234,9 @@ describe('the index outlook card', () => {
         leftOut: { members: 1, weight: 0.065 },
       })),
     };
-    const t = text(card({ result: official }));
+    const t = text(card({ history: [official] }));
     expect(t).toContain(
-      '1 member left out (6.50% of weight). No overnight or session result: members holding 6.50% of weight had no bar.',
+      'S&P 500: 1 member left out (6.50% of weight). No overnight or session result: members holding 6.50% of weight had no bar.',
     );
     expect(t).not.toContain('Provisional');
     expect(t).not.toContain('until the official close is in');
@@ -264,9 +249,45 @@ describe('the index outlook card', () => {
         leftOut: { members: 2, weight: 0.0031 },
       })),
     };
-    const l = text(card({ result: light }));
+    const l = text(card({ history: [light] }));
     expect(l).toContain('2 members left out (0.31% of weight).');
     expect(l).not.toContain('No overnight or session result');
     expect(l).not.toContain('Provisional');
+  });
+
+  it('the results matrix: closed by default, a row per date and a column per prediction', () => {
+    const older = {
+      ...RESULT,
+      day: '2026-12-17',
+      snapshots: [],
+      calls: [],
+      outcomes: RESULT.outcomes.map((o) => ({ ...o, day: '2026-12-17', co: null, oc: null })),
+    };
+    const html = card({ history: [RESULT, older] });
+    expect(html).toContain('<details data-testid="outlook-history">');
+    const matrix = html.slice(html.indexOf('data-testid="outlook-history"'));
+    expect(text(matrix)).toContain('Results by date (2 sessions, latest Fri, Dec 18, 2026)');
+    expect(text(matrix)).toContain(
+      'S&P 500 Nasdaq-100 Overnight Session Whole day Overnight Session Whole day',
+    );
+    // Newest first.
+    const newest = matrix.slice(
+      matrix.indexOf('outlook-history-2026-12-18'),
+      matrix.indexOf('outlook-history-2026-12-17'),
+    );
+    expect(text(newest)).toContain('+0.11% Benchmark 58% ✓ right ML model 57% ✓ right');
+    expect(text(newest)).toContain(
+      '+0.42% Benchmark 41% ✗ wrong ML model 43% ✗ wrong You up, 60% sure ✓ right',
+    );
+    expect(newest.match(/<td/g)).toHaveLength(6);
+    // A session without a number in time or without a result still fills every column.
+    const last = matrix.slice(matrix.indexOf('outlook-history-2026-12-17'));
+    expect(last.match(/<td/g)).toHaveLength(6);
+    expect(last.match(/No result/g)).toHaveLength(4);
+    expect(text(last)).toContain('+0.42% Benchmark —');
+  });
+
+  it('no matrix without finished sessions', () => {
+    expect(card()).not.toContain('outlook-history');
   });
 });
