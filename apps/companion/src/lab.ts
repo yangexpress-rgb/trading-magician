@@ -474,9 +474,28 @@ async function setState(
 
 /**
  * Keeps why a history is about to be replaced: every day held here and in the fresh download, with
- * both closes and their ratio (fetched over stored). The log line carries no price.
+ * both closes and their ratio (fetched over stored). The log line carries no price. A failure here
+ * is logged and never stops the history from being replaced: the outlook's outcome waits for every
+ * member's bar (owner's review of PR 755).
  */
 async function logRebase(
+  sql: postgres.Sql,
+  t: Target,
+  reason: string,
+  fetched: readonly { day: string; close: number; raw: number | null }[],
+  log?: (line: string) => void,
+): Promise<void> {
+  try {
+    await keepRebase(sql, t, reason, fetched, log);
+  } catch (error) {
+    // The database's own message can quote the row, so only its code or kind is logged.
+    const kind =
+      (error as { code?: string })?.code ?? (error instanceof Error ? error.name : 'unknown error');
+    log?.(`lab bars: ${t.symbol} ${reason}; what triggered it was not kept (${kind})`);
+  }
+}
+
+async function keepRebase(
   sql: postgres.Sql,
   t: Target,
   reason: string,

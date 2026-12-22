@@ -355,6 +355,42 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(state).toEqual({ status: 'ok', last: '2026-12-18' });
   });
 
+  it('replaces a re-based history even when what triggered it cannot be kept', async () => {
+    const id = MEMBERS[5]!.id;
+    const oldest = async () => {
+      const [r] = await store.sql<{ close: number }[]>`
+        select close from lab.bar where instrument_id = ${id} and bar_size = '1d' order by day limit 1`;
+      return r!.close;
+    };
+    const before = await oldest();
+    // Its newest day is still to come, so the next pass reads the overlap again.
+    await store.sql`delete from lab.bar where instrument_id = ${id} and day > '2026-12-17'`;
+    await store.sql`
+      update lab.bar_state set last_day = '2026-12-17', tried_for = null where instrument_id = ${id}`;
+    rebase.set('S06', { before: '2026-12-17', factor: 0.97 });
+    await store.sql`alter table lab.bar_rebase add constraint refuse check (symbol <> 'S06') not valid`;
+    const logged: string[] = [];
+    try {
+      const first = await pass(new Date('2026-12-19T01:00:00Z'), (line) => logged.push(line));
+      expect(first.rebased).toBe(1);
+      const second = await pass(new Date('2026-12-19T01:00:00Z'));
+      expect(second.rebased).toBe(0);
+    } finally {
+      await store.sql`alter table lab.bar_rebase drop constraint refuse`;
+    }
+    expect(await oldest()).toBeCloseTo(before * 0.97, 9);
+    const [state] = await store.sql<{ status: string }[]>`
+      select status from lab.bar_state where instrument_id = ${id}`;
+    expect(state!.status).toBe('ok');
+    // Said once, with the database's code and no price.
+    expect(logged.filter((l) => l.includes('S06'))).toEqual([
+      'lab bars: S06 adjusted history re-based; what triggered it was not kept (23514)',
+    ]);
+    const [kept] = await store.sql<{ n: number }[]>`
+      select count(*)::int as n from lab.bar_rebase where symbol = 'S06'`;
+    expect(kept!.n).toBe(0);
+  });
+
   it('ranks the universe without a member whose bars stopped, and names it', async () => {
     stopAfter.set('S03', '2026-12-18');
     // Monday Dec 21 closes; S03's feed has nothing after Friday Dec 18.
