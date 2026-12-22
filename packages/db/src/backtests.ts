@@ -17,6 +17,7 @@ import {
   runOutcome,
   type RunOutcome,
   storedOutcome,
+  supersededRuns,
   summaryOutcome,
   TIMELINE_PAGE_ROWS,
   type InstrumentRef,
@@ -42,7 +43,7 @@ import {
   initialCapitalProblem,
   normaliseCapital,
 } from '@tm/domain';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import { assertWithinLimit } from './entitlements';
@@ -122,6 +123,17 @@ export interface BacktestRunSummary {
   failure: RunFailure | null;
   /** N788 (spec Dec 18 P2-9): where the run's data came from, as one label. */
   provenance: Provenance;
+  /**
+   * N802: the newest completed run with the same rules and inputs, when it is a later one; null
+   * for the run whose figures stand. Lists and single runs carry it.
+   */
+  supersededBy: SupersededBy | null;
+}
+
+/** N802: the later run whose figures stand in place of this one's. */
+export interface SupersededBy {
+  id: string;
+  createdAt: Date;
 }
 
 /** N775: what a running back test last reported. */
@@ -191,7 +203,14 @@ const summaryColumns = {
 
 type SummaryRow = Omit<
   BacktestRunSummary,
-  'inputs' | 'metrics' | 'dataEra' | 'outcome' | 'progress' | 'failure' | 'provenance'
+  | 'inputs'
+  | 'metrics'
+  | 'dataEra'
+  | 'outcome'
+  | 'progress'
+  | 'failure'
+  | 'provenance'
+  | 'supersededBy'
 > & {
   inputs: unknown;
   metrics: unknown;
@@ -226,8 +245,18 @@ const toSummary = ({ attempts, ...r }: SummaryRow): BacktestRunSummary => {
     queuePosition: r.queuePosition === null ? null : Number(r.queuePosition),
     // A heartbeat only means something while the run is running.
     progress: r.status === 'running' ? ((r.progress as BacktestProgress | null) ?? null) : null,
+    supersededBy: null,
   };
 };
+
+/** Marks each run that a later one replaces; `runs` holds the strategy's newest runs. */
+function withSuperseded(runs: BacktestRunSummary[]): BacktestRunSummary[] {
+  const by = supersededRuns(runs);
+  return runs.map((r) => {
+    const later = by.get(r.id);
+    return later ? { ...r, supersededBy: { id: later.id, createdAt: later.createdAt } } : r;
+  });
+}
 
 function selectRuns(tx: Transaction) {
   return tx
@@ -458,8 +487,34 @@ export async function getBacktest(tx: Transaction, runId: string): Promise<Backt
     .where(eq(backtestRuns.id, runId));
   if (!row) throw new StrategyError('not_found', 'Back test not found');
   const { result, ...summary } = row;
+  const run = toSummary(summary);
+  const later =
+    run.status === 'completed'
+      ? await tx
+          .select({
+            id: backtestRuns.id,
+            status: backtestRuns.status,
+            definitionHash: backtestRuns.definitionHash,
+            inputs: backtestRuns.inputs,
+            createdAt: backtestRuns.createdAt,
+          })
+          .from(backtestRuns)
+          .where(
+            and(
+              eq(backtestRuns.strategyId, run.strategyId),
+              eq(backtestRuns.definitionHash, run.definitionHash),
+              eq(backtestRuns.status, 'completed'),
+              gt(backtestRuns.createdAt, run.createdAt),
+            ),
+          )
+      : [];
+  const by = supersededRuns([
+    run,
+    ...later.map((l) => ({ ...l, inputs: l.inputs as BacktestInputs })),
+  ]).get(run.id);
   return {
-    ...toSummary(summary),
+    ...run,
+    supersededBy: by ? { id: by.id, createdAt: by.createdAt } : null,
     dataVersions: summary.dataVersions,
     result: (result ?? null) as BacktestRunResult | null,
   };
@@ -478,7 +533,7 @@ export async function listBacktests(
       .where(eq(backtestRuns.strategyId, strategyId))
       .orderBy(desc(backtestRuns.createdAt))
       .limit(limit);
-    return rows.map(toSummary);
+    return withSuperseded(rows.map(toSummary));
   }
   const rows = await tx
     .select(listColumns)
@@ -487,7 +542,7 @@ export async function listBacktests(
     .where(eq(backtestRuns.strategyId, strategyId))
     .orderBy(desc(backtestRuns.createdAt))
     .limit(limit);
-  return rows.map(toSummary);
+  return withSuperseded(rows.map(toSummary));
 }
 
 /** The latest completed run, for the activation gate (§7.4). */

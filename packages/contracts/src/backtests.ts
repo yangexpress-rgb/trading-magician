@@ -84,6 +84,8 @@ export interface BacktestRunSummaryDto {
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */
   provenance: Provenance;
+  /** N802: the later run with the same rules and inputs, whose figures stand; null for that one. */
+  supersededBy: { id: string; createdAt: string } | null;
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {

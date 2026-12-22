@@ -91,6 +91,11 @@ three. A re-run of S00393 on 2026-12-22 showed a second case like SE, not in the
 its member list lacked the stock: XL Group, bought by AXA in September 2018, sold in December 2020
 at another security's price.
 
+A stored run is also out of date once the same back test has been run again on newer rules or data.
+Such a run is marked "Superseded" wherever its results are shown, naming the later run (N802). The
+first marked are the stored runs behind S00402, S00429 and S00431, replaced by the runs of
+2026-12-22.
+
 ## Consequences
 
 - A run on a group with former members can differ from the same run before this, in both directions.
