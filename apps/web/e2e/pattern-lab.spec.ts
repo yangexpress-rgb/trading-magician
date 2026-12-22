@@ -222,7 +222,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     'Typical one-day move: about ±1.74% (from the VIX at 20.00, scaled to the Nasdaq-100).',
   );
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
-    'Washout bounce (not yet proven)',
+    'Washout bounce (not yet proven; evening run)',
   );
   await expect(outlook.getByTestId('outlook-weights-estimated-ndx')).toContainText(
     'Weights estimated: ANT, SPCX (8.10% of the index)',
