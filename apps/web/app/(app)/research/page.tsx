@@ -1,6 +1,7 @@
 import {
   activeOptionsFeed,
   chartableInstrument,
+  instrumentForSymbol,
   listTenantInstruments,
   usableFundamentalsFeed,
   withTenant,
@@ -51,7 +52,15 @@ export default async function ResearchPage({
     }),
   );
   // Without a symbol in the address, open on the one last looked at in this browser (N279).
-  const askedFor = one(params.instrument);
+  // Or by symbol, such as the sidebar banner's SPY and QQQ rows (N799).
+  const bySymbol = one(params.symbol)?.trim().toUpperCase();
+  const symbolMatch = bySymbol
+    ? (instruments.find((i) => i.symbol === bySymbol) ??
+      (await withTenant(appDb(), tenant, (tx) => instrumentForSymbol(tx, bySymbol))))
+    : undefined;
+  if (symbolMatch && !instruments.some((i) => i.id === symbolMatch.id))
+    instruments.push(symbolMatch);
+  const askedFor = one(params.instrument) ?? symbolMatch?.id;
   const last = askedFor ? null : parseLastView((await cookies()).get(LAST_VIEW_COOKIE)?.value);
   const wanted = askedFor ?? last?.instrumentId;
   // Any registered real stock, ETF or index charts, whoever looked it up first (N659):
