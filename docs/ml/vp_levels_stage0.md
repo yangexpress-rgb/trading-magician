@@ -47,8 +47,7 @@ Readings accepted at review (v1.2 replaces their numbers):
    VAL-rejection difference on the planted copy minus the same on unplanted data must be 0.3u ±
    0.02u at both horizons; only that increment is printed. Flags: with k = 2.0 both VAL-rejection
    cells must pass every bar.
-7. Step 5 (I2) counts seeds with any BH-significant test with a positive difference; at most 3 of
-   20. Step 2 (I3) uses the owner's names if given, else the 30 largest members at 2019-12-31 by
+7. Step 5 (I2) counts seeds with any BH-significant test with a positive difference; at most 3 of 20. Step 2 (I3) uses the owner's names if given, else the 30 largest members at 2019-12-31 by
    filed shares × raw close plus AMD, ORCL, ACN.
 8. Step 5's control takes each name-day's levels (and VWAP path) from a different session of the
    same name drawn at random, scaled by the ratio of the prior closes; u stays the day's own.
