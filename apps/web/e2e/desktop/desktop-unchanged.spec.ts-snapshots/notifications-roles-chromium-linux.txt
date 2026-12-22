@@ -27,6 +27,12 @@
   - button
   - link:
     - /url:
+  - link:
+    - /url:
+  - link:
+    - /url:
+  - link:
+    - /url:
   - paragraph:
   - button
 - main:
