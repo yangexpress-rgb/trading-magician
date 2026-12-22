@@ -1,9 +1,9 @@
 {
   "version": "vp-levels 1.3",
   "definitions_sha256": "296b85f3356000e7baf439c988e97c537b66a2aefbf1e7ca6171d41aa7791416",
-  "lab_vp_code_sha256": "1b4fb3ebe6c1716e1558c63793ad518f7a37f9d33b62f439ec127b57a62279c4",
-  "lab_vp_commit": "62e449ee86b22c0f2d141cb47a5aed2662b1635a",
-  "frozen_at": "2026-12-22T12:39:40Z",
+  "lab_vp_code_sha256": "2f58115388ce393d2ce30af3deacc86bbb9c2b8db2e82dab13f57042d4575211",
+  "lab_vp_commit": "b604d659dd5b365abfa7f4c051133fb7ea2f1053",
+  "frozen_at": "2026-12-22T13:59:58Z",
   "family": {
     "name": "K4",
     "level_types": [
@@ -23,5 +23,5 @@
     "from": "2016-01-04",
     "to": "2019-12-31"
   },
-  "note": "Frozen before any real-level outcome is read. The commit adding this file is the timestamp's record; lab_vp_commit is the commit whose lab/vp Python files lab_vp_code_sha256 covers. Any change to them, or to the definitions, after this is a new trial (B3)."
+  "note": "Frozen before any real-level outcome is read. The commit adding this file is the timestamp's record; lab_vp_commit is the commit whose lab/vp Python files lab_vp_code_sha256 covers. Any change to them, or to the definitions, after this is a new trial (B3). Renewed twice before any outcome was read: for a CI import fix, and for the owner's additions (shuffled seed 1, event rows, per-arm differences, member-days table)."
 }
