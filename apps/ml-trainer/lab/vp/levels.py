@@ -63,7 +63,8 @@ def profile(high: np.ndarray, low: np.ndarray, volume: np.ndarray, close: float)
     centre = (np.arange(vol.size) + base + 0.5) * width
     near = np.abs(centre - close)
     top = vol.max()
-    ties = np.flatnonzero(vol >= top * (1 - 1e-12))
+    tie = 1e-9 * top
+    ties = np.flatnonzero(vol >= top - tie)
     poc = int(ties[np.lexsort((ties, near[ties]))[0]])
     total = vol.sum()
     need = P["value_area_share"] * total * (1 - 1e-12)
@@ -72,7 +73,9 @@ def profile(high: np.ndarray, low: np.ndarray, volume: np.ndarray, close: float)
     while acc < need:
         up = vol[hi + 1] if hi + 1 < vol.size else -1.0
         dn = vol[lo - 1] if lo > 0 else -1.0
-        if up > dn or (up == dn and near[hi + 1] <= near[lo - 1]):
+        # bins this close hold the same volume: the cumulative sum leaves dust of ~1e-11 (§9 step 1,
+        # TROW 2016-05-16), so a tie is judged with the same tolerance as the dust clean
+        if up > dn + tie or (abs(up - dn) <= tie and near[hi + 1] <= near[lo - 1]):
             hi += 1
             acc += up
         else:

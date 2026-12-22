@@ -78,6 +78,21 @@ def test_profile_agrees_with_second_build():
         assert max(abs(x - y) for x, y in zip((main.poc_bin, main.val_bin, main.vah_bin), alt)) <= 1
 
 
+def test_value_area_ties_survive_float_dust():
+    # §9 step 1 found TROW 2016-05-16: one bar over 38 bins gives neighbours the same volume, and the
+    # cumulative sum's ~1e-11 dust used to decide the tie instead of the nearer-the-close rule
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        c = 74.13
+        mid = c + rng.normal(0, 0.1, 300)
+        span = rng.uniform(0.005, 0.04, 300)
+        high, low = np.r_[mid + span, 74.94], np.r_[mid - span, 73.57]
+        vol = np.r_[rng.integers(1, 60, 300).astype(float) * 7, 126897.0]
+        main = profile(high, low, vol, c)
+        alt = profile_alt(list(zip(high, low, vol)), c)
+        assert (main.poc_bin, main.val_bin, main.vah_bin) == alt
+
+
 def test_profile_small_case():
     # close 100 -> bins of 0.05; three bars
     high = np.array([100.04, 100.14, 100.24])
