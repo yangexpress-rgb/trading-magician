@@ -12,7 +12,11 @@ Second amendments (v1.2): https://drive.google.com/file/d/1epZSzG-pEhg_KzUBnNpY3
 Third amendments (v1.3): https://drive.google.com/file/d/1QuQByTAn12xS-yFkn7ZUiAQ5gKdlDVvd/view
 (K VWAP's control = running TWAP, L step 1 on 2,000 name-days, M comparability in the report)
 K2 revised (v1.3, before its freeze is used): https://drive.google.com/file/d/1ujTPJD6EsrtR9JCbBZkaIgYbMYs9wBkn/view
-(K2a G for TWAP against the eight fixed levels, K2b VWAP test days, K2c K3 on test days)
+(K2b VWAP test days, K2c K3 on test days)
+K2a final and K3 accepted (owner, 2026-12-22, project thread): rule G is not applied to the TWAP
+control; K3 gains a fifth condition (shares of real VWAP and TWAP rows within 0.5u of a fixed level
+at 09:45 within 5 points). The definitions are closed after this refreeze: anything found before
+the first test is reported as a limitation, not changed.
 """
 
 from __future__ import annotations
@@ -87,12 +91,12 @@ DEFINITIONS: dict = {
         # the prior session's range, 10 draws then skipped and counted. VWAP (K1): one control, the
         # running TWAP = mean of each regular 1-minute bar's (high + low + close) / 3 from 09:30
         # through the current bar; judged for eligibility and events exactly as VWAP. Every placebo
-        # at least 0.5u from every real level at 09:45 (VWAP at 09:44), else skipped and counted (G);
-        # for TWAP the real levels are the eight fixed levels only, not VWAP (K2a). TWAP is the mean
-        # over the regular bars that exist; a missing minute is not filled.
+        # at least 0.5u from every real level at 09:45 (VWAP at 09:44), else skipped and counted (G).
+        # Rule G is not applied to the TWAP control (K2a final). TWAP is the mean over the regular
+        # bars that exist; a missing minute is not filled.
         "min_distance_from_real": 0.5,
         "vwap_control": "running TWAP of typical price from 09:30",
-        "twap_g_levels": "the eight fixed levels only (K2a)",
+        "twap_g": "not applied (K2a final)",
         # K2b: a name-day is a VWAP test day only when TWAP and VWAP are at least 0.5u apart at 09:45
         # (both read at the close of the last bar before 09:45). On other name-days neither the
         # real VWAP row nor the TWAP row enters the VWAP tests; both are kept, marked paired out,
@@ -109,10 +113,11 @@ DEFINITIONS: dict = {
         # K3, read on counts before any outcome, on VWAP test days only for both arms (K2c): the TWAP control is accepted if, over all years, its
         # approach rate is within 10 points of real VWAP's, its rejection and acceptance shares (of
         # approached) each within 5 points, and it has at least 5,000 events with an outcome per
-        # behaviour. Else K4: VWAP leaves the family, BH over 32, VWAP reported descriptively.
-        # The choice is recorded here before the first test's freeze.
-        "k3": {"approach_points": 10, "share_points": 5, "min_events_per_behaviour": 5000},
-        "family": "pending K3: 36 tests with VWAP, or 32 without (K4)",
+        # behaviour, and the shares of its rows and of real VWAP's within 0.5u of any fixed level at
+        # 09:45 are within 5 points (K2a final). Else K4: VWAP leaves the family, BH over 32, VWAP
+        # reported descriptively, with no further redesign.
+        "k3": {"approach_points": 10, "share_points": 5, "min_events_per_behaviour": 5000, "near_fixed_share_points": 5},
+        "family": "owner accepted K3 (2026-12-22): 36 tests with VWAP if the five K3 conditions hold in the verification at this hash, else 32 without VWAP (K4); the verification report states which, and the first-test freeze records it",
         "se": "clustered by date",
         "bh_q": 0.05,
         "tests": 36,

@@ -26,7 +26,7 @@ import hashlib
 import subprocess
 
 from .definitions import DEFINITIONS, HORIZONS, LEVEL_TYPES, VERSION, definitions_hash
-from .pipeline import BEHAV, KINDS, STEP3_SAMPLE, build_levels, day_events, key_hash, plant_events, step1_summary
+from .pipeline import BEHAV, KINDS, SHORT_OPEN_BARS, STEP3_SAMPLE, build_levels, day_events, key_hash, plant_events, step1_summary
 from .stats import N_KINDS, clustered_diff, day_sums, run_tests, test_index
 from .store import Day, Daily, manifests, read_day
 
@@ -184,6 +184,7 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
         "placebos_at_real_levels": placebo_counts(placebos),
         "events_at_real_levels": event_tables(events, placebos),
         "vwap_test_days": vwap_test_days(events, p1.judged, p1.short_open),
+        "limitations": {"short_opening": short_open_names(arrays)},
         "step1": step1_summary(p1.step1) | {"rows": p1.step1},
         "step2": "run separately: python -m lab.vp precheck",
         "step3": step3,
@@ -231,12 +232,14 @@ def vwap_test_days(c: Counter, judged: Counter, short_open: Counter) -> dict[str
 def event_counts(rows: list[tuple]) -> Counter:
     """(type, kind, count) from packed rows: counts only."""
     c: Counter = Counter()
-    for _, ti, ki, bi, _, o30, o60, _ in rows:
+    for _, ti, ki, bi, _, o30, o60, _, near, *_ in rows:
         b = BEHAV[bi]
         if b == "skipped":
             continue
         key = (LEVEL_TYPES[ti], KINDS[ki])
         c[key + ("eligible",)] += 1
+        if LEVEL_TYPES[ti] == "vwap":
+            c[key + ("near_fixed_level",)] += int(near)  # K2a final: within 0.5u of a fixed level at 09:45
         if b != "none":
             c[key + ("approached",)] += 1
         if b in ("rejection", "acceptance", "unresolved"):
@@ -286,8 +289,47 @@ def event_tables(c: Counter, placebos: Counter) -> dict[str, Any]:
         "acceptance_share": {"real": real["acceptance_share"], "twap": twap["acceptance_share"], "ok": within(real["acceptance_share"], twap["acceptance_share"], K["share_points"])},
         "twap_events_with_outcome": {"rejection": tw["rejection_outcome_60"], "acceptance": tw["acceptance_outcome_60"], "ok": min(tw["rejection_outcome_60"], tw["acceptance_outcome_60"]) >= K["min_events_per_behaviour"]},
     }
+    nf = {k: (c_near(c, k) / every[f"vwap {k}"]["eligible"] if every[f"vwap {k}"]["eligible"] else None) for k in ("real", "twap")}
+    k3["near_fixed_level_share"] = {"real": nf["real"], "twap": nf["twap"], "ok": within(nf["real"], nf["twap"], K["near_fixed_share_points"])}
     k3["accepted"] = all(v["ok"] for v in k3.values())
+    k3["family"] = "36 tests with VWAP (K3)" if k3["accepted"] else "32 tests without VWAP (K4)"
     return {"all_years": every, "by_year": by_year, "control_mix": mix, "comparability": comparable, "k3": k3}
+
+
+def c_near(c: Counter, kind: str) -> int:
+    return sum(v for (y, t, k, n), v in c.items() if (t, k, n) == ("vwap", kind, "near_fixed_level"))
+
+
+def short_open_names(a: dict[str, np.ndarray], need: int = SHORT_OPEN_BARS, share: float = 0.8) -> dict[str, Any]:
+    """A limitation, not a rule: judged name-days with fewer than `need` bars from 09:30 to 09:45, the
+    fewest symbols that hold `share` of them, and how those names compare on price and trading."""
+    ok = a["open_bars"] >= 0
+    short = ok & (a["open_bars"] < need)
+    sym = a["symbol"]
+    names, counts = np.unique(sym[short], return_counts=True)
+    order = np.argsort(-counts, kind="stable")
+    cum = np.cumsum(counts[order])
+    total = int(short.sum())
+    k = int(np.searchsorted(cum, share * total) + 1) if total else 0
+    top = set(names[order[:k]].tolist())
+    in_top = ok & np.isin(sym, list(top))
+
+    def med(x: np.ndarray, on: np.ndarray) -> float | None:
+        return float(np.nanmedian(x[on])) if on.any() else None
+
+    def describe(on: np.ndarray) -> dict[str, Any]:
+        return {"name_days": int(on.sum()), "symbols": int(np.unique(sym[on]).size), "median_prior_close": med(a["prior_close"], on), "median_bars_per_session": med(a["rth_bars"], on), "median_dollar_volume": med(a["dollar_volume"], on), "median_bars_0930_0945": med(a["open_bars"], on)}
+
+    pc_all = a["prior_close"][ok]
+    dv_all = a["dollar_volume"][ok]
+    top_rows = []
+    for j in order[: min(k, 25)]:
+        s = names[j]
+        on = ok & (sym == s)
+        top_rows.append({"symbol": str(s), "short_days": int(counts[j]), "judged_days": int(on.sum()), "median_prior_close": med(a["prior_close"], on), "median_dollar_volume": med(a["dollar_volume"], on), "median_bars_per_session": med(a["rth_bars"], on),
+                         "price_percentile": float((pc_all < np.nanmedian(a["prior_close"][on])).mean() * 100), "dollar_volume_percentile": float((dv_all < np.nanmedian(a["dollar_volume"][on])).mean() * 100)})
+    return {"short_name_days": total, "judged_name_days": int(ok.sum()), "symbols_with_short_days": int(names.size), "symbols_for_80pct": k, "share": share,
+            "those_symbols": describe(in_top), "other_symbols": describe(ok & ~in_top), "all": describe(ok), "top": top_rows}
 
 
 def placebo_counts(c: Counter) -> dict[str, Any]:
@@ -368,11 +410,24 @@ def markdown(r: dict[str, Any]) -> str:
     L += ["", "Comparability of the arms (M1; approach rate of eligible, behaviour shares of approached):", "", "| level arm | approach rate | rejection share | acceptance share |", "|---|---|---|---|"]
     L += [f"| {k} | {pct(v['approach_rate'])} | {pct(v['rejection_share'])} | {pct(v['acceptance_share'])} |" for k, v in ev["comparability"].items()]
     k3 = ev["k3"]
-    L += ["", f"### K3, VWAP's TWAP control, on VWAP test days: {'accepted' if k3['accepted'] else 'NOT accepted (K4 applies unless the owner decides otherwise)'}", "",
+    L += ["", f"### K3, VWAP's TWAP control, on VWAP test days: {'accepted, 36 tests' if k3['accepted'] else 'NOT accepted, K4 applies (32 tests, no further redesign)'}", "",
           f"- Approach rate: real {pct(k3['approach_rate']['real'])}, TWAP {pct(k3['approach_rate']['twap'])} (within 10 points: {k3['approach_rate']['ok']})",
           f"- Rejection share: real {pct(k3['rejection_share']['real'])}, TWAP {pct(k3['rejection_share']['twap'])} (within 5 points: {k3['rejection_share']['ok']})",
           f"- Acceptance share: real {pct(k3['acceptance_share']['real'])}, TWAP {pct(k3['acceptance_share']['twap'])} (within 5 points: {k3['acceptance_share']['ok']})",
-          f"- TWAP events with an outcome at 60 minutes: rejection {k3['twap_events_with_outcome']['rejection']}, acceptance {k3['twap_events_with_outcome']['acceptance']} (each at least 5,000: {k3['twap_events_with_outcome']['ok']})"]
+          f"- TWAP events with an outcome at 60 minutes: rejection {k3['twap_events_with_outcome']['rejection']}, acceptance {k3['twap_events_with_outcome']['acceptance']} (each at least 5,000: {k3['twap_events_with_outcome']['ok']})",
+          f"- Eligible rows within 0.5u of a fixed level at 09:45: real {pct(k3['near_fixed_level_share']['real'])}, TWAP {pct(k3['near_fixed_level_share']['twap'])} (within 5 points: {k3['near_fixed_level_share']['ok']})",
+          f"- Family: {k3['family']}"]
+    so = r["limitations"]["short_opening"]
+    money = lambda x: "" if x is None else f"${x:,.0f}"  # noqa: E731
+    num = lambda x: "" if x is None else f"{x:,.0f}"  # noqa: E731
+    L += ["", "## Limitations (reported, no rule change)", "",
+          f"Short openings: {so['short_name_days']} of {so['judged_name_days']} judged name-days have fewer than 12 bars from 09:30 to 09:45 (TWAP and VWAP use the bars that exist). {so['symbols_for_80pct']} of {so['symbols_with_short_days']} symbols hold {100 * so['share']:.0f}% of them.", "",
+          "| group | name-days | symbols | median prior close | median bars per session | median dollar volume | median bars 09:30-09:44 |", "|---|---|---|---|---|---|---|"]
+    for g in ("those_symbols", "other_symbols", "all"):
+        v = so[g]
+        L.append(f"| {g.replace('_', ' ')} | {v['name_days']} | {v['symbols']} | {money(v['median_prior_close'])} | {num(v['median_bars_per_session'])} | {money(v['median_dollar_volume'])} | {num(v['median_bars_0930_0945'])} |")
+    L += ["", "Largest (up to 25; percentiles against all judged name-days):", "", "| symbol | short days | judged days | median prior close | price pct | median dollar volume | dollar volume pct | median bars per session |", "|---|---|---|---|---|---|---|---|"]
+    L += [f"| {x['symbol']} | {x['short_days']} | {x['judged_days']} | {money(x['median_prior_close'])} | {x['price_percentile']:.0f} | {money(x['median_dollar_volume'])} | {x['dollar_volume_percentile']:.0f} | {num(x['median_bars_per_session'])} |" for x in so["top"]]
     s1 = r["step1"]
     L += ["", f"## Step 1, second profile build: {yes(s1['pass'])}", "", f"{s1['within_one_bin']} of {s1['sampled']} name-days within one bin on POC, VAL and VAH. Bins apart (worst of three): {s1['bins_apart']}."]
     L += ["", "## Step 2, pre-check replication", "", r["step2"]]

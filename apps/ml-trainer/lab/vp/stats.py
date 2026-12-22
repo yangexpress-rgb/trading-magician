@@ -36,7 +36,7 @@ def test_index(type_index: int, behaviour_index: int, horizon_index: int) -> int
 def day_sums(rows: list[tuple]) -> np.ndarray:
     """One session's sums from packed event rows (pipeline.pack)."""
     s = np.zeros((N_TESTS, N_KINDS, 3))
-    for _, ti, ki, bi, _, o30, o60, u in rows:
+    for _, ti, ki, bi, _, o30, o60, u, *_ in rows:
         if bi >= len(BEHAVIOURS) or ki >= N_KINDS:  # kinds past twap: paired out (K2b), never tested
             continue
         for hi, o in enumerate((o30, o60)):
