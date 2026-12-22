@@ -2,7 +2,7 @@
 
 `DayLevels` holds what is known before the open (§3, §4); `Bars` holds the
 session's regular bars. `name_day_events` returns one row per eligible level
-(real, mirror, random), including those never approached. Nothing here reads a
+(real, mirror, random; VWAP's control is the running TWAP), including those never approached. Nothing here reads a
 bar after the minute it judges, except the outcome itself (§9 step 3 checks it).
 """
 
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .definitions import DEFINITIONS, LEVEL_TYPES
-from .levels import running_vwap
+from .levels import running_twap, running_vwap
 
 E = DEFINITIONS["events"]
 PL = DEFINITIONS["placebo"]
@@ -48,8 +48,9 @@ class DayLevels:
     prior_close: float
     fixed: dict[str, float] = field(default_factory=dict)  # FIXED types -> price (NaN if absent)
     prominence: float = math.nan
-    #: Overrides the running VWAP (the shuffled control's other session, scaled); None = today's.
+    #: Override the running VWAP and TWAP (the shuffled control's other session, scaled); None = today's.
     vwap_path: np.ndarray | None = None
+    twap_path: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ class Event:
     symbol: str
     day: str
     level_type: str
-    kind: str  # real | mirror | random
+    kind: str  # real | mirror | random | twap (VWAP's control, K1)
     level_0945: float
     side: int  # +1 approached from above, -1 from below, 0 not approached
     approach_minute: int  # -1 when none
@@ -181,22 +182,12 @@ def name_day_events(lv: DayLevels, b: Bars, seed: int = 0, placebos: bool = True
             cands.append((t, "real", vwap))
             if not placebos:
                 continue
-            mirror = 2 * p945 - v944
-            if off_real(mirror):
-                cands.append((t, "mirror", vwap + (mirror - v944)))
+            twap = lv.twap_path if lv.twap_path is not None else running_twap(b.high, b.low, b.close)
+            t944 = float(twap[before[-1]])
+            if math.isfinite(t944) and off_real(t944):
+                cands.append((t, "twap", twap))
             else:
-                skipped.append((t, "mirror"))
-            rng = seeded(lv.symbol, lv.day, t, "random", seed)
-            placed = False
-            for _ in range(PL["random_draws"] if has_range else 0):
-                shift = rng.uniform(-(hi_r - lo_r), hi_r - lo_r)
-                y = v944 + shift
-                if abs(y - p945) >= PL["vwap_random_min_distance_from_0945"] * unit and off_real(y):
-                    cands.append((t, "random", vwap + shift))
-                    placed = True
-                    break
-            if not placed:
-                skipped.append((t, "random"))
+                skipped.append((t, "twap"))
             continue
         x = lv.fixed.get(t, math.nan)
         if not math.isfinite(x):

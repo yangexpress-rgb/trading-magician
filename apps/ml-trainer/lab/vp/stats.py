@@ -1,7 +1,7 @@
 """The 36 tests and their pass rule (spec v1.1 C1-C3).
 
 A test is one level type x behaviour x horizon. Its statistic is the mean outcome at real levels
-minus the mean at the pooled placebo levels (mirror and random), in units of u; the standard error
+minus the mean at the pooled placebo levels (mirror and random; TWAP for VWAP, K1), in units of u; the standard error
 is clustered by date. Pass needs all of: Benjamini-Hochberg at q = 0.05 across the 36 tests; the
 difference above zero; the mean outcome at real levels after the app's costs (5 bps a side, 2 bps
 shown beside) above zero with the lower end of its date-clustered 95% interval above zero (H1); and the difference and the net mean both positive in at least 3 of the 4 years
@@ -22,10 +22,11 @@ T = DEFINITIONS["test"]
 COST = DEFINITIONS["outcome"]["cost_bps_per_side"] / 1e4
 COST_LOW = DEFINITIONS["outcome"]["cost_bps_per_side_reported"] / 1e4
 
-#: Per-session sums: SUMS[test, kind, stat], kind 0 real, 1 mirror, 2 random; stat n, sum of
+#: Per-session sums: SUMS[test, kind, stat], kind 0 real, 1 mirror, 2 random, 3 twap; stat n, sum of
 #: outcomes in u, sum of outcomes as a fraction. Test index = (type x behaviours + behaviour) x
 #: horizons + horizon.
 N_TESTS = len(LEVEL_TYPES) * len(BEHAVIOURS) * len(HORIZONS)
+N_KINDS = 4
 
 
 def test_index(type_index: int, behaviour_index: int, horizon_index: int) -> int:
@@ -34,7 +35,7 @@ def test_index(type_index: int, behaviour_index: int, horizon_index: int) -> int
 
 def day_sums(rows: list[tuple]) -> np.ndarray:
     """One session's sums from packed event rows (pipeline.pack)."""
-    s = np.zeros((N_TESTS, 3, 3))
+    s = np.zeros((N_TESTS, N_KINDS, 3))
     for _, ti, ki, bi, _, o30, o60, u in rows:
         if bi >= len(BEHAVIOURS):
             continue
@@ -54,6 +55,7 @@ class Test:
     n_placebo: int
     n_mirror: int
     n_random: int
+    n_twap: int
     diff_u: float
     se_u: float
     p: float
@@ -119,7 +121,7 @@ def run_tests(sums: np.ndarray, year: np.ndarray) -> list[Test]:
             for hi, h in enumerate(HORIZONS):
                 k = test_index(ti, bi, hi)
                 real = sums[:, k, 0, :]
-                plc = sums[:, k, 1, :] + sums[:, k, 2, :]
+                plc = sums[:, k, 1:, :].sum(axis=1)
                 diff, se, nr, npl = clustered_diff(real[:, :2], plc[:, :2])
                 p = 2 * norm.sf(abs(diff / se)) if math.isfinite(se) and se > 0 else math.nan
                 gross, gross_se = clustered_mean(real[:, [0, 2]])
@@ -131,7 +133,7 @@ def run_tests(sums: np.ndarray, year: np.ndarray) -> list[Test]:
                     if ry[0] and py[0] and ry[1] / ry[0] - py[1] / py[0] > 0 and ry[2] / ry[0] - 2 * COST > 0:
                         ok += 1
                 out.append(Test(
-                    t, b, h, nr, npl, int(sums[:, k, 1, 0].sum()), int(sums[:, k, 2, 0].sum()), diff, se, p,
+                    t, b, h, nr, npl, int(sums[:, k, 1, 0].sum()), int(sums[:, k, 2, 0].sum()), int(sums[:, k, 3, 0].sum()), diff, se, p,
                     gross - 2 * COST, gross - 2 * COST_LOW, lower, ok, int(years.size),
                 ))
     flags = bh(np.array([x.p for x in out]), T["bh_q"])

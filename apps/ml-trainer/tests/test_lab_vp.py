@@ -154,9 +154,12 @@ def test_placebos_and_vwap_move_with_vwap():
     rows, _ = name_day_events(lv, b)
     v = running_vwap(b.high, b.low, b.close, b.volume, b.vw)
     for r in rows:
-        assert r.kind in ("real", "mirror", "random")
+        assert r.kind in (("real", "twap") if r.level_type == "vwap" else ("real", "mirror", "random"))
         if r.level_type == "vwap" and r.kind == "real":
             assert r.level_0945 == pytest.approx(v[14])
+        if r.level_type == "vwap" and r.kind == "twap" and r.behaviour != "skipped":
+            typical = (b.high[:15] + b.low[:15] + b.close[:15]) / 3
+            assert r.level_0945 == pytest.approx(typical.mean())  # running TWAP from 09:30 (K1)
 
 
 def test_mirror_on_a_real_level_is_skipped_and_counted():
@@ -251,7 +254,9 @@ def test_verify_end_to_end(tmp_path):
     assert set(r["step4"]) == {"planted_name_days", "recovery", "flags", "not_reported", "pass"}
     assert r["code"]["sha256"]
     ev = r["events_at_real_levels"]
-    assert set(ev["all_years"]) == {f"{t} {k}" for t in D.LEVEL_TYPES for k in ("real", "mirror", "random")}
+    assert set(ev["all_years"]) == {f"{t} {k}" for t in D.LEVEL_TYPES for k in (("real", "twap") if t == "vwap" else ("real", "mirror", "random"))}
+    assert set(ev["k3"]) == {"approach_rate", "rejection_share", "acceptance_share", "twap_events_with_outcome", "accepted"}
+    assert set(r["step4"]["recovery"]["cells"][0]) >= {"real_arm_increment_u", "placebo_arm_increment_u"}
     for v in ev["all_years"].values():
         assert v["eligible"] >= v["approached"] == v["rejection"] + v["acceptance"] + v["unresolved"]
         assert v["outcome_60"] <= v["outcome_30"] <= v["rejection"] + v["acceptance"]

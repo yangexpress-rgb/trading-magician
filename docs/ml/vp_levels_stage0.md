@@ -1,8 +1,12 @@
 # Volume-profile levels on single stocks: stage 0
 
-A separate validation study, never a Discover run; nothing enters the library (spec v1.2 = spec v1 +
+A separate validation study, never a Discover run; nothing enters the library (spec v1.3 = spec v1 +
 amendments v1.1 + second amendments v1.2, Drive `1ev4qECmM1cwd-RVf9QY-Umtb_mtOo2Vm`,
-`1Ut0uGlPl-XRbYw_EfRq0ibuJoThpw63J` and `1epZSzG-pEhg_KzUBnNpY3sAwfMy031Kp`).
+`1Ut0uGlPl-XRbYw_EfRq0ibuJoThpw63J` and `1epZSzG-pEhg_KzUBnNpY3sAwfMy031Kp`), and v1.3's third
+amendments (`1QuQByTAn12xS-yFkn7ZUiAQ5gKdlDVvd`): VWAP's only control is the running TWAP of
+typical price from 09:30 (K1, G applies, K2); the TWAP control is accepted on counts (K3) or VWAP
+leaves the family and BH runs over 32 (K4), recorded before the freeze; step 1 samples 2,000
+name-days (L1); the report shows each arm's approach rate and behaviour shares (M1).
 This stage builds the data and checks the machinery (§9 steps 1 to 5). It reads 2016-2019 only and
 prints no outcome statistic at real levels on unmodified data (E1). 2020 on is refused by every
 reader and by the fetch.
