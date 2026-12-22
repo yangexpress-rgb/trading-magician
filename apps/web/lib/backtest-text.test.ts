@@ -105,6 +105,32 @@ describe('back-test text', () => {
     expect(metricTiles(metrics).some((t) => PER_TRADE_LABELS.has(t.label))).toBe(false);
   });
 
+  it('shows the result a second time with stopped stocks at zero, naming each (N800)', () => {
+    const position = { nextDay: null, quantity: '10', price: '70', value: '700' };
+    const tiles = metricTiles({
+      ...metrics,
+      stoppedBars: {
+        positions: [
+          { ...position, symbol: 'SBNY', lastDay: '2023-03-10' },
+          { ...position, symbol: 'SBNY', lastDay: '2023-03-10' },
+          { ...position, symbol: 'FRC', lastDay: '2023-04-28' },
+        ],
+        finalEquityAtZero: '8325',
+        netReturnPctAtZero: '-16.75',
+      },
+    });
+    expect(tiles[0]?.label).toBe('Net return');
+    expect(tiles[1]).toMatchObject({
+      label: 'Net return, stopped stocks at zero',
+      value: '−16.75%',
+      sign: '-16.75',
+    });
+    expect(tiles[1]?.detail).toContain(
+      'at their last price: SBNY (Mar 10, 2023), FRC (Apr 28, 2023)',
+    );
+    expect(metricTiles(metrics).some((t) => t.label.includes('at zero'))).toBe(false);
+  });
+
   it('says how many back tests are at once against the limit, and why a run failed (N785)', () => {
     expect(atOnceText(1, 2, false)).toBe(
       '1 of 2 back tests waiting or running (your limit). Runs wait their turn for a free worker.',

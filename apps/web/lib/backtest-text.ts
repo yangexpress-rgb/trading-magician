@@ -117,6 +117,7 @@ export function metricTiles(m: BacktestMetrics, currency = 'USD'): MetricTile[] 
       sign: m.netReturnPct,
       detail: `${formatMoney(m.initialCapital, currency)} → ${formatMoney(m.finalEquity, currency)}`,
     },
+    ...stoppedBarsTile(m, currency),
     {
       label: 'Gross return',
       value: formatPct(m.grossReturnPct, true),
@@ -159,6 +160,24 @@ export function metricTiles(m: BacktestMetrics, currency = 'USD'): MetricTile[] 
     },
     { label: 'Average exposure', value: formatPct(m.averageExposurePct), detail: 'Of equity' },
     ...perTradeTiles(m, currency),
+  ];
+}
+
+/**
+ * ADR 0217: a run that closed a stock at its last price because its bars stop shows its result a
+ * second time with those shares at zero, naming each stock and its last bar day.
+ */
+function stoppedBarsTile(m: BacktestMetrics, currency: string): MetricTile[] {
+  const s = m.stoppedBars;
+  if (!s) return [];
+  const stocks = [...new Set(s.positions.map((p) => `${p.symbol} (${formatDay(p.lastDay)})`))];
+  return [
+    {
+      label: 'Net return, stopped stocks at zero',
+      value: formatPct(s.netReturnPctAtZero, true),
+      sign: s.netReturnPctAtZero,
+      detail: `${formatMoney(m.initialCapital, currency)} → ${formatMoney(s.finalEquityAtZero, currency)}. Net return has them at their last price: ${stocks.join(', ')}`,
+    },
   ];
 }
 

@@ -767,6 +767,12 @@ export function RunHistory({ state }: { state: BacktestsState }) {
                 <Signed value={r.metrics.netReturnPct}>
                   {formatPct(r.metrics.netReturnPct, true)}
                 </Signed>
+                {r.metrics.stoppedBars && (
+                  <div className="text-xs text-ink-muted">
+                    {formatPct(r.metrics.stoppedBars.netReturnPctAtZero, true)} with stopped stocks
+                    at zero
+                  </div>
+                )}
                 {r.outcome?.reason && (
                   <div className="text-xs text-danger" data-outcome={r.outcome.outcome}>
                     {r.outcome.reason}

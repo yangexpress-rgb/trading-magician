@@ -129,7 +129,8 @@ export interface BacktestTradeDto {
     | 'expected_move'
     | 'trailing_stop'
     | 'session_end'
-    | 'strategy_trailing_stop';
+    | 'strategy_trailing_stop'
+    | 'bars_stopped';
   /** Two-sided strategies (v1.2 item 8): long or short, and the entry group's name. */
   direction?: 'long' | 'short';
   group?: string;
