@@ -122,6 +122,20 @@ export function ResearchWorkspace({
   // The URL follows the view once the person changes it. Done in an effect, not in the
   // state updater, which React may run while rendering (that updated the Router mid-render).
   const changed = useRef(false);
+  /** The symbol this page last wrote into the address itself. */
+  const pushed = useRef(initial.instrumentId);
+
+  // A link to another symbol while the page is open, such as the sidebar's SPY then
+  // QQQ rows (N799), arrives as new props without a remount: chart that symbol. The
+  // page's own address updates come back the same way and are left alone.
+  useEffect(() => {
+    const id = initial.instrumentId;
+    if (!id || id === pushed.current) return;
+    pushed.current = id;
+    const listing = initialInstruments.find((i) => i.id === id);
+    if (listing) setInstruments((all) => (all.some((i) => i.id === id) ? all : [...all, listing]));
+    setSel((s) => (s.instrumentId === id ? s : { ...s, instrumentId: id }));
+  }, [initial.instrumentId, initialInstruments]);
   useEffect(() => {
     if (!changed.current) return;
     const q = new URLSearchParams();
@@ -131,6 +145,7 @@ export function ResearchWorkspace({
     if (sel.style !== 'line') q.set('style', sel.style);
     if (sel.end) q.set('date', sel.end);
     if (sel.compare.length) q.set('compare', sel.compare.join(','));
+    pushed.current = sel.instrumentId;
     router.replace(`/research?${q.toString()}`, { scroll: false });
   }, [router, sel.instrumentId, sel.range, sel.interval, sel.style, sel.end, sel.compare]);
 

@@ -15,7 +15,7 @@ import { usePhone } from '@/lib/phone';
  * estimate from SPY/QQQ, otherwise Cboe's 15-min delayed quote or the last
  * close, each with its time. Read every 5 seconds (Yong 2026-12-10) while the window is
  * visible; a tap opens Research › Sentiment, or Price charts from the
- * sidebar's SPY and QQQ rows (N799).
+ * SPY and QQQ rows (N799).
  */
 
 const POLL_MS = 5_000;
@@ -106,8 +106,9 @@ const shownRows = (rows: StripRow[] | null) =>
     .sort((a, b) => TICKER_SYMBOLS.indexOf(a.symbol) - TICKER_SYMBOLS.indexOf(b.symbol)) ?? null;
 
 /**
- * The ETF rows open their own Price chart (N799, Yong 2026-12-22); the index,
- * VIX and Fear & Greed rows open Sentiment as before.
+ * The ETF rows open their own Price chart, in the desktop sidebar and on the
+ * phone's Home (N799, Yong 2026-12-22); the index, VIX and Fear & Greed rows
+ * open Sentiment as before.
  */
 const CHART_ROWS = ['SPY', 'QQQ'];
 export const rowChartHref = (symbol: string): string | null =>
@@ -164,15 +165,12 @@ export function HomeIndexBlock() {
       <h2 id="home-indices" className="sr-only">
         Indices
       </h2>
-      <Link
-        href="/research/sentiment"
-        className="grid grid-cols-2 gap-3"
-        data-testid="home-indices"
-      >
+      <div className="grid grid-cols-2 gap-3" data-testid="home-indices">
         {rows.map((r) => (
-          <div
+          <Link
             key={r.symbol}
-            className="rounded-md border border-line bg-surface p-3"
+            href={rowChartHref(r.symbol) ?? '/research/sentiment'}
+            className="block rounded-md border border-line bg-surface p-3"
             data-symbol={r.symbol}
           >
             <div className="flex items-baseline justify-between gap-2">
@@ -183,9 +181,9 @@ export function HomeIndexBlock() {
             </div>
             <p className="mt-1 text-lg font-semibold tabular-nums">{level(r, prefs.locale)}</p>
             <p className="mt-0.5 text-xs text-ink-muted">{tickerAsOf(r, prefs)}</p>
-          </div>
+          </Link>
         ))}
-      </Link>
+      </div>
     </section>
   );
 }

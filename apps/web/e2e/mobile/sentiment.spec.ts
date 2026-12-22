@@ -45,6 +45,6 @@ test('Home starts with an SPX, NDX, VIX and F&G block on a phone', async ({ page
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   }
   await expect(page.getByTestId('sidebar-indices')).toHaveCount(0);
-  await block.click();
+  await block.locator('[data-symbol="SPX"]').click();
   await expect(page).toHaveURL(/\/research\/sentiment/);
 });
