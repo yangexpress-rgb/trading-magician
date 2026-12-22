@@ -317,17 +317,38 @@ def test_parity_fails_when_the_live_path_or_anything_but_adjusted_prices_differs
     assert [d.split(" ")[0] for d in r["stored_table"]["other"]] == ["spx:mem_breadth_50"] and not lm.summary([r])["passed"]
 
 
-def test_the_stored_tables_effect_on_the_models_is_reported_apart(live):
-    """A stored row moved by re-adjusted prices moves the probabilities on the report, and a
-    champion past 2 points is flagged; the check itself reads the two rows from today's store."""
+def test_the_stored_tables_effect_on_the_models_is_given_per_series(live):
     data, pc, sha, st2, st3, wf, _days, _models = live
     doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
     day = dt.date(2025, 3, 3)
     now = lm.frames_of(_built(data, day))
-    assert lm.model_difference(doc, data.frames, now, day) == (0.0, 0.0)
+    still = lm.model_differences(doc, data.frames, now, day)
+    assert set(still) == set(KEYS) and all(v == {"max": 0.0, "champion": 0.0} for v in still.values())
     moved = _built(data, day)
     for index in moved.columns:
         for n in moved.columns[index]:
             moved.columns[index][n] = moved.columns[index][n] + 0.5
-    worst, champion = lm.model_difference(doc, data.frames, lm.frames_of(moved), day)
-    assert worst >= champion > 0
+    change = lm.model_differences(doc, data.frames, lm.frames_of(moved), day)
+    assert all(v["max"] >= v["champion"] for v in change.values()) and max(v["max"] for v in change.values()) > 0
+
+
+def _report(day, champion, prices=True):
+    drift = [{"index": "spx", "column": "x_uup_1", "stored": 0.0051, "now": 0.0052}] if prices else []
+    return {"day": day, "differences": [], "baseline_differences": [], "not_ready": [], "max_p_difference": 0.0,
+            "stored_table": {"adjusted_prices": drift, "other": [], "p_change": {"spx-cc-close": {"max": champion + 0.001, "champion": champion}},
+                             "flagged": ["spx-cc-close"] if champion > lm.RECONCILE_FLAG else []}}
+
+
+def test_drift_from_the_stored_table_is_always_said_and_flagged_past_two_points():
+    clean = lm.summary([_report("2024-01-02", 0.0, prices=False)])
+    assert clean["passed"] and clean["data_drift"] == "none" and "Data drift none" in lm.verdict(clean, True)[1]
+    small = lm.summary([_report("2024-01-02", 0.004), _report("2024-01-03", 0.011)])
+    lines = "\n".join(lm.verdict(small, True))
+    assert small["passed"] and small["data_drift"] == "reported" and small["stored_table"]["p_change"]["spx-cc-close"]["champion"] == 0.011
+    assert "Code check PASSED" in lines and "Data drift REPORTED" in lines and "x_uup_1" in lines and "champion by 1.10" in lines
+    large = lm.summary([_report("2024-01-02", 0.004), _report("2024-01-03", 0.021)])
+    assert large["passed"] and large["data_drift"] == "flagged" and large["stored_table"]["champion_flags"] == ["2024-01-03 spx-cc-close"]
+    assert "over 2 points on: 2024-01-03 spx-cc-close" in "\n".join(lm.verdict(large, True))
+    # Any difference at all between the two rows' probabilities fails the code check.
+    off = lm.summary([{**_report("2024-01-02", 0.0, prices=False), "max_p_difference": 1e-12}])
+    assert not off["passed"]

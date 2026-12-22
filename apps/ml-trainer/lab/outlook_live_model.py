@@ -447,20 +447,22 @@ def differing(a: dict[str, disc.Frame], b: dict[str, disc.Frame], day: dt.date,
     return bad
 
 
-def model_difference(doc: dict[str, Any], a: dict[str, disc.Frame], b: dict[str, disc.Frame],
-                     day: dt.date) -> tuple[float, float]:
-    """The largest difference in any candidate's raw or calibrated probability between the day's
-    rows in ``a`` and ``b``, and the largest in a champion's calibrated one (the number shown)."""
+def model_differences(doc: dict[str, Any], a: dict[str, disc.Frame], b: dict[str, disc.Frame],
+                      day: dt.date) -> dict[str, dict[str, float]]:
+    """Per series, the largest difference in any candidate's raw or calibrated probability between
+    the day's rows in ``a`` and ``b``, and the champion's calibrated one (the number shown). The
+    stored live models only predict here: nothing is fitted."""
     t = np.datetime64(day)
-    worst = champion = 0.0
-    for sr in doc["series"].values():
+    out = {}
+    for key, sr in doc["series"].items():
         fa, fb = a[sr["index"]], b[sr["index"]]
         pa = predict(sr, fa, int(np.flatnonzero(fa.days == t)[0]))
         pb = predict(sr, fb, int(np.flatnonzero(fb.days == t)[0]))
-        for name in pa:
-            worst = max(worst, abs(pa[name]["p"] - pb[name]["p"]), abs(pa[name]["raw_p"] - pb[name]["raw_p"]))
-        champion = max(champion, abs(pa[sr["champion"]]["p"] - pb[sr["champion"]]["p"]))
-    return worst, champion
+        out[key] = {
+            "max": max(max(abs(pa[n]["p"] - pb[n]["p"]), abs(pa[n]["raw_p"] - pb[n]["raw_p"])) for n in pa),
+            "champion": abs(pa[sr["champion"]]["p"] - pb[sr["champion"]]["p"]),
+        }
+    return out
 
 
 def compare_baselines(table: dict[str, disc.Frame], inp: of.Inputs, day: dt.date, prior: dt.date,
@@ -518,15 +520,16 @@ def compare_day(data: disc.Data, doc: dict[str, Any] | None, live: dict[str, dis
     base_bad = compare_baselines(table, inp, day, prior, waits)
     drift = [(*d, reads_adjusted_prices(d[1]) and bool(np.isfinite(d[2]) and np.isfinite(d[3])))
              for d in differing(data.frames, table, day, data.columns)]
-    worst, _ = model_difference(doc, table, live, day) if doc is not None else (0.0, 0.0)
-    moved, champion = model_difference(doc, data.frames, table, day) if doc is not None else (0.0, 0.0)
+    code = model_differences(doc, table, live, day) if doc is not None else {}
+    moved = model_differences(doc, data.frames, table, day) if doc is not None else {}
     show = [f"{i}:{n} {a!r} vs {b!r}" for i, n, a, b in differing(table, live, day, data.columns)]
     return {
-        "day": str(day), "differences": show, "baseline_differences": base_bad, "not_ready": waits, "max_p_difference": worst,
+        "day": str(day), "differences": show, "baseline_differences": base_bad, "not_ready": waits,
+        "max_p_difference": max((v["max"] for v in code.values()), default=0.0),
         "stored_table": {
             "adjusted_prices": [{"index": i, "column": n, "stored": a, "now": b} for i, n, a, b, excused in drift if excused],
             "other": [f"{i}:{n} {a!r} vs {b!r}" for i, n, a, b, excused in drift if not excused],
-            "max_p_difference": moved, "champion_change": champion, "flagged": champion > RECONCILE_FLAG,
+            "p_change": moved, "flagged": sorted(k for k, v in moved.items() if v["champion"] > RECONCILE_FLAG),
         },
     }
 
@@ -559,18 +562,44 @@ def summary(report: list[dict[str, Any]]) -> dict[str, Any]:
             c["sessions"] += 1
             c["max_difference"] = max([c["max_difference"], *gaps])
     other = sum(bool(st["other"]) for st in stored)
+    series = sorted({k for st in stored for k in st["p_change"]})
+    flags = [f"{r['day']} {k}" for r in report for k in r["stored_table"]["flagged"]]
+    drifted = sum(bool(st["adjusted_prices"] or st["other"]) for st in stored)
     return {
-        "passed": bool(same == base_same == n > 0 and worst <= PARITY_TOL and other == 0),
+        "passed": bool(same == base_same == n > 0 and worst == 0 and other == 0),
+        "data_drift": "flagged" if flags or other else "reported" if drifted else "none",
         "sessions": n, "identical": same, "baselines_identical": base_same, "not_ready": waiting, "max_p_difference": worst,
         "stored_table": {
-            "identical": sum(not (st["adjusted_prices"] or st["other"]) for st in stored),
+            "identical": n - drifted,
             "sessions_with_other_differences": other,
             "adjusted_price_columns": dict(sorted(columns.items())),
-            "max_p_difference": max((st["max_p_difference"] for st in stored), default=0.0),
-            "champion_flags": [r["day"] for r in report if r["stored_table"]["flagged"]],
+            "p_change": {k: {w: max(st["p_change"][k][w] for st in stored) for w in ("max", "champion")} for k in series},
+            "champion_flags": flags,
         },
         "days": report,
     }
+
+
+def verdict(rep: dict[str, Any], models: bool) -> list[str]:
+    """The run's closing lines: the code check, then the data drift, always both."""
+    n, st = rep["sessions"], rep["stored_table"]
+    lines = [
+        f"Code check {'PASSED' if rep['passed'] else 'FAILED'}: {rep['identical']} of {n} sessions' live rows identical to the row built the "
+        f"table's way from the same store, every column; the snapshot's baseline inputs and named setups identical on {rep['baselines_identical']}"
+        + (f" ({len(rep['not_ready'])} session(s) with a snapshot that would not have gone out, listed under not_ready)" if rep["not_ready"] else "")
+        + (f"; models' probabilities differ by at most {rep['max_p_difference']:.2e}" if models else
+           "; no live model file yet, so only the rows were compared")
+    ]
+    if rep["data_drift"] == "none":
+        return [*lines, f"Data drift none: the stored table is the same on all {n} sessions"]
+    lines.append(f"Data drift {rep['data_drift'].upper()}: the stored table differs on {n - st['identical']} of {n} sessions, in "
+                 f"{len(st['adjusted_price_columns'])} column(s) read from adjusted prices"
+                 + (f" ({', '.join(st['adjusted_price_columns'])})" if st["adjusted_price_columns"] else "")
+                 + f"; any other column on {st['sessions_with_other_differences']} session(s)")
+    lines += [f"  {k}: any model by at most {100 * v['max']:.2f} points, the champion by {100 * v['champion']:.2f}" for k, v in st["p_change"].items()]
+    if st["champion_flags"]:
+        lines.append(f"  A champion moved by over {100 * RECONCILE_FLAG:.0f} points on: {', '.join(st['champion_flags'])}")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -670,21 +699,10 @@ def main(argv: list[str] | None = None) -> int:
         fit_missing_cached(home, doc, live_sha, data)
         rep["fit_missing_file"] = f"fit-missing-{live_sha[:12]}.json"
     (out_dir / "parity.json").write_text(json.dumps(rep, indent=1))
-    st = rep["stored_table"]
-    print(f"Parity {'PASSED' if rep['passed'] else 'FAILED'}: {rep['identical']} of {rep['sessions']} sessions' live rows identical to the row "
-          f"built the table's way from the same store, every column; the snapshot's baseline inputs and named setups identical on "
-          f"{rep['baselines_identical']}"
-          + (f" ({len(rep['not_ready'])} session(s) with a snapshot that would not have gone out, listed under not_ready)"
-             if rep["not_ready"] else "")
-          + (f"; models' probabilities differ by at most {rep['max_p_difference']:.2e}" if doc is not None else
-             "; no live model file yet, so only the rows were compared"))
-    print(f"Stored table: {st['identical']} of {rep['sessions']} sessions identical; {len(st['adjusted_price_columns'])} column(s) moved with "
-          f"prices re-adjusted since it was built"
-          + (f" (models' probabilities by at most {st['max_p_difference']:.2e}; a champion by over 2 points on {len(st['champion_flags'])}"
-             + (f": {', '.join(st['champion_flags'])}" if st["champion_flags"] else "") + ")" if doc is not None else "")
-          + f"; {st['sessions_with_other_differences']} session(s) with any other column different")
+    for line in verdict(rep, doc is not None):
+        print(line)
     print(f"{time.time() - t0:.0f} s; written to {out_dir / 'parity.json'}")
-    return 0 if rep["passed"] else 1
+    return 1 if not rep["passed"] else 2 if rep["data_drift"] == "flagged" else 0
 
 
 if __name__ == "__main__":
