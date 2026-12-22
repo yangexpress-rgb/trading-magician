@@ -80,3 +80,12 @@ pass 1 and 30 to 40 minutes for pass 2 on 7 workers.
 
 There is no command that reports outcomes at real levels. The first test is built after this
 stage's review.
+
+## First test
+
+`python -m lab.vp first-test --dir <minute folder> --out <report folder>` is the only command that
+computes outcomes at real levels on unmodified data (2016–2019). It refuses to run unless the
+definitions hash, the lab/vp code sha256 (no uncommitted changes), the family and the years match
+`apps/ml-trainer/lab/vp/first_test_freeze.json`, committed before any real-level outcome is read.
+The family is K4 (the stage 0 verification at `296b85f3` failed K3's fifth condition): BH over the
+32 tests of the eight fixed level types; VWAP's four tests are reported descriptively.
