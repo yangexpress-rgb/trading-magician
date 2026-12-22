@@ -11,6 +11,8 @@ Second amendments (v1.2): https://drive.google.com/file/d/1epZSzG-pEhg_KzUBnNpY3
 (F bands, G mirror placebos off real levels, H economic interval, I verification, J code freeze)
 Third amendments (v1.3): https://drive.google.com/file/d/1QuQByTAn12xS-yFkn7ZUiAQ5gKdlDVvd/view
 (K VWAP's control = running TWAP, L step 1 on 2,000 name-days, M comparability in the report)
+K2 revised (v1.3, before its freeze is used): https://drive.google.com/file/d/1ujTPJD6EsrtR9JCbBZkaIgYbMYs9wBkn/view
+(K2a G for TWAP against the eight fixed levels, K2b VWAP test days, K2c K3 on test days)
 """
 
 from __future__ import annotations
@@ -85,9 +87,17 @@ DEFINITIONS: dict = {
         # the prior session's range, 10 draws then skipped and counted. VWAP (K1): one control, the
         # running TWAP = mean of each regular 1-minute bar's (high + low + close) / 3 from 09:30
         # through the current bar; judged for eligibility and events exactly as VWAP. Every placebo
-        # at least 0.5u from every real level at 09:45 (VWAP at 09:44), else skipped and counted (G, K2).
+        # at least 0.5u from every real level at 09:45 (VWAP at 09:44), else skipped and counted (G);
+        # for TWAP the real levels are the eight fixed levels only, not VWAP (K2a). TWAP is the mean
+        # over the regular bars that exist; a missing minute is not filled.
         "min_distance_from_real": 0.5,
         "vwap_control": "running TWAP of typical price from 09:30",
+        "twap_g_levels": "the eight fixed levels only (K2a)",
+        # K2b: a name-day is a VWAP test day only when TWAP and VWAP are at least 0.5u apart at 09:45
+        # (both read at the close of the last bar before 09:45). On other name-days neither the
+        # real VWAP row nor the TWAP row enters the VWAP tests; both are kept, marked paired out,
+        # and counted by year.
+        "vwap_pair_min_distance": 0.5,
         "random_draws": 10,
         "seed": "sha256 of 'symbol|day|type|kind|seed' (first 8 bytes)",
     },
@@ -96,7 +106,7 @@ DEFINITIONS: dict = {
         "statistic": "mean signed outcome in u at real levels minus mean at pooled placebos (mirror and random)",
         "economic": "mean net outcome at real levels (fraction, 5 bps a side) above zero and the lower end of its date-clustered 95% interval above zero",
         "interval_z": 1.959963984540054,
-        # K3, read on counts before any outcome: the TWAP control is accepted if, over all years, its
+        # K3, read on counts before any outcome, on VWAP test days only for both arms (K2c): the TWAP control is accepted if, over all years, its
         # approach rate is within 10 points of real VWAP's, its rejection and acceptance shares (of
         # approached) each within 5 points, and it has at least 5,000 events with an outcome per
         # behaviour. Else K4: VWAP leaves the family, BH over 32, VWAP reported descriptively.

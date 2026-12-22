@@ -35,6 +35,7 @@ U = DEFINITIONS["unit"]
 PATH_FROM, PATH_TO = 570, 705  # VWAP path kept for the control: classification can run to 11:30 + 15
 STEP1_SAMPLE = 2000  # L1
 STEP3_SAMPLE = 200
+SHORT_OPEN_BARS = 12  # K2 note: TWAP is the mean over the bars that exist; report name-days below this
 
 
 def key_hash(*parts: object) -> int:
@@ -121,6 +122,7 @@ class Pass1:
     table: LevelTable
     unpriced: Counter  # (year, reason) -> member-days
     judged: Counter  # year -> member-days with a level row
+    short_open: Counter  # year -> judged member-days with fewer than 12 bars from 09:30 to before 09:45
     step1: list[dict]
     step3b: dict
 
@@ -136,6 +138,7 @@ def build_levels(
     prior: dict[str, Prior] = {}
     unpriced: Counter = Counter()
     judged: Counter = Counter()
+    short_open: Counter = Counter()
     step1: list[tuple[int, dict]] = []
     s3 = {"checked": 0, "levels_changed": 0, "u_changed": 0, "vwap_changed": 0}
     rng = np.random.default_rng(noise_seed)
@@ -171,6 +174,7 @@ def build_levels(
                     unpriced[(year, reason)] += 1
                 else:
                     judged[year] += 1
+                    short_open[year] += int(int(((rth.minute >= 570) & (rth.minute < 585)).sum()) < SHORT_OPEN_BARS)
                     table.add(lv, t, vwap_path(rth, lv.prior_close), vwap_path(rth, lv.prior_close, twap=True))
                     h = key_hash(s, day, "step1")
                     if len(step1) < STEP1_SAMPLE or h < -step1[0][0]:
@@ -198,7 +202,7 @@ def build_levels(
                 prior[s] = Prior(day, rth, float(rth.close[-1]))
         previous_day = day
     rows = [r for _, r in sorted(step1, key=lambda x: -x[0])]
-    return Pass1(table, unpriced, judged, rows, s3)
+    return Pass1(table, unpriced, judged, short_open, rows, s3)
 
 
 def _same(a: float, b: float) -> bool:
@@ -262,7 +266,8 @@ def real_levels(tab: dict[str, np.ndarray], i: int) -> DayLevels:
 
 
 #: compact event row: (row i, level type index, kind index, behaviour index, side, out30, out60, u)
-KINDS = ("real", "mirror", "random", "twap")
+#: kinds 4 and 5 are VWAP rows on name-days paired out (K2b): kept and counted, never in a test
+KINDS = ("real", "mirror", "random", "twap", "real_paired_out", "twap_paired_out")
 BEHAV = ("rejection", "acceptance", "unresolved", "none", "skipped")
 
 

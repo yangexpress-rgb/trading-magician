@@ -154,12 +154,47 @@ def test_placebos_and_vwap_move_with_vwap():
     rows, _ = name_day_events(lv, b)
     v = running_vwap(b.high, b.low, b.close, b.volume, b.vw)
     for r in rows:
-        assert r.kind in (("real", "twap") if r.level_type == "vwap" else ("real", "mirror", "random"))
-        if r.level_type == "vwap" and r.kind == "real":
+        assert r.kind in (("real", "twap", "real_paired_out", "twap_paired_out") if r.level_type == "vwap" else ("real", "mirror", "random"))
+        if r.level_type == "vwap" and r.kind.startswith("real"):
             assert r.level_0945 == pytest.approx(v[14])
-        if r.level_type == "vwap" and r.kind == "twap" and r.behaviour != "skipped":
+        if r.level_type == "vwap" and r.kind.startswith("twap") and r.behaviour != "skipped":
             typical = (b.high[:15] + b.low[:15] + b.close[:15]) / 3
             assert r.level_0945 == pytest.approx(typical.mean())  # running TWAP from 09:30 (K1)
+
+
+def _vwap_day(first_volume: float) -> Bars:
+    # 09:30-09:44 climbs 100 -> 101.4, then drifts; TWAP at 09:44 ~ 100.7, clear of every fixed level
+    path = list(np.linspace(100.0, 101.4, 15)) + list(np.linspace(101.4, 100.2, 60)) + [100.2] * 100
+    b = scripted(path)
+    b.volume[0] = first_volume
+    return b
+
+
+def test_vwap_and_twap_coinciding_are_both_paired_out():
+    # equal volume and no vw: VWAP is exactly TWAP, so the name-day is not a VWAP test day (K2b);
+    # TWAP is not skipped for sitting on VWAP, G looks at the fixed levels only (K2a)
+    from lab.vp.pipeline import pack
+    from lab.vp.stats import day_sums, test_index
+
+    rows, why = name_day_events(levels(), _vwap_day(1000.0))
+    assert why is None
+    vw = {r.kind: r for r in rows if r.level_type == "vwap"}
+    assert set(vw) == {"real_paired_out", "twap_paired_out"}
+    assert vw["twap_paired_out"].behaviour != "skipped"
+    assert vw["real_paired_out"].level_0945 == pytest.approx(vw["twap_paired_out"].level_0945)
+    sums = day_sums([pack(0, r) for r in rows])
+    vi = D.LEVEL_TYPES.index("vwap")
+    assert all(sums[test_index(vi, bi, hi)].sum() == 0 for bi in range(2) for hi in range(2))  # never in a test
+
+
+def test_vwap_and_twap_apart_are_both_kept():
+    # heavy volume in the first minute pulls VWAP to ~100 while TWAP sits ~100.7: a VWAP test day
+    rows, why = name_day_events(levels(), _vwap_day(1e6))
+    assert why is None
+    vw = {r.kind: r for r in rows if r.level_type == "vwap"}
+    assert set(vw) == {"real", "twap"}
+    assert vw["twap"].behaviour != "skipped"
+    assert abs(vw["real"].level_0945 - vw["twap"].level_0945) >= 0.5 * 0.1
 
 
 def test_mirror_on_a_real_level_is_skipped_and_counted():
@@ -254,7 +289,10 @@ def test_verify_end_to_end(tmp_path):
     assert set(r["step4"]) == {"planted_name_days", "recovery", "flags", "not_reported", "pass"}
     assert r["code"]["sha256"]
     ev = r["events_at_real_levels"]
-    assert set(ev["all_years"]) == {f"{t} {k}" for t in D.LEVEL_TYPES for k in (("real", "twap") if t == "vwap" else ("real", "mirror", "random"))}
+    assert set(ev["all_years"]) == {f"{t} {k}" for t in D.LEVEL_TYPES for k in (("real", "twap", "real_paired_out", "twap_paired_out") if t == "vwap" else ("real", "mirror", "random"))}
+    vt = r["vwap_test_days"]["all_years"]
+    assert vt["vwap_eligible"] == vt["vwap_test_days"] + vt["real_vwap_paired_out"] == ev["all_years"]["vwap real"]["eligible"] + ev["all_years"]["vwap real_paired_out"]["eligible"]
+    assert vt["judged"] > 0 and 0 <= vt["fewer_than_12_bars_0930_0945"] <= vt["judged"]
     assert set(ev["k3"]) == {"approach_rate", "rejection_share", "acceptance_share", "twap_events_with_outcome", "accepted"}
     assert set(r["step4"]["recovery"]["cells"][0]) >= {"real_arm_increment_u", "placebo_arm_increment_u"}
     for v in ev["all_years"].values():

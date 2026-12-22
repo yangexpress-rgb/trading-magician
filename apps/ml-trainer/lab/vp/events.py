@@ -58,7 +58,7 @@ class Event:
     symbol: str
     day: str
     level_type: str
-    kind: str  # real | mirror | random | twap (VWAP's control, K1)
+    kind: str  # real | mirror | random | twap (VWAP's control, K1) | real_paired_out | twap_paired_out (K2b)
     level_0945: float
     side: int  # +1 approached from above, -1 from below, 0 not approached
     approach_minute: int  # -1 when none
@@ -167,25 +167,28 @@ def name_day_events(lv: DayLevels, b: Bars, seed: int = 0, placebos: bool = True
 
     cands: list[tuple[str, str, np.ndarray]] = []  # (type, kind, level series)
     skipped: list[tuple[str, str]] = []  # placebos not placed (G): too near a real level, or no draw fits
-    real_prices = [x for x in lv.fixed.values() if math.isfinite(x)] + ([v944] if math.isfinite(v944) else [])
+    fixed_prices = [x for x in lv.fixed.values() if math.isfinite(x)]
+    real_prices = fixed_prices + ([v944] if math.isfinite(v944) else [])
     lo_r, hi_r = lv.fixed.get("prior_low", math.nan), lv.fixed.get("prior_high", math.nan)
     has_range = math.isfinite(lo_r) and math.isfinite(hi_r) and hi_r > lo_r
     away = PL["min_distance_from_real"] * unit
 
-    def off_real(y: float) -> bool:
-        return all(abs(y - r) >= away for r in real_prices)
+    def off_real(y: float, levels: list[float] | None = None) -> bool:
+        return all(abs(y - r) >= away for r in (real_prices if levels is None else levels))
 
     for t in LEVEL_TYPES:
         if t == "vwap":
             if not math.isfinite(v944):
                 continue
-            cands.append((t, "real", vwap))
-            if not placebos:
-                continue
             twap = lv.twap_path if lv.twap_path is not None else running_twap(b.high, b.low, b.close)
             t944 = float(twap[before[-1]])
-            if math.isfinite(t944) and off_real(t944):
-                cands.append((t, "twap", twap))
+            # K2b: a VWAP test day only when the two lines are at least 0.5u apart at 09:45
+            paired = math.isfinite(t944) and abs(t944 - v944) >= PL["vwap_pair_min_distance"] * unit
+            cands.append((t, "real" if paired else "real_paired_out", vwap))
+            if not placebos:
+                continue
+            if math.isfinite(t944) and off_real(t944, fixed_prices):  # K2a: fixed levels only
+                cands.append((t, "twap" if paired else "twap_paired_out", twap))
             else:
                 skipped.append((t, "twap"))
             continue

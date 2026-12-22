@@ -58,7 +58,11 @@ def _session(args: tuple[Day, int, list[int]]) -> dict[str, Any]:
     pl, n = plant_events(tab, rows, bars, d.close_minute, (PLANT_SMALL, PLANT_LARGE))
     out["plant"] = {k: day_sums(v) for k, v in pl.items()}
     # placebos placed and skipped (G) at real levels: counts only, no outcomes
-    out["placebos"] = Counter((LEVEL_TYPES[r[1]], KINDS[r[2]], "skipped" if BEHAV[r[3]] == "skipped" else "placed") for r in pl["unplanted"] if r[2] > 0)
+    # (a TWAP on a paired-out name-day counts as a TWAP placed, K2b; real VWAP rows are not placebos)
+    out["placebos"] = Counter(
+        (LEVEL_TYPES[r[1]], KINDS[r[2]].removesuffix("_paired_out"), "skipped" if BEHAV[r[3]] == "skipped" else "placed")
+        for r in pl["unplanted"] if KINDS[r[2]] not in ("real", "real_paired_out")
+    )
     # event counts at real and placebo levels (spec v1 §12): counts only, no outcome values
     out["events"] = event_counts(pl["unplanted"])
     out["notes"].update({f"planted: {k}": v for k, v in n.items()})
@@ -179,6 +183,7 @@ def verify(folder: str, out_dir: str, daily: Daily | None, workers: int = 4, see
         "daily_guards": daily is not None,
         "placebos_at_real_levels": placebo_counts(placebos),
         "events_at_real_levels": event_tables(events, placebos),
+        "vwap_test_days": vwap_test_days(events, p1.judged, p1.short_open),
         "step1": step1_summary(p1.step1) | {"rows": p1.step1},
         "step2": "run separately: python -m lab.vp precheck",
         "step3": step3,
@@ -199,6 +204,28 @@ EVENT_COUNTS = ("eligible", "approached", "rejection", "acceptance", "unresolved
 def kinds_for(t: str) -> tuple[str, ...]:
     """The arms a level type has: VWAP's only control is the running TWAP (K1)."""
     return ("real", "twap") if t == "vwap" else ("real", "mirror", "random")
+
+
+def rows_for(t: str) -> tuple[str, ...]:
+    """The arms plus, for VWAP, its rows on paired-out name-days (K2b: kept and counted, never tested)."""
+    return kinds_for(t) + (("real_paired_out", "twap_paired_out") if t == "vwap" else ())
+
+
+def vwap_test_days(c: Counter, judged: Counter, short_open: Counter) -> dict[str, Any]:
+    """K2b/K2c: VWAP-eligible name-days (a real VWAP row, on a test day or paired out), how many are
+    VWAP test days, paired-out rows by year, and name-days with fewer than 12 bars from 09:30 to 09:45."""
+    years = sorted(set(judged) | {k[0] for k in c})
+    by_year = {}
+    for y in years:
+        test = c.get((y, "vwap", "real", "eligible"), 0)
+        out = c.get((y, "vwap", "real_paired_out", "eligible"), 0)
+        by_year[y] = {
+            "vwap_eligible": test + out, "vwap_test_days": test, "real_vwap_paired_out": out,
+            "twap_paired_out": c.get((y, "vwap", "twap_paired_out", "eligible"), 0),
+            "judged": judged.get(y, 0), "fewer_than_12_bars_0930_0945": short_open.get(y, 0),
+        }
+    total = {k: sum(v[k] for v in by_year.values()) for k in next(iter(by_year.values()), {})}
+    return {"all_years": total, "by_year": by_year}
 
 
 def event_counts(rows: list[tuple]) -> Counter:
@@ -234,8 +261,8 @@ def event_tables(c: Counter, placebos: Counter) -> dict[str, Any]:
     """Event counts per level type and arm, all years and by year; each type's control mix; the
     arms' approach rates and behaviour shares (M1); and the K3 check of VWAP's TWAP control."""
     years = sorted({k[0] for k in c})
-    every = {f"{t} {k}": {n: sum(v for (y, tt, kk, nn), v in c.items() if (tt, kk, nn) == (t, k, n)) for n in EVENT_COUNTS} for t in LEVEL_TYPES for k in kinds_for(t)}
-    by_year = {y: {f"{t} {k}": {n: c.get((y, t, k, n), 0) for n in EVENT_COUNTS} for t in LEVEL_TYPES for k in kinds_for(t)} for y in years}
+    every = {f"{t} {k}": {n: sum(v for (y, tt, kk, nn), v in c.items() if (tt, kk, nn) == (t, k, n)) for n in EVENT_COUNTS} for t in LEVEL_TYPES for k in rows_for(t)}
+    by_year = {y: {f"{t} {k}": {n: c.get((y, t, k, n), 0) for n in EVENT_COUNTS} for t in LEVEL_TYPES for k in rows_for(t)} for y in years}
     mix = {}
     for t in LEVEL_TYPES:
         # control events = placebo events with an outcome (rejections and acceptances), at 30 minutes
@@ -325,6 +352,13 @@ def markdown(r: dict[str, Any]) -> str:
     for y, rows in ev["by_year"].items():
         L += ["", f"{y}:", "", "| level kind | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
         L += [f"| {k} | " + " | ".join(str(v[n]) for n in names) + " |" for k, v in rows.items()]
+    vt = r["vwap_test_days"]
+    vcols = list(vt["all_years"])
+    L += ["", "## VWAP test days (K2b, K2c; counts only)", "",
+          "A name-day enters the VWAP tests only when TWAP and VWAP are at least 0.5u apart at 09:45; on other name-days both rows are kept, marked paired out, and left out of the tests. K3 below reads test days only. TWAP is the mean over the bars that exist (a missing minute is not filled).", "",
+          "| year | " + " | ".join(vcols) + " |", "|---" * (len(vcols) + 1) + "|"]
+    L += [f"| {y} | " + " | ".join(str(v[k]) for k in vcols) + " |" for y, v in vt["by_year"].items()]
+    L += ["| all | " + " | ".join(str(vt["all_years"][k]) for k in vcols) + " |"]
     L += ["", "Control mix (placebo events with an outcome at 30 minutes, by arm):", "", "| level | from mirrors | from randoms | from TWAP |", "|---|---|---|---|"]
     pct = lambda x: "" if x is None else f"{100 * x:.1f}%"  # noqa: E731
     L += [f"| {t} | {pct(v.get('mirror_share'))} | {pct(v.get('random_share'))} | {pct(v.get('twap_share'))} |" for t, v in ev["control_mix"].items()]
@@ -334,7 +368,7 @@ def markdown(r: dict[str, Any]) -> str:
     L += ["", "Comparability of the arms (M1; approach rate of eligible, behaviour shares of approached):", "", "| level arm | approach rate | rejection share | acceptance share |", "|---|---|---|---|"]
     L += [f"| {k} | {pct(v['approach_rate'])} | {pct(v['rejection_share'])} | {pct(v['acceptance_share'])} |" for k, v in ev["comparability"].items()]
     k3 = ev["k3"]
-    L += ["", f"### K3, VWAP's TWAP control: {'accepted' if k3['accepted'] else 'NOT accepted (K4 applies unless the owner decides otherwise)'}", "",
+    L += ["", f"### K3, VWAP's TWAP control, on VWAP test days: {'accepted' if k3['accepted'] else 'NOT accepted (K4 applies unless the owner decides otherwise)'}", "",
           f"- Approach rate: real {pct(k3['approach_rate']['real'])}, TWAP {pct(k3['approach_rate']['twap'])} (within 10 points: {k3['approach_rate']['ok']})",
           f"- Rejection share: real {pct(k3['rejection_share']['real'])}, TWAP {pct(k3['rejection_share']['twap'])} (within 5 points: {k3['rejection_share']['ok']})",
           f"- Acceptance share: real {pct(k3['acceptance_share']['real'])}, TWAP {pct(k3['acceptance_share']['twap'])} (within 5 points: {k3['acceptance_share']['ok']})",

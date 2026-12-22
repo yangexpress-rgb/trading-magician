@@ -6,7 +6,11 @@ amendments v1.1 + second amendments v1.2, Drive `1ev4qECmM1cwd-RVf9QY-Umtb_mtOo2
 amendments (`1QuQByTAn12xS-yFkn7ZUiAQ5gKdlDVvd`): VWAP's only control is the running TWAP of
 typical price from 09:30 (K1, G applies, K2); the TWAP control is accepted on counts (K3) or VWAP
 leaves the family and BH runs over 32 (K4), recorded before the freeze; step 1 samples 2,000
-name-days (L1); the report shows each arm's approach rate and behaviour shares (M1).
+name-days (L1); the report shows each arm's approach rate and behaviour shares (M1). K2 revised (`1ujTPJD6EsrtR9JCbBZkaIgYbMYs9wBkn`): rule G for TWAP looks at the eight fixed levels
+only (K2a); a name-day is a VWAP test day only when TWAP and VWAP are at least 0.5u apart at 09:45,
+otherwise both rows are kept as `real_paired_out` / `twap_paired_out`, counted by year and left out
+of every test (K2b); K3 reads test days only, and the report gives VWAP-eligible name-days, test
+days, and name-days with fewer than 12 bars from 09:30 to 09:45 (K2c).
 This stage builds the data and checks the machinery (§9 steps 1 to 5). It reads 2016-2019 only and
 prints no outcome statistic at real levels on unmodified data (E1). 2020 on is refused by every
 reader and by the fetch.
