@@ -864,6 +864,20 @@ export interface ProcessRunReport {
       rolled?: boolean;
     }[];
   };
+  /**
+   * N805 (ADR 0219): when any block sets a minimum net credit, the mornings a
+   * set (or a single sold option) netted less at its own fill prices and was
+   * not opened, each with its net and the minimum, dollars a set.
+   */
+  minCredit?: {
+    skips: {
+      on: string;
+      blockId: string;
+      /** Net a set at the fill prices: credit positive, debit negative. */
+      net: string;
+      minCredit: string;
+    }[];
+  };
 }
 
 /**

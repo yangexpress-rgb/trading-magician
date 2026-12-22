@@ -485,8 +485,9 @@ export async function placeOptionLeg(
         key,
         contractId,
         limit,
+        // N805 (D4): the block's own minimum credit, recorded and retried, never counted.
         refusal(
-          'option_net_floor',
+          'option_min_credit',
           `${detail.words} wasn't sold because its mid was $${limit.toFixed(2)}; the block's minimum credit is $${new Decimal(input.walk.minCredit ?? '0').toFixed(2)} a contract ($${f.floor.toFixed(2)} a share)`,
         ),
         detail,

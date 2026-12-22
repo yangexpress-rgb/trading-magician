@@ -87,6 +87,7 @@ import {
   newCycleState,
   nyDate,
   ivGateCheck,
+  netCreditCheck,
   addDays,
   signalAt,
   processBlocks,
@@ -1691,6 +1692,8 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     : undefined;
   /** Blocks the gate sat out this decision, with the reading's words. */
   const gated: { leg: NonNullable<BlockWithLeg['leg']>; message: string }[] = [];
+  /** N805: sold sets whose net at the mids was under the block's minimum credit. */
+  const guarded: { leg: NonNullable<BlockWithLeg['leg']>; message: string }[] = [];
 
   for (const b of blocks) {
     const action = blockAction(b.leg);
@@ -1771,6 +1774,8 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         );
     }
     let at: Decimal.Value | undefined;
+    /** N805: the block's minimum net credit refused this set today. */
+    let guardedOut = false;
     if (pick?.ok && sold) {
       // A sold set reserves its width, read on its legs as picked (§4, SS2).
       const legPicks = b.legs.map((l, i) => ({
@@ -1801,7 +1806,26 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         );
       else if (priced.length === b.legs.length) {
         const reserve = soldSetReserve(b, priced);
-        if (reserve) at = reserve.div(100).toString();
+        // N805 (ADR 0219): the block's minimum net credit, judged on the same mids.
+        const guard =
+          b.block.minCredit !== undefined
+            ? netCreditCheck({
+                minCredit: b.block.minCredit,
+                netPerShare: priced.reduce(
+                  (sum, x) => sum.minus(new Decimal(x.price).times(x.sign)),
+                  ZERO,
+                ),
+                basis: 'at the mids',
+              })
+            : undefined;
+        if (guard) why.push(`${blockName(def, b.block.id)}: ${guard.words}`);
+        if (guard && !guard.pass && b.leg) {
+          guardedOut = true;
+          guarded.push({
+            leg: b.leg,
+            message: `${blockName(def, b.block.id)}: nothing was opened: ${guard.words}`,
+          });
+        } else if (reserve) at = reserve.div(100).toString();
         else
           why.push(
             `${blockName(def, b.block.id)}: no set was sold: its legs as picked have no limit to their loss`,
@@ -1828,6 +1852,7 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
         at = total?.toString();
       }
     }
+    if (guardedOut) continue;
     // D1: a call is sold for a unit that holds a lot of its own.
     const covered =
       action.side === 'sell' && action.right === 'call'
@@ -2016,6 +2041,18 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
   if (gated.length > 0) {
     ivSitOuts = [...(ivSitOuts ?? []).filter((d) => d !== day), day];
   }
+  // N805 (D4): the guard's refusal is recorded and retried like the net floor, never counted.
+  for (const g of guarded) {
+    saleNo += 1;
+    await recordDecisionOutcome(octx, {
+      cycle: c,
+      order: g.leg,
+      attempt: saleNo,
+      code: 'option_min_credit',
+      message: g.message,
+      underlyingSymbol: underlying.symbol,
+    });
+  }
   for (const o of outcomes) {
     saleNo += 1;
     await recordDecisionOutcome(octx, {
@@ -2100,6 +2137,8 @@ export async function planProcessPass(input: ProcessPassInput): Promise<void> {
     if (code === 'option_deferred') return `Deferred: ${r.message ?? BUDGET_DEFERRED}`;
     if (code === 'option_no_pick') return `No contract: ${r.message ?? what}`;
     if (code === 'option_sit_out') return r.message ?? 'Sat out today';
+    if (code === 'option_min_credit')
+      return `Not opened: ${r.message ?? 'under the minimum credit'}`;
     if (r.state === 'rejected') return `${what}: refused: ${r.message ?? r.reason ?? 'no reason'}`;
     const verb = r.side === 'buy' ? 'Buy' : 'Sell';
     return `${verb} ${r.quantity} ${what}${r.orderGroupId ? ' (one leg of a set)' : ''}: sent${r.limitPrice ? ` at $${new Decimal(r.limitPrice).toFixed(2)}` : ''}`;
