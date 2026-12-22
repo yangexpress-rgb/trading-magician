@@ -71,6 +71,13 @@
       "when": 1797600000000,
       "tag": "0009_lab_ml_summary",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797911400000,
+      "tag": "0010_backtest_bars_stopped",
+      "breakpoints": true
     }
   ]
 }

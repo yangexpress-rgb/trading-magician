@@ -79,6 +79,7 @@ function result(): BacktestResult {
       {
         cycle: 1,
         status: 'closed',
+        exitReason: 'bars_stopped',
         entryTime: '2024-01-03T14:30:00.000Z',
         exitTime: '2024-01-05T14:30:00.000Z',
         legs: [],
@@ -191,7 +192,7 @@ describe('back test trades in the Research Store', () => {
     const trades = await asA((tx) =>
       listBacktestTrades(tx, runId, researchTx(research(), { userId: userA })),
     );
-    expect(trades).toMatchObject([{ cycle: 1, netPnl: '10' }]);
+    expect(trades).toMatchObject([{ cycle: 1, netPnl: '10', exitReason: 'bars_stopped' }]);
     // Another tenant sees nothing, in either store.
     const asB = researchTx(research(), { userId: userB });
     expect(await asB((rtx) => rtx.execute(sql`select * from backtest_trade`))).toHaveLength(0);

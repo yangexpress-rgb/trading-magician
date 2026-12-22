@@ -69,7 +69,8 @@ export interface BacktestTrade {
     | 'option_dte'
     | 'closed_before_expiry'
     | 'expired_worthless'
-    | 'exercised';
+    | 'exercised'
+    | 'bars_stopped';
   /** Two-sided strategies (v1.2 item 8): the direction and entry group of the trade. */
   direction?: 'long' | 'short';
   group?: string;
@@ -190,6 +191,34 @@ export interface BacktestMetrics {
   averageExposurePct: string;
   /** N783 (spec Dec 18 P1-4): figures per closed trade; absent on runs made before it. */
   perTrade?: PerTradeMetrics;
+  /**
+   * ADR 0217: holdings the run closed at their last price because their bars stop, and the run's
+   * result with those shares at zero instead. Only on runs that closed one.
+   */
+  stoppedBars?: StoppedBars;
+}
+
+/** A holding closed at its last price because its bars stop (ADR 0217). */
+export interface StoppedPosition {
+  symbol: string;
+  /** The day of its last bar, and of the next one; null when none comes in the run. */
+  lastDay: string;
+  nextDay: string | null;
+  /** Units closed (negative for a short), the price, and their product. */
+  quantity: string;
+  price: string;
+  value: string;
+}
+
+/**
+ * Whether the last price was right can't be read from the bars: a takeover pays about that, a
+ * failed company nothing. So both results are kept. The second takes the closing value off the
+ * first; every other trade is the same.
+ */
+export interface StoppedBars {
+  positions: StoppedPosition[];
+  finalEquityAtZero: string;
+  netReturnPctAtZero: string;
 }
 
 /**
