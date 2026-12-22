@@ -638,6 +638,48 @@ async function labShares(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * `lab-minute fetch --dir <folder> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N]`
+ * stores S&P 500 members' one-minute bars for the volume-profile levels study,
+ * one gzip CSV and manifest a day (spec v1.1; resumable). Only days before
+ * 2020-01-01 are fetched; the folder must not be cloud-synced.
+ */
+async function labMinute(args: string[], home: string): Promise<number> {
+  const dir = flag(args, 'dir');
+  if (args[0] !== 'fetch' || !dir) {
+    err(
+      'Usage: tm-companion lab-minute fetch --dir <local folder> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const minute = await import('./lab-minute');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const { CloudData } = await import('./cloud-data');
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const cloud = new CloudData(client, { pollMs: 2_000 });
+    const from = flag(args, 'from');
+    const to = flag(args, 'to');
+    const stored = await minute.fetchMinutes(store.sql, cloud, {
+      dir,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      concurrency: Number(flag(args, 'concurrency') ?? 4),
+      log: out,
+    });
+    out(`Stored ${stored} day(s).`);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
  * Members' pre-market and 09:30 bars for the index outlook (spec v1.3 §5):
  * `lab-premarket fetch [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N] [--sample DAYS_A_YEAR]`
  * stores every trading day not yet stored (resumable); `lab-premarket coverage`
@@ -1575,6 +1617,8 @@ async function main(argv: string[]): Promise<number> {
       return labDelistedProbe(args, home);
     case 'lab-premarket':
       return labPremarket(args, home);
+    case 'lab-minute':
+      return labMinute(args, home);
     case 'lab-shares':
       return labShares(args, home);
     case 'lab-index':
