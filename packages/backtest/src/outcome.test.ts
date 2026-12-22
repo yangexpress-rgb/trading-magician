@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { simulate } from './engine';
-import { runOutcome, summaryOutcome } from './outcome';
+import {
+  isRejectionWarning,
+  runOutcome,
+  storedOutcome,
+  summaryOutcome,
+  type RunOutcome,
+} from './outcome';
 import {
   A,
   close,
@@ -72,6 +78,35 @@ describe('runOutcome (N766)', () => {
     expect(o.outcome).toBe('orders_rejected');
     expect(o.flags).toEqual(['orders_rejected']);
     expect(o.reason).toBe('2 orders rejected for the maximum strategy exposure');
+  });
+
+  it('does not read bars with missing data as orders refused for a stale price', () => {
+    const missing = { code: 'stale_data', message: 'Some bars were missing', count: 37 };
+    const o = runOutcome({ metrics: { fills: 3 }, warnings: [missing], orders: [] });
+    expect(o).toEqual({ outcome: 'traded', flags: [], rejected: [], reason: null });
+    expect(isRejectionWarning('stale_data')).toBe(false);
+  });
+
+  it('corrects outcomes stored while those bars counted as refusals', () => {
+    const stale = { code: 'stale_data', count: 37 };
+    const stored = (rejected: RunOutcome['rejected']): RunOutcome => ({
+      outcome: 'orders_rejected',
+      flags: ['orders_rejected'],
+      rejected,
+      reason: 'old words',
+    });
+    expect(storedOutcome(stored([stale]), { fills: 3 })).toEqual({
+      outcome: 'traded',
+      flags: [],
+      rejected: [],
+      reason: null,
+    });
+    expect(storedOutcome(stored([stale]), { fills: 0 }).reason).toBe('0 trades — no order filled');
+    expect(
+      storedOutcome(stored([stale, { code: 'buying_power', count: 2 }]), { fills: 3 }).reason,
+    ).toBe('2 orders rejected for buying power');
+    const right = stored([{ code: 'buying_power', count: 2 }]);
+    expect(storedOutcome(right, { fills: 3 })).toBe(right);
   });
 
   it('names a run with no fills and no refusals', () => {
