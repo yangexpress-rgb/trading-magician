@@ -89,3 +89,40 @@ definitions hash, the lab/vp code sha256 (no uncommitted changes), the family an
 `apps/ml-trainer/lab/vp/first_test_freeze.json`, committed before any real-level outcome is read.
 The family is K4 (the stage 0 verification at `296b85f3` failed K3's fifth condition): BH over the
 32 tests of the eight fixed level types; VWAP's four tests are reported descriptively.
+
+## Result of the first test (2026-12-22)
+
+**Outcome 1: no level type beats its placebo on 2016–2019.** The volume-profile level family is
+dropped at vp-levels 1.3. It is not redefined on this data, and 2020–2024 is not fetched for it.
+
+- Run on the Mac on 2026-12-22, written 17:04 New York; 1006 sessions (2016-01-04 to 2019-12-31),
+  daily guards on, run time 211 s.
+- Family K4, Benjamini-Hochberg at q = 0.05 over 32 tests; VWAP's 4 tests descriptive.
+  0 of 32 BH-significant, 0 of 36 passed. Smallest family p: 0.0636 (pm_high acceptance, 30 min,
+  difference −0.102u). Largest positive z: 1.54 (VAL rejection, 30 min, +0.0503u, se 0.0326).
+  The real mean after 5 bps a side is negative in every test, and no test has its difference and
+  net mean positive in 3 of 4 years.
+- Shuffled levels (seed 1) look like the real run: smallest p 0.061.
+- The owner recomputed all 36 tests from the event rows: counts exact, difference, se and p within
+  1e-10, net and lower bound within 1e-4 basis points, no flag differs; a date-block bootstrap
+  gives the same standard errors. Accepted by the owner on 2026-12-22.
+
+| file                                                    | sha256                                                             |
+| ------------------------------------------------------- | ------------------------------------------------------------------ |
+| first_test.md                                           | `1c5bb9b1210a9a8c2cbafa853685b4bb293e685f96515cd338b969964b6bc70d` |
+| first_test.json                                         | `bd7fb372fe14571c295359edd35b610fe5f1b5e4c9c9ba8b99381d08cd9af0b6` |
+| events.parquet (event rows)                             | `9e8f03a470ac693e33295f0cbc9b6b29e1feb364270d9007b35bcc85e8b93749` |
+| sums.npy                                                | `4cb17b5187fb8bbadfdb3f3339b3a12d153b789fc795b5c6fec96104c8394f0c` |
+| definitions                                             | `296b85f3356000e7baf439c988e97c537b66a2aefbf1e7ca6171d41aa7791416` |
+| lab/vp code (commit `0d4d56bb`, no uncommitted changes) | `2f58115388ce393d2ce30af3deacc86bbb9c2b8db2e82dab13f57042d4575211` |
+
+The reports, the event rows and the minute bars stay on the Mac (`~/TM-minute-bars`,
+`~/Downloads/ml_store/vp-first-test/`); nothing is deleted.
+
+Limitations, as recorded in the report:
+
+1. Short openings: about 8% of judged name-days have fewer than 12 bars from 09:30 to 09:45; TWAP
+   and VWAP use the bars that exist (accepted by the owner as a limitation, 2026-12-22).
+2. Stage 0 steps 4 and 5 ran with the 36-test family, because K4 was decided in the same
+   verification run; BH over 36 is slightly stricter than over 32, and no seed came near the
+   allowed 3.
