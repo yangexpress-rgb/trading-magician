@@ -21,14 +21,19 @@ describe('load seed guards', () => {
     }
   });
 
-  it('refuses a non-local app unless the flag is exactly 1, and production always', () => {
-    const staging = 'https://web-staging-737c.up.railway.app';
+  it('refuses a non-local app unless the flag names its host, and production always', () => {
+    const host = 'web-staging-737c.up.railway.app';
+    const staging = `https://${host}`;
     expect(() => assertSeedTarget('http://localhost:3000', {})).not.toThrow();
-    expect(() => assertSeedTarget(staging, {})).toThrow(/LOAD_SEED_ALLOW_REMOTE=1/);
-    expect(() => assertSeedTarget(staging, { LOAD_SEED_ALLOW_REMOTE: 'true' })).toThrow();
-    expect(() => assertSeedTarget(staging, { LOAD_SEED_ALLOW_REMOTE: '1' })).not.toThrow();
+    expect(() => assertSeedTarget(staging, {})).toThrow(`LOAD_SEED_ALLOW_REMOTE=${host}`);
+    for (const flag of ['1', 'true', 'yes', 'web-staging-other.up.railway.app', staging]) {
+      expect(() => assertSeedTarget(staging, { LOAD_SEED_ALLOW_REMOTE: flag })).toThrow();
+    }
+    expect(() => assertSeedTarget(staging, { LOAD_SEED_ALLOW_REMOTE: host })).not.toThrow();
     expect(() =>
-      assertSeedTarget('https://web-production.up.railway.app', { LOAD_SEED_ALLOW_REMOTE: '1' }),
+      assertSeedTarget('https://web-production.up.railway.app', {
+        LOAD_SEED_ALLOW_REMOTE: 'web-production.up.railway.app',
+      }),
     ).toThrow(/production/);
   });
 

@@ -13,8 +13,8 @@ in `setup()`, 7 s apart (`SIGN_IN_GAP_S`), and reuses the sessions.
 
 ```sh
 # 1. Prepare the data: 20 accounts, 5 strategies each (needs staging's owner connection).
-#    A non-local APP_URL is refused without LOAD_SEED_ALLOW_REMOTE=1 (production always).
-LOAD_SEED_ALLOW_REMOTE=1 APP_URL=https://<staging domain> DATABASE_URL='<staging owner URL>' \
+#    A non-local APP_URL is refused unless LOAD_SEED_ALLOW_REMOTE names its host (production always).
+LOAD_SEED_ALLOW_REMOTE=<staging domain> APP_URL=https://<staging domain> DATABASE_URL='<staging owner URL>' \
   pnpm --filter @tm/db load:seed 20 5            # writes load/users.json
 
 # 2. Run it, keeping the full report.

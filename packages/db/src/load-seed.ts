@@ -6,7 +6,11 @@ import { randomBytes } from 'node:crypto';
  * password that is written in the repository.
  */
 
-/** The flag that lets the seed sign accounts up on a non-local app, such as staging. */
+/**
+ * The flag that lets the seed sign accounts up on a non-local app, such as staging. Its value
+ * must be that app's host name (web-staging-737c.up.railway.app), so a flag left set in a shell
+ * cannot carry over to another app.
+ */
 export const LOAD_SEED_ALLOW_REMOTE = 'LOAD_SEED_ALLOW_REMOTE';
 /** Optional password for the seeded accounts; without it each run generates its own. */
 export const LOAD_SEED_PASSWORD = 'LOAD_SEED_PASSWORD';
@@ -25,16 +29,17 @@ export function isLocalAppUrl(appUrl: string): boolean {
 }
 
 /**
- * Throws unless the app is local, or the flag is set to exactly "1". Production is refused
- * whatever the flag says.
+ * Throws unless the app is local, or the flag names the app's host exactly. Production is
+ * refused whatever the flag says.
  */
 export function assertSeedTarget(appUrl: string, env: Record<string, string | undefined>): void {
   if (/\bprod/i.test(appUrl)) throw new Error('refusing to seed a production URL');
   if (isLocalAppUrl(appUrl)) return;
-  if (env[LOAD_SEED_ALLOW_REMOTE] === '1') return;
+  const host = new URL(appUrl).hostname.toLowerCase();
+  if ((env[LOAD_SEED_ALLOW_REMOTE] ?? '').trim().toLowerCase() === host) return;
   throw new Error(
     `refusing to sign accounts up on ${appUrl}: it is not a local app. ` +
-      `Set ${LOAD_SEED_ALLOW_REMOTE}=1 to seed it on purpose (staging only, never production).`,
+      `Set ${LOAD_SEED_ALLOW_REMOTE}=${host} to seed it on purpose (staging only, never production).`,
   );
 }
 

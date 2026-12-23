@@ -7,7 +7,7 @@
  *   APP_URL=http://localhost:3000 DATABASE_URL=… \
  *     pnpm --filter @tm/db load:seed [users] [strategiesPerUser]
  *
- * It refuses a non-local APP_URL unless LOAD_SEED_ALLOW_REMOTE=1, and production always.
+ * It refuses a non-local APP_URL unless LOAD_SEED_ALLOW_REMOTE names its host, and production always.
  * The accounts' password is LOAD_SEED_PASSWORD, or a new random one per run; it is kept only
  * in load/users.json (git ignores it). The end of the run prints how to remove the accounts.
  */
