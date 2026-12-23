@@ -13,7 +13,8 @@ in `setup()`, 7 s apart (`SIGN_IN_GAP_S`), and reuses the sessions.
 
 ```sh
 # 1. Prepare the data: 20 accounts, 5 strategies each (needs staging's owner connection).
-APP_URL=https://<staging domain> DATABASE_URL='<staging owner URL>' \
+#    A non-local APP_URL is refused without LOAD_SEED_ALLOW_REMOTE=1 (production always).
+LOAD_SEED_ALLOW_REMOTE=1 APP_URL=https://<staging domain> DATABASE_URL='<staging owner URL>' \
   pnpm --filter @tm/db load:seed 20 5            # writes load/users.json
 
 # 2. Run it, keeping the full report.
@@ -34,6 +35,14 @@ each order's trigger time with the time it was submitted. Run it against the sam
 ```sh
 psql "$DATABASE_URL" -f load/orders.sql
 ```
+
+The seeded accounts get one password per run: `LOAD_SEED_PASSWORD` (16 characters or more) if
+set, otherwise a random one. It is kept only in `load/users.json`, which git ignores; no password
+is written in the repository. The seed ends by printing how to remove that run's accounts: lock
+them in Admin › Users, revoke the unused `load test <stamp>` invite codes, then delete them with
+the owner connection (`delete from "user" where email like 'load-<stamp>-%@example.test'`, which
+takes their strategies, back tests and paper accounts with them). Remove them once the run is
+recorded, and delete `load/users.json`.
 
 Record the date, the numbers and the environment in the project after each run; there is no
 automated gate, because k6 is not installed in CI.

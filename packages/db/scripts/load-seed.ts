@@ -7,7 +7,9 @@
  *   APP_URL=http://localhost:3000 DATABASE_URL=… \
  *     pnpm --filter @tm/db load:seed [users] [strategiesPerUser]
  *
- * Never run this against production: it creates accounts.
+ * It refuses a non-local APP_URL unless LOAD_SEED_ALLOW_REMOTE=1, and production always.
+ * The accounts' password is LOAD_SEED_PASSWORD, or a new random one per run; it is kept only
+ * in load/users.json (git ignores it). The end of the run prints how to remove the accounts.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -16,9 +18,9 @@ import { eq, sql } from 'drizzle-orm';
 import { createDb } from '../src/client';
 import { loadOwnerDbEnv } from '../src/env';
 import { mintInvites } from '../src/invites';
+import { assertSeedTarget, removalInstructions, seedPassword } from '../src/load-seed';
 import { users } from '../src/schema';
 
-const PASSWORD = 'load-test-password-1234';
 /** journey.js back-tests the strategy with this name. */
 const LOAD_BACKTEST_NAME = 'Load back test SPY';
 
@@ -102,7 +104,7 @@ function backTestableDefinition(instrumentId: string, accountId: string) {
 
 async function main(): Promise<void> {
   const appUrl = process.env.APP_URL ?? 'http://localhost:3000';
-  if (/\bprod\b/i.test(appUrl)) throw new Error('refusing to seed a production URL');
+  assertSeedTarget(appUrl, process.env);
   const count = Number(process.argv[2] ?? '20');
   const perUser = Number(process.argv[3] ?? '5');
   const env = loadOwnerDbEnv();
@@ -123,11 +125,14 @@ async function main(): Promise<void> {
       ? (JSON.parse(await readFile(out, 'utf8')) as { email: string; password: string }[])
       : [];
     const total = reuse ? existing.length : count;
+    // New accounts share this run's password; reused ones keep the one users.json holds.
+    const runPassword = reuse ? '' : seedPassword(process.env);
     // Invite-only servers (SIGNUP_MODE=invite, required with EMAIL_VERIFICATION=off) admit
     // each sign-up by a code; an open server ignores it.
     const codes = reuse ? [] : await mintInvites(db, count, { note: `load test ${stamp}` });
     for (let i = 0; i < total; i += 1) {
       const email = reuse ? (existing[i]?.email ?? '') : `load-${stamp}-${i}@example.test`;
+      const password = reuse ? (existing[i]?.password ?? '') : runPassword;
       if (!reuse) {
         const signUp = await withRetry(() =>
           fetch(`${appUrl}/api/auth/sign-up/email`, {
@@ -136,7 +141,7 @@ async function main(): Promise<void> {
             body: JSON.stringify({
               name: `Load ${i}`,
               email,
-              password: PASSWORD,
+              password,
               inviteCode: codes[i],
             }),
           }),
@@ -153,7 +158,7 @@ async function main(): Promise<void> {
         fetch(`${appUrl}/api/auth/sign-in/email`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', origin: appUrl },
-          body: JSON.stringify({ email, password: PASSWORD }),
+          body: JSON.stringify({ email, password }),
         }),
       );
       if (!signIn.ok) throw new Error(`sign-in failed for ${email}: ${signIn.status}`);
@@ -179,7 +184,7 @@ async function main(): Promise<void> {
          order by a.is_default desc, a.id limit 1`);
       if (!account) throw new Error(`no trading account for ${email}`);
       await createStrategy(LOAD_BACKTEST_NAME, backTestableDefinition(spy.id, account.id));
-      accounts.push({ email, password: PASSWORD });
+      accounts.push({ email, password });
       process.stdout.write(`${email} ready with a back-testable strategy\n`);
     }
     // Load accounts get the dev plan so plan limits do not shape the measurement.
@@ -189,6 +194,7 @@ async function main(): Promise<void> {
     await mkdir(dirname(out), { recursive: true });
     await writeFile(out, `${JSON.stringify(accounts, null, 2)}\n`);
     process.stdout.write(`\n${accounts.length} accounts written to ${out}\n`);
+    if (!reuse) process.stdout.write(removalInstructions(stamp, accounts.length));
   } finally {
     await close();
   }

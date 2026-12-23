@@ -22,3 +22,6 @@ __pycache__/
 # The local install's secrets (deploy/local, ADR 0166)
 deploy/local/web.env
 deploy/local/worker.env
+
+# load-seed's accounts and their password (load/README.md)
+load/users.json
