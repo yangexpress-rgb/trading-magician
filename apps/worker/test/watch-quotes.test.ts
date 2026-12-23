@@ -145,6 +145,32 @@ describe('watch list prices', () => {
 
 describe('watchPriceOf', () => {
   const bar = (t: string, c: number) => ({ t, o: c, h: c, l: c, c, v: 1, n: 1, vw: c });
+
+  it('has no previous close when the earlier bar is not from the session before', () => {
+    const snap = (dailyBar: string, prevDailyBar: string) => ({
+      latestTrade: trade(101),
+      latestQuote: null,
+      minuteBar: null,
+      dailyBar: bar(dailyBar, 101),
+      prevDailyBar: bar(prevDailyBar, 41),
+    });
+    // Tuesday in the session: the earlier bar is Friday's, then a reused ticker's from 2017.
+    for (const old of ['2026-10-02T04:00:00Z', '2017-02-24T05:00:00Z'])
+      expect(watchPriceOf(snap('2026-10-06T04:00:00Z', old), NOW)).toMatchObject({
+        last: 101,
+        prevClose: null,
+      });
+    // No bar yet today, and the latest one is Friday's.
+    expect(watchPriceOf(snap('2026-10-02T04:00:00Z', '2026-10-01T04:00:00Z'), NOW)).toMatchObject({
+      last: 101,
+      prevClose: null,
+    });
+    // After the close, against the daily bar's own day; a weekend is not a missing session.
+    const evening = new Date('2026-10-05T23:00:00Z');
+    const closed = (prev: string) => ({ ...snap('2026-10-05T04:00:00Z', prev), latestTrade: null });
+    expect(watchPriceOf(closed('2026-10-01T04:00:00Z'), evening)?.prevClose).toBeNull();
+    expect(watchPriceOf(closed('2026-10-02T04:00:00Z'), evening)?.prevClose).toBe(41);
+  });
   const trade = (p: number) => ({
     t: '2026-10-06T15:00:00Z',
     x: 'V',

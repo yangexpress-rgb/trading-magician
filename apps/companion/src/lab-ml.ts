@@ -45,17 +45,26 @@ export const LAB_ML_SCHEMA = [
   // context (sector ETF or market symbol), and its GICS sector in today's scheme and
   // before the 2023 and 2018 changes (ml-sectors.ts, approximate).
   // Labels (spec §9): entry at the open of t+1; a row once bar t+10 exists, never changed.
+  // A label is null where its window crosses a gap of more than 20 sessions in the bars.
   `CREATE TABLE IF NOT EXISTS lab.ml_label (
      version text NOT NULL,
      instrument_id uuid NOT NULL,
      day date NOT NULL,
-     y_fwd_ret_5 double precision NOT NULL,
-     y_fwd_ret_10 double precision NOT NULL,
+     y_fwd_ret_5 double precision,
+     y_fwd_ret_10 double precision,
      y_hit_up3_dn3_10 double precision,
      label_end_5 date NOT NULL,
      label_end_10 date NOT NULL,
      PRIMARY KEY (version, instrument_id, day)
    )`,
+  // Stores made before the gap rule: both returns were required.
+  `DO $$ BEGIN
+     IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'lab.ml_label'::regclass
+                 AND attname IN ('y_fwd_ret_5', 'y_fwd_ret_10') AND attnotnull) THEN
+       ALTER TABLE lab.ml_label ALTER COLUMN y_fwd_ret_5 DROP NOT NULL,
+         ALTER COLUMN y_fwd_ret_10 DROP NOT NULL;
+     END IF;
+   END $$`,
   `CREATE INDEX IF NOT EXISTS lab_ml_label_day_idx ON lab.ml_label (version, day)`,
   // The last Parquet build (python -m lab.features): through which day, and its status line.
   `CREATE TABLE IF NOT EXISTS lab.ml_export (
@@ -243,6 +252,7 @@ export async function computeMlLabelRows(
        and s.first_day is not null and s.last_day - s.first_day > 20
      order by s.instrument_id`;
   let rows = 0;
+  const orNull = (x: number) => (Number.isNaN(x) ? null : x);
   for (const { id, after } of behind.slice(0, limit)) {
     const series = await load(id);
     const labels = computeMlLabels(series).filter((r) => !after || r.day > after);
@@ -252,9 +262,9 @@ export async function computeMlLabelRows(
         insert into lab.ml_label (version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10,
           y_hit_up3_dn3_10, label_end_5, label_end_10)
         select ${ML_FEATURE_VERSION}, ${id}::uuid, day, f5, f10, hit, e5, e10 from unnest(
-          ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => r.fwd5)}::float8[],
-          ${part.map((r) => r.fwd10)}::float8[],
-          ${part.map((r) => (Number.isNaN(r.hit) ? null : r.hit))}::float8[],
+          ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => orNull(r.fwd5))}::float8[],
+          ${part.map((r) => orNull(r.fwd10))}::float8[],
+          ${part.map((r) => orNull(r.hit))}::float8[],
           ${part.map((r) => r.end5)}::text[]::date[], ${part.map((r) => r.end10)}::text[]::date[]
         ) as t(day, f5, f10, hit, e5, e10)
         on conflict do nothing`;

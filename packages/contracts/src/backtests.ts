@@ -84,6 +84,8 @@ export interface BacktestRunSummaryDto {
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */
   provenance: Provenance;
+  /** N802: the later run with the same rules and inputs, whose figures stand; null for that one. */
+  supersededBy: { id: string; createdAt: string } | null;
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {
@@ -129,7 +131,8 @@ export interface BacktestTradeDto {
     | 'expected_move'
     | 'trailing_stop'
     | 'session_end'
-    | 'strategy_trailing_stop';
+    | 'strategy_trailing_stop'
+    | 'bars_stopped';
   /** Two-sided strategies (v1.2 item 8): long or short, and the entry group's name. */
   direction?: 'long' | 'short';
   group?: string;

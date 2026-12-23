@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { tradingDays } from '../market/calendar';
 import { labLabelAt, labLabels } from './labels';
 
 const s = (open: number[], close: number[]) => ({ open, close });
@@ -47,5 +48,23 @@ describe('Pattern Lab labels (N746)', () => {
     expect(
       labLabelAt(s([100, 100, 100, 100, 100], [100, 100, 100, 100, 100]), 0, tb, 0),
     ).not.toBeNull();
+  });
+
+  it('has no label where the trade would exit after a long gap in the bars', () => {
+    const cal = tradingDays('2016-06-01', '2017-06-30');
+    // Bars 0..9 and 10..19; the target is reached at once from bar 2 on, else three sessions pass.
+    const open = Array.from({ length: 20 }, () => 100);
+    const close = Array.from({ length: 20 }, (_, t) => (t === 4 ? 107 : 100));
+    const days = [...cal.slice(0, 10), ...cal.slice(31, 41)];
+    const known = labLabels({ open, close }, tb, 0);
+    const gapped = labLabels({ days, open, close }, tb, 0);
+    const lost = gapped.flatMap((l, t) => (l === null && known[t] ? [t] : []));
+    // Exits fill at t+4 here, so the last four decisions before the gap (bars 6..9) lose theirs.
+    expect(lost).toEqual([6, 7, 8, 9]);
+    for (const [t, l] of gapped.entries()) if (l) expect(l).toEqual(known[t]);
+    // A trade that ends before the gap keeps its label, also when later bars are another company's.
+    expect(gapped[3]).toMatchObject({ reason: 'target', exitIndex: 5 });
+    // The same days without the gap: nothing is lost.
+    expect(labLabels({ days: cal.slice(0, 20), open, close }, tb, 0)).toEqual(known);
   });
 });

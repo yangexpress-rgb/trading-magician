@@ -140,6 +140,25 @@ export const LAB_SCHEMA = [
   // The adjusted series' basis: split_only where the feed's dividend-adjusted
   // history is not positive (International Paper, 2026-12-17).
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS adjustment text NOT NULL DEFAULT 'split_and_dividend'`,
+  // What made a stored history be downloaded again, kept before the download replaces it (owner,
+  // 2026-12-21): each overlap day's stored and fetched closes, adjusted and as traded. Only added
+  // to, never changed; it holds vendor prices, so it stays on this computer.
+  `CREATE TABLE IF NOT EXISTS lab.bar_rebase (
+     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     found_at timestamptz NOT NULL DEFAULT now(),
+     instrument_id uuid NOT NULL,
+     symbol text NOT NULL,
+     bar_size text NOT NULL,
+     reason text NOT NULL,
+     day date NOT NULL,
+     differs boolean NOT NULL,
+     stored_close double precision NOT NULL,
+     fetched_close double precision NOT NULL,
+     ratio double precision,
+     stored_raw double precision,
+     fetched_raw double precision
+   )`,
+  `CREATE INDEX IF NOT EXISTS lab_bar_rebase_idx ON lab.bar_rebase (instrument_id, bar_size, found_at)`,
   `CREATE TABLE IF NOT EXISTS lab.feature (
      instrument_id uuid NOT NULL,
      bar_size text NOT NULL,
@@ -347,6 +366,7 @@ interface BarStateRow {
   retry: boolean;
 }
 
+const REBASED_NOTE = 'adjusted history re-based';
 const NOT_POSITIVE_NOTE = 'dividend-adjusted prices not positive: split-adjusted only';
 
 /** Any stored price at or below zero: such a history is no history (ranks, features, labels). */
@@ -425,7 +445,7 @@ async function fetchBars(
     for (const [k, plan] of plans.entries()) {
       const adjusted = answers[2 * k];
       const raw = answers[2 * k + 1];
-      const out = await storeBars(sql, plan, adjusted, raw, expected);
+      const out = await storeBars(sql, plan, adjusted, raw, expected, options.log);
       if (out === 'rebase') rebased++;
       else fetched += out;
     }
@@ -452,6 +472,76 @@ async function setState(
       tried_for = excluded.tried_for, note = excluded.note, updated_at = now()`;
 }
 
+/**
+ * Keeps why a history is about to be replaced: every day held here and in the fresh download, with
+ * both closes and their ratio (fetched over stored). The log line carries no price. A failure here
+ * is logged and never stops the history from being replaced: the outlook's outcome waits for every
+ * member's bar (owner's review of PR 755).
+ */
+async function logRebase(
+  sql: postgres.Sql,
+  t: Target,
+  reason: string,
+  fetched: readonly { day: string; close: number; raw: number | null }[],
+  log?: (line: string) => void,
+): Promise<void> {
+  try {
+    await keepRebase(sql, t, reason, fetched, log);
+  } catch (error) {
+    // The database's own message can quote the row, so only its code or kind is logged.
+    const kind =
+      (error as { code?: string })?.code ?? (error instanceof Error ? error.name : 'unknown error');
+    log?.(`lab bars: ${t.symbol} ${reason}; what triggered it was not kept (${kind})`);
+  }
+}
+
+async function keepRebase(
+  sql: postgres.Sql,
+  t: Target,
+  reason: string,
+  fetched: readonly { day: string; close: number; raw: number | null }[],
+  log?: (line: string) => void,
+): Promise<void> {
+  const from = fetched[0]?.day;
+  if (!from) return;
+  const held = new Map(
+    (
+      await sql<{ day: string; close: number; close_raw: number | null }[]>`
+        select day::text, close, close_raw from lab.bar
+         where instrument_id = ${t.id}::uuid and bar_size = ${BAR} and day >= ${from}`
+    ).map((r) => [r.day, r]),
+  );
+  const rows = fetched.flatMap((f) => {
+    const h = held.get(f.day);
+    if (!h) return [];
+    return [
+      {
+        instrument_id: t.id,
+        symbol: t.symbol,
+        bar_size: BAR,
+        reason,
+        day: f.day,
+        differs: !sameBasis(new Map([[f.day, h.close]]), [f]),
+        stored_close: h.close,
+        fetched_close: f.close,
+        ratio: h.close !== 0 ? f.close / h.close : null,
+        stored_raw: h.close_raw,
+        fetched_raw: f.raw,
+      },
+    ];
+  });
+  if (!rows.length) return;
+  await sql`insert into lab.bar_rebase ${sql(rows)}`;
+  const off = rows.filter((r) => r.differs);
+  const ratios = off.flatMap((r) => (r.ratio === null ? [] : [r.ratio]));
+  log?.(
+    `lab bars: ${t.symbol} ${reason}; ${off.length} of ${rows.length} overlap days differ` +
+      (ratios.length
+        ? `, ${off[0]?.day} to ${off.at(-1)?.day}, fetched over stored ${Math.min(...ratios).toFixed(6)} to ${Math.max(...ratios).toFixed(6)}`
+        : ''),
+  );
+}
+
 async function storeBars(
   sql: postgres.Sql,
   plan: {
@@ -463,6 +553,7 @@ async function storeBars(
   adjusted: BarSeries | Error | undefined,
   raw: BarSeries | Error | undefined,
   expected: string,
+  log?: (line: string) => void,
 ): Promise<number | 'rebase'> {
   const id = plan.t.id;
   if (!adjusted || adjusted instanceof Error) {
@@ -497,9 +588,15 @@ async function storeBars(
     })),
   );
   const scale = spinoffScales(fresh.length, breaks);
+  const fetchedCloses = fresh.map(([day, b], i) => ({
+    day,
+    close: b.close.toNumber() * (scale.price[i] ?? 1),
+    raw: rawByDay.get(day)?.close.toNumber() ?? null,
+  }));
   if (notPositive(fresh.map(([, b]) => b))) {
     if (plan.adjustment === 'split_and_dividend') {
       // Next pass downloads the whole history again, split-adjusted only.
+      await logRebase(sql, plan.t, NOT_POSITIVE_NOTE, fetchedCloses, log);
       await sql`
         insert into lab.bar_state (instrument_id, bar_size, status, tried_for, note, adjustment, updated_at)
         values (${id}::uuid, ${BAR}, 'rebase', null, ${NOT_POSITIVE_NOTE}, 'split_only', now())
@@ -519,14 +616,11 @@ async function storeBars(
            where instrument_id = ${id}::uuid and bar_size = ${BAR} and day >= ${plan.from}`
       ).map((r) => [r.day, r.close]),
     );
-    const same = sameBasis(
-      stored,
-      fresh.map(([day, b], i) => ({ day, close: b.close.toNumber() * (scale.price[i] ?? 1) })),
-    );
-    if (!same) {
+    if (!sameBasis(stored, fetchedCloses)) {
+      await logRebase(sql, plan.t, REBASED_NOTE, fetchedCloses, log);
       await sql`
         insert into lab.bar_state (instrument_id, bar_size, status, tried_for, note, updated_at)
-        values (${id}::uuid, ${BAR}, 'rebase', null, 'adjusted history re-based', now())
+        values (${id}::uuid, ${BAR}, 'rebase', null, ${REBASED_NOTE}, now())
         on conflict (instrument_id, bar_size) do update set status = 'rebase',
           note = excluded.note, updated_at = now()`;
       return 'rebase';

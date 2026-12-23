@@ -24,7 +24,11 @@ export interface RunOutcome {
   reason: string | null;
 }
 
-/** Short words for each refusal code, to finish "orders rejected for …". */
+/**
+ * Short words for each refusal code, to finish "orders rejected for …".
+ * `stale_data` is not one: a back test never checks a price's age, and that
+ * warning counts the bars on which a rule's series had no new value.
+ */
 export const REJECTION_WORDS: Record<string, string> = {
   buying_power: 'buying power',
   risk_exposure: 'the maximum strategy exposure',
@@ -37,7 +41,6 @@ export const REJECTION_WORDS: Record<string, string> = {
   risk_drawdown: 'the maximum drawdown',
   risk_open_positions: 'the maximum instruments held',
   risk_collar: 'the price collar',
-  stale_data: 'a stale price',
   no_price: 'no price',
   options_uncovered_call: 'an uncovered call',
   option_contract: 'no matching contract',
@@ -77,8 +80,21 @@ export function runOutcome(result: OutcomeInput): RunOutcome {
   const rejected = [...counts]
     .map(([code, count]) => ({ code, count }))
     .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+  return outcomeOf(result.metrics.fills, rejected);
+}
+
+/**
+ * An outcome as stored beside the headline metrics. Runs stored before
+ * 2026-12-22 counted `stale_data` bars as refused orders; those are left out.
+ */
+export function storedOutcome(stored: RunOutcome, metrics: Pick<BacktestMetrics, 'fills'>) {
+  const rejected = stored.rejected.filter((x) => x.code !== 'stale_data');
+  return rejected.length === stored.rejected.length ? stored : outcomeOf(metrics.fills, rejected);
+}
+
+function outcomeOf(fills: number, rejected: RunOutcome['rejected']): RunOutcome {
   const flags: RunOutcomeFlag[] = [];
-  if (result.metrics.fills === 0) flags.push('no_trades');
+  if (fills === 0) flags.push('no_trades');
   if (rejected.length > 0) flags.push('orders_rejected');
   const outcome = flags.includes('orders_rejected')
     ? 'orders_rejected'

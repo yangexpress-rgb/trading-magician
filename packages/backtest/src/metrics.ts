@@ -1,6 +1,12 @@
 import { maxDrawdown, nyDate, sharpe, tradeStats } from '@tm/domain';
 import Decimal from 'decimal.js';
-import type { BacktestMetrics, BacktestTrade, EquityPoint, PerTradeMetrics } from './results';
+import type {
+  BacktestMetrics,
+  BacktestTrade,
+  EquityPoint,
+  PerTradeMetrics,
+  StoppedPosition,
+} from './results';
 
 const HUNDRED = new Decimal(100);
 
@@ -13,6 +19,8 @@ export interface MetricsInput {
   commission: Decimal;
   slippage: Decimal;
   borrow: Decimal;
+  /** ADR 0217: holdings closed at their last price because their bars stop. */
+  stoppedPositions?: readonly StoppedPosition[];
 }
 
 const pct = (d: Decimal) => d.times(HUNDRED).toDecimalPlaces(2).toString();
@@ -43,6 +51,8 @@ export function computeMetrics(m: MetricsInput): BacktestMetrics {
       ? exposures.reduce((a, e) => a.plus(e), new Decimal(0)).div(exposures.length)
       : new Decimal(0);
   const s = sharpe(closes, m.initial);
+  const stopped = m.stoppedPositions ?? [];
+  const atZero = stopped.reduce((left, p) => left.minus(p.value), final);
   return {
     initialCapital: m.initial.toDecimalPlaces(2).toString(),
     finalEquity: final.toDecimalPlaces(2).toString(),
@@ -66,7 +76,26 @@ export function computeMetrics(m: MetricsInput): BacktestMetrics {
     borrow: m.borrow.toDecimalPlaces(2).toString(),
     averageExposurePct: pct(avgExposure),
     perTrade: perTradeMetrics(closed),
+    ...(stopped.length > 0
+      ? {
+          stoppedBars: {
+            positions: [...stopped],
+            finalEquityAtZero: atZero.toDecimalPlaces(2).toString(),
+            netReturnPctAtZero: pct(atZero.minus(m.initial).div(m.initial)),
+          },
+        }
+      : {}),
   };
+}
+
+/** The warning for holdings closed because their bars stop: each stock with its last bar day. */
+export function stoppedBarsText(stopped: readonly StoppedPosition[]): string {
+  const days = new Map(stopped.map((p) => [`${p.symbol} (${p.lastDay})`, p]));
+  return (
+    'Closed at the last price because the bars stop, for more than 20 sessions or for good: ' +
+    `${[...days.keys()].join(', ')}. A takeover pays about that price, a failed company nothing, ` +
+    'so the result is also given with these shares at zero'
+  );
 }
 
 const DAY_MS = 86_400_000;

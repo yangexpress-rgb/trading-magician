@@ -36,7 +36,11 @@ reuses all of that instead of a second agent.
    listing the app can match, plus SPY, QQQ and the VIX (O315). Bars come through the cloud's
    `bars` fetch in batches of 25; updates re-read the last 10 days and compare the stored adjusted
    closes: if the provider re-based the history (a dividend or split), that instrument is
-   downloaded again in full. Bars stop at the last session whose close has passed.
+   downloaded again in full. Bars stop at the last session whose close has passed. Before
+   the old history is replaced, `lab.bar_rebase` keeps every overlap day's stored and fetched
+   closes, adjusted and as traded, with their ratio, so a trigger can be explained later (owner,
+   2026-12-21). It is only added to and stays on the host (vendor prices); the log line gives the
+   symbol, the days and the ratios.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored

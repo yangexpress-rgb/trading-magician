@@ -5,7 +5,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,6 +21,9 @@ from test_lab_outlook_model import (  # noqa: F401  (fixture)
     _step4,
     small,
 )
+
+from tests.test_lab_outlook_features import _cut, _inputs
+from tests.test_lab_outlook_live import world
 
 from lab import outlook_discovery as d
 from lab import outlook_features as of
@@ -99,7 +104,7 @@ def test_a_live_row_gives_the_stored_rows_numbers(live):
     for day in (dt.date(2025, 3, 3), dt.date(2025, 6, 30)):
         built = _built(data, day)
         frames = lm.frames_of(built)
-        assert lm.compare_frames(data.frames, frames, day, data.columns) == []
+        assert lm.differing(data.frames, frames, day, data.columns) == []
         for snapshot in ("close", "preopen"):
             nums = lm.live_numbers(doc, built, day, snapshot)
             assert set(nums) == {k for k in KEYS if k.endswith(snapshot)}
@@ -115,7 +120,7 @@ def test_a_live_row_gives_the_stored_rows_numbers(live):
     built = _built(data, day)
     name = next(iter(built.columns["spx"]))
     built.columns["spx"][name] = built.columns["spx"][name] + 1.0
-    assert [b.split(" ")[0] for b in lm.compare_frames(data.frames, lm.frames_of(built), day, data.columns)] == [f"spx:{name}"]
+    assert [b[:2] for b in lm.differing(data.frames, lm.frames_of(built), day, data.columns)] == [("spx", name)]
 
 
 def test_inputs_missing_at_the_freeze_are_named_and_the_pre_open_model_needs_the_pre_market_move(live):
@@ -221,3 +226,129 @@ def test_parity_days_are_seeded_and_include_the_newest():
     last = sorted({x for f in data.frames.values() for x in f.days.astype("datetime64[D]").tolist()})[-10:]
     assert set(last) <= set(a) and min(a) >= dt.date(2016, 11, 1)
     assert lm.parity_days(data, 30, 8) != a
+
+
+# --- Parity against a row built from the same store (reading 60) ---
+
+
+def _rebased(lake, etf, t):
+    """The store after dividends: every member's and fund's adjusted history before ``t`` scaled
+    and rounded to cents again; prices as traded stay."""
+    rng = np.random.default_rng(11)
+    C = lake.C.copy()
+    C[:, :t] = np.round(C[:, :t] * (1 - rng.uniform(0.002, 0.02, (len(C), 1))), 2)
+    funds = {s: {d: round(v * 0.99, 2) for d, v in px.items()} for s, px in etf.items()}
+    return replace(lake, C=C, O=C.copy()), funds
+
+
+def _market():
+    _, full, dates, official, vix, pm = world(330)
+    return full, dates, _inputs(full, dates, official, vix, pm), (official, vix, pm)
+
+
+def _live(lake, dates, parts, t, etf):
+    """What the live snapshot for session ``t`` reads: the store cut at the close before it."""
+    cut = _cut(lake, t)
+    cut.C[:, :t], cut.O[:, :t] = lake.C[:, :t], lake.O[:, :t]
+    inp = _inputs(cut, dates, *parts, through=dates[t - 1], next_day=dates[t])
+    return replace(inp, etf={s: {d: v for d, v in px.items() if d <= dates[t - 1]} for s, px in etf.items()})
+
+
+def _day(stored, whole, inp, day, prior):
+    data = SimpleNamespace(frames=lm.frames_of(stored), columns=stored.families)
+    return lm.compare_day(data, None, lm.frames_of(lm.live_row(inp, day)), lm.frames_of(lm.table_row(whole, day)), inp, day, prior)
+
+
+def test_parity_passes_after_a_dividend_re_bases_prices_and_lists_the_stored_tables_columns():
+    full, dates, before, parts = _market()
+    t = 300
+    lake, funds = _rebased(full, before.etf, t)
+    now = replace(before, lake=lake, etf=funds)
+    r = _day(of.build(before, only=dates[t]), now, _live(lake, dates, parts, t, funds), dates[t], dates[t - 1])
+    # The live path and the table's path agree on the store as it is now.
+    assert r["differences"] == [] and r["baseline_differences"] == [] and r["not_ready"] == []
+    moved = {d["column"] for d in r["stored_table"]["adjusted_prices"]}
+    assert r["stored_table"]["other"] == [] and {"x_uup_1", "own_gap_prior_open"} <= moved
+    assert any(c.startswith("mem_") for c in moved) and any(c.startswith("sec_") for c in moved)
+    rep = lm.summary([r])
+    assert rep["passed"] and rep["stored_table"]["identical"] == 0
+    assert rep["stored_table"]["adjusted_price_columns"]["x_uup_1"]["sessions"] == 1
+    assert "moved with re-adjusted prices" in lm.day_line(r, False)
+
+
+def test_only_the_named_columns_read_adjusted_prices():
+    """Whatever adjusted prices do, every column outside the list stays as it was, so a
+    difference there is never a dividend."""
+    full, dates, before, _parts = _market()
+    rng = np.random.default_rng(4)
+    C = full.C * np.exp(rng.normal(0, 0.02, full.C.shape))
+    O = full.O * np.exp(rng.normal(0, 0.02, full.O.shape))
+    funds = {s: {d: v * float(np.exp(rng.normal(0, 0.02))) for d, v in px.items()} for s, px in before.etf.items()}
+    shaken = replace(before, lake=replace(full, C=C, O=O), etf=funds)
+    for t in (205, 260, 328):
+        a, b = of.build(before, only=dates[t]), of.build(shaken, only=dates[t])
+        bad = lm.differing(lm.frames_of(a), lm.frames_of(b), dates[t], a.families)
+        assert bad and all(lm.reads_adjusted_prices(n) for _, n, _, _ in bad)
+
+
+def test_parity_fails_when_the_live_path_or_anything_but_adjusted_prices_differs():
+    full, dates, inp, parts = _market()
+    t = 300
+    day, prior = dates[t], dates[t - 1]
+    live = _live(full, dates, parts, t, inp.etf)
+    clean = _day(of.build(inp, only=day), inp, live, day, prior)
+    assert lm.summary([clean])["passed"] and lm.summary([clean])["stored_table"]["identical"] == 1
+    # The live path reads another price than the table's path: a failure, an adjusted price or not.
+    off = replace(live, etf={**live.etf, "UUP": {**live.etf["UUP"], prior: live.etf["UUP"][prior] * 1.001}})
+    r = _day(of.build(inp, only=day), inp, off, day, prior)
+    assert {d.split(" ")[0] for d in r["differences"]} >= {"spx:x_uup_1", "ndx:x_uup_1"} and not lm.summary([r])["passed"]
+    # The stored table differs in a column no dividend touches: a failure, named.
+    stored = of.build(inp, only=day)
+    stored.columns["ndx"]["vol_vix"] = stored.columns["ndx"]["vol_vix"] + 0.01
+    r = _day(stored, inp, live, day, prior)
+    rep = lm.summary([clean, r])
+    assert r["differences"] == [] and [d.split(" ")[0] for d in r["stored_table"]["other"]] == ["ndx:vol_vix"]
+    assert not rep["passed"] and rep["stored_table"]["sessions_with_other_differences"] == 1
+    assert "STORED TABLE" in lm.day_line(r, False)
+    # A price column that is empty on one side only is not a dividend's doing.
+    stored = of.build(inp, only=day)
+    stored.columns["spx"]["mem_breadth_50"] = np.array([np.nan])
+    r = _day(stored, inp, live, day, prior)
+    assert [d.split(" ")[0] for d in r["stored_table"]["other"]] == ["spx:mem_breadth_50"] and not lm.summary([r])["passed"]
+
+
+def test_the_stored_tables_effect_on_the_models_is_given_per_series(live):
+    data, pc, sha, st2, st3, wf, _days, _models = live
+    doc = lm.fit_live(data, pc, sha, st2, st3, wf, beam=100, keys=KEYS)
+    day = dt.date(2025, 3, 3)
+    now = lm.frames_of(_built(data, day))
+    still = lm.model_differences(doc, data.frames, now, day)
+    assert set(still) == set(KEYS) and all(v == {"max": 0.0, "champion": 0.0} for v in still.values())
+    moved = _built(data, day)
+    for index in moved.columns:
+        for n in moved.columns[index]:
+            moved.columns[index][n] = moved.columns[index][n] + 0.5
+    change = lm.model_differences(doc, data.frames, lm.frames_of(moved), day)
+    assert all(v["max"] >= v["champion"] for v in change.values()) and max(v["max"] for v in change.values()) > 0
+
+
+def _report(day, champion, prices=True):
+    drift = [{"index": "spx", "column": "x_uup_1", "stored": 0.0051, "now": 0.0052}] if prices else []
+    return {"day": day, "differences": [], "baseline_differences": [], "not_ready": [], "max_p_difference": 0.0,
+            "stored_table": {"adjusted_prices": drift, "other": [], "p_change": {"spx-cc-close": {"max": champion + 0.001, "champion": champion}},
+                             "flagged": ["spx-cc-close"] if champion > lm.RECONCILE_FLAG else []}}
+
+
+def test_drift_from_the_stored_table_is_always_said_and_flagged_past_two_points():
+    clean = lm.summary([_report("2024-01-02", 0.0, prices=False)])
+    assert clean["passed"] and clean["data_drift"] == "none" and "Data drift none" in lm.verdict(clean, True)[1]
+    small = lm.summary([_report("2024-01-02", 0.004), _report("2024-01-03", 0.011)])
+    lines = "\n".join(lm.verdict(small, True))
+    assert small["passed"] and small["data_drift"] == "reported" and small["stored_table"]["p_change"]["spx-cc-close"]["champion"] == 0.011
+    assert "Code check PASSED" in lines and "Data drift REPORTED" in lines and "x_uup_1" in lines and "champion by 1.10" in lines
+    large = lm.summary([_report("2024-01-02", 0.004), _report("2024-01-03", 0.021)])
+    assert large["passed"] and large["data_drift"] == "flagged" and large["stored_table"]["champion_flags"] == ["2024-01-03 spx-cc-close"]
+    assert "over 2 points on: 2024-01-03 spx-cc-close" in "\n".join(lm.verdict(large, True))
+    # Any difference at all between the two rows' probabilities fails the code check.
+    off = lm.summary([{**_report("2024-01-02", 0.0, prices=False), "max_p_difference": 1e-12}])
+    assert not off["passed"]

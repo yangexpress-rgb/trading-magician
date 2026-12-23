@@ -103,10 +103,10 @@ Send no invite until every line is ticked.
 - [ ] Cboe display terms for the VIX reviewed for a paid service, or the data licensed; then set
       `reviewed: true` in `CBOE_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`, ADR 0042)
 - [ ] **Blocking:** CNN's terms for the Fear & Greed Index read by a person before any paid or
-      member-facing display of FNG (the app fetches an unofficial endpoint that refuses plain requests;
-      Yong's call 2026-12-01: staging and his own research only, ADR 0140); then set `reviewed: true`
-      in `CNN_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). `FNG_POLL=off` on the worker
-      stops all requests to CNN.
+      member-facing display of FNG (the stored days came from an unofficial endpoint that refuses
+      plain requests; Yong's call 2026-12-01: staging and his own research only, ADR 0140); then set
+      `reviewed: true` in `CNN_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). The app no
+      longer reads CNN (ADR 0218, N806).
 - [ ] **Blocking:** Cboe's terms for its delayed index quotes, and S&P Dow Jones Indices' and Nasdaq's
       terms for showing the S&P 500 and the Nasdaq-100, read by a person before any paid or
       member-facing display of the indices strip or of SPX/NDX (Cboe's quote files refuse plain

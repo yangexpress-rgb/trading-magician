@@ -17,6 +17,7 @@ function run(
   netReturnPct: string | null,
   dataEra: BacktestRunSummaryDto['dataEra'] = 'sip',
   outcome: BacktestRunSummaryDto['outcome'] = null,
+  supersededBy: BacktestRunSummaryDto['supersededBy'] = null,
 ): BacktestRunSummaryDto {
   return {
     id,
@@ -37,6 +38,7 @@ function run(
     finishedAt: null,
     dataEra,
     outcome,
+    supersededBy,
     dataVersionCount: 0,
     queuePosition: null,
     progress: null,
@@ -114,5 +116,14 @@ describe('back test runs table (content and interface, N128)', () => {
     expect(html).not.toMatch(/>0%</);
     expect(html.match(/data-outcome=/g)?.length, html).toBe(1);
     expect(html).toMatch(/\+3\.10?%/);
+  });
+
+  it('marks the runs a later one replaces "Superseded", with when it ran (N802)', () => {
+    const later = { id: 'new', createdAt: '2026-12-22T11:29:00Z' };
+    const html = render([run('new', '68.91'), run('old', '93.55', 'sip', null, later)]);
+    expect(html.match(/data-testid="bt-superseded"/g)?.length, html).toBe(1);
+    expect(html).toMatch(/Superseded<\/span>.*Run again Dec 2[12], 2026/);
+    // Its own figure stays: a stored run is never rewritten.
+    expect(html).toContain('+93.55%');
   });
 });

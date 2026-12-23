@@ -481,3 +481,59 @@ export function soldLegFloor(input: {
     };
   return { floor: new Decimal(input.bid).toDecimalPlaces(2, Decimal.ROUND_UP), basis: 'bid' };
 }
+
+// ---------------------------------------------------------------------------
+// N805 (ADR 0219): a block's minimum net credit, the entry guard
+// ---------------------------------------------------------------------------
+
+/**
+ * N805: the block's minimum credit (dollars a set: one contract of each leg;
+ * for a single sold option, dollars a contract) as a credit a share, rounded
+ * up to the cent so a walk to it never takes less.
+ */
+export function minCreditPerShare(minCredit: string, multiplier: Decimal.Value = 100): Decimal {
+  return new Decimal(minCredit).div(multiplier).toDecimalPlaces(2, Decimal.ROUND_UP);
+}
+
+/** "a $25.40 credit" or "a $30.15 debit", dollars a set. */
+export function netWords(perSet: Decimal.Value): string {
+  const v = new Decimal(perSet);
+  return v.gte(0) ? `a $${v.toFixed(2)} credit` : `a $${v.negated().toFixed(2)} debit`;
+}
+
+/** The guard's reading: the package's net against the block's minimum, dollars a set. */
+export interface NetCreditReading {
+  pass: boolean;
+  /** Net a set: a credit positive, a debit negative. */
+  net: Decimal;
+  /** The minimum credit a set. */
+  min: Decimal;
+  /** "net a $25.40 credit a set at the mids; the block's minimum is a $0.00 credit: met". */
+  words: string;
+}
+
+/**
+ * N805: "only enter if the package nets at least $X credit". `netPerShare` is
+ * the package's net a share, credit positive (sold legs' prices less bought
+ * legs'); the minimum is the block's `minCredit`, dollars a set. Judged a set:
+ * the net times the multiplier against the minimum, so $0.00 refuses any debit.
+ */
+export function netCreditCheck(input: {
+  minCredit: string;
+  netPerShare: Decimal.Value;
+  multiplier?: Decimal.Value;
+  /** Where the prices came from, e.g. "at the mids" or "at its fill prices". */
+  basis: string;
+}): NetCreditReading {
+  const net = new Decimal(input.netPerShare)
+    .times(input.multiplier ?? 100)
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const min = new Decimal(input.minCredit);
+  const pass = net.gte(min);
+  return {
+    pass,
+    net,
+    min,
+    words: `net ${netWords(net)} a set ${input.basis}; the block's minimum is a $${min.toFixed(2)} credit: ${pass ? 'met' : 'not met'}`,
+  };
+}

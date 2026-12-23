@@ -502,6 +502,7 @@ export const EXIT_REASON_LABELS: Record<NonNullable<BacktestTradeDto['exitReason
   rebalance: 'Left the group: no longer selected',
   session_end: 'Session end',
   strategy_trailing_stop: 'Trailing stop (whole strategy)',
+  bars_stopped: 'Its bars stop',
 };
 
 /** A metric's name with its parameters, e.g. "Return (lookback 6, skip 0)". */
