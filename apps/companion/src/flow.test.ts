@@ -56,15 +56,18 @@ describe('browser-style headers (N803, ADR 0218)', () => {
       expect(sources.filter((s) => s.file.startsWith(folder)).length, folder).toBeGreaterThan(10);
   });
 
-  it('only the two readers the owner allowed name a browser', () => {
+  it('only the reader the owner allowed names a browser', () => {
     expect(having(/Mozilla\/\d|AppleWebKit\/\d|Chrome\/\d|Safari\/\d/)).toEqual([
       'apps/web/playwright.config.ts', // our own pages opened as a phone: it calls no one else
       'packages/domain/src/market/index-quotes.ts',
-      'packages/domain/src/market/sentiment.ts',
     ]);
   });
 
   it('nothing reads Yahoo', () => {
     expect(having(/yahoo(apis)?\.(com|net)|yfinance/i)).toEqual([]);
+  });
+
+  it('nothing reads CNN (N806)', () => {
+    expect(having(/\bcnn\.(io|com)\b/i)).toEqual([]);
   });
 });

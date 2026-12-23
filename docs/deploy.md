@@ -146,13 +146,12 @@ run starts, resumes or reaches the broker. Setting it is a deliberate launch ste
 not part of a deploy. Even with it on, a live platform needs a live Alpaca key, a platform admin
 and the real-money acknowledgement, and new live accounts trade under pilot caps.
 
-### Fear & Greed poll (on)
+### Fear & Greed (not read)
 
-CNN's Fear & Greed Index (ADR 0140) is fetched by the worker each trading evening, with a one-time
-five-year backfill on its first start. `FNG_POLL=off` on the worker stops every request to CNN at
-once (stored days keep working); `FNG_URL` points it at another copy of the endpoint (https only).
-Until CNN's terms have been read by a person, FNG is for staging and the admin's own research only
-(see the launch checks).
+The worker no longer reads CNN's Fear & Greed Index (ADR 0218, N806), and no setting starts it again:
+`FNG_POLL` and `FNG_URL` are gone and can be removed from the worker's variables. The stored days
+keep working and show with their date. Until CNN's terms have been read by a person, FNG is for
+staging and the admin's own research only (see the launch checks).
 
 ### Market data plan (Alpaca Algo Trader Plus)
 

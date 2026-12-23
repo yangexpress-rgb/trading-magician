@@ -25,15 +25,7 @@ export default async function DataFeedsPage() {
       <PlatformFeeds
         prefs={prefs}
         fng={{
-          status: fng.poll?.status ?? fng.backfill?.status ?? null,
-          lastRunAt: (fng.poll?.lastRunAt ?? fng.backfill?.lastRunAt)?.toISOString() ?? null,
           lastOkAt: (fng.poll?.lastOkAt ?? fng.backfill?.lastOkAt)?.toISOString() ?? null,
-          lastError:
-            fng.poll?.status === 'failed'
-              ? (fng.poll.lastError ?? null)
-              : fng.backfill?.status === 'failed'
-                ? (fng.backfill.lastError ?? null)
-                : null,
           first: fng.cover.first,
           last: fng.cover.last,
           days: fng.cover.days,

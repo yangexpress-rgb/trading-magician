@@ -36,7 +36,8 @@ import { loadChart } from './use-chart-history';
  * from the first day both share, CNN's Fear & Greed as a stepped line on a
  * fixed 0 to 100 axis and as background zones, and the VIX in a bottom band
  * with its 20 and 30 lines. Finished daily bars only: today joins after the
- * close (prices, VIX) and after the evening poll (F&G).
+ * close (prices, VIX). F&G ends at its last stored day: CNN is no longer read
+ * (N806, ADR 0218).
  */
 
 export interface MoodChartIds {
@@ -275,15 +276,14 @@ export function MoodChart({
         </div>
       </div>
 
-      {freshness === 'behind' && lastFng && (
-        <p className="mt-2 text-sm text-warn" data-testid="fng-freshness" data-state="behind">
-          F&amp;G behind — last reading {day(lastFng, prefs)}.
-        </p>
-      )}
-      {greyed && lastFng && (
-        <p className="mt-2 text-sm text-ink-muted" data-testid="fng-freshness" data-state="too_old">
-          F&amp;G too old to use — last reading {day(lastFng, prefs)}, more than 3 trading days ago.
-          Strategies read it as unknown.
+      {lastFng && (
+        <p
+          className="mt-2 text-sm text-ink-muted"
+          data-testid="fng-freshness"
+          data-state={freshness}
+        >
+          F&amp;G is not updating: last reading {day(lastFng, prefs)}.
+          {greyed && ' It is more than 3 trading days old, so strategies read it as unknown.'}
         </p>
       )}
 
