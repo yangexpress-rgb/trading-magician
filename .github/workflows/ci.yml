@@ -285,7 +285,7 @@ jobs:
           test "$(jq '[.Results[]?.Misconfigurations[]?] | length' trivy-config.json)" -eq 0
 
   e2e:
-    # Sharded across 3 runners by test file (brief v0.1 §2.2), balanced by
+    # Sharded across 2 runners by test file (brief v0.1 §2.2), balanced by
     # measured file time (note v0.1 C4): every test still runs, once, on
     # exactly one shard.
     needs: changes
@@ -294,7 +294,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:18
@@ -354,7 +354,7 @@ jobs:
           pnpm --filter @tm/web exec playwright install chromium
       # Spec files are split by measured time, not count (note v0.1 C4):
       # .github/scripts/e2e-shard.mjs gives every file to exactly one shard.
-      - run: node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} 3 "$RUNNER_TEMP/e2e-files.txt"
+      - run: node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} 2 "$RUNNER_TEMP/e2e-files.txt"
       - run: pnpm --filter @tm/web test:e2e --test-list "$RUNNER_TEMP/e2e-files.txt" --reporter=list,blob
         env:
           PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/report-${{ matrix.shard }}.zip
@@ -366,7 +366,7 @@ jobs:
           retention-days: 1
 
   e2e-report:
-    # One HTML report from the three shards, uploaded as playwright-report
+    # One HTML report from the shards, uploaded as playwright-report
     # when any shard failed, as before sharding.
     needs: e2e
     if: ${{ !cancelled() && needs.e2e.result == 'failure' }}

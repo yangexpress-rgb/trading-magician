@@ -41,7 +41,8 @@ pull request. A filter may only ever be too wide, never too narrow.
 
 ## Speed
 
-- `e2e` runs on 3 runners. `.github/scripts/e2e-shard.mjs` splits the spec
+- `e2e` runs on 2 runners (3 until 2026-12-23: each extra shard repeats about 1.5
+  minutes of setup and build, roughly 2,000 Actions minutes a month). `.github/scripts/e2e-shard.mjs` splits the spec
   files by measured time (throughput note v0.1 C4), longest first onto the
   least-loaded shard, using `apps/web/e2e/shard-timings.json` (median seconds
   per file); a new file counts as the median file until timed. The script
