@@ -23,6 +23,7 @@ export const RULE_READINGS = [
   'connection_down',
   'storage_pct',
   'ml_rows_drop_pct',
+  'ml_host_silent_min',
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
@@ -50,6 +51,8 @@ export type ReadingSource =
   | 'storage'
   /** When the ML host's status arrives with a new feature-store build (system, admin only; N762). */
   | 'lab_status'
+  /** Around each scheduled index-outlook run of a trading day (system, admin only; N810). */
+  | 'lab_host'
   /** At each options decision day of a run. */
   | 'run_options'
   /** At each rebalance step of a state-machine run. */
@@ -61,7 +64,7 @@ export type ReadingSource =
   | 'account_feeds'
   | 'account_loss';
 
-export type ReadingUnit = 'pct' | 'usd' | 'days' | 'flag';
+export type ReadingUnit = 'pct' | 'usd' | 'days' | 'minutes' | 'flag';
 
 export interface ReadingInfo {
   /** Short name, as in "85% invested". */
@@ -146,6 +149,14 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'the drop in ML feature rows is',
     detail:
       "ML feature rows dropped: how many fewer rows the ML feature store's newest day has than the session before, as a share of that day's rows, from the ML host's status (spec §11).",
+  },
+  ml_host_silent_min: {
+    name: 'without a word from the ML host',
+    unit: 'minutes',
+    source: 'lab_host',
+    lead: 'the time since the ML host last contacted the app is',
+    detail:
+      'Minutes since the ML host last contacted the app: any call from its Local Companion counts. It asks for work every 5 minutes, so a longer silence means that it is off, asleep, offline or not logged in.',
   },
   sit_out_spread_days: {
     name: 'days sat out as too wide',
@@ -299,6 +310,8 @@ export interface SeedRule {
   notificationKind: string;
   /** System rules belong to the platform admin only (§2). */
   adminOnly?: boolean;
+  /** Sent as a second notification when its incident closes on its own (N810). */
+  returnNotice?: string;
   /**
    * Group 2 (N614): judged by the code that acts on it (a pause and its
    * resume need the run's own pass), with the rule as data. `duration` lets a
@@ -407,6 +420,20 @@ export const SEED_RULES: readonly SeedRule[] = [
     notificationKind: 'lab_alert',
     adminOnly: true,
     definition: notifyOnly('ml_rows_drop_pct', 'gt', '5'),
+  },
+  {
+    key: 'ml_host_silent',
+    name: 'ML host not checking in',
+    description:
+      'The computer that makes the index outlook has stopped contacting the app close to a scheduled run, so that run will be late or missed. Check that it is on, online and logged in: after a restart its companion starts only once someone logs in.',
+    scope: 'system',
+    watches:
+      'Watches the ML host on trading days, from 30 minutes before each scheduled index-outlook run (admin only).',
+    inventory: 'N810',
+    notificationKind: 'lab_alert',
+    adminOnly: true,
+    returnNotice: 'The ML host is checking in again',
+    definition: notifyOnly('ml_host_silent_min', 'gt', '15'),
   },
   {
     key: 'options_sit_out_spread',
@@ -760,6 +787,8 @@ export function readingValueText(reading: RuleReading, v: string): string {
       const n = twoDecimalsPlain(num(v).toNumber());
       return `${n} ${n === '1' ? 'day' : 'days'}`;
     }
+    case 'minutes':
+      return `${Math.floor(Number(v)).toLocaleString('en-US')} min`;
     case 'flag':
       return new Decimal(v).gte(1) ? 'yes' : 'no';
   }
@@ -801,6 +830,7 @@ function shownReading(r: RuleReading, v: string): string {
     case 'pct':
       return `${readingValueText(r, v)} ${info.name}`;
     case 'usd':
+    case 'minutes':
       return `${readingValueText(r, v)} ${info.name}`;
     case 'days':
       return `${readingValueText(r, v)} ${info.name.replace(/^days /, '')}`;

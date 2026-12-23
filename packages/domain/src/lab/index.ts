@@ -13,3 +13,4 @@ export * from './ml-summary';
 export * from './macro-events';
 export * from './foreign-earnings';
 export * from './index-outlook';
+export * from './host-watch';
