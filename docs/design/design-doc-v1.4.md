@@ -1216,6 +1216,7 @@ Pattern Lab (Yong's requirements v0.1, 2026-12-17) is discovery learning: the en
 - **Former members by ticker (N749).** Former members the app has no listing for are read from Alpaca by ticker when their bars cover their whole time in the index with no hole over ten sessions, kept in the lake under a local id and cut 100 days after they left (tickers get reused). Names that fail stay unpriced and stay in the O315 bound.
 - **Priority and benchmarks (N807, ADR 0220).** The companion, and with it every discovery run, runs at normal priority instead of macOS's background priority. On a finished run an admin can choose **Run again as a benchmark**: the host repeats it with the same seed, settings and saved labels to time and check itself. Its tries go to a ledger of their own, it is listed apart from discovery runs, and it can never open the lockbox.
 - **Naming paired computers (N809).** Settings › Local research storage shows a name for each paired computer, which its owner sets, and marks the ML host. Patterns › Discovery › Advanced shows the same name.
+- **Silent-host alert (N810, ADR 0221).** On trading days, from 30 minutes before each scheduled index-outlook run to 20 minutes after it, the worker checks every minute when the ML host last contacted the app. After more than 15 minutes of silence the admin gets one notification, and one more when the host is back. It is a system rule: the admin can change the minutes or turn it off. In the app only.
 
 ---
 

@@ -222,4 +222,5 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0218](0218-browser-style-headers.md)                               | Where the app sends browser-style headers, and who allowed it (N803)                                                                  |
 | [0219](0219-options-block-minimum-net-credit.md)                    | An options block's minimum net credit, judged on the mids live and on the fill in back tests (N805)                                   |
 | [0220](0220-discovery-run-priority-and-benchmarks.md)               | Discovery runs at normal priority, and repeating a finished run as a benchmark (N807)                                                 |
+| [0221](0221-ml-host-silent-alert.md)                                | Telling the admin when the ML host goes silent before a scheduled run (N810)                                                          |
 | [0222](0222-index-outlook-released-once.md)                         | Daily index outlook: each row released once, before the period it describes (N811)                                                    |

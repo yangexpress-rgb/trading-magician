@@ -72,6 +72,8 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
   storage: 'Judged at each storage check of the worker, every 15 minutes.',
   lab_status:
     'Judged when the ML host reports a feature-store build, after the close each trading day.',
+  lab_host:
+    'Judged every minute on trading days, from 30 minutes before each scheduled index-outlook run (9:10 AM, 31 minutes after the close, and 9:30 PM) to 20 minutes after it, and until the host is back once it was reported silent.',
   run_options: 'Judged on each options decision day of the run.',
   run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
   run_broker:
@@ -83,8 +85,20 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
     'Watched after each fill and figures fetch: the account’s loss today against its own daily loss limit (Accounts settings).',
 };
 
-const UNIT_LABEL = { pct: 'Percent', usd: 'Dollars', days: 'Days', flag: '' } as const;
-const UNIT_SUFFIX = { pct: ' (%)', usd: ' ($)', days: ' (days)', flag: '' } as const;
+const UNIT_LABEL = {
+  pct: 'Percent',
+  usd: 'Dollars',
+  days: 'Days',
+  minutes: 'Minutes',
+  flag: '',
+} as const;
+const UNIT_SUFFIX = {
+  pct: ' (%)',
+  usd: ' ($)',
+  days: ' (days)',
+  minutes: ' (minutes)',
+  flag: '',
+} as const;
 
 /** A first condition on a reading, at a sensible starting threshold. */
 function conditionOn(reading: RuleReading): RuleConditionDto {
@@ -95,6 +109,8 @@ function conditionOn(reading: RuleReading): RuleConditionDto {
       return { reading, op: 'gt', value: '0' };
     case 'days':
       return { reading, op: 'gte', value: '3' };
+    case 'minutes':
+      return { reading, op: 'gt', value: '15' };
     case 'pct':
       return { reading, op: 'gt', value: '50' };
   }

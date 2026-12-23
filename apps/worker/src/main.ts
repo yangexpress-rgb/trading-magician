@@ -123,6 +123,7 @@ import { startEventPathLoop, type EventPathLoop } from './patterns/event-paths';
 import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fetch';
 import { fetchLabSymbolBars, fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
+import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
 
@@ -169,6 +170,7 @@ let indexStrip: IndexLoop | undefined;
 let membership: ReturnType<typeof startMembershipSync> | undefined;
 let mlSnapshots: MlSnapshotLoop | undefined;
 let companionInbox: CompanionInboxLoop | undefined;
+let labHostWatch: LabHostWatchLoop | undefined;
 let eventPaths: EventPathLoop | undefined;
 let companionFetch: CompanionFetchLoop | undefined;
 let patternSnapshots: PatternSnapshotLoop | undefined;
@@ -701,6 +703,8 @@ if (databaseUrl) {
   });
   // The Local Companion's pushes (ADR 0117): nothing to do until one is paired.
   companionInbox = startCompanionInboxLoop({ core: db, research: research.db, logger });
+  // Tells the admin when the ML host goes silent before a scheduled outlook run (N810).
+  labHostWatch = startLabHostWatchLoop({ core: db, logger, ...(now ? { now } : {}) });
   // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
   eventPaths = startEventPathLoop({ research: research.db, logger });
   // Research jobs read bars patiently, on the feed's background budget.
@@ -1030,6 +1034,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         membership?.stop(),
         mlSnapshots?.stop(),
         companionInbox?.stop(),
+        labHostWatch?.stop(),
         eventPaths?.stop(),
         companionFetch?.stop(),
         patternSnapshots?.stop(),

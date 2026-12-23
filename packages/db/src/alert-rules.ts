@@ -478,6 +478,7 @@ async function evaluateRule(
         readings,
         note: `Closed on its own: ${readingsText(rule.definition, readings)}, no longer past either line.`,
       });
+      await tellReturn(tx, rule, subject, action.incidentId);
       break;
     case 'none':
       // A still-open incident keeps showing what it reads now.
@@ -516,6 +517,27 @@ async function tellEscalation(
     resourceType: 'execution_incident',
     resourceId: incidentId,
     dedupeKey: `incident_hard:${incidentId}:${new Date().toISOString()}`,
+  });
+}
+
+/** A rule that says so tells the person once that its condition has passed (N810). */
+async function tellReturn(
+  tx: Transaction,
+  rule: StoredRule,
+  subject: RuleSubject,
+  incidentId: string,
+) {
+  const title = seedRuleFor(rule.key)?.returnNotice;
+  if (!title) return;
+  await notify(tx, {
+    userId: subject.userId,
+    kind: notificationKindOf(rule),
+    title,
+    body: subject.detail ?? '',
+    link: subject.link,
+    resourceType: 'execution_incident',
+    resourceId: incidentId,
+    dedupeKey: `incident_closed:${incidentId}`,
   });
 }
 
