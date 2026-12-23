@@ -32,6 +32,7 @@ export const LAB_HOST_SUBJECT = '00000000-0000-4000-8000-00000000c0a2';
 
 const RUN_WORDS: Record<HostRun, string> = {
   preopen: 'pre-open outlook',
+  preclose: 'overnight outlook',
   outcome: 'outcome run',
   evening: 'evening outlook',
 };
