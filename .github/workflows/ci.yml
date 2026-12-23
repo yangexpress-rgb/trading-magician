@@ -389,6 +389,9 @@ jobs:
         with:
           name: playwright-report
           path: apps/web/playwright-report
+          # Public repository: anyone signed in to GitHub can download it. It holds
+          # only CI's dummy values, but a week is enough to read a failure.
+          retention-days: 7
 
   gate:
     # The one required check (docs/ci.md). It fails if any job failed or was
