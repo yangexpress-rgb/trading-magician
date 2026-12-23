@@ -68,13 +68,14 @@ pull request. A filter may only ever be too wide, never too narrow.
   request's gate passes, the gate job records the tree it tested (the merge
   with `main`) as a `ci/tested-tree` status on the pull request's head; a
   manual run on a branch records its own commit's tree. On a push to `main`,
-  `changes` looks at the merge commit's second parent: if a `ci/tested-tree`
-  status there names exactly the pushed tree, every job is skipped and the
-  gate passes with "already passed". This is tree identity, not just "the
-  head was tested": if `main` moved on between the pull request's run and its
-  merge, the trees differ and the push run tests everything. Direct pushes,
-  squash merges, the daily run and manual runs on `main` always run
-  everything.
+  `changes` finds the pull request's head: the merge commit's second parent,
+  or for a squash merge the head of the merged pull request GitHub links to
+  the commit. If a `ci/tested-tree` status there names exactly the pushed
+  tree, every job is skipped and the gate passes with "already passed". This
+  is tree identity, not just "the head was tested": if `main` moved on
+  between the pull request's run and its merge, the trees differ and the push
+  run tests everything. Direct pushes, the daily run and manual runs on
+  `main` always run everything.
 - **Merge queue.** GitHub offers merge queues only for organization-owned
   repositories; this one belongs to a user account. Branch protection keeps
   "require branches to be up to date" off, so a pull request that is behind

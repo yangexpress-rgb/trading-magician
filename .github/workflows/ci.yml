@@ -31,6 +31,7 @@ jobs:
     permissions:
       contents: read
       statuses: read
+      pull-requests: read
     outputs:
       tested: ${{ steps.tested.outputs.tested }}
       e2e: ${{ steps.filter.outputs.e2e }}
@@ -42,18 +43,27 @@ jobs:
         with:
           fetch-depth: 2
       - id: tested
-        # A push to main that merges a pull request: if the merge commit's tree
-        # is exactly a tree whose gate passed (the pull request's own run
-        # records it on the head it tested, as the ci/tested-tree status), the
-        # push run doesn't test that tree again. Direct pushes, squash merges,
-        # merges after main moved on, and any lookup that fails run everything.
+        # A push to main that merges a pull request (merge commit or squash):
+        # if the new commit's tree is exactly a tree whose gate passed (the
+        # pull request's own run records it on the head it tested, as the
+        # ci/tested-tree status), the push run doesn't test that tree again.
+        # Direct pushes, merges after main moved on (the tree differs), and any
+        # lookup that fails run everything.
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
           tested=false
-          if head="$(git rev-parse -q --verify 'HEAD^2')"; then
+          # A merge commit names the pull request's head as its second parent.
+          # A squash merge has one parent, so ask GitHub which merged pull
+          # request the commit came from and use that pull request's head.
+          head="$(git rev-parse -q --verify 'HEAD^2' || true)"
+          if [ -z "$head" ]; then
+            head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].head.sha // empty' || true)"
+          fi
+          if [ -n "$head" ]; then
             hits="$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/statuses?per_page=100" \
               --jq "[.[] | select(.context == \"ci/tested-tree\" and .state == \"success\" and .description == \"$tree\")] | length" || echo 0)"
             if [ "${hits:-0}" -gt 0 ]; then tested=true; fi
