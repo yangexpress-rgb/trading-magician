@@ -6,11 +6,14 @@ import {
   freezeSnapshot,
   outcomeLate,
   outcomeSession,
+  outlookPrepare,
   outlookStatus,
   premarketCutoff,
   reconcileMonth,
   recordOutcome,
   runTiming,
+  snapshotDeadline,
+  snapshotDueAt,
   snapshotSession,
   syncOutlookServer,
   type OutlookDeps,
@@ -51,6 +54,50 @@ describe('which session a run is for', () => {
     });
     expect(snapshotSession('preopen', at('2026-12-19T14:10:00Z'))).toBeUndefined();
     expect(snapshotSession('preopen', at('2026-12-25T14:10:00Z'))).toBeUndefined();
+  });
+
+  it('the pre-close snapshot is made in a session for the next one, due ten minutes before the close', () => {
+    const friday = { day: '2026-12-21', prior: '2026-12-18' };
+    expect(snapshotSession('preclose', at('2026-12-18T20:50:00Z'))).toEqual(friday);
+    expect(snapshotSession('preclose', at('2026-12-19T20:50:00Z'))).toBeUndefined();
+    expect(snapshotDueAt('preclose', friday)).toEqual(at('2026-12-18T20:50:00Z'));
+    expect(snapshotDeadline('preclose', friday)).toBe(Date.parse('2026-12-18T21:00:00Z'));
+    expect(snapshotDeadline('close', friday)).toBe(Date.parse('2026-12-21T14:30:00Z'));
+    expect(runTiming('preclose', friday, at('2026-12-18T20:53:00Z'))).toEqual({
+      ranAt: '2026-12-18T20:53:00.000Z',
+      ranAtNewYork: '15:53',
+      due: '15:50',
+      lateMinutes: 3,
+      afterOpen: false,
+    });
+    // Christmas Eve closes at 13:00; the next session is Monday the 28th.
+    const eve = snapshotSession('preclose', at('2026-12-24T17:50:00Z'));
+    expect(eve).toEqual({ day: '2026-12-28', prior: '2026-12-24' });
+    expect(runTiming('preclose', eve!, at('2026-12-24T17:50:20Z'))).toMatchObject({
+      due: '12:50',
+      lateMinutes: 0,
+    });
+  });
+
+  it('the pre-close run fetches nothing', async () => {
+    const refuse = () => {
+      throw new Error('nothing may be read');
+    };
+    const steps: string[] = [];
+    const prepare = outlookPrepare(
+      refuse as never,
+      { ask: refuse },
+      refuse,
+      refuse as never,
+      refuse,
+      { step: (what) => steps.push(what) },
+    );
+    await prepare(
+      'preclose',
+      { day: '2026-12-21', prior: '2026-12-18' },
+      at('2026-12-18T20:50:00Z'),
+    );
+    expect(steps).toEqual([]);
   });
 
   it('the outcome is for the last finished session', () => {
@@ -284,6 +331,68 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
     });
   });
 
+  it('the overnight number must be done before the prior close; a store made before it takes the new kind', async () => {
+    // As a store made before reading 62 stands: two kinds allowed.
+    await store.sql.unsafe(`alter table lab.outlook_snapshot
+      drop constraint outlook_snapshot_snapshot_check,
+      add constraint outlook_snapshot_snapshot_check check (snapshot in ('close', 'preopen'))`);
+    const preclose = (day: string): StageResult => ({
+      ready: true,
+      push: {
+        day,
+        snapshot: 'preclose',
+        frozenAt: '2026-12-22T20:50:06.000Z',
+        version: 'preclose-1-0123456789ab',
+        codeVersion: 'index-outlook-preclose 1',
+        indexes: [
+          {
+            ...index('spx', 0.5),
+            predictions: [{ label: 'co', source: 'base', pUp: 0.56 }],
+            vix: null,
+          },
+        ],
+      },
+      version: {
+        version: 'preclose-1-0123456789ab',
+        code_version: 'index-outlook-preclose 1',
+        fit_through: '2024-12-31',
+      },
+      features: {},
+      context: {},
+    });
+    now = at('2026-12-22T20:50:00Z');
+    stage = (_, a) => preclose(a.day);
+    expect(await freezeSnapshot(deps(), 'preclose')).toMatchObject({
+      status: 'frozen',
+      day: '2026-12-23',
+      pushed: true,
+    });
+    expect(pushes.at(-1)).toMatchObject({ key: 'outlook:2026-12-23:preclose' });
+    // Computed, but the close passed meanwhile: not recorded, noted as missed.
+    now = at('2026-12-23T20:59:50Z');
+    stage = (_, a) => {
+      now = at('2026-12-23T21:00:02Z');
+      return preclose(a.day);
+    };
+    const sent = pushes.length;
+    expect(await freezeSnapshot(deps(), 'preclose')).toEqual({
+      status: 'late',
+      day: '2026-12-24',
+      reason: 'The run finished at 16:00 New York time, at or after the close of 2026-12-23',
+    });
+    // Started at the close or later: the stage is not run.
+    const before = stageCalls;
+    expect(await freezeSnapshot(deps(), 'preclose', { day: '2026-12-24' })).toMatchObject({
+      status: 'late',
+      reason: 'The run started at 16:00 New York time, at or after the close of 2026-12-23',
+    });
+    expect(stageCalls).toBe(before);
+    expect(pushes).toHaveLength(sent);
+    expect(
+      await store.sql`select 1 from lab.outlook_snapshot where day = '2026-12-24'`,
+    ).toHaveLength(0);
+  });
+
   it("copies the owner's entries and the server's arrival times", async () => {
     server = {
       entries: [
@@ -379,13 +488,16 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
     expect(
       status.map((s) => [s.day, s.snapshot, s.frozenAt !== null, s.counts?.cc ?? null]),
     ).toEqual([
+      ['2026-12-24', 'preclose', false, null],
+      ['2026-12-23', 'preclose', true, null],
       ['2026-12-22', 'preopen', false, null],
       ['2026-12-21', 'close', true, true],
       ['2026-12-21', 'preopen', true, false],
       ['2026-12-17', 'preopen', false, null],
     ]);
-    expect(status[1]).toMatchObject({ frozenAt: '2026-12-18 16:31:02', lateMinutes: 1 });
-    expect(status[0]?.missed).toMatch(/at or after the session's open/);
+    expect(status[3]).toMatchObject({ frozenAt: '2026-12-18 16:31:02', lateMinutes: 1 });
+    expect(status[0]?.missed).toMatch(/at or after the close of 2026-12-23/);
+    expect(status[2]?.missed).toMatch(/at or after the session's open/);
   });
   it('reconciles a snapshot that carried model numbers once its data is complete, and only once', async () => {
     // The close snapshot for Tuesday 2026-12-22, frozen Monday evening with model numbers.

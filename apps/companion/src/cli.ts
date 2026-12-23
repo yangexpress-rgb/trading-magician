@@ -1049,9 +1049,15 @@ async function mlMeta(args: string[], home: string): Promise<number> {
  */
 async function mlOutlook(args: string[], home: string): Promise<number> {
   const stage = args[0] ?? '';
-  const live = ['evening', 'preopen', 'outcome', 'status', 'arrivals', 'reconciled'].includes(
-    stage,
-  );
+  const live = [
+    'preclose',
+    'evening',
+    'preopen',
+    'outcome',
+    'status',
+    'arrivals',
+    'reconciled',
+  ].includes(stage);
   const study = [
     'features',
     'discover',
@@ -1061,6 +1067,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     'live-model',
     'parity',
     'table-diff',
+    'preclose-fit',
   ];
   if (!live && !['check', 'setups', ...study].includes(stage)) {
     err(
@@ -1073,8 +1080,9 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook live-model --precommit FILE [--check-year 2024]\n' +
         '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
         '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM]\n' +
-        '       tm-companion ml-outlook <evening|preopen|outcome> [--day DAY] [--trial]\n' +
-        '       tm-companion ml-outlook <evening|preopen> --dry-run [--day DAY]\n' +
+        '       tm-companion ml-outlook <preclose|evening|preopen|outcome> [--day DAY] [--trial]\n' +
+        '       tm-companion ml-outlook <preclose|evening|preopen> --dry-run [--day DAY]\n' +
+        '       tm-companion ml-outlook preclose-fit [--out DIR]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
         '       tm-companion ml-outlook reconciled [--month YYYY-MM]',
@@ -1109,38 +1117,50 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     await writeFile(kinds, JSON.stringify(byKind));
     const result = await runProcess(
       await ensurePython(home, out),
-      stage === 'features'
-        ? [
-            '-m',
-            'lab.outlook_features',
-            'build',
-            '--home',
-            home,
-            '--events',
-            kinds,
-            ...args.slice(1),
-          ]
-        : stage === 'live-model' || stage === 'parity' || stage === 'table-diff'
-          ? // Step 6: the pre-commit's models fitted for the live runs, and the live row held to
-            // the stored table (reading 48); after a monthly rebuild, the frozen rows against the
-            // rebuilt table (reading 51).
-            [
+      stage === 'preclose-fit'
+        ? // The overnight number's one fit before the close (reading 62); `--out` for a trial.
+          ['-m', 'lab.outlook_preclose', 'fit', '--home', home, ...args.slice(1)]
+        : stage === 'features'
+          ? [
               '-m',
-              'lab.outlook_live_model',
-              stage === 'live-model' ? 'fit' : stage,
+              'lab.outlook_features',
+              'build',
               '--home',
               home,
-              ...(stage === 'parity' ? ['--events', kinds] : []),
+              '--events',
+              kinds,
               ...args.slice(1),
             ]
-          : stage === 'precommit' || stage === 'walkforward'
-            ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
-              // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
-              ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
-            : study.includes(stage)
-              ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
-                ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
-              : ['-m', 'lab.outlook', stage, '--home', home, '--events', events, ...args.slice(1)],
+          : stage === 'live-model' || stage === 'parity' || stage === 'table-diff'
+            ? // Step 6: the pre-commit's models fitted for the live runs, and the live row held to
+              // the stored table (reading 48); after a monthly rebuild, the frozen rows against the
+              // rebuilt table (reading 51).
+              [
+                '-m',
+                'lab.outlook_live_model',
+                stage === 'live-model' ? 'fit' : stage,
+                '--home',
+                home,
+                ...(stage === 'parity' ? ['--events', kinds] : []),
+                ...args.slice(1),
+              ]
+            : stage === 'precommit' || stage === 'walkforward'
+              ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
+                // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
+                ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
+              : study.includes(stage)
+                ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
+                  ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
+                : [
+                    '-m',
+                    'lab.outlook',
+                    stage,
+                    '--home',
+                    home,
+                    '--events',
+                    events,
+                    ...args.slice(1),
+                  ],
       {
         cwd: TRAINER_DIR,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
@@ -1155,7 +1175,8 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
 
 /**
  * The index outlook's live run by hand (the companion's clock does the same):
- * `evening` freezes the close snapshot for the next session, `preopen` today's
+ * `preclose` freezes the overnight number for the next session before today's
+ * close, `evening` the close snapshot for the next session, `preopen` today's
  * pre-open snapshot, `outcome` records and scores the last finished session.
  * `--trial` computes and prints without writing the record or sending anything.
  */
@@ -1235,19 +1256,20 @@ async function mlOutlookLive(
   const cloud = new CloudData(client, { pollMs: 2_000 });
   const trial = args.includes('--trial');
   const day = flag(args, 'day');
-  const kind = stage === 'evening' ? 'close' : stage === 'preopen' ? 'preopen' : 'outcome';
+  const kind =
+    stage === 'evening' ? 'close' : stage === 'preopen' || stage === 'preclose' ? stage : 'outcome';
   if (args.includes('--dry-run')) {
     // Times the preparation and the stage as a live run at the snapshot's due time would run
     // them; nothing is recorded or sent (the inputs read are stored as any run stores them).
     if (kind === 'outcome') {
-      err('--dry-run is for the evening and pre-open snapshots.');
+      err('--dry-run is for the snapshots, not the outcome.');
       return 1;
     }
     const now = new Date();
     const session = day
       ? { day, prior: outlook.priorTradingDay(day) }
-      : kind === 'close'
-        ? outlook.snapshotSession('close', now)
+      : kind !== 'preopen'
+        ? outlook.snapshotSession(kind, now)
         : outlook.outcomeSession(now);
     if (!session) {
       err('No session.');
