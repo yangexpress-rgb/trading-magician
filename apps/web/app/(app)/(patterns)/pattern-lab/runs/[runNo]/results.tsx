@@ -82,7 +82,7 @@ function CandidateCard({
   controlP95: number;
   /** Results scored under ADR 0209 §8 (out-of-sample count, pooled controls); older ones not. */
   pooled: boolean;
-  lockbox: LockboxProps;
+  lockbox: LockboxProps | null;
 }) {
   return (
     <Card className="space-y-2" data-testid="lab-candidate" data-verdict={c.verdict.code}>
@@ -158,12 +158,19 @@ function CandidateCard({
           ))}
         </tbody>
       </table>
-      <Lockbox c={c} p={lockbox} />
+      {lockbox && <Lockbox c={c} p={lockbox} />}
     </Card>
   );
 }
 
-export function RunResults({ result, lockbox }: { result: LabRunResult; lockbox: LockboxProps }) {
+export function RunResults({
+  result,
+  lockbox,
+}: {
+  result: LabRunResult;
+  /** Null for a benchmark (N807): it never opens the lockbox. */
+  lockbox: LockboxProps | null;
+}) {
   const stable = result.features.filter((f) => f.stable);
   const oneYear = result.features.filter((f) => f.oneYear);
   return (

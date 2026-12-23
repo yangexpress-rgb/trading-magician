@@ -13,6 +13,7 @@ import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
 import { labEngine, labLockbox } from '../src/lab-engine';
+import { LAB_RUN_SCHEMA } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
@@ -83,7 +84,7 @@ describe.skipIf(isRoot)('the discovery engine on the host (N747)', () => {
     await chmod(dir, 0o700);
     store = await startLocalStore({ home: join(dir, 'home'), port, password: 'test-password' });
     localDatabase(store.sql);
-    for (const ddl of LAB_SCHEMA) await store.sql.unsafe(ddl);
+    for (const ddl of [...LAB_SCHEMA, ...LAB_RUN_SCHEMA]) await store.sql.unsafe(ddl);
     let p = 100;
     for (
       let d = new Date('2024-01-02T00:00:00Z');
@@ -140,6 +141,38 @@ describe.skipIf(isRoot)('the discovery engine on the host (N747)', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.key).toBe(`lab_run_result:${RUN}`);
     expect(LabRunResultPush.parse(sent[0]?.payload).madeAt).toBe('2026-12-17T06:00:00.000Z');
+  });
+
+  it('repeats a finished run on its own labels, and never makes them again (N807)', async () => {
+    const id = '00000000-0000-4000-8000-000000000102';
+    const benchmark: LabRunSpec = { ...spec, id, runNo: 2, benchmarkOf: { id: RUN, runNo: 1 } };
+    let started = 0;
+    const engine = labEngine({
+      client,
+      storeUrl: store.url,
+      python: async () => 'python3',
+      runner: async (args) => {
+        started += 1;
+        await writeFile(args[3]!, JSON.stringify({ ...result, runId: id }));
+        return { code: 0, tail: [] };
+      },
+    });
+    // The repeated run has to be on this computer, with its labels.
+    await expect(engine(benchmark, { sql: store.sql, report: reporter().report })).rejects.toThrow(
+      /does not hold run 1/,
+    );
+    expect(started).toBe(0);
+
+    await store.sql`insert into lab.run (id, run_no, spec, status)
+      values (${RUN}, 1, ${JSON.stringify(spec)}::text::jsonb, 'done')`;
+    // A price re-adjusted since would give another label: the saved one stays.
+    await store.sql`update lab.label set ret = 0.123456 where run_id = ${RUN}`;
+    await engine(benchmark, { sql: store.sql, report: reporter().report });
+    expect(started).toBe(1);
+    const kept = await store.sql<{ run_id: string; ret: number }[]>`
+      select distinct run_id, ret from lab.label`;
+    expect([...kept]).toEqual([{ run_id: RUN, ret: 0.123456 }]);
+    expect(pushes.at(-1)?.key).toBe(`lab_run_result:${id}`);
   });
 
   it('reports a failed engine with its own last words', async () => {

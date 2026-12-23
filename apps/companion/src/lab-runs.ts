@@ -105,7 +105,9 @@ export class LabRuns {
   /** One pass of the job: ask, record, cancel, start. */
   async pass(): Promise<Record<string, unknown>> {
     await this.ensureSchema();
-    const answer = await this.cloud.ask<LabRunsAnswer>('lab_runs', {});
+    // An older companion would run a benchmark as a new discovery run, so the cloud hands
+    // benchmarks only to a host that says it knows them (N807).
+    const answer = await this.cloud.ask<LabRunsAnswer>('lab_runs', { benchmarks: true });
     if (!answer.host) return { host: false };
     let received = 0;
     for (const raw of answer.runs) {

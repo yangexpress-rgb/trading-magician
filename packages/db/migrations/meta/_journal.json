@@ -1338,6 +1338,13 @@
       "when": 1797911381869,
       "tag": "0191_backtest_bars_stopped",
       "breakpoints": true
+    },
+    {
+      "idx": 191,
+      "version": "7",
+      "when": 1798037241632,
+      "tag": "0192_lab_run_benchmark",
+      "breakpoints": true
     }
   ]
 }

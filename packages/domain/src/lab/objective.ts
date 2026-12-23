@@ -160,6 +160,11 @@ export const LabRunSpec = z.object({
   trialCap: z.number().int().min(1),
   maxConditions: z.number().int().min(1).max(5),
   requestedAt: z.iso.datetime(),
+  /**
+   * Set when the run repeats a finished one to time or check the ML host (N807): the host
+   * reads that run's own labels and keeps the trials apart from the discovery ledger.
+   */
+  benchmarkOf: z.object({ id: z.uuid(), runNo: z.number().int().min(1) }).optional(),
 });
 export type LabRunSpec = z.infer<typeof LabRunSpec>;
 

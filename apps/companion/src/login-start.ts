@@ -85,6 +85,13 @@ export function agentPlan(input: AgentInput): AgentPlan {
 const xml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/**
+ * How macOS ranks the companion's work, and with it the local store and the engine it starts
+ * (N807). `Background` made a discovery run many times slower than the same run from a
+ * Terminal, and lifting only the engine changes nothing: its children inherit the ranking.
+ */
+export const AGENT_PROCESS_TYPE = 'Interactive';
+
 /** The agent's property list. */
 export function agentPlist(plan: AgentPlan): string {
   const strings = (values: readonly string[], indent: string) =>
@@ -118,7 +125,7 @@ ${env}
   <key>ThrottleInterval</key>
   <integer>${AGENT_RESTART_SECONDS}</integer>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>${AGENT_PROCESS_TYPE}</string>
   <key>StandardOutPath</key>
   <string>${xml(plan.logPath)}</string>
   <key>StandardErrorPath</key>

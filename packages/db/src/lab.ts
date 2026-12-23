@@ -266,6 +266,8 @@ export interface LabRunRow {
   startedAt: string | null;
   finishedAt: string | null;
   stateAt: string | null;
+  /** The finished run this one repeats as a benchmark (N807); null for a discovery run. */
+  benchmarkOf: { id: string; runNo: number } | null;
 }
 
 const iso = (v: Date | string | null): string | null => (v ? new Date(v).toISOString() : null);
@@ -295,13 +297,16 @@ type RunDbRow = {
   started_at: Date | string | null;
   finished_at: Date | string | null;
   state_at: Date | string | null;
+  benchmark_of: string | null;
+  benchmark_of_no: number | null;
 };
 
 const RUN_COLUMNS = sql`r.id::text, r.run_no, r.objective_id::text, o.definition,
   o.lockbox_from::text, o.lockbox_to::text, o.committed_at, r.requested_by::text,
   r.requested_at, r.seed, r.trial_cap, r.max_conditions, r.status, r.stage, r.progress,
   r.message, r.error, r.host_connection_id::text, r.received_at, r.started_at,
-  r.finished_at, r.state_at`;
+  r.finished_at, r.state_at, r.benchmark_of::text,
+  (select b.run_no from lab_run b where b.id = r.benchmark_of) as benchmark_of_no`;
 
 function toRun(r: RunDbRow): LabRunRow | undefined {
   const objective = LabObjective.safeParse(r.definition);
@@ -335,6 +340,10 @@ function toRun(r: RunDbRow): LabRunRow | undefined {
     startedAt: iso(r.started_at),
     finishedAt: iso(r.finished_at),
     stateAt: iso(r.state_at),
+    benchmarkOf:
+      r.benchmark_of && r.benchmark_of_no !== null
+        ? { id: r.benchmark_of, runNo: r.benchmark_of_no }
+        : null,
   };
 }
 
@@ -373,6 +382,22 @@ export async function requestLabRun(
   };
 }
 
+/**
+ * An admin repeats a finished discovery run to time or check the ML host (N807, ADR 0220):
+ * the same objective, seed and search size, never counted as a discovery attempt.
+ */
+export async function requestLabBenchmark(
+  tx: Transaction,
+  runId: string,
+): Promise<{ runId: string; runNo: number }> {
+  const rows = await tx.execute<{ run_id: string; run_no: number }>(
+    sql`select run_id::text, run_no from lab_request_benchmark(${runId}::uuid)`,
+  );
+  const r = rows[0];
+  if (!r) throw new Error('The benchmark was not stored');
+  return { runId: r.run_id, runNo: r.run_no };
+}
+
 /** An admin cancels a run that hasn't finished; false when there was nothing to cancel. */
 export async function cancelLabRun(tx: Transaction, runId: string): Promise<boolean> {
   const rows = await tx.execute<{ ok: boolean }>(sql`select lab_cancel_run(${runId}::uuid) as ok`);
@@ -405,8 +430,15 @@ export interface LabRunsAnswer {
   openings: LabLockboxTask[];
 }
 
-/** What the ML host is handed when it asks (fetch kind `lab_runs`). */
-export async function labRunsForHost(db: Db, connectionId: string): Promise<LabRunsAnswer> {
+/**
+ * What the ML host is handed when it asks (fetch kind `lab_runs`). Benchmarks wait until the
+ * host says it knows them: an older companion would run one as a new discovery run (N807).
+ */
+export async function labRunsForHost(
+  db: Db,
+  connectionId: string,
+  request: { benchmarks?: boolean | undefined } = {},
+): Promise<LabRunsAnswer> {
   const [host] = await db.execute<{ connection_id: string | null }>(
     sql`select connection_id::text from lab_host where id = 1`,
   );
@@ -414,7 +446,8 @@ export async function labRunsForHost(db: Db, connectionId: string): Promise<LabR
     return { host: false, runs: [], cancelled: [], openings: [] };
   const rows = await db.execute<RunDbRow>(sql`
     select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
-     where r.status = 'requested' order by r.run_no limit 5`);
+     where r.status = 'requested'${request.benchmarks ? sql`` : sql` and r.benchmark_of is null`}
+     order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);
     if (!run) return [];
@@ -428,6 +461,7 @@ export async function labRunsForHost(db: Db, connectionId: string): Promise<LabR
         trialCap: run.trialCap,
         maxConditions: run.maxConditions,
         requestedAt: run.requestedAt,
+        ...(run.benchmarkOf ? { benchmarkOf: run.benchmarkOf } : {}),
       }),
     ];
   });

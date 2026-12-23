@@ -8,8 +8,9 @@ import {
   LabWin,
   type LabRunStage,
 } from '@tm/domain';
+import type postgres from 'postgres';
 import type { CompanionClient } from './api';
-import { labelRun } from './lab-labels';
+import { LAB_LABEL_SCHEMA, labelRun } from './lab-labels';
 import type { LabLockboxScorer, LabRunExecutor } from './lab-runs';
 import { pushOnce } from './ml';
 import { runProcess, TRAINER_DIR, type RunResult } from './python';
@@ -57,19 +58,46 @@ function pythonRunner(options: LabEngineOptions): LabPythonRunner {
   );
 }
 
+/**
+ * How many labels the repeated run left on this computer (N807). They are read, never made
+ * again: prices re-adjusted since would change them, and the benchmark with them.
+ */
+async function benchmarkLabels(
+  sql: postgres.Sql,
+  source: { id: string; runNo: number },
+): Promise<number> {
+  for (const ddl of LAB_LABEL_SCHEMA) await sql.unsafe(ddl);
+  const [kept] = await sql<{ run: boolean; labels: number }[]>`
+    select exists (select 1 from lab.run where id = ${source.id}) as run,
+           (select count(*)::int from lab.label where run_id = ${source.id}) as labels`;
+  if (!kept?.run || kept.labels === 0)
+    throw new Error(
+      `This computer does not hold run ${source.runNo} and its labels, so the run can't be repeated here.`,
+    );
+  return kept.labels;
+}
+
 export function labEngine(options: LabEngineOptions): LabRunExecutor {
   const log = options.log ?? (() => undefined);
   const now = options.now ?? (() => new Date());
   const runner = pythonRunner(options);
 
   return async (spec, { sql, report }) => {
-    await report.stage('labelling', 'Labelling every stock and session the way the app trades');
-    const labels = await labelRun(sql, spec, report);
-    if (labels.labels === 0)
-      throw new Error(
-        'The data lake has no bars in the search period yet, so nothing can be labelled.',
+    if (spec.benchmarkOf) {
+      await report.stage('labelling', `Using run ${spec.benchmarkOf.runNo}'s own labels`);
+      const labels = await benchmarkLabels(sql, spec.benchmarkOf);
+      log(
+        `lab run ${spec.runNo}: a benchmark of run ${spec.benchmarkOf.runNo}, on its ${labels} saved labels`,
       );
-    log(`lab run ${spec.runNo}: ${labels.labels} labels on ${labels.instruments} stocks`);
+    } else {
+      await report.stage('labelling', 'Labelling every stock and session the way the app trades');
+      const labels = await labelRun(sql, spec, report);
+      if (labels.labels === 0)
+        throw new Error(
+          'The data lake has no bars in the search period yet, so nothing can be labelled.',
+        );
+      log(`lab run ${spec.runNo}: ${labels.labels} labels on ${labels.instruments} stocks`);
+    }
 
     const out = join(tmpdir(), `tm-lab-run-${spec.id}.json`);
     let stage: LabRunStage = 'labelling';

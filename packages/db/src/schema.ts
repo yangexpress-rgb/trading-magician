@@ -4639,6 +4639,10 @@ export const labRuns = pgTable(
     /** When the host last reported on it. */
     stateAt: timestamp('state_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by').references(() => users.id, { onDelete: 'set null' }),
+    /** The finished run this one repeats to time or check the ML host (N807); null for a discovery run. */
+    benchmarkOf: uuid('benchmark_of').references((): AnyPgColumn => labRuns.id, {
+      onDelete: 'restrict',
+    }),
   },
   (t) => [
     uniqueIndex('lab_run_no_uq').on(t.runNo),

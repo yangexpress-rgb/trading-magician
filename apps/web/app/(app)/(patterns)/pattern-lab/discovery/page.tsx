@@ -1,6 +1,8 @@
 import {
+  COMPANION_CONNECTION_NAME,
   labHostCandidates,
   latestLabStatus,
+  listCompanions,
   listLabRuns,
   sharedFeedOwner,
   withTenant,
@@ -54,10 +56,11 @@ function Section({ id, title, children }: { id: string; title: string; children:
 export default async function DiscoveryPage() {
   const tenant = await requireTenant();
   const now = new Date();
-  const [profile, admin, hosts, runs, read] = await Promise.all([
+  const [profile, admin, hosts, companions, runs, read] = await Promise.all([
     getProfile(tenant),
     isAdmin(),
     withTenant(appDb(), tenant, async (tx) => labHostCandidates(tx, await sharedFeedOwner(tx))),
+    withTenant(appDb(), tenant, (tx) => listCompanions(tx)),
     withTenant(appDb(), tenant, (tx) => listLabRuns(tx)),
     readResearch(() => researchFor(tenant)((tx) => latestLabStatus(tx))),
   ]);
@@ -65,9 +68,16 @@ export default async function DiscoveryPage() {
   const unreachable = read === undefined;
   const latest = read ?? undefined;
   const host = hosts.find((h) => h.chosen);
+  // The person's own names for their computers (N809); others see the platform alone.
+  const nameOf = (id: string) => {
+    const name = companions.find((c) => c.connection.id === id)?.connection.name;
+    return name && name !== COMPANION_CONNECTION_NAME ? name : null;
+  };
   const state = labHostState(host ? new Date(host.seenAt) : null, now);
   const line = hostLine(state, host, latest, now, prefs);
   const s = latest?.status;
+  const discovery = runs.filter((r) => !r.benchmarkOf);
+  const benchmarks = runs.filter((r) => r.benchmarkOf);
   const canRun = admin && state === 'online';
   const runReason = !admin
     ? 'Only admins can start discovery runs for now.'
@@ -110,7 +120,7 @@ export default async function DiscoveryPage() {
       </Section>
 
       <Section id="lab-runs" title="Discovery runs">
-        {runs.length === 0 ? (
+        {discovery.length === 0 ? (
           <p className="text-sm text-ink-muted">
             No runs yet. A run takes one objective, such as &ldquo;stocks that gain 6% before they
             lose 4% within 10 sessions&rdquo;, and the ML host searches the feature library for what
@@ -127,7 +137,7 @@ export default async function DiscoveryPage() {
               </tr>
             </thead>
             <tbody data-testid="lab-runs">
-              {runs.map((r) => (
+              {discovery.map((r) => (
                 <tr key={r.id}>
                   <Td>
                     <Link href={`/pattern-lab/runs/${r.runNo}`} className="underline">
@@ -158,6 +168,38 @@ export default async function DiscoveryPage() {
         </div>
       </Section>
 
+      {benchmarks.length > 0 && (
+        <Section id="lab-benchmarks" title="Benchmarks">
+          <p className="text-sm text-ink-muted">
+            Finished runs repeated to time and check the ML host. They are not discovery attempts.
+          </p>
+          <Table label="Benchmarks" sortable={false}>
+            <thead>
+              <tr>
+                <Th>Run</Th>
+                <Th>Repeats</Th>
+                <Th>Requested</Th>
+                <Th>Status</Th>
+              </tr>
+            </thead>
+            <tbody data-testid="lab-benchmarks">
+              {benchmarks.map((r) => (
+                <tr key={r.id}>
+                  <Td>
+                    <Link href={`/pattern-lab/runs/${r.runNo}`} className="underline">
+                      Run {r.runNo}
+                    </Link>
+                  </Td>
+                  <Td>Run {r.benchmarkOf?.runNo}</Td>
+                  <Td>{formatDateTime(r.requestedAt, prefs)}</Td>
+                  <Td>{LAB_RUN_STATUS_WORDS[r.status]}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Section>
+      )}
+
       <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-advanced">
         <summary className="cursor-pointer text-sm font-semibold">Advanced</summary>
         <div className="mt-4 space-y-6 text-sm">
@@ -187,7 +229,9 @@ export default async function DiscoveryPage() {
                 <tbody>
                   {hosts.map((h) => (
                     <tr key={h.connectionId}>
-                      <Td>{h.platform}</Td>
+                      <Td>
+                        {nameOf(h.connectionId) ?? 'Unnamed computer'} ({h.platform})
+                      </Td>
                       <Td>{h.version}</Td>
                       <Td>{formatDateTime(h.seenAt, prefs)}</Td>
                       <Td>{h.lastPushAt ? formatDateTime(h.lastPushAt, prefs) : '—'}</Td>

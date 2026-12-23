@@ -20,8 +20,12 @@ from .engine import Dataset, Ledger
 LIBRARY_VERSION = 1
 GROUP = "sp500"
 
+LEDGER = "lab.trial"
+#: A benchmark repeats a finished run (N807): its trials are kept here, never in the discovery ledger.
+BENCHMARK_LEDGER = "lab.benchmark_trial"
+
 LEDGER_SCHEMA = """
-CREATE TABLE IF NOT EXISTS lab.trial (
+CREATE TABLE IF NOT EXISTS {table} (
   run_id text NOT NULL,
   trial_no integer NOT NULL,
   fold integer NOT NULL,
@@ -160,12 +164,14 @@ def fingerprint(ds: Dataset, spec: dict[str, Any]) -> str:
     return h.hexdigest()[:16]
 
 
-def save_ledger(conn: psycopg.Connection, run_id: str, ledger: Ledger, columns: list[str]) -> None:
-    conn.execute(LEDGER_SCHEMA)
-    conn.execute("delete from lab.trial where run_id = %s", (run_id,))
+def save_ledger(
+    conn: psycopg.Connection, run_id: str, ledger: Ledger, columns: list[str], table: str = LEDGER
+) -> None:
+    conn.execute(LEDGER_SCHEMA.format(table=table))
+    conn.execute(f"delete from {table} where run_id = %s", (run_id,))
     buf = io.StringIO()
     with conn.cursor().copy(
-        "copy lab.trial (run_id, trial_no, fold, control, rule, levels, train, test) from stdin"
+        f"copy {table} (run_id, trial_no, fold, control, rule, levels, train, test) from stdin"
     ) as copy:
         for t in ledger.trials:
             rule = " and ".join(f"{columns[a.col]} {'>=' if a.side == 'ge' else '<='} q{a.q:.1f}" for a in t.atoms)
