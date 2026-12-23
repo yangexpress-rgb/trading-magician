@@ -89,3 +89,44 @@ definitions hash, the lab/vp code sha256 (no uncommitted changes), the family an
 `apps/ml-trainer/lab/vp/first_test_freeze.json`, committed before any real-level outcome is read.
 The family is K4 (the stage 0 verification at `296b85f3` failed K3's fifth condition): BH over the
 32 tests of the eight fixed level types; VWAP's four tests are reported descriptively.
+
+## First test: result (2026-12-22)
+
+**Outcome 1: no level type beats its placebos on 2016–2019.** Of the family's 32 tests, 0 are
+BH-significant at q 0.05 and 0 pass. The owner accepted the result on 2026-12-22. The volume-profile
+family is dropped at vp-levels 1.3: it is not redefined on this data, and 2020–2024 is not fetched
+for it.
+
+- **Run.** Once, 17:00:47 to 17:04:22 New York on 2026-12-22, from a clean checkout of `1fd32ab4`:
+  1,006 sessions, 1,132,309 event rows with an outcome (real and placebo).
+- **Nearest to a result.** The smallest p is 0.0636 (pm_high acceptance, 30 minutes, −0.102u, the
+  wrong sign). The largest positive difference in standard errors is VAL rejection at 30 minutes,
+  +0.0503u with a standard error of 0.0326 (z 1.54).
+- **Costs.** In all 36 tests, VWAP's four descriptive ones included, the real mean after 5 bps a side
+  is below zero, in each of the four years.
+- **Shuffled levels (seed 1).** 0 of 32 pass, and the smallest p is 0.061: the real run looks like the
+  shuffled one.
+- **Check.** The owner recomputed all 36 tests from the event rows. Counts are exact; differences,
+  standard errors and p agree to 1e-10, net means and lower bounds to 1e-4 basis points, and no flag
+  differs.
+
+| file                                                                                                | sha256                                                             |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `first_test.md` ([Drive](https://drive.google.com/file/d/1VoN75oV6FQ1zhQ3geisp4Wp2YaZDYGTM/view))   | `1c5bb9b1210a9a8c2cbafa853685b4bb293e685f96515cd338b969964b6bc70d` |
+| `first_test.json` ([Drive](https://drive.google.com/file/d/1YFL0CONkmC6R7ULb1Vr2L4h2JrzafRGK/view)) | `bd7fb372fe14571c295359edd35b610fe5f1b5e4c9c9ba8b99381d08cd9af0b6` |
+| `events.parquet` (Mac only)                                                                         | `9e8f03a470ac693e33295f0cbc9b6b29e1feb364270d9007b35bcc85e8b93749` |
+| `sums.npy` (Mac only)                                                                               | `4cb17b5187fb8bbadfdb3f3339b3a12d153b789fc795b5c6fec96104c8394f0c` |
+| `sums_days.json` (Mac only)                                                                         | `6e28e4c1a715142f29039cfbdd635e2fea33502f5af5b921e96312931d0082e6` |
+
+Definitions `296b85f3356000e7baf439c988e97c537b66a2aefbf1e7ca6171d41aa7791416`; lab/vp code
+`2f58115388ce393d2ce30af3deacc86bbb9c2b8db2e82dab13f57042d4575211`. The minute bars
+(`~/TM-minute-bars`) and the event rows (`~/Downloads/ml_store/vp-first-test/`) stay on the Mac as
+they are.
+
+Limitations:
+
+1. **Short openings.** About 8% of judged name-days have fewer than 12 bars from 09:30 to 09:45; TWAP
+   and VWAP use the bars that exist (accepted by the owner, 2026-12-22).
+2. **Stage 0 used 36 tests.** Its steps 4 and 5 ran with the 36-test family, because K4 was decided in
+   the same verification run. BH over 36 is slightly stricter than over 32, and no seed came near the
+   allowed 3.
