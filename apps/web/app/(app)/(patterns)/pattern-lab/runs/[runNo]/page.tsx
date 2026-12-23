@@ -17,6 +17,7 @@ import { readResearch } from '@/components/research/research-unavailable';
 import { appDb, researchFor } from '@/lib/server/db';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
+import { BenchmarkRunButton } from './benchmark-run';
 import { CancelRunButton } from './cancel-run';
 import { ResultAdvanced, RunResults } from './results';
 
@@ -55,6 +56,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
     withTenant(appDb(), tenant, (tx) => labRunByNo(tx, runNo)),
   ]);
   if (!run) notFound();
+  const benchmark = run.benchmarkOf;
   const stored =
     run.status === 'done'
       ? await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, run.id)))
@@ -67,7 +69,14 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
   const open = run.status === 'requested' || run.status === 'received' || run.status === 'running';
   return (
     <div className="space-y-4">
-      <PageHeader title={`Discovery run ${run.runNo}`} description={labObjectiveLine(o)} />
+      <PageHeader
+        title={
+          benchmark
+            ? `Benchmark run ${run.runNo}, repeating run ${benchmark.runNo}`
+            : `Discovery run ${run.runNo}`
+        }
+        description={labObjectiveLine(o)}
+      />
       <p className="text-sm">
         <Link href="/pattern-lab/discovery" className="underline">
           ← Discovery
@@ -86,6 +95,17 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
         </Alert>
       </div>
       {admin && open && <CancelRunButton runId={run.id} runNo={run.runNo} />}
+      {benchmark && (
+        <p className="text-sm" data-testid="lab-benchmark-note">
+          This run times and checks the ML host on{' '}
+          <Link href={`/pattern-lab/runs/${benchmark.runNo}`} className="underline">
+            run {benchmark.runNo}
+          </Link>
+          &rsquo;s own seed, settings and saved labels. It is not a discovery attempt: its tries are
+          kept apart from the discovery record.
+        </p>
+      )}
+      {admin && run.status === 'done' && !benchmark && <BenchmarkRunButton runId={run.id} />}
 
       <Card className="space-y-2">
         <h2 className="section-title">Objective</h2>
@@ -101,7 +121,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
             {run.startedAt
               ? `, before the run started ${formatDateTime(run.startedAt, prefs)}`
               : ', before the run started'}
-            . The search never sees it.
+            . The search never sees it{benchmark ? ', and a benchmark can’t open it' : ''}.
           </li>
         </ul>
       </Card>
@@ -109,7 +129,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
       {stored ? (
         <RunResults
           result={stored.result}
-          lockbox={{ runId: run.id, runNo: run.runNo, admin, openings }}
+          lockbox={benchmark ? null : { runId: run.id, runNo: run.runNo, admin, openings }}
         />
       ) : (
         <Card className="space-y-2">

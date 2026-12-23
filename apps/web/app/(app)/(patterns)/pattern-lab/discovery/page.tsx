@@ -68,6 +68,8 @@ export default async function DiscoveryPage() {
   const state = labHostState(host ? new Date(host.seenAt) : null, now);
   const line = hostLine(state, host, latest, now, prefs);
   const s = latest?.status;
+  const discovery = runs.filter((r) => !r.benchmarkOf);
+  const benchmarks = runs.filter((r) => r.benchmarkOf);
   const canRun = admin && state === 'online';
   const runReason = !admin
     ? 'Only admins can start discovery runs for now.'
@@ -110,7 +112,7 @@ export default async function DiscoveryPage() {
       </Section>
 
       <Section id="lab-runs" title="Discovery runs">
-        {runs.length === 0 ? (
+        {discovery.length === 0 ? (
           <p className="text-sm text-ink-muted">
             No runs yet. A run takes one objective, such as &ldquo;stocks that gain 6% before they
             lose 4% within 10 sessions&rdquo;, and the ML host searches the feature library for what
@@ -127,7 +129,7 @@ export default async function DiscoveryPage() {
               </tr>
             </thead>
             <tbody data-testid="lab-runs">
-              {runs.map((r) => (
+              {discovery.map((r) => (
                 <tr key={r.id}>
                   <Td>
                     <Link href={`/pattern-lab/runs/${r.runNo}`} className="underline">
@@ -157,6 +159,38 @@ export default async function DiscoveryPage() {
           </span>
         </div>
       </Section>
+
+      {benchmarks.length > 0 && (
+        <Section id="lab-benchmarks" title="Benchmarks">
+          <p className="text-sm text-ink-muted">
+            Finished runs repeated to time and check the ML host. They are not discovery attempts.
+          </p>
+          <Table label="Benchmarks" sortable={false}>
+            <thead>
+              <tr>
+                <Th>Run</Th>
+                <Th>Repeats</Th>
+                <Th>Requested</Th>
+                <Th>Status</Th>
+              </tr>
+            </thead>
+            <tbody data-testid="lab-benchmarks">
+              {benchmarks.map((r) => (
+                <tr key={r.id}>
+                  <Td>
+                    <Link href={`/pattern-lab/runs/${r.runNo}`} className="underline">
+                      Run {r.runNo}
+                    </Link>
+                  </Td>
+                  <Td>Run {r.benchmarkOf?.runNo}</Td>
+                  <Td>{formatDateTime(r.requestedAt, prefs)}</Td>
+                  <Td>{LAB_RUN_STATUS_WORDS[r.status]}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Section>
+      )}
 
       <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-advanced">
         <summary className="cursor-pointer text-sm font-semibold">Advanced</summary>

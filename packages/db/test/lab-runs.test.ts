@@ -18,6 +18,7 @@ import {
   openLabLockbox,
   labRunsForHost,
   listLabRuns,
+  requestLabBenchmark,
   requestLabRun,
 } from '../src/lab';
 import { users } from '../src/schema';
@@ -372,6 +373,73 @@ describe('Pattern Lab runs (N744)', () => {
     await expect(
       t.owner.db.execute(sql`delete from lab_lockbox_opening where id = ${openingId}::uuid`),
     ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/never removed/) } });
+  });
+
+  it('repeats a finished run as a benchmark, apart from discovery and never near the lockbox (N807)', async () => {
+    const runs = await asUser(admin, (tx) => listLabRuns(tx));
+    const source = runs.find((r) => r.status === 'done')!;
+    const failed = runs.find((r) => r.status === 'failed')!;
+    const why = (message: RegExp) => ({ cause: { message: expect.stringMatching(message) } });
+    await expect(asUser(member, (tx) => requestLabBenchmark(tx, source.id))).rejects.toMatchObject(
+      why(/only an admin/),
+    );
+    await expect(asUser(admin, (tx) => requestLabBenchmark(tx, failed.id))).rejects.toMatchObject(
+      why(/only a finished discovery run/),
+    );
+
+    const objectives = async () =>
+      (
+        await t.owner.db.execute<{ n: number }>(sql`select count(*)::int as n from lab_objective`)
+      )[0]!.n;
+    const before = await objectives();
+    const { runId, runNo } = await asUser(admin, (tx) => requestLabBenchmark(tx, source.id));
+    expect(await objectives()).toBe(before);
+    const repeat = (await asUser(member, (tx) => labRunByNo(tx, runNo)))!;
+    expect(repeat).toMatchObject({
+      id: runId,
+      status: 'requested',
+      objectiveId: source.objectiveId,
+      seed: source.seed,
+      trialCap: source.trialCap,
+      maxConditions: source.maxConditions,
+      lockbox: source.lockbox,
+      benchmarkOf: { id: source.id, runNo: source.runNo },
+    });
+    expect(source.benchmarkOf).toBeNull();
+    await expect(asUser(admin, (tx) => requestLabBenchmark(tx, source.id))).rejects.toMatchObject(
+      why(/already waiting or running/),
+    );
+
+    // A companion that doesn't know benchmarks is never handed one.
+    const ids = async (request?: { benchmarks: boolean }) =>
+      (await labRunsForHost(t.worker.db, host, request)).runs.map((r) => r.id);
+    expect(await ids()).not.toContain(runId);
+    const spec = (await labRunsForHost(t.worker.db, host, { benchmarks: true })).runs.find(
+      (r) => r.id === runId,
+    );
+    expect(spec?.benchmarkOf).toEqual({ id: source.id, runNo: source.runNo });
+
+    seq += 1;
+    const result = sampleResult(runId);
+    await asUser(admin, (tx) =>
+      queueCompanionPush(
+        tx,
+        { connectionId: host, userId: admin },
+        {
+          kind: 'lab_run_result',
+          clientKey: `lab_run_result:${seq}`,
+          payload: { runId, madeAt: '2026-12-17T08:00:00.000Z', result },
+        },
+      ),
+    );
+    await apply();
+    expect((await asUser(admin, (tx) => labRunByNo(tx, runNo)))?.status).toBe('done');
+    await expect(
+      asUser(admin, (tx) => openLabLockbox(tx, { runId, candidate: result.candidates[0]! })),
+    ).rejects.toMatchObject(why(/never opens the lockbox/));
+    await expect(asUser(admin, (tx) => requestLabBenchmark(tx, runId))).rejects.toMatchObject(
+      why(/only a finished discovery run/),
+    );
   });
 });
 

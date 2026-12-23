@@ -151,7 +151,7 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
       }
       case 'lab_runs':
         if (!context) throw new Error('The asking computer is unknown');
-        return labRunsForHost(deps.db, context.connectionId);
+        return labRunsForHost(deps.db, context.connectionId, request as FetchRequest<'lab_runs'>);
       case 'index_outlook_calls':
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may ask for the pre-open calls');

@@ -471,4 +471,46 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   await card.getByRole('button', { name: 'Open the lockbox' }).click();
   await expect(card.getByTestId('lab-lockbox-result')).toContainText('waiting for the ML host');
   await expect(card.getByRole('button', { name: 'Open the lockbox' })).toHaveCount(0);
+
+  // An admin can repeat the run as a benchmark once the ML host is online (N807). It is off here.
+  await page.getByRole('button', { name: 'Run again as a benchmark' }).click();
+  await expect(page.getByText('The ML host is offline, so a benchmark')).toBeVisible();
+
+  // A finished benchmark says what it repeats, never offers the lockbox, and is listed apart.
+  const again = createDb(coreUrl, { max: 1 });
+  const artifacts = createDb(researchUrl, { max: 1 });
+  let benchmarkNo = 0;
+  try {
+    const [benchmark] = await again.db.execute<{ id: string; run_no: number }>(sql`
+      insert into lab_run (run_no, objective_id, seed, trial_cap, max_conditions, status, message,
+                           started_at, finished_at, benchmark_of)
+      select (select max(run_no) from lab_run) + 1, objective_id, seed, trial_cap, max_conditions,
+             'done', message, now() - interval '12 minutes', now(), id
+        from lab_run where run_no = ${runNo} returning id::text, run_no`);
+    benchmarkNo = benchmark!.run_no;
+    await artifacts.db.execute(sql`
+      insert into lab_artifact (kind, connection_id, source, made_at, payload)
+      select 'run_result', ${randomUUID()}::uuid, 'e2e', now(),
+             jsonb_set(jsonb_set(a.payload, '{runId}', to_jsonb(${benchmark!.id}::text)),
+                       '{result,runId}', to_jsonb(${benchmark!.id}::text))
+        from lab_artifact a
+       where a.kind = 'run_result' and a.source = 'e2e'
+       order by a.made_at desc limit 1`);
+  } finally {
+    await Promise.all([again.close(), artifacts.close()]);
+  }
+  await page.goto(`/pattern-lab/runs/${benchmarkNo}`);
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: `Benchmark run ${benchmarkNo}, repeating run ${runNo}`,
+    }),
+  ).toBeVisible();
+  await expect(page.getByTestId('lab-benchmark-note')).toContainText('not a discovery attempt');
+  await expect(page.getByTestId('lab-candidate')).toHaveAttribute('data-verdict', 'holds_up');
+  await expect(page.getByRole('button', { name: 'Open the lockbox' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run again as a benchmark' })).toHaveCount(0);
+  await page.goto('/pattern-lab/discovery');
+  await expect(page.getByTestId('lab-benchmarks')).toContainText(`Run ${benchmarkNo}`);
+  await expect(page.getByTestId('lab-benchmarks')).toContainText(`Run ${runNo}`);
 });
