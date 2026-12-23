@@ -123,6 +123,7 @@ import { startEventPathLoop, type EventPathLoop } from './patterns/event-paths';
 import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fetch';
 import { fetchLabSymbolBars, fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
+import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
 
@@ -169,6 +170,7 @@ let indexStrip: IndexLoop | undefined;
 let membership: ReturnType<typeof startMembershipSync> | undefined;
 let mlSnapshots: MlSnapshotLoop | undefined;
 let companionInbox: CompanionInboxLoop | undefined;
+let labHostWatch: LabHostWatchLoop | undefined;
 let eventPaths: EventPathLoop | undefined;
 let companionFetch: CompanionFetchLoop | undefined;
 let patternSnapshots: PatternSnapshotLoop | undefined;
@@ -701,6 +703,8 @@ if (databaseUrl) {
   });
   // The Local Companion's pushes (ADR 0117): nothing to do until one is paired.
   companionInbox = startCompanionInboxLoop({ core: db, research: research.db, logger });
+  // Tells the admin when the ML host goes silent before a scheduled outlook run (N810).
+  labHostWatch = startLabHostWatchLoop({ core: db, logger, ...(now ? { now } : {}) });
   // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
   eventPaths = startEventPathLoop({ research: research.db, logger });
   // Research jobs read bars patiently, on the feed's background budget.
@@ -909,20 +913,17 @@ if (databaseUrl) {
     });
     logger.info('short interest job started');
   }
-  // CNN's Fear & Greed Index (brief v0.2, N498, ADR 0140): stored once for everyone.
-  // FNG_POLL=off is the kill switch: no request reaches CNN, stored days stay.
-  if (env.FNG_POLL === 'off') {
-    logger.info('fear & greed: switched off (FNG_POLL=off)');
-  } else {
-    const fngFake = env.FNG_FAKE ? new FakeCnn() : undefined;
+  // CNN's Fear & Greed Index (N498, ADR 0140): the stored days stay, but the app no
+  // longer reads CNN (N806, ADR 0218). The job runs only against the tests' stand-in.
+  if (env.FNG_FAKE) {
     sentiment = startSentimentLoop({
       db,
-      client: cnnClient(
-        fngFake ? { url: FAKE_CNN_URL, fetch: fngFake.fetch } : { url: env.FNG_URL },
-      ),
+      client: cnnClient({ url: FAKE_CNN_URL, fetch: new FakeCnn().fetch }),
       logger,
     });
-    logger.info('fear & greed job started');
+    logger.info('fear & greed job started on the stand-in');
+  } else {
+    logger.info('fear & greed: not read (ADR 0218); stored days stay');
   }
   // The indices strip (ADR 0146): Cboe's delayed quotes for SPX, NDX and the VIX,
   // shared by everyone. INDEX_QUOTES=off stops every quote request. Live SPX/NDX
@@ -1033,6 +1034,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         membership?.stop(),
         mlSnapshots?.stop(),
         companionInbox?.stop(),
+        labHostWatch?.stop(),
         eventPaths?.stop(),
         companionFetch?.stop(),
         patternSnapshots?.stop(),

@@ -33,6 +33,7 @@ import {
   addDays,
   liveTradingEnabled,
   nyDate,
+  tradingDaysBetween,
   optionsTradingEnabled,
   regularSession,
   SCREEN_HISTORY_DAYS,
@@ -390,6 +391,10 @@ export function alpacaBrokerProvider(options: AlpacaProviderOptions = {}): Broke
   };
 }
 
+/** The bar's close when it is from the session just before `day`; else null. */
+const closeBefore = (day: string, bar: AlpacaSnapshot['prevDailyBar'] | undefined) =>
+  bar && tradingDaysBetween(nyDate(bar.t), day) === 1 ? bar.c : null;
+
 /**
  * A snapshot as a watch list price (N292), split by session (N298).
  *
@@ -398,6 +403,10 @@ export function alpacaBrokerProvider(options: AlpacaProviderOptions = {}): Broke
  * regular-hours trades). It is measured from the close before it. A trade
  * made after that close (after hours, or the next morning before the open)
  * is kept apart as `extLast`, which the page shows only when asked.
+ *
+ * The close before must be from the session just before. Alpaca's previous
+ * bar can be far older (a halt), or another company's (a reused ticker);
+ * then there is none, and the change stays empty.
  */
 export function watchPriceOf(
   snap: AlpacaSnapshot,
@@ -433,8 +442,9 @@ export function watchPriceOf(
       day = nyDate(now);
       for (let i = 0; i < 10 && !regularSession(day); i++) day = addDays(day, -1);
     }
+    const barDay = daily && nyDate(daily.t);
     const prevClose =
-      daily && nyDate(daily.t) >= day ? (snap.prevDailyBar?.c ?? null) : (daily?.c ?? null);
+      barDay && barDay >= day ? closeBefore(barDay, snap.prevDailyBar) : closeBefore(day, daily);
     return { last: price, prevClose, priceAt: at, extLast: null, extAt: null };
   }
   if (!daily) return undefined;
@@ -443,7 +453,7 @@ export function watchPriceOf(
   const ext = price && at && at.getTime() > closeAt.getTime();
   return {
     last: daily.c,
-    prevClose: snap.prevDailyBar?.c ?? null,
+    prevClose: closeBefore(nyDate(daily.t), snap.prevDailyBar),
     priceAt: closeAt,
     extLast: ext ? price : null,
     extAt: ext ? at : null,

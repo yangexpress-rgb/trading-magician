@@ -1,5 +1,6 @@
 import {
   addDays,
+  nextTradingDay,
   nyDate,
   outlookResultLines,
   outlookShownNumbers,
@@ -17,6 +18,8 @@ import {
   type CompanionPushKind,
 } from '../src/companion-push';
 import {
+  outlookAwaitingResult,
+  outlookReleasedOnceFrom,
   outlookResultHistory,
   outlookCallsOn,
   outlookCallsSince,
@@ -240,10 +243,8 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
     // The sender's own clock is kept as information; the server's decides.
     expect(stored!.frozenAt).toBe('2026-12-15T21:30:05.000Z');
     expect(Date.parse(stored!.receivedAt)).toBeGreaterThanOrEqual(before - 5_000);
-    expect(outlookShownNumbers([stored!], 'spx')).toEqual([
-      { label: 'cc', snapshot: 'close', source: 'vix', pUp: 0.57, counts: true },
-      { label: 'co', snapshot: 'close', source: 'base', pUp: 0.55, counts: true },
-    ]);
+    // The evening's numbers are kept for the record; the card shows none of them (N811).
+    expect(outlookShownNumbers([stored!], 'spx')).toEqual([]);
     // Nothing changes or removes one, even as the owner role.
     await expect(
       t.owner.db.execute(sql`update index_outlook_snapshot set version = 'x'`),
@@ -252,6 +253,47 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
     // A malformed one is refused.
     const bad = await push('index_outlook_snapshot', { ...snapshot(ahead, 'preopen', 2), day: 1 });
     expect(bad.error).toBe('The push is malformed');
+  });
+
+  it('stores the pre-close overnight number beside the evening one (N811)', async () => {
+    expect(await asUser(member, (tx) => outlookReleasedOnceFrom(tx))).toBeNull();
+    const preclose = (day: string): OutlookSnapshotPush => ({
+      ...snapshot(day, 'close', 0.5),
+      snapshot: 'preclose',
+      version: 'preclose-1-0123456789ab',
+      codeVersion: 'index-outlook-preclose 1',
+      indexes: [
+        {
+          index: 'spx',
+          predictions: [{ label: 'co', source: 'base', pUp: 0.56 }],
+          headline: [{ label: 'co', source: 'base' }],
+          setups: [],
+          vix: null,
+          impliedMove: null,
+          coverage: null,
+          rebuiltClose: false,
+        },
+      ],
+    });
+    const out = await push('index_outlook_snapshot', preclose(ahead));
+    expect(out.error).toBeUndefined();
+    expect(out.result).toMatchObject({ day: ahead, snapshot: 'preclose', counts: true });
+    const again = await push('index_outlook_snapshot', preclose(ahead));
+    expect(again.error).toMatch(/already frozen/);
+    const held = await asUser(member, (tx) => outlookSnapshotsOn(tx, ahead));
+    expect(held.map((s) => s.snapshot)).toEqual(['close', 'preclose']);
+    expect(outlookShownNumbers(held, 'spx')).toMatchObject([
+      { label: 'co', snapshot: 'preclose', source: 'base', pUp: 0.56, counts: true, late: false },
+    ]);
+    expect(await asUser(member, (tx) => outlookReleasedOnceFrom(tx))).toBe(ahead);
+    // Any other kind is still refused by the table itself.
+    await expect(
+      t.owner.db.execute(
+        sql`insert into index_outlook_snapshot
+              (day, snapshot, received_at, frozen_at, version, code_version, indexes)
+            values (${ahead}::date, 'noon', now(), now(), 'x', 'x', '[]'::jsonb)`,
+      ),
+    ).rejects.toThrow();
   });
 
   it('keeps a snapshot that arrives after the open, marked as not counting', async () => {
@@ -306,6 +348,7 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
     expect(answer.snapshots.map((s) => [s.day, s.snapshot])).toEqual([
       [late, 'preopen'],
       [ahead, 'close'],
+      [ahead, 'preclose'],
     ]);
     expect(answer.outcomes).toEqual([{ day: late, index: 'spx', rebuiltClose: false }]);
   });
@@ -329,5 +372,22 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
     expect(
       (await asUser(member, (tx) => outlookResultHistory(tx, late))).map((h) => h.day),
     ).toEqual([older]);
+  });
+
+  it('keeps a session on the card until its result is in, if anything was frozen for it', async () => {
+    const session = nextTradingDay(addDays(ahead, 20));
+    const next = nextTradingDay(session);
+    expect(await asUser(member, (tx) => outlookAwaitingResult(tx, next))).toBeNull();
+    await push('index_outlook_snapshot', snapshot(session, 'preopen', 0.52));
+    const awaiting = await asUser(member, (tx) => outlookAwaitingResult(tx, next));
+    expect([awaiting?.day, awaiting?.snapshots.map((s) => s.snapshot)]).toEqual([
+      session,
+      ['preopen'],
+    ]);
+    const outcomes: OutlookOutcomePush['outcomes'] = [
+      { index: 'spx', cc: 0.002, co: 0.001, oc: 0.001, rebuiltClose: true },
+    ];
+    await push('index_outlook_outcome', { day: session, outcomes, codeVersion: 'index-outlook 1' });
+    expect(await asUser(member, (tx) => outlookAwaitingResult(tx, next))).toBeNull();
   });
 });

@@ -1074,6 +1074,13 @@ function ExitSignal({
         so every position closed at that bar&rsquo;s close.
       </div>
     );
+  } else if (reason === 'bars_stopped') {
+    body = (
+      <div>
+        The stock has no bars for more than 20 sessions after this day, or none at all, so the
+        position closed at its last price.
+      </div>
+    );
   } else {
     body = <div className="text-ink-muted">No detail was recorded for this exit.</div>;
   }

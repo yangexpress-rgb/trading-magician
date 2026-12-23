@@ -704,6 +704,10 @@ const HISTORY_PAGE = 10;
 
 type HistoryRun = NonNullable<BacktestsState['runs']>[number];
 
+/** N802: "Run again Dec 22, 2026, 6:29 AM", in the reader's time zone. */
+const supersededText = (by: { createdAt: string }) =>
+  `Run again ${new Date(by.createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`;
+
 const netReturn = (r: HistoryRun) => (r.metrics ? Number(r.metrics.netReturnPct) : null);
 
 export function RunHistory({ state }: { state: BacktestsState }) {
@@ -733,6 +737,12 @@ export function RunHistory({ state }: { state: BacktestsState }) {
             {r.dataEra === 'iex' && (
               <div className="mt-1">
                 <DataEraBadge era={r.dataEra} />
+              </div>
+            )}
+            {r.supersededBy && (
+              <div className="mt-1" data-testid="bt-superseded">
+                <Badge tone="neutral">Superseded</Badge>{' '}
+                <span className="text-xs text-ink-muted">{supersededText(r.supersededBy)}</span>
               </div>
             )}
           </>
@@ -767,6 +777,12 @@ export function RunHistory({ state }: { state: BacktestsState }) {
                 <Signed value={r.metrics.netReturnPct}>
                   {formatPct(r.metrics.netReturnPct, true)}
                 </Signed>
+                {r.metrics.stoppedBars && (
+                  <div className="text-xs text-ink-muted">
+                    {formatPct(r.metrics.stoppedBars.netReturnPctAtZero, true)} with stopped stocks
+                    at zero
+                  </div>
+                )}
                 {r.outcome?.reason && (
                   <div className="text-xs text-danger" data-outcome={r.outcome.outcome}>
                     {r.outcome.reason}
@@ -947,6 +963,22 @@ export function BacktestResults({
           </a>
         )}
       </div>
+      {/* N802: an earlier run of the same back test says which run's figures stand. */}
+      {run.supersededBy && (
+        <div className="mt-2" data-testid="bt-superseded-note">
+          <Alert tone="warn">
+            Superseded. {supersededText(run.supersededBy)}, with the same rules and inputs. Its
+            figures replace the ones below.{' '}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => run.supersededBy && state.select(run.supersededBy.id)}
+            >
+              Show that run
+            </Button>
+          </Alert>
+        </div>
+      )}
       {/* N766: refused orders and runs that never traded, before anything else. */}
       {outcome?.reason && (
         <div className="mt-2" data-testid="backtest-outcome">

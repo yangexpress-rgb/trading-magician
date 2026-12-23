@@ -1081,9 +1081,15 @@ export const processBlockSchema = z.object({
    * N648: a single Sell Put or Sell Call block's minimum credit, dollars a
    * contract (e.g. "90" for a $0.90 premium). Its entry walks from the mid
    * toward it and never under it; absent, the walk stops at the bid at
-   * placement. Single sold option blocks only.
+   * placement.
+   * N805 (ADR 0219): any options block that sells a leg: "only enter if the
+   * package nets at least this credit", dollars a set (one contract of each
+   * leg). $0.00 is allowed (no debit). Live it is judged on the mids and the
+   * set's limit never goes under it; a back test judges the set's own fill
+   * prices. Absent: no guard, as before.
    */
-  minCredit: positiveDecimalString
+  minCredit: decimalString
+    .refine((v) => !v.startsWith('-'), 'Use zero or more')
     .refine((v) => /^\d+(\.\d{1,2})?$/.test(v), 'Use dollars and cents')
     .refine((v) => Number(v) <= 100_000, 'Use $100,000 or less')
     .optional(),

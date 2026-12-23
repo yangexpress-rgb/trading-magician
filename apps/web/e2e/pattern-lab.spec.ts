@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import { createDb, setPlatformAdmin, sql } from '@tm/db';
-import { outlookShownDay } from '@tm/domain';
+import { outlookReleaseAt, outlookShownDay } from '@tm/domain';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 async function makeAdmin(email: string): Promise<void> {
@@ -112,14 +112,13 @@ const status = (madeAt: string) => ({
   ],
 });
 
-/** One evening snapshot of the index outlook (N794): baselines only, SPX with a setup. */
+/** One 9:10 AM snapshot of the index outlook (N794): baselines only, SPX with a setup. */
 const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
   index,
   predictions: [
     { label: 'cc', source: 'base', pUp: 0.54 },
     { label: 'cc', source: 'vix', pUp: 0.57 },
     { label: 'oc', source: 'base', pUp: 0.53 },
-    { label: 'co', source: 'base', pUp: 0.55 },
   ],
   setups: index === 'spx' ? [{ key: 'washout', name: 'Washout bounce' }] : [],
   vix: 20,
@@ -133,6 +132,18 @@ const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
   ...(index === 'ndx'
     ? { expectedRange: { move: 0.0174, source: 'vix_scaled', level: 20, ratio: 1.38 } }
     : {}),
+}));
+
+/** The overnight number made before the prior close (N811). */
+const overnightIndexes = (['spx', 'ndx'] as const).map((index) => ({
+  index,
+  predictions: [{ label: 'co', source: 'base', pUp: 0.55 }],
+  headline: [{ label: 'co', source: 'base' }],
+  setups: [],
+  vix: null,
+  impliedMove: null,
+  coverage: null,
+  rebuiltClose: false,
 }));
 
 test('Pattern Lab is its own section and says plainly what the host holds', async ({ page }) => {
@@ -159,12 +170,19 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   if (!shown) throw new Error('No session to show');
   const core = createDb(process.env.DATABASE_URL ?? '', { max: 1 });
   try {
-    await core.db.execute(sql`
-      insert into index_outlook_snapshot
-        (day, snapshot, received_at, frozen_at, version, code_version, indexes)
-      values (${shown}::date, 'close', now(), now(), 'baselines-e2e', 'index-outlook 1',
-              ${JSON.stringify(outlookIndexes)}::text::jsonb)
-      on conflict do nothing`);
+    // Each run's numbers as if they came in when due: a number in after its period starts is missed.
+    const runs = [
+      ['preclose', outlookReleaseAt(shown, 'co'), overnightIndexes],
+      ['preopen', outlookReleaseAt(shown, 'cc'), outlookIndexes],
+    ] as const;
+    for (const [snapshot, at, indexes] of runs)
+      await core.db.execute(sql`
+        insert into index_outlook_snapshot
+          (day, snapshot, received_at, frozen_at, version, code_version, indexes)
+        values (${shown}::date, ${snapshot}, ${at.toISOString()}::timestamptz,
+                ${at.toISOString()}::timestamptz, 'baselines-e2e', 'index-outlook 1',
+                ${JSON.stringify(indexes)}::text::jsonb)
+        on conflict do nothing`);
     await core.db.execute(sql`
       insert into index_outlook_outcome
         (day, index_id, cc, co, oc, rebuilt_close, code_version, received_at)
@@ -201,28 +219,31 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByRole('heading', { name: 'Index outlook' })).toBeVisible();
   await expect(outlook).toContainText('not a trading signal');
   await expect(outlook.getByTestId('outlook-call-form')).toHaveCount(0);
-  // The frozen numbers (N794) in plain words (row-label spec v2): each row's label, its
-  // number and the benchmark it comes from; the setups that fired; how the last session went.
+  // The frozen numbers (N794) as one table laid out like How it went (owner, 2026-12-23):
+  // Overnight, Session, Whole day per index; each cell the benchmark and the ML model.
   await expect(outlook.getByRole('heading', { name: '1. The system’s outlook' })).toBeVisible();
   await expect(outlook.getByRole('heading', { name: '2. Your call (optional)' })).toBeVisible();
   const numbers = outlook.getByTestId('outlook-numbers');
+  await expect(numbers.getByRole('table')).toBeVisible();
+  await expect(numbers.getByRole('columnheader', { name: 'Whole day' })).toHaveCount(2);
   const spxCc = numbers.getByTestId('outlook-row-spx-cc');
   // The prior session's weekday depends on the day the test runs.
-  await expect(spxCc).toContainText(/Close above \w+'s close/);
-  await expect(spxCc).toContainText('the whole day');
-  await expect(spxCc).toContainText('57%');
-  await expect(spxCc).toContainText('Benchmark: VIX level');
-  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText(/Open above \w+'s close/);
-  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('55%');
+  await expect(spxCc).toHaveAttribute('title', /^Close above \w+'s close\./);
+  await expect(spxCc).toContainText('Benchmark 57%');
+  await expect(spxCc).toContainText('9:10 AM run');
+  // Each row is released once, before its period: overnight from the run before the prior close.
+  const spxCo = numbers.getByTestId('outlook-row-spx-co');
+  await expect(spxCo).toContainText('Benchmark 55%');
+  await expect(spxCo).toContainText(/(3:55|12:55) PM run/);
   // The range per index, named by its source (owner, 2026-12-18): NDX no longer shows SPX's.
-  await expect(numbers.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
+  await expect(outlook.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
     'Typical one-day move: about ±1.26% (from the VIX at 20.00).',
   );
-  await expect(numbers.getByRole('region', { name: 'Nasdaq-100 (NDX)' })).toContainText(
+  await expect(outlook.getByRole('region', { name: 'Nasdaq-100 (NDX)' })).toContainText(
     'Typical one-day move: about ±1.74% (from the VIX at 20.00, scaled to the Nasdaq-100).',
   );
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
-    'Washout bounce (not yet proven)',
+    'Washout bounce (not yet proven; 9:10 AM run)',
   );
   await expect(outlook.getByTestId('outlook-weights-estimated-ndx')).toContainText(
     'Weights estimated: ANT, SPCX (8.10% of the index)',
@@ -230,7 +251,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByTestId('outlook-weights-estimated-spx')).toHaveCount(0);
   await expect(outlook).toContainText('No machine-learning model has passed its tests yet');
   await expect(outlook.getByTestId('outlook-received')).toContainText(
-    'As of the last evening run (locked',
+    /Overnight: released \w+, .+ (3:55|12:55) PM ET\. Session and whole day: released .+ 9:10 AM ET\./,
   );
   // How it went (owner, 2026-12-21): one table by date, closed until opened.
   const history = outlook.getByTestId('outlook-history');
@@ -471,4 +492,46 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   await card.getByRole('button', { name: 'Open the lockbox' }).click();
   await expect(card.getByTestId('lab-lockbox-result')).toContainText('waiting for the ML host');
   await expect(card.getByRole('button', { name: 'Open the lockbox' })).toHaveCount(0);
+
+  // An admin can repeat the run as a benchmark once the ML host is online (N807). It is off here.
+  await page.getByRole('button', { name: 'Run again as a benchmark' }).click();
+  await expect(page.getByText('The ML host is offline, so a benchmark')).toBeVisible();
+
+  // A finished benchmark says what it repeats, never offers the lockbox, and is listed apart.
+  const again = createDb(coreUrl, { max: 1 });
+  const artifacts = createDb(researchUrl, { max: 1 });
+  let benchmarkNo = 0;
+  try {
+    const [benchmark] = await again.db.execute<{ id: string; run_no: number }>(sql`
+      insert into lab_run (run_no, objective_id, seed, trial_cap, max_conditions, status, message,
+                           started_at, finished_at, benchmark_of)
+      select (select max(run_no) from lab_run) + 1, objective_id, seed, trial_cap, max_conditions,
+             'done', message, now() - interval '12 minutes', now(), id
+        from lab_run where run_no = ${runNo} returning id::text, run_no`);
+    benchmarkNo = benchmark!.run_no;
+    await artifacts.db.execute(sql`
+      insert into lab_artifact (kind, connection_id, source, made_at, payload)
+      select 'run_result', ${randomUUID()}::uuid, 'e2e', now(),
+             jsonb_set(jsonb_set(a.payload, '{runId}', to_jsonb(${benchmark!.id}::text)),
+                       '{result,runId}', to_jsonb(${benchmark!.id}::text))
+        from lab_artifact a
+       where a.kind = 'run_result' and a.source = 'e2e'
+       order by a.made_at desc limit 1`);
+  } finally {
+    await Promise.all([again.close(), artifacts.close()]);
+  }
+  await page.goto(`/pattern-lab/runs/${benchmarkNo}`);
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: `Benchmark run ${benchmarkNo}, repeating run ${runNo}`,
+    }),
+  ).toBeVisible();
+  await expect(page.getByTestId('lab-benchmark-note')).toContainText('not a discovery attempt');
+  await expect(page.getByTestId('lab-candidate')).toHaveAttribute('data-verdict', 'holds_up');
+  await expect(page.getByRole('button', { name: 'Open the lockbox' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run again as a benchmark' })).toHaveCount(0);
+  await page.goto('/pattern-lab/discovery');
+  await expect(page.getByTestId('lab-benchmarks')).toContainText(`Run ${benchmarkNo}`);
+  await expect(page.getByTestId('lab-benchmarks')).toContainText(`Run ${runNo}`);
 });

@@ -88,10 +88,11 @@ export const CBOE_DISPLAY_TERMS: IndexDataTerms = {
 
 /**
  * CNN's Fear & Greed Index (brief v0.2 §8, ADR 0140). CNN publishes no API:
- * the worker reads the JSON behind CNN's own page with browser-like headers,
- * which CNN's bot block is there to refuse. Yong's decision: staging and his
- * own research only until a person has read CNN's terms; the launch checks
- * (docs/launch-checks.md) block any paid or member-facing display until then.
+ * until December 2026 the worker read the JSON behind CNN's own page with
+ * browser-like headers, and it no longer does (N806, ADR 0218). The stored days
+ * stay for staging and Yong's own research only until a person has read CNN's
+ * terms; the launch checks (docs/launch-checks.md) block any paid or
+ * member-facing display until then.
  */
 export const CNN_DISPLAY_TERMS: IndexDataTerms = {
   owner: 'CNN (Warner Bros. Discovery)',

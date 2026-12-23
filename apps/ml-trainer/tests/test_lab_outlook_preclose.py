@@ -22,10 +22,11 @@ COLUMNS = {
 }
 
 
-def table(spx_edge: bool = True, until: dt.date = dt.date(2026, 6, 30), seed: int = 3) -> d.Data:
+def table(spx_up: tuple[float, float] = (0.8, 0.3), until: dt.date = dt.date(2026, 6, 30), seed: int = 3) -> d.Data:
     """Both indexes on real NYSE sessions from late 2015. ``vol_vix`` of a session is the VIX close
-    of the one before it. With ``spx_edge`` SPX opens higher more often after a high VIX two
-    sessions before (what the pre-close run can know); NDX never does."""
+    of the one before it. SPX opens higher with the first chance of ``spx_up`` after a high VIX two
+    sessions before (what the pre-close run can know) and with the second after a low one; NDX has
+    no such edge."""
     rng = np.random.default_rng(seed)
     days = []
     day = dt.date(2015, 12, 1)
@@ -42,9 +43,9 @@ def table(spx_edge: bool = True, until: dt.date = dt.date(2026, 6, 30), seed: in
     frames = {}
     for index in ("spx", "ndx"):
         up = np.full(n, 0.55)
-        if index == "spx" and spx_edge:
+        if index == "spx":
             two_before = np.concatenate([[19.0, 19.0], vix_close[:-2]])
-            up = np.where(two_before > 19, 0.8, 0.3)
+            up = np.where(two_before > 19, *spx_up)
         co = np.where(rng.uniform(size=n) < up, 0.002, -0.002)
         co[:hist] = np.nan
         frames[index] = d.Frame(
@@ -102,6 +103,27 @@ def test_the_choice_takes_the_vix_only_when_it_is_better_than_the_tie(doc):
         assert ix["cv"]["years"] == [2018, 2019, 2020, 2021]
         assert set(ix["cv"]["vix_minus_base"]["by_year"]) == {2018, 2019, 2020, 2021}
         assert ix["fit"]["first_day"].startswith("2016-01") and ix["fit"]["last_day"] == "2024-12-31"
+
+
+@pytest.mark.parametrize(
+    ("seed", "chosen"),
+    [
+        (4, "base"),  # the VIX better by 0.000469: inside the tie
+        (6, "vix"),  # better by 0.000517: just past it
+    ],
+)
+def test_a_vix_better_by_less_than_the_tie_leaves_the_base_rate(seed, chosen, monkeypatch):
+    weak = table((0.6, 0.5), seed=seed)
+    ix = pc.build_fit(weak)["indexes"]["spx"]
+    better = ix["cv"]["log_loss"]["base"] - ix["cv"]["log_loss"]["vix"]
+    assert 0.0004 < better < 0.0006 and (better > 0.0005) == (chosen == "vix")
+    assert ix["chosen"] == ix["cv"]["chosen"] == chosen
+    # The live run leads with it.
+    push = pc.live(pc.build_fit(weak), "a" * 64, VIX, DAY, PRIOR, NOW)["push"]
+    assert push["indexes"][0]["headline"] == [{"label": "co", "source": chosen}]
+    # Without the tie the better one would lead: the tie alone decides here.
+    monkeypatch.setattr(pc, "TIE", 0.0)
+    assert pc.build_fit(weak)["indexes"]["spx"]["chosen"] == "vix"
 
 
 def test_the_choice_reads_no_label_from_2022_and_the_fit_none_from_2025(data, doc):

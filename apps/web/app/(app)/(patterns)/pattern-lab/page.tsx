@@ -2,6 +2,8 @@ import {
   labHostCandidates,
   latestLabStatus,
   latestMlSummary,
+  outlookAwaitingResult,
+  outlookReleasedOnceFrom,
   outlookResultHistory,
   outlookCallsOn,
   outlookSnapshotsOn,
@@ -54,8 +56,16 @@ export default async function DailyOutlookPage() {
           calls: await outlookCallsOn(tx, outlookDay),
           snapshots: await outlookSnapshotsOn(tx, outlookDay),
           history: await outlookResultHistory(tx, outlookDay),
+          releasedOnceFrom: await outlookReleasedOnceFrom(tx),
+          awaiting: await outlookAwaitingResult(tx, outlookDay),
         }))
-      : Promise.resolve({ calls: [], snapshots: [], history: [] }),
+      : Promise.resolve({
+          calls: [],
+          snapshots: [],
+          history: [],
+          releasedOnceFrom: null,
+          awaiting: null,
+        }),
   ]);
   const live: Record<string, RuleLive> = {};
   for (const [key, v] of liveMap)
@@ -97,6 +107,9 @@ export default async function DailyOutlookPage() {
         calls={outlook.calls}
         snapshots={outlook.snapshots}
         history={outlook.history}
+        releasedOnceFrom={outlook.releasedOnceFrom}
+        awaiting={outlook.awaiting}
+        now={now}
         admin={admin}
         prefs={prefs}
       />

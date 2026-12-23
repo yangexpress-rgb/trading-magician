@@ -37,6 +37,8 @@ export const RISK_CHECK_CODES = [
   'option_no_pick',
   'option_net_floor',
   'option_sit_out',
+  // N805: the block's minimum net credit (uncounted, ADR 0219).
+  'option_min_credit',
   // Error & notification rules (N606, ADR 0159): a Hard error holds the account's new entries.
   'account_hold',
 ] as const;
@@ -451,6 +453,7 @@ export const RISK_CHECK_TEXT: Record<RiskCheckCode, string> = {
   option_no_pick: 'Options contract pick',
   option_net_floor: 'Options net price',
   option_sit_out: 'Options too wide today',
+  option_min_credit: 'Options minimum credit',
   account_hold: 'Entries held',
 };
 

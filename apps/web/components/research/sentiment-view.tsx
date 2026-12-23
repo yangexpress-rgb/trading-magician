@@ -77,9 +77,7 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
       <Card>
         <h2 className="text-lg font-semibold">CNN Fear &amp; Greed Index</h2>
         <p className="mt-2 text-sm text-ink-muted">
-          No values stored yet. The app loads about five years of history the first time it reaches
-          CNN, then adds each trading day at {FNG_PUBLISH_AT} New York.
-          {data.health.lastError ? ` The last try failed: ${data.health.lastError}` : ''}
+          Not updating: the app no longer reads CNN, and no values are stored here.
         </p>
         <p className="mt-4 text-xs text-ink-muted">{data.attribution}</p>
       </Card>
@@ -110,22 +108,17 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
             </p>
             <p className="mt-2 text-sm text-ink-muted">
               As of {formatDateTime(r.at, prefs)}
-              {data.freshness === 'behind' && (
-                <span
-                  className="ml-2 rounded bg-warn-soft px-1.5 py-0.5 text-xs font-medium text-warn"
-                  title="A trading day that should be in by now is missing."
-                >
-                  Behind
-                </span>
-              )}
-              {data.freshness === 'too_old' && (
-                <span
-                  className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-muted"
-                  title="More than 3 trading days old: strategies read it as unknown."
-                >
-                  Too old
-                </span>
-              )}
+              <span
+                className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-muted"
+                data-testid="fng-not-updating"
+              >
+                Not updating
+              </span>
+            </p>
+            <p className="mt-1 text-sm text-ink-muted">
+              The app no longer reads CNN, so this is the last value it stored.
+              {data.freshness === 'too_old' &&
+                ' It is more than 3 trading days old: strategies read it as unknown.'}
             </p>
           </div>
         </div>
@@ -159,7 +152,7 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
             <p className="mt-1 text-sm text-ink-muted">
               The seven indicators CNN averages, as of {shortDate(data.latestDay.date, prefs)}.
               {data.componentsSince &&
-                ` Components since ${shortDate(data.componentsSince, prefs)}: CNN's history has the raw inputs only, so the app keeps each day's scores from its own evening poll.`}
+                ` Components since ${shortDate(data.componentsSince, prefs)}: CNN's history has the raw inputs only, so the app kept each day's scores from its own evening read.`}
             </p>
             <ul className="mt-4 divide-y divide-line">
               {FNG_INDICATORS.map((ind) => {
@@ -185,8 +178,8 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
           </>
         ) : (
           <p className="mt-1 text-sm text-ink-muted">
-            Component scores appear after the app&rsquo;s first evening poll ({FNG_PUBLISH_AT} New
-            York on a trading day): CNN&rsquo;s history holds their raw inputs, not their scores.
+            No component scores are stored for this day: CNN&rsquo;s history holds their raw inputs,
+            not their scores.
           </p>
         )}
       </Card>
@@ -195,16 +188,20 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
         <summary className="cursor-pointer font-medium">Where the values come from</summary>
         <ul className="mt-3 list-disc space-y-1 pl-5 text-ink-muted">
           <li>
-            The app reads CNN once each trading evening at {FNG_PUBLISH_AT} New York and stores that
-            day&rsquo;s final score. A strategy reading FNG before then sees the day before, in back
-            tests and live alike. A value more than 3 trading days old reads as unknown.
+            The app no longer reads CNN, because CNN refuses a request that names the app. The
+            stored days stay for back tests and charts, and no new day is added.
+          </li>
+          <li>
+            Each stored day is that day&rsquo;s final score, read at {FNG_PUBLISH_AT} New York. A
+            strategy deciding before then sees the day before. A value more than 3 trading days old
+            reads as unknown.
           </li>
           <li>
             History is CNN&rsquo;s values as currently published, not as first seen at the time. A
             stored day is never changed by a later read.
           </li>
           <li>
-            Last poll:{' '}
+            Last read:{' '}
             {data.health.lastPollAt ? formatDateTime(data.health.lastPollAt, prefs) : 'not yet'}
             {data.health.pollStatus ? ` (${data.health.pollStatus})` : ''}
             {data.health.lastError ? `: ${data.health.lastError}` : ''}

@@ -85,3 +85,14 @@ attempts are spent. The cap of five pending lookups per person is removed (Yong 
 A Watch list row for FNG is priced from the stored CNN reading (score against CNN's previous
 close, the latest stored day when no reading is kept) and marked as a daily value. The stock feed
 never prices it: Alpaca answered for an unrelated ticker that trades as FNG.
+
+## Amendment 2026-12-22 (N803)
+
+The browser headers were looked at again and kept, with one test request that names the app instead. ADR 0218 lists every such reader and each permission's date.
+
+## Amendment 2026-12-22 (N806)
+
+The app no longer reads CNN. The test request that named the app was answered 418, so the read, its
+browser headers and the `FNG_POLL` and `FNG_URL` settings are removed (ADR 0218). This ends decision
+1 and the evening job in use; the stored days, the FNG bars and the 3-trading-day rule stay as
+decided here.

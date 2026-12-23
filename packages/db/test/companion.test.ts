@@ -9,6 +9,7 @@ import {
   listCompanions,
   pairCompanion,
   recordCompanionPush,
+  renameCompanion,
   researchStorageStatus,
   unpairCompanion,
 } from '../src/companion';
@@ -96,6 +97,20 @@ describe('Local Companion pairing (ADR 0116)', () => {
     });
     expect(after!.seenAt).not.toBeNull();
     expect(await asUser(userB, (tx) => listCompanions(tx))).toEqual([]);
+  });
+
+  it('names the computer a pairing is for, by its owner alone (N809)', async () => {
+    const [c] = await asUser(userA, (tx) => listCompanions(tx));
+    const id = c!.connection.id;
+    await asUser(userA, (tx) => renameCompanion(tx, userA, id, '  Mac   Studio '));
+    const [after] = await asUser(userA, (tx) => listCompanions(tx));
+    expect(after!.connection).toMatchObject({ id, name: 'Mac Studio', status: 'active' });
+    await expect(asUser(userA, (tx) => renameCompanion(tx, userA, id, '  '))).rejects.toThrow(
+      /name/,
+    );
+    await expect(asUser(userB, (tx) => renameCompanion(tx, userB, id, 'Mine'))).rejects.toThrow(
+      /not found/,
+    );
   });
 
   it('says connected for 48 hours after the last hello, for any member asking', async () => {

@@ -1,0 +1,27 @@
+{
+  "version": "vp-levels 1.3",
+  "definitions_sha256": "296b85f3356000e7baf439c988e97c537b66a2aefbf1e7ca6171d41aa7791416",
+  "lab_vp_code_sha256": "2f58115388ce393d2ce30af3deacc86bbb9c2b8db2e82dab13f57042d4575211",
+  "lab_vp_commit": "b604d659dd5b365abfa7f4c051133fb7ea2f1053",
+  "frozen_at": "2026-12-22T13:59:58Z",
+  "family": {
+    "name": "K4",
+    "level_types": [
+      "vah",
+      "val",
+      "poc",
+      "prior_high",
+      "prior_low",
+      "prior_close",
+      "pm_high",
+      "pm_low"
+    ],
+    "tests_in_bh": 32,
+    "decided_by": "stage 0 verification at definitions 296b85f3 (commit 428ab9c2, verification.json sha256 79d87d4cbb155bafc3c4657e4c48993dec9d21690251ac7a63538beed7e906d1): K3 failed its fifth condition (within 0.5u of a fixed level at 09:45: real VWAP 33.3%, TWAP 26.9%), so K4 applies, as the definitions' family field and the owner's 2026-12-22 decision provide"
+  },
+  "sessions": {
+    "from": "2016-01-04",
+    "to": "2019-12-31"
+  },
+  "note": "Frozen before any real-level outcome is read. The commit adding this file is the timestamp's record; lab_vp_commit is the commit whose lab/vp Python files lab_vp_code_sha256 covers. Any change to them, or to the definitions, after this is a new trial (B3). Renewed twice before any outcome was read: for a CI import fix, and for the owner's additions (shuffled seed 1, event rows, per-arm differences, member-days table)."
+}

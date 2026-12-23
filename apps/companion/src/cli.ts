@@ -21,7 +21,7 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion move-data [--list]                      (copies the cloud's research data here, then checks it;
  *                                                         --list only prints what it copies and what stays in the cloud)
  *   tm-companion mark-cloud-copies                       (marks copied cloud outputs as already sent)
- *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6–8)
+ *   tm-companion flow-report                             (flow signals P1: fill state, coverage, checks 6 and 8)
  *   tm-companion flow-status                             (read only: the fill's state and the store's rows by year)
  *   tm-companion flow-eval                               (flow signals P2: the breakout evaluation; read only)
  *   tm-companion trackb-plan                             (Track B S1: draw the sample days, once)
@@ -222,22 +222,12 @@ async function flowReport(home: string): Promise<number> {
       date: '2024-07-15',
       ratio: 10,
     });
-    stamp('check 7');
-    const sample = await flow.consolidatedSample(store.sql);
-    let consolidated: unknown;
-    try {
-      consolidated = await flow.consolidatedCheck(store.sql, sample);
-    } catch (error) {
-      consolidated = { error: error instanceof Error ? error.message : String(error) };
-    }
     const result = {
       madeAt: new Date().toISOString(),
       fill,
       coverage,
       spot,
       split: { NVDA: split, AVGO: split2 },
-      sample,
-      consolidated,
     };
     const file = join(home, `flow-report-${result.madeAt.replace(/[:.]/g, '-')}.json`);
     await writeFile(file, JSON.stringify(result, null, 2));
@@ -631,6 +621,48 @@ async function labShares(args: string[], home: string): Promise<number> {
         `${g.symbol.padEnd(9)} ${String(g.memberDays).padStart(10)}   ${g.firstGap} .. ${g.lastGap}`,
       );
     out(`${gaps.length} member(s) with gaps.`);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
+ * `lab-minute fetch --dir <folder> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N]`
+ * stores S&P 500 members' one-minute bars for the volume-profile levels study,
+ * one gzip CSV and manifest a day (spec v1.1; resumable). Only days before
+ * 2020-01-01 are fetched; the folder must not be cloud-synced.
+ */
+async function labMinute(args: string[], home: string): Promise<number> {
+  const dir = flag(args, 'dir');
+  if (args[0] !== 'fetch' || !dir) {
+    err(
+      'Usage: tm-companion lab-minute fetch --dir <local folder> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--concurrency N]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const minute = await import('./lab-minute');
+  const local = { home, port: config.pgPort, password: config.pgPassword };
+  const store = (await connectRunningStore(local)) ?? (await startLocalStore(local));
+  try {
+    const { CloudData } = await import('./cloud-data');
+    const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+    const cloud = new CloudData(client, { pollMs: 2_000 });
+    const from = flag(args, 'from');
+    const to = flag(args, 'to');
+    const stored = await minute.fetchMinutes(store.sql, cloud, {
+      dir,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      concurrency: Number(flag(args, 'concurrency') ?? 4),
+      log: out,
+    });
+    out(`Stored ${stored} day(s).`);
     return 0;
   } finally {
     await store.stop();
@@ -1597,6 +1629,8 @@ async function main(argv: string[]): Promise<number> {
       return labDelistedProbe(args, home);
     case 'lab-premarket':
       return labPremarket(args, home);
+    case 'lab-minute':
+      return labMinute(args, home);
     case 'lab-shares':
       return labShares(args, home);
     case 'lab-index':

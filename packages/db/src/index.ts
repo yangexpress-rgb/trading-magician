@@ -182,6 +182,7 @@ export * from './process-runs';
 export * from './incident-log';
 export * from './rule-settings';
 export * from './lab';
+export * from './lab-host-watch';
 export * from './index-outlook';
 export {
   listStrategyFills,

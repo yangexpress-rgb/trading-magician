@@ -1,7 +1,7 @@
-import { CNN_FNG_HEADERS, CNN_FNG_URL } from '@tm/domain';
-
 /**
- * CNN's Fear & Greed endpoint (brief v0.2 §2, ADR 0140). The base URL gives
+ * CNN's Fear & Greed answer (brief v0.2 §2, ADR 0140). The app no longer reads
+ * CNN (N806, ADR 0218), so the address and the fetch have no default: only the
+ * tests' stand-in is given here. The base URL gives
  * about a year; `/<YYYY-MM-DD>` gives everything from that day (CNN keeps
  * a little over five years and answers 500 for older starts). Nothing here
  * goes through the Alpaca request budget: CNN is not Alpaca.
@@ -19,20 +19,15 @@ export interface CnnClient {
   graphdata(start?: string): Promise<CnnAnswer>;
 }
 
-export function cnnClient(options: {
-  url?: string | undefined;
-  fetch?: Fetch | undefined;
-  timeoutMs?: number;
-}): CnnClient {
-  const base = (options.url ?? CNN_FNG_URL).replace(/\/+$/, '');
-  const fetchFn: Fetch = options.fetch ?? ((url, init) => fetch(url, init));
+export function cnnClient(options: { url: string; fetch: Fetch; timeoutMs?: number }): CnnClient {
+  const base = options.url.replace(/\/+$/, '');
   const timeoutMs = options.timeoutMs ?? 30_000;
   return {
     async graphdata(start) {
       const url = start ? `${base}/${start}` : base;
       try {
-        const res = await fetchFn(url, {
-          headers: { ...CNN_FNG_HEADERS },
+        const res = await options.fetch(url, {
+          headers: { accept: 'application/json' },
           signal: AbortSignal.timeout(timeoutMs),
         });
         return { status: res.status, body: await res.text() };

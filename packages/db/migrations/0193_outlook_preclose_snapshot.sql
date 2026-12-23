@@ -1,0 +1,2 @@
+ALTER TABLE "index_outlook_snapshot" DROP CONSTRAINT "index_outlook_snapshot_kind";--> statement-breakpoint
+ALTER TABLE "index_outlook_snapshot" ADD CONSTRAINT "index_outlook_snapshot_kind" CHECK ("index_outlook_snapshot"."snapshot" in ('preclose', 'close', 'preopen'));

@@ -4,7 +4,66 @@ import type { CompanionSummary } from '@tm/db';
 import { formatDateTime, type DisplayPreferences } from '@tm/domain';
 import { Alert, Badge, Button } from '@tm/ui';
 import { useState, useTransition } from 'react';
-import { pairResearchCompanion, unpairResearchCompanion } from './actions';
+import { pairResearchCompanion, renameResearchCompanion, unpairResearchCompanion } from './actions';
+
+/** The name every pairing starts with (COMPANION_CONNECTION_NAME): no computer named yet. */
+const UNNAMED = 'Local research companion';
+
+/** Which computer a pairing is for: its name, and a small form to change it (N809). */
+function ComputerName({ id, name }: { id: string; name: string }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [busy, start] = useTransition();
+  const named = name !== UNNAMED;
+  if (!editing)
+    return (
+      <span className="flex items-center gap-2 text-sm">
+        <strong>{named ? name : 'Unnamed computer'}</strong>
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          aria-label={named ? `Rename ${name}` : 'Name this computer'}
+          onClick={() => {
+            setValue(named ? name : '');
+            setEditing(true);
+          }}
+        >
+          {named ? 'Rename' : 'Name it'}
+        </Button>
+      </span>
+    );
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        start(async () => {
+          await renameResearchCompanion(id, value);
+          setEditing(false);
+        });
+      }}
+    >
+      <input
+        type="text"
+        autoFocus
+        className="rounded-md border border-line bg-surface px-3 py-1 text-sm text-content placeholder:text-ink-muted"
+        aria-label="Computer name"
+        value={value}
+        maxLength={40}
+        required
+        placeholder="Mac Studio"
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <Button size="sm" type="submit" disabled={busy || !value.trim()}>
+        Save
+      </Button>
+      <Button size="sm" type="button" variant="ghost" onClick={() => setEditing(false)}>
+        Cancel
+      </Button>
+    </form>
+  );
+}
 
 /**
  * Settings › Local research storage (ADR 0116): one clear action and a plain
@@ -12,10 +71,13 @@ import { pairResearchCompanion, unpairResearchCompanion } from './actions';
  */
 export function CompanionPanel({
   companions,
+  hostId,
   apiBase,
   prefs,
 }: {
   companions: CompanionSummary[];
+  /** The pairing that is the ML host, when one is chosen. */
+  hostId: string | null;
   apiBase: string;
   prefs: DisplayPreferences;
 }) {
@@ -35,6 +97,8 @@ export function CompanionPanel({
         <ul className="space-y-3">
           {active.map((c) => (
             <li key={c.connection.id} className="flex flex-wrap items-center gap-3">
+              <ComputerName id={c.connection.id} name={c.connection.name} />
+              {c.connection.id === hostId && <Badge tone="info">ML host</Badge>}
               <Badge tone={c.seenAt ? 'ok' : 'neutral'}>
                 {c.seenAt ? 'Paired' : 'Waiting for the companion'}
               </Badge>
@@ -48,6 +112,7 @@ export function CompanionPanel({
                 size="sm"
                 type="button"
                 disabled={busy}
+                aria-label={`Unpair ${c.connection.name === UNNAMED ? 'this computer' : c.connection.name}`}
                 onClick={() => start(() => unpairResearchCompanion(c.connection.id))}
               >
                 Unpair

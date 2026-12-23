@@ -93,6 +93,7 @@ import {
   optionCombos,
   type HeldContract,
   bindCapital,
+  isLongGap,
   pctNumber,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
@@ -104,6 +105,7 @@ import {
   type InstrumentRef,
   type LoadedData,
 } from './data';
+import { realSeries } from './carried-bars';
 import { quoteFill, stopReached, volumeCap, type Direction } from './fills';
 import { ConditionRecorder, conditionChecks, whyNotFired } from './explain';
 import {
@@ -130,7 +132,7 @@ import {
 } from './options';
 import { describeCoverage, optionsCoverage } from './options-coverage';
 import { describeEarningsCoverage } from './events-coverage';
-import { computeMetrics } from './metrics';
+import { computeMetrics, stoppedBarsText } from './metrics';
 import {
   ENGINE_VERSION,
   SHARPE_METHOD,
@@ -150,6 +152,7 @@ import {
   type RunPlan,
   type SelectionLog,
   type SelectionRound,
+  type StoppedPosition,
 } from './results';
 
 const BACKTEST_INTERVAL_MINUTES: Record<BacktestInterval, number> = {
@@ -216,6 +219,8 @@ const RISK_MESSAGES: Record<RiskCheckCode, string> = {
   option_no_pick: 'Some options orders were skipped because no contract could be picked',
   option_net_floor: 'Some options sets were skipped because their net was under the floor',
   option_sit_out: 'Some options days were sat out because quotes were too wide',
+  option_min_credit:
+    "Some options sets were skipped because they netted less than the block's minimum credit",
   // Live only (N606): rules never run in a back test.
   account_hold: 'New entries were held by a hard error on the account',
 };
@@ -341,7 +346,8 @@ interface Cycle {
     | 'option_dte'
     | 'closed_before_expiry'
     | 'expired_worthless'
-    | 'exercised';
+    | 'exercised'
+    | 'bars_stopped';
   state: 'entering' | 'open' | 'exiting' | 'closed' | 'aborted';
   /** N764: the Selection round and member check that opened this pick's cycle. */
   round?: SelectionRound;
@@ -515,7 +521,7 @@ export function simulate({
     !!def.risk.trailingStopPct;
   for (const w of data.warnings) warnings.add(`data:${w}`, w);
   const watchOnly = watchOnlyInstruments(instruments);
-  let series = data.series;
+  let series = realSeries(data.series, instruments, watchOnly);
   if (optionLegs && optionsData) {
     const withContracts = new Map(series);
     for (const [sym, bars] of optionsData.bars)
@@ -572,6 +578,7 @@ export function simulate({
   const isOption = (id: string) => instruments.get(id)?.assetClass === 'option';
 
   // The clock: every execution bar end inside the requested dates.
+  // Carried bars count here (N801): a run of one stock still has the days it did not trade.
   const stepSet = new Set<number>();
   for (const id of usedInstruments) {
     // An index is only watched: its bars never set the clock (v1.2 item 5).
@@ -666,6 +673,9 @@ export function simulate({
   const groupOf = (c: Cycle) => groups.find((g) => g.key === c.group) ?? ownGroup;
   let orderSeq = 0;
   let submitted = 0;
+  /** Holdings closed because their bars stop (ADR 0217), and each instrument's stops once read. */
+  const stoppedPositions: StoppedPosition[] = [];
+  const barStops = new Map<string, ReadonlyMap<number, string | null>>();
   let commissionTotal = ZERO;
   let slippageTotal = ZERO;
   let borrowTotal = ZERO;
@@ -1962,65 +1972,7 @@ export function simulate({
       if (p.quantity.isZero()) continue;
       const close = view.latest(execKey(id))?.close;
       if (!close) continue;
-      const long = p.quantity.gt(0);
-      const quantity = p.quantity.abs();
-      const side: OrderSide = long ? 'sell' : 'buy_to_cover';
-      const direction: Direction = long ? 'sell' : 'buy';
-      const leg: LegState = {
-        cycle: c,
-        detail: {},
-        barsWorking: 0,
-        fillCount: 0,
-        decidedAt: now,
-        leg: {
-          id: stop ? `trailing-stop-${id}` : `session-end-${id}`,
-          legLabel: stop
-            ? `Close ${symbol(id)}: trailing stop`
-            : `Close ${symbol(id)} at session end`,
-          instrumentId: id,
-          accountId: '',
-          side,
-          quantity: { type: 'units', value: quantity.toString(), rounding: 'down' },
-          orderType: 'market',
-          timeInForce: 'day',
-          timing: { mode: 'immediate' },
-        },
-        phase: 'flatten',
-        side,
-        status: 'working',
-        quantity,
-        filled: ZERO,
-        cost: ZERO,
-        reference: close,
-        submittedAt: now,
-        reason,
-      };
-      const order: Order = {
-        id: ++orderSeq,
-        cycle: c,
-        leg,
-        instrumentId: id,
-        direction,
-        type: 'market',
-        stopTriggered: false,
-        tif: 'day',
-        quantity,
-        filled: ZERO,
-        reference: close,
-        referenceAt: now,
-        referenceSession: nyDate(iso(now)),
-        referenceSource: 'decision',
-        activeFrom: now,
-        firstBarSeen: true,
-        closing: true,
-      };
-      leg.order = order;
-      c.flattenLegs.push(leg);
-      allLegs.push(leg);
-      orders.push(order);
-      submitted += 1;
-      const slip = close.times(slippageBps.div(10_000)).times(long ? -1 : 1);
-      applyFill(order, quantity, close.plus(slip), close, now);
+      closeAtBar(c, id, p.quantity, close, now, reason);
       closed = true;
     }
     if (!closed) return;
@@ -2038,6 +1990,153 @@ export function simulate({
     c.exitReason = reason;
     if (!c.legEvents.has('exit:trigger')) c.legEvents.set('exit:trigger', now);
     settle(c, now);
+  }
+
+  /** Closes a holding at the close of the bar that just ended, with the run's slippage. Returns the price. */
+  function closeAtBar(
+    c: Cycle,
+    id: string,
+    held: Decimal,
+    close: Decimal,
+    now: number,
+    reason: 'session_end' | 'strategy_trailing_stop' | 'bars_stopped',
+  ): Decimal {
+    const [legId, legLabel] = {
+      session_end: [`session-end-${id}`, `Close ${symbol(id)} at session end`],
+      strategy_trailing_stop: [`trailing-stop-${id}`, `Close ${symbol(id)}: trailing stop`],
+      bars_stopped: [`bars-stopped-${id}`, `Close ${symbol(id)}: its bars stop`],
+    }[reason] as [string, string];
+    const long = held.gt(0);
+    const quantity = held.abs();
+    const side: OrderSide = long ? 'sell' : 'buy_to_cover';
+    const leg: LegState = {
+      cycle: c,
+      detail: {},
+      barsWorking: 0,
+      fillCount: 0,
+      decidedAt: now,
+      leg: {
+        id: legId,
+        legLabel,
+        instrumentId: id,
+        accountId: '',
+        side,
+        quantity: { type: 'units', value: quantity.toString(), rounding: 'down' },
+        orderType: 'market',
+        timeInForce: 'day',
+        timing: { mode: 'immediate' },
+      },
+      phase: 'flatten',
+      side,
+      status: 'working',
+      quantity,
+      filled: ZERO,
+      cost: ZERO,
+      reference: close,
+      submittedAt: now,
+      reason,
+    };
+    const order: Order = {
+      id: ++orderSeq,
+      cycle: c,
+      leg,
+      instrumentId: id,
+      direction: long ? 'sell' : 'buy',
+      type: 'market',
+      stopTriggered: false,
+      tif: 'day',
+      quantity,
+      filled: ZERO,
+      reference: close,
+      referenceAt: now,
+      referenceSession: nyDate(iso(now)),
+      referenceSource: 'decision',
+      activeFrom: now,
+      firstBarSeen: true,
+      closing: true,
+    };
+    leg.order = order;
+    c.flattenLegs.push(leg);
+    allLegs.push(leg);
+    orders.push(order);
+    submitted += 1;
+    const price = close.plus(close.times(slippageBps.div(10_000)).times(long ? -1 : 1));
+    applyFill(order, quantity, price, close, now);
+    return price;
+  }
+
+  /**
+   * The bars after which an instrument has none for more than 20 sessions, or none for the rest of
+   * the run: the end of each such bar, with the day of the next one (null when none comes). Read
+   * only for instruments the run holds, once each.
+   */
+  function stopsOf(id: string): ReadonlyMap<number, string | null> {
+    const known = barStops.get(id);
+    if (known) return known;
+    const out = new Map<number, string | null>();
+    const bars = series.get(execKey(id)) ?? [];
+    const lastStep = steps.at(-1);
+    const lastDay = lastStep === undefined ? undefined : nyDate(iso(lastStep - 1));
+    bars.forEach((bar, i) => {
+      const next = bars[i + 1];
+      const until = next ? nyDate(next.start) : lastDay;
+      if (until !== undefined && isLongGap(nyDate(bar.start), until))
+        out.set(Date.parse(bar.end), next ? until : null);
+    });
+    barStops.set(id, out);
+    return out;
+  }
+
+  /**
+   * A held stock whose bars stop (a takeover, a failure, a long halt or a reused ticker; ADR 0217)
+   * closes at its last price, at the end of its last bar. Its orders are canceled too: a ticker is
+   * reused, so the next price there is may be another company's. The rest of the cycle goes on.
+   */
+  function closeStoppedBars(c: Cycle, now: number) {
+    const legs = [...c.entryLegs, ...c.exitLegs, ...c.flattenLegs];
+    const ids = new Set([...c.positions.keys(), ...legs.map((l) => l.leg.instrumentId)]);
+    for (const id of ids) {
+      if (isOption(id) || watchOnly.has(id)) continue;
+      const next = stopsOf(id).get(now);
+      if (next === undefined) continue;
+      const p = c.positions.get(id);
+      const held = !!p && !p.quantity.isZero();
+      const pending = legs.filter(
+        (l) =>
+          l.leg.instrumentId === id &&
+          (l.status === 'working' || (l.status === 'waiting' && l.phase === 'entry')),
+      );
+      for (const l of pending) {
+        endLeg(
+          l,
+          'canceled',
+          now,
+          'bars_stopped_canceled',
+          'Orders on a stock whose bars stop were canceled',
+        );
+        if (l.phase === 'entry') onLegProblem(c, l, now);
+      }
+      if (held) {
+        const close = view.latest(execKey(id))?.close;
+        if (!close) continue;
+        const quantity = p.quantity;
+        const fill = closeAtBar(c, id, quantity, close, now, 'bars_stopped');
+        stoppedPositions.push({
+          symbol: symbol(id),
+          lastDay: nyDate(iso(now - 1)),
+          nextDay: next,
+          quantity: quantity.toString(),
+          price: fill.toDecimalPlaces(4).toString(),
+          value: money(quantity.times(fill), id).toDecimalPlaces(2).toString(),
+        });
+        if (flat(c)) {
+          c.state = 'exiting';
+          c.exitReason = 'bars_stopped';
+          if (!c.legEvents.has('exit:trigger')) c.legEvents.set('exit:trigger', now);
+        }
+      }
+      if (held || pending.length > 0) settle(c, now);
+    }
   }
 
   /** The contracts a cycle holds, with the premium paid and their close now (§8.4). */
@@ -2827,6 +2926,7 @@ export function simulate({
     dropNotFunded();
     // Flatten at session end (N256), after Exit when on the session's last bar.
     if (sessionEnds.has(now)) for (const c of activeCycles()) closeAtSessionEnd(c, now);
+    for (const c of activeCycles()) closeStoppedBars(c, now);
 
     const { gross, net } = positionValue();
     equity.push({
@@ -2872,6 +2972,8 @@ export function simulate({
       `The selection log keeps the first ${MAX_SELECTION_ROUNDS} evaluations; ${roundsDropped} later ones are not shown`,
     );
   }
+  if (stoppedPositions.length > 0)
+    warnings.add('bars_stopped', stoppedBarsText(stoppedPositions), stoppedPositions.length);
   const evaluatedSteps = entryEvaluations;
   if (mode === 'none' && evaluatedSteps > 0 && unknownEntrySteps / evaluatedSteps > 0.2) {
     warnings.add(
@@ -3057,7 +3159,9 @@ export function simulate({
           ? net.div(c.entryValue).times(HUNDRED).toDecimalPlaces(2).toString()
           : null,
         ...(c.entryValue.gt(0) ? { entryValue: c.entryValue.toDecimalPlaces(2).toString() } : {}),
-        ...(v12 && status === 'closed' ? { exitReason: c.exitReason ?? 'condition' } : {}),
+        ...((v12 || c.exitReason === 'bars_stopped') && status === 'closed'
+          ? { exitReason: c.exitReason ?? 'condition' }
+          : {}),
         // Two-sided strategies say which group and direction each trade took (v1.2 item 8).
         ...(twoSided ? { direction: groupOf(c).direction, group: groupOf(c).label } : {}),
         // Risk sizing and the ATR stop, so each trade can be checked by hand (v1.2 item 9).
@@ -3247,6 +3351,7 @@ export function simulate({
       commission: commissionTotal,
       slippage: slippageTotal,
       borrow: borrowTotal,
+      stoppedPositions,
     }),
     equity,
     trades,
