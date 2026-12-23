@@ -128,9 +128,10 @@ describe('Local Companion API (ADR 0116)', () => {
     };
     const hello = (token: string) =>
       handleHello(req('hello', token, { version: '0.1.0', platform: 'x' }), { db: t.app.db });
+    // Up to n calls, stopping at the first refusal.
     const calls = async (token: string, n: number) => {
       const out: number[] = [];
-      for (let i = 0; i < n; i += 1) out.push((await hello(token)).status);
+      while (out.length < n && out.at(-1) !== 429) out.push((await hello(token)).status);
       return out;
     };
     expect(COMPANION_ADMIN_CALLS_PER_MINUTE).toBeGreaterThan(COMPANION_CALLS_PER_MINUTE);
@@ -145,8 +146,10 @@ describe('Local Companion API (ADR 0116)', () => {
       await pair('cap-admin@example.com', true),
       COMPANION_CALLS_PER_MINUTE + 1,
     );
+    expect(admin).toHaveLength(COMPANION_CALLS_PER_MINUTE + 1);
     expect(admin.every((s) => s === 200)).toBe(true);
-  });
+    // Hundreds of calls one after another: 8 to 18 s on CI's runners, over 30 s on a slow one.
+  }, 90_000);
 
   it('stops working once unpaired', async () => {
     await as(userA, (tx) => revokeAgentConnection(tx, userA, companionId));

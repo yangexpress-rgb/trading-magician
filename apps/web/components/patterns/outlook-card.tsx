@@ -3,7 +3,6 @@ import {
   OUTLOOK_INDEXES,
   OUTLOOK_INDEX_FULL_NAMES,
   OUTLOOK_INDEX_PLAIN_NAMES,
-  OUTLOOK_LABEL_TAGS,
   OUTLOOK_SEGMENTS_LINE,
   outlookLabelExplainer,
   outlookLabelWords,
@@ -32,13 +31,12 @@ import {
 } from '@tm/domain';
 import { Badge, Card } from '@tm/ui';
 import { OutlookCallForm } from './outlook-call-form';
-import { OutlookResultsMatrix, type OutlookResult } from './outlook-results-matrix';
-
-/**
- * A probability as a whole percent of an up outcome (owner, 2026-12-18: probabilities and
- * confidence choices are whole percents, an exception to two decimals on every percentage).
- */
-const upText = (pUp: number) => `${Math.round(pUp * 100)}%`;
+import {
+  chanceText,
+  COLUMN_HEADS,
+  OutlookResultsMatrix,
+  type OutlookResult,
+} from './outlook-results-matrix';
 
 /** How the expected range was worked out: the formula, kept in a tooltip. */
 function rangeFormula(r: OutlookExpectedRange): string {
@@ -137,9 +135,12 @@ export function OutlookCard({
           {systemIntro(snapshots, onTheDay)}
         </p>
         {snapshots.length > 0 && (
-          <div className="grid gap-4 sm:grid-cols-2" data-testid="outlook-numbers">
+          <OutlookNumbersTable day={day} snapshots={snapshots} prior={outlookPriorName(day)} />
+        )}
+        {snapshots.length > 0 && (
+          <div className="grid gap-4 sm:grid-cols-2">
             {OUTLOOK_INDEXES.map((index) => (
-              <IndexNumbers
+              <IndexNotes
                 key={index}
                 index={index}
                 snapshots={snapshots}
@@ -216,7 +217,7 @@ export function OutlookCard({
   );
 }
 
-function IndexNumbers({
+function IndexNotes({
   index,
   snapshots,
   prior,
@@ -230,20 +231,25 @@ function IndexNumbers({
   const numbers = OUTLOOK_CARD_LABELS.map((l) => shown.find((n) => n.label === l)).filter(
     (n) => n !== undefined,
   );
-  const preopenIn = snapshots.some((s) => s.snapshot === 'preopen');
   // Context comes from the newest snapshot that has it.
-  const newest = [...snapshots]
-    .reverse()
-    .map((s) => s.indexes.find((i) => i.index === index))
-    .filter((i) => i !== undefined);
+  const byRun = [...snapshots].reverse().flatMap((s) => {
+    const i = s.indexes.find((x) => x.index === index);
+    return i ? [{ run: RUN_NAMES[s.snapshot], i }] : [];
+  });
+  const newest = byRun.map((r) => r.i);
+  // The run each note below comes from: the two runs can differ (N804).
+  const newestRun = byRun[0]?.run ?? '';
   const pre = newest.find((i) => i.impliedMove !== null);
   const setups = newest[0]?.setups ?? [];
   const notChecked = newest[0]?.setupsNotChecked ?? null;
   const fallbacks = newest[0]?.fallbacks ?? [];
   // Shown only on a day they fire, from the newest snapshot (owner, 2026-12-19).
   const rules = newest[0]?.rules ?? [];
-  const rebuilt = newest.some((i) => i.rebuiltClose);
-  const estimated = newest.find((i) => i.weightsEstimated)?.weightsEstimated ?? null;
+  const rebuiltRuns = byRun.filter((r) => r.i.rebuiltClose).map((r) => r.run);
+  const officialRuns = byRun.filter((r) => !r.i.rebuiltClose).map((r) => r.run);
+  const rebuilt = rebuiltRuns.length > 0;
+  const estimatedIn = byRun.find((r) => r.i.weightsEstimated);
+  const estimated = estimatedIn?.i.weightsEstimated ?? null;
   const range = outlookShownRange(index, newest);
   const fitThrough = numbers.find((n) => n.model?.fitThrough)?.model?.fitThrough ?? null;
   const missing = numbers.filter((n) => n.model && n.model.missing.length > 0);
@@ -256,21 +262,10 @@ function IndexNumbers({
     estimated !== null ||
     fitThrough !== null ||
     missing.length > 0;
+  if (range === null && !(pre && pre.impliedMove !== null) && !details) return null;
   return (
-    <section aria-label={OUTLOOK_INDEX_FULL_NAMES[index]} className="space-y-2 text-sm">
-      <h4 className="font-medium">{OUTLOOK_INDEX_FULL_NAMES[index]}</h4>
-      {numbers.length === 0 && <p className="text-ink-muted">No numbers for this session.</p>}
-      <ul className="space-y-1">
-        {numbers.map((n) => (
-          <NumberRow
-            key={n.label}
-            n={n}
-            index={index}
-            prior={prior}
-            lastNight={preopenIn && n.snapshot === 'close'}
-          />
-        ))}
-      </ul>
+    <section aria-label={OUTLOOK_INDEX_FULL_NAMES[index]} className="space-y-1 text-xs">
+      <h4 className="font-medium">{OUTLOOK_INDEX_PLAIN_NAMES[index]}</h4>
       {range !== null && (
         <p className="text-ink-muted" title={rangeFormula(range)}>
           Typical one-day move: about ±{pctText(range.move).replace('+', '')} ({rangeFrom(range)}).
@@ -287,7 +282,7 @@ function IndexNumbers({
       )}
       {details && (
         <div
-          className="space-y-1 rounded border border-line px-3 py-2 text-xs text-ink-muted"
+          className="space-y-1 rounded border border-line px-3 py-2 text-ink-muted"
           data-testid={`outlook-details-${index}`}
         >
           <p className="font-medium">Details</p>
@@ -302,11 +297,14 @@ function IndexNumbers({
           })}
           {setups.length > 0 && (
             <p data-testid={`outlook-setups-${index}`}>
-              Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven).
+              Setups that fired: {setups.map((s) => s.name).join(', ')} (not yet proven; {newestRun}
+              ).
             </p>
           )}
           {notChecked && (
-            <p data-testid={`outlook-setups-not-checked-${index}`}>Setups {notChecked}.</p>
+            <p data-testid={`outlook-setups-not-checked-${index}`}>
+              Setups {notChecked} ({newestRun}).
+            </p>
           )}
           {fallbacks.length > 0 && (
             <p data-testid={`outlook-fallbacks-${index}`}>
@@ -316,8 +314,8 @@ function IndexNumbers({
                   (f) =>
                     `${OUTLOOK_SOURCE_NAMES[f.source]} (${lowerFirst(outlookLabelWords(f.label, prior))}), ${f.reason}`,
                 )
-                .join('; ')}
-              .
+                .join('; ')}{' '}
+              ({newestRun}).
             </p>
           )}
           {missing.map((n) => (
@@ -329,13 +327,17 @@ function IndexNumbers({
           ))}
           {fitThrough && <p>The ML model was fitted on data through {fitThrough.slice(0, 4)}.</p>}
           {rebuilt && (
-            <p>The prior close is the rebuilt one: the official close had not arrived.</p>
+            <p data-testid={`outlook-rebuilt-${index}`}>
+              The prior close is the rebuilt one: the official close had not arrived (
+              {[...rebuiltRuns].reverse().join(' and ')}).
+              {officialRuns.length > 0 && ` The ${officialRuns[0]} used the official close.`}
+            </p>
           )}
           {estimated && (
             <p data-testid={`outlook-weights-estimated-${index}`}>
               Weights estimated: {estimated.members.join(', ')} (
               {pctText(estimated.weight).replace('+', '')} of the index), until index fund holdings
-              confirm them.
+              confirm them ({estimatedIn?.run}).
             </p>
           )}
         </div>
@@ -343,6 +345,9 @@ function IndexNumbers({
     </section>
   );
 }
+
+/** The two runs, as the card names them. */
+const RUN_NAMES = { close: 'evening run', preopen: 'pre-open run' } as const;
 
 /** "Close above Friday's close" inside a sentence: "close above Friday's close". */
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
@@ -353,58 +358,150 @@ function neverMissing(model: OutlookModelNumber | undefined): string {
 }
 
 /**
- * One series: label · main number · where it comes from · the ML model's number. The main
- * number is the benchmark until the series' model has passed its tests; then the model leads
- * and the benchmark sits beside it. Display only: the stored numbers are unchanged.
+ * The system's outlook as one table, laid out like How it went (owner, 2026-12-23): a column
+ * per index and part of the day (Overnight, Session, Whole day), each cell the benchmark's and
+ * the ML model's chance of up. The main number is the benchmark until the series' model has
+ * passed its tests; then the model leads. Display only: the stored numbers are unchanged.
  */
-function NumberRow({
+function OutlookNumbersTable({
+  day,
+  snapshots,
+  prior,
+}: {
+  day: string | undefined;
+  snapshots: OutlookStoredSnapshot[];
+  /** The prior session's weekday, as the labels name the prior close. */
+  prior: string;
+}) {
+  const preopenIn = snapshots.some((s) => s.snapshot === 'preopen');
+  return (
+    <div className="relative overflow-x-auto" data-testid="outlook-numbers">
+      <table className="text-left text-xs">
+        <caption className="sr-only">
+          Chance of up for each index and part of the day, this session
+        </caption>
+        <thead>
+          <tr>
+            <th
+              rowSpan={2}
+              scope="col"
+              className="sticky left-0 border-b border-line bg-surface py-1 pr-4 align-bottom font-medium"
+            >
+              Date
+            </th>
+            {OUTLOOK_INDEXES.map((index) => (
+              <th
+                key={index}
+                colSpan={OUTLOOK_CARD_LABELS.length}
+                scope="colgroup"
+                className="px-3 py-1 font-medium"
+              >
+                {OUTLOOK_INDEX_PLAIN_NAMES[index]}
+              </th>
+            ))}
+          </tr>
+          <tr>
+            {OUTLOOK_INDEXES.flatMap((index) =>
+              OUTLOOK_CARD_LABELS.map((label) => (
+                <th
+                  key={`${index}-${label}`}
+                  scope="col"
+                  className="border-b border-line px-3 py-1 font-medium whitespace-nowrap"
+                  title={outlookLabelWords(label, prior)}
+                >
+                  {COLUMN_HEADS[label]}
+                </th>
+              )),
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th
+              scope="row"
+              className="sticky left-0 border-b border-line bg-surface py-2 pr-4 align-top font-medium whitespace-nowrap"
+            >
+              {day ? outlookSessionWords(day) : 'This session'}
+            </th>
+            {OUTLOOK_INDEXES.flatMap((index) => {
+              const shown = outlookShownNumbers(snapshots, index);
+              return OUTLOOK_CARD_LABELS.map((label) => {
+                const n = shown.find((x) => x.label === label);
+                return (
+                  <td
+                    key={`${index}-${label}`}
+                    className="border-b border-line px-3 py-2 align-top whitespace-nowrap"
+                    title={`${outlookLabelWords(label, prior)}. ${outlookLabelExplainer(label, prior)}`}
+                    data-testid={`outlook-row-${index}-${label}`}
+                  >
+                    {n ? (
+                      <NumberCell
+                        n={n}
+                        index={index}
+                        lastNight={preopenIn && n.snapshot === 'close'}
+                      />
+                    ) : (
+                      <span className="text-ink-muted">No number</span>
+                    )}
+                  </td>
+                );
+              });
+            })}
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** One cell: the benchmark's chance of up, the ML model's below it, the leading one in bold. */
+function NumberCell({
   n,
   index,
-  prior,
   lastNight,
 }: {
   n: OutlookShownNumber;
   index: OutlookIndex;
-  prior: string;
   lastNight: boolean;
 }) {
   const model = n.model;
   const modelLeads = Boolean(model?.passed && model.pUp !== null);
-  // The main number, and its lean from the exact value as the score reads it (owner's review
-  // of PR 733): below 50% leans down; nothing is said at 50% or above.
-  const mainP = modelLeads ? (model?.pUp ?? n.pUp) : n.pUp;
+  const lead = 'block font-medium';
+  const beside = 'block text-ink-muted';
   return (
-    <li
-      className={`flex flex-wrap items-baseline gap-x-2${n.label === 'cc' ? ' mt-1 border-t border-line pt-1' : ''}`}
-      data-testid={`outlook-row-${index}-${n.label}`}
-    >
+    <>
       <span
-        className="underline decoration-dotted underline-offset-2"
-        title={outlookLabelExplainer(n.label, prior)}
+        className={modelLeads ? beside : lead}
+        title={`Benchmark: ${OUTLOOK_SOURCE_NAMES[n.source]}`}
       >
-        {outlookLabelWords(n.label, prior)}
+        Benchmark {chanceText(n.pUp)}
       </span>
-      <span className="text-xs text-ink-muted">{OUTLOOK_LABEL_TAGS[n.label]}</span>
-      <span className="font-medium">{upText(mainP)}</span>
-      {mainP < 0.5 && <span className="text-ink-muted">· leans down</span>}
-      {lastNight && <Badge tone="neutral">evening run</Badge>}
-      <span className="text-ink-muted">
-        {modelLeads
-          ? `ML model (passed its tests) · Benchmark: ${OUTLOOK_SOURCE_NAMES[n.source]} ${upText(n.pUp)}`
-          : `Benchmark: ${OUTLOOK_SOURCE_NAMES[n.source]}`}
-        {!modelLeads && model ? (
-          <span data-testid={`outlook-model-${index}-${n.label}`}> · {modelWords(model)}</span>
-        ) : null}
-        {n.counts ? '' : ' · arrived too late: not scored'}
-      </span>
-    </li>
+      {model && (
+        <span
+          className={modelLeads ? lead : beside}
+          title={modelTitle(model)}
+          data-testid={`outlook-model-${index}-${n.label}`}
+        >
+          {modelWords(model)}
+        </span>
+      )}
+      {lastNight && <span className={beside}>evening run</span>}
+      {!n.counts && <span className={beside}>arrived too late: not scored</span>}
+    </>
   );
 }
 
-/** The ML model's number beside the benchmark, with its status (owner, 2026-12-19). */
+/** The ML model's number in a cell (owner, 2026-12-19: its status beside it). */
 function modelWords(model: OutlookModelNumber): string {
+  if (model.pUp === null) return 'ML model left out';
+  if (model.noModel) return 'ML model none';
+  return `ML model ${chanceText(model.pUp)}${model.passed ? ' (passed)' : ''}`;
+}
+
+/** The ML model's status in full, kept in the cell's tooltip. */
+function modelTitle(model: OutlookModelNumber): string {
   if (model.pUp === null)
     return `ML model left out today${model.withheld ? `: ${model.withheld}` : ''}`;
   if (model.noModel) return 'ML model: none found in training (uses the long-run average)';
-  return `ML model ${upText(model.pUp)} (${OUTLOOK_MODEL_NOT_PASSED})`;
+  return model.passed ? 'ML model: passed its tests' : `ML model: ${OUTLOOK_MODEL_NOT_PASSED}`;
 }

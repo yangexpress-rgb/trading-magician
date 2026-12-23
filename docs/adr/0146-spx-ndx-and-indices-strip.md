@@ -74,3 +74,8 @@ SPX and NDX the way CNBC lists them: last, change, day range, 52-week range. The
 - FRED's SP500 fallback covers only 10 years, so a long back test that falls back starts later.
 - DJX and RUT quotes are also on Cboe. They would be additions to the listings and the strip
   (O3, out of scope).
+
+## Amendment 2026-12-22 (N803)
+
+The browser-like headers for the delayed quotes stay until a test request that names the app has been
+answered or refused. ADR 0218 lists every such reader and each permission's date.

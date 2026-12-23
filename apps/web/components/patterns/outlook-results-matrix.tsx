@@ -29,14 +29,14 @@ export interface OutlookResult {
  * A chance of an up outcome as a whole percent; one that would round to 50% without being
  * exactly 50% keeps two decimals, so which way it leans can still be read.
  */
-function chanceText(pUp: number): string {
+export function chanceText(pUp: number): string {
   return Math.round(pUp * 100) === 50 && pUp !== 0.5
     ? `${(pUp * 100).toFixed(2)}%`
     : `${Math.round(pUp * 100)}%`;
 }
 
 /** The three comparisons as column heads; the full label is in the tooltip. */
-const COLUMN_HEADS: Record<OutlookLabel, string> = {
+export const COLUMN_HEADS: Record<OutlookLabel, string> = {
   co: 'Overnight',
   oc: 'Session',
   cc: 'Whole day',

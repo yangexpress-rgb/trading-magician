@@ -1,4 +1,6 @@
+import { isLongGap } from '../lab/gaps';
 import type { OptionSignalField } from '../options/signals';
+import { tradingDaysBetween } from './calendar';
 import { SCREEN_FUNDAMENTAL_COLUMNS, type ScreenFundamentalColumn } from './fundamentals';
 import type { YearRangeView } from './range-52w';
 
@@ -138,18 +140,38 @@ const round = (n: number, places: number) => {
 };
 const price = (n: number | undefined | null) => (n == null ? null : round(n, 4));
 
+/** Whether no session lies between two days, so that `before` is the session just before `after`. */
+const justBefore = (before: string | undefined, after: string | undefined) =>
+  before !== undefined && after !== undefined && tradingDaysBetween(before, after) <= 1;
+
+/**
+ * The days since the last long gap. Tickers are reused, and the feed's previous
+ * daily bar can be the old company's last one, from any time ago.
+ */
+function sinceLongGap(days: readonly ScreenDay[]): readonly ScreenDay[] {
+  const from = days.findLastIndex((d, i) => {
+    const before = days[i - 1];
+    return before !== undefined && isLongGap(before.date, d.date);
+  });
+  return from > 0 ? days.slice(from) : days;
+}
+
 /**
  * Works out a symbol's row. `session` is the screen's "today": a symbol that
  * has not traded in it has no today values, and its latest close is
- * yesterday's.
+ * yesterday's. Yesterday is the session just before: when the earlier bar is
+ * older (a halt, a day without a trade), yesterday's close, the changes from
+ * it and the gap stay empty.
  */
 export function screenRow(source: ScreenSource, session: string): ScreenRow {
-  const days = source.days.filter((d) => d.date <= session);
+  const days = sinceLongGap(source.days.filter((d) => d.date <= session));
   const latest = days.at(-1);
   const today = latest?.date === session ? latest : undefined;
   const before = today ? days.slice(0, -1) : days;
   const prev = before.at(-1);
   const prevPrev = before.at(-2);
+  const prevDay = justBefore(prev?.date, session) ? prev : undefined;
+  const prevPrevDay = justBefore(prevPrev?.date, prevDay?.date) ? prevPrev : undefined;
   const last = today ? (source.last ?? today.close) : (prev?.close ?? null);
   const monthDays = days.slice(-SCREEN_MONTH_SESSIONS);
   const high1m = monthDays.length ? Math.max(...monthDays.map((d) => d.high)) : null;
@@ -167,16 +189,16 @@ export function screenRow(source: ScreenSource, session: string): ScreenRow {
     assetClass: source.assetClass,
     exchange: source.exchange,
     last: price(last),
-    change: today && last != null && prev ? price(last - prev.close) : null,
-    changePct: today ? pct(last, prev?.close) : null,
+    change: today && last != null && prevDay ? price(last - prevDay.close) : null,
+    changePct: today ? pct(last, prevDay?.close) : null,
     open: price(today?.open),
     high: price(today?.high),
     low: price(today?.low),
     volume,
     dollarVolume: volume != null && last != null ? Math.round(volume * last) : null,
-    prevClose: price(prev?.close),
-    prevChangePct: pct(prev?.close, prevPrev?.close),
-    gapPct: today ? pct(today.open, prev?.close) : null,
+    prevClose: price(prevDay?.close),
+    prevChangePct: pct(prevDay?.close, prevPrevDay?.close),
+    gapPct: today ? pct(today.open, prevDay?.close) : null,
     rangePct: today ? pct(today.high, today.low) : null,
     change5dPct: pct(last, closeAgo(5)),
     change1mPct: pct(last, closeAgo(SCREEN_MONTH_SESSIONS)),

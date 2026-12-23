@@ -206,7 +206,7 @@ export const FETCH_REQUESTS = {
     pageToken: z.string().min(1).max(1000).optional(),
   }),
   /** The runs an admin asked for, handed to the ML host only (P1, N744). */
-  lab_runs: z.object({}),
+  lab_runs: z.object({ benchmarks: z.boolean().optional() }),
   /**
    * Daily bars by ticker (N745), or minute bars within one New York day and
    * time window (`from`..`to`, 04:00-20:00, ET), e.g. the members' pre-market

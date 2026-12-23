@@ -22,6 +22,9 @@ import {
   midLimit,
   netFloorBasis,
   netFloorRule,
+  netCreditCheck,
+  minCreditPerShare,
+  processBlocks,
   optionCombos,
   setWidth,
   wingLegs,
@@ -249,10 +252,29 @@ async function placeComboEntry(
   if (!problem) problem = await priceLegs(ctx, priced, true, wings);
   const sets = gcd(priced.map((p) => p.units));
   const floorRule = netFloorRule(ruleLegs);
-  const floor = floorRule?.floor;
+  // N805 (ADR 0219): the block's own minimum net credit, a share. The set is
+  // judged against the higher of it and the automatic floor, and its walk
+  // never goes under either.
+  const ownBlock = def.process
+    ? processBlocks(def).find((b) => b.block.id === input.order.id)
+    : undefined;
+  const minCredit = ownBlock?.block.minCredit;
+  const guardFloor = minCredit !== undefined ? minCreditPerShare(minCredit) : undefined;
+  const autoFloor = floorRule?.floor;
+  const guardBinds =
+    guardFloor !== undefined && (autoFloor === undefined || guardFloor.gt(autoFloor));
+  const floor = guardBinds ? guardFloor : autoFloor;
   const width = setWidth(ruleLegs);
   const netMid = netOf(priced, sets);
-  if (!problem && floorRule && floor && netMid.negated().lt(floor)) {
+  if (!problem && guardBinds && minCredit !== undefined && floor && netMid.negated().lt(floor)) {
+    // D4 (Yong, 2026-12-22): the block's own guard, recorded and retried, never counted.
+    problem = {
+      code: 'option_min_credit',
+      message: `The set wasn't sent: ${
+        netCreditCheck({ minCredit, netPerShare: netMid.negated(), basis: 'at the mids' }).words
+      }`,
+    };
+  } else if (!problem && floorRule && floor && netMid.negated().lt(floor)) {
     const credit = netMid.negated();
     problem = {
       code: 'option_net_floor',
@@ -262,14 +284,21 @@ async function placeComboEntry(
     };
   }
   const netRule =
-    floor && width
+    floor && width && !guardBinds
       ? {
           mid: netMid.toString(),
           floor: floor.toString(),
           width: width.toString(),
           ...(floorRule ? { pct: floorRule.pct } : {}),
         }
-      : undefined;
+      : floor && guardBinds && minCredit !== undefined
+        ? {
+            mid: netMid.toString(),
+            floor: floor.toString(),
+            width: (width ?? ZERO).toString(),
+            minCredit,
+          }
+        : undefined;
   if (!problem && (sets < 1 || priced.length !== combo.legs.length))
     problem = { code: 'option_contract', message: 'A combo leg has no whole contracts to trade' };
   const comboLegs: ComboLeg[] = priced.map((p) => ({

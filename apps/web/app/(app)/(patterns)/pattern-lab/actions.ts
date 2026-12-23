@@ -9,6 +9,7 @@ import {
   openLabLockbox,
   OutlookCallRefused,
   recordOutlookCall,
+  requestLabBenchmark,
   requestLabRun,
   sharedFeedOwner,
   withTenant,
@@ -69,6 +70,12 @@ export type RequestRunState = { error?: string; fields?: Record<string, string> 
 
 const num = (v: FormDataEntryValue | null) => (v === null || v === '' ? NaN : Number(v));
 
+const hostOnline = (tenant: Awaited<ReturnType<typeof requireAdmin>>): Promise<boolean> =>
+  withTenant(appDb(), tenant, async (tx) => {
+    const host = (await labHostCandidates(tx, await sharedFeedOwner(tx))).find((h) => h.chosen);
+    return labHostState(host ? new Date(host.seenAt) : null, new Date()) === 'online';
+  });
+
 /**
  * Starts a discovery run (P1, N744, ADR 0208): admins only (O318). The
  * objective and its lockbox are committed on Railway with the server's time
@@ -108,11 +115,8 @@ export async function requestRunAction(
     }
     return { error: 'Some values need fixing.', fields };
   }
-  const online = await withTenant(appDb(), tenant, async (tx) => {
-    const host = (await labHostCandidates(tx, await sharedFeedOwner(tx))).find((h) => h.chosen);
-    return labHostState(host ? new Date(host.seenAt) : null, new Date()) === 'online';
-  });
-  if (!online) return { error: 'The ML host is offline, so a run can’t start now.' };
+  if (!(await hostOnline(tenant)))
+    return { error: 'The ML host is offline, so a run can’t start now.' };
   const lockboxTo = lastClosedDay(Date.now());
   let runNo: number;
   try {
@@ -131,6 +135,33 @@ export async function requestRunAction(
   }
   revalidatePath('/pattern-lab/discovery');
   // The run's own page, under the Discovery tab (tabs spec v1).
+  redirect(`/pattern-lab/runs/${runNo}`);
+}
+
+export type BenchmarkRunState = { error?: string };
+
+/**
+ * Repeats a finished run as a benchmark (N807, ADR 0220): admins only. The same objective,
+ * seed and saved labels, kept out of the discovery record, and never near the lockbox.
+ */
+export async function requestBenchmarkAction(
+  _prev: BenchmarkRunState,
+  form: FormData,
+): Promise<BenchmarkRunState> {
+  const tenant = await requireAdmin();
+  const id = z.uuid().safeParse(form.get('runId'));
+  if (!id.success) return { error: 'That run could not be found.' };
+  if (!(await hostOnline(tenant)))
+    return { error: 'The ML host is offline, so a benchmark can’t start now.' };
+  let runNo: number;
+  try {
+    runNo = (await withTenant(appDb(), tenant, (tx) => requestLabBenchmark(tx, id.data))).runNo;
+  } catch {
+    return {
+      error: 'The benchmark could not be queued. Is one of this run already waiting or running?',
+    };
+  }
+  revalidatePath('/pattern-lab/discovery');
   redirect(`/pattern-lab/runs/${runNo}`);
 }
 

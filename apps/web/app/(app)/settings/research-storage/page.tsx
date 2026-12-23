@@ -1,4 +1,4 @@
-import { listCompanions, withTenant } from '@tm/db';
+import { labHostCandidates, listCompanions, sharedFeedOwner, withTenant } from '@tm/db';
 import { Card } from '@tm/ui';
 import type { Metadata } from 'next';
 import { CompanionPaused, researchStorage } from '@/components/research/companion-status';
@@ -20,8 +20,14 @@ export default async function ResearchStoragePage() {
   const tenant = await requireTenant();
   const profile = await getProfile(tenant);
   const env = serverEnv();
-  const [companions, storage] = await Promise.all([
-    withTenant(appDb(), tenant, (tx) => listCompanions(tx)),
+  const [{ companions, hostId }, storage] = await Promise.all([
+    withTenant(appDb(), tenant, async (tx) => {
+      const hosts = await labHostCandidates(tx, await sharedFeedOwner(tx));
+      return {
+        companions: await listCompanions(tx),
+        hostId: hosts.find((h) => h.chosen)?.connectionId ?? null,
+      };
+    }),
     researchStorage(tenant),
   ]);
   return (
@@ -36,6 +42,7 @@ export default async function ResearchStoragePage() {
       <CompanionPaused status={storage} />
       <CompanionPanel
         companions={companions}
+        hostId={hostId}
         apiBase={`${new URL(env.APP_URL).origin}/api/companion/v1`}
         prefs={{ timeZone: profile.timezone, locale: profile.locale }}
       />

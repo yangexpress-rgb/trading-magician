@@ -31,7 +31,6 @@ describe('worker env', () => {
       RUNTIME_PASS_EVERY_MS: 5000,
       FEED_CHECK_POLL_MS: 2000,
       FNG_FAKE: false,
-      FNG_POLL: 'on',
       ALPACA_STREAM: 'on',
       MARKET_LISTS: 'on',
       CORPORATE_ACTIONS: 'on',

@@ -777,16 +777,19 @@ function BlockCard({
         </HintedCheck>
       )}
 
-      {!set && !asset && action?.side === 'sell' && (
+      {/* N648, N805: any block that sells a leg can set its minimum net credit. */}
+      {!asset && soldBlock && (
         <div className="mt-2">
           <ExitField
             id={idOf('min-credit')}
-            label="Minimum credit, $ a contract"
-            checkbox="Set a minimum credit"
-            min={1}
+            label={set ? 'Minimum net credit, $ a set' : 'Minimum credit, $ a contract'}
+            checkbox={
+              set ? 'Only enter if the set nets at least this credit' : 'Set a minimum credit'
+            }
+            min={0}
             max={100_000}
             value={block.minCredit !== undefined ? Number(block.minCredit) : undefined}
-            fallback={50}
+            fallback={set ? 0 : 50}
             onChange={(v) =>
               onBlock((x) => {
                 const { minCredit: _m, ...rest } = x;
@@ -795,12 +798,14 @@ function BlockCard({
               })
             }
             hint={
-              block.minCredit !== undefined
-                ? `The entry starts at the mid and steps down to $${(Number(block.minCredit) / 100).toFixed(2)} a share, never lower; a mid under it isn't sold that day.`
-                : undefined
+              block.minCredit === undefined
+                ? undefined
+                : set
+                  ? `A set of one contract of each leg must net at least $${Number(block.minCredit).toFixed(2)} credit at the mids ($0 refuses any debit), or it isn't opened that day; its price never steps under it. A back test judges the set's own fill prices.`
+                  : `The entry starts at the mid and steps down to $${(Number(block.minCredit) / 100).toFixed(2)} a share, never lower; a mid under it isn't sold that day.`
             }
           />
-          {block.minCredit === undefined && (
+          {block.minCredit === undefined && !set && (
             <p className="mt-1 text-xs text-ink-muted">
               The entry starts at the mid and steps 4 times, 90 seconds apart, down to the bid when
               it was placed, never lower.

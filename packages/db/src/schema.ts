@@ -1478,7 +1478,7 @@ export const backtestTrades = pgTable(
     check('backtest_trade_status', sql`${t.status} in ('closed', 'open', 'aborted')`),
     check(
       'backtest_trade_exit_reason',
-      sql`${t.exitReason} is null or ${t.exitReason} in ('condition', 'time_stop', 'rebalance', 'atr_stop', 'expected_move', 'trailing_stop', 'session_end', 'strategy_trailing_stop', 'option_target', 'option_dte', 'expired_worthless', 'exercised', 'assigned', 'closed_before_expiry', 'dividend_risk')`,
+      sql`${t.exitReason} is null or ${t.exitReason} in ('condition', 'time_stop', 'rebalance', 'atr_stop', 'expected_move', 'trailing_stop', 'session_end', 'strategy_trailing_stop', 'option_target', 'option_dte', 'expired_worthless', 'exercised', 'assigned', 'closed_before_expiry', 'dividend_risk', 'bars_stopped')`,
     ),
     check(
       'backtest_trade_direction',
@@ -4639,6 +4639,10 @@ export const labRuns = pgTable(
     /** When the host last reported on it. */
     stateAt: timestamp('state_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by').references(() => users.id, { onDelete: 'set null' }),
+    /** The finished run this one repeats to time or check the ML host (N807); null for a discovery run. */
+    benchmarkOf: uuid('benchmark_of').references((): AnyPgColumn => labRuns.id, {
+      onDelete: 'restrict',
+    }),
   },
   (t) => [
     uniqueIndex('lab_run_no_uq').on(t.runNo),

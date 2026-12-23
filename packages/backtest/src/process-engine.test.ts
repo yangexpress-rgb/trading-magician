@@ -1802,3 +1802,88 @@ describe('option fill sanity (N786, spec Dec 18 P2-7)', () => {
     expect(result.warnings.some((x) => x.code === 'option_fill_adjusted')).toBe(false);
   });
 });
+
+describe('the minimum net credit guard (N805, ADR 0219)', () => {
+  // A put credit spread on DEMO-A: sell the 100 put, buy the 95 put, one set.
+  const P100 = contract(E1, 'put', 100);
+  const P95 = contract(E1, 'put', 95);
+  const ends = {
+    on: { expired: { kind: 'end' }, closedEarly: { kind: 'end' }, assigned: { kind: 'end' } },
+  } as const;
+  const spread = (minCredit?: string) =>
+    oneBlock(
+      [
+        leg('short', 'Sell put', 'sell_short', spec('put', { type: 'atm' })),
+        leg('long', 'Buy put', 'buy', spec('put', { type: 'moneynessPct', pct: 5 })),
+      ],
+      { ...ends, ...(minCredit !== undefined ? { minCredit } : {}) },
+    );
+  // Decided on day 0's close; at day 1's open the sold put trades at 0.80 and the
+  // bought one at 1.00: a $0.20 debit a share. From day 2 the set nets a $2.00 credit.
+  const bars = {
+    [P100.symbol]: contractBars(0, 24, (i) => (i === 1 ? [0.8, 3] : 3)),
+    [P95.symbol]: contractBars(0, 24, () => 1),
+  };
+  const go = (minCredit?: string) =>
+    run(
+      spread(minCredit),
+      underlying(25, () => 100),
+      [P100, P95],
+      bars,
+      day(5),
+    );
+
+  it('unset: the set opens at the debit, as before, and the run says nothing of a guard', async () => {
+    const { report, result } = await go();
+    expect(report.sales.map((s) => [s.symbol, s.openedOn, s.openPrice])).toEqual([
+      [P100.symbol, day(1), '0.8'],
+      [P95.symbol, day(1), '1'],
+    ]);
+    expect(report.minCredit).toBeUndefined();
+    expect(result.assumptions.some((a) => a.includes('minimum net credit'))).toBe(false);
+  });
+
+  it('$0.00: the debit morning is skipped with its net, and the block decides again that evening', async () => {
+    const { report, result } = await go('0');
+    expect(report.sales.map((s) => [s.symbol, s.openedOn, s.openPrice])).toEqual([
+      [P100.symbol, day(2), '3'],
+      [P95.symbol, day(2), '1'],
+    ]);
+    expect(report.minCredit).toEqual({
+      skips: [{ on: day(1), blockId: 'short', net: '-20', minCredit: '0' }],
+    });
+    const skipped = report.decisions.find((d) => d.on === day(1));
+    expect(skipped?.why).toContain(
+      "Block 1 (Sell put + Buy put): nothing was opened: net a $20.00 debit a set at its fill prices; the block's minimum is a $0.00 credit: not met",
+    );
+    expect(result.assumptions.some((a) => a.includes('1 entry was refused on it'))).toBe(true);
+  });
+
+  it('a minimum the set clears changes nothing; one above it skips every morning', async () => {
+    const met = await go('150');
+    expect(met.report.sales.map((s) => s.openedOn)).toEqual([day(2), day(2)]);
+    expect(met.report.minCredit?.skips.map((s) => s.on)).toEqual([day(1)]);
+    const never = await go('250');
+    expect(never.report.sales).toEqual([]);
+    expect(never.report.minCredit?.skips.length).toBe(5);
+  });
+
+  it('a single sold put judges its own fill price against its minimum credit', async () => {
+    const P = contract(E1, 'put', 100);
+    const def = oneBlock([leg('short', 'Sell put', 'sell_short', spec('put', { type: 'atm' }))], {
+      ...ends,
+      minCredit: '250',
+    });
+    const { report } = await run(
+      def,
+      underlying(25, () => 100),
+      [P],
+      { [P.symbol]: contractBars(0, 24, (i) => (i === 1 ? [2, 3] : 3)) },
+      day(5),
+    );
+    expect(report.sales.map((s) => [s.openedOn, s.openPrice])).toEqual([[day(2), '3']]);
+    expect(report.minCredit?.skips).toEqual([
+      { on: day(1), blockId: 'short', net: '200', minCredit: '250' },
+    ]);
+  });
+});

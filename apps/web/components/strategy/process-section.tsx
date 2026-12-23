@@ -123,12 +123,18 @@ function ProcessRunCard({
                     {b.block.costFloor && (
                       <li>Never sells a call below the shares&rsquo; average cost</li>
                     )}
-                    {b.block.minCredit !== undefined && (
-                      <li>
-                        Minimum credit ${Number(b.block.minCredit).toFixed(2)} a contract: the entry
-                        steps from the mid down to it, never lower
-                      </li>
-                    )}
+                    {b.block.minCredit !== undefined &&
+                      (set ? (
+                        <li>
+                          Only enters if the set nets at least $
+                          {Number(b.block.minCredit).toFixed(2)} credit
+                        </li>
+                      ) : (
+                        <li>
+                          Minimum credit ${Number(b.block.minCredit).toFixed(2)} a contract: the
+                          entry steps from the mid down to it, never lower
+                        </li>
+                      ))}
                     {(b.block.exits ?? []).map((e) => (
                       <li key={e.id}>{processExitWords(e, set)}</li>
                     ))}

@@ -9,6 +9,8 @@ import {
   comboMaxProfit,
   comboShape,
   comboStructureProblem,
+  minCreditPerShare,
+  netCreditCheck,
   appDelta,
   heldOptionsExposure,
   accountOptionsExposure,
@@ -283,5 +285,25 @@ describe("the delta rule's app Greeks (Phase O2)", () => {
         underlyingPrice: 100,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('the minimum net credit guard (N805, ADR 0219)', () => {
+  it('judges the net a set against the minimum; $0.00 refuses any debit', () => {
+    const debit = netCreditCheck({ minCredit: '0', netPerShare: '-0.3015', basis: 'at the mids' });
+    expect(debit.pass).toBe(false);
+    expect(debit.net.toString()).toBe('-30.15');
+    expect(debit.words).toBe(
+      "net a $30.15 debit a set at the mids; the block's minimum is a $0.00 credit: not met",
+    );
+    expect(netCreditCheck({ minCredit: '0', netPerShare: '0', basis: '' }).pass).toBe(true);
+    expect(netCreditCheck({ minCredit: '25', netPerShare: '0.25', basis: '' }).pass).toBe(true);
+    expect(netCreditCheck({ minCredit: '25', netPerShare: '0.2499', basis: '' }).pass).toBe(false);
+  });
+
+  it('a share, rounded up to the cent, for the walk', () => {
+    expect(minCreditPerShare('0').toString()).toBe('0');
+    expect(minCreditPerShare('20').toString()).toBe('0.2');
+    expect(minCreditPerShare('20.01').toString()).toBe('0.21');
   });
 });

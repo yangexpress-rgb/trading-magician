@@ -7,6 +7,7 @@ export * from './result';
 export * from './ml-features';
 export * from './ml-sectors';
 export * from './ml-v1';
+export * from './gaps';
 export * from './ml-labels';
 export * from './ml-summary';
 export * from './macro-events';

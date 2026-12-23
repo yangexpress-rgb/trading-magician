@@ -443,6 +443,34 @@ describe('the queue', () => {
     expect((await asA((tx) => getBacktest(tx, run.id))).dataVersions).toHaveLength(1200);
   });
 
+  it('marks a run the same back test replaces, in the list and on its own (N802)', async () => {
+    const s = await newStrategy();
+    const finish = async (patch: Partial<typeof inputs> = {}) => {
+      const run = await asA((tx) => startBacktest(tx, userA, s.id, { ...inputs, ...patch }));
+      await claimBacktestRun(t.app.db, 'w1', QUEUE);
+      await asA((tx) => completeRun(tx, userA, run.id, 'w1', fakeResult()));
+      return run.id;
+    };
+    const first = await finish();
+    const otherDates = await finish({ to: '2024-05-31' });
+    const by = async (id: string) => (await asA((tx) => getBacktest(tx, id))).supersededBy;
+    expect(await by(first)).toBeNull();
+
+    const again = await finish();
+    const listed = await asA((tx) => listBacktests(tx, s.id));
+    expect(listed.map((r) => [r.id, r.supersededBy?.id ?? null])).toEqual([
+      [again, null],
+      [otherDates, null],
+      [first, again],
+    ]);
+    expect((await by(first))?.id).toBe(again);
+    expect(await by(otherDates)).toBeNull();
+    expect(await by(again)).toBeNull();
+    // One still waiting replaces nothing.
+    await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    expect(await by(again)).toBeNull();
+  });
+
   it('stores whether a run traded, and lists it beside the metrics (N766)', async () => {
     const s = await newStrategy();
     const traded = await asA((tx) => startBacktest(tx, userA, s.id, inputs));

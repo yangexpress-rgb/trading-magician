@@ -1,11 +1,12 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LAB_DEFAULT_OBJECTIVE, labLabels, type LabRunSpec } from '@tm/domain';
+import { LAB_DEFAULT_OBJECTIVE, labLabels, tradingDays, type LabRunSpec } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
 import { labelRun } from '../src/lab-labels';
+import { computeMlLabelRows, LAB_ML_SCHEMA } from '../src/lab-ml';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
@@ -122,5 +123,63 @@ describe.skipIf(isRoot)('Pattern Lab labels on the host (N746)', () => {
       { n: number }[]
     >`select count(*)::int as n from lab.label where run_id = 'run-1'`;
     expect(countRow!.n).toBe(0);
+  });
+
+  it('labels never cross a gap of more than 20 sessions, also in a store made before the rule', async () => {
+    const sql = store.sql;
+    const REUSED = '00000000-0000-4000-8000-00000000000c';
+    const cal = tradingDays('2024-01-02', '2024-03-28');
+    // 25 sessions of one company, 25 without a bar, then another company at a tenth of the price.
+    const reused = [...cal.slice(0, 25), ...cal.slice(50, 61)];
+    for (const [i, day] of reused.entries()) {
+      const p = i < 25 ? 100 : 10;
+      await sql`insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume)
+        values (${REUSED}, '1d', ${day}, ${p}, ${p}, ${p}, ${p}, 1000)`;
+    }
+    // A study run: no trade is sold at the other company's price.
+    await labelRun(sql, spec, {
+      signal: new AbortController().signal,
+      progress: async () => undefined,
+    });
+    const study = await sql<{ day: string; exit: string; ret: number }[]>`
+      select day::text, exit_day::text as exit, ret from lab.label
+       where run_id = 'run-1' and instrument_id = ${REUSED} order by day`;
+    expect(study.length).toBeGreaterThan(0);
+    expect(study.every((r) => r.exit <= reused[24]! || r.day >= reused[25]!)).toBe(true);
+    expect(study.every((r) => Math.abs(r.ret) < 0.01)).toBe(true);
+
+    // The feature store's labels: as an older store had them, then with the rule's schema.
+    await sql`alter table lab.ml_label alter column y_fwd_ret_5 set not null,
+      alter column y_fwd_ret_10 set not null`;
+    for (const ddl of LAB_ML_SCHEMA) await sql.unsafe(ddl);
+    await sql`insert into lab.ml_instrument (instrument_id, symbol, role) values (${REUSED}, 'REUSED', 'stock')`;
+    await sql`insert into lab.bar_state (instrument_id, bar_size, status, first_day, last_day)
+      values (${REUSED}, '1d', 'ok', ${reused[0]!}, ${reused.at(-1)!})`;
+    const price = Float64Array.from(reused, (_, i) => (i < 25 ? 100 : 10));
+    const load = async () => ({
+      days: reused,
+      open: price,
+      high: price,
+      low: price,
+      close: price,
+      volume: price,
+      closeRaw: price,
+      volumeRaw: price,
+    });
+    expect(await computeMlLabelRows(sql, load, '1d', 10)).toEqual({ rows: 26, pending: 0 });
+    const ml = await sql<{ f5: number | null; f10: number | null; end10: string }[]>`
+      select y_fwd_ret_5 as f5, y_fwd_ret_10 as f10, label_end_10::text as end10
+        from lab.ml_label where instrument_id = ${REUSED} order by day`;
+    expect(ml.map((r) => r.f5)).toEqual([
+      ...Array.from({ length: 20 }, () => 0),
+      ...Array.from({ length: 5 }, () => null),
+      0,
+    ]);
+    expect(ml.map((r) => r.f10)).toEqual([
+      ...Array.from({ length: 15 }, () => 0),
+      ...Array.from({ length: 10 }, () => null),
+      0,
+    ]);
+    expect(ml[24]!.end10).toBe(reused[34]); // the row keeps its end day
   });
 });
