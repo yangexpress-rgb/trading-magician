@@ -1,6 +1,8 @@
 import {
+  COMPANION_CONNECTION_NAME,
   labHostCandidates,
   latestLabStatus,
+  listCompanions,
   listLabRuns,
   sharedFeedOwner,
   withTenant,
@@ -54,10 +56,11 @@ function Section({ id, title, children }: { id: string; title: string; children:
 export default async function DiscoveryPage() {
   const tenant = await requireTenant();
   const now = new Date();
-  const [profile, admin, hosts, runs, read] = await Promise.all([
+  const [profile, admin, hosts, companions, runs, read] = await Promise.all([
     getProfile(tenant),
     isAdmin(),
     withTenant(appDb(), tenant, async (tx) => labHostCandidates(tx, await sharedFeedOwner(tx))),
+    withTenant(appDb(), tenant, (tx) => listCompanions(tx)),
     withTenant(appDb(), tenant, (tx) => listLabRuns(tx)),
     readResearch(() => researchFor(tenant)((tx) => latestLabStatus(tx))),
   ]);
@@ -65,6 +68,11 @@ export default async function DiscoveryPage() {
   const unreachable = read === undefined;
   const latest = read ?? undefined;
   const host = hosts.find((h) => h.chosen);
+  // The person's own names for their computers (N809); others see the platform alone.
+  const nameOf = (id: string) => {
+    const name = companions.find((c) => c.connection.id === id)?.connection.name;
+    return name && name !== COMPANION_CONNECTION_NAME ? name : null;
+  };
   const state = labHostState(host ? new Date(host.seenAt) : null, now);
   const line = hostLine(state, host, latest, now, prefs);
   const s = latest?.status;
@@ -221,7 +229,9 @@ export default async function DiscoveryPage() {
                 <tbody>
                   {hosts.map((h) => (
                     <tr key={h.connectionId}>
-                      <Td>{h.platform}</Td>
+                      <Td>
+                        {nameOf(h.connectionId) ?? 'Unnamed computer'} ({h.platform})
+                      </Td>
                       <Td>{h.version}</Td>
                       <Td>{formatDateTime(h.seenAt, prefs)}</Td>
                       <Td>{h.lastPushAt ? formatDateTime(h.lastPushAt, prefs) : '—'}</Td>

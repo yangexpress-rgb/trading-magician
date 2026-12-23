@@ -1,10 +1,12 @@
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import {
+  AgentConnectionError,
   createTokenConnection,
   revokeAgentConnection,
   type AgentConnectionSummary,
 } from './agents';
 import type { Database, Transaction } from './client';
+import { recordAudit } from './audit';
 import { agentConnections, groupMembershipPeriod, instruments, researchCompanions } from './schema';
 
 /**
@@ -71,6 +73,40 @@ export async function unpairCompanion(
     .where(eq(agentConnections.id, connectionId));
   if (row?.scope !== 'research_sync') throw new Error('Not a companion pairing');
   return revokeAgentConnection(tx, userId, connectionId);
+}
+
+/** The longest name a person can give a paired computer. */
+export const COMPANION_NAME_MAX = 40;
+
+/** Names the computer a pairing is for, so the list says which is which (N809). */
+export async function renameCompanion(
+  tx: Transaction,
+  userId: string,
+  connectionId: string,
+  name: string,
+): Promise<void> {
+  const clean = name.trim().replace(/\s+/g, ' ').slice(0, COMPANION_NAME_MAX);
+  if (!clean) throw new AgentConnectionError('bad_request', 'Give the computer a name');
+  const [row] = await tx
+    .update(agentConnections)
+    .set({ name: clean })
+    .where(
+      and(
+        eq(agentConnections.id, connectionId),
+        eq(agentConnections.userId, userId),
+        eq(agentConnections.scope, 'research_sync'),
+      ),
+    )
+    .returning({ id: agentConnections.id });
+  if (!row) throw new AgentConnectionError('not_found', 'Connection not found');
+  await recordAudit(tx, {
+    userId,
+    actorType: 'user',
+    action: 'agent_connection.renamed',
+    resourceType: 'agent_connection',
+    resourceId: row.id,
+    context: { name: clean },
+  });
 }
 
 /** The person's companion pairings, newest first, with what each last reported. */
