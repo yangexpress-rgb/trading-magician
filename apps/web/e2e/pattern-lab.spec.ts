@@ -201,24 +201,23 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByRole('heading', { name: 'Index outlook' })).toBeVisible();
   await expect(outlook).toContainText('not a trading signal');
   await expect(outlook.getByTestId('outlook-call-form')).toHaveCount(0);
-  // The frozen numbers (N794) in plain words (row-label spec v2): each row's label, its
-  // number and the benchmark it comes from; the setups that fired; how the last session went.
+  // The frozen numbers (N794) as one table laid out like How it went (owner, 2026-12-23):
+  // Overnight, Session, Whole day per index; each cell the benchmark and the ML model.
   await expect(outlook.getByRole('heading', { name: '1. The system’s outlook' })).toBeVisible();
   await expect(outlook.getByRole('heading', { name: '2. Your call (optional)' })).toBeVisible();
   const numbers = outlook.getByTestId('outlook-numbers');
+  await expect(numbers.getByRole('table')).toBeVisible();
+  await expect(numbers.getByRole('columnheader', { name: 'Whole day' })).toHaveCount(2);
   const spxCc = numbers.getByTestId('outlook-row-spx-cc');
   // The prior session's weekday depends on the day the test runs.
-  await expect(spxCc).toContainText(/Close above \w+'s close/);
-  await expect(spxCc).toContainText('the whole day');
-  await expect(spxCc).toContainText('57%');
-  await expect(spxCc).toContainText('Benchmark: VIX level');
-  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText(/Open above \w+'s close/);
-  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('55%');
+  await expect(spxCc).toHaveAttribute('title', /^Close above \w+'s close\./);
+  await expect(spxCc).toContainText('Benchmark 57%');
+  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('Benchmark 55%');
   // The range per index, named by its source (owner, 2026-12-18): NDX no longer shows SPX's.
-  await expect(numbers.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
+  await expect(outlook.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
     'Typical one-day move: about ±1.26% (from the VIX at 20.00).',
   );
-  await expect(numbers.getByRole('region', { name: 'Nasdaq-100 (NDX)' })).toContainText(
+  await expect(outlook.getByRole('region', { name: 'Nasdaq-100 (NDX)' })).toContainText(
     'Typical one-day move: about ±1.74% (from the VIX at 20.00, scaled to the Nasdaq-100).',
   );
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
