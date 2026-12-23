@@ -75,6 +75,8 @@ describe('starting the companion at login (launchd agent)', () => {
     expect(plist).not.toContain('secret');
     expect(plist).not.toContain('DATABASE_URL');
     expect(plist).toContain('<key>RunAtLoad</key>\n  <true/>');
+    // Normal priority: a discovery run is this process's child (N807).
+    expect(plist).toContain('<key>ProcessType</key>\n  <string>Interactive</string>');
     // Started again after an error, not after a clean stop.
     expect(plist).toContain('<key>SuccessfulExit</key>\n    <false/>');
   });

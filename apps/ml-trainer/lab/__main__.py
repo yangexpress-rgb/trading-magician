@@ -3,7 +3,8 @@
     python -m lab --run-id <id> --out <result.json>
 
 Reads the run's spec and labels from the local store (DATABASE_URL), runs the
-engine, keeps the trial ledger in `lab.trial` and writes the result as JSON.
+engine, keeps the trial ledger in `lab.trial` (a benchmark's in
+`lab.benchmark_trial`) and writes the result as JSON.
 Progress goes to stdout as JSON lines {"stage", "done", "total"} for the
 companion to report.
 """
@@ -52,29 +53,35 @@ def main() -> None:
     started = time.time()
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         spec = db.load_spec(conn, a.run_id)
-        obj = spec["objective"]
+        # A benchmark (N807) reads the repeated run's own spec and labels, so its fingerprint
+        # can be compared with that run's, and keeps its trials in a ledger of its own.
+        source = spec.get("benchmarkOf")
+        inputs = db.load_spec(conn, source["id"]) if source else spec
+        obj = inputs["objective"]
         emit(stage="preparing", done=0, total=1, message="Loading features and labels")
-        ds = db.load_dataset(conn, a.run_id, obj["searchFrom"], obj["searchTo"])
+        ds = db.load_dataset(conn, source["id"] if source else a.run_id, obj["searchFrom"], obj["searchTo"])
         if len(ds.day) == 0:
             raise SystemExit("No labelled member rows in the search period")
         ds.horizon = int(obj["win"]["sessions"])
         loaded = time.time()
-        fp = db.fingerprint(ds, spec)
+        fp = db.fingerprint(ds, inputs)
         emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features")
         result, ledger = run_discovery(
             ds,
-            seed=int(spec["seed"]),
-            trial_cap=int(spec["trialCap"]),
-            max_conditions=int(spec["maxConditions"]),
+            seed=int(inputs["seed"]),
+            trial_cap=int(inputs["trialCap"]),
+            max_conditions=int(inputs["maxConditions"]),
             progress=lambda stage, done, total: emit(stage=stage, done=done, total=total),
         )
         emit(stage="reporting", done=0, total=1, message="Saving the trial ledger")
-        db.save_ledger(conn, a.run_id, ledger, ds.columns)
+        db.save_ledger(
+            conn, a.run_id, ledger, ds.columns, table=db.BENCHMARK_LEDGER if source else db.LEDGER
+        )
         result.update(
             {
                 "runId": a.run_id,
                 "engine": ENGINE_VERSION,
-                "seed": spec["seed"],
+                "seed": inputs["seed"],
                 "fingerprint": fp,
                 "seconds": {"load": round(loaded - started, 1), "total": round(time.time() - started, 1)},
             }

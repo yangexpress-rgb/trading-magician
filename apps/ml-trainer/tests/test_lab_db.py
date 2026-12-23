@@ -119,3 +119,31 @@ def test_runs_end_to_end(store_url: str, tmp_path: Path):
     with psycopg.connect(store_url) as c:
         n, ctrl = c.execute("select count(*), count(*) filter (where control) from lab.trial where run_id = 'run-1'").fetchone()
     assert n == result["trials"]["total"] and ctrl == result["trials"]["control"] > 0
+
+
+    # Repeated as a benchmark (N807): the same inputs and result, its trials in a ledger of their own.
+    with psycopg.connect(store_url, autocommit=True) as c:
+        repeat = {**spec, "id": "run-2", "runNo": 2, "seed": 99, "benchmarkOf": {"id": "run-1", "runNo": 1}}
+        c.execute("insert into lab.run values ('run-2', 2, %s, 'running')", (json.dumps(repeat),))
+        labels = c.execute("select count(*) from lab.label").fetchone()
+    again = tmp_path / "benchmark.json"
+    proc = subprocess.run(
+        [sys.executable, "-m", "lab", "--run-id", "run-2", "--out", str(again)],
+        cwd=ROOT, env={**os.environ, "DATABASE_URL": store_url}, capture_output=True, text=True, timeout=600,
+    )
+    assert proc.returncode == 0, proc.stderr
+    second = json.loads(again.read_text())
+    assert second["runId"] == "run-2" and second["seed"] == 3
+    apart = {"runId", "seconds"}
+    assert {k: v for k, v in second.items() if k not in apart} == {k: v for k, v in result.items() if k not in apart}
+    with psycopg.connect(store_url) as c:
+        assert c.execute("select count(*) from lab.label").fetchone() == labels
+        assert c.execute("select distinct run_id from lab.trial").fetchall() == [("run-1",)]
+        differ = """select count(*) from
+            (select trial_no, fold, control, rule, levels, train, test from lab.trial where run_id = 'run-1') a
+            full join (select trial_no, fold, control, rule, levels, train, test
+                         from lab.benchmark_trial where run_id = 'run-2') b using (trial_no)
+            where (a.fold, a.control, a.rule, a.levels, a.train, a.test)
+                  is distinct from (b.fold, b.control, b.rule, b.levels, b.train, b.test)"""
+        assert c.execute(differ).fetchone() == (0,)
+        assert c.execute("select count(*) from lab.benchmark_trial").fetchone() == (n,)

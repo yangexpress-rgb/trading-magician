@@ -42,7 +42,13 @@ const client = {
     return { pushId: ids(500 + pushes.length), duplicate: false };
   },
 } as unknown as CompanionClient;
-const cloud = { ask: async <T>() => answer as T };
+const asked: unknown[] = [];
+const cloud = {
+  ask: async <T>(_kind: string, request: unknown) => {
+    asked.push(request);
+    return answer as T;
+  },
+};
 
 describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
   beforeAll(async () => {
@@ -61,6 +67,8 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     answer = { host: false, runs: [], cancelled: [], openings: [] };
     const runs = new LabRuns(store.sql, client, cloud, noEngine);
     expect(await runs.pass()).toEqual({ host: false });
+    // It says it can repeat a run as a benchmark, so the cloud may hand it one (N807).
+    expect(asked).toEqual([{ benchmarks: true }]);
     expect(pushes).toHaveLength(0);
   });
 
