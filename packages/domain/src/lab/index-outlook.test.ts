@@ -30,14 +30,46 @@ import {
   outlookRevisedWords,
   outlookScore,
   outlookShownDay,
+  OUTLOOK_RELEASED_BY,
+  outlookMissingWords,
+  outlookNextOvernight,
+  outlookReleaseAt,
+  outlookRunName,
   outlookShownNumbers,
   outlookShownRange,
   outlookSnapshotCounts,
   outlookTier,
 } from './index-outlook';
 
+/** A pre-close snapshot for `day`: the overnight number alone, SPX only. */
+const preclose = (day: string, receivedAt: string) => ({
+  ...OutlookSnapshotPush.parse({
+    day,
+    snapshot: 'preclose',
+    frozenAt: '2026-12-17T20:50:04.000Z',
+    version: 'preclose-1-0123456789ab',
+    codeVersion: 'index-outlook-preclose 1',
+    indexes: [
+      {
+        index: 'spx',
+        predictions: [
+          { label: 'co', source: 'base', pUp: 0.55 },
+          { label: 'co', source: 'vix', pUp: 0.61 },
+        ],
+        headline: [{ label: 'co', source: 'vix' }],
+        setups: [],
+        vix: null,
+        impliedMove: null,
+        coverage: null,
+        rebuiltClose: false,
+      },
+    ],
+  }),
+  receivedAt,
+});
+
 describe('daily index outlook (N793)', () => {
-  it('has six series; the overnight ones are evening-only (reading 24)', () => {
+  it('has six series; the overnight ones are made before the close and in the evening (reading 62)', () => {
     expect(OUTLOOK_SERIES.map((s) => s.key)).toEqual([
       'index-v1-spx-cc',
       'index-v1-spx-oc',
@@ -47,7 +79,7 @@ describe('daily index outlook (N793)', () => {
       'index-v1-ndx-co',
     ]);
     for (const s of OUTLOOK_SERIES)
-      expect(s.snapshots).toEqual(s.label === 'co' ? ['close'] : ['close', 'preopen']);
+      expect(s.snapshots).toEqual(s.label === 'co' ? ['preclose', 'close'] : ['close', 'preopen']);
   });
 
   it('opens the call window at the prior close and shuts it at 09:30', () => {
@@ -367,10 +399,10 @@ describe('frozen snapshots and scoring (N794)', () => {
       cc: 'the whole day',
     });
     expect(outlookLabelExplainer('co', 'Friday')).toBe(
-      "The 9:35 AM level compared with Friday's close. 9:35 is used because opening prices take a few minutes to settle.",
+      "The 9:35 AM level, built from the members' prices, compared with Friday's close. 9:35 is used because opening prices take a few minutes to settle.",
     );
     expect(outlookLabelExplainer('oc', 'Friday')).toBe(
-      "The close compared with the same day's 9:35 AM level.",
+      "The close compared with the same day's 9:35 AM level, which is built from the members' prices.",
     );
     expect(outlookLabelExplainer('cc', 'Friday')).toBe(
       "The close compared with Friday's close: the overnight move and the session together.",
@@ -421,11 +453,68 @@ describe('frozen snapshots and scoring (N794)', () => {
     expect(outlookLead(parsed.predictions, 'cc')?.source).toBe('vix');
   });
 
-  it('shows the session under way during the day and the next one once calls are taken', () => {
+  it('shows the session under way until the next overnight number is due, then the next one', () => {
     // Friday 2026-12-18: 11:00 New York is during the session; 17:00 is after the close.
     expect(outlookShownDay(new Date('2026-12-18T16:00:00Z'))).toBe('2026-12-18');
     expect(outlookShownDay(new Date('2026-12-18T22:00:00Z'))).toBe('2026-12-21');
     expect(outlookShownDay(new Date('2026-12-21T13:00:00Z'))).toBe('2026-12-21');
+    // It turns at 15:55 New York, five minutes before the close; at 12:55 on Christmas Eve.
+    expect(outlookShownDay(new Date('2026-12-18T20:54:59Z'))).toBe('2026-12-18');
+    expect(outlookShownDay(new Date('2026-12-18T20:55:00Z'))).toBe('2026-12-21');
+    expect(outlookShownDay(new Date('2026-12-24T17:54:59Z'))).toBe('2026-12-24');
+    expect(outlookShownDay(new Date('2026-12-24T17:55:00Z'))).toBe('2026-12-28');
+    // Before that, the next overnight number is announced with its time; afterwards nothing is.
+    expect(outlookNextOvernight(new Date('2026-12-18T16:00:00Z'))).toEqual({
+      day: '2026-12-21',
+      at: '2026-12-18T20:55:00.000Z',
+    });
+    expect(outlookNextOvernight(new Date('2026-12-18T20:55:00Z'))).toBeUndefined();
+    expect(outlookNextOvernight(new Date('2026-12-19T16:00:00Z'))).toBeUndefined();
+  });
+
+  it('each number has one run and one release time, before its period starts (reading 62)', () => {
+    expect(OUTLOOK_RELEASED_BY).toEqual({ co: 'preclose', oc: 'preopen', cc: 'preopen' });
+    const monday = '2026-12-21';
+    expect(outlookReleaseAt(monday, 'co').toISOString()).toBe('2026-12-18T20:55:00.000Z');
+    expect(outlookReleaseAt(monday, 'cc').toISOString()).toBe('2026-12-21T14:10:00.000Z');
+    expect(outlookRunName('preclose', monday)).toBe('3:55 PM run');
+    expect(outlookRunName('preclose', '2026-12-28')).toBe('12:55 PM run');
+    expect(outlookRunName('preopen', monday)).toBe('9:10 AM run');
+    expect(outlookRunName('close', monday)).toBe('evening run');
+    const words = (label: 'co' | 'cc', now: string) =>
+      outlookMissingWords(monday, label, new Date(now), monday);
+    expect(words('co', '2026-12-18T20:54:00Z')).toBe('due 3:55 PM');
+    expect(words('co', '2026-12-18T20:57:00Z')).toBe('due 3:55 PM, not in yet');
+    expect(words('co', '2026-12-18T21:00:00Z')).toBe('missed');
+    // Before the first pre-close run there was nothing to miss.
+    for (const from of [null, '2026-12-22'])
+      expect(outlookMissingWords(monday, 'co', new Date('2026-12-21T16:00:00Z'), from)).toBe(
+        'no 3:55 PM run yet',
+      );
+    expect(words('cc', '2026-12-18T21:00:00Z')).toBe('due 9:10 AM');
+    expect(words('cc', '2026-12-21T14:20:00Z')).toBe('due 9:10 AM, not in yet');
+    expect(words('cc', '2026-12-21T14:30:00Z')).toBe('missed');
+  });
+
+  it('the pre-close number counts until the prior close, and is late after 15:55', () => {
+    const day = '2026-12-21';
+    expect(outlookSnapshotCounts(day, 'preclose', 'co', '2026-12-18T20:52:00Z')).toBe(true);
+    expect(outlookSnapshotCounts(day, 'preclose', 'co', '2026-12-18T20:59:59Z')).toBe(true);
+    expect(outlookSnapshotCounts(day, 'preclose', 'co', '2026-12-18T21:00:00Z')).toBe(false);
+    // Half day: the close is 13:00.
+    expect(outlookSnapshotCounts('2026-12-28', 'preclose', 'co', '2026-12-24T17:59:59Z')).toBe(
+      true,
+    );
+    expect(outlookSnapshotCounts('2026-12-28', 'preclose', 'co', '2026-12-24T18:00:00Z')).toBe(
+      false,
+    );
+    // It carries nothing but the overnight number.
+    for (const label of ['cc', 'oc'] as const)
+      expect(outlookSnapshotCounts(day, 'preclose', label, '2026-12-18T20:52:00Z')).toBe(false);
+    const at = (receivedAt: string) => outlookShownNumbers([preclose(day, receivedAt)], 'spx')[0];
+    expect(at('2026-12-18T20:52:00Z')).toMatchObject({ pUp: 0.61, counts: true, late: false });
+    expect(at('2026-12-18T20:57:00Z')).toMatchObject({ counts: true, late: true });
+    expect(at('2026-12-18T21:00:30Z')).toMatchObject({ counts: false, late: false });
   });
 
   it('scores the lead numbers that arrived in time and the call that stands', () => {
@@ -453,12 +542,31 @@ describe('frozen snapshots and scoring (N794)', () => {
     });
     const evening = stored('close', '2026-12-17T21:31:00Z', 0.56);
     const lateOpen = stored('preopen', '2026-12-18T14:31:00Z', 0.4);
-    // The pre-open number is the newest, so it is shown, marked as too late.
-    expect(outlookShownNumbers([evening, lateOpen], 'spx')).toEqual([
-      { label: 'cc', snapshot: 'preopen', source: 'vix', pUp: 0.4, counts: false },
-      { label: 'co', snapshot: 'close', source: 'base', pUp: 0.55, counts: true },
+    const before = preclose('2026-12-18', '2026-12-17T20:52:00Z');
+    // Each number from its own run: a late pre-open one is shown, marked as too late.
+    expect(outlookShownNumbers([before, evening, lateOpen], 'spx')).toEqual([
+      {
+        label: 'cc',
+        snapshot: 'preopen',
+        source: 'vix',
+        pUp: 0.4,
+        receivedAt: '2026-12-18T14:31:00Z',
+        counts: false,
+        late: false,
+      },
+      {
+        label: 'co',
+        snapshot: 'preclose',
+        source: 'vix',
+        pUp: 0.61,
+        receivedAt: '2026-12-17T20:52:00Z',
+        counts: true,
+        late: false,
+      },
     ]);
-    expect(outlookShownNumbers([evening], 'ndx')).toEqual([]);
+    // Nothing on the card comes from the evening run.
+    expect(outlookShownNumbers([evening], 'spx')).toEqual([]);
+    expect(outlookShownNumbers([before], 'ndx')).toEqual([]);
     const outcome = {
       day: '2026-12-18',
       index: 'spx' as const,
@@ -481,12 +589,14 @@ describe('frozen snapshots and scoring (N794)', () => {
       { who: 'call', pUp: 1 - 0.7, hit: true },
     ]);
     // The card's "How it went" rows (row-label spec v2): the two segments, then their total;
-    // the late pre-open number falls back to the evening one; no call at the open.
+    // before rows were released once, a late pre-open number fell back to the evening one, and
+    // that is kept, named by its run; no call at the open.
     expect(outlookResultRows(outcome, [evening, lateOpen], [call])).toEqual([
       {
         label: 'co',
         ret: 0.001,
         benchmark: { source: 'base', pUp: 0.55, hit: true },
+        run: 'close',
         model: null,
         call: null,
       },
@@ -494,6 +604,7 @@ describe('frozen snapshots and scoring (N794)', () => {
         label: 'oc',
         ret: -0.005,
         benchmark: null,
+        run: null,
         model: null,
         call: { direction: 'down', confidence: 70, hit: true },
       },
@@ -501,10 +612,20 @@ describe('frozen snapshots and scoring (N794)', () => {
         label: 'cc',
         ret: -0.004,
         benchmark: { source: 'vix', pUp: 0.56, hit: false },
+        run: 'close',
         model: null,
         call: { direction: 'down', confidence: 70, hit: true },
       },
     ]);
+    // From the first session with a pre-close number on, no other run stands in.
+    const once = outlookResultRows(outcome, [before, evening, lateOpen], [], '2026-12-18');
+    expect(once.map((x) => [x.label, x.run, x.benchmark?.pUp ?? null])).toEqual([
+      ['co', 'preclose', 0.61],
+      ['oc', null, null],
+      ['cc', null, null],
+    ]);
+    const missed = outlookResultRows(outcome, [evening], [], '2026-12-17');
+    expect(missed.every((x) => x.benchmark === null)).toBe(true);
     expect(outlookScore(0.5, 0.01).hit).toBeNull();
     // A flat day counts as down.
     expect(outlookScore(0.4, 0).hit).toBe(true);

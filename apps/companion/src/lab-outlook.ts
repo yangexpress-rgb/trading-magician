@@ -75,7 +75,7 @@ export const LAB_OUTLOOK_SCHEMA = [
   // One frozen snapshot per session and kind: what was sent, and everything behind it.
   `CREATE TABLE IF NOT EXISTS lab.outlook_snapshot (
      day date NOT NULL,
-     snapshot text NOT NULL CHECK (snapshot IN ('close', 'preopen')),
+     snapshot text NOT NULL CHECK (snapshot IN ('preclose', 'close', 'preopen')),
      frozen_at timestamptz NOT NULL,
      version text NOT NULL,
      code_version text NOT NULL,
@@ -85,6 +85,18 @@ export const LAB_OUTLOOK_SCHEMA = [
      run jsonb NOT NULL,
      PRIMARY KEY (day, snapshot)
    )`,
+  // A store made before the pre-close run (reading 62) allowed two kinds; changed once.
+  `DO $$ BEGIN
+     IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                     WHERE conrelid = 'lab.outlook_snapshot'::regclass
+                       AND conname = 'outlook_snapshot_snapshot_check'
+                       AND pg_get_constraintdef(oid) LIKE '%preclose%') THEN
+       ALTER TABLE lab.outlook_snapshot
+         DROP CONSTRAINT IF EXISTS outlook_snapshot_snapshot_check,
+         ADD CONSTRAINT outlook_snapshot_snapshot_check
+           CHECK (snapshot IN ('preclose', 'close', 'preopen'));
+     END IF;
+   END $$`,
   // When the server says a snapshot reached it, and which series that is in time for.
   `CREATE TABLE IF NOT EXISTS lab.outlook_arrival (
      day date NOT NULL,
@@ -187,13 +199,21 @@ export interface OutlookSession {
   prior: string;
 }
 
-/** When the two snapshots are due, New York time (spec §4). */
-export const OUTLOOK_DUE: Record<OutlookSnapshot, string> = { close: '21:30', preopen: '09:10' };
+/** When the snapshots are due, New York time (spec §4; reading 62). The pre-close one is 12:50 on a half day. */
+export const OUTLOOK_DUE: Record<OutlookSnapshot, string> = {
+  preclose: '15:50',
+  close: '21:30',
+  preopen: '09:10',
+};
+
+/** The pre-close run starts this long before the session's close, to be in the app five minutes before it. */
+export const PRECLOSE_BEFORE_CLOSE_MIN = 10;
 
 /**
  * The session a snapshot made now is for. The close snapshot is for the
  * session after the last finished one; the pre-open snapshot is for today's
- * session and exists only on a trading day.
+ * session and exists only on a trading day; the pre-close snapshot is made in
+ * today's session for the next one.
  */
 export function snapshotSession(kind: OutlookSnapshot, now: Date): OutlookSession | undefined {
   if (kind === 'close') {
@@ -201,7 +221,10 @@ export function snapshotSession(kind: OutlookSnapshot, now: Date): OutlookSessio
     return { day: nextTradingDay(prior), prior };
   }
   const today = nyDate(now);
-  return isTradingDay(today) ? { day: today, prior: priorTradingDay(today) } : undefined;
+  if (!isTradingDay(today)) return undefined;
+  return kind === 'preclose'
+    ? { day: nextTradingDay(today), prior: today }
+    : { day: today, prior: priorTradingDay(today) };
 }
 
 /** The last finished session: the one an outcome run scores. */
@@ -234,21 +257,38 @@ export function premarketCutoff(day: string, now: Date): string {
 
 /**
  * When a snapshot is due: 21:30 New York, twelve hours after the prior session's open (half
- * days too; owner, 2026-12-18), or 09:10, twenty minutes before the session's open.
+ * days too; owner, 2026-12-18), or 09:10, twenty minutes before the session's open, or ten
+ * minutes before the prior session's close (15:50, 12:50 on a half day; reading 62).
  */
 export function snapshotDueAt(kind: OutlookSnapshot, session: OutlookSession): Date | undefined {
+  if (kind === 'preclose') {
+    const close = regularSession(session.prior)?.close;
+    return close ? new Date(Date.parse(close) - PRECLOSE_BEFORE_CLOSE_MIN * 60_000) : undefined;
+  }
   const due = regularSession(kind === 'close' ? session.prior : session.day)?.open;
   return due ? new Date(Date.parse(due) + (kind === 'close' ? 720 : -20) * 60_000) : undefined;
+}
+
+/**
+ * When a snapshot's period starts, after which it is missed: the session's open, or for the
+ * overnight number of the pre-close run the prior session's close (reading 62).
+ */
+export function snapshotDeadline(kind: OutlookSnapshot, session: OutlookSession): number {
+  const at =
+    kind === 'preclose' ? regularSession(session.prior)?.close : regularSession(session.day)?.open;
+  return at ? Date.parse(at) : Number.POSITIVE_INFINITY;
 }
 
 /** How a run stands against its due time: what the record says about a late run. */
 export function runTiming(kind: OutlookSnapshot, session: OutlookSession, now: Date) {
   const open = regularSession(session.day)?.open;
   const dueAt = snapshotDueAt(kind, session)?.getTime() ?? now.getTime();
+  // Half days: 12:50.
+  const due = kind === 'preclose' ? nyClock.format(new Date(dueAt)) : OUTLOOK_DUE[kind];
   return {
     ranAt: now.toISOString(),
     ranAtNewYork: nyClock.format(now),
-    due: OUTLOOK_DUE[kind],
+    due,
     lateMinutes: Math.max(0, Math.round((now.getTime() - dueAt) / 60_000)),
     afterOpen: open ? now.getTime() >= Date.parse(open) : false,
     // Pre-open only: where the pre-market summaries it read end.
@@ -262,7 +302,7 @@ export function runTiming(kind: OutlookSnapshot, session: OutlookSession, now: D
 export type StageResult =
   { ready: false; reason: string } | ({ ready: true; push: unknown } & Record<string, unknown>);
 
-/** Runs `lab.outlook_live` and hands back the file it wrote. */
+/** Runs `lab.outlook_live` (`lab.outlook_preclose` before the close) and hands back the file it wrote. */
 export type OutlookStage = (
   stage: 'snapshot' | 'outcome' | 'reconcile',
   args: OutlookSession & { snapshot?: OutlookSnapshot; late?: boolean },
@@ -319,28 +359,27 @@ export function pythonOutlookStage(o: {
       `${a.day}-${a.snapshot ?? 'outcome'}${stage === 'reconcile' ? '-reconcile' : ''}.json`,
     );
     try {
+      const session = ['--home', o.home, '--day', a.day, '--prior', a.prior];
       const run = await runProcess(
         await o.python(),
-        [
-          '-m',
-          'lab.outlook_live',
-          stage,
-          '--home',
-          o.home,
-          '--day',
-          a.day,
-          '--prior',
-          a.prior,
-          ...(a.snapshot ? ['--snapshot', a.snapshot] : []),
-          ...(stage === 'outcome' && a.late ? ['--late'] : []),
-          '--events',
-          events,
-          '--events-by-kind',
-          kinds,
-          '--out',
-          file,
-          ...(scratch ? ['--versions', scratch] : []),
-        ],
+        a.snapshot === 'preclose'
+          ? // Its own small stage: one stored fit and the VIX closes, nothing else (reading 62).
+            ['-m', 'lab.outlook_preclose', 'live', ...session, '--out', file]
+          : [
+              '-m',
+              'lab.outlook_live',
+              stage,
+              ...session,
+              ...(a.snapshot ? ['--snapshot', a.snapshot] : []),
+              ...(stage === 'outcome' && a.late ? ['--late'] : []),
+              '--events',
+              events,
+              '--events-by-kind',
+              kinds,
+              '--out',
+              file,
+              ...(scratch ? ['--versions', scratch] : []),
+            ],
         {
           cwd: TRAINER_DIR,
           env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: o.storeUrl },
@@ -465,6 +504,8 @@ export function outlookPrepare(
       ? refreshRecentReleases(sql, sec, new Date(), log ? { log } : {})
       : refreshRecentReleases(sql, sec, now, { doneAfter: cut, ...(log ? { log } : {}) });
   return async (kind: OutlookSnapshot | 'outcome', session: OutlookSession, now: Date) => {
+    // The pre-close number reads VIX closes held since the day before: nothing is fetched for it.
+    if (kind === 'preclose') return;
     await attempt('reading the index files', async () => {
       const results = await fetchIndexSeries(sql, {
         ...(fetchText ? { fetchText } : {}),
@@ -642,7 +683,8 @@ const snapshotKey = (day: string, kind: OutlookSnapshot) => `outlook:${day}:${ki
  * Freezes one snapshot: computes it, writes it to the record, then sends it.
  * A session's snapshot is frozen once; a second run sends the stored one again
  * (the same push, by its key) and changes nothing. A run at or after the
- * session's open is too late and is noted as missed.
+ * session's open is too late and is noted as missed; the pre-close one must
+ * also be done before the prior session's close, when its period starts.
  */
 export async function freezeSnapshot(
   deps: OutlookDeps,
@@ -672,11 +714,15 @@ export async function freezeSnapshot(
     return { status: 'already', day, pushed };
   }
   const timing = runTiming(kind, session, now);
-  if (timing.afterOpen) {
-    const reason = `The run started at ${timing.ranAtNewYork} New York time, at or after the session's open`;
+  const deadline = snapshotDeadline(kind, session);
+  const missed = async (reason: string): Promise<FreezeResult> => {
     await noteMissed(sql, day, kind, reason);
     return { status: 'late', day, reason };
-  }
+  };
+  if (now.getTime() >= deadline)
+    return missed(
+      `The run started at ${timing.ranAtNewYork} New York time, at or after ${kind === 'preclose' ? `the close of ${session.prior}` : "the session's open"}`,
+    );
   await deps.prepare?.(kind, session, now);
   if (options.waitForCloses !== undefined) {
     // The clock's runs: known before the stage starts. The VIX has no stand-in; with
@@ -697,6 +743,13 @@ export async function freezeSnapshot(
   }
   const result = await deps.stage('snapshot', { ...session, snapshot: kind });
   if (!result.ready) return { status: 'not_ready', day, reason: result.reason };
+  if (kind === 'preclose') {
+    const done = (deps.now ?? (() => new Date()))();
+    if (done.getTime() >= deadline)
+      return missed(
+        `The run finished at ${nyClock.format(done)} New York time, at or after the close of ${session.prior}`,
+      );
+  }
   const push = OutlookSnapshotPush.parse(result.push);
   const version = result.version as {
     version: string;

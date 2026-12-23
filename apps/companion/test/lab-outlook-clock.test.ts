@@ -21,7 +21,7 @@ import { freePort } from './free-port';
 
 /**
  * The index outlook's clock (spec §4, §9; reading 30; owner, 2026-12-18): the
- * two snapshots in their hours, outcomes as closes arrive, the Mac held awake
+ * snapshots in their hours (the overnight number from 15:50, reading 62), outcomes as closes arrive, the Mac held awake
  * over the trading day, and every missed snapshot noted once with its reason.
  */
 
@@ -72,6 +72,30 @@ const snapshotResult = (day: string, snapshot: 'close' | 'preopen'): StageResult
     code_version: 'index-outlook 4',
     fit_through: '2026-12-31',
     indexes: {},
+  },
+  features: {},
+  context: {},
+});
+
+const precloseResult = (day: string): StageResult => ({
+  ready: true,
+  push: {
+    day,
+    snapshot: 'preclose',
+    frozenAt: '2027-01-12T20:50:32.000Z',
+    version: 'preclose-1-0123456789ab',
+    codeVersion: 'index-outlook-preclose 1',
+    indexes: (['spx', 'ndx'] as const).map((name) => ({
+      ...index(name, false),
+      predictions: [{ label: 'co', source: 'base', pUp: 0.57 }],
+      headline: [{ label: 'co', source: 'base' }],
+      vix: null,
+    })),
+  },
+  version: {
+    version: 'preclose-1-0123456789ab',
+    code_version: 'index-outlook-preclose 1',
+    fit_through: '2024-12-31',
   },
   features: {},
   context: {},
@@ -192,6 +216,31 @@ describe.skipIf(isRoot)('the clock on the host', () => {
     expect(stageCalls).toHaveLength(0);
     expect(await missed()).toHaveLength(0);
     expect((await outlookClockSeen(store.sql))?.toISOString()).toBe('2027-01-12T15:00:30.000Z');
+  });
+
+  it('makes the overnight number for the next session at 15:50, trying at every look until it is in', async () => {
+    await tick('2027-01-12T20:49:30Z');
+    expect(stageCalls).toHaveLength(0);
+    stage = () => ({ ready: false, reason: 'No pre-close fit on this computer' });
+    await tick('2027-01-12T20:50:00Z');
+    stage = (_, a) => precloseResult(a.day);
+    await tick('2027-01-12T20:50:30Z');
+    await tick('2027-01-12T20:51:00Z');
+    expect(stageCalls).toEqual(['snapshot:2027-01-13:preclose', 'snapshot:2027-01-13:preclose']);
+    expect(pushes).toEqual([
+      { kind: 'index_outlook_snapshot', key: 'outlook:2027-01-13:preclose' },
+    ]);
+    expect(lines).toEqual([
+      'index outlook: 2027-01-13 preclose snapshot waits: No pre-close fit on this computer',
+      'index outlook: 2027-01-13 preclose snapshot frozen at 12 Jan, 15:50 New York time (1 min after 15:50, with the data held then), sent',
+    ]);
+    // Nothing is noted for Tuesday itself: the clock did not run before Monday's close.
+    await tick('2027-01-12T21:00:00Z');
+    expect(await missed()).toHaveLength(0);
+    // The evening work of the next test starts afresh.
+    stageCalls.length = 0;
+    pushes.length = 0;
+    lines.length = 0;
   });
 
   it('freezes the evening snapshot at 21:30 with what is held then, and logs when inputs arrived', async () => {
@@ -352,8 +401,15 @@ describe.skipIf(isRoot)('the clock on the host', () => {
         .filter((m) => m.day > '2027-01-13')
         .map((m) => [m.day, m.snapshot, m.reason]),
     ).toEqual([
+      // The test's own jump over Wednesday's close.
+      [
+        '2027-01-14',
+        'preclose',
+        away.replace('13 Jan, 22:10 to 15 Jan, 10:00', '13 Jan, 09:30 to 13 Jan, 16:31'),
+      ],
       ['2027-01-14', 'preopen', away],
       ['2027-01-15', 'close', away],
+      ['2027-01-15', 'preclose', away],
       ['2027-01-15', 'preopen', away],
     ]);
   });
@@ -403,6 +459,45 @@ describe.skipIf(isRoot)('the clock on the host', () => {
     expect(awake().at(-1)).toBe(
       'index outlook: the awake hold ended at its latest time with the outcome of 2027-01-21 still owed; it is tried again whenever the Mac is awake',
     );
+  });
+
+  it('a session without its overnight number is noted at the close, with the reason; half days at 12:50', async () => {
+    // Friday 2027-11-26 closes at 13:00 (18:00Z); the next session is Monday.
+    state = newOutlookClockState();
+    stage = () => ({ ready: false, reason: 'No pre-close fit on this computer' });
+    const from = stageCalls.length;
+    await tick('2027-11-26T17:49:30Z');
+    await tick('2027-11-26T17:50:00Z');
+    await tick('2027-11-26T17:59:30Z');
+    expect(stageCalls.slice(from)).toEqual([
+      'snapshot:2027-11-29:preclose',
+      'snapshot:2027-11-29:preclose',
+    ]);
+    const mine = async () =>
+      (await missed()).filter((m) => m.day === '2027-11-29').map((m) => [m.snapshot, m.reason]);
+    expect(await mine()).toEqual([]);
+    await tick('2027-11-26T18:00:00Z');
+    await tick('2027-11-26T18:00:30Z');
+    expect(await mine()).toEqual([
+      ['preclose', 'Not ready by the close of 2027-11-26: No pre-close fit on this computer'],
+    ]);
+  });
+
+  it('a computer that ran the clock before the pre-close run was added owes it from then on only', async () => {
+    await store.sql`update lab.outlook_clock set preclose_since = null`;
+    state = newOutlookClockState();
+    stage = () => ({ ready: false, reason: 'not asked' });
+    await tick('2027-12-01T23:00:00Z');
+    expect((await missed()).filter((m) => m.day === '2027-12-02')).toEqual([]);
+    await tick('2027-12-02T21:00:30Z');
+    expect((await missed()).filter((m) => m.day === '2027-12-03').map((m) => m.snapshot)).toEqual([
+      'preclose',
+    ]);
+    // Kept over a restart.
+    const [row] = await store.sql<{ since: string }[]>`
+      select to_char(preclose_since at time zone 'UTC', 'YYYY-MM-DD HH24:MI') as since
+        from lab.outlook_clock`;
+    expect(row?.since).toBe('2027-12-01 23:00');
   });
 
   it("looks at the record's backup every five minutes, and logs a standing problem once", async () => {

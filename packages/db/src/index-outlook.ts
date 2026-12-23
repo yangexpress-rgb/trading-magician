@@ -1,5 +1,6 @@
 import {
   OutlookCallInput,
+  outlookPriorSession,
   outlookSnapshotCounts,
   type OutlookCall,
   type OutlookIndex,
@@ -182,8 +183,14 @@ export async function storeOutlookSnapshot(
     day: push.day,
     snapshot: push.snapshot,
     receivedAt: at,
-    // Close-to-close is the label every snapshot carries: in time for it means in time at all.
-    counts: outlookSnapshotCounts(push.day, push.snapshot, 'cc', at),
+    // The label the snapshot is judged by: the pre-close run carries the overnight number alone,
+    // the others carry close-to-close, so in time for it means in time at all.
+    counts: outlookSnapshotCounts(
+      push.day,
+      push.snapshot,
+      push.snapshot === 'preclose' ? 'co' : 'cc',
+      at,
+    ),
   };
 }
 
@@ -241,7 +248,7 @@ const toSnapshot = (r: SnapshotRow): OutlookStoredSnapshot => ({
     : r.indexes) as OutlookStoredSnapshot['indexes'],
 });
 
-/** A session's frozen snapshots: the evening one first, then the pre-open one. */
+/** A session's frozen snapshots: the evening one, the pre-close one, then the pre-open one. */
 export async function outlookSnapshotsOn(db: Db, day: string): Promise<OutlookStoredSnapshot[]> {
   const rows = await db.execute<SnapshotRow>(
     sql`select ${SNAPSHOT_COLUMNS} from index_outlook_snapshot where day = ${day}::date
@@ -270,11 +277,41 @@ const toOutcome = (r: OutcomeRow): OutlookOutcome => ({
   ...(r.left_out ? { leftOut: r.left_out } : {}),
 });
 
+/**
+ * The first session with a pre-close overnight number, or null: from it on each row of the card
+ * and of How it went is released once (owner, 2026-12-23; ADR 0222).
+ */
+export async function outlookReleasedOnceFrom(db: Db): Promise<string | null> {
+  const [row] = await db.execute<{ day: string | null }>(
+    sql`select to_char(min(day), 'YYYY-MM-DD') as day
+          from index_outlook_snapshot where snapshot = 'preclose'`,
+  );
+  return row?.day ?? null;
+}
+
 export interface OutlookResultDay {
   day: string;
   outcomes: OutlookOutcome[];
   snapshots: OutlookStoredSnapshot[];
   calls: OutlookCall[];
+}
+
+/**
+ * The session before `day` while its result is not in: its rows stay on the card, under the next
+ * session's, until the 16:31 result (owner's review, 2026-12-23). Null once the result is stored,
+ * and for a session nothing was frozen for (none will come).
+ */
+export async function outlookAwaitingResult(
+  db: Db,
+  day: string,
+): Promise<{ day: string; snapshots: OutlookStoredSnapshot[] } | null> {
+  const prior = outlookPriorSession(day);
+  const [done] = await db.execute(
+    sql`select 1 from index_outlook_outcome where day = ${prior}::date limit 1`,
+  );
+  if (done) return null;
+  const snapshots = await outlookSnapshotsOn(db, prior);
+  return snapshots.length ? { day: prior, snapshots } : null;
 }
 
 /**

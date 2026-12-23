@@ -40,15 +40,19 @@ export const OUTLOOK_INDEX_PLAIN_NAMES: Record<OutlookIndex, string> = {
 export const OUTLOOK_LABELS = ['cc', 'oc', 'co'] as const;
 export type OutlookLabel = (typeof OUTLOOK_LABELS)[number];
 
-/** `close`: 21:30 New York the session before (owner, 2026-12-18; 16:30 until then). `preopen`: 09:10 on the day, never after 09:30. */
-export const OUTLOOK_SNAPSHOTS = ['close', 'preopen'] as const;
+/**
+ * `preclose`: 15:50 New York on the session before, ten minutes before its close (owner,
+ * 2026-12-23; reading 62). `close`: 21:30 that evening (owner, 2026-12-18; 16:30 until then), for
+ * the record only. `preopen`: 09:10 on the day, never after 09:30.
+ */
+export const OUTLOOK_SNAPSHOTS = ['preclose', 'close', 'preopen'] as const;
 export type OutlookSnapshot = (typeof OUTLOOK_SNAPSHOTS)[number];
 
 export interface OutlookSeries {
   key: string;
   index: OutlookIndex;
   label: OutlookLabel;
-  /** The overnight series is predicted in the evening only (reading 24). */
+  /** The overnight series is predicted before the prior close, and in the evening for the record. */
   snapshots: readonly OutlookSnapshot[];
 }
 
@@ -56,7 +60,7 @@ const seriesOf = (index: OutlookIndex, label: OutlookLabel): OutlookSeries => ({
   key: `index-v1-${index}-${label}`,
   index,
   label,
-  snapshots: label === 'co' ? ['close'] : OUTLOOK_SNAPSHOTS,
+  snapshots: label === 'co' ? ['preclose', 'close'] : ['close', 'preopen'],
 });
 
 /** The six series, SPX first. */
@@ -362,10 +366,47 @@ function nyInstant(day: string, clock: string): number {
 }
 
 /**
+ * The run each part of the day is released from, once (owner, 2026-12-23: "each index outlook row
+ * is released once, before the period it describes"): overnight from the run before the prior
+ * close, the session and the whole day from the 09:10 run. Nothing shown comes from the evening run.
+ */
+export const OUTLOOK_RELEASED_BY = {
+  co: 'preclose',
+  oc: 'preopen',
+  cc: 'preopen',
+} as const satisfies Record<OutlookLabel, OutlookSnapshot>;
+
+/** The overnight number is out this long before the prior close: 15:55, or 12:55 on a half day. */
+export const OUTLOOK_PRECLOSE_RELEASE_MIN = 5;
+/** The session's and the whole day's numbers are due this long before the open: 09:10. */
+export const OUTLOOK_PREOPEN_RELEASE_MIN = 20;
+
+/** The close of the trading session before `day`: when the overnight move into it starts. */
+function priorCloseAt(day: string): number {
+  return Date.parse(regularSession(outlookPriorSession(day))?.close ?? '');
+}
+
+/** When the number for a part of `day` is due in the app. */
+export function outlookReleaseAt(day: string, label: OutlookLabel): Date {
+  return new Date(
+    OUTLOOK_RELEASED_BY[label] === 'preclose'
+      ? priorCloseAt(day) - OUTLOOK_PRECLOSE_RELEASE_MIN * 60_000
+      : nyInstant(day, '09:30') - OUTLOOK_PREOPEN_RELEASE_MIN * 60_000,
+  );
+}
+
+/** When the period a number describes begins, for this rule: it must be in before then. */
+function periodStartsAt(day: string, label: OutlookLabel): number {
+  return OUTLOOK_RELEASED_BY[label] === 'preclose' ? priorCloseAt(day) : nyInstant(day, '09:30');
+}
+
+/**
  * Whether a snapshot's number for a label counts, by the server's arrival
  * time: anything must arrive before the session's 09:30 open (spec §4,
- * readings 11-12), and the evening's "opens higher" before 04:00, when
- * pre-market trading starts (reading 24). The overnight series has no
+ * readings 11-12). The overnight number of the pre-close run must arrive
+ * before the prior close, where its period starts (reading 62); the evening's,
+ * kept for the record, before 04:00, when pre-market trading starts (reading
+ * 24). The pre-close run carries nothing else, and the overnight series has no
  * pre-open prediction.
  */
 export function outlookSnapshotCounts(
@@ -374,8 +415,9 @@ export function outlookSnapshotCounts(
   label: OutlookLabel,
   receivedAt: string,
 ): boolean {
-  if (label === 'co' && snapshot !== 'close') return false;
   const at = Date.parse(receivedAt);
+  if (snapshot === 'preclose') return label === 'co' && at < priorCloseAt(day);
+  if (label === 'co' && snapshot !== 'close') return false;
   return at < nyInstant(day, label === 'co' ? '04:00' : '09:30');
 }
 
@@ -544,14 +586,22 @@ export function outlookModelNumber(
 }
 
 /**
- * The session the card is about: the next one to open while calls are taken
- * (from the prior close until 09:30), and the one under way during a session.
+ * The session the card is about: the one under way until its overnight successor is released
+ * (15:55, or 12:55 on a half day), then the next one to open (owner, 2026-12-23).
  */
 export function outlookShownDay(now: Date): string | undefined {
   const callWindow = outlookCallWindow(now);
   if (!callWindow) return undefined;
-  if (callWindow.open) return callWindow.day;
+  if (now.getTime() >= outlookReleaseAt(callWindow.day, 'co').getTime()) return callWindow.day;
   return outlookPriorSession(callWindow.day);
+}
+
+/** During a session, until its last minutes: the next session and when its overnight number is due. */
+export function outlookNextOvernight(now: Date): { day: string; at: string } | undefined {
+  const next = outlookCallWindow(now)?.day;
+  if (!next) return undefined;
+  const at = outlookReleaseAt(next, 'co');
+  return now < at ? { day: next, at: at.toISOString() } : undefined;
 }
 
 /** The trading session before `day` (YYYY-MM-DD): the prior close's session. */
@@ -596,8 +646,9 @@ export const OUTLOOK_LABEL_TAGS: Record<OutlookLabel, string> = {
 /** Each label's tooltip (owner's row-label spec v2 §1). */
 export function outlookLabelExplainer(label: OutlookLabel, prior: string): string {
   if (label === 'co')
-    return `The 9:35 AM level compared with ${prior}'s close. 9:35 is used because opening prices take a few minutes to settle.`;
-  if (label === 'oc') return "The close compared with the same day's 9:35 AM level.";
+    return `The 9:35 AM level, built from the members' prices, compared with ${prior}'s close. 9:35 is used because opening prices take a few minutes to settle.`;
+  if (label === 'oc')
+    return "The close compared with the same day's 9:35 AM level, which is built from the members' prices.";
   return `The close compared with ${prior}'s close: the overnight move and the session together.`;
 }
 
@@ -655,52 +706,94 @@ export function outlookSessionWords(day: string): string {
   });
 }
 
-export const OUTLOOK_SNAPSHOT_WORDS: Record<OutlookSnapshot, string> = {
-  close: 'Evening',
-  preopen: 'Pre-open',
-};
+/** A run by the time its numbers are due, as the card names it: "3:55 PM run", "9:10 AM run". */
+export function outlookRunName(snapshot: OutlookSnapshot, day: string): string {
+  if (snapshot === 'close') return 'evening run';
+  const at = outlookReleaseAt(day, snapshot === 'preclose' ? 'co' : 'cc');
+  return `${NY_TIME.format(at)} run`;
+}
+
+/**
+ * What a cell says while it has no number: when it is due, or that it was missed (owner's review,
+ * 2026-12-23: never an older number). Sessions before the first pre-close run (`releasedOnceFrom`,
+ * null while there is none) had no overnight number to miss.
+ */
+export function outlookMissingWords(
+  day: string,
+  label: OutlookLabel,
+  now: Date,
+  releasedOnceFrom: string | null,
+): string {
+  const at = outlookReleaseAt(day, label);
+  const time = NY_TIME.format(at);
+  if (now < at) return `due ${time}`;
+  if (now.getTime() < periodStartsAt(day, label)) return `due ${time}, not in yet`;
+  const started = releasedOnceFrom !== null && day >= releasedOnceFrom;
+  return label === 'co' && !started ? `no ${time} run yet` : 'missed';
+}
+
+/** Under the table while an overnight number is shown (spec "Pre-close overnight number" v1 §2). */
+export const OUTLOOK_PRECLOSE_LINE =
+  'The overnight number is made before the close. It cannot see the close, after-hours trading or this evening’s company news.';
 
 export interface OutlookShownNumber {
   label: OutlookLabel;
   snapshot: OutlookSnapshot;
   source: OutlookSource;
   pUp: number;
+  /** The server's clock when the snapshot arrived. */
+  receivedAt: string;
   /** False when the snapshot arrived too late for this label: shown, never scored. */
   counts: boolean;
+  /** An overnight number in after 15:55 and before the close: it counts, and is marked late. */
+  late: boolean;
   /** The trained model's number from the same snapshot, shown beside the headline. */
   model?: OutlookModelNumber;
 }
 
+/** One snapshot's lead number for a label of an index, if it carries one. */
+function numberFrom(
+  stored: OutlookStoredSnapshot | undefined,
+  index: OutlookIndex,
+  label: OutlookLabel,
+): OutlookShownNumber | undefined {
+  const ix = stored?.indexes.find((i) => i.index === index);
+  const lead = outlookLead(ix?.predictions ?? [], label, ix?.headline);
+  if (!stored || !lead) return undefined;
+  const { day, snapshot, receivedAt } = stored;
+  const model = outlookModelNumber(ix, label);
+  const counts = outlookSnapshotCounts(day, snapshot, label, receivedAt);
+  return {
+    label,
+    snapshot,
+    ...lead,
+    receivedAt,
+    counts,
+    late:
+      snapshot === 'preclose' &&
+      counts &&
+      Date.parse(receivedAt) > outlookReleaseAt(day, 'co').getTime(),
+    ...(model ? { model } : {}),
+  };
+}
+
 /**
- * The number shown per label for an index: from the newest snapshot that
- * carries one (the pre-open one once it is in, the evening one for "opens
- * higher"), with whether it arrived in time to count.
+ * The number shown per label for an index, each from the one run that releases it
+ * (`OUTLOOK_RELEASED_BY`), with whether it arrived in time to count. A run that brought nothing
+ * leaves its labels out: no other run stands in for it.
  */
 export function outlookShownNumbers(
   snapshots: readonly OutlookStoredSnapshot[],
   index: OutlookIndex,
 ): OutlookShownNumber[] {
-  const out: OutlookShownNumber[] = [];
-  for (const label of OUTLOOK_LABELS) {
-    for (const snapshot of ['preopen', 'close'] as const) {
-      // "Opens higher" is an evening number only (reading 24).
-      if (label === 'co' && snapshot !== 'close') continue;
-      const stored = snapshots.find((s) => s.snapshot === snapshot);
-      const ix = stored?.indexes.find((i) => i.index === index);
-      const lead = outlookLead(ix?.predictions ?? [], label, ix?.headline);
-      if (!stored || !lead) continue;
-      const model = outlookModelNumber(ix, label);
-      out.push({
-        label,
-        snapshot,
-        ...lead,
-        counts: outlookSnapshotCounts(stored.day, snapshot, label, stored.receivedAt),
-        ...(model ? { model } : {}),
-      });
-      break;
-    }
-  }
-  return out;
+  return OUTLOOK_LABELS.flatMap((label) => {
+    const n = numberFrom(
+      snapshots.find((s) => s.snapshot === OUTLOOK_RELEASED_BY[label]),
+      index,
+      label,
+    );
+    return n ? [n] : [];
+  });
 }
 
 export interface OutlookResultLine {
@@ -743,6 +836,8 @@ export interface OutlookResultRow {
   ret: number;
   /** The headline number the card showed, if it arrived in time to count. */
   benchmark: { source: OutlookSource; pUp: number; hit: boolean | null } | null;
+  /** The run that number came from; null without one. */
+  run: OutlookSnapshot | null;
   /** The trained model's number from the same snapshot. */
   model: { pUp: number; hit: boolean | null } | null;
   /** The owner's call: scored on the day and after the open, not at the open. */
@@ -751,31 +846,44 @@ export interface OutlookResultRow {
 
 /**
  * How a finished session went for an index, one row per series in the card's order (owner's
- * card wording spec v1 §4; order co, oc, cc from row-label spec v2): the headline number from the newest snapshot that arrived in
- * time for it, the trained model's number beside it, and the call on the day and after the open.
- * Display only: the scores themselves are stored by the ML host.
+ * card wording spec v1 §4; order co, oc, cc from row-label spec v2): the headline number that
+ * arrived in time for it, the trained model's number beside it, and the call on the day and after
+ * the open. Each number is the one the card released for its row. Sessions before `releasedOnceFrom`
+ * (the first session with a pre-close number; null while there is none) had their rows from the
+ * evening run too: those keep the number shown then, with `run` naming it. Display only: the
+ * scores themselves are stored by the ML host.
  */
 export function outlookResultRows(
   outcome: OutlookOutcome,
   snapshots: readonly OutlookStoredSnapshot[],
   calls: readonly OutlookCall[],
+  releasedOnceFrom: string | null = null,
 ): OutlookResultRow[] {
-  // Per snapshot, newest first, so a late pre-open number falls back to the evening one.
-  const shown = (['preopen', 'close'] as const).flatMap((snapshot) => {
-    const stored = snapshots.find((s) => s.snapshot === snapshot);
-    return stored ? outlookShownNumbers([stored], outcome.index) : [];
-  });
+  const once = releasedOnceFrom !== null && outcome.day >= releasedOnceFrom;
   const call = calls.find((c) => c.index === outcome.index);
   const rows: OutlookResultRow[] = [];
   for (const label of OUTLOOK_CARD_LABELS) {
     const ret = outlookReturn(outcome, label);
     if (ret === null) continue;
-    const n = shown.find((x) => x.label === label && x.counts);
+    const runs: OutlookSnapshot[] = [
+      OUTLOOK_RELEASED_BY[label],
+      ...(once ? [] : ['close' as const]),
+    ];
+    const n = runs
+      .map((run) =>
+        numberFrom(
+          snapshots.find((s) => s.snapshot === run),
+          outcome.index,
+          label,
+        ),
+      )
+      .find((x) => x?.counts);
     const modelP = n?.model?.pUp ?? null;
     rows.push({
       label,
       ret,
       benchmark: n ? { source: n.source, pUp: n.pUp, hit: outlookScore(n.pUp, ret).hit } : null,
+      run: n?.snapshot ?? null,
       model: modelP === null ? null : { pUp: modelP, hit: outlookScore(modelP, ret).hit },
       call:
         call && label !== 'co'

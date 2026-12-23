@@ -27,6 +27,40 @@ const stored = (push: Push, receivedAt: string): OutlookStoredSnapshot => ({
   receivedAt,
 });
 
+/** The overnight number into Mon Dec 21, made Fri 15:50 New York and in the app at 15:51. */
+export const PRECLOSE = stored(
+  {
+    day: '2026-12-21',
+    snapshot: 'preclose',
+    frozenAt: '2026-12-18T20:50:06.000Z',
+    version: 'preclose-1-0123456789ab',
+    codeVersion: 'index-outlook-preclose 1',
+    indexes: [
+      ix({
+        index: 'spx',
+        vix: null,
+        predictions: [
+          { label: 'co', source: 'base', pUp: 0.56 },
+          { label: 'co', source: 'vix', pUp: 0.59 },
+        ],
+        headline: [{ label: 'co', source: 'vix' }],
+        fallbacks: [],
+      }),
+      ix({
+        index: 'ndx',
+        vix: null,
+        predictions: [
+          { label: 'co', source: 'base', pUp: 0.57 },
+          { label: 'co', source: 'vix', pUp: 0.6 },
+        ],
+        headline: [{ label: 'co', source: 'base' }],
+        fallbacks: [],
+      }),
+    ],
+  },
+  '2026-12-18T20:51:20.000Z',
+);
+
 export const EVENING = stored(
   {
     day: '2026-12-21',

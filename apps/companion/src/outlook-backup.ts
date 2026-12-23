@@ -51,7 +51,7 @@ export interface OutlookCopyManifest {
 const versionsDir = (home: string) => join(home, 'lab', 'ml', 'outlook', 'versions');
 const outlookDir = (home: string) => join(home, 'lab', 'ml', 'outlook');
 /** Folders of the Phase 2 study files, kept whole in every copy (reading 47). */
-export const OUTLOOK_RESULT_FOLDERS = ['model', 'discovery'] as const;
+export const OUTLOOK_RESULT_FOLDERS = ['model', 'discovery', 'preclose'] as const;
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
 const nyClock = new Intl.DateTimeFormat('en-GB', {

@@ -8,6 +8,8 @@ import { addDays, isTradingDay, nyDate, regularSession } from '../market/calenda
 export const HOST_WATCH = {
   /** The pre-open snapshot: 9:10 AM, 20 minutes before the open. */
   preopenBeforeOpenMin: 20,
+  /** The overnight number for the next session: 10 minutes before the close, 3:50 PM or 12:50 PM (N811). */
+  precloseBeforeCloseMin: 10,
   /** The outcome: 31 minutes after the close, 4:31 PM or 1:31 PM on a half day. */
   outcomeAfterCloseMin: 31,
   /** The evening snapshot: 9:30 PM, 12 hours after the open, half days too. */
@@ -18,7 +20,7 @@ export const HOST_WATCH = {
   afterMin: 20,
 } as const;
 
-export type HostRun = 'preopen' | 'outcome' | 'evening';
+export type HostRun = 'preopen' | 'preclose' | 'outcome' | 'evening';
 
 export interface WatchedRun {
   run: HostRun;
@@ -36,12 +38,13 @@ export function hostRuns(day: string): WatchedRun[] {
     new Date(Date.parse(from) + minutes * MIN).toISOString();
   return [
     { run: 'preopen', at: at(session.open, -HOST_WATCH.preopenBeforeOpenMin) },
+    { run: 'preclose', at: at(session.close, -HOST_WATCH.precloseBeforeCloseMin) },
     { run: 'outcome', at: at(session.close, HOST_WATCH.outcomeAfterCloseMin) },
     { run: 'evening', at: at(session.open, HOST_WATCH.eveningAfterOpenMin) },
   ];
 }
 
-/** The run whose watch window holds this moment, if any. */
+/** The run whose watch window holds this moment, if any; where two overlap, the earlier. */
 export function watchedRun(now: Date): WatchedRun | undefined {
   const t = now.getTime();
   return hostRuns(nyDate(now)).find((r) => {

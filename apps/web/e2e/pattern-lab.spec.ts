@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import { createDb, setPlatformAdmin, sql } from '@tm/db';
-import { outlookShownDay } from '@tm/domain';
+import { outlookReleaseAt, outlookShownDay } from '@tm/domain';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
 
 async function makeAdmin(email: string): Promise<void> {
@@ -112,14 +112,13 @@ const status = (madeAt: string) => ({
   ],
 });
 
-/** One evening snapshot of the index outlook (N794): baselines only, SPX with a setup. */
+/** One 9:10 AM snapshot of the index outlook (N794): baselines only, SPX with a setup. */
 const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
   index,
   predictions: [
     { label: 'cc', source: 'base', pUp: 0.54 },
     { label: 'cc', source: 'vix', pUp: 0.57 },
     { label: 'oc', source: 'base', pUp: 0.53 },
-    { label: 'co', source: 'base', pUp: 0.55 },
   ],
   setups: index === 'spx' ? [{ key: 'washout', name: 'Washout bounce' }] : [],
   vix: 20,
@@ -133,6 +132,18 @@ const outlookIndexes = (['spx', 'ndx'] as const).map((index) => ({
   ...(index === 'ndx'
     ? { expectedRange: { move: 0.0174, source: 'vix_scaled', level: 20, ratio: 1.38 } }
     : {}),
+}));
+
+/** The overnight number made before the prior close (N811). */
+const overnightIndexes = (['spx', 'ndx'] as const).map((index) => ({
+  index,
+  predictions: [{ label: 'co', source: 'base', pUp: 0.55 }],
+  headline: [{ label: 'co', source: 'base' }],
+  setups: [],
+  vix: null,
+  impliedMove: null,
+  coverage: null,
+  rebuiltClose: false,
 }));
 
 test('Pattern Lab is its own section and says plainly what the host holds', async ({ page }) => {
@@ -159,12 +170,19 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   if (!shown) throw new Error('No session to show');
   const core = createDb(process.env.DATABASE_URL ?? '', { max: 1 });
   try {
-    await core.db.execute(sql`
-      insert into index_outlook_snapshot
-        (day, snapshot, received_at, frozen_at, version, code_version, indexes)
-      values (${shown}::date, 'close', now(), now(), 'baselines-e2e', 'index-outlook 1',
-              ${JSON.stringify(outlookIndexes)}::text::jsonb)
-      on conflict do nothing`);
+    // Each run's numbers as if they came in when due: a number in after its period starts is missed.
+    const runs = [
+      ['preclose', outlookReleaseAt(shown, 'co'), overnightIndexes],
+      ['preopen', outlookReleaseAt(shown, 'cc'), outlookIndexes],
+    ] as const;
+    for (const [snapshot, at, indexes] of runs)
+      await core.db.execute(sql`
+        insert into index_outlook_snapshot
+          (day, snapshot, received_at, frozen_at, version, code_version, indexes)
+        values (${shown}::date, ${snapshot}, ${at.toISOString()}::timestamptz,
+                ${at.toISOString()}::timestamptz, 'baselines-e2e', 'index-outlook 1',
+                ${JSON.stringify(indexes)}::text::jsonb)
+        on conflict do nothing`);
     await core.db.execute(sql`
       insert into index_outlook_outcome
         (day, index_id, cc, co, oc, rebuilt_close, code_version, received_at)
@@ -212,7 +230,11 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   // The prior session's weekday depends on the day the test runs.
   await expect(spxCc).toHaveAttribute('title', /^Close above \w+'s close\./);
   await expect(spxCc).toContainText('Benchmark 57%');
-  await expect(numbers.getByTestId('outlook-row-spx-co')).toContainText('Benchmark 55%');
+  await expect(spxCc).toContainText('9:10 AM run');
+  // Each row is released once, before its period: overnight from the run before the prior close.
+  const spxCo = numbers.getByTestId('outlook-row-spx-co');
+  await expect(spxCo).toContainText('Benchmark 55%');
+  await expect(spxCo).toContainText(/(3:55|12:55) PM run/);
   // The range per index, named by its source (owner, 2026-12-18): NDX no longer shows SPX's.
   await expect(outlook.getByRole('region', { name: 'S&P 500 (SPX)' })).toContainText(
     'Typical one-day move: about ±1.26% (from the VIX at 20.00).',
@@ -221,7 +243,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
     'Typical one-day move: about ±1.74% (from the VIX at 20.00, scaled to the Nasdaq-100).',
   );
   await expect(outlook.getByTestId('outlook-setups-spx')).toContainText(
-    'Washout bounce (not yet proven; evening run)',
+    'Washout bounce (not yet proven; 9:10 AM run)',
   );
   await expect(outlook.getByTestId('outlook-weights-estimated-ndx')).toContainText(
     'Weights estimated: ANT, SPCX (8.10% of the index)',
@@ -229,7 +251,7 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(outlook.getByTestId('outlook-weights-estimated-spx')).toHaveCount(0);
   await expect(outlook).toContainText('No machine-learning model has passed its tests yet');
   await expect(outlook.getByTestId('outlook-received')).toContainText(
-    'As of the last evening run (locked',
+    /Overnight: released \w+, .+ (3:55|12:55) PM ET\. Session and whole day: released .+ 9:10 AM ET\./,
   );
   // How it went (owner, 2026-12-21): one table by date, closed until opened.
   const history = outlook.getByTestId('outlook-history');

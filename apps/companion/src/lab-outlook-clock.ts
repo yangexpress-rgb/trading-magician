@@ -12,6 +12,7 @@ import { fetchIndexSeries, QUOTE_CLOSE_RULE } from './lab-index';
 import {
   ensureOutlookSchema,
   freezeSnapshot,
+  PRECLOSE_BEFORE_CLOSE_MIN,
   noteMissed,
   priorTradingDay,
   recordOutcome,
@@ -21,8 +22,9 @@ import {
 import type { OutlookSnapshot } from '@tm/domain';
 
 /**
- * The index outlook's clock on the ML host (spec §4, §9; readings 28 to 30;
- * owner, 2026-12-18): it makes the pre-open snapshot from 09:10 and the
+ * The index outlook's clock on the ML host (spec §4, §9; readings 28 to 30, 62;
+ * owner, 2026-12-18): it makes the pre-open snapshot from 09:10, the overnight
+ * number at 15:50 (12:50 on a half day; owner, 2026-12-23) and the
  * evening snapshot at 21:30 New York on trading days (owner, 2026-12-18: every
  * evening input is held by then, the publishers' SPX and VIX files included),
  * logs when each input first arrived, records what each
@@ -41,6 +43,8 @@ export const CLOCK_TICK_MS = 30_000;
 export const OUTLOOK_CLOCK = {
   /** The pre-open snapshot is due this long before the open (09:10). */
   preopenBeforeOpenMin: 20,
+  /** The overnight number for the next session is due this long before the close (15:50, 12:50 on a half day). */
+  precloseBeforeCloseMin: PRECLOSE_BEFORE_CLOSE_MIN,
   /** What finished sessions did is first recorded this long after the close (16:31): closing quotes are final then. */
   eveningAfterCloseMin: 31,
   /**
@@ -88,6 +92,8 @@ export const LAB_OUTLOOK_CLOCK_SCHEMA = [
      waiting jsonb NOT NULL DEFAULT '{}'::jsonb,
      enabled boolean NOT NULL DEFAULT false
    )`,
+  // When the pre-close run first ran on this computer: no session before it is a miss.
+  `ALTER TABLE lab.outlook_clock ADD COLUMN IF NOT EXISTS preclose_since timestamptz`,
 ];
 
 const MIN = 60_000;
@@ -270,6 +276,8 @@ export interface OutlookClockState {
   lastSeen?: Date | null;
   /** When the clock first ran on this computer: nothing before it is a miss. */
   startedAt?: Date;
+  /** When the clock first knew the pre-close run: no session before it is a miss. */
+  precloseSince?: Date;
 }
 
 export const newOutlookClockState = (): OutlookClockState => ({
@@ -302,10 +310,12 @@ async function loadClock(sql: postgres.Sql, state: OutlookClockState, now: Date)
       seen_at: Date | string;
       waiting: Record<string, string> | string | null;
       enabled: boolean;
+      preclose_since: Date | string | null;
     }[]
-  >`select started_at, seen_at, waiting, enabled from lab.outlook_clock where id = 1`;
+  >`select started_at, seen_at, waiting, enabled, preclose_since from lab.outlook_clock where id = 1`;
   state.lastSeen = asDate(row?.seen_at);
   state.startedAt = asDate(row?.started_at) ?? now;
+  state.precloseSince = asDate(row?.preclose_since) ?? now;
   if (row?.enabled) state.enabled = true;
   const waiting = typeof row?.waiting === 'string' ? JSON.parse(row.waiting) : row?.waiting;
   for (const [k, v] of Object.entries((waiting ?? {}) as Record<string, string>))
@@ -315,11 +325,13 @@ async function loadClock(sql: postgres.Sql, state: OutlookClockState, now: Date)
 async function saveClock(sql: postgres.Sql, state: OutlookClockState, now: Date): Promise<void> {
   const waiting = JSON.stringify(Object.fromEntries(state.waiting));
   await sql`
-    insert into lab.outlook_clock (id, started_at, seen_at, waiting, enabled)
+    insert into lab.outlook_clock (id, started_at, seen_at, waiting, enabled, preclose_since)
     values (1, ${iso(state.startedAt ?? now)}::timestamptz, ${iso(now)}::timestamptz,
-            ${waiting}::text::jsonb, ${state.enabled === true})
+            ${waiting}::text::jsonb, ${state.enabled === true},
+            ${iso(state.precloseSince ?? now)}::timestamptz)
     on conflict (id) do update
-      set seen_at = excluded.seen_at, waiting = excluded.waiting, enabled = excluded.enabled`;
+      set seen_at = excluded.seen_at, waiting = excluded.waiting, enabled = excluded.enabled,
+          preclose_since = coalesce(lab.outlook_clock.preclose_since, excluded.preclose_since)`;
   state.lastSeen = now;
 }
 
@@ -336,7 +348,8 @@ async function settled(
 }
 
 /**
- * Notes each snapshot whose session has opened without it, once, with the
+ * Notes each snapshot whose period has started without it (the session's open; for the
+ * pre-close one the close before it), once, with the
  * reason: what it was still waiting for, or that the companion was not
  * running (asleep, switched off, stopped) and from when to when.
  */
@@ -347,33 +360,39 @@ async function noteMisses(
 ): Promise<void> {
   const { sql } = deps;
   const started = (state.startedAt ?? now).getTime();
+  const note = async (day: string, kind: OutlookSnapshot, deadline: number, by: string) => {
+    const k = key(day, kind);
+    if (state.done.has(`missed:${k}`)) return;
+    if (!(await settled(sql, day, kind))) {
+      const waited = state.waiting.get(k);
+      // No look in the two minutes before the deadline: this computer was away.
+      const away =
+        state.lastSeen && state.lastSeen.getTime() < deadline - 2 * MIN
+          ? `the companion was not running from ${nyTime.format(state.lastSeen)} to ${nyTime.format(now)} New York time (asleep, switched off or stopped)`
+          : null;
+      const reason = waited
+        ? `Not ready by ${by}: ${waited}${away ? `; ${away}` : ''}`
+        : away
+          ? away.charAt(0).toUpperCase() + away.slice(1)
+          : `The companion did not get to it before ${by}`;
+      await noteMissed(sql, day, kind, reason);
+      deps.log?.(`index outlook: ${day} ${kind} snapshot missed: ${reason}`);
+    }
+    state.done.add(`missed:${k}`);
+    state.waiting.delete(k);
+  };
   let day = nyDate(now);
   if (!isTradingDay(day)) day = priorTradingDay(day);
   for (let i = 0; i < OUTLOOK_CLOCK.lookbackSessions; i++, day = priorTradingDay(day)) {
-    const open = Date.parse(regularSession(day)?.open ?? '');
+    const session = regularSession(day);
+    const open = Date.parse(session?.open ?? '');
     // Not opened yet, or opened before the clock ever ran on this computer.
-    if (!(open <= now.getTime()) || open <= started) continue;
-    for (const kind of ['close', 'preopen'] as const) {
-      const k = key(day, kind);
-      if (state.done.has(`missed:${k}`)) continue;
-      if (!(await settled(sql, day, kind))) {
-        const waited = state.waiting.get(k);
-        // No look in the two minutes before the open: this computer was away.
-        const away =
-          state.lastSeen && state.lastSeen.getTime() < open - 2 * MIN
-            ? `the companion was not running from ${nyTime.format(state.lastSeen)} to ${nyTime.format(now)} New York time (asleep, switched off or stopped)`
-            : null;
-        const reason = waited
-          ? `Not ready by the open: ${waited}${away ? `; ${away}` : ''}`
-          : away
-            ? away.charAt(0).toUpperCase() + away.slice(1)
-            : 'The companion did not get to it before the open';
-        await noteMissed(sql, day, kind, reason);
-        deps.log?.(`index outlook: ${day} ${kind} snapshot missed: ${reason}`);
-      }
-      state.done.add(`missed:${k}`);
-      state.waiting.delete(k);
-    }
+    if (open <= now.getTime() && open > started)
+      for (const kind of ['close', 'preopen'] as const) await note(day, kind, open, 'the open');
+    // The overnight number into the session after `day`, owed by the close of `day`.
+    const close = Date.parse(session?.close ?? '');
+    if (close <= now.getTime() && close > (state.precloseSince ?? now).getTime())
+      await note(nextTradingDay(day), 'preclose', close, `the close of ${day}`);
   }
 }
 
@@ -384,12 +403,15 @@ async function trySnapshot(
   kind: OutlookSnapshot,
   day: string,
   now: Date,
-  options: { waitForCloses: boolean; retryMs: number },
+  options: { waitForCloses?: boolean; retryMs: number },
 ): Promise<void> {
   const k = key(day, kind);
   if (state.done.has(k) || (state.next.get(k) ?? 0) > now.getTime()) return;
   state.next.set(k, now.getTime() + options.retryMs);
-  const r = await freezeSnapshot(deps, kind, { day, waitForCloses: options.waitForCloses });
+  const r = await freezeSnapshot(deps, kind, {
+    day,
+    ...(options.waitForCloses === undefined ? {} : { waitForCloses: options.waitForCloses }),
+  });
   if (r.status === 'frozen' || r.status === 'already') {
     state.waiting.delete(k);
     // Frozen but not sent: the next try sends the stored snapshot again.
@@ -478,6 +500,17 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
     await trySnapshot(deps, state, 'preopen', today, now, {
       waitForCloses: false,
       retryMs: OUTLOOK_CLOCK.retryMin * MIN,
+    });
+
+  // 15:50 to the close (12:50 on a half day): the overnight number for the next session, at
+  // every look until it is in the app (reading 62).
+  if (
+    session &&
+    t >= at(session.close, -OUTLOOK_CLOCK.precloseBeforeCloseMin) &&
+    t < at(session.close, 0)
+  )
+    await trySnapshot(deps, state, 'preclose', nextTradingDay(today), now, {
+      retryMs: 0,
     });
 
   // From 16:31 to four hours after the close: the closing quotes the evening snapshot reads, asked
