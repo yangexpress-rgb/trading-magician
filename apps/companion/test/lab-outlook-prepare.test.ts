@@ -21,12 +21,14 @@ let dir: string;
 let store: LocalStore;
 let calls: string[] = [];
 let lines: string[] = [];
+/** The members' 5-minute bars the app answers with. */
+let barFeed: Record<string, string> = {};
 
 const cloud = {
   ask: async <T>(kind: 'lab_symbol_bars' | 'index_quotes', request: unknown): Promise<T> => {
     const r = request as { from?: string; to?: string };
     calls.push(kind === 'lab_symbol_bars' ? `bars ${r.from}-${r.to}` : kind);
-    return (kind === 'lab_symbol_bars' ? { bars: {} } : { quotes: [] }) as T;
+    return (kind === 'lab_symbol_bars' ? { bars: barFeed } : { quotes: [] }) as T;
   },
 };
 const fetchText = async (url: string) => {
@@ -63,6 +65,40 @@ describe.skipIf(isRoot)('a run’s preparation on the host (reading 52)', () => 
       new Date('2026-12-21T14:10:00Z'),
     );
     expect(kinds(calls)).toEqual(['index file', 'bars 04:00-09:35', 'vx']);
+  });
+
+  it('a late pre-open run reads the pre-market to 09:05, the same as one on time (reading 63)', async () => {
+    const bar = (time: string, price: number) => ({
+      t: `2026-12-21T${time}:00Z`,
+      o: price,
+      h: price,
+      l: price,
+      c: price,
+      v: 100,
+      vw: price,
+    });
+    // 09:00, then 09:05 and 09:10 New York: only the first is finished by 09:05.
+    barFeed = {
+      AAPL: JSON.stringify([bar('14:00', 251), bar('14:05', 260), bar('14:10', 270)]),
+    };
+    const stored = async (ranAt: string) => {
+      await prepare()(
+        'preopen',
+        { day: '2026-12-21', prior: '2026-12-18' },
+        new Date(`2026-12-21T${ranAt}Z`),
+      );
+      const [row] = await store.sql`
+        select pre_bars, pre_last, pre_volume from lab.premarket
+         where day = '2026-12-21' and symbol = 'AAPL'`;
+      return { ...row };
+    };
+    lines = [];
+    const onTime = await stored('14:10:00');
+    expect(onTime).toMatchObject({ pre_bars: 1, pre_last: 251 });
+    expect(await stored('14:22:00')).toEqual(onTime);
+    expect(await stored('14:29:30')).toEqual(onTime);
+    expect(lines.filter((l) => l.includes('members traded before 09:05'))).toHaveLength(3);
+    barFeed = {};
   });
 
   it('reads the after-hours from 20:00 once the members’ closes are in, and the VIX futures last', async () => {

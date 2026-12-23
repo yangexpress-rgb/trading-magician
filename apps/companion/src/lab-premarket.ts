@@ -24,7 +24,7 @@ import { LAB_PRICE_SOURCES } from './lab-former';
  */
 
 export const PREMARKET_FROM = '04:00';
-/** The pre-open snapshot reads data up to 09:05 (spec §4). */
+/** The pre-open snapshot reads data up to 09:05, however late it runs (spec §4, reading 63). */
 export const PREMARKET_CUTOFF = '09:05';
 /** Through the first regular 5-minute bar: the open the oc label is rebuilt from (reading 1). */
 export const PREMARKET_TO = '09:35';
@@ -232,9 +232,8 @@ async function askDay(
   ask: AskBars,
   day: string,
   members: readonly { symbol: string; ticker: string }[],
-  cutoffAt: string = PREMARKET_CUTOFF,
 ): Promise<{ rows: PremarketRow[]; dropped: string[] }> {
-  const cutoff = nyInstant(day, cutoffAt);
+  const cutoff = nyInstant(day, PREMARKET_CUTOFF);
   const open = nyInstant(day, '09:30');
   const rows: PremarketRow[] = [];
   if (members.length === 0) return { rows, dropped: [] };
@@ -286,17 +285,15 @@ const storedRow = (r: PremarketRow) => ({
 
 /**
  * Fetches and stores one day; returns its counts and the rows left out as another company's.
- * `cutoff` moves the end of the pre-market summary (New York time) for a pre-open run that
- * starts late: it uses the bars up to its own time (owner, 2026-12-18). A later fetch of the
- * day with the usual 09:05 puts the stored rows back on the cut every other day has.
+ * The pre-market summary always ends at 09:05, as on every day the models were fitted on, however
+ * late the run that asks for it (spec reading 63).
  */
 export async function fetchPremarketDay(
   sql: postgres.Sql,
   ask: AskBars,
   day: string,
-  cutoff: string = PREMARKET_CUTOFF,
 ): Promise<{ members: number; withBars: number; dropped: string[] }> {
-  const { rows, dropped } = await askDay(sql, ask, day, await membersOn(sql, day), cutoff);
+  const { rows, dropped } = await askDay(sql, ask, day, await membersOn(sql, day));
   const withBars = rows.filter((r) => r.preBars > 0).length;
   await sql.begin(async (tx) => {
     await tx`delete from lab.premarket where day = ${day}::date`;
