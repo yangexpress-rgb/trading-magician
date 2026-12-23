@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-22
-- **Design refs:** N803. The owner's decisions of 2026-12-22 on three readers. Amends ADR 0140
+- **Design refs:** N803, N806. The owner's decisions of 2026-12-22 on three readers. Amends ADR 0140
   (CNN), ADR 0146 and ADR 0216 (Cboe's delayed quotes) and ADR 0152 (check 7).
 
 ## Context
@@ -47,3 +47,28 @@ follow it.
   from the consolidated feed since 2026-12-05 (N609, ADR 0160), and the flow-signals study was
   closed on 2026-12-03 without a usable edge.
 - `flow-report` still writes the fill state, the coverage and checks 6 and 8.
+
+## Amendment 2026-12-22 (N806)
+
+The test requests of decisions 1 and 2 were sent from the Mac on the evening of 2026-12-22. Each
+named the app in its User-Agent and carried no browser headers.
+
+| Request                                         | Answer                                                                                                                                     |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| CNN, the Fear & Greed address                   | 418, "You're a bot"                                                                                                                        |
+| Cboe, `_SPX.json` on the delayed-quotes address | 307, a redirect, not followed                                                                                                              |
+| Cboe, the same once more, following it once     | 307 to `https://cdn-api.cboe.com/api/global/delayed_quotes/quotes/_SPX.json`, which answered 403 with a Cloudflare block page and no quote |
+
+1. **CNN is no longer read.** The reviewer recommended this to the owner on 2026-12-22, and it takes
+   effect when the change is merged. The address and the browser headers are removed from the code, along
+   with the `FNG_POLL` and `FNG_URL` settings, so no setting can start the read again. The job, its
+   tests and their stand-in stay. The stored days stay, and every place that shows Fear & Greed
+   shows the last one with its date; the Sentiment page and Settings › Data feeds say "Not
+   updating". Strategies read the value as unknown once it is more than 3 trading days old, the
+   existing rule. The test that lists the readers now also fails if any source file names CNN's
+   site.
+2. **Cboe is unchanged.** The declared request does not get the quotes, so decision 1 leaves the
+   reader as it is and the choice with the owner: keep it by a dated permission for both uses, or
+   turn it off (`INDEX_QUOTES=off`).
+
+The reviewer asked for the second Cboe request the same evening. Cboe's delayed quotes are the one reader left that names a browser.

@@ -5,10 +5,13 @@ import { isTradingDay, nyDate, regularSession, tradingDaysBetween } from './cale
 
 /**
  * CNN's Fear & Greed Index as a stored platform series (Fear & Greed brief
- * v0.2, ADR 0140). The worker reads CNN's dataviz endpoint once each evening
- * and stores each trading day's final score once; strategies read it as the
- * daily bars of the indicator-only index FNG, and the Research › Sentiment tab
- * shows it. Nothing here calls CNN.
+ * v0.2, ADR 0140): each trading day's final score, stored once. Strategies read
+ * it as the daily bars of the indicator-only index FNG, and the Research ›
+ * Sentiment tab shows it.
+ *
+ * The app no longer reads CNN (N806, ADR 0218): CNN answers 418 to a request
+ * that names the app. The stored days stay; the evening job runs only against
+ * the tests' stand-in.
  *
  * What the step-0 spike found on 2026-12-01 (brief v0.2 corrections):
  * - every history point but the last is dated midnight UTC of its trading day,
@@ -26,21 +29,6 @@ import { isTradingDay, nyDate, regularSession, tradingDaysBetween } from './cale
 
 export const FNG_SYMBOL = 'FNG';
 export const FNG_SERIES = 'cnn_fear_greed';
-
-export const CNN_FNG_URL = 'https://production.dataviz.cnn.io/index/fearandgreed/graphdata';
-
-/**
- * The headers without which CNN answers 418 "You're a bot" (brief v0.2 §2, §8):
- * the server presents itself as CNN's own page. Yong's decision, recorded in
- * ADR 0140: staging and his own research only until CNN's terms are read.
- */
-export const CNN_FNG_HEADERS: Readonly<Record<string, string>> = {
-  'user-agent':
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-  referer: 'https://www.cnn.com/markets/fear-and-greed',
-  origin: 'https://www.cnn.com',
-  accept: 'application/json',
-};
 
 /**
  * When a trading day's value counts as final and known, New York time (brief
