@@ -93,8 +93,8 @@ The family is K4 (the stage 0 verification at `296b85f3` failed K3's fifth condi
 ## First test: result (2026-12-22)
 
 **Outcome 1: no level type beats its placebos on 2016–2019.** Of the family's 32 tests, 0 are
-BH-significant at q 0.05 and 0 pass. The owner accepted the result on 2026-12-22. The volume-profile
-family is dropped at vp-levels 1.3: it is not redefined on this data, and 2020–2024 is not fetched
+BH-significant at q 0.05 and 0 pass. The reviewer recomputed all 36 tests and accepted the result; the
+owner was informed on 2026-12-22. The volume-profile family is dropped at vp-levels 1.3: it is not redefined on this data, and 2020–2024 is not fetched
 for it.
 
 - **Run.** Once, 17:00:47 to 17:04:22 New York on 2026-12-22, from a clean checkout of `1fd32ab4`:
@@ -106,7 +106,7 @@ for it.
   is below zero, in each of the four years.
 - **Shuffled levels (seed 1).** 0 of 32 pass, and the smallest p is 0.061: the real run looks like the
   shuffled one.
-- **Check.** The owner recomputed all 36 tests from the event rows. Counts are exact; differences,
+- **Check.** The reviewer recomputed all 36 tests from the event rows. Counts are exact; differences,
   standard errors and p agree to 1e-10, net means and lower bounds to 1e-4 basis points, and no flag
   differs.
 
@@ -126,7 +126,7 @@ they are.
 Limitations:
 
 1. **Short openings.** About 8% of judged name-days have fewer than 12 bars from 09:30 to 09:45; TWAP
-   and VWAP use the bars that exist (accepted by the owner, 2026-12-22).
+   and VWAP use the bars that exist (accepted as a limitation at review, 2026-12-22).
 2. **Stage 0 used 36 tests.** Its steps 4 and 5 ran with the 36-test family, because K4 was decided in
    the same verification run. BH over 36 is slightly stricter than over 32, and no seed came near the
    allowed 3.
