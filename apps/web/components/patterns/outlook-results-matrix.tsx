@@ -66,6 +66,7 @@ function Cell({ row }: { row: OutlookResultRow | undefined }) {
           'Benchmark —'
         )}
       </span>
+      {row.run === 'close' && <span className="block text-ink-muted">evening run</span>}
       {row.model && (
         <span className="block text-ink-muted">
           ML model {chanceText(row.model.pUp)} <Mark hit={row.model.hit} />
@@ -85,7 +86,14 @@ function Cell({ row }: { row: OutlookResultRow | undefined }) {
  * How it went (owner, 2026-12-21): every finished session in one table, closed until opened. One
  * row per date with the latest on top, one column per prediction.
  */
-export function OutlookResultsMatrix({ history }: { history: readonly OutlookResult[] }) {
+export function OutlookResultsMatrix({
+  history,
+  releasedOnceFrom = null,
+}: {
+  history: readonly OutlookResult[];
+  /** The first session whose rows were each released once: earlier ones could be the evening's. */
+  releasedOnceFrom?: string | null;
+}) {
   const latest = history[0];
   if (!latest) return null;
   return (
@@ -161,7 +169,7 @@ export function OutlookResultsMatrix({ history }: { history: readonly OutlookRes
                         {s.outcomes.some((o) => o.rebuiltClose) && (
                           <span
                             className="block font-normal text-ink-muted"
-                            title="From the rebuilt close, until the official one arrives"
+                            title="From the close built from the members' prices, until the official one arrives"
                           >
                             rebuilt close
                           </span>
@@ -170,7 +178,7 @@ export function OutlookResultsMatrix({ history }: { history: readonly OutlookRes
                       {OUTLOOK_INDEXES.flatMap((index) => {
                         const outcome = s.outcomes.find((o) => o.index === index);
                         const rows = outcome
-                          ? outlookResultRows(outcome, s.snapshots, s.calls)
+                          ? outlookResultRows(outcome, s.snapshots, s.calls, releasedOnceFrom)
                           : [];
                         return OUTLOOK_CARD_LABELS.map((label) => (
                           <td

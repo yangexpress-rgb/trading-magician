@@ -5,7 +5,15 @@ vi.mock('@/app/(app)/(patterns)/pattern-lab/actions', () => ({
   recordOutlookCallAction: async () => ({}),
 }));
 import { OutlookCard } from './outlook-card';
-import { CALL, EVENING, PREOPEN, PREOPEN_PASSED, RESULT, WINDOW } from './outlook-card.fixtures';
+import {
+  CALL,
+  EVENING,
+  PRECLOSE,
+  PREOPEN,
+  PREOPEN_PASSED,
+  RESULT,
+  WINDOW,
+} from './outlook-card.fixtures';
 
 /** The index outlook card in two parts (owner's card wording spec v1, 2026-12-19). */
 const card = (over: Partial<Parameters<typeof OutlookCard>[0]> = {}) =>
@@ -16,6 +24,7 @@ const card = (over: Partial<Parameters<typeof OutlookCard>[0]> = {}) =>
       calls={[]}
       snapshots={[]}
       admin
+      now={new Date('2026-12-21T14:12:00Z')}
       today="2026-12-21"
       prefs={{ timeZone: 'America/New_York', locale: 'en-US' }}
       {...over}
@@ -31,26 +40,29 @@ const text = (html: string) =>
     .replace(/\s+/g, ' ');
 
 describe('the index outlook card', () => {
-  it('no snapshot yet: two numbered sections and when the numbers arrive', () => {
-    const t = text(card());
+  it('no number yet: the table says when each one is due', () => {
+    const html = card({ now: new Date('2026-12-18T20:56:00Z'), today: '2026-12-18' });
+    const t = text(html);
     expect(t).toContain('Session of Mon, Dec 21, 2026 · prior close Fri, Dec 18');
-    expect(t).toContain('Two views of today, side by side');
     expect(t).toContain('1. The system’s outlook');
-    expect(t).toContain(
-      'Today’s numbers appear after the evening run (about 9:30 PM on the previous trading day)',
-    );
+    expect(t).toContain('Each number comes out once, before the part of the day it describes');
     expect(t).toContain('2. Your call (optional)');
-    expect(t).not.toContain('outlook-numbers');
-    expect(card()).not.toContain('data-testid="outlook-numbers"');
+    expect(t).toContain(
+      'Mon, Dec 21, 2026 due 3:55 PM, not in yet due 9:10 AM due 9:10 AM due 3:55 PM, not in yet',
+    );
+    expect(t).toContain('Overnight: due 3:55 PM, not in yet. Session and whole day: due 9:10 AM.');
+    // The evening run is not announced any more.
+    expect(t).not.toMatch(/evening run|9:30 PM/);
   });
 
-  it('evening only: a table like How it went, benchmark and ML model in each cell, the real lock time', () => {
-    const html = card({ snapshots: [EVENING] });
+  it('from 3:55 PM to 9:10 AM: the overnight number with its run and release time', () => {
+    const html = card({
+      snapshots: [PRECLOSE],
+      now: new Date('2026-12-18T20:56:00Z'),
+      today: '2026-12-18',
+    });
     const t = text(html);
     expect(t).toContain('No machine-learning model has passed its tests yet');
-    expect(t).toContain(
-      'The chance each comparison comes out higher, worked out each trading day.',
-    );
     // Owner, 2026-12-23: the same layout as How it went, three columns per index.
     const numbers = html.slice(
       html.indexOf('data-testid="outlook-numbers"'),
@@ -61,74 +73,163 @@ describe('the index outlook card', () => {
     );
     expect(numbers.match(/<td/g)).toHaveLength(6);
     expect(text(numbers)).toContain(
-      'Mon, Dec 21, 2026 Benchmark 58% ML model 57% Benchmark 53% ML model none Benchmark 54% ML model none',
+      'Mon, Dec 21, 2026 Benchmark 59% 3:55 PM run due 9:10 AM due 9:10 AM Benchmark 57% 3:55 PM run due 9:10 AM due 9:10 AM',
     );
-    expect(html).toContain('title="Benchmark: VIX level"');
-    expect(html).toContain('title="ML model: not yet proven"');
-    expect(html).toContain('title="ML model: none found in training (uses the long-run average)"');
+    // Friday's close is not known at 3:50 PM: the VIX is Thursday's.
+    expect(html).toContain('title="Benchmark: VIX level at Thursday&#x27;s close"');
+    expect(html).toContain('title="Benchmark: long-run average"');
+    expect(t).toContain(
+      'The overnight number is made before the close. It cannot see the close, after-hours trading or this evening’s company news.',
+    );
+    expect(t).toContain(
+      'Overnight: released Fri, Dec 18, 3:51 PM ET. Session and whole day: due 9:10 AM.',
+    );
     // The full label and its explainer stay in each cell's tooltip; Monday names Friday.
     expect(html).toContain(
-      'title="Open above Friday&#x27;s close. The 9:35 AM level compared with Friday&#x27;s close. 9:35 is used because opening prices take a few minutes to settle."',
+      'title="Open above Friday&#x27;s close. The 9:35 AM level, built from the members&#x27; prices, compared with Friday&#x27;s close. 9:35 is used because opening prices take a few minutes to settle."',
     );
     expect(html).toContain(
       'title="Close above Friday&#x27;s close. The close compared with Friday&#x27;s close: the overnight move and the session together."',
     );
-    expect(t).toContain(
-      'The first two are the two parts of the day: overnight, then the session. Together they make the third.',
-    );
-    // Once per card, not per index.
     expect(t.split('Together they make the third.').length).toBe(2);
-    expect(t).toContain('Typical one-day move: about ±1.10% (from the VIX at 17.39).');
-    expect(t).toContain('As of the last evening run (locked Fri, Dec 18, 5:48 PM ET)');
-    expect(t).not.toContain('evening run Benchmark');
-    expect(t).toContain('The ML model was fitted on data through 2024.');
   });
 
-  it('evening + pre-open: the pre-market benchmark leads, evening-only rows are tagged', () => {
-    const t = text(card({ snapshots: [EVENING, PREOPEN], calls: [CALL] }));
-    expect(t).toContain('Benchmark 41% ML model 43%');
-    expect(t).toContain('Updated with pre-market data (locked Mon, Dec 21, 9:10 AM ET)');
-    expect(t).toContain('Benchmark 58% ML model 57% evening run');
+  it('nothing on the card comes from the evening run', () => {
+    const with_ = card({ snapshots: [EVENING, PRECLOSE], history: [] });
+    const without = card({ snapshots: [PRECLOSE], history: [] });
+    expect(with_).toBe(without);
+    const day = card({ snapshots: [EVENING, PRECLOSE, PREOPEN] });
+    expect(day).toBe(card({ snapshots: [PRECLOSE, PREOPEN] }));
+    expect(text(day)).not.toMatch(/evening run|9:30 PM/);
+  });
+
+  it('after 9:10 AM: every number names its run', () => {
+    const html = card({ snapshots: [EVENING, PRECLOSE, PREOPEN], calls: [CALL] });
+    const t = text(html);
+    expect(t).toContain(
+      'Mon, Dec 21, 2026 Benchmark 59% 3:55 PM run Benchmark 53% ML model none 9:10 AM run Benchmark 41% ML model 43% 9:10 AM run',
+    );
+    expect(html).toContain('title="ML model: not yet proven"');
+    expect(html).toContain('title="ML model: none found in training (uses the long-run average)"');
+    expect(t).toContain(
+      'Overnight: released Fri, Dec 18, 3:51 PM ET. Session and whole day: released Mon, Dec 21, 9:10 AM ET.',
+    );
+    expect(t).toContain('Typical one-day move: about ±1.10% (from the VIX at 17.39).');
+    expect(t).toContain('The ML model was fitted on data through 2024.');
     expect(t).toContain(
       'Pre-market by 9:05 AM: −0.21%; companies making up 93% of the index had traded.',
     );
     expect(t).toContain(
       'Your call: S&P 500 up, 70% sure. Saved 8:42 AM ET. You can change it until 9:30 AM. Why: Strong week, pre-market only a little lower',
     );
+    expect(t).not.toContain('The next overnight number');
+  });
+
+  it('during the session: when the next overnight number is due, 12:55 PM on a half day', () => {
+    const at = (now: string, day: string) =>
+      text(card({ snapshots: [], day, now: new Date(now), today: day }));
+    expect(at('2026-12-21T16:00:00Z', '2026-12-21')).toContain(
+      'The next overnight number, into Tue, Dec 22, is due today at 3:55 PM ET.',
+    );
+    expect(at('2026-12-24T16:00:00Z', '2026-12-24')).toContain(
+      'The next overnight number, into Mon, Dec 28, is due today at 12:55 PM ET.',
+    );
+  });
+
+  it('from 3:55 PM the session just ending stays under the next one, awaiting its result', () => {
+    const next = {
+      ...PRECLOSE,
+      day: '2026-12-22',
+      receivedAt: '2026-12-21T20:51:00.000Z',
+    };
+    const html = card({
+      day: '2026-12-22',
+      today: '2026-12-21',
+      now: new Date('2026-12-21T20:56:00Z'),
+      snapshots: [next],
+      awaiting: { day: '2026-12-21', snapshots: [EVENING, PRECLOSE, PREOPEN] },
+      releasedOnceFrom: '2026-12-21',
+      history: [],
+    });
+    const t = text(html);
+    expect(t).toMatch(
+      /Tue, Dec 22, 2026 Benchmark 59% 3:55 PM run due 9:10 AM.* Mon, Dec 21, 2026 awaiting result Benchmark 59% 3:55 PM run Benchmark 53% ML model none 9:10 AM run Benchmark 41%/,
+    );
+    // The row under it says what never came, not the evening's number.
+    const missed = text(
+      card({
+        day: '2026-12-22',
+        now: new Date('2026-12-21T20:56:00Z'),
+        snapshots: [next],
+        awaiting: { day: '2026-12-21', snapshots: [EVENING, PRECLOSE] },
+        releasedOnceFrom: '2026-12-21',
+        history: [],
+      }),
+    );
+    expect(missed).toContain('awaiting result Benchmark 59% 3:55 PM run missed missed');
+  });
+
+  it('a missed run says so, never an older number; a late overnight number says so', () => {
+    const missed = text(
+      card({
+        snapshots: [EVENING],
+        now: new Date('2026-12-21T15:00:00Z'),
+        releasedOnceFrom: '2026-12-21',
+      }),
+    );
+    expect(missed).toContain('Mon, Dec 21, 2026 missed missed missed missed missed missed');
+    expect(missed).toContain('Overnight: missed. Session and whole day: missed.');
+    const late = { ...PRECLOSE, receivedAt: '2026-12-18T20:57:30.000Z' };
+    expect(text(card({ snapshots: [late] }))).toContain(
+      'Benchmark 59% 3:55 PM run late: in at 3:57 PM ET',
+    );
+    const after = { ...PRECLOSE, receivedAt: '2026-12-18T21:00:10.000Z' };
+    const tooLate = text(card({ snapshots: [after], releasedOnceFrom: '2026-12-21' }));
+    expect(tooLate).toContain('Mon, Dec 21, 2026 missed due 9:10 AM');
+    expect(tooLate).toContain(
+      'Overnight: missed (in at Fri, Dec 18, 4:00 PM ET, too late to count).',
+    );
   });
 
   it('each note in the details names the run it comes from (N804)', () => {
-    const rebuiltIn = (snap: typeof EVENING) => ({
-      ...snap,
-      indexes: snap.indexes.map((i) => (i.index === 'ndx' ? { ...i, rebuiltClose: true } : i)),
-    });
-    const note = (snapshots: (typeof EVENING)[]) =>
-      text(card({ snapshots })).match(
-        /The prior close is the rebuilt one.*?\)\.( The [^.]*\.)?/,
-      )?.[0];
-    // The day the owner saw it: rebuilt in the evening, official by the pre-open run.
-    expect(note([rebuiltIn(EVENING), PREOPEN])).toBe(
-      'The prior close is the rebuilt one: the official close had not arrived (evening run). The pre-open run used the official close.',
+    const rebuilt = {
+      ...PREOPEN,
+      indexes: PREOPEN.indexes.map((i) => (i.index === 'ndx' ? { ...i, rebuiltClose: true } : i)),
+    };
+    expect(text(card({ snapshots: [PRECLOSE, rebuilt] }))).toContain(
+      'The prior close is the rebuilt one: the official close had not arrived (9:10 AM run).',
     );
-    expect(note([rebuiltIn(EVENING)])).toBe(
-      'The prior close is the rebuilt one: the official close had not arrived (evening run).',
+    const both = text(card({ snapshots: [PRECLOSE, PREOPEN] }));
+    expect(both).not.toContain('The prior close is the rebuilt one');
+    expect(both).toContain(
+      'Weights estimated: SPCX (4.12% of the index), until index fund holdings confirm them (9:10 AM run).',
     );
-    expect(note([rebuiltIn(EVENING), rebuiltIn(PREOPEN)])).toBe(
-      'The prior close is the rebuilt one: the official close had not arrived (evening run and pre-open run).',
-    );
-    expect(note([EVENING, PREOPEN])).toBeUndefined();
 
-    const evening = text(card({ snapshots: [EVENING] }));
-    const both = text(card({ snapshots: [EVENING, PREOPEN] }));
-    const weights =
-      'Weights estimated: SPCX (4.12% of the index), until index fund holdings confirm them';
-    expect(evening).toContain(`${weights} (evening run).`);
-    expect(both).toContain(`${weights} (pre-open run).`);
+    const noVix = {
+      ...PRECLOSE,
+      indexes: PRECLOSE.indexes.map((i) => ({
+        ...i,
+        predictions: i.predictions.filter((x) => x.source !== 'vix'),
+        fallbacks: [
+          {
+            label: 'co' as const,
+            source: 'vix' as const,
+            reason: 'VIX close for 2026-12-17 missing at the freeze',
+          },
+        ],
+      })),
+    };
+    // Without its VIX the overnight number is the long-run average, and the note says why.
+    const left =
+      "Left out: VIX level (open above Friday's close), VIX close for 2026-12-17 missing at the freeze (3:55 PM run).";
+    const alone = text(card({ snapshots: [noVix] }));
+    expect(alone).toContain('Benchmark 56% 3:55 PM run');
+    expect(alone).toContain(left);
 
     const more = text(
       card({
         snapshots: [
-          EVENING,
+          noVix,
           {
             ...PREOPEN,
             indexes: PREOPEN.indexes.map((i) => ({
@@ -143,9 +244,10 @@ describe('the index outlook card', () => {
         ],
       }),
     );
-    expect(more).toContain('Setups that fired: strong pre-market (not yet proven; pre-open run).');
-    expect(more).toContain('Setups not checked: 2026-12-17 missing (pre-open run).');
-    expect(more).toContain('no pre-market data (pre-open run).');
+    expect(more).toContain('Setups that fired: strong pre-market (not yet proven; 9:10 AM run).');
+    expect(more).toContain('Setups not checked: 2026-12-17 missing (9:10 AM run).');
+    expect(more).toContain('no pre-market data (9:10 AM run).');
+    expect(more).toContain(left);
   });
 
   it('the form greys How sure? with the saved percentage beside Keep my call, a dash beside No call', () => {
@@ -205,7 +307,6 @@ describe('the index outlook card', () => {
     const html = card({ today: '2026-12-19' });
     const t = text(html);
     expect(t).toContain('Two views of this session, side by side');
-    expect(t).toContain('This session’s numbers appear after the evening run');
     expect(t).not.toContain('Two views of today');
     expect(html).toContain('S&amp;P 500 on Mon, Dec 21');
     expect(html).toContain('Nasdaq-100 on Mon, Dec 21');
@@ -331,7 +432,8 @@ describe('the index outlook card', () => {
       matrix.indexOf('outlook-history-2026-12-18'),
       matrix.indexOf('outlook-history-2026-12-17'),
     );
-    expect(text(newest)).toContain('+0.11% Benchmark 58% ✓ right ML model 57% ✓ right');
+    // Before rows were released once, the overnight number was the evening's: kept, and named.
+    expect(text(newest)).toContain('+0.11% Benchmark 58% ✓ right evening run ML model 57% ✓ right');
     expect(text(newest)).toContain(
       '+0.42% Benchmark 41% ✗ wrong ML model 43% ✗ wrong You up, 60% sure ✓ right',
     );
@@ -341,6 +443,24 @@ describe('the index outlook card', () => {
     expect(last.match(/<td/g)).toHaveLength(6);
     expect(last.match(/No result/g)).toHaveLength(4);
     expect(text(last)).toContain('+0.42% Benchmark —');
+  });
+
+  it('from the first pre-close session on, How it went shows each row’s own run only', () => {
+    const at = (snapshots: (typeof RESULT)['snapshots'], from: string | null) => {
+      const html = card({ history: [{ ...RESULT, snapshots, calls: [] }], releasedOnceFrom: from });
+      return text(html.slice(html.indexOf('data-testid="outlook-history-2026-12-18"')));
+    };
+    const pre = {
+      ...PRECLOSE,
+      day: '2026-12-18',
+      frozenAt: '2026-12-17T20:50:06.000Z',
+      receivedAt: '2026-12-17T20:51:20.000Z',
+    };
+    const evening = RESULT.snapshots.filter((s) => s.snapshot === 'close');
+    expect(at([pre, ...RESULT.snapshots], '2026-12-18')).toContain('+0.11% Benchmark 59% ✓ right');
+    // Its pre-close run missed: the evening number does not stand in.
+    expect(at(evening, '2026-12-17')).toContain('+0.11% Benchmark — ');
+    expect(at(evening, null)).toContain('+0.11% Benchmark 58% ✓ right evening run');
   });
 
   it('no matrix without finished sessions', () => {

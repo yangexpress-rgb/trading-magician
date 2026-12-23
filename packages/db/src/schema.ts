@@ -4701,7 +4701,7 @@ export const indexOutlookSnapshots = pgTable(
     id: id(),
     /** The session predicted (New York date). */
     day: date('day').notNull(),
-    /** close (16:30 the session before) or preopen (09:10 on the day). */
+    /** preclose (15:50 the session before, N811), close (that evening) or preopen (09:10 on the day). */
     snapshot: text('snapshot').notNull(),
     /** The server's clock when the snapshot arrived. */
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
@@ -4714,7 +4714,7 @@ export const indexOutlookSnapshots = pgTable(
   },
   (t) => [
     uniqueIndex('index_outlook_snapshot_day_uq').on(t.day, t.snapshot),
-    check('index_outlook_snapshot_kind', sql`${t.snapshot} in ('close', 'preopen')`),
+    check('index_outlook_snapshot_kind', sql`${t.snapshot} in ('preclose', 'close', 'preopen')`),
   ],
 );
 
