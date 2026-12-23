@@ -11,7 +11,8 @@ drift apart.
 
 The inputs are read from the JSON, never drawn again to check it: numpy's
 normal and lognormal draws can differ in the last digit between machines (a
-Mac's chip rounds "mean + spread x draw" once, Linux twice).
+Mac's chip rounds "mean + spread x draw" once, Linux twice). So no test notices
+a changed case generator here: after changing one, regenerate the fixture by hand.
 
 Regenerate (from apps/ml-trainer):  python -m tests.standings_parity
 """
