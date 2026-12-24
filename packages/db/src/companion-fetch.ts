@@ -78,6 +78,11 @@ export const COMPANION_FETCH_KINDS = [
    * market-data store, read as Railway's back tests read them (ADR 0223, N816). Admins only.
    */
   'core_mirror',
+  /**
+   * N817: the Mac Studio (the ML host) asks for the next back test waiting for it. The worker
+   * claims it, builds its work package from Core (buildWorkPackage) and hands it over.
+   */
+  'backtest_claim',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
@@ -258,6 +263,14 @@ export const FETCH_REQUESTS = {
   alpaca_probe: z.object({ check: z.enum(['first', 'second']).optional() }),
   /** One page of a mirrored Core dataset (N816): dataset, cursor, updatedSince, limit. */
   core_mirror: CoreMirrorRequest,
+  /** N817: the Studio's commit and its market store, recorded on the run it is handed. */
+  backtest_claim: z.object({
+    commit: z
+      .string()
+      .regex(/^[0-9a-f]{7,64}$/)
+      .nullable(),
+    store: z.object({ version: z.string().min(1).max(64), dataThrough: day.nullable() }),
+  }),
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -373,6 +386,17 @@ export interface FetchAnswers {
   index_quotes: IndexQuotesAnswer;
   alpaca_probe: AlpacaProbeAnswer;
   core_mirror: CoreMirrorAnswer;
+  backtest_claim: BacktestClaimAnswer;
+}
+
+/**
+ * N817: a back test for the Mac Studio, or none. `package` is the run's work package as
+ * `encodeWorkPackage` (@tm/backtest) writes it. `skipped` lists runs the worker ended or
+ * handed back while looking (a data problem before the bars, or options legs).
+ */
+export interface BacktestClaimAnswer {
+  run: { runId: string; leaseSeconds: number; package: string } | null;
+  skipped: { runId: string; outcome: 'failed' | 'options_wait' }[];
 }
 
 /**

@@ -123,7 +123,8 @@ export type FetchKind =
   | 'index_quotes'
   | 'alpaca_probe'
   /** One page of Core's non-bar inputs for the Studio market-data store (N816). */
-  | 'core_mirror';
+  | 'core_mirror'
+  | 'backtest_claim';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),
@@ -131,6 +132,14 @@ export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('failed'), error: z.string() }),
 ]);
 export type FetchState = z.infer<typeof FetchState>;
+const BacktestHeartbeatReply = z.object({
+  cancelRequested: z.boolean(),
+  leaseSeconds: z.number(),
+});
+const BacktestStatusReply = z.object({ status: z.string() });
+export type BacktestReleaseReason = 'outlook_window' | 'stopping';
+/** A result can be tens of MB; it gets longer than an ordinary call. */
+const RESULT_TIMEOUT_MS = 10 * 60_000;
 const ErrorReply = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
 /** Cloud codes that mean this pairing will never work again. */
@@ -177,7 +186,7 @@ export class CompanionClient {
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  hello(input: { version: string; platform: string }): Promise<HelloReply> {
+  hello(input: { version: string; platform: string; commit?: string }): Promise<HelloReply> {
     return this.call('POST', '/hello', HelloReply, input);
   }
 
@@ -230,6 +239,55 @@ export class CompanionClient {
     return this.call('GET', `/fetches/${encodeURIComponent(fetchId)}`, FetchState);
   }
 
+  /** N817: renews the lease on a back test this computer holds; says whether a cancel was asked. */
+  backtestHeartbeat(
+    runId: string,
+    progress: { stage: 'loading' | 'simulating' | 'saving'; done: number; total: number },
+  ): Promise<z.infer<typeof BacktestHeartbeatReply>> {
+    return this.call(
+      'POST',
+      this.backtestPath(runId, 'heartbeat'),
+      BacktestHeartbeatReply,
+      progress,
+    );
+  }
+
+  /** N817: stores a back test's result: `resultJson` is `encodeValue(result)` as JSON text. */
+  backtestComplete(
+    runId: string,
+    resultJson: string,
+    store: { version: string; dataThrough: string | null },
+  ): Promise<z.infer<typeof BacktestStatusReply>> {
+    return this.call('POST', this.backtestPath(runId, 'complete'), BacktestStatusReply, undefined, {
+      raw: `{"result":${resultJson},"store":${JSON.stringify(store)}}`,
+      timeoutMs: RESULT_TIMEOUT_MS,
+    });
+  }
+
+  /** N817: ends a back test as failed with words for the person. */
+  backtestFail(runId: string, message: string): Promise<z.infer<typeof BacktestStatusReply>> {
+    return this.call('POST', this.backtestPath(runId, 'fail'), BacktestStatusReply, {
+      message: message.slice(0, 2_000),
+    });
+  }
+
+  /** N817: hands a back test back to the queue, its attempt not counted. */
+  backtestRelease(
+    runId: string,
+    reason: BacktestReleaseReason,
+  ): Promise<z.infer<typeof BacktestStatusReply>> {
+    return this.call('POST', this.backtestPath(runId, 'release'), BacktestStatusReply, { reason });
+  }
+
+  /** N817: ends a back test whose cancel was asked. */
+  backtestCanceled(runId: string): Promise<z.infer<typeof BacktestStatusReply>> {
+    return this.call('POST', this.backtestPath(runId, 'canceled'), BacktestStatusReply, {});
+  }
+
+  private backtestPath(runId: string, action: string): string {
+    return `/backtests/${encodeURIComponent(runId)}/${action}`;
+  }
+
   /** Pushes not applied yet, or refused. */
   async openPushes(): Promise<PushSummary[]> {
     return (await this.call('GET', '/pushes?open=1', PushesReply)).pushes;
@@ -240,19 +298,21 @@ export class CompanionClient {
     path: string,
     schema: z.ZodType<T>,
     body?: unknown,
+    options: { raw?: string; timeoutMs?: number } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.options.token}`,
       accept: 'application/json',
     };
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    const text = options.raw ?? (body !== undefined ? JSON.stringify(body) : undefined);
+    if (text !== undefined) headers['content-type'] = 'application/json';
     let response: Response;
     try {
       response = await this.fetcher(`${this.base}${path}`, {
         method,
         headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        ...(text !== undefined ? { body: text } : {}),
+        signal: AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs),
       });
     } catch (error) {
       throw new CompanionApiError(
@@ -261,10 +321,10 @@ export class CompanionClient {
         `Could not reach Trading Magician: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const text = await response.text();
+    const reply = await response.text();
     let parsed: unknown = null;
     try {
-      parsed = text ? JSON.parse(text) : null;
+      parsed = reply ? JSON.parse(reply) : null;
     } catch {
       parsed = null;
     }

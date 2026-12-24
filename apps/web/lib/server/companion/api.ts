@@ -1,4 +1,18 @@
+import { decodeValue, type BacktestResult } from '@tm/backtest';
 import {
+  completeRun,
+  failRun,
+  finishCanceled,
+  heartbeatRun,
+  recordStudioStore,
+  releaseRun,
+  STUDIO_LEASE_SECONDS,
+  STUDIO_RESULT_MAX_BYTES,
+  StudioBacktestProgress,
+  StudioBacktestResult,
+  studioRunOwner,
+  studioWorkerId,
+  type ResearchTx,
   isPlatformAdmin,
   companionHello,
   companionInstruments,
@@ -49,6 +63,11 @@ export const COMPANION_PAGE_SIZE = 1000;
 export interface CompanionDeps {
   db: Database;
   now?: () => Date;
+  /**
+   * N817: where a Studio back test's trades go (the Research Store, ADR 0115), for a tenant;
+   * absent, beside the run in Core.
+   */
+  research?: (userId: string) => ResearchTx | undefined;
 }
 
 export interface CompanionContext {
@@ -106,6 +125,11 @@ export async function withCompanion(
 const HelloBody = z.object({
   version: z.string().min(1).max(40),
   platform: z.string().min(1).max(40),
+  /** N817: the code commit the companion runs; older companions leave it out. */
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
 });
 
 /** POST /api/companion/v1/hello: the companion is alive; returns who it acts for. */
@@ -312,5 +336,136 @@ export function handleFetchAnswer(
     const state = await asUser((tx) => takeCompanionFetch(tx, cred.connectionId, fetchId));
     if (!state) return refuse(404, 'not_found', 'No such request (answers are handed over once)');
     return json(state);
+  });
+}
+
+/** What the Studio may do with a back test it holds (N817). */
+export const STUDIO_BACKTEST_ACTIONS = [
+  'heartbeat',
+  'complete',
+  'fail',
+  'release',
+  'canceled',
+] as const;
+export type StudioBacktestAction = (typeof STUDIO_BACKTEST_ACTIONS)[number];
+
+/** Largest body of every action but `complete`. */
+const STUDIO_ACTION_MAX_BYTES = 20_000;
+
+const StoreBody = z.object({
+  version: z.string().min(1).max(64),
+  dataThrough: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+});
+const STUDIO_BODIES = {
+  heartbeat: StudioBacktestProgress,
+  /** `result` is the result as `encodeValue` (@tm/backtest) writes it: nothing is lost. */
+  complete: z.object({ result: z.unknown(), store: StoreBody }),
+  fail: z.object({ message: z.string().min(1).max(2_000) }),
+  release: z.object({ reason: z.enum(['outlook_window', 'stopping']) }),
+  canceled: z.object({}),
+} as const;
+
+const LEASE_LOST =
+  'This computer no longer holds this back test (its lease ended or the run finished)';
+
+/**
+ * POST /api/companion/v1/backtests/<id>/<action> (N817): the Mac Studio's side of a back test
+ * it claimed through the `backtest_claim` request. Only the pairing that holds the run's lease
+ * (`studio:<connection id>`) is answered; the run is then read and written inside its owner's
+ * tenant, by the same functions Railway's worker calls.
+ *
+ * - heartbeat `{stage, done, total}`: renews the lease, keeps the progress; says whether a
+ *   cancel was asked.
+ * - complete `{result, store}`: stores the result (checked, at most 64 MB) and the store version.
+ * - fail `{message}`: ends the run as failed with that message.
+ * - release `{reason}`: hands the run back to the queue, the attempt not counted (an outlook
+ *   window is near, or the companion is stopping).
+ * - canceled `{}`: ends a run whose cancel was asked.
+ */
+export function handleStudioBacktest(
+  request: Request,
+  deps: CompanionDeps,
+  runId: string,
+  action: string,
+): Promise<Response> {
+  return withCompanion(request, deps, async ({ cred }) => {
+    if (!z.uuid().safeParse(runId).success) return refuse(400, 'bad_request', 'Not a run id');
+    if (!(STUDIO_BACKTEST_ACTIONS as readonly string[]).includes(action))
+      return refuse(404, 'not_found', 'No such back-test action');
+    const act = action as StudioBacktestAction;
+    const max = act === 'complete' ? STUDIO_RESULT_MAX_BYTES : STUDIO_ACTION_MAX_BYTES;
+    if (Number(request.headers.get('content-length') ?? '0') > max)
+      return refuse(413, 'too_large', 'The body is too large');
+    let body: unknown;
+    try {
+      const text = await request.text();
+      if (Buffer.byteLength(text) > max) return refuse(413, 'too_large', 'The body is too large');
+      body = text ? JSON.parse(text) : {};
+    } catch {
+      return refuse(400, 'bad_request', 'The body must be JSON');
+    }
+    const parsed = STUDIO_BODIES[act].safeParse(body);
+    if (!parsed.success) return refuse(400, 'bad_request', `The ${act} body is malformed`);
+
+    const owner = await studioRunOwner(deps.db, runId, cred.connectionId);
+    if (!owner) return refuse(409, 'lease_lost', LEASE_LOST);
+    const worker = studioWorkerId(cred.connectionId);
+    const asOwner = <T>(f: (tx: Transaction) => Promise<T>) =>
+      withTenant(deps.db, { userId: owner }, f);
+
+    switch (act) {
+      case 'heartbeat': {
+        const progress = parsed.data as z.infer<typeof StudioBacktestProgress>;
+        const lease = await asOwner((tx) =>
+          heartbeatRun(tx, runId, worker, STUDIO_LEASE_SECONDS, progress),
+        );
+        if (!lease) return refuse(409, 'lease_lost', LEASE_LOST);
+        return json({ cancelRequested: lease.cancelRequested, leaseSeconds: STUDIO_LEASE_SECONDS });
+      }
+      case 'complete': {
+        const { result: encoded, store } = parsed.data as z.infer<typeof STUDIO_BODIES.complete>;
+        let result: unknown;
+        try {
+          result = decodeValue(encoded);
+        } catch {
+          return refuse(400, 'bad_payload', 'The result could not be read');
+        }
+        // Checked for shape only; the result is stored exactly as decoded.
+        if (!StudioBacktestResult.safeParse(result).success)
+          return refuse(400, 'bad_payload', 'The result is malformed');
+        const status = await asOwner(async (tx) => {
+          if (!(await recordStudioStore(tx, runId, worker, store))) return null;
+          return completeRun(
+            tx,
+            owner,
+            runId,
+            worker,
+            result as BacktestResult,
+            deps.research?.(owner),
+          );
+        });
+        if (!status) return refuse(409, 'lease_lost', LEASE_LOST);
+        return json({ status });
+      }
+      case 'fail': {
+        const { message } = parsed.data as z.infer<typeof STUDIO_BODIES.fail>;
+        const failed = await asOwner((tx) => failRun(tx, runId, worker, message));
+        if (!failed) return refuse(409, 'lease_lost', LEASE_LOST);
+        return json({ status: 'failed' });
+      }
+      case 'release': {
+        const released = await asOwner((tx) => releaseRun(tx, runId, worker));
+        if (!released) return refuse(409, 'lease_lost', LEASE_LOST);
+        return json({ status: 'queued' });
+      }
+      case 'canceled': {
+        const status = await asOwner((tx) => finishCanceled(tx, runId, worker));
+        if (!status) return refuse(409, 'not_canceled', 'No cancel was asked for this back test');
+        return json({ status });
+      }
+    }
   });
 }

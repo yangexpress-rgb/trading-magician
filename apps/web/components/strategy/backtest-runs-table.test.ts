@@ -44,6 +44,10 @@ function run(
     progress: null,
     ranOn: null,
     ranCommit: null,
+    claimedUnder: null,
+    storeVersion: null,
+    dataThrough: null,
+    waitingFor: null,
     failure: null,
     provenance: {
       key: 'alpaca-sip',

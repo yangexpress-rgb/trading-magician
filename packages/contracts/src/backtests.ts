@@ -83,6 +83,17 @@ export interface BacktestRunSummaryDto {
   /** N812: the runner that ran it (such as "Mac Studio") and its code commit; null if not recorded. */
   ranOn: string | null;
   ranCommit: string | null;
+  /** N817: the "Back tests run on" setting the run was claimed under; null while queued. */
+  claimedUnder: 'railway' | 'studio' | null;
+  /** N817 (ADR 0223): a Studio run's market-store version and data-through day; else null. */
+  storeVersion: string | null;
+  dataThrough: string | null;
+  /**
+   * N817: why a queued run waits while back tests run on the Mac Studio: `studio` (waiting for
+   * it), `studio_offline` (it has not been in contact for 35 minutes) or `studio_options` (the
+   * Studio does not run options back tests yet); null when Railway's worker will take it.
+   */
+  waitingFor: 'studio' | 'studio_offline' | 'studio_options' | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */
