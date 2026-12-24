@@ -1,7 +1,17 @@
-import { DEFAULT_BACKTEST_INPUTS } from '@tm/backtest';
+import {
+  decodeWorkPackage,
+  DEFAULT_BACKTEST_INPUTS,
+  encodeWorkPackage,
+  runWorkPackage,
+  type BacktestInputs,
+} from '@tm/backtest';
 import {
   addSeedUnderlyings,
+  claimBacktestRun,
+  completeRun,
   createFeed,
+  failRun,
+  loadRunWork,
   createStrategy,
   getBacktest,
   listBacktestTrades,
@@ -34,7 +44,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { processNextRun, type BacktestWorkerOptions } from '../src/backtests';
+import { buildWorkPackage } from '../src/backtest-package';
+import { processNextRun, userMessage, type BacktestWorkerOptions } from '../src/backtests';
 import type { OptionsHistory } from '../src/options-trading/backtest-data';
 import { createScenario, syntheticFeed } from './earnings-breakout-scenario';
 
@@ -43,8 +54,64 @@ import { createScenario, syntheticFeed } from './earnings-breakout-scenario';
  * fixtures/work-package were recorded from the worker before the run was split
  * into a work package and its simulation (UPDATE_GOLDEN=1 records them again).
  * Each fixture runs through processNextRun and must store the same summary,
- * the same result and every trade exactly as then.
+ * the same result and every trade exactly as then; and again with its work
+ * package sent through JSON and run apart from the worker, as the Studio
+ * will run it, with the same outcome.
  */
+
+/** How a fixture runs: the worker's processNextRun, or its package through JSON. */
+type Via = 'worker' | 'json';
+const VIA: Via[] = ['worker', 'json'];
+
+/**
+ * Runs the next queued back test. Through JSON: claim it, build its package
+ * from Core, encode and decode it, run it with the same bars, and store the
+ * result (or the failure) as the worker would.
+ */
+async function execute(options: BacktestWorkerOptions, via: Via): Promise<void> {
+  if (via === 'worker') {
+    await processNextRun(options);
+    return;
+  }
+  const { db } = options;
+  const workerId = 'w-json';
+  const claim = await claimBacktestRun(db, workerId, { leaseSeconds: 120, maxAttempts: 3 });
+  if (!claim) throw new Error('Nothing queued');
+  const { runId, userId } = claim;
+  const inTenant = <T>(fn: (tx: Transaction) => Promise<T>) => withTenant(db, { userId }, fn);
+  const work = await inTenant((tx) => loadRunWork(tx, runId, workerId));
+  if (!work) throw new Error('The run was lost');
+  const bars =
+    typeof options.provider === 'function'
+      ? options.provider(userId, { background: work.inputs.interval === '5m' })
+      : options.provider;
+  try {
+    const built = await buildWorkPackage(
+      {
+        db,
+        userId,
+        inTenant,
+        ...(options.resolveUniverse ? { resolveUniverse: options.resolveUniverse } : {}),
+        stage: () => () => undefined,
+        onProgress: async () => undefined,
+      },
+      runId,
+      work,
+    );
+    const text = encodeWorkPackage(built);
+    const pkg = decodeWorkPackage(text);
+    expect(pkg).toEqual(built);
+    expect(encodeWorkPackage(pkg)).toBe(text);
+    const ran = await runWorkPackage(pkg, {
+      bars,
+      ...(options.optionsHistory ? { optionsHistory: options.optionsHistory } : {}),
+    });
+    if (ran.status !== 'done') throw new Error(`The run stopped: ${ran.status}`);
+    await inTenant((tx) => completeRun(tx, userId, runId, workerId, ran.result));
+  } catch (error) {
+    await inTenant((tx) => failRun(tx, runId, workerId, userMessage(error)));
+  }
+}
 
 const GOLDEN = join(import.meta.dirname, 'fixtures', 'work-package');
 const UPDATE = process.env.UPDATE_GOLDEN === '1';
@@ -108,7 +175,7 @@ async function stored(
  * Compares with the golden file: the summary and every trade in full, and the
  * whole result (equity, conditions, warnings, data quality) by its digest.
  */
-function expectGolden(name: string, got: Awaited<ReturnType<typeof stored>>) {
+function expectGolden(name: string, got: Awaited<ReturnType<typeof stored>>, via: Via) {
   const file = join(GOLDEN, `${name}.json`);
   const { result, ...rest } = got;
   const golden = {
@@ -116,7 +183,7 @@ function expectGolden(name: string, got: Awaited<ReturnType<typeof stored>>) {
     resultSha256: createHash('sha256').update(JSON.stringify(result)).digest('hex'),
     resultHead: JSON.stringify(result)?.slice(0, 2000) ?? null,
   };
-  if (UPDATE || !existsSync(file)) {
+  if ((UPDATE && via === 'worker') || !existsSync(file)) {
     if (!UPDATE) throw new Error(`No golden file ${name}.json: run with UPDATE_GOLDEN=1`);
     mkdirSync(GOLDEN, { recursive: true });
     writeFileSync(file, `${JSON.stringify(golden, null, 1)}\n`);
@@ -202,9 +269,10 @@ describe('one back-test code path (N814): demo fixtures', () => {
   });
 
   async function runOne(
+    via: Via,
     name: string,
     definition: StrategyDefinition | MachineDefinition,
-    inputs: Partial<typeof DEFAULT_BACKTEST_INPUTS>,
+    inputs: Partial<BacktestInputs> & { from: string; to: string },
     options: Partial<BacktestWorkerOptions> = {},
     /** SPY is a real listing: the paper account then trades US listings (ADR 0018). */
     us = false,
@@ -217,14 +285,17 @@ describe('one back-test code path (N814): demo fixtures', () => {
     const run = await asUser((tx) =>
       startBacktest(tx, userId, s.id, { ...DEFAULT_BACKTEST_INPUTS, ...inputs }),
     );
-    await processNextRun({
-      db: t.app.db,
-      provider: demo,
-      workerId: 'w-golden',
-      logger: quiet,
-      heartbeatMs: 0,
-      ...options,
-    });
+    await execute(
+      {
+        db: t.app.db,
+        provider: demo,
+        workerId: 'w-golden',
+        logger: quiet,
+        heartbeatMs: 0,
+        ...options,
+      },
+      via,
+    );
     return stored(t, asUser, run.id);
   }
 
@@ -424,41 +495,46 @@ describe('one back-test code path (N814): demo fixtures', () => {
     };
   }
 
-  it('a daily stock strategy', async () => {
+  it.each(VIA)('a daily stock strategy (%s)', async (via) => {
     expectGolden(
       'stock-1d',
-      await runOne('Crossover', crossover(), { from: '2023-01-03', to: '2023-12-29' }),
+      await runOne(via, 'Crossover', crossover(), { from: '2023-01-03', to: '2023-12-29' }),
+      via,
     );
   });
 
-  it('a 5-minute stock strategy', async () => {
+  it.each(VIA)('a 5-minute stock strategy (%s)', async (via) => {
     expectGolden(
       'stock-5m',
-      await runOne('Crossover 5m', crossover('5m'), { from: '2023-03-01', to: '2023-03-31' }),
+      await runOne(via, 'Crossover 5m', crossover('5m'), { from: '2023-03-01', to: '2023-03-31' }),
+      via,
     );
   });
 
-  it('a state machine', async () => {
+  it.each(VIA)('a state machine (%s)', async (via) => {
     expectGolden(
       'machine',
-      await runOne('Machine', machine(), { from: '2025-01-02', to: '2026-09-30' }),
+      await runOne(via, 'Machine', machine(), { from: '2025-01-02', to: '2026-09-30' }),
+      via,
     );
   });
 
-  it('a strategy reading options signals', async () => {
+  it.each(VIA)('a strategy reading options signals (%s)', async (via) => {
     expectGolden(
       'option-signals',
       await runOne(
+        via,
         'Wide moves',
         expectedMoveRule(),
         { from: '2026-08-10', to: '2026-10-16' },
         { provider: spyBars },
         true,
       ),
+      via,
     );
   });
 
-  it('a Wheel (options process) fetching contract bars as it picks', async () => {
+  it.each(VIA)('a Wheel (options process) fetching contract bars as it picks (%s)', async (via) => {
     const was = process.env.OPTIONS_TRADING_ENABLED;
     process.env.OPTIONS_TRADING_ENABLED = 'true';
     try {
@@ -481,12 +557,14 @@ describe('one back-test code path (N814): demo fixtures', () => {
       expectGolden(
         'wheel',
         await runOne(
+          via,
           'Wheel',
           wheel,
           { from: '2024-03-01', to: '2024-06-28' },
           { provider: climb(50, 0.02), optionsHistory: () => history },
           true,
         ),
+        via,
       );
     } finally {
       if (was === undefined) delete process.env.OPTIONS_TRADING_ENABLED;
@@ -494,25 +572,29 @@ describe('one back-test code path (N814): demo fixtures', () => {
     }
   });
 
-  it('a run with no bars in its dates fails on that before its signal reads', async () => {
-    const late: HistoricalDataProvider = {
-      ...spyBars,
-      getBars: async (req) => {
-        const r = await spyBars.getBars(req);
-        return { ...r, bars: r.bars.filter((b) => b.start.slice(0, 10) > req.to) };
-      },
-    };
-    // Its options signals start in August 2026: a second problem, after the first.
-    const got = await runOne(
-      'No bars',
-      expectedMoveRule(),
-      { from: '2025-08-11', to: '2025-10-17' },
-      { provider: late },
-      true,
-    );
-    expect(got.status).toBe('failed');
-    expectGolden('fails-no-bars', got);
-  });
+  it.each(VIA)(
+    'a run with no bars in its dates fails on that before its signal reads (%s)',
+    async (via) => {
+      const late: HistoricalDataProvider = {
+        ...spyBars,
+        getBars: async (req) => {
+          const r = await spyBars.getBars(req);
+          return { ...r, bars: r.bars.filter((b) => b.start.slice(0, 10) > req.to) };
+        },
+      };
+      // Its options signals start in August 2026: a second problem, after the first.
+      const got = await runOne(
+        via,
+        'No bars',
+        expectedMoveRule(),
+        { from: '2025-08-11', to: '2025-10-17' },
+        { provider: late },
+        true,
+      );
+      expect(got.status).toBe('failed');
+      expectGolden('fails-no-bars', got, via);
+    },
+  );
 });
 
 describe('one back-test code path (N814): group fixtures', () => {
@@ -521,100 +603,121 @@ describe('one back-test code path (N814): group fixtures', () => {
     await t?.drop();
   });
 
-  it('a Selection group over a list, ranked, reading earnings', async () => {
-    t = await createTestDatabase();
-    const scenario = await createScenario(t, {
-      members: 12,
-      from: '2025-11-10',
-      to: '2026-11-06',
-      price: '1d',
-      earnings: true,
-      ranking: true,
-    });
-    const started = await scenario.start();
-    if (!('runId' in started)) throw new Error(started.refused);
-    await processNextRun({
-      db: t.app.db,
-      provider: syntheticFeed().provider,
-      workerId: 'w-golden',
-      logger: quiet,
-      heartbeatMs: 0,
-    });
-    expectGolden('group-list', await stored(t!, scenario.asUser, started.runId));
-    await t.drop();
-    t = undefined;
-  }, 60_000);
+  it.each(VIA)(
+    'a Selection group over a list, ranked, reading earnings (%s)',
+    async (via) => {
+      t = await createTestDatabase();
+      const scenario = await createScenario(t, {
+        members: 12,
+        from: '2025-11-10',
+        to: '2026-11-06',
+        price: '1d',
+        earnings: true,
+        ranking: true,
+      });
+      const started = await scenario.start();
+      if (!('runId' in started)) throw new Error(started.refused);
+      await execute(
+        {
+          db: t.app.db,
+          provider: syntheticFeed().provider,
+          workerId: 'w-golden',
+          logger: quiet,
+          heartbeatMs: 0,
+        },
+        via,
+      );
+      expectGolden('group-list', await stored(t!, scenario.asUser, started.runId), via);
+      await t.drop();
+      t = undefined;
+    },
+    60_000,
+  );
 
-  it('a built-in group with point-in-time members', async () => {
-    t = await createTestDatabase();
-    const scenario = await createScenario(t, {
-      members: 10,
-      from: '2025-11-10',
-      to: '2026-11-06',
-      price: '1d',
-      earnings: false,
-      ranking: true,
-      universe: 'sp500',
-    });
-    const started = await scenario.start();
-    if (!('runId' in started)) throw new Error(started.refused);
-    await processNextRun({
-      db: t.app.db,
-      provider: syntheticFeed().provider,
-      workerId: 'w-golden',
-      logger: quiet,
-      heartbeatMs: 0,
-      resolveUniverse: async () => ({
-        ids: scenario.ids,
-        warnings: ['Membership is as of 2026-11-01'],
-        // Two members join part way, one leaves.
-        spans: new Map(
-          scenario.ids.map((id, i) => [
-            id,
-            i === 1
-              ? [{ from: '2026-03-02', to: null }]
-              : i === 2
-                ? [{ from: '2025-01-02', to: '2026-06-01' }]
-                : i === 3
-                  ? [{ from: '2026-05-01', to: null }]
-                  : [{ from: '2020-01-02', to: null }],
-          ]),
-        ),
-        coverage: { label: 'S&P 500', asOf: '2026-11-01', pointInTime: true, members: 10 },
-      }),
-    });
-    expectGolden('group-builtin', await stored(t!, scenario.asUser, started.runId));
-    await t.drop();
-    t = undefined;
-  }, 60_000);
+  it.each(VIA)(
+    'a built-in group with point-in-time members (%s)',
+    async (via) => {
+      t = await createTestDatabase();
+      const scenario = await createScenario(t, {
+        members: 10,
+        from: '2025-11-10',
+        to: '2026-11-06',
+        price: '1d',
+        earnings: false,
+        ranking: true,
+        universe: 'sp500',
+      });
+      const started = await scenario.start();
+      if (!('runId' in started)) throw new Error(started.refused);
+      await execute(
+        {
+          db: t.app.db,
+          provider: syntheticFeed().provider,
+          workerId: 'w-golden',
+          logger: quiet,
+          heartbeatMs: 0,
+          resolveUniverse: async () => ({
+            ids: scenario.ids,
+            warnings: ['Membership is as of 2026-11-01'],
+            // Two members join part way, one leaves.
+            spans: new Map(
+              scenario.ids.map((id, i) => [
+                id,
+                i === 1
+                  ? [{ from: '2026-03-02', to: null }]
+                  : i === 2
+                    ? [{ from: '2025-01-02', to: '2026-06-01' }]
+                    : i === 3
+                      ? [{ from: '2026-05-01', to: null }]
+                      : [{ from: '2020-01-02', to: null }],
+              ]),
+            ),
+            coverage: { label: 'S&P 500', asOf: '2026-11-01', pointInTime: true, members: 10 },
+          }),
+        },
+        via,
+      );
+      expectGolden('group-builtin', await stored(t!, scenario.asUser, started.runId), via);
+      await t.drop();
+      t = undefined;
+    },
+    60_000,
+  );
 
-  it('some picked members of a list, on 5-minute bars', async () => {
-    t = await createTestDatabase();
-    const scenario = await createScenario(t, {
-      members: 6,
-      from: '2026-09-01',
-      to: '2026-09-30',
-      price: '5m',
-      earnings: false,
-      ranking: false,
-    });
-    const listed = await t.owner.db.select().from(schema.instruments);
-    const symbolOf = new Map(listed.map((r) => [r.id, r.symbol]));
-    const run = await scenario.asUser((tx) =>
-      startBacktest(tx, scenario.userId, scenario.strategyId, {
-        ...DEFAULT_BACKTEST_INPUTS,
+  it.each(VIA)(
+    'some picked members of a list, on 5-minute bars (%s)',
+    async (via) => {
+      t = await createTestDatabase();
+      const scenario = await createScenario(t, {
+        members: 6,
         from: '2026-09-01',
         to: '2026-09-30',
-        symbols: scenario.ids.slice(0, 4).map((id) => symbolOf.get(id) as string),
-      }),
-    );
-    await processNextRun({
-      db: t.app.db,
-      provider: syntheticFeed().provider,
-      workerId: 'w-golden',
-      logger: quiet,
-      heartbeatMs: 0,
-    });
-    expectGolden('group-picks-5m', await stored(t!, scenario.asUser, run.id));
-  }, 60_000);
+        price: '5m',
+        earnings: false,
+        ranking: false,
+      });
+      const listed = await t.owner.db.select().from(schema.instruments);
+      const symbolOf = new Map(listed.map((r) => [r.id, r.symbol]));
+      const run = await scenario.asUser((tx) =>
+        startBacktest(tx, scenario.userId, scenario.strategyId, {
+          ...DEFAULT_BACKTEST_INPUTS,
+          from: '2026-09-01',
+          to: '2026-09-30',
+          symbols: scenario.ids.slice(0, 4).map((id) => symbolOf.get(id) as string),
+        }),
+      );
+      await execute(
+        {
+          db: t.app.db,
+          provider: syntheticFeed().provider,
+          workerId: 'w-golden',
+          logger: quiet,
+          heartbeatMs: 0,
+        },
+        via,
+      );
+      expectGolden('group-picks-5m', await stored(t!, scenario.asUser, run.id), via);
+    },
+    60_000,
+  );
 });
