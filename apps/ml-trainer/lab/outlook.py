@@ -911,6 +911,33 @@ def low_float_limits(lake: Lake) -> dict[str, np.ndarray]:
     return out
 
 
+def outlook_bars(conn: Any, ids: list[str], columns: tuple[str, ...], through: str | None = None) -> list[tuple[Any, ...]]:
+    """The outlook's daily bars from DATA_FROM (through ``through``), as lab.bar rows.
+
+    The outlook runs (09:10, the pre-close, 16:31, 21:30) and the research on their lake read
+    lab.bar whatever ``bar_source`` says; only ``outlook_bar_source: market_store`` (lab.bars
+    settings, default lab) moves them to the market store, read as ``live`` (N819)."""
+    from lab import bars as lb  # noqa: PLC0415
+
+    settings = lb.load_settings()
+    if settings.source_for("outlook") == "market_store":
+        source, store_conn = lb.open_source("outlook", conn, settings)
+        try:
+            end = through or lb.sources.ny_today()
+            return lb.read_lab_shape(source, "live", lb.lab_refs(conn, ids), DATA_FROM, end, columns,
+                                     grant=lb.live_grant(settings.outlook_bar_source))
+        finally:
+            if store_conn is not None:
+                store_conn.close()
+    where = "and day <= %s::date" if through else ""
+    args: tuple[Any, ...] = (ids, DATA_FROM, through) if through else (ids, DATA_FROM)
+    return conn.execute(
+        f"select instrument_id::text, {', '.join(columns)} from lab.bar "
+        f"where bar_size = '1d' and instrument_id = any(%s::text[]::uuid[]) and day >= %s::date {where}",
+        args,
+    ).fetchall()
+
+
 def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = None) -> Lake:
     """Members' daily bars, membership and filed share counts from the companion's store.
 
@@ -924,13 +951,7 @@ def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = 
         (groups,),
     ).fetchall()
     ids = sorted({m[2] for m in mem})
-    where = "and day <= %s::date" if through else ""
-    args: tuple[Any, ...] = (ids, DATA_FROM, through) if through else (ids, DATA_FROM)
-    rows = conn.execute(
-        "select instrument_id::text, day, open, close, close_raw from lab.bar "
-        f"where bar_size = '1d' and instrument_id = any(%s::text[]::uuid[]) and day >= %s::date {where}",
-        args,
-    ).fetchall()
+    rows = outlook_bars(conn, ids, ("day", "open", "close", "close_raw"), through)
     grid = sorted({r[1] for r in rows} | ({next_day} if next_day else set()))
     days = np.array(grid, dtype="datetime64[D]")
     dx = {d: k for k, d in enumerate(grid)}

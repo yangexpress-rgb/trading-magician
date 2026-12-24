@@ -57,3 +57,15 @@ cd apps/ml-trainer && python -m pytest
 # With a migrated database (pnpm --filter @tm/db db:migrate), the database tests run too:
 ML_TEST_DATABASE_URL=postgres://owner:password@localhost:5432/db python -m pytest
 ```
+
+## Bars from the Studio's market store (N819)
+
+`lab.bars` reads daily bars (and intraday bars once the store holds them) from the Mac Studio's
+market store (`apps/market-store`) in `lab.bar`'s shape, with the 2025 seals applied in the reader:
+every read names its purpose (`train`, `validate`, `research`, `evaluate`, `live`) and nothing
+from 2025-01-02 reaches a sealed purpose (`lab/bars/seals.py` lists the rules and the specs they
+come from). The switch is `lab-bars.json` in the companion's folder (`TM_LAB_BARS_SETTINGS`
+overrides the path), default `lab.bar` for everything; `bar_source` moves the research readers,
+`outlook_bar_source` alone moves the outlook runs. `python -m lab.bars status` shows it;
+`python -m lab.bars compare` checks the two sources against each other. Steps on the Studio:
+`docs/market-store.md`. The reader tests need `ML_TEST_DATABASE_URL` like the other database tests.
