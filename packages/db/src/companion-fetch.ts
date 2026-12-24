@@ -263,12 +263,21 @@ export const FETCH_REQUESTS = {
   alpaca_probe: z.object({ check: z.enum(['first', 'second']).optional() }),
   /** One page of a mirrored Core dataset (N816): dataset, cursor, updatedSince, limit. */
   core_mirror: CoreMirrorRequest,
-  /** N817: the Studio's commit and its market store, recorded on the run it is handed. */
+  /**
+   * N817: the Studio's commit and its market store, recorded on the run it is handed. `commit`
+   * is the engine's (ran_commit); N820: `runnerCommit`, the companion's own, when it differs
+   * (runner_commit). Optional, so companions from before N820 still ask.
+   */
   backtest_claim: z.object({
     commit: z
       .string()
       .regex(/^[0-9a-f]{7,64}$/)
       .nullable(),
+    runnerCommit: z
+      .string()
+      .regex(/^[0-9a-f]{7,64}$/)
+      .nullable()
+      .optional(),
     store: z.object({ version: z.string().min(1).max(64), dataThrough: day.nullable() }),
   }),
 } as const;

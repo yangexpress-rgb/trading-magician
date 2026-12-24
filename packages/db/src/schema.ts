@@ -1422,6 +1422,12 @@ export const backtestRuns = pgTable(
     ranOn: text('ran_on'),
     ranCommit: text('ran_commit'),
     /**
+     * N820: on the Mac Studio, the commit of the companion that claimed and ran the run, when
+     * it is not the engine's (ran_commit stays the engine's: parity compares it). Null on
+     * Railway, and when the companion does not send it.
+     */
+    runnerCommit: text('runner_commit'),
+    /**
      * N817: where the "Back tests run on" setting sent the run when it was claimed
      * (`railway` or `studio`); null while queued and for runs from before N817.
      */
@@ -1463,6 +1469,7 @@ export const backtestRuns = pgTable(
     check('backtest_run_error_length', sql`char_length(${t.error}) <= 500`),
     check('backtest_run_ran_on_length', sql`char_length(${t.ranOn}) <= 100`),
     check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
+    check('backtest_run_runner_commit_length', sql`char_length(${t.runnerCommit}) <= 64`),
     check(
       'backtest_run_claimed_under',
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,
