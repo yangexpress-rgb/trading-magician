@@ -1,0 +1,818 @@
+{
+ "dataVersions": [
+  "synthetic@1"
+ ],
+ "engineVersion": "engine@1",
+ "error": null,
+ "metrics": {
+  "averageExposurePct": "2.81",
+  "borrow": "0",
+  "closedCycles": 23,
+  "commission": "0",
+  "cycles": 24,
+  "fills": 47,
+  "finalEquity": "10099.67",
+  "grossReturnPct": "1.2",
+  "initialCapital": "10000",
+  "maxDrawdownPct": "0.8",
+  "netReturnPct": "1",
+  "orders": 48,
+  "perTrade": {
+   "averageReturnPct": "0.25",
+   "expectancy": "2.15",
+   "expectancyPct": "0.25",
+   "medianHoldDays": "3",
+   "trades": 23
+  },
+  "profitFactor": "1.24",
+  "sharpe": "0.83",
+  "slippage": "20.53",
+  "winRatePct": "26.09"
+ },
+ "status": "completed",
+ "trades": [
+  {
+   "costs": "0.8",
+   "cycle": 1,
+   "entryTime": "2025-11-11T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2025-11-13T14:30:00.000Z",
+   "grossPnl": "-9",
+   "legs": [
+    {
+     "averagePrice": "202.3111",
+     "instrumentId": "<SYN010>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "4",
+     "side": "buy",
+     "symbol": "SYN010"
+    },
+    {
+     "averagePrice": "199.86",
+     "instrumentId": "<SYN010>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "4",
+     "side": "close",
+     "symbol": "SYN010"
+    }
+   ],
+   "netPnl": "-9.8",
+   "returnPct": "-1.21",
+   "status": "closed"
+  },
+  {
+   "costs": "1.05",
+   "cycle": 2,
+   "entryTime": "2026-01-27T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-02-10T14:30:00.000Z",
+   "grossPnl": "100.48",
+   "legs": [
+    {
+     "averagePrice": "124.4422",
+     "instrumentId": "<SYN000>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "8",
+     "side": "buy",
+     "symbol": "SYN000"
+    },
+    {
+     "averagePrice": "136.8715",
+     "instrumentId": "<SYN000>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "8",
+     "side": "close",
+     "symbol": "SYN000"
+    }
+   ],
+   "netPnl": "99.43",
+   "returnPct": "9.99",
+   "status": "closed"
+  },
+  {
+   "costs": "0.83",
+   "cycle": 3,
+   "entryTime": "2026-01-30T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-02-12T14:30:00.000Z",
+   "grossPnl": "67.29",
+   "legs": [
+    {
+     "averagePrice": "265.2125",
+     "instrumentId": "<SYN005>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "3",
+     "side": "buy",
+     "symbol": "SYN005"
+    },
+    {
+     "averagePrice": "287.3662",
+     "instrumentId": "<SYN005>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "3",
+     "side": "close",
+     "symbol": "SYN005"
+    }
+   ],
+   "netPnl": "66.46",
+   "returnPct": "8.35",
+   "status": "closed"
+  },
+  {
+   "costs": "0.85",
+   "cycle": 4,
+   "entryTime": "2026-01-30T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-02-05T14:30:00.000Z",
+   "grossPnl": "28.3",
+   "legs": [
+    {
+     "averagePrice": "167.1936",
+     "instrumentId": "<SYN003>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "5",
+     "side": "buy",
+     "symbol": "SYN003"
+    },
+    {
+     "averagePrice": "172.6836",
+     "instrumentId": "<SYN003>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "5",
+     "side": "close",
+     "symbol": "SYN003"
+    }
+   ],
+   "netPnl": "27.45",
+   "returnPct": "3.28",
+   "status": "closed"
+  },
+  {
+   "costs": "0.96",
+   "cycle": 5,
+   "entryTime": "2026-02-04T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-02-05T14:30:00.000Z",
+   "grossPnl": "-14.88",
+   "legs": [
+    {
+     "averagePrice": "162.101",
+     "instrumentId": "<SYN007>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "6",
+     "side": "buy",
+     "symbol": "SYN007"
+    },
+    {
+     "averagePrice": "159.4602",
+     "instrumentId": "<SYN007>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "6",
+     "side": "close",
+     "symbol": "SYN007"
+    }
+   ],
+   "netPnl": "-15.84",
+   "returnPct": "-1.63",
+   "status": "closed"
+  },
+  {
+   "costs": "0.96",
+   "cycle": 6,
+   "entryTime": "2026-02-05T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-02-06T14:30:00.000Z",
+   "grossPnl": "-19.04",
+   "legs": [
+    {
+     "averagePrice": "121.1806",
+     "instrumentId": "<SYN009>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "8",
+     "side": "buy",
+     "symbol": "SYN009"
+    },
+    {
+     "averagePrice": "118.6806",
+     "instrumentId": "<SYN009>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "8",
+     "side": "close",
+     "symbol": "SYN009"
+    }
+   ],
+   "netPnl": "-20",
+   "returnPct": "-2.06",
+   "status": "closed"
+  },
+  {
+   "costs": "0.88",
+   "cycle": 7,
+   "entryTime": "2026-02-06T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-02-18T14:30:00.000Z",
+   "grossPnl": "-4.84",
+   "legs": [
+    {
+     "averagePrice": "221.9609",
+     "instrumentId": "<SYN010>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "4",
+     "side": "buy",
+     "symbol": "SYN010"
+    },
+    {
+     "averagePrice": "220.5297",
+     "instrumentId": "<SYN010>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "4",
+     "side": "close",
+     "symbol": "SYN010"
+    }
+   ],
+   "netPnl": "-5.72",
+   "returnPct": "-0.64",
+   "status": "closed"
+  },
+  {
+   "costs": "0.86",
+   "cycle": 8,
+   "entryTime": "2026-04-30T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-05-01T13:30:00.000Z",
+   "grossPnl": "-17.04",
+   "legs": [
+    {
+     "averagePrice": "145.0925",
+     "instrumentId": "<SYN000>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "6",
+     "side": "buy",
+     "symbol": "SYN000"
+    },
+    {
+     "averagePrice": "142.1089",
+     "instrumentId": "<SYN000>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "6",
+     "side": "close",
+     "symbol": "SYN000"
+    }
+   ],
+   "netPnl": "-17.9",
+   "returnPct": "-2.06",
+   "status": "closed"
+  },
+  {
+   "costs": "0.84",
+   "cycle": 9,
+   "entryTime": "2026-05-01T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-05-14T13:30:00.000Z",
+   "grossPnl": "24.16",
+   "legs": [
+    {
+     "averagePrice": "206.073",
+     "instrumentId": "<SYN003>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "4",
+     "side": "buy",
+     "symbol": "SYN003"
+    },
+    {
+     "averagePrice": "211.904",
+     "instrumentId": "<SYN003>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "4",
+     "side": "close",
+     "symbol": "SYN003"
+    }
+   ],
+   "netPnl": "23.32",
+   "returnPct": "2.83",
+   "status": "closed"
+  },
+  {
+   "costs": "0.89",
+   "cycle": 10,
+   "entryTime": "2026-05-01T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-05-05T13:30:00.000Z",
+   "grossPnl": "-6.44",
+   "legs": [
+    {
+     "averagePrice": "127.0735",
+     "instrumentId": "<SYN002>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "7",
+     "side": "buy",
+     "symbol": "SYN002"
+    },
+    {
+     "averagePrice": "126.027",
+     "instrumentId": "<SYN002>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "7",
+     "side": "close",
+     "symbol": "SYN002"
+    }
+   ],
+   "netPnl": "-7.33",
+   "returnPct": "-0.82",
+   "status": "closed"
+  },
+  {
+   "costs": "0.69",
+   "cycle": 11,
+   "entryTime": "2026-05-01T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-05-05T13:30:00.000Z",
+   "grossPnl": "-4.64",
+   "legs": [
+    {
+     "averagePrice": "347.7138",
+     "instrumentId": "<SYN005>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "2",
+     "side": "buy",
+     "symbol": "SYN005"
+    },
+    {
+     "averagePrice": "345.0474",
+     "instrumentId": "<SYN005>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "2",
+     "side": "close",
+     "symbol": "SYN005"
+    }
+   ],
+   "netPnl": "-5.33",
+   "returnPct": "-0.77",
+   "status": "closed"
+  },
+  {
+   "costs": "0.84",
+   "cycle": 12,
+   "entryTime": "2026-05-12T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-05-20T13:30:00.000Z",
+   "grossPnl": "27.32",
+   "legs": [
+    {
+     "averagePrice": "206.7533",
+     "instrumentId": "<SYN011>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "4",
+     "side": "buy",
+     "symbol": "SYN011"
+    },
+    {
+     "averagePrice": "213.3733",
+     "instrumentId": "<SYN011>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "4",
+     "side": "close",
+     "symbol": "SYN011"
+    }
+   ],
+   "netPnl": "26.48",
+   "returnPct": "3.2",
+   "status": "closed"
+  },
+  {
+   "costs": "0.75",
+   "cycle": 13,
+   "entryTime": "2026-07-31T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-08-03T13:30:00.000Z",
+   "grossPnl": "-13.98",
+   "legs": [
+    {
+     "averagePrice": "251.7158",
+     "instrumentId": "<SYN003>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "3",
+     "side": "buy",
+     "symbol": "SYN003"
+    },
+    {
+     "averagePrice": "246.8065",
+     "instrumentId": "<SYN003>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "3",
+     "side": "close",
+     "symbol": "SYN003"
+    }
+   ],
+   "netPnl": "-14.73",
+   "returnPct": "-1.95",
+   "status": "closed"
+  },
+  {
+   "costs": "0.79",
+   "cycle": 14,
+   "entryTime": "2026-08-03T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-08-05T13:30:00.000Z",
+   "grossPnl": "-0.87",
+   "legs": [
+    {
+     "averagePrice": "264.4021",
+     "instrumentId": "<SYN004>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "3",
+     "side": "buy",
+     "symbol": "SYN004"
+    },
+    {
+     "averagePrice": "263.848",
+     "instrumentId": "<SYN004>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "3",
+     "side": "close",
+     "symbol": "SYN004"
+    }
+   ],
+   "netPnl": "-1.66",
+   "returnPct": "-0.21",
+   "status": "closed"
+  },
+  {
+   "costs": "0.98",
+   "cycle": 15,
+   "entryTime": "2026-08-03T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-08-04T13:30:00.000Z",
+   "grossPnl": "-15.04",
+   "legs": [
+    {
+     "averagePrice": "124.122",
+     "instrumentId": "<SYN002>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "8",
+     "side": "buy",
+     "symbol": "SYN002"
+    },
+    {
+     "averagePrice": "122.1189",
+     "instrumentId": "<SYN002>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "8",
+     "side": "close",
+     "symbol": "SYN002"
+    }
+   ],
+   "netPnl": "-16.02",
+   "returnPct": "-1.61",
+   "status": "closed"
+  },
+  {
+   "costs": "0.85",
+   "cycle": 16,
+   "entryTime": "2026-08-04T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-08-06T13:30:00.000Z",
+   "grossPnl": "-11.75",
+   "legs": [
+    {
+     "averagePrice": "171.8059",
+     "instrumentId": "<SYN007>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "5",
+     "side": "buy",
+     "symbol": "SYN007"
+    },
+    {
+     "averagePrice": "169.2853",
+     "instrumentId": "<SYN007>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "5",
+     "side": "close",
+     "symbol": "SYN007"
+    }
+   ],
+   "netPnl": "-12.6",
+   "returnPct": "-1.47",
+   "status": "closed"
+  },
+  {
+   "costs": "0.75",
+   "cycle": 17,
+   "entryTime": "2026-08-04T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-08-05T13:30:00.000Z",
+   "grossPnl": "-7.74",
+   "legs": [
+    {
+     "averagePrice": "376.088",
+     "instrumentId": "<SYN005>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "2",
+     "side": "buy",
+     "symbol": "SYN005"
+    },
+    {
+     "averagePrice": "371.844",
+     "instrumentId": "<SYN005>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "2",
+     "side": "close",
+     "symbol": "SYN005"
+    }
+   ],
+   "netPnl": "-8.49",
+   "returnPct": "-1.13",
+   "status": "closed"
+  },
+  {
+   "costs": "0.99",
+   "cycle": 18,
+   "entryTime": "2026-08-11T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-08-12T13:30:00.000Z",
+   "grossPnl": "-10.04",
+   "legs": [
+    {
+     "averagePrice": "248.074",
+     "instrumentId": "<SYN011>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "4",
+     "side": "buy",
+     "symbol": "SYN011"
+    },
+    {
+     "averagePrice": "245.3173",
+     "instrumentId": "<SYN011>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "4",
+     "side": "close",
+     "symbol": "SYN011"
+    }
+   ],
+   "netPnl": "-11.03",
+   "returnPct": "-1.11",
+   "status": "closed"
+  },
+  {
+   "costs": "0.99",
+   "cycle": 19,
+   "entryTime": "2026-10-27T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-10-30T13:30:00.000Z",
+   "grossPnl": "9.84",
+   "legs": [
+    {
+     "averagePrice": "163.9219",
+     "instrumentId": "<SYN000>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "6",
+     "side": "buy",
+     "symbol": "SYN000"
+    },
+    {
+     "averagePrice": "165.3973",
+     "instrumentId": "<SYN000>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "6",
+     "side": "close",
+     "symbol": "SYN000"
+    }
+   ],
+   "netPnl": "8.85",
+   "returnPct": "0.9",
+   "status": "closed"
+  },
+  {
+   "costs": "0.99",
+   "cycle": 20,
+   "entryTime": "2026-10-30T13:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-11-05T14:30:00.000Z",
+   "grossPnl": "-10.5",
+   "legs": [
+    {
+     "averagePrice": "165.2626",
+     "instrumentId": "<SYN002>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "6",
+     "side": "buy",
+     "symbol": "SYN002"
+    },
+    {
+     "averagePrice": "163.3483",
+     "instrumentId": "<SYN002>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "6",
+     "side": "close",
+     "symbol": "SYN002"
+    }
+   ],
+   "netPnl": "-11.49",
+   "returnPct": "-1.16",
+   "status": "closed"
+  },
+  {
+   "costs": "0.4",
+   "cycle": 21,
+   "entryTime": "2026-11-02T14:30:00.000Z",
+   "exitTime": null,
+   "grossPnl": "50.54",
+   "legs": [
+    {
+     "averagePrice": "399.3596",
+     "instrumentId": "<SYN005>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "2",
+     "side": "buy",
+     "symbol": "SYN005"
+    }
+   ],
+   "netPnl": "50.14",
+   "returnPct": "6.28",
+   "status": "open"
+  },
+  {
+   "costs": "0.91",
+   "cycle": 22,
+   "entryTime": "2026-11-02T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-11-05T14:30:00.000Z",
+   "grossPnl": "-19.75",
+   "legs": [
+    {
+     "averagePrice": "183.7218",
+     "instrumentId": "<SYN006>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "5",
+     "side": "buy",
+     "symbol": "SYN006"
+    },
+    {
+     "averagePrice": "179.5902",
+     "instrumentId": "<SYN006>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "5",
+     "side": "close",
+     "symbol": "SYN006"
+    }
+   ],
+   "netPnl": "-20.66",
+   "returnPct": "-2.25",
+   "status": "closed"
+  },
+  {
+   "costs": "0.82",
+   "cycle": 23,
+   "entryTime": "2026-11-03T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-11-05T14:30:00.000Z",
+   "grossPnl": "-9.4",
+   "legs": [
+    {
+     "averagePrice": "206.183",
+     "instrumentId": "<SYN007>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "4",
+     "side": "buy",
+     "symbol": "SYN007"
+    },
+    {
+     "averagePrice": "203.6281",
+     "instrumentId": "<SYN007>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "4",
+     "side": "close",
+     "symbol": "SYN007"
+    }
+   ],
+   "netPnl": "-10.22",
+   "returnPct": "-1.24",
+   "status": "closed"
+  },
+  {
+   "costs": "0.86",
+   "cycle": 24,
+   "entryTime": "2026-11-04T14:30:00.000Z",
+   "exitReason": "condition",
+   "exitTime": "2026-11-05T14:30:00.000Z",
+   "grossPnl": "-12.78",
+   "legs": [
+    {
+     "averagePrice": "434.6372",
+     "instrumentId": "<SYN008>",
+     "legId": "buy-each",
+     "legLabel": "Buy each pick",
+     "phase": "entry",
+     "quantity": "2",
+     "side": "buy",
+     "symbol": "SYN008"
+    },
+    {
+     "averagePrice": "427.816",
+     "instrumentId": "<SYN008>",
+     "legId": "close-each",
+     "legLabel": "Close each pick",
+     "phase": "exit",
+     "quantity": "2",
+     "side": "close",
+     "symbol": "SYN008"
+    }
+   ],
+   "netPnl": "-13.64",
+   "returnPct": "-1.57",
+   "status": "closed"
+  }
+ ],
+ "resultSha256": "8b0a6b129364741bb23fc3525585d25918d098b037e2f47aec079111ec194da8",
+ "resultHead": "{\"assumptions\":[\"Daily bars from 2025-11-10 to 2026-11-06, starting with 10000\",\"Conditions are checked when each bar closes, using only bars that have closed\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"Limit orders fill at the limit, or at a better open, once a later bar trades through it\",\"Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules\",\"Each fill takes at most 10.00% of a bar's volume; the rest stays working\",\"No commission\",\"Short positions pay 1.00% a year in borrow cost; borrow is always available\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Fills and valuation use split- and dividend-adjusted prices\",\"An Entry condition that is already true when the test starts must turn false before it can fire\",\"Results are estimates, not guarantees\",\"Off best close since entry: the best close starts at the entry price and follows each daily close at a Check Exit; the value is how far the latest close is below it, in percent (above the lowest, for a short)\"],\"conditions\":{\"entry\":{\"bars\":[{\"checks\":[{\"eventsAsOf\":[\"Last earnings release 2025-11-07: this bar is day +1\",\"Next earnings 2026-02-06 (the actual EDGAR release, as the earnings calendar did not list it yet): this bar is day −60\"],\"id\":\"window\",\"left\":\"1\",\"right\":\"1\",\"truth\":true},{\"id\":\"breakout\",\"inputs\":{\"low1\":\"198.24\",\"low1:at\":\"2025-11-07T21:00:00.000Z\"},\"left\":\"202.21\",\"right\":\"202.2048\",\"truth\":true},{\"id\":\"eg\",\"truth\":true}],\"cycle\":1,\"instrumentId\":\"<SYN010>\",\"outcome\":\"fired\",\"time\":\"2025-11-10T21:00:00.000Z\",\"truth\":true},{\"checks\":[{\"eventsAsOf\":[\"Last earnings release 2025-10-28: thi"
+}

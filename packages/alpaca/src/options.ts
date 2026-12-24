@@ -1,4 +1,4 @@
-import { nyDate, type OptionRight } from '@tm/domain';
+import { isRequestableOptionSymbol, nyDate, type OptionRight } from '@tm/domain';
 import type { AlpacaClient } from './client';
 import { withAlpacaRetries } from './market-data';
 
@@ -99,14 +99,9 @@ export async function fetchOptionContracts(
 }
 
 /** Daily bars of option contracts, up to 100 symbols a request, keyed by symbol. */
-/**
- * The contract symbols Alpaca's option data endpoints accept (N639): a root of
- * one to five capital letters, then the OCC date, right and strike. An
- * adjusted contract whose root carries a digit (such as `1SPY250117P00370010`)
- * fails the whole request, so the batch helpers leave such symbols out.
- */
-const REQUESTABLE_OPTION_SYMBOL = /^[A-Z]{1,5}\d{6,7}[CP]\d{8}$/;
-export const isRequestableOptionSymbol = (symbol: string) => REQUESTABLE_OPTION_SYMBOL.test(symbol);
+// N639: the symbols Alpaca's option data endpoints accept; defined in @tm/domain so the
+// back tester's options history (N814) reads the same rule.
+export { isRequestableOptionSymbol };
 
 /** Only the symbols Alpaca's option data endpoints accept (N639). */
 export const requestableOptionSymbols = (symbols: readonly string[]) =>

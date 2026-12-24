@@ -273,9 +273,15 @@ function reasonOf(error: unknown): string {
 /** Series a back test asks its feed for at once (N709, ADR 0196). */
 export const LOAD_CONCURRENCY = 8;
 
+/**
+ * What a run needs from a bar feed (N814): the one call `loadData` makes. The
+ * worker passes its provider; the Studio its local store.
+ */
+export type BarSource = Pick<HistoricalDataProvider, 'getBars'>;
+
 /** Fetches every planned series from the provider. */
 export async function loadData(
-  provider: HistoricalDataProvider,
+  provider: BarSource,
   plans: readonly SeriesPlan[],
   instruments: ReadonlyMap<string, InstrumentRef>,
   /** Called after each series, e.g. to keep a queue lease while hundreds load. */
