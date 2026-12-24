@@ -12,3 +12,5 @@ packages/ui/src/phone-themes.css
 apps/ml-trainer/tests/outlook-features-golden.fixture.json
 # Recorded by apps/worker/test/work-package-identity.test.ts (UPDATE_GOLDEN=1); compared as data.
 apps/worker/test/fixtures/work-package/
+# Written by apps/market-store/src/ml-fixtures.ts; compared as data by both apps' tests.
+apps/ml-trainer/tests/fixtures/market_store_adjust_golden.json
