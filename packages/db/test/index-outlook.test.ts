@@ -51,8 +51,9 @@ async function createUser(email: string): Promise<string> {
   return row!.id;
 }
 
-// A date well ahead of the test's clock, and one whose open has passed.
-const ahead = addDays(nyDate(new Date()), 3);
+// A session ahead of the test's clock whose prior session has not closed yet either, whatever
+// day the test runs on (three days ahead was a Sunday on Dec 24), and a date whose open has passed.
+const ahead = nextTradingDay(nextTradingDay(nyDate(new Date())));
 const passed = addDays(nyDate(new Date()), -1);
 
 beforeAll(async () => {
