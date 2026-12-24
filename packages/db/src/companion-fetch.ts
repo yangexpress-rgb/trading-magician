@@ -78,6 +78,7 @@ export const COMPANION_FETCH_KINDS = [
    * market-data store, read as Railway's back tests read them (ADR 0223, N816). Admins only.
    */
   'core_mirror',
+  /**
    * N817: the Mac Studio (the ML host) asks for the next back test waiting for it. The worker
    * claims it, builds its work package from Core (buildWorkPackage) and hands it over.
    */

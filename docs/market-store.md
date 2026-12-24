@@ -198,3 +198,13 @@ To connect, `resolveInstance(await readStoreSettings(storeHome()))` gives the in
 `instanceServer(…)` gives the address with the Keychain's password.
 `CoverageSink` (the coverage page's push) and `NonBarMirror` (the mirror of Core's non-bar inputs)
 are interfaces only; they are built by other changes.
+
+## Back tests on the Mac Studio (N817)
+
+The companion reads back-test bars only from this store. Point it at the store's adapter once, from the companion's checkout:
+
+```sh
+tm-companion backtest-store ~/tm-market-store/apps/market-store/src/bar-store.ts
+```
+
+(The path must be absolute; `~` is expanded by the shell.) With no store module set, or a store with no finished version, the companion claims no back test and runs wait. Whether back tests run on Railway or the Studio is the owner's choice in Settings › Local research storage.
