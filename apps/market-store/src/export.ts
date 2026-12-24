@@ -166,6 +166,7 @@ export const COPY_TABLES = [
   'store.membership_period',
   'store.vendor_listing',
   'store.bar_1d_raw',
+  'store.bar_1d_adj',
   'store.auction_1d_raw',
   'store.corporate_action',
   'store.factor_set',

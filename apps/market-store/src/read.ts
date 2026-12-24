@@ -14,7 +14,7 @@ import {
   type HistoricalDataProvider,
   type PriceAdjustment,
 } from '@tm/domain';
-import { adjustBars, type Adjustment, type Rounding, type StoredBar } from './adjust';
+import { adjustBars, rawToVendor, type Adjustment, type Rounding, type StoredBar } from './adjust';
 import type { Sql } from './db';
 import type { EventFactors } from './factors';
 import {
@@ -311,6 +311,40 @@ export function storeTransport(
         FROM store.bar_1d_raw
        WHERE instrument_id IN ${sql(ids)} AND day BETWEEN ${fromDay} AND ${toDay}
        ORDER BY instrument_id, day`;
+    // N823: adjusted daily bars are Alpaca's own, as served, not raw × factors. An instrument
+    // held raw but not yet adjusted (its adjusted backfill has not run) is refused, never
+    // computed: a back test reads exactly what Railway's reads or nothing.
+    if (adjustment !== 'raw') {
+      const adj = await sql<(StoredBar & { instrument_id: string })[]>`
+        SELECT instrument_id, day::text AS day, t, o::text AS o, h::text AS h, l::text AS l,
+               c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
+          FROM store.bar_1d_adj
+         WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
+           AND day BETWEEN ${fromDay} AND ${toDay}
+         ORDER BY instrument_id, day`;
+      const adjById = new Map<number, StoredBar[]>();
+      for (const x of adj) {
+        const t = Date.parse(x.t);
+        const id = Number(x.instrument_id);
+        const list = adjById.get(id) ?? [];
+        if (!adjById.has(id)) adjById.set(id, list);
+        if (t >= start && t <= end) list.push(x);
+      }
+      const heldRaw = new Set(rows.map((x) => Number(x.instrument_id)));
+      const missing = [...resolved.values()].filter(
+        (r) => heldRaw.has(r.instrumentId) && !adjById.has(r.instrumentId),
+      );
+      if (missing.length)
+        throw new NotHeldError(
+          `${adjustment}-adjusted daily bars for ${missing.map((r) => r.symbol).join(', ')}`,
+        );
+      const out: Record<string, unknown[]> = {};
+      for (const r of resolved.values()) {
+        const list = adjById.get(r.instrumentId);
+        if (list?.length) out[r.symbol] = list.map(rawToVendor);
+      }
+      return { bars: out, next_page_token: null };
+    }
     const events = adjustment === 'raw' ? new Map() : await currentEvents(sql, ids);
     const byId = new Map<number, StoredBar[]>();
     for (const r of rows) {

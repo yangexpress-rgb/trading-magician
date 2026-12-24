@@ -150,17 +150,53 @@ let actions: VendorAction[] = [
     payload: { id: 'ko-div', symbol: 'KO', rate: 0.485, ex_date: '2024-06-14' },
   },
 ];
+/**
+ * Alpaca's adjusted bars as the stand-in serves them: NVDA's 10:1 split on split and all, and
+ * on all every cash dividend in `actions` under the bar's own symbol, at the close before its
+ * ex-date; 4 decimals; keys in Alpaca's order (alphabetical).
+ */
+function alpacaBar(symbol: string, b: VendorBar, adjustment: string): VendorBar {
+  const day = b.t.slice(0, 10);
+  let m = 1;
+  let vm = 1;
+  if (adjustment === 'split' || adjustment === 'all') {
+    if (symbol === 'NVDA' && day < '2024-06-10') {
+      m /= 10;
+      vm *= 10;
+    }
+  }
+  if (adjustment === 'all') {
+    for (const a of actions) {
+      if (a.kind !== 'cash_dividend' || a.symbol !== symbol || !a.exDate || day >= a.exDate)
+        continue;
+      const prev = (rawBars[symbol] ?? []).filter((x) => x.t.slice(0, 10) < a.exDate!).at(-1);
+      if (prev) m *= 1 - Number(a.cashRate) / prev.c;
+    }
+  }
+  const p = (x: number) => (m === 1 ? x : Number((x * m).toFixed(4)));
+  return {
+    c: p(b.c),
+    h: p(b.h),
+    l: p(b.l),
+    n: b.n,
+    o: p(b.o),
+    t: b.t,
+    v: b.v * vm,
+    vw: b.vw === undefined ? undefined : p(b.vw),
+  };
+}
+
 let vendorRequests = 0;
 const fakeVendor: MarketDataVendor = {
   vendor: 'alpaca',
   feed: 'sip',
-  async dailyBars(symbols, from, to) {
+  async dailyBars(symbols, from, to, adjustment) {
     vendorRequests += 1;
     const out = new Map<string, VendorBar[]>();
     for (const s of symbols) {
-      const list = (rawBars[s] ?? []).filter(
-        (b) => b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to,
-      );
+      const list = (rawBars[s] ?? [])
+        .filter((b) => b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to)
+        .map((b) => alpacaBar(s, b, adjustment));
       if (list.length) out.set(s, list);
     }
     return { data: out, requests: 1 };
@@ -284,7 +320,7 @@ describe.skipIf(!server)('market store on Postgres', () => {
     expect(await ensureDatabase(server!, DB)).toBe(true);
     expect(await ensureDatabase(server!, DB)).toBe(false);
     sql = connect(server!, DB);
-    expect(await migrate(sql)).toEqual([1, 2]);
+    expect(await migrate(sql)).toEqual([1, 2, 3]);
     expect(await migrate(sql)).toEqual([]);
   });
   afterAll(async () => {
@@ -332,19 +368,6 @@ describe.skipIf(!server)('market store on Postgres', () => {
   it('serves bars exactly as the app’s Alpaca history code would from Alpaca', async () => {
     // A stand-in for Alpaca answering raw and split-adjusted bars, the latter rounded to 4
     // decimals, and the auctions, as the real API would.
-    const adjusted = (b: VendorBar): VendorBar =>
-      b.t < t('2024-06-10')
-        ? {
-            t: b.t,
-            o: Number((b.o / 10).toFixed(4)),
-            h: Number((b.h / 10).toFixed(4)),
-            l: Number((b.l / 10).toFixed(4)),
-            c: Number((b.c / 10).toFixed(4)),
-            v: b.v * 10,
-            n: b.n,
-            vw: Number((b.vw! / 10).toFixed(4)),
-          }
-        : b;
     const alpaca = {
       async data(path: string, q: Record<string, string>) {
         const symbols = q.symbols!.split(',');
@@ -359,9 +382,7 @@ describe.skipIf(!server)('market store on Postgres', () => {
           bars: Object.fromEntries(
             symbols.map((s) => [
               s,
-              (rawBars[s] ?? []).map((b) =>
-                q.adjustment === 'split' && s === 'NVDA' ? adjusted(b) : b,
-              ),
+              (rawBars[s] ?? []).map((b) => alpacaBar(s, b, q.adjustment ?? 'raw')),
             ]),
           ),
           next_page_token: null,
@@ -404,6 +425,26 @@ describe.skipIf(!server)('market store on Postgres', () => {
     // The official open replaces the first trade (N663), adjusted like the bar.
     expect(nv.bars[1]!.open.toString()).toBe('119.77');
     expect(nv.bars[2]!.open.toString()).toBe('120.4');
+  });
+
+  it('refuses adjusted bars it holds only raw, never computing them (N823)', async () => {
+    const [nv] = await sql<{ id: string }[]>`
+      SELECT instrument_id AS id FROM store.instrument WHERE symbol = 'NVDA'`;
+    const kept = await sql`
+      DELETE FROM store.bar_1d_adj WHERE instrument_id = ${nv!.id} AND adjustment = 'split'
+      RETURNING *`;
+    try {
+      const r = await dailyBars(sql, ['NVDA'], '2024-06-06', '2024-06-11', 'split_only', {
+        rounding,
+        now: () => NOW,
+      });
+      const got = r.get('NVDA');
+      expect(got).toBeInstanceOf(Error);
+      // Refused (404, as for intraday bars not held), so the run fails instead of reading prices.
+      expect(String(got)).toMatch(/NVDA/);
+    } finally {
+      await sql`INSERT INTO store.bar_1d_adj ${sql(kept as unknown as Record<string, unknown>[])}`;
+    }
   });
 
   it('refuses a symbol it does not hold instead of answering empty', async () => {
@@ -452,6 +493,17 @@ describe.skipIf(!server)('market store on Postgres', () => {
     const r = await updateNightly(ctx());
     expect(vendorRequests).toBeGreaterThan(before);
     expect(r.factors.readjusted).toBe(1);
+    // Alpaca re-adjusted KO's split-and-dividend series: the store read its whole history again.
+    expect(r.adjusted?.readjusted).toBe(1);
+    const ko = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => NOW,
+    });
+    const series = ko.get('KO');
+    if (!series || series instanceof Error) throw series ?? new Error('no KO');
+    expect(series.bars.map((b) => b.close.toNumber())).toEqual(
+      rawBars.KO!.map((b) => alpacaBar('KO', b, 'all').c),
+    );
     const rows = await sql<
       { from_set: number; to_set: number; affects_before: string; reason: string }[]
     >`

@@ -33,6 +33,9 @@ may be kept.
    February 2024).
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
+   _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside
+   the raw bars, because Alpaca's own adjustment rules could not be matched from its corporate
+   actions; raw bars and factors stay for the ML readers and the cross-check.
 4. **Source on every row** (vendor, feed, fetch time, request id) and a tested **deletion drill**
    that removes one vendor's rows and reports what is left, so §20(d) can be met within 5 business
    days.

@@ -378,6 +378,33 @@ export const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    id: 3,
+    name: 'Alpaca adjusted daily bars as served (N823)',
+    statements: [
+      // Split-adjusted and split-and-dividend daily bars exactly as Alpaca serves them
+      // (adjustment=split and =all, SIP), one symbol per request. Back tests read these, so they
+      // see the numbers Railway's back tests see; the raw bars and factors stay for the ML
+      // readers and as a cross-check (`compare`).
+      `CREATE TABLE store.bar_1d_adj (
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         adjustment text NOT NULL CHECK (adjustment IN ('split', 'all')),
+         day date NOT NULL,
+         symbol text NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         ${SOURCE},
+         PRIMARY KEY (instrument_id, adjustment, day)
+       )`,
+      `CREATE INDEX bar_1d_adj_batch_idx ON store.bar_1d_adj (batch_id)`,
+    ],
+  },
 ];
 
 /** `YYYY-MM` plus one month. */
@@ -412,6 +439,7 @@ export const PARTITIONED_TABLES = ['store.bar_1m_raw', 'store.bar_5m_raw'] as co
  */
 export const TABLE_CLASSES: Readonly<Record<string, 'vendor' | 'derived' | 'neither'>> = {
   'store.bar_1d_raw': 'vendor',
+  'store.bar_1d_adj': 'vendor',
   'store.auction_1d_raw': 'vendor',
   'store.corporate_action': 'vendor',
   'store.vendor_listing': 'vendor',
@@ -453,6 +481,7 @@ export const TAGGED_TABLES = [
   'store.coverage',
   'store.factor_set',
   'store.bar_1d_raw',
+  'store.bar_1d_adj',
   'store.auction_1d_raw',
   'store.corporate_action',
   'store.vendor_listing',

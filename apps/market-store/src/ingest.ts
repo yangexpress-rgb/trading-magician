@@ -1,5 +1,5 @@
 import { addDays, nyDate } from '@tm/domain';
-import type { VendorBar } from './adjust';
+import type { Adjustment, VendorBar } from './adjust';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import {
   computeFactors,
@@ -36,6 +36,8 @@ export interface IngestCounts {
   inserted: number;
   changed: number;
   symbolsWithData: number;
+  /** Instruments with a changed row (a held day answered differently). */
+  changedIds?: Set<number>;
 }
 
 async function tagged<T>(
@@ -65,7 +67,11 @@ async function tagged<T>(
   }
 }
 
-/** Raw daily bars for these instruments over [from, to], 100 instruments per store batch, one symbol per vendor request (N821). */
+/**
+ * Daily bars for these instruments over [from, to], 100 instruments per store batch, one symbol
+ * per vendor request (N821). Raw bars go to bar_1d_raw; split-adjusted and split-and-dividend
+ * bars as Alpaca serves them go to bar_1d_adj (N823).
+ */
 export async function ingestDailyBars(
   sql: Sql,
   vendor: MarketDataVendor,
@@ -73,8 +79,16 @@ export async function ingestDailyBars(
   range: { from: string; to: string },
   version: number,
   log: (line: string) => void = () => {},
+  adjustment: Adjustment = 'raw',
 ): Promise<IngestCounts> {
-  const total: IngestCounts = { requests: 0, inserted: 0, changed: 0, symbolsWithData: 0 };
+  const total: IngestCounts = {
+    requests: 0,
+    inserted: 0,
+    changed: 0,
+    symbolsWithData: 0,
+    changedIds: new Set(),
+  };
+  const adjusted = adjustment !== 'raw';
   const groups = chunks(instruments, 100);
   for (const [gi, group] of groups.entries()) {
     const ids = new Map(group.map((i) => [i.symbol, i.instrumentId]));
@@ -84,11 +98,12 @@ export async function ingestDailyBars(
       {
         version,
         vendor,
-        endpoint: '/v2/stocks/bars?timeframe=1Day&adjustment=raw',
+        endpoint: `/v2/stocks/bars?timeframe=1Day&adjustment=${adjustment}`,
         request: { symbols, from: range.from, to: range.to },
       },
       async (batch) => {
-        const got = await vendor.dailyBars(symbols, range.from, range.to, 'raw');
+        const got = await vendor.dailyBars(symbols, range.from, range.to, adjustment);
+        const changedIds = new Set<number>();
         let inserted = 0;
         let changed = 0;
         let withData = 0;
@@ -103,6 +118,7 @@ export async function ingestDailyBars(
             any = true;
             rows.push({
               instrument_id: id,
+              ...(adjusted ? { adjustment } : {}),
               day,
               symbol,
               t: b.t,
@@ -122,7 +138,20 @@ export async function ingestDailyBars(
           if (any) withData += 1;
         }
         for (const part of chunks(rows, INSERT_ROWS)) {
-          const r = await sql<{ inserted: boolean }[]>`
+          const r = adjusted
+            ? await sql<{ inserted: boolean; instrument_id: string }[]>`
+            INSERT INTO store.bar_1d_adj ${sql(part)}
+            ON CONFLICT (instrument_id, adjustment, day) DO UPDATE SET
+              symbol = excluded.symbol, t = excluded.t, o = excluded.o, h = excluded.h,
+              l = excluded.l, c = excluded.c, v = excluded.v, n = excluded.n, vw = excluded.vw,
+              vendor = excluded.vendor, feed = excluded.feed, fetched_at = excluded.fetched_at,
+              batch_id = excluded.batch_id
+            WHERE (bar_1d_adj.t, bar_1d_adj.o, bar_1d_adj.h, bar_1d_adj.l, bar_1d_adj.c,
+                   bar_1d_adj.v, bar_1d_adj.n, bar_1d_adj.vw)
+              IS DISTINCT FROM (excluded.t, excluded.o, excluded.h, excluded.l, excluded.c,
+                   excluded.v, excluded.n, excluded.vw)
+            RETURNING (xmax = 0) AS inserted, instrument_id`
+            : await sql<{ inserted: boolean; instrument_id: string }[]>`
             INSERT INTO store.bar_1d_raw ${sql(part)}
             ON CONFLICT (instrument_id, day) DO UPDATE SET
               symbol = excluded.symbol, t = excluded.t, o = excluded.o, h = excluded.h,
@@ -133,16 +162,25 @@ export async function ingestDailyBars(
                    bar_1d_raw.v, bar_1d_raw.n, bar_1d_raw.vw)
               IS DISTINCT FROM (excluded.t, excluded.o, excluded.h, excluded.l, excluded.c,
                    excluded.v, excluded.n, excluded.vw)
-            RETURNING (xmax = 0) AS inserted`;
+            RETURNING (xmax = 0) AS inserted, instrument_id`;
           for (const x of r) {
             if (x.inserted) inserted += 1;
-            else changed += 1;
+            else {
+              changed += 1;
+              changedIds.add(Number(x.instrument_id));
+            }
           }
         }
         return {
           requests: got.requests,
           rows: inserted + changed,
-          result: { requests: got.requests, inserted, changed, symbolsWithData: withData },
+          result: {
+            requests: got.requests,
+            inserted,
+            changed,
+            symbolsWithData: withData,
+            changedIds,
+          },
         };
       },
     );
@@ -150,8 +188,10 @@ export async function ingestDailyBars(
     total.inserted += counts.inserted;
     total.changed += counts.changed;
     total.symbolsWithData += counts.symbolsWithData;
+    for (const id of counts.changedIds ?? []) total.changedIds?.add(id);
     log(
-      `Daily bars ${gi + 1}/${groups.length}: ${counts.symbolsWithData}/${group.length} symbols, ` +
+      `Daily bars${adjusted ? ` (${adjustment})` : ''} ${gi + 1}/${groups.length}: ` +
+        `${counts.symbolsWithData}/${group.length} symbols, ` +
         `${counts.inserted} new rows, ${counts.changed} changed, ${counts.requests} requests.`,
     );
   }
