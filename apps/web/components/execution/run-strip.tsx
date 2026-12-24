@@ -131,6 +131,7 @@ export function RunStrip({
           busy={busy}
           error={error}
           accountName={several ? stopRun.accountName : undefined}
+          runtimeIds={several ? [stopRun.runtimeId] : runs.map((r) => r.runtimeId)}
           wheel={wheel}
           onConfirm={({ reason, ...choices }) => {
             setBusy(true);

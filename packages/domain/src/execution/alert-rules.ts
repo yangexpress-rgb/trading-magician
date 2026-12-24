@@ -24,6 +24,7 @@ export const RULE_READINGS = [
   'storage_pct',
   'ml_rows_drop_pct',
   'ml_host_silent_min',
+  'alpaca_key_refused_pct',
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
@@ -53,6 +54,8 @@ export type ReadingSource =
   | 'lab_status'
   /** Around each scheduled index-outlook run of a trading day (system, admin only; N810). */
   | 'lab_host'
+  /** Each minute, from the worker's count of each Alpaca key's requests (system, admin only; N826). */
+  | 'alpaca_traffic'
   /** At each options decision day of a run. */
   | 'run_options'
   /** At each rebalance step of a state-machine run. */
@@ -157,6 +160,14 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'the time since the ML host last contacted the app is',
     detail:
       'Minutes since the ML host last contacted the app: any call from its Local Companion counts. It asks for work every 5 minutes, so a longer silence means that it is off, asleep, offline or not logged in.',
+  },
+  alpaca_key_refused_pct: {
+    name: 'of requests refused for the key',
+    unit: 'pct',
+    source: 'alpaca_traffic',
+    lead: 'the share of the key’s requests Alpaca refused is',
+    detail:
+      'Requests refused for the key: of the requests the app made with one Alpaca key in the last minute, the share Alpaca refused as unauthorised (401 or 403). A key regenerated at Alpaca, or deleted there, is refused on every request until the new key is saved in the app.',
   },
   sit_out_spread_days: {
     name: 'days sat out as too wide',
@@ -434,6 +445,19 @@ export const SEED_RULES: readonly SeedRule[] = [
     adminOnly: true,
     returnNotice: 'The ML host is checking in again',
     definition: notifyOnly('ml_host_silent_min', 'gt', '15'),
+  },
+  {
+    key: 'alpaca_key_refused',
+    name: 'Alpaca key refused',
+    description:
+      'Alpaca is refusing an Alpaca key the app uses, so whatever reads or trades with it fails: prices, bars, the screener, orders. This happens when the key is regenerated or deleted at Alpaca; save the new key on the platform or feed that holds it.',
+    scope: 'system',
+    watches: 'Watches every Alpaca key the worker uses, every minute (admin only).',
+    inventory: 'N826',
+    notificationKind: 'disconnect',
+    adminOnly: true,
+    returnNotice: 'Alpaca accepts the key again, or it is no longer used',
+    definition: notifyOnly('alpaca_key_refused_pct', 'gt', '50'),
   },
   {
     key: 'options_sit_out_spread',

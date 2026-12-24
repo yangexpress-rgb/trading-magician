@@ -1438,6 +1438,9 @@ export function ExecutionSection({
           busy={busy === 'stop'}
           error={error}
           accountName={runs.length > 1 ? stopRun?.accountName : undefined}
+          runtimeIds={
+            runs.length > 1 && stopRun ? [stopRun.runtimeId] : runs.map((r) => r.runtimeId)
+          }
           wheel={definition.process !== undefined}
           onConfirm={({ reason, ...stopChoices }) =>
             act('stop', () =>
