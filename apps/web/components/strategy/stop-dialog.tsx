@@ -124,7 +124,7 @@ export function StopDialog({
               {closePositions
                 ? `${one ? 'It is closed with a market order' : 'They are closed with market orders'} when you stop.${
                     held.anyOption
-                      ? ' The broker takes options market orders only during regular market hours; outside them it refuses the close.'
+                      ? ' Options market orders go only during regular market hours: a close asked for while the market is shut waits and is sent at the next open (9:30 AM ET).'
                       : ''
                   }`
                 : `If you leave ${one ? 'it' : 'them'}, ${one ? 'it stays' : 'they stay'} open with this stopped run and nothing manages ${one ? 'it' : 'them'}: no Exit, stop, roll or expiry handling, and a new run won\u2019t take ${one ? 'it' : 'them'} over.${
