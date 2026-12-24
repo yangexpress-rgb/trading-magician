@@ -24,6 +24,7 @@ import { loadFundamentals, saveFundamentals } from '../src/fundamentals';
 import { loadMlPredictions } from '../src/ml';
 import { loadOptionSignals } from '../src/options';
 import { instruments } from '../src/schema';
+import { saveSentimentDays } from '../src/sentiment';
 import { loadShortInterest } from '../src/short-interest';
 import { createTestDatabase, type TestDatabase } from './harness';
 import { RATE_SERIES } from '@tm/domain';
@@ -312,6 +313,81 @@ describe('Core mirror for the Studio store (N816)', () => {
     await expect(read({ dataset: 'fundamentals', cursor: ids[0]! })).rejects.toBeInstanceOf(
       MirrorRequestRefused,
     );
+  });
+
+  it('pages the index histories one index at a time, an unreadable one by its error (N834)', async () => {
+    await saveSentimentDays(
+      t.owner.db,
+      [
+        {
+          date: '2024-06-12',
+          score: 45,
+          rating: 'neutral',
+          knownAt: '2024-06-12T22:00:00.000Z',
+        },
+      ],
+      { fetchedAt: new Date('2024-06-12T22:00:00Z'), via: 'backfill' },
+    );
+    const asked: string[] = [];
+    const indexHistory = async (id: string) => {
+      asked.push(id);
+      if (id === 'SPX') throw new Error('CBOE answered 503 for SPX');
+      return {
+        days: [{ date: '2024-06-12', open: '1.5', high: '2', low: '1', close: '1.75' }],
+        digest: `file-${id}`,
+        source: 'cboe' as const,
+        skipped: 1,
+        closeOnly: false,
+        fredByDesign: id === 'NDX',
+      };
+    };
+    const rows = [];
+    let cursor: string | undefined;
+    do {
+      const page = await readCoreMirrorPage(
+        t.worker.db,
+        { dataset: 'index_history', ...(cursor ? { cursor } : {}) },
+        { indexHistory },
+      );
+      expect(page.count).toBe(1);
+      rows.push(...page.rows);
+      cursor = page.next ?? undefined;
+    } while (cursor);
+    expect(asked).toEqual(['VIX', 'SPX', 'NDX']);
+    expect(rows).toEqual([
+      {
+        symbol: 'VIX',
+        kind: 'file',
+        digest: 'file-VIX',
+        source: 'cboe',
+        skipped: 1,
+        closeOnly: false,
+        fredByDesign: false,
+        days: [['2024-06-12', '1.5', '2', '1', '1.75']],
+      },
+      { symbol: 'SPX', kind: 'error', error: 'CBOE answered 503 for SPX' },
+      expect.objectContaining({ symbol: 'NDX', kind: 'file', fredByDesign: true }),
+      {
+        symbol: 'FNG',
+        kind: 'platform',
+        days: [
+          {
+            date: '2024-06-12',
+            score: '45',
+            rating: 'neutral',
+            knownAt: '2024-06-12T22:00:00.000Z',
+          },
+        ],
+      },
+    ]);
+    await expect(read({ dataset: 'index_history' })).rejects.toBeInstanceOf(MirrorRequestRefused);
+    await expect(
+      readCoreMirrorPage(
+        t.worker.db,
+        { dataset: 'index_history', cursor: 'NOPE' },
+        { indexHistory },
+      ),
+    ).rejects.toBeInstanceOf(MirrorRequestRefused);
   });
 
   it('pages recorded option chains by underlying-day, whole days only (N818)', async () => {

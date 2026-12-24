@@ -1,17 +1,20 @@
 import { createHash } from 'node:crypto';
 import type { InstrumentRef } from '@tm/backtest';
 import type {
+  CboeDay,
   DealSignal,
   EarningsSignal,
   FundamentalObservation,
+  IndexHistory,
   MlPrediction,
   OptionSignal,
   RatePoint,
   ScheduledEarnings,
   SeriesPoint,
   ShortInterestPoint,
+  StoredFngDay,
 } from '@tm/domain';
-import { RATE_SERIES } from '@tm/domain';
+import { FNG_SYMBOL, INDEX_LISTINGS, RATE_SERIES } from '@tm/domain';
 import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { instrumentRefs } from './backtests';
@@ -20,6 +23,7 @@ import { loadEventData, loadRateSeries, loadRates } from './events';
 import { loadFundamentals } from './fundamentals';
 import { listMlModelRows, loadMlPredictions, type MlModelRow } from './ml';
 import { loadOptionSignals } from './options';
+import { loadSentimentDays } from './sentiment';
 import { loadShortInterest } from './short-interest';
 
 /**
@@ -60,6 +64,8 @@ export const CORE_MIRROR_DATASETS = [
   'ml_predictions',
   // N818: Railway's recorded option chains (Research Store), which cannot be fetched again.
   'option_chains',
+  // N834: the indices' daily histories as Railway's back tests read them (VIX, SPX, NDX, FNG).
+  'index_history',
 ] as const;
 export type CoreMirrorDataset = (typeof CORE_MIRROR_DATASETS)[number];
 
@@ -77,6 +83,7 @@ export const CORE_MIRROR_PAGE: Record<CoreMirrorDataset, number> = {
   fundamentals: 5,
   ml_predictions: 25,
   option_chains: 50,
+  index_history: 1,
 };
 /**
  * option_chains: contract rows in one page at most (a page holds whole
@@ -214,6 +221,26 @@ export interface MirrorOptionChainRow {
   contracts: MirrorChainContract[];
 }
 
+/** One day of an index's history: [date, open, high, low, close], decimals as in the file. */
+export type MirrorIndexDay = [date: string, open: string, high: string, low: string, close: string];
+
+/**
+ * An index's whole daily history (N834), as the feed that serves Railway's
+ * back tests holds it (Cboe's file, or FRED's), or the app's own stored days
+ * for a platform index (FNG). `error`: Railway could not read it now, so the
+ * store keeps the copy it has.
+ */
+export type MirrorIndexHistoryRow = { symbol: string } & (
+  | ({ kind: 'file'; days: MirrorIndexDay[] } & Omit<IndexHistory, 'days'>)
+  | { kind: 'platform'; days: StoredFngDay[] }
+  | { kind: 'error'; error: string }
+);
+
+/** An index's history from the worker's feed; the dataset is refused where there is none. */
+export type IndexHistoryReader = (providerId: string) => Promise<IndexHistory>;
+
+const indexDay = (d: CboeDay): MirrorIndexDay => [d.date, d.open, d.high, d.low, d.close];
+
 export interface CoreMirrorRows {
   instruments: MirrorInstrumentRow[];
   group_membership: MirrorMembershipRow[];
@@ -227,6 +254,7 @@ export interface CoreMirrorRows {
   /** [modelKey, instrumentId, active-run predictions as loadMlPredictions gives them] */
   ml_predictions: [string, string, MlPrediction[]][];
   option_chains: MirrorOptionChainRow[];
+  index_history: MirrorIndexHistoryRow[];
 }
 
 export interface CoreMirrorMeta {
@@ -326,10 +354,37 @@ function instrumentCondition(dataset: CoreMirrorDataset, since: string | undefin
 const eventReads = (ids: readonly string[], metric: string) =>
   new Map(ids.map((id) => [id, new Set([metric])]));
 
+/** One index a page, in the listings' order; `row` is null for the platform index read from Core. */
+interface IndexPage {
+  row: MirrorIndexHistoryRow | null;
+  next: string | null;
+}
+
+async function indexPage(
+  cursor: string | undefined,
+  read: IndexHistoryReader | undefined,
+): Promise<IndexPage> {
+  if (!read) throw new MirrorRequestRefused('The index histories are not set up on this server');
+  const at = cursor === undefined ? 0 : INDEX_LISTINGS.findIndex((l) => l.symbol === cursor) + 1;
+  const listing = at === 0 && cursor !== undefined ? undefined : INDEX_LISTINGS[at];
+  if (!listing) throw new MirrorRequestRefused('The cursor does not fit this dataset');
+  const next = at + 1 < INDEX_LISTINGS.length ? listing.symbol : null;
+  if (listing.platform) return { row: null, next };
+  const { symbol } = listing;
+  try {
+    const { days, ...history } = await read(listing.providerId);
+    return { row: { symbol, kind: 'file', ...history, days: days.map(indexDay) }, next };
+  } catch (e) {
+    const error = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+    return { row: { symbol, kind: 'error', error }, next };
+  }
+}
+
 async function readPage(
   tx: Transaction,
   request: CoreMirrorRequest,
   research: ResearchReader,
+  indexRow: IndexPage | undefined,
 ): Promise<
   Omit<CoreMirrorAnswer, 'format' | 'updatedSince' | 'asOf' | 'nextUpdatedSince' | 'digest'>
 > {
@@ -339,6 +394,26 @@ async function readPage(
   const first = cursor === undefined;
   const mode = since ? ('changed' as const) : ('full' as const);
   switch (dataset) {
+    case 'index_history': {
+      // Read before the transaction (a download must not hold one open); FNG is Core's own table.
+      if (!indexRow) throw new Error('The index history was not read');
+      const { row, next } = indexRow;
+      const rows: MirrorIndexHistoryRow[] = [
+        row ?? {
+          symbol: FNG_SYMBOL,
+          kind: 'platform',
+          days: await loadSentimentDays(tx, '1900-01-01', '9999-12-31'),
+        },
+      ];
+      return {
+        dataset,
+        mode: 'full',
+        next,
+        count: rows.length,
+        total: INDEX_LISTINGS.length,
+        rows,
+      };
+    }
     case 'instruments': {
       const page = await instrumentPage(
         tx,
@@ -770,9 +845,17 @@ async function readChainPage(
 export async function readCoreMirrorPage(
   db: Database,
   request: CoreMirrorRequest,
-  options: { research?: Database | undefined } = {},
+  options: {
+    research?: Database | undefined;
+    /** index_history (N834): the worker's index feed. */
+    indexHistory?: IndexHistoryReader | undefined;
+  } = {},
 ): Promise<CoreMirrorAnswer> {
   const parsed = CoreMirrorRequest.parse(request);
+  const indexRow =
+    parsed.dataset === 'index_history'
+      ? await indexPage(parsed.cursor, options.indexHistory)
+      : undefined;
   return db.transaction(
     async (tx) => {
       const [clock] = await tx.execute<{ ms: number }>(
@@ -786,7 +869,7 @@ export async function readCoreMirrorPage(
               accessMode: 'read only',
             })
         : (fn) => fn(tx);
-      const page = await readPage(tx, parsed, research);
+      const page = await readPage(tx, parsed, research, indexRow);
       return {
         ...page,
         format: CORE_MIRROR_FORMAT,

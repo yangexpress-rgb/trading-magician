@@ -5,7 +5,8 @@ import { must } from './util';
 
 /**
  * Scope (b) (ADR 0223): every index and group member past and present, plus
- * the ETFs the app uses, from the cloud through the companion's API. Members
+ * every stock and ETF the app lists (N834: a symbol added by name is listed as
+ * a stock whatever it is, TQQQ among them, and a strategy may name any), from the cloud through the companion's API. Members
  * the app has no instrument for (delisted former members) are kept by symbol
  * alone; a later app listing of the same symbol is attached to that row.
  *
@@ -28,7 +29,6 @@ export interface UniverseEntry {
 export function buildUniverse(
   instruments: readonly Instrument[],
   periods: readonly MembershipPeriod[],
-  options: { withAppStocks?: boolean } = {},
 ): UniverseEntry[] {
   const byId = new Map(instruments.map((i) => [i.id, i]));
   const out = new Map<string, UniverseEntry>();
@@ -62,8 +62,7 @@ export function buildUniverse(
   for (const i of instruments) {
     if (i.kind !== 'tradable') continue;
     const etf = i.assetClass === 'etf';
-    const stock = i.assetClass === 'stock' && options.withAppStocks;
-    if (!etf && !stock) continue;
+    if (!etf && i.assetClass !== 'stock') continue;
     add(
       i.id,
       {
@@ -73,7 +72,7 @@ export function buildUniverse(
         name: i.displayName,
         groups: [],
       },
-      etf ? 'etf' : 'app',
+      etf ? 'etf' : out.has(i.id) ? null : 'app',
     );
   }
   // A symbol-only member whose symbol the app lists is the same instrument.
@@ -93,10 +92,10 @@ export interface SyncedUniverse {
 export async function syncUniverse(
   sql: Sql,
   source: UniverseSource,
-  input: { version: number; today: string; scopeFrom: string; withAppStocks?: boolean },
+  input: { version: number; today: string; scopeFrom: string },
 ): Promise<SyncedUniverse> {
   const [instruments, periods] = await Promise.all([source.allInstruments(), source.membership()]);
-  const entries = buildUniverse(instruments, periods, { withAppStocks: !!input.withAppStocks });
+  const entries = buildUniverse(instruments, periods);
   const batch = await openBatch(sql, {
     version: input.version,
     vendor: CLOUD_VENDOR,

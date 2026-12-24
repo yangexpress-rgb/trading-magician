@@ -851,6 +851,8 @@ if (databaseUrl) {
         connectionId,
         request,
       ),
+    // The Studio's store copies the index histories Railway's back tests read (N834).
+    indexHistory: (providerId) => cboe.fullHistory(providerId, now?.() ?? new Date()),
     // The ML host's after-close read of the strip's quotes (N795); INDEX_QUOTES=off refuses it.
     indexQuotes: indexQuotesReader({
       quotes: env.INDEX_QUOTES === 'on',

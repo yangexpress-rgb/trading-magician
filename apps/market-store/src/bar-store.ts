@@ -1,7 +1,11 @@
+import type { BarRequest } from '@tm/domain';
 import { companionHome, readStoreSettings, STORE_DB, storeHome } from './config';
+import { openRunContext } from './context';
 import { connect, currentStoreVersion } from './db';
+import { createIndexStoreHistory, withIndexHistory } from './index-history';
 import { defaultDeps, instanceServer, resolveInstance, startInstance } from './instance';
 import { makeLog } from './log';
+import { fetchLacking } from './on-demand';
 import { createStoreHistory, createStoreOptionsHistory } from './read';
 
 /**
@@ -9,7 +13,8 @@ import { createStoreHistory, createStoreOptionsHistory } from './read';
  * `tm-companion backtest-store <absolute path to this file>`. It opens the store's own
  * Postgres (starting it if it is not running) and hands back bars exactly as the worker's
  * back-test provider gives them, with the store version recorded beside "ran on".
- * Nothing here calls a vendor.
+ * The bars come from the store alone; `ensure`, called before a run, fills it with what the
+ * run needs and it lacks (N834).
  *
  * `bars` serves daily, 5-minute (from the stored 1-minute bars, or Alpaca's stored 5Min bars
  * per the store's `fiveMinuteSource`) and, through the transport, 1-minute bars (N818).
@@ -20,7 +25,8 @@ export async function openBarStore() {
   const home = storeHome();
   const settings = await readStoreSettings(home);
   const inst = resolveInstance(settings);
-  const deps = defaultDeps(companionHome(), makeLog(home, false));
+  const log = makeLog(home, false);
+  const deps = defaultDeps(companionHome(), log);
   const server = await instanceServer(inst, deps);
   await startInstance(inst, deps);
   const sql = connect(server, STORE_DB);
@@ -28,13 +34,24 @@ export async function openBarStore() {
   // the bars are then read as they stood in that version, so the run can be read again later
   // even after Alpaca re-adjusts a series, and a nightly update writing meanwhile is not seen.
   let pinned: number | null = null;
+  const stocks = createStoreHistory(sql, {
+    rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
+    fiveMinute: settings.fiveMinuteSource,
+    openingAuctions: true,
+    asOfVersion: () => pinned,
+  });
   return {
-    bars: createStoreHistory(sql, {
-      rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
-      fiveMinute: settings.fiveMinuteSource,
-      openingAuctions: true,
-      asOfVersion: () => pinned,
-    }),
+    // N834: indices (VIX…) come from the histories copied from Railway, everything else from the
+    // Alpaca bars, as Railway's routes split them.
+    bars: withIndexHistory(stocks, createIndexStoreHistory(sql, { asOfVersion: () => pinned })),
+    /**
+     * N834: fetches what a run will ask for and the store lacks (a symbol, a series), before the
+     * run asks for the version and reads. Null when everything was held.
+     */
+    ensure: (requests: readonly BarRequest[]) =>
+      fetchLacking(sql, () => openRunContext(settings, sql, log, true), requests, {
+        fiveMinute: settings.fiveMinuteSource,
+      }),
     optionsHistory: () => createStoreOptionsHistory(sql),
     version: async () => {
       const v = await currentStoreVersion(sql);

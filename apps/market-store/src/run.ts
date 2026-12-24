@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { addDays, nyClock, nyDate } from '@tm/domain';
-import type { ChainMirrorSource, UniverseSource } from './cloud';
-import { lastTradingDayOnOrBefore, refreshCoverage, refreshIntradayCoverage } from './coverage';
+import { addDays, nyDate } from '@tm/domain';
+import type { ChainMirrorSource, IndexMirrorSource, UniverseSource } from './cloud';
+import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
   ingestAuctions,
@@ -18,6 +18,7 @@ import {
   type IntradayCounts,
   type IntradaySeries,
 } from './intraday';
+import { indicesBehind, pullIndexHistories } from './index-history';
 import { pullChainMirror } from './mirror';
 import {
   discoverContracts,
@@ -35,6 +36,8 @@ import type { IntradayVendor, MarketDataVendor, OptionsVendor } from './vendor';
  * changed (and counted as changed), so a stopped run is simply run again.
  * Only one of them runs at a time (a session advisory lock).
  */
+
+export { lastFinalDay, nyHHMM } from './coverage';
 
 const RUN_LOCK = 822_301;
 /** Sessions re-read every night, for the vendor's late corrections. */
@@ -58,6 +61,8 @@ export interface RunContext {
   options?: OptionsVendor;
   /** N818: the cloud's recorded option chains (core_mirror through the companion's fetch). */
   chains?: ChainMirrorSource | null;
+  /** N834: the indices' daily histories, from the cloud the same way. */
+  indices?: IndexMirrorSource | null;
   /** First day of 1-minute bars (default 2020-01-02). */
   minuteFrom?: string;
   /** Units fetched side by side in the intraday and options passes (default 1). */
@@ -76,28 +81,19 @@ export function gitCommit(cwd: string): Promise<string | null> {
   });
 }
 
-/**
- * The newest day whose daily bar is final: today once the evening has
- * started (20:00 New York), else the session before.
- */
-/** New York wall clock as HH:MM, midnight as 00:00 (some ICU builds say 24:00). */
-export function nyHHMM(now: Date): string {
-  const c = nyClock(now).padStart(5, '0');
-  return c.startsWith('24') ? `00${c.slice(2)}` : c;
-}
-
-export function lastFinalDay(now: Date): string {
-  const today = nyDate(now);
-  const clock = nyHHMM(now);
-  const day = clock >= '20:00' ? today : addDays(today, -1);
-  return lastTradingDayOnOrBefore(day);
-}
-
-async function withRunLock<T>(sql: Sql, fn: () => Promise<T>): Promise<T> {
+/** Runs `fn` as the store's only writer; `waitMs` waits that long for another to finish. */
+export async function withRunLock<T>(sql: Sql, fn: () => Promise<T>, waitMs = 0): Promise<T> {
   const reserved = await sql.reserve();
   try {
-    const [r] = await reserved<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
-    if (!r?.ok) throw new Error('Another backfill or update is running on this store.');
+    const giveUp = Date.now() + waitMs;
+    for (;;) {
+      const [r] = await reserved<{ ok: boolean }[]>`
+        SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
+      if (r?.ok) break;
+      if (Date.now() >= giveUp)
+        throw new Error('Another backfill or update is running on this store.');
+      await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, waitMs)));
+    }
     try {
       return await fn();
     } finally {
@@ -112,7 +108,6 @@ export interface BackfillInput {
   from?: string;
   to?: string;
   symbols?: string[];
-  withAppStocks?: boolean;
 }
 
 export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) {
@@ -133,7 +128,6 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
           version,
           today,
           scopeFrom: ctx.scopeFrom,
-          withAppStocks: !!input.withAppStocks,
         });
         ctx.log(`Universe: ${u.instruments} instruments (${u.added} new), ${u.periods} periods.`);
       }
@@ -182,6 +176,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         feed: ctx.vendor.feed,
         scopeFrom: ctx.scopeFrom,
         through: to,
+        ...(input.symbols?.length ? { instrumentIds: instruments.map((i) => i.instrumentId) } : {}),
       });
       const detail = {
         bars,
@@ -204,6 +199,33 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
       throw e;
     }
   });
+}
+
+/**
+ * Instruments new to the store: their whole daily history, adjusted bars, auctions and corporate
+ * actions. Factors and coverage are the caller's; the coverage row marks the history complete.
+ */
+export async function readWholeHistory(
+  ctx: RunContext,
+  fresh: readonly ScopeInstrument[],
+  days: { today: string; to: string },
+  version: number,
+): Promise<void> {
+  const range = { from: ctx.scopeFrom, to: days.to };
+  await ingestDailyBars(ctx.sql, ctx.vendor, fresh, range, version, ctx.log);
+  await ingestAdjusted(ctx, fresh, range, version);
+  await ingestAuctions(ctx.sql, ctx.vendor, fresh, range, version, ctx.log);
+  await ingestCorporateActions(
+    ctx.sql,
+    ctx.vendor,
+    await symbolsWithHistory(
+      ctx.sql,
+      fresh.map((i) => i.instrumentId),
+    ),
+    { from: ctx.scopeFrom, to: addDays(days.today, ACTIONS_AHEAD_DAYS) },
+    version,
+    ctx.log,
+  );
 }
 
 /**
@@ -273,7 +295,7 @@ async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<str
   return rows.map((r) => r.symbol);
 }
 
-export async function updateNightly(ctx: RunContext, input: { withAppStocks?: boolean } = {}) {
+export async function updateNightly(ctx: RunContext) {
   return withRunLock(ctx.sql, async () => {
     const today = nyDate(ctx.now());
     const to = lastFinalDay(ctx.now());
@@ -286,7 +308,6 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
             version,
             today,
             scopeFrom: ctx.scopeFrom,
-            withAppStocks: !!input.withAppStocks,
           });
           ctx.log(`Universe: ${u.instruments} instruments (${u.added} new, ${u.renamed} renamed).`);
         } catch (e) {
@@ -300,10 +321,15 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
       await ingestListings(ctx.sql, ctx.vendor, all, version, ctx.log).catch((e: unknown) =>
         ctx.log(`Listings were not read (${e instanceof Error ? e.message : String(e)}).`),
       );
+      // Held: its history was read to the end, which its coverage row says (N834). One whose first
+      // read was cut short has bars but no row, and is read again whole.
       const held = new Map(
         (
           await ctx.sql<{ id: string; last: string }[]>`
-            SELECT instrument_id AS id, max(day)::text AS last FROM store.bar_1d_raw GROUP BY instrument_id`
+            SELECT b.instrument_id AS id, max(b.day)::text AS last FROM store.bar_1d_raw b
+             WHERE EXISTS (SELECT 1 FROM store.coverage c
+                            WHERE c.instrument_id = b.instrument_id AND c.series = 'bar_1d')
+             GROUP BY b.instrument_id`
         ).map((r) => [Number(r.id), r.last]),
       );
       const fresh = all.filter((i) => !held.has(i.instrumentId));
@@ -313,34 +339,7 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
         ctx.log(
           `${fresh.length} instruments are new in scope; reading them from ${ctx.scopeFrom}.`,
         );
-        await ingestDailyBars(
-          ctx.sql,
-          ctx.vendor,
-          fresh,
-          { from: ctx.scopeFrom, to },
-          version,
-          ctx.log,
-        );
-        await ingestAdjusted(ctx, fresh, { from: ctx.scopeFrom, to }, version);
-        await ingestAuctions(
-          ctx.sql,
-          ctx.vendor,
-          fresh,
-          { from: ctx.scopeFrom, to },
-          version,
-          ctx.log,
-        );
-        await ingestCorporateActions(
-          ctx.sql,
-          ctx.vendor,
-          await symbolsWithHistory(
-            ctx.sql,
-            fresh.map((i) => i.instrumentId),
-          ),
-          { from: ctx.scopeFrom, to: addDays(today, ACTIONS_AHEAD_DAYS) },
-          version,
-          ctx.log,
-        );
+        await readWholeHistory(ctx, fresh, { today, to }, version);
       }
       // Held: from the oldest recent last day (less a week for corrections) to the last final
       // day. Instruments that stopped trading over a month ago (delisted) do not pull it back;
@@ -540,6 +539,14 @@ export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInp
   });
 }
 
+async function minuteBackfillStarted(sql: Sql, series: IntradaySeries): Promise<boolean> {
+  const [row] = await sql<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM store.store_version
+      WHERE kind = 'backfill' AND detail->>'dataset' = 'intraday'
+        AND detail->'series' @> ${sql.json([series])}) AS ok`;
+  return row?.ok ?? false;
+}
+
 /**
  * The nightly increments of the N818 datasets, after the daily update: a
  * series is extended only once its backfill has started (a store that never
@@ -560,7 +567,10 @@ async function nightlyExtras(
   if (ctx.intraday) {
     for (const series of ['bar_1m', 'bar_5m'] as IntradaySeries[]) {
       try {
-        const through = await intradayThrough(ctx.sql, series);
+        // Started by backfill-minute, not by bars one back test had fetched (N834).
+        const through = (await minuteBackfillStarted(ctx.sql, series))
+          ? await intradayThrough(ctx.sql, series)
+          : null;
         if (through === null) continue;
         const refetchFrom = addDays(through < input.to ? through : input.to, -REFETCH_DAYS);
         const minuteFrom = ctx.minuteFrom ?? MINUTE_FROM;
@@ -640,6 +650,16 @@ async function nightlyExtras(
       ctx.log(`Options were not updated (${message(e)}).`);
     }
   }
+  if (ctx.indices) {
+    try {
+      const r = await pullIndexHistories(ctx.sql, ctx.indices, { version }, ctx.log);
+      detail.index_history = r;
+      for (const f of r.failed) errors.push(`index_history ${f.symbol}: ${f.error}`);
+    } catch (e) {
+      errors.push(`index_history: ${message(e)}`);
+      ctx.log(`Index histories were not copied (${message(e)}).`);
+    }
+  }
   if (ctx.chains) {
     try {
       const [state] = await ctx.sql<{ last_full_at: Date | null }[]>`
@@ -677,6 +697,33 @@ export async function mirrorChains(ctx: RunContext, input: { full?: boolean } = 
   });
 }
 
+/** `mirror-indices`: one copy of the indices' daily histories, outside the nightly run (N834). */
+export async function mirrorIndices(ctx: RunContext) {
+  const source = ctx.indices;
+  if (!source) throw new Error('No cloud connection for the index histories');
+  return withRunLock(ctx.sql, async () => {
+    const version = await openVersion(ctx.sql, 'update', { dataset: 'index_history' }, ctx.commit);
+    try {
+      const r = await pullIndexHistories(ctx.sql, source, { version }, ctx.log);
+      await closeVersion(ctx.sql, version, 'done', { index_history: r });
+      return { version, ...r };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+/**
+ * The indices to copy again tonight: the update is done, but an index's day had
+ * not been published when it ran (FRED's Nasdaq-100 close comes near midnight).
+ */
+export async function nightlyIndicesDue(sql: Sql, now: Date): Promise<string[]> {
+  const night = nightOf(now);
+  if (!night || !(await tonightsUpdates(sql, night)).some((r) => r.status === 'done')) return [];
+  return indicesBehind(sql, lastFinalDay(now));
+}
+
 /** The nightly run's window: from 22:00 New York until 08:00 the next morning. */
 export const NIGHT_FROM = '22:00';
 export const NIGHT_TO = '08:00';
@@ -691,6 +738,15 @@ export function nightOf(now: Date): string | null {
   return null;
 }
 
+/** Whole updates started this night; a pull of one mirrored dataset is not one. */
+async function tonightsUpdates(sql: Sql, night: string) {
+  const rows = await sql<{ status: string; started_at: Date }[]>`
+    SELECT status, started_at FROM store.store_version
+    WHERE kind = 'update' AND detail->>'dataset' IS NULL
+      AND started_at > now() - interval '20 hours'`;
+  return rows.filter((r) => nightOf(r.started_at) === night);
+}
+
 /**
  * Whether the LaunchAgent's tick should run the update now: inside the night,
  * with no finished update this night and fewer than NIGHT_TRIES failures.
@@ -699,10 +755,7 @@ export function nightOf(now: Date): string | null {
 export async function nightlyDue(sql: Sql, now: Date): Promise<{ due: boolean; why: string }> {
   const night = nightOf(now);
   if (!night) return { due: false, why: 'outside the night (22:00 to 08:00 New York)' };
-  const rows = await sql<{ status: string; started_at: Date }[]>`
-    SELECT status, started_at FROM store.store_version
-    WHERE kind = 'update' AND started_at > now() - interval '20 hours'`;
-  const tonight = rows.filter((r) => nightOf(r.started_at) === night);
+  const tonight = await tonightsUpdates(sql, night);
   if (tonight.some((r) => r.status === 'done'))
     return { due: false, why: 'tonight’s update is done' };
   if (tonight.some((r) => r.status === 'running'))

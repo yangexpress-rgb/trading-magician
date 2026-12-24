@@ -320,7 +320,7 @@ describe.skipIf(!server)('market store on Postgres', () => {
     expect(await ensureDatabase(server!, DB)).toBe(true);
     expect(await ensureDatabase(server!, DB)).toBe(false);
     sql = connect(server!, DB);
-    expect(await migrate(sql)).toEqual([1, 2, 3, 4]);
+    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5]);
     expect(await migrate(sql)).toEqual([]);
   });
   afterAll(async () => {
@@ -453,7 +453,8 @@ describe.skipIf(!server)('market store on Postgres', () => {
       now: () => NOW,
     });
     expect(r.get('NVDA')).not.toBeInstanceOf(Error);
-    expect(r.get('NOPE')).toBeInstanceOf(Error);
+    // The store's own words, not "Alpaca has no bars": Alpaca was not asked (N834).
+    expect(String(r.get('NOPE'))).toMatch(/Mac Studio's market store does not hold NOPE yet/);
   });
 
   it('applies dividends on split_and_dividend', async () => {

@@ -31,6 +31,9 @@ may be kept.
 2. **Scope (b):** every index and group member past and present plus the ETFs the app uses, about
    1,300 symbols, from 2016: daily bars, 1-minute bars, and options daily bars (Alpaca OPRA, from
    February 2024).
+   _Amended 2026-12-24 (N834):_ every stock and ETF the app lists is in scope, in a group or not
+   (about 2,220 symbols with the former members), since a strategy may name any of them. The
+   indices' daily histories, which Alpaca does not serve, are copied from Railway.
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside
@@ -55,6 +58,9 @@ may be kept.
    version and data-through date beside `ran_on` and `ran_commit`. (N820: `ran_commit` names the
    engine that ran the simulation, which parity compares; when the Studio's companion runs from
    another checkout than the engine, its own commit is kept beside it as `runner_commit`.)
+   _Amended 2026-12-24 (N834):_ before a run starts, the store fetches once what the run needs and
+   it lacks, by day as well, within decision 6's cap and outside the outlook windows. The run still
+   reads only the store, and does not start when something can't be fetched.
 6. **Updater limits.** At night, capped at about 10% of the shared Alpaca request budget, off the
    outlook windows (09:05–09:20, 15:50 or 12:50 on half days, 16:25–16:50, 21:25–21:50 New York).
 7. **Railway keeps recording** what cannot be fetched again (the evening option chains, CBOE

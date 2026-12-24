@@ -20,6 +20,7 @@ import {
   AlpacaAuthError,
   AlpacaRateLimitError,
   AlpacaRequestError,
+  BarsNotHeldError,
   AlpacaUnavailableError,
   type AlpacaClient,
 } from './client';
@@ -303,6 +304,7 @@ export function createAlpacaHistory(
           client.data<AlpacaBarsPage>('/v2/stocks/bars', barsQuery(req, req.symbol, token)),
         );
       } catch (e) {
+        if (e instanceof BarsNotHeldError) throw new UnsupportedBarRequestError(e.message);
         if (isNotFound(e)) {
           throw new UnsupportedBarRequestError(`Alpaca has no bars for ${req.symbol}`);
         }

@@ -171,4 +171,23 @@ describe('SPX and NDX history (ADR 0146)', () => {
       error: expect.stringMatching(/SPX/),
     });
   });
+
+  it('downloads again for the Studio’s store once a copy is minutes old (N834)', async () => {
+    let calls = 0;
+    const fake = fakeCboeFetch(now);
+    const provider = cboeProvider({
+      fetch: (url, init) => {
+        calls++;
+        return fake(url, init);
+      },
+    });
+    const at = now().getTime();
+    const bars = await provider.history({ now }).getBars(request());
+    const early = await provider.fullHistory('VIX', new Date(at + 5 * 60_000));
+    expect(calls).toBe(1);
+    expect(`${early.source}-${early.digest}`).toBe(bars.dataVersion);
+    expect(early).not.toHaveProperty('at');
+    await provider.fullHistory('VIX', new Date(at + 60 * 60_000));
+    expect(calls).toBe(2);
+  });
 });

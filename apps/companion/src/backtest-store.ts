@@ -1,10 +1,12 @@
 import type { BarSource } from '@tm/backtest';
+import type { BarRequest } from '@tm/domain';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Where the Mac Studio's back tests read their bars (N817, ADR 0223 decision 5: no vendor
- * call at run time): the Studio's market store, and nothing else. The store lives in its own
+ * Where the Mac Studio's back tests read their bars (N817, ADR 0223 decision 5: a run reads
+ * no vendor): the Studio's market store, and nothing else. What a run needs and the store
+ * lacks, the store fetches for itself before the run starts (N834). The store lives in its own
  * program (apps/market-store) with its own Postgres; the companion does not build against it.
  * It loads, at run time, a module the owner names (`tm-companion backtest-store <path>`, or
  * TM_STUDIO_BAR_STORE), which exports `openBarStore()` returning a `StudioBarStore`. Without
@@ -21,6 +23,11 @@ export interface StudioStoreVersion {
 export interface StudioBarStore {
   /** Bars as the worker's provider gives them (a HistoricalDataProvider over the store). */
   bars: BarSource;
+  /**
+   * Fetches into the store, once, what these requests need and it lacks, before the run reads
+   * (N834): null when it then holds everything, else why the run cannot go on.
+   */
+  ensure?(requests: readonly BarRequest[]): Promise<string | null>;
   /** The newest finished store version, or null when the store has none yet. */
   version(): Promise<StudioStoreVersion | null>;
   close(): Promise<void>;
@@ -56,6 +63,7 @@ export async function loadBarStore(path: string): Promise<OpenBarStore> {
     const store = await open();
     return {
       bars: store.bars,
+      ...(store.ensure ? { ensure: store.ensure.bind(store) } : {}),
       // A store that numbers its versions gives a number; it is recorded as text.
       version: async () => {
         const v = (await store.version()) as { version: unknown; dataThrough: unknown } | null;
