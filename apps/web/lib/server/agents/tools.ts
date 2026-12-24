@@ -796,6 +796,12 @@ const runBacktestTool = tool({
         .max(600)
         .optional()
         .describe('Group strategies: test only these members'),
+      runner: z
+        .literal('studio')
+        .optional()
+        .describe(
+          'Platform admins only: run on the Mac Studio whatever the "Back tests run on" setting says (parity runs). Refused for anyone else and for options strategies',
+        ),
     },
     {
       error: (issue) =>
@@ -841,7 +847,14 @@ const runBacktestTool = tool({
         );
       }
       const run = asJson<BacktestRunDto>(
-        await queueBacktest(t, ctx.userId, id, parsed.data, ctx.now()),
+        await queueBacktest(
+          t,
+          ctx.userId,
+          id,
+          parsed.data,
+          ctx.now(),
+          a.runner ? { pinnedRunner: a.runner } : {},
+        ),
       );
       return {
         runId: run.id,

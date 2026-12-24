@@ -15,6 +15,8 @@ export async function queueBacktest(
   strategyId: string,
   asked: BacktestInputs,
   now = new Date(),
+  /** N824: platform admins only, a run pinned to the Mac Studio (parity runs). */
+  options: { pinnedRunner?: 'studio' } = {},
 ) {
   const today = nyDate(now.toISOString());
   if (asked.to > today) {
@@ -36,5 +38,5 @@ export async function queueBacktest(
       { path: ['from'], message: `Back tests start no earlier than ${DEMO_HISTORY_START}` },
     ]);
   }
-  return startBacktest(tx, userId, strategyId, inputs);
+  return startBacktest(tx, userId, strategyId, inputs, options);
 }
